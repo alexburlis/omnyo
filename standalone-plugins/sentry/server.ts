@@ -105,6 +105,7 @@ export function createSentryPlugin(fetchSentry: typeof fetch = fetch) {
       await runner.reconcile();
       await runner.dispatch();
       await batches.reconcile();
+      await autoSolve.reconcileCleanup();
 
       return { reconciled: true as const };
     };

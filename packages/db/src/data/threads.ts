@@ -1,3 +1,4 @@
+import { captureNativeCleanupHolds } from "./native-cleanup.js";
 import { ordinaryThread } from "./bot-thread-access.js";
 import {
   getSqliteClient,
@@ -3101,7 +3102,7 @@ export function getThreadStartupContext(
 
 export function purgeThreadHistoryChunk(
   db: ThreadWriteConnection,
-  args: { threadId: string; limit: number },
+  args: { threadId: string; limit: number; preserveIdentities?: boolean },
 ): boolean {
   if (
     db
@@ -3130,6 +3131,7 @@ export function purgeThreadHistoryChunk(
       SELECT rowid
       FROM events INDEXED BY events_thread_sequence_idx
       WHERE thread_id = ${args.threadId}
+      ${args.preserveIdentities ? sql`AND type != 'thread/identity'` : sql.empty()}
       ORDER BY sequence DESC
       LIMIT ${args.limit}
     )
@@ -3335,20 +3337,26 @@ export function markThreadDeleted(
   notifier: DbNotifier,
   args: MarkThreadDeletedArgs,
 ) {
-  const updated = db
-    .update(threads)
-    .set({
-      deletedAt: args.deletedAt ?? Date.now(),
-      updatedAt: Date.now(),
-    })
-    .where(
-      and(
-        inArray(threads.id, lifecycleThreadTreeIdsForThread(args.threadId)),
-        isNull(threads.deletedAt),
-      ),
-    )
-    .returning()
-    .all();
+  const updated = db.transaction((tx) => {
+    const marked = tx
+      .update(threads)
+      .set({
+        deletedAt: args.deletedAt ?? Date.now(),
+        updatedAt: Date.now(),
+      })
+      .where(
+        and(
+          inArray(threads.id, lifecycleThreadTreeIdsForThread(args.threadId)),
+          isNull(threads.deletedAt),
+        ),
+      )
+      .returning()
+      .all();
+
+    for (const thread of marked) captureNativeCleanupHolds(tx, thread.id);
+
+    return marked;
+  });
 
   for (const thread of updated) {
     const threadAudience = audienceForThread(db, thread.id);

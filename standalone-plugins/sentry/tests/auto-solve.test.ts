@@ -65,9 +65,17 @@ async function dedupFixture(worktreeFailure = false) {
   let observed = [current];
   const hostCalls: string[] = [];
 
+  let cleanupFailures = 0;
+
   const host = createOwnerHost({
     pluginId: "sentry",
-    sdk: { providers: { models: () => ({ models: [] }) }, projects },
+    sdk: {
+      providers: { models: () => ({ models: [] }) },
+      projects,
+      subscribe: () => () => {},
+      environments: { list: () => [] },
+      threads: { list: () => [] },
+    },
     experimental_callHostRpc: (request) => {
       hostCalls.push(request.method);
 
@@ -101,6 +109,12 @@ async function dedupFixture(worktreeFailure = false) {
           baseBranch: "main",
           draft: true,
         };
+      }
+
+      if (request.method === "autoSolveCleanupWorktree") {
+        if (cleanupFailures-- > 0) throw new Error("Host timed out after starting cleanup");
+
+        return { removed: true, preservedSha: "b".repeat(40) };
       }
 
       throw new Error(`Unexpected host call: ${request.method}`);
@@ -148,10 +162,57 @@ async function dedupFixture(worktreeFailure = false) {
     runner.store.acceptPage(saved, items, null, new Date().toISOString());
   };
 
-  return { auto, check, observe, observeAll, runner, hostCalls };
+  return {
+    auto,
+    check,
+    observe,
+    observeAll,
+    runner,
+    hostCalls,
+    failNextCleanup: () => {
+      cleanupFailures = 1;
+    },
+    restart: () => new SentryAutoSolve(host.api, runner, connection, transport),
+  };
 }
 
 describe("automatic issue lifecycle ownership", () => {
+  it("persists an uncertain cleanup independently of the solve result and retries after reload", async () => {
+    const f = await dedupFixture();
+    const first = await f.check();
+    const { runId } = z.object({ runId: z.string() }).parse(first.result?.payload);
+    const cleanup = makeInvocation("cleanup", { runId, lastOutcome: "fixed" });
+
+    const row = () =>
+      z
+        .object({ state: z.string(), payload: z.string() })
+        .parse(
+          f.runner.store.database
+            .prepare("SELECT state,payload FROM auto_solve_attempts WHERE id=?")
+            .get(runId),
+        );
+
+    f.failNextCleanup();
+    expect((await f.auto.start(cleanup)).result).toMatchObject({
+      type: "failed",
+      payload: { reason: expect.stringContaining("Host timed out after starting cleanup") },
+    });
+    expect(row().state).toBe("completed");
+    expect(JSON.parse(row().payload)).toMatchObject({ teardown: { status: "pending" } });
+
+    const restarted = f.restart();
+    await restarted.reconcileCleanup();
+    await restarted.reconcileCleanup();
+
+    expect(JSON.parse(row().payload)).toMatchObject({
+      teardown: {
+        status: "removed",
+        preservedSha: "b".repeat(40),
+      },
+    });
+    expect(f.hostCalls.filter((method) => method === "autoSolveCleanupWorktree")).toHaveLength(2);
+  });
+
   it.each(["fixed", "pr-created", "not-actionable"])(
     "deduplicates unchanged %s work across instances and reopens regressions once",
     async (lastOutcome) => {
@@ -502,6 +563,11 @@ describe("Sentry Auto-Solve & Fresh Chat RPCs", () => {
     const host = createOwnerHost({
       pluginId: "sentry",
       settings: { apiOrigin: "https://de.sentry.io", apiToken: "tok_synthetic" },
+      sdk: {
+        subscribe: () => () => {},
+        environments: { list: () => [] },
+        threads: { list: () => [] },
+      },
       experimental_callHostRpc: (request) => {
         hostCalls.push({ method: request.method, input: request.input });
 

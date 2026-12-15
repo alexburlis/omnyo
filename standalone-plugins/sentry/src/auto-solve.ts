@@ -26,6 +26,11 @@ const stringField = z.string().catch("");
 
 const intField = z.number().int().catch(0);
 
+const teardownSchema = z.discriminatedUnion("status", [
+  z.object({ status: z.literal("pending"), reason: z.string().nullable(), checkedAt: z.string() }),
+  z.object({ status: z.literal("removed"), preservedSha: z.string() }),
+]);
+
 const attemptPayloadSchema = z
   .object({
     shortId: z.string().default(""),
@@ -34,6 +39,9 @@ const attemptPayloadSchema = z
     branch: z.string().default(""),
     baseBranch: z.string().default(""),
     baseSha: z.string().default(""),
+    routeVersion: z.number().optional(),
+    cleanupOwner: z.object({ hostId: id, sourcePath: z.string().min(1) }).optional(),
+    teardown: teardownSchema.optional(),
     lastOutcome: z.string().default(""),
     prNumber: z.number().int().nonnegative().default(0),
     prUrl: z.string().default(""),
@@ -41,6 +49,16 @@ const attemptPayloadSchema = z
     fixAvailableAt: z.iso.datetime({ offset: true }).nullable().default(null),
   })
   .passthrough();
+
+const cleanupRowSchema = z.object({
+  id: z.string(),
+  project_id: z.string(),
+  route_id: z.string(),
+  state: z.enum(["active", "completed", "skipped", "failed", "cancelled"]),
+  payload: z.string(),
+});
+
+type CleanupRow = z.infer<typeof cleanupRowSchema>;
 
 const smMachineSummary = z.object({
   machineId: id,
@@ -215,6 +233,10 @@ export class SentryAutoSolve {
     { invocation: AutoSolveInvocation; work: Promise<Observation> }
   >();
 
+  private readonly inFlightCleanup = new Map<string, Promise<string | null>>();
+  private activeCleanupScan: Promise<void> | null = null;
+  private activeAttemptCursor = "";
+
   constructor(
     private readonly api: PluginApi,
     private readonly runner: SentryRunner,
@@ -228,19 +250,17 @@ export class SentryAutoSolve {
     method: string,
     input: RpcInput,
     schema: z.ZodType<Result>,
+    signal?: AbortSignal,
   ): Promise<Result> {
     const envSchema = z.discriminatedUnion("ok", [
       z.object({ ok: z.literal(true), value: schema }),
       z.object({ ok: z.literal(false), error: z.object({ code: id, message: z.string() }) }),
     ]);
 
+    const request = { pluginId: "state-machines", method, input, outputSchema: envSchema };
+
     const res = envSchema.parse(
-      await this.api.sdk.plugins.callRpc({
-        pluginId: "state-machines",
-        method,
-        input,
-        outputSchema: envSchema,
-      }),
+      await this.api.sdk.plugins.callRpc(signal ? { ...request, signal } : request),
     );
 
     if (!res.ok) throw new Error(`${res.error.code}: ${res.error.message}`);
@@ -391,10 +411,32 @@ export class SentryAutoSolve {
     if (parsed.instance_id !== invocation.instanceId || parsed.operation !== invocation.operation)
       throw new Error("Attempt belongs to a different workflow step");
 
-    return {
-      observation: workflowObservationSchema.parse(JSON.parse(parsed.payload)),
-      log: parsed.log,
-    };
+    const observation = workflowObservationSchema.parse(JSON.parse(parsed.payload));
+    const runId = stringField.parse(invocation.context.runId);
+
+    if (
+      invocation.operation === "cleanup" &&
+      runId &&
+      observation.result?.type === "result" &&
+      observation.result.outcome === "cleaned"
+    ) {
+      const current = this.db
+        .prepare(
+          "SELECT id,project_id,route_id,state,payload FROM auto_solve_attempts WHERE id=? AND instance_id=? AND project_id=?",
+        )
+        .get(runId, invocation.instanceId, invocation.projectId);
+
+      if (!current) return null;
+
+      const attempt = attemptPayloadSchema.parse(
+        JSON.parse(cleanupRowSchema.parse(current).payload),
+      );
+
+      if ((attempt.worktreePath || attempt.branch) && attempt.teardown?.status !== "removed")
+        return null;
+    }
+
+    return { observation, log: parsed.log };
   }
 
   async start(invocation: AutoSolveInvocation): Promise<Observation> {
@@ -505,8 +547,9 @@ export class SentryAutoSolve {
   }
 
   private async reconcileStaleActiveAttempts(
-    currentInstanceId: string,
+    currentInstanceId: string | null,
     logs: string[],
+    signal?: AbortSignal,
   ): Promise<void> {
     const activeRows = z
       .array(
@@ -517,19 +560,31 @@ export class SentryAutoSolve {
         }),
       )
       .parse(
-        this.db
-          .prepare("SELECT id, instance_id, payload FROM auto_solve_attempts WHERE state='active'")
-          .all(),
+        currentInstanceId !== null
+          ? this.db
+              .prepare(
+                "SELECT id,instance_id,payload FROM auto_solve_attempts WHERE state='active'",
+              )
+              .all()
+          : this.db
+              .prepare(
+                "SELECT id,instance_id,payload FROM auto_solve_attempts WHERE state='active' AND id>? ORDER BY id LIMIT 4",
+              )
+              .all(this.activeAttemptCursor),
       );
 
+    if (currentInstanceId === null)
+      this.activeAttemptCursor = activeRows.length === 4 ? (activeRows.at(-1)?.id ?? "") : "";
+
     for (const row of activeRows) {
-      if (row.instance_id === currentInstanceId) continue;
+      if (row.instance_id === currentInstanceId || signal?.aborted) continue;
 
       try {
         const inspected = await this.callSm(
           "sm_instance_inspect",
           { instanceId: row.instance_id },
           smInstanceLifecycleSchema,
+          signal,
         );
 
         if (
@@ -540,6 +595,12 @@ export class SentryAutoSolve {
           const parsedPayload = attemptPayloadSchema.safeParse(JSON.parse(row.payload));
           const existingOutcome = parsedPayload.success ? parsedPayload.data.lastOutcome : "";
 
+          if (
+            !this.db
+              .prepare("SELECT id FROM auto_solve_attempts WHERE id=? AND state='active'")
+              .get(row.id)
+          )
+            continue;
           this.updateAttempt(
             row.id,
             inspected.lifecycle === "completed" ? "completed" : "cancelled",
@@ -552,7 +613,12 @@ export class SentryAutoSolve {
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
 
-        if (message.startsWith("NOT_FOUND:")) {
+        if (
+          message.startsWith("NOT_FOUND:") &&
+          this.db
+            .prepare("SELECT id FROM auto_solve_attempts WHERE id=? AND state='active'")
+            .get(row.id)
+        ) {
           this.updateAttempt(row.id, "cancelled", { lastOutcome: "instance-missing" });
           logs.push(`Reconciled stale active attempt ${row.id} (${row.instance_id} not found).`);
         }
@@ -747,6 +813,7 @@ export class SentryAutoSolve {
       branch,
       baseBranch,
       baseSha: repo.baseSha,
+      cleanupOwner: { hostId: route.hostId, sourcePath: repo.repositoryPath },
     });
 
     const createdWt = await this.runner.host.call(
@@ -1085,69 +1152,262 @@ export class SentryAutoSolve {
     return stepResult("triaged");
   }
 
+  private async workspaceLeasePaths(hostId: string, branch: string, signal: AbortSignal) {
+    const seen = new Set<string>();
+    const paths = new Set<string>();
+
+    for (let offset = 0; ; offset += 100) {
+      signal.throwIfAborted();
+      const page = await this.api.sdk.environments.list({ hostId, limit: 100, offset, signal });
+
+      for (const environment of page) {
+        if (seen.has(environment.id)) throw new Error("Workspace lease inventory changed");
+        seen.add(environment.id);
+
+        if (environment.path) paths.add(environment.path);
+      }
+
+      if (page.length < 100) break;
+    }
+
+    for (const archived of [false, true]) {
+      const threads = new Set<string>();
+
+      for (let offset = 0; ; offset += 200) {
+        signal.throwIfAborted();
+
+        const page = await this.api.sdk.threads.list({
+          archived,
+          includeHidden: true,
+          experimental_workspaceLeaseOnly: !archived,
+          limit: 200,
+          offset,
+          signal,
+        });
+
+        for (const thread of page) {
+          if (threads.has(thread.id)) throw new Error("Chat lease inventory changed");
+          threads.add(thread.id);
+
+          if (
+            thread.environmentHostId !== hostId ||
+            (archived && !thread.pinnedAt && !thread.shelvedAt)
+          )
+            continue;
+
+          if (thread.environmentBranchName === branch)
+            throw new Error("An Omnyo chat still uses this checkout's branch");
+
+          if (thread.environmentPath) paths.add(thread.environmentPath);
+        }
+
+        if (page.length < 200) break;
+      }
+    }
+
+    return [...paths];
+  }
+
+  private recordTeardown(id: string, teardown: z.infer<typeof teardownSchema>) {
+    // Cleanup retries do not reset the solve result's retry or deduplication window.
+    this.db
+      .prepare(
+        "UPDATE auto_solve_attempts SET payload=json_set(payload,'$.teardown',json(?)) WHERE id=?",
+      )
+      .run(JSON.stringify(teardown), id);
+  }
+
+  private settleCleanup(row: CleanupRow): Promise<string | null> {
+    const existing = this.inFlightCleanup.get(row.id);
+
+    if (existing) return existing;
+
+    const pending = this.removeOwnedCheckout(row).finally(() => {
+      this.inFlightCleanup.delete(row.id);
+    });
+
+    this.inFlightCleanup.set(row.id, pending);
+
+    return pending;
+  }
+
+  private async removeOwnedCheckout(row: CleanupRow): Promise<string | null> {
+    const current = cleanupRowSchema.parse(
+      this.db
+        .prepare("SELECT id,project_id,route_id,state,payload FROM auto_solve_attempts WHERE id=?")
+        .get(row.id),
+    );
+
+    const payload = attemptPayloadSchema.parse(JSON.parse(current.payload));
+
+    if (payload.teardown?.status === "removed") return null;
+
+    if (!payload.worktreePath && !payload.branch) return null;
+
+    const checkedAt = new Date().toISOString();
+    this.recordTeardown(row.id, {
+      status: "pending",
+      reason: payload.teardown?.reason ?? null,
+      checkedAt,
+    });
+
+    try {
+      if (!payload.worktreePath || !payload.branch || !payload.baseSha)
+        throw new Error("The recorded checkout identity is incomplete");
+
+      let target = payload.cleanupOwner;
+
+      if (!target) {
+        const route = this.runner.store.getRoute(row.route_id);
+
+        if (route.projectId !== row.project_id || route.version !== payload.routeVersion)
+          throw new Error("The legacy checkout route changed before its owner could be verified");
+
+        target = { hostId: route.hostId, sourcePath: route.repositoryPath };
+      }
+
+      const controller = new AbortController();
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(20_000)]);
+
+      const stopCleanup = () =>
+        controller.abort(new Error("Workspace leases changed during cleanup"));
+
+      const unsubscribe = this.api.sdk.subscribe({
+        event: "environment:changed",
+        callback: stopCleanup,
+      });
+
+      const unsubscribeThreads = this.api.sdk.subscribe({
+        event: "thread:changed",
+        callback: stopCleanup,
+      });
+
+      try {
+        const protectedPaths = await this.workspaceLeasePaths(
+          target.hostId,
+          payload.branch,
+          signal,
+        );
+
+        const removed = await this.runner.host.call(
+          "autoSolveCleanupWorktree",
+          {
+            sourcePath: target.sourcePath,
+            path: payload.worktreePath,
+            branch: payload.branch,
+            baseSha: payload.baseSha,
+            runId: row.id,
+            protectedPaths,
+          },
+          { hostId: target.hostId, timeoutMs: 20_000, signal },
+        );
+
+        if (!removed.preservedSha) throw new Error("The host did not verify branch preservation");
+
+        this.recordTeardown(row.id, { status: "removed", preservedSha: removed.preservedSha });
+
+        return null;
+      } finally {
+        unsubscribeThreads();
+        unsubscribe();
+      }
+    } catch (error) {
+      const reason = scrubPublicText(error instanceof Error ? error.message : String(error)).slice(
+        0,
+        400,
+      );
+
+      if (reason !== payload.teardown?.reason)
+        this.api.log.warn("Sentry worktree cleanup pending for " + row.id + ": " + reason);
+      this.recordTeardown(row.id, { status: "pending", reason, checkedAt });
+
+      return reason;
+    }
+  }
+
+  async reconcileCleanup(): Promise<void> {
+    if (this.activeCleanupScan) return this.activeCleanupScan;
+
+    const pending = this.reconcileCleanupBatch().finally(() => {
+      this.activeCleanupScan = null;
+    });
+
+    this.activeCleanupScan = pending;
+    await pending;
+  }
+
+  private async reconcileCleanupBatch() {
+    await this.reconcileStaleActiveAttempts(null, [], AbortSignal.timeout(3_000));
+
+    // Reuse the normal plugin reconcile cycle. Old terminal states are not receipts.
+    const rows = z.array(cleanupRowSchema).parse(
+      this.db
+        .prepare(
+          `SELECT id,project_id,route_id,state,payload FROM auto_solve_attempts
+       WHERE state <> 'active'
+         AND (NULLIF(json_extract(payload,'$.worktreePath'),'') IS NOT NULL
+           OR NULLIF(json_extract(payload,'$.branch'),'') IS NOT NULL)
+         AND COALESCE(json_extract(payload,'$.teardown.status'),'pending') = 'pending'
+       ORDER BY COALESCE(json_extract(payload,'$.teardown.checkedAt'),''),id LIMIT 2`,
+        )
+        .all(),
+    );
+
+    for (const row of rows) await this.settleCleanup(row);
+  }
+
   private async runCleanup(invocation: AutoSolveInvocation, logs: string[]): Promise<Observation> {
     const runId = stringField.parse(invocation.context.runId);
     const activeRouteId = stringField.parse(invocation.context.activeRouteId);
     const worktreePath = stringField.parse(invocation.context.worktreePath);
     const branch = stringField.parse(invocation.context.branch);
-    const lastOutcome = stringField.parse(invocation.context.lastOutcome);
-    const prUrl = stringField.parse(invocation.context.prUrl);
 
-    if (runId) {
-      const row = this.db
-        .prepare(
-          "SELECT state,payload,route_id FROM auto_solve_attempts WHERE id=? AND instance_id=? AND project_id=?",
-        )
-        .get(runId, invocation.instanceId, invocation.projectId);
+    if (!runId) {
+      if (worktreePath || branch) return stepFailed("Cleanup requires an owned attempt");
 
-      if (!row) return stepFailed("The workflow does not own this cleanup attempt");
+      return stepResult("cleaned");
+    }
 
-      const owned = z
-        .object({ state: z.string(), payload: z.string(), route_id: z.string() })
-        .parse(row);
-
-      const payload = attemptPayloadSchema.parse(JSON.parse(owned.payload));
-
-      if (
-        (activeRouteId && activeRouteId !== owned.route_id) ||
-        (worktreePath && worktreePath !== payload.worktreePath) ||
-        (branch && branch !== payload.branch)
+    const record = this.db
+      .prepare(
+        "SELECT id,project_id,route_id,state,payload FROM auto_solve_attempts WHERE id=? AND instance_id=? AND project_id=?",
       )
-        return stepFailed("The cleanup target differs from the owned attempt");
+      .get(runId, invocation.instanceId, invocation.projectId);
 
-      if (owned.state !== "active") return stepResult("cleaned");
-    } else if (worktreePath || branch) {
-      return stepFailed("Cleanup requires an owned attempt");
+    if (!record) return stepFailed("The workflow does not own this cleanup attempt");
+    const row = cleanupRowSchema.parse(record);
+    const payload = attemptPayloadSchema.parse(JSON.parse(row.payload));
+
+    if (
+      (activeRouteId && activeRouteId !== row.route_id) ||
+      (worktreePath && worktreePath !== payload.worktreePath) ||
+      (branch && branch !== payload.branch)
+    )
+      return stepFailed("The cleanup target differs from the owned attempt");
+
+    if (row.state === "active") {
+      const lastOutcome = stringField.parse(invocation.context.lastOutcome);
+      const prUrl = stringField.parse(invocation.context.prUrl);
+      const succeeded = ["fixed", "pr-created", "merged"].includes(lastOutcome);
+      const skipped = ["not-reproducible", "not-actionable", "cannot-fix"].includes(lastOutcome);
+      row.state = succeeded ? "completed" : skipped ? "skipped" : "failed";
+      // The persisted checkout identity makes a terminal attempt pending until the host proves removal.
+      this.updateAttempt(runId, row.state, { lastOutcome, prUrl });
     }
 
-    const succeeded = ["fixed", "pr-created", "merged"].includes(lastOutcome);
-    const skipped = ["not-reproducible", "not-actionable", "cannot-fix"].includes(lastOutcome);
-    const finalState = succeeded ? "completed" : skipped ? "skipped" : "failed";
+    const reason = await this.settleCleanup(row);
 
-    if (runId) {
-      this.updateAttempt(runId, finalState, { lastOutcome, prUrl });
+    if (reason !== null) {
+      logs.push("Worktree cleanup is pending: " + reason);
+
+      return stepFailed("Worktree cleanup is pending: " + reason);
     }
 
-    if (worktreePath && branch && activeRouteId) {
-      try {
-        const route = this.runner.store.getRoute(activeRouteId);
-        await this.runner.host.call(
-          "autoSolveCleanupWorktree",
-          {
-            sourcePath: route.repositoryPath,
-            path: worktreePath,
-            branch,
-            forceDiscard: !succeeded,
-          },
-          { hostId: route.hostId, timeoutMs: 60_000 },
-        );
-        logs.push(`Cleaned up worktree ${worktreePath} (state=${finalState}).`);
-      } catch (error) {
-        logs.push(`Cleanup warning: ${error instanceof Error ? error.message : String(error)}`);
-      }
-    } else {
-      logs.push("Nothing to clean up.");
-    }
+    logs.push(
+      payload.worktreePath
+        ? "Verified worktree cleanup and retained branch."
+        : "Nothing to clean up.",
+    );
 
     return stepResult("cleaned");
   }

@@ -58,6 +58,7 @@ import {
   hasLiveThreadStartInFlight,
   requestThreadStopForCurrentState,
   requestThreadStorageDeletion,
+  prunePendingDeletedContent,
   stopRunsWhoseTurnNeverStarted,
 } from "../threads/thread-lifecycle.js";
 import {
@@ -503,6 +504,19 @@ async function runThreadTeardownSweeps(
       : null;
 
     requestThreadStorageDeletion(deps, thread, environment);
+  }
+
+  for (const thread of deletedThreads) {
+    if (thread.storageDeletedAt !== null) continue;
+
+    if (
+      purged > 0 &&
+      performance.now() - purgeStartedAt >=
+        DELETED_THREAD_HISTORY_PURGE_BUDGET_MS
+    )
+      break;
+
+    if (prunePendingDeletedContent(deps.db, thread.id)) purged++;
   }
 }
 

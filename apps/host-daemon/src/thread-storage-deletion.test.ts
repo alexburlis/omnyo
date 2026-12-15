@@ -17,7 +17,7 @@ import { CommandRouter } from "./command-router.js";
 import { IsolatedFilesystemMutator } from "./workspace-read-client.js";
 
 it.for(["thread deletion", "orphan removal"] as const)(
-  "%s stops processes in nested thread storage before removing files and preserves neighboring processes",
+  "%s protects busy nested storage and leaves neighboring processes running",
   async (cleanup, { skip }) => {
     skip(
       process.platform === "win32",
@@ -45,7 +45,7 @@ it.for(["thread deletion", "orphan removal"] as const)(
           fs.writeFileSync(process.argv[1], JSON.stringify(fs.existsSync(process.cwd())));
           process.exit(0);
         });
-        setInterval(() => {}, 1000);
+        process.on("message", () => process.exit(0));
         process.send('ready');`,
         receipt,
       ],
@@ -81,30 +81,39 @@ it.for(["thread deletion", "orphan removal"] as const)(
         threadStorageRootPath: storageRoot,
       });
 
-      if (cleanup === "thread deletion") {
-        await dispatchCommand(
-          {
-            type: "thread.storage.delete",
-            threadId: "thr_busy",
-            environmentId: "env_busy",
-          },
-          options,
-        );
-      } else {
-        await dispatchOnlineRpcCommand(
-          {
-            type: "host.delete_thread_storage",
-            threadId: "thr_busy",
-          },
-          options,
-        );
-      }
+      const remove = () =>
+        cleanup === "thread deletion"
+          ? dispatchCommand(
+              {
+                type: "thread.storage.delete",
+                threadId: "thr_busy",
+                environmentId: "env_busy",
+              },
+              options,
+            )
+          : dispatchOnlineRpcCommand(
+              {
+                type: "host.delete_thread_storage",
+                threadId: "thr_busy",
+              },
+              options,
+            );
 
+      await expect(remove()).rejects.toThrow(
+        "Thread storage may still be in use",
+      );
+      expect(child.signalCode).toBeNull();
+      expect(child.exitCode).toBeNull();
+      await expect(fs.stat(checkout)).resolves.toMatchObject({});
+      const exited = once(child, "exit");
+      child.send("exit");
+      await expect(exited).resolves.toEqual([0, null]);
+      await remove();
       await expect(fs.stat(storagePath)).rejects.toMatchObject({
         code: "ENOENT",
       });
       expect(child.exitCode).toBe(0);
-      await expect(fs.readFile(receipt, "utf8")).resolves.toBe("true");
+      await expect(fs.stat(receipt)).rejects.toMatchObject({ code: "ENOENT" });
       expect(sibling.exitCode).toBeNull();
       expect(sibling.signalCode).toBeNull();
       await expect(fs.stat(neighbor)).resolves.toMatchObject({});
@@ -190,6 +199,89 @@ it.for(
       await expect(fs.lstat(receipt)).resolves.toBeDefined();
     } finally {
       await router.shutdownFilesystemMutations();
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  },
+);
+
+it.for(["working directory", "open file"] as const)(
+  "holds deletion while a process has a %s in storage, then retries after normal exit",
+  { timeout: 15_000 },
+  async (use, { skip }) => {
+    skip(
+      process.platform !== "darwin" && process.platform !== "linux",
+      "Fixture requires native working-directory and handle inspection",
+    );
+
+    const root = await fs.realpath(
+      await fs.mkdtemp(path.join(os.tmpdir(), "omnyo-deferred-delete-")),
+    );
+
+    const storageRoot = path.join(root, "thread-storage");
+    const storagePath = path.join(storageRoot, "thr_busy");
+    const kept = path.join(storagePath, "owned-output");
+    await fs.mkdir(storagePath, { recursive: true });
+    await fs.writeFile(kept, "retry after normal exit");
+
+    const child = spawn(
+      process.execPath,
+      [
+        "-e",
+        [
+          "const fs = require('node:fs');",
+          "const file = process.argv[1] && fs.openSync(process.argv[1], 'r');",
+          "process.on('message', () => { if (file) fs.closeSync(file); process.exit(0); });",
+          "process.send('ready');",
+        ].join("\n"),
+        use === "open file" ? kept : "",
+      ],
+      {
+        cwd: use === "working directory" ? storagePath : root,
+        stdio: ["ignore", "ignore", "inherit", "ipc"],
+      },
+    );
+
+    try {
+      await once(child, "message");
+
+      const options = makeDispatchOptions({
+        dataDir: root,
+        runtimeManager: new RuntimeManager(),
+        threadStorageRootPath: storageRoot,
+      });
+
+      const command = {
+        type: "thread.storage.delete",
+        threadId: "thr_busy",
+        environmentId: "env_busy",
+        processPolicy: "wait-for-idle",
+      } as const;
+
+      await expect(dispatchCommand(command, options)).rejects.toMatchObject({
+        code: "command_failed",
+        message: "Thread storage may still be in use",
+      });
+      expect(child.exitCode).toBeNull();
+      expect(child.signalCode).toBeNull();
+      await expect(fs.readFile(kept, "utf8")).resolves.toBe(
+        "retry after normal exit",
+      );
+
+      const exited = once(child, "exit");
+      child.send("exit");
+      await expect(exited).resolves.toEqual([0, null]);
+
+      await dispatchCommand(command, options);
+      await expect(fs.stat(storagePath)).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+    } finally {
+      if (child.exitCode === null && child.signalCode === null) {
+        const exited = once(child, "exit");
+        child.kill("SIGKILL");
+        await exited;
+      }
+
       await fs.rm(root, { recursive: true, force: true });
     }
   },

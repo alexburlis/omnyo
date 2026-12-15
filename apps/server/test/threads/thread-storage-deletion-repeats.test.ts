@@ -8,6 +8,8 @@ import {
   unarchiveThread,
   threads,
   deletedThreadNativeSessions,
+  nativeCleanupHolds,
+  events,
   nativeThreadImports,
   getProject,
   getThread,
@@ -35,6 +37,7 @@ import {
   seedProjectWithSource,
   seedThread,
   seedThreadIdentity,
+  seedThreadRuntimeState,
 } from "../helpers/seed.js";
 import { type TestAppHarness, withTestHarness } from "../helpers/test-app.js";
 
@@ -144,6 +147,55 @@ describe("repeated thread storage deletion", () => {
       ).toBeUndefined();
     });
   });
+  it("keeps only an unresolved native obligation after an unsupported provider chat is purged", async () => {
+    await withTestHarness(async (h) => {
+      const { project, environment, host } = seedHostProject(h);
+
+      const thread = seedThread(h.deps, {
+        projectId: project.id,
+        environmentId: environment.id,
+      });
+
+      h.db
+        .update(threads)
+        .set({ providerId: "acp-antigravity" })
+        .where(eq(threads.id, thread.id))
+        .run();
+      const sessionId = "550e8400-e29b-41d4-a716-4466554400aa";
+      seedThreadRuntimeState(h.deps, {
+        threadId: thread.id,
+        environmentId: environment.id,
+        providerThreadId: sessionId,
+        inputText: "secret marker",
+      });
+      markThreadDeleted(h.db, h.hub, { threadId: thread.id });
+
+      const holds = () =>
+        h.db
+          .select()
+          .from(nativeCleanupHolds)
+          .where(eq(nativeCleanupHolds.threadId, thread.id))
+          .all();
+
+      expect(holds()).toMatchObject([
+        { hostId: host.id, sessionId, reason: "unsupported-provider" },
+      ]);
+      await runThreadLifecycleSweep(h.deps);
+      const request = await waitForStorageDelete(h, thread.id);
+      expect(request.command).not.toHaveProperty("nativeSessions");
+      await reportQueuedCommandSuccess(h, request, {
+        providerCheckpointId: null,
+      });
+      expect(getThread(h.db, thread.id)).toBeNull();
+      expect(
+        h.db.select().from(events).where(eq(events.threadId, thread.id)).all(),
+      ).toEqual([]);
+      expect(holds()).toMatchObject([
+        { sessionId, reason: "unsupported-provider" },
+      ]);
+      expect(JSON.stringify(holds())).not.toContain("secret marker");
+    });
+  });
   it("keeps retained sessions and case-aliased identities out of native cleanup", async () => {
     await withTestHarness(async (h) => {
       const { project, environment, host } = seedHostProject(h);
@@ -206,6 +258,51 @@ describe("repeated thread storage deletion", () => {
       for (const thread of [first, second])
         expect(getThread(h.db, thread.id)?.deletedAt).toBeNull();
       expect(storageDeleteThreadIds(h)).toEqual([]);
+    });
+  });
+  it("keeps every uncertain target when an older worker reports only a mixed preservation count", async () => {
+    await withTestHarness(async (h) => {
+      const { project, environment } = seedHostProject(h);
+
+      const thread = seedThread(h.deps, {
+        projectId: project.id,
+        environmentId: environment.id,
+      });
+
+      const ids = [
+        "550e8400-e29b-41d4-a716-446655440010",
+        "550e8400-e29b-41d4-a716-446655440011",
+      ];
+
+      for (const providerThreadId of ids)
+        seedThreadIdentity(h.deps, {
+          threadId: thread.id,
+          environmentId: environment.id,
+          providerThreadId,
+        });
+      markThreadDeleted(h.db, h.hub, { threadId: thread.id });
+      await runThreadLifecycleSweep(h.deps);
+      const request = await waitForStorageDelete(h, thread.id);
+      expect(request.command).toMatchObject({
+        nativeSessions: { sessionIds: expect.arrayContaining(ids) },
+      });
+      await reportQueuedCommandSuccess(h, request, {
+        providerCheckpointId: null,
+        nativeSessionCleanup: { preserved: 1 },
+      });
+      expect(getThread(h.db, thread.id)).toBeNull();
+
+      const holds = h.db
+        .select()
+        .from(nativeCleanupHolds)
+        .where(eq(nativeCleanupHolds.threadId, thread.id))
+        .all();
+
+      expect(holds.map((row) => row.sessionId).sort()).toEqual(ids);
+      expect(holds.map((row) => row.reason)).toEqual([
+        "unconfirmed",
+        "unconfirmed",
+      ]);
     });
   });
   it("only sends exclusive, positively owned identities after deletion and waits for acknowledgment", async () => {
@@ -276,10 +373,23 @@ describe("repeated thread storage deletion", () => {
       const retry = await waitForStorageDelete(harness, thread.id);
       await reportQueuedCommandSuccess(harness, retry, {
         providerCheckpointId: null,
-        nativeSessionCleanup: { preserved: 1 },
+        nativeSessionCleanup: { preserved: 1, preservedSessionIds: [other] },
       });
       expect(getThread(harness.db, thread.id)).toBeNull();
       expect(getThread(harness.db, sibling.id)?.deletedAt).toBeNull();
+
+      const holds = harness.db
+        .select()
+        .from(nativeCleanupHolds)
+        .where(eq(nativeCleanupHolds.threadId, thread.id))
+        .all();
+
+      expect(holds.map((row) => row.sessionId).sort()).toEqual(
+        [other, imported, shared].sort(),
+      );
+      expect(holds.find((row) => row.sessionId === other)?.reason).toBe(
+        "preserved",
+      );
     });
   });
   it("starts cleanup immediately for a fully expired chat", async () => {
@@ -304,6 +414,7 @@ describe("repeated thread storage deletion", () => {
 
       expect(result.status).toBe(200);
       const queued = await waitForStorageDelete(harness, thread.id);
+      expect(queued.command).toMatchObject({ processPolicy: "wait-for-idle" });
       await reportQueuedCommandSuccess(harness, queued, {
         providerCheckpointId: null,
       });

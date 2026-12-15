@@ -119,7 +119,7 @@ describe("repository resource and verification boundary", () => {
     );
   });
 
-  it("autoSolveCleanupWorktree removes dirty failed worktrees when forceDiscard is true and rejects sensitive diffs in autoSolvePublish", async () => {
+  it("retains a failed worktree with unsaved files and rejects sensitive diffs in autoSolvePublish", async () => {
     const f = await fixture();
     const host = new GitHost();
     git(f.source, "remote", "add", "origin", "https://github.com/acme/custom-app.git");
@@ -160,8 +160,8 @@ describe("repository resource and verification boundary", () => {
 
     await writeFile(join(path, "dirty.txt"), "leftover debug\n");
     await expect(
-      host.autoSolveCleanupWorktree(f.source, path, "sentry/auto-fix", true),
-    ).resolves.toEqual({ removed: true, preservedSha: null });
-    await expect(readFile(join(path, "dirty.txt"), "utf8")).rejects.toThrow();
+      host.autoSolveCleanupWorktree(f.source, path, "sentry/auto-fix", info.baseSha),
+    ).rejects.toThrow("uncommitted, untracked or ignored content");
+    await expect(readFile(join(path, "dirty.txt"), "utf8")).resolves.toBe("leftover debug\n");
   });
 });

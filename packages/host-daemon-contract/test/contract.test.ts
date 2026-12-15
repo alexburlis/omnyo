@@ -1158,7 +1158,41 @@ function terminalDataBase64(byteLength: number): string {
   return Buffer.alloc(byteLength, "a").toString("base64");
 }
 
+it("does not allow a legacy storage command decoder to drop the idle requirement", () => {
+  const command = {
+    type: "thread.storage.delete",
+    threadId: "t",
+    environmentId: "e",
+    processPolicy: "wait-for-idle",
+  };
+
+  const schema =
+    contract.hostDaemonCommandRegistry["thread.storage.delete"].schema;
+
+  const orphan = {
+    type: "host.delete_thread_storage",
+    threadId: "t",
+    processPolicy: "wait-for-idle",
+  };
+
+  const orphanSchema =
+    contract.hostDaemonCommandRegistry["host.delete_thread_storage"].schema;
+
+  expect(orphanSchema.parse(orphan)).toEqual(orphan);
+  expect(
+    orphanSchema.omit({ processPolicy: true }).safeParse(orphan).success,
+  ).toBe(false);
+  expect(hostDaemonCommandSchema.parse(command)).toMatchObject(command);
+  expect(schema.omit({ processPolicy: true }).safeParse(command).success).toBe(
+    false,
+  );
+});
+
 const INTENTIONAL_OPTIONAL_HOST_DAEMON_FIELDS: Record<string, string> = {
+  "hostDaemonCommandSchema.processPolicy":
+    "Deferred cleanup requires an idle thread. Older requests lack the policy.",
+  "hostDaemonOnlineRpcCommandSchema.processPolicy":
+    "Reject orphan cleanup on legacy hosts that could stop a process.",
   "hostDaemonCommandSchema.nativeSessions":
     "Thread storage cleanup includes native provider sessions only when explicitly selected.",
   "hostDaemonCommandSchema.nativeSessions.claudeProfileId":

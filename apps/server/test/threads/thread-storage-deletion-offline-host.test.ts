@@ -1,5 +1,5 @@
 import { setTimeout as sleep } from "node:timers/promises";
-import { getThread, markThreadDeleted } from "@omnyo/db";
+import { getThread, markThreadDeleted, threadSearchSegments } from "@omnyo/db";
 import { describe, expect, it, vi } from "vitest";
 import { runThreadLifecycleSweep } from "../../src/services/system/periodic-sweeps.js";
 import {
@@ -12,6 +12,7 @@ import {
   seedProjectWithSource,
   seedSession,
   seedThread,
+  seedThreadRuntimeState,
 } from "../helpers/seed.js";
 import { withTestHarness } from "../helpers/test-app.js";
 
@@ -39,6 +40,38 @@ describe("thread storage deletion on a disconnected host", () => {
         status: "idle",
       });
 
+      const nativeId = "550e8400-e29b-41d4-a716-446655440099";
+      seedThreadRuntimeState(harness.deps, {
+        threadId: thread.id,
+        environmentId: environment.id,
+        providerThreadId: nativeId,
+        inputText: "erase me offline",
+      });
+
+      harness.db
+        .insert(threadSearchSegments)
+        .values(
+          Array.from({ length: 120 }, (_, index) => ({
+            id: "offline-segment-" + index,
+            threadId: thread.id,
+            sourceKind: "user_message" as const,
+            sourceKey: "offline-marker:" + index,
+            sourceSeq: index,
+            text: "offline search marker",
+            createdAt: 1,
+            updatedAt: 1,
+          })),
+        )
+        .run();
+
+      const remaining = () =>
+        harness.db.$client
+          .prepare(
+            "SELECT count(*) AS n FROM thread_search_segments WHERE thread_id=? AND text=?",
+          )
+          .get(thread.id, "offline search marker");
+
+      expect(remaining()).toEqual({ n: 120 });
       markThreadDeleted(harness.db, harness.hub, { threadId: thread.id });
 
       const requestHostOnlineRpc = vi.spyOn(
@@ -63,6 +96,7 @@ describe("thread storage deletion on a disconnected host", () => {
         await sleep(25);
       }
 
+      expect(remaining()).toEqual({ n: 0 });
       expect(storageDeleteAttempts()).toBe(1);
       expect(
         warningsFor(
@@ -75,6 +109,11 @@ describe("thread storage deletion on a disconnected host", () => {
         storageDeletedAt: null,
       });
 
+      expect(
+        harness.db.$client
+          .prepare("SELECT type FROM events WHERE thread_id=?")
+          .all(thread.id),
+      ).toEqual([{ type: "thread/identity" }]);
       seedSession(harness.deps, host.id);
       await runThreadLifecycleSweep(harness.deps);
 
@@ -85,7 +124,11 @@ describe("thread storage deletion on a disconnected host", () => {
           command.threadId === thread.id,
       );
 
+      expect(storageDelete.command).toMatchObject({
+        nativeSessions: { sessionIds: [nativeId] },
+      });
       await reportQueuedCommandSuccess(harness, storageDelete, {
+        nativeSessionCleanup: { preserved: 0 },
         providerCheckpointId: null,
       });
 

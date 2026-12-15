@@ -2882,6 +2882,7 @@ export default async function plugin(api: PluginApi) {
           let nextFailures = 0;
 
           try {
+            await autoSolve.reconcileCleanup(signal);
             await syncAll(signal);
             nextFailures = 0;
           } catch (error) {

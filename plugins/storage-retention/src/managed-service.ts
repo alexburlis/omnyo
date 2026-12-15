@@ -32,6 +32,8 @@ const PARTICIPANTS_KEY = "managed-cleanup.participants.v1";
 
 const CONSUMED_END_KEY = "managed-cleanup.consumed-owner-end.v1:";
 
+const OWNER_END_INTENT_KEY = "managed-cleanup.owner-end-intent.v1:";
+
 const OPEN_DISPOSABLE_KEY = "managed-cleanup.open-disposable.v1:";
 
 const openDisposableSchema = z
@@ -68,6 +70,17 @@ const endTokenSchema = z
     unarchiveSequence: z.number().int().nonnegative(),
   })
   .strict();
+
+const ownerEndIntentSchema = z
+  .object({
+    token: endTokenSchema,
+    ownerBinding: z.string(),
+    revision: z.number().int().positive(),
+    snapshotDigest: z.string(),
+  })
+  .strict();
+
+type OwnerEndIntent = z.infer<typeof ownerEndIntentSchema>;
 
 type EndProof = z.infer<typeof endsSchema>[string];
 
@@ -118,6 +131,39 @@ function digest(value: unknown) {
 
 function openBinding(item: ManagedAllocation) {
   return digest([item.hostId, item.projectId, item.ownerThreadId, exact(item)]);
+}
+
+function ownerBinding(item: ManagedAllocation) {
+  return digest([item.hostId, item.projectId, item.ownerThreadId, item.id]);
+}
+
+function sameEnd(left: EndToken, right: EndToken) {
+  return (
+    left.kind === right.kind &&
+    left.at === right.at &&
+    left.unarchiveSequence === right.unarchiveSequence
+  );
+}
+
+function matchesOwnerEndIntent(
+  item: ManagedAllocation,
+  intent: OwnerEndIntent,
+) {
+  return (
+    ownerBinding(item) === intent.ownerBinding &&
+    item.snapshot?.digest === intent.snapshotDigest &&
+    item.disposition === "disposable-when-owner-ends"
+  );
+}
+
+function ownerEndApplied(item: ManagedAllocation, intent: OwnerEndIntent) {
+  return (
+    matchesOwnerEndIntent(item, intent) &&
+    item.revision === intent.revision + 1 &&
+    item.grant?.kind === "owner-ended" &&
+    item.reviewedAt === null &&
+    (item.phase === "proposed" || item.phase === "quarantined")
+  );
 }
 
 function unarchiveSequence(proof: EndProof | undefined) {
@@ -462,7 +508,11 @@ export function createManagedService(
     }
   }
 
-  async function admission(item: ManagedAllocation, signal?: AbortSignal) {
+  async function admission(
+    item: ManagedAllocation,
+    signal?: AbortSignal,
+    expectedEnd?: EndToken,
+  ) {
     const ids = [
       item.ownerThreadId,
       ...item.consumers
@@ -479,6 +529,13 @@ export function createManagedService(
 
     for (const fact of facts) {
       if (fact.message !== null) return `${fact.id}: ${fact.message}`;
+
+      if (
+        expectedEnd !== undefined &&
+        fact.id === item.ownerThreadId &&
+        (fact.end === null || !sameEnd(fact.end, expectedEnd))
+      )
+        return "The allocation owner's lifecycle changed before cleanup.";
 
       if (fact.id !== item.ownerThreadId && !fact.ended)
         return `${fact.id}: This consumer's declared use remains open. It must end authoritatively or release its hold through the native tool.`;
@@ -606,6 +663,111 @@ export function createManagedService(
     await api.storage.kv.set(UNARCHIVE_ACKS_KEY, acknowledged);
   }
 
+  async function consumeOwnerEnd(item: ManagedAllocation, token: EndToken) {
+    const key = CONSUMED_END_KEY + item.id;
+
+    const previous = endTokenSchema
+      .nullish()
+      .parse(await api.storage.kv.get(key));
+
+    if (previous == null || newerEnd(token, previous))
+      await api.storage.kv.set(key, token);
+  }
+
+  async function settleOwnerEnd(
+    item: ManagedAllocation,
+    intent: OwnerEndIntent,
+  ) {
+    await consumeOwnerEnd(item, intent.token);
+    await acknowledgeUnarchive(item, intent.token.unarchiveSequence);
+    await api.storage.kv.delete(OPEN_DISPOSABLE_KEY + item.id);
+    await api.storage.kv.delete(OWNER_END_INTENT_KEY + item.id);
+
+    return item;
+  }
+
+  function revokeGrant(item: ManagedAllocation, signal?: AbortSignal) {
+    active(signal);
+    freshNativeGrants.delete(item.id);
+
+    return worker.call(
+      "managedOwnerDecision",
+      {
+        ...exact(item),
+        actorThreadId: item.ownerThreadId,
+        decision: { action: "owner-unarchived" },
+      },
+      { hostId: item.hostId, signal },
+    );
+  }
+
+  async function recoverOwnerEnd(
+    item: ManagedAllocation,
+    intent: OwnerEndIntent,
+    signal?: AbortSignal,
+  ): Promise<ManagedAllocation> {
+    const message = await admission(item, signal, intent.token);
+
+    if (message !== null) return held(item, message);
+
+    const observed = await read(item.hostId, item.id, signal);
+
+    if (observed.hold !== null) return observed;
+
+    if (ownerEndApplied(observed, intent))
+      return settleOwnerEnd(observed, intent);
+
+    if (
+      !matchesOwnerEndIntent(observed, intent) ||
+      observed.revision !== intent.revision ||
+      observed.grant !== null
+    ) {
+      const current =
+        observed.grant?.kind === "owner-ended"
+          ? await revokeGrant(observed, signal)
+          : observed;
+
+      await consumeOwnerEnd(current, intent.token);
+      await api.storage.kv.delete(OWNER_END_INTENT_KEY + current.id);
+
+      return held(
+        current,
+        "The allocation changed while its owner-end decision was pending. A fresh native release or a new authoritative owner end is required.",
+      );
+    }
+
+    return grantOwnerEnd(observed, intent, signal);
+  }
+
+  async function grantOwnerEnd(
+    item: ManagedAllocation,
+    intent: OwnerEndIntent,
+    signal?: AbortSignal,
+  ): Promise<ManagedAllocation> {
+    active(signal);
+
+    if (
+      pendingUnarchives.has(item.ownerThreadId) ||
+      pendingOwnerDecisions.has(`${item.ownerThreadId}/${item.id}`)
+    )
+      return held(item, "The native owner is revising its cleanup decision.");
+
+    const granted = await worker.call(
+      "managedOwnerDecision",
+      {
+        ...exact(item),
+        actorThreadId: item.ownerThreadId,
+        decision: { action: "owner-ended" },
+      },
+      { hostId: item.hostId, signal },
+    );
+
+    if (!ownerEndApplied(granted, intent))
+      throw new Error("The host did not confirm the exact owner-end decision.");
+
+    return settleOwnerEnd(granted, intent);
+  }
+
   async function advance(item: ManagedAllocation, signal?: AbortSignal) {
     if (item.phase === "removed") return item;
     const owner = await settlement(item.ownerThreadId, signal);
@@ -621,7 +783,7 @@ export function createManagedService(
       owner.thread === null ? owner.end : currentEnd(owner.thread, proof);
 
     const stored = await api.storage.kv.get(CONSUMED_END_KEY + item.id);
-    const consumed = stored == null ? null : endTokenSchema.parse(stored);
+    let consumed = stored == null ? null : endTokenSchema.parse(stored);
 
     const sameOwner =
       owner.thread !== null &&
@@ -629,6 +791,36 @@ export function createManagedService(
       owner.thread.projectId === item.projectId &&
       "host" in owner.thread &&
       owner.thread.host?.id === item.hostId;
+
+    const intent = ownerEndIntentSchema
+      .nullish()
+      .parse(await api.storage.kv.get(OWNER_END_INTENT_KEY + item.id));
+
+    if (intent != null) {
+      if (token === null && owner.thread === null)
+        return held(
+          item,
+          owner.message ?? "The authoritative owner end is unavailable.",
+        );
+
+      if (
+        token !== null &&
+        sameEnd(token, intent.token) &&
+        (owner.thread === null || sameOwner) &&
+        ownerBinding(item) === intent.ownerBinding &&
+        (consumed === null || !newerEnd(consumed, token))
+      )
+        return recoverOwnerEnd(item, intent, signal);
+
+      if (item.grant?.kind === "owner-ended")
+        item = await revokeGrant(item, signal);
+
+      await consumeOwnerEnd(item, intent.token);
+      await api.storage.kv.delete(OWNER_END_INTENT_KEY + item.id);
+
+      if (consumed === null || newerEnd(intent.token, consumed))
+        consumed = intent.token;
+    }
 
     let unproven = false;
 
@@ -654,13 +846,7 @@ export function createManagedService(
     if (
       item.grant !== null &&
       !freshlyAccepted(item) &&
-      !(
-        token !== null &&
-        consumed !== null &&
-        token.kind === consumed.kind &&
-        token.at === consumed.at &&
-        token.unarchiveSequence === consumed.unarchiveSequence
-      )
+      !(token !== null && consumed !== null && sameEnd(token, consumed))
     ) {
       freshNativeGrants.delete(item.id);
 
@@ -764,43 +950,40 @@ export function createManagedService(
         }
       }
 
-      const message = await admission(item, signal);
+      const message = await admission(item, signal, token);
 
       if (message !== null) return held(item, message);
       const observed = await read(item.hostId, item.id, signal);
 
       if (observed.hold !== null) return observed;
 
-      active(signal);
-      await api.storage.kv.set(CONSUMED_END_KEY + item.id, token);
-
-      if (firstEndAfterRevocation)
-        await api.storage.kv.delete(OPEN_DISPOSABLE_KEY + item.id);
-
       if (
         firstEndAfterRevocation &&
         openBinding(observed) !== openBinding(item)
-      )
+      ) {
+        await consumeOwnerEnd(observed, token);
+        await api.storage.kv.delete(OPEN_DISPOSABLE_KEY + item.id);
+
         return held(
           observed,
           "The allocation changed since its owner was open. A fresh native release or a new authoritative owner end is required.",
         );
+      }
+
+      if (observed.snapshot === null || observed.grant !== null)
+        return held(observed, "No unchanged release snapshot is available.");
+
+      const prepared: OwnerEndIntent = {
+        token,
+        ownerBinding: ownerBinding(observed),
+        revision: observed.revision,
+        snapshotDigest: observed.snapshot.digest,
+      };
 
       active(signal);
+      await api.storage.kv.set(OWNER_END_INTENT_KEY + observed.id, prepared);
 
-      const granted = await worker.call(
-        "managedOwnerDecision",
-        {
-          ...exact(observed),
-          actorThreadId: item.ownerThreadId,
-          decision: { action: "owner-ended" },
-        },
-        { hostId: item.hostId, signal },
-      );
-
-      await acknowledgeUnarchive(granted, sequence);
-
-      return granted;
+      return grantOwnerEnd(observed, prepared, signal);
     }
 
     return item;
@@ -856,6 +1039,8 @@ export function createManagedService(
       item = await advance(item, signal);
 
       if (action !== "restore") {
+        if (item.hold?.code === "coordinator-hold") return item;
+
         const message = await admission(item, signal);
 
         if (message !== null) return held(item, message);
@@ -1405,12 +1590,16 @@ export function createManagedService(
         MANAGED_HOLDING_MS <=
         passAt;
 
-    const released = rotation.slice(1).filter((item) => item.grant !== null);
+    const expiryPriority = rotation
+      .filter((item) => item.hold === null && dueForExpiry(item))
+      .slice(0, 8);
 
-    const priority = new Set(
-      [
-        ...released.filter((item) => item.hold === null && dueForExpiry(item)),
-        ...released.filter((item) => {
+    const admissionPriority = new Set(
+      rotation
+        .slice(1)
+        .filter((item) => {
+          if (item.grant === null || dueForExpiry(item)) return false;
+
           if (
             item.phase === "approved" &&
             state.policy.budgetScope === "machine"
@@ -1425,16 +1614,19 @@ export function createManagedService(
               state.policy.mode === "owner-approved") ||
               item.phase === "approved")
           );
-        }),
-      ].slice(0, 8),
+        })
+        .slice(0, 8 - expiryPriority.length),
     );
 
+    const priority = new Set([...expiryPriority, ...admissionPriority]);
     const selected = rotation.filter((item) => !priority.has(item));
-    selected.splice(1, 0, ...priority);
+    selected.splice(1, 0, ...admissionPriority);
+    selected.unshift(...expiryPriority);
     selected.length = Math.min(selected.length, LIMIT);
 
     const results = new Map<string, ManagedAllocation>();
     let lastKey: string | null = null;
+    let lastRotationKey: string | null = null;
 
     for (const initial of selected) {
       active(callerSignal);
@@ -1449,12 +1641,10 @@ export function createManagedService(
       }
 
       if (lastKey !== null && performance.now() >= startUntil) break;
-      lastKey = `${initial.hostId}/${initial.id}`;
+      const key = `${initial.hostId}/${initial.id}`;
 
-      if (priority.has(initial)) {
-        const first = rotation[0]!;
-        lastKey = `${first.hostId}/${first.id}`;
-      }
+      if (!priority.has(initial)) lastRotationKey = key;
+      lastKey = lastRotationKey ?? key;
 
       let item =
         initial.hold?.code === "coordinator-hold"
@@ -1485,6 +1675,11 @@ export function createManagedService(
 
         if (message !== null) {
           results.set(item.id, held(item, message));
+          continue;
+        }
+
+        if (item.hold?.code === "coordinator-hold") {
+          results.set(item.id, item);
           continue;
         }
 

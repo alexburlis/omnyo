@@ -22,12 +22,14 @@ import {
   sql,
 } from "drizzle-orm";
 import {
+  type DbConnection,
   nativeWriterHeld,
   getLatestCompletedThreadContextClearSequence,
   getLatestThreadSequence,
   createQueuedThreadMessageInTransaction,
   deleteThread,
   deletedThreadNativeSessions,
+  settleNativeCleanupHolds,
   purgeThreadHistoryChunk,
   environments,
   events,
@@ -1636,6 +1638,12 @@ export function settleThreadStorageDeleteCommandResult(
     );
   }
 
+  settleNativeCleanupHolds(args.deps.db, {
+    threadId: args.command.threadId,
+    hostId: args.execution.hostId,
+    requested,
+    result: cleanup,
+  });
   markThreadStorageDeleted(args.deps.db, {
     threadId: args.command.threadId,
   });
@@ -1666,6 +1674,37 @@ function isThreadStorageRetentionRefusal(error: unknown): boolean {
     error.body.code === "command_failed" &&
     error.body.message === THREAD_STORAGE_RETENTION_RECEIPT_MESSAGE
   );
+}
+
+export function prunePendingDeletedContent(db: DbConnection, threadId: string) {
+  if (threadStorageDeletionWaits.get(threadId)?.kind !== "host") return false;
+
+  const pending = db.get(sql`SELECT 1 WHERE
+    EXISTS (SELECT 1 FROM events WHERE thread_id=${threadId} AND type!='thread/identity')
+    OR EXISTS (SELECT 1 FROM thread_search_segments WHERE thread_id=${threadId})`);
+
+  if (!pending) return false;
+
+  return db.transaction((tx) => {
+    const row = getThread(tx, threadId);
+
+    if (
+      !row ||
+      row.deletedAt === null ||
+      row.storageDeletedAt !== null ||
+      (row.status !== "idle" && row.status !== "error") ||
+      storageDeletionHeld(tx, threadId) ||
+      providerEnvironmentHasPendingWork(tx, threadId)
+    )
+      return false;
+    purgeThreadHistoryChunk(tx, {
+      threadId,
+      limit: DELETED_THREAD_HISTORY_CHUNK_ROWS,
+      preserveIdentities: true,
+    });
+
+    return true;
+  });
 }
 
 export function requestThreadStorageDeletion(

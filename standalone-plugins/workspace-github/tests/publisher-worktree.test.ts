@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { expect, it } from "vitest";
 import {
   childEnvironment,
+  cleanupWorktree,
   exportChange,
   inspectEditSource,
   placeEditCheckout,
@@ -202,6 +203,59 @@ it("checks the placement receipt at the exact PR head without running setup or c
     await writeFile(join(path, "log"), "retained");
     await expect(prepareInvestigationHead(request)).rejects.toThrow("local changes");
     expect(await readFile(join(path, "log"), "utf8")).toBe("retained");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it("retires an idle clean checkout without deleting its branch and verifies retries", async () => {
+  const root = await mkdtemp(join(tmpdir(), "github-cleanup-test-"));
+  const source = join(root, "source");
+  const path = join(root, "worktree");
+  const branch = "github/auto-fixture";
+
+  const git = (...args: string[]) =>
+    execFileSync("git", safeGitArgs(args), {
+      cwd: source,
+      env: {
+        ...childEnvironment(),
+        GIT_AUTHOR_NAME: "Fixture",
+        GIT_COMMITTER_NAME: "Fixture",
+        GIT_AUTHOR_EMAIL: "fixture@example.invalid",
+        GIT_COMMITTER_EMAIL: "fixture@example.invalid",
+      },
+      encoding: "utf8",
+      stdio: "pipe",
+    }).trim();
+
+  try {
+    await mkdir(source);
+    git("init", "--initial-branch=main");
+    await writeFile(join(source, ".gitignore"), "keeper.txt\n");
+    git("add", ".gitignore");
+    git("commit", "-m", "baseline");
+    const baseSha = git("rev-parse", "HEAD");
+    git("worktree", "add", "-b", branch, path);
+    const input = { sourcePath: source, path, branch, baseSha, protectedPaths: [] };
+
+    await writeFile(join(path, "keeper.txt"), "preserve this\n");
+    await expect(cleanupWorktree(input)).rejects.toThrow("uncommitted, untracked or ignored");
+    expect(await readFile(join(path, "keeper.txt"), "utf8")).toBe("preserve this\n");
+    await rm(join(path, "keeper.txt"));
+    await expect(cleanupWorktree({ ...input, protectedPaths: [path] })).rejects.toThrow("lease");
+    expect(git("rev-parse", "refs/heads/" + branch)).toBe(baseSha);
+    await expect(cleanupWorktree(input)).resolves.toEqual({ removed: true, preservedSha: baseSha });
+    await expect(stat(path)).rejects.toMatchObject({ code: "ENOENT" });
+    expect(git("worktree", "list", "--porcelain")).not.toContain(
+      (await realpath(root)) + "/worktree",
+    );
+    expect(git("rev-parse", "refs/heads/" + branch)).toBe(baseSha);
+    await expect(cleanupWorktree(input)).resolves.toEqual({ removed: true, preservedSha: baseSha });
+
+    git("worktree", "add", path, branch);
+    await rm(path, { recursive: true });
+    await expect(cleanupWorktree(input)).rejects.toThrow("registration");
+    expect(git("rev-parse", "refs/heads/" + branch)).toBe(baseSha);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

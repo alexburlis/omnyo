@@ -1,8 +1,8 @@
 import { realpath, lstat, mkdtemp, writeFile, rm, readdir, readFile } from "node:fs/promises";
-import { join, resolve, basename } from "node:path";
+import { join, resolve, basename, dirname, relative, isAbsolute, sep } from "node:path";
 import { tmpdir } from "node:os";
 import { z } from "zod";
-import { experimental_killProcessesWithCwdUnder } from "@omnyo/plugin-sdk/host";
+import { experimental_inspectDirectoryProcesses } from "@omnyo/plugin-sdk/host";
 import { publicationSchema, type Route, type Verification } from "../contract";
 import { sha as shaSchema } from "./contract-fields";
 import { execute } from "./host-execution";
@@ -859,85 +859,161 @@ export class GitHost {
     sourcePath: string,
     path: string,
     branch: string,
-    forceDiscard = false,
+    baseSha: string,
+    protectedPaths: readonly string[] = [],
   ) {
-    const exists = await lstat(path).then(
-      () => true,
-      () => false,
-    );
-
-    if (!exists) return { removed: true as const, preservedSha: null };
-
-    const sourceCommon = await realpath(
-      resolve(sourcePath, await this.git(sourcePath, "rev-parse", "--git-common-dir")),
-    );
-
-    const worktreeCommon = await realpath(
-      resolve(path, await this.git(path, "rev-parse", "--git-common-dir")),
-    );
-
-    if (
-      sourceCommon !== worktreeCommon ||
-      (await this.git(path, "branch", "--show-current")) !== branch
-    )
-      throw new Error("Worktree ownership differs");
-
-    let preservedSha: string | null = null;
-
-    if (!forceDiscard) {
-      if (await this.git(path, "status", "--porcelain", "--untracked-files=all"))
-        throw new Error("Worktree contains uncommitted or untracked content");
-
-      const head = await this.git(path, "rev-parse", "HEAD");
-      const retained = await this.git(sourcePath, "rev-parse", "--verify", "refs/heads/" + branch);
-
-      if (retained !== head) throw new Error("Unique source has not been preserved and recorded");
-      preservedSha = head;
-    }
-
-    await experimental_killProcessesWithCwdUnder({ directories: [path] });
-    await this.git(sourcePath, "worktree", "remove", "--force", path);
-
-    if (
-      await lstat(path).then(
-        () => true,
-        () => false,
-      )
-    )
-      throw new Error("Worktree cleanup was not confirmed");
-
-    return { removed: true as const, preservedSha };
+    return this.retireWorktree(sourcePath, path, branch, shaSchema.parse(baseSha), protectedPaths);
   }
 
   async removeWorktree(sourcePath: string, path: string, branch: string) {
-    const exists = await lstat(path).then(
-      () => true,
-      () => false,
-    );
+    return this.retireWorktree(sourcePath, path, branch, null);
+  }
 
-    if (!exists) return { removed: true as const, preservedSha: null };
+  private async retireWorktree(
+    sourcePath: string,
+    path: string,
+    branch: string,
+    baseSha: string | null,
+    protectedPaths: readonly string[] = [],
+  ) {
+    const source = await realpath(sourcePath);
+    const target = join(await realpath(dirname(path)), basename(path));
 
-    if ((await this.git(path, "branch", "--show-current")) !== branch)
-      throw new Error("Worktree branch changed");
+    if (source === target || resolve(path) !== path)
+      throw new Error("Cannot verify the worktree cleanup path");
 
-    if (
-      await this.git(path, "status", "--porcelain", "--untracked-files=all", "--ignored=matching")
-    )
-      throw new Error("Worktree contains uncommitted, untracked or ignored content");
-    const head = await this.git(path, "rev-parse", "HEAD");
-    const retained = await this.git(sourcePath, "rev-parse", "--verify", "refs/heads/" + branch);
+    const isWithinTarget = (path: string) => {
+      const suffix = relative(target, path);
 
-    if (retained !== head) throw new Error("Unique source has not been preserved and recorded");
-    await experimental_killProcessesWithCwdUnder({ directories: [path] });
-    await this.git(sourcePath, "worktree", "remove", path);
+      return (
+        suffix === "" || (suffix !== ".." && !suffix.startsWith(".." + sep) && !isAbsolute(suffix))
+      );
+    };
 
-    if (
-      await lstat(path).then(
-        () => true,
-        () => false,
+    for (const workspace of protectedPaths) {
+      this.signal?.throwIfAborted();
+
+      if (!isAbsolute(workspace)) throw new Error("A workspace lease path is not absolute");
+
+      if (isWithinTarget(workspace))
+        throw new Error("An Omnyo environment still uses this checkout");
+
+      try {
+        if (isWithinTarget(await realpath(workspace)))
+          throw new Error("An Omnyo environment or chat still uses this checkout");
+      } catch (error) {
+        if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
+      }
+    }
+
+    // ENOTDIR, EACCES and all other failures are evidence of uncertainty.
+    const statTarget = async () => {
+      try {
+        return await lstat(target);
+      } catch (error) {
+        if (error instanceof Error && "code" in error && error.code === "ENOENT") return null;
+        throw error;
+      }
+    };
+
+    const sourceBranch = "refs/heads/" + branch;
+    const branchHead = () => this.git(source, "rev-parse", "--verify", sourceBranch);
+
+    const registered = async () =>
+      (await this.git(source, "worktree", "list", "--porcelain", "-z"))
+        .split("\0\0")
+        .map((record) => record.split("\0"))
+        .filter((record) => record[0] === "worktree " + target);
+
+    const initial = await statTarget();
+
+    if (initial === null) {
+      if ((await registered()).length > 0)
+        throw new Error("The absent checkout still has a Git registration");
+
+      if (baseSha === null) return { removed: true as const, preservedSha: null };
+      const retained = shaSchema.parse(await branchHead());
+      await this.git(source, "merge-base", "--is-ancestor", baseSha, retained);
+
+      return { removed: true as const, preservedSha: retained };
+    }
+
+    if (!initial.isDirectory() || (await realpath(target)) !== target)
+      throw new Error("The worktree path is not a canonical directory");
+
+    const inspect = async () => {
+      if ((await this.git(target, "symbolic-ref", "-q", "HEAD")) !== sourceBranch)
+        throw new Error("Worktree branch changed");
+      const head = shaSchema.parse(await this.git(target, "rev-parse", "HEAD"));
+
+      if ((await branchHead()) !== head)
+        throw new Error("Unique source has not been preserved and recorded");
+
+      const [registration] = await registered();
+
+      const common = (cwd: string) =>
+        this.git(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir");
+
+      if (
+        !registration ||
+        (await realpath(await common(target))) !== (await realpath(await common(source))) ||
+        (await realpath(await this.git(target, "rev-parse", "--show-toplevel"))) !== target ||
+        !registration.includes("branch " + sourceBranch) ||
+        !registration.includes("HEAD " + head) ||
+        registration.some((field) => /^(?:locked|prunable)(?: |$)/u.test(field)) ||
+        !(await lstat(join(target, ".git"))).isFile()
       )
+        throw new Error("The exact unlocked linked checkout could not be verified");
+
+      if (baseSha !== null) await this.git(source, "merge-base", "--is-ancestor", baseSha, head);
+
+      if (
+        (await this.git(
+          target,
+          "--no-optional-locks",
+          "-c",
+          "core.fsmonitor=false",
+          "status",
+          "--porcelain",
+          "--untracked-files=all",
+          "--ignored=matching",
+          "--ignore-submodules=none",
+        )) ||
+        /(?:^|\n)160000 /u.test(await this.git(target, "ls-files", "--stage"))
+      )
+        throw new Error(
+          "Worktree contains uncommitted, untracked or ignored content, or a submodule",
+        );
+
+      return head;
+    };
+
+    const head = await inspect();
+    const consumers = await experimental_inspectDirectoryProcesses(target, this.signal);
+
+    if (consumers.kind !== "idle")
+      throw new Error("Could not verify an idle worktree process state: " + consumers.message);
+
+    const current = await statTarget();
+
+    if (
+      !current ||
+      current.dev !== initial.dev ||
+      current.ino !== initial.ino ||
+      (await realpath(dirname(path))) !== dirname(target) ||
+      (await inspect()) !== head
     )
-      throw new Error("Worktree cleanup was not confirmed");
+      throw new Error("The worktree changed during cleanup inspection");
+
+    this.signal?.throwIfAborted();
+    await this.git(source, "worktree", "remove", "--", target);
+
+    if (
+      (await statTarget()) !== null ||
+      (await registered()).length > 0 ||
+      (await branchHead()) !== head
+    )
+      throw new Error("Worktree cleanup and branch preservation were not confirmed");
 
     return { removed: true as const, preservedSha: head };
   }

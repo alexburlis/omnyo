@@ -234,7 +234,11 @@ function rewindProtectedSubmissions(db: DbConnection): void {
 }
 
 export function rewindRepositoryMembers(db: DbConnection): void {
-  dropTables(db, ["environment_repo_members", "project_repo_members"]);
+  dropTables(db, [
+    "native_cleanup_holds",
+    "environment_repo_members",
+    "project_repo_members",
+  ]);
 }
 
 export function dropBotInvestigationReceipts(db: DbConnection): void {

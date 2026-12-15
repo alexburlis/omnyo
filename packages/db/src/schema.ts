@@ -1344,6 +1344,32 @@ export const botReservations = sqliteTable(
   ],
 );
 
+export const nativeCleanupHolds = sqliteTable(
+  "native_cleanup_holds",
+  {
+    threadId: text("thread_id").notNull(),
+    ownerUserId: text("owner_user_id").notNull(),
+    hostId: text("host_id").notNull(),
+    providerId: text("provider_id").notNull(),
+    sessionId: text("session_id").notNull(),
+    profileId: text("profile_id"),
+    reason: text("reason", {
+      enum: [
+        "pending",
+        "unsupported-provider",
+        "unverified-location",
+        "not-exclusive",
+        "preserved",
+        "unconfirmed",
+      ],
+    }).notNull(),
+    deletedAt: integer("deleted_at").notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.threadId, t.hostId, t.providerId, t.sessionId] }),
+  ],
+);
+
 export const protectedNativeSessions = sqliteTable(
   "protected_native_sessions",
   {
