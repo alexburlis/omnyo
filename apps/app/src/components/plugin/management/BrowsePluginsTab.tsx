@@ -1,6 +1,6 @@
 import type { PluginCatalogSearchEntry } from "@/hooks/queries/plugin-catalog-queries";
 import { usePluginCollectionParams } from "./usePluginCollectionParams";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { Icon } from "@omnyo/shared-ui/icon";
@@ -24,7 +24,11 @@ import { TOOLS_PAGE_BAND_CLASSES } from "@/components/tools/tools-navigation";
 import { getPluginsRoutePath } from "@/lib/route-paths";
 import { usePluginCatalogSearch } from "@/hooks/queries/plugin-catalog-queries";
 import type { AddPluginInitial } from "./AddPluginDialog";
-import { PluginCatalogCard, PluginCatalogGrid } from "./PluginCatalogCard";
+import {
+  PluginCatalogCard,
+  PluginCatalogGrid,
+  useCatalogCardData,
+} from "./PluginCatalogCard";
 import { PluginCollectionToolbar } from "./PluginBrowseControls";
 import { PluginCreateButton } from "../PluginCreateButton";
 import { PLUGINS_BROWSE_DESCRIPTION } from "../plugins-collection-copy";
@@ -39,15 +43,14 @@ import { PluginCategoryIcon } from "./plugin-ui";
 
 const SHELF_ENTRY_LIMIT = 6;
 
+const INITIAL_SHELF_COUNT = 3;
+
 export function BrowsePluginsTab({
   onInstall,
   onUninstall,
   onOpenPlugin,
   onInstallFromSource,
-}: {
-  onInstall: (initial: AddPluginInitial) => void;
-  onUninstall?: (entry: PluginCatalogSearchEntry) => void;
-  onOpenPlugin: (pluginId: string, trigger: HTMLButtonElement) => void;
+}: ShelfActions & {
   onInstallFromSource: () => void;
 }) {
   const isCompact = useIsCompactViewport();
@@ -338,21 +341,13 @@ export function BrowsePluginsTab({
               />
             )}
             {shelves.length > 0 ? (
-              <div
-                className="space-y-8"
-                data-testid="plugin-browse-shelves"
+              <BrowseShelves
                 hidden={trimmedQuery !== ""}
-              >
-                {shelves.map((shelf) => (
-                  <BrowseShelf
-                    key={shelf.key}
-                    shelf={shelf}
-                    onInstall={onInstall}
-                    onUninstall={onUninstall}
-                    onOpenPlugin={onOpenPlugin}
-                  />
-                ))}
-              </div>
+                shelves={shelves}
+                onInstall={onInstall}
+                onUninstall={onUninstall}
+                onOpenPlugin={onOpenPlugin}
+              />
             ) : null}
           </section>
         )}
@@ -361,16 +356,72 @@ export function BrowsePluginsTab({
   );
 }
 
-function BrowseShelf({
+interface ShelfActions {
+  onInstall: (initial: AddPluginInitial) => void;
+  onUninstall?: (entry: PluginCatalogSearchEntry) => void;
+  onOpenPlugin: (pluginId: string, trigger: HTMLButtonElement) => void;
+}
+
+function BrowseShelves({
+  shelves,
+  hidden,
+  ...actions
+}: ShelfActions & {
+  shelves: PluginBrowseShelf[];
+  hidden: boolean;
+}) {
+  const [showAllShelves, setShowAllShelves] = useState(false);
+  const deferShelves = !showAllShelves && shelves.length > INITIAL_SHELF_COUNT;
+
+  useEffect(() => {
+    if (!deferShelves) return;
+
+    const frame = requestAnimationFrame(() => {
+      setShowAllShelves(true);
+    });
+
+    return () => cancelAnimationFrame(frame);
+  }, [deferShelves]);
+
+  const visibleShelves = deferShelves
+    ? shelves.slice(0, INITIAL_SHELF_COUNT)
+    : shelves;
+
+  const cardData = useCatalogCardData(
+    visibleShelves.some((shelf) =>
+      shelf.entries
+        .slice(0, SHELF_ENTRY_LIMIT)
+        .some((entry) => entry.installed),
+    ),
+  );
+
+  return (
+    <div
+      className="space-y-8"
+      data-testid="plugin-browse-shelves"
+      hidden={hidden}
+    >
+      {visibleShelves.map((shelf) => (
+        <BrowseShelf
+          key={shelf.key}
+          shelf={shelf}
+          cardData={cardData}
+          {...actions}
+        />
+      ))}
+    </div>
+  );
+}
+
+const BrowseShelf = memo(function BrowseShelf({
+  cardData,
   shelf,
   onInstall,
   onUninstall,
   onOpenPlugin,
-}: {
+}: ShelfActions & {
+  cardData: ReturnType<typeof useCatalogCardData>;
   shelf: PluginBrowseShelf;
-  onInstall: (initial: AddPluginInitial) => void;
-  onUninstall?: (entry: PluginCatalogSearchEntry) => void;
-  onOpenPlugin: (pluginId: string, trigger: HTMLButtonElement) => void;
 }) {
   const [searchParams] = useSearchParams();
   const shelfParams = new URLSearchParams(searchParams);
@@ -424,6 +475,7 @@ function BrowseShelf({
         >
           {visible.map((entry) => (
             <PluginCatalogCard
+              {...cardData(entry)}
               key={`${entry.marketplace}/${entry.entryId}`}
               entry={entry}
               onInstall={onInstall}
@@ -435,4 +487,4 @@ function BrowseShelf({
       </div>
     </ResourceSourceShelf>
   );
-}
+});

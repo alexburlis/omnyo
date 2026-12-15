@@ -1,6 +1,7 @@
 import { isPrivateBotThread } from "@omnyo/db";
 import { getLatestSessionForHost } from "@omnyo/db";
 import { ApiError } from "../../errors.js";
+import { assertHostAllowedForActiveCaller } from "../hosts/caller-host-scope.js";
 import { joinHostPathSegments } from "../lib/host-path.js";
 import type { WorkSessionDeps } from "../../types.js";
 import {
@@ -76,6 +77,7 @@ export async function requireThreadStorageTarget(
   ownerUserId?: string,
 ): Promise<ThreadStorageTarget> {
   const hostId = requireThreadEnvironmentHostId(deps, threadId, ownerUserId);
+  assertHostAllowedForActiveCaller(hostId, "access thread storage");
 
   return {
     hostId,

@@ -110,21 +110,25 @@ export function useThreadInitialLoadRevealed() {
 export function AfterThreadReadPaint({
   children,
   fallback,
+  preload,
 }: {
   children: ReactNode;
   fallback: ReactNode;
+  preload: () => void;
 }) {
   const revealed = useThreadInitialLoadRevealed();
   const [painted, setPainted] = useState(false);
   useEffect(() => {
     if (!revealed || painted) return;
 
+    preload();
+
     let frame = requestAnimationFrame(() => {
       frame = requestAnimationFrame(() => setPainted(true));
     });
 
     return () => cancelAnimationFrame(frame);
-  }, [painted, revealed]);
+  }, [painted, preload, revealed]);
 
   return painted ? children : fallback;
 }

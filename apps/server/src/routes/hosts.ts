@@ -41,6 +41,7 @@ import { COMMAND_TIMEOUT_MS } from "../constants.js";
 import { ApiError } from "../errors.js";
 import { audienceForHost } from "../ws/audience.js";
 import {
+  assertHostAllowedForCaller,
   assertNotMachineGate,
   canManageMachines,
   getRequestPrincipal,
@@ -566,6 +567,7 @@ export function registerHostRoutes(
   get(routes.housekeeping, async (context) => {
     const ownerUserId = getRequestPrincipal(context).userId;
     const hostId = context.req.param("id");
+    assertHostAllowedForCaller(context, hostId, "inspect host housekeeping");
     assertUsableHostId(deps, { hostId, ownerUserId });
 
     const result = await callHostRetryableOnlineRpc(deps, {
@@ -580,6 +582,7 @@ export function registerHostRoutes(
   get(routes.discoveredRepos, async (context) => {
     const ownerUserId = getRequestPrincipal(context).userId;
     const hostId = context.req.param("id");
+    assertHostAllowedForCaller(context, hostId, "discover repositories");
     assertUsableHostId(deps, { hostId, ownerUserId });
 
     const result = await callHostRetryableOnlineRpc(deps, {
@@ -614,6 +617,7 @@ export function registerHostRoutes(
   get(routes.directory, async (context, query) => {
     const ownerUserId = getRequestPrincipal(context).userId;
     const hostId = context.req.param("id");
+    assertHostAllowedForCaller(context, hostId, "browse directories");
     assertUsableHostId(deps, { hostId, ownerUserId });
 
     const result = await callHostRetryableOnlineRpc(deps, {
@@ -631,6 +635,7 @@ export function registerHostRoutes(
   get(routes.cloneDefaultPath, async (context, query) => {
     const ownerUserId = getRequestPrincipal(context).userId;
     const hostId = context.req.param("id");
+    assertHostAllowedForCaller(context, hostId, "resolve clone paths");
     assertUsableHostId(deps, { hostId, ownerUserId });
 
     const project = requirePublicStandardProject(
@@ -654,6 +659,7 @@ export function registerHostRoutes(
   post(routes.pathsExist, async (context, payload) => {
     const ownerUserId = getRequestPrincipal(context).userId;
     const hostId = context.req.param("id");
+    assertHostAllowedForCaller(context, hostId, "check host paths");
     assertUsableHostId(deps, { hostId, ownerUserId });
 
     const result = await callHostRetryableOnlineRpc(deps, {
@@ -671,6 +677,7 @@ export function registerHostRoutes(
   get(routes.rtkStatus, async (context) => {
     const ownerUserId = getRequestPrincipal(context).userId;
     const hostId = context.req.param("id");
+    assertHostAllowedForCaller(context, hostId, "inspect host tools");
     assertUsableHostId(deps, { hostId, ownerUserId });
 
     const result = await callHostRetryableOnlineRpc(deps, {
@@ -685,6 +692,7 @@ export function registerHostRoutes(
   get(routes.macosPermissions, async (context) => {
     const ownerUserId = getRequestPrincipal(context).userId;
     const hostId = context.req.param("id");
+    assertHostAllowedForCaller(context, hostId, "inspect macOS permissions");
     assertUsableHostId(deps, { hostId, ownerUserId });
 
     const result = await callHostRetryableOnlineRpc(deps, {
@@ -786,6 +794,11 @@ export function registerHostRoutes(
     requireOwnerRole(context, "dismiss macOS permission alert");
     const ownerUserId = getRequestPrincipal(context).userId;
     const hostId = context.req.param("id");
+    assertHostAllowedForCaller(
+      context,
+      hostId,
+      "dismiss macOS permission alerts",
+    );
     assertUsableHostId(deps, { hostId, ownerUserId });
 
     const dismissed = dismissCaughtMacosPermission(deps, {
@@ -799,6 +812,7 @@ export function registerHostRoutes(
   get(routes.macosSpotlight, async (context, query) => {
     const ownerUserId = getRequestPrincipal(context).userId;
     const hostId = context.req.param("id");
+    assertHostAllowedForCaller(context, hostId, "inspect macOS Spotlight");
     assertUsableHostId(deps, { hostId, ownerUserId });
 
     const result = await callHostRetryableOnlineRpc(deps, {
@@ -872,6 +886,11 @@ export function registerHostRoutes(
   post(routes.pickFolder, async (context, payload) => {
     const ownerUserId = getRequestPrincipal(context).userId;
     const hostId = context.req.param("id");
+    assertHostAllowedForCaller(
+      context,
+      hostId,
+      "open the native folder picker",
+    );
     assertUsableHostId(deps, { hostId, ownerUserId });
 
     if (payload.clientHostId !== hostId) {
@@ -896,6 +915,7 @@ export function registerHostRoutes(
   get(routes.providerCliStatus, async (context) => {
     const ownerUserId = getRequestPrincipal(context).userId;
     const hostId = context.req.param("id");
+    assertHostAllowedForCaller(context, hostId, "inspect provider CLIs");
     assertUsableHostId(deps, { hostId, ownerUserId });
     const failed = hasProviderCliStartupFailure(deps.db, hostId);
 
@@ -923,6 +943,7 @@ export function registerHostRoutes(
   get(routes.detectProviderClis, async (context) => {
     const ownerUserId = getRequestPrincipal(context).userId;
     const hostId = context.req.param("id");
+    assertHostAllowedForCaller(context, hostId, "detect provider CLIs");
     assertUsableHostId(deps, { hostId, ownerUserId });
 
     const configuration = resolveOnboardingAcpDetection(
@@ -956,6 +977,7 @@ export function registerHostRoutes(
   post(routes.providerCliInstall, async (context, payload) => {
     const ownerUserId = getRequestPrincipal(context).userId;
     const hostId = context.req.param("id");
+    assertHostAllowedForCaller(context, hostId, "install provider CLIs");
     assertUsableHostId(deps, { hostId, ownerUserId });
     await deps.providerRegistry.whenProviderRegistered(payload.provider);
     const registration = deps.providerRegistry.get(payload.provider);

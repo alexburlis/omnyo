@@ -31,6 +31,7 @@ export interface ServerRuntimeConfig {
   appVersion: string;
   builtinSkillsRootPath: string;
   customModels: CustomProviderModel[];
+  crossHostAllowedCallerHosts?: string[];
   dataDir: string;
   featureFlags: FeatureFlags;
   hostDaemonPort: number;

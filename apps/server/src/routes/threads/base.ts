@@ -46,6 +46,7 @@ import {
   type ThreadListEntry,
 } from "@omnyo/domain";
 import {
+  assertHostAllowedForCaller,
   requireOwnerRole,
   assertNotMachineOrAnonymousGate,
   assertNotMachineGate,
@@ -713,6 +714,11 @@ export function registerThreadBaseRoutes(
     );
   });
   get(routes.nativeSessions, (context, query) => {
+    assertHostAllowedForCaller(
+      context,
+      query.hostId,
+      "inspect native sessions",
+    );
     requireNonDestroyedHostWithStatus(
       deps,
       query.hostId,

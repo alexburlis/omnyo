@@ -896,7 +896,7 @@ export function AppLayout({ children }: AppLayoutProps) {
   }, [sidebarNavigationQuery.data]);
 
   const nonArchivedThreads = useNonArchivedThreads(sidebarThreads);
-  useActiveThreadPreloading(nonArchivedThreads);
+  useActiveThreadPreloading(nonArchivedThreads, location.key);
   useThreadAttentionCache();
 
   useDesktopOpenThread({
