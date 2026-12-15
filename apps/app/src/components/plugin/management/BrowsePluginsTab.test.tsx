@@ -290,6 +290,37 @@ describe("BrowsePluginsTab", () => {
     expect(onOpenPlugin).toHaveBeenCalledWith("plugin-7", last);
   });
 
+  it("keeps card focus and controls when the full installed list arrives", async () => {
+    const { queryClient } = renderBrowse({
+      entries: [{ ...MEMORY_ENTRY, installed: true }],
+      collections: [],
+    });
+
+    const card = await screen.findByRole("button", {
+      name: "Open Memory details",
+    });
+
+    const installed = screen.getByRole("button", { name: "Memory installed" });
+    expect(screen.queryByRole("switch")).toBeNull();
+    card.focus();
+
+    queryClient.setQueryData(pluginListQueryKey(true), [
+      makeInstalledPlugin({
+        id: "memory",
+        source: "builtin:memory",
+        enabled: false,
+      }),
+    ]);
+    await screen.findByRole("switch", { name: "Enable Memory" });
+    expect(document.activeElement).toBe(card);
+    expect(screen.getByRole("button", { name: "Memory installed" })).toBe(
+      installed,
+    );
+    expect(screen.getByRole("button", { name: "Open Memory details" })).toBe(
+      card,
+    );
+  });
+
   it("shares live card data across shelves and matches jobs by marketplace", async () => {
     const { queryClient } = renderBrowse({
       entries: [

@@ -10,6 +10,11 @@ import {
 } from "@omnyo/server-contract";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { request } from "@/lib/api";
+import { apiClient } from "@/lib/api-server";
+import {
+  markRouteContentPainted,
+  resetRouteContentPaintForTest,
+} from "@/lib/route-content-paint";
 import {
   MAX_CACHED_SIDEBAR_THREADS_PER_PROJECT,
   SIDEBAR_BOOTSTRAP_CACHE_KEY,
@@ -42,7 +47,9 @@ vi.mock("@/lib/api", async (importOriginal) => {
 });
 
 vi.mock("@/lib/api-server", () => ({
-  apiClient: { "sidebar-bootstrap": { $get: vi.fn(() => ({})) } },
+  apiClient: {
+    "sidebar-bootstrap": { $get: vi.fn(async () => new Response()) },
+  },
 }));
 
 vi.mock("@/hooks/useRealtimeSubscription", () => ({
@@ -81,6 +88,45 @@ afterEach(() => {
   vi.clearAllMocks();
   window.localStorage.clear();
   resetSidebarBootstrapCacheForTest();
+});
+
+describe("direct catalog startup", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    resetRouteContentPaintForTest();
+    history.replaceState(null, "", "/");
+  });
+
+  it.each(["paint", "deadline"] as const)(
+    "starts the sidebar request immediately and parses it on %s",
+    async (release) => {
+      vi.useFakeTimers();
+      history.replaceState(null, "", "/Plugins/");
+      vi.mocked(request).mockResolvedValue(BOOTSTRAP);
+      const { wrapper, queryClient } = createQueryClientTestHarness();
+      renderHook(() => useSidebarNavigation(), { wrapper });
+
+      await act(() => vi.advanceTimersByTimeAsync(0));
+      expect(apiClient["sidebar-bootstrap"].$get).toHaveBeenCalledTimes(1);
+      expect(request).not.toHaveBeenCalled();
+      await act(async () => {
+        if (release === "paint") markRouteContentPainted();
+        else await vi.advanceTimersByTimeAsync(100);
+      });
+      expect(request).toHaveBeenCalledTimes(1);
+      expect(queryClient.getQueryData(sidebarNavigationQueryKey())).toEqual(
+        BOOTSTRAP,
+      );
+    },
+  );
+
+  it("does not hold the sidebar on a chat route", async () => {
+    history.replaceState(null, "", "/threads/thr_one");
+    vi.mocked(request).mockResolvedValue(BOOTSTRAP);
+    const { wrapper } = createQueryClientTestHarness();
+    renderHook(() => useSidebarNavigation(), { wrapper });
+    expect(request).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("useSidebarNavigation", () => {

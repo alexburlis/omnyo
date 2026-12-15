@@ -12,6 +12,10 @@ import {
   readSidebarNavigation,
 } from "@/hooks/cache-owners/query-cache";
 import { apiClient } from "@/lib/api-server";
+import { abortable } from "@/lib/boot-reads";
+import { whenRouteContentPainted } from "@/lib/route-content-paint";
+import { matchPath } from "react-router-dom";
+import { PLUGINS_ROUTE_PATH } from "@omnyo/client-core/route-paths";
 import { request, requestOptions } from "@/lib/api";
 import {
   useEnvironmentListRealtimeSubscription,
@@ -31,11 +35,35 @@ function fetchSidebarNavigation(
   queryClient: QueryClient,
   signal?: AbortSignal,
 ): Promise<SidebarBootstrapResponse> {
-  return readSidebarNavigation(queryClient, () =>
-    request<SidebarBootstrapResponse>(
-      apiClient["sidebar-bootstrap"].$get(undefined, requestOptions(signal)),
-    ),
-  );
+  return readSidebarNavigation(queryClient, async () => {
+    const response = apiClient["sidebar-bootstrap"].$get(
+      undefined,
+      requestOptions(signal),
+    );
+
+    if (
+      typeof window !== "undefined" &&
+      matchPath(PLUGINS_ROUTE_PATH, window.location.pathname) !== null &&
+      (await response).ok
+    ) {
+      let timer: number | undefined;
+
+      const deadline = new Promise<void>((resolve) => {
+        timer = window.setTimeout(resolve, 100);
+      });
+
+      try {
+        await abortable(
+          Promise.race([whenRouteContentPainted(), deadline]),
+          signal ?? null,
+        );
+      } finally {
+        window.clearTimeout(timer);
+      }
+    }
+
+    return request<SidebarBootstrapResponse>(response);
+  });
 }
 
 export function useSidebarNavigation(options?: QueryOptions) {

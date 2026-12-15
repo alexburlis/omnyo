@@ -88,12 +88,17 @@ export function routeModulePreload(
           workspace,
         ).filter(isModule);
 
-        const catalogUrls = preloadUrls(
-          routeFiles([
-            routeChunk("src/views/ToolsView.tsx"),
-            routeChunk("src/components/plugin/PluginsOverview.tsx"),
-          ]),
-        );
+        const catalogUrls = [
+          ...[...staticPreloadFiles]
+            .filter((file) => !isModule(file))
+            .map((file) => `${base}${file}`),
+          ...preloadUrls(
+            routeFiles([
+              routeChunk("src/views/ToolsView.tsx"),
+              routeChunk("src/components/plugin/PluginsOverview.tsx"),
+            ]),
+          ),
+        ];
 
         const threadPaths = [
           PROJECTLESS_THREAD_DETAIL_ROUTE_PATH,
