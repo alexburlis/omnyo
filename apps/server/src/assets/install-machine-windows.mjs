@@ -2208,6 +2208,10 @@ async function controlScheduledService(
           "$settings=$task.Settings",
           "if(@($task.Triggers).Count -ne 1 -or $task.Triggers[0].CimClass.CimClassName -ne 'MSFT_TaskBootTrigger' -or !$task.Triggers[0].Enabled -or !$settings.StartWhenAvailable -or $settings.ExecutionTimeLimit -ne 'PT0S' -or $settings.RestartCount -ne 999 -or $settings.RestartInterval -ne 'PT1M' -or $settings.MultipleInstances -ne 'IgnoreNew' -or $settings.DisallowStartIfOnBatteries -or $settings.StopIfGoingOnBatteries){throw 'Windows boot or recovery settings changed'}",
           "if($env:MACHINE_SERVICE_ACTION -eq 'verify' -and $task.State -ne 'Running'){throw 'Windows boot task is not running'}",
+          "if($env:MACHINE_SERVICE_ACTION -eq 'diagnose'){" +
+            "$info=Get-ScheduledTaskInfo -InputObject $task; " +
+            "$time=$info.LastRunTime.ToUniversalTime().ToString('s',[Globalization.CultureInfo]::InvariantCulture); " +
+            "[Console]::Write(('{0}|{1}|{2}Z' -f $task.State,$info.LastTaskResult,$time)); exit 0}",
         ]
       : []),
     "if($env:MACHINE_SERVICE_ACTION -eq 'rebind'){$task.Actions[0].Arguments=$env:MACHINE_SERVICE_NEXT_ARGUMENTS; Set-ScheduledTask -TaskName $task.TaskName -TaskPath $task.TaskPath -Action $task.Actions | Out-Null}",
@@ -2222,6 +2226,7 @@ async function controlScheduledService(
     ["-NoProfile", "-NonInteractive", "-Command", script],
     {
       windowsHide: true,
+      ...(action === "diagnose" ? { timeout: 5_000 } : {}),
       env: {
         ...process.env,
         MACHINE_SERVICE_NODE: process.execPath,
@@ -2235,11 +2240,38 @@ async function controlScheduledService(
     },
   );
 
+  if (action === "diagnose") return describeTaskTimeout(stdout);
+
   if (stdout.trim() !== "true" && stdout.trim() !== "false") {
     throw new InstallError("Windows returned an invalid startup task result.");
   }
 
   return stdout.trim() === "true";
+}
+
+export function describeTaskTimeout(stdout) {
+  const result =
+    /^(Ready|Running|Queued|Disabled)\|(\d{1,10})\|(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)$/.exec(
+      stdout.trim(),
+    );
+
+  if (
+    !result ||
+    Number(result[2]) > 0xffffffff ||
+    !Number.isFinite(Date.parse(result[3]))
+  )
+    return null;
+  const [, state, code, time] = result;
+
+  if (state === "Running" || state === "Queued")
+    return `Windows task state at timeout was ${state}.`;
+
+  const reason =
+    Number(code) === UNSAFE_SESSION_EXIT_CODE
+      ? " The recorded run rejected an elevated worker or a session other than Session 0."
+      : "";
+
+  return `Windows task state at timeout was ${state}. Last recorded result ${code} for the run at ${time}.${reason}`;
 }
 
 async function checkBootWorker(dataDir, service) {
@@ -2299,8 +2331,21 @@ async function startService(dataDir, service) {
         subject: "the scheduled host daemon",
       }))
     ) {
+      const details = [];
+
+      if (service.startupOwner?.mode === "boot") {
+        const observed = await controlScheduledService(
+          dataDir,
+          service,
+          "diagnose",
+        ).catch(() => null);
+
+        details.push(observed ?? "Windows startup task status unavailable.");
+      }
+
       throw new InstallError(
-        "The startup task is running but the machine has not connected.",
+        "The scheduled host daemon did not connect before timeout.",
+        details,
       );
     }
 
