@@ -2826,6 +2826,9 @@ importers:
       '@omnyo/shared-ui':
         specifier: workspace:*
         version: link:../../packages/shared-ui
+      '@omnyo/tunnel-client':
+        specifier: workspace:*
+        version: link:../../packages/tunnel-client
       undici:
         specifier: ^7.30.2
         version: 7.30.2

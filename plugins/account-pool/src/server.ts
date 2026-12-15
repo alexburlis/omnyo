@@ -1,3 +1,4 @@
+import { HISTORY_ROUTE, RESPONSES_ROUTE } from "@omnyo/tunnel-client/history";
 import { requirePoolOwner } from "./access.js";
 import { registerWorkflowService } from "./workflow-service.js";
 import {
@@ -774,7 +775,8 @@ export function createAccountPoolPlugin(
     }
 
     for (const route of [
-      "/v1/responses",
+      RESPONSES_ROUTE,
+      HISTORY_ROUTE,
       CODEX_COMPACT_PATH,
       "/v1/images/generations",
       "/v1/images/edits",

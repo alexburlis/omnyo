@@ -1,3 +1,19 @@
+import {
+  decodeHistory,
+  HISTORY_ENCODING_HEADER,
+  HISTORY_HEADER,
+  HISTORY_MISS,
+  HISTORY_OFFER,
+  HISTORY_ROUTE,
+  historyAck,
+  HistoryCache,
+  historyFromWire,
+  historyToWire,
+  historyScope,
+  MAX_HISTORY_BYTES,
+  RESPONSES_ROUTE,
+  type HistoryEntry,
+} from "@omnyo/tunnel-client/history";
 import { validatePooledWorkflowAllowance } from "./workflow-allowance.js";
 import {
   workflowRequest,
@@ -167,8 +183,6 @@ const AFFINITY_IDLE_TTL_MS = 65 * 60 * 1_000;
 
 const MAX_AFFINITY_BINDINGS = 4_096;
 
-const MODEL_ROUTED_PATH = "/v1/responses";
-
 export const CODEX_COMPACT_PATH = "/v1/responses/compact";
 
 const CODEX_MODELS_PATH = "/v1/models";
@@ -181,6 +195,8 @@ const CATALOG_TOO_LARGE =
   "The Codex model list exceeded the Account Pooler's size limit.";
 
 const DROPPED_RESPONSE_HEADERS = new Set([
+  HISTORY_ENCODING_HEADER,
+  HISTORY_HEADER,
   "content-encoding",
   "content-length",
   "connection",
@@ -297,6 +313,7 @@ class UpstreamConnectionError extends Error {}
 
 export class AccountPoolHub {
   private readonly workflowLeases = new Map<string, WorkflowLease>();
+  private readonly history = new HistoryCache();
   private accepting = false;
   private stopping: Promise<void> | null = null;
   private stopped = new AbortController();
@@ -542,6 +559,8 @@ export class AccountPoolHub {
     const parent = this.options.getParentRoute();
 
     if (parent !== null) {
+      if (routePath === HISTORY_ROUTE) return historyMiss();
+
       return this.forwardToParent(
         request,
         adapter,
@@ -558,17 +577,83 @@ export class AccountPoolHub {
     )
       return this.listCodexModels(request, adapter, identity);
 
-    return this.forward(
-      request,
-      new Uint8Array(await request.arrayBuffer()),
+    const alternate = routePath === HISTORY_ROUTE;
+
+    const scope =
+      provider === "codex" && !stamped
+        ? codexHistoryScope(request, routePath)
+        : null;
+
+    const stopped = this.stopped.signal;
+    let body: Uint8Array;
+    let entry: HistoryEntry | null;
+    let dispatch = request;
+
+    if (alternate) {
+      if (scope === null) return historyMiss();
+
+      const patch = await readBoundedBody(
+        request.body,
+        MAX_HISTORY_BYTES,
+        AbortSignal.any([request.signal, stopped]),
+      );
+
+      entry =
+        patch === null ? null : decodeHistory(this.history.get(scope), patch);
+
+      if (entry === null) return historyMiss();
+
+      const encoding = request.headers.get(HISTORY_ENCODING_HEADER);
+      const headers = new Headers(request.headers);
+      headers.delete(HISTORY_HEADER);
+      headers.delete(HISTORY_ENCODING_HEADER);
+      headers.delete("content-length");
+
+      if (encoding === null) headers.delete("content-encoding");
+      else headers.set("content-encoding", encoding);
+
+      const url = new URL(request.url);
+      url.pathname =
+        url.pathname.slice(0, -HISTORY_ROUTE.length) + RESPONSES_ROUTE;
+      dispatch = new Request(url, {
+        method: request.method,
+        headers,
+        signal: request.signal,
+      });
+      const restored = await historyToWire(entry, encoding);
+
+      if (!restored) return historyMiss();
+      body = restored;
+    } else {
+      body = new Uint8Array(await request.arrayBuffer());
+      entry =
+        scope === null
+          ? null
+          : await historyFromWire(
+              body,
+              request.headers.get("content-encoding"),
+            );
+    }
+
+    const response = await this.forward(
+      dispatch,
+      body,
       adapter,
       hostId,
-      routePath,
+      alternate ? RESPONSES_ROUTE : routePath,
       undefined,
       identity.actorUserId,
       identity.sessionId,
       identity.purpose === "model-list",
+      entry?.bytes,
     );
+
+    if (scope !== null && response.ok && !stopped.aborted && entry !== null) {
+      this.history.set(scope, entry);
+      response.headers.set(HISTORY_HEADER, historyAck(entry));
+    }
+
+    return response;
   }
 
   private async listCodexModels(
@@ -1796,6 +1881,7 @@ export class AccountPoolHub {
 
   private async drain(): Promise<void> {
     this.accepting = false;
+    this.history.clear();
 
     for (const lease of this.workflowLeases.values()) lease.revoke();
     this.workflowLeases.clear();
@@ -1902,6 +1988,7 @@ export class AccountPoolHub {
     actorUserId: string,
     sessionId: string,
     isModelList = false,
+    decodedBody?: Uint8Array,
   ): Promise<Response> {
     const signal = AbortSignal.any([request.signal, this.stopped.signal]);
 
@@ -1936,12 +2023,17 @@ export class AccountPoolHub {
         .map((account) => account.id),
     );
 
-    const parsed = adapter.parseRequest(body, request.headers);
+    const parseHeaders = decodedBody
+      ? new Headers(request.headers)
+      : request.headers;
+
+    if (decodedBody) parseHeaders.delete("content-encoding");
+    const parsed = adapter.parseRequest(decodedBody ?? body, parseHeaders);
     const family = parsed.family;
 
     const model =
       request.method === "POST" &&
-      (routePath === MODEL_ROUTED_PATH || routePath === CODEX_COMPACT_PATH)
+      (routePath === RESPONSES_ROUTE || routePath === CODEX_COMPACT_PATH)
         ? parsed.model
         : null;
 
@@ -3226,7 +3318,7 @@ export class AccountPoolHub {
       const requestDiagnostic =
         adapter.provider === "codex" &&
         request.method === "POST" &&
-        new URL(request.url).pathname.endsWith(MODEL_ROUTED_PATH) &&
+        new URL(request.url).pathname.endsWith(RESPONSES_ROUTE) &&
         response.status === 400
           ? codexRejectionRequestDiagnostic(
               new Uint8Array(upstreamBody),
@@ -3968,12 +4060,73 @@ function waitForDelay(
   });
 }
 
+function codexHistoryScope(request: Request, routePath: string): string | null {
+  if (
+    (routePath !== RESPONSES_ROUTE && routePath !== HISTORY_ROUTE) ||
+    request.method !== "POST" ||
+    request.headers.get(HISTORY_HEADER) !== HISTORY_OFFER ||
+    request.headers
+      .get("content-type")
+      ?.split(";", 1)[0]
+      ?.trim()
+      .toLowerCase() !== "application/json"
+  )
+    return null;
+
+  const url = new URL(request.url);
+
+  if (
+    request.url.includes("?") ||
+    (url.pathname !== routePath && url.pathname !== ROUTE + routePath)
+  )
+    return null;
+
+  const token = readHubHeaderV1(request.headers);
+
+  if (token.kind !== "credential") return null;
+
+  const alternate = routePath === HISTORY_ROUTE;
+  const contentEncoding = request.headers.get("content-encoding");
+
+  if (alternate && contentEncoding !== null) return null;
+
+  const encoding = alternate
+    ? request.headers.get(HISTORY_ENCODING_HEADER)
+    : contentEncoding;
+
+  if (encoding !== null && !/^(identity|zstd)$/iu.test(encoding)) return null;
+
+  return historyScope(token.token, encoding);
+}
+
+function historyMiss(): Response {
+  return new Response(null, {
+    status: 409,
+    headers: { [HISTORY_HEADER]: HISTORY_MISS },
+  });
+}
+
 async function readCatalogText(
   response: Response,
   signal: AbortSignal,
 ): Promise<string | null> {
-  if (response.body === null) return "";
-  const reader = response.body.getReader();
+  const body = await readBoundedBody(
+    response.body,
+    MAX_MODEL_CATALOG_BYTES,
+    signal,
+  );
+
+  return body === null ? null : new TextDecoder().decode(body);
+}
+
+async function readBoundedBody(
+  body: ReadableStream<Uint8Array> | null,
+  limit: number,
+  signal: AbortSignal,
+): Promise<Uint8Array | null> {
+  if (body === null) return new Uint8Array();
+
+  const reader = body.getReader();
   const chunks: Uint8Array[] = [];
   let size = 0;
 
@@ -3981,10 +4134,10 @@ async function readCatalogText(
     while (true) {
       const chunk = await abortable(reader.read(), signal);
 
-      if (chunk.done) break;
+      if (chunk.done) return Buffer.concat(chunks, size);
       size += chunk.value.byteLength;
 
-      if (size > MAX_MODEL_CATALOG_BYTES) {
+      if (size > limit) {
         await reader.cancel().catch(() => undefined);
 
         return null;
@@ -3996,8 +4149,6 @@ async function readCatalogText(
     await reader.cancel().catch(() => undefined);
     throw error;
   }
-
-  return new TextDecoder().decode(Buffer.concat(chunks));
 }
 
 function abortable<T>(operation: Promise<T>, signal: AbortSignal): Promise<T> {

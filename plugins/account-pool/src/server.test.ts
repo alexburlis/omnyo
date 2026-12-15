@@ -3,9 +3,21 @@ import {
   type RetryAvailability,
 } from "./retry-contract.js";
 import { experimental_providerUsageSourceV1 } from "@omnyo/plugin-sdk/provider-usage";
+import {
+  encodeHistory,
+  historyAck,
+  historyEntry,
+  HISTORY_ENCODING_HEADER,
+  HISTORY_HEADER,
+  HISTORY_MISS,
+  HISTORY_OFFER,
+  HISTORY_ROUTE,
+  RESPONSES_ROUTE,
+} from "@omnyo/tunnel-client/history";
+import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import http, { type IncomingMessage, type ServerResponse } from "node:http";
-import { zstdCompressSync } from "node:zlib";
+import { zstdCompressSync, zstdDecompressSync } from "node:zlib";
 import { createFakePluginHost } from "./fixtures/owner-host.js";
 import {
   createCleanupStack,
@@ -28,7 +40,11 @@ import {
   type AccountSummary,
 } from "./contracts.js";
 import { z } from "zod";
-import { PARENT_TOKEN_ENV, PARENT_URL_ENV } from "./parent-pool.js";
+import {
+  HUB_TOKEN_HEADER,
+  PARENT_TOKEN_ENV,
+  PARENT_URL_ENV,
+} from "./parent-pool.js";
 import { AccountStore, HubTokenStore } from "./store.js";
 import {
   createAccountPoolPlugin,
@@ -7286,6 +7302,127 @@ it.each([
       `"decodedBytes":${Buffer.byteLength(request)}`,
     );
     expect(JSON.stringify(entries)).not.toMatch(/private-\w+-marker/u);
+  },
+);
+
+it.each(["identity", "zstd"])(
+  "recovers exact %s Codex request content and reserves miss responses for undispatched requests",
+  async (encoding) => {
+    const context = Array.from({ length: 4096 }, (_, index) =>
+      createHash("sha256").update(String(index)).digest("hex"),
+    ).join("");
+
+    const entry = (turn: string) => {
+      const bytes = Buffer.from(
+        JSON.stringify({ model: "gpt-6.2-sol", input: context + turn }),
+      );
+
+      return historyEntry(bytes);
+    };
+
+    const base = entry("first");
+    const warm = entry("again");
+    const late = entry("later");
+    const patch = encodeHistory(base, warm);
+    const next = encodeHistory(warm, late);
+
+    if (patch === null || next === null)
+      throw new Error("Fixture requests must share history.");
+
+    const received: { encoding: string | null; bytes: Uint8Array }[] = [];
+
+    const fixture = await createOAuthRequestFixture(
+      "codex",
+      async (url, init) => {
+        const headers = new Headers(init?.headers);
+        expect(new URL(String(url)).pathname).toBe("/responses");
+        expect(headers.get(HISTORY_HEADER)).toBeNull();
+        expect(headers.get(HISTORY_ENCODING_HEADER)).toBeNull();
+        received.push({
+          encoding: headers.get("content-encoding"),
+          bytes: new Uint8Array(await new Response(init?.body).arrayBuffer()),
+        });
+
+        return new Response("event: done\ndata: {}\n\n", {
+          status: received.length === 3 ? 409 : 200,
+          headers: {
+            "content-type": "text/event-stream",
+            [HISTORY_HEADER]: HISTORY_MISS,
+            [HISTORY_ENCODING_HEADER]: "unexpected-upstream-value",
+          },
+        });
+      },
+      Date.now,
+    );
+
+    const send = (
+      route: string,
+      bytes: Uint8Array,
+      headers: Record<string, string>,
+    ) =>
+      fetchPool(fixture, "POST", route, {
+        headers: {
+          ...authHeaders(fixture.key),
+          [HUB_TOKEN_HEADER]: fixture.key,
+          [HISTORY_HEADER]: HISTORY_OFFER,
+          ...headers,
+        },
+        body: new Uint8Array(bytes),
+      });
+
+    const encodingHeaders = { [HISTORY_ENCODING_HEADER]: encoding };
+
+    const cold = await send(HISTORY_ROUTE, patch, encodingHeaders);
+    expect(cold.status).toBe(409);
+    expect(cold.headers.get(HISTORY_HEADER)).toBe(HISTORY_MISS);
+    expect(received).toHaveLength(0);
+
+    const wire =
+      encoding === "zstd" ? zstdCompressSync(base.bytes) : base.bytes;
+
+    const full = await send(RESPONSES_ROUTE, wire, {
+      "content-encoding": encoding,
+    });
+
+    expect(full.status).toBe(200);
+    expect(full.headers.get(HISTORY_HEADER)).toBe(historyAck(base));
+    expect(full.headers.get(HISTORY_ENCODING_HEADER)).toBeNull();
+    expect(await full.text()).toBe("event: done\ndata: {}\n\n");
+
+    const corrupt = await send(
+      HISTORY_ROUTE,
+      patch.subarray(0, 1),
+      encodingHeaders,
+    );
+
+    expect(corrupt.status).toBe(409);
+    expect(corrupt.headers.get(HISTORY_HEADER)).toBe(HISTORY_MISS);
+    expect(received).toHaveLength(1);
+
+    const valid = await send(HISTORY_ROUTE, patch, encodingHeaders);
+    expect(valid.status).toBe(200);
+    expect(valid.headers.get(HISTORY_HEADER)).toBe(historyAck(warm));
+    expect(await valid.text()).toBe("event: done\ndata: {}\n\n");
+
+    const rejected = await send(HISTORY_ROUTE, next, encodingHeaders);
+    expect(rejected.status).toBe(409);
+    expect(rejected.headers.get(HISTORY_HEADER)).toBeNull();
+    expect(rejected.headers.get(HISTORY_ENCODING_HEADER)).toBeNull();
+    expect(await rejected.text()).toBe("event: done\ndata: {}\n\n");
+
+    expect(Buffer.from(received[0]!.bytes).equals(wire)).toBe(true);
+    expect(received.map((request) => request.encoding)).toEqual([
+      encoding,
+      encoding,
+      encoding,
+    ]);
+    expect(
+      received.map(
+        ({ bytes }) =>
+          historyEntry(encoding === "zstd" ? zstdDecompressSync(bytes) : bytes)
+            .digest,
+      ),
+    ).toEqual([base.digest, warm.digest, late.digest]);
   },
 );
 

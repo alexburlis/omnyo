@@ -9,6 +9,11 @@
       "types": "./src/index.ts",
       "default": "./src/index.ts"
     },
+    "./history": {
+      "source": "./src/history.ts",
+      "types": "./src/history.ts",
+      "default": "./src/history.ts"
+    },
     "./contract": {
       "source": "./src/contract.ts",
       "types": "./src/contract.ts",

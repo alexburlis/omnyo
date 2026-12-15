@@ -1,0 +1,249 @@
+import { createHash } from "node:crypto";
+import { promisify } from "node:util";
+import { zstdCompress, zstdDecompress } from "node:zlib";
+
+const compress = promisify(zstdCompress);
+
+const decompress = promisify(zstdDecompress);
+
+export const RESPONSES_ROUTE = "/v1/responses";
+
+export const HISTORY_ROUTE = "/v1/responses/history";
+
+export const HISTORY_HEADER = "x-omnyo-history";
+
+export const HISTORY_ENCODING_HEADER = "x-omnyo-history-encoding";
+
+export const HISTORY_OFFER = "offer-v1";
+
+export const HISTORY_MISS = "miss-v1";
+
+export const MAX_HISTORY_BYTES = 16 * 1024 * 1024;
+
+const ZSTD_LIMITS = {
+  maxOutputLength: MAX_HISTORY_BYTES,
+  chunkSize: 256 * 1024,
+};
+
+const CACHE_BYTES = 64 * 1024 * 1024;
+
+const CACHE_ENTRIES = 32;
+
+const CACHE_TTL_MS = 5 * 60_000;
+
+export function eligibleHistorySize(size: number): boolean {
+  return (
+    Number.isSafeInteger(size) && size >= 64 * 1024 && size <= MAX_HISTORY_BYTES
+  );
+}
+
+export function historyScope(
+  token: string,
+  encoding: string | undefined | null,
+): string {
+  return createHash("sha256")
+    .update(token)
+    .update("\0")
+    .update(encoding ?? "")
+    .digest("hex");
+}
+
+export interface HistoryEntry {
+  readonly bytes: Uint8Array;
+  readonly digest: string;
+}
+
+export function historyEntry(bytes: Uint8Array): HistoryEntry {
+  return { bytes, digest: createHash("sha256").update(bytes).digest("hex") };
+}
+
+export async function historyFromWire(
+  bytes: Uint8Array,
+  encoding: string | null | undefined,
+): Promise<HistoryEntry | null> {
+  if (!eligibleHistorySize(bytes.byteLength)) return null;
+
+  if (encoding?.toLowerCase() !== "zstd") return historyEntry(bytes);
+
+  try {
+    const decoded = await decompress(bytes, ZSTD_LIMITS);
+
+    return eligibleHistorySize(decoded.length) ? historyEntry(decoded) : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function historyToWire(
+  entry: HistoryEntry,
+  encoding: string | null,
+): Promise<Uint8Array | null> {
+  if (encoding?.toLowerCase() !== "zstd") return entry.bytes;
+
+  try {
+    return await compress(entry.bytes, ZSTD_LIMITS);
+  } catch {
+    return null;
+  }
+}
+
+export function historyAck(entry: HistoryEntry): string {
+  return "ack-v1=" + entry.digest;
+}
+
+export class HistoryCache {
+  private readonly entries = new Map<
+    string,
+    { entry: HistoryEntry; timer: NodeJS.Timeout }
+  >();
+  private size = 0;
+
+  get(key: string): HistoryEntry | undefined {
+    return this.entries.get(key)?.entry;
+  }
+
+  set(key: string, entry: HistoryEntry): void {
+    if (!eligibleHistorySize(entry.bytes.byteLength)) return;
+    this.delete(key);
+
+    while (
+      this.entries.size >= CACHE_ENTRIES ||
+      this.size + entry.bytes.byteLength > CACHE_BYTES
+    ) {
+      const oldest = this.entries.keys().next();
+
+      if (oldest.done) break;
+      this.delete(oldest.value);
+    }
+
+    const timer = setTimeout(() => this.delete(key), CACHE_TTL_MS).unref();
+    this.entries.set(key, { entry, timer });
+    this.size += entry.bytes.byteLength;
+  }
+
+  delete(key: string): void {
+    const existing = this.entries.get(key);
+
+    if (!existing) return;
+    clearTimeout(existing.timer);
+    this.size -= existing.entry.bytes.byteLength;
+    this.entries.delete(key);
+  }
+
+  clear(): void {
+    for (const key of this.entries.keys()) this.delete(key);
+  }
+}
+
+const HEADER_BYTES = 12 + 2 * 32;
+
+function asBuffer(bytes: Uint8Array): Buffer {
+  return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+}
+
+function matchingBytes(
+  a: Buffer,
+  b: Buffer,
+  i: number,
+  j: number,
+  backwards: boolean,
+): number {
+  const limit = backwards
+    ? Math.min(i, j)
+    : Math.min(a.length - i, b.length - j);
+
+  let matched = 0;
+
+  for (let step = 65536; step > 0; step >>= 1) {
+    while (matched + step <= limit) {
+      const offset = backwards ? -matched - step : matched;
+      const first = i + offset;
+      const second = j + offset;
+
+      if (a.compare(b, second, second + step, first, first + step) !== 0) break;
+      matched += step;
+    }
+  }
+
+  return matched;
+}
+
+export function encodeHistory(
+  base: HistoryEntry,
+  current: HistoryEntry,
+): Buffer | null {
+  const previous = asBuffer(base.bytes);
+  const next = asBuffer(current.bytes);
+
+  if (
+    !eligibleHistorySize(previous.length) ||
+    !eligibleHistorySize(next.length)
+  )
+    return null;
+
+  const window = next.subarray(0, 512 * 1024);
+
+  for (const anchor of [4096, 64 * 1024, 128 * 1024, 256 * 1024]) {
+    if (anchor + 64 > previous.length) break;
+    const at = window.indexOf(previous.subarray(anchor, anchor + 64));
+
+    if (at < 0) continue;
+    const left = matchingBytes(previous, next, anchor, at, true);
+    const length = left + matchingBytes(previous, next, anchor, at, false);
+
+    if (length < Math.max(16 * 1024, next.length / 8)) continue;
+
+    const header = Buffer.alloc(HEADER_BYTES);
+    header.writeUInt32LE(anchor - left, 0);
+    header.writeUInt32LE(at - left, 4);
+    header.writeUInt32LE(length, 8);
+    header.write(base.digest, 12, "hex");
+    header.write(current.digest, 44, "hex");
+
+    return Buffer.concat([
+      header,
+      next.subarray(0, at - left),
+      next.subarray(at - left + length),
+    ]);
+  }
+
+  return null;
+}
+
+export function decodeHistory(
+  base: HistoryEntry | undefined,
+  patch: Uint8Array,
+): HistoryEntry | null {
+  if (
+    !base ||
+    patch.byteLength < HEADER_BYTES ||
+    patch.byteLength > MAX_HISTORY_BYTES
+  )
+    return null;
+  const data = asBuffer(patch);
+  const start = data.readUInt32LE(0);
+  const prefix = data.readUInt32LE(4);
+  const length = data.readUInt32LE(8);
+  const literal = data.subarray(HEADER_BYTES);
+
+  if (
+    length === 0 ||
+    start + length > base.bytes.byteLength ||
+    prefix > literal.length ||
+    !eligibleHistorySize(length + literal.length) ||
+    data.toString("hex", 12, 44) !== base.digest
+  )
+    return null;
+
+  const restored = historyEntry(
+    Buffer.concat([
+      literal.subarray(0, prefix),
+      base.bytes.subarray(start, start + length),
+      literal.subarray(prefix),
+    ]),
+  );
+
+  return restored.digest === data.toString("hex", 44, HEADER_BYTES)
+    ? restored
+    : null;
+}
