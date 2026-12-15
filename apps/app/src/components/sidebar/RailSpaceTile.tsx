@@ -262,7 +262,7 @@ export function RailSpaceTile({
                 </span>
                 <span
                   className={cn(
-                    "max-w-full truncate px-1 text-(length:--omnyo-rail-caption-size) leading-none",
+                    "max-w-full truncate px-1 text-(length:--omnyo-rail-caption-size) leading-none max-[360px]:px-0.5",
                     isShowing ? "font-semibold" : "font-medium",
                   )}
                 >

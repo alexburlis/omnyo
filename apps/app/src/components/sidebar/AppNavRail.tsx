@@ -968,7 +968,7 @@ export function AppNavRail({
             className={cn(
               "flex min-h-0 flex-1 items-center",
               isCompactViewport
-                ? "gap-1 border-b border-border-seam p-1.5"
+                ? "gap-1 border-b border-border-seam p-1.5 max-[360px]:gap-0 max-[360px]:px-0.5"
                 : "flex-col overflow-y-auto [scrollbar-width:none]",
               isFramed ? FRAMED_RAIL_BOTTOM_SPACING_CLASS : "md:pb-1.75",
               !isCompactViewport && !reservesChromeRow && "pt-2",
@@ -988,7 +988,7 @@ export function AppNavRail({
                 className={cn(
                   "relative gap-[2px] rounded-[14px] bg-(--rail-track) p-[3px]",
                   isCompactViewport
-                    ? "grid min-w-0 flex-1 auto-cols-[minmax(46px,1fr)] grid-flow-col overflow-x-auto [scrollbar-width:none]"
+                    ? "grid min-w-0 flex-1 auto-cols-fr grid-flow-col max-[360px]:gap-0"
                     : "flex w-16 shrink-0 flex-col",
                   "shadow-[inset_0_0_0_0.5px_color-mix(in_oklab,var(--ink)_8%,transparent),inset_0_1px_2px_color-mix(in_oklab,var(--ink)_6%,transparent)]",
                 )}
