@@ -17,7 +17,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { waitForProcessExit } from "@omnyo/config/child-process-exit";
 import { resolvePortFromEnv } from "@omnyo/config/runtime";
@@ -630,6 +630,14 @@ async function withServerUrlEnv<T>(
     }
   }
 }
+
+beforeEach(() => {
+  vi.stubEnv("OMNYO_SERVER_URL", undefined);
+
+  return () => {
+    vi.unstubAllEnvs();
+  };
+});
 
 describe("omnyo-app launcher", () => {
   it("waits for the expected host daemon identity and connection", async () => {
