@@ -90,6 +90,7 @@ import {
   ComposerActionsSlot,
   ComposerStatusActionsSlot,
 } from "@/components/plugin/PluginComposerActions";
+import { ComposerThreadDetailsContext } from "./ComposerThreadDetailsContext";
 import { ComposerRailExtras } from "./ComposerRailExtras";
 import { useResolvedComposerEditor } from "@/components/plugin/composer-slot-hooks";
 import { PluginComposerPopup } from "@/components/plugin/PluginComposerPopup";
@@ -2597,7 +2598,10 @@ export function PromptBoxInternal({
 
       if (yieldsFocus && active !== null && active !== document.body) return;
 
-      if (active?.closest("[data-sidebar-rename-editor]")) return;
+      if (
+        active?.closest("input, textarea, select, [data-sidebar-rename-editor]")
+      )
+        return;
 
       if (active?.matches("[data-sidebar-thread-id]:focus-visible")) return;
       focusEditorAtEnd(editor);
@@ -4342,6 +4346,24 @@ export function PromptBoxInternal({
     typeaheadListboxId,
   ]);
 
+  const threadDetails = useContext(ComposerThreadDetailsContext);
+
+  const showThreadDetails =
+    threadDetails != null &&
+    composerView.scope.kind === "thread" &&
+    !suppressPluginComposerCustomizations;
+
+  const separateStatus =
+    showThreadDetails &&
+    (isCompactViewport || showCompactLayout || narrowActionRow);
+
+  const statusActions = suppressPluginComposerCustomizations ? null : (
+    <>
+      {showThreadDetails && threadDetails}
+      <ComposerStatusActionsSlot />
+    </>
+  );
+
   const suggestionCard =
     suggestionCardMode && suggestionVisible && suggestion !== null ? (
       <ComposerSuggestionCard
@@ -4450,6 +4472,16 @@ export function PromptBoxInternal({
           </div>
         ) : null}
         {suggestionCard}
+        {separateStatus && !showVoiceActionGroup ? (
+          <PluginComposerViewProvider value={composerView}>
+            <div
+              className="flex min-w-0 items-center gap-x-1 overflow-x-auto px-2 pt-1 [scrollbar-width:none] [&>[data-plugin-composer-status]]:max-w-[72%]"
+              data-composer-thread-status=""
+            >
+              {statusActions}
+            </div>
+          </PluginComposerViewProvider>
+        ) : null}
         <div
           data-promptbox-layout=""
           className={cn("grid", showCompactLayout && "relative")}
@@ -4732,11 +4764,7 @@ export function PromptBoxInternal({
                   ) : (
                     <ComposerRailExtras
                       fillsRow={narrowActionRow}
-                      pinned={
-                        !suppressPluginComposerCustomizations ? (
-                          <ComposerStatusActionsSlot />
-                        ) : null
-                      }
+                      pinned={separateStatus ? null : statusActions}
                     >
                       <ComposerActionsSlot
                         includePluginContributions={

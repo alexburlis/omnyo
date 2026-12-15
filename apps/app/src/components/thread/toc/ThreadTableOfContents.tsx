@@ -81,7 +81,7 @@ const TOC_MIN_USER_MESSAGES = 3;
 
 const TOC_MAX_RAIL_TICKS = 20;
 
-const TOC_RAIL_SLOT_HEIGHT_PX = 28;
+const TOC_RAIL_SLOT_HEIGHT_PX = 32;
 
 const TOC_RAIL_CONTROLS_HEIGHT_PX = 56;
 
@@ -1346,13 +1346,13 @@ export function ThreadTableOfContents({
                     }}
                     className={cn(
                       "group/marker flex w-8 shrink-0 cursor-pointer items-center justify-end rounded-md pr-3 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
-                      "h-7",
+                      "h-8",
                     )}
                   >
                     <span
                       aria-hidden
                       className={cn(
-                        "h-2 w-3 shrink-0 rounded-full transition-colors motion-reduce:transition-none group-hover/marker:bg-foreground/60 group-focus-visible/marker:bg-foreground/60",
+                        "h-2.5 w-3.5 shrink-0 rounded-full transition-colors motion-reduce:transition-none group-hover/marker:bg-foreground/60 group-focus-visible/marker:bg-foreground/60",
                         active ? "bg-foreground" : "bg-foreground/20",
                         item.id === pendingJumpId &&
                           "motion-safe:animate-pulse",

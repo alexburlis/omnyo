@@ -433,6 +433,8 @@ export function ShelfMore({ pages, className }: { pages: ShelfPages; className: 
   );
 }
 
+const EDITABLE = "input, textarea, select, [contenteditable], [data-sidebar-rename-editor]";
+
 function FocusComposer({ threadId, onDone }: { threadId: string; onDone: () => void }) {
   const composer = useComposer();
   const ready = composer.scope.kind === "thread" && composer.scope.threadId === threadId;
@@ -441,7 +443,7 @@ function FocusComposer({ threadId, onDone }: { threadId: string; onDone: () => v
     if (!ready) return;
 
     const frame = requestAnimationFrame(() => {
-      composer.focus();
+      if (!document.activeElement?.closest(EDITABLE)) composer.focus();
       onDone();
     });
 
@@ -641,17 +643,11 @@ function SubChats({ threadId, context }: { threadId: string; context: FeedContex
   const isRenderable = (child: ChatNode) =>
     context.memberItems.has(child.thread.id) || context.byId.has(child.thread.id);
 
-  const hasLiveChild = node.children.some((child) => !child.continuation && isRenderable(child));
-
-  const firstEarlierIndex = node.children.findIndex(
-    (child) => child.continuation && isRenderable(child),
-  );
-
-  const showEarlierDivider = hasLiveChild && firstEarlierIndex > 0;
+  const earlier = node.children.filter((child) => child.continuation && isRenderable(child));
 
   return (
     <div className="ctf-kids-list">
-      {node.children.map((child, index) => {
+      {node.children.map((child) => {
         const thread = context.byId.get(child.thread.id);
         const item = context.memberItems.get(child.thread.id);
 
@@ -666,9 +662,9 @@ function SubChats({ threadId, context }: { threadId: string; context: FeedContex
 
         return (
           <Fragment key={child.thread.id}>
-            {showEarlierDivider && index === firstEarlierIndex ? (
+            {child === earlier[0] ? (
               <p className="ctf-kids-divider" data-continuation-divider="">
-                <span>Earlier</span>
+                <span>Earlier chats ({earlier.length})</span>
               </p>
             ) : null}
             {row}
@@ -855,6 +851,7 @@ function ItemLink({
         trigger.onFocus?.(event);
         prefetchHandlers.onFocus();
       }}
+      draggable={inboxSection(item.entry) === "need" ? false : undefined}
       href={context.byId.get(targetThreadId)?.href}
       tabIndex={0}
       className="ctf-row-link"
@@ -1137,6 +1134,7 @@ function FeedCard({ item, context }: { item: Item; context: FeedContext }) {
       >
         <div
           className="ctf-row-surface"
+          onDoubleClick={inNeedSection ? (event) => event.stopPropagation() : undefined}
           onPointerDown={(event) =>
             beginSurfaceSplitDrag(event, titleEdit.isEditing, splitProps.onPointerDown)
           }
@@ -1674,7 +1672,7 @@ function SectionHeading({
       >
         <Icon name="ChevronRight" aria-hidden className="ctf-shelf-chevron" />
         <span className="ctf-heading-label">{label}</span>
-        <span className="ctf-heading-count">{count}</span>
+        {sectionKey !== "ready" && <span className="ctf-heading-count">{count}</span>}
         {note === null ? null : <span className="ctf-heading-note">{note}</span>}
       </button>
       {actions}
@@ -2105,13 +2103,12 @@ export function InboxFeed({
   );
 
   const scheduleFocus = useCallback(
-    (key: string, skipIfRenaming: boolean) => {
+    (key: string) => {
       cancelAnimationFrame(focusFrame.current);
       focusFrame.current = requestAnimationFrame(() => {
         focusFrame.current = 0;
 
-        if (skipIfRenaming && document.activeElement?.closest("[data-sidebar-rename-editor]"))
-          return;
+        if (document.activeElement?.closest(EDITABLE)) return;
         elementOf(key)?.focus();
       });
     },
@@ -2136,7 +2133,7 @@ export function InboxFeed({
     setCursor({ section: next.section, threadId: itemThreadId(next) });
     setOverlay(null);
 
-    if (focused) scheduleFocus(key, false);
+    if (focused) scheduleFocus(key);
   }, [snapshot, cursor, current, items, scheduleFocus]);
 
   const select = useCallback(
@@ -2163,7 +2160,7 @@ export function InboxFeed({
         onNavigate();
       }
 
-      scheduleFocus(keyOf(section, threadId), true);
+      scheduleFocus(keyOf(section, threadId));
     },
     [navigate, onNavigate, scheduleFocus, threads],
   );
@@ -2773,7 +2770,7 @@ export function InboxFeed({
 
     if (!(target instanceof HTMLElement)) return;
 
-    if (target.closest("input, textarea, select, [contenteditable]") !== null) {
+    if (target.closest(EDITABLE) !== null) {
       if (event.key === "Escape" && activeOverlay !== null) {
         event.preventDefault();
         setOverlay(null);
@@ -3106,7 +3103,7 @@ export function InboxFeed({
               Archive {activeOverlay.entries.length}?
             </button>
           </span>
-        ) : bulkReady.length === 0 ? null : (
+        ) : readyCount <= 1 || bulkReady.length === 0 ? null : (
           <button
             type="button"
             className="ctf-row-act ctf-heading-action"
@@ -3114,7 +3111,7 @@ export function InboxFeed({
             title={`Archive ${plural(bulkReady.length, "finished chat")} (Shift E)`}
             onClick={openBulk}
           >
-            {bulkReady.length === readyCount ? "Archive all" : `Archive ${bulkReady.length}`}
+            Archive ({bulkReady.length})
           </button>
         ),
     }),

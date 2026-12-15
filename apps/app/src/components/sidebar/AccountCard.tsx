@@ -53,6 +53,28 @@ function isReportBugSlot(slot: PluginSidebarFooterItemSlot): boolean {
   return slot.pluginId === "omnyo--report-bug" || slot.id === "report-bug";
 }
 
+export function useReportBug() {
+  const { sidebarFooterItems } = usePluginSlots();
+  const slot = sidebarFooterItems.find(isReportBugSlot);
+  const navigate = useNavigate();
+
+  if (slot?.kind !== "action") return null;
+
+  return () =>
+    runContainedFooterCallback(
+      slot.pluginId,
+      `experimental_sidebarFooter item "${slot.id}"`,
+      () =>
+        slot.onActivate({
+          openPluginDetails: () => {
+            void navigate(
+              getPluginConfigurationRoutePath({ pluginId: slot.pluginId }),
+            );
+          },
+        }),
+    );
+}
+
 export function AccountCard({
   onClose,
   onOpenServerUpdate,
@@ -66,7 +88,7 @@ export function AccountCard({
   const attention = useAccountAttention();
   const themePreference = useThemePreference();
   const settingsShortcut = useAppCommandShortcut("settings.open");
-  const { sidebarFooterItems } = usePluginSlots();
+  const reportBug = useReportBug();
   const footerPreferences = useSidebarFooterPreferences("footer");
 
   const [openDisclosureKey, setOpenDisclosureKey] = useState<string | null>(
@@ -97,9 +119,6 @@ export function AccountCard({
       !footerPreferences.hidden.includes(item.key) &&
       !isReportBugSlot(item.slot),
   );
-
-  const reportBugSlot =
-    sidebarFooterItems.find((slot) => isReportBugSlot(slot)) ?? null;
 
   const desktopVersion = inventory.systemVersion?.currentVersion ?? null;
   const desktopApi = inventory.desktopApi ?? getOmnyoDesktopInfo();
@@ -507,16 +526,8 @@ export function AccountCard({
           type="button"
           className={CARD_ROW_CLASS}
           onClick={() => {
-            if (reportBugSlot !== null && reportBugSlot.kind === "action") {
-              runContainedFooterCallback(
-                reportBugSlot.pluginId,
-                `experimental_sidebarFooter item "${reportBugSlot.id}"`,
-                () =>
-                  reportBugSlot.onActivate({
-                    openPluginDetails: () =>
-                      openDetailsForPlugin(reportBugSlot.pluginId),
-                  }),
-              );
+            if (reportBug !== null) {
+              reportBug();
               onClose();
 
               return;

@@ -129,8 +129,18 @@ export function SubChatToggle({
         onToggle();
       }}
     >
-      <Icon name="Layers" className="size-3 shrink-0" aria-hidden />
-      <span className="ct-kids-count">{count}</span>
+      {count === earlier ? (
+        <Icon
+          name={expanded ? "ChevronDown" : "ChevronRight"}
+          className="size-3.5 shrink-0"
+          aria-hidden
+        />
+      ) : (
+        <>
+          <Icon name="Layers" className="size-3 shrink-0" aria-hidden />
+          <span className="ct-kids-count">{count - earlier}</span>
+        </>
+      )}
       {fresh > 0 ? (
         <span
           className="absolute -top-px -right-px size-1.5 rounded-full bg-[var(--attention,var(--foreground))] shadow-[0_0_0_1.5px_var(--sidebar,var(--background))]"

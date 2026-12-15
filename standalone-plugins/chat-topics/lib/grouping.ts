@@ -113,15 +113,8 @@ export interface ChatNode {
   descendants: number;
 }
 
-export function continuationLabel(
-  node: Pick<ChatNode, "continuation" | "children">,
-): string | null {
-  if (node.continuation) return "Earlier chat";
-  const earlier = node.children.filter((child) => child.continuation).length;
-
-  if (earlier === 0) return null;
-
-  return `Continues ${earlier} earlier ${earlier === 1 ? "chat" : "chats"}`;
+export function continuationLabel(node: Pick<ChatNode, "continuation">): string | null {
+  return node.continuation ? "Earlier chat" : null;
 }
 
 export function showsUnread(node: Pick<ChatNode, "thread">): boolean {

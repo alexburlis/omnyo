@@ -117,12 +117,6 @@ const mocks = vi.hoisted(() => ({
   connectionProblem: null as { label: string } | null,
   machineAttentionLabel: null as string | null,
   acknowledgeMachines: vi.fn(),
-  inboxRunningEntries: [] as Array<{
-    threadId: string;
-    projectId: string;
-    title: string;
-    sortAt: number;
-  }>,
 }));
 
 vi.mock("@/lib/split-drag", async (importOriginal) => ({
@@ -209,23 +203,6 @@ vi.mock("@/hooks/useConnectionProblem", () => ({
   useConnectionProblem: () => ({
     status: { host: "Mac", failedAttempts: mocks.connectionProblem ? 1 : 0 },
     problem: mocks.connectionProblem,
-  }),
-}));
-
-vi.mock("@/hooks/queries/use-inbox-snapshot", () => ({
-  useInboxSnapshot: () => ({
-    snapshot: {
-      running: mocks.inboxRunningEntries.map((entry) => ({
-        ...entry,
-        state: "running",
-        view: "running",
-        running: { label: "Working", progress: null },
-        card: { since: entry.sortAt },
-      })),
-    },
-    status: "ready",
-    stale: false,
-    refresh: () => {},
   }),
 }));
 
@@ -547,7 +524,6 @@ beforeEach(() => {
   window.sessionStorage.clear();
   mocks.connectionProblem = null;
   mocks.machineAttentionLabel = null;
-  mocks.inboxRunningEntries = [];
   setPluginSlotRegistrations(
     "skill-discovery",
     registrationSet({
@@ -744,10 +720,10 @@ describe("AppNavRail", () => {
           ),
         ).toBeNull();
         expect(
-          within(screen.getByTestId("rail-account-button")).getByText(
+          within(screen.getByTestId("rail-account-button")).queryByText(
             "Usage in avatar",
           ),
-        ).toBeDefined();
+        ).toBeNull();
       } else {
         expect(railButton("Settings")).toBeDefined();
       }
@@ -1072,7 +1048,7 @@ describe("Spaces rail", () => {
     expect(railButton("Docs").className).toContain("size-8");
     expect(railButton("Docs").className).toContain("rounded-[9px]");
     expect(railButton("Team").className).toContain("h-[50px]");
-    expect(railButton("Team").className).toContain("w-[70px]");
+    expect(railButton("Team").className).toContain("w-full");
     expect(railButton("Bots").getAttribute("data-app-command")).toBe(
       "space.open.bots",
     );
@@ -1302,7 +1278,12 @@ describe("Spaces rail", () => {
     });
 
     fireEvent.click(within(list).getByRole("checkbox", { name: /Skills/u }));
-    expect(railLabels()).toEqual([...railLabelsWith(["Docs"]), "Settings"]);
+    expect(railLabels()).toEqual([...railLabelsWith([]), "Settings"]);
+    expect(
+      within(list)
+        .getByRole("checkbox", { name: /Docs/u })
+        .getAttribute("aria-checked"),
+    ).toBe("true");
   });
 
   it("seeds legacy visibility without retaining dropped host rows", () => {
@@ -1563,7 +1544,11 @@ describe("Rail plugin lifecycle and folding", () => {
       }),
     );
     renderRail(THREAD_PATH);
-    const navRail = screen.getByTestId("app-nav-rail");
+
+    const navRail = screen.getByRole("navigation", {
+      name: "Primary navigation",
+    });
+
     const tray = screen.getByTestId("nav-rail-destinations").parentElement!;
     const foot = screen.getByTestId("nav-rail-foot");
     vi.spyOn(tray, "getBoundingClientRect").mockReturnValue(
@@ -1694,88 +1679,10 @@ it("scopes the Chats badge to the selected project and turns red when failures e
   }
 });
 
-describe("Rail running indicator, account card, and hover outline (M4)", () => {
-  it("shows Idle at 0 running and N running with grouped popover when running", async () => {
-    const project = CATALOG.projects[0]!;
-    const emptyProject = CATALOG.projects[1]!;
-    const originalOne = project.threads;
-    const originalEmpty = emptyProject.threads;
-    project.threads = [
-      makeThreadListEntry({
-        id: "thr_run_1",
-        projectId: project.id,
-        title: "Build bot",
-        originPluginId: "automations",
-        status: "active",
-        work: makeThreadWorkSummary({
-          primary: {
-            label: "working",
-            reason: { code: "running", text: "Working" },
-          },
-        }),
-      }),
-    ];
-    emptyProject.threads = [
-      makeThreadListEntry({
-        id: "thr_run_2",
-        projectId: emptyProject.id,
-        title: "Manual check",
-        originPluginId: null,
-        status: "active",
-        work: makeThreadWorkSummary({
-          primary: {
-            label: "working",
-            reason: { code: "running", text: "Working" },
-          },
-        }),
-      }),
-    ];
-    mocks.inboxRunningEntries = [
-      {
-        threadId: "thr_run_1",
-        projectId: project.id,
-        title: "Build bot",
-        sortAt: Date.now() - 60_000,
-      },
-      {
-        threadId: "thr_run_2",
-        projectId: emptyProject.id,
-        title: "Manual check",
-        sortAt: Date.now() - 120_000,
-      },
-    ];
-
-    try {
-      renderRail("/");
-      const indicator = screen.getByTestId("rail-running-indicator");
-      expect(indicator.textContent).toBe("2 running");
-      fireEvent.click(indicator);
-      const popover = await screen.findByTestId("rail-running-popover");
-      expect(popover.textContent).toContain("Running now");
-      expect(popover.textContent).toContain("All projects");
-      expect(popover.textContent).toContain("One");
-      expect(popover.textContent).toContain("Empty");
-      expect(within(popover).getByLabelText("Started by bot")).toBeDefined();
-
-      fireEvent.click(within(popover).getByText("Manual check"));
-      expect(sidebarScopeId()).toBe(emptyProject.id);
-      expect(pathname()).toBe(
-        getThreadRoutePath({
-          projectId: emptyProject.id,
-          threadId: "thr_run_2",
-        }),
-      );
-    } finally {
-      project.threads = originalOne;
-      emptyProject.threads = originalEmpty;
-    }
-
-    cleanup();
-    mocks.inboxRunningEntries = [];
+describe("Rail account card and hover outline", () => {
+  it("keeps running activity in the chat list", () => {
     renderRail("/");
-    expect(screen.getByTestId("rail-running-indicator").textContent).toBe(
-      "Idle",
-    );
+    expect(screen.queryByTestId("rail-running-indicator")).toBeNull();
   });
 
   it("opens the Account card with deduplicated footer items, theme submenu, mobile and report-a-bug", async () => {
@@ -1822,6 +1729,10 @@ describe("Rail running indicator, account card, and hover outline (M4)", () => {
     );
 
     renderRail("/");
+    expect(railButton("View updates")).toBeDefined();
+    fireEvent.click(railButton("Report a bug"));
+    expect(reportBugSpy).toHaveBeenCalledTimes(1);
+    reportBugSpy.mockClear();
     const accountBtn = screen.getByTestId("rail-account-button");
     expect(
       screen.getByTestId("rail-account-dot").getAttribute("data-tone"),
@@ -2113,26 +2024,19 @@ describe("space Open beside", () => {
     expect(railMenu.textContent).toContain("Plugins");
   });
 
-  it("keeps space tiles 70x50 and widens the tool grid on coarse-pointer mobile viewports", () => {
+  it("shows a horizontal app strip and one Tools launcher in the drawer", () => {
+    registerSpacePanels();
     renderRail("/", { isCompactViewport: true });
-
-    const agentsTile = document.querySelector<HTMLButtonElement>(
-      '[data-rail-space="agents"]',
+    expect(
+      screen
+        .getByRole("tablist", { name: "Apps" })
+        .getAttribute("aria-orientation"),
+    ).toBe("horizontal");
+    const tray = screen.getByTestId("nav-rail-destinations");
+    expect(within(tray).getAllByRole("button")).toEqual([railButton("Tools")]);
+    fireEvent.click(railButton("Tools"));
+    expect(screen.getByTestId("nav-rail-tools-launcher").textContent).toContain(
+      "Docs",
     );
-
-    expect(agentsTile).not.toBeNull();
-    const tileClasses = agentsTile!.className.split(/\s+/);
-    expect(tileClasses).not.toContain("pointer-coarse:size-9");
-    expect(tileClasses).toContain("h-[50px]");
-    expect(tileClasses).toContain("w-[70px]");
-    expect(tileClasses).toContain("pointer-coarse:h-[50px]");
-    expect(tileClasses).toContain("pointer-coarse:w-[70px]");
-
-    const destinationsClasses = screen
-      .getByTestId("nav-rail-destinations")
-      .className.split(/\s+/);
-
-    expect(destinationsClasses).toContain("w-[68px]");
-    expect(destinationsClasses).toContain("pointer-coarse:w-[76px]");
   });
 });

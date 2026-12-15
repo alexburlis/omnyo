@@ -1049,7 +1049,7 @@ describe("ThreadTableOfContents", () => {
       ),
     );
 
-    expect(markers).toHaveLength(5);
+    expect(markers).toHaveLength(4);
     expect(markers[0]?.getAttribute("aria-label")).toBe(
       "Go to message: Loaded after client-side navigation 1",
     );

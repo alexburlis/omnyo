@@ -20,23 +20,13 @@ import {
   useOptionalSidebarActions,
 } from "@/components/ui/sidebar.js";
 import { appCommandTarget } from "@/lib/app-command-targets";
-import { useDesktopIsFullScreen } from "@/hooks/useDesktopIsFullScreen";
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import {
   getOmnyoDesktopInfo,
   MACOS_WINDOW_DRAG_CLASS,
   MACOS_WINDOW_NO_DRAG_CLASS,
-  shouldReserveMacosTrafficLights,
   shouldUseMacosDesktopChrome,
 } from "@/lib/omnyo-desktop";
-
-/**
- * INVARIANT: nav rail width + 1px framed-card edge + the list header's 6px
- * inset, so the sidebar toggle glyph sits directly above the list header's
- * leading glyph. Still clears the macOS traffic lights (they end near x=70).
- */
-const TOP_ROW_TRAFFIC_LIGHT_RESERVE_CLASS =
-  "pl-[calc(var(--omnyo-nav-rail-width)+7px)]";
 
 function StaticDisabledHistoryButtons() {
   return (
@@ -147,14 +137,8 @@ export function WindowTopRowControls({
 export function WindowLeftColumnTopRow() {
   const isSidebarShowing = useOptionalIsSidebarShowing() ?? false;
   const isCompactViewport = useIsCompactViewport();
-  const isFullScreen = useDesktopIsFullScreen();
   const [desktopInfo] = useState(getOmnyoDesktopInfo);
   const usesDesktopChrome = shouldUseMacosDesktopChrome(desktopInfo);
-
-  const reserveTrafficLights = shouldReserveMacosTrafficLights({
-    desktopInfo,
-    windowState: { isFullScreen },
-  });
 
   if (isCompactViewport) return null;
 
@@ -162,8 +146,7 @@ export function WindowLeftColumnTopRow() {
     <div
       data-testid="window-left-top-row"
       className={cn(
-        "flex h-14 shrink-0 items-center pt-2 pr-3",
-        reserveTrafficLights ? TOP_ROW_TRAFFIC_LIGHT_RESERVE_CLASS : "pl-3",
+        "flex h-9 shrink-0 items-center px-1.5 pt-1",
         usesDesktopChrome && MACOS_WINDOW_DRAG_CLASS,
       )}
     >

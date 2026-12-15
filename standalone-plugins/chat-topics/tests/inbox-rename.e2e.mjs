@@ -48,7 +48,11 @@ try {
     });
 
   const before = { row: await metrics(row), title: await metrics(title) };
-  await title.dblclick();
+  await row.locator(".cg-row-menu").first().click();
+  await page
+    .getByRole("menuitem", { name: /^Rename/u })
+    .first()
+    .click();
   const input = page.getByRole("textbox", { name: "Chat title", exact: true });
   await input.waitFor({ timeout: 3000 });
   const after = { row: await metrics(row), input: await metrics(input) };
@@ -65,7 +69,7 @@ try {
   assert.equal(saves.length, 1);
   assert.equal(saves[0].title, "Inbox rename verification");
   console.log(
-    "PASS: double-click keeps the row and title metrics, survives navigation, retains focus, and saves once (intercepted)",
+    "PASS: menu rename keeps the row and title metrics, survives navigation, retains focus, and saves once (intercepted)",
   );
 } finally {
   await browser.close();

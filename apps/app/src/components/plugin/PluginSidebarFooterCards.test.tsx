@@ -132,6 +132,32 @@ afterEach(() => {
 });
 
 describe("PluginSidebarFooterCards", () => {
+  it("places the Customizer in navigation only", () => {
+    setPluginSlotRegistrations(
+      "self-improvement",
+      registrationSet({
+        sidebarFooterCards: [
+          {
+            id: "select",
+            component: () => <button type="button">Customize Omnyo</button>,
+          },
+        ],
+      }),
+    );
+    render(
+      <MemoryRouter>
+        <PluginSidebarFooterCards placement="sidebar" />
+        <PluginSidebarFooterCards placement="feedback" />
+      </MemoryRouter>,
+    );
+    expect(
+      screen
+        .getByRole("button", { name: "Customize Omnyo" })
+        .closest("[data-placement]")
+        ?.getAttribute("data-placement"),
+    ).toBe("feedback");
+  });
+
   it("shows usage then Resources on the phone rail and keeps both out of the chat footer", () => {
     setPluginSlotRegistrations(
       "resources",

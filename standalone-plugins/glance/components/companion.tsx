@@ -1,23 +1,16 @@
-import {
-  useEffect,
-  useId,
-  useRef,
-  useState,
-  type ComponentType,
-  type FocusEvent,
-  type KeyboardEvent,
-} from "react";
+import { useEffect, useId, useRef, useState, type FocusEvent, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
-import { Notice } from "@omnyo/shared-ui/notice";
+import { Button } from "@omnyo/shared-ui/button";
 import {
   experimental_usePluginId,
-  type ExperimentalThreadCompanionPlacement,
+  experimental_Icon as Icon,
   type ExperimentalThreadCompanionProps,
   type PluginSidebarThread,
 } from "@omnyo/plugin-sdk/app";
 import {
   ArchiveButton,
   CardAlert,
+  CloseCardButton,
   GlanceCard,
   GlanceView,
   LastLoaded,
@@ -67,22 +60,14 @@ export function ArchiveRow({
   const hasOverview = Boolean(overview.summary || overview.reason);
 
   return (
-    <Notice
-      tone="success"
+    <div
       role="group"
       aria-label={readyLabel}
-      className={className}
-      heading={hasOverview ? null : readyLabel}
-      actions={
-        <>
-          <NotReadyButton thread={thread} quiet />
-          <ArchiveButton thread={thread} quiet />
-        </>
-      }
+      className={`flex flex-wrap items-center gap-x-2 gap-y-1 rounded-xl bg-surface-recessed px-2 py-1 text-xs ${className}`}
     >
       {hasOverview ? (
         <span
-          className="line-clamp-2"
+          className="line-clamp-2 min-w-0 flex-[1_1_10rem] leading-snug"
           title={[overview.summary, overview.reason].filter(Boolean).join(" · ")}
         >
           {overview.summary}
@@ -95,14 +80,21 @@ export function ArchiveRow({
             <span className="text-muted-foreground">{overview.reason}</span>
           ) : null}
         </span>
-      ) : null}
-    </Notice>
+      ) : (
+        <span className="font-medium">{readyLabel}</span>
+      )}
+      <div className="ml-auto flex items-center gap-1">
+        <NotReadyButton thread={thread} quiet />
+        <ArchiveButton thread={thread} quiet />
+      </div>
+    </div>
   );
 }
 
 interface CompanionSurfaceProps {
   threadId: string;
   variant: "aside" | "popover";
+  onClose: () => void;
   card: VisibleCard;
   seenError: boolean;
   loop: LoopSource;
@@ -116,6 +108,7 @@ interface CompanionSurfaceProps {
 function CompanionSurface({
   threadId,
   variant,
+  onClose,
   card,
   seenError,
   loop,
@@ -128,6 +121,7 @@ function CompanionSurface({
   if (card.kind === "failed") {
     return (
       <div className="p-3.5">
+        <CloseCardButton onClose={onClose} />
         <CardAlert error={card.error} seenError={false} refresh={refresh} className="" />
         <LoopSection source={loop} />
       </div>
@@ -159,6 +153,7 @@ function CompanionSurface({
       <GlanceView
         threadId={threadId}
         variant={variant}
+        onCollapse={onClose}
         display={display}
         presentation={presentation}
         goal={view?.card.goal ?? thread?.displayTitle ?? null}
@@ -184,22 +179,40 @@ interface PlacementProps {
   threadId: string;
 }
 
-function AsideCard({ threadId }: PlacementProps) {
+function AsideCard({
+  threadId,
+  collapsed,
+  onToggle,
+}: PlacementProps & { collapsed: boolean; onToggle: () => void }) {
   const { source, card } = useChatCard(threadId);
   const loop = useChatLoop(threadId);
-  const seenError = useMarkSeen(threadId, source, card.kind === "card");
+  const seenError = useMarkSeen(threadId, source, !collapsed && card.kind === "card");
 
   if (card.kind === "hidden") return null;
+
+  if (collapsed)
+    return (
+      <Button size="sm" variant="soft" aria-expanded={false} onClick={onToggle}>
+        <Icon name="ChevronDown" className="size-3.5" aria-hidden />
+        Chat card
+      </Button>
+    );
 
   return (
     <section
       aria-label="Chat card"
+      onKeyDown={(event) => {
+        if (event.key !== "Escape" || event.defaultPrevented) return;
+        event.stopPropagation();
+        onToggle();
+      }}
       data-glance-companion="aside"
       className="flex max-h-[calc(100dvh-9rem)] min-h-0 w-full flex-col overflow-hidden rounded-2xl border border-border-hairline bg-(--material-raised) text-sm shadow-(--material-shadow-raised) backdrop-blur-xl"
     >
       <CompanionSurface
         threadId={threadId}
         variant="aside"
+        onClose={onToggle}
         card={card}
         seenError={seenError}
         loop={loop}
@@ -313,11 +326,15 @@ function ToolbarCard({ threadId }: PlacementProps) {
     setPanel(open || pill === undefined ? null : panelPosition(pill));
   };
 
-  const onKeyDown = (event: KeyboardEvent) => {
-    if (event.key !== "Escape" || !open) return;
-    event.stopPropagation();
+  const close = () => {
     setPanel(null);
-    pillRef.current?.focus();
+    pillRef.current?.focus({ preventScroll: true });
+  };
+
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (event.key !== "Escape" || !open || event.defaultPrevented) return;
+    event.stopPropagation();
+    close();
   };
 
   const onBlur = (event: FocusEvent<HTMLDivElement>) => {
@@ -326,7 +343,8 @@ function ToolbarCard({ threadId }: PlacementProps) {
     if (
       next instanceof Node &&
       !panelRef.current?.contains(next) &&
-      !pillRef.current?.contains(next)
+      !pillRef.current?.contains(next) &&
+      !(next instanceof Element && next.closest("[data-omnyo-portaled-overlay]"))
     )
       setPanel(null);
   };
@@ -397,6 +415,7 @@ function ToolbarCard({ threadId }: PlacementProps) {
               <CompanionSurface
                 threadId={threadId}
                 variant="popover"
+                onClose={close}
                 card={card}
                 seenError={seenError}
                 loop={loop}
@@ -413,18 +432,19 @@ function ToolbarCard({ threadId }: PlacementProps) {
   );
 }
 
-function InlineCard({ threadId }: PlacementProps) {
-  return <GlanceCard threadId={threadId} />;
-}
-
-const placements: Record<ExperimentalThreadCompanionPlacement, ComponentType<PlacementProps>> = {
-  aside: AsideCard,
-  toolbar: ToolbarCard,
-  inline: InlineCard,
-};
-
 export function GlanceCompanion({ threadId, placement }: ExperimentalThreadCompanionProps) {
-  const Placement = placements[placement];
+  const [collapsedThread, setCollapsedThread] = useState<string | null>(null);
 
-  return <Placement key={threadId} threadId={threadId} />;
+  if (placement === "inline") return <GlanceCard key={threadId} threadId={threadId} />;
+
+  if (placement === "toolbar") return <ToolbarCard key={threadId} threadId={threadId} />;
+
+  return (
+    <AsideCard
+      key={threadId}
+      threadId={threadId}
+      collapsed={collapsedThread === threadId}
+      onToggle={() => setCollapsedThread(collapsedThread === threadId ? null : threadId)}
+    />
+  );
 }

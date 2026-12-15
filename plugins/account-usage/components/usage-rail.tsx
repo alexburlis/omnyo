@@ -260,8 +260,7 @@ function AccountGauge({
     <span
       role="img"
       aria-label={reading.label}
-      title={reading.label}
-      className="relative grid size-6.5 shrink-0 place-items-center"
+      className="relative grid size-4 shrink-0 place-items-center"
     >
       <svg
         aria-hidden={true}
@@ -291,10 +290,7 @@ function AccountGauge({
         ) : null}
         {reading.pace === null ? null : <PaceTick percent={reading.pace} />}
       </svg>
-      <span
-        aria-hidden={true}
-        className={`relative leading-none tracking-tight ${reading.valueClass}`}
-      >
+      <span aria-hidden={true} className="sr-only">
         {reading.value}
       </span>
       {serving ? (
@@ -363,7 +359,7 @@ export function ProviderGauges({
   if (group.weeklyBars.length === 0) return null;
 
   return (
-    <div className="flex flex-col items-center gap-1.5">
+    <span className="flex w-full items-start justify-center gap-1">
       <ProviderIcon
         providerKind="agent"
         provider={provider}
@@ -371,7 +367,7 @@ export function ProviderGauges({
         className="size-3.5 shrink-0"
         aria-hidden={true}
       />
-      <div className="flex w-full flex-wrap justify-center gap-1.5">
+      <span className="flex min-w-0 flex-wrap gap-1">
         {readGroup(group, providerName, now).map(({ bar, reading }) => (
           <AccountGauge
             key={bar.accountId}
@@ -379,7 +375,7 @@ export function ProviderGauges({
             serving={bar.serving === "serving"}
           />
         ))}
-      </div>
-    </div>
+      </span>
+    </span>
   );
 }

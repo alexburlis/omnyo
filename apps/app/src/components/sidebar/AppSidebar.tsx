@@ -410,30 +410,34 @@ export function AppSidebar({
         splitEnabled
       >
         <Sidebar ref={sidebarRef}>
-          <WindowLeftColumnTopRow />
           <div
             className={cn(
-              "grid min-h-0 flex-1 grid-cols-[auto_minmax(0,1fr)]",
+              "grid min-h-0 flex-1",
               isCompactViewport
-                ? "grid-rows-[minmax(0,1fr)_auto]"
-                : "grid-rows-[minmax(0,1fr)]",
+                ? "grid-cols-1 grid-rows-[auto_minmax(0,1fr)_auto]"
+                : "grid-cols-[auto_minmax(0,1fr)] grid-rows-[minmax(0,1fr)] group-data-[framed]/sidebar-wrapper:pt-(--omnyo-window-frame-lip)",
             )}
           >
-            <div className="flex min-h-0 flex-col">
+            <div className="flex min-h-0 min-w-0 flex-col">
               {renderRail({
                 isOpen: isNavigationCustomizing,
                 onOpenChange: setNavigationCustomizing,
               })}
             </div>
             <SidebarCollapsibleBody data-testid="nav-rail-sidebar-body">
-              <div
-                data-testid="app-sidebar-body"
-                hidden={isBodyHidden}
-                className="flex min-h-0 min-w-0 flex-1 flex-col"
-              >
-                {body}
+              <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+                <WindowLeftColumnTopRow />
+                <div className="flex min-h-0 flex-1">
+                  <div
+                    data-testid="app-sidebar-body"
+                    hidden={isBodyHidden}
+                    className="flex min-h-0 min-w-0 flex-1 flex-col"
+                  >
+                    {body}
+                  </div>
+                  {alternateBody}
+                </div>
               </div>
-              {alternateBody}
             </SidebarCollapsibleBody>
             {isCompactViewport ? (
               <MobileBottomRail settings={railFooter}>

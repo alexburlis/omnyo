@@ -477,7 +477,10 @@ export function NotReadyButton({
         }
       >
         {quiet ? (
-          "Not ready"
+          <>
+            <Icon name="Clock" className="size-3.5" aria-hidden />
+            Not ready
+          </>
         ) : compact ? (
           <Icon name="X" className="size-3.5" aria-hidden="true" />
         ) : (
@@ -803,6 +806,22 @@ function ProgressHeaderContent({
   );
 }
 
+export function CloseCardButton({ onClose }: { onClose: () => void }) {
+  return (
+    <Button
+      type="button"
+      size="xs"
+      variant="ghost"
+      aria-label="Close chat card"
+      title="Close chat card"
+      className="size-7 shrink-0 p-0 text-muted-foreground pointer-coarse:size-10"
+      onClick={onClose}
+    >
+      <Icon name="X" className="size-4" aria-hidden />
+    </Button>
+  );
+}
+
 export function GlanceView({
   threadId,
   variant,
@@ -840,31 +859,38 @@ export function GlanceView({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden @container">
-      {variant === "sheet" && headerButtonProps !== undefined ? (
-        <button
-          type="button"
-          {...headerButtonProps}
-          className="block w-full shrink-0 cursor-pointer px-3.5 pt-2.5 pb-2.5 text-left transition-colors hover:bg-state-hover/50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-        >
-          <ProgressHeaderContent
-            display={display}
-            presentation={presentation}
-            loopIterations={loopIterations}
-            showGrabber
-            includeSrStatus={false}
-          />
-        </button>
-      ) : (
-        <header className="shrink-0 px-3.5 pt-3 pb-2.5">
-          <ProgressHeaderContent
-            display={display}
-            presentation={presentation}
-            loopIterations={loopIterations}
-            showGrabber={false}
-            includeSrStatus
-          />
-        </header>
-      )}
+      <div className="flex shrink-0 items-start pr-1.5">
+        {variant === "sheet" && headerButtonProps !== undefined ? (
+          <button
+            type="button"
+            {...headerButtonProps}
+            className="block min-w-0 flex-1 cursor-pointer pl-3.5 pt-2.5 pb-2.5 text-left transition-colors hover:bg-state-hover/50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+          >
+            <ProgressHeaderContent
+              display={display}
+              presentation={presentation}
+              loopIterations={loopIterations}
+              showGrabber
+              includeSrStatus={false}
+            />
+          </button>
+        ) : (
+          <header className="min-w-0 flex-1 pl-3.5 pt-3 pb-2.5">
+            <ProgressHeaderContent
+              display={display}
+              presentation={presentation}
+              loopIterations={loopIterations}
+              showGrabber={false}
+              includeSrStatus
+            />
+          </header>
+        )}
+        {onCollapse && (
+          <div className="mt-1.5">
+            <CloseCardButton onClose={onCollapse} />
+          </div>
+        )}
+      </div>
       <div
         id={bodyId}
         data-omnyo-glance-scroll=""

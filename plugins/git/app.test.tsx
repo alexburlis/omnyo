@@ -108,7 +108,7 @@ describe("Git changes", () => {
     expect(app.composerCustomizations[0]?.banners).toBeUndefined();
   });
 
-  it("shows only the chip on wide screens and hides on small ones", () => {
+  it("shows the same changes summary on wide and compact screens", () => {
     const git = readyGit();
 
     const chip = renderControl(git);
@@ -116,8 +116,10 @@ describe("Git changes", () => {
     expect(chip.queryByRole("button", { name: "View changes" })).toBeNull();
     cleanup();
 
-    const hiddenChip = renderControl(git, undefined, true);
-    expect(hiddenChip.queryByRole("button")).toBeNull();
+    const mobileChip = renderControl(git, undefined, true);
+    expect(mobileChip.getByRole("button").textContent).toBe(
+      "3 files+1,219 −88",
+    );
   });
 
   it("renders nothing when the thread has no git workspace", () => {

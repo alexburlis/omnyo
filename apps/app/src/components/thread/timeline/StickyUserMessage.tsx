@@ -5,7 +5,6 @@ import {
   useMemo,
   useRef,
   useState,
-  type CSSProperties,
 } from "react";
 import {
   isHumanThreadInput,
@@ -19,7 +18,7 @@ import { CompactMessagePreview } from "./CompactMessagePreview.js";
 import { useThreadTitleDisplayText } from "../ThreadTitleMentions.js";
 import { revealTimelineRow } from "./reveal-timeline-row.js";
 
-const STICKY_USER_MESSAGE_ESTIMATED_HEIGHT_PX = 64;
+const STICKY_USER_MESSAGE_ESTIMATED_HEIGHT_PX = 32;
 
 const STICKY_USER_MESSAGE_USER_SCROLL_MS = 300;
 
@@ -29,14 +28,6 @@ const USER_SCROLL_EVENT_TYPES = [
   "keydown",
   "pointerdown",
 ] as const;
-
-const OVERFLOW_FADE_MASK_STYLE: CSSProperties = {
-  maskImage:
-    "linear-gradient(to right, black 55%, transparent), linear-gradient(black, black)",
-  maskSize: "100% 1lh, 100% calc(100% - 1lh)",
-  maskPosition: "0 100%, 0 0",
-  maskRepeat: "no-repeat",
-};
 
 export interface StickyUserMessageCandidate {
   id: string;
@@ -127,7 +118,6 @@ export function StickyUserMessage({
   const getScrollElement = bottomAnchor?.getScrollElement;
   const isAtBottom = bottomAnchor?.isAtBottom === true;
   const anchorRef = useRef<HTMLDivElement>(null);
-  const textRef = useRef<HTMLSpanElement>(null);
   const stripRef = useRef<HTMLDivElement>(null);
   const stripHeightRef = useRef(STICKY_USER_MESSAGE_ESTIMATED_HEIGHT_PX);
   const index = useMemo(() => buildStickyUserMessageIndex(rows), [rows]);
@@ -150,8 +140,6 @@ export function StickyUserMessage({
   );
 
   const currentRef = useRef(current);
-
-  const [overflowing, setOverflowing] = useState(false);
 
   const [lastShown, setLastShown] = useState<StickyUserMessageCandidate | null>(
     null,
@@ -326,17 +314,6 @@ export function StickyUserMessage({
 
   const shown = current ?? lastShown;
 
-  useLayoutEffect(() => {
-    const text = textRef.current;
-
-    const nextOverflowing =
-      text !== null && text.scrollHeight > text.clientHeight + 1;
-
-    setOverflowing((previous) =>
-      previous === nextOverflowing ? previous : nextOverflowing,
-    );
-  }, [shown?.label]);
-
   const reveal = useCallback(
     (rowId: string) => {
       const row =
@@ -367,7 +344,7 @@ export function StickyUserMessage({
           aria-hidden={current ? undefined : true}
           inert={current ? undefined : true}
           className={cn(
-            'relative -mx-4 max-md:-mx-3 bg-background px-4 max-md:px-3 pb-1.5 pt-1 [[data-native-platform="ios"]_&]:bg-[color-mix(in_oklab,var(--canvas)_80%,transparent)] [[data-native-platform="ios"]_&]:backdrop-blur-[20px] [[data-native-platform="ios"]_&]:backdrop-saturate-[180%]',
+            'relative -mx-4 max-md:-mx-3 bg-background px-4 max-md:px-3 py-0.5 [[data-native-platform="ios"]_&]:bg-[color-mix(in_oklab,var(--canvas)_80%,transparent)] [[data-native-platform="ios"]_&]:backdrop-blur-[20px] [[data-native-platform="ios"]_&]:backdrop-saturate-[180%]',
             !stripMoves && "transition-none",
             stripMoves &&
               current &&
@@ -383,25 +360,23 @@ export function StickyUserMessage({
             aria-label={`Jump to your message: ${accessibleLabel}`}
             onClick={() => reveal(shown.id)}
             className={cn(
-              "group/sticky flex w-full cursor-pointer items-start gap-2.5 rounded-2xl border border-border-seam bg-surface-recessed-solid px-4 py-1.5 text-left shadow-[0_8px_20px_-12px_var(--shadow-color)] transition-colors hover:border-border focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
+              "group/sticky flex w-full cursor-pointer h-7 items-center gap-2 rounded-lg border border-border-seam bg-surface-recessed-solid px-2.5 text-left shadow-[0_8px_20px_-12px_var(--shadow-color)] transition-colors hover:border-border focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
               current && "pointer-events-auto",
             )}
           >
-            <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-background text-muted-foreground">
+            <span className="flex size-4 shrink-0 items-center justify-center rounded-full bg-background text-muted-foreground">
               <Icon name="UserRound" className="size-3.5" aria-hidden="true" />
             </span>
             <span
               key={shown.id}
-              ref={textRef}
               data-sticky-user-text=""
               className={cn(
-                "block min-w-0 max-h-[2lh] flex-1 overflow-hidden break-words text-sm leading-relaxed text-foreground",
+                "block min-w-0 max-h-[1lh] flex-1 truncate text-xs leading-5 text-foreground",
                 animatedLabel?.id === shown.id &&
                   (animatedLabel.earlier
                     ? "animate-in fade-in-0 slide-in-from-top-1 duration-(--motion-duration-base) ease-out"
                     : "animate-in fade-in-0 slide-in-from-bottom-1 duration-(--motion-duration-base) ease-out"),
               )}
-              style={overflowing ? OVERFLOW_FADE_MASK_STYLE : undefined}
             >
               <CompactMessagePreview
                 text={
@@ -416,7 +391,7 @@ export function StickyUserMessage({
                 }
               />
             </span>
-            <span className="mt-0.5 flex shrink-0 items-center gap-1 text-xs text-muted-foreground opacity-0 transition-opacity group-hover/sticky:opacity-100 group-focus-visible/sticky:opacity-100">
+            <span className="flex shrink-0 items-center gap-1 text-xs text-muted-foreground opacity-0 transition-opacity group-hover/sticky:opacity-100 group-focus-visible/sticky:opacity-100">
               Jump
               <Icon name="ArrowUp" className="size-3.5" aria-hidden="true" />
             </span>
