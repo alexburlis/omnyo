@@ -63,7 +63,16 @@ export interface ParsedRequestBody {
   parentAffinityId: string | null;
 }
 
+export const codexMeasurementSchema = z.object({
+  model: z.string().max(200),
+  service_tier: z.string().max(80).optional(),
+  reasoning: z.object({ effort: z.string().max(80).optional() }).optional(),
+});
+
+export type CodexMeasurement = z.infer<typeof codexMeasurementSchema>;
+
 export interface ParsedCodexRequestBody extends ParsedRequestBody {
+  measurement: CodexMeasurement | null;
   model: string | null;
   serviceTier: string | null;
 }
@@ -382,8 +391,11 @@ export function parseCodexRequestBody(
           .map(affinityIdentifier)
           .find((value) => value !== null && value !== sessionId) ?? null);
 
+  const measurement = codexMeasurementSchema.safeParse(request);
+
   return {
     family: "other",
+    measurement: measurement.success ? measurement.data : null,
     serviceTier: affinityIdentifier(request?.service_tier),
     model:
       typeof request?.model === "string" && request.model.trim() !== ""

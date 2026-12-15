@@ -137,6 +137,7 @@ describe("TunnelSession resource and protocol hardening", () => {
   it.each([
     [responses, "POST", undefined, 32],
     [responses + "/compact", "POST", undefined, 64],
+    [responses + "/history", "POST", undefined, 16],
     [responses + "/other", "POST", undefined, 16],
     [responses, "PUT", undefined, 16],
     [responses, "POST", "8080", 16],

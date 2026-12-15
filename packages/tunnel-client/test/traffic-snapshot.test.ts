@@ -6,7 +6,7 @@ import {
   HEARTBEAT_RESPONSE,
   encodeFrame,
 } from "@omnyo/tunnel-client/contract";
-import { TunnelSession } from "../src/session.js";
+import { HEARTBEAT_INTERVAL_MS, TunnelSession } from "../src/session.js";
 
 class FakeTunnel extends EventEmitter {
   readonly readyState = 1;
@@ -56,7 +56,7 @@ describe("tunnel traffic snapshot", () => {
     );
 
     tunnel.emit("message", openFrame, true);
-    vi.advanceTimersByTime(20_000);
+    vi.advanceTimersByTime(2 * HEARTBEAT_INTERVAL_MS);
     tunnel.emit("message", Buffer.from(HEARTBEAT_RESPONSE), false);
     vi.advanceTimersByTime(5_000);
     tunnel.bufferedAmount = 4096;
@@ -65,7 +65,7 @@ describe("tunnel traffic snapshot", () => {
       openHttpStreams: 1,
       openWsStreams: 0,
       bytesReceived: openFrame.byteLength + HEARTBEAT_RESPONSE.length,
-      bytesSent: HEARTBEAT_REQUEST.length,
+      bytesSent: 2 * HEARTBEAT_REQUEST.length,
       lastReceivedAgeMs: 5_000,
       lastSentAgeMs: 5_000,
       bufferedBytes: 4096,

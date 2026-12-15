@@ -156,11 +156,32 @@ export function requestOriginHttp(
   const options: RequestOptions = {
     headers: frameBodyHeaders(args.headers, args.body),
     method: args.method,
-    signal: args.signal,
   };
 
   return new Promise<IncomingMessage>((resolve, reject) => {
-    const originRequest = request(args.url, options, resolve);
+    args.signal.throwIfAborted();
+    let response: IncomingMessage | undefined;
+
+    const originRequest = request(args.url, options, (message) => {
+      response = message;
+      resolve(message);
+    });
+
+    const cancel = () => {
+      if (response) {
+        if (!response.complete) response.destroy();
+
+        return;
+      }
+
+      originRequest.destroy();
+      reject(args.signal.reason);
+    };
+
+    args.signal.addEventListener("abort", cancel, { once: true });
+    originRequest.once("close", () =>
+      args.signal.removeEventListener("abort", cancel),
+    );
     originRequest.once("error", reject);
     originRequest.end(args.body);
   });
@@ -779,6 +800,20 @@ export class TunnelSession {
     if (this.lifecycle.kind === "disposed") return;
 
     if (this.options.tunnel.readyState !== NodeWebSocket.OPEN) return;
+
+    // INVARIANT: The waiting queue is smaller than one legal WebSocket frame.
+    if (
+      this.highQueue.length === 0 &&
+      this.controlQueue.length === 0 &&
+      (this.options.tunnel.bufferedAmount ?? 0) <
+        WS_SEND_BUFFER_HIGH_WATER_BYTES
+    ) {
+      this.sendRaw(data, byteLength, options?.compress ?? true);
+
+      if (this.bulkQueues.size > 0) this.flushOutbound();
+
+      return;
+    }
 
     if (
       streamId !== null &&
@@ -1456,11 +1491,7 @@ export class TunnelSession {
         return;
       }
 
-      const payload = isBinary
-        ? new Uint8Array(data)
-        : new Uint8Array(Buffer.from(data.toString()));
-
-      if (payload.byteLength > MAX_WS_DATA_BYTES) {
+      if (data.byteLength > MAX_WS_DATA_BYTES) {
         this.forgetWsStream(frame.streamId, stream);
         safeCloseWs(socket, MESSAGE_TOO_BIG_CODE, "message too big");
         this.send({
@@ -1477,7 +1508,7 @@ export class TunnelSession {
         type: "ws-data",
         streamId: frame.streamId,
         isBinary,
-        data: payload,
+        data,
       });
 
       if (

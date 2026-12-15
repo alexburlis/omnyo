@@ -1,5 +1,7 @@
+import { zstdCompressSync } from "node:zlib";
 import Database from "better-sqlite3";
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
+import { parseCodexRequestBody } from "./request-body.js";
 import { PoolTelemetry, TELEMETRY_MIGRATION } from "./telemetry.js";
 import { quotaSchema, EMPTY_FAMILY_WEEKLY } from "./contracts.js";
 
@@ -41,6 +43,73 @@ const terminal = JSON.stringify({
 });
 
 describe("pool telemetry", () => {
+  it.each(["identity", "zstd"])(
+    "uses only validated routing metadata for %s without parsing the request again",
+    (encoding) => {
+      const { db, telemetry } = setup();
+      const headers = new Headers({ "content-encoding": encoding });
+
+      const metadata = {
+        model: "gpt-6.1-sol",
+        service_tier: "fast",
+        reasoning: { effort: "medium" },
+      };
+
+      const json = Buffer.from(
+        JSON.stringify({
+          ...metadata,
+          input: "private prompt",
+          reasoning: { ...metadata.reasoning, summary: "private summary" },
+        }),
+      );
+
+      const body = encoding === "zstd" ? zstdCompressSync(json) : json;
+      const parsed = parseCodexRequestBody(body, headers);
+      expect(parsed.measurement).toEqual(metadata);
+      const parse = vi.spyOn(JSON, "parse");
+
+      try {
+        telemetry.start("account", body, headers, parsed.measurement)!.failed();
+        expect(parse).not.toHaveBeenCalled();
+      } finally {
+        parse.mockRestore();
+      }
+
+      expect(
+        db.prepare("SELECT metadata FROM pool_measurements").all(),
+      ).toEqual([{ metadata: JSON.stringify(metadata) }]);
+      db.close();
+    },
+  );
+
+  it("preserves telemetry validation and the original encoding rules", () => {
+    const { db, telemetry } = setup();
+
+    const invalid = Buffer.from(
+      JSON.stringify({
+        model: "fixture",
+        reasoning: { effort: "x".repeat(81) },
+      }),
+    );
+
+    const headers = new Headers();
+    const parsed = parseCodexRequestBody(invalid, headers);
+    expect(parsed.model).toBe("fixture");
+    expect(parsed.measurement).toBeNull();
+    expect(
+      telemetry.start("account", invalid, headers, parsed.measurement),
+    ).toBeNull();
+    const compressed = zstdCompressSync(request);
+    const mixed = new Headers({ "content-encoding": "ZSTD" });
+    const routed = parseCodexRequestBody(compressed, mixed);
+    expect(routed.model).toBe("gpt-6.1-sol");
+    expect(
+      telemetry.start("account", compressed, mixed, routed.measurement),
+    ).toBeNull();
+    expect(db.prepare("SELECT * FROM pool_measurements").all()).toEqual([]);
+    db.close();
+  });
+
   it("measures completed responses with an unknown serving tier", async () => {
     const { db, telemetry, time } = setup();
     const event = JSON.parse(terminal);

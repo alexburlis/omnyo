@@ -770,6 +770,9 @@ importers:
       omnyo-environment-provider-host:
         specifier: workspace:*
         version: link:../../packages/environment-provider-host
+      omnyo-plugin-account-pool:
+        specifier: workspace:*
+        version: link:../../plugins/account-pool
       p-retry:
         specifier: ^6.2.1
         version: 6.2.1

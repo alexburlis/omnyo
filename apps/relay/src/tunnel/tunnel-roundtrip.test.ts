@@ -682,8 +682,18 @@ describe("tunnel registry round trip (P1)", () => {
       { headers: route("big-ws") },
     );
 
-    const [message] = (await once(delivered, "message")) as [Buffer];
-    expect(message.byteLength).toBe(6 * MIB);
+    const [message] = await Promise.race([
+      once(delivered, "message"),
+      once(delivered, "close").then(([code]) => {
+        throw new Error(
+          "Closed before delivering the 6 MiB frame, code " + code,
+        );
+      }),
+    ]);
+
+    expect(
+      Buffer.isBuffer(message) && message.equals(Buffer.alloc(6 * MIB, 4)),
+    ).toBe(true);
     delivered.close(1000, "done");
     await once(delivered, "close");
 

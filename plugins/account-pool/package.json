@@ -3,6 +3,9 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "exports": {
+    "./history": "./src/history.ts"
+  },
   "description": "Routes Claude and Codex API traffic across provider account pools.",
   "author": {
     "name": "Omnyo",
