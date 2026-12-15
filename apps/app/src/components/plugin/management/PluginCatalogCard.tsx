@@ -69,24 +69,6 @@ export function PluginCatalogGrid({
   );
 }
 
-function PluginCatalogEnabledSwitch({
-  plugin,
-  displayName,
-}: {
-  plugin: PluginListItem;
-  displayName: string;
-}) {
-  const { toggle, enabled } = usePluginEnabledMutation(plugin);
-
-  return (
-    <Switch
-      checked={enabled}
-      onCheckedChange={(next) => toggle.mutate(next)}
-      aria-label={`${enabled ? "Disable" : "Enable"} ${displayName}`}
-    />
-  );
-}
-
 function CatalogPluginCardFrame({
   entry,
   cardRef,
@@ -197,9 +179,10 @@ function InstalledCatalogPluginCard({
               onUninstall === undefined ? undefined : () => onUninstall(entry)
             }
           />
-          <PluginCatalogEnabledSwitch
-            plugin={plugin}
-            displayName={entry.displayName}
+          <Switch
+            checked={enabled}
+            onCheckedChange={(next) => toggle.mutate(next)}
+            aria-label={`${enabled ? "Disable" : "Enable"} ${entry.displayName}`}
           />
         </span>
       }

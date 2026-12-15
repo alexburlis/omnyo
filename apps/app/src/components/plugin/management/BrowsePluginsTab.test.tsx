@@ -225,7 +225,7 @@ describe("BrowsePluginsTab", () => {
       ],
     });
 
-    await screen.findByRole("heading", { name: "New & notable" });
+    await screen.findByRole("heading", { name: "Tasks & Workflows" });
 
     const labels = [
       ...document.querySelectorAll("[data-testid='plugin-browse-shelves'] h2"),
@@ -239,6 +239,51 @@ describe("BrowsePluginsTab", () => {
     ]);
     expect(screen.getAllByText("Memory")).toHaveLength(2);
     expect(screen.queryByText("Omnyo Official plugins")).toBeNull();
+  });
+
+  it("keeps the first card mounted and opens a card from the last shelf", async () => {
+    const entries = Array.from({ length: 8 }, (_, index) => ({
+      ...MEMORY_ENTRY,
+      pluginId: `plugin-${index}`,
+      entryId: `plugin-${index}`,
+      displayName: `Plugin ${index}`,
+      categoryId: `category-${index}`,
+      category: `Category ${index}`,
+    }));
+
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) =>
+      frames.push(callback),
+    );
+    const { onOpenPlugin } = renderBrowse({ entries, collections: [] });
+
+    const first = await screen.findByRole("button", {
+      name: "Open Plugin 0 details",
+    });
+
+    await act(async () => {});
+    expect(cardOrder()).toEqual([
+      "Open Plugin 0 details",
+      "Open Plugin 1 details",
+      "Open Plugin 2 details",
+    ]);
+
+    await act(async () => {
+      for (const callback of frames.splice(0)) callback(performance.now());
+    });
+
+    const last = await screen.findByRole("button", {
+      name: "Open Plugin 7 details",
+    });
+
+    expect(screen.getByRole("button", { name: "Open Plugin 0 details" })).toBe(
+      first,
+    );
+    expect(cardOrder()).toEqual(
+      entries.map((entry) => `Open ${entry.displayName} details`),
+    );
+    fireEvent.click(last);
+    expect(onOpenPlugin).toHaveBeenCalledWith("plugin-7", last);
   });
 
   it("keeps the shelves mounted while a search is active", async () => {
@@ -659,7 +704,9 @@ describe("BrowsePluginsTab", () => {
     render(
       <TooltipProvider>
         <StrictMode>
-          <MemoryRouter initialEntries={["/plugins?category=memory-and-context"]}>
+          <MemoryRouter
+            initialEntries={["/plugins?category=memory-and-context"]}
+          >
             <BrowsePluginsTab
               onInstall={() => undefined}
               onOpenPlugin={() => undefined}
