@@ -2249,6 +2249,14 @@ async function controlScheduledService(
   return stdout.trim() === "true";
 }
 
+export async function readBootTaskStatus(dataDir, service) {
+  if (service.startupOwner?.mode !== "boot") return null;
+
+  return controlScheduledService(dataDir, service, "diagnose").catch(
+    () => null,
+  );
+}
+
 export function describeTaskTimeout(stdout) {
   const result =
     /^(Ready|Running|Queued|Disabled)\|(\d{1,10})\|(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)$/.exec(
@@ -2258,7 +2266,8 @@ export function describeTaskTimeout(stdout) {
   if (
     !result ||
     Number(result[2]) > 0xffffffff ||
-    !Number.isFinite(Date.parse(result[3]))
+    !Number.isFinite(Date.parse(result[3])) ||
+    new Date(result[3]).toISOString().replace(".000Z", "Z") !== result[3]
   )
     return null;
   const [, state, code, time] = result;
@@ -2268,7 +2277,7 @@ export function describeTaskTimeout(stdout) {
 
   const reason =
     Number(code) === UNSAFE_SESSION_EXIT_CODE
-      ? " The recorded run rejected an elevated worker or a session other than Session 0."
+      ? " The installer returns 77 for an elevated worker or a session other than Session 0."
       : "";
 
   return `Windows task state at timeout was ${state}. Last recorded result ${code} for the run at ${time}.${reason}`;
@@ -2334,11 +2343,7 @@ async function startService(dataDir, service) {
       const details = [];
 
       if (service.startupOwner?.mode === "boot") {
-        const observed = await controlScheduledService(
-          dataDir,
-          service,
-          "diagnose",
-        ).catch(() => null);
+        const observed = await readBootTaskStatus(dataDir, service);
 
         details.push(observed ?? "Windows startup task status unavailable.");
       }

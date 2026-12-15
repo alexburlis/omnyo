@@ -569,7 +569,20 @@ test("startup timeout distinguishes a recorded session rejection from an active 
     `Ready|9999999999|${time}`,
     `Ready|1|${time}\nprivate`,
     "Ready|1|2026-88-88T00:00:00Z",
+    "Ready|1|2026-02-30T00:00:00Z",
   ]) {
     assert.equal(report(value), null);
   }
+});
+
+test("timeout diagnostics decline missing and mismatched task ownership", async () => {
+  assert.equal(await installer.readBootTaskStatus("unused", service), null);
+  const owner = installer.bootOwner("other");
+  assert.equal(
+    await installer.readBootTaskStatus("unused", {
+      ...service,
+      startupOwner: owner,
+    }),
+    null,
+  );
 });
