@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { defineRpcContract, type PluginApi } from "@omnyo/plugin-sdk";
@@ -344,10 +345,12 @@ export function registerWorktrees(
     return scanFlight;
   }
 
+  const refreshInBackground = AsyncLocalStorage.bind(refresh);
+
   function requestScan() {
     if (cleaning)
       throw new Error("Cleanup is running. Rescan when it finishes.");
-    void refresh().catch((error) => {
+    void refreshInBackground().catch((error) => {
       if (!lifetime.signal.aborted)
         api.log.warn(error instanceof Error ? error.message : String(error));
     });
