@@ -1,5 +1,12 @@
 // @vitest-environment jsdom
-import { act, cleanup, render } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createStore, Provider } from "jotai";
 import type { ReactNode } from "react";
@@ -16,6 +23,9 @@ import {
   resetPluginFrontendBootStateForTest,
 } from "@/lib/plugin-frontend-boot-state";
 import { resetPluginSlotStoreForTest } from "@/lib/plugin-slots";
+import { createOmnyoDesktopApi } from "@/test/omnyo-desktop-test-utils";
+import { DesktopUpdatePromptHost } from "@/components/app-update/DesktopUpdatePromptHost";
+import { AppToasterView } from "@/components/AppToasterView";
 import { AppSidebar } from "./AppSidebar";
 
 const commands = vi.hoisted(() => ({
@@ -278,6 +288,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  delete window.omnyoDesktop;
   badge.calls = [];
   team.role = undefined;
   team.userId = undefined;
@@ -328,6 +339,52 @@ describe("AppSidebar", () => {
     expect(window.location.pathname).toBe("/projects/proj_1/threads/thr_c");
     expect(rowClicks).not.toHaveBeenCalled();
   });
+
+  it.each(["Later", "Dismiss notification"])(
+    "keeps the desktop install action in the sidebar after %s",
+    async (dismiss) => {
+      team.role = "owner";
+
+      const info = {
+        version: "1.0.362",
+        pendingVersion: "1.0.363",
+        latestVersion: "1.0.363",
+        platform: "macos",
+        updateDownloaded: true,
+        updateAvailable: true,
+        lastCheckedAt: null,
+      } as const;
+
+      const api = createOmnyoDesktopApi(info);
+      const install = vi.spyOn(api, "installUpdate");
+      window.omnyoDesktop = api;
+      render(
+        <>
+          <AppToasterView />
+          <DesktopUpdatePromptHost />
+        </>,
+      );
+      renderSidebarAtThread(["thr_a"]);
+      fireEvent.click(await screen.findByRole("button", { name: dismiss }));
+      await waitFor(() =>
+        expect(screen.queryByText("Desktop 1.0.363 ready")).toBeNull(),
+      );
+      expect(install).not.toHaveBeenCalled();
+      expect(
+        window.localStorage.getItem("omnyo.desktopUpdateLaterVersion"),
+      ).toBe("1.0.363");
+
+      const button = screen.getByRole("button", {
+        name: "Install now — Desktop 1.0.363",
+      });
+
+      expect(button.closest('[data-testid="app-sidebar-body"]')).not.toBeNull();
+      expect(button.closest('[data-testid="thread-list"]')).toBeNull();
+      fireEvent.click(button);
+      expect(install).toHaveBeenCalledTimes(1);
+      expect(install).toHaveBeenCalledWith();
+    },
+  );
 
   it("renders the updates badge on compact viewports only", () => {
     team.role = "owner";

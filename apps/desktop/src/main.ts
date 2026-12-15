@@ -922,6 +922,21 @@ async function showAboutDialog(): Promise<void> {
   }
 }
 
+function desktopUpdateRuntime(): PrivateDesktopUpdateRuntime {
+  return resolvePrivateDesktopUpdateRuntime({
+    targetKind: serverTargetStore?.getTarget().kind,
+    currentRuntime:
+      currentRuntime === null
+        ? null
+        : {
+            ownership: currentRuntime.ownership,
+            child: currentRuntime.appProcess?.childProcess ?? null,
+            serverUrl: currentRuntime.serverUrl,
+          },
+    builtinDataDir,
+  });
+}
+
 function getCurrentDesktopInfo(): OmnyoDesktopInfo | null {
   const info = desktopAutoUpdateService?.getInfo() ?? null;
 
@@ -929,8 +944,16 @@ function getCurrentDesktopInfo(): OmnyoDesktopInfo | null {
     return null;
   }
 
+  const runtime = desktopUpdateRuntime();
+
   return {
     ...info,
+    updateImpact:
+      runtime.kind === "owned"
+        ? "server-restart"
+        : runtime.kind === "remote-only" && serverTargetStore !== null
+          ? "desktop-only"
+          : undefined,
     serverDaemonLogsAvailable: shouldEnableServerDaemonLogsMenu(),
   };
 }
@@ -4368,20 +4391,7 @@ async function runDesktopApp(): Promise<void> {
       journalPath: join(userDataPath, "private-update-handoff.json"),
       currentVersion: () => updaterCurrentVersion,
       protocolVersion: HOST_DAEMON_PROTOCOL_VERSION,
-      runtime(): PrivateDesktopUpdateRuntime {
-        return resolvePrivateDesktopUpdateRuntime({
-          targetKind: serverTargetStore?.getTarget().kind,
-          currentRuntime:
-            currentRuntime === null
-              ? null
-              : {
-                  ownership: currentRuntime.ownership,
-                  child: currentRuntime.appProcess?.childProcess ?? null,
-                  serverUrl: currentRuntime.serverUrl,
-                },
-          builtinDataDir,
-        });
-      },
+      runtime: desktopUpdateRuntime,
       async inspectArtifact() {
         if (desktopAutoUpdateService === null)
           throw new Error("Private update is unavailable");

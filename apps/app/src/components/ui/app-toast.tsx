@@ -46,6 +46,7 @@ export interface AppToastOptions extends Pick<
 > {
   action?: Action;
   badge?: boolean;
+  onCloseClick?: () => void;
   cancel?: Action;
   description?: ReactNode;
   persistent?: boolean;
@@ -351,6 +352,7 @@ function showAppToast({
   const {
     action,
     badge = tone !== "success",
+    onCloseClick,
     cancel,
     className,
     description,
@@ -405,7 +407,14 @@ function showAppToast({
           dismissible={dismissible}
           id={id}
           notificationId={notificationId}
-          onDismiss={persistent ? () => dismissAppToast(id) : undefined}
+          onDismiss={
+            persistent || onCloseClick
+              ? () => {
+                  onCloseClick?.();
+                  dismissAppToast(id);
+                }
+              : undefined
+          }
           persistent={persistent}
           title={title}
           tone={tone}

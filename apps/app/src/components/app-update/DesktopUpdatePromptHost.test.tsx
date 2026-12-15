@@ -19,6 +19,7 @@ import { createOmnyoDesktopApi } from "@/test/omnyo-desktop-test-utils";
 import { DesktopUpdatePromptHost } from "./DesktopUpdatePromptHost";
 
 const downloaded: OmnyoDesktopInfo = {
+  updateImpact: "desktop-only",
   downloadState: "downloaded",
   lastCheckedAt: "2026-10-18T10:00:00.000Z",
   latestVersion: "0.46.20",
@@ -80,25 +81,58 @@ async function settle(): Promise<void> {
 }
 
 describe("DesktopUpdatePromptHost", () => {
-  it("offers Relaunch and Later once the desktop update is downloaded", async () => {
+  it("offers Install now and Later once the desktop update is downloaded", async () => {
     installDesktop(downloaded);
     renderWithToaster();
 
-    expect(await screen.findByText("Desktop update ready")).toBeDefined();
-    expect(screen.getByText(/0\.46\.20/)).toBeDefined();
-    expect(
-      screen.getByRole("button", { name: "Relaunch Desktop" }),
-    ).toBeDefined();
+    expect(await screen.findByText(/^Desktop .* ready$/)).toBeDefined();
+    expect(screen.getByText("Desktop 0.46.20 ready")).toBeDefined();
+    expect(screen.getByText("Chats keep running.")).toBeDefined();
+    expect(screen.getByRole("button", { name: "Install now" })).toBeDefined();
     expect(screen.getByRole("button", { name: "Later" })).toBeDefined();
+  });
+
+  it.each([
+    ["server-restart", "Chats may pause during restart."],
+    [undefined, "Desktop will restart."],
+  ] as const)(
+    "avoids promising uninterrupted chats for %s",
+    async (updateImpact, copy) => {
+      installDesktop({ ...downloaded, updateImpact });
+      renderWithToaster();
+      expect(await screen.findByText(copy)).toBeDefined();
+      expect(screen.queryByText("Chats keep running.")).toBeNull();
+    },
+  );
+
+  it("ignores an older initial response after a live download event", async () => {
+    const initial = {
+      ...downloaded,
+      updateDownloaded: false,
+      pendingVersion: null,
+    };
+
+    const desktop = installDesktop(initial);
+    let resolve!: (value: OmnyoDesktopInfo) => void;
+
+    const pending = new Promise<OmnyoDesktopInfo>((done) => {
+      resolve = done;
+    });
+
+    vi.spyOn(window.omnyoDesktop!, "getInfo").mockReturnValue(pending);
+    renderWithToaster();
+    desktop.emit(downloaded);
+    expect(await screen.findByText("Desktop 0.46.20 ready")).toBeDefined();
+    resolve(initial);
+    await settle();
+    expect(screen.getByText("Desktop 0.46.20 ready")).toBeDefined();
   });
 
   it("relaunches into the downloaded update", async () => {
     const desktop = installDesktop(downloaded);
     renderWithToaster();
 
-    fireEvent.click(
-      await screen.findByRole("button", { name: "Relaunch Desktop" }),
-    );
+    fireEvent.click(await screen.findByRole("button", { name: "Install now" }));
 
     expect(desktop.installUpdate).toHaveBeenCalledTimes(1);
   });
@@ -110,9 +144,7 @@ describe("DesktopUpdatePromptHost", () => {
     );
     renderWithToaster();
 
-    fireEvent.click(
-      await screen.findByRole("button", { name: "Relaunch Desktop" }),
-    );
+    fireEvent.click(await screen.findByRole("button", { name: "Install now" }));
 
     expect(await screen.findByText("Desktop relaunch failed")).toBeDefined();
     expect(
@@ -129,9 +161,7 @@ describe("DesktopUpdatePromptHost", () => {
       .mockResolvedValueOnce(undefined);
     renderWithToaster();
 
-    fireEvent.click(
-      await screen.findByRole("button", { name: "Relaunch Desktop" }),
-    );
+    fireEvent.click(await screen.findByRole("button", { name: "Install now" }));
 
     expect(await screen.findByText("Desktop relaunch paused")).toBeDefined();
     expect(screen.getByText("2 chats are still running.")).toBeDefined();
@@ -149,13 +179,13 @@ describe("DesktopUpdatePromptHost", () => {
 
     fireEvent.click(await screen.findByRole("button", { name: "Later" }));
     await waitFor(() =>
-      expect(screen.queryByText("Desktop update ready")).toBeNull(),
+      expect(screen.queryByText(/^Desktop .* ready$/)).toBeNull(),
     );
     host.unmount();
     render(<DesktopUpdatePromptHost />);
     await settle();
 
-    expect(screen.queryByText("Desktop update ready")).toBeNull();
+    expect(screen.queryByText(/^Desktop .* ready$/)).toBeNull();
 
     desktop.emit({
       ...downloaded,
@@ -163,14 +193,14 @@ describe("DesktopUpdatePromptHost", () => {
       pendingVersion: "0.46.21",
     });
 
-    expect(await screen.findByText("Desktop update ready")).toBeDefined();
+    expect(await screen.findByText(/^Desktop .* ready$/)).toBeDefined();
     expect(screen.getByText(/0\.46\.21/)).toBeDefined();
   });
 
   it("withdraws the prompt when the downloaded update goes away", async () => {
     const desktop = installDesktop(downloaded);
     renderWithToaster();
-    await screen.findByText("Desktop update ready");
+    await screen.findByText(/^Desktop .* ready$/);
 
     desktop.emit({
       ...downloaded,
@@ -179,7 +209,7 @@ describe("DesktopUpdatePromptHost", () => {
     });
 
     await waitFor(() =>
-      expect(screen.queryByText("Desktop update ready")).toBeNull(),
+      expect(screen.queryByText(/^Desktop .* ready$/)).toBeNull(),
     );
   });
 
@@ -187,7 +217,7 @@ describe("DesktopUpdatePromptHost", () => {
     renderWithToaster();
     await settle();
 
-    expect(screen.queryByText("Desktop update ready")).toBeNull();
+    expect(screen.queryByText(/^Desktop .* ready$/)).toBeNull();
 
     cleanup();
     installDesktop({
@@ -198,7 +228,7 @@ describe("DesktopUpdatePromptHost", () => {
     renderWithToaster();
     await settle();
 
-    expect(screen.queryByText("Desktop update ready")).toBeNull();
+    expect(screen.queryByText(/^Desktop .* ready$/)).toBeNull();
   });
 });
 
@@ -227,7 +257,7 @@ describe("Later preference finite V1 admission", () => {
     installDesktop(downloaded);
     renderWithToaster();
     await settle();
-    expect(screen.queryByText("Desktop update ready")).toBeNull();
+    expect(screen.queryByText(/^Desktop .* ready$/)).toBeNull();
   });
 
   it("refuses unequal Later authorities before any mutation", async () => {
@@ -348,7 +378,7 @@ describe("Later preference finite V1 admission", () => {
     ).toHaveLength(0);
     fireEvent.click(later);
     await waitFor(() =>
-      expect(screen.queryByText("Desktop update ready")).toBeNull(),
+      expect(screen.queryByText(/^Desktop .* ready$/)).toBeNull(),
     );
     expect(window.localStorage.getItem("omnyo.desktopUpdateLaterVersion")).toBe(
       "0.46.20",

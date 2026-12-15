@@ -34,6 +34,7 @@ export const omnyoDesktopInfoSchema = z.object({
   platform: omnyoDesktopVersionFeedPlatformSchema,
   windowVibrancy: z.boolean().optional(),
   serverDaemonLogsAvailable: z.boolean().optional(),
+  updateImpact: z.enum(["desktop-only", "server-restart"]).optional(),
   updateAvailable: z.boolean(),
   updateDownloaded: z.boolean(),
   version: z.string().min(1),

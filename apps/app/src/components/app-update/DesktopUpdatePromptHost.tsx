@@ -1,5 +1,9 @@
 import { useEffect, useRef } from "react";
-import type { OmnyoDesktopApi } from "@omnyo/desktop-contract";
+import { Icon } from "@omnyo/shared-ui/icon";
+import type {
+  OmnyoDesktopApi,
+  OmnyoDesktopInfo,
+} from "@omnyo/desktop-contract";
 import { appToast, type AppToastOptions } from "@/components/ui/app-toast";
 import { useDesktopUpdateInfo } from "@/hooks/useDesktopUpdateInfo";
 import { withLocalStorage } from "@/lib/browser-storage";
@@ -8,7 +12,9 @@ const PROMPT_TOAST_ID = "desktop-update-ready";
 
 const LATER_VERSION_STORAGE_KEY = "omnyo.desktopUpdateLaterVersion";
 
-export const DESKTOP_UPDATE_READY_TITLE = "Desktop update ready";
+export function desktopUpdateTitle(version: string) {
+  return `Desktop ${version} ready`;
+}
 
 export const DESKTOP_RELAUNCH_FAILED_TITLE = "Desktop relaunch failed";
 
@@ -99,51 +105,88 @@ export function relaunchIntoDesktopUpdate(
 }
 
 export function desktopUpdatePromptOptions(
-  version: string,
+  impact: OmnyoDesktopInfo["updateImpact"],
   actions: { onLater: () => void; onRelaunch: () => void },
 ): AppToastOptions {
   return {
-    action: { label: "Relaunch Desktop", onClick: actions.onRelaunch },
+    action: { label: "Install now", onClick: actions.onRelaunch },
     cancel: { label: "Later", onClick: actions.onLater },
-    description: `Omnyo Desktop ${version} is downloaded. Relaunch Desktop to finish installing it, or choose Later and relaunch from Settings → Updates when you’re ready.`,
+    onCloseClick: actions.onLater,
+    onDismiss: actions.onLater,
+    description:
+      impact === "desktop-only"
+        ? "Chats keep running."
+        : impact === "server-restart"
+          ? "Chats may pause during restart."
+          : "Desktop will restart.",
   };
 }
 
-export function DesktopUpdatePromptHost() {
+function useReadyDesktopUpdate() {
   const { desktopApi, desktopInfo } = useDesktopUpdateInfo();
-  const promptedVersion = useRef<string | null>(null);
 
-  const readyVersion =
-    desktopInfo?.updateDownloaded === true
+  return {
+    desktopApi,
+    impact: desktopInfo?.updateImpact,
+    readyVersion: desktopInfo?.updateDownloaded
       ? (desktopInfo.pendingVersion ?? desktopInfo.latestVersion)
-      : null;
+      : null,
+  };
+}
+
+export function SidebarDesktopUpdate() {
+  const { desktopApi, readyVersion } = useReadyDesktopUpdate();
+
+  if (!desktopApi || !readyVersion) return null;
+
+  return (
+    <button
+      type="button"
+      aria-label={`Install now — Desktop ${readyVersion}`}
+      className="mx-2 my-1 flex min-w-0 shrink-0 items-center gap-2 rounded-md bg-muted px-2 py-2 text-xs text-foreground hover:bg-state-hover focus-visible:ring-2 focus-visible:ring-ring"
+      onClick={() => relaunchIntoDesktopUpdate(desktopApi)}
+    >
+      <Icon
+        name="ArrowReloadHorizontal"
+        className="size-3.5 shrink-0 text-primary"
+        aria-hidden
+      />
+      <span className="min-w-0 flex-1 truncate text-left">
+        Desktop {readyVersion}
+      </span>
+      <span className="shrink-0 font-medium">Install now</span>
+    </button>
+  );
+}
+
+export function DesktopUpdatePromptHost() {
+  const { desktopApi, readyVersion, impact } = useReadyDesktopUpdate();
+  const prompted = useRef<string | null>(null);
 
   useEffect(() => {
     if (desktopApi === null) return;
 
     if (readyVersion === null) {
-      if (promptedVersion.current === null) return;
-      promptedVersion.current = null;
+      if (prompted.current === null) return;
+      prompted.current = null;
       appToast.dismiss(PROMPT_TOAST_ID);
 
       return;
     }
 
-    if (
-      promptedVersion.current === readyVersion ||
-      readLaterVersion() === readyVersion
-    )
-      return;
-    promptedVersion.current = readyVersion;
-    appToast.message(DESKTOP_UPDATE_READY_TITLE, {
-      ...desktopUpdatePromptOptions(readyVersion, {
+    const key = `${readyVersion}/${impact ?? "unknown"}`;
+
+    if (prompted.current === key || readLaterVersion() === readyVersion) return;
+    prompted.current = key;
+    appToast.message(desktopUpdateTitle(readyVersion), {
+      ...desktopUpdatePromptOptions(impact, {
         onLater: () => rememberLater(readyVersion),
         onRelaunch: () => relaunchIntoDesktopUpdate(desktopApi),
       }),
       duration: Infinity,
       id: PROMPT_TOAST_ID,
     });
-  }, [desktopApi, readyVersion]);
+  }, [desktopApi, readyVersion, impact]);
 
   return null;
 }
