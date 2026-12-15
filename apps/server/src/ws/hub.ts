@@ -303,6 +303,10 @@ export class NotificationHub implements DbNotifier {
     return this.realtimeSeq;
   }
 
+  private privateThread?: (id: string) => boolean;
+  setPrivateThreadResolver(resolve: (id: string) => boolean) {
+    this.privateThread = resolve;
+  }
   private threadListEntryResolver: ThreadListEntryResolver | null = null;
 
   private resourceAccessResolver:
@@ -1483,6 +1487,8 @@ export class NotificationHub implements DbNotifier {
   ): void {
     for (const listener of this.threadChangeListeners)
       listener(threadId, changes, metadata);
+
+    if (this.privateThread?.(threadId)) return;
 
     if (changes.includes("events-appended"))
       emitPluginThreadEvents(threadId, metadata);

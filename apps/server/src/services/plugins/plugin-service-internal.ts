@@ -91,6 +91,10 @@ export interface PluginHostArtifactSnapshot {
 }
 
 export interface PluginServiceDeps {
+  botWorkspace?: () => string;
+  teamBotExecution?: import("../threads/team-bot-coordinator.js").TeamBotExecution;
+  privateAskDeps?: import("../../types.js").LoggedPendingInteractionWorkSessionDeps &
+    Pick<import("../../types.js").AppDeps, "workerQuestions">;
   githubApp?: import("../github-app/provider.js").GitHubAppIntegration;
   machineEnrollments?: MachineEnrollmentService;
   db: DbConnection;

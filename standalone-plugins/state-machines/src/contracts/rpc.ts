@@ -434,6 +434,19 @@ export const cycleOverviewSchema = z.strictObject({
   history: z.array(cycleHistoryEventSchema),
 });
 
+export const githubOverlapRpc = defineRpcContract({
+  sm_github_overlap: {
+    input: z.strictObject({
+      repo: id,
+      head: id,
+      prNumber: z.int().positive(),
+      excludeInstance: id.nullable(),
+      indexed: z.array(z.strictObject({ instanceId: id, runId: id })),
+    }),
+    output: envelope(z.boolean()),
+  },
+});
+
 export const stateMachinesRpc = defineRpcContract({
   sm_machine_list: {
     input: z.strictObject({ projectId: id.nullable(), limit: z.int().min(1).max(100).optional() }),

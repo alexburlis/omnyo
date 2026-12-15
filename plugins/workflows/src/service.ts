@@ -1,3 +1,5 @@
+import { WorkerHistory } from "./bot-replay.js";
+import type { WorkerCore } from "./bot-contract.js";
 import { createHash } from "node:crypto";
 import Ajv, { type ValidateFunction } from "ajv";
 import type { PluginApi } from "@omnyo/plugin-sdk";
@@ -327,6 +329,8 @@ interface StartWorkflowInput {
 }
 
 export interface WorkflowService {
+  workers: WorkerHistory;
+  ordinary(threadId: string): boolean;
   start(input: StartWorkflowInput): Promise<WorkflowRunRow>;
   get(runId: string): WorkflowRunRow | null;
   inspect(runId: string): WorkflowRunInspection | null;
@@ -388,6 +392,7 @@ export interface WorkflowRunInspectionPage {
 }
 
 export interface WorkflowServiceOptions {
+  core?: WorkerCore | (() => WorkerCore | undefined);
   failedWorkerCheckDelayMs?: number;
 }
 
@@ -397,11 +402,24 @@ export function createWorkflowService(
   initialSettings: WorkflowSettings = DEFAULT_WORKFLOW_SETTINGS,
   options: WorkflowServiceOptions = {},
 ): WorkflowService {
+  let shuttingDown = false;
+  let currentSettings = initialSettings;
+
+  const workers = new WorkerHistory(
+    db,
+    options.core,
+    validateValue,
+    () => currentSettings,
+    () => shuttingDown,
+  );
+
+  const ordinary = (threadId: string) =>
+    !workers.child(threadId) &&
+    api.experimental_team?.threadKind?.(threadId) === "ordinary";
+
   const failedWorkerCheckDelayMs =
     options.failedWorkerCheckDelayMs ?? FAILED_WORKER_CHECK_DELAY_MS;
 
-  let shuttingDown = false;
-  let currentSettings = initialSettings;
   let claimRequested = true;
   let wakeWaiter: (() => void) | null = null;
 
@@ -530,7 +548,7 @@ export function createWorkflowService(
       });
 
       for (const thread of threads) {
-        if (hasWorker(db, thread.id)) continue;
+        if (hasWorker(db, thread.id) || !ordinary(thread.id)) continue;
 
         try {
           const metadata = ownershipSchema.safeParse(
@@ -625,6 +643,8 @@ export function createWorkflowService(
   }
 
   async function start(input: StartWorkflowInput): Promise<WorkflowRunRow> {
+    if (!ordinary(input.originThreadId))
+      throw new Error("Open this action in Bots.");
     const parsed = parseWorkflowSource(input.source);
     assertBoundedJson(input.args, "Workflow args", VALUE_LIMITS);
 
@@ -652,6 +672,9 @@ export function createWorkflowService(
     }
 
     const origin = await resolveOrigin(input);
+
+    if (!ordinary(input.originThreadId))
+      throw new Error("Review the current workflow origin.");
 
     if (input.resumedFromRunId !== null) {
       const previous = getRun(db, input.resumedFromRunId);
@@ -1335,6 +1358,19 @@ export function createWorkflowService(
   }
 
   function onThreadIdle(threadId: string, output: string | null): void {
+    const child = workers.child(threadId);
+
+    if (child) {
+      const job = workers
+        .reconcileChild(child.lineage)
+        .catch(() => api.log.error("Worker receipt lookup failed."))
+        .finally(() => handlerTasks.delete(job));
+
+      handlerTasks.add(job);
+
+      return;
+    }
+
     if (resultCleanupDeadlines.delete(threadId)) wakeWorker();
     const call = getCallByChildThread(db, threadId);
 
@@ -1458,6 +1494,7 @@ export function createWorkflowService(
     threadId: string,
     value: JsonValue,
   ): Promise<{ ok: true } | { ok: false; terminal: boolean; error: string }> {
+    if (workers.child(threadId)) return workers.result(threadId, value);
     const call = getCallByChildThread(db, threadId);
 
     if (call === null) {
@@ -2011,10 +2048,19 @@ export function createWorkflowService(
       }
     };
 
+    await isolated("bot-workers", recoverWorkers);
     await isolated("cleanup-workers", cleanupWorkers);
     await isolated("settle-failed-workers", () => settleFailedWorkers(now));
     await isolated("enforce-timeouts", () => enforceTimeouts(now));
     await isolated("retention", () => sweepExpiredRuns(now));
+  }
+
+  async function recoverWorkers() {
+    try {
+      await workers.recover();
+    } catch {
+      api.log.error("Protected workflow recovery needs attention.");
+    }
   }
 
   async function runWorker(signal: AbortSignal): Promise<void> {
@@ -2027,6 +2073,7 @@ export function createWorkflowService(
       },
       { once: true },
     );
+    await recoverWorkers();
     await stopChildren(recoverInterruptedRuns(db));
 
     for (const [name, operation] of [
@@ -2114,6 +2161,8 @@ export function createWorkflowService(
   }
 
   return {
+    workers,
+    ordinary,
     start,
     get: (runId) => getRun(db, runId),
     inspect,

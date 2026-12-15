@@ -1281,7 +1281,7 @@ export function createGithubAutoSolveDraft(input: {
     [
       "person_retry_solve",
       "needs-person",
-      "investigate",
+      "prepare-worktree",
       { kind: "decision", decisionId: "retry-solve" },
       "retry investigation",
     ],
@@ -1352,6 +1352,7 @@ export function createGithubAutoSolveDraft(input: {
       type: "object",
       properties: {
         runMode: { type: "string", enum: ["watch", "single-event"], readOnly: true },
+        githubConnection: { type: "string", enum: ["app", "personal"], readOnly: true },
         triggers: { type: "string", maxLength: 500, readOnly: true },
         repoScope: {
           type: "string",

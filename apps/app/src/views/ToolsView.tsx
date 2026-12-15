@@ -1,3 +1,4 @@
+import { Button } from "@omnyo/shared-ui/button";
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { useAtom } from "jotai";
 import { PluginSettingsPage } from "@/components/plugin/PluginSettings";
@@ -66,6 +67,7 @@ import {
 import { useLocalOpenTargets } from "@/hooks/useLocalOpenTargets";
 import { pluginAdminErrorMessage } from "@/lib/plugin-admin-error";
 import {
+  getAutomationsRoutePath,
   getPluginConfigurationRoutePath,
   getPluginDetailRoutePath,
   getPluginsRoutePath,
@@ -168,6 +170,45 @@ function PluginsToolView({
     <ResourceScrollPage fillViewport>
       <LazyPluginsOverview onOpenPlugin={onOpenPlugin} />
     </ResourceScrollPage>
+  );
+}
+
+function BotAccessReturn({ search }: { search: string }) {
+  const navigate = useNavigate();
+  const params = new URLSearchParams(search);
+  const project = params.get("botProject");
+  const operation = params.get("botOperation");
+  const revision = params.get("botRevision");
+
+  if (
+    !project ||
+    !operation ||
+    !revision ||
+    !/^[1-9]\d*$/u.test(revision) ||
+    ![project, operation].every((value) =>
+      /^[a-zA-Z0-9_:@-]{1,256}$/u.test(value),
+    )
+  )
+    return null;
+
+  return (
+    <Button
+      className="self-start max-sm:min-h-11 pointer-coarse:min-h-11"
+      variant="ghost"
+      onClick={() =>
+        navigate(
+          getAutomationsRoutePath() +
+            "/access/" +
+            encodeURIComponent(project) +
+            "/" +
+            encodeURIComponent(operation) +
+            "/" +
+            revision,
+        )
+      }
+    >
+      Return to bot access
+    </Button>
   );
 }
 
@@ -460,6 +501,7 @@ function PluginDetailToolView({ detailKey }: { detailKey: string }) {
 
   return (
     <div className="flex h-full min-h-0 flex-col">
+      {routeOwnsDetail && <BotAccessReturn search={location.search} />}
       {selectedPlugin !== null ? (
         <PluginDetailBanners
           plugin={selectedPlugin}

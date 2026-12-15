@@ -611,6 +611,7 @@ export function countChats(chats: readonly PreviewChat[]): PreviewCounts {
 }
 
 export function buildPreview(args: {
+  isVisible: (chat: ScanOutput["chats"][number]) => boolean;
   hostId: string;
   hosts: readonly PreviewHost[];
   days: number;
@@ -631,6 +632,7 @@ export function buildPreview(args: {
   const projects = plannedProjects(args.projects, args.hostId, realPaths);
 
   const sorted = args.scan.chats
+    .filter(args.isVisible)
     .map((summary) => withRealMainRepository(summary, realPaths))
     .sort(
       (left, right) =>
@@ -682,7 +684,7 @@ export function buildPreview(args: {
     projects,
     counts: countChats(chats),
     chats,
-    dropped: args.scan.dropped,
+    dropped: args.scan.dropped.filter((drop) => drop.reason !== "unreadable"),
     newProjects: plan.newProjects,
   };
 }

@@ -729,3 +729,149 @@ describe("empty-fork sweep", () => {
     expect(archive).not.toHaveBeenCalled();
   });
 });
+
+it("reviews exactly one selection and reuses a lost protected submission without a fork", async () => {
+  const { selections } = await import("./selection.js");
+  const fork = vi.fn();
+
+  const host = createFakePluginHost({
+    pluginId: PLUGIN_ID,
+    sdk: { threads: { fork } },
+  });
+
+  hosts.push(host);
+  host.api.experimental_team!.threadKind = () => "protected";
+
+  const reader = {
+    ...({
+      experimental_caller: { kind: "client" },
+      experimental_callerUser: { userId: "owner", role: "owner" },
+      callerSurface: "app",
+    } as const),
+    experimental_signal: new AbortController().signal,
+    experimental_humanActionContext: {
+      ownerKey: "workspace",
+      sessionId: "session",
+      ownerInteractive: true as const,
+      ownerAdminInteractive: false,
+      expiresAt: Date.now() + 60000,
+    },
+  };
+
+  const excerpt = " exact line ";
+  let live = true;
+  const sent: unknown[] = [];
+
+  let receipt:
+    | {
+        operationKey: string;
+        status: "complete";
+        requestId: string;
+        result: string;
+      }
+    | undefined;
+
+  const core: import("./selection.js").SelectionCore = {
+    async source() {
+      if (!live) throw new Error("Revoked");
+
+      return {
+        workspaceId: "workspace",
+        projectId: "project",
+        assignmentId: "assignment",
+        roleRevision: 4,
+        revision: "r1",
+        text: "private context\n" + excerpt + "\nother",
+        recipient: "Reviewer",
+        destination: "Private",
+        grantRevision: 1,
+        generation: 3,
+        audience: "one",
+      };
+    },
+    lookup: async () => receipt ?? "absent",
+    async submit(_, request) {
+      sent.push(request);
+      receipt = {
+        requestId: "req",
+        operationKey: request.operationKey,
+        status: "complete",
+        result: "Done",
+      };
+      throw new Error("Lost response");
+    },
+  };
+
+  await plugin(host.api, { selection: core });
+
+  const create = (anchorText: string) =>
+    host.harness.callRpc(
+      "createSideChat",
+      { sourceThreadId: "source", sourceSeqEnd: 4, anchorText },
+      reader,
+    );
+
+  await expect(create("forged")).rejects.toThrow();
+  const { selectionKey } = (await create(excerpt)) as { selectionKey: string };
+  const api = selections(host.api.storage.database(), core);
+
+  const foreign = {
+    ...reader,
+    experimental_humanActionContext: {
+      ...reader.experimental_humanActionContext,
+      ownerKey: "other",
+    },
+  };
+
+  await expect(api.resolve(foreign, selectionKey)).rejects.toThrow();
+  const lookup = core.lookup;
+  core.lookup = async () => {
+    reader.experimental_humanActionContext.ownerKey = "other";
+
+    return "absent";
+  };
+
+  await expect(api.resolve(reader, selectionKey, "Explain")).rejects.toThrow(
+    "unavailable",
+  );
+  expect(sent).toEqual([]);
+  reader.experimental_humanActionContext.ownerKey = "workspace";
+  core.lookup = lookup;
+  expect(await api.resolve(reader, selectionKey)).toMatchObject({
+    excerpt,
+    status: "preview",
+    recipient: "Reviewer",
+    destination: "Private",
+  });
+  await expect(api.resolve(reader, selectionKey, "Explain")).rejects.toThrow(
+    "Lost response",
+  );
+  expect(await api.resolve(reader, selectionKey, "Explain")).toMatchObject({
+    result: "Done",
+  });
+  expect(sent).toEqual([
+    {
+      operationKey: selectionKey,
+      sourceThreadId: "source",
+      sourceSeqEnd: 4,
+      excerpt,
+      question: "Explain",
+      session: "isolated",
+      workspaceId: "workspace",
+      projectId: "project",
+      assignmentId: "assignment",
+      roleRevision: 4,
+      revision: "r1",
+      generation: 3,
+      grantRevision: 1,
+      audience: "one",
+      recipient: "Reviewer",
+      destination: "Private",
+    },
+  ]);
+  await expect(api.resolve(reader, selectionKey, "Changed")).rejects.toThrow();
+  live = false;
+  await expect(api.resolve(reader, selectionKey)).rejects.toThrow();
+  await expect(create(excerpt)).rejects.toThrow();
+  expect(fork).not.toHaveBeenCalled();
+});

@@ -1,4 +1,5 @@
 import {
+  LOCAL_OWNER_USER_ID,
   getLatestThreadSequence,
   findProjectEnvironmentByHostPath,
   getAppSettings,
@@ -23,6 +24,8 @@ import {
 import { type ThreadProvisioningDeps } from "./thread-provisioning-environment.js";
 import { buildSuggestedBranchName } from "./thread-create-helpers.js";
 import { toThreadResponseFromThread } from "./thread-runtime-display.js";
+import { repositoryAction } from "../environments/repository-members.js";
+import { assertMemberPlacement } from "../environments/repository-placement.js";
 import { toEnvironmentResponse } from "../environments/environment-response.js";
 import {
   advanceEnvironmentProvisioning,
@@ -476,11 +479,30 @@ export interface ResolveThreadEnvironmentPlacementArgs {
   requestedEnvironment: EnvironmentArgs | ProviderEnvironmentArgs;
 }
 
-function reuseEnvironmentPlacement(
+async function reuseEnvironmentPlacement(
   deps: PlacementDeps,
   environment: EnvironmentRow,
   ownerUserId?: string,
-): ThreadEnvironmentPlacement {
+): Promise<ThreadEnvironmentPlacement> {
+  const member = assertMemberPlacement(deps.db, environment, "task");
+
+  if (member) {
+    const report = await repositoryAction(
+      deps,
+      member.environmentId,
+      ownerUserId ?? LOCAL_OWNER_USER_ID,
+      { action: "inspect", id: member.id, revision: member.revision },
+      AbortSignal.timeout(30_000),
+    );
+
+    if (!report.ready || report.observation?.id !== member.id)
+      throw new ApiError(
+        409,
+        "invalid_request",
+        "Reconcile the repository before starting this task.",
+      );
+  }
+
   if (
     environment.teardownStatus !== null ||
     (environment.status !== "ready" && environment.status !== "provisioning")
@@ -1578,7 +1600,8 @@ async function providerPlacement(
         path,
       );
 
-      if (existing !== null) return reuseEnvironmentPlacement(deps, existing);
+      if (existing !== null)
+        return reuseEnvironmentPlacement(deps, existing, ownerUserId);
     }
   }
 

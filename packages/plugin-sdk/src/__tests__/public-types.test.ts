@@ -21,12 +21,19 @@ type ExpectedPluginApiKey =
   | "cli"
   | "events"
   | "experimental_aiServices"
+  | "experimental_botRoute"
+  | "experimental_botRuns"
+  | "experimental_botSubmissions"
   | "experimental_environments"
   | "experimental_hooks"
   | "experimental_machines"
+  | "experimental_nativeExclusions"
+  | "experimental_connectorReady"
   | "experimental_reportError"
   | "onInstall"
   | "experimental_serverAccess"
+  | "experimental_investigations"
+  | "experimental_botSources"
   | "experimental_eventSources"
   | "experimental_secrets"
   | "experimental_team"
@@ -47,8 +54,19 @@ type ExpectedPluginApiKey =
 
 const EXPECTED_BACKEND_ROOT_TYPE_EXPORTS = [
   "PluginApi",
+  "BotSubmissionApi",
+  "ProtectedPoolRoute",
   "MessageDispatchHookContext",
   "MessageDispatchHookDecision",
+  "BotSourceScope",
+  "BotSourceEvidence",
+  "BotSourceCall",
+  "BotSourceAdapter",
+  "BotSourceRegistration",
+  "BotSourceDirectory",
+  "BotEvidenceOwner",
+  "WorkEvidenceOwner",
+  "BotSourceReader",
   "PluginAgents",
   "PluginAiCompleteOptions",
   "PluginAiPrepareOptions",
@@ -166,6 +184,11 @@ const EXPECTED_BACKEND_ROOT_TYPE_EXPORTS = [
   "ServerAccessProviderDeclaration",
   "ExperimentalPluginTeamApi",
   "ExperimentalPluginTeamMember",
+  "WorkPublicationTarget",
+  "WorkPublicationSources",
+  "WorkAssignmentCore",
+  "WorkAttemptBinding",
+  "WorkTransfer",
 ] as const;
 
 const EXPECTED_BACKEND_ROOT_VALUE_EXPORTS = [
@@ -173,6 +196,7 @@ const EXPECTED_BACKEND_ROOT_VALUE_EXPORTS = [
 ] as const;
 
 const EXPECTED_RPC_ROOT_TYPE_EXPORTS = [
+  "ExperimentalHumanActionContext",
   "ExperimentalPluginCallerSurface",
   "ExperimentalPluginRpcCaller",
   "ExperimentalPluginRpcCallerUser",
@@ -195,7 +219,11 @@ const EXPECTED_RPC_ROOT_TYPE_EXPORTS = [
   "StandardSchemaV1Result",
 ] as const;
 
-const EXPECTED_RPC_ROOT_VALUE_EXPORTS = ["defineRpcContract"] as const;
+const EXPECTED_RPC_ROOT_VALUE_EXPORTS = [
+  "OMNYO_HTTP_HUMAN_ACTION_CONTEXT_KEY",
+  "defineRpcContract",
+  "experimental_getHttpHumanActionContext",
+] as const;
 
 const EXPECTED_HOST_ROOT_TYPE_EXPORTS = [
   "ExperimentalHostCallOptions",

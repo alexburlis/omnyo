@@ -7,7 +7,13 @@ export default experimental_defineHostEntry({
   contract: workflowHostContract,
   handlers: {
     workflowModelCapabilities: (input, context) =>
-      nativeWorkflowEligibility(input, context.signal),
+      input.maintenance
+        ? {
+            available: false as const,
+            code: "allowance_unavailable" as const,
+            message: "Maintenance requires the reviewed pool account.",
+          }
+        : nativeWorkflowEligibility(input, context.signal),
     workflowModelComplete: (input, context) =>
       completeWorkflowCli(input, context.signal),
   },

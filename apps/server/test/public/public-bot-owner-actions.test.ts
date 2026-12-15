@@ -1,3 +1,6 @@
+import { seedThreadFixture } from "../helpers/seed.js";
+import { threadQuestionInputSchema } from "@omnyo/domain";
+import { executeAttentionCommand } from "../../src/services/interactions/thread-attention.js";
 import {
   deriveLocalCliAuthToken,
   deriveLocalSessionCookieValue,
@@ -6,10 +9,23 @@ import {
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
 import { createApp } from "../../src/server.js";
-import { appSettingsValues, createConnection } from "@omnyo/db";
+import { verifyInstalledKnowledge } from "../helpers/bot-knowledge.js";
+import { installProjectMemory } from "../helpers/bot-memory.js";
+import { activeBotGrantSession } from "../../src/services/system/bot-access.js";
+import { LOCAL_OWNER_USER_ID } from "../../src/request-context.js";
+import {
+  appSettingsValues,
+  createConnection,
+  listThreadQuestions,
+} from "@omnyo/db";
 import { botAccessStateSchema } from "@omnyo/server-contract";
-import { withTestHarness, type TestAppHarness } from "../helpers/test-app.js";
+import {
+  startTestServer,
+  withTestHarness,
+  type TestAppHarness,
+} from "../helpers/test-app.js";
 
 const endpoint = "/api/v1/system/bot-access";
 
@@ -103,6 +119,109 @@ const dialog = vi.fn(
 );
 
 describe("owner-only bot access", () => {
+  it("keeps a private question bound to a verified human or its originating native chat", () =>
+    withTestHarness(async (h) => {
+      const { thread } = seedThreadFixture(h);
+      const path = "/api/v1/threads/" + thread.id + "/attention";
+      h.db.$client
+        .prepare(
+          "UPDATE threads SET protection_scope_json=?,protection_digest=? WHERE id=?",
+        )
+        .run('{"audience":"private"}', "scope", thread.id);
+      const owner = client(h);
+      await owner.act(admin);
+      const native = { kind: "thread" as const, threadId: thread.id };
+      const origin = { kind: "native" as const, invokingThreadId: thread.id };
+
+      for (const mode of ["optional", "required"] as const) {
+        const question = threadQuestionInputSchema.parse({
+          prompt: "Review this",
+          mode,
+          delegable: false,
+        });
+
+        const opened = await executeAttentionCommand(
+          h.deps,
+          thread.id,
+          { action: "open", questions: [question] },
+          native,
+          origin,
+        );
+
+        const { id, revision } = opened.questions[0]!;
+        const unverified = client(h);
+        expect(
+          (await unverified.send({ action: "skip", id, revision }, path))
+            .status,
+        ).toBe(403);
+        const withdraw = { action: "withdraw" as const, id, revision };
+        expect(
+          (
+            await unverified.send(withdraw, path, {
+              "x-omnyo-caller-thread-id": thread.id,
+            })
+          ).status,
+        ).toBe(403);
+        await expect(
+          executeAttentionCommand(h.deps, thread.id, withdraw, native, {
+            ...origin,
+            invokingThreadId: "sibling",
+          }),
+        ).rejects.toThrow();
+
+        const result = await executeAttentionCommand(
+          h.deps,
+          thread.id,
+          withdraw,
+          native,
+          origin,
+        );
+
+        expect(result.questions[0]).toMatchObject({
+          state: "withdrawn",
+          answer: null,
+          queuedMessageId: null,
+        });
+        expect(
+          (await owner.send({ action: "skip", id, revision }, path)).status,
+        ).toBe(409);
+      }
+
+      const opened = await executeAttentionCommand(
+        h.deps,
+        thread.id,
+        {
+          action: "open",
+          questions: [
+            threadQuestionInputSchema.parse({
+              prompt: "Choose",
+              mode: "optional",
+            }),
+          ],
+        },
+        native,
+        origin,
+      );
+
+      const { id, revision } = opened.questions[0]!;
+
+      const answer = {
+        action: "answer",
+        id,
+        revision,
+        answer: { selected: [], freeText: "Investigate privately" },
+      };
+
+      expect((await client(h).send(answer, path)).status).toBe(403);
+      expect((await owner.send(answer, path)).status).toBe(200);
+      expect(
+        listThreadQuestions(h.db, thread.id, true).find((q) => q.id === id),
+      ).toMatchObject({
+        state: "answered",
+        answer: { freeText: "Investigate privately" },
+        queuedMessageId: null,
+      });
+    }));
   it("binds Relay web and desktop to their verified sign-ins and consumes a phone request once", () =>
     withTestHarness(async (h) => {
       const a = client(h),
@@ -138,6 +257,22 @@ describe("owner-only bot access", () => {
       await desktop.act({ action: "revoke", id });
       expect((await b.act(status)).status).toBe("revoked");
     }));
+
+  it("keeps a grant tied to its original owner session across revocation", () =>
+    withTestHarness(async (h) => {
+      const first = client(h);
+      const second = client(h, "desktop");
+      const id = (await first.act(admin)).current!.id;
+      const other = (await second.act(admin)).current!.id;
+      expect(activeBotGrantSession(h.db, LOCAL_OWNER_USER_ID, id)).toBe(true);
+      expect(activeBotGrantSession(h.db, "someone-else", id)).toBe(false);
+      await second.act({ action: "revoke", id });
+      expect(activeBotGrantSession(h.db, LOCAL_OWNER_USER_ID, id)).toBe(false);
+      expect(activeBotGrantSession(h.db, LOCAL_OWNER_USER_ID, other)).toBe(
+        true,
+      );
+    }));
+
   it("expires exactly at the boundary, supports decline and cancellation and isolates sign-ins", () =>
     withTestHarness(async (h) => {
       const a = client(h),
@@ -550,3 +685,439 @@ describe("owner-only bot access", () => {
       ).toEqual({ edits: 1, reviews: 1, surface: "cli" });
     }));
 });
+
+it("enforces owner tiers on the installed Automations RPC and reloads a personal profile without creating work", async () => {
+  const h = await startTestServer();
+
+  try {
+    h.pluginService.bindSdk({ baseUrl: h.baseUrl });
+
+    const entry = await h.pluginService.install("builtin:automations", {
+      kind: "root",
+    });
+
+    expect(entry.status, entry.statusDetail ?? undefined).toBe("running");
+
+    const a = client(h),
+      b = client(h, "paired");
+
+    const rpc = (
+      actor: ReturnType<typeof client>,
+      name: string,
+      input: unknown,
+    ) => actor.send(input, "/api/v1/plugins/automations/rpc/" + name);
+
+    await a.act(admin);
+    const id = (await b.act(request)).current!.id;
+    await a.act({ action: "confirm", id });
+
+    const list = async () => {
+      const response = await rpc(a, "bot_profiles_list", { projectId: null });
+      const body = await response.json();
+      expect(response.status, JSON.stringify(body)).toBe(200);
+
+      return z
+        .object({
+          result: z.object({
+            registration: z.string(),
+            ownerKey: z.string(),
+            profiles: z.array(
+              z.object({
+                profileId: z.string(),
+                state: z.string(),
+                revision: z.number(),
+                assignments: z.array(
+                  z.object({
+                    assignmentId: z.string(),
+                    projectId: z.string(),
+                    revision: z.number(),
+                    generation: z.number(),
+                    bindings: z.array(z.object({ sourceId: z.string() })),
+                  }),
+                ),
+              }),
+            ),
+            jobs: z.array(
+              z.object({
+                source: z.string(),
+                sourceId: z.string(),
+                registration: z.string(),
+                name: z.string(),
+                openPath: z.string(),
+              }),
+            ),
+          }),
+        })
+        .parse(body).result;
+    };
+
+    const before = await list();
+
+    const create = {
+      requestId: "reviewed",
+      registration: before.registration,
+      command: {
+        action: "create",
+        role: {
+          name: "Personal brief",
+          role: "Summarize",
+          handle: "brief",
+          skills: [],
+          playbook: "",
+        },
+        projectId: "proj_personal",
+        local: {
+          instructions: "",
+          providerId: null,
+          model: null,
+          reasoning: null,
+          pinned: false,
+          hostId: null,
+          ceiling: "interactive",
+          backgroundLimit: 0,
+        },
+        proposalId: null,
+      },
+    };
+
+    const invoke = (actor: ReturnType<typeof client>, input: unknown) =>
+      rpc(actor, "bot_profile_apply", input);
+
+    expect((await invoke(b, create)).ok).toBe(false);
+    const response = await invoke(a, create);
+    expect(await response.json()).toMatchObject({ result: { ok: true } });
+    const profile = (await list()).profiles[0]!;
+    expect(profile).toMatchObject({
+      state: "draft",
+      assignments: [{ projectId: "proj_personal" }],
+    });
+
+    const personal = profile.assignments[0]!;
+
+    const target = {
+      projectId: personal.projectId,
+      assignmentId: personal.assignmentId,
+      generation: personal.generation,
+    };
+
+    const home = await rpc(a, "bot_home_inspect", target);
+    expect(await home.json()).toMatchObject({
+      result: {
+        target,
+        project: expect.any(String),
+        name: "Personal brief",
+        hold: expect.stringMatching(/Enable/),
+        homeId: null,
+        requests: [],
+      },
+    });
+    expect((await rpc(client(h), "bot_home_inspect", target)).ok).toBe(false);
+    const resourceId = await installProjectMemory(h);
+    await verifyInstalledKnowledge(h, target, a.send, client(h).send);
+
+    const key = {
+      projectId: personal.projectId,
+      operationId: "read-preference",
+      revision: 1,
+    };
+
+    const scope = {
+      workspaceId: before.ownerKey,
+      profileId: profile.profileId,
+      assignmentId: personal.assignmentId,
+      generation: personal.generation,
+      assignmentRevision: personal.revision,
+      audience: "private",
+      hostId: "coordinator",
+      operation: "memory.read",
+      resourceId,
+      accountId: "workspace",
+      organizationId: key.projectId,
+      purpose: "Check review preferences",
+      unattended: false,
+      rule: null,
+    };
+
+    const accessDraft = { ...key, scope, required: true };
+
+    const access = async (name: string, input: unknown) => {
+      const response = await rpc(a, "bot_access_" + name, input);
+      const body = await response.json();
+      expect(response.status, JSON.stringify(body)).toBe(200);
+
+      return z.object({ result: z.unknown() }).parse(body).result;
+    };
+
+    expect((await rpc(b, "bot_access_save", accessDraft)).ok).toBe(false);
+
+    for (const override of [
+      { workspaceId: "different" },
+      { generation: 2 },
+      { assignmentRevision: 9 },
+    ]) {
+      expect(
+        (
+          await rpc(a, "bot_access_save", {
+            ...accessDraft,
+            scope: { ...scope, ...override },
+          })
+        ).ok,
+      ).toBe(false);
+    }
+
+    const selected = {
+      projectId: key.projectId,
+      assignmentId: personal.assignmentId,
+    };
+
+    expect(await access("memories", selected)).toEqual([
+      { id: resourceId, name: "review-checks" },
+    ]);
+    expect(await access("save", accessDraft)).toEqual(key);
+    expect(await access("list", selected)).toMatchObject({
+      requests: [accessDraft],
+    });
+
+    const review = async () => {
+      const result = await access("review", key);
+      expect(result).toMatchObject({ status: "review", grant: null });
+
+      return z
+        .object({ connection: z.object({ reviewId: z.string() }) })
+        .parse(result).connection.reviewId;
+    };
+
+    const allow = {
+      ...key,
+      duration: "once",
+      expiresAt: null,
+      reviewId: await review(),
+    };
+
+    await h.pluginService.reload("memory");
+    expect((await rpc(a, "bot_access_allow", allow)).ok).toBe(false);
+
+    const granted = await access("allow", {
+      ...allow,
+      reviewId: await review(),
+    });
+
+    const ready = z
+      .object({
+        status: z.literal("ready"),
+        grant: z.object({
+          id: z.string(),
+          revision: z.number(),
+          state: z.literal("active"),
+        }),
+        connection: z.object({ reviewId: z.string() }),
+      })
+      .parse(granted);
+
+    const test = { ...key, reviewId: ready.connection.reviewId };
+    expect(await access("test", test)).toMatchObject({
+      status: "ready",
+      grant: ready.grant,
+    });
+    await h.pluginService.reload("automations");
+    expect(await access("review", key)).toMatchObject({
+      status: "ready",
+      grant: ready.grant,
+    });
+    expect(
+      await access("revoke", {
+        ...key,
+        grantId: ready.grant.id,
+        grantRevision: ready.grant.revision,
+      }),
+    ).toEqual({ state: "revoked" });
+    await h.pluginService.reload("automations");
+    expect(await access("review", key)).toMatchObject({
+      status: "review",
+      grant: { state: "revoked" },
+    });
+    expect((await rpc(a, "bot_access_test", test)).ok).toBe(false);
+    expect(await list()).toMatchObject({
+      profiles: [{ state: "draft" }],
+      jobs: before.jobs,
+    });
+    const currentRegistration = (await list()).registration;
+
+    const update = (action: string, revision: number) => ({
+      registration: currentRegistration,
+      requestId: action,
+      command: { action, profileId: profile.profileId, revision },
+    });
+
+    expect((await invoke(a, update("enable", 1))).ok).toBe(true);
+    expect((await invoke(b, update("pause", 2))).ok).toBe(true);
+    await a.act({ action: "revoke", id });
+    expect((await invoke(b, update("resume", 3))).ok).toBe(false);
+    await h.pluginService.reload("automations");
+    expect(await list()).toMatchObject({
+      profiles: [{ state: "paused", revision: 3 }],
+      jobs: before.jobs,
+    });
+    expect((await invoke(a, update("resume", 3))).status).toBe(200);
+    const restored = await list();
+    expect(restored.profiles[0]!.state).toBe("paused");
+
+    const machineEntry = await h.pluginService.install(
+      "builtin:state-machines",
+      {
+        kind: "root",
+      },
+    );
+
+    expect(machineEntry.status, machineEntry.statusDetail ?? undefined).toBe(
+      "running",
+    );
+
+    async function machine(method: string, input: unknown) {
+      const result = await a.send(
+        input,
+        "/api/v1/plugins/state-machines/rpc/" + method,
+      );
+
+      expect(result.status).toBe(200);
+
+      return z
+        .object({
+          result: z.object({ ok: z.literal(true), value: z.unknown() }),
+        })
+        .parse(await result.json()).result.value;
+    }
+
+    const { machineId } = z.object({ machineId: z.string() }).parse(
+      await machine("sm_machine_create", {
+        projectId: "proj_personal",
+        name: "Local checks",
+        description: "",
+        template: "blank",
+        requestId: "initial",
+      }),
+    );
+
+    const { jobs } = await list();
+    const item = jobs.find((j) => j.sourceId === machineId);
+
+    if (!item) throw new Error("Machine missing from Automations inventory");
+    expect(item.openPath).toBe(
+      "/plugins/state-machines/machines/m/" + machineId,
+    );
+    const assignment = restored.profiles[0]!.assignments[0]!;
+
+    const link = await invoke(a, {
+      requestId: "machine-link",
+      registration: restored.registration,
+      command: {
+        action: "bind",
+        profileId: profile.profileId,
+        revision: 3,
+        assignment: {
+          assignmentId: assignment.assignmentId,
+          projectId: assignment.projectId,
+          generation: assignment.generation,
+          revision: assignment.revision,
+        },
+        job: {
+          source: item.source,
+          sourceId: machineId,
+          registration: item.registration,
+        },
+      },
+    });
+
+    expect(await link.json()).toMatchObject({ result: { ok: true } });
+
+    const draft = z
+      .object({
+        draftRevision: z.number(),
+        document: z.record(z.string(), z.unknown()),
+      })
+      .parse(await machine("sm_machine_draft_get", { machineId }));
+
+    await machine("sm_machine_draft_save", {
+      machineId,
+      expectedRevision: draft.draftRevision,
+      document: { ...draft.document, name: "Renamed checks" },
+      requestId: "renamed",
+    });
+    expect(await list()).toMatchObject({
+      profiles: [
+        {
+          state: "paused",
+          assignments: [{ bindings: [{ sourceId: machineId }] }],
+        },
+      ],
+      jobs: [
+        {
+          sourceId: machineId,
+          name: "Renamed checks",
+          openPath: item.openPath,
+        },
+      ],
+    });
+  } finally {
+    await h.close();
+  }
+}, 90000);
+
+it("rebinds the signed Team Chat registration to the active Automations grant owner", async () => {
+  const h = await startTestServer();
+
+  try {
+    h.pluginService.bindSdk({ baseUrl: h.baseUrl });
+
+    for (const name of ["team-chat", "automations"]) {
+      const result = await h.pluginService.install("builtin:" + name, {
+        kind: "root",
+      });
+
+      expect(result.status, result.statusDetail ?? undefined).toBe("running");
+    }
+
+    const app = client(h);
+    await app.act(admin);
+
+    async function team(name: string, input: unknown) {
+      const res = await app.send(
+        input,
+        "/api/v1/plugins/team-chat/rpc/" + name,
+      );
+
+      const data = await res.json();
+      expect(res.status, JSON.stringify(data)).toBe(200);
+
+      return z.object({ result: z.unknown() }).parse(data).result;
+    }
+
+    await team("bootstrap", {});
+
+    const {
+      channel: { id: channelId },
+    } = z
+      .object({ channel: z.object({ id: z.string() }) })
+      .parse(
+        await team("channels.create", { kind: "public", name: "release" }),
+      );
+
+    const list = () => team("bots.list", { channelId });
+    await expect(list()).resolves.toMatchObject({
+      available: true,
+      admin: true,
+      profiles: [],
+      grants: [],
+    });
+    await h.pluginService.reload("automations");
+    await h.pluginService.reload("team-chat");
+    await expect(list()).resolves.toMatchObject({
+      available: true,
+      admin: true,
+      profiles: [],
+      grants: [],
+    });
+  } finally {
+    await h.close();
+  }
+}, 90000);

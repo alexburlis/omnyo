@@ -184,7 +184,7 @@ async function verifyCodexOrigin(file: string, id: string) {
   return owned;
 }
 
-async function codexRolloutPaths(root: string, id: string) {
+export async function codexRolloutPaths(root: string, id: string) {
   const state = path.join(root, "state_5.sqlite");
 
   if (!(await checkedPath(state)))
@@ -224,7 +224,7 @@ async function codexRolloutPaths(root: string, id: string) {
   }
 }
 
-async function codexRollout(paths: readonly [string, string]) {
+export async function codexRollout(paths: readonly [string, string]) {
   const [plain, compressed] = await Promise.all(
     paths.map((file) => checkedPath(file)),
   );

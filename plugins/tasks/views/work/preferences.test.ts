@@ -176,7 +176,15 @@ describe("saved Work view settings", () => {
 describe("All items defaults", () => {
   it("shows every stage with no Merged and Live window", () => {
     expect(defaultWorkViewPreference("everything")).toMatchObject({
-      stages: ["backlog", "todo", "in_progress", "in_review", "merged", "live"],
+      stages: [
+        "backlog",
+        "todo",
+        "in_progress",
+        "in_review",
+        "done",
+        "merged",
+        "live",
+      ],
       windowDays: null,
     });
     expect(

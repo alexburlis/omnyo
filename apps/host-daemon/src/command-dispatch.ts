@@ -1,3 +1,4 @@
+import { readNativeTranscript } from "./command-handlers/native-transcript.js";
 import { inspectCapabilities } from "./command-handlers/capability-inventory.js";
 import {
   manageClaudeProfiles,
@@ -839,6 +840,7 @@ const onlineRpcHandlers: OnlineRpcHandlerMap = {
     openMacosSpotlightSettings({
       env: options.runtimeManager.getShellEnv(),
     }),
+  "host.native_transcript_v1": readNativeTranscript,
   "host.capabilities_v1": inspectCapabilities,
   "host.detect_provider_clis": async (command, options) => {
     const env = options.runtimeManager.getShellEnv();

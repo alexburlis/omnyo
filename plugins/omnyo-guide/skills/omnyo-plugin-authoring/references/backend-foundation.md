@@ -23,13 +23,24 @@ The complete top-level factory API is `pluginId`, `log`, `settings`, `storage`,
 `events`, `experimental_hooks`, `experimental_environments`,
 `experimental_machines`, `experimental_serverAccess`,
 `experimental_eventSources`, `status`, `server`, `hosts`,
-`experimental_aiServices`, `sdk`, `onDispose`, and `onInstall`.
+`experimental_aiServices`, `experimental_botSources`, `experimental_botRoute`,
+`experimental_botRuns`, `experimental_botSubmissions`, `experimental_connectorReady`,
+`experimental_investigations`, `experimental_nativeExclusions`,
+`experimental_reportError`, `experimental_secrets`, `experimental_team`, `sdk`,
+`onDispose`, and `onInstall`.
 
 Keyed registrations must be unique within one factory execution: duplicate
 settings, routes, rpc methods, services, schedules, CLI registrations, tools,
 instruction providers or mention providers are rejected.
 Listeners are different: `api.events.on`, settings `onChange`, `onDispose`, and
 `onInstall` are additive, so registering multiple listeners is supported.
+
+### api.experimental_connectorReady
+
+Call `api.experimental_connectorReady?.()` immediately before accepting a new
+connector event or handing off a reply. Proceed only when it returns `true`.
+The host blocks handoffs during activation, update stabilization and shutdown.
+Check the current grant and exact destination separately.
 
 ### api.log
 

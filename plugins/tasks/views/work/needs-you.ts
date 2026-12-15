@@ -46,7 +46,7 @@ export function useWorkNeedsYou(): readonly ExperimentalNeedsYouItem[] {
         title: `Review PR #${item.number}`,
         description: `${item.taskKey} · ${item.title}`,
         projectId: item.appProjectId,
-        since: Date.parse(item.requestedAt),
+        since: item.observedOnly ? undefined : Date.parse(item.requestedAt),
         experimental_review: {
           repository: item.repo,
           number: item.number,

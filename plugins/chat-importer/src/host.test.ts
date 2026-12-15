@@ -1,7 +1,8 @@
+import { sessionHash } from "./exclusions.js";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { experimental_createHostEntryHarness } from "@omnyo/plugin-sdk/testing/host";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HISTORY_LIMITS, readChatOutputSchema } from "./host-contract.js";
 import { createChatImporterHostEntry } from "./host.js";
 import {
@@ -64,6 +65,107 @@ async function makeWorktree(): Promise<{
 }
 
 describe("chat importer host entry", () => {
+  it("hides case variants of a protected UUID on a newly enrolled host", async () => {
+    const id = "74fc589c-4043-4f82-ac53-dd879e984da7";
+
+    const file = await writeSimpleCodexChat(home.codexHome, {
+      id,
+      cwd: home.homeDir,
+      startAt: RECENT,
+      lastAt: RECENT,
+      prompt: "Private launch",
+    });
+
+    const exclusions = [sessionHash("codex", id.toUpperCase())];
+    expect(exclusions).toEqual([sessionHash("codex", id)]);
+
+    for (const host of [harness(), harness()]) {
+      const scan = await host.experimental_call("scan", {
+        days: 2,
+        nowMs: NOW_MS,
+        resolvePaths: [],
+        exclusions,
+      });
+
+      expect(scan.chats).toEqual([]);
+      expect(scan.dropped).toEqual([]);
+      await expect(
+        host.experimental_call("readChat", {
+          providerId: "codex",
+          sourcePath: file,
+          sourceProviderThreadId: id,
+          exclusions,
+        }),
+      ).rejects.toThrow();
+    }
+  });
+  it("excludes the reserved home before identity on every host restart", async () => {
+    const root = path.join(home.homeDir, ".omnyo-protected", "run", "home");
+    const id = "no-identity";
+
+    const file = await writeSimpleCodexChat(root, {
+      id,
+      cwd: home.homeDir,
+      startAt: RECENT,
+      lastAt: RECENT,
+      prompt: "Private launch",
+    });
+
+    for (const host of [
+      harness({ CODEX_HOME: root }),
+      harness({ CODEX_HOME: root }),
+    ]) {
+      const scan = await host.experimental_call("scan", {
+        exclusions: [],
+        days: 2,
+        nowMs: NOW_MS,
+        resolvePaths: [],
+      });
+
+      expect(scan.roots.codex).toBeNull();
+      expect(scan.chats).toEqual([]);
+      expect(scan.dropped).toEqual([]);
+      await expect(
+        host.experimental_call("readChat", {
+          exclusions: [],
+          providerId: "codex",
+          sourcePath: file,
+          sourceProviderThreadId: id,
+        }),
+      ).rejects.toThrow();
+    }
+  });
+
+  it("never traverses protected directories in otherwise ordinary stores", async () => {
+    const root = path.join(home.codexHome, "sessions", ".omnyo-protected");
+    const claude = path.join(home.claudeDir, "projects", ".omnyo-protected");
+    await Promise.all([
+      fs.mkdir(root, { recursive: true }),
+      fs.mkdir(claude, { recursive: true }),
+    ]);
+    const readdir = vi.spyOn(fs, "readdir");
+
+    try {
+      const scan = await harness().experimental_call("scan", {
+        exclusions: [],
+        days: 2,
+        nowMs: NOW_MS,
+        resolvePaths: [],
+      });
+
+      expect(scan.chats).toEqual([]);
+      expect(scan.dropped).toEqual([]);
+      expect(readdir.mock.calls.flatMap(([p]) => String(p))).not.toContain(
+        root,
+      );
+      expect(readdir.mock.calls.flatMap(([p]) => String(p))).not.toContain(
+        claude,
+      );
+    } finally {
+      readdir.mockRestore();
+    }
+  });
+
   it("scans both stores through the host contract and leaves every native file unchanged", async () => {
     const { repository, worktree } = await makeWorktree();
 
@@ -104,11 +206,36 @@ describe("chat importer host entry", () => {
     const host = harness();
 
     const scan = await host.experimental_call("scan", {
+      exclusions: [],
       days: 2,
       nowMs: NOW_MS,
       resolvePaths: [],
     });
 
+    const exclusions = [
+      sessionHash("codex", "codex-chat"),
+      sessionHash("codex", "omnyo-chat"),
+    ];
+
+    const visible = await host.experimental_call("scan", {
+      exclusions,
+      days: 2,
+      nowMs: NOW_MS,
+      resolvePaths: [],
+    });
+
+    expect(visible.chats.map((c) => c.sourceProviderThreadId)).toEqual([
+      "claude-chat",
+    ]);
+    expect(visible.dropped).toEqual([]);
+    await expect(
+      host.experimental_call("readChat", {
+        exclusions,
+        providerId: "codex",
+        sourcePath: scan.chats[0]!.sourcePath,
+        sourceProviderThreadId: "codex-chat",
+      }),
+    ).rejects.toThrow();
     expect(scan.homeDir).toBe(home.homeDir);
     expect(scan.roots).toEqual({
       codex: home.codexHome,
@@ -137,6 +264,7 @@ describe("chat importer host entry", () => {
 
     for (const chat of scan.chats) {
       const read = await host.experimental_call("readChat", {
+        exclusions: [],
         providerId: chat.providerId,
         sourcePath: chat.sourcePath,
         sourceProviderThreadId: chat.sourceProviderThreadId,
@@ -174,6 +302,7 @@ describe("chat importer host entry", () => {
     });
 
     const scan = await host.experimental_call("scan", {
+      exclusions: [],
       days: 1,
       nowMs: NOW_MS,
       resolvePaths: [],
@@ -191,6 +320,7 @@ describe("chat importer host entry", () => {
 
     await expect(
       host.experimental_call("scan", {
+        exclusions: [],
         days: 0,
         nowMs: NOW_MS,
         resolvePaths: [],
@@ -198,6 +328,7 @@ describe("chat importer host entry", () => {
     ).rejects.toThrow();
     await expect(
       host.experimental_call("scan", {
+        exclusions: [],
         days: 366,
         nowMs: NOW_MS,
         resolvePaths: [],
@@ -214,6 +345,7 @@ describe("chat importer host entry", () => {
     const host = harness();
 
     const scan = await host.experimental_call("scan", {
+      exclusions: [],
       days: 1,
       nowMs: NOW_MS,
       resolvePaths: [linked, missing, home.workDir, "relative/app", linked],
@@ -228,6 +360,7 @@ describe("chat importer host entry", () => {
     ]);
     await expect(
       host.experimental_call("scan", {
+        exclusions: [],
         days: 1,
         nowMs: NOW_MS,
         resolvePaths: Array.from({ length: 1001 }, () => home.workDir),
@@ -268,6 +401,7 @@ describe("chat importer host entry", () => {
     const host = harness();
 
     const read = await host.experimental_call("readChat", {
+      exclusions: [],
       providerId: "codex",
       sourcePath,
       sourceProviderThreadId: id,

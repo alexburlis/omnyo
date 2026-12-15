@@ -72,6 +72,7 @@ export default function plugin(api: PluginApi) {
   });
 
   api.providers.register({
+    experimental_bridgeOptions: { terminalContinuations: [] },
     id: "claude-code",
     displayName: "Claude Code",
     icon: "./icons/claude-code.svg",

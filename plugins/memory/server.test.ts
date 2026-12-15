@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import type { BotSourceAdapter } from "@omnyo/plugin-sdk";
+import { describe, expect, it, vi } from "vitest";
 import {
   createFakePluginHost,
   type FakePluginHost,
@@ -63,6 +64,95 @@ async function addMemory(
 }
 
 describe("omnyo-plugin-memory", () => {
+  it("limits the issuer to one project record and reconciles exactly one read", async () => {
+    const host = createFakePluginHost({ pluginId: "memory" });
+    let adapter: BotSourceAdapter | undefined;
+    await memoryPlugin({
+      ...host.api,
+      experimental_botSources: {
+        register(value) {
+          adapter = value;
+        },
+        registerReader() {
+          throw new Error("Unexpected reader");
+        },
+        read: async () => {
+          throw new Error("Unexpected read");
+        },
+        checkScope: () => "host-unavailable",
+        activeGrantSession: () => false,
+        inspect: () => ({ kind: "unsupported" }),
+      },
+    });
+
+    if (!adapter) throw new Error("Missing adapter");
+
+    const memory = await addMemory(host, {
+      scope: "project",
+      projectId: "web",
+      name: "checks",
+      summary: "Check the latest revision",
+    });
+
+    const scope = {
+      projectId: "web",
+      profileId: "profile",
+      workspaceId: "installation",
+      principalId: "owner",
+      assignmentId: "assignment",
+      assignmentRevision: 1,
+      generation: 1,
+      audience: "private",
+      hostId: "coordinator",
+      operation: "memory.read",
+      resourceId: memory.id,
+      accountId: "workspace",
+      organizationId: "web",
+      purpose: "Check preferences",
+      unattended: false,
+      rule: null,
+    };
+
+    const authorize = vi.fn();
+
+    const call = {
+      scope,
+      connectionRevision: "1",
+      grantId: "grant",
+      grantRevision: 1,
+      operationKey: "one",
+    };
+
+    expect(
+      await adapter.describe({
+        ...scope,
+        projectId: "mobile",
+        organizationId: "mobile",
+      }),
+    ).toEqual({ kind: "denied" });
+    expect(await adapter.describe(scope)).toMatchObject({
+      kind: "connected",
+      resourceId: memory.id,
+    });
+    await adapter.test(scope, "1", authorize);
+    const db = host.api.storage.database();
+
+    const count = () =>
+      db.prepare("SELECT access_count FROM memories WHERE id=?").get(memory.id);
+
+    expect(count()).toEqual({ access_count: 0 });
+    const result = await adapter.read(call, authorize);
+    expect(await adapter.read(call, authorize)).toEqual(result);
+    expect(await adapter.reconcile(call)).toEqual(result);
+    const cancelled = { ...call, operationKey: "two" };
+    await adapter.cancel(cancelled);
+    expect(await adapter.reconcile(cancelled)).toBe("cancelled");
+    await expect(adapter.read(cancelled, authorize)).rejects.toThrow();
+    expect(count()).toEqual({ access_count: 1 });
+    db.prepare("UPDATE memories SET version=2 WHERE id=?").run(memory.id);
+    await expect(adapter.test(scope, "1", authorize)).rejects.toThrow();
+    await host.harness.dispose();
+  });
   it("registers a CLI and instruction catalog without native agent tools", async () => {
     const host = await loadPlugin();
     expect(host.harness.registrations.cli?.name).toBe("memory");

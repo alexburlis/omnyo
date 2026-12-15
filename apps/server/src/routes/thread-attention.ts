@@ -1,6 +1,12 @@
+import {
+  PLUGIN_RPC_CALLER_HEADER,
+  type PluginRpcCallerResolution,
+} from "../services/plugins/plugin-rpc-caller.js";
+import { visibleQuestion } from "../services/interactions/bot-worker-questions.js";
 import { eq } from "drizzle-orm";
 import {
   threads,
+  isPrivateBotThread,
   listCallbackWaiterIds,
   listThreadQuestions,
   listThreadCallbacks,
@@ -23,10 +29,15 @@ import {
   threadAttentionSnapshot,
 } from "../services/interactions/thread-attention.js";
 import { inboxActorFromHeaders } from "../services/inbox/actor.js";
+import { humanActionContext } from "../services/system/bot-access.js";
 import { familyIdsOf } from "../services/inbox/family.js";
 import { adoptLegacyAttention } from "../services/interactions/thread-attention-adoption.js";
 
-export function registerThreadAttentionRoutes(app: Hono, deps: AppDeps): void {
+export function registerThreadAttentionRoutes(
+  app: Hono,
+  deps: AppDeps,
+  resolve?: (token: string | undefined) => PluginRpcCallerResolution,
+): void {
   const { get, post } = typedRoutes<PublicApiSchema>(app, {
     onValidationError: (message) =>
       new ApiError(400, "invalid_request", message),
@@ -34,34 +45,71 @@ export function registerThreadAttentionRoutes(app: Hono, deps: AppDeps): void {
 
   get(publicApiRoutes.attention.snapshot, (context) =>
     context.json(
-      threadAttentionSnapshot(deps, getRequestPrincipal(context).userId),
+      threadAttentionSnapshot(
+        deps,
+        getRequestPrincipal(context).userId,
+        humanActionContext(context)?.ownerInteractive === true,
+      ),
     ),
   );
   get(publicApiRoutes.attention.thread, (context) => {
-    const thread = requirePublicThread(
-      deps.db,
-      context.req.param("id"),
-      getRequestPrincipal(context).userId,
-    );
+    const thread = requirePublicThread(deps.db, context.req.param("id"));
+
+    const worker = deps.workerQuestions?.binding(thread.id);
+
+    const actor =
+      worker && resolve?.(context.req.header(PLUGIN_RPC_CALLER_HEADER));
+
+    const native = actor?.ok && actor.invokingThreadId === thread.id;
+
+    if (
+      (worker &&
+        (!worker.current ||
+          (!native &&
+            humanActionContext(context)?.ownerInteractive !== true))) ||
+      thread.ownerUserId !== getRequestPrincipal(context).userId ||
+      (!native &&
+        isPrivateBotThread(deps.db, thread.id) &&
+        humanActionContext(context)?.ownerInteractive !== true)
+    )
+      throw new ApiError(404, "thread_not_found", "Thread not found");
 
     return context.json({
-      questions: listThreadQuestions(deps.db, thread.id, true),
-      callbacks: listThreadCallbacks(deps.db, thread.id),
+      questions: listThreadQuestions(deps.db, thread.id, true).filter((q) =>
+        visibleQuestion(deps.workerQuestions, thread.id, q.id),
+      ),
+      callbacks: native ? [] : listThreadCallbacks(deps.db, thread.id),
     });
   });
   post(publicApiRoutes.attention.command, async (context, command) => {
-    const thread = requirePublicThread(
-      deps.db,
-      context.req.param("id"),
-      getRequestPrincipal(context).userId,
-    );
+    const id = context.req.param("id");
+    const thread = requirePublicThread(deps.db, id);
+
+    if (thread.ownerUserId !== getRequestPrincipal(context).userId)
+      throw new ApiError(404, "thread_not_found", "Thread not found");
+
+    const invocation = resolve?.(context.req.header(PLUGIN_RPC_CALLER_HEADER));
+
+    const native =
+      invocation?.ok &&
+      invocation.invokingThreadId === thread.id &&
+      (isPrivateBotThread(deps.db, id) || !!deps.workerQuestions?.binding(id));
 
     return context.json(
       await executeAttentionCommand(
         deps,
         thread.id,
         command,
-        inboxActorFromHeaders((name) => context.req.header(name)),
+        native
+          ? { kind: "thread", threadId: id }
+          : inboxActorFromHeaders((name) => context.req.header(name)),
+        native
+          ? { kind: "native", invokingThreadId: id }
+          : {
+              kind: "interactive",
+              verified: () =>
+                humanActionContext(context)?.ownerInteractive === true,
+            },
       ),
     );
   });

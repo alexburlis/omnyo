@@ -334,6 +334,16 @@ export function queuedMessageWork(
 ): QueuedMessageWork {
   const waiting = message.waitingOn;
 
+  if (waiting?.kind === "bot-policy")
+    return {
+      kind: "wait",
+      wait: {
+        id: message.id,
+        reason: waiting.reason,
+        actor: { kind: "external", id: null, label: "Bot policy" },
+      },
+    };
+
   if (waiting?.kind === "superseded")
     return {
       kind: "blocked",

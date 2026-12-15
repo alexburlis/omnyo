@@ -1,7 +1,9 @@
+import { preparePrivateTurn } from "./bridge/private-turn.js";
 import os from "node:os";
 import { defineRpcContract } from "@omnyo/plugin-sdk";
 import {
   experimental_defineHostEntry,
+  experimental_privateAskHostContract,
   experimental_nativeRootsHostContract,
   type ExperimentalNativeRootsResolveAnswer,
 } from "@omnyo/plugin-sdk/host";
@@ -19,6 +21,7 @@ export { experimental_providerBridge } from "./bridge/bridge.js";
 
 const codexHostContract = defineRpcContract({
   ...codexAiHostContract,
+  ...experimental_privateAskHostContract,
   ...experimental_nativeRootsHostContract,
 });
 
@@ -33,6 +36,8 @@ async function textResult(work: Promise<string>): Promise<CodexAiTextResult> {
 export default experimental_defineHostEntry({
   contract: codexHostContract,
   handlers: {
+    preparePrivateTurn: (input, context) =>
+      preparePrivateTurn(input, context.signal),
     resolveNativeRoots: (): Promise<ExperimentalNativeRootsResolveAnswer> =>
       resolveCodexNativeRoots({ homeDir: os.homedir(), env: process.env }),
     "codex.ai.complete": (input, context) =>

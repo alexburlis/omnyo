@@ -69,6 +69,7 @@ import {
   buildClaudeUserQuestionPayload,
 } from "../interactions.js";
 import {
+  investigationClaudeOptions,
   buildClaudeSessionParams,
   buildClaudeTurnParams,
   type ClaudeCodeSkillRoot,
@@ -3035,6 +3036,34 @@ function createCanUseTool(threadIdRef: ThreadIdRef): CanUseTool {
       signal: options.signal,
     });
   };
+}
+
+// INVARIANT: This path never joins the resident session map or accepts plan transitions.
+export async function runClaudeInvestigation(
+  request: {
+    model: string;
+    text: string;
+    executionConfinement: { operationId: string; intentDigest: string };
+  },
+  transport: {
+    verify(scope: typeof request.executionConfinement): Promise<boolean>;
+    query(
+      text: string,
+      options: ReturnType<typeof investigationClaudeOptions>,
+    ): Promise<string>;
+  },
+) {
+  const { model, text, executionConfinement } = structuredClone(request);
+  const scope = Object.freeze(executionConfinement);
+
+  if ((await transport.verify(scope)) !== true)
+    throw new Error("Claude isolation is unavailable.");
+  const answer = await transport.query(text, investigationClaudeOptions(model));
+
+  if ((await transport.verify(scope)) !== true)
+    throw new Error("Claude access changed.");
+
+  return answer;
 }
 
 async function handleRequest(request: ClaudeCodeJsonRpcRequest): Promise<void> {

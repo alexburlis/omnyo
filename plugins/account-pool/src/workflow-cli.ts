@@ -377,6 +377,9 @@ export async function completeWorkflowCli(
 ) {
   const input = hostInput.parse(raw);
 
+  if (input.maintenance && input.route.kind !== "pool")
+    throw new Error("Maintenance requires the reviewed pool account.");
+
   if (input.providerId === "claude-code")
     return {
       ok: false as const,

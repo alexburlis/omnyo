@@ -1,3 +1,6 @@
+import { botGraphMarker, type GraphMarker } from "./bot-schedule-contract.js";
+import { isDeepStrictEqual } from "node:util";
+import { reviewedAction } from "./data.js";
 import type { PluginApi } from "@omnyo/plugin-sdk";
 import { z } from "zod";
 import {
@@ -38,9 +41,15 @@ const runIdentity = z.object({
   error: z.string().nullable(),
 });
 
+const reviewedIdentity = runIdentity.extend({
+  bot: botGraphMarker,
+  pending: z.object({ requestId: workflowId }).nullable(),
+});
+
 const lookup = z.object({ run: runIdentity.nullable() }).nullable();
 
 const admission = z.strictObject({
+  bot: botGraphMarker.optional(),
   projectId: workflowId,
   importId: workflowId,
   graphId: workflowId,
@@ -214,7 +223,7 @@ export function createWorkflowDispatch(
           ? "The intended week passed. Review it before retrying."
           : null;
       },
-      persist(run: AutomationRunRow) {
+      persist(run: AutomationRunRow, bot?: GraphMarker) {
         const current = imports.scheduleTarget(automation);
 
         if (
@@ -239,6 +248,7 @@ export function createWorkflowDispatch(
           JSON.stringify(
             admission.parse({
               ...pinned,
+              ...(bot ? { bot } : {}),
               occurrenceKey,
               assets: weekly
                 ? {
@@ -277,7 +287,8 @@ export function createWorkflowDispatch(
   }
 
   async function reconcile(run: AutomationRunRow) {
-    if (inFlight.has(run.id)) return;
+    if (reviewedAction(db, run.id, true) !== null || inFlight.has(run.id))
+      return;
     inFlight.add(run.id);
 
     try {
@@ -299,6 +310,8 @@ export function createWorkflowDispatch(
         );
 
       const request: Admission = admission.parse(JSON.parse(saved.admission));
+
+      if (request.bot) throw new Error("Missing protected run marker.");
 
       const target = {
         projectId: request.projectId,
@@ -404,7 +417,189 @@ export function createWorkflowDispatch(
     }
   }
 
+  async function requireReviewedCapability(automation: AutomationRow) {
+    const {
+      binding: { hostId, model, providerId },
+    } = reviewedSetup(automation);
+
+    const result = await api.sdk.plugins.callRpc({
+      pluginId: "state-machines",
+      method: "sm_workflow_preflight",
+      input: { hostId, model, providerId },
+      signal: AbortSignal.timeout(10000),
+      outputSchema: capability.extend({ reviewedVersion: z.literal(1) }),
+    });
+
+    if (!result.available || result.reviewedVersion !== 1)
+      throw new Error("The selected graph cannot enforce this review.");
+  }
+
+  function reviewedSetup(automation: AutomationRow) {
+    const row = imports.scheduleTarget(automation);
+
+    if (!row.confirmation || !row.bindings)
+      throw new Error("Confirm the imported graph first.");
+
+    return {
+      confirmation: row.confirmation,
+      bindingRevision: row.bindingRevision,
+      graphId: row.graphId,
+      graphVersion: row.graphVersion,
+      executionDigest: row.executionDigest,
+      binding: row.bindings,
+    };
+  }
+
+  function savedBotGraph(marker: GraphMarker) {
+    const saved = db
+      .prepare<[string], { admission: string; graph_run_id: string | null }>(
+        "SELECT admission,graph_run_id FROM workflow_dispatches WHERE run_id=?",
+      )
+      .get(marker.runId);
+
+    if (!saved) throw new Error("The graph receipt is unavailable.");
+    const request = admission.parse(JSON.parse(saved.admission));
+
+    if (
+      !isDeepStrictEqual(request.bot, marker) ||
+      reviewedAction(db, marker.runId, true) !== marker.revision
+    )
+      throw new Error("The graph review changed.");
+
+    return { request, graphRunId: saved.graph_run_id };
+  }
+
+  async function reviewedRun(
+    automation: AutomationRow,
+    run: AutomationRunRow,
+    marker: GraphMarker,
+    verify: () => void,
+    resume: boolean,
+    response: (graphRunId: string, requestId: string) => Promise<string>,
+  ) {
+    if (
+      !db
+        .prepare("SELECT 1 FROM workflow_dispatches WHERE run_id=?")
+        .get(run.id)
+    ) {
+      const prepared = await prepare(automation);
+      verify();
+      const reason = prepared.skip(run.scheduledFor, Date.now());
+
+      if (reason) throw new Error(reason);
+      prepared.persist(run, marker);
+    }
+
+    const { request, graphRunId } = savedBotGraph(marker);
+
+    const target = {
+      projectId: request.projectId,
+      importId: request.importId,
+      occurrenceKey: request.occurrenceKey,
+      bot: marker,
+    };
+
+    verify();
+
+    const result = await api.sdk.plugins.callRpc({
+      pluginId: "state-machines",
+      method: "sm_workflow_admit",
+      input: request,
+      outputSchema: reviewedIdentity,
+      signal: AbortSignal.timeout(10000),
+    });
+
+    if (
+      !isDeepStrictEqual(result.bot, marker) ||
+      (graphRunId && result.runId !== graphRunId) ||
+      result.graphId !== request.graphId ||
+      result.graphVersion !== request.graphVersion ||
+      result.bindingRevision !== request.bindingRevision ||
+      result.executionDigest !== request.executionDigest
+    )
+      throw new Error("The protected graph receipt changed.");
+    db.prepare(
+      "UPDATE workflow_dispatches SET graph_run_id=? WHERE run_id=?",
+    ).run(result.runId, run.id);
+
+    async function completed(run: typeof result) {
+      if (run.status !== "complete") return run;
+      verify();
+
+      const manifest = await api.sdk.plugins.callRpc({
+        pluginId: "state-machines",
+        method: "sm_workflow_export",
+        input: target,
+        outputSchema: workflowArtifact,
+        signal: AbortSignal.timeout(10000),
+      });
+
+      verify();
+
+      if (
+        manifest.runId !== run.runId ||
+        manifest.graphId !== request.graphId ||
+        manifest.graphVersion !== request.graphVersion ||
+        manifest.occurrenceKey !== request.occurrenceKey
+      )
+        throw new Error("The protected artifact identity changed.");
+      db.prepare(
+        "UPDATE bot_schedule_runs SET manifest=? WHERE run_id=? AND revision=?",
+      ).run(JSON.stringify(manifest), marker.runId, marker.revision);
+
+      return run;
+    }
+
+    if (
+      result.status === "complete" ||
+      result.status === "failed" ||
+      (result.status === "partial" && !resume)
+    )
+      return completed(result);
+    verify();
+
+    if (result.pending) {
+      if (!resume) return result;
+      const { requestId } = result.pending;
+      const recorded = await response(result.runId, requestId);
+      verify();
+
+      const reconciled = await api.sdk.plugins.callRpc({
+        pluginId: "state-machines",
+        method: "sm_workflow_reconcile",
+        input: { ...target, requestId, response: recorded },
+        outputSchema: reviewedIdentity,
+        signal: AbortSignal.timeout(10000),
+      });
+
+      if (
+        reconciled.runId !== result.runId ||
+        !isDeepStrictEqual(reconciled.bot, marker) ||
+        reconciled.pending?.requestId !== requestId
+      )
+        throw new Error("The recovered response changed.");
+      verify();
+    }
+
+    const done = await api.sdk.plugins.callRpc({
+      pluginId: "state-machines",
+      method: "sm_workflow_execute",
+      input: target,
+      outputSchema: reviewedIdentity,
+      signal: AbortSignal.timeout(300000),
+    });
+
+    if (done.runId !== result.runId || !isDeepStrictEqual(done.bot, marker))
+      throw new Error("The graph receipt changed.");
+
+    return completed(done);
+  }
+
   return {
+    requireReviewedCapability,
+    reviewedSetup,
+    savedBotGraph,
+    reviewedRun,
     requireCapability,
     prepare,
     reconcile,
@@ -424,6 +619,11 @@ export function createWorkflowDispatch(
         );
 
       const request = admission.parse(JSON.parse(row.admission));
+
+      if (request.bot || reviewedAction(db, input.runId, true) !== null)
+        throw new Error(
+          "Open protected artifacts through the reviewed destination.",
+        );
 
       if (
         request.projectId !== input.projectId ||

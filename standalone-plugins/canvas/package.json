@@ -13,6 +13,7 @@
   },
   "type": "module",
   "scripts": {
+    "test:prepare": "node scripts/stage-assets.mjs",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "lint": "oxlint --deny-warnings --format=agent",

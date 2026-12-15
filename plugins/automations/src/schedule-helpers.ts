@@ -93,3 +93,107 @@ export function computeInitialNextRunAt(args: {
     now: args.now,
   });
 }
+
+type BotCalendar = { cron: string; timezone: string };
+
+const dayMs = 86_400_000;
+
+function localClock(timezone: string) {
+  assertValidTimezone(timezone);
+
+  if (/^[+-]/.test(timezone))
+    throw new ScheduleValidationError("Select an IANA time zone.");
+
+  const clock = new Intl.DateTimeFormat("sv-SE", {
+    timeZone: timezone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
+  });
+
+  const wall = (instant: number) =>
+    Date.parse(clock.format(instant).replace(" ", "T") + "Z");
+
+  function resolve(local: number) {
+    const candidates = new Set<number>();
+
+    for (const sample of [local - dayMs, local, local + dayMs]) {
+      const t = local - (wall(sample) - sample);
+
+      if (wall(t) === local) candidates.add(t);
+    }
+
+    return candidates.size ? Math.min(...candidates) : null;
+  }
+
+  return { wall, resolve };
+}
+
+export function resolveBotWallTime(local: string, timezone: string): number {
+  const ms = Date.parse(local + ":00Z");
+
+  if (!Number.isFinite(ms) || new Date(ms).toISOString().slice(0, 16) !== local)
+    throw new ScheduleValidationError("Enter a valid local date and time.");
+  const t = localClock(timezone).resolve(ms);
+
+  if (t === null)
+    throw new ScheduleValidationError(
+      "That local time does not exist. Choose another time.",
+    );
+
+  return t;
+}
+
+export function describeBotTime(at: number, timezone: string) {
+  const wall = localClock(timezone).wall(at);
+  const minutes = Math.round((wall - at) / 60_000);
+  const pad = (n: number) => String(n).padStart(2, "0");
+
+  const offset =
+    (minutes < 0 ? "-" : "+") +
+    pad(Math.floor(Math.abs(minutes) / 60)) +
+    ":" +
+    pad(Math.abs(minutes) % 60);
+
+  return {
+    at,
+    local: new Date(wall).toISOString().slice(0, 16),
+    timezone,
+    offset,
+  };
+}
+
+export function nextBotTimes(calendar: BotCalendar, after: number, count = 3) {
+  validateScheduleDefinition(calendar);
+
+  if (/H/i.test(calendar.cron.replace(/THU/gi, "")))
+    throw new ScheduleValidationError(
+      "Choose fixed times for reviewed schedules.",
+    );
+  const { wall, resolve } = localClock(calendar.timezone);
+
+  const ticks = parseExpression({
+    cron: calendar.cron,
+    timezone: "UTC",
+    now: wall(after),
+  });
+
+  const values: number[] = [];
+
+  for (let n = 0; values.length < count && n < count + 2880; n++) {
+    const at = resolve(ticks.next().getTime());
+
+    if (at !== null && at > after) values.push(at);
+  }
+
+  if (values.length !== count)
+    throw new ScheduleValidationError(
+      "No matching local dates. Check the schedule.",
+    );
+
+  return values;
+}

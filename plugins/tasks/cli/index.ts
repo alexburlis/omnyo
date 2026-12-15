@@ -1,5 +1,5 @@
+import { workActors } from "../db/work-access";
 import { resolve } from "node:path";
-import { AsyncLocalStorage } from "node:async_hooks";
 import {
   PluginCliError,
   cliCommand,
@@ -806,13 +806,20 @@ function groupCommand(
 
 function registerCliWithActor(
   api: PluginApi,
-  actors: AsyncLocalStorage<WorkActor>,
+  canShare: (threadId: string) => boolean,
   registration: PluginCliRegistration,
 ): void {
   api.cli.register({
     ...registration,
     run(argv, ctx) {
-      return actors.run(cliActor(api, ctx), () => registration.run(argv, ctx));
+      const actor = cliActor(api, ctx);
+
+      if (ctx.threadId && !canShare(ctx.threadId))
+        throw new CliError("Private attempts cannot use the shared Work CLI.");
+
+      return workActors.run({ ...actor, via: "cli" }, () =>
+        registration.run(argv, ctx),
+      );
     },
   });
 }
@@ -822,12 +829,10 @@ export function registerTasksCli(
   store: TasksApiStore,
   status: PluginStatus,
 ): void {
-  const actors = new AsyncLocalStorage<WorkActor>();
-
   const domain: TasksDomain = {
     handlers: registerHandlers(api, store),
     get actor() {
-      const actor = actors.getStore();
+      const actor = workActors.getStore();
 
       if (!actor) throw new Error("Tasks CLI actor is unavailable");
 
@@ -837,7 +842,7 @@ export function registerTasksCli(
 
   registerCliWithActor(
     api,
-    actors,
+    store.tasks.canShare,
     defineCli({
       name: "tasks",
       summary:

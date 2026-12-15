@@ -237,13 +237,14 @@ describe("plugin api.sdk bind gate", () => {
 
   async function createService(
     artifacts: PluginHostArtifactRegistry,
+    bundledPlugins: PluginServiceDeps["bundledPlugins"] = [],
   ): Promise<PluginService> {
     const instance = createPluginService({
       aiServices: createAiServiceRegistry(),
       telemetry: createNoopTelemetryService(),
       db,
       pluginHostArtifacts: artifacts,
-      bundledPlugins: [],
+      bundledPlugins,
       sharedPorts,
       ensureSharedPortTunnel,
       hub: {
@@ -292,6 +293,88 @@ describe("plugin api.sdk bind gate", () => {
     service.bindSdk({ baseUrl: "http://127.0.0.1:9" });
     expect(typeof api.sdk.threads.fork).toBe("function");
     expect(typeof api.sdk.threads.spawn).toBe("function");
+  });
+
+  it("allows the bundled Chat Importer to filter a verified reader's host", async () => {
+    const pluginId = "omnyo--chat-importer";
+
+    const rootDir = await writePlugin(workDir, {
+      name: "omnyo-plugin-" + pluginId,
+      serverSource: "export default function plugin() {}",
+    });
+
+    const current = await createService(new PluginHostArtifactRegistry(), [
+      {
+        name: "chat-importer",
+        pluginId,
+        rootDir,
+        autoInstall: false,
+        defaultEnabled: true,
+      },
+    ]);
+
+    upsertHost(db, noopNotifier, { id: "owner-host", name: "Owner host" });
+    await current.installOfficialPlugin("chat-importer");
+    const api = requireApi(current, pluginId);
+    expect(() => api.experimental_nativeExclusions!("owner-host")).toThrow();
+
+    runWithPluginSdkCaller(
+      {
+        user: { userId: LOCAL_OWNER_USER_ID, role: "owner" },
+        surface: "app",
+        membershipGeneration: null,
+      },
+      () => {
+        expect(api.experimental_nativeExclusions!("owner-host")).toEqual([]);
+        expect(() => api.experimental_nativeExclusions!("other-host")).toThrow(
+          /owner/,
+        );
+      },
+    );
+  });
+
+  it("keeps a path replacement named Automations out of protected runs", async () => {
+    const rootDir = await writePlugin(workDir, {
+      name: "omnyo-plugin-automations",
+      serverSource: "export default function plugin() {}",
+    });
+
+    await expect(service.installPath(rootDir)).rejects.toThrow(/reserved/);
+    expect(service.getApi("automations")).toBeUndefined();
+
+    const current = await createService(new PluginHostArtifactRegistry(), [
+      {
+        name: "automations",
+        pluginId: "automations",
+        rootDir,
+        autoInstall: true,
+        defaultEnabled: true,
+      },
+    ]);
+
+    await current.start();
+    const api = requireApi(current, "automations");
+
+    const owner = {
+      user: { userId: LOCAL_OWNER_USER_ID, role: "owner" as const },
+      surface: "app" as const,
+      membershipGeneration: null,
+    };
+
+    runWithPluginSdkCaller(owner, () => {
+      expect(api.experimental_botRuns!.list(null)).toEqual([]);
+      expect(api.experimental_botSubmissions).toBeDefined();
+    });
+    await current.setEnabled("automations", false);
+    await current.setEnabled("automations", true);
+    runWithPluginSdkCaller(owner, () => {
+      expect(() => api.experimental_botRuns!.list(null)).toThrow(
+        PluginContextStaleError,
+      );
+      expect(
+        requireApi(current, "automations").experimental_botRuns!.list(null),
+      ).toEqual([]);
+    });
   });
 
   async function scopedApi() {

@@ -11,6 +11,8 @@ import {
   requireReadyEnvironment,
 } from "../lib/entity-lookup.js";
 
+import { assertMemberPlacement } from "../environments/repository-placement.js";
+
 interface ProjectWorkspaceTarget {
   hostId: string;
   path: string;
@@ -37,6 +39,8 @@ function requireProjectEnvironment(
   if (environment.projectId !== args.projectId) {
     throw new ApiError(404, "environment_not_found", "Environment not found");
   }
+
+  if (!args.ready) assertMemberPlacement(deps.db, environment);
 
   return environment;
 }

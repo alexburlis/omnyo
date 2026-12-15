@@ -56,6 +56,7 @@ import {
   requireDaemonFileContentResult,
 } from "../services/hosts/daemon-file-response.js";
 import { generateCommitMessage } from "../services/ai/commit-message.js";
+import { assertNotCoordinated } from "../services/environments/repository-placement.js";
 import { archiveEnvironmentThreads } from "../services/threads/thread-archive.js";
 import {
   DEFAULT_PATH_LIST_EXCLUDE_NAMES,
@@ -333,6 +334,8 @@ export function registerEnvironmentRoutes(app: Hono, deps: AppDeps): void {
       getRequestPrincipal(context).userId,
     );
 
+    assertNotCoordinated(deps.db, environment.id);
+
     if (
       countLiveThreadsInEnvironment(deps.db, {
         environmentId: environment.id,
@@ -392,6 +395,8 @@ export function registerEnvironmentRoutes(app: Hono, deps: AppDeps): void {
       context.req.param("id"),
       getRequestPrincipal(context).userId,
     );
+
+    assertNotCoordinated(deps.db, environment.id);
 
     if (
       countLiveThreadsInEnvironment(deps.db, {

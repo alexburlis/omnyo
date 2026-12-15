@@ -1,3 +1,5 @@
+import { z } from "zod";
+import type { PromotedCondition } from "./contract.js";
 import type { PluginEventSourceDeclaration } from "@omnyo/plugin-sdk";
 import {
   createFakePluginHost,
@@ -6,6 +8,116 @@ import {
 } from "@omnyo/plugin-sdk/testing";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createWaitSourcesPlugin, type HostLookup } from "./server.js";
+
+describe("reviewed bot conditions", () => {
+  it("requires the bound plugin, exact HTTP grant and complete response, and never uses runCheck", async () => {
+    const fetch = vi.fn(async () => new Response("ready"));
+    vi.stubGlobal("fetch", fetch);
+    const calls: string[] = [];
+
+    const host = createFakePluginHost({
+      pluginId: "omnyo--wait-sources",
+      sdk: {
+        hosts: {
+          get: async ({ hostId }) =>
+            makeHostResponse({ id: hostId, status: "connected" }),
+        },
+      },
+      experimental_callHostRpc: (call) => {
+        calls.push(call.method);
+
+        if (call.method === "stat")
+          return { exists: true, kind: "file", size: 1, modifiedAt: null };
+
+        return "unavailable";
+      },
+    });
+
+    hosts.push(host);
+    const target = "https://example.com/health#ready";
+    let access = true;
+    host.harness.sdk.stub("plugins.callRpc", async ({ method, input }) => {
+      const parsed = z
+        .object({ condition: z.object({ target: z.string() }) })
+        .parse(input);
+
+      if (method === "bot_condition_run") {
+        calls.push(method);
+
+        return "met";
+      }
+
+      return (
+        method === "bot_condition_current" &&
+        access &&
+        [
+          target,
+          "pinned",
+          "http://localhost/health",
+          "host",
+          "host:/result",
+        ].includes(parsed.condition.target)
+      );
+    });
+    await createWaitSourcesPlugin({ lookup: defaultTestLookup })(host.api);
+
+    const request = {
+      receipt: "a".repeat(64),
+      expires: Date.now() + 60000,
+      condition: {
+        family: "http",
+        target,
+        revision: 1,
+        grant: { id: "read", revision: 1 },
+      },
+    };
+
+    const caller = {
+      experimental_caller: { kind: "plugin", pluginId: "automations" },
+      callerSurface: "plugin",
+      experimental_callerUser: null,
+    } as const;
+
+    const run = (condition: PromotedCondition["condition"]) =>
+      host.harness.behavior.callRpc(
+        "bot_condition",
+        { ...request, condition },
+        caller,
+      );
+
+    const http = { ...request.condition, family: "http" as const };
+    await expect(
+      host.harness.behavior.callRpc("bot_condition", request),
+    ).rejects.toThrow(/Automations/);
+    expect(await run({ ...http, target: target + "x" })).toBe("unavailable");
+    expect(await run({ ...http, target: "http://localhost/health" })).toBe(
+      "failed",
+    );
+    expect(fetch).not.toHaveBeenCalled();
+    expect(await run(http)).toBe("met");
+    fetch.mockResolvedValueOnce(new Response("waiting"));
+    expect(await run(http)).toBe("false");
+    fetch.mockResolvedValueOnce(new Response("ready".repeat(60000)));
+    expect(await run(http)).toBe("unavailable");
+
+    const command = {
+      ...http,
+      family: "command" as const,
+      target: "pinned",
+      scriptDigest: "b".repeat(64),
+      hostId: "host",
+    };
+
+    expect(await run({ ...http, family: "host", target: "host" })).toBe("met");
+    expect(await run({ ...http, family: "file", target: "host:/result" })).toBe(
+      "met",
+    );
+    expect(await run(command)).toBe("met");
+    access = false;
+    expect(await run(command)).toBe("unavailable");
+    expect(calls).toEqual(["stat", "bot_condition_run"]);
+  });
+});
 
 const hosts: ReturnType<typeof createFakePluginHost>[] = [];
 

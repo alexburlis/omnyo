@@ -1,3 +1,4 @@
+import { isPrivateBotThread } from "@omnyo/db";
 import { getLatestSessionForHost } from "@omnyo/db";
 import { ApiError } from "../../errors.js";
 import { joinHostPathSegments } from "../lib/host-path.js";
@@ -21,6 +22,8 @@ export async function requireThreadStoragePath(
   deps: WorkSessionDeps,
   args: RequireThreadStoragePathArgs,
 ): Promise<string> {
+  if (isPrivateBotThread(deps.db, args.threadId))
+    throw new ApiError(404, "thread_not_found", "Thread not found");
   const session = getLatestSessionForHost(deps.db, { hostId: args.hostId });
 
   if (session === null) {
@@ -39,6 +42,8 @@ export async function requireLiveThreadStoragePath(
   deps: WorkSessionDeps,
   args: RequireThreadStoragePathArgs,
 ): Promise<string> {
+  if (isPrivateBotThread(deps.db, args.threadId))
+    throw new ApiError(404, "thread_not_found", "Thread not found");
   const session = requireConnectedHostSession(deps, args.hostId);
 
   return joinHostPathSegments(session.dataDir, "thread-storage", args.threadId);

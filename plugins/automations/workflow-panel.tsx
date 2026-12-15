@@ -28,6 +28,7 @@ import type { AutomationResponse } from "./src/rpc-types";
 import type { automationRpcContract } from "./src/rpc";
 import type { workflowRpcContract } from "./src/workflow-contract";
 import { errorMessage, type Copy } from "./workflow-panel-shared";
+import { ProfileIntake } from "./src/profile-intake.js";
 import { WorkflowRuns } from "./workflow-runs";
 import {
   discardSetupDraft,
@@ -302,7 +303,7 @@ export function WorkflowIntake({ shareId }: { shareId?: string }) {
           <p className="text-sm text-muted-foreground">
             {review
               ? "Check what it can do and what it tells the model. Adding it to a project runs nothing."
-              : "Choose the built-in template or open a workflow file."}
+              : "Choose a template, open a workflow file or review a bot profile."}
           </p>
         </div>
       </header>
@@ -369,7 +370,7 @@ export function WorkflowIntake({ shareId }: { shareId?: string }) {
             </div>
           </Panel>
         ) : (
-          <div className="space-y-4">
+          <ProfileIntake projects={choices?.projects ?? []}>
             {(activeShare || nativeFile) && (
               <Panel
                 label="Waiting to review"
@@ -544,7 +545,7 @@ export function WorkflowIntake({ shareId }: { shareId?: string }) {
                 Checking the workflow…
               </p>
             )}
-          </div>
+          </ProfileIntake>
         )}
       </StepTransition>
       {error && <ErrorNote>{error}</ErrorNote>}

@@ -32,7 +32,8 @@ export function projectQueuedMessagesForUpdate({
     return queuedMessages;
 
   return queuedMessages.map((message) =>
-    message.waitingOn?.kind === "server-update"
+    message.waitingOn?.kind === "server-update" ||
+    message.waitingOn?.kind === "bot-policy"
       ? message
       : { ...message, waitingOn: { kind: "server-update" } },
   );
@@ -65,7 +66,8 @@ export function isQueuedMessageSendNowAllowed({
   waitingOn: QueuedMessageWaitingOn | null;
   failureReason: string | null;
 }): boolean {
-  if (waitingOn?.kind === "server-update") return false;
+  if (waitingOn?.kind === "server-update" || waitingOn?.kind === "bot-policy")
+    return false;
 
   if (failureReason !== null) return true;
 
@@ -112,7 +114,11 @@ export function queuedMessageWaitIcon(args: {
 
   if (args.failureReason !== null) return "AlertCircle";
 
-  if (args.waitingOn?.kind === "superseded") return "AlertCircle";
+  if (
+    args.waitingOn?.kind === "superseded" ||
+    args.waitingOn?.kind === "bot-policy"
+  )
+    return "AlertCircle";
 
   if (args.payload.kind === "retry") return "RotateCcw";
 
@@ -215,6 +221,8 @@ function normalizedReason(reason: string): string {
 export function describeQueuedMessageWait(
   args: DescribeQueuedMessageWaitArgs,
 ): string | null {
+  if (args.waitingOn?.kind === "bot-policy") return args.waitingOn.reason;
+
   if (args.waitingOn?.kind === "server-update")
     return args.payload.kind === "continuation"
       ? SERVER_UPDATE_WAIT_COPY.continuationDetail

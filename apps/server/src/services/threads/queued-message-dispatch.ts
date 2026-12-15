@@ -523,10 +523,23 @@ async function attemptAutomaticQueuedMessage(
   if (args.respectRequeuePacing && isDispatchRequeuedRecently(row.threadId))
     return;
 
-  if (getQueuedThreadMessage(deps.db, row.id) === null) return;
+  const queued = getQueuedThreadMessage(deps.db, row.id);
+
+  if (
+    !queued ||
+    queued.protectionDigest != null ||
+    queued.protectionScopeJson != null
+  )
+    return;
   const thread = getThread(deps.db, row.threadId);
 
-  if (!thread || thread.deletedAt !== null) return;
+  if (
+    !thread ||
+    thread.deletedAt !== null ||
+    thread.protectionDigest != null ||
+    thread.protectionScopeJson != null
+  )
+    return;
 
   try {
     await sendQueuedMessage(deps, {

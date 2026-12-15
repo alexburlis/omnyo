@@ -1,5 +1,6 @@
 import { defineRpcContract } from "@omnyo/plugin-sdk";
 import { z } from "zod";
+import { workFields } from "./publication";
 import { WORK_STAGES } from "../work/stage";
 
 export const workRepoSchema = z
@@ -29,6 +30,25 @@ export const workPullRequestSchema = z.object({
   headRef: z.string().nullable(),
   baseRef: z.string().nullable(),
   mergedAt: z.string().nullable(),
+  mergeCommitSha: z.string().nullable().optional(),
+  reviewSummary: z
+    .object({
+      submitted: z
+        .array(
+          z.object({
+            id: z.string(),
+            state: z.string(),
+            submittedAt: z.string().nullable(),
+            url: z.string(),
+          }),
+        )
+        .nullable(),
+      unresolved: z.array(z.string()).nullable(),
+      threadsComplete: z.boolean(),
+      requestsComplete: z.boolean(),
+    })
+    .nullable()
+    .optional(),
   reviewDecision: z.string().nullable(),
   fetchedAt: z.string().nullable(),
   fetchError: z.string().nullable(),
@@ -220,7 +240,50 @@ const workDeployCoordinatesSchema = z.object({
   environment: z.string(),
 });
 
+export const workHistory = z.array(
+  z.object({
+    actor: z.string(),
+    action: z.string(),
+    at: z.string(),
+    fields: workFields,
+  }),
+);
+
 const workItemDetailSchema = workItemSchema.extend({
+  responsibility: z
+    .object({
+      bot: z.string().nullable(),
+      human: z.string().nullable(),
+      proposal: z.string().nullable(),
+      pending: z.boolean(),
+      resume: z.string().nullable(),
+      history: workHistory,
+    })
+    .optional(),
+  statusChangedAt: z.string().nullable().optional(),
+  outstandingReviews: z
+    .array(
+      z.object({
+        id: z.string(),
+        label: z.string(),
+        threadId: z.string().nullable(),
+      }),
+    )
+    .optional(),
+  deploySourceIssue: z.string().nullable().optional(),
+  deploymentHistory: z
+    .array(
+      workDeployCoordinatesSchema.extend({
+        number: z.int(),
+        deploymentId: z.int(),
+        mergeSha: z.string(),
+        deploySha: z.string(),
+        ancestry: z.enum(["exact", "descendant"]),
+        deployedAt: z.string(),
+        status: z.enum(["verified", "historical"]),
+      }),
+    )
+    .optional(),
   description: z.string(),
   chats: z.array(
     z.object({
@@ -335,6 +398,7 @@ export const workReviewAttentionItemSchema = z.object({
   appProjectId: z.string().nullable(),
   appProjectIds: z.array(z.string()),
   reviewerLogin: z.string(),
+  observedOnly: z.boolean().optional(),
   requestedAt: z.string(),
   dismissed: z.boolean(),
 });

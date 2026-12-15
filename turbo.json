@@ -738,6 +738,7 @@
       ],
       "dependsOn": [
         "@omnyo/agent-runtime#generate:test-bridges",
+        "omnyo-plugin-canvas#test:prepare",
         "//#ensure-native-modules",
         "@omnyo/plugin-build#build",
         "@omnyo/plugin-sdk#build",
@@ -748,8 +749,23 @@
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/plugins/*/skills/**",
-        "$TURBO_ROOT$/plugins/automations/src/**",
-        "$TURBO_ROOT$/plugins/automations/package.json",
+        "$TURBO_ROOT$/plugins/automations/**",
+        "$TURBO_ROOT$/plugins/account-pool/**",
+        "$TURBO_ROOT$/packages/provider-bridge-acp-next/src/**",
+        "$TURBO_ROOT$/plugins/environment-personal-workspace/**",
+        "$TURBO_ROOT$/plugins/provider-codex/src/**",
+        "$TURBO_ROOT$/apps/host-daemon/src/bot-attempt.ts",
+        "$TURBO_ROOT$/plugins/chat-importer/src/**",
+        "$TURBO_ROOT$/plugins/provider-acp-next/src/**",
+        "$TURBO_ROOT$/plugins/memory/**",
+        "$TURBO_ROOT$/standalone-plugins/state-machines/**",
+        "$TURBO_ROOT$/standalone-plugins/workspace-github/**",
+        "$TURBO_ROOT$/standalone-plugins/sentry/**",
+        "$TURBO_ROOT$/plugins/tasks/**",
+        "$TURBO_ROOT$/plugins/team-chat/**",
+        "$TURBO_ROOT$/plugins/workflows/**",
+        "$TURBO_ROOT$/plugins/side-chat/**",
+        "$TURBO_ROOT$/standalone-plugins/canvas/**",
         "$TURBO_ROOT$/plugins/provider-retry/*.ts",
         "$TURBO_ROOT$/plugins/provider-retry/src/**",
         "$TURBO_ROOT$/plugins/provider-retry/package.json",
@@ -1165,6 +1181,11 @@
         "topo"
       ],
       "inputs": [
+        "$TURBO_ROOT$/standalone-plugins/state-machines/src/**",
+        "$TURBO_ROOT$/standalone-plugins/state-machines/tests/bot-wait-fixture.ts",
+        "$TURBO_ROOT$/standalone-plugins/state-machines/tests/runtime-fixtures.ts",
+        "$TURBO_ROOT$/standalone-plugins/state-machines/templates/**",
+        "$TURBO_ROOT$/plugins/wait-sources/**",
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
       ],
@@ -1208,8 +1229,13 @@
         "topo"
       ]
     },
+    "omnyo-plugin-canvas#test:prepare": {
+      "cache": false,
+      "outputs": []
+    },
     "omnyo-plugin-canvas#test": {
       "dependsOn": [
+        "test:prepare",
         "//#ensure-native-modules",
         "topo"
       ],
@@ -1672,6 +1698,21 @@
         ".vitest-report/**"
       ]
     },
+    "omnyo-plugin-omnyo--linear-bot#typecheck": {
+      "dependsOn": [
+        "@omnyo/plugin-sdk#build:types",
+        "topo"
+      ]
+    },
+    "omnyo-plugin-omnyo--linear-bot#test": {
+      "dependsOn": [
+        "//#ensure-native-modules",
+        "topo"
+      ],
+      "outputs": [
+        ".vitest-report/**"
+      ]
+    },
     "omnyo-plugin-omnyo--prompt-library#typecheck": {
       "dependsOn": [
         "@omnyo/plugin-sdk#build:types",
@@ -1743,6 +1784,21 @@
       ]
     },
     "omnyo-plugin-omnyo--report-bug#test": {
+      "dependsOn": [
+        "//#ensure-native-modules",
+        "topo"
+      ],
+      "outputs": [
+        ".vitest-report/**"
+      ]
+    },
+    "omnyo-plugin-omnyo--slack-bot#typecheck": {
+      "dependsOn": [
+        "@omnyo/plugin-sdk#build:types",
+        "topo"
+      ]
+    },
+    "omnyo-plugin-omnyo--slack-bot#test": {
       "dependsOn": [
         "//#ensure-native-modules",
         "topo"
@@ -2176,13 +2232,38 @@
       ]
     },
     "omnyo-plugin-state-machines#typecheck": {
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/plugins/automations/src/bot-event-contract.ts",
+        "$TURBO_ROOT$/plugins/automations/src/bot-event-fixture.ts",
+        "$TURBO_ROOT$/plugins/automations/src/bot-events.ts",
+        "$TURBO_ROOT$/plugins/automations/src/data.ts",
+        "$TURBO_ROOT$/plugins/automations/src/ids.ts",
+        "$TURBO_ROOT$/plugins/automations/src/limits.ts",
+        "$TURBO_ROOT$/plugins/automations/src/rpc-types.ts",
+        "$TURBO_ROOT$/standalone-plugins/sentry/src/workflow-webhook.ts",
+        "$TURBO_ROOT$/standalone-plugins/sentry/src/state-machine.ts"
+      ],
       "dependsOn": [
         "@omnyo/plugin-sdk#build:types",
         "topo"
       ]
     },
     "omnyo-plugin-state-machines#test": {
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/plugins/automations/src/bot-event-contract.ts",
+        "$TURBO_ROOT$/plugins/automations/src/bot-event-fixture.ts",
+        "$TURBO_ROOT$/plugins/automations/src/bot-events.ts",
+        "$TURBO_ROOT$/plugins/automations/src/data.ts",
+        "$TURBO_ROOT$/plugins/automations/src/ids.ts",
+        "$TURBO_ROOT$/plugins/automations/src/limits.ts",
+        "$TURBO_ROOT$/plugins/automations/src/rpc-types.ts",
+        "$TURBO_ROOT$/standalone-plugins/sentry/src/workflow-webhook.ts",
+        "$TURBO_ROOT$/standalone-plugins/sentry/src/state-machine.ts"
+      ],
       "dependsOn": [
+        "@omnyo/plugin-sdk#build",
         "//#ensure-native-modules",
         "topo"
       ],
@@ -2237,6 +2318,8 @@
       ],
       "inputs": [
         "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/apps/server/src/services/threads/team-bot-access.ts",
+        "$TURBO_ROOT$/plugins/automations/src/bot-team-grants.ts",
         "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
       ]
     },
@@ -2247,6 +2330,8 @@
       ],
       "inputs": [
         "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/apps/server/src/services/threads/team-bot-access.ts",
+        "$TURBO_ROOT$/plugins/automations/src/bot-team-grants.ts",
         "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
       ],
       "outputs": [

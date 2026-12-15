@@ -382,6 +382,8 @@ describe("builtin plugin reconciliation", () => {
       "branch-tree",
       "chat-groups",
       "decisions",
+      "slack-bot",
+      "linear-bot",
       "smart-queues",
       "workdesk",
     ]);
@@ -397,6 +399,161 @@ describe("builtin plugin reconciliation", () => {
     await service?.stop();
     db.$client.close();
     await rm(workDir, { recursive: true, force: true });
+  });
+
+  it.each([
+    ["automations", "automations", "/webhooks/:hookId", "/webhooks/build_4-A"],
+    ["slack-bot", "omnyo--slack-bot", "/events", "/events"],
+    ["linear-bot", "omnyo--linear-bot", "/webhook", "/webhook"],
+  ] as const)(
+    "limits signed %s intake to its running builtin",
+    async (builtinName, pluginId, handler, path) => {
+      const { targetRoot } = await copyPackagedBuiltinRuntime(workDir, [
+        pluginId,
+      ]);
+
+      const rootDir = join(targetRoot, pluginId);
+      await writeFile(
+        join(rootDir, "dist", "server.js"),
+        `export default function plugin(api) {
+        api.http.route("POST",${JSON.stringify(handler)}, c => c.body(null,401), {auth:"none"});
+      }`,
+      );
+      service = await createService({
+        db,
+        dataDir: join(workDir, "data"),
+        rootDir,
+        pluginId,
+        builtinName,
+      });
+      await service.start();
+      expect(service.getHttpRoute(pluginId, "POST", path)).toMatchObject({
+        outcome: "found",
+        value: { auth: "none", path: handler },
+      });
+
+      for (const other of [
+        path + "/extra",
+        path + ".",
+        path + "%20",
+        "/webhooks/:hookId",
+      ]) {
+        expect(service.getHttpRoute(pluginId, "POST", other).outcome).not.toBe(
+          "found",
+        );
+      }
+
+      await service.setEnabled(pluginId, false);
+      expect(service.getHttpRoute(pluginId, "POST", path).outcome).not.toBe(
+        "found",
+      );
+      expect(getInstalledPluginRegistration(db, pluginId)).toMatchObject({
+        sourceKind: "builtin",
+        enabled: false,
+      });
+    },
+  );
+
+  it("keeps a custom install running without assigning it the signed endpoint", async () => {
+    const pluginId = "automations";
+
+    const { targetRoot } = await copyPackagedBuiltinRuntime(workDir, [
+      pluginId,
+    ]);
+
+    const rootDir = join(targetRoot, pluginId);
+    await writeFile(
+      join(rootDir, "dist", "server.js"),
+      `export default function plugin(api) {
+        api.http.route("POST","/webhooks/:hookId", c => c.body(null,401), {auth:"none"});
+        api.http.route("GET","/health", c => c.body(null,204));
+      }`,
+    );
+    service = await createService({
+      db,
+      dataDir: join(workDir, "data"),
+      includeBuiltin: false,
+    });
+
+    db.$client
+      .prepare(
+        `INSERT INTO plugins
+       (id,source,root_dir,version,enabled,installed_at,updated_at)
+       VALUES (?,?,?,'0.1.0',1,10,20)`,
+      )
+      .run(pluginId, "path:" + rootDir, rootDir);
+    await service.start();
+    expect(service.getHttpRoute(pluginId, "GET", "/health").outcome).toBe(
+      "found",
+    );
+    expect(
+      service.getHttpRoute(pluginId, "POST", "/webhooks/build_4-A").outcome,
+    ).not.toBe("found");
+    expect(getInstalledPluginRegistration(db, pluginId)).toMatchObject({
+      sourceKind: "path",
+      enabled: true,
+    });
+  });
+
+  it("installs Slack for Bots only on request, independently of the SDK example", async () => {
+    const [slack] = OFFICIAL_PLUGINS.filter(({ name }) => name === "slack-bot");
+    expect(slack).toMatchObject({
+      pluginId: "omnyo--slack-bot",
+      autoInstall: false,
+      repoDir: "standalone-plugins",
+    });
+    service = await createService({
+      db,
+      dataDir: join(workDir, "data"),
+      bundledPlugins: [
+        {
+          ...slack!,
+          rootDir: resolveBuiltinPluginRootPath(slack!.name, slack!.repoDir),
+        },
+      ],
+    });
+    await service.start();
+    expect(service.list()).toEqual([]);
+    await expect(
+      service.install("builtin:slack-bot", { kind: "root" }),
+    ).resolves.toMatchObject({
+      id: "omnyo--slack-bot",
+      source: "builtin:slack-bot",
+    });
+    expect(await service.remove("omnyo--slack-bot")).toBe(true);
+    expect(service.list()).toEqual([]);
+  });
+
+  it("installs Linear for Bots on request without Slack", async () => {
+    const linear = OFFICIAL_PLUGINS.find(
+      (entry) => entry.name === "linear-bot",
+    )!;
+
+    expect(linear).toMatchObject({
+      pluginId: "omnyo--linear-bot",
+      autoInstall: false,
+      repoDir: "standalone-plugins",
+    });
+    service = await createService({
+      db,
+      dataDir: join(workDir, "data"),
+      bundledPlugins: [
+        {
+          ...linear,
+          rootDir: resolveBuiltinPluginRootPath(linear.name, linear.repoDir),
+        },
+      ],
+    });
+    await service.start();
+    expect(service.list()).toEqual([]);
+    await expect(
+      service.install("builtin:linear-bot", { kind: "root" }),
+    ).resolves.toMatchObject({
+      id: "omnyo--linear-bot",
+      source: "builtin:linear-bot",
+    });
+    expect(await service.remove("omnyo--linear-bot")).toBe(true);
+    expect(service.list()).toEqual([]);
   });
 
   it("installs and loads a declared builtin on a fresh database", async () => {

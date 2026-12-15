@@ -1,3 +1,5 @@
+import { assertOrdinaryThread } from "./bot-guard.js";
+import { checkWorkAttempt } from "./work-assignments.js";
 import { messageSourceNotice } from "./message-source.js";
 import {
   requestQueuedMachineReadiness,
@@ -13,6 +15,7 @@ import {
 } from "../machines/lifecycle.js";
 import { and, eq, inArray } from "drizzle-orm";
 import {
+  nativeWriterHeld,
   areQueuedThreadMessageClaimsActive,
   deleteClaimedQueuedThreadMessageBatchInTransaction,
   getEnvironment,
@@ -390,6 +393,21 @@ async function runDispatchAttempt(
   run: DispatchAttemptRun,
 ): Promise<DispatchAttemptOutcome> {
   const { thread } = args;
+  assertOrdinaryThread(
+    deps.db,
+    thread.id,
+    args.source.kind === "drain" &&
+      args.source.claimed.some(
+        (r) => r.protectionScopeJson !== null || r.protectionDigest !== null,
+      ),
+  );
+  checkWorkAttempt(deps.db, thread.id);
+
+  if (
+    args.source.kind === "drain" &&
+    nativeWriterHeld(deps.db, [thread.id], true)
+  )
+    throw createQueuedMessageAutoSendPausedError();
   let { payload } = args;
 
   if (args.source.kind === "operation") {
@@ -1091,7 +1109,12 @@ function consumeClaimedRows({
   threadId: string;
   respectManualStopPause: boolean;
 }): void {
-  if (respectManualStopPause && isThreadQueueAutoSendPaused(tx, threadId)) {
+  assertOrdinaryThread(tx, threadId);
+
+  if (
+    nativeWriterHeld(tx, [threadId], true) ||
+    (respectManualStopPause && isThreadQueueAutoSendPaused(tx, threadId))
+  ) {
     throw createQueuedMessageAutoSendPausedError();
   }
 
@@ -1163,6 +1186,8 @@ async function admitPendingThread(
   try {
     startingThread = deps.db.transaction(
       (tx) => {
+        checkWorkAttempt(deps.db, args.thread.id, tx);
+
         const admittedContext =
           args.startContext ??
           readThreadStartupContextOfKind(

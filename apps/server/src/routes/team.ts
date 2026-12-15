@@ -842,6 +842,12 @@ function revokeLocalMemberAccess(
   );
 
   const cleanup = Promise.allSettled([
+    Promise.resolve().then(() =>
+      plugins.fenceTeamBotMembership(
+        member.userId,
+        member.membershipGeneration,
+      ),
+    ),
     ...memberHosts.flatMap((host) => [
       deps.machineAuth.revokeHostEnrollKeys({ hostId: host.id }),
       deps.machineAuth.revokeHostAuthKeys({ hostId: host.id }),

@@ -3,6 +3,7 @@ import type { ToolCallResponse } from "@omnyo/domain";
 import {
   PLUGIN_TOOL_CALL_AWAITING_USER_RESULT_TEXT,
   PluginToolCallRegistry,
+  nativeQuestionOrigin,
   detachActivePluginToolCallForUserInput,
 } from "../../../src/services/plugins/plugin-tool-calls.js";
 import { testLogger } from "../../helpers/test-app.js";
@@ -34,6 +35,42 @@ describe("PluginToolCallRegistry", () => {
   function createRegistry() {
     return new PluginToolCallRegistry({ logger: testLogger });
   }
+
+  it.each(["AskUserQuestion", "read_history"])(
+    "derives question origin from the active native invocation of %s",
+    async (toolName) => {
+      const registry = createRegistry();
+      expect(nativeQuestionOrigin("ask-user-question")).toBeUndefined();
+      const later = deferred<void>();
+      let deferredOrigin: Promise<string | undefined> | undefined;
+
+      const res = await registry.run({
+        pluginId: "ask-user-question",
+        threadId: "origin",
+        callId: "question",
+        toolName,
+        roundTrip: new AbortController().signal,
+        invoke: async () => {
+          await Promise.resolve();
+          deferredOrigin = later.promise.then(() =>
+            nativeQuestionOrigin("ask-user-question"),
+          );
+          expect(nativeQuestionOrigin("sibling")).toBeUndefined();
+          expect(nativeQuestionOrigin("ask-user-question")).toBe(
+            toolName === "AskUserQuestion" ? "origin" : undefined,
+          );
+
+          return textResponse("done");
+        },
+        onDetachedResult: async () => undefined,
+      });
+
+      expect(res.success).toBe(true);
+      later.resolve();
+      expect(await deferredOrigin).toBeUndefined();
+      expect(nativeQuestionOrigin("ask-user-question")).toBeUndefined();
+    },
+  );
 
   it.each([false, true])(
     "redacts scalar-looking labelled passwords before delivery, detached=%s",

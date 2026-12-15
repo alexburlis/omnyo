@@ -1,3 +1,4 @@
+import { WORK_STAGES } from "../../work/stage";
 import type { StatusTone } from "@/components/ui/status-row";
 import type { WorkGrouping } from "./preferences";
 import type { TaskPriority, TaskStatus } from "../../shared/contract";
@@ -24,17 +25,14 @@ export const ACTIVE_STAGES: readonly WorkStage[] = [
 
 export const EARLIER_STAGES: readonly WorkStage[] = ["backlog", "todo"];
 
-export const ALL_STAGES: readonly WorkStage[] = [
-  ...EARLIER_STAGES,
-  ...ACTIVE_STAGES,
-];
+export const ALL_STAGES: readonly WorkStage[] = WORK_STAGES;
 
 export const MOVE_TARGETS: readonly WorkStage[] = [
   "backlog",
   "todo",
   "in_progress",
   "in_review",
-  "merged",
+  "done",
 ];
 
 const STAGE_STATUS: Record<WorkStage, TaskStatus | null> = {
@@ -42,7 +40,8 @@ const STAGE_STATUS: Record<WorkStage, TaskStatus | null> = {
   todo: "todo",
   in_progress: "in_progress",
   in_review: "in_review",
-  merged: "done",
+  done: "done",
+  merged: null,
   live: null,
 };
 
@@ -330,6 +329,9 @@ export function slipTone(item: WorkItem): SlipTone {
 
   if (item.chats.running)
     return { tone: "active", label: WORK_COPY.chatRunningState };
+
+  if (item.stage === "done")
+    return { tone: "neutral", label: WORK_STAGE_NAMES.done };
 
   if (item.stage === "live")
     return { tone: "success", label: WORK_STAGE_NAMES.live };
@@ -627,6 +629,8 @@ function stageEvidence(item: WorkItem, now: number): EvidenceSegment[] {
       }
     }
 
+    case "done":
+      return [segment(WORK_EVIDENCE_COPY.markedDone)];
     case "merged": {
       const merge =
         pr?.state === "merged"

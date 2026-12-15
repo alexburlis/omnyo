@@ -56,6 +56,7 @@ export async function deliverCommentToLatestAgent(
       if (provider?.capabilities.interactiveOnly === true) return 0;
     } catch {}
 
+    if (!store.canShare(threadId)) return 0;
     await api.sdk.threads.send({
       threadId,
       input: [{ type: "text", text: prompt, mentions: [] }],

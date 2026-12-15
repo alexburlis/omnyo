@@ -18,6 +18,7 @@ export const migrationStatements = [
   `CREATE INDEX IF NOT EXISTS sm_entries_instance ON sm_entries(instance_id, sequence)`,
   `CREATE UNIQUE INDEX IF NOT EXISTS sm_entries_active ON sm_entries(instance_id) WHERE closed_at IS NULL`,
   `CREATE TABLE IF NOT EXISTS sm_subscriptions (id TEXT PRIMARY KEY, instance_id TEXT NOT NULL, entry_id TEXT NOT NULL, document TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS sm_bot_waits (subscription_id TEXT NOT NULL,epoch INTEGER NOT NULL,intent TEXT NOT NULL,document TEXT NOT NULL,PRIMARY KEY(subscription_id,epoch))`,
   `CREATE INDEX IF NOT EXISTS sm_subscriptions_entry ON sm_subscriptions(entry_id)`,
   `CREATE INDEX IF NOT EXISTS sm_subscriptions_instance ON sm_subscriptions(instance_id,entry_id)`,
   `CREATE TABLE IF NOT EXISTS sm_inbox (id TEXT PRIMARY KEY, instance_id TEXT NOT NULL, entry_id TEXT NOT NULL, sequence INTEGER NOT NULL, status TEXT NOT NULL, subscription_id TEXT, epoch INTEGER, dedup_key TEXT, payload_hash TEXT NOT NULL, document TEXT NOT NULL, UNIQUE(instance_id, subscription_id, epoch, dedup_key))`,

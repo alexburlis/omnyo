@@ -1,3 +1,4 @@
+import { workActors } from "../db/work-access";
 import type {
   PluginAgentToolContext,
   PluginAgentToolResult,
@@ -27,8 +28,9 @@ const STAGE_LABELS: Record<WorkStage, string> = {
   todo: "To do",
   in_progress: "In progress",
   in_review: "In review",
+  done: "Done",
   merged: "Merged",
-  live: "Live",
+  live: "Deployed",
 };
 
 const PRESENTATION = {
@@ -97,7 +99,14 @@ export function registerWorkTools(
       const actor = resolveToolActor(api, ctx.threadId);
       ctx.signal.throwIfAborted();
 
-      return { content: [{ type: "text", text: work(actor) }] };
+      if (!store.tasks.canShare(ctx.threadId))
+        throw new Error("Private attempts cannot use shared Work tools.");
+
+      return {
+        content: [
+          { type: "text", text: workActors.run(actor, () => work(actor)) },
+        ],
+      };
     } catch (error) {
       return {
         content: [

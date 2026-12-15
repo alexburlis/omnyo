@@ -1,10 +1,19 @@
-import { randomBytes } from "node:crypto";
+import { applyInvestigationEdit } from "../investigation-command.js";
+import { createHash, randomBytes } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { mkdtemp, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
-import { childEnvironment, exportChange, prepareWorktree, safeGitArgs } from "../git-auto-solve.js";
+import {
+  childEnvironment,
+  exportChange,
+  inspectEditSource,
+  placeEditCheckout,
+  prepareInvestigationHead,
+  prepareWorktree,
+  safeGitArgs,
+} from "../git-auto-solve.js";
 
 it("prepares an exact local base and exports committed objects without checkout helpers", async () => {
   const root = await mkdtemp(join(tmpdir(), "github-publisher-test-"));
@@ -97,6 +106,102 @@ it("prepares an exact local base and exports committed objects without checkout 
     expect(exported.patch).toContain("+after");
     expect(exported.commitObject).toContain("tree ");
     await expect(stat(marker)).rejects.toMatchObject({ code: "ENOENT" });
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it("checks the placement receipt at the exact PR head without running setup or changing files", async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "investigation-head-")));
+  const sourcePath = join(root, "source");
+  const path = join(root, "isolated");
+
+  const git = (...args: string[]) =>
+    execFileSync(
+      "git",
+      safeGitArgs(["-c", "user.name=Fixture", "-c", "user.email=test@example.invalid", ...args]),
+      {
+        cwd: sourcePath,
+        env: childEnvironment(),
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+      },
+    ).trim();
+
+  try {
+    await mkdir(sourcePath);
+    git("init", "--initial-branch=main");
+    git("remote", "add", "origin", "https://github.com/acme/web.git");
+    git("commit", "--allow-empty", "-m", "Green base");
+    const base = git("rev-parse", "HEAD");
+    await writeFile(join(sourcePath, "log"), "fixture missing");
+    git("add", "log");
+    git("commit", "-m", "Failure");
+    const head = git("rev-parse", "HEAD");
+    const signal = new AbortController().signal;
+    await expect(inspectEditSource(sourcePath, "acme/other", head, signal)).rejects.toThrow(
+      "verified pull request",
+    );
+    await inspectEditSource(sourcePath, "acme/web", head, signal);
+    await placeEditCheckout(sourcePath, path, head, signal);
+    expect(await readFile(join(path, "log"), "utf8")).toBe("fixture missing");
+    const entry = await stat(path, { bigint: true });
+
+    const request = {
+      path,
+      sourcePath,
+      repository: "acme/web",
+      placementId: "placement",
+      head,
+      identity: [entry.dev, entry.ino, entry.birthtimeNs].join("-"),
+      setup: [],
+    };
+
+    expect(await prepareInvestigationHead(request)).toMatchObject({ head, path });
+    await expect(prepareInvestigationHead({ ...request, head: base })).rejects.toThrow(
+      "pull request",
+    );
+    await expect(prepareInvestigationHead({ ...request, identity: "changed" })).rejects.toThrow(
+      "checkout",
+    );
+
+    if (process.platform === "darwin") {
+      const privateDirectory = join(root, "private");
+      await mkdir(privateDirectory, { mode: 0o700 });
+
+      const result = await applyInvestigationEdit(
+        {
+          ...request,
+          root: path,
+          operationId: "edit",
+          files: ["log"],
+          reads: ["log"],
+          tests: [["/bin/dash", "-c", 'read -r line < log && test "$line" = fixed']],
+          deadline: Date.now() + 15000,
+          privateDirectory,
+          retain: "reviewed",
+        },
+        [{ file: "log", content: "fixed\n" }],
+        async () => true,
+        new AbortController().signal,
+      );
+
+      expect(result.outcome).toBe("completed");
+      expect(result.result.tests[0]).toMatchObject({ outcome: "passed", tree: result.result.tree });
+
+      const saved = await readFile(
+        join(privateDirectory, result.result.diffDigest + ".patch"),
+        "utf8",
+      );
+
+      expect(createHash("sha256").update(saved).digest("hex")).toBe(result.result.diffDigest);
+      expect(saved).toContain("+fixed");
+      expect(git("rev-parse", "HEAD")).toBe(head);
+    }
+
+    await writeFile(join(path, "log"), "retained");
+    await expect(prepareInvestigationHead(request)).rejects.toThrow("local changes");
+    expect(await readFile(join(path, "log"), "utf8")).toBe("retained");
   } finally {
     await rm(root, { recursive: true, force: true });
   }

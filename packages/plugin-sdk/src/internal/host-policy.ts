@@ -2836,6 +2836,7 @@ export interface NormalizedPluginEnvironmentProvider {
   validate: NonNullable<
     PluginEnvironmentProviderDeclaration["validate"]
   > | null;
+  experimental_repository?: PluginEnvironmentProviderDeclaration["experimental_repository"];
   experimental_existingPath: NonNullable<
     PluginEnvironmentProviderDeclaration["experimental_existingPath"]
   > | null;
@@ -3006,6 +3007,12 @@ export function validatePluginEnvironmentProviderDeclaration(
   assertOptionalFunction(
     "environment provider",
     id,
+    declaration.experimental_repository,
+    "experimental_repository",
+  );
+  assertOptionalFunction(
+    "environment provider",
+    id,
     declaration.experimental_existingPath,
     "experimental_existingPath",
   );
@@ -3026,6 +3033,9 @@ export function validatePluginEnvironmentProviderDeclaration(
     inputsJsonSchema: inputs === null ? null : inputs.jsonSchema,
     availability: declaration.availability ?? null,
     validate: declaration.validate ?? null,
+    ...(declaration.experimental_repository
+      ? { experimental_repository: declaration.experimental_repository }
+      : {}),
     experimental_existingPath: declaration.experimental_existingPath ?? null,
     create: declaration.create,
     restore: declaration.restore ?? null,

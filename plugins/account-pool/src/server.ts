@@ -1,5 +1,8 @@
 import { requirePoolOwner } from "./access.js";
-import { registerWorkflowService } from "./workflow-service.js";
+import {
+  registerWorkflowService,
+  registerMaintenanceAccount,
+} from "./workflow-service.js";
 import {
   PoolTelemetry,
   TELEMETRY_MIGRATION,
@@ -219,6 +222,7 @@ export function createAccountPoolPlugin(
           false));
 
     const hub = createHub({
+      resolveBotRoute: api.experimental_botRoute,
       telemetry,
       accounts,
       quotas,
@@ -232,10 +236,26 @@ export function createAccountPoolPlugin(
       drainTimeoutMs: options.drainTimeoutMs,
       maxAffinityBindings: options.maxAffinityBindings,
       getParentRoute: proxyingParent,
-      isActorAuthorized: (actor, threadId) =>
-        isAuthorizedActor(actor) &&
-        (threadId === null ||
-          api.experimental_team?.getThreadOwnerUserId(threadId) === actor),
+      isActorAuthorized(actor, sessionId) {
+        if (!isAuthorizedActor(actor)) return false;
+
+        if (sessionId === null) return true;
+
+        if (!sessionId.startsWith("team:"))
+          return (
+            api.experimental_team?.getThreadOwnerUserId(sessionId) === actor
+          );
+        const route = api.experimental_botRoute?.(sessionId);
+
+        return (
+          route?.kind === "included" &&
+          route.provider === "codex" &&
+          route.actorUserId === actor &&
+          route.sessionId === sessionId &&
+          sessionId === "team:" + route.requestId &&
+          route.routeId.startsWith("team/")
+        );
+      },
       onUpstreamError: (provider, error) =>
         api.log.warn(
           `Account Pooler ${provider} transport failed: ${transportErrorCode(error)}.`,
@@ -410,12 +430,81 @@ export function createAccountPoolPlugin(
     registerNativeClaudeRouting(api, () => config.get().switchThreshold, now);
     registerComposerPredictions(api, hub, routing);
     registerWorkflowService(api, hub, routing);
+    registerMaintenanceAccount(api, accounts, routing);
     registerCodexResetRpc(api, hub);
     api.rpc.register(
       accountPoolRpcContract,
       createRpcHandlers(operations, codexLogin, config),
     );
     registerPoolCli(api, operations, codexLogin, config, hub, telemetry);
+
+    api.experimental_botSources?.registerPrivatePool?.({
+      async reviewMember(memberId, signal) {
+        if (
+          !memberId ||
+          !(await operations.isRoutingEnabled("codex")) ||
+          proxyingParent() !== null
+        )
+          throw new Error("Review your included Codex routing.");
+        const account = await hub.workflowAccount("codex", signal, memberId);
+
+        return {
+          accountId: account.id,
+          ...(await hub.privateAccount(account.id, memberId, signal)),
+        };
+      },
+      async review(accountId, owner, signal) {
+        if (!(await operations.isRoutingEnabled("codex")))
+          throw new Error("Enable Codex routing.");
+
+        return hub.privateAccount(accountId, owner, signal);
+      },
+      async send(route, instructions, input, reasoning, signal) {
+        if (
+          !(await operations.isRoutingEnabled("codex")) ||
+          proxyingParent() !== null ||
+          JSON.stringify(api.experimental_botRoute?.(route.sessionId)) !==
+            JSON.stringify(route)
+        )
+          throw new Error("Private Ask routing changed.");
+
+        const capability = await hubTokens.forRun({
+          hostId: route.hostId,
+          actorUserId: route.actorUserId,
+          provider: "codex",
+          sessionId: route.sessionId,
+          botRequestId: route.requestId,
+        });
+
+        return hub.handle(
+          new Request("https://hub.invalid/v1/responses", {
+            method: "POST",
+            signal,
+            headers: {
+              authorization: "Bearer " + capability,
+              "content-type": "application/json",
+              "thread-id": route.sessionId,
+            },
+            body: JSON.stringify({
+              model: route.model,
+              instructions,
+              input: [
+                {
+                  role: "user",
+                  content: [{ type: "input_text", text: input }],
+                },
+              ],
+              reasoning: { effort: reasoning },
+              tools: [],
+              store: false,
+              stream: true,
+            }),
+          }),
+          "codex",
+          "/v1/responses",
+        );
+      },
+    });
 
     const canServe = async (
       provider: PoolProvider,
@@ -573,6 +662,20 @@ export function createAccountPoolPlugin(
           );
         const routeKey = `retry-route:${context.threadId}`;
         const bypassed = await routing.isBypassed(context.threadId);
+        const bot = api.experimental_botRoute?.(context.threadId);
+
+        if (bot?.kind === "held") throw new Error(bot.reason);
+
+        if (
+          bot &&
+          (bypassed ||
+            parent !== null ||
+            bot.hostId !== context.hostId ||
+            bot.provider !== provider ||
+            bot.actorUserId !== actorUserId ||
+            bot.sessionId !== context.threadId)
+        )
+          throw new Error("Protected account routing changed.");
 
         if (bypassed && actorUserId !== "local-owner")
           throw new Error(
@@ -599,6 +702,7 @@ export function createAccountPoolPlugin(
             actorUserId,
             provider,
             sessionId: context.threadId,
+            ...(bot && { botRequestId: bot.requestId }),
           });
 
           if (provider === "claude") {
@@ -608,7 +712,7 @@ export function createAccountPoolPlugin(
           return [...(await serving(token)), ...markerEntries(token)];
         }
 
-        if (actorUserId !== "local-owner")
+        if (bot || actorUserId !== "local-owner")
           throw new Error(
             "No authorized pooled account is available for this thread.",
           );

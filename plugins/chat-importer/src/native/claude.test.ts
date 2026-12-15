@@ -70,6 +70,7 @@ async function writeSimpleSession(
 
 function scan(platform: NodeJS.Platform = "darwin", days = 2) {
   return scanNativeChats(home.environment(platform), {
+    exclusions: [],
     days,
     nowMs: NOW_MS,
     resolvePaths: [],
@@ -139,7 +140,7 @@ describe("Claude Code scan", () => {
       ["vscode-chat", "ide"],
     ]);
     expect(result.dropped).toEqual([
-      { providerId: "claude-code", reason: "no-user-message", count: 2 },
+      { providerId: "claude-code", reason: "no-user-message", count: 1 },
       { providerId: "claude-code", reason: "scripted-session", count: 2 },
       { providerId: "claude-code", reason: "subagent-session", count: 1 },
     ]);
@@ -262,6 +263,7 @@ describe("Claude Code scan", () => {
     ]);
 
     const read = await readNativeChat(home.environment(), {
+      exclusions: [],
       providerId: "claude-code",
       sourcePath: result.chats[0]?.sourcePath ?? "",
       sourceProviderThreadId: "cleared",
@@ -366,9 +368,9 @@ describe("Claude Code scan", () => {
       claudeUser(base("original-id"), RECENT, "Question"),
     ]);
 
-    expect((await scan()).dropped).toEqual([
-      { providerId: "claude-code", reason: "unreadable", count: 1 },
-    ]);
+    const result = await scan();
+    expect(result.dropped).toEqual([]);
+    expect(result.chats).toEqual([]);
   });
   it("matches a project folder that Claude Code truncated and hashed for a long cwd", async () => {
     const cwd = path.join(home.workDir, "a".repeat(120), "b".repeat(120));
@@ -455,6 +457,7 @@ describe("Claude Code scan", () => {
     expect(chats.get("plain-chat")?.forkedFromProviderThreadId).toBeNull();
 
     const read = await readNativeChat(home.environment(), {
+      exclusions: [],
       providerId: "claude-code",
       sourcePath,
       sourceProviderThreadId: "forked-chat",
@@ -599,6 +602,7 @@ describe("Claude Code readChat", () => {
     const sourcePath = await writeTranscript();
 
     const read = await readNativeChat(home.environment(), {
+      exclusions: [],
       providerId: "claude-code",
       sourcePath,
       sourceProviderThreadId: sessionId,
@@ -709,6 +713,7 @@ describe("Claude Code readChat", () => {
     ]);
 
     const read = await readNativeChat(home.environment(), {
+      exclusions: [],
       providerId: "claude-code",
       sourcePath,
       sourceProviderThreadId: "bash-plain",
@@ -755,6 +760,7 @@ describe("Claude Code readChat", () => {
     ]);
 
     const read = await readNativeChat(home.environment(), {
+      exclusions: [],
       providerId: "claude-code",
       sourcePath,
       sourceProviderThreadId: "bash-background",
@@ -829,6 +835,7 @@ describe("Claude Code readChat", () => {
     ]);
 
     const read = await readNativeChat(home.environment(), {
+      exclusions: [],
       providerId: "claude-code",
       sourcePath,
       sourceProviderThreadId: sessionId,
@@ -863,19 +870,22 @@ describe("Claude Code readChat", () => {
 
     await expect(
       readNativeChat(home.environment(), {
+        exclusions: [],
         providerId: "claude-code",
         sourcePath,
         sourceProviderThreadId: "other-session",
       }),
-    ).rejects.toThrow(/not a chat transcript/);
+    ).rejects.toThrow(/does not belong to the requested chat/);
     await expect(
       readNativeChat(home.environment(), {
+        exclusions: [],
         providerId: "claude-code",
         sourcePath: stray,
         sourceProviderThreadId: sessionId,
       }),
     ).rejects.toThrow(/not inside/);
     await readNativeChat(home.environment(), {
+      exclusions: [],
       providerId: "claude-code",
       sourcePath,
       sourceProviderThreadId: sessionId,

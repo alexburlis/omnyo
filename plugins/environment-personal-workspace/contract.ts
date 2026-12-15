@@ -1,7 +1,14 @@
 import { defineRpcContract } from "@omnyo/plugin-sdk";
+import { experimental_privateWorkspaceHostContract } from "@omnyo/plugin-sdk/host";
 import { z } from "zod";
 
+export type {
+  ProtectedDirectoryKey,
+  ProtectedDirectory,
+} from "@omnyo/plugin-sdk/host";
+
 export const personalWorkspaceHostContract = defineRpcContract({
+  ...experimental_privateWorkspaceHostContract,
   createWorkspace: {
     input: z
       .object({

@@ -4,6 +4,10 @@ import {
   randomBytes,
   timingSafeEqual,
 } from "node:crypto";
+import {
+  gitHubWakePageSchema,
+  gitHubWakeSignalSchema,
+} from "@omnyo/server-contract/github-app";
 import { sql } from "drizzle-orm";
 import { z } from "zod";
 import type { RelayDb } from "../db.js";
@@ -240,18 +244,24 @@ export interface Connection {
   deleted_at: number | null;
   revision: number;
   installation_revision: number;
+  verified_scope: string | null;
+  verified_until: number | null;
 }
 
 export function connection(db: Db, serverId: string, appId: string) {
   return db.get<Connection | undefined>(
-    sql`SELECT c.installation_id, i.account_id, i.account_login, c.repositories, c.repository_ids, i.disabled_at, i.deleted_at, c.revision, i.revision AS installation_revision FROM github_app_connection c JOIN github_app_installation i ON i.installation_id = c.installation_id WHERE c.server_id = ${serverId} AND i.app_id = ${appId}`,
+    sql`SELECT c.installation_id, i.account_id, i.account_login, c.repositories, c.repository_ids, c.verified_scope, c.verified_until, i.disabled_at, i.deleted_at, c.revision, i.revision AS installation_revision FROM github_app_connection c JOIN github_app_installation i ON i.installation_id = c.installation_id WHERE c.server_id = ${serverId} AND i.app_id = ${appId}`,
   );
 }
 
 const id = z.number().int().positive().safe();
 
 const webhookSchema = z.object({
-  action: z.string().max(100).optional(),
+  action: z
+    .string()
+    .max(100)
+    .regex(/^[a-z0-9_]+$/u)
+    .optional(),
   installation: z.object({
     id,
     app_id: id.optional(),
@@ -259,7 +269,13 @@ const webhookSchema = z.object({
     account: z.object({ id, login: z.string().min(1).max(100) }).optional(),
   }),
   sender: z.object({ id }).optional(),
-  repository: z.object({ full_name: repositorySchema }).optional(),
+  repository: z
+    .object({ id: id.optional(), full_name: repositorySchema })
+    .optional(),
+  issue: z.object({ number: id }).optional(),
+  comment: z.object({ id, pull_request_review_id: id.optional() }).optional(),
+  review: z.object({ id }).optional(),
+  workflow_run: z.object({ id, run_attempt: id.optional() }).optional(),
   number: id.optional(),
   pull_request: z
     .object({
@@ -278,21 +294,34 @@ const webhookSchema = z.object({
     .optional(),
 });
 
-const EVENTS = new Set([
-  "installation",
-  "installation_repositories",
-  "pull_request",
-  "pull_request_review",
-  "issues",
-  "issue_comment",
-  "push",
-  "check_run",
-  "check_suite",
-  "status",
-  "deployment",
-  "deployment_status",
-  "repository",
-]);
+const EVENTS = gitHubWakePageSchema.shape.events.element.shape.event;
+
+interface Stream {
+  generation: string;
+  high_water: number;
+  discarded: number;
+}
+
+export function stream(db: Db, appId: string, installation: number) {
+  function load() {
+    return db.get<Stream | undefined>(
+      sql`SELECT * FROM github_app_stream WHERE app_id = ${appId} AND installation_id = ${installation}`,
+    );
+  }
+
+  const existing = load();
+
+  if (existing) return existing;
+
+  db.run(sql`INSERT OR IGNORE INTO github_app_stream (app_id, installation_id, high_water)
+    SELECT ${appId}, ${installation}, coalesce(max(scope_sequence), 0)
+    FROM github_app_delivery WHERE app_id = ${appId} AND installation_id = ${installation}`);
+  const created = load();
+
+  if (!created) throw new GitHubAppError("github-stream-unavailable", 503);
+
+  return created;
+}
 
 const INSTALLATION_ACTIONS = new Set([
   "created",
@@ -327,7 +356,7 @@ export function ingestWebhook(
 ) {
   if (
     !/^[a-zA-Z0-9-]{1,100}$/u.test(input.deliveryId) ||
-    !EVENTS.has(input.event)
+    !EVENTS.safeParse(input.event).success
   )
     throw new GitHubAppError("unsupported-webhook", 400);
   let raw: unknown;
@@ -345,6 +374,14 @@ export function ingestWebhook(
   const action = data.action ?? input.event;
 
   if (
+    (data.installation.app_id !== undefined &&
+      String(data.installation.app_id) !== input.appId) ||
+    (input.event === "workflow_run" && (!data.workflow_run || !data.repository))
+  ) {
+    throw new GitHubAppError("invalid-webhook", 400);
+  }
+
+  if (
     input.event === "installation" &&
     (!INSTALLATION_ACTIONS.has(action) ||
       String(data.installation.app_id) !== input.appId ||
@@ -356,17 +393,18 @@ export function ingestWebhook(
   )
     throw new GitHubAppError("invalid-installation-webhook", 400);
 
-  const signal = JSON.stringify({
-    ...(data.pull_request
-      ? {
-          number: data.pull_request.number,
-          headSha: data.pull_request.head.sha,
-        }
-      : data.number
-        ? { number: data.number }
-        : {}),
-    ...(data.deployment ? { deploymentId: data.deployment.id } : {}),
-  });
+  const signal = JSON.stringify(
+    gitHubWakeSignalSchema.parse({
+      repositoryId: data.repository?.id,
+      number: data.pull_request?.number ?? data.issue?.number ?? data.number,
+      headSha: data.pull_request?.head.sha,
+      deploymentId: data.deployment?.id,
+      commentId: data.comment?.id,
+      reviewId: data.review?.id ?? data.comment?.pull_request_review_id,
+      workflowRunId: data.workflow_run?.id,
+      runAttempt: data.workflow_run?.run_attempt,
+    }),
+  );
 
   return db.transaction((tx) => {
     const existing = tx.get<{ body_hash: string; event: string } | undefined>(
@@ -383,13 +421,17 @@ export function ingestWebhook(
       return { duplicate: true, installationId: data.installation.id };
     }
 
-    const sequence =
-      tx.get<{ next: number }>(
-        sql`SELECT COALESCE(MAX(scope_sequence), 0) + 1 AS next FROM github_app_delivery WHERE installation_id = ${data.installation.id}`,
-      )?.next ?? 1;
+    stream(tx, input.appId, data.installation.id);
+
+    const counter = tx.get<{
+      high_water: number;
+    }>(sql`UPDATE github_app_stream SET high_water = high_water + 1
+      WHERE app_id = ${input.appId} AND installation_id = ${data.installation.id} RETURNING high_water`);
+
+    const sequence = id.parse(counter?.high_water);
 
     tx.run(
-      sql`INSERT INTO github_app_delivery (scope_sequence, delivery_id, body_hash, installation_id, event, action, repository, signal, received_at) VALUES (${sequence}, ${input.deliveryId}, ${hash(input.body)}, ${data.installation.id}, ${input.event}, ${action}, ${data.repository?.full_name.toLowerCase() ?? null}, ${signal}, ${input.now})`,
+      sql`INSERT INTO github_app_delivery (app_id, scope_sequence, delivery_id, body_hash, installation_id, event, action, repository, signal, received_at) VALUES (${input.appId}, ${sequence}, ${input.deliveryId}, ${hash(input.body)}, ${data.installation.id}, ${input.event}, ${action}, ${data.repository?.full_name.toLowerCase() ?? null}, ${signal}, ${input.now})`,
     );
     const account = data.installation.account;
     const sender = data.sender;
@@ -397,9 +439,12 @@ export function ingestWebhook(
     if (input.event === "installation" && account && sender) {
       const disabled = action === "deleted" || action === "suspend";
       tx.run(
-        sql`INSERT INTO github_app_installation (installation_id, app_id, account_id, account_login, sender_id, created_event_at, repositories, disabled_at, deleted_at) VALUES (${data.installation.id}, ${input.appId}, ${account.id}, ${account.login}, ${action === "created" ? sender.id : null}, ${action === "created" ? Date.parse(data.installation.created_at ?? "") : null}, ${JSON.stringify(data.repositories ?? [])}, ${disabled ? input.now : null}, ${action === "deleted" ? input.now : null}) ON CONFLICT(installation_id) DO UPDATE SET revision = github_app_installation.revision + 1, disabled_at = CASE WHEN ${disabled ? 1 : 0} THEN ${input.now} ELSE github_app_installation.disabled_at END, deleted_at = COALESCE(github_app_installation.deleted_at, excluded.deleted_at), repositories = CASE WHEN github_app_installation.sender_id IS NULL THEN excluded.repositories ELSE github_app_installation.repositories END, sender_id = COALESCE(github_app_installation.sender_id, excluded.sender_id), created_event_at = COALESCE(github_app_installation.created_event_at, excluded.created_event_at)`,
+        sql`INSERT INTO github_app_installation (installation_id, app_id, account_id, account_login, sender_id, created_event_at, repositories, disabled_at, deleted_at) VALUES (${data.installation.id}, ${input.appId}, ${account.id}, ${account.login}, ${action === "created" ? sender.id : null}, ${action === "created" ? Date.parse(data.installation.created_at ?? "") : null}, ${JSON.stringify(data.repositories ?? [])}, ${disabled ? input.now : null}, ${action === "deleted" ? input.now : null}) ON CONFLICT(installation_id) DO UPDATE SET revision = github_app_installation.revision + 1, disabled_at = CASE WHEN ${disabled ? 1 : 0} THEN ${input.now} WHEN ${action} = 'unsuspend' THEN NULL ELSE github_app_installation.disabled_at END, deleted_at = COALESCE(github_app_installation.deleted_at, excluded.deleted_at), repositories = CASE WHEN github_app_installation.sender_id IS NULL THEN excluded.repositories ELSE github_app_installation.repositories END, sender_id = COALESCE(github_app_installation.sender_id, excluded.sender_id), created_event_at = COALESCE(github_app_installation.created_event_at, excluded.created_event_at)`,
       );
-    } else {
+    } else if (
+      input.event === "installation_repositories" ||
+      input.event === "repository"
+    ) {
       tx.run(
         sql`UPDATE github_app_installation SET revision = revision + 1 WHERE installation_id = ${data.installation.id}`,
       );

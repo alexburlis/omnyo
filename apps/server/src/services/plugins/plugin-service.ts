@@ -1,3 +1,4 @@
+import { invokingToolScope } from "./plugin-tool-calls.js";
 import type { PluginApplyUpdateRequest } from "@omnyo/server-contract";
 import {
   getPluginThreadBootstrapAssetUrls,
@@ -111,6 +112,7 @@ import {
   type PluginMarketplaceRow,
 } from "@omnyo/db";
 import { ApiError } from "../../errors.js";
+import { signedPluginWebhook } from "@omnyo/server-contract/signed-plugin-webhooks";
 import { toHostRecord } from "../lib/entity-lookup.js";
 import {
   catalogEntryMetadata,
@@ -159,6 +161,7 @@ import {
   type PluginRpcHandler,
   type PluginWebSocketRouteRecord,
 } from "./plugin-api.js";
+import { maintenanceCaller } from "./maintenance-caller.js";
 import type { PluginRpcCallerResolution } from "./plugin-rpc-caller.js";
 import {
   syncPluginCommandsSkill,
@@ -278,6 +281,7 @@ export interface PluginStartOptions {
 }
 
 export interface PluginService {
+  fenceTeamBotMembership(memberId: string, membershipGeneration: number): void;
   removalRefusal(id: string): string | null;
   events: PluginThreadEventEmitter;
 
@@ -844,6 +848,7 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
     wireLookup,
     withArtifactLock,
     withLifecycleLock,
+    teamBots,
     withPluginOperationLock,
   } = createPluginRuntime({
     deps,
@@ -1545,6 +1550,9 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
   }
 
   return {
+    fenceTeamBotMembership(memberId, membershipGeneration) {
+      teamBots?.fenceWorkspace(memberId, membershipGeneration);
+    },
     removalRefusal(id) {
       const row = getInstalledPlugin(deps.db, id);
 
@@ -2506,11 +2514,34 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
     getHttpRoute(id, method, path) {
       const normalizedMethod = method.toUpperCase();
 
-      return wireLookup(id, (plugin) =>
-        plugin.handle.httpRoutes.find(
-          (route) => route.method === normalizedMethod && route.path === path,
-        ),
+      const webhook = signedPluginWebhook(
+        normalizedMethod,
+        `/api/v1/plugins/${id}/http${path}`,
       );
+
+      return wireLookup(id, (plugin) => {
+        if (webhook?.builtin) {
+          const row = getInstalledPlugin(deps.db, id);
+
+          if (
+            row?.sourceKind !== "builtin" ||
+            row.sourceBuiltinName !== webhook.builtin ||
+            !row.enabled ||
+            row.removedAt !== null ||
+            !plugin.handle.api.experimental_connectorReady?.()
+          )
+            return undefined;
+        }
+
+        return plugin.handle.httpRoutes.find(
+          (route) =>
+            route.method === normalizedMethod &&
+            route.path === (webhook?.handler ?? path) &&
+            (route.path !== "/webhooks/:hookId" ||
+              id !== "automations" ||
+              webhook !== null),
+        );
+      });
     },
 
     getWebSocketRoute(id, path) {
@@ -2705,6 +2736,16 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
         owner,
         `rpc ${method}`,
         async (invocationSignal) => {
+          const maintenance =
+            unattendedOwnerPlugin && owner.pluginId === "account-pool"
+              ? maintenanceCaller(
+                  owner.pluginId,
+                  method,
+                  caller,
+                  owner.handle.api.experimental_botSources,
+                )
+              : null;
+
           const runHandler = async () => {
             const parsedInput = await validateRpcValue(
               handler.inputSchema,
@@ -2715,8 +2756,21 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
 
             const result = await handler.handler(parsedInput, {
               experimental_caller: caller,
+              get experimental_maintenanceCaller() {
+                return maintenance &&
+                  !invocationSignal.aborted &&
+                  loaded.get(owner.pluginId) === owner &&
+                  !owner.stopping.signal.aborted &&
+                  !stabilizingPluginIds.has(owner.pluginId)
+                  ? maintenance()
+                  : null;
+              },
               get experimental_humanActionContext() {
-                return caller.kind === "client" && !invocationSignal.aborted
+                return caller.kind === "client" &&
+                  !invocationSignal.aborted &&
+                  loaded.get(owner.pluginId) === owner &&
+                  !owner.stopping.signal.aborted &&
+                  !stabilizingPluginIds.has(owner.pluginId)
                   ? (humanAction?.() ?? null)
                   : null;
               },
@@ -3101,6 +3155,28 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
     async invokeAgentTool({ pluginId, record, input, ctx }) {
       const owner = loaded.get(pluginId);
 
+      const handoff =
+        pluginId === "automations" && record.name === "omnyo_bot_handoff";
+
+      const protectionScope = invokingToolScope(
+        deps.db,
+        ctx,
+        record.name,
+        handoff ? owner?.handle.handoffPolicy : undefined,
+      );
+
+      if (handoff && !protectionScope) {
+        return {
+          success: false,
+          contentItems: [
+            {
+              type: "inputText",
+              text: "A protected team conversation is required.",
+            },
+          ],
+        };
+      }
+
       if (owner === undefined || !owner.handle.agentTools.includes(record)) {
         return {
           success: false,
@@ -3133,7 +3209,7 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
         async () => {
           const result = await runWithPluginSdkCaller(
             { ...threadCallerContext(ctx.threadId), signal: ctx.signal },
-            () => record.execute(parsed.value, ctx),
+            () => record.execute(parsed.value, { ...ctx, protectionScope }),
           );
 
           return normalizeAgentToolResult(record.name, result);

@@ -1,3 +1,14 @@
+import { checkWorkAttempt } from "../threads/work-assignments.js";
+import type { PluginAgentToolContext } from "@omnyo/plugin-sdk";
+import { getThread, botReservations, type DbConnection } from "@omnyo/db";
+import { and, eq, isNull } from "drizzle-orm";
+import {
+  botDigest,
+  currentAllowance,
+  threadScope,
+  type ResolveBotPolicy,
+} from "../threads/bot-ledger.js";
+import { ApiError } from "../../errors.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import {
   CredentialRedactionError,
@@ -6,6 +17,77 @@ import {
   type ToolCallResponse,
 } from "@omnyo/domain";
 import type { ServerLogger } from "../../types.js";
+
+export function invokingToolScope(
+  db: DbConnection,
+  ctx: Pick<PluginAgentToolContext, "threadId" | "projectId">,
+  toolName: string,
+  resolve?: ResolveBotPolicy,
+) {
+  const thread = getThread(db, ctx.threadId);
+
+  if (
+    !thread ||
+    (thread.protectionDigest == null && thread.protectionScopeJson == null)
+  )
+    return null;
+
+  const deny = (): never => {
+    throw new ApiError(
+      409,
+      "bot_policy_hold",
+      "Protected tool access is unavailable",
+    );
+  };
+
+  if (
+    !resolve ||
+    thread.projectId !== ctx.projectId ||
+    thread.deletedAt !== null ||
+    thread.archivedAt !== null
+  )
+    return deny();
+
+  const runs = db
+    .select()
+    .from(botReservations)
+    .where(
+      and(
+        eq(botReservations.threadId, thread.id),
+        isNull(botReservations.settledAt),
+      ),
+    )
+    .all();
+
+  const run = runs[0];
+
+  if (
+    runs.length !== 1 ||
+    !run ||
+    run.state.phase !== "running" ||
+    !run.deadline ||
+    run.deadline <= Date.now() ||
+    !run.intent.route.tools.includes(toolName)
+  )
+    return deny();
+  checkWorkAttempt(db, thread.id);
+  const scope = threadScope(run.intent);
+  const p = resolve(structuredClone(run.intent), run.actor);
+
+  if (
+    p.kind !== "verified" ||
+    !p.confinement ||
+    !currentAllowance(run.intent, p, Date.now(), run.budget.routeDigest) ||
+    !p.transcriptFence ||
+    p.intentDigest !== run.digest ||
+    run.digest !== botDigest(run.intent) ||
+    thread.protectionDigest !== botDigest(scope) ||
+    thread.protectionScopeJson !== JSON.stringify(scope)
+  )
+    return deny();
+
+  return Object.freeze(scope);
+}
 
 export const PLUGIN_TOOL_CALL_AWAITING_USER_RESULT_TEXT =
   "The request is shown to the user. A successful result will arrive separately. Do not ask again or assume an answer. Continue independent work; if blocked, briefly say what you are waiting for and end your turn.";
@@ -27,10 +109,27 @@ interface TrackedPluginToolCall {
   callId: string;
   toolName: string;
   controller: AbortController;
+  live(): boolean;
   detachWith(response: ToolCallResponse): void;
 }
 
 const activeCall = new AsyncLocalStorage<TrackedPluginToolCall>();
+
+export function nativeQuestionOrigin(pluginId: string) {
+  const call = activeCall.getStore();
+
+  if (
+    !call ||
+    !call.live() ||
+    call.controller.signal.aborted ||
+    pluginId !== "ask-user-question" ||
+    call.pluginId !== pluginId ||
+    call.toolName !== "AskUserQuestion"
+  )
+    return undefined;
+
+  return call.threadId;
+}
 
 function stubResponse(text: string): ToolCallResponse {
   return { success: true, contentItems: [{ type: "inputText", text }] };
@@ -75,6 +174,7 @@ export class PluginToolCallRegistry {
       callId: args.callId,
       toolName: args.toolName,
       controller,
+      live: () => this.calls.has(tracked),
       detachWith: (response) => detachWith(response),
     };
 

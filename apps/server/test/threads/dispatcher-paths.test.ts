@@ -1,4 +1,5 @@
 import {
+  workHandoffs,
   getQueuedThreadMessage,
   createQueuedThreadMessage,
   listEvents,
@@ -16,7 +17,7 @@ import type {
   MessageDispatchHookContext,
   PluginHookName,
 } from "@omnyo/plugin-sdk";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   invokePluginInline,
   setPluginHookProvider,
@@ -32,6 +33,11 @@ import { runQueuedMessageDispatch } from "../../src/services/threads/queued-mess
 import { createThreadFromRequest } from "../../src/services/threads/thread-create.js";
 import { toThreadQueuedMessage } from "../../src/services/threads/thread-queued-messages.js";
 import { acceptThreadSendRequest } from "../../src/services/threads/thread-send-request.js";
+import {
+  workAssignmentCore,
+  submitWorkCommand,
+  checkWorkAttempt,
+} from "../../src/services/threads/work-assignments.js";
 import { listQueuedThreadCommands } from "../helpers/commands.js";
 import {
   EMPTY_WORKSPACE_AGENT_CONTEXT,
@@ -199,11 +205,242 @@ describe("first message of a pending thread", () => {
         .toEqual([
           expect.objectContaining({
             type: "thread.start",
-            options: expect.objectContaining({ permissionEscalation: "deny" }),
+            options: expect.objectContaining({ permissionEscalation: "ask" }),
           }),
         ]);
     });
   });
+});
+
+describe("Work assignment handoff", () => {
+  it("keeps the active assignment owner until a replacement finishes setup", async () => {
+    await withTestHarness(async (h) => {
+      const current = workAssignmentCore(h.db, () => {});
+      const dispose = current.register(() => false);
+      const staged: Array<() => void> = [];
+
+      const next = workAssignmentCore(
+        h.db,
+        () => {},
+        (activate) => staged.push(activate),
+      );
+
+      next.register(() => false);
+
+      expect(current.inspect("task", 0).uncertain).toBe(false);
+      expect(() => next.inspect("task", 0)).toThrow(/reconnect/);
+      expect(staged).toHaveLength(1);
+      staged[0]!();
+      expect(() => current.inspect("task", 0)).toThrow(/reconnect/);
+      dispose();
+      expect(next.inspect("task", 0).uncertain).toBe(false);
+    });
+  });
+
+  it("holds replacement and replays no command after an uncertain submission", async () => {
+    await withTestHarness(async (h) => {
+      const { thread } = seedRunnableThread(h, {
+        hostId: "work-lost",
+        status: "idle",
+      });
+
+      const core = workAssignmentCore(h.db, () => {});
+      core.register((b) => b.generation === 1 && b.threadId === thread.id);
+      const initial = { taskId: "lost", generation: 0, transferId: "initial" };
+      core.fenceGeneration(initial);
+      core.activateGeneration(initial);
+
+      const binding = {
+        taskId: "lost",
+        generation: 1,
+        attemptId: "a",
+        threadId: thread.id,
+      };
+
+      core.bindAttempt(binding);
+      core.assertAttempt(binding);
+      let submitted = 0;
+      const prepare = vi.fn(() => {});
+
+      expect(() =>
+        submitWorkCommand(
+          h.db,
+          thread.id,
+          "request",
+          async () => {
+            submitted++;
+          },
+          (tx) => {
+            expect(tx.select().from(workHandoffs).all()).toHaveLength(1);
+            throw new Error("Writer already reserved");
+          },
+        ),
+      ).toThrow(/Writer already reserved/);
+      expect(h.db.select().from(workHandoffs).all()).toHaveLength(0);
+      expect(submitted).toBe(0);
+
+      const send = async () => {
+        submitted++;
+        expect(h.db.select().from(workHandoffs).all()).toMatchObject([
+          { state: "submitted", threadId: thread.id },
+        ]);
+        expect(() =>
+          core.reserve(
+            { taskId: "lost", generation: 1, transferId: "nested" },
+            () => {},
+          ),
+        ).toThrow("in progress");
+        throw new Error("transport lost");
+      };
+
+      await expect(
+        submitWorkCommand(h.db, thread.id, "request", send, prepare),
+      ).rejects.toThrow("transport lost");
+      expect(core.inspect("lost", 1).uncertain).toBe(true);
+      expect(() =>
+        core.reserve(
+          { taskId: "lost", generation: 1, transferId: "another" },
+          () => {},
+        ),
+      ).toThrow();
+      expect(prepare).toHaveBeenCalledOnce();
+      expect(() =>
+        submitWorkCommand(h.db, thread.id, "request", send, prepare),
+      ).toThrow("reconciliation");
+      expect(submitted).toBe(1);
+      expect(h.db.select().from(workHandoffs).all()).toMatchObject([
+        { state: "unknown" },
+      ]);
+    });
+  });
+
+  it.each([
+    ["transfer", "turn.submit"],
+    ["send", "turn.submit"],
+    ["transfer", "thread.start"],
+    ["send", "thread.start"],
+  ] as const)(
+    "%s wins the final command gate for %s",
+    async (first, command) => {
+      await withTestHarness(async (h) => {
+        const seeded = seedRunnableThread(h, {
+          hostId: "work-host",
+          status: "idle",
+        });
+
+        installDispatchHook(() => ({
+          action: "wait",
+          reason: "Pending approval",
+        }));
+
+        const thread =
+          command === "turn.submit"
+            ? seeded.thread
+            : await createThreadFromRequest(h.deps, {
+                environment: {
+                  type: "host",
+                  hostId: seeded.host.id,
+                  workspace: { type: "unmanaged", path: WORKSPACE_PATH },
+                },
+                input: textInput("Investigate"),
+                origin: "app",
+                projectId: seeded.project.id,
+                providerId: "codex",
+                startedOnBehalfOf: null,
+              });
+
+        const core = workAssignmentCore(h.db, () => {});
+
+        const initial = {
+          taskId: "work",
+          generation: 0,
+          transferId: "initial",
+        };
+
+        let pending = false;
+        core.register(
+          (b) => !pending && b.generation === 1 && b.threadId === thread.id,
+        );
+        core.fenceGeneration(initial);
+        core.activateGeneration(initial);
+        core.bindAttempt({
+          taskId: "work",
+          generation: 1,
+          threadId: thread.id,
+          attemptId: "work-attempt",
+        });
+
+        const transfer = {
+          taskId: "work",
+          generation: 1,
+          transferId: "replacement",
+        };
+
+        function replace() {
+          core.reserve(transfer, () => {
+            pending = true;
+          });
+          core.fenceGeneration(transfer);
+          expect(() =>
+            core.fenceGeneration({ ...transfer, transferId: "conflict" }),
+          ).toThrow();
+          core.activateGeneration(transfer);
+          pending = false;
+        }
+
+        let release = () => {};
+
+        let started = () => {};
+
+        const waiting = new Promise<void>((r) => {
+          started = r;
+        });
+
+        const gate = new Promise<void>((r) => {
+          release = r;
+        });
+
+        installDispatchHook(async () => {
+          started();
+          await gate;
+
+          return { action: "proceed" };
+        });
+
+        const send = acceptThreadSendRequest(h.deps, {
+          thread,
+          payload: {
+            input: textInput("review"),
+            mode: "auto",
+            permissionMode: "accept-edits",
+          },
+        });
+
+        await waiting;
+
+        if (first === "transfer") replace();
+        release();
+
+        const commands = () => listQueuedThreadCommands(h, command, thread.id);
+
+        if (first === "transfer") {
+          await expect(send).rejects.toThrow(/assignment/i);
+          expect(commands()).toHaveLength(0);
+          expect(h.db.select().from(workHandoffs).all()).toHaveLength(0);
+        } else {
+          await send;
+          await expect.poll(commands).toHaveLength(1);
+          expect(h.db.select().from(workHandoffs).all()).toMatchObject([
+            { threadId: thread.id, state: "submitted" },
+          ]);
+          replace();
+          expect(commands()).toHaveLength(1);
+        }
+
+        expect(() => checkWorkAttempt(h.db, thread.id)).toThrow();
+      });
+    },
+  );
 });
 
 describe("queued delivery mode", () => {

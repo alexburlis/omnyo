@@ -1992,3 +1992,44 @@ export type CommandProofLookupResult = z.infer<
 >;
 
 export type CommandExecutionProof = z.infer<typeof commandExecutionProofSchema>;
+
+export const terminalContinuationRequestSchema = z.discriminatedUnion(
+  "action",
+  [
+    z.object({ action: z.literal("preview") }).strict(),
+    z
+      .object({
+        action: z.enum(["resume", "fork", "synchronize", "return"]),
+        revision: z.string().regex(/^[a-f0-9]{64}$/u),
+        reviewed: z.boolean().optional(),
+      })
+      .strict(),
+  ],
+);
+
+export type TerminalContinuationRequest = z.infer<
+  typeof terminalContinuationRequestSchema
+>;
+
+export type TerminalContinuationResponse =
+  | { phase: "unavailable"; reason: string }
+  | {
+      phase:
+        | "ready"
+        | "waiting"
+        | "live"
+        | "uncertain"
+        | "synchronizing"
+        | "review";
+      revision: string;
+      writer: "Chat" | "Terminal" | "Independent fork";
+      account: string;
+      cwd: string;
+      version: string;
+      bytes: number;
+      provider: "codex" | "claude-code";
+      canResume: boolean;
+      canFork: boolean;
+      queued: number;
+      terminal: import("./terminals.js").TerminalSession | null;
+    };

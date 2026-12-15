@@ -45,6 +45,7 @@ import { DESKTOP_NOTIFICATION_DELIVER_CHANNEL } from "./desktop-notifications-ip
 import { OMNYO_DESKTOP_SET_ATTENTION_CHANNEL } from "./desktop-attention-ipc.js";
 import {
   TAKE_WORKFLOW_IMPORT_CHANNEL,
+  READ_ORCA_ROLE_CHANNEL,
   WORKFLOW_IMPORT_READY_CHANNEL,
 } from "./workflow-import-ipc.js";
 import {
@@ -536,6 +537,17 @@ const omnyoBrowserApi: OmnyoDesktopBrowserApi = {
 
 const omnyoDesktopApi: OmnyoDesktopApi = {
   browser: omnyoBrowserApi,
+  readOrcaRole: (selectionId) =>
+    invokeParsed(
+      READ_ORCA_ROLE_CHANNEL,
+      z
+        .strictObject({
+          selectionId: z.uuid(),
+          text: z.string().max(256 * 1024),
+        })
+        .nullable(),
+      selectionId,
+    ),
   takeWorkflowImport: () =>
     invokeParsed(
       TAKE_WORKFLOW_IMPORT_CHANNEL,
