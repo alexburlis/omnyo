@@ -325,6 +325,10 @@ export function pluginListQueryOptions(args: { enabled: boolean }) {
   });
 }
 
+function selectPluginList(plugins: InstalledPlugin[]): PluginListResult {
+  return { plugins: plugins.map(toPluginListItem) };
+}
+
 export function usePluginList(args: { enabled: boolean; full?: boolean }) {
   const contextClient = useContext(QueryClientContext);
   const effectiveClient = contextClient ?? appQueryClient;
@@ -335,9 +339,7 @@ export function usePluginList(args: { enabled: boolean; full?: boolean }) {
       ...pluginListQueryOptions({
         enabled: contextClient !== undefined && args.enabled,
       }),
-      select: (plugins): PluginListResult => ({
-        plugins: plugins.map(toPluginListItem),
-      }),
+      select: selectPluginList,
     },
     effectiveClient,
   );

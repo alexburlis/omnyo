@@ -31,9 +31,10 @@
           );
         var parts =
           "systemConfig,uiPreferences,serverMove,appUpdate,pluginInstallJobs,pluginUpdateJobs,hosts,sidebarBootstrap,plugins,systemVersion,systemProviders,pluginSafeMode,threadAttention";
+        var pluginsRoute = /^\/plugins\/?$/i.test(location.pathname);
+        var teamPath = "/api/v1/team/me";
+        var routePaths = [];
         if (threadRoute) {
-          // Launch independent, authenticated reads while the route code downloads.
-          // The first matching SDK request takes ownership of each response.
           parts = "systemConfig";
           var threadPath = "/api/v1/threads/" + threadRoute[1];
           var timeline =
@@ -41,6 +42,21 @@
             "/timeline?deferContent=false&deltaFormat=assistant-text-append-v1&runtimeIdentity=server-v1";
           if (window.matchMedia("(max-width: 767px)").matches)
             timeline += "&segmentLimit=8";
+          routePaths = [
+            threadPath + "?include=environment,host",
+            timeline,
+            "/api/v1/server/runtime",
+            "/api/v1/sidebar-bootstrap",
+            teamPath,
+            "/api/v1/preferences/ui",
+          ];
+        } else if (pluginsRoute) {
+          parts = parts.replace(",sidebarBootstrap,", ",");
+          boot.requestedParts = parts;
+          routePaths = [teamPath];
+        }
+        if (routePaths.length > 0) {
+          // The first matching SDK request takes ownership of each response.
           var reads = new Map();
           var initialPath = location.pathname;
           var key = function (url) {
@@ -48,27 +64,44 @@
             search.sort();
             return url.pathname + "?" + search.toString();
           };
-          for (var path of [
-            threadPath + "?include=environment,host",
-            timeline,
-            "/api/v1/server/runtime",
-            "/api/v1/sidebar-bootstrap",
-            "/api/v1/team/me",
-            "/api/v1/preferences/ui",
-          ]) {
+          var routeIsCurrent = function () {
+            return (
+              location.pathname === initialPath &&
+              Date.now() - boot.startedAt <= 20000
+            );
+          };
+          var startRead = function (path) {
             var response = fetch(path, options);
             response.catch(function () {});
             reads.set(key(new URL(path, location.origin)), response);
+          };
+          routePaths.forEach(startRead);
+          if (pluginsRoute) {
+            // Only get ahead of React while the original identity read is still
+            // unclaimed. Once taken, the route owns the catalog request.
+            var teamKey = key(new URL(teamPath, location.origin));
+            reads
+              .get(teamKey)
+              .then(function (response) {
+                if (response.ok && reads.has(teamKey))
+                  return response.clone().json();
+              })
+              .then(function (team) {
+                if (
+                  team &&
+                  team.role === "owner" &&
+                  reads.has(teamKey) &&
+                  routeIsCurrent()
+                )
+                  startRead("/api/v1/plugin-catalog/search?q=");
+              })
+              .catch(function () {});
           }
           setTimeout(function () {
             reads.clear();
           }, 20000);
           window.__omnyoTakeRouteRead = function (url) {
-            if (
-              url.origin !== location.origin ||
-              location.pathname !== initialPath ||
-              Date.now() - boot.startedAt > 20000
-            ) {
+            if (url.origin !== location.origin || !routeIsCurrent()) {
               reads.clear();
               return null;
             }

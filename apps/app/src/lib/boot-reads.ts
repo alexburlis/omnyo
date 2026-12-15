@@ -12,6 +12,7 @@ export type BootOutcome =
   | { kind: "failed" };
 
 export interface PageBoot {
+  requestedParts?: ReadonlySet<string>;
   startedAt: number;
   outcome: Promise<BootOutcome>;
   settled: boolean;
@@ -218,6 +219,10 @@ export function createBootReads(deps: {
       ) {
         pageAccepting = false;
 
+        return null;
+      }
+
+      if (deps.page.requestedParts && !deps.page.requestedParts.has(part)) {
         return null;
       }
 
