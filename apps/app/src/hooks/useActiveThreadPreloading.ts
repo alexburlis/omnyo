@@ -67,6 +67,15 @@ const BACKGROUND_REFRESH_INTERVAL_MS = 1_000;
 
 const FOREGROUND_IDLE_COOLDOWN_MS = 350;
 
+const INTERACTION_EVENTS = [
+  "keydown",
+  "input",
+  "pointerdown",
+  "wheel",
+  "touchmove",
+  "scroll",
+] as const;
+
 function isMobileViewportOrShell(): boolean {
   return isInsideNativeShell() || getMediaQuerySnapshot(COMPACT_VIEWPORT_QUERY);
 }
@@ -179,6 +188,18 @@ function createActiveThreadPreloader(queryClient: QueryClient) {
 
   const isDisposed = () => scheduler.kind === "disposed";
 
+  let resumeAt = 0;
+
+  const pause = () => {
+    resumeAt = Date.now() + FOREGROUND_IDLE_COOLDOWN_MS;
+
+    if (olderFlight !== null && !olderFlight.controller.signal.aborted) {
+      olderAttempted.delete(olderFlight.threadId);
+      olderQueued.add(olderFlight.threadId);
+      cancelOlder();
+    }
+  };
+
   const schedule = (delay = 0) => {
     if (
       scheduler.kind === "disposed" ||
@@ -203,7 +224,8 @@ function createActiveThreadPreloader(queryClient: QueryClient) {
       return;
     }
 
-    const at = Date.now() + delay;
+    const now = Date.now();
+    const at = Math.max(now + delay, resumeAt);
 
     if (scheduler.kind === "scheduled") {
       if (scheduler.at <= at) return;
@@ -214,7 +236,7 @@ function createActiveThreadPreloader(queryClient: QueryClient) {
 
     scheduler = {
       kind: "scheduled",
-      timer: setTimeout(drain, delay),
+      timer: setTimeout(drain, at - now),
       at,
     };
   };
@@ -309,6 +331,12 @@ function createActiveThreadPreloader(queryClient: QueryClient) {
 
     if (isDisposed() || running.size >= concurrency) return;
 
+    if (Date.now() < resumeAt) {
+      schedule();
+
+      return;
+    }
+
     if (isForegroundThreadFetching(queryClient)) {
       cancelOlder();
 
@@ -359,13 +387,30 @@ function createActiveThreadPreloader(queryClient: QueryClient) {
       lastReadWasCatchUp =
         refreshTimeline || hasThreadTimelineUnseenEvents(queryClient, threadId);
 
-      void prefetchThreadOpen(
-        queryClient,
-        threadId,
-        refreshDetail,
-        "background",
+      void prefetchThreadOpen(queryClient, threadId, refreshDetail, {
+        priority: "background",
         refreshTimeline,
-      ).finally(() => {
+        admit: (stage) => {
+          if (
+            isDisposed() ||
+            !targets.has(threadId) ||
+            isThreadOpenBudgetCold(queryClient, threadId) ||
+            isTimelineActive(threadId)
+          )
+            return false;
+
+          if (Date.now() >= resumeAt) return true;
+
+          lastStarted.delete(threadId);
+          enqueue(
+            threadId,
+            stage === "detail" && refreshDetail,
+            refreshTimeline,
+          );
+
+          return false;
+        },
+      }).finally(() => {
         running.delete(threadId);
 
         if (olderTargets.has(threadId)) {
@@ -588,18 +633,16 @@ function createActiveThreadPreloader(queryClient: QueryClient) {
   });
 
   const unsubscribeForeground = subscribeForegroundThreadPriority(() => {
-    if (isForegroundThreadOpenBusy()) {
-      cancelOlder();
+    pause();
 
-      return;
-    }
-
-    if (queued.size > 0 || olderQueued.size > 0) {
-      schedule(FOREGROUND_IDLE_COOLDOWN_MS);
-    }
+    if (!isForegroundThreadOpenBusy()) schedule();
   });
 
+  for (const event of INTERACTION_EVENTS)
+    window.addEventListener(event, pause, { capture: true, passive: true });
+
   return {
+    pause,
     update: (threads: readonly ThreadListEntry[]) => {
       const eligible = threads.filter(
         (thread) =>
@@ -693,6 +736,9 @@ function createActiveThreadPreloader(queryClient: QueryClient) {
       unsubscribeUnseen();
       unsubscribeForeground();
 
+      for (const event of INTERACTION_EVENTS)
+        window.removeEventListener(event, pause, true);
+
       for (const unsubscribe of retainedObservers.values()) {
         for (const release of unsubscribe) release();
       }
@@ -704,6 +750,7 @@ function createActiveThreadPreloader(queryClient: QueryClient) {
 
 export function useActiveThreadPreloading(
   threads: readonly ThreadListEntry[],
+  navigationKey?: string,
 ): void {
   const queryClient = useQueryClient();
 
@@ -717,6 +764,10 @@ export function useActiveThreadPreloading(
 
     return () => preloader.dispose();
   }, [queryClient]);
+
+  useEffect(() => {
+    if (navigationKey !== undefined) owner.current?.pause();
+  }, [queryClient, navigationKey]);
 
   useEffect(() => {
     owner.current?.update(threads);
