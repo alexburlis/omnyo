@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   createThread,
   deleteQueuedThreadMessage,
@@ -242,16 +242,51 @@ describe("thread plugin metadata in agent configuration", () => {
         scope,
         data: { status: "completed" },
       });
-      expect(await sdk.threads.output(outputArgs)).toEqual({
-        output: verdict,
-        turnRequestSequence: 10,
-      });
+      const prepare = vi.spyOn(server.db.$client, "prepare");
+
+      try {
+        expect(await sdk.threads.output(outputArgs)).toEqual({
+          output: verdict,
+          turnRequestSequence: 10,
+        });
+
+        const [bindingQuery] =
+          prepare.mock.calls.find(([query]) =>
+            /^select count\(\*\) from "events"/iu.test(query),
+          ) ?? [];
+
+        expect(bindingQuery).toContain("INDEXED BY events_thread_sequence_idx");
+
+        const plan = server.db.$client
+          .prepare(`EXPLAIN QUERY PLAN ${bindingQuery}`)
+          .all(thread.id, environment.id, 11, 12, 14, 13);
+
+        expect(JSON.stringify(plan)).toContain(
+          "events_thread_sequence_idx (thread_id=? AND sequence=?)",
+        );
+      } finally {
+        prepare.mockRestore();
+      }
 
       const moved = seedEnvironment(server.deps, {
         hostId: host.id,
         projectId: project.id,
         path: path + "-moved",
       });
+
+      const moveCompletion = server.db.$client.prepare(
+        "UPDATE events SET environment_id = ? WHERE thread_id = ? AND sequence = ?",
+      );
+
+      expect(moveCompletion.run(moved.id, thread.id, 14).changes).toBe(1);
+      expect(await sdk.threads.output(outputArgs)).toEqual({
+        output: verdict,
+        turnRequestSequence: null,
+      });
+      expect(await sdk.threads.experimental_releaseWorkspace(args)).toBe(
+        "stale",
+      );
+      expect(moveCompletion.run(environment.id, thread.id, 14).changes).toBe(1);
 
       updateThread(server.db, server.hub, thread.id, {
         environmentId: moved.id,

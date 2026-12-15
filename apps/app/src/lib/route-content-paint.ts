@@ -1,3 +1,5 @@
+import { recordInitialRouteReady } from "./slow-operation-diagnostics";
+
 let painted = false;
 
 let resolvePainted: (() => void) | null = null;
@@ -9,6 +11,7 @@ let paintedPromise = new Promise<void>((resolve) => {
 export function markRouteContentPainted(): void {
   if (painted) return;
   painted = true;
+  recordInitialRouteReady();
   resolvePainted?.();
   resolvePainted = null;
 }

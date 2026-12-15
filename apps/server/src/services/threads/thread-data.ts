@@ -9,7 +9,7 @@ import {
   hydrateRetainedEventOutputRows,
   listStoredEventRows as listStoredEventRowRecords,
 } from "@omnyo/db";
-import { and, count, eq, inArray } from "drizzle-orm";
+import { and, count, eq, inArray, sql } from "drizzle-orm";
 import type {
   DbConnection,
   DbQueryConnection,
@@ -271,9 +271,10 @@ export function readBoundThreadOutput(
     row.sequence,
   ];
 
+  // INVARIANT: Check only the four known thread sequences, even in a large environment.
   const matching = db
     .select({ count: count() })
-    .from(events)
+    .from(sql`${events} INDEXED BY events_thread_sequence_idx`)
     .where(
       and(
         eq(events.threadId, threadId),

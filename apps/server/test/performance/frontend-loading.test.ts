@@ -78,7 +78,13 @@ it.skipIf(!process.env.OMNYO_FRONTEND_MEASUREMENT_OUTPUT)(
     const { host, session, thread, environment, project } = seedThreadFixture(
       harness,
       {
-        thread: { title: "Performance fixture A" },
+        thread: {
+          title: "Performance fixture A",
+
+          ...(process.env.OMNYO_PERFORMANCE_SUITE === "1"
+            ? { status: "active" as const }
+            : {}),
+        },
       },
     );
 
@@ -648,7 +654,9 @@ it.skipIf(!process.env.OMNYO_FRONTEND_MEASUREMENT_OUTPUT)(
         }
 
         if (process.env.OMNYO_PERFORMANCE_SUITE === "1") {
+          harness.config.serverPort = address.port;
           await runAppPerformance({
+            localAuthToken: app.localAuthToken,
             browser,
             harness,
             origin,

@@ -729,7 +729,7 @@ async function runServerWithDataDirLock(
         import.meta.url,
       ),
     ),
-    thresholdMs: () => (diagnosticsEnabled() ? 100 : 500),
+    thresholdMs: () => (diagnosticsEnabled() ? 100 : 300),
   });
 
   readProcessQos = () => eventLoopStallMonitor.getProcessQosState();
