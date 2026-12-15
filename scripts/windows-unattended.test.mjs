@@ -585,4 +585,257 @@ test("timeout diagnostics decline missing and mismatched task ownership", async 
     }),
     null,
   );
+  assert.match(
+    installer.describeTaskTimeout("Ready|3221225794|2026-01-02T03:04:05Z"),
+    /0xC0000142.*TokenDefaultDacl/,
+  );
 });
+
+test("Administrator Protection policy parser requires both EnableLUA=1 and TypeOfAdminApprovalMode=2", () => {
+  const luaOn =
+    "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System\r\n    EnableLUA    REG_DWORD    0x1\r\n";
+
+  const luaOff = luaOn.replace("0x1", "0x0");
+
+  const modeAdminProtection =
+    "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System\r\n    TypeOfAdminApprovalMode    REG_DWORD    0x2\r\n";
+
+  const modeClassic = modeAdminProtection.replace("0x2", "0x1");
+
+  assert.equal(
+    installer.parseAdminProtectionPolicy(luaOn, modeAdminProtection),
+    true,
+  );
+  assert.equal(installer.parseAdminProtectionPolicy(luaOn, modeClassic), false);
+  assert.equal(
+    installer.parseAdminProtectionPolicy(luaOff, modeAdminProtection),
+    false,
+  );
+  assert.equal(installer.parseAdminProtectionPolicy(luaOn, ""), false);
+  assert.equal(installer.parseAdminProtectionPolicy("", ""), false);
+});
+
+test("Administrator Protection gate path, XML, C# source, and registration script stay protected and within Windows command limits", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "omnyo-admin-protection-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const installed = join(root, "install-machine-windows.mjs");
+
+  const source = new URL(
+    "../apps/server/src/assets/install-machine-windows.mjs",
+    import.meta.url,
+  );
+
+  await copyFile(source, installed);
+  const baseOwner = installer.bootOwner(root);
+
+  const gatePath = installer.bootGatePath(
+    baseOwner.taskName,
+    "C:\\Program Files",
+  );
+
+  assert.equal(
+    gatePath,
+    `C:\\Program Files\\Omnyo\\Workers\\${baseOwner.taskName}\\OmnyoWorkerGate.exe`,
+  );
+  assert.throws(() => installer.bootGatePath("../bad", "C:\\Program Files"));
+  assert.throws(() => installer.bootGatePath(baseOwner.taskName, "relative"));
+
+  const digest = "a".repeat(64);
+
+  const gatedOwner = installer.bootOwner(root, {
+    path: gatePath,
+    sha256: digest,
+  });
+
+  assert.equal(gatedOwner.gatePath, gatePath);
+  assert.equal(gatedOwner.gateSha256, digest);
+  assert.equal(baseOwner.gatePath, undefined);
+
+  const gatedXml = installer.bootTaskXml(profile, service.hostId, sid, {
+    gatePath,
+  });
+
+  assert.match(gatedXml, /<LogonType>S4U<\/LogonType><RunLevel>LeastPrivilege/);
+  assert.match(gatedXml, /OmnyoWorkerGate\.exe<\/Command>/);
+  assert.doesNotMatch(gatedXml, /<Arguments>/);
+  assert.throws(() =>
+    installer.bootTaskXml(profile, service.hostId, sid, {
+      gatePath: "relative\\OmnyoWorkerGate.exe",
+    }),
+  );
+
+  const gateCs = installer.bootGateSource({
+    sid,
+    nodePath: "C:\\Program Files\\nodejs\\node.exe",
+    dataDir: profile,
+    hostId: service.hostId,
+  });
+
+  assert.match(gateCs, /CreateRestrictedToken/);
+  assert.match(gateCs, /TokenDefaultDacl/);
+  assert.match(gateCs, /S-1-16-8192/);
+  assert.match(gateCs, /S-1-5-32-544/);
+  assert.match(gateCs, /S-1-5-114/);
+  assert.match(gateCs, /DETACHED_PROCESS/);
+  assert.match(gateCs, /JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE/);
+  assert.match(gateCs, /CreateProcessW/);
+  assert.match(gateCs, /--limited/);
+  assert.match(gateCs, /--self-test/);
+  assert.match(gateCs, /--attest/);
+  assert.match(gateCs, /\(ushort\)Marshal\.ReadInt16/);
+  assert.ok(gateCs.includes(Buffer.from(sid, "utf8").toString("base64")));
+
+  const registration = installer.bootRegistrationScript(
+    root,
+    service.hostId,
+    sid,
+    {
+      adminProtection: true,
+      gatePath,
+      gateSourcePath: join(root, "OmnyoWorkerGate.cs"),
+      gateSourceSha256: digest,
+    },
+  );
+
+  assert.match(registration, /TypeOfAdminApprovalMode/);
+  assert.match(registration, /ADMIN_\*/);
+  assert.match(registration, /PromptForCredential/);
+  assert.match(registration, /RegisterTask\(\$name,\$xml,18,\$owner/);
+  assert.match(registration, /GRGXSD/);
+  assert.match(registration, /csc\.exe/);
+  assert.match(registration, /SetSecurityDescriptorSddlForm\(\$sddl,\$part\)/);
+  assert.match(registration, /AreAccessRulesProtected/);
+  assert.match(registration, /\$workerSid\|1179817/);
+  assert.throws(() =>
+    installer.bootRegistrationScript(root, service.hostId, sid, {
+      adminProtection: true,
+      gatePath,
+      gateSourcePath: join(root, "OmnyoWorkerGate.cs"),
+      gateSourceSha256: "not-a-sha",
+    }),
+  );
+
+  const encodedLength = Buffer.from(registration, "utf16le").toString(
+    "base64",
+  ).length;
+
+  assert.ok(
+    encodedLength < 20_000,
+    `Encoded registration script (${encodedLength} chars) must stay well below Windows 32,767-char command limit`,
+  );
+});
+
+test(
+  "Windows compiles the Administrator Protection Session 0 gate with built-in csc.exe and passes self-test",
+  { skip: process.platform !== "win32", timeout: 60_000 },
+  async (t) => {
+    const root = await mkdtemp(join(tmpdir(), "omnyo-gate-compile-"));
+    t.after(() => rm(root, { recursive: true, force: true }));
+
+    const currentSid = powershell(
+      "[Security.Principal.WindowsIdentity]::GetCurrent().User.Value",
+    );
+
+    const csPath = join(root, "OmnyoWorkerGate.cs");
+    const exePath = join(root, "OmnyoWorkerGate.exe");
+
+    const source = installer.bootGateSource({
+      sid: currentSid,
+      nodePath: process.execPath,
+      dataDir: root,
+      hostId: service.hostId,
+    });
+
+    await writeFile(csPath, source, "utf8");
+
+    const cscPath = powershell(
+      "$fw=if([Environment]::Is64BitOperatingSystem){'Framework64'}else{'Framework'}; Join-Path ([Environment]::GetFolderPath('Windows')) \"Microsoft.NET\\$fw\\v4.0.30319\\csc.exe\"",
+    );
+
+    execFileSync(
+      cscPath,
+      [
+        "/nologo",
+        "/optimize+",
+        "/target:exe",
+        "/platform:anycpu",
+        `/out:${exePath}`,
+        csPath,
+      ],
+      { windowsHide: true },
+    );
+
+    const selfTestOut = execFileSync(exePath, ["--self-test"], {
+      encoding: "utf8",
+      windowsHide: true,
+    }).trim();
+
+    assert.equal(selfTestOut, "self-test ok");
+
+    const sessionId = Number(
+      powershell("[Diagnostics.Process]::GetCurrentProcess().SessionId"),
+    );
+
+    if (sessionId !== 0) {
+      const limitedRun = spawnSync(exePath, ["--limited"], {
+        windowsHide: true,
+      });
+
+      assert.equal(limitedRun.status, 77);
+    }
+
+    const aclProbe = powershell(
+      `
+    $dir=Join-Path $env:TEST_ROOT 'acl-check'
+    $null=[IO.Directory]::CreateDirectory($dir)
+    $aces="(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;$env:TEST_SID)"
+    $part=[Security.AccessControl.AccessControlSections]::Access
+    $acl=New-Object Security.AccessControl.DirectorySecurity
+    $acl.SetSecurityDescriptorSddlForm("D:P$aces",$part)
+    [IO.Directory]::SetAccessControl($dir,$acl)
+    $got=[IO.Directory]::GetAccessControl($dir)
+    $rules=@($got.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier]))
+    $expected=@("S-1-5-18|2032127","S-1-5-32-544|2032127","$env:TEST_SID|1179817") | Sort-Object
+    $actual=@($rules | Where-Object { !$_.IsInherited -and $_.AccessControlType -eq 'Allow' -and $_.InheritanceFlags -eq 'ContainerInherit, ObjectInherit' -and $_.PropagationFlags -eq 'None' } | ForEach-Object { "$($_.IdentityReference.Value)|$([int]$_.FileSystemRights)" }) | Sort-Object
+    $reset=New-Object Security.AccessControl.DirectorySecurity
+    $reset.SetSecurityDescriptorSddlForm("D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;$env:TEST_SID)",$part)
+    [IO.Directory]::SetAccessControl($dir,$reset)
+    if(!$got.AreAccessRulesProtected -or $rules.Count -ne 3 -or ($actual -join ',') -ne ($expected -join ',')){throw "Unexpected ACL: $($actual -join ',')"}
+    Write-Output 'ok'`,
+      { TEST_ROOT: root, TEST_SID: currentSid },
+    );
+
+    assert.equal(aclProbe, "ok");
+
+    const gatePath = installer.bootGatePath(
+      installer.bootOwner(root).taskName,
+      "C:\\Program Files",
+    );
+
+    const xml = installer.bootTaskXml(root, service.hostId, currentSid, {
+      gatePath,
+    });
+
+    const parsed = JSON.parse(
+      powershell(
+        `
+    $scheduler=New-Object -ComObject Schedule.Service
+    $scheduler.Connect()
+    $task=$scheduler.NewTask(0)
+    $task.XmlText=$env:WORKER_XML
+    @{trigger=$task.Triggers.Item(1).Type;restart=$task.Settings.RestartCount;account=$task.Principal.LogonType;level=$task.Principal.RunLevel;path=$task.Actions.Item(1).Path;args=[string]$task.Actions.Item(1).Arguments;dir=$task.Actions.Item(1).WorkingDirectory} | ConvertTo-Json -Compress`,
+        { WORKER_XML: xml },
+      ),
+    );
+
+    assert.deepEqual(parsed, {
+      trigger: 8,
+      restart: 999,
+      account: 2,
+      level: 0,
+      path: gatePath,
+      args: "",
+      dir: `C:\\Program Files\\Omnyo\\Workers\\${installer.bootOwner(root).taskName}`,
+    });
+  },
+);

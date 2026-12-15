@@ -16,7 +16,7 @@ import {
 } from "node:fs";
 import { createServer } from "node:net";
 import { homedir, tmpdir } from "node:os";
-import { dirname, isAbsolute, join, sep } from "node:path";
+import { dirname, isAbsolute, join, sep, win32 } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
@@ -54,6 +54,21 @@ const PENDING_INSTALL_TARBALL_NAME = "host-daemon-pending-install.tgz";
 const SERVICE_INSTALL_EXIT_CODE = 76;
 
 const UNSAFE_SESSION_EXIT_CODE = 77;
+
+const DLL_INIT_FAILED_EXIT_CODE = 0xc0000142;
+
+const POLICY_SYSTEM_KEY =
+  "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System";
+
+const GATE_FILE_NAME = "OmnyoWorkerGate.exe";
+
+const GATE_ATTEST_MARKER = "verified: session0 medium non-admin default-dacl";
+
+const GATE_SELF_TEST_MARKER = "self-test ok";
+
+const TASK_NAME_PATTERN = /^[A-Za-z0-9_.-]+$/u;
+
+const REGULAR_WINDOWS_SID_PATTERN = /^S-(?:1-5-21|1-12-1)-(?:\d+-){3}\d+$/u;
 
 const CRASH_RETRY_MS = 60_000;
 
@@ -2017,21 +2032,611 @@ function serviceCommandLine(dataDir, hostId) {
     .join(" ");
 }
 
-export function bootOwner(dataDir) {
+function parseRegDword(output, valueName) {
+  const match = new RegExp(
+    String.raw`^\s*${escapeRegExp(valueName)}\s+REG_DWORD\s+0x([0-9a-fA-F]+)\s*$`,
+    "mu",
+  ).exec(output);
+
+  return match ? Number.parseInt(match[1], 16) : null;
+}
+
+export function parseAdminProtectionPolicy(
+  enableLuaOutput,
+  approvalModeOutput,
+) {
+  return (
+    parseRegDword(enableLuaOutput, "EnableLUA") === 1 &&
+    parseRegDword(approvalModeOutput, "TypeOfAdminApprovalMode") === 2
+  );
+}
+
+async function isAdminProtectionEnabled() {
+  const queryValue = (name) =>
+    execFileAsync("reg.exe", ["query", POLICY_SYSTEM_KEY, "/v", name], {
+      windowsHide: true,
+    })
+      .then(({ stdout }) => stdout)
+      .catch(() => "");
+
+  const [enableLuaOutput, approvalModeOutput] = await Promise.all([
+    queryValue("EnableLUA"),
+    queryValue("TypeOfAdminApprovalMode"),
+  ]);
+
+  return parseAdminProtectionPolicy(enableLuaOutput, approvalModeOutput);
+}
+
+export function bootGatePath(
+  taskName,
+  programFiles = process.env.ProgramW6432 ||
+    process.env.ProgramFiles ||
+    "C:\\Program Files",
+) {
+  if (!TASK_NAME_PATTERN.test(taskName))
+    throw new InstallError("Invalid Windows machine task name.");
+
+  const base = programFiles.replace(/[\\/]+$/u, "");
+
+  if (!win32.isAbsolute(base) || /["\r\n\0]/u.test(base))
+    throw new InstallError("Invalid Windows Program Files directory.");
+
+  return `${base}\\Omnyo\\Workers\\${taskName}\\${GATE_FILE_NAME}`;
+}
+
+export function bootGateSource({ sid, nodePath, dataDir, hostId }) {
+  if (!REGULAR_WINDOWS_SID_PATTERN.test(sid))
+    throw new InstallError(
+      "Use a regular Windows account to set up this machine.",
+    );
+
+  if (!nodePath || /["\r\n\0]/u.test(nodePath))
+    throw new InstallError("Invalid Node.js executable path.");
+
+  const targetArgs = serviceCommandLine(dataDir, hostId);
+  const b64 = (value) => Buffer.from(value, "utf8").toString("base64");
+
+  return [
+    "using System;",
+    "using System.ComponentModel;",
+    "using System.IO;",
+    "using System.Reflection;",
+    "using System.Runtime.InteropServices;",
+    "using System.Security.AccessControl;",
+    "using System.Security.Principal;",
+    "using System.Text;",
+    "",
+    "internal static class OmnyoSession0Gate",
+    "{",
+    `    private static readonly string WorkerSid = Decode("${b64(sid)}");`,
+    `    private static readonly string TargetExe = Decode("${b64(nodePath)}");`,
+    `    private static readonly string TargetArgs = Decode("${b64(targetArgs)}");`,
+    `    private static readonly string TargetDir = Decode("${b64(dataDir)}");`,
+    "",
+    "    private static string Decode(string value)",
+    "    {",
+    "        return Encoding.UTF8.GetString(Convert.FromBase64String(value));",
+    "    }",
+    "",
+    "    private const uint TOKEN_QUERY = 0x0008;",
+    "    private const uint TOKEN_DUPLICATE = 0x0002;",
+    "    private const uint TOKEN_ASSIGN_PRIMARY = 0x0001;",
+    "    private const uint TOKEN_ADJUST_DEFAULT = 0x0080;",
+    "    private const uint TOKEN_ADJUST_SESSIONID = 0x0100;",
+    "    private const uint DISABLE_MAX_PRIVILEGE = 0x1;",
+    "    private const uint LUA_TOKEN = 0x4;",
+    "    private const int TokenGroups = 2;",
+    "    private const int TokenPrivileges = 3;",
+    "    private const int TokenOwner = 4;",
+    "    private const int TokenDefaultDacl = 6;",
+    "    private const int TokenSessionId = 12;",
+    "    private const int TokenElevation = 20;",
+    "    private const int TokenIntegrityLevel = 25;",
+    "    private const uint SE_GROUP_ENABLED = 0x00000004;",
+    "    private const uint SE_GROUP_INTEGRITY = 0x00000020;",
+    "    private const uint SE_GROUP_LOGON_ID = 0xC0000000;",
+    "    private const uint DETACHED_PROCESS = 0x00000008;",
+    "    private const uint CREATE_SUSPENDED = 0x00000004;",
+    "    private const uint JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x00002000;",
+    "    private const int JobObjectExtendedLimitInformation = 9;",
+    "    private const uint INFINITE = 0xFFFFFFFF;",
+    "    private const uint SDDL_REVISION_1 = 1;",
+    "    private const int ERROR_INSUFFICIENT_BUFFER = 122;",
+    "",
+    "    [StructLayout(LayoutKind.Sequential)]",
+    "    private struct SID_AND_ATTRIBUTES { public IntPtr Sid; public uint Attributes; }",
+    "",
+    "    [StructLayout(LayoutKind.Sequential)]",
+    "    private struct TOKEN_MANDATORY_LABEL { public SID_AND_ATTRIBUTES Label; }",
+    "",
+    "    [StructLayout(LayoutKind.Sequential)]",
+    "    private struct TOKEN_OWNER { public IntPtr Owner; }",
+    "",
+    "    [StructLayout(LayoutKind.Sequential)]",
+    "    private struct TOKEN_DEFAULT_DACL { public IntPtr DefaultDacl; }",
+    "",
+    "    [StructLayout(LayoutKind.Sequential)]",
+    "    private struct LUID { public uint LowPart; public int HighPart; }",
+    "",
+    "    [StructLayout(LayoutKind.Sequential)]",
+    "    private struct LUID_AND_ATTRIBUTES { public LUID Luid; public uint Attributes; }",
+    "",
+    "    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]",
+    "    private struct STARTUPINFO",
+    "    {",
+    "        public int cb;",
+    "        public string lpReserved;",
+    "        public string lpDesktop;",
+    "        public string lpTitle;",
+    "        public int dwX, dwY, dwXSize, dwYSize, dwXCountChars, dwYCountChars, dwFillAttribute, dwFlags;",
+    "        public short wShowWindow, cbReserved2;",
+    "        public IntPtr lpReserved2, hStdInput, hStdOutput, hStdError;",
+    "    }",
+    "",
+    "    [StructLayout(LayoutKind.Sequential)]",
+    "    private struct PROCESS_INFORMATION",
+    "    {",
+    "        public IntPtr hProcess, hThread;",
+    "        public uint dwProcessId, dwThreadId;",
+    "    }",
+    "",
+    "    [StructLayout(LayoutKind.Sequential)]",
+    "    private struct JOBOBJECT_BASIC_LIMIT_INFORMATION",
+    "    {",
+    "        public long PerProcessUserTimeLimit, PerJobUserTimeLimit;",
+    "        public uint LimitFlags;",
+    "        public UIntPtr MinimumWorkingSetSize, MaximumWorkingSetSize;",
+    "        public uint ActiveProcessLimit;",
+    "        public UIntPtr Affinity;",
+    "        public uint PriorityClass, SchedulingClass;",
+    "    }",
+    "",
+    "    [StructLayout(LayoutKind.Sequential)]",
+    "    private struct IO_COUNTERS",
+    "    {",
+    "        public ulong ReadOperationCount, WriteOperationCount, OtherOperationCount;",
+    "        public ulong ReadTransferCount, WriteTransferCount, OtherTransferCount;",
+    "    }",
+    "",
+    "    [StructLayout(LayoutKind.Sequential)]",
+    "    private struct JOBOBJECT_EXTENDED_LIMIT_INFORMATION",
+    "    {",
+    "        public JOBOBJECT_BASIC_LIMIT_INFORMATION BasicLimitInformation;",
+    "        public IO_COUNTERS IoInfo;",
+    "        public UIntPtr ProcessMemoryLimit, JobMemoryLimit, PeakProcessMemoryUsed, PeakJobMemoryUsed;",
+    "    }",
+    "",
+    '    [DllImport("kernel32.dll")]',
+    "    private static extern IntPtr GetCurrentProcess();",
+    "",
+    '    [DllImport("kernel32.dll", SetLastError = true)]',
+    "    private static extern bool CloseHandle(IntPtr handle);",
+    "",
+    '    [DllImport("kernel32.dll", SetLastError = true)]',
+    "    private static extern IntPtr LocalFree(IntPtr mem);",
+    "",
+    '    [DllImport("kernel32.dll", SetLastError = true)]',
+    "    private static extern IntPtr CreateJobObjectW(IntPtr attrs, string name);",
+    "",
+    '    [DllImport("kernel32.dll", SetLastError = true)]',
+    "    private static extern bool SetInformationJobObject(IntPtr job, int infoClass, IntPtr info, uint infoLength);",
+    "",
+    '    [DllImport("kernel32.dll", SetLastError = true)]',
+    "    private static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);",
+    "",
+    '    [DllImport("kernel32.dll", SetLastError = true)]',
+    "    private static extern uint ResumeThread(IntPtr thread);",
+    "",
+    '    [DllImport("kernel32.dll", SetLastError = true)]',
+    "    private static extern bool TerminateProcess(IntPtr process, uint exitCode);",
+    "",
+    '    [DllImport("kernel32.dll", SetLastError = true)]',
+    "    private static extern uint WaitForSingleObject(IntPtr handle, uint millis);",
+    "",
+    '    [DllImport("kernel32.dll", SetLastError = true)]',
+    "    private static extern bool GetExitCodeProcess(IntPtr process, out uint exitCode);",
+    "",
+    '    [DllImport("advapi32.dll", SetLastError = true)]',
+    "    private static extern bool OpenProcessToken(IntPtr process, uint desiredAccess, out IntPtr token);",
+    "",
+    '    [DllImport("advapi32.dll", SetLastError = true)]',
+    "    private static extern bool GetTokenInformation(IntPtr token, int infoClass, IntPtr info, uint length, out uint returnLength);",
+    "",
+    '    [DllImport("advapi32.dll", SetLastError = true)]',
+    "    private static extern bool SetTokenInformation(IntPtr token, int infoClass, IntPtr info, uint length);",
+    "",
+    '    [DllImport("advapi32.dll", SetLastError = true)]',
+    "    private static extern bool CreateRestrictedToken(",
+    "        IntPtr existingToken, uint flags,",
+    "        uint disableSidCount, IntPtr sidsToDisable,",
+    "        uint deletePrivilegeCount, IntPtr privilegesToDelete,",
+    "        uint restrictedSidCount, IntPtr sidsToRestrict,",
+    "        out IntPtr newToken);",
+    "",
+    '    [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]',
+    "    private static extern bool ConvertStringSidToSidW(string stringSid, out IntPtr sid);",
+    "",
+    '    [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]',
+    "    private static extern bool ConvertSidToStringSidW(IntPtr sid, out IntPtr stringSid);",
+    "",
+    '    [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]',
+    "    private static extern bool ConvertStringSecurityDescriptorToSecurityDescriptorW(",
+    "        string stringSd, uint revision, out IntPtr sd, out uint sdSize);",
+    "",
+    '    [DllImport("advapi32.dll", SetLastError = true)]',
+    "    private static extern bool GetSecurityDescriptorDacl(",
+    "        IntPtr sd, out bool daclPresent, out IntPtr dacl, out bool daclDefaulted);",
+    "",
+    '    [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]',
+    "    private static extern bool LookupPrivilegeNameW(",
+    "        string systemName, ref LUID luid, StringBuilder name, ref uint cchName);",
+    "",
+    '    [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]',
+    "    private static extern bool CreateProcessAsUserW(",
+    "        IntPtr token, string applicationName, StringBuilder commandLine,",
+    "        IntPtr processAttributes, IntPtr threadAttributes, bool inheritHandles,",
+    "        uint creationFlags, IntPtr environment, string currentDirectory,",
+    "        ref STARTUPINFO startupInfo, out PROCESS_INFORMATION processInfo);",
+    "",
+    '    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]',
+    "    private static extern bool CreateProcessW(",
+    "        string applicationName, StringBuilder commandLine,",
+    "        IntPtr processAttributes, IntPtr threadAttributes, bool inheritHandles,",
+    "        uint creationFlags, IntPtr environment, string currentDirectory,",
+    "        ref STARTUPINFO startupInfo, out PROCESS_INFORMATION processInfo);",
+    "",
+    "    private static IntPtr QueryTokenBuffer(IntPtr token, int infoClass)",
+    "    {",
+    "        uint needed;",
+    "        GetTokenInformation(token, infoClass, IntPtr.Zero, 0, out needed);",
+    "        int err = Marshal.GetLastWin32Error();",
+    "        if (err != ERROR_INSUFFICIENT_BUFFER || needed == 0)",
+    "            throw new Win32Exception(err);",
+    "        IntPtr buffer = Marshal.AllocHGlobal((int)needed);",
+    "        if (!GetTokenInformation(token, infoClass, buffer, needed, out needed))",
+    "        {",
+    "            int err2 = Marshal.GetLastWin32Error();",
+    "            Marshal.FreeHGlobal(buffer);",
+    "            throw new Win32Exception(err2);",
+    "        }",
+    "        return buffer;",
+    "    }",
+    "",
+    "    private static string SidToString(IntPtr sid)",
+    "    {",
+    "        IntPtr ptr;",
+    "        if (!ConvertSidToStringSidW(sid, out ptr))",
+    "            throw new Win32Exception(Marshal.GetLastWin32Error());",
+    "        try { return Marshal.PtrToStringUni(ptr); }",
+    "        finally { LocalFree(ptr); }",
+    "    }",
+    "",
+    "    private static string FindLogonSid(IntPtr token)",
+    "    {",
+    "        IntPtr buf = QueryTokenBuffer(token, TokenGroups);",
+    "        try",
+    "        {",
+    "            int count = Marshal.ReadInt32(buf);",
+    "            IntPtr cursor = IntPtr.Add(buf, IntPtr.Size);",
+    "            int stride = Marshal.SizeOf(typeof(SID_AND_ATTRIBUTES));",
+    "            for (int i = 0; i < count; i++)",
+    "            {",
+    "                SID_AND_ATTRIBUTES entry = (SID_AND_ATTRIBUTES)Marshal.PtrToStructure(",
+    "                    IntPtr.Add(cursor, i * stride), typeof(SID_AND_ATTRIBUTES));",
+    "                if ((entry.Attributes & SE_GROUP_LOGON_ID) == SE_GROUP_LOGON_ID)",
+    "                    return SidToString(entry.Sid);",
+    "            }",
+    "            return null;",
+    "        }",
+    "        finally { Marshal.FreeHGlobal(buf); }",
+    "    }",
+    "",
+    "    private static IntPtr BuildReducedToken(IntPtr sourceToken)",
+    "    {",
+    "        IntPtr baSid = IntPtr.Zero, localAdminSid = IntPtr.Zero, mediumSid = IntPtr.Zero, userSid = IntPtr.Zero;",
+    "        IntPtr sd = IntPtr.Zero, denyBuf = IntPtr.Zero, reduced = IntPtr.Zero;",
+    "        try",
+    "        {",
+    '            if (!ConvertStringSidToSidW("S-1-5-32-544", out baSid) ||',
+    '                !ConvertStringSidToSidW("S-1-5-114", out localAdminSid) ||',
+    '                !ConvertStringSidToSidW("S-1-16-8192", out mediumSid) ||',
+    "                !ConvertStringSidToSidW(WorkerSid, out userSid))",
+    "                throw new Win32Exception(Marshal.GetLastWin32Error());",
+    "",
+    "            int entrySize = Marshal.SizeOf(typeof(SID_AND_ATTRIBUTES));",
+    "            denyBuf = Marshal.AllocHGlobal(entrySize * 2);",
+    "            Marshal.StructureToPtr(new SID_AND_ATTRIBUTES { Sid = baSid, Attributes = 0 }, denyBuf, false);",
+    "            Marshal.StructureToPtr(new SID_AND_ATTRIBUTES { Sid = localAdminSid, Attributes = 0 }, IntPtr.Add(denyBuf, entrySize), false);",
+    "",
+    "            if (!CreateRestrictedToken(sourceToken, DISABLE_MAX_PRIVILEGE | LUA_TOKEN, 2, denyBuf, 0, IntPtr.Zero, 0, IntPtr.Zero, out reduced))",
+    "                throw new Win32Exception(Marshal.GetLastWin32Error());",
+    "",
+    "            IntPtr labelBuf = Marshal.AllocHGlobal(Marshal.SizeOf(typeof(TOKEN_MANDATORY_LABEL)));",
+    "            try",
+    "            {",
+    "                Marshal.StructureToPtr(new TOKEN_MANDATORY_LABEL { Label = new SID_AND_ATTRIBUTES { Sid = mediumSid, Attributes = SE_GROUP_INTEGRITY } }, labelBuf, false);",
+    "                if (!SetTokenInformation(reduced, TokenIntegrityLevel, labelBuf, (uint)Marshal.SizeOf(typeof(TOKEN_MANDATORY_LABEL))))",
+    "                    throw new Win32Exception(Marshal.GetLastWin32Error());",
+    "            }",
+    "            finally { Marshal.FreeHGlobal(labelBuf); }",
+    "",
+    "            IntPtr ownerBuf = Marshal.AllocHGlobal(Marshal.SizeOf(typeof(TOKEN_OWNER)));",
+    "            try",
+    "            {",
+    "                Marshal.StructureToPtr(new TOKEN_OWNER { Owner = userSid }, ownerBuf, false);",
+    "                if (!SetTokenInformation(reduced, TokenOwner, ownerBuf, (uint)Marshal.SizeOf(typeof(TOKEN_OWNER))))",
+    "                    throw new Win32Exception(Marshal.GetLastWin32Error());",
+    "            }",
+    "            finally { Marshal.FreeHGlobal(ownerBuf); }",
+    "",
+    "            string logonSid = FindLogonSid(reduced);",
+    '            string daclSddl = "D:(A;;GA;;;" + WorkerSid + ")(A;;GA;;;SY)" +',
+    '                (string.IsNullOrEmpty(logonSid) ? "" : "(A;;GXGR;;;" + logonSid + ")");',
+    "            uint sdSize;",
+    "            if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(daclSddl, SDDL_REVISION_1, out sd, out sdSize))",
+    "                throw new Win32Exception(Marshal.GetLastWin32Error());",
+    "            bool present, defaulted;",
+    "            IntPtr daclPtr;",
+    "            if (!GetSecurityDescriptorDacl(sd, out present, out daclPtr, out defaulted) || !present || daclPtr == IntPtr.Zero)",
+    '                throw new InvalidOperationException("Failed to build default DACL.");',
+    "",
+    "            IntPtr daclBuf = Marshal.AllocHGlobal(Marshal.SizeOf(typeof(TOKEN_DEFAULT_DACL)));",
+    "            try",
+    "            {",
+    "                Marshal.StructureToPtr(new TOKEN_DEFAULT_DACL { DefaultDacl = daclPtr }, daclBuf, false);",
+    "                if (!SetTokenInformation(reduced, TokenDefaultDacl, daclBuf, (uint)Marshal.SizeOf(typeof(TOKEN_DEFAULT_DACL))))",
+    "                    throw new Win32Exception(Marshal.GetLastWin32Error());",
+    "            }",
+    "            finally { Marshal.FreeHGlobal(daclBuf); }",
+    "",
+    "            IntPtr result = reduced;",
+    "            reduced = IntPtr.Zero;",
+    "            return result;",
+    "        }",
+    "        finally",
+    "        {",
+    "            if (reduced != IntPtr.Zero) CloseHandle(reduced);",
+    "            if (denyBuf != IntPtr.Zero) Marshal.FreeHGlobal(denyBuf);",
+    "            if (sd != IntPtr.Zero) LocalFree(sd);",
+    "            if (baSid != IntPtr.Zero) LocalFree(baSid);",
+    "            if (localAdminSid != IntPtr.Zero) LocalFree(localAdminSid);",
+    "            if (mediumSid != IntPtr.Zero) LocalFree(mediumSid);",
+    "            if (userSid != IntPtr.Zero) LocalFree(userSid);",
+    "        }",
+    "    }",
+    "",
+    "    private static void VerifyReducedToken(IntPtr token, bool requireSession0)",
+    "    {",
+    "        uint ret;",
+    "        IntPtr sessionBuf = Marshal.AllocHGlobal(4);",
+    "        try",
+    "        {",
+    "            if (!GetTokenInformation(token, TokenSessionId, sessionBuf, 4, out ret))",
+    "                throw new Win32Exception(Marshal.GetLastWin32Error());",
+    "            if (requireSession0 && Marshal.ReadInt32(sessionBuf) != 0)",
+    '                throw new InvalidOperationException("Token is not in Session 0.");',
+    "        }",
+    "        finally { Marshal.FreeHGlobal(sessionBuf); }",
+    "",
+    "        IntPtr elevBuf = Marshal.AllocHGlobal(4);",
+    "        try",
+    "        {",
+    "            if (!GetTokenInformation(token, TokenElevation, elevBuf, 4, out ret))",
+    "                throw new Win32Exception(Marshal.GetLastWin32Error());",
+    "            if (Marshal.ReadInt32(elevBuf) != 0)",
+    '                throw new InvalidOperationException("Token is still elevated.");',
+    "        }",
+    "        finally { Marshal.FreeHGlobal(elevBuf); }",
+    "",
+    "        IntPtr ilBuf = QueryTokenBuffer(token, TokenIntegrityLevel);",
+    "        try",
+    "        {",
+    "            TOKEN_MANDATORY_LABEL label = (TOKEN_MANDATORY_LABEL)Marshal.PtrToStructure(ilBuf, typeof(TOKEN_MANDATORY_LABEL));",
+    "            string ilSid = SidToString(label.Label.Sid);",
+    '            if (ilSid != "S-1-16-8192")',
+    '                throw new InvalidOperationException("Unexpected integrity level: " + ilSid);',
+    "        }",
+    "        finally { Marshal.FreeHGlobal(ilBuf); }",
+    "",
+    "        IntPtr grpBuf = QueryTokenBuffer(token, TokenGroups);",
+    "        try",
+    "        {",
+    "            int count = Marshal.ReadInt32(grpBuf);",
+    "            IntPtr cursor = IntPtr.Add(grpBuf, IntPtr.Size);",
+    "            int stride = Marshal.SizeOf(typeof(SID_AND_ATTRIBUTES));",
+    "            for (int i = 0; i < count; i++)",
+    "            {",
+    "                SID_AND_ATTRIBUTES entry = (SID_AND_ATTRIBUTES)Marshal.PtrToStructure(",
+    "                    IntPtr.Add(cursor, i * stride), typeof(SID_AND_ATTRIBUTES));",
+    "                string gsid = SidToString(entry.Sid);",
+    '                if ((gsid == "S-1-5-32-544" || gsid == "S-1-5-114") && (entry.Attributes & SE_GROUP_ENABLED) != 0)',
+    '                    throw new InvalidOperationException("Admin group still enabled: " + gsid);',
+    "            }",
+    "        }",
+    "        finally { Marshal.FreeHGlobal(grpBuf); }",
+    "",
+    "        IntPtr privBuf = QueryTokenBuffer(token, TokenPrivileges);",
+    "        try",
+    "        {",
+    "            int count = Marshal.ReadInt32(privBuf);",
+    "            IntPtr cursor = IntPtr.Add(privBuf, 4);",
+    "            int stride = Marshal.SizeOf(typeof(LUID_AND_ATTRIBUTES));",
+    "            for (int i = 0; i < count; i++)",
+    "            {",
+    "                LUID_AND_ATTRIBUTES entry = (LUID_AND_ATTRIBUTES)Marshal.PtrToStructure(",
+    "                    IntPtr.Add(cursor, i * stride), typeof(LUID_AND_ATTRIBUTES));",
+    "                uint len = 128;",
+    "                var sb = new StringBuilder((int)len);",
+    "                if (!LookupPrivilegeNameW(null, ref entry.Luid, sb, ref len))",
+    "                    throw new Win32Exception(Marshal.GetLastWin32Error());",
+    '                if (!string.Equals(sb.ToString(), "SeChangeNotifyPrivilege", StringComparison.OrdinalIgnoreCase))',
+    '                    throw new InvalidOperationException("Unexpected privilege remaining: " + sb.ToString());',
+    "            }",
+    "        }",
+    "        finally { Marshal.FreeHGlobal(privBuf); }",
+    "",
+    "        IntPtr daclBuf = QueryTokenBuffer(token, TokenDefaultDacl);",
+    "        try",
+    "        {",
+    "            TOKEN_DEFAULT_DACL td = (TOKEN_DEFAULT_DACL)Marshal.PtrToStructure(daclBuf, typeof(TOKEN_DEFAULT_DACL));",
+    "            if (td.DefaultDacl == IntPtr.Zero)",
+    '                throw new InvalidOperationException("Missing TokenDefaultDacl.");',
+    "            byte[] rawAcl = new byte[(ushort)Marshal.ReadInt16(td.DefaultDacl, 2)];",
+    "            Marshal.Copy(td.DefaultDacl, rawAcl, 0, rawAcl.Length);",
+    "            RawAcl acl = new RawAcl(rawAcl, 0);",
+    "            bool hasWorkerFull = false;",
+    "            foreach (GenericAce ace in acl)",
+    "            {",
+    "                CommonAce cace = ace as CommonAce;",
+    "                if (cace != null && cace.AceType == AceType.AccessAllowed &&",
+    "                    cace.SecurityIdentifier.Value == WorkerSid &&",
+    "                    ((uint)cace.AccessMask & 0x10000000u) != 0)",
+    "                    hasWorkerFull = true;",
+    "            }",
+    "            if (!hasWorkerFull)",
+    '                throw new InvalidOperationException("TokenDefaultDacl lacks worker user full access.");',
+    "        }",
+    "        finally { Marshal.FreeHGlobal(daclBuf); }",
+    "    }",
+    "",
+    "    private static int RunInJob(IntPtr token, string exe, string args, string dir, bool useAsUser, Action onResumed)",
+    "    {",
+    "        IntPtr job = CreateJobObjectW(IntPtr.Zero, null);",
+    "        if (job == IntPtr.Zero) return 79;",
+    "        try",
+    "        {",
+    "            var ext = new JOBOBJECT_EXTENDED_LIMIT_INFORMATION();",
+    "            ext.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;",
+    "            int extSize = Marshal.SizeOf(typeof(JOBOBJECT_EXTENDED_LIMIT_INFORMATION));",
+    "            IntPtr extBuf = Marshal.AllocHGlobal(extSize);",
+    "            try",
+    "            {",
+    "                Marshal.StructureToPtr(ext, extBuf, false);",
+    "                if (!SetInformationJobObject(job, JobObjectExtendedLimitInformation, extBuf, (uint)extSize))",
+    "                    return 80;",
+    "            }",
+    "            finally { Marshal.FreeHGlobal(extBuf); }",
+    "",
+    "            var si = new STARTUPINFO();",
+    "            si.cb = Marshal.SizeOf(typeof(STARTUPINFO));",
+    '            si.lpDesktop = "";',
+    '            var cmd = new StringBuilder(string.IsNullOrEmpty(args) ? "\\"" + exe + "\\"" : "\\"" + exe + "\\" " + args);',
+    "            PROCESS_INFORMATION pi;",
+    "            bool started = useAsUser",
+    "                ? CreateProcessAsUserW(token, exe, cmd, IntPtr.Zero, IntPtr.Zero, false, DETACHED_PROCESS | CREATE_SUSPENDED, IntPtr.Zero, dir, ref si, out pi)",
+    "                : CreateProcessW(exe, cmd, IntPtr.Zero, IntPtr.Zero, false, DETACHED_PROCESS | CREATE_SUSPENDED, IntPtr.Zero, dir, ref si, out pi);",
+    "            if (!started) return Marshal.GetLastWin32Error();",
+    "",
+    "            try",
+    "            {",
+    "                if (!AssignProcessToJobObject(job, pi.hProcess)) { TerminateProcess(pi.hProcess, 81); return 81; }",
+    "                if (ResumeThread(pi.hThread) == 0xFFFFFFFF) { TerminateProcess(pi.hProcess, 82); return 82; }",
+    "                CloseHandle(pi.hThread); pi.hThread = IntPtr.Zero;",
+    "                if (onResumed != null) onResumed();",
+    "                WaitForSingleObject(pi.hProcess, INFINITE);",
+    "                uint exitCode;",
+    "                if (!GetExitCodeProcess(pi.hProcess, out exitCode)) return 83;",
+    "                return unchecked((int)exitCode);",
+    "            }",
+    "            finally",
+    "            {",
+    "                if (pi.hThread != IntPtr.Zero) CloseHandle(pi.hThread);",
+    "                if (pi.hProcess != IntPtr.Zero) CloseHandle(pi.hProcess);",
+    "            }",
+    "        }",
+    "        finally { CloseHandle(job); }",
+    "    }",
+    "",
+    "    public static int Main(string[] args)",
+    "    {",
+    "        try",
+    "        {",
+    "            var identity = WindowsIdentity.GetCurrent();",
+    "            if (!string.Equals(identity.User.Value, WorkerSid, StringComparison.OrdinalIgnoreCase))",
+    `                return ${UNSAFE_SESSION_EXIT_CODE};`,
+    "",
+    '            bool selfTest = args.Length == 1 && args[0] == "--self-test";',
+    '            bool attest = args.Length == 1 && args[0] == "--attest";',
+    '            bool limited = args.Length == 1 && args[0] == "--limited";',
+    "            if (!selfTest && !attest && !limited && args.Length != 0)",
+    "                return 2;",
+    "",
+    "            IntPtr token;",
+    "            uint access = (attest || limited)",
+    "                ? TOKEN_QUERY",
+    "                : (TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY | TOKEN_ADJUST_DEFAULT | TOKEN_ADJUST_SESSIONID);",
+    "            if (!OpenProcessToken(GetCurrentProcess(), access, out token))",
+    "                return 78;",
+    "",
+    "            try",
+    "            {",
+    "                if (attest)",
+    "                {",
+    "                    VerifyReducedToken(token, true);",
+    `                    Console.WriteLine("${GATE_ATTEST_MARKER}");`,
+    "                    return 0;",
+    "                }",
+    "",
+    "                if (limited)",
+    "                {",
+    "                    VerifyReducedToken(token, true);",
+    "                    CloseHandle(token); token = IntPtr.Zero;",
+    "                    return RunInJob(IntPtr.Zero, TargetExe, TargetArgs, TargetDir, false, null);",
+    "                }",
+    "",
+    "                IntPtr reduced = BuildReducedToken(token);",
+    "                try",
+    "                {",
+    "                    VerifyReducedToken(reduced, !selfTest);",
+    "                    if (selfTest)",
+    "                    {",
+    `                        Console.WriteLine("${GATE_SELF_TEST_MARKER}");`,
+    "                        return 0;",
+    "                    }",
+    "",
+    "                    string selfExe = Assembly.GetExecutingAssembly().Location;",
+    "                    if (string.IsNullOrEmpty(selfExe) || !File.Exists(selfExe))",
+    "                        return 85;",
+    "",
+    '                    return RunInJob(reduced, selfExe, "--limited", Path.GetDirectoryName(selfExe), true, () =>',
+    "                    {",
+    "                        if (reduced != IntPtr.Zero) { CloseHandle(reduced); reduced = IntPtr.Zero; }",
+    "                        if (token != IntPtr.Zero) { CloseHandle(token); token = IntPtr.Zero; }",
+    "                    });",
+    "                }",
+    "                finally { if (reduced != IntPtr.Zero) CloseHandle(reduced); }",
+    "            }",
+    "            finally { if (token != IntPtr.Zero) CloseHandle(token); }",
+    "        }",
+    "        catch (InvalidOperationException ex)",
+    "        {",
+    "            Console.Error.WriteLine(ex.Message);",
+    `            return ${UNSAFE_SESSION_EXIT_CODE};`,
+    "        }",
+    "        catch (Exception ex)",
+    "        {",
+    '            Console.Error.WriteLine(ex.GetType().Name + ": " + ex.Message);',
+    "            return 84;",
+    "        }",
+    "    }",
+    "}",
+    "",
+  ].join("\n");
+}
+
+export function bootOwner(dataDir, gate = null) {
   return {
     version: 1,
     mode: "boot",
     nodePath: process.execPath,
     taskPath: "\\",
     taskName: `Omnyo-Worker-${sha256(dataDir.toLowerCase()).slice(0, 24)}`,
+    ...(gate ? { gatePath: gate.path, gateSha256: gate.sha256 } : {}),
   };
 }
 
-export function bootTaskXml(dataDir, hostId, sid) {
-  if (
-    !/^S-1-5-21-(?:\d+-){3}\d+$/u.test(sid) &&
-    !/^S-1-12-1-(?:\d+-){3}\d+$/u.test(sid)
-  )
+export function bootTaskXml(dataDir, hostId, sid, options = {}) {
+  if (!REGULAR_WINDOWS_SID_PATTERN.test(sid))
     throw new InstallError(
       "Use a regular Windows account to set up this machine.",
     );
@@ -2041,6 +2646,20 @@ export function bootTaskXml(dataDir, hostId, sid) {
       .replaceAll("&", "&amp;")
       .replaceAll("<", "&lt;")
       .replaceAll(">", "&gt;");
+
+  const gatePath = options.gatePath ?? null;
+
+  if (gatePath !== null) {
+    if (!win32.isAbsolute(gatePath) || /["\r\n\0]/u.test(gatePath))
+      throw new InstallError("Invalid Windows startup gate path.");
+
+    serviceCommandLine(dataDir, hostId);
+  }
+
+  const action =
+    gatePath !== null
+      ? `<Command>${xml(gatePath)}</Command><WorkingDirectory>${xml(win32.dirname(gatePath))}</WorkingDirectory>`
+      : `<Command>${xml(process.execPath)}</Command><Arguments>${xml(serviceCommandLine(dataDir, hostId))}</Arguments><WorkingDirectory>${xml(dataDir)}</WorkingDirectory>`;
 
   return `<Task version="1.3" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <Triggers><BootTrigger><Enabled>true</Enabled></BootTrigger></Triggers>
@@ -2053,7 +2672,7 @@ export function bootTaskXml(dataDir, hostId, sid) {
     <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
     <RestartOnFailure><Interval>PT1M</Interval><Count>999</Count></RestartOnFailure>
   </Settings>
-  <Actions Context="Worker"><Exec><Command>${xml(process.execPath)}</Command><Arguments>${xml(serviceCommandLine(dataDir, hostId))}</Arguments><WorkingDirectory>${xml(dataDir)}</WorkingDirectory></Exec></Actions>
+  <Actions Context="Worker"><Exec>${action}</Exec></Actions>
 </Task>`;
 }
 
@@ -2089,9 +2708,15 @@ if($admin -or (${requireBackground ? "$true" : "$false"} -and [Diagnostics.Proce
   return stdout.trim();
 }
 
-export function bootRegistrationScript(dataDir, hostId, sid) {
-  const task = bootTaskXml(dataDir, hostId, sid);
+export function bootRegistrationScript(dataDir, hostId, sid, options = {}) {
+  const adminProtection = options.adminProtection === true;
   const name = bootOwner(dataDir).taskName;
+
+  const gatePath = adminProtection
+    ? (options.gatePath ?? bootGatePath(name))
+    : null;
+
+  const task = bootTaskXml(dataDir, hostId, sid, gatePath ? { gatePath } : {});
 
   const launcher = join(dataDir, INSTALLER_FILE_NAME);
 
@@ -2103,7 +2728,8 @@ export function bootRegistrationScript(dataDir, hostId, sid) {
       "The installed Windows launcher is missing or differs from setup. Reconnect this machine to refresh it before enabling boot startup.",
     );
 
-  return `
+  if (!adminProtection) {
+    return `
 $ErrorActionPreference='Stop'
 ${windowsIdentity}
 if(!$admin -or $sid -ne '${sid}'){exit 2}
@@ -2116,31 +2742,280 @@ try {
   exit ($_.Exception.GetBaseException().HResult)
 }
 exit 0`;
+  }
+
+  const gateSourcePath = options.gateSourcePath;
+  const gateSourceSha256 = options.gateSourceSha256;
+
+  if (
+    typeof gateSourcePath !== "string" ||
+    gateSourcePath.length === 0 ||
+    /[\r\n\0]/u.test(gateSourcePath) ||
+    typeof gateSourceSha256 !== "string" ||
+    !ARTIFACT_DIGEST_PATTERN.test(gateSourceSha256)
+  )
+    throw new InstallError("Missing verified Windows startup gate source.");
+
+  const b64 = (value) => Buffer.from(value, "utf8").toString("base64");
+
+  return `
+$ErrorActionPreference='Stop'
+Set-StrictMode -Version Latest
+${windowsIdentity}
+$workerSid='${sid}'
+$policyKey='HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System'
+$lua=[Microsoft.Win32.Registry]::GetValue($policyKey,'EnableLUA',0)
+$mode=[Microsoft.Win32.Registry]::GetValue($policyKey,'TypeOfAdminApprovalMode',0)
+if(!$admin -or $lua -ne 1 -or $mode -ne 2 -or ![Environment]::UserInteractive -or [Diagnostics.Process]::GetCurrentProcess().SessionId -eq 0){exit 2}
+if($sid -ne $workerSid -and $identity.Name -inotlike "$($env:COMPUTERNAME)\\ADMIN_*"){exit 2}
+$owner=[Security.Principal.SecurityIdentifier]::new($workerSid).Translate([Security.Principal.NTAccount]).Value
+$name='${name}'
+$tasks=[Activator]::CreateInstance([Type]::GetTypeFromProgID('Schedule.Service'))
+$tasks.Connect()
+$root=$tasks.GetFolder('\\')
+if(@($root.GetTasks(1) | Where-Object {$_.Name -eq $name}).Count -ne 0){exit 241}
+$pf=[Environment]::GetFolderPath('ProgramFiles')
+if(!$pf -or ([IO.File]::GetAttributes($pf) -band [IO.FileAttributes]::ReparsePoint)){exit 92}
+$omnyoRoot=Join-Path $pf 'Omnyo'
+$workersRoot=Join-Path $omnyoRoot 'Workers'
+$gateDir=Join-Path $workersRoot $name
+$gateExe=Join-Path $gateDir '${GATE_FILE_NAME}'
+$expectedGate=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${b64(gatePath)}'))
+if($gateExe -ine $expectedGate){exit 92}
+$sourcePath=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${b64(gateSourcePath)}'))
+$sourceBytes=[IO.File]::ReadAllBytes($sourcePath)
+$sha=[Security.Cryptography.SHA256]::Create()
+try {
+  $digest=[BitConverter]::ToString($sha.ComputeHash($sourceBytes)).Replace('-','').ToLowerInvariant()
+  if($digest -cne '${gateSourceSha256}'){exit 91}
+} finally { $sha.Dispose() }
+$fw=if([Environment]::Is64BitOperatingSystem){'Framework64'}else{'Framework'}
+$csc=Join-Path ([Environment]::GetFolderPath('Windows')) "Microsoft.NET\\$fw\\v4.0.30319\\csc.exe"
+if(![IO.File]::Exists($csc) -or ([IO.File]::GetAttributes($csc) -band [IO.FileAttributes]::ReparsePoint)){exit 97}
+$createdGate=$false
+$registered=$false
+$localCredential=$null
+try {
+  foreach($dir in @($omnyoRoot,$workersRoot,$gateDir)){
+    if([IO.Directory]::Exists($dir)){
+      if([IO.File]::GetAttributes($dir) -band [IO.FileAttributes]::ReparsePoint){exit 93}
+    } else {
+      $null=[IO.Directory]::CreateDirectory($dir)
+      if($dir -eq $gateDir){$createdGate=$true}
+    }
+  }
+  $aces="(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;$workerSid)"
+  $sddl="O:BAD:P$aces"
+  $part=[Security.AccessControl.AccessControlSections]'Owner,Access'
+  $acl=New-Object Security.AccessControl.DirectorySecurity
+  $acl.SetSecurityDescriptorSddlForm($sddl,$part)
+  [IO.Directory]::SetAccessControl($gateDir,$acl)
+  $got=[IO.Directory]::GetAccessControl($gateDir)
+  $rules=@($got.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier]))
+  $expected=@("S-1-5-18|2032127","S-1-5-32-544|2032127","$workerSid|1179817") | Sort-Object
+  $actual=@($rules | Where-Object { !$_.IsInherited -and $_.AccessControlType -eq 'Allow' -and $_.InheritanceFlags -eq 'ContainerInherit, ObjectInherit' -and $_.PropagationFlags -eq 'None' } | ForEach-Object { "$($_.IdentityReference.Value)|$([int]$_.FileSystemRights)" }) | Sort-Object
+  if($got.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne 'S-1-5-32-544' -or !$got.AreAccessRulesProtected -or $rules.Count -ne 3 -or ($actual -join ',') -ne ($expected -join ',')){exit 94}
+  $cs=Join-Path $gateDir 'OmnyoWorkerGate.cs'
+  foreach($f in @($cs,$gateExe)){
+    if([IO.File]::Exists($f)){
+      if([IO.File]::GetAttributes($f) -band [IO.FileAttributes]::ReparsePoint){exit 95}
+      [IO.File]::Delete($f)
+    }
+  }
+  [IO.File]::WriteAllBytes($cs,$sourceBytes)
+  & $csc /nologo /optimize+ /target:exe /platform:anycpu "/out:$gateExe" $cs | Out-Null
+  $cscExit=$LASTEXITCODE
+  if([IO.File]::Exists($cs)){[IO.File]::Delete($cs)}
+  if($cscExit -ne 0 -or ![IO.File]::Exists($gateExe)){exit 98}
+  if([IO.File]::GetAttributes($gateExe) -band [IO.FileAttributes]::ReparsePoint){exit 95}
+  $xml=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${b64(task)}'))
+  try {
+    $localCredential=$Host.UI.PromptForCredential('Omnyo - Windows Task Scheduler',"Register the limited Omnyo boot task once. Enter the Windows password for $owner to verify S4U logon (not saved).",$owner,'',[Management.Automation.PSCredentialTypes]::Generic,[Management.Automation.PSCredentialUIOptions]::ReadOnlyUserName)
+  } catch { exit 248 }
+  if($null -eq $localCredential -or $localCredential.Password.Length -eq 0){exit 247}
+  $entered=$localCredential.UserName
+  $leaf=$owner.Split('\\')[-1]
+  if($entered -in @($leaf,".\\$leaf","\\$leaf")){$entered=$owner}
+  if($entered -ine $owner){exit 245}
+  if([Security.Principal.NTAccount]::new($entered).Translate([Security.Principal.SecurityIdentifier]).Value -ne $workerSid){exit 246}
+  $null=$root.RegisterTask($name,$xml,18,$owner,$localCredential.GetNetworkCredential().Password,2,"D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;GRGXSD;;;$workerSid)")
+  $registered=$true
+  exit 0
+} catch {
+  exit ($_.Exception.GetBaseException().HResult)
+} finally {
+  if($null -ne $localCredential){$localCredential.Password.Dispose()}
+  $localCredential=$null
+  if(!$registered -and $createdGate -and [IO.Directory]::Exists($gateDir)){
+    try { [IO.Directory]::Delete($gateDir,$true) } catch {}
+  }
+}`;
 }
 
-async function registerBootTask(dataDir, service) {
-  const registration = bootRegistrationScript(
-    dataDir,
-    service.hostId,
-    await workerSid(),
-  );
+async function verifyBootGate(startupOwner, { attest = false } = {}) {
+  const gatePath = startupOwner.gatePath;
 
-  step(
-    "Approve Windows Task Scheduler setup once for this account. The worker runs with limited permissions.",
-  );
+  if (
+    !existsSync(gatePath) ||
+    realpathSync(gatePath).toLowerCase() !== gatePath.toLowerCase() ||
+    sha256(readFileSync(gatePath)) !== startupOwner.gateSha256
+  )
+    throw new InstallError("The protected Windows startup program differs.");
+
+  if (!attest) return;
 
   try {
+    const { stdout } = await execFileAsync(gatePath, ["--attest"], {
+      windowsHide: true,
+      timeout: 10_000,
+    });
+
+    if (stdout.trim() !== GATE_ATTEST_MARKER)
+      throw new Error("Unexpected attestation output");
+  } catch {
+    throw new UnsafeSessionError(
+      "Windows Session 0 reduced token could not be verified.",
+    );
+  }
+}
+
+async function registerBootTask(dataDir, service, options = {}) {
+  const adminProtection = options.adminProtection === true;
+  const sid = await workerSid();
+  let stageDir = null;
+  let registration;
+
+  const gatePath = adminProtection
+    ? (options.gatePath ?? bootGatePath(bootOwner(dataDir).taskName))
+    : null;
+
+  try {
+    if (adminProtection) {
+      stageDir = mkdtempSync(join(dataDir, ".gate-build-"));
+      const gateSourcePath = join(stageDir, "OmnyoWorkerGate.cs");
+
+      const gateSource = bootGateSource({
+        sid,
+        nodePath: process.execPath,
+        dataDir,
+        hostId: service.hostId,
+      });
+
+      const gateSourceBytes = Buffer.from(gateSource, "utf8");
+      writeFileSync(gateSourcePath, gateSourceBytes);
+      registration = bootRegistrationScript(dataDir, service.hostId, sid, {
+        adminProtection: true,
+        gatePath,
+        gateSourcePath,
+        gateSourceSha256: sha256(gateSourceBytes),
+      });
+      step(
+        "Approve Windows Administrator Protection once, then enter your Windows password once in the local credential dialog (verified for S4U and not saved).",
+      );
+    } else {
+      registration = bootRegistrationScript(dataDir, service.hostId, sid);
+      step(
+        "Approve Windows Task Scheduler setup once for this account. The worker runs with limited permissions.",
+      );
+    }
+
+    const encodedRegistration = Buffer.from(registration, "utf16le").toString(
+      "base64",
+    );
+
+    const runAsArgs = adminProtection
+      ? `-NoProfile -STA -EncodedCommand ${encodedRegistration}`
+      : `-NoProfile -NonInteractive -EncodedCommand ${encodedRegistration}`;
+
+    const windowStyle = adminProtection ? "-WindowStyle Normal " : "";
+
     await execFileAsync(
       "powershell.exe",
       [
         "-NoProfile",
         "-NonInteractive",
         "-Command",
-        `$ErrorActionPreference='Stop'; try { $p=Start-Process -FilePath "$PSHOME\\powershell.exe" -Verb RunAs -WorkingDirectory ([Environment]::SystemDirectory) -Wait -PassThru -ArgumentList '-NoProfile -NonInteractive -EncodedCommand ${Buffer.from(registration, "utf16le").toString("base64")}' } catch { $cause=$_.Exception.GetBaseException(); if($cause.NativeErrorCode -eq 1223){exit 1223}; exit ($cause.HResult) }; exit $p.ExitCode`,
+        `$ErrorActionPreference='Stop'; try { $p=Start-Process -FilePath "$PSHOME\\powershell.exe" -Verb RunAs ${windowStyle}-WorkingDirectory ([Environment]::SystemDirectory) -Wait -PassThru -ArgumentList '${runAsArgs}' } catch { $cause=$_.Exception.GetBaseException(); if($cause.NativeErrorCode -eq 1223){exit 1223}; exit ($cause.HResult) }; exit $p.ExitCode`,
       ],
       { windowsHide: true },
     );
+
+    if (!adminProtection) return null;
+
+    const unregisterFailedTask = async () => {
+      const taskName = bootOwner(dataDir).taskName;
+      await execFileAsync(
+        "powershell.exe",
+        [
+          "-NoProfile",
+          "-NonInteractive",
+          "-Command",
+          "Unregister-ScheduledTask -TaskName $env:MACHINE_SERVICE_TASK_NAME -TaskPath '\\' -Confirm:$false -ErrorAction SilentlyContinue",
+        ],
+        {
+          windowsHide: true,
+          env: { ...process.env, MACHINE_SERVICE_TASK_NAME: taskName },
+        },
+      ).catch(() => undefined);
+    };
+
+    try {
+      if (
+        !existsSync(gatePath) ||
+        realpathSync(gatePath).toLowerCase() !== gatePath.toLowerCase()
+      )
+        throw new InstallError(
+          "Windows did not install the protected Session 0 startup gate.",
+        );
+
+      const { stdout } = await execFileAsync(gatePath, ["--self-test"], {
+        windowsHide: true,
+        timeout: 10_000,
+      }).catch(() => {
+        throw new InstallError(
+          "The protected Session 0 startup gate failed its reduced-token self-test.",
+        );
+      });
+
+      if (stdout.trim() !== GATE_SELF_TEST_MARKER)
+        throw new InstallError(
+          "The protected Session 0 startup gate failed its reduced-token self-test.",
+        );
+
+      return {
+        path: gatePath,
+        sha256: sha256(readFileSync(gatePath)),
+      };
+    } catch (error) {
+      await unregisterFailedTask();
+      throw error;
+    }
   } catch (error) {
+    if (error instanceof InstallError) throw error;
+
+    const reasons = {
+      91: "The Windows startup gate source failed digest verification.",
+      92: "Windows Program Files path verification failed for the startup gate.",
+      93: "Refused to install the startup gate through a Windows reparse point.",
+      94: "Could not lock permissions on the Windows startup gate directory.",
+      95: "Refused to overwrite a Windows reparse point for the startup gate.",
+      97: "Could not find the built-in .NET Framework compiler (csc.exe) needed for Administrator Protection boot setup.",
+      98: "Could not compile the Windows Session 0 startup gate.",
+      241: "A scheduled task with this machine's name already exists. Nothing changed.",
+      245: "Windows returned a different account in the credential dialog. No task was registered.",
+      246: "The account entered in the credential dialog did not match this Windows user.",
+      247: "Windows credential prompt was cancelled. No boot task was registered.",
+      248: "Windows credential dialog was unavailable. Re-run from interactive PowerShell.",
+    };
+
+    if (Object.hasOwn(reasons, error.code))
+      throw new InstallError(reasons[error.code]);
+
+    if (error.code >>> 0 === 0x8007052e)
+      throw new InstallError(
+        "Windows declined the account password for S4U task registration (0x8007052e). Verify the local Windows password or use --startup-mode sign-in.",
+      );
+
     if (error.code === 1223)
       throw new InstallError(
         "Windows administrator approval was cancelled. No boot task was registered.",
@@ -2152,9 +3027,13 @@ async function registerBootTask(dataDir, service) {
 
     throw new InstallError(
       error.code === 2
-        ? "Approve setup with the same Windows account."
+        ? adminProtection
+          ? "Approve setup with this Windows account's Administrator Protection prompt."
+          : "Approve setup with the same Windows account."
         : `Windows did not register the Omnyo boot task (result ${result}). Check account policy and existing tasks.`,
     );
+  } finally {
+    if (stageDir !== null) rmSync(stageDir, { force: true, recursive: true });
   }
 }
 
@@ -2182,6 +3061,10 @@ async function controlScheduledService(
 
   const boot = startupOwner?.mode === "boot";
 
+  const gated =
+    startupOwner?.gatePath !== undefined ||
+    startupOwner?.gateSha256 !== undefined;
+
   if (
     boot &&
     (startupOwner.taskName !== bootOwner(dataDir).taskName ||
@@ -2191,10 +3074,33 @@ async function controlScheduledService(
       "The boot task does not belong to this machine profile.",
     );
 
+  if (
+    gated &&
+    (!boot ||
+      typeof startupOwner.gatePath !== "string" ||
+      typeof startupOwner.gateSha256 !== "string" ||
+      !ARTIFACT_DIGEST_PATTERN.test(startupOwner.gateSha256) ||
+      !win32.isAbsolute(startupOwner.gatePath) ||
+      startupOwner.gatePath.toLowerCase() !==
+        bootGatePath(startupOwner.taskName).toLowerCase())
+  )
+    throw new InstallError(
+      "Use the verified existing Windows startup owner and Node runtime.",
+    );
+
+  if (gated) {
+    if (action === "rebind")
+      throw new InstallError(
+        "A protected Windows boot worker cannot be rebound to another host ID without removing the previous task first.",
+      );
+
+    if (action !== "remove") await verifyBootGate(startupOwner);
+  }
+
   const script = [
     "$ErrorActionPreference='Stop'",
     "$candidates=if($env:MACHINE_SERVICE_TASK_NAME){@(Get-ScheduledTask -TaskName $env:MACHINE_SERVICE_TASK_NAME -TaskPath $env:MACHINE_SERVICE_TASK_PATH)}else{@(Get-ScheduledTask)}",
-    "$tasks=@($candidates | Where-Object { @($_.Actions).Count -eq 1 -and $_.Actions[0].Execute -eq $env:MACHINE_SERVICE_NODE -and $_.Actions[0].Arguments -eq $env:MACHINE_SERVICE_ARGUMENTS })",
+    "$tasks=@($candidates | Where-Object { @($_.Actions).Count -eq 1 -and $_.Actions[0].Execute -eq $env:MACHINE_SERVICE_NODE -and [string]$_.Actions[0].Arguments -eq [string]$env:MACHINE_SERVICE_ARGUMENTS })",
     "if($env:MACHINE_SERVICE_TASK_NAME -and $tasks.Count -ne 1){throw 'The verified Windows startup owner changed'}",
     "if($tasks.Count -gt 1){throw 'Conflicting machine service startup tasks'}",
     "if($tasks.Count -eq 0){[Console]::Write('false');exit 0}",
@@ -2216,7 +3122,7 @@ async function controlScheduledService(
       : []),
     "if($env:MACHINE_SERVICE_ACTION -eq 'rebind'){$task.Actions[0].Arguments=$env:MACHINE_SERVICE_NEXT_ARGUMENTS; Set-ScheduledTask -TaskName $task.TaskName -TaskPath $task.TaskPath -Action $task.Actions | Out-Null}",
     "if($env:MACHINE_SERVICE_ACTION -eq 'start'){if($task.State -eq 'Disabled'){Enable-ScheduledTask -TaskName $task.TaskName -TaskPath $task.TaskPath | Out-Null}; if($task.State -ne 'Running'){Start-ScheduledTask -TaskName $task.TaskName -TaskPath $task.TaskPath}}",
-    "if($env:MACHINE_SERVICE_ACTION -eq 'stop'){Disable-ScheduledTask -TaskName $task.TaskName -TaskPath $task.TaskPath | Out-Null; Stop-ScheduledTask -TaskName $task.TaskName -TaskPath $task.TaskPath}",
+    "if($env:MACHINE_SERVICE_ACTION -eq 'stop'){if(!$env:MACHINE_SERVICE_GATED){Disable-ScheduledTask -TaskName $task.TaskName -TaskPath $task.TaskPath | Out-Null; Stop-ScheduledTask -TaskName $task.TaskName -TaskPath $task.TaskPath} elseif($task.State -eq 'Running'){Stop-ScheduledTask -TaskName $task.TaskName -TaskPath $task.TaskPath}}",
     "if($env:MACHINE_SERVICE_ACTION -eq 'remove'){Unregister-ScheduledTask -TaskName $task.TaskName -TaskPath $task.TaskPath -Confirm:$false}",
     "[Console]::Write('true')",
   ].join("; ");
@@ -2229,11 +3135,16 @@ async function controlScheduledService(
       ...(action === "diagnose" ? { timeout: 5_000 } : {}),
       env: {
         ...process.env,
-        MACHINE_SERVICE_NODE: process.execPath,
-        MACHINE_SERVICE_DIR: dataDir,
-        MACHINE_SERVICE_ARGUMENTS: serviceCommandLine(dataDir, service.hostId),
+        MACHINE_SERVICE_NODE: gated ? startupOwner.gatePath : process.execPath,
+        MACHINE_SERVICE_DIR: gated
+          ? win32.dirname(startupOwner.gatePath)
+          : dataDir,
+        MACHINE_SERVICE_ARGUMENTS: gated
+          ? ""
+          : serviceCommandLine(dataDir, service.hostId),
         MACHINE_SERVICE_NEXT_ARGUMENTS: serviceCommandLine(dataDir, nextHostId),
         MACHINE_SERVICE_ACTION: action,
+        MACHINE_SERVICE_GATED: gated ? "1" : "",
         MACHINE_SERVICE_TASK_NAME: startupOwner?.taskName ?? "",
         MACHINE_SERVICE_TASK_PATH: startupOwner?.taskPath ?? "",
       },
@@ -2275,10 +3186,14 @@ export function describeTaskTimeout(stdout) {
   if (state === "Running" || state === "Queued")
     return `Windows task state at timeout was ${state}.`;
 
+  const numericCode = Number(code);
+
   const reason =
-    Number(code) === UNSAFE_SESSION_EXIT_CODE
+    numericCode === UNSAFE_SESSION_EXIT_CODE
       ? " The installer returns 77 for an elevated worker or a session other than Session 0."
-      : "";
+      : numericCode === DLL_INIT_FAILED_EXIT_CODE
+        ? " Exit 3221225794 (0xC0000142) indicates a Session 0 process initialization failure, commonly caused by a restricted token whose TokenDefaultDacl lacks the worker account."
+        : "";
 
   return `Windows task state at timeout was ${state}. Last recorded result ${code} for the run at ${time}.${reason}`;
 }
@@ -2290,6 +3205,11 @@ async function checkBootWorker(dataDir, service) {
   if (!Number.isSafeInteger(pid) || pid <= 1)
     throw new InstallError("The scheduled launcher has no verified process.");
 
+  const gateCheck = service.startupOwner?.gatePath
+    ? `$grandparent=Get-CimInstance Win32_Process -Filter "ProcessId = $($parent.ParentProcessId)"
+if(!$grandparent -or $grandparent.SessionId -ne 0 -or $grandparent.ExecutablePath -ine $env:MACHINE_SERVICE_GATE -or !$grandparent.CommandLine.TrimEnd().EndsWith('--limited')){exit 1}`
+    : "";
+
   const { stdout } = await execFileAsync(
     "powershell.exe",
     [
@@ -2300,7 +3220,8 @@ async function checkBootWorker(dataDir, service) {
 $ErrorActionPreference='Stop'
 $child=Get-CimInstance Win32_Process -Filter "ProcessId = ${pid}"
 $parent=Get-CimInstance Win32_Process -Filter "ProcessId = $($child.ParentProcessId)"
-if($child.SessionId -ne 0 -or $parent.SessionId -ne 0 -or $parent.ExecutablePath -ne $env:MACHINE_SERVICE_NODE -or !$parent.CommandLine.EndsWith($env:MACHINE_SERVICE_ARGUMENTS) -or !$child.CommandLine.Contains($env:MACHINE_SERVICE_ENTRY)){exit 1}
+if($child.SessionId -ne 0 -or $parent.SessionId -ne 0 -or $parent.ExecutablePath -ine $env:MACHINE_SERVICE_NODE -or !$parent.CommandLine.EndsWith($env:MACHINE_SERVICE_ARGUMENTS) -or !$child.CommandLine.Contains($env:MACHINE_SERVICE_ENTRY)){exit 1}
+${gateCheck}
 [Console]::Write('ok')`,
     ],
     {
@@ -2308,6 +3229,7 @@ if($child.SessionId -ne 0 -or $parent.SessionId -ne 0 -or $parent.ExecutablePath
       env: {
         ...process.env,
         MACHINE_SERVICE_NODE: process.execPath,
+        MACHINE_SERVICE_GATE: service.startupOwner?.gatePath ?? "",
         MACHINE_SERVICE_ENTRY: join(
           packageRoot(service.npmPrefix),
           "dist",
@@ -2521,7 +3443,10 @@ async function enableUnattended(dataDir, service, transition) {
     throw new InstallError(
       "A scheduled task already owns this worker. Leave that task in place and verify its startup settings.",
     );
-  const next = { ...service, startupOwner: bootOwner(dataDir) };
+  const adminProtection = await isAdminProtectionEnabled();
+  const baseOwner = bootOwner(dataDir);
+  const gatePath = adminProtection ? bootGatePath(baseOwner.taskName) : null;
+  let next = { ...service, startupOwner: baseOwner };
   delete next.startupPending;
   const serviceFile = join(dataDir, SERVICE_FILE_NAME);
   let instance;
@@ -2538,7 +3463,17 @@ async function enableUnattended(dataDir, service, transition) {
 
   await activateBootTask(transition, {
     checkIdle,
-    register: () => registerBootTask(dataDir, service),
+    async register() {
+      const gate = await registerBootTask(dataDir, service, {
+        adminProtection,
+        gatePath,
+      });
+
+      if (gate !== null) {
+        next = { ...service, startupOwner: bootOwner(dataDir, gate) };
+        delete next.startupPending;
+      }
+    },
     async stopPrevious() {
       await controlScheduledService(dataDir, next, "exists");
       await stopService(dataDir, service, checkIdle);
@@ -2642,8 +3577,12 @@ async function runLifecycle(options) {
     return;
   }
 
-  if (options.action === "run" && service.startupOwner?.mode === "boot")
+  if (options.action === "run" && service.startupOwner?.mode === "boot") {
     await workerSid(true);
+
+    if (service.startupOwner.gatePath)
+      await verifyBootGate(service.startupOwner, { attest: true });
+  }
 
   await assertInstallationAdmission(
     dataDir,
