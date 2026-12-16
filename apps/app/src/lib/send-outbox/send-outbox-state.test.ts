@@ -554,3 +554,45 @@ it("does not resurrect a deleted queued message from a stale pre-delivery read",
   ).toEqual([]);
   expect(staleReconcile([])).toEqual([]);
 });
+
+it("publishes a staged send once, including when IndexedDB reads back an equal copy", async () => {
+  const outbox = await import("./send-outbox");
+  const { stageTimelineFollowUp } = await import("./stage-timeline-follow-up");
+  const { queryClient, args } = fixture();
+  const snapshots = vi.fn();
+
+  const list = vi
+    .spyOn(state.store, "list")
+    .mockImplementation(async () => structuredClone(state.entries));
+
+  const unsubscribe = outbox.subscribeSendOutbox(snapshots);
+
+  try {
+    await outbox.startSendOutbox(queryClient);
+    snapshots.mockClear();
+    expect(await stageTimelineFollowUp(args)).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(snapshots).toHaveBeenCalledTimes(1);
+    const sent = outbox.readSendOutboxSnapshot();
+    expect(sent).toHaveLength(1);
+    await outbox.startSendOutbox(queryClient);
+    expect(outbox.readSendOutboxSnapshot()).toBe(sent);
+    expect(snapshots).toHaveBeenCalledTimes(1);
+
+    const id = sent[0]!.submissionId;
+
+    await state.store.setState(id, {
+      kind: "paused",
+      code: "denied",
+      message: "Denied",
+    });
+    await vi.waitFor(() => expect(snapshots).toHaveBeenCalledTimes(2));
+    expect(outbox.readSendOutboxSnapshot()[0]?.state.kind).toBe("paused");
+    await state.store.discard(id);
+    await vi.waitFor(() => expect(snapshots).toHaveBeenCalledTimes(3));
+    expect(outbox.readSendOutboxSnapshot()).toHaveLength(0);
+  } finally {
+    unsubscribe();
+    list.mockRestore();
+  }
+});

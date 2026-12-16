@@ -1758,6 +1758,39 @@ describe("PromptBoxInternal controlled value sync", () => {
       expect(document.activeElement).not.toBe(getPromptEditorElement());
     }));
 
+  it.each(["dialog", "trigger"])(
+    "preserves focus in an open popover (%s) during deferred composer autofocus",
+    (target) =>
+      withPointerCoarse(false, async () => {
+        const props = createPromptBoxProps({ autoFocus: false });
+        const view = render(<PromptBoxInternal {...props} />);
+        await waitFor(() =>
+          expect(getPromptEditorElement()).toBeInstanceOf(HTMLElement),
+        );
+        const popover = document.createElement("div");
+        const button = document.createElement("button");
+
+        if (target === "dialog") {
+          popover.setAttribute("role", "dialog");
+        } else {
+          button.setAttribute("aria-haspopup", "dialog");
+          button.setAttribute("aria-expanded", "true");
+        }
+
+        popover.append(button);
+        document.body.append(popover);
+
+        try {
+          button.focus();
+          view.rerender(<PromptBoxInternal {...props} autoFocus />);
+          await nextAnimationFrame();
+          expect(document.activeElement).toBe(button);
+        } finally {
+          popover.remove();
+        }
+      }),
+  );
+
   it.each(["rename", "answer", "comment"])(
     "preserves a focused %s field when composer autofocus starts",
     (kind) =>

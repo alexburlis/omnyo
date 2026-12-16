@@ -1,4 +1,4 @@
-import type { QueryClient } from "@tanstack/react-query";
+import { replaceEqualDeep, type QueryClient } from "@tanstack/react-query";
 import {
   applyOutboxThreadMessageDelivered,
   beginOutboxThreadMessageTransaction,
@@ -241,14 +241,18 @@ async function refreshSnapshot(store: SendOutboxStore): Promise<void> {
 
   if (revision !== snapshotRevision) return;
 
-  snapshot =
+  const next =
     storeId === null
       ? EMPTY_ENTRIES
       : entries.filter((entry) => entry.storeId === storeId);
 
+  const previous = snapshot;
+  snapshot = replaceEqualDeep(previous, next);
   reconcileThreadMessagePredictions(snapshot);
 
-  for (const listener of snapshotListeners) listener();
+  if (previous !== snapshot) {
+    for (const listener of snapshotListeners) listener();
+  }
 }
 
 function ensureRuntime(): SendOutboxRuntime {

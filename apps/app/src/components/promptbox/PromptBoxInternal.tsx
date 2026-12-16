@@ -2606,6 +2606,14 @@ export function PromptBoxInternal({
       )
         return;
 
+      const dialog = active?.closest('[role="dialog"]');
+
+      if (
+        (dialog && !dialog.contains(editor.view.dom)) ||
+        active?.matches('[aria-haspopup="dialog"][aria-expanded="true"]')
+      )
+        return;
+
       if (active?.matches("[data-sidebar-thread-id]:focus-visible")) return;
       focusEditorAtEnd(editor);
       scheduleRevealEditorSelection();
