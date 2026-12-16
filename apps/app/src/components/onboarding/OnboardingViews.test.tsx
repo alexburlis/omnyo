@@ -10,6 +10,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   AgentStep,
   AnalyticsStep,
+  ArchiveStorageCleanupOffer,
   DevicesStep,
   OnboardingLayout,
   TeamChatStep,
@@ -377,5 +378,58 @@ describe("AnalyticsStep", () => {
     expect(screen.getByRole("alert").textContent).toBe(
       "Could not save preference",
     );
+  });
+});
+
+describe("ArchiveStorageCleanupOffer", () => {
+  it("offers enabling archive storage deletion and forwards Turn on and Not now", () => {
+    const onEnable = vi.fn();
+    const onDecline = vi.fn();
+
+    render(
+      <ArchiveStorageCleanupOffer
+        state="ready"
+        onEnable={onEnable}
+        onDecline={onDecline}
+      />,
+    );
+
+    expect(
+      screen.getByText("Delete thread files when archiving?"),
+    ).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Turn on" }));
+    fireEvent.click(screen.getByRole("button", { name: "Not now" }));
+
+    expect(onEnable).toHaveBeenCalledOnce();
+    expect(onDecline).toHaveBeenCalledOnce();
+  });
+
+  it("disables buttons while saving and supports retry when unavailable", () => {
+    const onRetry = vi.fn();
+
+    const { rerender } = render(
+      <ArchiveStorageCleanupOffer
+        state="saving"
+        onEnable={vi.fn()}
+        onDecline={vi.fn()}
+      />,
+    );
+
+    const turningOn = screen.getByRole("button", { name: "Turning on…" });
+    expect((turningOn as HTMLButtonElement).disabled).toBe(true);
+    expect(
+      (screen.getByRole("button", { name: "Not now" }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+
+    rerender(
+      <ArchiveStorageCleanupOffer state="unavailable" onRetry={onRetry} />,
+    );
+    expect(screen.getByRole("alert").textContent).toContain(
+      "Couldn't check automatic archive cleanup.",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(onRetry).toHaveBeenCalledOnce();
   });
 });
