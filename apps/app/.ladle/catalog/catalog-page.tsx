@@ -16,7 +16,7 @@ import {
   type ForcedInput,
   type ForcedState,
 } from "./force-state";
-import { catalogEntry } from "./manifest";
+import { catalogEntry, importsFor, type Consumer } from "./manifest";
 
 const THEMES = ["light", "dark"] as const;
 
@@ -44,8 +44,6 @@ function themeLayoutClass(themes: Themes, isNarrow: boolean): string {
     : "grid gap-4";
 }
 
-type Consumer = "app" | "plugin";
-
 interface CatalogView {
   themes: Themes;
   device: Device;
@@ -57,15 +55,6 @@ const CatalogViewContext = createContext<CatalogView>({
   device: "desktop",
   consumer: "app",
 });
-
-/** Imports in the app and in a plugin name the same file. */
-function importsFor(source: string, consumer: Consumer): string {
-  if (consumer === "app") return source;
-
-  return source
-    .replaceAll("@omnyo/shared-ui/lib/", "@/lib/")
-    .replaceAll("@omnyo/shared-ui/", "@/components/ui/");
-}
 
 /** A page about one entry in the manifest. */
 export function CatalogPage({

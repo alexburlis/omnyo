@@ -14,9 +14,10 @@ const toggleVariants = cva(
         outline: "border border-input bg-transparent shadow-sm",
       },
       size: {
-        default: "h-9 min-w-9 px-2 pointer-coarse:h-10 pointer-coarse:min-w-10",
-        sm: "h-8 min-w-8 px-1.5 pointer-coarse:h-9 pointer-coarse:min-w-9",
-        lg: "h-10 min-w-10 px-2.5 pointer-coarse:h-11 pointer-coarse:min-w-11",
+        default:
+          "h-9 min-w-9 px-2 max-md:pointer-coarse:h-10 max-md:pointer-coarse:min-w-10",
+        sm: "h-8 min-w-8 px-1.5 max-md:pointer-coarse:h-9 max-md:pointer-coarse:min-w-9",
+        lg: "h-10 min-w-10 px-2.5 max-md:pointer-coarse:h-11 max-md:pointer-coarse:min-w-11",
       },
     },
     defaultVariants: {

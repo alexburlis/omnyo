@@ -822,6 +822,7 @@ section:first-child > .wd-group {
     right: 12px !important;
     top: 12px !important;
     bottom: 12px !important;
+    max-height: none !important;
     transform: none !important;
     translate: none !important;
     max-width: 520px !important;

@@ -469,3 +469,14 @@ export function catalogEntry(id: string): CatalogEntry {
 
   return entry;
 }
+
+export type Consumer = "app" | "plugin";
+
+/** Imports in the app and in a plugin name the same file. */
+export function importsFor(source: string, consumer: Consumer): string {
+  if (consumer === "app") return source;
+
+  return source
+    .replaceAll("@omnyo/shared-ui/lib/", "@/lib/")
+    .replaceAll("@omnyo/shared-ui/", "@/components/ui/");
+}

@@ -88,11 +88,7 @@ export function AttachmentChip({
             type="button"
             variant="ghost"
             size="icon-xs"
-            aria-label={
-              status.phase === "uploading"
-                ? `Cancel upload of ${name}`
-                : `Remove ${name}`
-            }
+            aria-label={`Remove ${name}`}
             disabled={disabled}
             onClick={onRemove}
             className="text-muted-foreground"

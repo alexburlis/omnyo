@@ -417,6 +417,21 @@ describe("Work page grouping", () => {
   });
 });
 
+describe("narrow search", () => {
+  it("keeps the row and the cursor when a saved search is cleared", () => {
+    render(<Harness data={LEDGER} mode="narrow" search="deploy" />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
+
+    const field = screen.getByRole<HTMLInputElement>("searchbox", {
+      name: "Find work",
+    });
+
+    expect(field.value).toBe("");
+    expect(document.activeElement).toBe(field);
+  });
+});
+
 describe("Work page focus scope", () => {
   const hasScope = (element: Element | null) =>
     WORK_FOCUS_SCOPE_CLASS.split(" ").every((token) =>

@@ -2,7 +2,11 @@
 import { useState } from "react";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import { NavStrip, NavStripItem } from "@omnyo/shared-ui/nav-strip";
+import {
+  NavBadgeMark,
+  NavStrip,
+  NavStripItem,
+} from "@omnyo/shared-ui/nav-strip";
 import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 
 afterEach(cleanup);
@@ -80,4 +84,16 @@ it("keeps keyboard focus on a place when it opens", () => {
 
   expect(tab("Work").getAttribute("aria-selected")).toBe("true");
   expect(document.activeElement).toBe(tab("Work"));
+});
+
+it("caps a badge's count and colors it by tone", () => {
+  render(
+    <>
+      <NavBadgeMark badge={{ count: 120 }} />
+      <NavBadgeMark badge={{ count: 3, tone: "failed" }} />
+    </>,
+  );
+
+  expect(screen.getByText("99+").className).toContain("bg-attention");
+  expect(screen.getByText("3").className).toContain("bg-destructive");
 });

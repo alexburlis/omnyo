@@ -70,7 +70,7 @@ export function Overview() {
       </Example>
       <Section
         title="Variants"
-        note="default has no border and suits a row that already has a boundary. outline draws a border on each item, so it stands alone. Items are 36 px tall by default, 32 px with size sm and 40 px with size lg, and 4 px taller on touch."
+        note="default has no border and suits a row that already has a boundary. outline draws a border on each item, so it stands alone. Items are 36 px tall by default, 32 px with size sm and 40 px with size lg, and 4 px taller on a phone."
       >
         <Stage>
           <SpecimenGrid minWidth="14rem">

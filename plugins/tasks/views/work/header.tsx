@@ -675,7 +675,10 @@ export function WorkHeader({
         <div className="shrink-0 border-b border-border-hairline px-3 py-2">
           <WorkSearchField
             value={search}
-            onChange={onSearchChange}
+            onChange={(value) => {
+              if (value === "") onSearchOpenChange(true);
+              onSearchChange(value);
+            }}
             onEscapeToBoard={() => {
               onSearchOpenChange(false);
               onSearchEscapeToBoard();
