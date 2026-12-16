@@ -207,7 +207,8 @@ footer capsule expands Running in place; Esc collapses it.
   recommended choice is marked, and typed text goes with the choice as a note
   when the question allows notes. A chat with several open questions or a
   multi-select question shows a button that opens the chat that asked, often a
-  sub-chat, and you answer there. Hovering a Needs you card shows its kind and
+  sub-chat, and you answer there. The X beside the question skips it, or all of
+  them, without an answer. Clicking the rest of the card opens the chat. Hovering a Needs you card shows its kind and
   every outstanding cause; other rows show the hover card described below. Clicking
   a card never adds a second line: its primary, Wait and Reply sit at the top of
   the row's ⋯ menu, beside Archive and Shelve. Right-click shows the usual chat

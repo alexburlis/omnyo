@@ -7,12 +7,15 @@ export type Screenshot =
   | { kind: "failed" }
   | { kind: "excluded" };
 
+export type PastedImage = { id: number; name: string; type: string; url: string };
+
 export type Note = {
   id: number;
   element: Element;
   snapshot: SnapshotPayload;
   comment: string;
   screenshot: Screenshot;
+  pasted: PastedImage[];
 };
 
 export type PickerState =
@@ -29,6 +32,8 @@ type Event =
   | { type: "remove"; id: number }
   | { type: "comment"; id: number; text: string }
   | { type: "exclude"; id: number }
+  | { type: "paste"; id: number; images: PastedImage[] }
+  | { type: "unpaste"; id: number; imageId: number }
   | { type: "capture"; id: number; result: Extract<Screenshot, { kind: "ready" | "failed" }> }
   | { type: "send" }
   | { type: "sent" }
@@ -42,15 +47,18 @@ export type ReviewAction =
 export function reviewAction(notes: Note[]): ReviewAction {
   if (!notes.length) return { kind: "empty" };
 
-  for (const [index, { id, comment, screenshot }] of notes.entries()) {
+  for (const [index, { id, comment, screenshot, pasted }] of notes.entries()) {
     const number = index + 1;
 
     if (!comment.trim()) return { kind: "comment", id, number };
 
     switch (screenshot.kind) {
       case "failed":
+        if (pasted.length > 0) break;
+
+        return { kind: "failed", id, number };
       case "capturing":
-        return { kind: screenshot.kind, id, number };
+        return { kind: "capturing", id, number };
       case "ready":
       case "excluded":
         break;
@@ -98,6 +106,15 @@ export function transition(state: PickerState, event: Event): PickerState {
     };
   }
 
+  if (event.type === "paste") {
+    return {
+      ...state,
+      notes: notes.map((note) =>
+        note.id === event.id ? { ...note, pasted: [...note.pasted, ...event.images] } : note,
+      ),
+    };
+  }
+
   if (state.kind === "idle") return state;
 
   switch (event.type) {
@@ -129,6 +146,15 @@ export function transition(state: PickerState, event: Event): PickerState {
         ...state,
         notes: notes.map((note) =>
           note.id === event.id ? { ...note, screenshot: { kind: "excluded" } } : note,
+        ),
+      };
+    case "unpaste":
+      return {
+        ...state,
+        notes: notes.map((note) =>
+          note.id === event.id
+            ? { ...note, pasted: note.pasted.filter((image) => image.id !== event.imageId) }
+            : note,
         ),
       };
     case "send":

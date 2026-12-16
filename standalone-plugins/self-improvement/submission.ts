@@ -1,5 +1,5 @@
 import type { Config, SavedSnapshotRef, SnapshotPayload, Target } from "./contract";
-import { canSend, type Note } from "./picker-state";
+import { canSend, type Note, type PastedImage } from "./picker-state";
 import { batchInput } from "./selection";
 
 export type Destination = { config: Config; target: Target };
@@ -21,29 +21,31 @@ type Services = {
 
 export class PreparationError extends Error {}
 
-async function uploadScreenshot(
-  shot: Note["screenshot"],
-  number: number,
+async function uploadImage(
+  { url, name, type }: Omit<PastedImage, "id">,
   projectId: string,
   upload: Services["upload"],
 ) {
-  if (shot.kind !== "ready") return null;
-  const bytes = Uint8Array.from(atob(shot.url.split(",")[1]), (c) => c.charCodeAt(0));
-
-  const image = await upload({
-    projectId,
-    clientFile: new File([bytes], `customizer-${number}.png`, { type: "image/png" }),
-  });
+  const bytes = Uint8Array.from(atob(url.split(",")[1]), (c) => c.charCodeAt(0));
+  const image = await upload({ projectId, clientFile: new File([bytes], name, { type }) });
 
   if (image.type !== "localImage" || !image.path) throw new Error("Screenshot upload failed.");
 
   return image.path;
 }
 
+function noteImages({ screenshot, pasted }: Note, number: number): Omit<PastedImage, "id">[] {
+  return screenshot.kind === "ready"
+    ? [{ url: screenshot.url, name: `customizer-${number}.png`, type: "image/png" }, ...pasted]
+    : pasted;
+}
+
 async function prepareChange(note: Note, number: number, projectId: string, services: Services) {
-  const [saved, image] = await Promise.allSettled([
-    services.save(note.snapshot),
-    uploadScreenshot(note.screenshot, number, projectId, services.upload),
+  const [[saved], images] = await Promise.all([
+    Promise.allSettled([services.save(note.snapshot)]),
+    Promise.allSettled(
+      noteImages(note, number).map((image) => uploadImage(image, projectId, services.upload)),
+    ),
   ]);
 
   if (saved.status === "rejected") {
@@ -52,15 +54,19 @@ async function prepareChange(note: Note, number: number, projectId: string, serv
     });
   }
 
-  if (image.status === "rejected") {
-    throw new PreparationError(`Couldn’t upload screenshot #${number}.`, { cause: image.reason });
-  }
+  const imagePaths = images.map((image) => {
+    if (image.status === "rejected") {
+      throw new PreparationError(`Couldn’t upload screenshot #${number}.`, { cause: image.reason });
+    }
+
+    return image.value;
+  });
 
   return {
     comment: note.comment,
     selection: note.snapshot.selection,
     snapshot: saved.value,
-    imagePath: image.value,
+    imagePaths,
   };
 }
 

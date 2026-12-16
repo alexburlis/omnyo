@@ -60,6 +60,8 @@ let state: PickerState = { kind: "idle", notes: [] };
 
 let nextId = 0;
 
+const pastedImageTypes = ["image/png", "image/jpeg", "image/webp", "image/gif"];
+
 let diagnosticsCollector: RuntimeDiagnosticsCollector | null = null;
 
 const listeners = new Set<() => void>();
@@ -140,7 +142,14 @@ function pick(element: Element, threadId: string | null, sdk: ReturnType<typeof 
     const capture = captureScreenshot(target);
     dispatch({
       type: "pick",
-      note: { id, element: target, snapshot, comment: "", screenshot: { kind: "capturing" } },
+      note: {
+        id,
+        element: target,
+        snapshot,
+        comment: "",
+        screenshot: { kind: "capturing" },
+        pasted: [],
+      },
     });
     void capture.then(
       (url) => dispatch({ type: "capture", id, result: { kind: "ready", url } }),
@@ -160,14 +169,50 @@ function pick(element: Element, threadId: string | null, sdk: ReturnType<typeof 
   }
 }
 
-function selectable(target: EventTarget | null): target is Element {
+function readImage(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(reader.error ?? new Error("Unreadable image"));
+    reader.readAsDataURL(file);
+  });
+}
+
+async function pasteImages(id: number, files: File[]) {
+  if (files.some((file) => !pastedImageTypes.includes(file.type))) {
+    toast.error("Paste a PNG, JPEG, WebP or GIF image.");
+
+    return;
+  }
+
+  try {
+    const urls = await Promise.all(files.map(readImage));
+
+    const images = files.map((file, index) => ({
+      id: ++nextId,
+      name: file.name || "screenshot.png",
+      type: file.type,
+      url: urls[index],
+    }));
+
+    dispatch({ type: "paste", id, images });
+  } catch {
+    toast.error("Couldn’t read the pasted image. Try copying it again.");
+  }
+}
+
+const textFields = "input, textarea, [contenteditable]:not([contenteditable='false'])";
+
+// While a comment is open, text fields on the page stay usable. "Pick next" picks them.
+function selectable(target: EventTarget | null, reviewing: boolean): target is Element {
   return (
     target instanceof Element &&
-    !target.closest("[data-self-improvement], [data-sidebar-mobile-backdrop]")
+    !target.closest("[data-self-improvement], [data-sidebar-mobile-backdrop]") &&
+    !(reviewing && target.closest(textFields))
   );
 }
 
-function PickerLayer() {
+function PickerLayer({ reviewing }: { reviewing: boolean }) {
   const sdk = useSdk();
   const { threadId } = experimental_useAppContext();
   const [rect, setRect] = useState<DOMRect | null>(null);
@@ -176,17 +221,20 @@ function PickerLayer() {
     const options = { capture: true, signal: controller.signal };
 
     const block = (event: Event) => {
-      if (!selectable(event.target)) return;
+      if (!selectable(event.target, reviewing)) return;
       event.preventDefault();
       event.stopImmediatePropagation();
     };
 
-    document.documentElement.setAttribute("data-self-improvement-picking", "");
+    document.documentElement.setAttribute(
+      "data-self-improvement-picking",
+      reviewing ? "reviewing" : "",
+    );
     document.addEventListener(
       "pointermove",
       (event) => {
         const target = document.elementFromPoint(event.clientX, event.clientY);
-        setRect(selectable(target) ? pickTarget(target).getBoundingClientRect() : null);
+        setRect(selectable(target, reviewing) ? pickTarget(target).getBoundingClientRect() : null);
       },
       options,
     );
@@ -197,7 +245,7 @@ function PickerLayer() {
     document.addEventListener(
       "pointerup",
       (event) => {
-        if (!selectable(event.target)) return;
+        if (!selectable(event.target, reviewing)) return;
         block(event);
 
         if (event.button === 0) {
@@ -210,7 +258,7 @@ function PickerLayer() {
     document.addEventListener(
       "click",
       (event) => {
-        if (!selectable(event.target)) return;
+        if (!selectable(event.target, reviewing)) return;
         block(event);
 
         if (event.detail === 0) pick(event.target, threadId, sdk);
@@ -232,7 +280,7 @@ function PickerLayer() {
       controller.abort();
       document.documentElement.removeAttribute("data-self-improvement-picking");
     };
-  }, [threadId, sdk]);
+  }, [threadId, sdk, reviewing]);
 
   return (
     rect && (
@@ -479,7 +527,7 @@ function ScreenshotPreview({ note, disabled }: { note: Note; disabled: boolean }
   const shot = note.screenshot;
   const [expanded, setExpanded] = useState(false);
 
-  if (shot.kind === "excluded") return null;
+  if (shot.kind === "excluded" || (shot.kind === "failed" && note.pasted.length > 0)) return null;
 
   return (
     <div className="self-improvement-preview">
@@ -509,6 +557,23 @@ function ScreenshotPreview({ note, disabled }: { note: Note; disabled: boolean }
   );
 }
 
+function PastedImages({ note, disabled }: { note: Note; disabled: boolean }) {
+  return note.pasted.map((image, index) => (
+    <div key={image.id} className="self-improvement-preview">
+      <img alt={`Pasted screenshot ${index + 1}`} src={image.url} />
+      <Button
+        size="xs"
+        variant="ghost"
+        disabled={disabled}
+        aria-label={`Remove pasted screenshot ${index + 1}`}
+        onClick={() => dispatch({ type: "unpaste", id: note.id, imageId: image.id })}
+      >
+        Remove screenshot
+      </Button>
+    </div>
+  ));
+}
+
 function NoteEditor({ note, disabled }: { note: Note; disabled: boolean }) {
   const field = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
@@ -524,9 +589,19 @@ function NoteEditor({ note, disabled }: { note: Note; disabled: boolean }) {
         disabled={disabled}
         rows={3}
         aria-label={`Change to ${selectionName(note.snapshot.selection)}`}
-        placeholder="What should change?"
+        placeholder="What should change? Paste screenshots here."
         onChange={(event) => dispatch({ type: "comment", id: note.id, text: event.target.value })}
+        onPaste={(event) => {
+          const files = Array.from(event.clipboardData.files).filter((file) =>
+            file.type.startsWith("image/"),
+          );
+
+          if (files.length === 0) return;
+          event.preventDefault();
+          void pasteImages(note.id, files);
+        }}
       />
+      <PastedImages note={note} disabled={disabled} />
       <ScreenshotPreview note={note} disabled={disabled} />
     </div>
   );
@@ -715,7 +790,7 @@ function Overlay() {
       data-self-improvement=""
       className="self-improvement-picker"
     >
-      {!busy && <PickerLayer />}
+      {!busy && <PickerLayer reviewing={!picking} />}
       {notes.map((note, index) => (
         <PickedElementRing element={note.element} number={index + 1} key={note.id} />
       ))}
