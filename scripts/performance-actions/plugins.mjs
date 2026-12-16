@@ -152,10 +152,26 @@ export async function plugins({ page, home, go, click, measure, fill }) {
     root.getByRole("link", { name: "Browse plugins" }),
     complete,
   );
+
+  const installedSearch = page.getByRole("textbox", {
+    name: "Search installed plugins",
+  });
+
+  const installedCard = page
+    .locator('#plugins-installed-results button[aria-label$=" plugin details"]')
+    .first();
+
   await click(
     "Browse installed plugins",
     link("Installed plugins"),
-    page.getByRole("textbox", { name: "Search installed plugins" }),
+    async () => {
+      const [toolbar, card] = await Promise.all([
+        installedSearch.isVisible(),
+        installedCard.isVisible(),
+      ]);
+
+      return toolbar && card;
+    },
   );
   await click("Open full Plugins catalog", link("Browse plugins"), complete);
 }

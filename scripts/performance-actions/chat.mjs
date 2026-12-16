@@ -147,7 +147,12 @@ export async function chat({
     page.getByText("No models match your search", { exact: true }),
   );
   await fill("Clear model filter", search, "", model);
-  await measure("Close chat model picker", escape, hidden(model));
+
+  await measure(
+    "Close chat model picker",
+    escape,
+    hidden(model.or(search).filter({ visible: true }).first()),
+  );
 
   await click(
     "Open prompt actions",
