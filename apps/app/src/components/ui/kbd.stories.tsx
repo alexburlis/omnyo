@@ -26,18 +26,18 @@ export function Overview() {
         avoid={[
           "Naming an icon-only control: use Tooltip.",
           "The shortcut column in a menu: Dropdown menu has its own slot for it.",
-          "Anything a person must read on a phone or tablet: the hint is hidden on touch screens.",
+          "Anything a person must read on a phone: the hint is hidden there.",
         ]}
       />
       <Example
         source={kbdSource}
-        note="The hint is decoration. The control carries the shortcut in aria-keyshortcuts, and the Kbd is hidden from screen readers. Choose Tablet or Phone above and the hints disappear."
+        note="The hint is decoration. The control carries the shortcut in aria-keyshortcuts, and the Kbd is hidden from screen readers. Choose Phone above and the hints disappear."
       >
         <KbdExample />
       </Example>
       <Section
         title="Variants"
-        note="Use one Kbd per shortcut, with its symbols together, such as ⌘⇧P. On Tablet and Phone the specimens below show only their labels, because the hint is hidden on touch."
+        note="Use one Kbd per shortcut, with its symbols together, such as ⌘⇧P. On Phone the specimens below show only their labels, because the hint is hidden there. A tablet can have a keyboard, so it keeps them."
       >
         <Stage>
           <SpecimenGrid minWidth="13rem">

@@ -22,9 +22,7 @@ it("shows how far an upload is, and offers to cancel it", () => {
 
   expect(progress.getAttribute("aria-valuenow")).toBe("41.6");
   expect(screen.getByText("42%")).toBeTruthy();
-  fireEvent.click(
-    screen.getByRole("button", { name: "Cancel upload of trace.log" }),
-  );
+  fireEvent.click(screen.getByRole("button", { name: "Remove trace.log" }));
   expect(onRemove).toHaveBeenCalledOnce();
 
   rerender(<AttachmentChip name="trace.log" status={{ phase: "uploading" }} />);

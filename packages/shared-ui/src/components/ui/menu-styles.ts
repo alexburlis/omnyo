@@ -78,7 +78,7 @@ export const MENU_SEPARATOR_BASE_CLASS =
   "mx-2 my-[5px] h-(--hairline) bg-border-hairline";
 
 export const MENU_SHORTCUT_BASE_CLASS =
-  "ml-auto pl-4 pointer-coarse:hidden text-sm tracking-normal tabular-nums text-subtle-foreground group-focus/menu-item:text-current group-data-[last-hovered]/menu-item:text-current group-data-[highlighted]/menu-item:text-current group-data-[state=open]/menu-item:text-current group-data-[selected=true]/menu-item:text-current";
+  "ml-auto pl-4 max-md:pointer-coarse:hidden text-sm tracking-normal tabular-nums text-subtle-foreground group-focus/menu-item:text-current group-data-[last-hovered]/menu-item:text-current group-data-[highlighted]/menu-item:text-current group-data-[state=open]/menu-item:text-current group-data-[selected=true]/menu-item:text-current";
 
 const NATIVE_MENU_LABEL_MAX_LENGTH = 110;
 

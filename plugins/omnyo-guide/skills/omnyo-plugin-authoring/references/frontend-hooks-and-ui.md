@@ -304,7 +304,9 @@ plugin types --check` reports drift). Never list one in `dependencies` —
   what it affects is `notice`, a failed load is `load-error` and an unknown
   amount of work is `progress` with `value={null}`. The Components table in
   Omnyo's `DESIGN.md` lists the rest. Use `className` to place a shared
-  component, not to restyle it.
+  component and fit it into its frame. Color, type size, height and states belong
+  to the component. `ICON_NAMES` from `icon` lists the icons; an unknown name
+  draws `Zap`.
 - `EmptyState` ships as `npx shadcn add ./vendor/omnyo-ui/empty-state.json`. The other old Omnyo
   extras (`PageBody`, `Spinner`) are gone — write your own (each is a few
   lines; see `plugins/github/components/` for reference implementations).

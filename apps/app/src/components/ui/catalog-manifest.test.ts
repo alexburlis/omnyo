@@ -2,7 +2,11 @@ import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { CATALOG, CATALOG_EXCLUSIONS } from "../../../.ladle/catalog/manifest";
+import {
+  CATALOG,
+  CATALOG_EXCLUSIONS,
+  importsFor,
+} from "../../../.ladle/catalog/manifest";
 
 const uiRoot = dirname(fileURLToPath(import.meta.url));
 
@@ -23,11 +27,16 @@ const registryModules = readJson<{ uiItems: string[] }>(
   "plugin-registry/registry.json",
 ).uiItems;
 
-/** What a plugin can import: the listed modules and everything they pull in. */
-const pluginModules = new Set(
-  readdirSync(join(packagesRoot, "plugin-registry/r")).map((name) =>
-    name.replace(/\.json$/, ""),
-  ),
+/** Every path a plugin can import once it has installed the registry. */
+const pluginImports = new Set(
+  readdirSync(join(packagesRoot, "plugin-registry/r"))
+    .flatMap(
+      (name) =>
+        readJson<{ files?: { path: string; target?: string }[] }>(
+          `plugin-registry/r/${name}`,
+        ).files ?? [],
+    )
+    .map(({ path, target }) => `@/${(target ?? path).replace(/\.tsx?$/, "")}`),
 );
 
 function kebab(name: string): string {
@@ -105,29 +114,28 @@ describe("component catalog", () => {
   });
 
   it("keeps examples to imports that the app and a plugin both have", () => {
-    const shared = new Set(
-      appModules.filter((module) =>
-        pluginModules.has(module.slice(module.lastIndexOf("/") + 1)),
-      ),
-    );
-
     const examplesRoot = join(catalogRoot, "examples");
 
-    expect(
-      readdirSync(examplesRoot).flatMap((name) =>
-        Array.from(
-          readFileSync(join(examplesRoot, name), "utf8").matchAll(
-            /from "([^"]+)"/g,
-          ),
-          (match) => match[1] ?? "",
-        )
-          .filter(
-            (specifier) =>
-              specifier !== "react" &&
-              !shared.has(specifier.replace("@omnyo/shared-ui/", "")),
-          )
-          .map((specifier) => `${name}: ${specifier}`),
-      ),
-    ).toEqual([]);
+    const importsOf = (source: string) =>
+      Array.from(
+        source.matchAll(/from "([^"]+)"/g),
+        (match) => match[1] ?? "",
+      ).filter((specifier) => specifier !== "react");
+
+    const missing = readdirSync(examplesRoot).flatMap((name) => {
+      const source = readFileSync(join(examplesRoot, name), "utf8");
+
+      return [
+        ...importsOf(source).filter(
+          (specifier) =>
+            !appModules.includes(specifier.replace("@omnyo/shared-ui/", "")),
+        ),
+        ...importsOf(importsFor(source, "plugin")).filter(
+          (specifier) => !pluginImports.has(specifier),
+        ),
+      ].map((specifier) => `${name}: ${specifier}`);
+    });
+
+    expect(missing).toEqual([]);
   });
 });

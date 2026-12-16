@@ -47,14 +47,14 @@ These are open questions or larger changes, so they were left alone.
 
 ## Foundations
 
-| Role           | Use                        | Still off it                                                                                                                                                       |
-| -------------- | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Focus          | `focus-ring`               | 126 hand-written `ring-*` lines in `apps/app`. Plugins have more.                                                                                                  |
-| Text size      | `text-caption`, `text-2xs` | 49 uses of `text-[11px]` and 21 of `text-[10px]`. They ignore the larger phone sizes.                                                                              |
-| Motion         | `motion`                   | 99 plugin styles repeat a token's value as a fallback, and some of those values are wrong.                                                                         |
-| Borders        | `border-border-hairline`   | 36 uses of `border-border/N`.                                                                                                                                      |
-| Control height | `coarse-pointer-sizing`    | The 28 px and 36 px pair is written five ways. `Input` is 40 px on phones and `Button` is 36 px.                                                                   |
-| Touch targets  | No token yet               | Sizes of 32, 36, 40 and 44 px.                                                                                                                                     |
-| Layers         | No token yet               | Shared overlays use `z-50`. App overlays use 60 to 100. Only the app has `APP_OVERLAY_LAYER`.                                                                      |
-| Status fills   | No token yet               | Warning and success have no surface token, so `Notice` and `Alert` use different fills.                                                                            |
-| Unused         | Remove                     | `--shadow-2xl`, `--shadow-x`, `--shadow-y`, `--shadow-blur`, `--shadow-spread`, `--shadow-opacity`, `--material-drawer-*`, `--brand-discord` and `--text-numeral`. |
+| Role           | Use                        | Still off it                                                                                     |
+| -------------- | -------------------------- | ------------------------------------------------------------------------------------------------ |
+| Focus          | `focus-ring`               | 126 hand-written `ring-*` lines in `apps/app`. Plugins have more.                                |
+| Text size      | `text-caption`, `text-2xs` | 49 uses of `text-[11px]` and 21 of `text-[10px]`. They ignore the larger phone sizes.            |
+| Motion         | `motion`                   | 99 plugin styles repeat a token's value as a fallback, and some of those values are wrong.       |
+| Borders        | `border-border-hairline`   | 36 uses of `border-border/N`.                                                                    |
+| Control height | `coarse-pointer-sizing`    | The 28 px and 36 px pair is written five ways. `Input` is 40 px on phones and `Button` is 36 px. |
+| Touch targets  | No token yet               | Sizes of 32, 36, 40 and 44 px.                                                                   |
+| Layers         | No token yet               | Shared overlays use `z-50`. App overlays use 60 to 100. Only the app has `APP_OVERLAY_LAYER`.    |
+| Status fills   | No token yet               | Warning and success have no surface token, so `Notice` and `Alert` use different fills.          |
+| Unused         | Remove                     | `--shadow-2xl`, `--brand-discord` (also in the mobile app’s `global.css`) and `--text-numeral`.  |

@@ -139,8 +139,7 @@ export function Overview() {
         <p className="max-w-2xl text-sm text-muted-foreground">
           A failed chip always shows the warning glyph in place of the
           thumbnail, and a screen reader hears its message. While uploading, the
-          thumbnail fades and a thin bar runs along the bottom edge. The remove
-          button looks the same, but a screen reader hears Cancel upload.
+          thumbnail fades and a thin bar runs along the bottom edge.
         </p>
       </Section>
       <Section

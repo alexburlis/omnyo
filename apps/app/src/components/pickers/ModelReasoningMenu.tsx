@@ -24,7 +24,7 @@ const OPTION_ROW_CLASS_NAME =
 
 const CHOICE_ITEM_CLASS_NAME = cn(
   "h-6 min-w-0 shrink-0 whitespace-nowrap rounded-md px-2 text-xs font-normal text-muted-foreground shadow-none hover:bg-transparent hover:text-foreground data-[state=on]:bg-state-active data-[state=on]:text-foreground data-[state=on]:shadow-xs data-[state=on]:hover:bg-state-active",
-  "max-md:pointer-coarse:h-9 max-md:pointer-coarse:text-sm",
+  "max-md:pointer-coarse:h-9 max-md:pointer-coarse:min-w-0 max-md:pointer-coarse:text-sm",
   LIST_HOVER_TRANSITION,
 );
 

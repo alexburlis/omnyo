@@ -11,7 +11,7 @@ const VARIANT_CLASS = {
 /**
  * A keyboard hint. Screen readers get shortcuts from `aria-keyshortcuts` on
  * the control, so the hint is hidden from them unless `aria-hidden` is false.
- * Touch screens have no keyboard, so it is hidden there too.
+ * A phone has no keyboard, so it is hidden there too.
  */
 export function Kbd({
   variant = "keycap",
@@ -25,7 +25,7 @@ export function Kbd({
       aria-hidden="true"
       data-slot="kbd"
       className={cn(
-        "pointer-events-none inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-sm px-1 font-sans text-xs leading-none font-normal whitespace-nowrap text-subtle-foreground tabular-nums pointer-coarse:hidden",
+        "pointer-events-none inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-sm px-1 font-sans text-xs leading-none font-normal whitespace-nowrap text-subtle-foreground tabular-nums max-md:pointer-coarse:hidden",
         VARIANT_CLASS[variant],
         className,
       )}

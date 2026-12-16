@@ -210,9 +210,10 @@ export function Overview() {
           ]}
         />
         <p className="max-w-2xl text-sm text-muted-foreground">
-          The app passes its own clipboard function, which writes through the
-          desktop shell when there is one. Outside the app, use
-          navigator.clipboard.writeText, as the example does.
+          In the app, pass copyToClipboard from @/lib/clipboard. In a plugin,
+          pass experimental_copyToClipboard from the plugin SDK. Both write
+          through the desktop shell when there is one. The example uses the
+          browser’s own clipboard so that it runs anywhere.
         </p>
       </Section>
       <Section title="Keyboard">

@@ -77,7 +77,7 @@ export function Overview() {
       </Section>
       <Section
         title="Sizes"
-        note="A touch screen wider than a phone gets the floating menu with taller rows. Shortcut text is hidden on every touch screen."
+        note="A touch screen wider than a phone gets the floating menu with taller rows. The phone sheet hides shortcut text."
       >
         <Facts
           columns={["Where", "Row height"]}
