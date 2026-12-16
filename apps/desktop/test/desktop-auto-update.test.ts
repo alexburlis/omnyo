@@ -1,3 +1,7 @@
+import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { deferred } from "./fixtures/deferred.js";
+import { inspectFixtureArtifact } from "./fixtures/desktop-update-artifact.js";
 import { publicBetaUpdateFeed } from "../src/public-beta-update.js";
 import { describe, expect, it, vi } from "vitest";
 import type {
@@ -63,9 +67,9 @@ class DesktopAutoUpdaterAdapterStub implements DesktopAutoUpdaterAdapter {
     }
   }
 
-  emitUpdateDownloaded(event: UpdateDownloadedEvent): void {
+  async emitUpdateDownloaded(event: UpdateDownloadedEvent): Promise<void> {
     for (const handler of this.updateDownloadedHandlers) {
-      handler(event);
+      await handler(event);
     }
   }
 
@@ -177,18 +181,117 @@ describe("desktop auto-update scheduler integration", () => {
     updater: DesktopAutoUpdaterAdapterStub,
     messages = createLoggerMessages(),
     now = () => Date.parse(checkedAt),
+    inspectArtifact = inspectFixtureArtifact,
   ) {
     return createDesktopAutoUpdateService({
       currentVersion: "0.0.1",
       enabled: true,
       feedConfig,
       forceDevUpdateConfig: false,
+      inspectArtifact,
       logger: createLogger(messages),
       now,
       platform: "macos",
       updater,
     });
   }
+
+  it("publishes Install only after inspection, then rechecks the digest without unpacking twice", async () => {
+    const updater = new DesktopAutoUpdaterAdapterStub();
+    const result = createUpdateCheckResult("0.0.2");
+    const bytes = await readFile(__filename);
+    Object.assign(result.updateInfo.files[0]!, {
+      size: bytes.length,
+      sha512: createHash("sha512").update(bytes).digest("base64"),
+    });
+    updater.updateCheckResult = result;
+    const gate = deferred();
+
+    const inspect = vi.fn(
+      async (candidate: Parameters<typeof inspectFixtureArtifact>[0]) => {
+        await gate.promise;
+
+        return inspectFixtureArtifact(candidate);
+      },
+    );
+
+    const owner = service(updater, undefined, undefined, inspect);
+    await owner.checkForUpdates();
+
+    const event = {
+      ...result.updateInfo,
+      downloadedFile: __filename,
+    };
+
+    const pending = updater.emitUpdateDownloaded(event);
+    expect(inspect).toHaveBeenCalledOnce();
+    expect(owner.getInfo()).toMatchObject({
+      updateDownloaded: false,
+      pendingVersion: null,
+    });
+    expect(() => owner.getDownloadedCandidate()).toThrow();
+    await updater.emitUpdateDownloaded(event);
+    await owner.checkForUpdates();
+    expect(updater.downloadUpdateCalls).toBe(1);
+    gate.resolve();
+    await pending;
+    expect(owner.getInfo().updateDownloaded).toBe(true);
+    const prepared = owner.getDownloadedCandidate();
+    expect(prepared.artifact.version).toBe("0.0.2");
+    await owner.checkForUpdates();
+    expect(await owner.getInstallCandidate()).toBe(prepared);
+    expect(inspect).toHaveBeenCalledOnce();
+  });
+
+  it("withdraws a prepared update if the file no longer matches at install time", async () => {
+    const updater = new DesktopAutoUpdaterAdapterStub();
+    const result = createUpdateCheckResult("0.0.2");
+    result.updateInfo.files[0]!.size = (await readFile(__filename)).length;
+    updater.updateCheckResult = result;
+    const owner = service(updater);
+    await owner.checkForUpdates();
+    await updater.emitUpdateDownloaded({
+      ...result.updateInfo,
+      downloadedFile: __filename,
+    });
+    await expect(owner.getInstallCandidate()).rejects.toThrow(/changed/);
+    expect(owner.getInfo()).toMatchObject({
+      updateDownloaded: false,
+      downloadState: "failed",
+    });
+    expect(() => owner.getDownloadedCandidate()).toThrow();
+  });
+
+  it("never promotes a failed or superseded inspection and can retry", async () => {
+    const updater = new DesktopAutoUpdaterAdapterStub();
+    updater.updateCheckResult = createUpdateCheckResult("0.0.2");
+    const gate = deferred();
+
+    const inspect = vi
+      .fn(inspectFixtureArtifact)
+      .mockRejectedValueOnce(new Error("synthetic failure"))
+      .mockImplementationOnce(async (candidate) => {
+        await gate.promise;
+
+        return inspectFixtureArtifact(candidate);
+      });
+
+    const owner = service(updater, undefined, undefined, inspect);
+    await owner.checkForUpdates();
+    await updater.emitUpdateDownloaded(createDownloadedEvent("0.0.2"));
+    expect(owner.getInfo().downloadState).toBe("failed");
+    expect(() => owner.getDownloadedCandidate()).toThrow();
+    await owner.checkForUpdates();
+    const late = updater.emitUpdateDownloaded(createDownloadedEvent("0.0.2"));
+    updater.emitError({ error: new Error("invalidated"), message: null });
+    updater.updateCheckResult = createUpdateCheckResult("0.0.3");
+    await owner.checkForUpdates();
+    await updater.emitUpdateDownloaded(createDownloadedEvent("0.0.3"));
+    gate.resolve();
+    await late;
+    expect(owner.getInfo().pendingVersion).toBe("0.0.3");
+    expect(owner.getDownloadedCandidate().artifact.version).toBe("0.0.3");
+  });
 
   it("discovers a newly published update at the next minute and stops scheduled checks", async () => {
     vi.useFakeTimers();
@@ -270,6 +373,7 @@ describe("desktop auto-update scheduler integration", () => {
       enabled: true,
       feedConfig,
       forceDevUpdateConfig: false,
+      inspectArtifact: inspectFixtureArtifact,
       logger: createLogger(createLoggerMessages()),
       platform: "windows",
       updater,
@@ -313,6 +417,7 @@ describe("desktop auto-update scheduler integration", () => {
       enabled: true,
       feedConfig: publicBetaUpdateFeed("linux", "arm64"),
       forceDevUpdateConfig: false,
+      inspectArtifact: inspectFixtureArtifact,
       logger: createLogger(createLoggerMessages()),
       platform: "linux",
       updater,
@@ -321,7 +426,7 @@ describe("desktop auto-update scheduler integration", () => {
     await owner.checkForUpdates();
     expect(updater.downloadUpdateCalls).toBe(1);
     expect(updater.autoInstallOnAppQuit).toBe(false);
-    updater.emitUpdateDownloaded({
+    await updater.emitUpdateDownloaded({
       ...updateInfo,
       downloadedFile: "/tmp/omnyo-1.0.351-arm64.AppImage",
     });
@@ -343,7 +448,7 @@ describe("desktop auto-update scheduler integration", () => {
     let time = Date.parse(checkedAt);
     const owner = service(updater, createLoggerMessages(), () => time);
     await owner.checkForUpdates();
-    updater.emitUpdateDownloaded(createDownloadedEvent("0.0.2"));
+    await updater.emitUpdateDownloaded(createDownloadedEvent("0.0.2"));
     await owner.checkForUpdates();
     time += 16 * 60 * 1000;
     await owner.checkAfterActive();
@@ -362,7 +467,7 @@ describe("desktop auto-update scheduler integration", () => {
       downloadState: "downloading",
     });
 
-    updater.emitUpdateDownloaded(createDownloadedEvent("0.0.3"));
+    await updater.emitUpdateDownloaded(createDownloadedEvent("0.0.3"));
     expect(owner.getInfo()).toMatchObject({
       latestVersion: "0.0.3",
       pendingVersion: "0.0.3",
@@ -376,7 +481,7 @@ describe("desktop auto-update scheduler integration", () => {
     updater.updateCheckResult = createUpdateCheckResult("0.0.2");
     const owner = service(updater, createLoggerMessages());
     await owner.checkForUpdates();
-    updater.emitUpdateDownloaded(createDownloadedEvent("0.0.2"));
+    await updater.emitUpdateDownloaded(createDownloadedEvent("0.0.2"));
 
     updater.updateCheckError = new Error("transient network timeout");
     await owner.checkForUpdates();
@@ -447,6 +552,7 @@ describe("desktop auto-update scheduler integration", () => {
       enabled,
       feedConfig,
       forceDevUpdateConfig: false,
+      inspectArtifact: inspectFixtureArtifact,
       logger: createLogger(messages),
       platform: "macos",
       updater,
@@ -492,6 +598,7 @@ it("pins beta at construction and stays immutable if the caller mutates its conf
     feedConfig: feed,
     appId: "dev.omnyo.beta",
     forceDevUpdateConfig: false,
+    inspectArtifact: inspectFixtureArtifact,
     logger: createLogger(createLoggerMessages()),
     platform: "macos" as const,
     updater,
@@ -574,6 +681,7 @@ it("detects untagged 1.0.283 -> 1.0.284 releases and logs up-to-date transitions
       url: "https://fixture.invalid/releases/",
     },
     forceDevUpdateConfig: false,
+    inspectArtifact: inspectFixtureArtifact,
     logger: createLogger(messages),
     platform: "macos",
     updater,
@@ -596,7 +704,7 @@ it("detects untagged 1.0.283 -> 1.0.284 releases and logs up-to-date transitions
 
   updater.updateCheckResult = next;
   await owner.checkForUpdates();
-  updater.emitUpdateDownloaded({
+  await updater.emitUpdateDownloaded({
     ...next.updateInfo,
     downloadedFile: "/tmp/omnyo-1.0.284.zip",
   });
@@ -637,6 +745,7 @@ it("ignores an unsolicited or mismatched downloaded candidate and surfaces valid
       url: "https://fixture.invalid/releases/",
     },
     forceDevUpdateConfig: false,
+    inspectArtifact: inspectFixtureArtifact,
     logger: createLogger(messages),
     platform: "macos",
     updater,
@@ -651,7 +760,7 @@ it("ignores an unsolicited or mismatched downloaded candidate and surfaces valid
     downloadedFile: "/synthetic/invalid.zip",
   };
 
-  updater.emitUpdateDownloaded(mismatchedDownloadedEvent);
+  await updater.emitUpdateDownloaded(mismatchedDownloadedEvent);
   expect(owner.getInfo().downloadState).toBe("failed");
   expect(() => owner.getDownloadedCandidate()).toThrow();
   expect(messages.errors.join(" ")).toContain("teamId");

@@ -341,7 +341,7 @@ describe("AppSidebar", () => {
   });
 
   it.each(["Later", "Dismiss notification"])(
-    "keeps the desktop install action in the sidebar after %s",
+    "keeps the chat list free of duplicate desktop actions before and after %s",
     async (dismiss) => {
       team.role = "owner";
 
@@ -365,7 +365,16 @@ describe("AppSidebar", () => {
         </>,
       );
       renderSidebarAtThread(["thr_a"]);
-      fireEvent.click(await screen.findByRole("button", { name: dismiss }));
+
+      const dismissButton = await screen.findByRole("button", {
+        name: dismiss,
+      });
+
+      expect(screen.getByRole("button", { name: "Install now" })).toBeDefined();
+      expect(
+        screen.queryByRole("button", { name: /Install now — Desktop/ }),
+      ).toBeNull();
+      fireEvent.click(dismissButton);
       await waitFor(() =>
         expect(screen.queryByText("Desktop 1.0.363 ready")).toBeNull(),
       );
@@ -374,15 +383,7 @@ describe("AppSidebar", () => {
         window.localStorage.getItem("omnyo.desktopUpdateLaterVersion"),
       ).toBe("1.0.363");
 
-      const button = screen.getByRole("button", {
-        name: "Install now — Desktop 1.0.363",
-      });
-
-      expect(button.closest('[data-testid="app-sidebar-body"]')).not.toBeNull();
-      expect(button.closest('[data-testid="thread-list"]')).toBeNull();
-      fireEvent.click(button);
-      expect(install).toHaveBeenCalledTimes(1);
-      expect(install).toHaveBeenCalledWith();
+      expect(screen.queryByRole("button", { name: /Install now/ })).toBeNull();
     },
   );
 
