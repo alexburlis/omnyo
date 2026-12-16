@@ -2620,24 +2620,25 @@ shows **Check access**, click it after enabling access.
 For [existing command-line installations](../apps/macos-worker/README.md),
 keep the current pairing. Macs that use the desktop app retain their own setup.
 
-### Reduce Spotlight indexing on a Mac
+### Keep Spotlight fast on a Mac
 
-Spotlight review is optional and separate from Full Disk Access. Desktop
-offers **Review folders** during onboarding. Paired Macs offer the same
-choice during **Finish setup**, including in Worker only mode. A newly
-installed standalone server offers it after the local worker connects. If
-nobody is signed in, the server waits for a local session. Set
-`OMNYO_MACOS_SETUP=cli` to suppress the setup dialogs.
+Spotlight setup is optional and separate from Full Disk Access. Desktop opens
+grouped exclusions (**Omnyo**, **Coding agents**, **Package & build caches**)
+directly during onboarding (`Keep Spotlight fast`). Paired and standalone Macs
+with Desktop installed open a native two-step Spotlight panel that jumps
+directly to **System Settings → Spotlight → Search Privacy** after you confirm
+folders, pairing it with a multi-folder drag tile (falling back to Finder on
+Worker-only Macs). Set `OMNYO_MACOS_SETUP=cli` to suppress setup dialogs.
 
-Only standard Omnyo folders are preselected. Check the list before continuing.
-Everything inside an excluded folder disappears from Spotlight search, including
-any worktrees or files you keep there. Agent folders and package caches are
-optional. You can skip the review without changing Spotlight.
+Only standard Omnyo folders are preselected; expand any group to pick or uncheck
+individual paths. Everything inside an excluded folder disappears from Spotlight
+search, including any worktrees or files you keep there. Agent folders and
+package caches stay unchecked unless you opt in.
 
-Open **System Settings → Spotlight → Search Privacy**. Drag the selected
-folders from Desktop or Finder into the list and click **Done**. Omnyo checks
-the result when macOS allows it to read the list. Otherwise, check the list
-yourself. To include a folder in search again, remove it from Search Privacy.
+Drop the drag tile into **Search Privacy** and click **Done**. Omnyo verifies
+live exclusions automatically when macOS allows reading the list, or lets you
+run a one-time **Check list** check without delaying setup. To include a folder
+in search again, remove it from **Search Privacy**.
 
 On macOS, Omnyo gives new thumbnail cache directories, plugin and installer
 artifact caches, and temporary skill staging directories a `.noindex` suffix.

@@ -66,6 +66,17 @@ it("starts only the paired Mac panel without desktop or server startup", async (
   expect(result.exits).toEqual([]);
 });
 
+it("starts only the native Spotlight panel without desktop or server startup", async () => {
+  const result = await boot([
+    "--omnyo-worker-spotlight",
+    "--user-data-dir=/tmp/isolated",
+    "--omnyo-spotlight-input=/tmp/isolated/input.json",
+  ]);
+
+  expect(result.ordinary).toEqual(["./macos-worker-panel.cjs"]);
+  expect(result.exits).toEqual([]);
+});
+
 it("retains the exact trust-probe argument refusal", async () => {
   await expect(boot(["--omnyo-electron-trust-probe=bad"])).rejects.toThrow(
     "Invalid internal Electron trust probe arguments",

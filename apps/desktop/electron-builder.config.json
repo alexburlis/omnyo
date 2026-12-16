@@ -50,6 +50,7 @@
     "hardenedRuntime": true,
     "extendInfo": {
       "OmnyoWorkerDragPanel": "1",
+      "OmnyoWorkerSpotlightPanel": "1",
       "NSMicrophoneUsageDescription": "Omnyo uses the microphone for voice dictation into prompts."
     },
     "icon": "build/Omnyo.icon",
