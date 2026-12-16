@@ -15,7 +15,7 @@ afterEach(() => {
   cleanup();
 });
 
-describe("surfaces that stay over the timeline do not blur their backdrop", () => {
+describe("timeline and shell backdrop materials", () => {
   it("renders the scroll-to-bottom button on an opaque fill without blur", () => {
     const view = render(
       <ScrollToBottomButton visible active onClick={() => {}} />,
@@ -66,7 +66,7 @@ describe("surfaces that stay over the timeline do not blur their backdrop", () =
     }
   });
 
-  it("keeps the shell material surfaces free of blur", () => {
+  it("limits shell filters to the raised material and compact drawer backdrop", () => {
     for (const file of [
       "app.css",
       "components/ui/theme.css",
@@ -84,22 +84,47 @@ describe("surfaces that stay over the timeline do not blur their backdrop", () =
 
       const source =
         file === "app.css"
-          ? rawSource.replace(
-              /\[data-sidebar="panel"\]\[data-vaul-drawer-direction\][^{]*\{[^}]*\}/g,
-              "",
-            )
-          : rawSource;
+          ? rawSource
+              .replace(/\/\*[\s\S]*?\*\//g, "")
+              .replace(
+                /(\[data-sidebar-mobile-backdrop\]:is\([^)]+\)|\[data-follow-up-composer-anchor\]:has\([^{]+\)::before)\s*\{([^}]*)\}/g,
+                (_rule, selector: string, declarations: string) => {
+                  const value = selector.startsWith(
+                    "[data-sidebar-mobile-backdrop]",
+                  )
+                    ? "blur(18px) saturate(160%)"
+                    : "var(--material-raised-filter)";
+
+                  return declarations.replace(
+                    /(?:-webkit-)?backdrop-filter:\s*([^;]+);/g,
+                    (_declaration, filter: string) => {
+                      expect([value, "none"]).toContain(filter);
+
+                      return "";
+                    },
+                  );
+                },
+              )
+          : file === "components/ui/app-toast.tsx"
+            ? rawSource.replace(
+                "backdrop-filter-(--material-raised-filter)",
+                "",
+              )
+            : rawSource;
 
       expect(source, file).not.toMatch(/backdrop-(?:blur|filter)/);
     }
   });
 
-  it("renders toasts on the opaque popover material", () => {
+  it("renders toasts with the theme's raised surface and transparency controls", () => {
     const view = render(<AppToastContent title="Saved" tone="success" />);
 
     const surface = view.container.querySelector("[data-app-toast-surface]");
 
-    expect(surface?.className).toContain("bg-popover");
+    expect(surface?.className).toContain("bg-(--material-raised)");
+    expect(surface?.className).toContain(
+      "backdrop-filter-(--material-raised-filter)",
+    );
     expect(surface?.className).toContain("shadow-(--material-shadow-float)");
   });
 });

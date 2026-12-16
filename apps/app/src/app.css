@@ -1482,8 +1482,8 @@ html[data-window-vibrancy]
     animation:
       omnyo-composer-glow-in var(--motion-duration-slow) var(--motion-ease-out)
         backwards,
-      omnyo-composer-glow-pulse 3.2s ease-in-out var(--motion-duration-slow)
-        infinite;
+      omnyo-composer-glow-pulse 3.2s var(--motion-ease-in-out)
+        var(--motion-duration-slow) infinite;
   }
 }
 

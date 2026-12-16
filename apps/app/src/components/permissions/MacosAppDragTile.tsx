@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { MacosDragHandle } from "./MacosDragHandle";
 import { Button } from "@omnyo/shared-ui/button";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 
@@ -15,29 +15,6 @@ export function MacosAppDragTile({
   onRevealInFinder,
   className,
 }: MacosAppDragTileProps) {
-  const [dragPulse, setDragPulse] = useState(false);
-  const pulseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  useEffect(() => {
-    return () => {
-      if (pulseTimerRef.current !== null) {
-        clearTimeout(pulseTimerRef.current);
-      }
-    };
-  }, []);
-
-  const triggerDragPulse = () => {
-    setDragPulse(true);
-
-    if (pulseTimerRef.current !== null) {
-      clearTimeout(pulseTimerRef.current);
-    }
-
-    pulseTimerRef.current = setTimeout(() => {
-      setDragPulse(false);
-    }, 350);
-  };
-
   return (
     <div
       className={cn(
@@ -66,20 +43,10 @@ export function MacosAppDragTile({
         ) : null}
       </div>
 
-      <div
-        draggable
-        role="img"
-        data-testid="macos-app-drag-tile"
-        aria-label={`Drag Omnyo into ${targetLabel}`}
-        onDragStart={(event) => {
-          event.preventDefault();
-          triggerDragPulse();
-          onStartDrag();
-        }}
-        className={cn(
-          "flex h-13 w-48 shrink-0 cursor-grab select-none items-center gap-2.5 rounded-lg border border-primary/40 bg-primary/8 px-3 transition active:scale-[0.985] active:cursor-grabbing hover:bg-primary/14",
-          dragPulse && "scale-[0.985] bg-primary/18",
-        )}
+      <MacosDragHandle
+        testId="macos-app-drag-tile"
+        label={`Drag Omnyo into ${targetLabel}`}
+        onStartDrag={onStartDrag}
       >
         <img
           src="/icon-192.png"
@@ -97,39 +64,7 @@ export function MacosAppDragTile({
             Drag this app
           </div>
         </div>
-        <svg
-          width="10"
-          height="14"
-          viewBox="0 0 10 14"
-          aria-hidden="true"
-          className="shrink-0 stroke-muted-foreground/70"
-        >
-          <line
-            x1="1"
-            y1="2"
-            x2="9"
-            y2="2"
-            strokeWidth="1.5"
-            strokeLinecap="round"
-          />
-          <line
-            x1="1"
-            y1="7"
-            x2="9"
-            y2="7"
-            strokeWidth="1.5"
-            strokeLinecap="round"
-          />
-          <line
-            x1="1"
-            y1="12"
-            x2="9"
-            y2="12"
-            strokeWidth="1.5"
-            strokeLinecap="round"
-          />
-        </svg>
-      </div>
+      </MacosDragHandle>
     </div>
   );
 }

@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useState, type Key } from "react";
 export const PANEL_COLLAPSE_INSTANT_ATTRIBUTE = "data-panel-collapse-instant";
 
 export const PANEL_COLLAPSE_TRANSITION_CLASS =
-  "duration-[var(--motion-duration-panel)] ease-smooth motion-reduce:transition-none [[data-panel-collapse-instant]_&]:duration-0";
+  "duration-[var(--motion-duration-panel)] ease-smooth motion-reduce:transition-none [[data-panel-collapse-instant]_&]:[transition-duration:0ms]";
 
 export const PANEL_SLIDE_OPEN_CLASS =
   "visible translate-x-0 starting:translate-x-full [transition:translate_var(--motion-duration-panel)_var(--motion-ease-smooth),visibility_0s_linear_0s] motion-reduce:transition-none [[data-panel-collapse-instant]_&]:[transition-duration:0ms] [data-panel-collapse-instant]&:[transition-duration:0ms]";
