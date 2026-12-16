@@ -1,12 +1,17 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { observeThreadFrame } from "./navigation.mjs";
+import {
+  installActionVisibility,
+  observeThreadFrame,
+  threadReady,
+} from "./visibility.mjs";
 import { observeSendFrame } from "./plugins.mjs";
 import { EventEmitter } from "node:events";
 import {
   confirmRemoval,
   createFixtureNavigation,
   groups,
+  installActionTiming,
   summarize,
   trackFixtureResponses,
 } from "./run.mjs";
@@ -207,69 +212,6 @@ test("rejects incomplete or duplicated action data", () => {
   }
 });
 
-test("send frame requires one visible exact message, one Stop and the cleared editor together", () => {
-  const text = "Inspect fixture 4";
-  const message = { textContent: text, children: [] };
-  const stop = {};
-  const editor = { textContent: "" };
-  const status = { confirmed: true };
-
-  const check = ({
-    messages = [message],
-    buttons = [stop],
-    draft = editor,
-    hidden,
-  } = {}) => {
-    const shell = {
-      querySelector: (selector) => {
-        assert.equal(selector, '[contenteditable="true"]');
-
-        return draft;
-      },
-      querySelectorAll: (selector) => {
-        if (
-          selector ===
-          '[data-promptbox-submit-group] button[aria-label="Stop run"]'
-        )
-          return buttons;
-        assert.equal(selector, "[data-message-column] *");
-
-        return messages;
-      },
-    };
-
-    return observeSendFrame(text, {
-      document: {
-        querySelector: (selector) => {
-          assert.equal(selector, '[data-testid="app-layout-content-shell"]');
-
-          return shell;
-        },
-      },
-      actionVisible: (node) => node !== hidden,
-      confirmActionFrame: () => status,
-    });
-  };
-
-  for (const missing of [
-    { messages: [] },
-    { buttons: [] },
-    { draft: null },
-    { messages: [message, message] },
-    { buttons: [stop, stop] },
-    { messages: [{ ...message, textContent: text + "0" }] },
-    { draft: { textContent: " " } },
-    { hidden: message },
-    { hidden: stop },
-  ])
-    assert.equal(check(missing), null);
-
-  assert.equal(
-    check({ messages: [{ ...message, children: [message] }, message] }),
-    status,
-  );
-});
-
 test("dismissal waits for removal even if a closing node is already invisible", () => {
   const selector = '[data-testid="thread-composer-meta"]';
   let current = { hidden: true };
@@ -282,7 +224,7 @@ test("dismissal waits for removal even if a closing node is already invisible", 
         return current;
       },
     },
-    confirmActionFrame: () => "confirmed",
+    confirmActionFrame: (ready) => (ready() ? "confirmed" : null),
   };
 
   assert.equal(confirmRemoval(selector, page), null);
@@ -290,46 +232,280 @@ test("dismissal waits for removal even if a closing node is already invisible", 
   assert.equal(confirmRemoval(selector, page), "confirmed");
 });
 
-test("opening a chat requires the exact route, readable answer and editor in the same frame", () => {
-  const input = { threadPath: "/threads/a", answerText: "last answer" };
-  const editor = {};
-  const answer = {};
+function rect(left, top, right, bottom) {
+  return {
+    left,
+    top,
+    right,
+    bottom,
+    width: right - left,
+    height: bottom - top,
+  };
+}
 
-  const observe = ({
-    path = input.threadPath,
-    text = input.answerText,
-    hidden,
-    editors = [editor],
-  } = {}) => {
-    const node = { textContent: text, parentElement: answer };
-    const nodes = [node];
+function element(box, parentElement, style = {}) {
+  const node = {
+    isConnected: true,
+    parentElement,
+    style: {
+      display: "block",
+      opacity: 1,
+      overflowX: "visible",
+      overflowY: "visible",
+      ...style,
+    },
+    clientLeft: 0,
+    clientTop: 0,
+    clientWidth: box.width,
+    clientHeight: box.height,
+    getBoundingClientRect: () => box,
+    contains(candidate) {
+      for (
+        let ancestor = candidate;
+        ancestor;
+        ancestor = ancestor.parentElement
+      ) {
+        if (ancestor === this) return true;
+      }
 
-    const page = {
-      location: { pathname: path },
-      NodeFilter: { SHOW_TEXT: 4 },
-      document: {
-        querySelector: () => ({
-          textContent: text,
-          querySelectorAll: () => editors,
-        }),
-        createTreeWalker: () => ({ nextNode: () => nodes.shift() }),
-      },
-      actionVisible: (element) => element !== hidden,
-      confirmActionFrame: () => "confirmed",
-    };
+      return false;
+    },
+    checkVisibility(options) {
+      assert.deepEqual(options, {
+        opacityProperty: true,
+        visibilityProperty: true,
+      });
 
-    return observeThreadFrame(input, page);
+      for (let ancestor = this; ancestor; ancestor = ancestor.parentElement) {
+        if (
+          ancestor.style.opacity === 0 ||
+          ancestor.style.visibility === "hidden"
+        )
+          return false;
+      }
+
+      return true;
+    },
   };
 
+  return node;
+}
+
+const input = { threadPath: "/threads/a", answerText: "last answer" };
+
+function threadFixture({
+  path = input.threadPath,
+  text = input.answerText,
+  glyphs = [rect(30, 250, 130, 270)],
+  editorBox = rect(30, 330, 470, 370),
+  footerStyle,
+  messageStyle,
+  viewportStyle,
+  draft = "",
+  stopCount = 1,
+  messageCount = 1,
+  inactive = false,
+  unrelatedEditor = false,
+  overlay,
+} = {}) {
+  const root = element(rect(0, 0, 500, 400));
+
+  const viewport = element(rect(10, 40, 490, 400), root, {
+    overflowX: "hidden",
+    overflowY: "auto",
+    ...viewportStyle,
+  });
+
+  viewport.scrollHeight = 1200;
+  viewport.scrollTop = 840;
+  const footer = element(rect(10, 320, 490, 400), viewport, footerStyle);
+  const editor = element(editorBox, footer);
+  const stop = element(rect(440, 373, 470, 399), footer);
+  editor.textContent = draft;
+  footer.querySelector = () => (unrelatedEditor ? null : editor);
+  footer.querySelectorAll = () => Array(stopCount).fill(stop);
+
+  const column = element(rect(15, 60, 485, 900), viewport, messageStyle);
+  column.textContent = text;
+  column.closest = () => viewport;
+  const message = { textContent: text, parentElement: column };
+  const overlayElement = overlay ? element(overlay, root) : null;
+
+  const covers = (box, x, y) =>
+    box && box.left <= x && box.right >= x && box.top <= y && box.bottom >= y;
+
+  viewport.closest = () => (inactive ? viewport : null);
+  viewport.querySelector = () => footer;
+  viewport.querySelectorAll = () => [column];
+
+  const shell = {
+    querySelectorAll: (selector) =>
+      selector === '[contenteditable="true"]' ? [editor] : [viewport],
+  };
+
+  const page = {
+    location: { pathname: path },
+    NodeFilter: { SHOW_TEXT: 4 },
+    document: {
+      documentElement: root,
+      querySelector: () => shell,
+      elementFromPoint(x, y) {
+        if (covers(overlay, x, y)) return overlayElement;
+
+        if (covers(editorBox, x, y)) return editor;
+
+        return column;
+      },
+      createTreeWalker: () => {
+        const messages = Array(messageCount).fill(message);
+
+        return { nextNode: () => messages.shift() };
+      },
+      createRange: () => ({
+        selectNodeContents() {},
+        getClientRects: () => glyphs,
+      }),
+    },
+    getComputedStyle: (node) => node.style,
+    confirmActionFrame: (ready) => (ready() ? "confirmed" : null),
+    threadReady: (data) => threadReady(data, page),
+  };
+
+  installActionVisibility(page);
+
+  return { page, editor, stop, viewport };
+}
+
+test("opening a chat requires readable message text above its own visible composer", () => {
   for (const invalid of [
     { path: "/threads/b" },
     { text: "last answer preview" },
-    { hidden: editor },
-    { hidden: answer },
-    { editors: [] },
+    { glyphs: [rect(30, -40, 130, -20)] },
+    { glyphs: [rect(30, 25, 130, 45)] },
+    { glyphs: [rect(480, 250, 510, 270)] },
+    { glyphs: [rect(30, 310, 130, 330)] },
+    { glyphs: [rect(30, 330, 130, 350)] },
+    { glyphs: [rect(30, 250, 130, 270), rect(30, 320, 130, 340)] },
+    { glyphs: [] },
+    { messageStyle: { opacity: 0 } },
+    { footerStyle: { opacity: 0 } },
+    { editorBox: rect(30, 390, 470, 410) },
+    { editorBox: rect(30, 430, 470, 470) },
+    { inactive: true },
+    { unrelatedEditor: true },
+    { overlay: rect(100, 243, 145, 275) },
+    { overlay: rect(220, 320, 280, 380) },
   ]) {
-    assert.equal(observe(invalid), null);
+    assert.equal(
+      observeThreadFrame(input, threadFixture(invalid).page),
+      null,
+      JSON.stringify(invalid),
+    );
   }
 
-  assert.equal(observe(), "confirmed");
+  const { page, viewport } = threadFixture();
+  assert.equal(observeThreadFrame(input, page), "confirmed");
+  assert.equal(
+    observeThreadFrame({ ...input, latest: true }, page),
+    "confirmed",
+  );
+  viewport.scrollTop -= 5;
+  assert.equal(observeThreadFrame({ ...input, latest: true }, page), null);
+});
+
+test("send frame requires one readable exact message, a visible Stop and the cleared editor together", () => {
+  const text = "Inspect fixture 4";
+  const data = { threadPath: input.threadPath, text };
+
+  for (const invalid of [
+    { text: text + "0" },
+    { draft: " " },
+    { messageCount: 0 },
+    { messageCount: 2 },
+    { stopCount: 0 },
+    { stopCount: 2 },
+    { glyphs: [rect(30, 330, 130, 350)] },
+    { unrelatedEditor: true },
+    { editorBox: rect(30, 430, 470, 470) },
+  ]) {
+    assert.equal(
+      observeSendFrame(data, threadFixture({ text, ...invalid }).page),
+      null,
+      JSON.stringify(invalid),
+    );
+  }
+
+  const { page, stop } = threadFixture({ text });
+  assert.equal(observeSendFrame(data, page), "confirmed");
+  stop.style.opacity = 0;
+  assert.equal(observeSendFrame(data, page), null);
+});
+
+test("visible action markers must intersect the viewport and survive ancestor clipping", () => {
+  const { page, viewport } = threadFixture();
+  assert.equal(
+    page.actionVisible(element(rect(30, 30, 100, 50), viewport)),
+    true,
+  );
+  assert.equal(
+    page.actionVisible(element(rect(30, 10, 100, 30), viewport)),
+    false,
+  );
+  assert.equal(
+    page.actionVisible(element(rect(30, 410, 100, 440), viewport)),
+    false,
+  );
+  assert.equal(
+    page.actionVisible(
+      element(rect(30, 80, 100, 110), viewport, { opacity: 0 }),
+    ),
+    false,
+  );
+  assert.equal(
+    page.actionVisible(
+      element(rect(30, 80, 100, 110), viewport, { visibility: "hidden" }),
+    ),
+    false,
+  );
+});
+
+test("the confirming animation frame rechecks visibility and uses the actual browser clock", async () => {
+  const { page, editor } = threadFixture();
+  let frame;
+  let now = 100;
+  let start;
+  Object.assign(page, {
+    addEventListener(type, receive) {
+      if (type === "pointerdown") start = receive;
+    },
+    actionStart: null,
+    performance: { now: () => now },
+    requestAnimationFrame: (receive) => {
+      frame = receive;
+    },
+    setTimeout() {},
+    clearTimeout() {},
+  });
+  installActionTiming(page);
+  assert.throws(() => observeThreadFrame(input, page), /Missing browser input/);
+  start({ timeStamp: 90 });
+  now = 120;
+  const transient = observeThreadFrame(input, page);
+  editor.style.opacity = 0;
+  frame(117);
+  assert.equal(await transient, null);
+
+  editor.style.opacity = 1;
+  const stable = observeThreadFrame(input, page);
+  now = 140;
+  frame(135);
+  assert.deepEqual(await stable, { inputDelayMs: 10, readyMs: 30, ms: 50 });
+
+  const failed = observeThreadFrame(input, page);
+  page.threadReady = () => {
+    throw new Error("Cannot verify visibility");
+  };
+
+  frame(150);
+  await assert.rejects(failed, /Cannot verify visibility/u);
 });

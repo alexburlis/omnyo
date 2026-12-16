@@ -55,6 +55,8 @@ let snapshotRevision = 0;
 
 const snapshotListeners = new Set<() => void>();
 
+const chatAliasListeners = new Set<() => void>();
+
 interface NewChatWaiter {
   pendingChatId: string;
   reject: (error: Error) => void;
@@ -236,6 +238,10 @@ async function settleNewChatWaiters(
 
 async function refreshSnapshot(store: SendOutboxStore): Promise<void> {
   const revision = ++snapshotRevision;
+
+  // INVARIANT: A settled chat can leave the entry snapshot unchanged.
+  for (const listener of chatAliasListeners) listener();
+
   const entries = await store.list();
 
   await settleNewChatWaiters(store, entries);
@@ -476,6 +482,14 @@ export async function readOutboxChatAlias(
   }
 
   return ensureRuntime().store.readAlias(pendingChatId);
+}
+
+export function subscribeOutboxChatAliases(listener: () => void): () => void {
+  chatAliasListeners.add(listener);
+
+  return () => {
+    chatAliasListeners.delete(listener);
+  };
 }
 
 export async function retryOutboxEntry(submissionId: string): Promise<void> {

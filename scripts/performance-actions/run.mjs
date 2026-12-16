@@ -3,6 +3,7 @@ import { navigation } from "./navigation.mjs";
 import { chat } from "./chat.mjs";
 import { settings } from "./settings.mjs";
 import { plugins, messages } from "./plugins.mjs";
+import { installActionVisibility, threadReady } from "./visibility.mjs";
 
 export const groups = {
   navigation: 25,
@@ -17,9 +18,9 @@ const budget = 300;
 const navigationTimeout = 10000;
 
 export function confirmRemoval(selector, scope = window) {
-  if (scope.document.querySelector(selector)) return null;
-
-  return scope.confirmActionFrame();
+  return scope.confirmActionFrame(
+    () => !scope.document.querySelector(selector),
+  );
 }
 
 export function summarize(rows, samples) {
@@ -174,6 +175,61 @@ export function createFixtureNavigation(page, origin, drain) {
   };
 }
 
+export function installActionTiming(scope = window) {
+  for (const type of [
+    "pointerdown",
+    "keydown",
+    "wheel",
+    "beforeinput",
+    "input",
+    "change",
+  ]) {
+    scope.addEventListener(
+      type,
+      (event) => {
+        if (scope.actionStart === null) {
+          scope.actionStart = event.timeStamp;
+          scope.inputDelayMs = scope.performance.now() - event.timeStamp;
+        }
+      },
+      { capture: true, passive: true },
+    );
+  }
+
+  scope.confirmActionFrame = (ready = () => true) => {
+    if (!ready()) return null;
+    const { actionStart, inputDelayMs } = scope;
+
+    if (!Number.isFinite(actionStart)) throw new Error("Missing browser input");
+    const readyMs = scope.performance.now() - actionStart;
+
+    return new Promise((resolve, reject) => {
+      const timer = scope.setTimeout(
+        () => reject(new Error("Confirmation frame timed out")),
+        5000,
+      );
+
+      scope.requestAnimationFrame(() => {
+        scope.clearTimeout(timer);
+
+        try {
+          resolve(
+            ready()
+              ? {
+                  inputDelayMs,
+                  readyMs,
+                  ms: scope.performance.now() - actionStart,
+                }
+              : null,
+          );
+        } catch (error) {
+          reject(error);
+        }
+      });
+    });
+  };
+}
+
 /** Time browser input through the first frame confirming the new state. Driver setup is excluded. */
 export async function runActions({ page, thread, inert, samples, host }) {
   const { origin, hostname } = new URL(thread);
@@ -209,59 +265,10 @@ export async function runActions({ page, thread, inert, samples, host }) {
     )
       errors.push("Request failed " + url.pathname);
   });
-  await page.addInitScript(() => {
-    for (const type of [
-      "pointerdown",
-      "keydown",
-      "wheel",
-      "beforeinput",
-      "input",
-      "change",
-    ]) {
-      window.addEventListener(
-        type,
-        (event) => {
-          if (window.actionStart === null) {
-            window.actionStart = event.timeStamp;
-            window.inputDelayMs = performance.now() - event.timeStamp;
-          }
-        },
-        { capture: true, passive: true },
-      );
-    }
-
-    window.actionVisible = (node) => {
-      if (
-        !node?.isConnected ||
-        !node.checkVisibility({ visibilityProperty: true })
-      )
-        return false;
-      const rect = node.getBoundingClientRect();
-
-      return rect.width > 0 && rect.height > 0;
-    };
-
-    window.confirmActionFrame = () => {
-      if (!Number.isFinite(window.actionStart))
-        throw new Error("Missing browser input");
-      const readyMs = performance.now() - window.actionStart;
-
-      return new Promise((resolve, reject) => {
-        const timer = setTimeout(
-          () => reject(new Error("Confirmation frame timed out")),
-          5000,
-        );
-
-        requestAnimationFrame(() => {
-          clearTimeout(timer);
-          resolve({
-            inputDelayMs: window.inputDelayMs,
-            readyMs,
-            ms: performance.now() - window.actionStart,
-          });
-        });
-      });
-    };
+  await page.addInitScript({
+    content: `(${installActionVisibility.toString()})();
+      window.threadReady = (${threadReady.toString()});
+      (${installActionTiming.toString()})();`,
   });
   const hidden = (locator) => () => locator.isHidden();
 
@@ -282,10 +289,19 @@ export async function runActions({ page, thread, inert, samples, host }) {
       const measure = async (name, perform, expected, observeFrame) => {
         current = name;
 
-        const matches =
-          typeof expected === "function"
-            ? expected
-            : () => expected.isVisible();
+        const locator = typeof expected === "function" ? null : expected;
+        const matches = locator ? () => locator.isVisible() : expected;
+
+        const observe =
+          observeFrame ??
+          (locator
+            ? () =>
+                locator.evaluateAll((nodes) =>
+                  window.confirmActionFrame(
+                    () => nodes.length === 1 && window.actionVisible(nodes[0]),
+                  ),
+                )
+            : async () => ((await matches()) ? confirmFrame() : null));
 
         if (await matches()) throw new Error("Outcome was already present");
         await page.evaluate(() => {
@@ -296,11 +312,7 @@ export async function runActions({ page, thread, inert, samples, host }) {
         await perform();
 
         while (performance.now() - start < 5000) {
-          const timing = observeFrame
-            ? await observeFrame()
-            : (await matches())
-              ? await confirmFrame()
-              : null;
+          const timing = await observe();
 
           if (!timing) {
             await new Promise((resolve) => setTimeout(resolve, 8));

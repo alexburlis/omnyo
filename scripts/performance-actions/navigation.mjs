@@ -1,32 +1,4 @@
-export function observeThreadFrame({ threadPath, answerText }, scope = window) {
-  if (scope.location.pathname !== threadPath) return null;
-
-  const shell = scope.document.querySelector(
-    '[data-testid="app-layout-content-shell"]',
-  );
-
-  if (!shell || !shell.textContent.includes(answerText)) return null;
-
-  const editors = shell.querySelectorAll('[contenteditable="true"]');
-
-  if (!Array.from(editors).some(scope.actionVisible)) return null;
-
-  const walker = scope.document.createTreeWalker(
-    shell,
-    scope.NodeFilter.SHOW_TEXT,
-  );
-
-  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    if (
-      node.textContent === answerText &&
-      scope.actionVisible(node.parentElement)
-    ) {
-      return scope.confirmActionFrame();
-    }
-  }
-
-  return null;
-}
+import { observeThreadFrame } from "./visibility.mjs";
 
 export async function navigation({
   page,
@@ -61,6 +33,7 @@ export async function navigation({
     return hasAnswer === showAnswer && hasEditor;
   };
 
+  const target = { threadPath, answerText };
   const threadReady = routeReady(threadPath, true);
 
   const openThread = (name, trigger) =>
@@ -68,7 +41,7 @@ export async function navigation({
       name,
       () => trigger.click(),
       threadReady,
-      () => page.evaluate(observeThreadFrame, { threadPath, answerText }),
+      () => page.evaluate(observeThreadFrame, target),
     );
 
   const homeReady = routeReady("/", false);

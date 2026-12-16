@@ -1,3 +1,5 @@
+import { observeThreadFrame } from "./visibility.mjs";
+
 export async function chat({
   page,
   thread,
@@ -12,10 +14,10 @@ export async function chat({
   await go(thread);
   const shell = page.getByTestId("app-layout-content-shell");
 
-  const answer = shell.getByText(
-    "Performance answer 39. This synthetic completed message is readable.",
-    { exact: true },
-  );
+  const answerText =
+    "Performance answer 39. This synthetic completed message is readable.";
+
+  const answer = shell.getByText(answerText, { exact: true });
 
   const editor = page.locator('[contenteditable="true"]').first();
   const button = (name) => page.getByRole("button", { name, exact: true });
@@ -65,35 +67,38 @@ export async function chat({
     () => page.mouse.wheel(0, -1200),
     async () => (await gap()) > 100 && (await jump.isVisible()),
     () =>
-      viewport.evaluate((node) => {
-        if (node.scrollHeight - node.clientHeight - node.scrollTop <= 100)
-          return null;
-        const shell = node.closest('[data-testid="app-layout-content-shell"]');
+      viewport.evaluate((node) =>
+        window.confirmActionFrame(() => {
+          if (node.scrollHeight - node.clientHeight - node.scrollTop <= 100)
+            return false;
 
-        const buttons = shell?.querySelectorAll(
-          'button[aria-label="Jump to latest"]',
-        );
+          const shell = node.closest(
+            '[data-testid="app-layout-content-shell"]',
+          );
 
-        if (buttons?.length !== 1 || !window.actionVisible(buttons[0]))
-          return null;
+          const buttons = shell?.querySelectorAll(
+            'button[aria-label="Jump to latest"]',
+          );
 
-        return window.confirmActionFrame();
-      }),
+          return buttons?.length === 1 && window.actionVisible(buttons[0]);
+        }),
+      ),
   );
-  await click(
+
+  const latest = {
+    threadPath: new URL(thread).pathname,
+    answerText,
+    latest: true,
+  };
+
+  await measure(
     "Jump to latest answer",
-    jump,
+    () => jump.click(),
     async () =>
       (await gap()) <= 4 &&
-      (await answer.evaluate((node) => {
-        const area = node
-          .closest("[data-page-scroll-viewport]")
-          .getBoundingClientRect();
-
-        const rect = node.getBoundingClientRect();
-
-        return rect.top >= area.top && rect.bottom <= area.bottom;
-      })),
+      (await answer.isVisible()) &&
+      (await editor.isVisible()),
+    () => page.evaluate(observeThreadFrame, latest),
   );
 
   const options = page.getByRole("menu", { name: "Message actions" });

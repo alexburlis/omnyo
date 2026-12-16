@@ -111,14 +111,19 @@ async function hashFiles(directory) {
 }
 
 async function binding() {
-  const sourceFiles = git(
-    "ls-files",
-    "-z",
+  const sourceDirectories = [
     "apps",
     "packages",
     "plugins",
+    "standalone-plugins/chat-topics",
     "tests",
     "scripts",
+  ];
+
+  const sourceFiles = git(
+    "ls-files",
+    "-z",
+    ...sourceDirectories,
     "pnpm-lock.yaml",
     "turbo.json",
     "package.json",
@@ -133,11 +138,7 @@ async function binding() {
     "--others",
     "--exclude-standard",
     "-z",
-    "apps",
-    "packages",
-    "plugins",
-    "tests",
-    "scripts",
+    ...sourceDirectories,
   )
     .split("\0")
     .filter(Boolean);
@@ -195,8 +196,18 @@ async function binding() {
   };
 }
 
-const parse = async (path) =>
-  scorecardSchema.parse(JSON.parse(await readFile(path, "utf8")));
+const readReport = async (path) => JSON.parse(await readFile(path, "utf8"));
+
+const parse = async (path) => scorecardSchema.parse(await readReport(path));
+
+async function parseDiagnostic(path, diagnostic) {
+  const report = await readReport(path);
+
+  if (report?.diagnostic !== diagnostic || !Array.isArray(report.errors))
+    throw new Error("Missing diagnostic result");
+
+  return report;
+}
 
 const compareReports = async (baseline, candidate) => {
   const issues = compare(
@@ -346,34 +357,50 @@ if (command === "prepare") {
     },
   );
 
-  const after = await binding();
+  const after = await binding().catch((error) => {
+    process.stderr.write(
+      `Could not read the final performance binding: ${error.message}\n`,
+    );
 
-  if (
+    return null;
+  });
+
+  let invalidReason;
+
+  if (!after)
+    invalidReason =
+      "Source, suite or built app could not be verified after measurement; result is invalid.";
+  else if (
     current.source.treeHash !== after.source.treeHash ||
-    current.buildHash !== after.buildHash
-  ) {
-    const invalid = await parse(output).catch(() => null);
+    current.buildHash !== after.buildHash ||
+    current.suiteHash !== after.suiteHash
+  )
+    invalidReason =
+      "Source, suite or built app changed during measurement; result is invalid.";
+
+  if (invalidReason) {
+    process.stderr.write(invalidReason + "\n");
+
+    const invalid = await (
+      diagnostic ? parseDiagnostic(output, diagnostic) : parse(output)
+    ).catch(() => null);
 
     if (invalid) {
-      invalid.errors.push(
-        "Source or built app changed during measurement; this result is invalid for baselines",
-      );
+      invalid.errors.push(invalidReason);
       await writeFile(output, JSON.stringify(invalid, null, 2) + "\n");
-      await writeFile(output.replace(/\.json$/u, ".md"), markdown(invalid));
+
+      if (!diagnostic) {
+        const summary = markdown(invalid);
+        await writeFile(output.replace(/\.json$/u, ".md"), summary);
+
+        if (!status) process.stdout.write(summary);
+      }
     }
 
-    process.stderr.write(
-      "Source or built app changed during measurement; result cannot be used as a baseline.\n",
-    );
-    process.exitCode = 1;
-  }
-
-  if (status) process.exitCode = status;
+    process.exitCode = status || 1;
+  } else if (status) process.exitCode = status;
   else if (diagnostic) {
-    const report = JSON.parse(await readFile(output, "utf8"));
-
-    if (report.diagnostic !== diagnostic)
-      throw new Error("Missing diagnostic result");
+    const report = await parseDiagnostic(output, diagnostic);
 
     if (diagnostic === "user-actions") {
       if (

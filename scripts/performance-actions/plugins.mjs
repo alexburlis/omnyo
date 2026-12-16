@@ -31,6 +31,11 @@ export async function plugins({ page, home, go, click, measure, fill }) {
       nodes.map((node) => node.getAttribute("aria-label")),
     );
 
+  const visibleCard = (locator) =>
+    locator.evaluateAll((nodes) =>
+      nodes.some((node) => window.actionVisible(node)),
+    );
+
   const all = shelf.nth(14);
   const ordered = async () => labels(shelf.locator(cards));
 
@@ -39,7 +44,12 @@ export async function plugins({ page, home, go, click, measure, fill }) {
     .and(page.locator(":not([data-plugin-shelf] *)"));
 
   const shows = async (expected) => {
-    if (!expected.length || !(await flat.first().isVisible())) return false;
+    if (
+      !expected.length ||
+      !(await flat.first().isVisible()) ||
+      !(await visibleCard(flat))
+    )
+      return false;
     const visible = await labels(flat);
 
     return expected
@@ -60,13 +70,15 @@ export async function plugins({ page, home, go, click, measure, fill }) {
   await all.locator(cards).last().waitFor();
 
   const complete = async () => {
-    const [visible, count, names] = await Promise.all([
+    const [lastInLayout, visible, count, names] = await Promise.all([
       all.locator(cards).last().isVisible(),
+      visibleCard(shelf.locator(cards)),
       shelf.count(),
       ordered(),
     ]);
 
     return (
+      lastInLayout &&
       visible &&
       count === 15 &&
       names.length === 58 &&
@@ -176,31 +188,19 @@ export async function plugins({ page, home, go, click, measure, fill }) {
   await click("Open full Plugins catalog", link("Browse plugins"), complete);
 }
 
-export function observeSendFrame(text, scope = window) {
-  const shell = scope.document.querySelector(
-    '[data-testid="app-layout-content-shell"]',
-  );
+export function observeSendFrame({ threadPath, text }, scope = window) {
+  return scope.confirmActionFrame(() => {
+    if (scope.location.pathname !== threadPath) return false;
+    const match = scope.findActionThread(text);
 
-  if (!shell) return null;
-  const editor = shell.querySelector('[contenteditable="true"]');
+    if (match?.editor.textContent !== "") return false;
 
-  if (editor?.textContent !== "") return null;
+    const stops = match.footer.querySelectorAll(
+      '[data-promptbox-submit-group] button[aria-label="Stop run"]',
+    );
 
-  const stops = shell.querySelectorAll(
-    '[data-promptbox-submit-group] button[aria-label="Stop run"]',
-  );
-
-  if (stops.length !== 1 || !scope.actionVisible(stops[0])) return null;
-
-  const exact = (node) => node.textContent.trim() === text;
-
-  const matches = Array.from(
-    shell.querySelectorAll("[data-message-column] *"),
-  ).filter((node) => exact(node) && !Array.from(node.children).some(exact));
-
-  return matches.length === 1 && scope.actionVisible(matches[0])
-    ? scope.confirmActionFrame()
-    : null;
+    return stops.length === 1 && scope.actionVisible(stops[0], { fully: true });
+  });
 }
 
 export async function messages({
@@ -236,7 +236,8 @@ export async function messages({
     .locator("[data-promptbox-submit-group]")
     .getByRole("button", { name: "Stop run", exact: true });
 
-  const id = new URL(inert).pathname.split("/").pop();
+  const threadPath = new URL(inert).pathname;
+  const id = threadPath.split("/").pop();
 
   const message = shell
     .locator("[data-message-column]")
@@ -265,7 +266,10 @@ export async function messages({
 
       return visible && draftText === "" && running;
     },
-    () => (dispatched() ? page.evaluate(observeSendFrame, text) : null),
+    () =>
+      dispatched()
+        ? page.evaluate(observeSendFrame, { threadPath, text })
+        : null,
   );
   const stopped = () => host.stops.slice(stops).includes(id);
 
