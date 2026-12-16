@@ -20,7 +20,7 @@ App code imports from `@omnyo/shared-ui/<name>`. Plugins import from
 | Segmented controls       | `segmented-control`                        | Workdesk, Canvas, Glance, Automations, State Machines and the Tasks top bar.                                                                                                                                              |
 | Option cards             | `option-display`, `question-form`          | `DecisionView` copies the card twice. `MachineSettingsView` has a third version that ignores the arrow keys.                                                                                                              |
 | Attachments              | `attachment-chip`                          | `promptbox/AttachmentPreview` (open in #180), `ConversationAttachments` and the Tasks detail view.                                                                                                                        |
-| Navigation strip         | `nav-strip`                                | `AppNavRail` and `RailButton`. #178 replaces both, so move them after it lands.                                                                                                                                           |
+| Navigation strip         | `nav-strip`                                | `AppNavRail` and `RailButton`. The pull request stacked on #178 moves them.                                                                                                                                               |
 | Closeable tabs           | **App only**                               | `PaneTabStrip` and `TabPill` put the close button on opposite sides.                                                                                                                                                      |
 | Cards                    | `card`                                     | About 35 hand-written surfaces, such as `MachinesSettingsSection`, `TerminalOutputBlock` and `RouteErrorBoundary`.                                                                                                        |
 | Notices                  | `notice`, `load-error`                     | `SharePopover`, `ThreadCommentsPanel`, `GitHubAppSettingsSection`, `TeamSettingsPage`, `AddPluginDialog`, `ModelPickerMatrix`, Glance, Workdesk and Sentry.                                                               |
@@ -36,16 +36,14 @@ App code imports from `@omnyo/shared-ui/<name>`. Plugins import from
 
 These are open questions or larger changes, so they were left alone.
 
-| Component                       | Gap                                                                                                                                  |
-| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| `dialog`                        | It has no height limit of its own on desktop, so a long body needs its own scroll area. A long title can run under the close button. |
-| `dropdown-menu`, `context-menu` | Rows are 24 to 27 px tall on a tablet, below a comfortable touch target. `menu-metrics.test.ts` fixes the current sizes.             |
-| `badge`, `pill`                 | Two components draw the same label. Merge them into one.                                                                             |
-| `select`                        | Its trigger is 36 px on a phone and `input` is 40 px, so a form row does not line up.                                                |
-| `notice`                        | `active` and `pending` look the same.                                                                                                |
-| `file-drop-zone`                | It takes one file at a time.                                                                                                         |
-| `prompt-stack-disclosure`       | Its card clips the focus ring of the controls at its edge.                                                                           |
-| `resource-list`                 | Its loading state shows at once instead of after the usual delay.                                                                    |
+| Component                 | Gap                                                                                                         |
+| ------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `badge`, `pill`           | Two components draw the same label. Merge them into one.                                                    |
+| `input`, `textarea`       | A read-only field looks like any other, so callers add `bg-surface-recessed text-muted-foreground` by hand. |
+| `notice`                  | `active` and `pending` draw the same as `success` and `neutral`.                                            |
+| `file-drop-zone`          | It takes one file at a time.                                                                                |
+| `prompt-stack-disclosure` | Its card clips the focus ring of the controls at its edge.                                                  |
+| `resource-list`           | Its loading state shows at once instead of after the usual delay.                                           |
 
 ## Foundations
 
@@ -56,7 +54,7 @@ These are open questions or larger changes, so they were left alone.
 | Motion         | `motion`                   | 99 plugin styles repeat a token's value as a fallback, and some of those values are wrong.                                                                         |
 | Borders        | `border-border-hairline`   | 36 uses of `border-border/N`.                                                                                                                                      |
 | Control height | `coarse-pointer-sizing`    | The 28 px and 36 px pair is written five ways. `Input` is 40 px on phones and `Button` is 36 px.                                                                   |
-| Touch targets  | No token yet               | Sizes of 32, 36, 40 and 44 px. `menu-metrics.test.ts` fixes menu rows at 32 px.                                                                                    |
+| Touch targets  | No token yet               | Sizes of 32, 36, 40 and 44 px.                                                                                                                                     |
 | Layers         | No token yet               | Shared overlays use `z-50`. App overlays use 60 to 100. Only the app has `APP_OVERLAY_LAYER`.                                                                      |
 | Status fills   | No token yet               | Warning and success have no surface token, so `Notice` and `Alert` use different fills.                                                                            |
 | Unused         | Remove                     | `--shadow-2xl`, `--shadow-x`, `--shadow-y`, `--shadow-blur`, `--shadow-spread`, `--shadow-opacity`, `--material-drawer-*`, `--brand-discord` and `--text-numeral`. |

@@ -139,7 +139,12 @@ export function Overview() {
         <Facts
           columns={["Size", "Mouse", "Touch", "Where"]}
           rows={[
-            ["default", "28 px", "36 px", "Forms and dialogs"],
+            [
+              "default",
+              "28 px",
+              "36 px, 40 px on a phone",
+              "Forms and dialogs",
+            ],
             ["sm", "24 px", "36 px", "Tight toolbars and side panels"],
           ]}
         />
