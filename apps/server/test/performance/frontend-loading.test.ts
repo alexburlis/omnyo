@@ -149,7 +149,13 @@ it.skipIf(!process.env.OMNYO_FRONTEND_MEASUREMENT_OUTPUT)(
       } as const;
 
       if (process.env.OMNYO_PERFORMANCE_DIAGNOSTIC === "user-actions")
-        appendStoredThreadEvent(harness.db, harness.hub, answerEvent);
+        appendStoredThreadEvent(harness.db, harness.hub, {
+          ...answerEvent,
+          data: {
+            ...answerEvent.data,
+            providerThreadId: common.providerThreadId,
+          },
+        });
       else seedEvent(harness.deps, { ...answerEvent, sequence: i * 3 + 2 });
 
       seedEvent(harness.deps, {

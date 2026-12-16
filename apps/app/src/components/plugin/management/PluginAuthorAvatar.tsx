@@ -14,35 +14,41 @@ export function PluginAuthorAvatar({
   size: "detail" | "page";
   omnyoLogo?: boolean;
 }) {
-  const githubUsername = omnyoLogo ? null : github;
+  const frame = cn(
+    "border border-border bg-muted",
+    size === "detail" ? "size-5" : "size-10",
+  );
 
-  return (
-    <Avatar
-      role="img"
-      aria-label={
-        githubUsername === null ? `${name}'s avatar` : `${name}'s GitHub avatar`
-      }
-      className={cn(
-        "border border-border bg-muted",
-        size === "detail" ? "size-5" : "size-10",
-      )}
-    >
-      {githubUsername === null ? null : (
-        <AvatarImage
-          src={`https://github.com/${githubUsername}.png?size=${size === "detail" ? 40 : 80}`}
-          alt=""
-          loading="lazy"
-          referrerPolicy="no-referrer"
-        />
-      )}
-      <AvatarFallback
-        aria-hidden
+  const text = cn(
+    "font-semibold text-subtle-foreground",
+    size === "detail" ? "text-2xs" : "text-xs",
+  );
+
+  if (omnyoLogo || github === null)
+    return (
+      <span
+        role="img"
+        aria-label={`${name}'s avatar`}
         className={cn(
-          "font-semibold text-subtle-foreground",
-          size === "detail" ? "text-2xs" : "text-xs",
+          "relative flex shrink-0 items-center justify-center overflow-hidden rounded-full",
+          frame,
+          text,
         )}
       >
         {omnyoLogo ? <OmnyoLogo className="size-4/5" /> : authorInitials(name)}
+      </span>
+    );
+
+  return (
+    <Avatar role="img" aria-label={`${name}'s GitHub avatar`} className={frame}>
+      <AvatarImage
+        src={`https://github.com/${github}.png?size=${size === "detail" ? 40 : 80}`}
+        alt=""
+        loading="lazy"
+        referrerPolicy="no-referrer"
+      />
+      <AvatarFallback aria-hidden className={text}>
+        {authorInitials(name)}
       </AvatarFallback>
     </Avatar>
   );

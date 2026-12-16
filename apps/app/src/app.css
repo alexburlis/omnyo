@@ -1759,7 +1759,7 @@ html[data-window-vibrancy]
 
 .omnyo-spotlight[data-state="closed"] {
   pointer-events: none !important;
-  animation: omnyo-spotlight-dismiss var(--motion-duration-fast)
+  animation: omnyo-spotlight-dismiss var(--motion-duration-panel)
     var(--motion-ease-standard) forwards;
 }
 
@@ -1778,7 +1778,7 @@ html[data-window-vibrancy]
 
 .omnyo-spotlight-backdrop[data-state="closed"] {
   pointer-events: none !important;
-  animation: omnyo-spotlight-fade-out var(--motion-duration-fast)
+  animation: omnyo-spotlight-fade-out var(--motion-duration-panel)
     var(--motion-ease-standard) forwards;
 }
 

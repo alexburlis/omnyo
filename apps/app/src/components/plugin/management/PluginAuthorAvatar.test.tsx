@@ -21,6 +21,15 @@ describe("PluginAuthorAvatar", () => {
     expect(screen.queryByRole("img", { name: /GitHub avatar/u })).toBeNull();
   });
 
+  it("draws initials directly without loading a remote image when GitHub is absent", () => {
+    render(
+      <PluginAuthorAvatar name="Ada Lovelace" github={null} size="page" />,
+    );
+    const mark = screen.getByRole("img", { name: "Ada Lovelace's avatar" });
+    expect(mark.textContent).toBe("AL");
+    expect(mark.querySelector("img")).toBeNull();
+  });
+
   it("uses the author's GitHub avatar for every other author", () => {
     render(<PluginAuthorAvatar name="Ada" github="ada" size="detail" />);
 
