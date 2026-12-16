@@ -36,13 +36,13 @@ const state = vi.hoisted(() => {
         state: { kind: "waiting" },
       };
 
-      entries.push(staged);
+      entries.push(structuredClone(staged));
       announce();
 
       return staged;
     },
     async list() {
-      return [...entries];
+      return structuredClone(entries);
     },
     async count() {
       return entries.length;
@@ -561,10 +561,6 @@ it("publishes a staged send once, including when IndexedDB reads back an equal c
   const { queryClient, args } = fixture();
   const snapshots = vi.fn();
 
-  const list = vi
-    .spyOn(state.store, "list")
-    .mockImplementation(async () => structuredClone(state.entries));
-
   const unsubscribe = outbox.subscribeSendOutbox(snapshots);
 
   try {
@@ -587,12 +583,12 @@ it("publishes a staged send once, including when IndexedDB reads back an equal c
       message: "Denied",
     });
     await vi.waitFor(() => expect(snapshots).toHaveBeenCalledTimes(2));
+    expect(sent[0]?.state.kind).toBe("waiting");
     expect(outbox.readSendOutboxSnapshot()[0]?.state.kind).toBe("paused");
     await state.store.discard(id);
     await vi.waitFor(() => expect(snapshots).toHaveBeenCalledTimes(3));
     expect(outbox.readSendOutboxSnapshot()).toHaveLength(0);
   } finally {
     unsubscribe();
-    list.mockRestore();
   }
 });
