@@ -2203,9 +2203,17 @@ html[data-window-vibrancy]
   --omnyo-rail-surface: transparent;
 }
 
+/* The drawer has no right edge: its hairline dissolves before the panel ends. */
 [data-sidebar="panel"][data-vaul-drawer-direction]
   [data-testid="sidebar-bottom-rail"] {
-  background-color: transparent;
+  border-top-color: transparent;
+  background: linear-gradient(
+      to right,
+      transparent,
+      var(--material-drawer-border) 12% 60%,
+      transparent
+    )
+    top / 100% 1px no-repeat border-box;
 }
 
 @media (max-width: 767px) and (pointer: coarse) {

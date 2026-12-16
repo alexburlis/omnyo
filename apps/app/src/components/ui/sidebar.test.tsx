@@ -702,7 +702,7 @@ describe("mobile sidebar glass overlay stacking", () => {
       String(APP_OVERLAY_LAYER.mobileSidebarBackdrop),
     );
     expect(backdrop.className).toContain("bg-(--material-drawer-scrim)");
-    expect(panel.className).toContain("-translate-x-full");
+    expect(panel.className).toContain("-translate-x-16");
     expect(panel.className).toContain("opacity-0");
     expect(panel.className).toContain("data-[state=open]:translate-x-0");
     expect(panel.className).toContain("data-[state=open]:opacity-100");
@@ -763,11 +763,13 @@ describe("mobile sidebar glass overlay stacking", () => {
       `translate ${SIDEBAR_MOBILE_SPRING.durationMs}ms linear(`,
     );
     expect(inset.style.scale).toBe("0.96");
+    expect(shell.messages()).toEqual([]);
+
+    settleMobileToggle();
+
     expect(shell.messages()).toEqual([
       { type: "haptic", kind: "impact-light" },
     ]);
-
-    settleMobileToggle();
 
     expect(inset.dataset.sidebarShelf).toBe("open");
     expect(inset.style.scale).toBe("");
@@ -789,12 +791,13 @@ describe("mobile sidebar glass overlay stacking", () => {
     );
     expect(veil instanceof HTMLElement ? veil.style.opacity : null).toBe("0");
     expect(inset.style.scale).toBe("1");
+
+    settleMobileToggle();
+
     expect(shell.messages()).toEqual([
       { type: "haptic", kind: "impact-light" },
       { type: "haptic", kind: "impact-light" },
     ]);
-
-    settleMobileToggle();
 
     expect(panel.dataset.state).toBe("closed");
     expect(panel.style.translate).toBe("");
@@ -885,15 +888,14 @@ describe("mobile sidebar persistence", () => {
     fireTouchEnd(window, createTouch(180, 164));
     expect(panel.getAttribute("data-vaul-animate")).toBe("false");
     expect(inset.style.translate).toBe("");
+    settleMobileToggle();
+
+    expect(panel.dataset.state).toBe("closed");
     expect(shell.messages()).toEqual([
       { type: "haptic", kind: "impact-light" },
       { type: "haptic", kind: "selection" },
       { type: "haptic", kind: "impact-light" },
     ]);
-    settleMobileToggle();
-
-    expect(panel.dataset.state).toBe("closed");
-    expect(shell.messages()).toHaveLength(3);
     expect(panelStatesAtDragStyleClear).toEqual(["closed"]);
     act(() => {
       vi.advanceTimersByTime(400);
@@ -2110,12 +2112,12 @@ describe("mobile sidebar swipe performance and responsiveness", () => {
     ).toBe(false);
   });
 
-  it("uses the 220ms spring settle while leaving tap-open immediately interactive", () => {
+  it("uses the 160ms spring settle while leaving tap-open immediately interactive", () => {
     vi.useFakeTimers();
     renderCompactSidebarHarness();
     settleMobileRealization();
 
-    expect(SIDEBAR_MOBILE_SPRING.durationMs).toBe(220);
+    expect(SIDEBAR_MOBILE_SPRING.durationMs).toBe(160);
 
     fireEvent.click(screen.getByRole("button", { name: "Toggle Sidebar" }));
 
@@ -2127,7 +2129,7 @@ describe("mobile sidebar swipe performance and responsiveness", () => {
     }
 
     expect(panel.style.scale).toBe("1");
-    expect(panel.style.transition).toContain("220ms linear(");
+    expect(panel.style.transition).toContain("160ms linear(");
     expect(content.style.filter).toBe("blur(0px)");
     expect(
       screen.getByTestId("sidebar-mobile-backdrop").style.pointerEvents,
@@ -2216,22 +2218,31 @@ describe("mobile sidebar swipe performance and responsiveness", () => {
       expect(inset.style.scale).toBe("0.96");
 
       const animatedTargets = animateCalls.map((call) => call.target);
-      expect(animatedTargets).toEqual([
-        panel,
-        content,
-        backdrop,
-        veil,
-        veil,
-        inset,
-      ]);
+      expect(animatedTargets).toEqual([panel, content, backdrop, veil, inset]);
 
-      const panelCall = animateCalls[0];
-      expect(panelCall?.options).toMatchObject({
-        duration: SIDEBAR_MOBILE_SPRING.durationMs,
+      for (const call of animateCalls) {
+        expect(call.options).toEqual({
+          duration: SIDEBAR_MOBILE_SPRING.durationMs,
+        });
+        expect(JSON.stringify(call.keyframes)).not.toContain("easing");
+      }
+
+      const panelKeyframes = animateCalls[0]?.keyframes;
+
+      if (!Array.isArray(panelKeyframes)) {
+        throw new Error("Expected sampled spring keyframes");
+      }
+
+      expect(panelKeyframes.length).toBeGreaterThan(10);
+      expect(panelKeyframes[0]).toMatchObject({
+        translate: `-${SIDEBAR_MOBILE_PANEL_SLIDE_PX}px`,
+        opacity: "0",
       });
-      expect(
-        typeof panelCall?.options === "object" && panelCall.options.easing,
-      ).toContain("linear(");
+      expect(panelKeyframes.at(-1)).toMatchObject({
+        translate: "0px",
+        scale: "1",
+        opacity: "1",
+      });
 
       const initialBatch = animateCalls.slice();
       expect(
@@ -2539,7 +2550,6 @@ describe("mobile sidebar swipe performance and responsiveness", () => {
         panel,
         backdrop,
         veil,
-        veil,
         inset,
       ]);
 
@@ -2564,7 +2574,7 @@ describe("mobile sidebar swipe performance and responsiveness", () => {
     }
   });
 
-  it("starts the close spring WAAPI animation only after batched route content commits to SidebarInset", () => {
+  it("starts the close spring in the tap itself, ahead of the route commit that shares its first frame", () => {
     vi.useFakeTimers();
 
     const originalAnimateDescriptor = Object.getOwnPropertyDescriptor(
@@ -2633,10 +2643,11 @@ describe("mobile sidebar swipe performance and responsiveness", () => {
       expect(screen.getByTestId("inset-view").textContent).toBe("New chat");
       expect(insetTextsDuringCloseAnimate.length).toBeGreaterThan(0);
       expect(
-        insetTextsDuringCloseAnimate.every(
-          (text) => text !== null && text.includes("New chat"),
+        insetTextsDuringCloseAnimate.every((text) =>
+          text?.includes("Old view"),
         ),
       ).toBe(true);
+      expect(getMobilePanel()?.dataset.state).toBe("open");
 
       settleMobileToggle();
       expect(getMobilePanel()?.dataset.state).toBe("closed");

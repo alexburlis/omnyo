@@ -1,4 +1,9 @@
-import { Activity, useState, type MouseEvent as ReactMouseEvent } from "react";
+import {
+  Activity,
+  memo,
+  useState,
+  type MouseEvent as ReactMouseEvent,
+} from "react";
 import { AppNavRail } from "@/components/sidebar/AppNavRail";
 import { AppSidebar } from "@/components/sidebar/AppSidebar";
 import { SidebarHeaderActionsProvider } from "@/components/sidebar/SidebarHeaderActions";
@@ -99,21 +104,19 @@ function PluginPageSidebarBody({
   );
 }
 
+/**
+ * Holds the drawer's content still while it slides shut. Only this wrapper
+ * follows the closing flag, so a tap that closes the drawer does not render
+ * the whole sidebar ahead of the first frame.
+ */
 export function AppLayoutSidebar({
   mode,
   pluginSidebar = null,
-  onResizeMouseDown,
-  onResetSidebarWidth,
-  isResizing,
-  settingsToggleRoutePath,
+  ...props
 }: AppLayoutSidebarProps) {
   const isCompactViewport = useIsSidebarCompactViewport();
   const isMobileSidebarClosing = useIsMobileSidebarClosing();
   const holdCurrentMode = isCompactViewport && isMobileSidebarClosing;
-  const sidebarScope = useSidebarScope();
-
-  const scopeKey =
-    sidebarScope.kind === "inbox" ? "inbox" : sidebarScope.projectId;
 
   const [lastVisible, setLastVisible] = useState<{
     mode: AppLayoutSidebarMode;
@@ -129,11 +132,32 @@ export function AppLayoutSidebar({
     setLastVisible({ mode, pluginSidebar });
   }
 
-  const renderedMode = holdCurrentMode ? lastVisible.mode : mode;
+  return (
+    <AppLayoutSidebarContent
+      {...props}
+      mode={mode}
+      renderedMode={lastVisible.mode}
+      renderedPluginSidebar={lastVisible.pluginSidebar}
+    />
+  );
+}
 
-  const renderedPluginSidebar = holdCurrentMode
-    ? lastVisible.pluginSidebar
-    : pluginSidebar;
+const AppLayoutSidebarContent = memo(function AppLayoutSidebarContent({
+  mode,
+  renderedMode,
+  renderedPluginSidebar,
+  onResizeMouseDown,
+  onResetSidebarWidth,
+  isResizing,
+  settingsToggleRoutePath,
+}: Omit<AppLayoutSidebarProps, "pluginSidebar"> & {
+  renderedMode: AppLayoutSidebarMode;
+  renderedPluginSidebar: ActivePluginPageSidebar | null;
+}) {
+  const sidebarScope = useSidebarScope();
+
+  const scopeKey =
+    sidebarScope.kind === "inbox" ? "inbox" : sidebarScope.projectId;
 
   const showingPluginSidebar =
     renderedMode === "app" &&
@@ -264,4 +288,4 @@ export function AppLayoutSidebar({
       />
     </SidebarFooterStateProvider>
   );
-}
+});
