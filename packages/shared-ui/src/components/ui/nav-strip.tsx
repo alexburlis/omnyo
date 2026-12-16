@@ -38,7 +38,8 @@ export interface NavBadge {
   tone?: NavBadgeTone;
 }
 
-const NavStripVariantContext = createContext<NavStripVariant>("inline");
+/** `null` outside a strip, where an action stands alone. */
+const NavStripVariantContext = createContext<NavStripVariant | null>(null);
 
 /** Lets the strip know whether any place is selected, however items are nested. */
 const NavStripSelectionContext = createContext<{
@@ -307,7 +308,7 @@ export const NavStripItem = forwardRef<
 
     const { hasSelection, addSelection } = useContext(NavStripSelectionContext);
 
-    const isInline = variant === "inline";
+    const isInline = variant !== "captioned";
     const showsLabel = !isInline || selected;
 
     useLayoutEffect(
@@ -330,6 +331,7 @@ export const NavStripItem = forwardRef<
           variant="ghost"
           size="icon"
           data-slot="nav-strip-item"
+          data-open-elsewhere={openElsewhere && !selected ? "" : undefined}
           className={cn(
             NAV_CONTROL_CLASS,
             isInline
@@ -408,7 +410,8 @@ export const NavAction = forwardRef<
     },
     ref,
   ) => {
-    const isCaptioned = useContext(NavStripVariantContext) === "captioned";
+    const variant = useContext(NavStripVariantContext);
+    const isCaptioned = variant === "captioned";
 
     return (
       <WithTooltip
@@ -425,7 +428,10 @@ export const NavAction = forwardRef<
           data-slot="nav-action"
           className={cn(
             NAV_CONTROL_CLASS,
-            isCaptioned ? NAV_CAPTIONED_CLASS : "rounded-lg",
+            variant === null && "rounded-lg",
+            variant === "inline" &&
+              "h-7.5 rounded-(--nav-strip-item-radius) pointer-coarse:h-9",
+            isCaptioned && NAV_CAPTIONED_CLASS,
             "aria-[current=page]:bg-state-active aria-[current=page]:text-foreground",
             className,
           )}
@@ -517,7 +523,11 @@ const NAV_BADGE_TONE: Record<NavBadgeTone, string> = {
   failed: "bg-destructive text-destructive-foreground",
 };
 
-function NavBadgeMark({
+/**
+ * The mark on its own, for a control that stands in for the strip, such as the
+ * button that opens a hidden sidebar. Position it with `className`.
+ */
+export function NavBadgeMark({
   badge: { count, tone = "attention" },
   className,
 }: {
