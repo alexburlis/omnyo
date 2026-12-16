@@ -76,6 +76,10 @@
   padding: 6px 0;
   background: var(--sidebar, var(--background));
 }
+[data-sidebar="panel"][data-vaul-drawer-direction][data-state="closed"]
+  :is(.ct-dot .ct-dot-ring, .ctf-row-mark-spin, .ct-run-spinner) {
+  animation-play-state: paused;
+}
 [data-sidebar="panel"][data-vaul-drawer-direction] .ct-toolbar {
   background: color-mix(in oklab, var(--sidebar, var(--background)) 72%, transparent);
   -webkit-backdrop-filter: blur(12px);

@@ -2189,6 +2189,24 @@ html[data-window-vibrancy]
   contain: layout style paint;
 }
 
+/*
+ * A standing layer for the soft-focus blur. Promoting the content as a close
+ * begins would repaint the whole list before the first frame.
+ */
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-native-tab-bar])
+    [data-sidebar="panel"][data-vaul-drawer-direction]
+    [data-sidebar="sidebar"] {
+    will-change: filter;
+  }
+}
+
+/* The closed drawer stays painted under the page, so its spinners rest. */
+[data-sidebar="panel"][data-vaul-drawer-direction][data-state="closed"]
+  :is(.animate-spin, .animate-pulse) {
+  animation-play-state: paused;
+}
+
 [data-sidebar="inset"][data-sidebar-shelf] {
   contain: style;
 }
