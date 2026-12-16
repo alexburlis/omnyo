@@ -2,6 +2,7 @@ import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import ts from "typescript";
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 
@@ -9,7 +10,9 @@ const packageRoot = path.join(scriptDir, "..");
 
 const repoRoot = path.join(packageRoot, "..", "..");
 
-const srcRoot = path.join(repoRoot, "packages", "shared-ui", "src");
+const sharedUiRoot = path.join(repoRoot, "packages", "shared-ui");
+
+const srcRoot = path.join(sharedUiRoot, "src");
 
 const outDir = path.join(packageRoot, "r");
 
@@ -80,6 +83,126 @@ const RUNTIME_PROVIDED_IMPORTS = new Set([
   "@omnyo/shared-ui/native-presentation-context",
   "@omnyo/shared-ui/native-context-menu",
 ]);
+
+/**
+ * `declare module` blocks for runtime-provided imports, emitted from their
+ * shared-ui source. @omnyo/shared-ui is not published, so outside this
+ * repository TypeScript knows these modules only through these declarations.
+ */
+async function runtimeImportDeclarations(specifiers) {
+  if (specifiers.size === 0) return new Map();
+
+  const { exports } = JSON.parse(
+    await readFile(path.join(sharedUiRoot, "package.json"), "utf8"),
+  );
+
+  const sourceBySpecifier = new Map(
+    [...specifiers].map((specifier) => {
+      const types =
+        exports[`./${specifier.slice("@omnyo/shared-ui/".length)}`]?.types;
+
+      if (types === undefined) {
+        throw new Error(
+          `${specifier} is not an export of packages/shared-ui/package.json`,
+        );
+      }
+
+      return [specifier, path.join(sharedUiRoot, types)];
+    }),
+  );
+
+  const config = ts.getParsedCommandLineOfConfigFile(
+    path.join(sharedUiRoot, "tsconfig.json"),
+    {},
+    {
+      ...ts.sys,
+      onUnRecoverableConfigFileDiagnostic(diagnostic) {
+        throw new Error(
+          ts.flattenDiagnosticMessageText(diagnostic.messageText, "\n"),
+        );
+      },
+    },
+  );
+
+  if (config.errors.length > 0) {
+    throw new Error(
+      `packages/shared-ui/tsconfig.json: ${config.errors
+        .map((error) =>
+          ts.flattenDiagnosticMessageText(error.messageText, "\n"),
+        )
+        .join("; ")}`,
+    );
+  }
+
+  const program = ts.createProgram([...sourceBySpecifier.values()], {
+    ...config.options,
+    noEmit: false,
+    declaration: true,
+    emitDeclarationOnly: true,
+    declarationMap: false,
+    composite: false,
+    incremental: false,
+    sourceMap: false,
+  });
+
+  const declarations = new Map();
+
+  for (const [specifier, sourcePath] of sourceBySpecifier) {
+    let emitted;
+
+    const { diagnostics } = program.emit(
+      program.getSourceFile(sourcePath),
+      (_fileName, text) => {
+        emitted = text;
+      },
+      undefined,
+      true,
+    );
+
+    if (diagnostics.length > 0 || emitted === undefined) {
+      throw new Error(
+        `cannot declare ${specifier}: ${diagnostics
+          .map((diagnostic) =>
+            ts.flattenDiagnosticMessageText(diagnostic.messageText, "\n"),
+          )
+          .join("; ")}`,
+      );
+    }
+
+    const declarationFile = ts.createSourceFile(
+      "declaration.d.ts",
+      emitted,
+      ts.ScriptTarget.Latest,
+      true,
+    );
+
+    const moduleDeclaration = ts.factory.createModuleDeclaration(
+      [ts.factory.createModifier(ts.SyntaxKind.DeclareKeyword)],
+      ts.factory.createStringLiteral(specifier),
+      ts.factory.createModuleBlock(
+        declarationFile.statements.map((statement) =>
+          ts.canHaveModifiers(statement)
+            ? ts.factory.replaceModifiers(
+                statement,
+                (ts.getModifiers(statement) ?? []).filter(
+                  (modifier) => modifier.kind !== ts.SyntaxKind.DeclareKeyword,
+                ),
+              )
+            : statement,
+        ),
+      ),
+    );
+
+    declarations.set(
+      specifier,
+      ts
+        .createPrinter()
+        .printNode(ts.EmitHint.Unspecified, moduleDeclaration, declarationFile),
+    );
+  }
+
+  return declarations;
+}
 
 function itemNameFor(relPath) {
   const base = path.basename(relPath).replace(/\.(tsx?|jsx?)$/, "");
@@ -181,15 +304,20 @@ while (queue.length > 0) {
 
   const dependencies = new Set();
   const registryDependencies = new Set();
+  const runtimeImports = new Set();
 
   for (const spec of importSpecifiersOf(content)) {
     const local = resolveLocal(spec, relPath);
 
     if (local === null) {
+      if (RUNTIME_PROVIDED_IMPORTS.has(spec)) {
+        runtimeImports.add(spec);
+        continue;
+      }
+
       const pkg = npmPackageOf(spec);
 
-      if (!RUNTIME_PROVIDED.has(pkg) && !RUNTIME_PROVIDED_IMPORTS.has(spec))
-        dependencies.add(pkg);
+      if (!RUNTIME_PROVIDED.has(pkg)) dependencies.add(pkg);
       continue;
     }
 
@@ -199,16 +327,55 @@ while (queue.length > 0) {
     }
   }
 
-  itemMeta.set(relPath, { content, dependencies, registryDependencies });
+  itemMeta.set(relPath, {
+    content,
+    dependencies,
+    registryDependencies,
+    runtimeImports,
+  });
 }
+
+const runtimeDeclarations = await runtimeImportDeclarations(
+  new Set([...itemMeta.values()].flatMap((meta) => [...meta.runtimeImports])),
+);
 
 const generatedFiles = new Map();
 
 const indexEntries = [];
 
 for (const [itemName, relPath] of [...fileByItem.entries()].sort()) {
-  const { content, dependencies, registryDependencies } = itemMeta.get(relPath);
+  const { content, dependencies, registryDependencies, runtimeImports } =
+    itemMeta.get(relPath);
+
   const { type, target } = classify(relPath);
+  const declarationTarget = target.replace(/\.[jt]sx?$/, ".runtime.d.ts");
+
+  /**
+   * A plugin's tsconfig need not include components/, so the flavor's
+   * reference is what brings the declaration file into its program.
+   */
+  const files =
+    runtimeImports.size === 0
+      ? [{ path: `registry/${target}`, content, type, target }]
+      : [
+          {
+            path: `registry/${target}`,
+            content: `/// <reference path="./${path.posix.basename(declarationTarget)}" />\n${content}`,
+            type,
+            target,
+          },
+          {
+            path: `registry/${declarationTarget}`,
+            content: `// Types of a module the Omnyo app gives plugins at runtime, generated from its source by packages/plugin-registry/scripts/build-registry.mjs.\n${[
+              ...runtimeImports,
+            ]
+              .sort()
+              .map((specifier) => runtimeDeclarations.get(specifier))
+              .join("\n")}\n`,
+            type,
+            target: declarationTarget,
+          },
+        ];
 
   const item = {
     $schema: "https://ui.shadcn.com/schema/registry-item.json",
@@ -229,14 +396,7 @@ for (const [itemName, relPath] of [...fileByItem.entries()].sort()) {
             .map((name) => `@omnyo/${name}`),
         }
       : {}),
-    files: [
-      {
-        path: `registry/${target}`,
-        content,
-        type,
-        target,
-      },
-    ],
+    files,
   };
 
   generatedFiles.set(`${itemName}.json`, JSON.stringify(item, null, 2) + "\n");
