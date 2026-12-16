@@ -81,9 +81,7 @@
   animation-play-state: paused;
 }
 [data-sidebar="panel"][data-vaul-drawer-direction] .ct-toolbar {
-  background: color-mix(in oklab, var(--sidebar, var(--background)) 72%, transparent);
-  -webkit-backdrop-filter: blur(12px);
-  backdrop-filter: blur(12px);
+  background: color-mix(in oklab, var(--sidebar, var(--background)) 88%, transparent);
 
   --muted-foreground: var(--muted-foreground-on-fill);
   --subtle-foreground: var(--subtle-foreground-on-fill);

@@ -92,12 +92,6 @@ export const SIDEBAR_MOBILE_PANEL_SLIDE_PX = 64;
 /** Subtle focus-pull scale at closed progress so the drawer racks into focus. */
 const SIDEBAR_MOBILE_PANEL_FOCUS_SCALE = 0.975;
 
-/** Peak focus-pull blur on the sidebar content at closed progress (0). */
-const SIDEBAR_MOBILE_PANEL_CONTENT_BLUR_PX = 5;
-
-/** Focus clears completely by 45% drag, dropping the offscreen filter pass early. */
-const SIDEBAR_MOBILE_PANEL_BLUR_CLEAR_PROGRESS = 0.45;
-
 /**
  * Invisible, yet not zero: WebKit restyles every element in the panel when its
  * opacity leaves or reaches exactly 0, which held back the first frame.
@@ -107,8 +101,8 @@ const SIDEBAR_MOBILE_PANEL_REST_OPACITY = 0.001;
 /** The panel reaches full opacity ahead of rest so text is legible mid-swipe. */
 const SIDEBAR_MOBILE_PANEL_OPACITY_LEAD = 0.72;
 
-/** Total horizontal sweep (100vw viewport + 52vw feathered tail) of the frosted veil. */
-const SIDEBAR_MOBILE_BACKDROP_SWEEP_VW = 152;
+/** Total horizontal sweep (100vw viewport + 42vw feathered tail) of the frosted veil. */
+const SIDEBAR_MOBILE_BACKDROP_SWEEP_VW = 142;
 
 /** How far the page behind the open drawer zooms out. */
 const SIDEBAR_MOBILE_INSET_SCALE = 0.96;
@@ -127,8 +121,6 @@ const SIDEBAR_MOBILE_PANEL_SETTLE_PROPERTIES = [
   "scale",
   "opacity",
 ];
-
-const SIDEBAR_MOBILE_CONTENT_SETTLE_PROPERTIES = ["filter"];
 
 const SIDEBAR_MOBILE_BACKDROP_SETTLE_PROPERTIES = ["opacity"];
 
@@ -274,7 +266,6 @@ function sidebarMobileTransition(
 
 type SidebarMobileMotionNodes = {
   panel: HTMLElement | null;
-  content: HTMLElement | null;
   backdrop: HTMLElement | null;
   veil: HTMLElement | null;
   inset: HTMLElement | null;
@@ -282,7 +273,6 @@ type SidebarMobileMotionNodes = {
 
 let cachedSidebarMobileNodes: SidebarMobileMotionNodes = {
   panel: null,
-  content: null,
   backdrop: null,
   veil: null,
   inset: null,
@@ -291,13 +281,11 @@ let cachedSidebarMobileNodes: SidebarMobileMotionNodes = {
 type SidebarMobileDragLayerState = {
   active: boolean;
   layersPrepared: boolean;
-  lastContentFilter: string | null;
 };
 
 let dragLayerState: SidebarMobileDragLayerState = {
   active: false,
   layersPrepared: false,
-  lastContentFilter: null,
 };
 
 type ActiveSidebarMobilePrime = {
@@ -309,7 +297,7 @@ type ActiveSidebarMobilePrime = {
 let activeSidebarMobilePrime: ActiveSidebarMobilePrime | null = null;
 
 function restoreSidebarMobilePrimeStyles(nodes: SidebarMobileMotionNodes) {
-  const { panel, content, backdrop, veil, inset } = nodes;
+  const { panel, backdrop, veil, inset } = nodes;
 
   if (backdrop !== null) {
     backdrop.removeAttribute("data-vaul-animate");
@@ -332,11 +320,6 @@ function restoreSidebarMobilePrimeStyles(nodes: SidebarMobileMotionNodes) {
     panel.style.opacity = "";
     panel.style.pointerEvents = "";
     panel.style.transition = "";
-  }
-
-  if (content !== null) {
-    content.style.filter = "";
-    content.style.transition = "";
   }
 
   if (inset !== null) {
@@ -371,8 +354,8 @@ function cancelSidebarMobilePrime() {
 }
 
 /**
- * Warms WebKit/CoreAnimation shaders (`CABackdropLayer`, `CAFilter`) and
- * sidebar display-list rasterization in one invisible paint cycle after lazy
+ * Warms WebKit/CoreAnimation `CABackdropLayer` shader compilation and sidebar
+ * display-list rasterization in one invisible paint cycle after lazy
  * realization, then restores completely clean zero-idle-cost DOM state.
  */
 function primeSidebarMobileLayersOnce() {
@@ -388,7 +371,7 @@ function primeSidebarMobileLayersOnce() {
   cancelSidebarMobilePrime();
 
   const nodes = getSidebarMobileMotionNodes();
-  const { panel, content, backdrop, veil, inset } = nodes;
+  const { panel, backdrop, veil, inset } = nodes;
 
   if (panel === null || backdrop === null || veil === null) {
     return;
@@ -401,7 +384,7 @@ function primeSidebarMobileLayersOnce() {
 
   veil.setAttribute("data-vaul-animate", "false");
   veil.style.transition = "none";
-  veil.style.translate = "-140vw";
+  veil.style.translate = `-${SIDEBAR_MOBILE_BACKDROP_SWEEP_VW}vw`;
   veil.style.opacity = "0.001";
 
   panel.setAttribute("data-vaul-animate", "false");
@@ -410,14 +393,6 @@ function primeSidebarMobileLayersOnce() {
   panel.style.scale = String(SIDEBAR_MOBILE_PANEL_FOCUS_SCALE);
   panel.style.opacity = "0.001";
   panel.style.pointerEvents = "none";
-
-  if (
-    content !== null &&
-    !document.documentElement.hasAttribute("data-native-tab-bar")
-  ) {
-    content.style.transition = "none";
-    content.style.filter = `blur(${SIDEBAR_MOBILE_PANEL_CONTENT_BLUR_PX}px)`;
-  }
 
   if (inset !== null) {
     inset.style.transition = "none";
@@ -534,34 +509,18 @@ function getSidebarMobileMotionNodes(): SidebarMobileMotionNodes {
   if (typeof document === "undefined") {
     return {
       panel: null,
-      content: null,
       backdrop: null,
       veil: null,
       inset: null,
     };
   }
 
-  const prevPanel = cachedSidebarMobileNodes.panel;
-
   const panel = resolveCachedMotionNode(
-    prevPanel,
+    cachedSidebarMobileNodes.panel,
     '[data-sidebar="panel"][data-vaul-drawer-direction]',
     document,
     document,
   );
-
-  let content = cachedSidebarMobileNodes.content;
-
-  if (panel === null) {
-    content = null;
-  } else if (
-    panel !== prevPanel ||
-    !isCachedMotionElementValid(content, document) ||
-    !panel.contains(content)
-  ) {
-    const foundContent = panel.querySelector('[data-sidebar="sidebar"]');
-    content = foundContent instanceof HTMLElement ? foundContent : null;
-  }
 
   const backdrop = resolveCachedMotionNode(
     cachedSidebarMobileNodes.backdrop,
@@ -584,7 +543,7 @@ function getSidebarMobileMotionNodes(): SidebarMobileMotionNodes {
     document,
   );
 
-  cachedSidebarMobileNodes = { panel, content, backdrop, veil, inset };
+  cachedSidebarMobileNodes = { panel, backdrop, veil, inset };
 
   return cachedSidebarMobileNodes;
 }
@@ -598,41 +557,27 @@ type SidebarMobileLayerValues = {
   panelTranslate: string;
   panelScale: string;
   panelOpacity: string;
-  contentFilter: string | null;
   insetScale: string | null;
 };
-
-function shouldPreserveNoneContentFilter(
-  toProgress: number,
-  blurPanelContent: boolean,
-): boolean {
-  const clampedTo = clamp01(toProgress);
-
-  return (
-    blurPanelContent &&
-    dragLayerState.lastContentFilter === "none" &&
-    (clampedTo === 0 || clampedTo >= SIDEBAR_MOBILE_PANEL_BLUR_CLEAR_PROGRESS)
-  );
-}
 
 function computeSidebarMobileLayerValues({
   progress,
   reducedMotion,
-  blurPanelContent,
-  isLiveDrag,
   useDragVeilOpacity,
-  preserveNoneFilter,
 }: {
   progress: number;
   reducedMotion: boolean;
-  blurPanelContent: boolean;
-  isLiveDrag: boolean;
   useDragVeilOpacity: boolean;
-  preserveNoneFilter: boolean;
 }): SidebarMobileLayerValues {
   const clamped = clamp01(progress);
   const backdropLead = clamp01(clamped / SIDEBAR_MOBILE_BACKDROP_LEAD);
   const veilProgress = clamp01(clamped / SIDEBAR_MOBILE_VEIL_LEAD);
+
+  const veilOpacity = reducedMotion
+    ? clamped
+    : useDragVeilOpacity
+      ? clamp01(clamped / SIDEBAR_MOBILE_VEIL_OPACITY_LEAD)
+      : clamped;
 
   const panelOpacity = Math.max(
     SIDEBAR_MOBILE_PANEL_REST_OPACITY,
@@ -643,35 +588,6 @@ function computeSidebarMobileLayerValues({
     ? 1
     : SIDEBAR_MOBILE_PANEL_FOCUS_SCALE +
       (1 - SIDEBAR_MOBILE_PANEL_FOCUS_SCALE) * clamped;
-
-  let contentFilter: string | null = null;
-
-  if (blurPanelContent) {
-    const rawBlurPx =
-      SIDEBAR_MOBILE_PANEL_CONTENT_BLUR_PX *
-      (1 - clamp01(clamped / SIDEBAR_MOBILE_PANEL_BLUR_CLEAR_PROGRESS));
-
-    const contentBlurPx = isLiveDrag
-      ? Math.round(rawBlurPx * 2) / 2
-      : rawBlurPx;
-
-    if (isLiveDrag) {
-      contentFilter = contentBlurPx <= 0 ? "none" : `blur(${contentBlurPx}px)`;
-    } else if (preserveNoneFilter) {
-      contentFilter = "none";
-    } else {
-      contentFilter =
-        contentBlurPx <= 0.05
-          ? "blur(0px)"
-          : `blur(${contentBlurPx.toFixed(2)}px)`;
-    }
-  }
-
-  const veilOpacity = reducedMotion
-    ? clamped
-    : useDragVeilOpacity
-      ? clamp01(clamped / SIDEBAR_MOBILE_VEIL_OPACITY_LEAD)
-      : clamped;
 
   return {
     clamped,
@@ -694,7 +610,6 @@ function computeSidebarMobileLayerValues({
           : `${(-SIDEBAR_MOBILE_PANEL_SLIDE_PX * (1 - clamped)).toFixed(2)}px`,
     panelScale: reducedMotion ? "" : clamped >= 1 ? "1" : panelScale.toFixed(4),
     panelOpacity: String(panelOpacity),
-    contentFilter,
     insetScale: reducedMotion
       ? null
       : String(1 - (1 - SIDEBAR_MOBILE_INSET_SCALE) * clamped),
@@ -706,20 +621,18 @@ function computeSidebarMobileLayerValues({
  * full-viewport frosted blur layer softens the zooming chat while a separate
  * feathered gradient veil sweeps smoothly from left to right (zero hard edge
  * mid-swipe, uniform edge-to-edge glass once open) and the borderless menu
- * drifts in from soft focus into crisp clarity. `settle` null tracks a finger
- * 1:1; otherwise each layer springs to the target.
+ * scales into place cleanly on the GPU compositor. `settle` null tracks a
+ * finger 1:1; otherwise each layer springs to the target.
  */
 function applySidebarMobileDragStyles({
   progress,
   settle,
   pinForSettle = false,
-  preserveNoneFilter,
   nodes = getSidebarMobileMotionNodes(),
 }: {
   progress: number;
   settle: SidebarMobileSettle | null;
   pinForSettle?: boolean;
-  preserveNoneFilter?: boolean;
   nodes?: ReturnType<typeof getSidebarMobileMotionNodes>;
 }) {
   cancelSidebarMobilePrime();
@@ -732,21 +645,12 @@ function applySidebarMobileDragStyles({
     cancelSidebarMobileDragFrame();
   }
 
-  const { panel, content, backdrop, veil, inset } = nodes;
+  const { panel, backdrop, veil, inset } = nodes;
 
   const isLiveDrag = settle === null && !pinForSettle;
   const needsStaticSetup = !dragLayerState.layersPrepared || !isLiveDrag;
 
   const reducedMotion = prefersReducedMotion();
-
-  const blurPanelContent =
-    !reducedMotion &&
-    !document.documentElement.hasAttribute("data-native-tab-bar");
-
-  const resolvedPreserveNoneFilter =
-    preserveNoneFilter ??
-    (settle !== null &&
-      shouldPreserveNoneContentFilter(progress, blurPanelContent));
 
   dragLayerState.active = true;
   dragLayerState.layersPrepared = isLiveDrag;
@@ -754,10 +658,7 @@ function applySidebarMobileDragStyles({
   const values = computeSidebarMobileLayerValues({
     progress,
     reducedMotion,
-    blurPanelContent,
-    isLiveDrag,
     useDragVeilOpacity: settle === null,
-    preserveNoneFilter: resolvedPreserveNoneFilter,
   });
 
   if (panel !== null) {
@@ -777,28 +678,6 @@ function applySidebarMobileDragStyles({
       panel.setAttribute("data-sidebar-mobile-closing", "true");
     } else {
       panel.removeAttribute("data-sidebar-mobile-closing");
-    }
-  }
-
-  if (content !== null) {
-    if (!blurPanelContent || values.contentFilter === null) {
-      if (needsStaticSetup) {
-        content.style.filter = "";
-        content.style.transition = "";
-        dragLayerState.lastContentFilter = null;
-      }
-    } else {
-      if (needsStaticSetup) {
-        content.style.transition = sidebarMobileTransition(
-          SIDEBAR_MOBILE_CONTENT_SETTLE_PROPERTIES,
-          settle,
-        );
-      }
-
-      if (values.contentFilter !== dragLayerState.lastContentFilter) {
-        content.style.filter = values.contentFilter;
-        dragLayerState.lastContentFilter = values.contentFilter;
-      }
     }
   }
 
@@ -869,11 +748,9 @@ function clearSidebarMobileDragStyles({
   dragLayerState = {
     active: false,
     layersPrepared: false,
-    lastContentFilter: null,
   };
 
-  const { panel, content, backdrop, veil, inset } =
-    getSidebarMobileMotionNodes();
+  const { panel, backdrop, veil, inset } = getSidebarMobileMotionNodes();
 
   if (panel !== null) {
     panel.removeAttribute("data-vaul-animate");
@@ -882,11 +759,6 @@ function clearSidebarMobileDragStyles({
     panel.style.scale = "";
     panel.style.opacity = "";
     panel.style.transition = "";
-  }
-
-  if (content !== null) {
-    content.style.filter = "";
-    content.style.transition = "";
   }
 
   if (backdrop !== null) {
@@ -919,6 +791,26 @@ function clearSidebarMobileDragStyles({
   }
 }
 
+function hasAnimatedChange(keyframes: Keyframe[]): boolean {
+  const first = keyframes[0];
+
+  if (!first) return false;
+
+  const keys = Object.keys(first);
+
+  for (let index = 1; index < keyframes.length; index += 1) {
+    const frame = keyframes[index];
+
+    if (!frame) continue;
+
+    for (const key of keys) {
+      if (frame[key] !== first[key]) return true;
+    }
+  }
+
+  return false;
+}
+
 /**
  * Springs the drawer between rest states for taps or swipe settles. Uses WAAPI
  * animations over settled target inline styles when available to avoid a
@@ -944,31 +836,18 @@ function springSidebarMobileProgress(
       progress: to,
       settle: null,
       pinForSettle: true,
-      preserveNoneFilter: false,
       nodes,
     });
 
     return 0;
   }
 
-  const blurPanelContent = !document.documentElement.hasAttribute(
-    "data-native-tab-bar",
-  );
-
-  const preserveNoneFilter = shouldPreserveNoneContentFilter(
-    to,
-    blurPanelContent,
-  );
-
   if (nodes.panel !== null && typeof nodes.panel.animate === "function") {
     const frames = settle.positions.map((position) =>
       computeSidebarMobileLayerValues({
         progress: from + (to - from) * position,
         reducedMotion: false,
-        blurPanelContent,
-        isLiveDrag: false,
         useDragVeilOpacity: true,
-        preserveNoneFilter,
       }),
     );
 
@@ -982,8 +861,14 @@ function springSidebarMobileProgress(
         return;
       }
 
+      const keyframes = frames.map(toKeyframe);
+
+      if (!hasAnimatedChange(keyframes)) {
+        return;
+      }
+
       started.push(
-        element.animate(frames.map(toKeyframe), {
+        element.animate(keyframes, {
           duration: settle.durationMs,
         }),
       );
@@ -994,7 +879,6 @@ function springSidebarMobileProgress(
         progress: to,
         settle: null,
         pinForSettle: true,
-        preserveNoneFilter,
         nodes,
       });
 
@@ -1003,12 +887,6 @@ function springSidebarMobileProgress(
         scale: frame.panelScale,
         opacity: frame.panelOpacity,
       }));
-
-      if (blurPanelContent && !preserveNoneFilter) {
-        startAnimation(nodes.content, (frame) => ({
-          filter: frame.contentFilter,
-        }));
-      }
 
       startAnimation(nodes.backdrop, (frame) => ({
         opacity: frame.backdropOpacity,
@@ -1037,7 +915,6 @@ function springSidebarMobileProgress(
     progress: from,
     settle: null,
     pinForSettle: true,
-    preserveNoneFilter: false,
     nodes,
   });
 
@@ -1048,7 +925,6 @@ function springSidebarMobileProgress(
   applySidebarMobileDragStyles({
     progress: to,
     settle,
-    preserveNoneFilter,
     nodes,
   });
 

@@ -749,7 +749,7 @@ describe("mobile sidebar glass overlay stacking", () => {
     const content = panel.querySelector('[data-sidebar="sidebar"]');
     const veil = document.querySelector("[data-sidebar-mobile-veil]");
     expect(content instanceof HTMLElement ? content.style.filter : null).toBe(
-      "blur(0px)",
+      "",
     );
     expect(backdrop.style.opacity).toBe("1");
     expect(backdrop.style.transition).toContain(
@@ -787,7 +787,7 @@ describe("mobile sidebar glass overlay stacking", () => {
     expect(panel.style.scale).toBe("0.975");
     expect(panel.style.opacity).toBe("0.001");
     expect(veil instanceof HTMLElement ? veil.style.translate : null).toBe(
-      "-152vw",
+      "-142vw",
     );
     expect(veil instanceof HTMLElement ? veil.style.opacity : null).toBe("0");
     expect(inset.style.scale).toBe("1");
@@ -1995,7 +1995,7 @@ describe("mobile sidebar swipe performance and responsiveness", () => {
     expect(Number.parseFloat(panel.style.scale)).toBeGreaterThan(0.975);
   });
 
-  it("quantizes focus-pull blur, clears to none by 45% drag, and skips redundant filter writes", () => {
+  it("never writes offscreen filter on sidebar content during drag", () => {
     vi.useFakeTimers();
     renderSelectableSwipeHarness();
     settleMobileRealization();
@@ -2035,21 +2035,13 @@ describe("mobile sidebar swipe performance and responsiveness", () => {
       fireTouch(prose, "touchstart", createTouch(40, 160));
       vi.advanceTimersByTime(16);
       fireTouch(window, "touchmove", createTouch(60, 160));
-
-      expect(content.style.filter).toMatch(/^blur\((?:[0-4](?:\.5)?|5)px\)$/);
-      expect(filterWrites).toHaveLength(1);
-
       vi.advanceTimersByTime(16);
       fireTouch(window, "touchmove", createTouch(220, 160));
-      expect(content.style.filter).toBe("none");
-      expect(filterWrites).toHaveLength(2);
-
-      vi.advanceTimersByTime(16);
-      fireTouch(window, "touchmove", createTouch(260, 160));
       vi.advanceTimersByTime(16);
       fireTouch(window, "touchmove", createTouch(300, 160));
-      expect(content.style.filter).toBe("none");
-      expect(filterWrites).toHaveLength(2);
+
+      expect(content.style.filter).toBe("");
+      expect(filterWrites).toHaveLength(0);
     } finally {
       Reflect.deleteProperty(content, "style");
     }
@@ -2129,7 +2121,7 @@ describe("mobile sidebar swipe performance and responsiveness", () => {
 
     expect(panel.style.scale).toBe("1");
     expect(panel.style.transition).toContain("100ms linear(");
-    expect(content.style.filter).toBe("blur(0px)");
+    expect(content.style.filter).toBe("");
     expect(
       screen.getByTestId("sidebar-mobile-backdrop").style.pointerEvents,
     ).toBe("auto");
@@ -2259,7 +2251,7 @@ describe("mobile sidebar swipe performance and responsiveness", () => {
       expect(panel.style.translate).toBe("0px");
       expect(panel.style.scale).toBe("1");
       expect(panel.style.opacity).toBe("1");
-      expect(content.style.filter).toBe("blur(0px)");
+      expect(content.style.filter).toBe("");
       expect(backdrop.style.opacity).toBe("1");
       expect(backdrop.style.pointerEvents).toBe("auto");
       expect(veil.style.translate).toBe("0vw");
@@ -2267,7 +2259,7 @@ describe("mobile sidebar swipe performance and responsiveness", () => {
       expect(inset.style.scale).toBe("0.96");
 
       const animatedTargets = animateCalls.map((call) => call.target);
-      expect(animatedTargets).toEqual([panel, content, backdrop, veil, inset]);
+      expect(animatedTargets).toEqual([panel, backdrop, veil, inset]);
 
       for (const call of animateCalls) {
         expect(call.options).toEqual({
@@ -2340,7 +2332,7 @@ describe("mobile sidebar swipe performance and responsiveness", () => {
     }
   });
 
-  it("primes frosted-glass and filter layers once after realization with zero idle cost and cancels on early swipe", () => {
+  it("primes frosted-glass and drawer layers once after realization with zero idle cost and cancels on early swipe", () => {
     vi.useFakeTimers();
     renderSelectableSwipeHarness();
 
@@ -2372,7 +2364,7 @@ describe("mobile sidebar swipe performance and responsiveness", () => {
     expect(backdrop.style.pointerEvents).toBe("none");
     expect(panel.style.opacity).toBe("0.001");
     expect(panel.hasAttribute("inert")).toBe(true);
-    expect(content.style.filter).toBe("blur(5px)");
+    expect(content.style.filter).toBe("");
 
     act(() => {
       vi.advanceTimersByTime(64);
@@ -2493,7 +2485,7 @@ describe("mobile sidebar swipe performance and responsiveness", () => {
 
       vi.advanceTimersByTime(16);
       fireTouch(window, "touchmove", createTouch(240, 160));
-      expect(content.style.filter).toBe("none");
+      expect(content.style.filter).toBe("");
       expect(contentWrites).toHaveLength(0);
 
       fireTouchEnd(window, createTouch(240, 160));
@@ -2503,7 +2495,7 @@ describe("mobile sidebar swipe performance and responsiveness", () => {
       fireTouch(backdrop, "touchstart", createTouch(320, 160, 2));
       vi.advanceTimersByTime(16);
       fireTouch(window, "touchmove", createTouch(260, 160, 2));
-      expect(content.style.filter).toBe("none");
+      expect(content.style.filter).toBe("");
       expect(contentWrites).toHaveLength(0);
 
       vi.advanceTimersByTime(16);
@@ -2527,7 +2519,7 @@ describe("mobile sidebar swipe performance and responsiveness", () => {
     }
   });
 
-  it("settles swipe-open past 45% via WAAPI without creating a phantom content filter pass or synchronous commit", () => {
+  it("settles swipe-open past 35% via WAAPI without animating static backdrop or content filter, and skips double drag writes on touchend", () => {
     vi.useFakeTimers();
 
     const originalAnimateDescriptor = Object.getOwnPropertyDescriptor(
@@ -2581,13 +2573,59 @@ describe("mobile sidebar swipe performance and responsiveness", () => {
       fireTouch(prose, "touchstart", createTouch(40, 160));
       vi.advanceTimersByTime(16);
       fireTouch(window, "touchmove", createTouch(240, 160));
-      expect(content.style.filter).toBe("none");
+      expect(content.style.filter).toBe("");
 
-      animateCalls.length = 0;
-      fireTouchEnd(window, createTouch(240, 160));
+      const translateWritesOnRelease: string[] = [];
+      const rawPanelStyle = panel.style;
+
+      const panelStyleProxy = new Proxy(rawPanelStyle, {
+        get(target, prop) {
+          const value = Reflect.get(target, prop, target);
+
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+        set(target, prop, value) {
+          if (prop === "translate") {
+            translateWritesOnRelease.push(String(value));
+          }
+
+          return Reflect.set(target, prop, value, target);
+        },
+      });
+
+      Object.defineProperty(panel, "style", {
+        configurable: true,
+        get: () => panelStyleProxy,
+      });
+
+      try {
+        animateCalls.length = 0;
+        fireTouchEnd(window, createTouch(245, 160));
+
+        expect(translateWritesOnRelease).toEqual(["0px"]);
+      } finally {
+        Reflect.deleteProperty(panel, "style");
+      }
 
       expect(panel.dataset.state).toBe("closed");
-      expect(content.style.filter).toBe("none");
+      expect(content.style.filter).toBe("");
+      expect(animateCalls.map((call) => call.target)).toEqual([
+        panel,
+        veil,
+        inset,
+      ]);
+
+      settleMobileToggle();
+      expect(panel.dataset.state).toBe("open");
+      expect(content.style.filter).toBe("");
+
+      act(() => {
+        vi.advanceTimersByTime(50);
+      });
+
+      animateCalls.length = 0;
+      fireEvent.click(backdrop);
+
       expect(animateCalls.map((call) => call.target)).toEqual([
         panel,
         backdrop,
@@ -2596,7 +2634,7 @@ describe("mobile sidebar swipe performance and responsiveness", () => {
       ]);
 
       settleMobileToggle();
-      expect(panel.dataset.state).toBe("open");
+      expect(panel.dataset.state).toBe("closed");
       expect(content.style.filter).toBe("");
     } finally {
       if (originalAnimateDescriptor) {
