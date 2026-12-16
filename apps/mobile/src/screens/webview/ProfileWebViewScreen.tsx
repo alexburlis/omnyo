@@ -58,7 +58,7 @@ import {
   type ShellTab,
 } from "@/lib/shell";
 import type { ShellScreenState } from "@/lib/shell/shell-state";
-import { DEFAULT_CONNECT_APEX_URL } from "@/data/connect";
+import { resolveDefaultConnectApexUrl } from "@/data/connect";
 import {
   connectEnrollHref,
   firstParam,
@@ -242,7 +242,7 @@ export function ProfileWebViewScreen({ tab }: ProfileWebViewScreenProps) {
 
       const apexUrl = isSupportedRelayServer(profile.serverUrl)
         ? deriveConnectBaseUrl(profile.serverUrl)
-        : DEFAULT_CONNECT_APEX_URL;
+        : resolveDefaultConnectApexUrl();
 
       const result = await signInConnectAccount(apexUrl);
 
@@ -522,14 +522,14 @@ export function ProfileWebViewScreen({ tab }: ProfileWebViewScreenProps) {
   }, [showsFailure]);
 
   /**
-   * Every tab renders this screen, so only the visible one redirects to Add
-   * server when the last server is removed.
+   * Every tab renders this screen, so only the visible one redirects to the
+   * welcome screen when the last server is removed.
    */
-  const redirectsToAddServer =
+  const redirectsToWelcome =
     screen.kind === "no-profile" && (tab === null || isFocused);
 
-  if (redirectsToAddServer) {
-    return <Redirect href="/settings/servers/add" />;
+  if (redirectsToWelcome) {
+    return <Redirect href="/welcome" />;
   }
 
   if (!activated || screen.kind === "no-profile") {
@@ -592,7 +592,7 @@ export function ProfileWebViewScreen({ tab }: ProfileWebViewScreenProps) {
                   onPress={() => {
                     const apexUrl = isSupportedRelayServer(profile.serverUrl)
                       ? deriveConnectBaseUrl(profile.serverUrl)
-                      : DEFAULT_CONNECT_APEX_URL;
+                      : resolveDefaultConnectApexUrl();
 
                     void signInConnectAccount(apexUrl).catch(
                       (error: unknown) => {

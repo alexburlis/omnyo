@@ -52,4 +52,29 @@ describe("dismissToShell", () => {
 
     expect(calls).toEqual(["dismissTo /webview"]);
   });
+
+  it("replaces a lone welcome screen or dismisses secondary modals pushed over welcome", () => {
+    const welcomeOnly = recordingRouter();
+    dismissToShell(welcomeOnly.router, stack("welcome"), "/webview");
+    expect(welcomeOnly.calls).toEqual(["dismissTo /webview"]);
+
+    const welcomeWithLan = recordingRouter();
+    dismissToShell(
+      welcomeWithLan.router,
+      stack("welcome", "settings/servers/add"),
+      "/webview",
+    );
+    expect(welcomeWithLan.calls).toEqual(["dismissAll", "replace /webview"]);
+
+    const welcomeWithConnect = recordingRouter();
+    dismissToShell(
+      welcomeWithConnect.router,
+      stack("welcome", "connect/index"),
+      "/webview",
+    );
+    expect(welcomeWithConnect.calls).toEqual([
+      "dismissAll",
+      "replace /webview",
+    ]);
+  });
 });

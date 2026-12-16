@@ -3,7 +3,7 @@ import { nativeApplicationVersion, nativeBuildVersion } from "expo-application";
 import { Stack, useRouter } from "expo-router";
 import { useState } from "react";
 import { useProfiles, useRealtimeConnectionState } from "@/app-shell";
-import { DEFAULT_CONNECT_APEX_URL } from "@/data/connect";
+import { resolveDefaultConnectApexUrl } from "@/data/connect";
 import { describeServerConnection } from "@/lib/connection";
 import { describeError } from "@/lib/describe-error";
 import { iosHaptic } from "@/lib/haptics";
@@ -69,7 +69,7 @@ export function DeviceSettingsScreen() {
     connectProfile !== null && isSupportedRelayServer(connectProfile.serverUrl)
       ? deriveConnectBaseUrl(connectProfile.serverUrl)
       : (savedApex ??
-        (connectProfile !== null ? DEFAULT_CONNECT_APEX_URL : null));
+        (connectProfile !== null ? resolveDefaultConnectApexUrl() : null));
 
   const accountSession =
     targetApex !== null ? (accountSessions[targetApex] ?? null) : null;
@@ -86,7 +86,7 @@ export function DeviceSettingsScreen() {
 
     try {
       const result = await signInConnectAccount(
-        targetApex ?? DEFAULT_CONNECT_APEX_URL,
+        targetApex ?? resolveDefaultConnectApexUrl(),
       );
 
       if (result.status === "signed-in") {
@@ -281,7 +281,7 @@ export function DeviceSettingsScreen() {
                 ? "Tap a server to switch to it. Tap (i) to rename, sign in again or remove it."
                 : "Tap a server to switch to it. Tap (i) to sign in again or remove it."
               : profiles.length === 0
-                ? "No servers saved yet. Pair through Omnyo connect or enter a direct URL."
+                ? "No servers saved yet. Sign in with your Omnyo account, pair with a code, or enter a direct URL."
                 : undefined
           }
           testID="servers-list"

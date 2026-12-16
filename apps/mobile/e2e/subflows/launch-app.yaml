@@ -25,7 +25,7 @@ appId: app.getbb.mobile
       # screen so callers can safely deliver a live custom-scheme link.
       - extendedWaitUntil:
           visible:
-            id: "add-server-screen"
+            id: "welcome-screen"
           timeout: 30000
 - runFlow:
     when:
@@ -41,7 +41,7 @@ appId: app.getbb.mobile
       # First launch of a dev client shows the developer-menu onboarding
       # sheet once the bundle is loaded; dismiss it if it appears.
       - extendedWaitUntil:
-          visible: ".*(Continue|Close|Connect to an Omnyo server|Threads).*"
+          visible: ".*(Continue|Close|Sign in with Omnyo account|Connect to an Omnyo server|Threads).*"
           timeout: 120000
       - runFlow:
           when:

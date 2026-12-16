@@ -51,7 +51,7 @@ export function AddServerScreen() {
           title: firstRun ? "Connect to an Omnyo server" : "Add server",
         }}
       />
-      {IS_IOS && !firstRun && router.canGoBack() ? (
+      {IS_IOS && router.canGoBack() ? (
         <Stack.Toolbar placement="left">
           <Stack.Toolbar.Button
             accessibilityLabel="Cancel"

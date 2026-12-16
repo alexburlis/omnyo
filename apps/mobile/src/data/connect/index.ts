@@ -2,6 +2,7 @@ export {
   DEFAULT_CONNECT_APEX_URL,
   connectDashboardUrl,
   parseConnectPairingPayload,
+  resolveDefaultConnectApexUrl,
   resolveEnrollmentTarget,
   type ConnectPairingInput,
   type EnrollmentTargetInput,

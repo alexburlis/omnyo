@@ -19,7 +19,7 @@ import {
   type ReactNode,
 } from "react";
 import {
-  DEFAULT_CONNECT_APEX_URL,
+  resolveDefaultConnectApexUrl,
   runMobileConnectSignIn,
   type MobileConnectSignInResult,
 } from "@/data/connect";
@@ -142,7 +142,7 @@ export function ProfilesProvider({ children }: { children: ReactNode }) {
 
   const signInConnectAccount = useCallback(
     async (
-      apexUrl = DEFAULT_CONNECT_APEX_URL,
+      apexUrl = resolveDefaultConnectApexUrl(),
     ): Promise<MobileConnectSignInResult> => {
       const result = await runMobileConnectSignIn({
         apexUrl,

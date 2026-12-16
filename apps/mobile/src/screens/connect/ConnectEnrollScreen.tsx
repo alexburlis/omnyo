@@ -20,6 +20,7 @@ import {
   accountOnlyServerProfile,
   describeEnrollmentError,
   redeemEnrollment,
+  resolveDefaultConnectApexUrl,
   resolveEnrollmentTarget,
   type ConnectPairingInput,
   type EnrollmentFailure,
@@ -41,6 +42,10 @@ import { useBadgeColors } from "../settings/settings-badges";
 import { SettingsSection } from "../settings/SettingsRows";
 import { AccountServersList } from "./AccountServersList";
 import { ConnectScanner } from "./ConnectScanner";
+import {
+  accountLabelForSession,
+  resolvePostSignInOutcome,
+} from "./account-sign-in";
 
 const IS_IOS = process.env.EXPO_OS === "ios";
 
@@ -203,7 +208,7 @@ export function ConnectEnrollScreen() {
         ? deriveConnectBaseUrl(fixedServerUrl)
         : trimmedApex.length > 0
           ? trimmedApex
-          : DEFAULT_CONNECT_APEX_URL;
+          : resolveDefaultConnectApexUrl();
 
     if (!isSupportedRelayApex(targetApex)) {
       iosHaptic("error");
@@ -232,21 +237,49 @@ export function ConnectEnrollScreen() {
         sessionToken: result.session.sessionToken,
       });
 
-      if (reauth !== null) {
-        await setActiveProfile(reauth.id);
-      } else if (firstRun && servers.length === 1 && servers[0] !== undefined) {
-        const added = await addProfile(accountOnlyServerProfile(servers[0]));
-        await setActiveProfile(added.id);
-      }
-
-      iosHaptic("success");
-      toast.success("Signed in with Omnyo account");
-      setPhase({
-        kind: "account-signed-in",
-        apexUrl: result.apexUrl,
-        session: result.session,
+      const outcome = resolvePostSignInOutcome({
+        profiles,
         servers,
+        reauthProfileId: reauth?.id ?? null,
+        firstRun,
       });
+
+      switch (outcome.kind) {
+        case "open-existing": {
+          await setActiveProfile(outcome.profileId);
+          iosHaptic("success");
+          toast.success("Signed in with Omnyo account");
+          done();
+
+          return;
+        }
+
+        case "add-and-open": {
+          const added = await addProfile(
+            accountOnlyServerProfile(outcome.server),
+          );
+
+          await setActiveProfile(added.id);
+          iosHaptic("success");
+          toast.success("Signed in with Omnyo account");
+          done();
+
+          return;
+        }
+
+        case "choose-server": {
+          iosHaptic("success");
+          toast.success("Signed in with Omnyo account");
+          setPhase({
+            kind: "account-signed-in",
+            apexUrl: result.apexUrl,
+            session: result.session,
+            servers,
+          });
+
+          return;
+        }
+      }
     } catch (error) {
       iosHaptic("error");
       setPhase({
@@ -319,10 +352,7 @@ export function ConnectEnrollScreen() {
   };
 
   if (phase.kind === "account-signed-in") {
-    const accountLabel =
-      phase.session.user.githubLogin !== null
-        ? `@${phase.session.user.githubLogin}`
-        : phase.session.user.email || phase.session.user.name;
+    const accountLabel = accountLabelForSession(phase.session);
 
     const canFinish =
       activeProfile !== null &&
