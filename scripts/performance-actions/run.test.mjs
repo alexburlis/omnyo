@@ -5,6 +5,7 @@ import {
   observeThreadFrame,
   threadReady,
 } from "./visibility.mjs";
+import { shortcutRestored } from "./settings.mjs";
 import { observeSendFrame } from "./plugins.mjs";
 import { EventEmitter } from "node:events";
 import {
@@ -508,4 +509,46 @@ test("the confirming animation frame rechecks visibility and uses the actual bro
 
   frame(150);
   await assert.rejects(failed, /Cannot verify visibility/u);
+});
+
+test("an absolute menu escapes intermediate overflow but still clips inside its own list", () => {
+  const { page, viewport } = threadFixture();
+
+  const prompt = element(rect(20, 320, 480, 390), viewport, {
+    overflowY: "hidden",
+  });
+
+  const popup = element(rect(20, 120, 480, 315), prompt, {
+    position: "absolute",
+  });
+
+  popup.offsetParent = viewport;
+  const list = element(rect(20, 120, 480, 315), popup, { overflowY: "auto" });
+  assert.equal(
+    page.actionVisible(element(rect(30, 150, 450, 180), list)),
+    true,
+  );
+  assert.equal(
+    page.actionVisible(element(rect(30, 340, 450, 370), list)),
+    false,
+  );
+  popup.offsetParent = prompt;
+  assert.equal(
+    page.actionVisible(element(rect(30, 150, 450, 180), list)),
+    false,
+  );
+});
+
+test("clearing search must restore an on-screen shortcut absent from the filtered list", () => {
+  const { page, viewport } = threadFixture();
+
+  const button = (label, y) => ({
+    ...element(rect(30, y, 120, y + 28), viewport),
+    getAttribute: () => label,
+  });
+
+  const rows = [button("New chat", 100), button("Toggle sidebar", 3794)];
+  assert.equal(shortcutRestored(rows, ["New chat"], page), false);
+  rows.push(button("Open project", 150));
+  assert.equal(shortcutRestored(rows, ["New chat"], page), true);
 });

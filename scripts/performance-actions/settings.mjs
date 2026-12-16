@@ -1,3 +1,11 @@
+export function shortcutRestored(nodes, filtered, scope = window) {
+  return nodes.some(
+    (node) =>
+      !filtered.includes(node.getAttribute("aria-label")) &&
+      scope.actionVisible(node, { fully: true }),
+  );
+}
+
 export async function settings({ page, home, go, click, press, fill, hidden }) {
   await go(home);
   const account = page.getByTestId("account-card");
@@ -97,7 +105,21 @@ export async function settings({ page, home, go, click, press, fill, hidden }) {
   await fill("Find new chat shortcut", search, "New chat", hidden(sidebar));
   await click("Record new chat shortcut", newChat, recording);
   await press("Cancel shortcut recording", recording, "Escape", newChat);
-  await fill("Clear shortcut search", search, "", sidebar);
+  const shortcuts = page.locator('button[aria-label^="Record shortcut for "]');
+
+  const filtered = await shortcuts.evaluateAll((nodes) =>
+    nodes.map((node) => node.getAttribute("aria-label")),
+  );
+
+  await fill(
+    "Clear shortcut search",
+    search,
+    "",
+    async () =>
+      (await sidebar.isVisible()) &&
+      (await search.inputValue()) === "" &&
+      (await shortcuts.evaluateAll(shortcutRestored, filtered)),
+  );
 
   const providerActions = page
     .locator('section button[aria-label^="Actions for "]')

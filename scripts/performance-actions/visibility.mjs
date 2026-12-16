@@ -33,11 +33,14 @@ export function installActionVisibility(scope = window) {
       },
     ];
 
-    for (
-      let parent = node.parentElement;
-      parent;
-      parent = parent.parentElement
-    ) {
+    // INVARIANT: Absolute popups escape overflow between themselves and their containing block.
+    const clipParent = (child) =>
+      scope.getComputedStyle(child).position === "absolute" &&
+      child.offsetParent
+        ? child.offsetParent
+        : child.parentElement;
+
+    for (let parent = clipParent(node); parent; parent = clipParent(parent)) {
       const style = scope.getComputedStyle(parent);
 
       if (style.display === "contents") continue;
