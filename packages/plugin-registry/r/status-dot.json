@@ -1,0 +1,18 @@
+{
+  "$schema": "https://ui.shadcn.com/schema/registry-item.json",
+  "name": "status-dot",
+  "type": "registry:ui",
+  "title": "status-dot",
+  "description": "Omnyo ui \"status-dot\" — vendored from the Omnyo app's own source (version-matched to this Omnyo release).",
+  "registryDependencies": [
+    "@omnyo/utils"
+  ],
+  "files": [
+    {
+      "path": "registry/components/ui/status-dot.tsx",
+      "content": "import { cn } from \"../../lib/utils\";\n\nexport type StatusTone =\n  | \"active\"\n  | \"success\"\n  | \"pending\"\n  | \"warning\"\n  | \"error\"\n  | \"neutral\";\n\nconst STATUS_DOT_CLASS: Record<StatusTone, string> = {\n  active: \"bg-success ring-[3px] ring-success/20\",\n  success: \"bg-success\",\n  pending: \"border-[1.5px] border-subtle-foreground bg-transparent\",\n  warning: \"bg-warning ring-[3px] ring-warning/20\",\n  error: \"bg-destructive ring-[3px] ring-destructive/20\",\n  neutral: \"bg-subtle-foreground\",\n};\n\n/** Its own file, so a small part can draw the dot without the row and the menus it brings. */\nexport function StatusDot({\n  tone,\n  label,\n  className,\n}: {\n  tone: StatusTone;\n  label?: string;\n  className?: string;\n}) {\n  return (\n    <span\n      role={label === undefined ? undefined : \"img\"}\n      aria-label={label}\n      aria-hidden={label === undefined ? true : undefined}\n      className={cn(\n        \"inline-block size-2 shrink-0 rounded-full\",\n        STATUS_DOT_CLASS[tone],\n        className,\n      )}\n    />\n  );\n}\n",
+      "type": "registry:ui",
+      "target": "components/ui/status-dot.tsx"
+    }
+  ]
+}

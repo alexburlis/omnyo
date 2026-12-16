@@ -203,7 +203,7 @@ export const CATALOG: readonly CatalogEntry[] = [
     "status-row",
     "Status row",
     "Show a thing, its state, details and actions on one line.",
-    ["status-row", "meta-chip"],
+    ["status-row", "status-dot", "meta-chip"],
   ),
   component(
     "Rows and lists",
