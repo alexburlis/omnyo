@@ -152,10 +152,12 @@ export function isUserActive(): boolean {
   return activityState.kind === "active";
 }
 
-export function useUserActive(): boolean {
+const inactive = () => false;
+
+export function useUserActive(enabled = true): boolean {
   return useSyncExternalStore(
     subscribeToUserActivity,
-    isUserActive,
-    () => false,
+    enabled ? isUserActive : inactive,
+    inactive,
   );
 }

@@ -46,7 +46,8 @@ export function useThreadReadTracking({
   const isDocumentVisible = useDocumentVisible();
   const isInitialLoadRevealed = useThreadInitialLoadRevealed();
   const isVisible = isDocumentVisible && isInitialLoadRevealed;
-  const isActive = useUserActive();
+  const threadIsRead = thread ? isThreadRead(thread) : null;
+  const isActive = useUserActive(threadIsRead === false);
 
   useEffect(() => {
     const controllers = pendingReadControllersRef.current;
@@ -58,7 +59,6 @@ export function useThreadReadTracking({
 
   useEffect(() => {
     const previousSnapshot = previousSnapshotRef.current;
-    const threadIsRead = thread ? isThreadRead(thread) : null;
 
     const currentSnapshot: ReadTrackingSnapshot = {
       isActive,
@@ -164,5 +164,12 @@ export function useThreadReadTracking({
           pendingReadControllersRef.current.delete(marker);
         }
       });
-  }, [isActive, isVisible, markThreadRead, thread, visibilityRevision]);
+  }, [
+    isActive,
+    isVisible,
+    markThreadRead,
+    thread,
+    threadIsRead,
+    visibilityRevision,
+  ]);
 }

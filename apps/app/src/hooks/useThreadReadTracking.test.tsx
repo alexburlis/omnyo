@@ -66,6 +66,34 @@ describe("useThreadReadTracking", () => {
     vi.restoreAllMocks();
   });
 
+  it("keeps a read thread stable on idle and input, then tracks new attention", () => {
+    pressKeyWithFakeTimers();
+    const markThreadRead = makeMarkThreadRead();
+    const render = vi.fn();
+
+    const { rerender } = renderHook(
+      (latestAttentionAt: number) => {
+        render();
+        useThreadReadTracking({
+          markThreadRead,
+          thread: { id: "thr_read", lastReadAt: 20, latestAttentionAt },
+        });
+      },
+      { initialProps: 20 },
+    );
+
+    render.mockClear();
+    act(() => {
+      vi.advanceTimersByTime(USER_ACTIVITY_WINDOW_MS);
+    });
+    pressKey();
+    expect(render).not.toHaveBeenCalled();
+    expect(markThreadRead.mutateAsync).not.toHaveBeenCalled();
+
+    rerender(30);
+    expect(markThreadRead.mutateAsync).toHaveBeenCalledOnce();
+  });
+
   it("does not mark read without a visible thread", () => {
     const markThreadRead = makeMarkThreadRead();
 
