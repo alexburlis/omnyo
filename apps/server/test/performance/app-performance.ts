@@ -52,7 +52,7 @@ export function installPerformanceHost(
   const file = "Performance file contents.\n".repeat(4096);
   const activeTurns = new Map<string, string>();
   const unexpected: string[] = [];
-  const dispatches: { threadId: string; input: string }[] = [];
+  const dispatches: { threadId: string; input: string; at: number }[] = [];
   const stops: string[] = [];
   const received: string[] = [];
 
@@ -221,6 +221,7 @@ export function installPerformanceHost(
       case "thread.start":
       case "turn.submit": {
         dispatches.push({
+          at: performance.now(),
           threadId: command.threadId,
           input: JSON.stringify(command.input),
         });

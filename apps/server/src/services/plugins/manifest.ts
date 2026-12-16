@@ -103,6 +103,7 @@ export async function readPluginManifest(
 export async function readPluginMetadata(rootDir: string): Promise<{
   manifest: Omit<PluginManifest, "skillNames">;
   compactIcon: Buffer | null;
+  files: string[];
 }> {
   const packageJsonPath = join(rootDir, "package.json");
   const json = await readPluginPackageJsonFile(packageJsonPath);
@@ -182,6 +183,9 @@ export async function readPluginMetadata(rootDir: string): Promise<{
       ? resolveBrandingAsset(omnyo.branding.icon, "omnyo.branding.icon")
       : undefined;
 
+  const files = [packageJsonPath, serverEntry];
+
+  if (hostEntry) files.push(hostEntry);
   let compactIcon: Buffer | null = null;
 
   for (const [label, assetPath] of [
@@ -190,6 +194,7 @@ export async function readPluginMetadata(rootDir: string): Promise<{
     ["omnyo.branding.logo.dark", brandingLogo?.darkPath],
   ] as const) {
     if (assetPath === undefined) continue;
+    files.push(assetPath);
     const realAsset = await resolveManifestAssetFile(rootDir, assetPath, label);
 
     if (label === "omnyo.branding.icon") {
@@ -208,9 +213,12 @@ export async function readPluginMetadata(rootDir: string): Promise<{
       icons.slice(i, i + batchSize).map(async ([name, entry]) => {
         const label = `omnyo.branding.experimental_icons["${name}"]`;
 
+        const assetPath = resolveManifestPath(rootDir, entry, label);
+        files.push(assetPath);
+
         const realAsset = await resolveManifestAssetFile(
           rootDir,
-          resolveManifestPath(rootDir, entry, label),
+          assetPath,
           label,
         );
 
@@ -283,6 +291,7 @@ export async function readPluginMetadata(rootDir: string): Promise<{
 
   for (const theme of themes) {
     try {
+      files.push(theme.cssPath);
       await stat(theme.cssPath);
     } catch {
       throw new Error(
@@ -292,6 +301,7 @@ export async function readPluginMetadata(rootDir: string): Promise<{
 
     for (const [side, path] of Object.entries(theme.codeThemePaths)) {
       try {
+        files.push(path);
         await stat(path);
       } catch {
         throw new Error(
@@ -303,6 +313,7 @@ export async function readPluginMetadata(rootDir: string): Promise<{
 
   return {
     compactIcon,
+    files,
     manifest: {
       id: derivePluginId(packageName),
       packageName,

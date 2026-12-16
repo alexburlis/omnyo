@@ -1,4 +1,4 @@
-import { mkdir, rm } from "node:fs/promises";
+import { mkdir, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import {
@@ -342,6 +342,63 @@ export function createPluginCatalogService(deps: {
     });
   }
 
+  type Metadata = Awaited<ReturnType<typeof readPluginMetadata>>;
+
+  const searchMetadata = new WeakMap<
+    MarketplaceEntry,
+    { data: Metadata; stamps: string[] }
+  >();
+
+  async function stamps(files: string[], before?: number) {
+    try {
+      const values = await Promise.all(
+        files.map(async (path) => {
+          const file = await stat(path, { bigint: true });
+
+          if (before !== undefined && file.ctimeMs >= before) return null;
+
+          return [
+            file.dev,
+            file.ino,
+            file.size,
+            file.mtimeNs,
+            file.ctimeNs,
+          ].join("/");
+        }),
+      );
+
+      return values.every((value) => value !== null) ? values : null;
+    } catch {
+      return null;
+    }
+  }
+
+  async function metadataForSearch(
+    entry: MarketplaceEntry,
+    bundled: BundledPluginRegistration,
+  ) {
+    const cached = searchMetadata.get(entry);
+
+    if (cached) {
+      const current = await stamps(cached.data.files);
+
+      if (current?.every((value, i) => value === cached.stamps[i]))
+        return cached.data;
+      searchMetadata.delete(entry);
+    }
+
+    const before = Date.now();
+    const data = await entryMetadata(bundled);
+
+    if (data) {
+      const current = await stamps(data.files, before);
+
+      if (current) searchMetadata.set(entry, { data, stamps: current });
+    }
+
+    return data;
+  }
+
   async function requireBundledManifest(bundled: BundledPluginRegistration) {
     const manifest = (await entryMetadata(bundled))?.manifest ?? null;
 
@@ -395,7 +452,9 @@ export function createPluginCatalogService(deps: {
     const official = isReservedMarketplace(row.name);
     const bundled = bundledRegistration(entry);
 
-    const bundle = bundled === undefined ? null : await entryMetadata(bundled);
+    const bundle =
+      bundled === undefined ? null : await metadataForSearch(entry, bundled);
+
     const manifest = bundle?.manifest ?? null;
 
     if (bundled !== undefined && manifest === null) return null;

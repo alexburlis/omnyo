@@ -381,6 +381,74 @@ describe("plugin catalog service", () => {
     expect(warnings.some((warning) => warning.includes("docs"))).toBe(true);
   });
 
+  it("rechecks the files behind a warm listing and never retains failed reads", async () => {
+    const docs = listBundledPluginRegistrations().find(
+      (plugin) => plugin.name === "docs",
+    );
+
+    if (!docs) throw new Error("Missing docs registration");
+
+    const catalog = service({
+      bundledPlugins: [{ ...docs, rootDir: dataDir }],
+    });
+
+    const manifestPath = join(dataDir, "package.json");
+
+    const write = async (name: string) =>
+      writeFile(
+        manifestPath,
+        JSON.stringify({
+          name: "omnyo-plugin-simple-notes",
+          version: "1.0.0",
+          omnyo: {
+            name,
+            description: "Test fixture",
+            server: "./server.js",
+            branding: {
+              icon: "./compact.svg",
+              experimental_icons: { other: "./other.svg" },
+            },
+          },
+        }),
+      );
+
+    const server = join(dataDir, "server.js");
+    const compact = join(dataDir, "compact.svg");
+    const other = join(dataDir, "other.svg");
+    await Promise.all([
+      write("First"),
+      writeFile(server, ""),
+      writeFile(compact, VALID_SVG),
+      writeFile(other, VALID_SVG),
+    ]);
+    const [first] = await catalog.search("");
+    expect(first?.displayName).toBe("First");
+    expect(await catalog.search("First")).toEqual([first]);
+    await write("Second edition");
+    expect(await catalog.search("First")).toEqual([]);
+    expect((await catalog.search("Second edition"))[0]?.displayName).toBe(
+      "Second edition",
+    );
+    await writeFile(compact, VALID_SVG.toString().replace("h16", "h15"));
+    const [changed] = await catalog.search("");
+    expect(changed?.iconUrl).not.toBe(first?.iconUrl);
+    const icon = await catalog.icon("omnyo-official", "docs");
+    expect(changed?.iconUrl).toContain("?h=" + icon?.hash);
+    await writeFile(other, "invalid");
+    expect(await catalog.search("")).toEqual([]);
+    await writeFile(other, VALID_SVG);
+    expect(await catalog.search("")).toEqual([changed]);
+    await rm(server);
+    await expect(catalog.install({ entryId: "docs" })).rejects.toThrow(
+      "unavailable",
+    );
+    expect(await catalog.search("")).toEqual([]);
+    await writeFile(server, "");
+    expect(await catalog.search("")).toEqual([changed]);
+    await catalog.refreshMarketplaces({ name: "omnyo-official" });
+    expect(await catalog.search("")).toEqual([changed]);
+  });
+
   it("serves a bundled entry's own compact icon from the catalog route", async () => {
     const registrations = listBundledPluginRegistrations();
 

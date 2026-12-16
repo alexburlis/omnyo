@@ -181,7 +181,10 @@ export async function runActions({ page, thread, inert, samples, host }) {
       window.addEventListener(
         type,
         (event) => {
-          if (window.actionStart === null) window.actionStart = event.timeStamp;
+          if (window.actionStart === null) {
+            window.actionStart = event.timeStamp;
+            window.inputDelayMs = performance.now() - event.timeStamp;
+          }
         },
         { capture: true, passive: true },
       );
@@ -203,7 +206,11 @@ export async function runActions({ page, thread, inert, samples, host }) {
 
         requestAnimationFrame(() => {
           clearTimeout(timer);
-          resolve({ readyMs, ms: performance.now() - window.actionStart });
+          resolve({
+            inputDelayMs: window.inputDelayMs,
+            readyMs,
+            ms: performance.now() - window.actionStart,
+          });
         });
       });
     });
@@ -232,6 +239,7 @@ export async function runActions({ page, thread, inert, samples, host }) {
         await page.evaluate(() => {
           window.actionStart = null;
         });
+        const dispatchCount = host.dispatches.length;
         const start = performance.now();
         await perform();
 
@@ -250,6 +258,12 @@ export async function runActions({ page, thread, inert, samples, host }) {
               name,
               ...timing,
               wallMs: performance.now() - start,
+              ...(host.dispatches.length > dispatchCount
+                ? {
+                    hostDispatchWallMs:
+                      host.dispatches[dispatchCount].at - start,
+                  }
+                : {}),
             });
             current = "after " + name;
 
