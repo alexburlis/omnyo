@@ -63,6 +63,21 @@ export async function chat({
     "Scroll to earlier messages",
     () => page.mouse.wheel(0, -1200),
     async () => (await gap()) > 100 && (await jump.isVisible()),
+    () =>
+      viewport.evaluate((node) => {
+        if (node.scrollHeight - node.clientHeight - node.scrollTop <= 100)
+          return null;
+        const shell = node.closest('[data-testid="app-layout-content-shell"]');
+
+        const buttons = shell?.querySelectorAll(
+          'button[aria-label="Jump to latest"]',
+        );
+
+        if (buttons?.length !== 1 || !window.actionVisible(buttons[0]))
+          return null;
+
+        return window.confirmActionFrame();
+      }),
   );
   await click(
     "Jump to latest answer",

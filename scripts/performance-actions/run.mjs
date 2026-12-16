@@ -224,6 +224,17 @@ export async function runActions({ page, thread, inert, samples, host }) {
       );
     }
 
+    window.actionVisible = (node) => {
+      if (
+        !node?.isConnected ||
+        !node.checkVisibility({ visibilityProperty: true })
+      )
+        return false;
+      const rect = node.getBoundingClientRect();
+
+      return rect.width > 0 && rect.height > 0;
+    };
+
     window.confirmActionFrame = () => {
       if (!Number.isFinite(window.actionStart))
         throw new Error("Missing browser input");

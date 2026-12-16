@@ -176,21 +176,31 @@ export async function plugins({ page, home, go, click, measure, fill }) {
   await click("Open full Plugins catalog", link("Browse plugins"), complete);
 }
 
-export function observeSendFrame(
-  nodes,
-  confirm = () => window.confirmActionFrame(),
-) {
-  if (nodes.length !== 3) return null;
-  const draft = nodes.find((node) => node.matches('[contenteditable="true"]'));
+export function observeSendFrame(text, scope = window) {
+  const shell = scope.document.querySelector(
+    '[data-testid="app-layout-content-shell"]',
+  );
 
-  if (!draft || draft.textContent !== "") return null;
+  if (!shell) return null;
+  const editor = shell.querySelector('[contenteditable="true"]');
 
-  if (!nodes.some((node) => node.closest("[data-message-column]"))) return null;
+  if (editor?.textContent !== "") return null;
 
-  if (!nodes.some((node) => node.closest("[data-promptbox-submit-group]")))
-    return null;
+  const stops = shell.querySelectorAll(
+    '[data-promptbox-submit-group] button[aria-label="Stop run"]',
+  );
 
-  return confirm();
+  if (stops.length !== 1 || !scope.actionVisible(stops[0])) return null;
+
+  const exact = (node) => node.textContent.trim() === text;
+
+  const matches = Array.from(
+    shell.querySelectorAll("[data-message-column] *"),
+  ).filter((node) => exact(node) && !Array.from(node.children).some(exact));
+
+  return matches.length === 1 && scope.actionVisible(matches[0])
+    ? scope.confirmActionFrame()
+    : null;
 }
 
 export async function messages({
@@ -241,10 +251,6 @@ export async function messages({
       .slice(dispatches)
       .some((d) => d.threadId === id && d.input.includes(text));
 
-  const outcome = editor
-    .or(message.filter({ visible: true }))
-    .or(stop.filter({ visible: true }));
-
   await measure(
     "Send to the inert host",
     () => editor.press("Enter"),
@@ -259,7 +265,7 @@ export async function messages({
 
       return visible && draftText === "" && running;
     },
-    () => (dispatched() ? outcome.evaluateAll(observeSendFrame) : null),
+    () => (dispatched() ? page.evaluate(observeSendFrame, text) : null),
   );
   await click(
     "Stop an active response",

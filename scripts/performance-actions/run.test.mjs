@@ -205,35 +205,65 @@ test("rejects incomplete or duplicated action data", () => {
   }
 });
 
-test("send frame requires one visible message, one Stop and the cleared editor together", () => {
-  const node = (container, textContent) => ({
-    textContent,
-    matches: (selector) => selector === container,
-    closest: (selector) => selector === container,
-  });
-
-  const editor = node('[contenteditable="true"]', "");
-  const message = node("[data-message-column]", "sent");
-  const stop = node("[data-promptbox-submit-group]");
-  const other = node("other");
-
-  for (const nodes of [
-    [],
-    [editor, stop],
-    [editor, message],
-    [message, stop],
-    [editor, stop, other],
-    [editor, other, message],
-    [editor, stop, stop],
-    [editor, message, message],
-    [editor, stop, message, message],
-    [{ ...editor, textContent: " " }, message, stop],
-  ])
-    assert.equal(observeSendFrame(nodes), null);
-
+test("send frame requires one visible exact message, one Stop and the cleared editor together", () => {
+  const text = "Inspect fixture 4";
+  const message = { textContent: text, children: [] };
+  const stop = {};
+  const editor = { textContent: "" };
   const status = { confirmed: true };
+
+  const check = ({
+    messages = [message],
+    buttons = [stop],
+    draft = editor,
+    hidden,
+  } = {}) => {
+    const shell = {
+      querySelector: (selector) => {
+        assert.equal(selector, '[contenteditable="true"]');
+
+        return draft;
+      },
+      querySelectorAll: (selector) => {
+        if (
+          selector ===
+          '[data-promptbox-submit-group] button[aria-label="Stop run"]'
+        )
+          return buttons;
+        assert.equal(selector, "[data-message-column] *");
+
+        return messages;
+      },
+    };
+
+    return observeSendFrame(text, {
+      document: {
+        querySelector: (selector) => {
+          assert.equal(selector, '[data-testid="app-layout-content-shell"]');
+
+          return shell;
+        },
+      },
+      actionVisible: (node) => node !== hidden,
+      confirmActionFrame: () => status,
+    });
+  };
+
+  for (const missing of [
+    { messages: [] },
+    { buttons: [] },
+    { draft: null },
+    { messages: [message, message] },
+    { buttons: [stop, stop] },
+    { messages: [{ ...message, textContent: text + "0" }] },
+    { draft: { textContent: " " } },
+    { hidden: message },
+    { hidden: stop },
+  ])
+    assert.equal(check(missing), null);
+
   assert.equal(
-    observeSendFrame([stop, message, editor], () => status),
+    check({ messages: [{ ...message, children: [message] }, message] }),
     status,
   );
 });
