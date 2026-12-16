@@ -9,7 +9,10 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { readPluginManifest } from "../../../src/services/plugins/manifest.js";
+import {
+  readPluginManifest,
+  readPluginMetadata,
+} from "../../../src/services/plugins/manifest.js";
 
 describe("plugin manifest", () => {
   let rootDir: string;
@@ -46,6 +49,42 @@ describe("plugin manifest", () => {
       }),
     );
   }
+
+  it("validates every icon in order and returns fresh compact bytes", async () => {
+    const svg =
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M0 0h16v16H0z"/></svg>';
+
+    const path = join(rootDir, "icon.svg");
+    await writeFile(path, svg);
+
+    const icons = Object.fromEntries(
+      Array.from({ length: 17 }, (_, index) => ["icon-" + index, "./icon.svg"]),
+    );
+
+    const write = () =>
+      writeManifest(undefined, {
+        ...validMetadata,
+        branding: { icon: "./icon.svg", experimental_icons: icons },
+      });
+
+    await write();
+    const first = await readPluginMetadata(rootDir);
+    expect(first.compactIcon?.toString()).toBe(svg);
+    expect([...first.manifest.branding.icons.keys()]).toEqual(
+      Object.keys(icons),
+    );
+    const updated = svg.replace("h16", "h15");
+    await writeFile(path, updated);
+    expect((await readPluginMetadata(rootDir)).compactIcon?.toString()).toBe(
+      updated,
+    );
+    icons["icon-9"] = "./missing.svg";
+    icons["icon-11"] = "./missing-other.svg";
+    await write();
+    await expect(readPluginManifest(rootDir)).rejects.toThrow(
+      'experimental_icons["icon-9"]',
+    );
+  });
 
   async function writeLegacyManifestV1(
     omnyoPluginSdk?: string,

@@ -13,7 +13,11 @@ import {
   type ReactNode,
 } from "react";
 import { QueryClientContext } from "@tanstack/react-query";
-import { useNavigate, type NavigateOptions } from "react-router-dom";
+import {
+  useLocation,
+  useNavigate,
+  type NavigateOptions,
+} from "react-router-dom";
 import { hasThreadOpenDisplay } from "@/hooks/cache-owners/thread-open-cache-owner";
 import { prefetchThreadOpen } from "@/hooks/queries/thread-queries";
 import { useStore } from "jotai";
@@ -152,6 +156,7 @@ export function RouteNavigationProvider({
   children,
 }: RouteNavigationProviderProps) {
   const navigate = useNavigate();
+  const fromHome = useLocation().pathname === "/";
   const playChatOpenHaptic = useChatOpenHaptic();
   const store = useStore();
   const queryClient = useContext(QueryClientContext);
@@ -230,7 +235,7 @@ export function RouteNavigationProvider({
         void prefetchThreadOpen(queryClient, target.threadId);
       }
 
-      if (ready || isCompact) {
+      if (ready || isCompact || fromHome) {
         const release = beginForegroundThreadOpen(nextPathname);
         foregroundNavigationReleaseRef.current = release;
         updateOptimisticPathname(null);
@@ -265,6 +270,7 @@ export function RouteNavigationProvider({
       });
     },
     [
+      fromHome,
       isCompact,
       navigateImmediately,
       queryClient,

@@ -69,6 +69,7 @@ afterEach(() => {
   resetPluginCssForTest();
   vi.useRealTimers();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 describe("ThreadInitialLoad", () => {
@@ -253,6 +254,27 @@ describe("ThreadInitialLoad", () => {
     expect(
       getComputedStyle(screen.getByText("Mounted editor")).visibility,
     ).toBe("visible");
+  });
+
+  it("bounds the visible editor wait when the browser withholds the next frame", async () => {
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    const cancel = vi.fn();
+    vi.stubGlobal("requestAnimationFrame", () => 123);
+    vi.stubGlobal("cancelAnimationFrame", cancel);
+    render(
+      <AfterThreadReadPaint preload={() => {}} fallback={<p>Loading editor</p>}>
+        <p>Mounted editor</p>
+      </AfterThreadReadPaint>,
+    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(49);
+    });
+    expect(screen.queryByText("Mounted editor")).toBeNull();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    expect(screen.getByText("Mounted editor")).toBeTruthy();
+    expect(cancel).toHaveBeenCalledWith(123);
   });
 
   it("starts a fresh barrier on chat navigation without carrying readiness from the previous chat", async () => {

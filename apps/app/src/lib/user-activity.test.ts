@@ -60,6 +60,20 @@ it("samples one frame interval per interaction burst and recovers on fast frames
   expect(callbacks.size).toBe(0);
 });
 
+it("detects a late first frame before the next key and recovers after a fast sample", () => {
+  window.dispatchEvent(new Event("beforeinput"));
+  vi.advanceTimersByTime(80);
+  frame(80);
+  expect(slow()).toBe(true);
+  window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+  frame(96);
+  expect(slow()).toBe(true);
+  window.dispatchEvent(new Event("pointerdown"));
+  frame(110);
+  frame(126);
+  expect(slow()).toBe(false);
+});
+
 it("clears the motion hint and cancels any in-flight sample while hidden or idle", () => {
   window.dispatchEvent(new Event("keydown"));
   frame(20);

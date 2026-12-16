@@ -64,6 +64,72 @@ export function summarize(rows, samples) {
   return { metrics, failed };
 }
 
+export function trackFixtureResponses(page, origin, errors, background) {
+  const checks = [];
+
+  const inactiveReads = new Map([
+    ["/api/v1/plugins/glance/rpc/cards.index", "glance"],
+    [
+      "/api/v1/plugins/omnyo-account/rpc/omnyo-account.v1.status",
+      "omnyo-account",
+    ],
+  ]);
+
+  const inactiveRead = (request, url) =>
+    url.origin === origin && request.method() === "POST"
+      ? inactiveReads.get(url.pathname)
+      : undefined;
+
+  const inspect = async (request, plugin, path) => {
+    const response = await request.response();
+
+    if (!response || response.status() < 400) return;
+
+    if (response.status() === 503) {
+      const { ok, error } = await response.json();
+
+      if (
+        ok === false &&
+        typeof error === "string" &&
+        error.startsWith('plugin "' + plugin + '" is not running (status: ')
+      ) {
+        background[path] = (background[path] ?? 0) + 1;
+
+        return;
+      }
+    }
+
+    errors.push(response.status() + " " + path);
+  };
+
+  page.on("request", (request) => {
+    const url = new URL(request.url());
+    const plugin = inactiveRead(request, url);
+
+    if (plugin) {
+      checks.push(
+        inspect(request, plugin, url.pathname).catch(() =>
+          errors.push("Unreadable response " + url.pathname),
+        ),
+      );
+    }
+  });
+  page.on("response", (response) => {
+    const url = new URL(response.url());
+
+    if (
+      url.origin === origin &&
+      response.status() >= 400 &&
+      !inactiveRead(response.request(), url)
+    )
+      errors.push(response.status() + " " + url.pathname);
+  });
+
+  return async () => {
+    while (checks.length) await Promise.all(checks.splice(0));
+  };
+}
+
 /** Time browser input through the first frame confirming the new state. Driver setup is excluded. */
 export async function runActions({ page, thread, inert, samples, host }) {
   const { origin, hostname } = new URL(thread);
@@ -76,14 +142,6 @@ export async function runActions({ page, thread, inert, samples, host }) {
   )
     throw new Error("Expected loopback fixture");
   const home = origin + "/";
-  const checks = [];
-
-  const go = async (url) => {
-    if (new URL(url).origin !== origin) throw new Error("Non-fixture URL");
-    await Promise.all(checks.splice(0));
-    await page.goto(url, { waitUntil: "domcontentloaded" });
-  };
-
   page.setDefaultTimeout(4500);
   page.setDefaultNavigationTimeout(10000);
 
@@ -94,43 +152,14 @@ export async function runActions({ page, thread, inert, samples, host }) {
 
   page.on("pageerror", () => errors.push("Browser page error"));
 
-  const inspect = (response) => {
-    const url = new URL(response.url());
+  const drain = trackFixtureResponses(page, origin, errors, background);
 
-    if (url.origin !== origin || response.status() < 400) return;
-
-    const plugin =
-      /^\/api\/v1\/plugins\/(omnyo-account|glance)\/rpc\/[^/]+$/u.exec(
-        url.pathname,
-      )?.[1];
-
-    const failure = response.status() + " " + url.pathname;
-
-    if (
-      plugin &&
-      response.status() === 503 &&
-      response.request().method() === "POST"
-    ) {
-      checks.push(
-        response
-          .json()
-          .then(({ ok, error }) => {
-            if (
-              ok === false &&
-              typeof error === "string" &&
-              error.startsWith(
-                'plugin "' + plugin + '" is not running (status: ',
-              )
-            ) {
-              background[url.pathname] = (background[url.pathname] ?? 0) + 1;
-            } else errors.push(failure);
-          })
-          .catch(() => errors.push(failure + " unreadable")),
-      );
-    } else errors.push(failure);
+  const go = async (url) => {
+    if (new URL(url).origin !== origin) throw new Error("Non-fixture URL");
+    await drain();
+    await page.goto(url, { waitUntil: "domcontentloaded" });
   };
 
-  page.on("response", inspect);
   page.on("requestfailed", (request) => {
     const url = new URL(request.url());
 
@@ -267,8 +296,7 @@ export async function runActions({ page, thread, inert, samples, host }) {
     if (errors.length) break;
   }
 
-  page.off("response", inspect);
-  await Promise.all(checks);
+  await drain();
 
   return {
     diagnostic: "user-actions",

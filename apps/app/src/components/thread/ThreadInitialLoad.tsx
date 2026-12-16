@@ -126,8 +126,15 @@ export function AfterThreadReadPaint({
     let task: number | undefined;
 
     const frame = requestAnimationFrame(() => {
+      window.clearTimeout(task);
       task = window.setTimeout(() => setPainted(true), 0);
     });
+
+    task = window.setTimeout(() => {
+      if (document.visibilityState !== "visible") return;
+      cancelAnimationFrame(frame);
+      setPainted(true);
+    }, 50);
 
     return () => {
       cancelAnimationFrame(frame);

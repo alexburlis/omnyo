@@ -7,6 +7,20 @@ const listeners = new Set<() => void>();
 
 let motionFrame: number | undefined;
 
+function setSlowFrames(slow: boolean) {
+  const root = document.documentElement;
+
+  if (root.hasAttribute("data-slow-frames") === slow) return;
+
+  if (
+    document.querySelector(
+      '[data-state="closed"]:is([role="menu"],[role="dialog"],[role="listbox"],.omnyo-spotlight-backdrop)',
+    )
+  )
+    return;
+  root.toggleAttribute("data-slow-frames", slow);
+}
+
 function sampleInteractionFrames(): void {
   if (
     motionFrame !== undefined ||
@@ -14,22 +28,15 @@ function sampleInteractionFrames(): void {
   )
     return;
 
+  const start = performance.now();
+  const threshold = MOTION_DURATION_MS.panel / 2;
   motionFrame = window.requestAnimationFrame((first) => {
+    const delayed = performance.now() - start >= threshold;
+
+    if (delayed) setSlowFrames(true);
     motionFrame = window.requestAnimationFrame((second) => {
       motionFrame = undefined;
-
-      const root = document.documentElement;
-      const slow = second - first >= MOTION_DURATION_MS.panel / 2;
-
-      if (root.hasAttribute("data-slow-frames") === slow) return;
-
-      if (
-        document.querySelector(
-          '[data-state="closed"]:is([role="menu"],[role="dialog"],[role="listbox"],.omnyo-spotlight-backdrop)',
-        )
-      )
-        return;
-      root.toggleAttribute("data-slow-frames", slow);
+      setSlowFrames(delayed || second - first >= threshold);
     });
   });
 }
@@ -124,6 +131,7 @@ function handleVisibilityChange(): void {
 if (typeof document !== "undefined" && typeof window !== "undefined") {
   const options = { capture: true, passive: true };
   window.addEventListener("keydown", recordInput, options);
+  window.addEventListener("beforeinput", recordInput, options);
   window.addEventListener("pointerdown", recordInput, options);
   window.addEventListener("touchstart", recordInput, options);
   window.addEventListener("wheel", recordFocusedInput, options);

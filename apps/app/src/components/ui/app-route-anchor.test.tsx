@@ -162,6 +162,26 @@ describe("RouteAnchor transition navigation", () => {
     });
   });
 
+  it("opens a cold chat directly from home without a pending launcher render", () => {
+    samples.length = 0;
+    optimisticSamples.length = 0;
+    render(
+      <MemoryRouter initialEntries={["/"]}>
+        <RouteNavigationProvider>
+          <NavigationSampler />
+          <RouteAnchor href="/threads/thr-new">Open chat</RouteAnchor>
+        </RouteNavigationProvider>
+      </MemoryRouter>,
+    );
+    fireEvent.click(screen.getByRole("link", { name: "Open chat" }));
+    expect(samples.at(-1)).toEqual({
+      isPending: false,
+      pathname: "/threads/thr-new",
+    });
+    expect(samples.some((sample) => sample.isPending)).toBe(false);
+    expect(optimisticSamples.every((path) => path === null)).toBe(true);
+  });
+
   it("navigates to a cached chat in the tap commit", () => {
     const client = new QueryClient();
     const threadId = "thr-synced";
