@@ -140,7 +140,7 @@ export function Overview() {
           A failed chip always shows the warning glyph in place of the
           thumbnail, and a screen reader hears its message. While uploading, the
           thumbnail fades and a thin bar runs along the bottom edge. The remove
-          button becomes Cancel upload.
+          button looks the same, but a screen reader hears Cancel upload.
         </p>
       </Section>
       <Section
@@ -151,7 +151,7 @@ export function Overview() {
           columns={["Part", "Mouse", "Touch"]}
           rows={[
             ["Chip", "32 px high", "40 px high"],
-            ["Failed chip", "40 px high", "44 px high"],
+            ["Failed chip", "40 px high", "46 px high"],
             ["Remove button", "20 px", "36 px"],
             ["Retry button", "20 px high", "36 px high"],
           ]}

@@ -86,20 +86,41 @@ export function Overview() {
   );
 }
 
+/** The Tablet and Phone frames stand for a touch screen, where a tooltip never opens. */
+function isTouchFrame(): boolean {
+  return /[?&]frame=(tablet|phone)\b/.test(window.location.search);
+}
+
+function TouchNote() {
+  return (
+    <p className="text-xs text-muted-foreground">
+      A touch screen never opens a tooltip.
+    </p>
+  );
+}
+
 export function Open() {
+  const isTouch = isTouchFrame();
+
   return (
     <FrameBody>
-      <TooltipExample defaultOpen />
+      <div className="flex flex-col items-center gap-3">
+        <TooltipExample defaultOpen={!isTouch} />
+        {isTouch ? <TouchNote /> : null}
+      </div>
     </FrameBody>
   );
 }
 
 export function Details() {
+  const isTouch = isTouchFrame();
+
   return (
     <FrameBody>
       <TooltipProvider>
         <div className="flex flex-col gap-16">
-          <Tooltip defaultOpen>
+          {isTouch ? <TouchNote /> : null}
+          <Tooltip defaultOpen={!isTouch}>
             <TooltipTrigger asChild>
               <Button variant="ghost" size="icon" aria-label="Toggle sidebar">
                 <Icon name="PanelLeft" aria-hidden="true" />
@@ -109,7 +130,7 @@ export function Details() {
               Toggle sidebar <Kbd variant="soft">⌘B</Kbd>
             </TooltipContent>
           </Tooltip>
-          <Tooltip defaultOpen>
+          <Tooltip defaultOpen={!isTouch}>
             <TooltipTrigger asChild>
               <Button
                 variant="ghost"

@@ -54,7 +54,7 @@ export function Overview() {
       </Section>
       <Section
         title="Pending"
-        note="While pending is true, both buttons are disabled. Esc still closes the dialog. Use confirmDisabled to hold the confirm button back until something else is done."
+        note="While pending is true, both buttons are disabled and the confirm button shows a spinner. Esc still closes the dialog. Use confirmDisabled to hold the confirm button back until something else is done."
       >
         <Frames
           story="components--confirm-delete-dialog--pending"
@@ -69,7 +69,7 @@ export function Overview() {
             ["confirmLabel", "The name of the action, on the confirm button."],
             [
               "pending",
-              "Required. True while the action runs: both buttons are disabled.",
+              "Required. True while the action runs: both buttons are disabled and the confirm button spins.",
             ],
             [
               "confirmDisabled",

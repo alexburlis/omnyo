@@ -79,12 +79,12 @@ export function Overview() {
           columns={["Case", "What to do"]}
           rows={[
             [
-              "The bar is the only thing that shows progress",
-              "Pass aria-label, such as “Import progress”.",
+              "Every bar",
+              "Pass aria-label that names the task, such as “Import progress”. A screen reader reads it with the value.",
             ],
             [
-              "Text beside it says the same thing",
-              "Pass aria-hidden so it is not read twice.",
+              "Text beside it, such as Imported 2 of 5 chats",
+              "Keep it. It says what the value means, which the bar cannot.",
             ],
             [
               "It is not a control",

@@ -122,17 +122,20 @@ export function Overview() {
           </SpecimenGrid>
         </Stage>
       </Section>
-      <Section title="Names" note="The image takes an alt like any img.">
+      <Section
+        title="Names"
+        note="A screen reader reads the image alt, or the initials when there is no image. Name the whole Avatar, so it says the same either way."
+      >
         <Facts
           columns={["The avatar is", "Do this"]}
           rows={[
             [
               "Next to the person's name",
-              'Pass alt="" to AvatarImage, so the name is not read twice.',
+              'Put aria-hidden="true" on the Avatar and alt="" on AvatarImage, so the name is read once.',
             ],
             [
               "On its own",
-              'Pass the person\'s name as alt, or put aria-label on the Avatar with role="img".',
+              'Put role="img" and aria-label with the person\'s name on the Avatar.',
             ],
           ]}
         />

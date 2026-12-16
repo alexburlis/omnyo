@@ -844,7 +844,7 @@ describe("NewTaskDialog attachments", () => {
     const big = new File(["x"], "big.bin", { type: "application/zip" });
     Object.defineProperty(big, "size", { value: 25 * 1024 * 1024 + 1 });
     pasteFile(titleInput, big);
-    await slot.findByText("big.bin: Over the 25 MB attachment limit");
+    await slot.findByText(/^big\.bin: Over the 25 MB attachment limit/);
 
     await slot.findByText(/Remove attachments over the 25 MB limit/);
 
