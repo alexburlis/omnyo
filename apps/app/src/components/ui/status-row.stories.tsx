@@ -62,8 +62,8 @@ const MACHINES: readonly {
 }[] = [
   { name: "Mac Pro", tone: "active", status: "Online" },
   { name: "MacBook Pro", tone: "active", status: "Online" },
-  { name: "3090", tone: "active", status: "Online" },
-  { name: "5080", tone: "neutral", status: "Offline" },
+  { name: "Fedora tower", tone: "active", status: "Online" },
+  { name: "Windows desktop", tone: "neutral", status: "Offline" },
   { name: "Cloud sandbox 1", tone: "pending", status: "Starting" },
   { name: "Cloud sandbox 2", tone: "neutral", status: "Offline" },
   { name: "Cloud sandbox 3", tone: "neutral", status: "Offline" },
@@ -186,7 +186,7 @@ export function Overview() {
                   tone="pending"
                   title="localhost:5173"
                   status="Restarting"
-                  meta={["3090"]}
+                  meta={["Fedora tower"]}
                   leading={
                     <Icon
                       name="Spinner"

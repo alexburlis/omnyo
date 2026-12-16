@@ -34,7 +34,7 @@ export function StatusRowExample() {
         tone="pending"
         title="localhost:5173"
         status="Starting"
-        meta={["3090"]}
+        meta={["Fedora tower"]}
         detail="Waiting for the server to answer on this port."
       />
     </StatusList>
