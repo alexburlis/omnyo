@@ -7,7 +7,6 @@ import {
 import { deriveConnectBaseUrl } from "@omnyo/connect-client";
 import Constants from "expo-constants";
 import { nativeApplicationVersion, nativeBuildVersion } from "expo-application";
-import CookieManager from "@react-native-cookies/cookies";
 import {
   Redirect,
   useFocusEffect,
@@ -36,7 +35,7 @@ import { WebViewKeyboardFrame } from "./WebViewKeyboardFrame";
 import { WebView, type WebViewProps } from "react-native-webview";
 import { revealApp, useProfiles } from "@/app-shell";
 import { describeError } from "@/lib/describe-error";
-import { nativeSessionCache } from "@/lib/native";
+import { nativeCookieManager, nativeSessionCache } from "@/lib/native";
 import { isSupportedRelayServer } from "@/lib/profiles/supported-relay";
 import {
   buildNativeTabBarScript,
@@ -360,7 +359,8 @@ export function ProfileWebViewScreen({ tab }: ProfileWebViewScreenProps) {
         webViewRef.current?.clearCache(true);
         void runShellCommandOnce(command, () =>
           clearWebsiteData(connectProfileId, {
-            clearCookies: (useWebKit) => CookieManager.clearAll(useWebKit),
+            clearCookies: (useWebKit) =>
+              nativeCookieManager.clearAll(useWebKit),
             clearSessionCache: (profileId) =>
               nativeSessionCache.clear(profileId),
             renewSession,

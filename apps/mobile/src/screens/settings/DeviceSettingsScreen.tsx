@@ -223,9 +223,13 @@ export function DeviceSettingsScreen() {
               title={activeProfile.label}
               subtitle={`${modeLabel(activeProfile)} · ${serverAddress(activeProfile.serverUrl)}`}
               badge={serverBadge(activeProfile)}
-              value={connectionValue}
+              value={
+                servers.isPending(activeProfile.id)
+                  ? "Removing…"
+                  : connectionValue
+              }
               selected
-              accessibilityLabel={`${activeProfile.label}, current server, ${connectionValue}, ${modeLabel(activeProfile)}, ${serverAddress(activeProfile.serverUrl)}`}
+              accessibilityLabel={`${activeProfile.label}, current server, ${servers.isPending(activeProfile.id) ? "Removing" : connectionValue}, ${modeLabel(activeProfile)}, ${serverAddress(activeProfile.serverUrl)}`}
               trailing={optionsButton(activeProfile)}
               onPress={
                 IS_IOS ? undefined : () => servers.openOptions(activeProfile)
@@ -289,6 +293,7 @@ export function DeviceSettingsScreen() {
               title={profile.label}
               subtitle={`${modeLabel(profile)} · ${serverAddress(profile.serverUrl)}`}
               badge={serverBadge(profile)}
+              value={servers.isPending(profile.id) ? "Removing…" : undefined}
               accessibilityLabel={`${profile.label}, ${modeLabel(profile)}, ${serverAddress(profile.serverUrl)}`}
               trailing={optionsButton(profile)}
               onPress={() => servers.switchTo(profile)}

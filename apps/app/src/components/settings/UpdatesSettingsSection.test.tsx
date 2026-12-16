@@ -2419,4 +2419,62 @@ describe("UpdatesSettingsSection", () => {
       ).toBeDefined(),
     );
   });
+
+  it("wraps waiting update actions on a separate layout element inside the row container", async () => {
+    mockAppUpdate({
+      support: { kind: "supported", mode: "public" },
+      available: {
+        channel: "public",
+        commit: null,
+        commitCount: null,
+        subjects: [],
+        version: "0.46.20",
+      },
+      activity: {
+        code: null,
+        output: [],
+        phase: "preparing",
+        startedAt: "2026-11-28T03:13:50.140Z",
+        step: "Waiting for idle",
+        targetVersion: "0.46.20",
+      },
+      installsWhenIdle: true,
+      runningThreadCount: 1,
+      newTurnsPausedForUpdate: false,
+    });
+    renderSection();
+
+    await screen.findByText("Waiting for 1 running chat");
+
+    const omnyoCard = q('[data-updates-domain="omnyo"]');
+
+    if (omnyoCard === null) throw new Error("expected the Omnyo card");
+
+    const rowContainer = omnyoCard.querySelector(
+      '[class*="@container/update-row"]',
+    );
+
+    expect(rowContainer).not.toBeNull();
+    expect(rowContainer?.className).not.toContain("grid");
+
+    const layoutRow = rowContainer?.firstElementChild;
+
+    expect(layoutRow?.className).toContain("flex-wrap");
+    expect(layoutRow?.className).toContain(
+      "@min-[34rem]/update-row:grid-cols-[minmax(0,1fr)_auto]",
+    );
+
+    const forceButton = within(omnyoCard).getByRole("button", {
+      name: /Pause chats, update Server now and resume them/,
+    });
+
+    const actionsWrapper = forceButton.parentElement?.parentElement;
+
+    expect(actionsWrapper?.className).toContain("flex-wrap");
+    expect(actionsWrapper?.className).toContain("min-h-5");
+    expect(actionsWrapper?.className).toContain("@min-[34rem]/update-row:h-5");
+    expect(actionsWrapper?.className).toContain(
+      "@min-[34rem]/update-row:flex-nowrap",
+    );
+  });
 });

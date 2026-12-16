@@ -104,6 +104,7 @@ vi.mock("@/app-shell", () => ({
 }));
 
 vi.mock("@/lib/native", () => ({
+  nativeCookieManager: { clearAll: vi.fn(async () => true) },
   nativeSessionCache: { read: vi.fn(), write: vi.fn() },
 }));
 
