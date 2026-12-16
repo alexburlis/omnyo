@@ -97,7 +97,11 @@ export function Overview() {
                 role="status"
                 className="flex h-8 items-center gap-2 text-xs text-subtle-foreground"
               >
-                <Icon name="Spinner" className="size-3.5 animate-spin" />
+                <Icon
+                  name="Spinner"
+                  aria-hidden="true"
+                  className="size-3.5 animate-spin"
+                />
                 Loading connection settings…
               </p>
             </Specimen>

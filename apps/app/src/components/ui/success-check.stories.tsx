@@ -25,7 +25,7 @@ export function Overview() {
         ]}
         avoid={[
           "A selected option in a menu or list: use the Check icon. See Icon.",
-          "A result that needs a message of its own: use Notice, or a toast. See Toasts.",
+          "A result that needs a message of its own: use Notice, or a toast with appToast.",
           "A task that is still running: use Progress or a spinner.",
         ]}
       />

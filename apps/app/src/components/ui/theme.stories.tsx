@@ -825,7 +825,7 @@ export function Color() {
       </Section>
       <Section
         title="Text"
-        note="Four tiers. The numbers are measured from this page. Body text needs 4.5:1. On a filled surface, such as the sidebar, a hover fill or a menu, muted and subtle switch to darker values by themselves."
+        note="Four tiers. The numbers are measured from this page. Body text needs 4.5:1. On a filled surface, such as the sidebar, a hover fill or a menu, muted and subtle switch to stronger values by themselves."
       >
         <Stage>
           <div className="flex flex-col">
@@ -1256,12 +1256,12 @@ export function Type() {
             [
               <Token key="base">COARSE_POINTER_TEXT_BASE_CLASS</Token>,
               COARSE_POINTER_TEXT_BASE_CLASS,
-              "Text that should read like a field on touch.",
+              "Small text that should step up to base on any touch screen, as a field does.",
             ],
             [
               <Token key="sm">COARSE_POINTER_TEXT_SM_CLASS</Token>,
               COARSE_POINTER_TEXT_SM_CLASS,
-              "Extra small text that should be small on a phone.",
+              "Extra small text that should step up to sm on a phone.",
             ],
           ]}
         />
@@ -1353,14 +1353,14 @@ const HEIGHT_ROWS: readonly DeviceRow[] = [
   {
     name: "Menu row",
     token: "MENU_ITEM_BASE_CLASS",
-    use: "A menu on desktop. A phone opens menus as sheets.",
+    use: "A menu on a desktop or tablet. A phone opens menus as sheets.",
     read: readHeight,
     specimen: <div className={cn(MENU_ITEM_BASE_CLASS, "w-32")}>Rename</div>,
   },
   {
     name: "Sheet row",
     token: "MENU_COMPACT_ITEM_BASE_CLASS",
-    use: "A menu shown as a sheet on touch.",
+    use: "A menu shown as a sheet on a phone.",
     read: readHeight,
     specimen: (
       <div className={cn(MENU_COMPACT_ITEM_BASE_CLASS, "w-32")}>Rename</div>
@@ -1518,7 +1518,7 @@ const SPACING = [
   { token: "gap-3", use: "Side padding of a default button (px-3)." },
   { token: "gap-4", use: "Padding inside a popover (p-4)." },
   { token: "gap-5", use: "Padding of a card header (p-5)." },
-  { token: "gap-6", use: "Padding inside a dialog (p-6)." },
+  { token: "gap-6", use: "Padding inside a dialog on desktop (p-6)." },
 ] as const;
 
 const RADII = [
@@ -1597,7 +1597,7 @@ export function SizeAndShape() {
       </Section>
       <Section
         title="Spacing"
-        note="One step is 4 px. Every gap, padding and margin class is a multiple of it. These are the steps the shared components use."
+        note="One step is 4 px, and the number in a class counts steps: gap-2 is 8 px, gap-0.5 is 2 px. These are the steps the shared components use."
       >
         <Panel>
           <div className="flex flex-col">
@@ -1760,7 +1760,7 @@ const LAYERS: readonly Layer[] = [
     z: APP_OVERLAY_LAYER.compactSidebarTrigger,
     name: "Compact chrome",
     holds:
-      "The sidebar buttons and the side panel shelf when it covers the page.",
+      "The sidebar buttons and the side panel shelf when it covers the page. They use 44 to 46.",
     source: "APP_OVERLAY_LAYER.sidebarTrigger … compactSidebarTrigger",
   },
   {
@@ -2216,7 +2216,7 @@ export function States() {
           rows={[
             [
               "Increase contrast (prefers-contrast: more)",
-              "Borders, seams and field outlines get darker. Muted and subtle text move close to body text. Hover and pressed fills get stronger. Menus and window chrome turn solid. Segmented, navigation strip, tab and switch thumbs gain a 1 px outline in the input color. The window card edge and the selected sidebar row get a stronger edge.",
+              "Borders, seams and field outlines get stronger. Muted and subtle text move close to body text. Hover and pressed fills get stronger. Menus and window chrome turn solid. Segmented, navigation strip, tab and switch thumbs gain a 1 px outline in the input color. The window card edge and the selected sidebar row get a stronger edge.",
             ],
             [
               "Forced colors, such as Windows contrast themes",
@@ -2794,7 +2794,7 @@ export function Motion() {
               "Dialogs",
               <Token key="dialog">MODAL_CONTENT_MOTION</Token>,
               "Scrim fades; content fades and scales from 0.95, over base",
-              "Over fast",
+              "Fade and scale to 0.95, over fast",
             ],
             [
               "Sheets",

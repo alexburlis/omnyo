@@ -78,7 +78,7 @@ export function Overview() {
         <Facts
           columns={["Where", "Size"]}
           rows={[
-            ["Button, default and small", "16 px"],
+            ["Button, every size except xs and icon-xs", "16 px"],
             ["Button, xs and icon-xs", "14 px"],
           ]}
         />

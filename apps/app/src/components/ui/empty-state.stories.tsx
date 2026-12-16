@@ -52,7 +52,7 @@ export function Overview() {
               <EmptyStateBlock
                 icon="Archive"
                 title="Nothing archived yet"
-                description="Threads you archive land here. Restore one to put it back in the sidebar."
+                description="Chats you archive land here. Restore one to put it back in the sidebar."
               />
             </div>
           </Specimen>

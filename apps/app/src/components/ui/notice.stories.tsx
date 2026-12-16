@@ -28,7 +28,7 @@ export function Overview() {
           "A next step the person can take, as one or two small buttons.",
         ]}
         avoid={[
-          "A short result that can go away by itself: use a toast. See Toasts.",
+          "A short result that can go away by itself: use a toast, with appToast from @/components/ui/app-toast in the app.",
           "A list or panel with nothing in it: use Empty state.",
           "Content that failed to load and can be retried: use Load error.",
           "A question that must be answered first: use Dialog.",

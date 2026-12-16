@@ -17,7 +17,7 @@ export function AvatarExample({
 }) {
   return (
     <div className="flex items-center gap-2">
-      <Avatar className="size-6">
+      <Avatar className="size-6" aria-hidden="true">
         <AvatarImage src={avatarUrl} alt="" />
         <AvatarFallback className="text-2xs font-medium text-muted-foreground">
           {initials(name)}

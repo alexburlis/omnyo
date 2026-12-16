@@ -33,7 +33,7 @@ export function Overview() {
         avoid={[
           "A panel that is empty, with nothing wrong: use Empty state.",
           "A problem next to content that is still showing: use Notice.",
-          "The result of an action, such as a failed save: use a toast. See Toasts.",
+          "The result of an action, such as a failed save: use a toast, with appToast from @/components/ui/app-toast in the app.",
         ]}
       />
       <Example
@@ -81,13 +81,17 @@ export function Overview() {
           </Specimen>
         </Stage>
         <Facts
-          columns={["Message ends with", "It shows"]}
+          columns={["The message is", "It shows"]}
           rows={[
             [
-              "Operation — reason · Error ID <32 hex digits>",
-              "The reason in the message, then the operation and the ID in small text. The ID is selected whole by one click.",
+              "reason · Error ID <32 hex digits>",
+              "The reason, then the ID in small text. One click selects the whole ID.",
             ],
-            ["Anything else", "The whole text as the message, with no ID."],
+            [
+              "operation — reason · Error ID <32 hex digits>",
+              "The same, with the operation in small text above the ID.",
+            ],
+            ["Anything else", "The whole text, with no ID."],
           ]}
         />
       </Section>

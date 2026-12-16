@@ -3,7 +3,7 @@ import { Button } from "@omnyo/shared-ui/button";
 import { SuccessCheck } from "@omnyo/shared-ui/success-check";
 
 export function SuccessCheckExample() {
-  const [saveCount, setSaveCount] = useState(1);
+  const [saveCount, setSaveCount] = useState(0);
   const [isSaving, setIsSaving] = useState(false);
 
   return (

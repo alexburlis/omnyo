@@ -29,7 +29,8 @@ Each page is the `Overview` export of one story file:
 
 The copyable example is its own file, `examples/<id>.tsx`. The page imports it
 twice, once to run it and once as `?raw` to print it, so the printed code is the
-code that ran. Keep an example to one exported component, under 60 lines, with
+code that ran. Keep an example to one exported component, under 60 lines (130 for a
+pattern, which combines several parts and their loading and error states), with
 only `@omnyo/shared-ui` and `react` imports. No fixtures, no catalog helpers and
 no type casts in it: a reader pastes it as it is.
 
