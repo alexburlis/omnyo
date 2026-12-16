@@ -1782,6 +1782,19 @@ html[data-window-vibrancy]
     var(--motion-ease-standard) forwards;
 }
 
+/* Keep the entrance motion, but show positioned content on the first frame. */
+@media (width >= 48rem) {
+  [data-radix-popper-content-wrapper]
+    > [data-state="open"]:is([role="menu"], [role="dialog"], [role="listbox"]),
+  [data-promptbox-typeahead-menu] {
+    --tw-enter-opacity: 1;
+  }
+
+  .omnyo-spotlight[data-state="open"] {
+    --spotlight-enter-opacity: 1;
+  }
+}
+
 /* Don't hold focus for an exit too short to show an intermediate frame. */
 @media (width >= 48rem) {
   :root[data-slow-frames]
@@ -1806,7 +1819,7 @@ html[data-window-vibrancy]
 
 @keyframes omnyo-spotlight-fade-in {
   from {
-    opacity: 0;
+    opacity: var(--spotlight-enter-opacity, 0);
   }
 }
 

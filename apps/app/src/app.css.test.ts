@@ -166,3 +166,31 @@ describe("app.css desktop scrollbars and iOS safe bottom", () => {
     expect(css).toMatch(/max\(\s*16px,/);
   });
 });
+
+describe("desktop popup entry", () => {
+  const rules = css.replace(/\s+/gu, " ");
+
+  it("keeps positioned menu and suggestion text readable at the start of the animation", () => {
+    const rule = rules.match(
+      /@media \(width >= 48rem\) \{ (\[data-radix-popper-content-wrapper\][^{}]+) \{ ([^{}]+) \}/u,
+    );
+
+    expect(rule?.[1]).toContain('> [data-state="open"]:is(');
+
+    for (const role of ["menu", "listbox", "dialog"])
+      expect(rule?.[1]).toContain(`[role="${role}"]`);
+    expect(rule?.[1]).toContain("[data-promptbox-typeahead-menu]");
+    expect(rule?.[1]).not.toContain("closed");
+    expect(rule?.[2]).toBe("--tw-enter-opacity: 1;");
+  });
+
+  it("keeps the palette visible from frame one without changing the backdrop or mobile fade", () => {
+    expect(rules).toMatch(
+      /@media \(width >= 48rem\) \{ [^@]+?\.omnyo-spotlight\[data-state="open"\] \{ --spotlight-enter-opacity: 1; \}/u,
+    );
+    expect(rules).toContain(
+      "@keyframes omnyo-spotlight-fade-in { from { opacity: var(--spotlight-enter-opacity, 0);",
+    );
+    expect(rules.match(/--spotlight-enter-opacity:/gu)).toHaveLength(1);
+  });
+});
