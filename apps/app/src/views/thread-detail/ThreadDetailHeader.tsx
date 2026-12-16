@@ -572,7 +572,7 @@ export function ThreadComposerDetails({
         align="start"
         sideOffset={6}
         mobileTitle="Chat details"
-        className="w-64 p-1.5"
+        className="w-64 p-1.5 data-[state=closed]:animate-none!"
       >
         <dl
           data-testid="thread-composer-meta"

@@ -1,3 +1,33 @@
+export function observeThreadFrame({ threadPath, answerText }, scope = window) {
+  if (scope.location.pathname !== threadPath) return null;
+
+  const shell = scope.document.querySelector(
+    '[data-testid="app-layout-content-shell"]',
+  );
+
+  if (!shell || !shell.textContent.includes(answerText)) return null;
+
+  const editors = shell.querySelectorAll('[contenteditable="true"]');
+
+  if (!Array.from(editors).some(scope.actionVisible)) return null;
+
+  const walker = scope.document.createTreeWalker(
+    shell,
+    scope.NodeFilter.SHOW_TEXT,
+  );
+
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    if (
+      node.textContent === answerText &&
+      scope.actionVisible(node.parentElement)
+    ) {
+      return scope.confirmActionFrame();
+    }
+  }
+
+  return null;
+}
+
 export async function navigation({
   page,
   thread,
@@ -15,10 +45,10 @@ export async function navigation({
   const shell = page.getByTestId("app-layout-content-shell");
   const editor = shell.locator('[contenteditable="true"]:visible').first();
 
-  const answer = shell.getByText(
-    "Performance answer 39. This synthetic completed message is readable.",
-    { exact: true },
-  );
+  const answerText =
+    "Performance answer 39. This synthetic completed message is readable.";
+
+  const answer = shell.getByText(answerText, { exact: true });
 
   const routeReady = (path, showAnswer) => async () => {
     if (new URL(page.url()).pathname !== path) return false;
@@ -32,6 +62,15 @@ export async function navigation({
   };
 
   const threadReady = routeReady(threadPath, true);
+
+  const openThread = (name, trigger) =>
+    measure(
+      name,
+      () => trigger.click(),
+      threadReady,
+      () => page.evaluate(observeThreadFrame, { threadPath, answerText }),
+    );
+
   const homeReady = routeReady("/", false);
 
   const command = (id) =>
@@ -44,7 +83,7 @@ export async function navigation({
   await go(home);
   await editor.waitFor();
   await pinned.waitFor();
-  await click("Switch to pinned chat", pinned, threadReady);
+  await openThread("Switch to pinned chat", pinned);
   await click(
     "Start a new chat from a thread",
     top.locator('[data-app-command="thread.new"]'),
@@ -57,10 +96,9 @@ export async function navigation({
     hidden(newChat),
   );
   await click("Go back to the home composer", back, homeReady);
-  await click(
+  await openThread(
     "Go forward to the previous chat",
     command("history.forward"),
-    threadReady,
   );
   const history = page.getByRole("menu", { name: "Back options" });
   const previous = history.getByRole("menuitem").nth(1);
@@ -167,7 +205,7 @@ export async function navigation({
       .locator(".omnyo-thread-title:not([data-palette-thread-excerpt]) mark")
       .first(),
   );
-  await click("Open a chat from search", result, threadReady);
+  await openThread("Open a chat from search", result);
 
   const commands = palette.getByRole("combobox", { name: "Search commands" });
 

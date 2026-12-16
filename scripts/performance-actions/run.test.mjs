@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { observeThreadFrame } from "./navigation.mjs";
 import { observeSendFrame } from "./plugins.mjs";
 import { EventEmitter } from "node:events";
 import {
@@ -287,4 +288,48 @@ test("dismissal waits for removal even if a closing node is already invisible", 
   assert.equal(confirmRemoval(selector, page), null);
   current = null;
   assert.equal(confirmRemoval(selector, page), "confirmed");
+});
+
+test("opening a chat requires the exact route, readable answer and editor in the same frame", () => {
+  const input = { threadPath: "/threads/a", answerText: "last answer" };
+  const editor = {};
+  const answer = {};
+
+  const observe = ({
+    path = input.threadPath,
+    text = input.answerText,
+    hidden,
+    editors = [editor],
+  } = {}) => {
+    const node = { textContent: text, parentElement: answer };
+    const nodes = [node];
+
+    const page = {
+      location: { pathname: path },
+      NodeFilter: { SHOW_TEXT: 4 },
+      document: {
+        querySelector: () => ({
+          textContent: text,
+          querySelectorAll: () => editors,
+        }),
+        createTreeWalker: () => ({ nextNode: () => nodes.shift() }),
+      },
+      actionVisible: (element) => element !== hidden,
+      confirmActionFrame: () => "confirmed",
+    };
+
+    return observeThreadFrame(input, page);
+  };
+
+  for (const invalid of [
+    { path: "/threads/b" },
+    { text: "last answer preview" },
+    { hidden: editor },
+    { hidden: answer },
+    { editors: [] },
+  ]) {
+    assert.equal(observe(invalid), null);
+  }
+
+  assert.equal(observe(), "confirmed");
 });
