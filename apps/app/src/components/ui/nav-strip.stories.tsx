@@ -1,5 +1,11 @@
 import type { ComponentProps, ReactNode } from "react";
 import { Avatar, AvatarFallback } from "@omnyo/shared-ui/avatar";
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuTrigger,
+} from "@omnyo/shared-ui/context-menu";
 import { Icon, type IconName } from "@omnyo/shared-ui/icon";
 import {
   NavAction,
@@ -292,7 +298,7 @@ export function Overview() {
       </Section>
       <Section
         title="Actions in a footer"
-        note="NavAction is an icon button for navigation chrome. Pass it to a strip's trailing prop, or use it on its own in a sidebar footer. In a footer, open its tooltip upward with tooltipSide. active marks the action whose page is open."
+        note="NavAction is an icon button for navigation chrome. Pass it to a strip's trailing prop, or use it on its own in a sidebar footer. In a footer, open its tooltip upward with tooltipSide. active marks the action whose page is open. tooltip={null} shows no tooltip, for example while an action is being dragged."
       >
         <Stage surface="sidebar">
           <div className="flex h-40 w-64 max-w-full flex-col">
@@ -306,6 +312,33 @@ export function Overview() {
         </Stage>
       </Section>
       <Section
+        title="Right-click menus"
+        note="Wrap a place in a span with role none, and make the span the ContextMenuTrigger. The span takes the place's room in the row, so it shrinks by the same rules, and it still opens the menu when the place is disabled."
+      >
+        <Stage surface="sidebar">
+          <SidebarColumn>
+            <NavStrip label="Places with a menu">
+              {PLACES.map((place) => (
+                <ContextMenu key={place.id}>
+                  <ContextMenuTrigger asChild>
+                    <span role="none">
+                      <NavStripItem
+                        icon={glyph(place.icon)}
+                        label={place.label}
+                        selected={place.id === "chats"}
+                      />
+                    </span>
+                  </ContextMenuTrigger>
+                  <ContextMenuContent>
+                    <ContextMenuItem>Open beside</ContextMenuItem>
+                  </ContextMenuContent>
+                </ContextMenu>
+              ))}
+            </NavStrip>
+          </SidebarColumn>
+        </Stage>
+      </Section>
+      <Section
         title="Sizes"
         note="Choose Tablet or Phone above to see the touch sizes. The captioned variant is 48 px tall for both."
       >
@@ -315,7 +348,8 @@ export function Overview() {
             ["Inline place, height", "30 px", "36 px"],
             ["Inline place, not selected, width", "28 px", "36 px"],
             ["Inline strip, height", "36 px", "42 px"],
-            ["Action, inline strip or footer", "28 px", "36 px"],
+            ["Action in an inline strip, height", "30 px", "36 px"],
+            ["Action on its own, as in a footer", "28 px", "36 px"],
             ["Captioned place or action, height", "48 px", "48 px"],
           ]}
         />
