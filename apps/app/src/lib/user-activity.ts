@@ -5,7 +5,7 @@ export const USER_ACTIVITY_WINDOW_MS = 15_000;
 
 const listeners = new Set<() => void>();
 
-let motionFrame: number | undefined;
+let motionFrame: { handle: number; requestedAt: number } | undefined;
 
 function setSlowFrames(slow: boolean) {
   const root = document.documentElement;
@@ -22,23 +22,33 @@ function setSlowFrames(slow: boolean) {
 }
 
 function sampleInteractionFrames(): void {
-  if (
-    motionFrame !== undefined ||
-    typeof window.requestAnimationFrame !== "function"
-  )
-    return;
+  if (typeof window.requestAnimationFrame !== "function") return;
 
   const start = performance.now();
   const threshold = MOTION_DURATION_MS.panel / 2;
-  motionFrame = window.requestAnimationFrame((first) => {
-    const delayed = performance.now() - start >= threshold;
+
+  if (motionFrame !== undefined) {
+    if (start - motionFrame.requestedAt >= threshold) setSlowFrames(true);
+
+    return;
+  }
+
+  const handle = window.requestAnimationFrame((first) => {
+    const requestedAt = performance.now();
+    const delayed = requestedAt - start >= threshold;
 
     if (delayed) setSlowFrames(true);
-    motionFrame = window.requestAnimationFrame((second) => {
-      motionFrame = undefined;
-      setSlowFrames(delayed || second - first >= threshold);
-    });
+
+    motionFrame = {
+      requestedAt,
+      handle: window.requestAnimationFrame((second) => {
+        motionFrame = undefined;
+        setSlowFrames(delayed || second - first >= threshold);
+      }),
+    };
   });
+
+  motionFrame = { handle, requestedAt: start };
 }
 
 type UserActivityState =
@@ -84,7 +94,8 @@ function becomeIdle(): void {
     clearTimeout(activityState.idleTimer);
   }
 
-  if (motionFrame !== undefined) window.cancelAnimationFrame(motionFrame);
+  if (motionFrame !== undefined)
+    window.cancelAnimationFrame(motionFrame.handle);
   motionFrame = undefined;
   document.documentElement.removeAttribute("data-slow-frames");
   transitionActivity({ kind: "idle" });

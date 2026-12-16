@@ -93,3 +93,18 @@ it("clears the motion hint and cancels any in-flight sample while hidden or idle
   expect(isUserActive()).toBe(false);
   expect(callbacks.size).toBe(0);
 });
+
+it.each(["first", "second"])(
+  "detects an overdue %s frame before Escape starts an overlay exit",
+  (pending) => {
+    window.dispatchEvent(new Event("beforeinput"));
+
+    if (pending === "second") frame(0);
+
+    vi.advanceTimersByTime(60);
+    expect(slow()).toBe(false);
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    expect(slow()).toBe(true);
+    expect(callbacks.size).toBe(1);
+  },
+);

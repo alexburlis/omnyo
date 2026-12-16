@@ -9,6 +9,7 @@ import type {
   CreateQueuedMessageRequest,
   CreateThreadRequest,
 } from "@omnyo/server-contract";
+import { removeStagingFollowUp } from "./staging-follow-ups";
 import { wsManager } from "../ws";
 import { indexedDbSendOutboxProbe } from "./send-outbox-database";
 import {
@@ -414,6 +415,8 @@ export async function stageThreadMessageInOutbox(args: {
     ...snapshot.filter((entry) => entry.submissionId !== staged.submissionId),
     staged,
   ];
+
+  removeStagingFollowUp(staged.submissionId);
 
   for (const listener of snapshotListeners) listener();
   drainer.wake();

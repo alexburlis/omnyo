@@ -592,3 +592,38 @@ it("publishes a staged send once, including when IndexedDB reads back an equal c
     unsubscribe();
   }
 });
+
+it("retains one visible submission throughout the handoff to durable storage", async () => {
+  const outbox = await import("./send-outbox");
+  const { stageTimelineFollowUp } = await import("./stage-timeline-follow-up");
+
+  const { readStagingFollowUps, subscribeStagingFollowUps } =
+    await import("./staging-follow-ups");
+
+  const { queryClient, args } = fixture();
+  await outbox.startSendOutbox(queryClient);
+  const seen: string[][] = [];
+
+  const observe = () => {
+    const current = [
+      ...readStagingFollowUps(),
+      ...outbox.readSendOutboxSnapshot(),
+    ];
+
+    seen.push(current.map((item) => item.submissionId));
+  };
+
+  const stopStaging = subscribeStagingFollowUps(observe);
+  const stopOutbox = outbox.subscribeSendOutbox(observe);
+
+  try {
+    expect(await stageTimelineFollowUp(args)).toBe(true);
+    const id = state.entries[0]!.submissionId;
+    expect(seen).toEqual([[id], [id], [id]]);
+    expect(readStagingFollowUps()).toEqual([]);
+    expect(outbox.readSendOutboxSnapshot()[0]?.submissionId).toBe(id);
+  } finally {
+    stopStaging();
+    stopOutbox();
+  }
+});
