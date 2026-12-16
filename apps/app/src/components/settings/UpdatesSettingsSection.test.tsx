@@ -9,6 +9,7 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { buildBridgeEventScript } from "@omnyo/client-core/mobile-bridge";
 import { appSettingsSchema, type Host } from "@omnyo/domain";
 import { makeHost as makeHostFixture } from "@omnyo/test-helpers/domain-fixtures";
 import type {
@@ -1693,6 +1694,59 @@ describe("UpdatesSettingsSection", () => {
       expect(
         shell.messages().some((message) => message.type === "open-external"),
       ).toBe(false);
+    } finally {
+      removeNativeShellForTest();
+    }
+  });
+
+  it("offers native Omnyo account sign-in with browser-code fallback when connect-sign-in is supported", async () => {
+    const shell = installNativeShellForTest({
+      capabilities: ["connect-sign-in"],
+    });
+
+    try {
+      vi.mocked(sdk.system.mobileUpdateLogin)
+        .mockResolvedValueOnce({ signedIn: false })
+        .mockResolvedValue({ signedIn: true });
+      mockAppUpdate();
+      renderSection();
+
+      const accountButton = await screen.findByRole("button", {
+        name: "Sign in with Omnyo account",
+      });
+
+      expect(
+        screen.getByRole("button", { name: "Sign in with browser code" }),
+      ).toBeDefined();
+
+      fireEvent.click(accountButton);
+
+      const request = await waitFor(() => {
+        const msg = shell.messages().find((entry) => entry.type === "request");
+
+        if (msg?.type !== "request") throw new Error("waiting for request");
+
+        return msg;
+      });
+
+      expect(request.request).toEqual({ kind: "connect-sign-in", payload: {} });
+
+      act(() => {
+        new Function(
+          "window",
+          buildBridgeEventScript({
+            type: "response",
+            id: request.id,
+            response: { ok: true, result: { signedIn: true } },
+          }),
+        )(window);
+      });
+
+      expect(
+        await screen.findByRole("button", {
+          name: "Update available · Download the update and restart Omnyo",
+        }),
+      ).toBeDefined();
     } finally {
       removeNativeShellForTest();
     }

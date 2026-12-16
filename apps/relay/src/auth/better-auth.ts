@@ -225,7 +225,16 @@ function recordSignIn(
 
 function keepNewestSessions(db: RelayDb, userId: string): void {
   db.run(
-    sql`DELETE FROM session WHERE user_id = ${userId} AND id NOT IN (SELECT id FROM session WHERE user_id = ${userId} ORDER BY created_at DESC, rowid DESC LIMIT ${MAX_SESSIONS_PER_USER})`,
+    sql`DELETE FROM session
+        WHERE user_id = ${userId}
+          AND id NOT IN (SELECT session_id FROM relay_mobile_session)
+          AND id NOT IN (
+            SELECT id FROM session
+            WHERE user_id = ${userId}
+              AND id NOT IN (SELECT session_id FROM relay_mobile_session)
+            ORDER BY created_at DESC, rowid DESC
+            LIMIT ${MAX_SESSIONS_PER_USER}
+          )`,
   );
 }
 

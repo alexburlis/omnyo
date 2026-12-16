@@ -70,6 +70,7 @@ export interface ShellBridgeCallbacks {
   onOpenNative(screen: NativeScreen): void;
   onAppearance?: (appearance: BridgeAppearancePayload) => void;
   onRefreshAuth?: () => Promise<void>;
+  onConnectSignIn?: () => Promise<boolean>;
   onVerifyBotAccess?: (id: string) => Promise<boolean>;
   onKeepAwakeChange?: (active: boolean) => void;
 }
@@ -333,6 +334,25 @@ export function useShellBridge(
               respond(message.id, {
                 ok: true,
                 result: { refreshed: true },
+              });
+            } catch (error) {
+              respond(message.id, {
+                ok: false,
+                error: describeError(error),
+              });
+            }
+
+            return;
+          }
+
+          if (message.request.kind === "connect-sign-in") {
+            try {
+              const signedIn =
+                (await callbacksRef.current.onConnectSignIn?.()) === true;
+
+              respond(message.id, {
+                ok: true,
+                result: { signedIn },
               });
             } catch (error) {
               respond(message.id, {

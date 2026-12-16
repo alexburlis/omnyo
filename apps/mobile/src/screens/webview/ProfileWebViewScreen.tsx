@@ -4,6 +4,7 @@ import {
   parseAppPath,
   type NativeShellHandshake,
 } from "@omnyo/client-core/mobile-bridge";
+import { deriveConnectBaseUrl } from "@omnyo/connect-client";
 import Constants from "expo-constants";
 import { nativeApplicationVersion, nativeBuildVersion } from "expo-application";
 import CookieManager from "@react-native-cookies/cookies";
@@ -36,6 +37,7 @@ import { WebView, type WebViewProps } from "react-native-webview";
 import { revealApp, useProfiles } from "@/app-shell";
 import { describeError } from "@/lib/describe-error";
 import { nativeSessionCache } from "@/lib/native";
+import { isSupportedRelayServer } from "@/lib/profiles/supported-relay";
 import {
   buildNativeTabBarScript,
   buildShellUrl,
@@ -57,6 +59,7 @@ import {
   type ShellTab,
 } from "@/lib/shell";
 import type { ShellScreenState } from "@/lib/shell/shell-state";
+import { DEFAULT_CONNECT_APEX_URL } from "@/data/connect";
 import {
   connectEnrollHref,
   firstParam,
@@ -118,6 +121,7 @@ export function ProfileWebViewScreen({ tab }: ProfileWebViewScreenProps) {
     setActiveProfile,
     renewSession,
     reportShellAuthFailure,
+    signInConnectAccount,
   } = useProfiles();
 
   const requestedProfileId = firstParam(params.profileId);
@@ -233,6 +237,17 @@ export function ProfileWebViewScreen({ tab }: ProfileWebViewScreenProps) {
       if (profile?.mode === "connect") {
         await renewSession(profile.id);
       }
+    },
+    onConnectSignIn: async () => {
+      if (profile?.mode !== "connect") return false;
+
+      const apexUrl = isSupportedRelayServer(profile.serverUrl)
+        ? deriveConnectBaseUrl(profile.serverUrl)
+        : DEFAULT_CONNECT_APEX_URL;
+
+      const result = await signInConnectAccount(apexUrl);
+
+      return result.status === "signed-in";
     },
     onKeepAwakeChange: (active) => {
       keepAwakeActiveRef.current = active;
@@ -448,6 +463,7 @@ export function ProfileWebViewScreen({ tab }: ProfileWebViewScreenProps) {
         "open-native",
         "keep-awake",
         "refresh-auth",
+        ...(profile.mode === "connect" ? (["connect-sign-in"] as const) : []),
         "bot-access",
         "open-settings",
         "share-file",
@@ -569,18 +585,40 @@ export function ProfileWebViewScreen({ tab }: ProfileWebViewScreenProps) {
               </Button>
             ) : null}
             {screen.action === "re-pair" ? (
-              <Button
-                testID="shell-repair"
-                onPress={() =>
-                  router.push(
-                    profile === null
-                      ? settingsSectionHref("device")
-                      : connectEnrollHref({ profileId: profile.id }),
-                  )
-                }
-              >
-                Pair again
-              </Button>
+              profile?.mode === "connect" &&
+              profile.credential === undefined ? (
+                <Button
+                  testID="shell-account-sign-in"
+                  onPress={() => {
+                    const apexUrl = isSupportedRelayServer(profile.serverUrl)
+                      ? deriveConnectBaseUrl(profile.serverUrl)
+                      : DEFAULT_CONNECT_APEX_URL;
+
+                    void signInConnectAccount(apexUrl).catch(
+                      (error: unknown) => {
+                        toast.error("Could not sign in", {
+                          description: describeError(error),
+                        });
+                      },
+                    );
+                  }}
+                >
+                  Sign in with Omnyo account
+                </Button>
+              ) : (
+                <Button
+                  testID="shell-repair"
+                  onPress={() =>
+                    router.push(
+                      profile === null
+                        ? settingsSectionHref("device")
+                        : connectEnrollHref({ profileId: profile.id }),
+                    )
+                  }
+                >
+                  Pair again
+                </Button>
+              )
             ) : null}
             <Button
               variant="ghost"

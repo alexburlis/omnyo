@@ -63,7 +63,7 @@ export function AddServerScreen() {
         </Stack.Toolbar>
       ) : null}
       <GroupedScreen testID="add-server-screen">
-        <SettingsSection footnote="Pair through Omnyo connect from anywhere: scan or type a pairing code from Omnyo Settings → Mobile.">
+        <SettingsSection footnote="Sign in with your Omnyo account or pair with a code from Omnyo Settings → Mobile.">
           <GroupedRow
             title="Connect with Omnyo connect"
             badge={{ icon: "Globe", symbol: "globe", color: colors.blue }}

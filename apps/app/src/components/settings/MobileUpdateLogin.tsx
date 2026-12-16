@@ -1,12 +1,14 @@
 import { useState, type ReactNode } from "react";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocation } from "react-router-dom";
 import { Button } from "@omnyo/shared-ui/button";
 import { Input } from "@omnyo/shared-ui/input";
 import { sdk } from "@/lib/sdk";
 import {
+  canRequestConnectSignIn,
   nativeShellServerSummary,
   shellOpenExternal,
+  shellRequestConnectSignIn,
 } from "@/lib/native-shell";
 import { getSettingsRoutePath } from "@/lib/route-paths";
 import { getMutationErrorMessage } from "@/lib/mutation-errors";
@@ -41,6 +43,20 @@ export function MobileUpdateLogin({
 }
 
 function PairedPhoneUpdates({ children }: { children: ReactNode }) {
+  const queryClient = useQueryClient();
+  const supportsAccountSignIn = canRequestConnectSignIn();
+
+  const connectSignIn = useMutation({
+    mutationFn: () => shellRequestConnectSignIn(),
+    onSuccess: (result) => {
+      if (!result.signedIn) return;
+      void queryClient.invalidateQueries({
+        queryKey: ["system", "mobileUpdateLogin"],
+      });
+      void queryClient.invalidateQueries({ queryKey: ["system", "appUpdate"] });
+    },
+  });
+
   const start = useMutation({
     mutationFn: () => sdk.system.startMobileUpdateLogin(),
   });
@@ -79,6 +95,48 @@ function PairedPhoneUpdates({ children }: { children: ReactNode }) {
     url.searchParams.set("phoneSignIn", "1");
     shellOpenExternal(url.href);
   };
+
+  if (supportsAccountSignIn) {
+    return (
+      <div className="space-y-3">
+        <p className="text-sm">
+          Sign in to your Omnyo account on this phone for full access to
+          updates, plugins, machines, and settings.
+        </p>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            size="sm"
+            disabled={connectSignIn.isPending}
+            onClick={() => connectSignIn.mutate()}
+          >
+            {connectSignIn.isPending
+              ? "Signing in…"
+              : "Sign in with Omnyo account"}
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={start.isPending}
+            onClick={() => start.mutate()}
+          >
+            Sign in with browser code
+          </Button>
+        </div>
+        {connectSignIn.isError ? (
+          <p role="alert">{errorText(connectSignIn.error)}</p>
+        ) : null}
+        {start.data ? (
+          <div className="flex flex-wrap items-center gap-2">
+            <code className="select-all text-sm">{start.data.code}</code>
+            <Button size="sm" onClick={openSignIn}>
+              Open sign-in
+            </Button>
+          </div>
+        ) : null}
+        {start.isError ? <p role="alert">{errorText(start.error)}</p> : null}
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-2">

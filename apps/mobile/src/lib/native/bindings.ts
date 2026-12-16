@@ -9,13 +9,32 @@ import {
 import type { SecureStorageLike } from "../profiles/secure-storage";
 import { isSupportedRelayServer } from "../profiles/supported-relay";
 import type { AppStateLike } from "../realtime/app-state";
+import {
+  createAccountSessionStore,
+  type AccountSessionStore,
+} from "../session/account-session-store";
 import { endBotAccess, type CookieStoreLike } from "../session/cookie-store";
 import { createSessionCache } from "../session/session-cache";
+
+const GATE_COOKIE_NAME = "__Host-omnyo-gate";
 
 export const nativeAppState: AppStateLike = AppState;
 
 export const nativeCookieStore: CookieStoreLike = {
   set: (url, cookie, useWebKit) => CookieManager.set(url, cookie, useWebKit),
+  async clearGateCookie(serverUrl) {
+    if (Platform.OS === "ios") {
+      await Promise.all([
+        CookieManager.clearByName(serverUrl, GATE_COOKIE_NAME, true),
+        CookieManager.clearByName(serverUrl, GATE_COOKIE_NAME, false),
+      ]);
+    } else {
+      await CookieManager.setFromResponse(
+        serverUrl,
+        `${GATE_COOKIE_NAME}=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Lax`,
+      );
+    }
+  },
 };
 
 const SECURE_STORE_OPTIONS: SecureStore.SecureStoreOptions = {
@@ -30,6 +49,16 @@ export const expoSecureStorage: SecureStorageLike = {
 };
 
 export const nativeSessionCache = createSessionCache(expoSecureStorage);
+
+let accountSessionStore: AccountSessionStore | null = null;
+
+export function getAccountSessionStore(): AccountSessionStore {
+  if (!accountSessionStore) {
+    accountSessionStore = createAccountSessionStore(expoSecureStorage);
+  }
+
+  return accountSessionStore;
+}
 
 let preferencesStorage: MMKV | null = null;
 

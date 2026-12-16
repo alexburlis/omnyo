@@ -4,7 +4,11 @@ import {
   shouldResetOnLaunch,
   type E2eEnv,
 } from "@/lib/e2e";
-import { getPreferencesStorage, getProfileStore } from "@/lib/native";
+import {
+  getAccountSessionStore,
+  getPreferencesStorage,
+  getProfileStore,
+} from "@/lib/native";
 import { getPushStore } from "@/notifications/push-controller";
 import { getAppProfileClientRegistry } from "./client-registry";
 
@@ -19,6 +23,7 @@ export const resetOnLaunch = shouldResetOnLaunch(env);
 export async function resetLocalState(): Promise<void> {
   await resetAppState({
     profileStore: getProfileStore(),
+    accountSessionStore: getAccountSessionStore(),
     preferences: getPreferencesStorage(),
     disposeClients: () => getAppProfileClientRegistry().disposeAll(),
   });
