@@ -109,7 +109,7 @@ const EMPTY_CONTEXT: AppCommandContext = {
 
 const OPEN_MODAL_SELECTOR = [
   '[aria-modal="true"]:not([inert]):not([inert] *):not([data-state="closed"])',
-  '[role="dialog"][data-state="open"]:not([inert]):not([inert] *)',
+  '[role="dialog"][data-state="open"]:not([aria-modal="false"]):not([inert]):not([inert] *)',
 ].join(", ");
 
 export function hasOpenModal(): boolean {

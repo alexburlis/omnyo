@@ -23,6 +23,8 @@ Each row starts at browser input. `readyMs` ends at the first successful outcome
 
 The command fails if **any** `ms` value reaches 300, coverage is incomplete or a check fails. Inspect `errors`, `failed` and individual `rows` in the JSON file even after a nonzero exit. The `background` section counts recognized unavailable Glance and Omnyo Account fixture RPCs. These services receive no latency credit.
 
+The full catalog check pins the ordered button labels for 58 cards on 15 shelves. After an intentional catalog change, verify the displayed names and order against the updated fixture before updating the SHA-256 of their JSON array in `plugins.mjs`.
+
 ## Compare full scorecards
 
 Omit `--diagnostic` to run the full performance suite. Use `report --candidate <file>` to read a full scorecard or `compare --baseline <file> --candidate <file>` to compare compatible runs with the same suite. The three diagnostics (`user-actions`, `browser-actions` and `history-navigation`) cannot serve as baselines.

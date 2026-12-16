@@ -1,3 +1,8 @@
+import { createHash } from "node:crypto";
+
+const orderedCatalog =
+  "f440c4ea969ec65c51171da00ca4abd5f38b7b64d9c51ab79e71e23bc7dcdb02";
+
 export async function plugins({ page, home, go, click, measure, fill }) {
   const [response] = await Promise.all([
     page.waitForResponse(
@@ -53,14 +58,24 @@ export async function plugins({ page, home, go, click, measure, fill }) {
   const item = (name) => page.getByRole("menuitem", { name, exact: true });
   const voice = button("Open Voice Mode details").first();
   await all.locator(cards).last().waitFor();
-  const initial = await ordered();
 
-  if (initial.length !== 58 || (await shelf.count()) !== 15)
-    throw new Error("Incomplete fixture catalog");
+  const complete = async () => {
+    if (
+      !(await all.locator(cards).last().isVisible()) ||
+      (await shelf.count()) !== 15
+    )
+      return false;
+    const names = await ordered();
 
-  const complete = async () =>
-    (await all.locator(cards).last().isVisible()) &&
-    JSON.stringify(await ordered()) === JSON.stringify(initial);
+    return (
+      names.length === 58 &&
+      createHash("sha256").update(JSON.stringify(names)).digest("hex") ===
+        orderedCatalog
+    );
+  };
+
+  if (!(await complete()))
+    throw new Error("Unexpected fixture catalog size or label order");
 
   await measure(
     "Open plugin card actions",
@@ -173,6 +188,11 @@ export async function messages({
   const stop = page.getByRole("button", { name: "Stop run", exact: true });
   const shell = page.getByTestId("app-layout-content-shell");
   const id = new URL(inert).pathname.split("/").pop();
+
+  const message = shell
+    .locator("[data-message-column]")
+    .getByText(text, { exact: true });
+
   const stops = host.stops.length;
   const dispatches = host.dispatches.length;
   await fill("Draft a message in an idle chat", editor, text, draft(text));
@@ -184,7 +204,8 @@ export async function messages({
       host.dispatches
         .slice(dispatches)
         .some((d) => d.threadId === id && d.input.includes(text)) &&
-      (await shell.getByText(text, { exact: true }).isVisible()) &&
+      (await message.isVisible()) &&
+      (await editor.textContent()) === "" &&
       (await stop.isVisible()),
   );
   await click(
