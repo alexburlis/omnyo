@@ -14,6 +14,8 @@ export const groups = {
 
 const budget = 300;
 
+const navigationTimeout = 10000;
+
 export function summarize(rows, samples) {
   const failed = [];
 
@@ -126,7 +128,43 @@ export function trackFixtureResponses(page, origin, errors, background) {
   });
 
   return async () => {
-    while (checks.length) await Promise.all(checks.splice(0));
+    if (!checks.length) return;
+    let timer;
+
+    const deadline = new Promise((_, reject) => {
+      timer = setTimeout(
+        () => reject(new Error("Fixture response validation timed out")),
+        navigationTimeout,
+      );
+    });
+
+    try {
+      while (checks.length)
+        await Promise.race([Promise.all(checks.splice(0)), deadline]);
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+}
+
+export function createFixtureNavigation(page, origin, drain) {
+  return async (url, expectedResponse) => {
+    if (new URL(url).origin !== origin) throw new Error("Non-fixture URL");
+    await drain();
+    const open = () => page.goto(url, { waitUntil: "domcontentloaded" });
+
+    if (!expectedResponse) return open();
+
+    const [response, navigation] = await Promise.allSettled([
+      page.waitForResponse(expectedResponse, { timeout: navigationTimeout }),
+      open(),
+    ]);
+
+    if (navigation.status === "rejected") throw navigation.reason;
+
+    if (response.status === "rejected") throw response.reason;
+
+    return response.value;
   };
 }
 
@@ -143,7 +181,7 @@ export async function runActions({ page, thread, inert, samples, host }) {
     throw new Error("Expected loopback fixture");
   const home = origin + "/";
   page.setDefaultTimeout(4500);
-  page.setDefaultNavigationTimeout(10000);
+  page.setDefaultNavigationTimeout(navigationTimeout);
 
   const rows = [],
     errors = [],
@@ -154,11 +192,7 @@ export async function runActions({ page, thread, inert, samples, host }) {
 
   const drain = trackFixtureResponses(page, origin, errors, background);
 
-  const go = async (url) => {
-    if (new URL(url).origin !== origin) throw new Error("Non-fixture URL");
-    await drain();
-    await page.goto(url, { waitUntil: "domcontentloaded" });
-  };
+  const go = createFixtureNavigation(page, origin, drain);
 
   page.on("requestfailed", (request) => {
     const url = new URL(request.url());
@@ -310,7 +344,11 @@ export async function runActions({ page, thread, inert, samples, host }) {
     if (errors.length) break;
   }
 
-  await drain();
+  try {
+    await drain();
+  } catch (error) {
+    errors.push(String(error));
+  }
 
   return {
     diagnostic: "user-actions",

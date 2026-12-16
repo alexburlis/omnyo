@@ -4,13 +4,13 @@ const orderedCatalog =
   "f440c4ea969ec65c51171da00ca4abd5f38b7b64d9c51ab79e71e23bc7dcdb02";
 
 export async function plugins({ page, home, go, click, measure, fill }) {
-  const [response] = await Promise.all([
-    page.waitForResponse(
-      (r) =>
-        new URL(r.url()).pathname === "/api/v1/plugin-catalog/search" && r.ok(),
-    ),
-    go(home + "plugins"),
-  ]);
+  const response = await go(
+    home + "plugins",
+    (r) =>
+      r.url() === home + "api/v1/plugin-catalog/search?q=" &&
+      r.request().method() === "GET" &&
+      r.status() === 200,
+  );
 
   const { results } = await response.json();
   const entries = results.filter((entry) => entry.compatible);

@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { EventEmitter } from "node:events";
-import { groups, summarize, trackFixtureResponses } from "./run.mjs";
+import {
+  createFixtureNavigation,
+  groups,
+  summarize,
+  trackFixtureResponses,
+} from "./run.mjs";
 
 test("drains in-flight RPC bodies before leaving a fixture and rejects unexpected failures", async () => {
   const page = new EventEmitter();
@@ -72,6 +77,87 @@ test("drains in-flight RPC bodies before leaving a fixture and rejects unexpecte
       "503 " + path + ".other",
     ].sort(),
   );
+});
+
+test("arms a route response only after the previous fixture drains and before navigation", async () => {
+  const origin = "http://127.0.0.1:1234";
+  const prior = Promise.withResolvers();
+  const response = Promise.withResolvers();
+  const expected = () => true;
+  const calls = [];
+
+  const page = {
+    waitForResponse(predicate, options) {
+      assert.equal(predicate, expected);
+      assert.equal(options.timeout, 10000);
+      calls.push("listen");
+
+      return response.promise;
+    },
+    async goto(url) {
+      calls.push(url);
+      response.resolve("catalog");
+    },
+  };
+
+  const go = createFixtureNavigation(page, origin, () => prior.promise);
+  await assert.rejects(go("http://127.0.0.1:1235/"), /Non-fixture/);
+  const loaded = go(origin + "/plugins", expected);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(calls, []);
+  prior.resolve();
+  assert.equal(await loaded, "catalog");
+  await go(origin);
+  assert.deepEqual(calls, ["listen", origin + "/plugins", origin]);
+});
+
+test("a missing catalog response fails setup only after navigation settles", async () => {
+  const origin = "http://127.0.0.1:1234";
+  const navigation = Promise.withResolvers();
+
+  const page = {
+    waitForResponse: async () => {
+      throw new Error("missing catalog");
+    },
+    goto: () => navigation.promise,
+  };
+
+  const go = createFixtureNavigation(page, origin, async () => {});
+  let settled = false;
+
+  const pending = assert
+    .rejects(
+      go(origin + "/plugins", () => true),
+      /missing catalog/,
+    )
+    .then(() => {
+      settled = true;
+    });
+
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(settled, false);
+  navigation.resolve();
+  await pending;
+});
+
+test("a stalled fixture RPC fails validation instead of hanging the entire run", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const page = new EventEmitter();
+  const origin = "http://127.0.0.1:1234";
+  const drain = trackFixtureResponses(page, origin, [], {});
+  page.emit("request", {
+    url: () => origin + "/api/v1/plugins/glance/rpc/cards.index",
+    method: () => "POST",
+    response: () => new Promise(() => {}),
+  });
+
+  const failed = assert.rejects(
+    drain(),
+    /Fixture response validation timed out/,
+  );
+
+  t.mock.timers.tick(10000);
+  await failed;
 });
 
 const rows = Array.from({ length: 10 }, (_, round) =>
