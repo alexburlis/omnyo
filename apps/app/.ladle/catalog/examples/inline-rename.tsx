@@ -26,18 +26,19 @@ export function InlineRenameExample() {
       {isEditing ? (
         editor
       ) : (
-        <>
-          <span
-            className="min-w-0 flex-1 truncate"
-            onDoubleClick={startEditing}
-          >
-            {name}
-          </span>
-          <Button variant="ghost" size="xs" onClick={startEditing}>
-            Rename
-          </Button>
-        </>
+        <span className="min-w-0 flex-1 truncate" onDoubleClick={startEditing}>
+          {name}
+        </span>
       )}
+      {/** Stays mounted, so Return and Esc can give it the focus back. */}
+      <Button
+        variant="ghost"
+        size="xs"
+        className={isEditing ? "invisible" : undefined}
+        onClick={startEditing}
+      >
+        Rename
+      </Button>
     </div>
   );
 }

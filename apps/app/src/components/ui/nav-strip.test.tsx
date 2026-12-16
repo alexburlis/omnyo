@@ -72,3 +72,12 @@ it("stays reachable by keyboard while nothing is selected", () => {
 
   expect(APPS.map((app) => tab(app).tabIndex)).toEqual([0, 0, 0]);
 });
+
+it("keeps keyboard focus on a place when it opens", () => {
+  render(<Strip />);
+  tab("Work").focus();
+  fireEvent.click(tab("Work"));
+
+  expect(tab("Work").getAttribute("aria-selected")).toBe("true");
+  expect(document.activeElement).toBe(tab("Work"));
+});

@@ -409,6 +409,16 @@ function activePhaseKey(
   return null;
 }
 
+/** A phase that ran nothing, or was cut short, did not complete. */
+function settledPhaseState(
+  agents: readonly WorkflowProgressAgent[],
+): PhaseState {
+  return agents.some((agent) => agent.state === "cancelled") ||
+    agents.every((agent) => agent.state === "skipped")
+    ? "stopped"
+    : "complete";
+}
+
 function derivePhaseState({
   group,
   isActive,
@@ -434,20 +444,12 @@ function derivePhaseState({
   if (workflowSettled) {
     if (isActive && terminalState === "failed") return "failed";
 
-    if (total > 0 && settled === total) {
-      return group.agents.some((agent) => agent.state === "cancelled")
-        ? "stopped"
-        : "complete";
-    }
+    if (settled === total) return settledPhaseState(group.agents);
 
     return "stopped";
   }
 
-  if (total > 0 && settled === total && !isActive) {
-    return group.agents.some((agent) => agent.state === "cancelled")
-      ? "stopped"
-      : "complete";
-  }
+  if (settled === total && !isActive) return settledPhaseState(group.agents);
 
   if (isActive || group.agents.some((agent) => agent.state === "running")) {
     return "active";

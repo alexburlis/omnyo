@@ -359,7 +359,7 @@ export function Force({
     if (target === undefined) return;
     const control = ref.current?.querySelector<HTMLElement>(target);
 
-    if (control) control.dataset.force = forced;
+    if (control) control.dataset.forceSelf = forced;
   }, [forced, target]);
 
   return (

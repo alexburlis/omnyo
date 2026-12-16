@@ -1,5 +1,6 @@
 import {
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   type ChangeEvent,
@@ -71,9 +72,18 @@ export function FileDropZone({
 }) {
   const inputId = useId();
   const hintId = useId();
+  const inputRef = useRef<HTMLInputElement>(null);
+  const focusAfterClear = useRef(false);
   const dragDepth = useRef(0);
   const [dragging, setDragging] = useState(false);
   const inactive = disabled || busy;
+
+  /** Remove goes away with the file, so the empty zone takes the focus it had. */
+  useLayoutEffect(() => {
+    if (file !== null || !focusAfterClear.current) return;
+    focusAfterClear.current = false;
+    inputRef.current?.focus();
+  }, [file]);
 
   const take = (candidate: File | undefined) => {
     if (candidate === undefined) return;
@@ -161,7 +171,11 @@ export function FileDropZone({
             size="icon-xs"
             disabled={busy}
             aria-label={`Remove ${file.name}`}
-            onClick={onClear}
+            onClick={(event) => {
+              focusAfterClear.current =
+                document.activeElement === event.currentTarget;
+              onClear();
+            }}
             className="text-muted-foreground"
           >
             <Icon name="X" aria-hidden="true" />
@@ -187,6 +201,7 @@ export function FileDropZone({
       )}
     >
       <input
+        ref={inputRef}
         id={inputId}
         type="file"
         accept={accept}

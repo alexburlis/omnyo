@@ -2,7 +2,8 @@
  * Shows a component in a state the reader is not causing. The catalog copies
  * the app's own rules for `:hover`, `:active`, `:focus-visible` and touch, and
  * points each copy at `data-force` instead, so a specimen can never drift from
- * what the app draws.
+ * what the app draws. `data-force` sits on a wrapper and holds its child;
+ * `data-force-self` sits on the control itself.
  */
 
 export type ForcedState = "hover" | "active" | "focus";
@@ -65,7 +66,7 @@ function forceSelector(selector: string): string {
     (result, [pattern, state]) =>
       result.replace(
         pattern,
-        `:is([data-force~="${state}"], [data-force~="${state}"] > *)`,
+        `:is([data-force-self~="${state}"], [data-force~="${state}"] > *)`,
       ),
     selector,
   );

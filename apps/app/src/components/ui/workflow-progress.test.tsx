@@ -46,3 +46,25 @@ it("blames only the phase whose agent failed", () => {
   expect(heading("Review")).toContain("Has a failure");
   expect(heading("Verify")).not.toContain("Has a failure");
 });
+
+it("does not call a phase complete when every agent in it was skipped", () => {
+  render(
+    <WorkflowProgress
+      progress={{
+        phases: [
+          { index: 0, title: "Review" },
+          { index: 1, title: "Verify" },
+        ],
+        agents: [agent(0, 0, "done"), agent(1, 1, "skipped")],
+      }}
+      settled
+      terminalState="completed"
+    />,
+  );
+
+  const heading = (title: string) =>
+    screen.getByText(title).parentElement?.textContent;
+
+  expect(heading("Review")).toContain("Complete");
+  expect(heading("Verify")).not.toContain("Complete");
+});

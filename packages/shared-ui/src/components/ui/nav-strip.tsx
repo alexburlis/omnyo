@@ -1,13 +1,16 @@
 import {
+  Children,
   createContext,
   forwardRef,
   useCallback,
   useContext,
+  useImperativeHandle,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type ComponentPropsWithoutRef,
+  type CSSProperties,
   type KeyboardEvent,
   type ReactNode,
 } from "react";
@@ -46,17 +49,15 @@ const NavStripSelectionContext = createContext<{
 const THUMB_SELECTOR = '[data-slot="nav-strip-thumb"]';
 
 /**
- * Switches between an app's top-level places. The arrow keys, Home and End
- * move focus without selecting, so passing over a place never opens it.
+ * An item may sit in a `span`, for example one that opens a context menu. The
+ * span then takes the item's place in the row, so it shrinks by the same rules.
  */
-export function NavStrip({
-  label,
-  variant = "inline",
-  scopeKey,
-  trailing,
-  className,
-  children,
-}: {
+const INLINE_WRAPPER_CLASS = cn(
+  "[&>span]:flex [&>span]:min-w-6 [&>span]:shrink-[9999]",
+  "[&>span:has([aria-selected=true])]:min-w-10 [&>span:has([aria-selected=true])]:shrink",
+);
+
+interface NavStripProps {
   label: string;
   variant?: NavStripVariant;
   /**
@@ -68,121 +69,153 @@ export function NavStrip({
   trailing?: ReactNode;
   className?: string;
   children: ReactNode;
-}) {
-  const rootRef = useRef<HTMLDivElement>(null);
-  const [selectionCount, setSelectionCount] = useState(0);
+}
 
-  const addSelection = useCallback(() => {
-    setSelectionCount((count) => count + 1);
+/**
+ * Switches between an app's top-level places. The arrow keys, Home and End
+ * move focus without selecting, so passing over a place never opens it.
+ */
+export const NavStrip = forwardRef<HTMLDivElement, NavStripProps>(
+  function NavStrip(
+    { label, variant = "inline", scopeKey, trailing, className, children },
+    ref,
+  ) {
+    const rootRef = useRef<HTMLDivElement>(null);
+    useImperativeHandle<HTMLDivElement | null, HTMLDivElement | null>(
+      ref,
+      () => rootRef.current,
+      [],
+    );
+    const [selectionCount, setSelectionCount] = useState(0);
 
-    return () => setSelectionCount((count) => count - 1);
-  }, []);
+    const addSelection = useCallback(() => {
+      setSelectionCount((count) => count + 1);
 
-  const hasSelection = selectionCount > 0;
+      return () => setSelectionCount((count) => count - 1);
+    }, []);
 
-  const selection = useMemo(
-    () => ({ hasSelection, addSelection }),
-    [addSelection, hasSelection],
-  );
+    const hasSelection = selectionCount > 0;
 
-  const restRef = useRef<{
-    thumb: Element;
-    left: number;
-    scopeKey: string | undefined;
-  } | null>(null);
-
-  /**
-   * The thumb belongs to the selected item, so it needs no measuring to sit
-   * still. When the selection moves, the new thumb starts where the last one
-   * was and travels home on the compositor.
-   */
-  useLayoutEffect(() => {
-    const root = rootRef.current;
-    const thumb = root?.querySelector(THUMB_SELECTOR) ?? null;
-
-    if (root === null || thumb === null) {
-      restRef.current = null;
-
-      return;
-    }
-
-    const rest = restRef.current;
-
-    if (rest?.thumb === thumb && rest.scopeKey === scopeKey) return;
-
-    const left =
-      thumb.getBoundingClientRect().left - root.getBoundingClientRect().left;
-
-    restRef.current = { thumb, left, scopeKey };
-
-    if (rest !== null && rest.scopeKey === scopeKey) {
-      slideThumb(thumb, rest.left - left);
-    }
-  });
-
-  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    const items = Array.from(
-      event.currentTarget.querySelectorAll<HTMLButtonElement>(
-        '[role="tab"]:not(:disabled)',
-      ),
+    const selection = useMemo(
+      () => ({ hasSelection, addSelection }),
+      [addSelection, hasSelection],
     );
 
-    const current = items.findIndex((item) => item === event.target);
+    const restRef = useRef<{
+      thumb: Element;
+      left: number;
+      scopeKey: string | undefined;
+    } | null>(null);
 
-    if (current < 0) return;
+    /**
+     * The thumb belongs to the selected item, so it needs no measuring to sit
+     * still. When the selection moves, the new thumb starts where the last one
+     * was and travels home on the compositor.
+     */
+    useLayoutEffect(() => {
+      const root = rootRef.current;
+      const thumb = root?.querySelector(THUMB_SELECTOR) ?? null;
 
-    const next = nextItemIndex(event.key, current, items.length);
+      if (root === null || thumb === null) {
+        restRef.current = null;
 
-    if (next === null) return;
+        return;
+      }
 
-    event.preventDefault();
-    items[next]?.focus();
-  };
+      const rest = restRef.current;
 
-  return (
-    <div
-      ref={rootRef}
-      data-slot="nav-strip"
-      data-variant={variant}
-      className={cn(
-        "relative isolate flex min-w-0 items-center",
-        variant === "inline" &&
-          "gap-0.5 rounded-xl bg-(--rail-track) p-[3px] [--nav-strip-item-radius:calc(var(--radius-xl)-3px)]",
-        variant === "captioned" &&
-          "[--nav-strip-item-radius:var(--radius-xl)] [&>*]:min-w-0 [&>*]:flex-1",
-        className,
-      )}
-    >
-      <NavStripVariantContext.Provider value={variant}>
-        <div
-          role="tablist"
-          aria-label={label}
-          aria-orientation="horizontal"
-          onKeyDown={handleKeyDown}
-          className={cn(
-            "min-w-0",
-            variant === "inline"
-              ? "flex items-center gap-0.5"
-              : "grid !flex-[5_1_0] auto-cols-fr grid-flow-col",
-          )}
-        >
-          <NavStripSelectionContext.Provider value={selection}>
-            {children}
-          </NavStripSelectionContext.Provider>
-        </div>
-        {trailing === undefined ? null : (
+      if (rest?.thumb === thumb && rest.scopeKey === scopeKey) return;
+
+      const left =
+        thumb.getBoundingClientRect().left - root.getBoundingClientRect().left;
+
+      restRef.current = { thumb, left, scopeKey };
+
+      if (rest !== null && rest.scopeKey === scopeKey) {
+        slideThumb(thumb, rest.left - left);
+      }
+    });
+
+    const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+      const items = Array.from(
+        event.currentTarget.querySelectorAll<HTMLButtonElement>(
+          '[role="tab"]:not(:disabled)',
+        ),
+      );
+
+      const current = items.findIndex((item) => item === event.target);
+
+      if (current < 0) return;
+
+      const next = nextItemIndex(event.key, current, items.length);
+
+      if (next === null) return;
+
+      event.preventDefault();
+      items[next]?.focus();
+    };
+
+    return (
+      <div
+        ref={rootRef}
+        data-slot="nav-strip"
+        data-variant={variant}
+        className={cn(
+          "relative isolate flex min-w-0 items-center",
+          variant === "inline" &&
+            "gap-0.5 rounded-xl bg-(--rail-track) p-[3px] [--nav-strip-item-radius:calc(var(--radius-xl)-3px)]",
+          variant === "captioned" &&
+            "[--nav-strip-item-radius:var(--radius-xl)] [&>*]:min-w-0 [&>*]:basis-0",
+          className,
+        )}
+      >
+        <NavStripVariantContext.Provider value={variant}>
           <div
+            role="tablist"
+            aria-label={label}
+            aria-orientation="horizontal"
+            onKeyDown={handleKeyDown}
+            style={captionedColumns(variant, children)}
             className={cn(
-              "flex items-center gap-0.5",
-              variant === "inline" && "ml-auto shrink-0",
+              "min-w-0",
+              variant === "inline"
+                ? cn("flex items-center gap-0.5", INLINE_WRAPPER_CLASS)
+                : "grid auto-cols-fr grid-flow-col [&>span]:flex [&>span]:min-w-0",
             )}
           >
-            {trailing}
+            <NavStripSelectionContext.Provider value={selection}>
+              {children}
+            </NavStripSelectionContext.Provider>
           </div>
-        )}
-      </NavStripVariantContext.Provider>
-    </div>
-  );
+          {trailing === undefined ? null : (
+            <div
+              style={captionedColumns(variant, trailing)}
+              className={cn(
+                "items-center",
+                variant === "inline"
+                  ? "ml-auto flex shrink-0 gap-0.5"
+                  : "grid auto-cols-fr grid-flow-col",
+              )}
+            >
+              {trailing}
+            </div>
+          )}
+        </NavStripVariantContext.Provider>
+      </div>
+    );
+  },
+);
+
+NavStrip.displayName = "NavStrip";
+
+/** Gives every captioned place and action the same width, however many there are. */
+function captionedColumns(
+  variant: NavStripVariant,
+  children: ReactNode,
+): CSSProperties | undefined {
+  return variant === "captioned"
+    ? { flexGrow: Children.toArray(children).length }
+    : undefined;
 }
 
 function slideThumb(thumb: Element, distance: number) {
@@ -231,7 +264,10 @@ type NavControlProps = Omit<
    * `aria-label`, for example "Team · 3".
    */
   badge?: NavBadge;
-  /** Shown on hover and focus. Defaults to the label when it is not visible. */
+  /**
+   * Shown on hover and focus. Defaults to the label when it is not visible.
+   * `null` shows none, for example while the control is being dragged.
+   */
   tooltip?: ReactNode;
   tooltipSide?: ComponentPropsWithoutRef<typeof TooltipContent>["side"];
 };
@@ -281,7 +317,7 @@ export const NavStripItem = forwardRef<
 
     return (
       <WithTooltip
-        content={tooltip ?? (showsLabel ? undefined : label)}
+        content={tooltip === undefined && !showsLabel ? label : tooltip}
         side={tooltipSide ?? (isInline ? "bottom" : "top")}
       >
         <Button
@@ -376,7 +412,7 @@ export const NavAction = forwardRef<
 
     return (
       <WithTooltip
-        content={tooltip ?? (isCaptioned ? undefined : label)}
+        content={tooltip === undefined && !isCaptioned ? label : tooltip}
         side={tooltipSide ?? (isCaptioned ? "top" : "bottom")}
       >
         <Button
@@ -409,6 +445,10 @@ export const NavAction = forwardRef<
 
 NavAction.displayName = "NavAction";
 
+/**
+ * Keeps the trigger in place when there is nothing to show. Dropping it would
+ * mount a new button, and the old one takes keyboard focus with it.
+ */
 function WithTooltip({
   content,
   side,
@@ -418,12 +458,12 @@ function WithTooltip({
   side: ComponentPropsWithoutRef<typeof TooltipContent>["side"];
   children: ReactNode;
 }) {
-  if (content === undefined) return children;
-
   return (
     <Tooltip>
       <TooltipTrigger asChild>{children}</TooltipTrigger>
-      <TooltipContent side={side}>{content}</TooltipContent>
+      {content === undefined || content === null ? null : (
+        <TooltipContent side={side}>{content}</TooltipContent>
+      )}
     </Tooltip>
   );
 }
