@@ -364,11 +364,10 @@ describe("AppSidebar", () => {
           <DesktopUpdatePromptHost />
         </>,
       );
+      await screen.findByText("Desktop 1.0.363 ready");
       renderSidebarAtThread(["thr_a"]);
 
-      const dismissButton = await screen.findByRole("button", {
-        name: dismiss,
-      });
+      const dismissButton = screen.getByRole("button", { name: dismiss });
 
       expect(screen.getByRole("button", { name: "Install now" })).toBeDefined();
       expect(
