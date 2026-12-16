@@ -234,6 +234,17 @@ it("keeps repository discovery out of Spotlight review", () => {
 describe("OnboardingFlow Git cleanup", () => {
   const pluginId = "omnyo--storage-retention";
   const off = { revision: 3, defaults: { branches: false, folders: false } };
+
+  const archiveOnState = {
+    policy: {
+      archiveAfterDays: 30,
+      deleteAfterDays: 90,
+      deleteStorageOnArchive: true,
+      deleteDevDataOnCheckoutRemoval: false,
+    },
+    lastRun: null,
+  };
+
   const optIn = { name: "Enable cleanup" };
 
   function show({ role = "owner", enabled = true, policy = off } = {}) {
@@ -245,7 +256,16 @@ describe("OnboardingFlow Git cleanup", () => {
       icon: "Folder",
       enabled,
     });
-    const request = vi.spyOn(sdk.plugins, "callRpc").mockResolvedValue(policy);
+    const gitRequest = vi.fn().mockResolvedValue(policy);
+
+    const request = vi
+      .spyOn(sdk.plugins, "callRpc")
+      .mockImplementation(async (call) => {
+        if (call.method === "state") return archiveOnState;
+
+        return gitRequest(call);
+      });
+
     const { wrapper } = createQueryClientTestHarness();
     const onClose = vi.fn();
 
@@ -254,7 +274,7 @@ describe("OnboardingFlow Git cleanup", () => {
       { wrapper },
     );
 
-    return { request, onClose };
+    return { gitRequest, request, onClose };
   }
 
   afterEach(() => {
@@ -265,26 +285,26 @@ describe("OnboardingFlow Git cleanup", () => {
 
   it("only sends the explicit opt-in and reviewed revision, leaving overrides on the server", async () => {
     const success = vi.spyOn(appToast, "success").mockReturnValue("saved");
-    const { request } = show();
+    const { gitRequest } = show();
     const button = await screen.findByRole("button", optIn);
 
     expect(
       screen.getByText(/merged local branches and their clean/),
     ).toBeTruthy();
-    expect(request).toHaveBeenCalledExactlyOnceWith(
+    expect(gitRequest).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({
         pluginId,
         method: "getGitRetention",
         input: null,
       }),
     );
-    request.mockResolvedValueOnce({
+    gitRequest.mockResolvedValueOnce({
       revision: 4,
       defaults: { branches: true, folders: true },
     });
     fireEvent.click(button);
     await waitFor(() => expect(success).toHaveBeenCalledOnce());
-    expect(request).toHaveBeenNthCalledWith(
+    expect(gitRequest).toHaveBeenNthCalledWith(
       2,
       expect.objectContaining({
         pluginId,
@@ -297,28 +317,29 @@ describe("OnboardingFlow Git cleanup", () => {
   });
 
   it("leaves cleanup off when declined or skipped", async () => {
-    const { request, onClose } = show();
+    const { gitRequest, onClose } = show();
     fireEvent.click(await screen.findByRole("button", { name: "Not now" }));
     expect(screen.queryByRole("button", optIn)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Skip setup" }));
     expect(onClose).toHaveBeenCalledOnce();
-    expect(request).toHaveBeenCalledOnce();
+    expect(gitRequest).toHaveBeenCalledOnce();
   });
 
   it.each([{ role: "member" }, { role: "admin" }, { enabled: false }])(
     "does not read or offer cleanup when unavailable %o",
     (options) => {
-      const { request } = show(options);
+      const { gitRequest, request } = show(options);
       expect(screen.queryByRole("button", optIn)).toBeNull();
+      expect(gitRequest).not.toHaveBeenCalled();
       expect(request).not.toHaveBeenCalled();
     },
   );
 
   it("reports a rejected opt-in and respects a concurrent partial choice", async () => {
     const error = vi.spyOn(appToast, "error").mockReturnValue("failed");
-    const { request } = show();
+    const { gitRequest } = show();
     const button = await screen.findByRole("button", optIn);
-    request
+    gitRequest
       .mockRejectedValueOnce(new Error("Policy changed"))
       .mockResolvedValue({
         revision: 4,
@@ -326,11 +347,140 @@ describe("OnboardingFlow Git cleanup", () => {
       });
     fireEvent.click(button);
     await waitFor(() => expect(error).toHaveBeenCalledOnce());
-    await waitFor(() => expect(request).toHaveBeenCalledTimes(3));
-    expect(request).toHaveBeenLastCalledWith(
+    await waitFor(() => expect(gitRequest).toHaveBeenCalledTimes(3));
+    expect(gitRequest).toHaveBeenLastCalledWith(
       expect.objectContaining({ method: "getGitRetention" }),
     );
     expect(screen.queryByRole("button", optIn)).toBeNull();
+  });
+});
+
+describe("OnboardingFlow Archive storage cleanup", () => {
+  const pluginId = "omnyo--storage-retention";
+  const gitOn = { revision: 3, defaults: { branches: true, folders: true } };
+
+  const initialPolicy = {
+    archiveAfterDays: 14,
+    deleteAfterDays: 60,
+    deleteStorageOnArchive: false,
+    deleteDevDataOnCheckoutRemoval: true,
+  };
+
+  const turnOn = { name: "Turn on" };
+
+  function show({
+    role = "owner",
+    enabled = true,
+    archiveState = { policy: initialPolicy, lastRun: null },
+  }: {
+    role?: string;
+    enabled?: boolean;
+    archiveState?: {
+      policy: typeof initialPolicy;
+      lastRun: null;
+    };
+  } = {}) {
+    mocks.role = role;
+    mocks.plugins.push({
+      id: pluginId,
+      name: "Storage & retention",
+      description: "Storage settings",
+      icon: "Folder",
+      enabled,
+    });
+    const archiveRequest = vi.fn().mockResolvedValue(archiveState);
+
+    const request = vi
+      .spyOn(sdk.plugins, "callRpc")
+      .mockImplementation(async (call) => {
+        if (call.method === "getGitRetention") return gitOn;
+
+        return archiveRequest(call);
+      });
+
+    const { wrapper } = createQueryClientTestHarness();
+    const onClose = vi.fn();
+
+    render(
+      <OnboardingFlow initialStep="plugins" entry="replay" onClose={onClose} />,
+      { wrapper },
+    );
+
+    return { archiveRequest, request, onClose };
+  }
+
+  afterEach(() => {
+    mocks.role = "owner";
+    mocks.plugins = mocks.plugins.filter((plugin) => plugin.id !== pluginId);
+    vi.restoreAllMocks();
+  });
+
+  it("turns on deleteStorageOnArchive and preserves existing policy fields", async () => {
+    const success = vi.spyOn(appToast, "success").mockReturnValue("saved");
+    const { archiveRequest } = show();
+    const button = await screen.findByRole("button", turnOn);
+
+    expect(
+      screen.getByText("Delete thread files when archiving?"),
+    ).toBeTruthy();
+    expect(archiveRequest).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        pluginId,
+        method: "state",
+        input: null,
+      }),
+    );
+
+    archiveRequest.mockResolvedValueOnce({
+      policy: { ...initialPolicy, deleteStorageOnArchive: true },
+      lastRun: null,
+    });
+    fireEvent.click(button);
+
+    await waitFor(() => expect(success).toHaveBeenCalledOnce());
+    expect(archiveRequest).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({
+        pluginId,
+        method: "configure",
+        input: { ...initialPolicy, deleteStorageOnArchive: true },
+      }),
+    );
+    expect(screen.queryByRole("button", turnOn)).toBeNull();
+  });
+
+  it("leaves archive storage cleanup off when declined or skipped", async () => {
+    const { archiveRequest, onClose } = show();
+    fireEvent.click(await screen.findByRole("button", { name: "Not now" }));
+    expect(screen.queryByRole("button", turnOn)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Skip setup" }));
+    expect(onClose).toHaveBeenCalledOnce();
+    expect(archiveRequest).toHaveBeenCalledOnce();
+  });
+
+  it.each([{ role: "member" }, { role: "admin" }, { enabled: false }])(
+    "does not read or offer archive storage cleanup when unavailable %o",
+    (options) => {
+      const { archiveRequest, request } = show(options);
+      expect(screen.queryByRole("button", turnOn)).toBeNull();
+      expect(archiveRequest).not.toHaveBeenCalled();
+      expect(request).not.toHaveBeenCalled();
+    },
+  );
+
+  it("reports an error toast if enabling archive storage cleanup fails", async () => {
+    const error = vi.spyOn(appToast, "error").mockReturnValue("failed");
+    const { archiveRequest } = show();
+    const button = await screen.findByRole("button", turnOn);
+    archiveRequest.mockRejectedValueOnce(new Error("Save failed"));
+
+    fireEvent.click(button);
+    await waitFor(() => expect(error).toHaveBeenCalledOnce());
+    await waitFor(() => expect(archiveRequest).toHaveBeenCalledTimes(3));
+    expect(archiveRequest).toHaveBeenLastCalledWith(
+      expect.objectContaining({ method: "state" }),
+    );
+    expect(screen.getByRole("button", turnOn)).toBeTruthy();
   });
 });
 

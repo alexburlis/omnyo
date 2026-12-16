@@ -259,6 +259,61 @@ describe("owned worktree teardown preserves source independently of verification
     },
   );
 
+  it("retires a clean checkout that only holds regenerable ignored build and dependency artifacts", async () => {
+    const f = await fixture();
+    await writeFile(
+      join(f.path, ".gitignore"),
+      [
+        "node_modules/",
+        ".turbo/",
+        "dist/",
+        "ignored.txt",
+        "tsconfig.tsbuildinfo",
+        "bundle-stats.json",
+        ".DS_Store",
+      ].join("\n") + "\n",
+    );
+    git(f.path, "add", ".gitignore");
+    git(f.path, "commit", "-m", "add gitignore");
+    const updatedHead = git(f.path, "rev-parse", "HEAD");
+
+    await mkdir(join(f.path, "node_modules/pkg"), { recursive: true });
+    await writeFile(join(f.path, "node_modules/pkg/index.js"), "module.exports = 1;\n");
+    await mkdir(join(f.path, ".turbo/cache"), { recursive: true });
+    await writeFile(join(f.path, ".turbo/cache/run.json"), "{}\n");
+    await mkdir(join(f.path, "dist"), { recursive: true });
+    await writeFile(join(f.path, "dist/app.js"), "console.log(1);\n");
+    await writeFile(join(f.path, "tsconfig.tsbuildinfo"), "{}\n");
+    await writeFile(join(f.path, "bundle-stats.json"), "{}\n");
+    await writeFile(join(f.path, ".DS_Store"), "junk\n");
+
+    const retire = () =>
+      new GitHost().autoSolveCleanupWorktree(f.source, f.path, f.branch, f.baseSha);
+
+    await expect(retire()).resolves.toEqual({ removed: true, preservedSha: updatedHead });
+    await expect(access(f.path)).rejects.toThrow();
+    expect(git(f.source, "rev-parse", "refs/heads/" + f.branch)).toBe(updatedHead);
+  });
+
+  it("holds a checkout when regenerable ignored outputs sit alongside a non-regenerable ignored file", async () => {
+    const f = await fixture();
+    await writeFile(join(f.path, ".gitignore"), "node_modules/\nignored.txt\n");
+    git(f.path, "add", ".gitignore");
+    git(f.path, "commit", "-m", "ignore files");
+    const branchHead = git(f.path, "rev-parse", "HEAD");
+
+    await mkdir(join(f.path, "node_modules/pkg"), { recursive: true });
+    await writeFile(join(f.path, "node_modules/pkg/index.js"), "module.exports = 1;\n");
+    const keeper = join(f.path, "ignored.txt");
+    await writeFile(keeper, "private local config\n");
+
+    await expect(
+      new GitHost().autoSolveCleanupWorktree(f.source, f.path, f.branch, f.baseSha),
+    ).rejects.toThrow("uncommitted, untracked or ignored content");
+    expect(await readFile(keeper, "utf8")).toBe("private local config\n");
+    expect(git(f.source, "rev-parse", "refs/heads/" + f.branch)).toBe(branchHead);
+  });
+
   it("holds an absent checkout with a stale registration", async () => {
     const f = await fixture();
     await rm(f.path, { recursive: true });
