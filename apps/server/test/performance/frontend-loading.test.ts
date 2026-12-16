@@ -3,7 +3,12 @@ import { serve } from "@hono/node-server";
 import { readFile, writeFile, access } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { resolve } from "node:path";
-import { createThread, getAppSettings, setAppSettings } from "@omnyo/db";
+import {
+  appendStoredThreadEvent,
+  createThread,
+  getAppSettings,
+  setAppSettings,
+} from "@omnyo/db";
 import { pluginListResponseSchema } from "@omnyo/server-contract";
 import { redactCredentialText, turnScope } from "@omnyo/domain";
 import { storeAttachment } from "../../src/services/projects/attachments.js";
@@ -130,9 +135,9 @@ it.skipIf(!process.env.OMNYO_FRONTEND_MEASUREMENT_OUTPUT)(
         type: "turn/started",
         data: {},
       });
-      seedEvent(harness.deps, {
+
+      const answerEvent = {
         ...common,
-        sequence: i * 3 + 2,
         type: "item/completed",
         data: {
           item: {
@@ -141,7 +146,12 @@ it.skipIf(!process.env.OMNYO_FRONTEND_MEASUREMENT_OUTPUT)(
             text: `Performance answer ${i}. This synthetic completed message is readable.${process.env.OMNYO_CHAT_READ_PROOF && i === 39 ? `\n\n![Synthetic landscape thumbnail](${thumbnailUrl})` : ""}`,
           },
         },
-      });
+      } as const;
+
+      if (process.env.OMNYO_PERFORMANCE_DIAGNOSTIC === "user-actions")
+        appendStoredThreadEvent(harness.db, harness.hub, answerEvent);
+      else seedEvent(harness.deps, { ...answerEvent, sequence: i * 3 + 2 });
+
       seedEvent(harness.deps, {
         ...common,
         sequence: i * 3 + 3,

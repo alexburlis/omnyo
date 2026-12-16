@@ -74,6 +74,17 @@ describe("BrowseHeroCarousel", () => {
     ).toBeTruthy();
   });
 
+  it("mounts scenes on first use and retains outgoing content for the fade", () => {
+    render(<BrowseHeroCarousel autoplay={false} />);
+    expect(screen.getByText("Todo")).toBeTruthy();
+    expect(screen.queryByText("Deploys")).toBeNull();
+    fireEvent.click(screen.getAllByRole("tab")[1] as HTMLElement);
+    expect(screen.getByText("Deploys")).toBeTruthy();
+    expect(
+      screen.getByText("Todo").closest('[aria-hidden="true"]'),
+    ).toBeTruthy();
+  });
+
   it("moves between slides from the tablist and wraps at both ends", () => {
     render(<BrowseHeroCarousel autoplay={false} />);
 

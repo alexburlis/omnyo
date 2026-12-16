@@ -9,6 +9,16 @@ const root = fileURLToPath(new URL("../", import.meta.url));
 
 const cases = [
   [
+    "recognizes the user actions diagnostic",
+    ["--diagnostic", "user-actions"],
+    /Error: Required: --output/u,
+  ],
+  [
+    "keeps user action timings separate from the scorecard",
+    ["--diagnostic", "user-actions", "--baseline", "baseline.json"],
+    /Error: Diagnostic must be .*cannot compare\/promote baselines/u,
+  ],
+  [
     "recognizes browser-actions before requiring output",
     ["--diagnostic", "browser-actions"],
     /Error: Required: --output/u,

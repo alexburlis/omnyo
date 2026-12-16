@@ -182,34 +182,30 @@ export function PluginCatalogInstallControl(
             else props.onInstall();
           }}
         >
-          <span
-            className={cn(
-              "grid place-items-center",
-              count?.tone === "builtin" && "hidden",
-            )}
-            aria-hidden
-          >
-            <Icon
-              name={stateIcon}
-              className={cn(
-                "col-start-1 row-start-1 size-3.5",
-                SWAP_ICON_TRANSITION,
-                !installed && disabled && "text-warning-text",
-                installed &&
-                  !disabled &&
-                  "group-hover/install:opacity-0 group-focus-visible/install:opacity-0",
-              )}
-            />
-            {installed && !disabled ? (
+          {count?.tone === "builtin" ? null : (
+            <span className="grid place-items-center" aria-hidden>
               <Icon
-                name="Trash2"
+                name={stateIcon}
                 className={cn(
-                  "col-start-1 row-start-1 size-3.5 opacity-0 group-hover/install:opacity-100 group-focus-visible/install:opacity-100",
+                  "col-start-1 row-start-1 size-3.5",
                   SWAP_ICON_TRANSITION,
+                  !installed && disabled && "text-warning-text",
+                  installed &&
+                    !disabled &&
+                    "group-hover/install:opacity-0 group-focus-visible/install:opacity-0",
                 )}
               />
-            ) : null}
-          </span>
+              {installed && !disabled ? (
+                <Icon
+                  name="Trash2"
+                  className={cn(
+                    "col-start-1 row-start-1 size-3.5 opacity-0 group-hover/install:opacity-100 group-focus-visible/install:opacity-100",
+                    SWAP_ICON_TRANSITION,
+                  )}
+                />
+              ) : null}
+            </span>
+          )}
           {props.showLabel ? (installed ? "Installed" : "Install") : null}
           {count === undefined ? null : (
             <span

@@ -589,6 +589,23 @@ describe("PluginCollectionToolbar", () => {
     expect(screen.getByRole("button", { name: "Create" })).toBeTruthy();
   });
 
+  it("coalesces a search burst and applies the last query within 100 ms", () => {
+    vi.useFakeTimers();
+    render(<ToolbarHarness />);
+    const search = screen.getByRole("textbox", { name: "Search plugins" });
+    fireEvent.change(search, { target: { value: "No" } });
+    act(() => vi.advanceTimersByTime(40));
+    fireEvent.change(search, { target: { value: "Notes" } });
+    act(() => vi.advanceTimersByTime(50));
+    expect(screen.getByLabelText("Parameters").textContent).toContain(
+      "query=Memory",
+    );
+    act(() => vi.advanceTimersByTime(50));
+    expect(screen.getByLabelText("Parameters").textContent).toContain(
+      "query=Notes",
+    );
+  });
+
   it("keeps typed text while the URL query lags behind", () => {
     vi.useFakeTimers();
     render(<ToolbarHarness urlDelayMs={500} />);

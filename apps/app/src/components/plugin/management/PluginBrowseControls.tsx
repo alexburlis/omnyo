@@ -248,7 +248,7 @@ export function PluginCollectionToolbar({
   );
 }
 
-const SEARCH_COMMIT_DELAY_MS = 200;
+const SEARCH_COMMIT_DELAY_MS = 80;
 
 function usePluginSearchDraft(
   query: string,

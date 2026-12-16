@@ -35,6 +35,29 @@ it.each([true, false])(
   },
 );
 
+it("keeps the built-in label without mounting hidden state icons", () => {
+  render(
+    <PluginCatalogInstallControl
+      displayName="Notes"
+      installed
+      included
+      count={{
+        tone: "builtin",
+        display: "Built in",
+        accessibleLabel: "Built in",
+      }}
+    />,
+  );
+
+  const button = screen.getByRole("button", {
+    name: "Notes installed — Built in",
+  });
+
+  expect(button.getAttribute("aria-disabled")).toBe("true");
+  expect(button.textContent).toBe("Built in");
+  expect(button.querySelector("[data-icon]")).toBeNull();
+});
+
 it("does not install incompatible catalog entries", () => {
   const install = vi.fn();
   render(

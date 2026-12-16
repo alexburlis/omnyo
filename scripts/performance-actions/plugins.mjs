@@ -1,0 +1,198 @@
+export async function plugins({ page, home, go, click, measure, fill }) {
+  const [response] = await Promise.all([
+    page.waitForResponse(
+      (r) =>
+        new URL(r.url()).pathname === "/api/v1/plugin-catalog/search" && r.ok(),
+    ),
+    go(home + "plugins"),
+  ]);
+
+  const { results } = await response.json();
+  const entries = results.filter((entry) => entry.compatible);
+  const byName = (a, b) => a.displayName.localeCompare(b.displayName);
+
+  const byPublished = (a, b) =>
+    (Date.parse(b.publishedAt) || 0) - (Date.parse(a.publishedAt) || 0) ||
+    byName(a, b);
+
+  const button = (name) => page.getByRole("button", { name, exact: true });
+  const link = (name) => page.getByRole("link", { name, exact: true });
+  const root = page.locator("#plugins-browse-results");
+  const shelf = root.locator("[data-plugin-shelf]");
+  const cards = 'button[aria-label^="Open "][aria-label$=" details"]';
+
+  const labels = async (selector) =>
+    selector.evaluateAll((nodes) =>
+      nodes.map((node) => node.getAttribute("aria-label")),
+    );
+
+  const all = shelf.nth(14);
+  const ordered = async () => labels(shelf.locator(cards));
+
+  const flat = root
+    .locator(cards)
+    .and(page.locator(":not([data-plugin-shelf] *)"));
+
+  const shows = async (expected) => {
+    if (!expected.length || !(await flat.first().isVisible())) return false;
+    const visible = await labels(flat);
+
+    return expected
+      .slice(0, 6)
+      .every(
+        ({ displayName }, i) =>
+          visible[i] === "Open " + displayName + " details",
+      );
+  };
+
+  const escape = () => page.keyboard.press("Escape");
+
+  const radio = (name) =>
+    page.getByRole("menuitemradio", { name, exact: true });
+
+  const item = (name) => page.getByRole("menuitem", { name, exact: true });
+  const voice = button("Open Voice Mode details").first();
+  await all.locator(cards).last().waitFor();
+  const initial = await ordered();
+
+  if (initial.length !== 58 || (await shelf.count()) !== 15)
+    throw new Error("Incomplete fixture catalog");
+
+  const complete = async () =>
+    (await all.locator(cards).last().isVisible()) &&
+    JSON.stringify(await ordered()) === JSON.stringify(initial);
+
+  await measure(
+    "Open plugin card actions",
+    () => voice.click({ button: "right" }),
+    item("Copy plugin ID"),
+  );
+  await escape();
+  const options = button("New plugin options");
+  await click(
+    "Inspect plugin creation choices",
+    options,
+    item("Install from source"),
+  );
+  await escape();
+
+  const search = page.getByRole("textbox", {
+    name: "Search plugins",
+    exact: true,
+  });
+
+  await fill(
+    "Search catalog for Voice Mode",
+    search,
+    "Voice Mode",
+    flat.and(page.locator('button[aria-label="Open Voice Mode details"]')),
+  );
+  await fill("Clear plugin search", search, "", complete);
+  const category = button(/^Filter plugins by category:/u);
+  const firstOption = page.getByRole("option").first();
+  await click("Browse plugin categories", category, firstOption);
+  await click("Filter catalog by category", firstOption, async () => {
+    const selected = new URL(page.url()).searchParams.get("category");
+
+    return (
+      !!selected &&
+      (await all.isHidden()) &&
+      (await shows(entries.filter((e) => e.categoryId === selected)))
+    );
+  });
+  await click("Clear category filter", button("Clear filter"), complete);
+  await escape();
+  const sort = button(/^Sort:/u);
+  await click("Open plugin sort choices", sort, radio("Name"));
+
+  const sorted = (name, compare) => async () =>
+    (await page.getByRole("menu", { name, exact: true }).isVisible()) &&
+    (await shows(entries.toSorted(compare)));
+
+  await click(
+    "Sort catalog alphabetically",
+    radio("Name"),
+    sorted("Sort: Name, ascending", byName),
+  );
+  await click(
+    "Show newly published plugins",
+    radio("Published"),
+    sorted("Sort: Published, descending", byPublished),
+  );
+  await click("Restore curated shelves", item("Clear sort"), complete);
+
+  if (await radio("Name").isVisible()) {
+    await escape();
+    await radio("Name").waitFor({ state: "hidden" });
+  }
+
+  await click(
+    "Expand official plugin shelf",
+    link("View all Omnyo Official"),
+    page.getByRole("heading", { name: /Omnyo Official.*plugins/u }),
+  );
+  await click(
+    "Return to catalog from shelf",
+    root.getByRole("link", { name: "Browse plugins" }),
+    complete,
+  );
+  await click(
+    "Browse installed plugins",
+    link("Installed plugins"),
+    page.getByRole("textbox", { name: "Search installed plugins" }),
+  );
+  await click("Open full Plugins catalog", link("Browse plugins"), complete);
+}
+
+export async function messages({
+  page,
+  inert,
+  host,
+  round,
+  go,
+  fill,
+  press,
+  click,
+}) {
+  await go(inert);
+
+  const label =
+    round === 0 ? "Inert action fixture" : "Inert action fixture " + round;
+
+  await page
+    .getByTestId("thread-header-title")
+    .filter({ hasText: label })
+    .waitFor();
+
+  if (new URL(page.url()).pathname !== new URL(inert).pathname)
+    throw new Error("Inert fixture route changed");
+  const editor = page.locator('[contenteditable="true"]').first();
+  await editor.waitFor();
+  const text = "Inspect fixture " + round;
+  const draft = (value) => async () => (await editor.textContent()) === value;
+  const stop = page.getByRole("button", { name: "Stop run", exact: true });
+  const shell = page.getByTestId("app-layout-content-shell");
+  const id = new URL(inert).pathname.split("/").pop();
+  const stops = host.stops.length;
+  const dispatches = host.dispatches.length;
+  await fill("Draft a message in an idle chat", editor, text, draft(text));
+  await press(
+    "Send to the inert host",
+    editor,
+    "Enter",
+    async () =>
+      host.dispatches
+        .slice(dispatches)
+        .some((d) => d.threadId === id && d.input.includes(text)) &&
+      (await shell.getByText(text, { exact: true }).isVisible()) &&
+      (await stop.isVisible()),
+  );
+  await click(
+    "Stop an active response",
+    stop,
+    async () => host.stops.slice(stops).includes(id) && (await stop.isHidden()),
+  );
+  await fill("Draft a follow-up after stopping", editor, "Next", draft("Next"));
+  await editor.press("ControlOrMeta+A");
+  await press("Discard follow-up draft", editor, "Backspace", draft(""));
+}

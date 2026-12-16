@@ -154,6 +154,10 @@ async function binding() {
   }
 
   const suiteFiles = [
+    ...(await readdir(resolve(root, "scripts/performance-actions")))
+      .filter((name) => name.endsWith(".mjs"))
+      .sort()
+      .map((name) => "scripts/performance-actions/" + name),
     "scripts/performance.mjs",
     "apps/server/test/performance/app-performance.ts",
     "apps/server/test/performance/scorecard.ts",
@@ -262,11 +266,13 @@ if (command === "prepare") {
 
   if (
     diagnostic &&
-    (!["history-navigation", "browser-actions"].includes(diagnostic) ||
+    (!["history-navigation", "browser-actions", "user-actions"].includes(
+      diagnostic,
+    ) ||
       options.has("--baseline"))
   )
     throw new Error(
-      "Diagnostic must be history-navigation or browser-actions and cannot compare/promote baselines",
+      "Diagnostic must be history-navigation, browser-actions or user-actions and cannot compare/promote baselines",
     );
   const output = required("--output");
   const playwright = required("--playwright");
@@ -368,6 +374,18 @@ if (command === "prepare") {
 
     if (report.diagnostic !== diagnostic)
       throw new Error("Missing diagnostic result");
+
+    if (diagnostic === "user-actions") {
+      if (
+        report.samples !== sampleCount ||
+        report.metrics?.length !== 100 ||
+        report.rows?.length !== 100 * sampleCount ||
+        report.errors?.length !== 0 ||
+        report.failed?.length !== 0
+      )
+        throw new Error("Missing or failed user actions");
+    }
+
     process.stdout.write(
       `${diagnostic} diagnostic passed; this partial result cannot be a baseline.\n`,
     );
