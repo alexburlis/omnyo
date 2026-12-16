@@ -168,15 +168,17 @@ export function transitionPeek(state: PeekState, event: PeekEvent): PeekState {
   }
 }
 
+export type AnswerOutcome = "answered" | "skipped";
+
 export type AnswerFlight =
-  | { kind: "sending" }
-  | { kind: "sent" }
+  | { kind: "sending"; outcome: AnswerOutcome }
+  | { kind: "sent"; outcome: AnswerOutcome }
   | { kind: "failed"; message: string };
 
 export type AnswerFlights = ReadonlyMap<string, AnswerFlight>;
 
 export type AnswerEvent =
-  | { type: "SEND"; id: string }
+  | { type: "SEND"; id: string; outcome: AnswerOutcome }
   | { type: "SENT"; id: string }
   | { type: "FAILED"; id: string; message: string }
   | { type: "REOPENED"; ids: readonly string[] };
@@ -187,16 +189,18 @@ export function transitionAnswers(state: AnswerFlights, event: AnswerEvent): Ans
       if (state.get(event.id)?.kind === "sending") return state;
       const next = new Map(state);
 
-      next.set(event.id, { kind: "sending" });
+      next.set(event.id, { kind: "sending", outcome: event.outcome });
 
       return next;
     }
 
     case "SENT": {
-      if (state.get(event.id)?.kind !== "sending") return state;
+      const flight = state.get(event.id);
+
+      if (flight?.kind !== "sending") return state;
       const next = new Map(state);
 
-      next.set(event.id, { kind: "sent" });
+      next.set(event.id, { kind: "sent", outcome: flight.outcome });
 
       return next;
     }

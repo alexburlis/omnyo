@@ -1,6 +1,10 @@
 html[data-self-improvement-picking] :not([data-self-improvement], [data-self-improvement] *) {
   cursor: crosshair !important;
 }
+html[data-self-improvement-picking="reviewing"]
+  :is(input, textarea, [contenteditable]):not([data-self-improvement], [data-self-improvement] *) {
+  cursor: text !important;
+}
 .self-improvement-action {
   flex-shrink: 0;
   color: var(--sidebar-foreground);

@@ -24,6 +24,7 @@ const sampleDraft: Note = {
   id: 1,
   comment: "Move this button",
   screenshot: { kind: "ready", url: "data:image/png;base64,SGk=" },
+  pasted: [],
   element: new JSDOM("<button>Send</button>").window.document.body,
   snapshot: {
     version: 1,
@@ -222,8 +223,62 @@ test("the image source freezes visible content without fields, private markup or
     svg,
     /private|secret|outside|hidden-title|hidden words|password|comments|Changed/,
   );
-  const editable = doc.createElement("textarea");
+  const editable = doc.createElement("div");
+  editable.setAttribute("contenteditable", "");
   assert.throws(() => selectionSvg(editable), /Private/);
+});
+
+test("a picked text field shows its box and placeholder but never its value", () => {
+  const doc = new JSDOM(`<body><input id="empty" placeholder="Type an answer">
+    <input id="filled" placeholder="Type an answer" value="typed secret">
+    <div data-private><input id="private" placeholder="Private hint"></div></body>`).window
+    .document;
+
+  const svg = (id: string) => {
+    const element = doc.getElementById(id);
+    assert(element);
+    element.getBoundingClientRect = () => new doc.defaultView!.DOMRect(0, 0, 200, 26);
+
+    return selectionSvg(element);
+  };
+
+  assert.match(svg("empty"), /Type an answer/);
+  assert.doesNotMatch(svg("filled"), /secret|Type an answer/);
+  assert.throws(() => svg("private"), /Private/);
+});
+
+test("pasted screenshots join the change, stand in for a failed capture and can be removed", async () => {
+  const image = {
+    id: 9,
+    name: "shot.webp",
+    type: "image/webp",
+    url: "data:image/webp;base64,SGk=",
+  };
+
+  const commented = transition(batch, { type: "comment", id: 2, text: "Fix this" });
+  const failed = transition(commented, { type: "capture", id: 2, result: { kind: "failed" } });
+  assert.equal(canSend(failed.notes), false);
+  const pasted = transition(failed, { type: "paste", id: 2, images: [image] });
+  assert.equal(canSend(pasted.notes), true);
+  assert.deepEqual(transition(pasted, { type: "unpaste", id: 2, imageId: 9 }), failed);
+  assert.deepEqual(transition(failed, { type: "paste", id: 99, images: [image] }), failed);
+
+  const request = await prepareBatch(
+    [{ ...sampleDraft, pasted: [image] }, pasted.notes[1]],
+    route,
+    {
+      save: async ({ capturedAt }) => ({ id: "snap", capturedAt }),
+      upload: async ({ clientFile }) => ({
+        type: "localImage",
+        path: `${clientFile.name}:${clientFile.type}`,
+      }),
+    },
+  );
+
+  assert.deepEqual(
+    request.input.flatMap((part) => (part.type === "localImage" ? [part.path] : [])),
+    ["customizer-1.png:image/png", "shot.webp:image/webp", "shot.webp:image/webp"],
+  );
 });
 
 test("a long review points to the exact missing comment and failed screenshot before sending", async () => {
@@ -283,8 +338,15 @@ test("draft export preserves unsent comments, click snapshots and screenshot sta
         comment: sampleDraft.comment,
         snapshot: sampleDraft.snapshot,
         screenshot: sampleDraft.screenshot,
+        pasted: [],
       },
-      { id: 2, comment: "", snapshot: second.snapshot, screenshot: { kind: "failed" } },
+      {
+        id: 2,
+        comment: "",
+        snapshot: second.snapshot,
+        screenshot: { kind: "failed" },
+        pasted: [],
+      },
     ],
   });
   assert.equal(transition(review, { type: "send" }), review);

@@ -60,7 +60,7 @@ test("selection includes visible context while excluding form and editable conte
     {
       comment: "Make the header tighter",
       selection: selected,
-      imagePath: null,
+      imagePaths: [],
       snapshot: { id: "snap_a", capturedAt: "2026-12-10T10:30:00.000Z" },
     },
   ]);
@@ -237,7 +237,7 @@ test("selection context sent to the agent includes role, name, context and hooks
     {
       comment: "Bigger",
       selection: selected,
-      imagePath: null,
+      imagePaths: [],
       snapshot: { id: "snap_b", capturedAt: "2026-12-10T10:30:00.000Z" },
     },
   ]);
@@ -309,7 +309,7 @@ test("batchInput appends a compact snapshot pointer without dumping full snapsho
     {
       comment: "Why is this broken?",
       selection: selected,
-      imagePath: null,
+      imagePaths: [],
       snapshot: { id: "snap_abc123def456", capturedAt: "2026-12-10T10:30:00.000Z" },
     },
   ]);

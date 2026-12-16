@@ -11,7 +11,12 @@ export type QuestionAnswer = NonNullable<ThreadQuestion["answer"]>;
 export interface QuestionResolution {
   id: string;
   revision: number;
-  answer: QuestionAnswer;
+  answer: QuestionAnswer | null;
+}
+
+export interface QuestionCommand {
+  threadId: string;
+  answers: QuestionResolution[];
 }
 
 export interface AnswerOption {
@@ -32,7 +37,7 @@ export type AnswerModel =
       freeText: boolean;
       notes: boolean;
     }
-  | { kind: "open"; prompt: string; count: number };
+  | { kind: "open"; prompt: string; questions: readonly ThreadQuestion[] };
 
 export interface QuestionSource {
   questionIds: readonly string[];
@@ -85,7 +90,7 @@ export function answerModel(
   if (first === undefined) return null;
 
   if (open.length > 1 || first.question.multiSelect)
-    return { kind: "open", prompt: first.question.prompt, count: open.length };
+    return { kind: "open", prompt: first.question.prompt, questions: open };
 
   return {
     kind: "quick",
@@ -102,6 +107,23 @@ export function answerModel(
     freeText: first.question.allowFreeText,
     notes: first.question.additiveNotes,
   };
+}
+
+export function modelQuestions(model: AnswerModel): readonly ThreadQuestion[] {
+  return model.kind === "quick" ? [model.question] : model.questions;
+}
+
+export function skipCommands(model: AnswerModel): QuestionCommand[] {
+  const byThread = new Map<string, QuestionResolution[]>();
+
+  for (const { id, revision, threadId } of modelQuestions(model)) {
+    const answers = byThread.get(threadId) ?? [];
+
+    answers.push({ id, revision, answer: null });
+    byThread.set(threadId, answers);
+  }
+
+  return Array.from(byThread, ([threadId, answers]) => ({ threadId, answers }));
 }
 
 export function answerText(raw: string): string | null {

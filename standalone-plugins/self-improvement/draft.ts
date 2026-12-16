@@ -8,11 +8,12 @@ export function serializeDraft(picker: PickerState, config: Config | null) {
       kind: picker.kind,
       active: "active" in picker ? picker.active : null,
       config,
-      notes: picker.notes.map(({ id, comment, snapshot, screenshot }) => ({
+      notes: picker.notes.map(({ id, comment, snapshot, screenshot, pasted }) => ({
         id,
         comment,
         snapshot,
         screenshot,
+        pasted,
       })),
     },
     null,

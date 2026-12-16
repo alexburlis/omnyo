@@ -536,7 +536,7 @@ type ChangeContext = {
   comment: string;
   selection: Selection;
   snapshot: SavedSnapshotRef;
-  imagePath: string | null;
+  imagePaths: string[];
 };
 
 export function batchInput(changes: ChangeContext[]): NewThreadRequest["input"] {
@@ -554,7 +554,7 @@ export function batchInput(changes: ChangeContext[]): NewThreadRequest["input"] 
     },
   ];
 
-  for (const [index, { selection, snapshot, imagePath }] of changes.entries()) {
+  for (const [index, { selection, snapshot, imagePaths }] of changes.entries()) {
     input.push({
       type: "text",
       mentions: [],
@@ -566,7 +566,7 @@ export function batchInput(changes: ChangeContext[]): NewThreadRequest["input"] 
       ].join("\n"),
     });
 
-    if (imagePath) input.push({ type: "localImage", path: imagePath });
+    for (const path of imagePaths) input.push({ type: "localImage", path });
   }
 
   return input;
