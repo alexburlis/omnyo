@@ -1,7 +1,7 @@
 import type { ComponentPropsWithoutRef, ReactNode } from "react";
 import { cn } from "../../lib/utils";
 import { Icon, type IconName } from "./icon";
-import { StatusDot, type StatusTone } from "./status-row";
+import { StatusDot, type StatusTone } from "./status-dot";
 
 const NOTICE_FRAME_CLASS: Record<StatusTone, string> = {
   error: "border-destructive/25 bg-destructive/8",

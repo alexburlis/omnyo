@@ -398,6 +398,10 @@
       "type": "registry:ui"
     },
     {
+      "name": "status-dot",
+      "type": "registry:ui"
+    },
+    {
       "name": "status-row",
       "type": "registry:ui"
     },
