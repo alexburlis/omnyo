@@ -43,7 +43,10 @@ function sampleInteractionFrames(): void {
       requestedAt,
       handle: window.requestAnimationFrame((second) => {
         motionFrame = undefined;
-        setSlowFrames(delayed || second - first >= threshold);
+        const elapsed = performance.now() - requestedAt;
+        setSlowFrames(
+          delayed || Math.max(second - first, elapsed) >= threshold,
+        );
       }),
     };
   });

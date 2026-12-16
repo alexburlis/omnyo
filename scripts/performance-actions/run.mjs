@@ -16,6 +16,12 @@ const budget = 300;
 
 const navigationTimeout = 10000;
 
+export function confirmRemoval(selector, scope = window) {
+  if (scope.document.querySelector(selector)) return null;
+
+  return scope.confirmActionFrame();
+}
+
 export function summarize(rows, samples) {
   const failed = [];
 
@@ -342,6 +348,7 @@ export async function runActions({ page, thread, inert, samples, host }) {
           host,
           round,
           measure,
+          confirmRemoved: (selector) => page.evaluate(confirmRemoval, selector),
           hidden,
           click: (name, locator, outcome) =>
             measure(name, () => locator.click(), outcome),

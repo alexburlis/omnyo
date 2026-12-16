@@ -6,6 +6,7 @@ export async function chat({
   press,
   fill,
   measure,
+  confirmRemoved,
   hidden,
 }) {
   await go(thread);
@@ -136,7 +137,9 @@ export async function chat({
     page.getByTestId("thread-composer-context"),
     details.getByText("Created", { exact: true }),
   );
-  await measure("Dismiss chat details", escape, hidden(details));
+  await measure("Dismiss chat details", escape, hidden(details), () =>
+    confirmRemoved('[data-testid="thread-composer-meta"]'),
+  );
 
   const model = page
     .locator("[data-model-matrix-row]:visible")

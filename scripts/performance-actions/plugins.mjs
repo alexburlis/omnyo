@@ -207,12 +207,12 @@ export async function messages({
   page,
   inert,
   measure,
+  confirmRemoved,
   host,
   round,
   go,
   fill,
   press,
-  click,
 }) {
   await go(inert);
 
@@ -267,10 +267,18 @@ export async function messages({
     },
     () => (dispatched() ? page.evaluate(observeSendFrame, text) : null),
   );
-  await click(
+  const stopped = () => host.stops.slice(stops).includes(id);
+
+  await measure(
     "Stop an active response",
-    stop,
-    async () => host.stops.slice(stops).includes(id) && (await stop.isHidden()),
+    () => stop.click(),
+    async () => stopped() && (await stop.isHidden()),
+    () =>
+      stopped()
+        ? confirmRemoved(
+            '[data-testid="app-layout-content-shell"] [data-promptbox-submit-group] button[aria-label="Stop run"]',
+          )
+        : null,
   );
   await fill("Draft a follow-up after stopping", editor, "Next", draft("Next"));
   await editor.press("ControlOrMeta+A");

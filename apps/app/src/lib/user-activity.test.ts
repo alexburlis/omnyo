@@ -108,3 +108,16 @@ it.each(["first", "second"])(
     expect(callbacks.size).toBe(1);
   },
 );
+
+it("keeps the slow hint if a timely frame timestamp reaches the second callback late", () => {
+  window.dispatchEvent(new Event("pointerdown"));
+  frame(0);
+  vi.advanceTimersByTime(65);
+  frame(16);
+  expect(slow()).toBe(true);
+  window.dispatchEvent(new Event("keydown"));
+  frame(70);
+  vi.advanceTimersByTime(16);
+  frame(86);
+  expect(slow()).toBe(false);
+});

@@ -3,6 +3,7 @@ import test from "node:test";
 import { observeSendFrame } from "./plugins.mjs";
 import { EventEmitter } from "node:events";
 import {
+  confirmRemoval,
   createFixtureNavigation,
   groups,
   summarize,
@@ -266,4 +267,24 @@ test("send frame requires one visible exact message, one Stop and the cleared ed
     check({ messages: [{ ...message, children: [message] }, message] }),
     status,
   );
+});
+
+test("dismissal waits for removal even if a closing node is already invisible", () => {
+  const selector = '[data-testid="thread-composer-meta"]';
+  let current = { hidden: true };
+
+  const page = {
+    document: {
+      querySelector: (value) => {
+        assert.equal(value, selector);
+
+        return current;
+      },
+    },
+    confirmActionFrame: () => "confirmed",
+  };
+
+  assert.equal(confirmRemoval(selector, page), null);
+  current = null;
+  assert.equal(confirmRemoval(selector, page), "confirmed");
 });
