@@ -4,10 +4,12 @@ Choose **Customize Omnyo** in the sidebar or command palette. To assign a shortc
 
 Pick an element and describe the change. Click another element or use **Pick next** to collapse the panel first. Text fields on the page stay usable while a comment is open; use **Pick next** to pick one. The numbered outlines match the comments. Select a row to edit it or remove a change with the trash button. The arrow moves the panel out of the way. Escape or closing the panel pauses the batch until you reopen Customizer in this window.
 
-When Send is disabled, follow the message above it to the first change that needs attention. Use **Download draft** to save a local JSON file with your comments, available screenshots and diagnostic snapshots before reloading or closing the window. Keep this file private.
+Paste screenshots into a comment or use **+** to choose PNG, JPEG, WebP or GIF files. Click a thumbnail to enlarge it, or use its **×** to remove it. The automatic capture omits private controls and editable content. A text field can show its placeholder but never its value. If capture fails, add your own screenshot or choose **Skip screenshot**.
 
-Each comment includes a preview of the selected element rendered at click time. You can remove a screenshot before sending. Private controls and editable content are excluded; a picked text field shows its box and placeholder, never its value. Paste PNG, JPEG, WebP or GIF screenshots into a comment to add them. If a capture fails, paste a screenshot, skip it or remove the change and pick again. The picker works in the Omnyo document, outside embedded browser frames.
+Choose the chat folder below the editor. Use the chat picker for the provider, model and reasoning level. These choices apply to all changes in this batch. Set recurring defaults in **Settings → Plugins → Omnyo Customizer → Chat defaults**.
 
-Set a ready folder, provider, model and reasoning level once in Settings → Plugins → Omnyo Customizer → Chat defaults. Sending starts one chat there with the numbered requests, PNG attachments, selected UI context and saved diagnostic snapshot references. No agent starts until you send. For folders outside Omnyo source, the chat is asked to use settings, a theme or a plugin.
+Send starts one chat in the selected folder with the numbered comments, images and diagnostic snapshot references. Outside Omnyo’s source, the request asks the agent to use settings, a theme or a plugin. Customizer itself never opens a pull request.
+
+If another change needs attention, choose **Go to**. Before reloading or closing the window, use **Download draft** to save comments, images and diagnostic snapshots in a private JSON file.
 
 CLI: `omnyo self-improvement config --json`, `omnyo self-improvement targets --json`, and `omnyo self-improvement configure '{"environmentId":"<env_id>","providerId":"<provider_id>","model":"<model_id>","reasoningLevel":"medium"}'`. The same operations are available through plugin RPC `config`, `targets`, and `save`.

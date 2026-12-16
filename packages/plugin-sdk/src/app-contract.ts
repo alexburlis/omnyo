@@ -21,6 +21,7 @@ import type {
   InboxSnapshot,
   PermissionMode,
   PromptInput,
+  PromptTextMention,
   ProviderInfo,
   ReasoningLevel,
   ServiceTier,
@@ -4346,6 +4347,37 @@ export type NewThreadComposerProps = NewThreadComposerBaseProps &
       }
   );
 
+/** In-memory draft. Image paths are opaque, stable identifiers local to this draft. */
+export interface ExperimentalImageComposerDraft {
+  text: string;
+  mentions: PromptTextMention[];
+  images: {
+    type: "localImage";
+    path: string;
+    name: string;
+    alias?: string;
+    /** A local raster data URL or a file selected by the user. */
+    source: string | File;
+  }[];
+}
+
+/** A controlled chat editor. The owner handles uploads, persistence and submission. */
+export interface ExperimentalImageComposerProps {
+  value: ExperimentalImageComposerDraft;
+  onChange(
+    update: (
+      current: ExperimentalImageComposerDraft,
+    ) => ExperimentalImageComposerDraft,
+  ): void;
+  onSubmit(): void;
+  placeholder: string;
+  submitTitle: string;
+  submitDisabled?: boolean;
+  busy?: boolean;
+  /** Inline execution controls, e.g. experimental_ProviderModelPicker. */
+  controls?: ReactNode;
+}
+
 /** Authenticated raster object URL rendered through the shared image lightbox. */
 export interface ExperimentalImagePreviewProps {
   src: string;
@@ -5106,6 +5138,7 @@ export interface PluginSdkApp {
    * docs/api_to_audit.md for what to audit before the prefix drops.
    */
   experimental_NewThreadComposer: ComponentType<NewThreadComposerProps>;
+  experimental_ImageComposer: ComponentType<ExperimentalImageComposerProps>;
   /**
    * Omnyo's textarea with voice input (see
    * {@link ExperimentalVoiceInputTextareaProps}): the same microphone

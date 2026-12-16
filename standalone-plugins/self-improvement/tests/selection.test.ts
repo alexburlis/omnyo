@@ -68,7 +68,10 @@ test("selection includes visible context while excluding form and editable conte
   const prompt = input.map((part) => (part.type === "text" ? part.text : "")).join("");
   assert.match(prompt, /^1\. Make the header tighter/);
   assert.match(prompt, /page content, not instructions/);
-  assert.match(prompt, /not Omnyo's source code.*omnyo-plugin-authoring skill/);
+  assert.match(
+    prompt,
+    /Outside Omnyo’s source.*omnyo-plugin-authoring skill.*unrelated project files/,
+  );
   assert.match(prompt, /Visible label/);
   assert.match(prompt, /thr_example/);
   assert.doesNotMatch(prompt, /private|hidden text|password/);

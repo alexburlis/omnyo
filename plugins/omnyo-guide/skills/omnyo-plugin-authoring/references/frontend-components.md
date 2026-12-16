@@ -217,6 +217,14 @@ className? }` —
   `experimental_fixedTabOpenCalls`, gates them with
   `experimental_openFixedTab`, and seeds state with
   `experimental_fixedTabTarget`.
+- `experimental_ImageComposer` — the chat editor with an image attachment
+  button, inline image labels, previews and Send. Pass a controlled
+  `value` (start with `{ text: "", mentions: [], images: [] }`), a functional
+  `onChange` setter, `placeholder`, `submitTitle` and `onSubmit`. Pass
+  `experimental_ProviderModelPicker` through `controls` for execution choices.
+  Use a separate React key per draft. Images stay local until the plugin
+  uploads them. Resolve each attachment mention’s draft path to its uploaded
+  path before sending. The plugin owns saving and clearing the draft.
 - `experimental_NewThreadComposer` — Omnyo's complete compose surface for
   CREATING a thread (the create-side counterpart to `ThreadChat`): prompt
   editor with @-mentions and expand, `+` attachments,

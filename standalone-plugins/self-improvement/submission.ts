@@ -1,11 +1,11 @@
 import type { Config, SavedSnapshotRef, SnapshotPayload, Target } from "./contract";
-import { canSend, type Note, type PastedImage } from "./picker-state";
+import { canSend, editorImages, type Note, type DraftImage } from "./picker-state";
 import { batchInput } from "./selection";
 
 export type Destination = { config: Config; target: Target };
 
 export function destination(config: Config | null, targets: Target[]): Destination | null {
-  if (!config) return null;
+  if (!config?.model || !config.providerId) return null;
   const target = targets.find((item) => item.id === config.environmentId);
 
   return target ? { config, target } : null;
@@ -21,30 +21,27 @@ type Services = {
 
 export class PreparationError extends Error {}
 
-async function uploadImage(
-  { url, name, type }: Omit<PastedImage, "id">,
-  projectId: string,
-  upload: Services["upload"],
-) {
-  const bytes = Uint8Array.from(atob(url.split(",")[1]), (c) => c.charCodeAt(0));
-  const image = await upload({ projectId, clientFile: new File([bytes], name, { type }) });
+function imageFile({ source }: DraftImage, number: number) {
+  if (source instanceof File) return source;
+  const bytes = Uint8Array.from(atob(source.split(",")[1]), (c) => c.charCodeAt(0));
 
-  if (image.type !== "localImage" || !image.path) throw new Error("Screenshot upload failed.");
-
-  return image.path;
-}
-
-function noteImages({ screenshot, pasted }: Note, number: number): Omit<PastedImage, "id">[] {
-  return screenshot.kind === "ready"
-    ? [{ url: screenshot.url, name: `customizer-${number}.png`, type: "image/png" }, ...pasted]
-    : pasted;
+  return new File([bytes], `customizer-${number}.png`, { type: "image/png" });
 }
 
 async function prepareChange(note: Note, number: number, projectId: string, services: Services) {
+  const files = editorImages(note);
+
   const [[saved], images] = await Promise.all([
     Promise.allSettled([services.save(note.snapshot)]),
     Promise.allSettled(
-      noteImages(note, number).map((image) => uploadImage(image, projectId, services.upload)),
+      files.map(async (image) => {
+        const uploaded = await services.upload({ projectId, clientFile: imageFile(image, number) });
+
+        if (uploaded.type !== "localImage" || !uploaded.path)
+          throw new Error("Screenshot upload failed.");
+
+        return uploaded.path;
+      }),
     ),
   ]);
 
@@ -64,6 +61,15 @@ async function prepareChange(note: Note, number: number, projectId: string, serv
 
   return {
     comment: note.comment,
+    anchors: (note.mentions ?? []).flatMap(({ start, end, resource }) => {
+      if (resource.kind !== "attachment") return [];
+
+      const index = files.findIndex(
+        (file) => file.path === resource.path && file.alias === resource.label,
+      );
+
+      return index < 0 ? [] : [{ start, end, label: resource.label, path: imagePaths[index] }];
+    }),
     selection: note.snapshot.selection,
     snapshot: saved.value,
     imagePaths,
@@ -100,6 +106,7 @@ export async function prepareBatch(
     providerId: config.providerId,
     model: config.model,
     reasoningLevel: config.reasoningLevel,
+    serviceTier: config.serviceTier,
     environment: { type: "reuse" as const, environmentId: target.id },
     visibility: "visible" as const,
     input: batchInput(parts),

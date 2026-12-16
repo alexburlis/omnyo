@@ -1,4 +1,10 @@
-html[data-self-improvement-picking] :not([data-self-improvement], [data-self-improvement] *) {
+html[data-self-improvement-picking]
+  :not(
+    [data-self-improvement],
+    [data-self-improvement] *,
+    [data-omnyo-portaled-overlay],
+    [data-omnyo-portaled-overlay] *
+  ) {
   cursor: crosshair !important;
 }
 html[data-self-improvement-picking="reviewing"]
@@ -15,7 +21,7 @@ html[data-self-improvement-picking="reviewing"]
 .self-improvement-picker {
   position: fixed;
   inset: 0;
-  z-index: 2147483646;
+  z-index: 50;
   pointer-events: none;
   color: var(--popover-foreground);
   font-size: 13px;
@@ -24,16 +30,17 @@ html[data-self-improvement-picking="reviewing"]
   position: absolute;
   bottom: calc(16px + env(safe-area-inset-bottom));
   right: 16px;
-  width: min(360px, calc(100vw - 32px));
+  width: min(408px, calc(100vw - 32px));
   max-height: min(75dvh, 640px);
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 10px 12px;
-  background: var(--popover);
-  border: 1px solid var(--border);
+  gap: 8px;
+  padding: 8px 10px;
+  background: var(--surface-raised-solid);
   border-radius: 16px;
-  box-shadow: 0 6px 32px rgb(0 0 0 / 18%);
+  box-shadow: var(--material-shadow-float);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   pointer-events: auto;
   -webkit-app-region: no-drag;
 }
@@ -48,57 +55,47 @@ html[data-self-improvement-picking="reviewing"]
 .self-improvement-notes {
   overflow-y: auto;
   overscroll-behavior: contain;
-  border-block: 1px solid var(--border);
-  padding-block: 6px;
+  max-height: min(24dvh, 180px);
+  flex-shrink: 0;
 }
 .self-improvement-note {
   display: flex;
-  flex: 1;
-  gap: 8px;
+  gap: 6px;
   align-items: center;
   min-width: 0;
-  padding: 6px 2px;
-  text-align: left;
-  border-radius: 6px;
+  border-radius: 10px;
 }
-.self-improvement-note:hover {
-  background: var(--muted);
+.self-improvement-note:hover,
+.self-improvement-note[data-active="true"]:not(:only-child) {
+  background: var(--state-hover);
 }
-.self-improvement-editor textarea {
-  font: inherit;
-  font-size: 14px;
-  line-height: 1.5;
-  display: block;
-  width: 100%;
-  resize: vertical;
-  min-height: 60px;
-  max-height: 35dvh;
-  padding: 8px 10px;
-  margin-block: 6px;
-  border-radius: 9px;
+.self-improvement-note[data-active="false"] .self-improvement-number {
   background: var(--surface-recessed);
-  border: 1px solid var(--border);
+  color: var(--muted-foreground);
 }
-.self-improvement-editor textarea:focus {
-  outline: 2px solid var(--ring);
-  outline-offset: -2px;
+.self-improvement-editor {
+  min-width: 0;
 }
-.self-improvement-preview {
+.self-improvement-folder {
+  position: relative;
+  min-width: 0;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 4px;
-  padding-block: 4px;
-}
-.self-improvement-preview img {
-  max-width: 100%;
-  max-height: 42px;
-  border: 1px solid var(--border);
+  gap: 6px;
+  padding: 5px 6px;
   border-radius: 6px;
 }
-.self-improvement-preview [aria-expanded="true"] img {
-  max-height: 32dvh;
+.self-improvement-folder:hover,
+.self-improvement-folder:focus-within {
+  color: var(--foreground);
+  background: var(--state-hover);
+}
+.self-improvement-folder select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  opacity: 0;
+  cursor: pointer;
 }
 .self-improvement-outline {
   position: fixed;
