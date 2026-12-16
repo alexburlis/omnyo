@@ -589,6 +589,33 @@ describe("PluginCollectionToolbar", () => {
     expect(screen.getByRole("button", { name: "Create" })).toBeTruthy();
   });
 
+  it("applies a query filled at once immediately but coalesces individual keystrokes", () => {
+    vi.useFakeTimers();
+    render(<ToolbarHarness />);
+    const search = screen.getByRole("textbox", { name: "Search plugins" });
+
+    const params = () =>
+      new URLSearchParams(
+        screen.getByLabelText("Parameters").textContent ?? "",
+      );
+
+    const change = (value: string) =>
+      fireEvent.change(search, { target: { value } });
+
+    change("");
+    change("Project Notes");
+    expect(params().get("query")).toBe("Project Notes");
+    expect(params().get("category")).toBe("security");
+    change("");
+    change("N");
+    act(() => vi.advanceTimersByTime(40));
+    change("No");
+    act(() => vi.advanceTimersByTime(50));
+    expect(params().has("query")).toBe(false);
+    act(() => vi.advanceTimersByTime(30));
+    expect(params().get("query")).toBe("No");
+  });
+
   it("coalesces a search burst and applies the last query within 100 ms", () => {
     vi.useFakeTimers();
     render(<ToolbarHarness />);

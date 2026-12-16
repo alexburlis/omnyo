@@ -294,7 +294,9 @@ function usePluginSearchDraft(
     setDraft(value);
     cancelPending();
 
-    if (value === "") {
+    const filledAtOnce = draft === "" && Array.from(value).length > 1;
+
+    if (value === "" || filledAtOnce) {
       commit(value);
 
       return;
