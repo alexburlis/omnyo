@@ -1,3 +1,4 @@
+import { generatedDirectoryName } from "@omnyo/process-utils";
 import { createHash, randomBytes } from "node:crypto";
 // oxlint-disable-next-line no-restricted-imports
 import {
@@ -339,10 +340,7 @@ async function derive(
       return null;
     }
 
-    if (
-      !needsResize &&
-      (image.format === "webp" || input.length <= 4 * 1024)
-    ) {
+    if (!needsResize && (image.format === "webp" || input.length <= 4 * 1024)) {
       return null;
     }
   }
@@ -410,7 +408,7 @@ function diskCachePaths(
     .update(`${cacheEntryKey}:${diskCacheVersion}`)
     .digest("hex");
 
-  const subdir = join(cacheDir, hash.slice(0, 2));
+  const subdir = join(cacheDir, generatedDirectoryName(hash.slice(0, 2)));
 
   return {
     webpPath: join(subdir, `${hash}.webp`),

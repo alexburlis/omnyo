@@ -7,7 +7,12 @@ import {
   type MacosWorkerSetupPhase,
 } from "@omnyo/host-daemon-contract";
 import { writeAtomicJson } from "./lib/atomic-json.js";
-import { installedApp, installWorkerApp } from "./macos-worker-app.js";
+import {
+  currentMode,
+  bundleForMode,
+  installedApp,
+  installWorkerApp,
+} from "./macos-worker-app.js";
 import {
   consoleActive,
   confirmSetup,
@@ -25,6 +30,8 @@ import {
 } from "./macos-worker-service.js";
 import type { ServerMoveService } from "./server-move/service.js";
 
+const mode = z.enum(["worker", "desktop"]).default(currentMode);
+
 const recordSchema = z.object({
   binding: z.string(),
   step: z.discriminatedUnion("phase", [
@@ -38,9 +45,10 @@ const recordSchema = z.object({
         "repairNeeded",
       ]),
     }),
-    z.object({ phase: z.literal("waitingForIdle"), expires: z.number() }),
+    z.object({ phase: z.literal("waitingForIdle"), mode, expires: z.number() }),
     z.object({
       phase: z.literal("switching"),
+      mode,
       id: z.uuid(),
       digest: z.string(),
       expires: z.number(),
@@ -237,18 +245,21 @@ export async function workerSetup(
   async function advance(current: Step): Promise<void> {
     switch (current.phase) {
       case "confirm": {
-        const installed = await effects.installedApp();
+        const choice = await effects.confirmSetup(serverUrl);
 
-        if (!(await effects.confirmSetup(serverUrl, installed)))
-          return save({ phase: "limited" });
+        if (!choice) return save({ phase: "limited" });
 
-        if (!installed) {
+        if (
+          choice === "worker" ||
+          !(await effects.installedApp(bundleForMode(choice)))
+        ) {
           await save({ phase: "installing" });
-          await effects.installWorkerApp();
+          await effects.installWorkerApp(choice);
         }
 
         await save({
           phase: "waitingForIdle",
+          mode: choice,
           expires: Date.now() + 24 * 60 * 60_000,
         });
 
@@ -268,7 +279,7 @@ export async function workerSetup(
         }
 
         held = true;
-        const plan = await effects.inspectWorkerService(profile);
+        const plan = await effects.inspectWorkerService(profile, current.mode);
 
         const [installed, recordedHost, recordedPort] = await Promise.all([
           lstat(join(dataDir, "host-daemon-port")),
@@ -298,6 +309,7 @@ export async function workerSetup(
           const id = randomUUID();
           await save({
             phase: "switching",
+            mode: current.mode,
             id,
             digest: workerDigest(plan.after),
             expires: Date.now() + 120_000,
@@ -322,7 +334,7 @@ export async function workerSetup(
           throw new Error("Service switch timed out");
 
         if (launchedHere) return;
-        const plan = await effects.inspectWorkerService(profile);
+        const plan = await effects.inspectWorkerService(profile, current.mode);
 
         if (
           !plan.active ||
@@ -350,10 +362,17 @@ export async function workerSetup(
 
         return advance(step);
       case "spotlight": {
-        const spotlight = await effects.guideSpotlight(dataDir);
+        const spotlight = await effects.guideSpotlight(dataDir).catch(() => {
+          deps.warn(
+            "Could not finish optional Spotlight setup. Review exclusions in System Settings.",
+          );
+
+          return "unverified";
+        });
+
         await save({ phase: "complete", folders: current.folders, spotlight });
         void effects
-          .showSetupResult(current.folders, spotlight)
+          .showSetupResult(current.folders, spotlight, hostId)
           .catch(() => deps.warn("Could not display the Mac setup summary."));
 
         return;
@@ -407,8 +426,7 @@ export async function workerSetup(
 
   return {
     phase: () =>
-      step.phase === "complete" &&
-      (step.folders === "unverified" || step.spotlight === "unverified")
+      step.phase === "complete" && step.folders === "unverified"
         ? "unverified"
         : step.phase,
     connected: resume,

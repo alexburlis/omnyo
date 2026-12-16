@@ -27,7 +27,18 @@ export const bundle =
     ? standaloneBundle
     : desktopBundle;
 
-export const executable = join(bundle, "Contents/MacOS/Omnyo");
+export type MacInstallMode = "worker" | "desktop";
+
+export const currentMode: MacInstallMode =
+  bundle === standaloneBundle ? "worker" : "desktop";
+
+export const bundleForMode = (mode: MacInstallMode) =>
+  mode === "worker" ? standaloneBundle : desktopBundle;
+
+export const executableForMode = (mode: MacInstallMode) =>
+  join(bundleForMode(mode), "Contents/MacOS/Omnyo");
+
+export const executable = executableForMode(currentMode);
 
 const team = "Z7T4C33A35";
 
@@ -177,10 +188,10 @@ export async function installStandaloneWorker(
   await installRelease(destination, standaloneRelease);
 }
 
-export async function installWorkerApp() {
-  if (bundle === standaloneBundle) return installStandaloneWorker();
+export async function installWorkerApp(mode: MacInstallMode) {
+  if (mode === "worker") return installStandaloneWorker();
 
-  if (process.arch !== "arm64" || (await installedApp()))
+  if (process.arch !== "arm64" || (await installedApp(desktopBundle)))
     throw new Error("Cannot install Omnyo here");
 
   const feed = await fetch(PUBLIC_MAC_RELEASE_URL + FEED_NAME, {

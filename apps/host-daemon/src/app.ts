@@ -22,6 +22,7 @@ import { SharedAgentExecution } from "./shared-agent-execution.js";
 import { startDesktopBrowserBroker } from "./desktop-browser-broker.js";
 import { MachineEnvironment } from "./machine-environment.js";
 import { CommandRouter } from "./command-router.js";
+import { createServerSpotlightOffer } from "./macos-server-spotlight.js";
 import { createMacosWorkerSetup } from "./macos-worker-setup.js";
 import { ExpectedCommandDispatchError } from "./command-errors.js";
 import { WorkspaceReadCoalescer } from "./workspace-read-coalescer.js";
@@ -1188,6 +1189,24 @@ export async function createHostDaemonApp(
   });
   await sharedExecution.verify();
 
+  const serverSpotlight =
+    process.platform === "darwin" &&
+    (process.argv.includes("--spotlight-offer") ||
+      process.argv.includes("--spotlight-resume"))
+      ? createServerSpotlightOffer({
+          dataDir: options.dataDir,
+          hostId: options.hostId,
+          fresh: process.argv.includes("--spotlight-offer"),
+          remote: !!(
+            process.env.SSH_CONNECTION ||
+            process.env.SSH_TTY ||
+            process.env.SSH_CLIENT
+          ),
+          connected: () => sessionState.value !== null,
+          warn: (message) => options.logger.warn(message),
+        })
+      : undefined;
+
   const macosWorkerSetup = await createMacosWorkerSetup({
     dataDir: options.dataDir,
     hostId: options.hostId,
@@ -1510,6 +1529,7 @@ export async function createHostDaemonApp(
       });
       void flushPendingInteractiveInterrupts();
       macosWorkerSetup?.connected();
+      void serverSpotlight?.();
       void protocolSelfUpdater.checkForUpdates();
     },
     setSession: (session) => {

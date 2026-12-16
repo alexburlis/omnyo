@@ -37,7 +37,7 @@ import {
   usePrimaryHost,
 } from "@/hooks/queries/host-queries";
 import { useHostMacosPermissions } from "@/hooks/queries/macos-permissions-queries";
-import { useHostMacosSpotlight } from "@/hooks/queries/macos-spotlight-queries";
+import { OnboardingSpotlightStep } from "./OnboardingSpotlightStep";
 import { usePluginList } from "@/hooks/queries/plugin-settings-queries";
 import { useSidebarNavigation } from "@/hooks/queries/sidebar-navigation-query";
 import { terminalOutputTailQueryKey } from "@/hooks/queries/query-keys";
@@ -75,6 +75,7 @@ import {
   AgentSignInGuide,
   AgentStep,
   AnalyticsStep,
+  ArchiveStorageCleanupOffer,
   AutomationsStep,
   DevicesStep,
   GitCleanupOffer,
@@ -128,6 +129,10 @@ import {
   type OnboardingEntry,
 } from "./onboarding-telemetry";
 import { OnboardingIntro } from "./OnboardingIntro";
+import {
+  enableArchiveStorageCleanupPolicy,
+  storageRetentionStateSchema,
+} from "../storage/ArchiveStorageCleanupBannerHost";
 import { RecommendedSkillsStep } from "./RecommendedSkillsStep";
 import {
   OnboardingStageContainer,
@@ -1046,11 +1051,13 @@ const gitRetentionSchema = z.object({
 function PluginsStepContainer({
   chrome,
   onDismissGitCleanup,
+  onDismissArchiveStorageCleanup,
   onBack,
   onContinue,
 }: {
   chrome: StepChrome;
   onDismissGitCleanup: (() => void) | null;
+  onDismissArchiveStorageCleanup: (() => void) | null;
   onBack: () => void;
   onContinue: () => void;
 }) {
@@ -1065,15 +1072,23 @@ function PluginsStepContainer({
   const installed = listQuery.data?.plugins;
 
   const [savingCleanup, setSavingCleanup] = useState(false);
+
+  const [savingArchiveStorageCleanup, setSavingArchiveStorageCleanup] =
+    useState(false);
+
   const owner = useTeamMe().data;
 
-  const canOfferCleanup =
-    onDismissGitCleanup !== null &&
+  const storagePluginReady =
     owner?.role === "owner" &&
     !targets.has(STORAGE_RETENTION_PLUGIN_ID) &&
     installed?.some(
       (plugin) => plugin.id === STORAGE_RETENTION_PLUGIN_ID && plugin.enabled,
     ) === true;
+
+  const canOfferCleanup = onDismissGitCleanup !== null && storagePluginReady;
+
+  const canOfferArchiveStorageCleanup =
+    onDismissArchiveStorageCleanup !== null && storagePluginReady;
 
   const cleanup = useQuery({
     queryKey: ["onboarding", "git-retention", owner?.userId],
@@ -1125,6 +1140,53 @@ function PluginsStepContainer({
     }
   };
 
+  const archiveStorage = useQuery({
+    queryKey: ["onboarding", "archive-storage-retention", owner?.userId],
+    enabled: canOfferArchiveStorageCleanup,
+    gcTime: 0,
+    retry: false,
+    queryFn: ({ signal }) =>
+      sdk.plugins.callRpc({
+        pluginId: STORAGE_RETENTION_PLUGIN_ID,
+        method: "state",
+        input: null,
+        outputSchema: storageRetentionStateSchema,
+        signal,
+      }),
+  });
+
+  const enableArchiveStorageCleanup = async () => {
+    const archivePolicy = archiveStorage.data?.policy;
+
+    if (
+      !canOfferArchiveStorageCleanup ||
+      !archiveStorage.isSuccess ||
+      archiveStorage.isFetching ||
+      savingArchiveStorageCleanup ||
+      !archivePolicy
+    )
+      return;
+    setSavingArchiveStorageCleanup(true);
+
+    try {
+      const saved = await enableArchiveStorageCleanupPolicy(archivePolicy);
+
+      if (!saved.policy.deleteStorageOnArchive)
+        throw new Error("Archive storage cleanup is not enabled.");
+      onDismissArchiveStorageCleanup();
+      appToast.success(
+        "Archived thread storage will be cleaned up automatically.",
+      );
+    } catch {
+      appToast.error(
+        "Couldn't update archive storage cleanup. Check Storage & retention.",
+      );
+      void archiveStorage.refetch();
+    } finally {
+      setSavingArchiveStorageCleanup(false);
+    }
+  };
+
   const groups =
     installed === undefined ? null : onboardingPluginGroups(installed);
 
@@ -1162,7 +1224,8 @@ function PluginsStepContainer({
             enabled: targets.get(plugin.id) ?? plugin.enabled,
             pending:
               targets.has(plugin.id) ||
-              (plugin.id === STORAGE_RETENTION_PLUGIN_ID && savingCleanup),
+              (plugin.id === STORAGE_RETENTION_PLUGIN_ID &&
+                (savingCleanup || savingArchiveStorageCleanup)),
           })),
         }));
 
@@ -1182,7 +1245,7 @@ function PluginsStepContainer({
           : `${onCount} of ${rows.length} on`
       }
       primaryLabel={allOn ? "Continue with recommended" : "Continue"}
-      primaryBusy={savingCleanup}
+      primaryBusy={savingCleanup || savingArchiveStorageCleanup}
       onPrimary={onContinue}
       onBack={onBack}
     >
@@ -1200,6 +1263,21 @@ function PluginsStepContainer({
           state={savingCleanup ? "saving" : "ready"}
           onEnable={() => void enableCleanup()}
           onDecline={onDismissGitCleanup}
+        />
+      ) : null}
+      {canOfferArchiveStorageCleanup && archiveStorage.isError ? (
+        <ArchiveStorageCleanupOffer
+          state="unavailable"
+          onRetry={() => void archiveStorage.refetch()}
+        />
+      ) : canOfferArchiveStorageCleanup &&
+        archiveStorage.isSuccess &&
+        !archiveStorage.isFetching &&
+        archiveStorage.data?.policy?.deleteStorageOnArchive === false ? (
+        <ArchiveStorageCleanupOffer
+          state={savingArchiveStorageCleanup ? "saving" : "ready"}
+          onEnable={() => void enableArchiveStorageCleanup()}
+          onDecline={onDismissArchiveStorageCleanup}
         />
       ) : null}
       <OnboardingPluginSections
@@ -1861,6 +1939,10 @@ export function OnboardingFlow({
 
   const [contentFeedQueued, setContentFeedQueued] = useState(false);
   const [gitCleanupDismissed, setGitCleanupDismissed] = useState(false);
+
+  const [archiveStorageCleanupDismissed, setArchiveStorageCleanupDismissed] =
+    useState(false);
+
   const [slackImportQueued, setSlackImportQueued] = useState(false);
   const teamChatProvisionallyEnabledRef = useRef(false);
   const setPluginEnabled = useSetPluginEnabled();
@@ -1884,7 +1966,6 @@ export function OnboardingFlow({
 
   const primaryHost = usePrimaryHost();
   const hostId = primaryHost?.id ?? null;
-  useHostDiscoveredRepos(hostId);
 
   const macosPermissionsQuery = useHostMacosPermissions(hostId, {
     enabled: primaryHost?.status === "connected" && hostId !== null,
@@ -1895,19 +1976,6 @@ export function OnboardingFlow({
   const handleRecheckMacosPermissions = useCallback(() => {
     void refetchMacosPermissions();
   }, [refetchMacosPermissions]);
-
-  const macosSpotlightQuery = useHostMacosSpotlight(hostId, {
-    enabled:
-      primaryHost?.status === "connected" &&
-      hostId !== null &&
-      macosPermissionsQuery.data?.platform === "darwin",
-  });
-
-  const { refetch: refetchMacosSpotlight } = macosSpotlightQuery;
-
-  const handleRecheckMacosSpotlight = useCallback(() => {
-    void refetchMacosSpotlight();
-  }, [refetchMacosSpotlight]);
 
   const agentStatesQuery = useSystemProviderStates({
     enabled: hostId !== null,
@@ -2071,6 +2139,7 @@ export function OnboardingFlow({
   const compact = useMediaQuery("(max-width: 640px)");
   const showStage = useMediaQuery("(min-width: 1100px)");
   const [desktopInfo] = useState(getOmnyoDesktopInfo);
+  const { localHostId } = useHostDaemon();
   const [browserLogins] = useState(() => browserLoginApi(desktopInfo));
   const windowState = { isFullScreen: useDesktopIsFullScreen() };
 
@@ -2094,6 +2163,7 @@ export function OnboardingFlow({
       : pluginList.some((plugin) => plugin.id === TEAM_CHAT_PLUGIN_ID);
 
   const steps = onboardingSteps({
+    macosSpotlight: desktopInfo?.platform === "macos",
     macosPermissions:
       desktopInfo?.platform === "macos" ||
       macosPermissionsQuery.data?.platform === "darwin",
@@ -2156,9 +2226,17 @@ export function OnboardingFlow({
             permissions={macosPermissionsQuery.data ?? null}
             checking={macosPermissionsQuery.isFetching}
             onRecheck={handleRecheckMacosPermissions}
-            spotlight={macosSpotlightQuery.data ?? null}
-            spotlightChecking={macosSpotlightQuery.isFetching}
-            onRecheckSpotlight={handleRecheckMacosSpotlight}
+            onBack={goTo(-1)}
+            onContinue={advance("completed")}
+            onSkip={advance("skipped")}
+          />
+        );
+      case "spotlight":
+        return (
+          <OnboardingSpotlightStep
+            key={localHostId}
+            chrome={chrome}
+            hostId={localHostId}
             onBack={goTo(-1)}
             onContinue={advance("completed")}
             onSkip={advance("skipped")}
@@ -2208,6 +2286,11 @@ export function OnboardingFlow({
             chrome={chrome}
             onDismissGitCleanup={
               gitCleanupDismissed ? null : () => setGitCleanupDismissed(true)
+            }
+            onDismissArchiveStorageCleanup={
+              archiveStorageCleanupDismissed
+                ? null
+                : () => setArchiveStorageCleanupDismissed(true)
             }
             onBack={goTo(-1)}
             onContinue={advance("completed")}

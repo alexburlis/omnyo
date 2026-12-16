@@ -334,14 +334,20 @@ export const managedPreviewSchema = z
   })
   .strict();
 
+export const managedFailureSchema = z
+  .object({
+    hostId: z.string(),
+    allocationId: managedIdSchema.optional(),
+    message: z.string(),
+  })
+  .strict();
+
 export const managedStateSchema = z
   .object({
     preview: managedPreviewSchema.nullable(),
     policy: managedPolicySchema,
     allocations: z.array(managedAllocationSchema),
-    failures: z.array(
-      z.object({ hostId: z.string(), message: z.string() }).strict(),
-    ),
+    failures: z.array(managedFailureSchema),
   })
   .strict();
 

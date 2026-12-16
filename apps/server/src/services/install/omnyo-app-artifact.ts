@@ -13,6 +13,7 @@ import {
 } from "@omnyo/host-daemon-contract/host-artifact-signature";
 import { resolveBundledNpmCli } from "@omnyo/plugin-build";
 import {
+  generatedCacheDirectory,
   omitNpmScriptPolicyEnv,
   resolveWorkloadQosLaunch,
 } from "@omnyo/process-utils";
@@ -326,7 +327,10 @@ export function createOmnyoAppArtifactService(
   options: CreateOmnyoAppArtifactServiceOptions,
 ): OmnyoAppArtifactService {
   const commandRunner = options.commandRunner ?? defaultCommandRunner;
-  const cacheDir = join(options.dataDir, "install-cache");
+
+  const cacheDir = generatedCacheDirectory(
+    join(options.dataDir, "install-cache"),
+  );
 
   const protocolVersion =
     options.protocolVersion ?? HOST_DAEMON_PROTOCOL_VERSION;

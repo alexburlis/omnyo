@@ -1665,6 +1665,9 @@ describe("thread host-file thumbnails", () => {
 
         await vi.waitFor(async () => {
           const subdirs = await fs.readdir(thumbnailCacheDir);
+          expect(subdirs.some((name) => name.endsWith(".noindex"))).toBe(
+            process.platform === "darwin",
+          );
 
           const files = (
             await Promise.all(

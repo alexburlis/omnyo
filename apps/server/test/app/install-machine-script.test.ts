@@ -1,4 +1,5 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import {
   chmodSync,
@@ -23,7 +24,7 @@ import {
   HOST_ARTIFACT_SIGNING_PUBLIC_KEYS,
   hostArtifactSignatureMessage,
 } from "@omnyo/host-daemon-contract/host-artifact-signature";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { enrolledInstallerScript } from "../../src/services/machines/manual-enrollment-command.js";
 
@@ -250,7 +251,15 @@ const server = http.createServer((request, response) => {
   response.end(JSON.stringify({ connected: true, hostId, serverUrl: statusServerUrl }));
 });
 server.listen(port, "127.0.0.1");
-process.on("SIGTERM", () => server.close(() => process.exit(0)));
+function stop() {
+  server.close(() => process.exit(0));
+}
+process.on("SIGTERM", stop);
+// A detached mock can outlive the installer even when it leaves no service PID.
+fs.watchFile(dataDir, { interval: 100, persistent: false }, (current) => {
+  if (current.nlink === 0) stop();
+});
+if (!fs.existsSync(dataDir)) stop();
 `;
 }
 
@@ -466,6 +475,44 @@ afterEach(() => {
 const describeOnPosix = process.platform === "win32" ? describe.skip : describe;
 
 describeOnPosix("machine install script", () => {
+  it("retires the detached test daemon when its fixture is removed", async () => {
+    const fixture = createFixture();
+    const script = join(fixture.binDir, "omnyo-app");
+    writeExecutable(
+      script,
+      createRuntimeLauncherScript({ hostId: "host-test" }),
+    );
+
+    const child = spawn(
+      process.execPath,
+      [
+        script,
+        "host-daemon",
+        "--host-daemon-port",
+        "0",
+        "--server-url",
+        "https://coordinator.example",
+      ],
+      { env: createScriptEnv(fixture, {}), stdio: "ignore" },
+    );
+
+    const exited = once(child, "exit");
+
+    try {
+      await vi.waitFor(
+        () => {
+          expect(existsSync(join(fixture.dataDir, "config.json"))).toBe(true);
+        },
+        { timeout: 3000 },
+      );
+      rmSync(fixture.dataDir, { recursive: true });
+      await vi.waitFor(() => expect(child.exitCode).toBe(0), { timeout: 2500 });
+    } finally {
+      if (child.exitCode === null && child.signalCode === null) child.kill();
+      await exited;
+    }
+  });
+
   it.each([
     { uid: 0, unset: true },
     { uid: 501, unset: true },
@@ -1708,8 +1755,8 @@ fi
     }
   });
 
-  it.each(["default", "cli", "invalid"])(
-    "pasted Mac enrollment installs Worker before pairing (%s)",
+  it.each(["default", "cli", "invalid", "interactive"])(
+    "preinstalls Worker only for unattended default Mac enrollment (%s)",
     (mode) => {
       const fixture = createFixture();
       fixture.dataDir = join(
@@ -1724,12 +1771,22 @@ fi
       const result = spawnSync("sh", [], {
         encoding: "utf8",
         input: enrolledInstallerScript(
-          readFileSync(SCRIPT_PATH, "utf8"),
+          mode === "interactive"
+            ? readFileSync(SCRIPT_PATH, "utf8")
+                .replace(
+                  '[ "$adopt" = no ] && [ -t 1 ]',
+                  '[ "$adopt" = no ] && true',
+                )
+                .replace("/usr/bin/stat -f %u /dev/console", "id -u")
+            : readFileSync(SCRIPT_PATH, "utf8"),
           JSON.parse(bootstrapBundle()),
         ),
         env: createScriptEnv(fixture, {
           OMNYO_DATA_DIR: undefined,
           OMNYO_MACOS_APP_BUNDLE: undefined,
+          SSH_CLIENT: undefined,
+          SSH_CONNECTION: undefined,
+          SSH_TTY: undefined,
           OMNYO_MACOS_SETUP: mode === "cli" ? "cli" : undefined,
           FAKE_INVALID_WORKER: mode === "invalid" ? "1" : undefined,
         }),
@@ -1739,7 +1796,7 @@ fi
         expect(
           existsSync(join(fixture.homeDir, "worker-install")),
           result.stderr,
-        ).toBe(mode !== "cli");
+        ).toBe(mode === "default" || mode === "invalid");
 
         if (mode === "invalid") {
           expect(result.status).toBe(1);
@@ -1761,6 +1818,14 @@ fi
           ),
           "utf8",
         );
+
+        if (mode === "interactive") {
+          expect(result.stdout).toContain("Choose Worker only or Full Desktop");
+          expect(result.stdout).toContain("review Spotlight exclusions");
+          expect(
+            existsSync(join(fixture.dataDir, "macos-setup-request.json")),
+          ).toBe(true);
+        }
 
         expect(plist.includes("/Applications/OmnyoWorker.app")).toBe(
           mode === "default",

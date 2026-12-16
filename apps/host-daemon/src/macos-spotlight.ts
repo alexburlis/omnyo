@@ -1,3 +1,8 @@
+import {
+  SPOTLIGHT_VOLUME_CONFIGURATION_PLIST,
+  isPathExcludedByList,
+  parseSpotlightExclusions,
+} from "@omnyo/config/macos-spotlight";
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { realpathSync, statSync } from "node:fs";
@@ -15,6 +20,7 @@ import type {
   MacosSpotlightRestoreResult,
   MacosSpotlightStatus,
 } from "@omnyo/host-daemon-contract";
+import { spotlightRecommendation } from "@omnyo/domain";
 import { resolveHostPlatform } from "./host-platform.js";
 import { writeAtomicJson } from "./lib/atomic-json.js";
 import {
@@ -25,8 +31,7 @@ import {
 
 const execFileAsync = promisify(execFile);
 
-export const SPOTLIGHT_VOLUME_CONFIGURATION_PLIST =
-  "/System/Volumes/Data/.Spotlight-V100/VolumeConfiguration.plist";
+export { SPOTLIGHT_VOLUME_CONFIGURATION_PLIST, isPathExcludedByList };
 
 export const MACOS_SPOTLIGHT_SETTINGS_URL =
   "x-apple.systempreferences:com.apple.Spotlight-Settings.extension";
@@ -562,6 +567,7 @@ interface SpotlightStateSnapshot {
 }
 
 export interface InspectMacosSpotlightOptions {
+  onboarding?: boolean;
   dataDir: string;
   platform?: NodeJS.Platform;
   homeDir?: string;
@@ -684,26 +690,6 @@ function protectedSpotlightRoots(homeDir: string): ReadonlySet<string> {
   ]);
 }
 
-export function isPathExcludedByList(
-  targetPath: string,
-  exclusions: readonly string[],
-): boolean {
-  const normalizedTarget = normalizePosixPath(targetPath);
-
-  for (const rawEntry of exclusions) {
-    const entry = normalizePosixPath(rawEntry);
-
-    if (
-      entry === normalizedTarget ||
-      normalizedTarget.startsWith(`${entry}/`)
-    ) {
-      return true;
-    }
-  }
-
-  return false;
-}
-
 export function parseMdutilStatusOutput(
   output: string,
 ): MacosSpotlightIndexingState {
@@ -735,6 +721,7 @@ function formatCandidateLabel(targetPath: string, homeDir: string): string {
 export function discoverMacosSpotlightCandidates({
   homeDir,
   dataDir,
+  onboarding = false,
   existingExclusions = [],
   isDirectory = defaultIsDirectory,
   readdir = defaultReaddir,
@@ -743,6 +730,7 @@ export function discoverMacosSpotlightCandidates({
 }: {
   homeDir: string;
   dataDir: string;
+  onboarding?: boolean;
   existingExclusions?: readonly string[];
   isDirectory?: (targetPath: string) => boolean;
   readdir?: (dirPath: string) => string[];
@@ -774,6 +762,11 @@ export function discoverMacosSpotlightCandidates({
       !normalized.startsWith("/") ||
       /[\r\n\0]/u.test(normalized) ||
       protectedRoots.has(normalized) ||
+      (onboarding &&
+        spotlightRecommendation(
+          formatCandidateLabel(normalized, normalizedHome),
+          category,
+        ) === null) ||
       !isDirectory(normalized)
     ) {
       return;
@@ -829,7 +822,13 @@ export function discoverMacosSpotlightCandidates({
 
   const documentsDir = join(normalizedHome, "Documents");
 
-  if (isDirectory(documentsDir)) {
+  if (onboarding) {
+    maybeAdd(
+      join(normalizedHome, "Library", "Developer", "Xcode", "DerivedData"),
+      "caches",
+      "Xcode build outputs",
+    );
+  } else if (isDirectory(documentsDir)) {
     for (const entry of readdir(documentsDir)) {
       if (entry.startsWith(".")) {
         continue;
@@ -893,13 +892,7 @@ async function defaultReadPlistExclusions(
       { encoding: "utf8" },
     );
 
-    const parsed: unknown = JSON.parse(stdout);
-
-    if (!Array.isArray(parsed)) {
-      return [];
-    }
-
-    return parsed.filter((item): item is string => typeof item === "string");
+    return parseSpotlightExclusions(stdout);
   } catch {
     return null;
   }
@@ -1025,6 +1018,7 @@ export async function inspectMacosSpotlight(
     directExclusions ?? stateSnapshot?.exclusions ?? [];
 
   const recommendedFolders = discoverMacosSpotlightCandidates({
+    onboarding: options.onboarding === true,
     homeDir,
     dataDir: options.dataDir,
     existingExclusions,

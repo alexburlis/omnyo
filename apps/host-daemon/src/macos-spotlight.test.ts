@@ -64,6 +64,41 @@ describe("isPathExcludedByList", () => {
 });
 
 describe("discoverMacosSpotlightCandidates", () => {
+  it("only probes onboarding choices, never Documents or broad roots", () => {
+    const probed: string[] = [];
+
+    const folders = discoverMacosSpotlightCandidates({
+      homeDir: "/Users/test",
+      dataDir: "/Users/test/.omnyo",
+      onboarding: true,
+      isDirectory: (path) => {
+        probed.push(path);
+
+        return true;
+      },
+      readdir: (path) => {
+        probed.push(path);
+
+        return [];
+      },
+      canonicalPath: (p) => p,
+      directoryIdentity: () => null,
+    });
+
+    expect(folders.map((f) => f.label)).toEqual(
+      expect.arrayContaining([
+        "~/.omnyo",
+        "~/.npm",
+        "~/Library/Developer/Xcode/DerivedData",
+      ]),
+    );
+    expect(
+      probed.some((path) =>
+        /\/(Documents|projects|Library\/Caches)(\/|$)/u.test(path),
+      ),
+    ).toBe(false);
+  });
+
   it("discovers existing code, worktree, omnyo, cache, and Documents git repo folders without excluding protected roots", async () => {
     const root = await makeTempDir("omnyo-spotlight-discover-");
     const homeDir = join(root, "home");

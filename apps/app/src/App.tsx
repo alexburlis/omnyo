@@ -7,6 +7,7 @@ import {
 import { usePluginPageSession } from "./lib/plugin-session";
 import { ExtendedAnalyticsViewTracker } from "./lib/view-telemetry";
 import { PluginUpdateJobsHost } from "./components/plugin/PluginUpdateJobsHost";
+import { ArchiveStorageCleanupBannerHost } from "./components/storage/ArchiveStorageCleanupBannerHost";
 import { LazyPluginsOverview } from "./components/plugin/PluginsOverviewSplit";
 import { LazyPluginPanelRightPanelHost } from "./components/plugin/PluginPanelRightPanelHostSplit";
 import { LazyThreadDetailView } from "./views/thread-detail/LazyThreadDetailView";
@@ -162,6 +163,7 @@ function OwnerOnlyGlobalHosts() {
       <AppUpdateHost />
       <PluginInstallJobsHost />
       <PluginUpdateJobsHost />
+      <ArchiveStorageCleanupBannerHost />
     </>
   );
 }

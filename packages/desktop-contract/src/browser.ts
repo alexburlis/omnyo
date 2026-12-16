@@ -439,14 +439,28 @@ export type OmnyoDesktopMacosSpotlightDragRequest = z.infer<
   typeof omnyoDesktopMacosSpotlightDragSchema
 >;
 
+export const spotlightVerificationSchema = z.enum([
+  "verified",
+  "missing",
+  "cancelled",
+  "unavailable",
+]);
+
+export type SpotlightVerification = z.infer<typeof spotlightVerificationSchema>;
+
 export interface OmnyoDesktopBrowserApi {
+  verifyMacosSpotlight?(
+    paths: readonly string[],
+  ): Promise<SpotlightVerification>;
   listImportSources?(): Promise<OmnyoDesktopBrowserImportSourcesResult>;
   importCookies?(
     request: OmnyoDesktopBrowserImportCookiesRequest,
   ): Promise<OmnyoDesktopBrowserImportCookiesResult>;
   openFullDiskAccessSettings?(): void;
   openMacosPrivacySettings?(pane: OmnyoDesktopMacosPrivacyPane): void;
-  openMacosSpotlightSettings?(): void;
+  openMacosSpotlightSettings?(
+    request?: OmnyoDesktopMacosSpotlightDragRequest,
+  ): void;
   startMacosAppBundleDrag?(): void;
   startMacosSpotlightFoldersDrag?(paths: readonly string[]): void;
   revealMacosAppBundle?(): void;

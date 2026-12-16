@@ -74,6 +74,7 @@ type StageRegion =
 const STEP_REGION: Record<OnboardingStepId, StageRegion | null> = {
   agent: "composer",
   permissions: "devices",
+  spotlight: "devices",
   projects: "sidebar",
   chats: "sidebar",
   browser: "browser",

@@ -119,13 +119,13 @@ export function workerSetupProgress(phase: WorkerSetupPhase, name: string) {
     case "available":
       return {
         label: "Connected",
-        detail: `Finish setup on ${name} to check the background service and choose access.`,
+        detail: `Choose Worker only or Full Desktop on ${name}, then review access.`,
         busy: false,
       };
     case "confirm":
       return {
         label: "Waiting for you",
-        detail: `Continue in the setup window on ${name}.`,
+        detail: `Choose Worker only or Full Desktop on ${name}.`,
         busy: true,
       };
     case "installing":
@@ -174,8 +174,8 @@ export function workerSetupProgress(phase: WorkerSetupPhase, name: string) {
       };
     case "limited":
       return {
-        label: "Command line only",
-        detail: `${name} is paired. Finish setup when you need protected folders.`,
+        label: "Setup paused",
+        detail: `${name} is still paired. Choose Finish setup to resume.`,
         busy: false,
       };
     case "repairNeeded":

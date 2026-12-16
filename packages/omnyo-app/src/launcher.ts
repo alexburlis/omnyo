@@ -2202,13 +2202,12 @@ async function maybeAddAutoJoinEnv(args: {
   dataDir: string;
   env: NodeJS.ProcessEnv;
   serverUrl: string;
-}): Promise<NodeJS.ProcessEnv> {
-  if (toOptionalString(args.env.OMNYO_HOST_ENROLL_KEY) !== undefined) {
-    return args.env;
-  }
-
-  if (await pathExists(join(args.dataDir, HOST_AUTH_FILE_NAME))) {
-    return args.env;
+}): Promise<{ env: NodeJS.ProcessEnv; fresh: boolean }> {
+  if (
+    toOptionalString(args.env.OMNYO_HOST_ENROLL_KEY) !== undefined ||
+    (await pathExists(join(args.dataDir, HOST_AUTH_FILE_NAME)))
+  ) {
+    return { env: args.env, fresh: false };
   }
 
   const requestedHostId =
@@ -2222,9 +2221,12 @@ async function maybeAddAutoJoinEnv(args: {
   });
 
   return {
-    ...args.env,
-    OMNYO_HOST_ENROLL_KEY: enrollKeyResponse.enrollKey,
-    OMNYO_HOST_ID: enrollKeyResponse.hostId,
+    env: {
+      ...args.env,
+      OMNYO_HOST_ENROLL_KEY: enrollKeyResponse.enrollKey,
+      OMNYO_HOST_ID: enrollKeyResponse.hostId,
+    },
+    fresh: requestedHostId === null,
   };
 }
 
@@ -3292,14 +3294,40 @@ export async function startFullStackServerProcess(args: {
   }
 }
 
+export function serverSpotlightMode({
+  platform,
+  env,
+  packaged,
+  fresh,
+}: {
+  platform: NodeJS.Platform;
+  env: NodeJS.ProcessEnv;
+  packaged: boolean;
+  fresh: boolean;
+}) {
+  if (
+    platform !== "darwin" ||
+    !packaged ||
+    resolveServerAppSurface(env) !== APP_SURFACE_WEB ||
+    env.OMNYO_MACOS_SETUP === "cli"
+  )
+    return undefined;
+
+  return fresh ? ("offer" as const) : ("resume" as const);
+}
+
 async function startDaemonProcess(args: {
   context: OmnyoAppStartContext;
   env: NodeJS.ProcessEnv;
   processes: ManagedFullStackProcesses;
   serverUrl: string;
+  spotlight?: "offer" | "resume" | undefined;
 }): Promise<ManagedProcessRun> {
   const daemonRun = spawnNamedManagedProcess({
-    args: [args.context.daemonEntry],
+    args: [
+      args.context.daemonEntry,
+      ...(args.spotlight ? ["--spotlight-" + args.spotlight] : []),
+    ],
     command: process.execPath,
     env: args.env,
     logDir: args.context.logDir,
@@ -4659,7 +4687,7 @@ export async function runApp(
 
         return {
           prepareDaemon: async () => {
-            const autoJoinEnv = await maybeAddAutoJoinEnv({
+            const { env: autoJoinEnv, fresh } = await maybeAddAutoJoinEnv({
               dataDir: context.dataDir,
               env: sharedEnv,
               serverUrl: context.serverUrl,
@@ -4677,6 +4705,14 @@ export async function runApp(
                 env: daemonEnv,
                 processes,
                 serverUrl: context.serverUrl,
+                spotlight: serverSpotlightMode({
+                  platform: process.platform,
+                  env: sharedEnv,
+                  fresh,
+                  packaged:
+                    options.worktreePolicy === null &&
+                    !runsFromSourceCheckout(import.meta.url),
+                }),
               });
           },
           startServer: () =>

@@ -2586,17 +2586,22 @@ Without an explicit directory, lifecycle commands locate the unique matching hos
 
 #### Finish setup on a paired Mac
 
-On macOS 13 or later (Intel or Apple silicon), the **Add machine** command
-installs the signed, notarized Omnyo Worker in `/Applications/OmnyoWorker.app`
-before pairing a new standard profile. Use the official Node.js distribution.
-The installer needs write access to Applications on first install. It verifies
-an existing Worker in place. You don’t need the desktop app. For command-line
-installation only, run `export OMNYO_MACOS_SETUP=cli` before pasting the command.
+Paste the **Add machine** command in Terminal on the Mac. Once paired, choose
+one of two installations on that Mac.
 
-The service starts in command-line mode. On an interactive local install,
-confirm the switch on the Mac to let agents use permissions already granted
-to Omnyo Worker. Choose **Command line only** to keep the current service.
-SSH and unattended installs skip the window. To resume, choose
+- **Worker only** runs jobs in the background without a chat window. Check
+  status in Terminal with `/Applications/OmnyoWorker.app/Contents/MacOS/Omnyo status <host-id>`. The signed Omnyo Worker requires
+  macOS 13 or later and official Node.js on Intel or Apple silicon.
+- **Full Desktop** also lets you manage chats in Omnyo on this Mac. The
+  automatic Desktop download requires Apple silicon.
+
+Setup verifies the selected app or installs it in Applications. Agents can use
+permissions already granted to that app. Switching keeps your pairing and
+leaves existing apps installed. Dismissing setup keeps the current service.
+
+SSH and unattended installs preinstall Worker without showing a window.
+To skip that download, run `export OMNYO_MACOS_SETUP=cli` before the command.
+To choose again, use
 **Machines → your Mac → Finish setup** or run `omnyo machine setup <id-or-name>`
 from an owner CLI. The prompt appears on the paired Mac.
 
@@ -2606,15 +2611,38 @@ unchanged configuration. Check Login Items & Extensions if macOS blocks it.
 The daemon checks for signed runtime updates on connection and every five
 minutes. It installs updates when idle. Update the native Worker app separately.
 
-Full Disk Access is optional. For protected folders, choose **Open Settings**
-and turn on **Omnyo Worker**. If it’s missing, click **+** and choose
-`/Applications/OmnyoWorker.app`. Choose **Check access** to test a background
-task. For [existing command-line installations](../apps/macos-worker/README.md),
+Full Disk Access is optional. For protected folders, choose **Open Settings**.
+With Full Desktop, drag Omnyo into Full Disk Access and turn it on. With
+Worker only, turn on **Omnyo Worker**. If it’s missing, click **+** and choose
+`/Applications/OmnyoWorker.app`. Setup continues automatically when a background
+task can open a protected folder. You can skip this step. If an older version
+shows **Check access**, click it after enabling access.
+For [existing command-line installations](../apps/macos-worker/README.md),
 keep the current pairing. Macs that use the desktop app retain their own setup.
 
-Review any Spotlight exclusions on that Mac. Excluded folders
-disappear from Spotlight search. Setup never changes indexing or requests an
-administrator password.
+### Reduce Spotlight indexing on a Mac
+
+Spotlight review is optional and separate from Full Disk Access. Desktop
+offers **Review folders** during onboarding. Paired Macs offer the same
+choice during **Finish setup**, including in Worker only mode. A newly
+installed standalone server offers it after the local worker connects. If
+nobody is signed in, the server waits for a local session. Set
+`OMNYO_MACOS_SETUP=cli` to suppress the setup dialogs.
+
+Only standard Omnyo folders are preselected. Check the list before continuing.
+Everything inside an excluded folder disappears from Spotlight search, including
+any worktrees or files you keep there. Agent folders and package caches are
+optional. You can skip the review without changing Spotlight.
+
+Open **System Settings → Spotlight → Search Privacy**. Drag the selected
+folders from Desktop or Finder into the list and click **Done**. Omnyo checks
+the result when macOS allows it to read the list. Otherwise, check the list
+yourself. To include a folder in search again, remove it from Search Privacy.
+
+On macOS, Omnyo gives new thumbnail cache directories, plugin and installer
+artifact caches, and temporary skill staging directories a `.noindex` suffix.
+This applies even if you skip the review. Omnyo leaves existing directories,
+project paths and system indexing settings in place.
 
 ### Machine environment
 

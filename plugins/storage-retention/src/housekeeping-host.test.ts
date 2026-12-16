@@ -1173,3 +1173,72 @@ it("rotates a one-item budget across host restarts without advancing apply on pr
   expect((await finish("apply")).stages[0]?.state).toBe("complete");
   expect([applies, inspections]).toEqual([2, 1]);
 });
+
+it("rotates older terminal housekeeping run artifacts while keeping protected files and newest 24 runs", async () => {
+  const dataDir = await directory();
+  const hkDir = path.join(dataDir, "housekeeping-v1");
+  await fs.mkdir(hkDir, { recursive: true });
+
+  const oldRunIds = Array.from(
+    { length: 30 },
+    (_, index) => `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`,
+  );
+
+  const nowDate = Date.now();
+
+  for (const [index, runId] of oldRunIds.entries()) {
+    const mtime = new Date(nowDate - (oldRunIds.length - index) * 60_000);
+
+    for (const suffix of [
+      `run-${runId}.json`,
+      `${runId}.json`,
+      `${runId}-periodic.json`,
+      `${runId}-periodic.log`,
+    ]) {
+      const filePath = path.join(hkDir, suffix);
+      await fs.writeFile(filePath, "{}\n");
+      await fs.utimes(filePath, mtime, mtime);
+    }
+  }
+
+  await fs.writeFile(path.join(hkDir, "storage-watch-state.json"), "{}\n");
+  await fs.writeFile(
+    path.join(hkDir, `${oldRunIds[0]}-no-mutation-proof.json`),
+    "{}\n",
+  );
+
+  const host = createHousekeepingHost({
+    dataDir,
+    now: () => 2000,
+    retainWorker: () => ({ dispose() {} }),
+    recoverTemps: async () => [],
+    inspectTemps: async () => [],
+  });
+
+  const closed = completion();
+
+  const latestRun = run({
+    startedAt: 2000,
+    budget: { maxItems: 1, maxBytes: 1, budgetSeconds: 1 },
+  });
+
+  await host.start({ run: latestRun }, () => ({ dispose: closed.resolve }));
+  await closed.promise;
+
+  const remaining = await fs.readdir(hkDir);
+  expect(remaining).toContain("state.json");
+  expect(remaining).toContain("storage-watch-state.json");
+  expect(remaining).toContain(`${oldRunIds[0]}-no-mutation-proof.json`);
+  expect(remaining).toContain(`run-${latestRun.id}.json`);
+
+  for (const prunedId of oldRunIds.slice(0, 6)) {
+    expect(remaining).not.toContain(`run-${prunedId}.json`);
+    expect(remaining).not.toContain(`${prunedId}.json`);
+    expect(remaining).not.toContain(`${prunedId}-periodic.json`);
+    expect(remaining).not.toContain(`${prunedId}-periodic.log`);
+  }
+
+  for (const keptId of oldRunIds.slice(6)) {
+    expect(remaining).toContain(`run-${keptId}.json`);
+  }
+});

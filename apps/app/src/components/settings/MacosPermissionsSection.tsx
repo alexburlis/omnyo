@@ -303,9 +303,7 @@ export function MacosPermissionsSection({
           status={attributionView.statusLabel}
           detail={
             guide && (attribution.status === "standaloneNode" || replacedApp)
-              ? usesWorker(attribution)
-                ? "Choose Finish setup to switch this service to Omnyo Worker when the Mac is idle."
-                : "Use Mac setup to switch this service to the signed Omnyo app when the Mac is idle."
+              ? "Choose Worker only or Full Desktop in Mac setup. The service switches when this Mac is idle."
               : attributionView.detail
           }
           actions={

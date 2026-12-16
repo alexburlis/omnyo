@@ -32,6 +32,7 @@ import {
 } from "./onboarding-model";
 import { OnboardingIntro } from "./OnboardingIntro";
 import { OnboardingMark } from "./OnboardingMark";
+import { OnboardingSpotlightStep } from "./OnboardingSpotlightStep";
 import { OnboardingPermissionsStep } from "./OnboardingPermissionsStep";
 import { OnboardingStage, type OnboardingStageAgent } from "./OnboardingStage";
 import { RecommendedSkillsStep } from "./RecommendedSkillsStep";
@@ -2139,6 +2140,23 @@ function stepFrame(step: OnboardingStepId, chrome: StepChromeProps): ReactNode {
   switch (step) {
     case "agent":
       return <ProviderChoicesFrame {...chrome} />;
+    case "spotlight":
+      return (
+        <OnboardingSpotlightStep
+          chrome={{
+            compact: chrome.compact ?? false,
+            reserveMacosTrafficLights: false,
+            steps: ONBOARDING_STEPS,
+            previousStep: chrome.previousStep ?? null,
+            onSelectStep: chrome.onSelectStep ?? noop,
+            onSkipAll: chrome.onSkipAll ?? noop,
+          }}
+          hostId={null}
+          onBack={chrome.onBack ?? noop}
+          onContinue={noop}
+          onSkip={noop}
+        />
+      );
     case "permissions":
       return <PermissionsFrame {...chrome} />;
     case "projects":
