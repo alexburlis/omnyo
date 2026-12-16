@@ -137,19 +137,27 @@ export async function settings({ page, home, go, click, press, fill, hidden }) {
   );
 
   const child = item(/^Child threads$/);
+
+  const archive = page.locator("section").filter({
+    has: page.locator('input[aria-label="Search archived threads"]'),
+  });
+
+  const archiveButton = (name) =>
+    archive.getByRole("button", { name, exact: true });
+
   await click(
     "View archived chats",
     section("Archived threads"),
-    page.getByText("Nothing archived yet", { exact: true }),
+    archive.getByText("Nothing archived yet", { exact: true }),
   );
   await click(
     "Open archive filters",
-    button("Filter archived thread type: All threads"),
+    archiveButton("Filter archived thread type: All threads"),
     child,
   );
   await click(
     "Filter archive to child chats",
     child,
-    button("Show all archived threads"),
+    archiveButton("Show all archived threads"),
   );
 }

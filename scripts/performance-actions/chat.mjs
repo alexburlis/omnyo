@@ -29,6 +29,11 @@ export async function chat({
     .locator("[data-page-scroll-viewport].thread-scrollbar:visible")
     .last();
 
+  const jump = shell.getByRole("button", {
+    name: "Jump to latest",
+    exact: true,
+  });
+
   const gap = () =>
     viewport.evaluate(
       (node) => node.scrollHeight - node.clientHeight - node.scrollTop,
@@ -57,18 +62,11 @@ export async function chat({
   await measure(
     "Scroll to earlier messages",
     () => page.mouse.wheel(0, -1200),
-    async () => {
-      const [distance, visible] = await Promise.all([
-        gap(),
-        button("Jump to latest").isVisible(),
-      ]);
-
-      return distance > 100 && visible;
-    },
+    async () => (await gap()) > 100 && (await jump.isVisible()),
   );
   await click(
     "Jump to latest answer",
-    button("Jump to latest"),
+    jump,
     async () =>
       (await gap()) <= 4 &&
       (await answer.evaluate((node) => {

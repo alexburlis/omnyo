@@ -198,12 +198,16 @@ export async function messages({
 
   if (new URL(page.url()).pathname !== new URL(inert).pathname)
     throw new Error("Inert fixture route changed");
-  const editor = page.locator('[contenteditable="true"]').first();
+  const shell = page.getByTestId("app-layout-content-shell");
+  const editor = shell.locator('[contenteditable="true"]').first();
   await editor.waitFor();
   const text = "Inspect fixture " + round;
   const draft = (value) => async () => (await editor.textContent()) === value;
-  const stop = page.getByRole("button", { name: "Stop run", exact: true });
-  const shell = page.getByTestId("app-layout-content-shell");
+
+  const stop = shell
+    .locator("[data-promptbox-submit-group]")
+    .getByRole("button", { name: "Stop run", exact: true });
+
   const id = new URL(inert).pathname.split("/").pop();
 
   const message = shell
