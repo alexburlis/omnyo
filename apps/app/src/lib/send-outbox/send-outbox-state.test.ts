@@ -84,6 +84,7 @@ const state = vi.hoisted(() => {
 
   return {
     entries,
+    wake: vi.fn(),
     listeners,
     store,
     connection: "connected",
@@ -119,7 +120,7 @@ vi.mock("./send-outbox-drain", () => ({
   }) => {
     state.onDelivered = deps.onDelivered;
 
-    return { wake() {}, dispose() {} };
+    return { wake: state.wake, dispose() {} };
   },
 }));
 
@@ -566,7 +567,9 @@ it("publishes a staged send once, including when IndexedDB reads back an equal c
   try {
     await outbox.startSendOutbox(queryClient);
     snapshots.mockClear();
+    state.wake.mockClear();
     expect(await stageTimelineFollowUp(args)).toBe(true);
+    expect(state.wake).toHaveBeenCalledTimes(1);
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(snapshots).toHaveBeenCalledTimes(1);
     const sent = outbox.readSendOutboxSnapshot();

@@ -392,7 +392,7 @@ export async function stageThreadMessageInOutbox(args: {
     return "unavailable";
   }
 
-  const { drainer, store } = ensureRuntime();
+  const { store } = ensureRuntime();
 
   const staged = await store.stage({
     submissionId: args.submissionId,
@@ -419,7 +419,6 @@ export async function stageThreadMessageInOutbox(args: {
   removeStagingFollowUp(staged.submissionId);
 
   for (const listener of snapshotListeners) listener();
-  drainer.wake();
 
   return "staged";
 }

@@ -190,10 +190,87 @@ describe("index.html startup read", () => {
         fetchSpy.mock.calls.filter(([url]) => url === search),
       ).toHaveLength(expected ? 1 : 0);
       const url = new URL("/api/v1/team/me", location.origin);
-      expect(await window.__omnyoTakeRouteRead?.(url)).toBe(team);
-      expect(team.bodyUsed).toBe(false);
+      const claimed = await window.__omnyoTakeRouteRead?.(url);
+
+      if (!expected) expect(claimed).toBe(team);
+      expect(claimed?.bodyUsed).toBe(false);
+      expect(claimed?.status).toBe(status);
+      expect(claimed?.headers.get("x-omnyo-preload-catalog")).toBe(hint);
+      expect(await claimed?.json()).toEqual({ role: "owner" });
+      expect(window.__omnyoTakeRouteRead?.(url)).toBeNull();
     },
   );
+
+  it.each(["body", "error"] as const)(
+    "reads unclaimed owner identity while the catalog starts and preserves the %s",
+    async (outcome) => {
+      history.replaceState(null, "", "/plugins");
+      let settle!: ReadableStreamDefaultController<Uint8Array>;
+
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          settle = controller;
+        },
+      });
+
+      const team = new Response(body, {
+        headers: {
+          "x-omnyo-preload-catalog": "1",
+          "content-type": "application/json",
+        },
+      });
+
+      const fetchSpy = vi.fn(async (url: string) =>
+        url === "/api/v1/team/me" ? team : Response.json(bootResponse()),
+      );
+
+      vi.stubGlobal("fetch", fetchSpy);
+      new Function(bootScript())();
+      await vi.waitFor(() =>
+        expect(fetchSpy.mock.calls.map(([url]) => url)).toContain(
+          "/api/v1/plugin-catalog/search?q=",
+        ),
+      );
+      expect(team.bodyUsed).toBe(true);
+      const url = new URL("/api/v1/team/me", location.origin);
+      const pending = window.__omnyoTakeRouteRead?.(url);
+      expect(window.__omnyoTakeRouteRead?.(url)).toBeNull();
+
+      if (outcome === "error") {
+        settle.error(new Error("broken identity stream"));
+        await expect(pending).rejects.toThrow("broken identity stream");
+      } else {
+        const raw = ' { "role": "owner", "displayName": "Zoë" } ';
+        settle.enqueue(new TextEncoder().encode(raw));
+        settle.close();
+        const response = await pending;
+        expect(response?.headers.get("content-type")).toBe("application/json");
+        expect(await response?.text()).toBe(raw);
+      }
+    },
+  );
+
+  it("does not consume an identity body already claimed by React", async () => {
+    history.replaceState(null, "", "/plugins");
+
+    const team = Response.json(
+      { role: "owner" },
+      {
+        headers: { "x-omnyo-preload-catalog": "1" },
+      },
+    );
+
+    const fetchSpy = vi.fn(async (url: string) =>
+      url === "/api/v1/team/me" ? team : Response.json(bootResponse()),
+    );
+
+    vi.stubGlobal("fetch", fetchSpy);
+    new Function(bootScript())();
+    const url = new URL("/api/v1/team/me", location.origin);
+    expect(await window.__omnyoTakeRouteRead?.(url)).toBe(team);
+    expect(team.bodyUsed).toBe(false);
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+  });
 
   it("hands an owner catalog read to the real SDK once and keeps team data readable", async () => {
     history.replaceState(null, "", "/plugins");

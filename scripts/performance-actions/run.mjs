@@ -223,11 +223,8 @@ export async function runActions({ page, thread, inert, samples, host }) {
         { capture: true, passive: true },
       );
     }
-  });
-  const hidden = (locator) => () => locator.isHidden();
 
-  const confirmFrame = () =>
-    page.evaluate(() => {
+    window.confirmActionFrame = () => {
       if (!Number.isFinite(window.actionStart))
         throw new Error("Missing browser input");
       const readyMs = performance.now() - window.actionStart;
@@ -247,7 +244,11 @@ export async function runActions({ page, thread, inert, samples, host }) {
           });
         });
       });
-    });
+    };
+  });
+  const hidden = (locator) => () => locator.isHidden();
+
+  const confirmFrame = () => page.evaluate(() => window.confirmActionFrame());
 
   for (let round = 0; round < samples; round++) {
     loads.push(loadavg()[0]);
@@ -261,7 +262,7 @@ export async function runActions({ page, thread, inert, samples, host }) {
     })) {
       let current = "setup";
 
-      const measure = async (name, perform, expected) => {
+      const measure = async (name, perform, expected, observeFrame) => {
         current = name;
 
         const matches =
@@ -278,12 +279,16 @@ export async function runActions({ page, thread, inert, samples, host }) {
         await perform();
 
         while (performance.now() - start < 5000) {
-          if (!(await matches())) {
+          const timing = observeFrame
+            ? await observeFrame()
+            : (await matches())
+              ? await confirmFrame()
+              : null;
+
+          if (!timing) {
             await new Promise((resolve) => setTimeout(resolve, 8));
             continue;
           }
-
-          const timing = await confirmFrame();
 
           if (await matches()) {
             rows.push({

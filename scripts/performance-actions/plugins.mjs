@@ -176,9 +176,27 @@ export async function plugins({ page, home, go, click, measure, fill }) {
   await click("Open full Plugins catalog", link("Browse plugins"), complete);
 }
 
+export function observeSendFrame(
+  nodes,
+  confirm = () => window.confirmActionFrame(),
+) {
+  if (nodes.length !== 3) return null;
+  const draft = nodes.find((node) => node.matches('[contenteditable="true"]'));
+
+  if (!draft || draft.textContent !== "") return null;
+
+  if (!nodes.some((node) => node.closest("[data-message-column]"))) return null;
+
+  if (!nodes.some((node) => node.closest("[data-promptbox-submit-group]")))
+    return null;
+
+  return confirm();
+}
+
 export async function messages({
   page,
   inert,
+  measure,
   host,
   round,
   go,
@@ -217,21 +235,32 @@ export async function messages({
   const stops = host.stops.length;
   const dispatches = host.dispatches.length;
   await fill("Draft a message in an idle chat", editor, text, draft(text));
-  await press("Send to the inert host", editor, "Enter", async () => {
-    const dispatched = host.dispatches
+
+  const dispatched = () =>
+    host.dispatches
       .slice(dispatches)
       .some((d) => d.threadId === id && d.input.includes(text));
 
-    if (!dispatched) return false;
+  const outcome = editor
+    .or(message.filter({ visible: true }))
+    .or(stop.filter({ visible: true }));
 
-    const [visible, draftText, running] = await Promise.all([
-      message.isVisible(),
-      editor.textContent(),
-      stop.isVisible(),
-    ]);
+  await measure(
+    "Send to the inert host",
+    () => editor.press("Enter"),
+    async () => {
+      if (!dispatched()) return false;
 
-    return visible && draftText === "" && running;
-  });
+      const [visible, draftText, running] = await Promise.all([
+        message.isVisible(),
+        editor.textContent(),
+        stop.isVisible(),
+      ]);
+
+      return visible && draftText === "" && running;
+    },
+    () => (dispatched() ? outcome.evaluateAll(observeSendFrame) : null),
+  );
   await click(
     "Stop an active response",
     stop,

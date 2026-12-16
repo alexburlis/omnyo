@@ -176,7 +176,7 @@ export function createIndexedDbSendOutboxStore(): SendOutboxStore {
       const done = transactionDone(transaction);
 
       const last = await requestResult(
-        store.index("sequence").openCursor(null, "prev"),
+        store.index("sequence").openKeyCursor(null, "prev"),
       );
 
       const lastSequence: unknown = last?.key;
