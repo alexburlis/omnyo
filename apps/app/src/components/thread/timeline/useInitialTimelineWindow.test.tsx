@@ -154,6 +154,17 @@ it("reveals older local rows immediately on upward scroll and never hides rows o
   expect(screen.getByText("Message 40")).toBeTruthy();
 });
 
+it("reveals a single batch for wheel and scroll events from the same gesture", () => {
+  draw();
+  act(() => {
+    viewport.dispatchEvent(new WheelEvent("wheel", { deltaY: -1200 }));
+    viewport.dispatchEvent(new Event("scroll"));
+  });
+  expect(mounted).toHaveLength(12);
+  fireEvent.wheel(viewport, { deltaY: -10 });
+  expect(mounted).toHaveLength(18);
+});
+
 it("mounts every body for a search target", () => {
   draw({ targeted: true });
   expect(mounted).toHaveLength(40);

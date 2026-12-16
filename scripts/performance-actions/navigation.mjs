@@ -20,15 +20,19 @@ export async function navigation({
     { exact: true },
   );
 
-  const threadReady = async () =>
-    new URL(page.url()).pathname === threadPath &&
-    (await answer.isVisible()) &&
-    (await editor.isVisible());
+  const routeReady = (path, showAnswer) => async () => {
+    if (new URL(page.url()).pathname !== path) return false;
 
-  const homeReady = async () =>
-    new URL(page.url()).pathname === "/" &&
-    !(await answer.isVisible()) &&
-    (await editor.isVisible());
+    const [hasAnswer, hasEditor] = await Promise.all([
+      answer.isVisible(),
+      editor.isVisible(),
+    ]);
+
+    return hasAnswer === showAnswer && hasEditor;
+  };
+
+  const threadReady = routeReady(threadPath, true);
+  const homeReady = routeReady("/", false);
 
   const command = (id) =>
     page.locator(`[data-app-command="${id}"]:visible`).first();

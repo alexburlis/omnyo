@@ -57,13 +57,16 @@ export function useInitialTimelineWindow({
 
       if (first === 0) return;
 
+      const target = all
+        ? total
+        : Math.min(total, total - first + INITIAL_TIMELINE_ROWS);
+
       const update = () =>
-        setWindowState((value) => ({
-          count: total,
-          retained: all
-            ? total
-            : Math.min(total, value.retained + INITIAL_TIMELINE_ROWS),
-        }));
+        setWindowState((value) =>
+          value.count !== total || value.retained >= target
+            ? value
+            : { count: total, retained: target },
+        );
 
       const element = listRef.current?.querySelector<HTMLElement>(
         "[data-timeline-row-id]",

@@ -1782,6 +1782,28 @@ html[data-window-vibrancy]
     var(--motion-ease-standard) forwards;
 }
 
+/* Don't hold focus for an exit too short to show an intermediate frame. */
+@media (width >= 48rem) {
+  :root[data-slow-frames]
+    [data-radix-popper-content-wrapper]
+    > [data-state="closed"]:is(
+      [role="menu"],
+      [role="dialog"],
+      [role="listbox"]
+    ),
+  :root[data-slow-frames]
+    .omnyo-spotlight[data-state="closed"]:not([data-launcher-exit="send"]),
+  :root[data-slow-frames] .omnyo-spotlight-backdrop[data-state="closed"] {
+    animation: none;
+  }
+
+  :root[data-slow-frames]
+    [data-collapsible="rail"]
+    [data-sidebar="collapsible-body"] {
+    transition: none;
+  }
+}
+
 @keyframes omnyo-spotlight-fade-in {
   from {
     opacity: 0;

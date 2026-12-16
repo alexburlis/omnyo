@@ -57,8 +57,14 @@ export async function chat({
   await measure(
     "Scroll to earlier messages",
     () => page.mouse.wheel(0, -1200),
-    async () =>
-      (await gap()) > 100 && (await button("Jump to latest").isVisible()),
+    async () => {
+      const [distance, visible] = await Promise.all([
+        gap(),
+        button("Jump to latest").isVisible(),
+      ]);
+
+      return distance > 100 && visible;
+    },
   );
   await click(
     "Jump to latest answer",

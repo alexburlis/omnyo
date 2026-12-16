@@ -1,8 +1,38 @@
 import { useSyncExternalStore } from "react";
+import { MOTION_DURATION_MS } from "@omnyo/shared-ui/motion";
 
 export const USER_ACTIVITY_WINDOW_MS = 15_000;
 
 const listeners = new Set<() => void>();
+
+let motionFrame: number | undefined;
+
+function sampleInteractionFrames(): void {
+  if (
+    motionFrame !== undefined ||
+    typeof window.requestAnimationFrame !== "function"
+  )
+    return;
+
+  motionFrame = window.requestAnimationFrame((first) => {
+    motionFrame = window.requestAnimationFrame((second) => {
+      motionFrame = undefined;
+
+      const root = document.documentElement;
+      const slow = second - first >= MOTION_DURATION_MS.panel / 2;
+
+      if (root.hasAttribute("data-slow-frames") === slow) return;
+
+      if (
+        document.querySelector(
+          '[data-state="closed"]:is([role="menu"],[role="dialog"],[role="listbox"],.omnyo-spotlight-backdrop)',
+        )
+      )
+        return;
+      root.toggleAttribute("data-slow-frames", slow);
+    });
+  });
+}
 
 type UserActivityState =
   | { kind: "idle" }
@@ -39,7 +69,7 @@ function checkIdle(): void {
     return;
   }
 
-  transitionActivity({ kind: "idle" });
+  becomeIdle();
 }
 
 function becomeIdle(): void {
@@ -47,11 +77,16 @@ function becomeIdle(): void {
     clearTimeout(activityState.idleTimer);
   }
 
+  if (motionFrame !== undefined) window.cancelAnimationFrame(motionFrame);
+  motionFrame = undefined;
+  document.documentElement.removeAttribute("data-slow-frames");
   transitionActivity({ kind: "idle" });
 }
 
-function recordInput(): void {
+function recordInput(event?: Event): void {
   if (document.visibilityState !== "visible") return;
+
+  if (event) sampleInteractionFrames();
   const now = Date.now();
 
   if (activityState.kind === "active") {

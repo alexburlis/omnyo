@@ -28,6 +28,7 @@ describe("surfaces that stay over the timeline do not blur their backdrop", () =
     expect(button.className).not.toContain("hover:bg-state-hover");
     expect(button.className).toContain("hover:bg-accent");
     expect(button.className).not.toContain("invisible");
+    expect(button.className).not.toContain("visibility");
     expect(button.querySelector(".animate-shine-icon")).not.toBeNull();
   });
 

@@ -60,14 +60,15 @@ export async function plugins({ page, home, go, click, measure, fill }) {
   await all.locator(cards).last().waitFor();
 
   const complete = async () => {
-    if (
-      !(await all.locator(cards).last().isVisible()) ||
-      (await shelf.count()) !== 15
-    )
-      return false;
-    const names = await ordered();
+    const [visible, count, names] = await Promise.all([
+      all.locator(cards).last().isVisible(),
+      shelf.count(),
+      ordered(),
+    ]);
 
     return (
+      visible &&
+      count === 15 &&
       names.length === 58 &&
       createHash("sha256").update(JSON.stringify(names)).digest("hex") ===
         orderedCatalog
@@ -196,18 +197,21 @@ export async function messages({
   const stops = host.stops.length;
   const dispatches = host.dispatches.length;
   await fill("Draft a message in an idle chat", editor, text, draft(text));
-  await press(
-    "Send to the inert host",
-    editor,
-    "Enter",
-    async () =>
-      host.dispatches
-        .slice(dispatches)
-        .some((d) => d.threadId === id && d.input.includes(text)) &&
-      (await message.isVisible()) &&
-      (await editor.textContent()) === "" &&
-      (await stop.isVisible()),
-  );
+  await press("Send to the inert host", editor, "Enter", async () => {
+    const dispatched = host.dispatches
+      .slice(dispatches)
+      .some((d) => d.threadId === id && d.input.includes(text));
+
+    if (!dispatched) return false;
+
+    const [visible, draftText, running] = await Promise.all([
+      message.isVisible(),
+      editor.textContent(),
+      stop.isVisible(),
+    ]);
+
+    return visible && draftText === "" && running;
+  });
   await click(
     "Stop an active response",
     stop,
