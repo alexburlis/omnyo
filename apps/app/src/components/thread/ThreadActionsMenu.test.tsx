@@ -437,7 +437,15 @@ async function choose(surface: Surface, actionLabel: string, choice: string) {
 
   if (surface.compact) fireEvent.click(trigger);
   else fireEvent.keyDown(trigger, { key: "ArrowRight" });
-  fireEvent.click(await screen.findByRole("menuitem", { name: choice }));
+  const option = await screen.findByRole("menuitem", { name: choice });
+
+  if (!surface.compact) {
+    const parentMenu = trigger.closest('[role="menu"]');
+    expect(parentMenu).not.toBeNull();
+    expect(parentMenu?.contains(option)).toBe(false);
+  }
+
+  fireEvent.click(option);
 }
 
 afterEach(() => {
