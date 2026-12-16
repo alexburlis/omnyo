@@ -10,7 +10,10 @@ import { AppToaster } from "../src/components/AppToaster";
 import { RouteNavigationProvider } from "../src/components/ui/app-route-anchor";
 import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 import "@omnyo/shared-ui/icon-extended";
-import { setPreferredTheme } from "../src/hooks/useTheme";
+import {
+  PreferredThemeOverride,
+  setPreferredTheme,
+} from "../src/hooks/useTheme";
 import {
   createDiffWorker,
   getDiffWorkerPoolSize,
@@ -63,6 +66,10 @@ if (typeof window !== "undefined") {
   }
 }
 
+const isCatalogFrame =
+  typeof window !== "undefined" &&
+  new URLSearchParams(window.location.search).has("frame");
+
 export const Provider: GlobalProvider = ({
   globalState,
   storyMeta,
@@ -70,7 +77,12 @@ export const Provider: GlobalProvider = ({
 }) => {
   const isDark = globalState.theme === ThemeState.Dark;
   useEffect(() => {
-    setPreferredTheme(isDark ? "dark" : "light");
+    // INVARIANT: a catalog frame shows one theme without changing the reader's choice.
+    if (isCatalogFrame) {
+      document.documentElement.classList.toggle("dark", isDark);
+    } else {
+      setPreferredTheme(isDark ? "dark" : "light");
+    }
   }, [isDark]);
   const store = useMemo(() => createStore(), []);
 
@@ -103,13 +115,17 @@ export const Provider: GlobalProvider = ({
               }}
               highlighterOptions={{}}
             >
-              <TooltipProvider delayDuration={300} disableHoverableContent>
-                <div className="min-h-screen text-foreground">
-                  <StoryModelPickerCatalog storyMeta={storyMeta}>
-                    {children}
-                  </StoryModelPickerCatalog>
-                  <AppToaster />
-                </div>
+              <TooltipProvider>
+                <PreferredThemeOverride
+                  value={isCatalogFrame ? (isDark ? "dark" : "light") : null}
+                >
+                  <div className="min-h-screen text-foreground">
+                    <StoryModelPickerCatalog storyMeta={storyMeta}>
+                      {children}
+                    </StoryModelPickerCatalog>
+                    <AppToaster />
+                  </div>
+                </PreferredThemeOverride>
               </TooltipProvider>
             </WorkerPoolContextProvider>
           </QueryClientProvider>

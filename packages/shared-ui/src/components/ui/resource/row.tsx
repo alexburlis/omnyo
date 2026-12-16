@@ -6,6 +6,7 @@ import {
 } from "../action-menu-items";
 import { Button } from "../button";
 import { EmptyStatePanel } from "../empty-state";
+import { FOCUS_RING_CLASS } from "../focus-ring";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -52,7 +53,9 @@ export function ResourceOverflowMenuItems({
 }) {
   return items.map((item, index) => {
     if (item.kind === "separator") {
-      return <ActionMenuSeparator key={`separator-${index}`} surface={surface} />;
+      return (
+        <ActionMenuSeparator key={`separator-${index}`} surface={surface} />
+      );
     }
 
     const usesDropdownDisabledReasonTooltip =
@@ -65,9 +68,7 @@ export function ResourceOverflowMenuItems({
         key={`${item.label}-${index}`}
         surface={surface}
         variant={item.tone === "destructive" ? "destructive" : "default"}
-        disabled={
-          item.disabled === true && !usesDropdownDisabledReasonTooltip
-        }
+        disabled={item.disabled === true && !usesDropdownDisabledReasonTooltip}
         aria-disabled={item.disabled || undefined}
         textValue={item.label}
         className={cn(
@@ -287,7 +288,8 @@ export function ResourceRow({
       aria-label={openLabel}
       onClick={onOpen}
       className={cn(
-        "block min-w-0 cursor-pointer rounded-sm text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
+        "block min-w-0 cursor-pointer rounded-sm text-left",
+        FOCUS_RING_CLASS,
         !titleAside && "w-full",
       )}
     >

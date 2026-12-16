@@ -299,7 +299,7 @@ function WorkflowAgentLine({
           )}
           {details.metrics === null ? null : (
             <span
-              className="whitespace-nowrap @max-[20rem]:hidden"
+              className="whitespace-nowrap @max-[24rem]:hidden"
               title={details.metricsTitle ?? undefined}
             >
               {details.metrics}
@@ -890,6 +890,13 @@ export function WorkflowProgress({
   const groups = groupAgentsByPhase(progress.phases, progress.agents);
   const activeKey = activePhaseKey(groups, currentPhaseIndex);
 
+  /** A failed agent marks its own phase, so the last phase reached is not blamed too. */
+  const phaseTerminalState =
+    terminalState === "failed" &&
+    progress.agents.some((agent) => agent.state === "failed")
+      ? undefined
+      : terminalState;
+
   return (
     <div
       className={cn(
@@ -902,7 +909,7 @@ export function WorkflowProgress({
           currentPhaseIndex={currentPhaseIndex}
           groups={groups}
           onAgentActivate={onAgentActivate}
-          terminalState={terminalState}
+          terminalState={phaseTerminalState}
           workflowSettled={settled}
         />
       ) : (
@@ -912,7 +919,7 @@ export function WorkflowProgress({
             group={group}
             isActive={groupKey(group) === activeKey}
             onAgentActivate={onAgentActivate}
-            terminalState={terminalState}
+            terminalState={phaseTerminalState}
             workflowSettled={settled}
           />
         ))

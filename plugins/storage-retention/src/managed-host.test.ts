@@ -114,6 +114,15 @@ describe("managed allocation conservation", () => {
           [first.id, ...ids].sort(),
         );
         expect(clock()).toBeGreaterThan(2000);
+        reads.mockClear();
+        clock.mockImplementation(() => reads.mock.calls.length * 100);
+        expect(await fixture.host.managedList()).toHaveLength(65);
+        reads.mockClear();
+        clock.mockImplementation(() => reads.mock.calls.length * 250);
+        await expect(fixture.host.managedList()).rejects.toThrow(
+          "metadata bound",
+        );
+        reads.mockClear();
         clock.mockImplementation(() => reads.mock.calls.length * 600);
         await expect(fixture.host.managedList()).rejects.toThrow(
           "metadata bound",
@@ -407,7 +416,7 @@ describe("managed allocation conservation", () => {
         });
 
       await expect(release(first, second)).rejects.toThrow(
-        "entry or time bound",
+        "The metadata scan exceeded its entry bound.",
       );
       await fs.symlink(first, path.join(second, "alias"));
       await expect(release(second)).rejects.toThrow("symbolic links");
@@ -1080,3 +1089,75 @@ describe("managed allocation conservation", () => {
     }
   });
 });
+
+it.each(["steady", "changed", "overdue"] as const)(
+  "validates every leaf within bounded metadata rounds and holds %s scans safely",
+  async (scenario) => {
+    const f = await managedFixture();
+
+    try {
+      const item = await f.allocate();
+
+      const files = Array.from({ length: 13 }, (_, index) =>
+        path.join(item.path, String(index).padStart(2, "0")),
+      );
+
+      await Promise.all(files.map((file) => fs.writeFile(file, "A")));
+      const original = fs.lstat;
+      const reads = new Map<string, number>();
+      let elapsed = 0;
+      let current = 0;
+      let peak = 0;
+      const clock = vi.spyOn(Date, "now").mockImplementation(() => elapsed);
+
+      const stats = vi
+        .spyOn(fs, "lstat")
+        .mockImplementation(async (...args) => {
+          const file = String(args[0]);
+
+          if (!files.includes(file)) return original(...args);
+
+          if (current === 0) elapsed += 100;
+          current++;
+          peak = Math.max(current, peak);
+          const visit = (reads.get(file) ?? 0) + 1;
+          reads.set(file, visit);
+
+          try {
+            if (visit === 2 && file === files.at(-1)) {
+              if (scenario === "changed") await fs.writeFile(file, "modified");
+
+              if (scenario === "overdue") elapsed += 2100;
+            }
+
+            return await original(...args);
+          } finally {
+            current--;
+          }
+        });
+
+      try {
+        const result = await f.host.managedInspect({ id: item.id });
+
+        if (scenario === "steady") {
+          expect(result.hold).toBeNull();
+          expect(result.snapshot?.logicalBytes).toBe(13);
+          expect([...reads.values()]).toEqual(files.map(() => 2));
+        } else {
+          expect(result.hold?.code).toBe(
+            scenario === "changed" ? "snapshot-changed" : "inspection-bound",
+          );
+          expect(result.grant).toBeNull();
+        }
+
+        expect(peak).toBeLessThanOrEqual(8);
+        expect(current).toBe(0);
+      } finally {
+        stats.mockRestore();
+        clock.mockRestore();
+      }
+    } finally {
+      await f.cleanup();
+    }
+  },
+);

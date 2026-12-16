@@ -844,10 +844,7 @@ describe("NewTaskDialog attachments", () => {
     const big = new File(["x"], "big.bin", { type: "application/zip" });
     Object.defineProperty(big, "size", { value: 25 * 1024 * 1024 + 1 });
     pasteFile(titleInput, big);
-    const chip = await slot.findByText("big.bin");
-    expect(
-      chip.closest("span")?.parentElement?.getAttribute("title"),
-    ).toContain("Over the 25 MB attachment limit");
+    await slot.findByText("big.bin: Over the 25 MB attachment limit");
 
     await slot.findByText(/Remove attachments over the 25 MB limit/);
 
@@ -979,7 +976,7 @@ describe("NewTaskDialog attachments", () => {
 
     fireEvent.click(retryButton);
     fireEvent.click(retryButton);
-    await slot.findByText("Retrying…");
+    await slot.findAllByRole("progressbar", { name: "Uploading bad.bin" });
     release();
     await waitFor(() =>
       expect(slot.navigateCalls).toContainEqual({

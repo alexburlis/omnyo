@@ -1,6 +1,6 @@
 import { mkdir, statfs, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, it, onTestFinished } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
 import { createManagedHost } from "./managed-host.js";
 import {
   managedFixture,
@@ -15,13 +15,18 @@ async function pressureFixture(fault?: Parameters<typeof managedFixture>[0]) {
   const f = await managedFixture(fault);
   onTestFinished(f.cleanup);
   const space = await statfs(f.home);
-  const budgetBytes = Math.floor(space.bavail * space.bsize * 0.65);
+  const available = space.bavail * space.bsize;
+  const budgetBytes = Math.floor(available / 10);
   const config = join(f.home, ".omnyo");
   await mkdir(config);
+  vi.stubEnv("OMNYO_DATA_DIR", config);
+  onTestFinished(() => {
+    vi.unstubAllEnvs();
+  });
   await writeFile(
     join(config, "storage-pressure.json"),
     JSON.stringify({
-      minimumFreeBytes: 1,
+      minimumFreeBytes: Math.floor(available * 0.85),
       buildExpectedBytes: 1,
       vmInstallationBytes: Number.MAX_SAFE_INTEGER,
       swapHeadroomBytes: 0,

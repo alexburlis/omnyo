@@ -20,6 +20,7 @@ import {
 import { Icon } from "@/components/ui/icon";
 import { DelayedLoading } from "@/components/ui/delayed-loading";
 import { FOCUS_RING_CLASS } from "@/components/ui/focus-ring";
+import { ListRow } from "@/components/ui/list-row";
 import {
   ResourceContextMenu,
   type ResourceOverflowMenuItem,
@@ -58,23 +59,17 @@ function SidebarRow({
   contextMenuItems,
 }: SidebarRowProps) {
   const button = (
-    <button
-      type="button"
+    <ListRow
       onClick={onClick}
       title={title}
       aria-current={active ? "page" : undefined}
       className={cn(
-        "flex h-7 w-full items-center gap-2 rounded-md px-2 text-left text-sm max-md:pointer-coarse:h-9",
         "cursor-pointer",
-        FOCUS_RING_CLASS,
-        active
-          ? "bg-sidebar-accent font-medium text-foreground"
-          : "text-muted-foreground",
-        !active && "hover:bg-state-hover hover:text-foreground",
+        active ? "font-medium" : "text-muted-foreground hover:text-foreground",
       )}
     >
       {children}
-    </button>
+    </ListRow>
   );
 
   if (contextMenuItems && contextMenuItems.length > 0) {
@@ -121,24 +116,24 @@ function SidebarSection({
         <button
           type="button"
           onClick={() => onOpenChange(!open)}
-        aria-expanded={open}
-        title={open ? `Collapse ${label}` : `Show ${label}`}
-        className={cn(
-          "group/sidebar-section flex h-7 w-full cursor-pointer items-center gap-1.5 rounded-md px-2 text-left text-xs font-semibold text-muted-foreground hover:bg-state-hover hover:text-foreground max-md:pointer-coarse:h-9",
-          CONTROL_HOVER_TRANSITION,
-          FOCUS_RING_CLASS,
-        )}
-      >
-        <Icon
-          name="ChevronRight"
-          aria-hidden="true"
+          aria-expanded={open}
+          title={open ? `Collapse ${label}` : `Show ${label}`}
           className={cn(
-            "size-3 shrink-0 text-subtle-foreground group-hover/sidebar-section:text-muted-foreground",
-            DISCLOSURE_CHEVRON_TRANSITION,
-            open && "rotate-90",
+            "group/sidebar-section flex h-7 w-full cursor-pointer items-center gap-1.5 rounded-md px-2 text-left text-xs font-semibold text-muted-foreground hover:bg-state-hover hover:text-foreground max-md:pointer-coarse:h-9",
+            CONTROL_HOVER_TRANSITION,
+            FOCUS_RING_CLASS,
           )}
-        />
-        <span className="min-w-0 flex-1 truncate">{label}</span>
+        >
+          <Icon
+            name="ChevronRight"
+            aria-hidden="true"
+            className={cn(
+              "size-3 shrink-0 text-subtle-foreground group-hover/sidebar-section:text-muted-foreground",
+              DISCLOSURE_CHEVRON_TRANSITION,
+              open && "rotate-90",
+            )}
+          />
+          <span className="min-w-0 flex-1 truncate">{label}</span>
           {count === undefined ? null : (
             <span className={SECTION_COUNT_CLASS}>
               <span aria-hidden="true">{count}</span>

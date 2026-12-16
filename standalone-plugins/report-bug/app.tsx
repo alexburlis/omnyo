@@ -869,7 +869,7 @@ function ReportBugOverlay() {
                           <button
                             type="button"
                             aria-label="Exclude viewport screenshot"
-                            className="absolute top-1 right-1 inline-flex size-5 cursor-pointer items-center justify-center rounded-full bg-black/65 text-white opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
+                            className="absolute top-1 right-1 inline-flex size-5 cursor-pointer items-center justify-center rounded-full bg-black/65 text-white opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:size-7 pointer-coarse:opacity-100"
                             onClick={() =>
                               dispatch({
                                 type: "TOGGLE_AUTO_SCREENSHOT",
@@ -944,7 +944,7 @@ function ReportBugOverlay() {
                         <button
                           type="button"
                           aria-label={`Remove ${item.attachment.filename}`}
-                          className="absolute top-1 right-1 inline-flex size-5 cursor-pointer items-center justify-center rounded-full bg-black/65 text-white opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
+                          className="absolute top-1 right-1 inline-flex size-5 cursor-pointer items-center justify-center rounded-full bg-black/65 text-white opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:size-7 pointer-coarse:opacity-100"
                           onClick={() =>
                             dispatch({
                               type: "REMOVE_USER_SCREENSHOT",

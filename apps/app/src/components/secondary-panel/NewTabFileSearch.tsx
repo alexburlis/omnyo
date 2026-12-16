@@ -33,7 +33,7 @@ import {
   LIST_HOVER_TRANSITION,
 } from "@omnyo/shared-ui/motion";
 import { usePointerCoarse } from "@omnyo/shared-ui/hooks/use-pointer-coarse";
-import { Input } from "@omnyo/shared-ui/input";
+import { SearchField } from "@omnyo/shared-ui/search-field";
 import { TruncateStart } from "@/components/ui/truncate-start.js";
 import {
   useFileSearchSuggestions,
@@ -792,49 +792,28 @@ function FileNames({
 
   return (
     <div className="flex min-w-0 flex-col gap-3">
-      <div className="relative min-w-0">
-        <Icon
-          name="Search"
-          className={cn(
-            "pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground",
-            COARSE_POINTER_ICON_SIZE_CLASS,
-          )}
-        />
-        <Input
-          ref={inputRef}
-          data-panel-new-tab-item=""
-          {...appCommandTarget("file.quickOpen")}
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-          onKeyDown={handleLauncherKeyDown}
-          disabled={isUnavailable}
-          role="combobox"
-          aria-label={
-            quickOpenShortcut
-              ? `${searchLabel} (${quickOpenShortcut.label})`
-              : searchLabel
-          }
-          aria-keyshortcuts={quickOpenShortcut?.ariaKeyshortcuts}
-          aria-autocomplete="list"
-          aria-expanded={hasListbox}
-          aria-controls={hasListbox ? listboxId : undefined}
-          aria-activedescendant={hasListbox ? activeEntryId : undefined}
-          placeholder={isUnavailable ? "No searchable source" : searchLabel}
-          className={cn(
-            "h-8 pl-8 pr-8 pointer-coarse:pl-8 pointer-coarse:pr-8 focus-visible:ring-0 max-md:pointer-coarse:h-10",
-            COARSE_POINTER_TEXT_SM_CLASS,
-          )}
-        />
-        {isDebouncing ? (
-          <Icon
-            name="Spinner"
-            className={cn(
-              "pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 animate-spin text-muted-foreground",
-              COARSE_POINTER_COMPACT_ICON_SIZE_CLASS,
-            )}
-          />
-        ) : null}
-      </div>
+      <SearchField
+        ref={inputRef}
+        data-panel-new-tab-item=""
+        {...appCommandTarget("file.quickOpen")}
+        value={query}
+        onValueChange={setQuery}
+        onKeyDown={handleLauncherKeyDown}
+        busy={isDebouncing}
+        disabled={isUnavailable}
+        role="combobox"
+        aria-label={
+          quickOpenShortcut
+            ? `${searchLabel} (${quickOpenShortcut.label})`
+            : searchLabel
+        }
+        aria-keyshortcuts={quickOpenShortcut?.ariaKeyshortcuts}
+        aria-autocomplete="list"
+        aria-expanded={hasListbox}
+        aria-controls={hasListbox ? listboxId : undefined}
+        aria-activedescendant={hasListbox ? activeEntryId : undefined}
+        placeholder={isUnavailable ? "No searchable source" : searchLabel}
+      />
       {hasQuery ? null : idleActions}
       {isUnavailable ? (
         <FileSearchMessage

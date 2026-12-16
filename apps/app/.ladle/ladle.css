@@ -1,4 +1,9 @@
 @import "../src/app.css";
+
+/* The catalog shows both themes on one page, so a .light stage inside a dark
+   document has to turn the dark utilities off again. */
+@custom-variant dark (&:is(.dark *):where(:not(.light *)));
+
 @source "../src";
 @source ".";
 /* Plugin-owned views render in these stories but live outside apps/app, so
@@ -12,6 +17,7 @@
 @source "../../../plugins/account-usage";
 @source "../../../plugins/provider-codex";
 @source "../../../plugins/tasks";
+@source "../../../plugins/team-chat";
 @source "../../../standalone-plugins/chat-topics";
 @source "../../../plugins/provider-acp-next";
 @source "../../../plugins/provider-pi";

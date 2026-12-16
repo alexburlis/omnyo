@@ -797,21 +797,53 @@ export function createManagedHost(options: ManagedHostOptions) {
     const entries: Entry[] = [];
     let logicalBytes = 0;
 
-    async function walk(relative: string) {
+    const batchSize = 8;
+
+    const filePath = (relative: string) =>
+      relative ? path.join(target, relative) : target;
+
+    const readEntry = (relative: string) =>
+      entry(filePath(relative), relative, String(root.dev));
+
+    function checkTime() {
       signal?.throwIfAborted();
 
-      if (
-        (keeper
-          ? keeper.entriesLeft <= 0
-          : entries.length >= (options.maxEntries ?? 20000)) ||
-        Date.now() - started > (options.maxScanMs ?? 2000)
-      )
+      if (Date.now() - started > (options.maxScanMs ?? 2000))
         throw new Held(
           "inspection-bound",
-          "The complete metadata scan exceeded its entry or time bound.",
+          "The metadata scan exceeded its time bound.",
         );
-      const targetPath = relative ? path.join(target, relative) : target;
-      const current = await entry(targetPath, relative, String(root.dev));
+    }
+
+    async function metadata(relatives: string[]) {
+      checkTime();
+      const results = await Promise.allSettled(relatives.map(readEntry));
+      checkTime();
+
+      return results.map((result) => {
+        if (result.status === "rejected") throw result.reason;
+
+        return result.value;
+      });
+    }
+
+    function checkCount(count: number) {
+      const remaining = keeper
+        ? keeper.entriesLeft
+        : (options.maxEntries ?? 20000) - entries.length;
+
+      if (count > remaining)
+        throw new Held(
+          "inspection-bound",
+          "The metadata scan exceeded its entry bound.",
+        );
+    }
+
+    async function walk(relative: string, fetched?: Entry) {
+      checkTime();
+      checkCount(1);
+      const targetPath = filePath(relative);
+      const current = fetched ?? (await readEntry(relative));
       entries.push(current);
 
       if (keeper) {
@@ -838,40 +870,53 @@ export function createManagedHost(options: ManagedHostOptions) {
       if (current.kind !== "directory") return;
       const names = (await fs.readdir(targetPath)).sort();
 
-      for (const name of names) {
-        if (name === "storage-retention.json")
-          throw new Held(
-            "retention-receipt",
-            "A storage retention receipt preserves this whole allocation.",
-          );
+      for (let offset = 0; offset < names.length; offset += batchSize) {
+        const batch = names.slice(offset, offset + batchSize).map((name) => {
+          if (name === "storage-retention.json")
+            throw new Held(
+              "retention-receipt",
+              "A storage retention receipt preserves this whole allocation.",
+            );
 
-        if ([".git", ".hg", ".svn"].includes(name))
-          throw new Held(
-            "repository",
-            "The allocation contains a repository and remains protected.",
+          if ([".git", ".hg", ".svn"].includes(name))
+            throw new Held(
+              "repository",
+              "The allocation contains a repository and remains protected.",
+            );
+
+          return relative ? path.join(relative, name) : name;
+        });
+
+        checkCount(batch.length);
+
+        for (const child of await metadata(batch)) {
+          await walk(
+            child.relative,
+            child.kind === "directory" ? undefined : child,
           );
-        await walk(relative ? path.join(relative, name) : name);
+        }
       }
     }
 
     await walk("");
 
-    for (const expected of entries) {
-      signal?.throwIfAborted();
+    for (let offset = 0; offset < entries.length;) {
+      const batch: Entry[] = [];
 
-      if (Date.now() - started > (options.maxScanMs ?? 2000))
-        throw new Held(
-          "inspection-bound",
-          "The metadata validation exceeded its time bound.",
-        );
+      while (offset < entries.length && batch.length < batchSize) {
+        const expected = entries[offset++]!;
+        batch.push(expected);
 
-      const actual = await entry(
-        expected.relative ? path.join(target, expected.relative) : target,
-        expected.relative,
-        String(root.dev),
-      );
+        if (expected.kind === "directory") break;
+      }
 
-      if (JSON.stringify(actual) !== JSON.stringify(expected))
+      const observed = await metadata(batch.map((x) => x.relative));
+
+      if (
+        observed.some(
+          (actual, i) => JSON.stringify(actual) !== JSON.stringify(batch[i]),
+        )
+      )
         throw new Held(
           "snapshot-changed",
           "The allocation changed during inspection.",
@@ -1274,28 +1319,25 @@ export function createManagedHost(options: ManagedHostOptions) {
     async function readPage() {
       const pageDeadline = Math.min(deadline, Date.now() + 2000);
 
-      for (let offset = 0; offset < page.length; offset += 4) {
-        checkBudget(pageDeadline);
+      checkBudget(pageDeadline);
 
-        const batch = await Promise.all(
-          page
-            .slice(offset, offset + 4)
-            .map(async (id) => project(await load(id), installation)),
-        );
+      const batch = await Promise.allSettled(
+        page.map(async (id) => project(await load(id), installation)),
+      );
 
-        for (const allocation of batch) {
-          bytes += Buffer.byteLength(JSON.stringify(allocation));
+      for (const outcome of batch) {
+        if (outcome.status === "rejected") throw outcome.reason;
+        const allocation = outcome.value;
+        bytes += Buffer.byteLength(JSON.stringify(allocation));
 
-          if (bytes > 4 * 1024 * 1024)
-            throw new Error(
-              "The complete allocation list exceeded its response bound; no partial list is returned. Individual allocation inspection remains available.",
-            );
-          result.push(allocation);
-        }
-
-        checkBudget(pageDeadline);
+        if (bytes > 4 * 1024 * 1024)
+          throw new Error(
+            "The complete allocation list exceeded its response bound; no partial list is returned. Individual allocation inspection remains available.",
+          );
+        result.push(allocation);
       }
 
+      checkBudget(pageDeadline);
       page.length = 0;
     }
 
@@ -1310,7 +1352,7 @@ export function createManagedHost(options: ManagedHostOptions) {
         );
       page.push(entry.name.slice(0, -5));
 
-      if (page.length === 32) await readPage();
+      if (page.length === 4) await readPage();
     }
 
     await readPage();

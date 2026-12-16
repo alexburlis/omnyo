@@ -403,7 +403,7 @@ describe("plugins/team-chat clean-room UI redesign", () => {
     fireEvent.change(filterInput, { target: { value: "nonexistent-xyz" } });
     expect(screen.getByText("No matching conversations")).toBeTruthy();
 
-    fireEvent.click(screen.getByRole("button", { name: "Clear filter" }));
+    fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
     expect((filterInput as HTMLInputElement).value).toBe("");
     expect(screen.getByText("general")).toBeTruthy();
     expect(screen.queryByText("backend-ops")).toBeNull();
@@ -487,7 +487,7 @@ describe("plugins/team-chat clean-room UI redesign", () => {
     });
     expect(within(channelsRegion).getByText("general")).toBeTruthy();
 
-    fireEvent.click(screen.getByRole("button", { name: "Clear filter" }));
+    fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
     fireEvent.click(channelsToggle);
     expect(within(channelsRegion).getByText("general")).toBeTruthy();
 

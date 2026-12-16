@@ -22,11 +22,16 @@ import {
 import { createPortal } from "react-dom";
 import { Button } from "./button";
 import { Icon } from "./icon";
+import { Kbd } from "./kbd";
 import { COARSE_POINTER_TEXT_BASE_CLASS } from "./coarse-pointer-sizing";
 import { VoiceInputTextarea } from "./voice-input-textarea";
 import { cn } from "../../lib/utils";
 import { CONTROL_HOVER_TRANSITION } from "./motion";
-import { FIELD_FOCUS_RING_CLASS, FOCUS_RING_CLASS } from "./focus-ring";
+import {
+  FIELD_FOCUS_RING_CLASS,
+  FOCUS_RING_CLASS,
+  INSET_FOCUS_RING_CLASS,
+} from "./focus-ring";
 import {
   answerStateFor,
   buildQuestionAnswers,
@@ -491,7 +496,8 @@ export function QuestionFormFrame({
       onKeyDown={controller.onFormKeyDown}
       data-question-form=""
       className={cn(
-        "flex min-h-0 flex-col rounded-md text-xs text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
+        "flex min-h-0 flex-col rounded-md text-xs text-muted-foreground",
+        INSET_FOCUS_RING_CLASS,
         className,
       )}
     >
@@ -500,29 +506,9 @@ export function QuestionFormFrame({
   );
 }
 
-function ShortcutKey({
-  label,
-  className,
-}: {
-  label: string;
-  className?: string;
-}) {
-  return (
-    <kbd
-      aria-hidden="true"
-      className={cn(
-        "inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-sm border border-(--material-line) bg-surface-raised px-1 font-sans text-xs tabular-nums text-subtle-foreground pointer-coarse:hidden",
-        className,
-      )}
-    >
-      {label}
-    </kbd>
-  );
-}
-
 function RecommendedPill() {
   return (
-    <span className="whitespace-nowrap rounded-full bg-timeline-accent/14 px-1.5 text-[11px] font-medium leading-4 text-timeline-accent">
+    <span className="whitespace-nowrap rounded-full bg-timeline-accent/14 px-1.5 text-caption font-medium leading-4 text-timeline-accent">
       Recommended
     </span>
   );
@@ -626,7 +612,8 @@ export function QuestionStepper({
         aria-pressed={isActive}
         aria-label={isAnswered ? `${label} ${summary}` : undefined}
         className={cn(
-          "flex shrink-0 items-center focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
+          "flex shrink-0 items-center",
+          INSET_FOCUS_RING_CLASS,
           CONTROL_HOVER_TRANSITION,
           pills
             ? cn(
@@ -647,7 +634,7 @@ export function QuestionStepper({
           <span
             aria-hidden="true"
             className={cn(
-              "grid size-4 shrink-0 place-items-center rounded-full text-[10px] font-semibold tabular-nums",
+              "grid size-4 shrink-0 place-items-center rounded-full text-2xs font-semibold tabular-nums",
               isActive
                 ? "bg-foreground text-background"
                 : isAnswered
@@ -732,8 +719,8 @@ export function QuestionPromptText({
       className={cn(
         "font-semibold text-foreground [overflow-wrap:anywhere]",
         size === "comfortable"
-          ? "text-[17px] leading-[23px] tracking-[-0.012em] text-pretty"
-          : "text-[15px] leading-[22px]",
+          ? "text-lead tracking-[-0.012em] text-pretty"
+          : "text-base",
       )}
     >
       {question.prompt}
@@ -849,10 +836,7 @@ function QuestionOptionCard({
         {option.recommended ? <RecommendedPill /> : null}
       </span>
       {shortcut ? (
-        <ShortcutKey
-          label={shortcut.label}
-          className="mt-px @max-[11rem]:hidden"
-        />
+        <Kbd className="mt-px @max-[11rem]:hidden">{shortcut.label}</Kbd>
       ) : null}
       {option.description ? (
         <span
@@ -1086,15 +1070,16 @@ function QuestionNoteInput({
           </>
         ) : null}
         {shortcut && !focused && value === "" ? (
-          <ShortcutKey
-            label={shortcut.label}
+          <Kbd
             className={cn(
-              "pointer-events-none absolute top-[9px]",
+              "absolute top-[9px]",
               hasImageAttach
                 ? "right-9 note-voice-idle:right-[68px]"
                 : "right-2.5 note-voice-idle:right-10",
             )}
-          />
+          >
+            {shortcut.label}
+          </Kbd>
         ) : null}
       </div>
       {hasImageAttach && imageError ? (
@@ -1254,7 +1239,7 @@ function QuestionCompareCard({
           <span className="min-w-0">{option.label}</span>
           {option.recommended ? <RecommendedPill /> : null}
         </span>
-        {shortcut ? <ShortcutKey label={shortcut.label} /> : null}
+        {shortcut ? <Kbd>{shortcut.label}</Kbd> : null}
       </span>
       {option.preview ? (
         <div className="min-w-0 overflow-hidden rounded-lg">
@@ -1378,7 +1363,7 @@ function QuestionContext({
         aria-controls={id}
         aria-expanded={expanded}
         onClick={() => setExpanded(!expanded)}
-        className="shrink-0 rounded-sm text-foreground hover:underline focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+        className={`shrink-0 rounded-sm text-foreground hover:underline ${FOCUS_RING_CLASS}`}
       >
         {expanded ? "Less" : "More"}
       </button>

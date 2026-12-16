@@ -133,19 +133,71 @@ function safeDiff(content: string) {
   }
 }
 
+const REGENERABLE_IGNORED_DIRS = new Set([
+  "node_modules",
+  "dist",
+  "build",
+  ".turbo",
+  ".next",
+  ".cache",
+  ".sourcemaps",
+  "coverage",
+  "__pycache__",
+  ".pytest_cache",
+  ".vitest",
+  ".parcel-cache",
+  ".venv",
+  "target",
+  ".bundled-runtime",
+  ".expo",
+  ".gradle",
+  "DerivedData",
+  "Pods",
+  ".build",
+  ".swiftpm",
+]);
+
+const REGENERABLE_IGNORED_FILES = new Set([
+  "bundle-stats.json",
+  "next-env.d.ts",
+  "tsconfig.tsbuildinfo",
+  ".DS_Store",
+]);
+
+function isRegenerableIgnoredPath(relPath: string): boolean {
+  const normalized = relPath.replace(/\/+$/u, "");
+
+  if (normalized === "") return false;
+
+  const parts = normalized.split("/");
+
+  if (parts.some((part) => part === "" || part === "." || part === "..")) return false;
+
+  const fileName = parts[parts.length - 1];
+
+  return (
+    (fileName !== undefined && REGENERABLE_IGNORED_FILES.has(fileName)) ||
+    parts.some((segment) => REGENERABLE_IGNORED_DIRS.has(segment))
+  );
+}
+
 export class GitHost {
   constructor(
     private signal?: AbortSignal,
     private teamPublisher?: DraftPullRequestPublisher,
   ) {}
 
-  private async git(cwd: string, ...args: string[]) {
+  private async gitRaw(cwd: string, ...args: string[]) {
     const result = await execute("git", args, cwd, 60000, true, this.signal);
 
     if (result.exitCode !== 0)
       throw new Error("Git validation failed: " + (args[0] ?? "operation"));
 
-    return result.output.trim();
+    return result.output;
+  }
+
+  private async git(cwd: string, ...args: string[]) {
+    return (await this.gitRaw(cwd, ...args)).trim();
   }
 
   async discoverRepositories(rootPath: string) {
@@ -967,20 +1019,29 @@ export class GitHost {
 
       if (baseSha !== null) await this.git(source, "merge-base", "--is-ancestor", baseSha, head);
 
-      if (
-        (await this.git(
-          target,
-          "--no-optional-locks",
-          "-c",
-          "core.fsmonitor=false",
-          "status",
-          "--porcelain",
-          "--untracked-files=all",
-          "--ignored=matching",
-          "--ignore-submodules=none",
-        )) ||
-        /(?:^|\n)160000 /u.test(await this.git(target, "ls-files", "--stage"))
-      )
+      const status = await this.gitRaw(
+        target,
+        "--no-optional-locks",
+        "-c",
+        "core.fsmonitor=false",
+        "status",
+        "--porcelain",
+        "-z",
+        "--untracked-files=normal",
+        "--ignored=traditional",
+        "--ignore-submodules=none",
+      );
+
+      for (const entry of status.split("\0")) {
+        if (entry === "") continue;
+
+        if (!entry.startsWith("!! ") || !isRegenerableIgnoredPath(entry.slice(3)))
+          throw new Error(
+            "Worktree contains uncommitted, untracked or ignored content, or a submodule",
+          );
+      }
+
+      if (/(?:^|\n)160000 /u.test(await this.git(target, "ls-files", "--stage")))
         throw new Error(
           "Worktree contains uncommitted, untracked or ignored content, or a submodule",
         );

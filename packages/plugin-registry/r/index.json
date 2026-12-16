@@ -26,6 +26,10 @@
       "type": "registry:ui"
     },
     {
+      "name": "attachment-chip",
+      "type": "registry:ui"
+    },
+    {
       "name": "avatar",
       "type": "registry:ui"
     },
@@ -162,7 +166,15 @@
       "type": "registry:ui"
     },
     {
+      "name": "kbd",
+      "type": "registry:ui"
+    },
+    {
       "name": "label",
+      "type": "registry:ui"
+    },
+    {
+      "name": "list-row",
       "type": "registry:ui"
     },
     {
@@ -210,6 +222,10 @@
       "type": "registry:ui"
     },
     {
+      "name": "nav-strip",
+      "type": "registry:ui"
+    },
+    {
       "name": "navigation-menu",
       "type": "registry:ui"
     },
@@ -227,6 +243,10 @@
     },
     {
       "name": "pagination",
+      "type": "registry:ui"
+    },
+    {
+      "name": "pill",
       "type": "registry:ui"
     },
     {
@@ -327,6 +347,10 @@
     },
     {
       "name": "scroll-area",
+      "type": "registry:ui"
+    },
+    {
+      "name": "search-field",
       "type": "registry:ui"
     },
     {
@@ -464,6 +488,10 @@
     {
       "name": "use-reorder-dnd",
       "type": "registry:ui"
+    },
+    {
+      "name": "use-return-focus",
+      "type": "registry:hook"
     },
     {
       "name": "use-sidebar-reorder-dnd",
