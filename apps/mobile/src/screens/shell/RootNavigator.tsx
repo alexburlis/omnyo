@@ -71,6 +71,7 @@ export function RootNavigator() {
         }}
       >
         <Stack.Screen name="index" options={hiddenHeader} />
+        <Stack.Screen name="welcome" options={hiddenHeader} />
         <Stack.Screen
           name="webview"
           dangerouslySingular={singleWebViewScreen}

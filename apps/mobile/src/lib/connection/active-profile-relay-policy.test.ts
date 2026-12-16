@@ -43,6 +43,7 @@ function owner() {
     status: "authenticated",
     expiresAt: Date.now() + 3_600_000,
     restored: false,
+    authKind: "machine",
   };
 
   const scheduler = {

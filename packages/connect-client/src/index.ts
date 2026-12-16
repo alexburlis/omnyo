@@ -23,6 +23,22 @@ export type { ConnectRequestAuth } from "./http-json.js";
 export { fetchDesktopSession, type DesktopSession } from "./desktop-session.js";
 
 export {
+  MOBILE_AUTH_CALLBACK_URI,
+  MOBILE_SESSION_HEADER,
+  buildMobileSignInUrl,
+  exchangeMobileAuthCode,
+  fetchDesktopSessionWithAccountSession,
+  listAccountServersForSession,
+  mobileAccountSessionSchema,
+  mobileAccountUserSchema,
+  parseMobileSignInCallback,
+  signOutMobileAuthSession,
+  type MobileAccountSession,
+  type MobileAccountUser,
+  type MobileSignInCallbackResult,
+} from "./mobile-auth.js";
+
+export {
   ConnectMachineRedeemError,
   redeemMachineCredential,
 } from "./redeem-machine.js";

@@ -4,9 +4,9 @@ import {
   parseAppPath,
   type NativeShellHandshake,
 } from "@omnyo/client-core/mobile-bridge";
+import { deriveConnectBaseUrl } from "@omnyo/connect-client";
 import Constants from "expo-constants";
 import { nativeApplicationVersion, nativeBuildVersion } from "expo-application";
-import CookieManager from "@react-native-cookies/cookies";
 import {
   Redirect,
   useFocusEffect,
@@ -35,7 +35,8 @@ import { WebViewKeyboardFrame } from "./WebViewKeyboardFrame";
 import { WebView, type WebViewProps } from "react-native-webview";
 import { revealApp, useProfiles } from "@/app-shell";
 import { describeError } from "@/lib/describe-error";
-import { nativeSessionCache } from "@/lib/native";
+import { nativeCookieManager, nativeSessionCache } from "@/lib/native";
+import { isSupportedRelayServer } from "@/lib/profiles/supported-relay";
 import {
   buildNativeTabBarScript,
   buildShellUrl,
@@ -57,6 +58,7 @@ import {
   type ShellTab,
 } from "@/lib/shell";
 import type { ShellScreenState } from "@/lib/shell/shell-state";
+import { resolveDefaultConnectApexUrl } from "@/data/connect";
 import {
   connectEnrollHref,
   firstParam,
@@ -118,6 +120,7 @@ export function ProfileWebViewScreen({ tab }: ProfileWebViewScreenProps) {
     setActiveProfile,
     renewSession,
     reportShellAuthFailure,
+    signInConnectAccount,
   } = useProfiles();
 
   const requestedProfileId = firstParam(params.profileId);
@@ -234,6 +237,17 @@ export function ProfileWebViewScreen({ tab }: ProfileWebViewScreenProps) {
         await renewSession(profile.id);
       }
     },
+    onConnectSignIn: async () => {
+      if (profile?.mode !== "connect") return false;
+
+      const apexUrl = isSupportedRelayServer(profile.serverUrl)
+        ? deriveConnectBaseUrl(profile.serverUrl)
+        : resolveDefaultConnectApexUrl();
+
+      const result = await signInConnectAccount(apexUrl);
+
+      return result.status === "signed-in";
+    },
     onKeepAwakeChange: (active) => {
       keepAwakeActiveRef.current = active;
 
@@ -345,7 +359,8 @@ export function ProfileWebViewScreen({ tab }: ProfileWebViewScreenProps) {
         webViewRef.current?.clearCache(true);
         void runShellCommandOnce(command, () =>
           clearWebsiteData(connectProfileId, {
-            clearCookies: (useWebKit) => CookieManager.clearAll(useWebKit),
+            clearCookies: (useWebKit) =>
+              nativeCookieManager.clearAll(useWebKit),
             clearSessionCache: (profileId) =>
               nativeSessionCache.clear(profileId),
             renewSession,
@@ -448,6 +463,7 @@ export function ProfileWebViewScreen({ tab }: ProfileWebViewScreenProps) {
         "open-native",
         "keep-awake",
         "refresh-auth",
+        ...(profile.mode === "connect" ? (["connect-sign-in"] as const) : []),
         "bot-access",
         "open-settings",
         "share-file",
@@ -506,14 +522,14 @@ export function ProfileWebViewScreen({ tab }: ProfileWebViewScreenProps) {
   }, [showsFailure]);
 
   /**
-   * Every tab renders this screen, so only the visible one redirects to Add
-   * server when the last server is removed.
+   * Every tab renders this screen, so only the visible one redirects to the
+   * welcome screen when the last server is removed.
    */
-  const redirectsToAddServer =
+  const redirectsToWelcome =
     screen.kind === "no-profile" && (tab === null || isFocused);
 
-  if (redirectsToAddServer) {
-    return <Redirect href="/settings/servers/add" />;
+  if (redirectsToWelcome) {
+    return <Redirect href="/welcome" />;
   }
 
   if (!activated || screen.kind === "no-profile") {
@@ -569,18 +585,40 @@ export function ProfileWebViewScreen({ tab }: ProfileWebViewScreenProps) {
               </Button>
             ) : null}
             {screen.action === "re-pair" ? (
-              <Button
-                testID="shell-repair"
-                onPress={() =>
-                  router.push(
-                    profile === null
-                      ? settingsSectionHref("device")
-                      : connectEnrollHref({ profileId: profile.id }),
-                  )
-                }
-              >
-                Pair again
-              </Button>
+              profile?.mode === "connect" &&
+              profile.credential === undefined ? (
+                <Button
+                  testID="shell-account-sign-in"
+                  onPress={() => {
+                    const apexUrl = isSupportedRelayServer(profile.serverUrl)
+                      ? deriveConnectBaseUrl(profile.serverUrl)
+                      : resolveDefaultConnectApexUrl();
+
+                    void signInConnectAccount(apexUrl).catch(
+                      (error: unknown) => {
+                        toast.error("Could not sign in", {
+                          description: describeError(error),
+                        });
+                      },
+                    );
+                  }}
+                >
+                  Sign in with Omnyo account
+                </Button>
+              ) : (
+                <Button
+                  testID="shell-repair"
+                  onPress={() =>
+                    router.push(
+                      profile === null
+                        ? settingsSectionHref("device")
+                        : connectEnrollHref({ profileId: profile.id }),
+                    )
+                  }
+                >
+                  Pair again
+                </Button>
+              )
             ) : null}
             <Button
               variant="ghost"

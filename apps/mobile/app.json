@@ -71,6 +71,7 @@
       "favicon": "./assets/favicon.png"
     },
     "plugins": [
+      "./plugins/with-webkit-cookie-warmup",
       "./plugins/with-android-network-security-config",
       "./plugins/with-selection-accent",
       "./plugins/with-push-consent",

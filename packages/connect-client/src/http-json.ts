@@ -21,6 +21,7 @@ export async function requestConnectJson<T>(args: {
   auth: ConnectRequestAuth;
   path: string;
   method?: "POST";
+  body?: string;
   label: string;
   unauthorizedMessage?: string;
   schema: ZodType<T>;
@@ -29,9 +30,15 @@ export async function requestConnectJson<T>(args: {
   const fetchImpl = args.fetchImpl ?? globalThis.fetch;
   const url = `${args.auth.serverUrl.replace(/\/$/, "")}${args.path}`;
 
+  const headers: Record<string, string> = {
+    ...(args.body !== undefined ? { "content-type": "application/json" } : {}),
+    ...resolveRequestHeaders(args.auth),
+  };
+
   const init: RequestInit = {
     ...(args.method ? { method: args.method } : {}),
-    headers: resolveRequestHeaders(args.auth),
+    ...(args.body !== undefined ? { body: args.body } : {}),
+    headers,
     redirect: "error",
   };
 

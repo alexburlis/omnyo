@@ -11,7 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Database from "better-sqlite3";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { account, profile, session, user } from "./connect-db/index.js";
 import {
@@ -42,6 +42,8 @@ const GITHUB_ID = "880055";
 const MARKER_EMAIL = "erasure-marker-5b1e@example.org";
 
 const MARKER_AGENT = "ErasureMarkerAgent/5.5";
+
+const MARKER_MOBILE_DEVICE = "ErasureMobileDevice/1.0";
 
 const MINUTE_MS = 60 * 1000;
 
@@ -99,12 +101,19 @@ function seed(database: RelayDatabase): void {
       updatedAt: now,
     })
     .run();
+  db.run(
+    sql`INSERT INTO relay_mobile_auth_code (code_hash, user_id, code_challenge, created_at, expires_at, consumed_at) VALUES (${"hash-code-" + MARKER_MOBILE_DEVICE}, ${USER_ID}, ${"A".repeat(43)}, ${now.getTime()}, ${now.getTime() + DAY_MS}, NULL)`,
+  );
+  db.run(
+    sql`INSERT INTO relay_mobile_session (id, user_id, session_id, token_hash, device_name, created_at, last_used_at, expires_at, revoked_at) VALUES ('ms-erase', ${USER_ID}, 'sess-erase', 'hash-ms-erase', ${MARKER_MOBILE_DEVICE}, ${now.getTime()}, ${now.getTime()}, ${now.getTime() + DAY_MS}, NULL)`,
+  );
 }
 
 function holdsMarkers(bytes: Buffer): boolean {
   return (
     bytes.includes(Buffer.from(MARKER_EMAIL, "utf8")) ||
-    bytes.includes(Buffer.from(MARKER_AGENT, "utf8"))
+    bytes.includes(Buffer.from(MARKER_AGENT, "utf8")) ||
+    bytes.includes(Buffer.from(MARKER_MOBILE_DEVICE, "utf8"))
   );
 }
 

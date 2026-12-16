@@ -1,4 +1,8 @@
-import { ConnectListError, type DesktopSession } from "@omnyo/connect-client";
+import {
+  ConnectListError,
+  type DesktopSession,
+  type MobileAccountSession,
+} from "@omnyo/connect-client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   CONNECT_PROFILE,
@@ -32,11 +36,16 @@ function setup(stored: Map<string, StoredSession> = new Map()) {
     useWebKit: boolean;
   }[] = [];
 
+  const clearedGateUrls: string[] = [];
+
   const cookieStore: CookieStoreLike = {
     set: async (url, cookie, useWebKit) => {
       cookies.push({ url, cookie, useWebKit });
 
       return true;
+    },
+    clearGateCookie: async (serverUrl) => {
+      clearedGateUrls.push(serverUrl);
     },
   };
 
@@ -53,17 +62,46 @@ function setup(stored: Map<string, StoredSession> = new Map()) {
   const fetchSession =
     vi.fn<(c: { credential: string }) => Promise<DesktopSession>>();
 
+  const fetchAccountSession =
+    vi.fn<
+      (args: {
+        serverUrl: string;
+        sessionToken: string;
+      }) => Promise<DesktopSession>
+    >();
+
+  let currentAccountSession: MobileAccountSession | null = null;
+
+  const onAccountSessionInvalid = vi.fn(async () => {
+    currentAccountSession = null;
+  });
+
   const states: SessionState["status"][] = [];
 
   const scheduler = createSessionScheduler({
     cookieStore,
     sessionCache,
     fetchSession,
+    fetchAccountSession,
+    getAccountSession: () => currentAccountSession,
+    onAccountSessionInvalid,
   });
 
   scheduler.onStateChange((s) => states.push(s.status));
 
-  return { cookies, stored, fetchSession, scheduler, states };
+  return {
+    cookies,
+    clearedGateUrls,
+    stored,
+    fetchSession,
+    fetchAccountSession,
+    setAccountSession: (next: MobileAccountSession | null) => {
+      currentAccountSession = next;
+    },
+    onAccountSessionInvalid,
+    scheduler,
+    states,
+  };
 }
 
 describe("createSessionScheduler", () => {
@@ -83,6 +121,7 @@ describe("createSessionScheduler", () => {
       status: "authenticated",
       expiresAt: Date.now() + HOUR,
       restored: false,
+      authKind: "machine",
     });
     expect(fetchSession).toHaveBeenCalledWith({
       serverUrl: profile.serverUrl,
@@ -131,6 +170,7 @@ describe("createSessionScheduler", () => {
       status: "authenticated",
       expiresAt: Date.now() + HOUR,
       restored: false,
+      authKind: "machine",
     });
     expect(cookies.slice(-2).map((c) => c.cookie.value)).toEqual([
       "two",
@@ -148,6 +188,7 @@ describe("createSessionScheduler", () => {
       status: "authenticated",
       expiresAt: Date.now() + HOUR,
       restored: false,
+      authKind: "machine",
     });
     expect(scheduler.getState().status).toBe("authenticated");
     fetchSession.mockResolvedValueOnce(session(Date.now() + 2 * HOUR, "three"));
@@ -204,6 +245,7 @@ describe("createSessionScheduler", () => {
       status: "authenticated",
       expiresAt: Date.UTC(2026, 7, 25, 10),
       restored: true,
+      authKind: "machine",
     });
     expect(relaunch.fetchSession).not.toHaveBeenCalled();
     expect(relaunch.states).toEqual([
@@ -369,6 +411,7 @@ describe("createSessionScheduler", () => {
       status: "authenticated",
       expiresAt: Date.now() + HOUR,
       restored: false,
+      authKind: "machine",
     });
     resolveFirst(session(Date.now() + HOUR, "one"));
     await first;
@@ -431,6 +474,7 @@ it("renews an existing profile on the new relay instead of installing its old-or
     await expect(scheduler.start(migrated)).resolves.toMatchObject({
       status: "authenticated",
       restored: false,
+      authKind: "machine",
     });
     expect(fetchSession).toHaveBeenCalledWith({
       serverUrl: migrated.serverUrl,
@@ -444,4 +488,221 @@ it("renews an existing profile on the new relay instead of installing its old-or
   } finally {
     scheduler.stop();
   }
+});
+
+describe("account session owner priority", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-08-18T10:00:00Z"));
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const accountSession: MobileAccountSession = {
+    sessionId: "ms_1",
+    sessionToken: "omnyoms_owner_1",
+    expiresAt: Date.UTC(2026, 9, 1),
+    user: {
+      id: "u1",
+      name: "Owner",
+      email: "owner@example.com",
+      githubLogin: "owner",
+    },
+  };
+
+  it("prefers the Omnyo account session over machine credentials and clears gate cookies", async () => {
+    const {
+      cookies,
+      clearedGateUrls,
+      stored,
+      fetchSession,
+      fetchAccountSession,
+      setAccountSession,
+      scheduler,
+    } = setup();
+
+    setAccountSession(accountSession);
+    fetchAccountSession.mockResolvedValueOnce(
+      session(Date.now() + HOUR, "owner-cookie"),
+    );
+
+    const state = await scheduler.start(profile);
+    expect(state).toEqual({
+      status: "authenticated",
+      expiresAt: Date.now() + HOUR,
+      restored: false,
+      authKind: "session",
+    });
+    expect(fetchAccountSession).toHaveBeenCalledWith({
+      serverUrl: profile.serverUrl,
+      sessionToken: accountSession.sessionToken,
+    });
+    expect(fetchSession).not.toHaveBeenCalled();
+    expect(clearedGateUrls).toEqual([profile.serverUrl]);
+    expect(cookies.map((c) => c.cookie.value)).toEqual([
+      "owner-cookie",
+      "owner-cookie",
+    ]);
+    expect(stored.get(profile.id)).toMatchObject({
+      authKind: "session",
+      authKey: "session:ms_1",
+    });
+
+    scheduler.stop();
+  });
+
+  it("ignores legacy cached machine sessions once an account session is available", async () => {
+    const storedMap = new Map<string, StoredSession>([
+      [
+        profile.id,
+        {
+          serverUrl: profile.serverUrl,
+          credential: profile.credential,
+          session: session(Date.now() + 7 * DAY, "legacy-machine"),
+        },
+      ],
+    ]);
+
+    const { fetchSession, fetchAccountSession, setAccountSession, scheduler } =
+      setup(storedMap);
+
+    setAccountSession(accountSession);
+    fetchAccountSession.mockResolvedValueOnce(
+      session(Date.now() + HOUR, "upgraded-owner"),
+    );
+
+    const state = await scheduler.start(profile);
+    expect(state).toMatchObject({
+      status: "authenticated",
+      restored: false,
+      authKind: "session",
+    });
+    expect(fetchAccountSession).toHaveBeenCalledOnce();
+    expect(fetchSession).not.toHaveBeenCalled();
+
+    scheduler.stop();
+  });
+
+  it("clears invalid account sessions on 401 and falls back to machine credentials when present", async () => {
+    const {
+      fetchSession,
+      fetchAccountSession,
+      setAccountSession,
+      onAccountSessionInvalid,
+      scheduler,
+    } = setup();
+
+    setAccountSession(accountSession);
+    fetchAccountSession.mockRejectedValueOnce(
+      new ConnectListError("unauthorized", "revoked", 401),
+    );
+    fetchSession.mockResolvedValueOnce(
+      session(Date.now() + HOUR, "machine-fallback"),
+    );
+
+    const state = await scheduler.start(profile);
+    expect(onAccountSessionInvalid).toHaveBeenCalledWith(
+      "https://example.test",
+    );
+    expect(fetchSession).toHaveBeenCalledOnce();
+    expect(state).toEqual({
+      status: "authenticated",
+      expiresAt: Date.now() + HOUR,
+      restored: false,
+      authKind: "machine",
+    });
+
+    scheduler.stop();
+  });
+
+  it("retains the account session on 403 and falls back or blocks account-only profiles", async () => {
+    const {
+      fetchSession,
+      fetchAccountSession,
+      setAccountSession,
+      onAccountSessionInvalid,
+      scheduler,
+    } = setup();
+
+    setAccountSession(accountSession);
+    fetchAccountSession.mockRejectedValueOnce(
+      new ConnectListError("unauthorized", "forbidden", 403),
+    );
+    fetchSession.mockResolvedValueOnce(
+      session(Date.now() + HOUR, "machine-fallback"),
+    );
+
+    const hybrid = await scheduler.start(profile);
+    expect(onAccountSessionInvalid).not.toHaveBeenCalled();
+    expect(hybrid).toMatchObject({
+      status: "authenticated",
+      authKind: "machine",
+    });
+
+    const accountOnlyProfile: ConnectServerProfile = {
+      id: "p_account",
+      mode: "connect",
+      label: "bee",
+      serverUrl: profile.serverUrl,
+      handle: profile.handle,
+      createdAt: profile.createdAt,
+    };
+
+    fetchAccountSession.mockRejectedValueOnce(
+      new ConnectListError("unauthorized", "forbidden", 403),
+    );
+    const blocked = await scheduler.start(accountOnlyProfile);
+    expect(onAccountSessionInvalid).not.toHaveBeenCalled();
+    expect(blocked).toEqual({
+      status: "auth-required",
+      detail:
+        "Your signed-in Omnyo account does not have access to this server.",
+    });
+
+    scheduler.stop();
+  });
+
+  it("retries network errors without downgrading to machine credentials and recovers account-only profiles on renewNow", async () => {
+    const { fetchSession, fetchAccountSession, setAccountSession, scheduler } =
+      setup();
+
+    setAccountSession(accountSession);
+    fetchAccountSession.mockRejectedValueOnce(
+      new ConnectListError("network", "offline"),
+    );
+
+    const errored = await scheduler.start(profile);
+    expect(errored).toMatchObject({ status: "error", detail: "offline" });
+    expect(fetchSession).not.toHaveBeenCalled();
+
+    setAccountSession(null);
+
+    const accountOnlyProfile: ConnectServerProfile = {
+      id: "p_account",
+      mode: "connect",
+      label: "bee",
+      serverUrl: profile.serverUrl,
+      handle: profile.handle,
+      createdAt: profile.createdAt,
+    };
+
+    expect(await scheduler.start(accountOnlyProfile)).toEqual({
+      status: "auth-required",
+      detail: "Sign in to your Omnyo account to reconnect.",
+    });
+
+    setAccountSession(accountSession);
+    fetchAccountSession.mockResolvedValueOnce(
+      session(Date.now() + HOUR, "recovered"),
+    );
+    expect(await scheduler.renewNow()).toEqual({
+      status: "authenticated",
+      expiresAt: Date.now() + HOUR,
+      restored: false,
+      authKind: "session",
+    });
+
+    scheduler.stop();
+  });
 });

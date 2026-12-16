@@ -198,6 +198,11 @@ describe("buildBridgeInjectionScript", () => {
       },
       result: { value: "New name" },
     },
+    {
+      kind: "connect-sign-in",
+      payload: {},
+      result: { signedIn: true },
+    },
   ])(
     "waits for the user to answer $kind",
     async ({ kind, payload, result }) => {
