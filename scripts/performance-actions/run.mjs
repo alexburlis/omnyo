@@ -76,9 +76,11 @@ export async function runActions({ page, thread, inert, samples, host }) {
   )
     throw new Error("Expected loopback fixture");
   const home = origin + "/";
+  const checks = [];
 
   const go = async (url) => {
     if (new URL(url).origin !== origin) throw new Error("Non-fixture URL");
+    await Promise.all(checks.splice(0));
     await page.goto(url, { waitUntil: "domcontentloaded" });
   };
 
@@ -91,7 +93,6 @@ export async function runActions({ page, thread, inert, samples, host }) {
     background = {};
 
   page.on("pageerror", () => errors.push("Browser page error"));
-  const checks = [];
 
   const inspect = (response) => {
     const url = new URL(response.url());
@@ -227,7 +228,15 @@ export async function runActions({ page, thread, inert, samples, host }) {
           }
         }
 
-        throw new Error("Outcome missing");
+        const state = await page.evaluate(() => ({
+          path: location.pathname,
+          dialogs: document.querySelectorAll('[role="dialog"]').length,
+          editors: document.querySelectorAll('[contenteditable="true"]').length,
+          focus: document.activeElement?.tagName,
+          visibility: document.visibilityState,
+        }));
+
+        throw new Error("Outcome missing " + JSON.stringify(state));
       };
 
       try {

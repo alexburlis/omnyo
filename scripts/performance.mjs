@@ -258,7 +258,7 @@ if (command === "prepare") {
       JSON.stringify(prepared, null, 2) + "\n",
     );
     process.stdout.write(
-      "Prepared app and source binding. Run measurements through Omnyo Resources --benchmark.\n",
+      "Prepared app and source binding. See docs/performance-scorecard.md for queued measurements.\n",
     );
   }
 } else if (command === "run") {

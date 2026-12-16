@@ -34,6 +34,18 @@ export async function chat({
       (node) => node.scrollHeight - node.clientHeight - node.scrollTop,
     );
 
+  await page.waitForFunction(() => {
+    const node = document.querySelector(
+      '[data-testid="app-layout-content-shell"] [data-page-scroll-viewport].thread-scrollbar',
+    );
+
+    return (
+      node &&
+      node.clientHeight > 0 &&
+      node.scrollHeight > node.clientHeight + 100 &&
+      node.scrollHeight - node.clientHeight - node.scrollTop <= 4
+    );
+  });
   const bounds = await viewport.boundingBox();
 
   if (!bounds || (await gap()) > 4)

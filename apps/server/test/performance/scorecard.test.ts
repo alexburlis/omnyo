@@ -171,7 +171,11 @@ describe("performance evidence and regression comparison", () => {
   });
 
   it("rejects missing categories, duplicate journeys and truncated samples", () => {
-    for (const diagnostic of ["history-navigation", "browser-actions"])
+    for (const diagnostic of [
+      "history-navigation",
+      "browser-actions",
+      "user-actions",
+    ])
       expect(
         scorecardSchema.safeParse({
           ...fixture(),

@@ -221,6 +221,33 @@ function sentTexts(server: FakeServer): string[] {
 }
 
 describe("send outbox drain", () => {
+  it("reads pending entries alongside local identity but waits for identity before sending", async () => {
+    const store = createMemoryStore();
+    const server = createFakeServer();
+    await store.stage(message("thr_a", "first"));
+    let release!: () => void;
+
+    const pending = new Promise<string>((resolve) => {
+      release = () => resolve(STORE_ID);
+    });
+
+    const read = vi.spyOn(store, "readKnownStoreId").mockReturnValue(pending);
+    const list = vi.spyOn(store, "list");
+    const draining = drainSendOutbox({ classify, store, transport: server });
+    await Promise.resolve();
+
+    try {
+      expect(read).toHaveBeenCalledOnce();
+      expect(list).toHaveBeenCalledOnce();
+      expect(server.requests).toHaveLength(0);
+    } finally {
+      release();
+      await draining;
+    }
+
+    expect(server.requests).toHaveLength(1);
+  });
+
   it("reports an accepted message before a later submission finishes", async () => {
     const store = createMemoryStore();
     const server = createFakeServer();
