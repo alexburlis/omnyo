@@ -203,7 +203,11 @@ export function Overview() {
                 title="Nightly CI check"
                 description={
                   <ResourceMeta
-                    items={["Every night at 02:00", "3090", "Never failed"]}
+                    items={[
+                      "Every night at 02:00",
+                      "Fedora tower",
+                      "Never failed",
+                    ]}
                   />
                 }
                 openLabel="Open Nightly CI check"
@@ -491,7 +495,7 @@ export function Overview() {
               leading={<Icon name="Workflow" aria-hidden="true" />}
               title="Run the nightly CI check, then summarize any new failures in the release thread"
               titleMeta="feat/design-system-library-and-catalog"
-              description="Every night at 02:00 on the 3090 in the studio, unless the machine is asleep or a release build is running"
+              description="Every night at 02:00 on the Fedora tower in the studio, unless the machine is asleep or a release build is running"
               openLabel="Open the nightly CI check"
               persistentActions={
                 <Switch

@@ -19,7 +19,7 @@ const NOOP = () => undefined;
 const ERROR_ID = "9f2c41e07ab84d3c8e15b6a0d7c3f452";
 
 const LONG_PATH =
-  "/Users/alex/worktrees/omnyo/claude--banner-narrow-widths/apps/app/src/components/promptbox/banner/WaitingToSendCard.tsx";
+  "/Users/sam/worktrees/omnyo/claude--banner-narrow-widths/apps/app/src/components/promptbox/banner/WaitingToSendCard.tsx";
 
 export function Overview() {
   return (

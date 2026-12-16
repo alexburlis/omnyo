@@ -16,7 +16,7 @@ import noticeSource from "../../../.ladle/catalog/examples/notice.tsx?raw";
 export default { title: "components/Notice" };
 
 const LONG_PATH =
-  "/Users/alex/worktrees/omnyo/claude--banner-narrow-widths/apps/app/src/components/promptbox/banner/WaitingToSendCard.tsx";
+  "/Users/sam/worktrees/omnyo/claude--banner-narrow-widths/apps/app/src/components/promptbox/banner/WaitingToSendCard.tsx";
 
 export function Overview() {
   return (
