@@ -147,7 +147,7 @@ export function NewChatLauncherOverlay() {
         aria-describedby={undefined}
         data-launcher-exit={exit}
         overlayClassName="omnyo-spotlight-backdrop"
-        className={`omnyo-spotlight omnyo-new-chat-launcher top-[16%] translate-y-0 gap-0 p-0 ${NEW_CHAT_LAUNCHER_WIDTH_CLASS} ${NEW_CHAT_LAUNCHER_PANEL_CLASS}`}
+        className={`omnyo-spotlight omnyo-new-chat-launcher top-[16%] max-h-none translate-y-0 gap-0 overflow-visible p-0 ${NEW_CHAT_LAUNCHER_WIDTH_CLASS} ${NEW_CHAT_LAUNCHER_PANEL_CLASS}`}
         onKeyDownCapture={captureShortcut}
         onKeyDown={(event) => {
           if (event.target !== event.currentTarget) return;

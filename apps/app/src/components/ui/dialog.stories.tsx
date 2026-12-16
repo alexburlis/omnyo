@@ -67,7 +67,7 @@ export function Overview() {
       </Section>
       <Section
         title="Long content"
-        note="A dialog taller than the window scrolls as a whole, so its buttons can always be reached. For a long list, give the list its own max-h and overflow-y-auto instead, as here, so the title and the buttons stay in view."
+        note="A dialog taller than the window scrolls as a whole, so its buttons can always be reached. For a long list, give the list its own max-h and overflow-y-auto instead, as here, so the title and the buttons stay in view. The dialog also cuts off anything drawn outside its box. Menus and popovers open in their own layer, so they are safe."
       >
         <Frames story="components--dialog--long" height={480} />
       </Section>
