@@ -1347,6 +1347,7 @@ function ThreadDetailViewContent(
   );
 
   const forkThreadFromMessage = useForkThreadFromMessage({
+    isFocused,
     navigateInPane,
     sourceThread: thread ?? null,
   });

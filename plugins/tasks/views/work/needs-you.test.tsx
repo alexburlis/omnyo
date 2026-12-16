@@ -54,6 +54,92 @@ const second = {
   appProjectIds: ["beta"],
 } satisfies WorkReviewAttentionItem;
 
+it("keeps the review claim and badge in sync during dismissal, failure and Undo", async () => {
+  let current: readonly ExperimentalNeedsYouItem[] = [];
+  let badge: ExperimentalPluginNavPanelBadge | null = null;
+  let dismissed = false;
+  let finish!: () => void;
+  let refuse!: (error: Error) => void;
+
+  const wait = () =>
+    new Promise<void>((resolve, reject) => {
+      finish = resolve;
+      refuse = reject;
+    });
+
+  function Attention() {
+    current = useItems!();
+    badge = useBadge!();
+
+    return null;
+  }
+
+  const slot = renderSlot(
+    { component: Attention },
+    {},
+    {
+      pluginId: "tasks",
+      rpc: {
+        listWorkReviewAttention: () => ({ items: [{ ...first, dismissed }] }),
+        dismissNeedsYou: async () => {
+          await wait();
+          dismissed = true;
+
+          return { token: "first" };
+        },
+        restoreNeedsYou: async () => {
+          await wait();
+          dismissed = false;
+
+          return { ok: true };
+        },
+      },
+    },
+  );
+
+  await waitFor(() => expect(current).toHaveLength(1));
+
+  const expectDismissed = (hidden: boolean) => {
+    expect(current[0]?.experimental_review?.archived).toBe(hidden);
+    expect(badge).toEqual(hidden ? null : { count: 1, tone: "attention" });
+  };
+
+  const dismiss = async () => current[0]!.dismiss();
+  let pending!: ReturnType<typeof dismiss>;
+  act(() => {
+    pending = dismiss();
+  });
+  expectDismissed(true);
+  await slot.behavior.emitRealtime("work:changed", {});
+  expectDismissed(true);
+  await act(async () => {
+    refuse(new Error("Offline"));
+    await expect(pending).rejects.toThrow("Offline");
+  });
+  expectDismissed(false);
+  act(() => {
+    pending = dismiss();
+  });
+
+  const undo = await act(async () => {
+    finish();
+
+    return await pending;
+  });
+
+  expectDismissed(true);
+  let restoring!: Promise<void>;
+  act(() => {
+    restoring = Promise.resolve(undo());
+  });
+  expectDismissed(false);
+  await act(async () => {
+    finish();
+    await restoring;
+  });
+  expectDismissed(false);
+});
+
 it("contributes global reviews and scopes the shared resource's badge to the selected project", async () => {
   let current: readonly ExperimentalNeedsYouItem[] = [];
   let badge: ExperimentalPluginNavPanelBadge | null = null;

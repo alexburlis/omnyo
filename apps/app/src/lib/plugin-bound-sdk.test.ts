@@ -102,7 +102,7 @@ function bindWithInbox() {
 
   fake.queryClient.setQueryData(
     INBOX_SNAPSHOT_QUERY_KEY,
-    inboxSnapshot([inboxEntry("thr_root"), inboxEntry("thr_other", 2)]),
+    inboxSnapshot([inboxEntry("thr_root"), inboxEntry("thr_other", 0)]),
   );
 
   return {

@@ -5,6 +5,8 @@ import {
   useActionHistory,
 } from "@/components/layout/ActionHistoryProvider";
 import type { ActionHistory } from "@/lib/action-history";
+import { appToast } from "@/components/ui/app-toast";
+import { createDeferredPromise } from "@omnyo/test-helpers";
 import {
   act,
   cleanup,
@@ -1031,8 +1033,38 @@ describe.each(SURFACES)("thread actions on the $name", (surface) => {
 });
 
 describe("thread action run containment", () => {
+  it("shows a pending plugin action after closing the menu and ignores duplicate clicks", async () => {
+    const request = createDeferredPromise<void>();
+    const loading = vi.spyOn(appToast, "loading").mockReturnValue("waiting");
+    const dismiss = vi.spyOn(appToast, "dismiss").mockImplementation(() => {});
+    pluginGroupRun.mockReturnValueOnce(request.promise);
+    const [surface] = SURFACES;
+
+    if (!surface) throw new Error("no surface");
+    renderSurface(surface, { thread: baseThread });
+
+    const select = async () => {
+      await surface.open();
+      fireEvent.click(
+        await screen.findByRole("menuitem", { name: "Notifications" }),
+      );
+    };
+
+    await select();
+    expect(loading).toHaveBeenCalledWith("Notifications…");
+    expect(dismiss).not.toHaveBeenCalled();
+    await select();
+    expect(pluginGroupRun).toHaveBeenCalledOnce();
+    await act(async () => request.resolve());
+    expect(dismiss).toHaveBeenCalledWith("waiting");
+    await select();
+    expect(pluginGroupRun).toHaveBeenCalledTimes(2);
+    expect(loading).toHaveBeenCalledOnce();
+  });
+
   it("contains a rejected run so the menu keeps working", async () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const notify = vi.spyOn(appToast, "error").mockReturnValue("failed");
     pluginGroupRun.mockRejectedValueOnce(new Error("nope"));
     const [surface] = SURFACES;
 
@@ -1045,6 +1077,9 @@ describe("thread action run containment", () => {
       );
     });
     await waitFor(() => expect(error).toHaveBeenCalled());
+    expect(notify).toHaveBeenCalledWith("Chat action failed", {
+      description: "nope",
+    });
     await surface.open();
     expect(await screen.findByRole("menuitem", { name: "Pin" })).not.toBeNull();
   });

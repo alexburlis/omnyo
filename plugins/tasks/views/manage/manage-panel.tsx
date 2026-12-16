@@ -33,6 +33,7 @@ import {
 } from "@/components/ui/confirm-delete-dialog";
 import {
   PresetDialog,
+  presetFields,
   savePresetDraft,
   type PresetDraft,
 } from "./preset-dialog.js";
@@ -439,23 +440,11 @@ function PresetsSection() {
   const save = async (editing: Preset | null, draft: PresetDraft) => {
     const gen = presets.beginMutation();
     const optimisticId = editing?.id ?? `optimistic_pst_${gen}_${Date.now()}`;
-    const previous = presets.data ?? [];
-    const worktree = draft.environmentKind === "new-worktree";
-    const baseBranch = draft.baseBranch.trim();
-    const machineId = draft.machineId.trim();
+    const previous = presets.data?.find((entry) => entry.id === optimisticId);
 
     const optimisticPreset: Preset = {
       id: optimisticId,
-      name: draft.name.trim(),
-      providerId: draft.providerId.trim(),
-      modelId: draft.modelId.trim(),
-      reasoningLevel: draft.reasoningLevel,
-      serviceTier: draft.serviceTier ?? null,
-      permissionMode: draft.permissionMode,
-      environmentKind: draft.environmentKind,
-      baseBranch: worktree && baseBranch !== "" ? baseBranch : null,
-      machineId: worktree && machineId !== "" ? machineId : null,
-      instructions: draft.instructions,
+      ...presetFields(draft),
       builtin: editing?.builtin ?? false,
       createdAt: editing?.createdAt ?? new Date().toISOString(),
     };
@@ -476,13 +465,19 @@ function PresetsSection() {
 
       presets.mutate((current) =>
         (current ?? []).map((entry) =>
-          entry.id === optimisticId ? saved : entry,
+          entry === optimisticPreset ? saved : entry,
         ),
       );
       presets.refresh();
     } catch (saveError) {
-      presets.mutate(() => previous);
-      setError(errorMessage(saveError));
+      presets.mutate((current) =>
+        current?.flatMap((entry) => {
+          if (entry !== optimisticPreset) return [entry];
+
+          return previous ? [previous] : [];
+        }),
+      );
+      throw saveError;
     } finally {
       presets.endMutation();
     }

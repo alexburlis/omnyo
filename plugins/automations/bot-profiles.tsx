@@ -6,6 +6,7 @@ import {
 } from "@omnyo/plugin-sdk/app";
 import { Button } from "@/components/ui/button";
 import { assignmentRef } from "./src/bot-profile-values.js";
+import { usePendingRead } from "./use-pending-read.js";
 import {
   type profileContract,
   type BotAssignment,
@@ -214,6 +215,7 @@ function Directory({
 
   const rpc = useRpc<typeof profileContract>();
   const [draftError, setDraftError] = useState(false);
+  const draftRead = usePendingRead();
   const [example, setExample] = useState("");
   const focus = useRef<HTMLHeadingElement>(null);
   const trigger = useRef<string | null>(null);
@@ -224,6 +226,7 @@ function Directory({
     data.projects.find((item) => item.id === id)?.name ?? id;
 
   function go(path: string) {
+    draftRead.cancel();
     navigate.toPluginPanel("automations", { subPath: path });
   }
 
@@ -271,6 +274,7 @@ function Directory({
   }
 
   function show(next: View) {
+    draftRead.cancel();
     trigger.current =
       document.activeElement instanceof HTMLButtonElement
         ? (document.activeElement.getAttribute("aria-label") ??
@@ -817,21 +821,28 @@ function Directory({
           <Button
             variant="outline"
             key={draft.draftId}
-            onClick={async () => {
-              try {
-                const handoff = await rpc.call("bot_profile_open_draft", {
-                  draftId: draft.draftId,
-                });
-
-                setDraftError(false);
-                edit({ kind: "create", seed: { handoff } });
-              } catch {
-                setDraftError(true);
-                reload();
-              }
+            disabled={draftRead.pending !== null}
+            aria-busy={draftRead.pending === draft.draftId}
+            onClick={() => {
+              setDraftError(false);
+              void draftRead.run(
+                draft.draftId,
+                () =>
+                  rpc.call("bot_profile_open_draft", {
+                    draftId: draft.draftId,
+                  }),
+                (handoff) => edit({ kind: "create", seed: { handoff } }),
+                () => {
+                  setDraftError(true);
+                  reload();
+                },
+              );
             }}
           >
-            Review draft · {draft.name} · {projectName(draft.projectId)}
+            {draftRead.pending === draft.draftId
+              ? "Opening draft…"
+              : "Review draft"}{" "}
+            · {draft.name} · {projectName(draft.projectId)}
           </Button>
         ))}
       {draftError && (

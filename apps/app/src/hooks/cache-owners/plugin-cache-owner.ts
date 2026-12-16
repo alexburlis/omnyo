@@ -55,11 +55,20 @@ export interface PluginSettingsUpdateTransaction {
   }>;
 }
 
-export interface PluginMarketplacesTransaction {
+type AddMarketplace = {
+  kind: "add";
   hadValue: boolean;
-  previous: PluginMarketplace[] | undefined;
-  optimisticName?: string;
-}
+  optimisticName: string;
+};
+
+export type PluginMarketplacesTransaction =
+  | AddMarketplace
+  | { kind: "remove"; index: number; removed: PluginMarketplace | undefined }
+  | {
+      kind: "refresh";
+      attemptAt: number;
+      previous: ReadonlyMap<string, PluginMarketplace>;
+    };
 
 export interface PluginInstallJobTransaction {
   hadValue: boolean;
@@ -412,7 +421,7 @@ export function beginAddPluginMarketplaceTransaction(args: {
   queryClient: QueryClient;
   source: string;
   subdirectory: string | null;
-}): PluginMarketplacesTransaction {
+}): AddMarketplace {
   const queryKey = pluginMarketplacesQueryKey();
   void args.queryClient.cancelQueries({ queryKey });
   const previous = args.queryClient.getQueryData<PluginMarketplace[]>(queryKey);
@@ -439,7 +448,7 @@ export function beginAddPluginMarketplaceTransaction(args: {
     optimisticMarketplace,
   ]);
 
-  return { hadValue, previous, optimisticName };
+  return { kind: "add", hadValue, optimisticName };
 }
 
 export function applyAddedPluginMarketplace(args: {
@@ -469,7 +478,7 @@ export function beginRemovePluginMarketplaceTransaction(args: {
   const queryKey = pluginMarketplacesQueryKey();
   void args.queryClient.cancelQueries({ queryKey });
   const previous = args.queryClient.getQueryData<PluginMarketplace[]>(queryKey);
-  const hadValue = previous !== undefined;
+  const index = previous?.findIndex((item) => item.name === args.name) ?? -1;
 
   if (previous !== undefined) {
     args.queryClient.setQueryData<PluginMarketplace[]>(
@@ -478,7 +487,7 @@ export function beginRemovePluginMarketplaceTransaction(args: {
     );
   }
 
-  return { hadValue, previous };
+  return { kind: "remove", index, removed: previous?.[index] };
 }
 
 export function beginRefreshPluginMarketplacesTransaction(args: {
@@ -488,21 +497,23 @@ export function beginRefreshPluginMarketplacesTransaction(args: {
   const queryKey = pluginMarketplacesQueryKey();
   void args.queryClient.cancelQueries({ queryKey });
   const previous = args.queryClient.getQueryData<PluginMarketplace[]>(queryKey);
-  const hadValue = previous !== undefined;
   const attemptAt = Date.now();
+  const affected = new Map<string, PluginMarketplace>();
 
   if (previous !== undefined) {
     args.queryClient.setQueryData<PluginMarketplace[]>(
       queryKey,
-      previous.map((marketplace) =>
-        args.name === undefined || marketplace.name === args.name
-          ? { ...marketplace, lastAttemptAt: attemptAt, lastError: null }
-          : marketplace,
-      ),
+      previous.map((marketplace) => {
+        if (args.name !== undefined && marketplace.name !== args.name)
+          return marketplace;
+        affected.set(marketplace.name, marketplace);
+
+        return { ...marketplace, lastAttemptAt: attemptAt, lastError: null };
+      }),
     );
   }
 
-  return { hadValue, previous };
+  return { kind: "refresh", attemptAt, previous: affected };
 }
 
 export function applyRefreshedPluginMarketplaces(args: {
@@ -532,13 +543,63 @@ export function rollbackPluginMarketplacesTransaction(args: {
   if (transaction === undefined) return;
   const queryKey = pluginMarketplacesQueryKey();
 
-  if (!transaction.hadValue) {
-    args.queryClient.removeQueries({ queryKey, exact: true });
+  /** Rollback only touches rows that still match this prediction. */
+  const current = args.queryClient.getQueryData<PluginMarketplace[]>(queryKey);
 
-    return;
+  if (!current) return;
+
+  switch (transaction.kind) {
+    case "add": {
+      const next = current.filter(
+        (entry) => entry.name !== transaction.optimisticName,
+      );
+
+      if (next.length === current.length) return;
+
+      if (next.length === 0 && !transaction.hadValue) {
+        args.queryClient.removeQueries({ queryKey, exact: true });
+      } else {
+        args.queryClient.setQueryData(queryKey, next);
+      }
+
+      return;
+    }
+
+    case "remove": {
+      const { removed, index } = transaction;
+
+      if (!removed || current.some((entry) => entry.name === removed.name))
+        return;
+      const next = [...current];
+      next.splice(index, 0, removed);
+      args.queryClient.setQueryData(queryKey, next);
+
+      return;
+    }
+
+    case "refresh": {
+      args.queryClient.setQueryData(
+        queryKey,
+        current.map((entry) => {
+          const previous = transaction.previous.get(entry.name);
+
+          if (
+            !previous ||
+            entry.lastAttemptAt !== transaction.attemptAt ||
+            entry.lastError !== null ||
+            entry.lastRefreshAt !== previous.lastRefreshAt
+          )
+            return entry;
+
+          return {
+            ...entry,
+            lastAttemptAt: previous.lastAttemptAt,
+            lastError: previous.lastError,
+          };
+        }),
+      );
+    }
   }
-
-  args.queryClient.setQueryData(queryKey, transaction.previous);
 }
 
 export function applyPluginInstallJob(args: {

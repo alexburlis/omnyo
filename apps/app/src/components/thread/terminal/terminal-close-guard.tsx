@@ -1,5 +1,5 @@
-import { useCallback, useRef } from "react";
-import { atom, useAtom, useSetAtom } from "jotai";
+import { useCallback } from "react";
+import { atom, useAtom, useAtomValue, useSetAtom, useStore } from "jotai";
 import type { TerminalForegroundResponse } from "@omnyo/server-contract";
 import {
   ConfirmDeleteDialog,
@@ -38,6 +38,15 @@ interface PendingTerminalCloseConfirm {
 const pendingTerminalCloseConfirmAtom =
   atom<PendingTerminalCloseConfirm | null>(null);
 
+/** One session can appear in the composer and side panel simultaneously. */
+const endingSessionsAtom = atom<ReadonlySet<string>>(new Set<string>());
+
+export function useTerminalClosePending(terminalId: string | undefined) {
+  const ending = useAtomValue(endingSessionsAtom);
+
+  return terminalId !== undefined && ending.has(terminalId);
+}
+
 export interface TerminalCloseGuardOptions {
   onBeforeClose?: () => void;
   onRollback?: () => void;
@@ -47,14 +56,16 @@ export function useGuardedTerminalClose(): (
   terminalId: string,
   options?: TerminalCloseGuardOptions,
 ) => Promise<boolean> {
-  const closing = useRef(new Set<string>());
+  const store = useStore();
   const setPending = useSetAtom(pendingTerminalCloseConfirmAtom);
   const { mutateAsync: closeTerminal } = useCloseTerminal();
 
   return useCallback(
     async (terminalId: string, options?: TerminalCloseGuardOptions) => {
-      if (closing.current.has(terminalId)) return false;
-      closing.current.add(terminalId);
+      const ending = store.get(endingSessionsAtom);
+
+      if (ending.has(terminalId)) return false;
+      store.set(endingSessionsAtom, new Set(ending).add(terminalId));
 
       try {
         const foreground = await readTerminalForeground(terminalId);
@@ -86,10 +97,15 @@ export function useGuardedTerminalClose(): (
 
         return true;
       } finally {
-        closing.current.delete(terminalId);
+        store.set(endingSessionsAtom, (current) => {
+          const next = new Set(current);
+          next.delete(terminalId);
+
+          return next;
+        });
       }
     },
-    [closeTerminal, setPending],
+    [closeTerminal, setPending, store],
   );
 }
 

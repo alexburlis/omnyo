@@ -11,6 +11,8 @@ import {
   initialPromptAction,
   initialPromptSearch,
   promptActionTransition,
+  promptRowKey,
+  promptRowStarred,
   promptSearchTransition,
 } from "./ui-fsm";
 
@@ -24,7 +26,7 @@ export function PromptHistoryBrowser({
   query: string;
   projectId: string | null;
   environmentId: string | null;
-  addDraft(text: string): void;
+  addDraft(text: string): boolean;
   onBack(): void;
 }) {
   const rpc = useRpc<typeof promptLibraryRpcContract>();
@@ -106,8 +108,14 @@ export function PromptHistoryBrowser({
   const rows = searchState.kind === "failed" ? [] : searchState.rows;
   const loading = searchState.kind === "debouncing" || searchState.kind === "loading";
   const searchError = searchState.kind === "failed" ? searchState.error : "";
-  const row = rows.find((item) => `${item.kind}:${item.id}` === selected) ?? rows[0];
-  const starred = row?.kind === "starred" || row?.starredId != null;
+  const row = rows.find((item) => promptRowKey(item) === selected) ?? rows[0];
+  const starred = row !== undefined && promptRowStarred(row, actionState);
+
+  const currentAction =
+    row && actionState.kind !== "idle" && actionState.rowKey === promptRowKey(row)
+      ? actionState.kind
+      : null;
+
   const actionBusy = actionState.kind !== "idle";
   const actionError = actionState.kind === "idle" ? actionState.error : "";
 
@@ -116,18 +124,23 @@ export function PromptHistoryBrowser({
   async function toggleStar(target: PromptRow | undefined = row) {
     if (!target || actionState.kind !== "idle" || actionInFlight.current) return;
     actionInFlight.current = true;
-    dispatchAction({ type: "start_star", rowKey: `${target.kind}:${target.id}` });
+    const rowKey = promptRowKey(target);
+    const id = target.kind === "starred" ? target.id : target.starredId;
+    dispatchAction({ type: "start_star", rowKey, starred: id === null });
 
     try {
-      const id = target.kind === "starred" ? target.id : target.starredId;
+      let savedId: string | null = null;
 
-      if (id) await rpc.call("unstar", { id });
+      if (id !== null) await rpc.call("unstar", { id });
       else
-        await rpc.call("star", {
-          prompt: { text: target.prompt.text, mentions: target.prompt.mentions },
-        });
+        savedId = (
+          await rpc.call("star", {
+            prompt: { text: target.prompt.text, mentions: target.prompt.mentions },
+          })
+        ).id;
 
       if (!mounted.current) return;
+      dispatchSearch({ type: "star_saved", rowKey, id: savedId });
       dispatchAction({ type: "settled" });
       setRevision((value) => value + 1);
     } catch (reason) {
@@ -145,19 +158,20 @@ export function PromptHistoryBrowser({
   async function usePrompt(target: PromptRow | undefined = row) {
     if (!target || actionState.kind !== "idle" || actionInFlight.current) return;
     actionInFlight.current = true;
-    dispatchAction({ type: "start_use", rowKey: `${target.kind}:${target.id}` });
+    dispatchAction({ type: "start_use", rowKey: promptRowKey(target) });
 
     try {
-      if (target.kind === "starred") await rpc.call("markUsed", { id: target.id });
+      const added = addDraft(target.prompt.text);
+
+      if (added && target.kind === "starred") await rpc.call("markUsed", { id: target.id });
 
       if (!mounted.current) return;
       dispatchAction({ type: "settled" });
-      addDraft(target.prompt.text);
     } catch (reason) {
       if (mounted.current) {
         dispatchAction({
           type: "failed",
-          error: reason instanceof Error ? reason.message : "Could not use the prompt.",
+          error: reason instanceof Error ? reason.message : "Could not update prompt history.",
         });
       }
     } finally {
@@ -203,7 +217,7 @@ export function PromptHistoryBrowser({
       <div className="sd-prompt-columns">
         <div className="sd-items" aria-label="Prompts">
           {rows.map((item) => {
-            const itemStarred = item.kind === "starred" || item.starredId != null;
+            const itemStarred = promptRowStarred(item, actionState);
 
             return (
               <ResourceContextMenu
@@ -254,23 +268,19 @@ export function PromptHistoryBrowser({
                   }}
                 >
                   <Icon
-                    name={
-                      item.kind === "starred"
-                        ? "Star"
-                        : item.kind === "saved"
-                          ? "MessageSquare"
-                          : "Clock"
-                    }
+                    name={itemStarred ? "Star" : item.kind === "saved" ? "MessageSquare" : "Clock"}
                     aria-hidden="true"
                   />
                   <span>
                     <strong>{item.kind === "saved" ? item.title : item.snippet.text}</strong>
                     <small>
-                      {item.kind === "starred"
+                      {itemStarred
                         ? "Starred"
                         : item.kind === "saved"
                           ? "Saved prompt"
-                          : (item.projectName ?? "Previous prompt")}
+                          : item.kind === "starred"
+                            ? "Removing star…"
+                            : (item.projectName ?? "Previous prompt")}
                     </small>
                   </span>
                 </button>
@@ -288,6 +298,7 @@ export function PromptHistoryBrowser({
                 className="sd-button sd-primary"
                 type="button"
                 disabled={actionBusy}
+                aria-busy={currentAction === "using"}
                 onClick={() => void usePrompt()}
               >
                 Use in chat
@@ -296,6 +307,7 @@ export function PromptHistoryBrowser({
                 className="sd-button"
                 type="button"
                 aria-pressed={starred}
+                aria-busy={currentAction === "starring"}
                 disabled={actionBusy}
                 onClick={() => void toggleStar()}
               >

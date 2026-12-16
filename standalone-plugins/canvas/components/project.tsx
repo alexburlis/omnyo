@@ -24,7 +24,7 @@ import { truncateMenuLabel } from "@omnyo/shared-ui/menu-styles";
 import { ResourceContextMenu } from "@omnyo/shared-ui/resource-list";
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { ReturnBoard } from "./project-return";
-import { useProjectHistory } from "./project-history";
+import { useProjectChanges, useSectionBoards } from "./project-changes";
 import { ProjectDrawer } from "./project-drawer";
 import { OtherCanvases, useOtherCanvases } from "./project-switcher";
 import { projectHomeViewId, projectOverviewId, sectionOwnView } from "./project-home";
@@ -178,7 +178,7 @@ type PendingNavigation =
   | { kind: "view"; title: string; sectionId: string }
   | { kind: "node"; sectionId: string; nodeId: string };
 
-type SectionLoadState = "loading" | "reloading";
+type SectionLoadState = "queued" | "loading" | "reloading";
 
 type CanvasSelection =
   | { kind: "none" }
@@ -404,12 +404,12 @@ function ProjectCanvasBody({
   const cache = useCanvasCache();
   const pluginId = experimental_usePluginId();
   const reportError = experimental_useErrorReporter();
-  const [project, setProject] = useState<ProjectCanvas | null>(null);
-  const remember = useProjectHistory(setProject);
   const [error, setError] = useState<string | null>(null);
+  const { project, accept, run, pending: changeMessage } = useProjectChanges(projectId, setError);
+  const changing = changeMessage !== null;
   const [projectLoadError, setProjectLoadError] = useState<string | null>(null);
   const [sectionErrors, setSectionErrors] = useState<ReadonlyMap<string, string>>(new Map());
-  const [boards, setBoards] = useState<ReadonlyMap<string, Board>>(new Map());
+  const { boards, acceptBoard, moving, move: moveLayer } = useSectionBoards(setError);
   const boardsRef = useRef(boards);
   boardsRef.current = boards;
 
@@ -441,7 +441,6 @@ function ProjectCanvasBody({
   const journalRequestRef = useRef(0);
   const boardsRequestRef = useRef(0);
   const formRequestRef = useRef(0);
-  const adoptingRef = useRef(false);
   const viewSlot = experimental_useViewStateSlot(projectViewSlot, isProjectViewSnapshot);
 
   const [openedView] = useState(() =>
@@ -658,7 +657,6 @@ function ProjectCanvasBody({
   >([]);
 
   const [picker, setPicker] = useState(false);
-  const [adopting, setAdopting] = useState(false);
 
   const emptyCanvas =
     project !== null && !project.sections.some((section) => section.archivedAt === null);
@@ -688,40 +686,29 @@ function ProjectCanvasBody({
   }, [rpc, projectId, picker, emptyCanvas, canOwn]);
 
   function adopt(threadId: string, title: string) {
-    if (!canOwn || adoptingRef.current) return;
-    adoptingRef.current = true;
-    setAdopting(true);
-    void rpc
-      .call("project.adopt", {
-        projectId,
-        threadId,
-        title,
-        actor: "human",
-        expectedRevision: project?.revision,
-      })
-      .then(async (value) => {
-        if (!mountedRef.current) return;
-        await remember(value);
+    if (!canOwn || changing) return;
+    const origin = routeKeyRef.current;
+    void run(
+      () =>
+        rpc.call("project.adopt", {
+          projectId,
+          threadId,
+          title,
+          actor: "human",
+          expectedRevision: project?.revision,
+        }),
+      { message: "Adding board…" },
+    ).then((value) => {
+      if (!value || !mountedRef.current || origin !== routeKeyRef.current) return;
+      const section = value.sections.find((entry) => entry.originThreadId === threadId);
 
-        if (!mountedRef.current) return;
-        const section = value.sections.find((entry) => entry.originThreadId === threadId);
+      if (section) {
+        setAdopted(section.id);
+        jump("s", section.id);
+      }
 
-        if (section) {
-          setAdopted(section.id);
-          jump("s", section.id);
-        }
-
-        setPicker(false);
-      })
-      .catch((reason) => {
-        if (mountedRef.current)
-          setError(reason instanceof Error ? reason.message : "The board could not be added.");
-      })
-      .finally(() => {
-        adoptingRef.current = false;
-
-        if (mountedRef.current) setAdopting(false);
-      });
+      setPicker(false);
+    });
   }
 
   const refresh = useCallback(() => {
@@ -730,7 +717,7 @@ function ProjectCanvasBody({
     void rpc.call("project.get", { projectId }, { pageLoad: true }).then(
       (value) => {
         if (mountedRef.current && requestId === projectRequestRef.current) {
-          setProject(value);
+          accept(value);
           setProjectLoadError(null);
         }
       },
@@ -739,7 +726,7 @@ function ProjectCanvasBody({
           setProjectLoadError(reason instanceof Error ? reason.message : "Canvas could not load.");
       },
     );
-  }, [rpc, projectId]);
+  }, [accept, rpc, projectId]);
 
   useEffect(refresh, [refresh]);
   useRealtime(projectRealtimeChannel, (payload) => {
@@ -774,18 +761,12 @@ function ProjectCanvasBody({
 
                 return next;
               });
-              cache.boards.set(sectionId, board);
-              setBoards((current) => new Map(current).set(sectionId, board));
+              acceptBoard(sectionId, board);
             } else {
               setPendingNavigation((current) =>
                 current.kind === "view" ? { kind: "idle" } : current,
               );
-              setBoards((current) => {
-                const next = new Map(current);
-                next.delete(sectionId);
-
-                return next;
-              });
+              acceptBoard(sectionId, null);
 
               const failure = reportError(
                 "Load canvas section",
@@ -812,7 +793,7 @@ function ProjectCanvasBody({
           if (status === "reloading" && mountedRef.current) refreshBoard(sectionId);
         });
     },
-    [cache, rpc, pluginId, reportError],
+    [cache, rpc, pluginId, reportError, acceptBoard],
   );
 
   const refreshBoardsBatch = useCallback(
@@ -821,13 +802,18 @@ function ProjectCanvasBody({
         (id) => !boardsRef.current.has(id) && !requests.current.has(id),
       );
 
+      for (const id of missing) requests.current.set(id, "queued");
+
       let cursor = 0;
       void Promise.all(
         Array.from({ length: Math.min(8, missing.length) }, async () => {
           while (mountedRef.current && cursor < missing.length) {
             const id = missing[cursor++];
 
-            if (id !== undefined) await refreshBoard(id);
+            if (id === undefined || requests.current.get(id) !== "queued") continue;
+            requests.current.delete(id);
+
+            if (!boardsRef.current.has(id)) await refreshBoard(id);
           }
         }),
       );
@@ -1504,28 +1490,6 @@ function ProjectCanvasBody({
       refreshBoard(selectedSection);
   }, [mode, selectedSection, boards, refreshBoard]);
 
-  const run = useCallback(
-    (operation: Promise<ProjectCanvas>, keepHistory = true): Promise<boolean> =>
-      operation
-        .then(async (value) => {
-          if (!mountedRef.current) return false;
-          setProject(value);
-
-          if (keepHistory) await remember(value);
-
-          if (mountedRef.current) setError(null);
-
-          return true;
-        })
-        .catch((reason) => {
-          if (mountedRef.current)
-            setError(reason instanceof Error ? reason.message : "The change could not be saved.");
-
-          return false;
-        }),
-    [remember],
-  );
-
   const mutation = { projectId, actor: "human" as const, expectedRevision: project?.revision };
   const currentBoard = selectedSection ? (boards.get(selectedSection) ?? null) : null;
 
@@ -1615,41 +1579,44 @@ function ProjectCanvasBody({
   }
 
   function save() {
-    if (!canEdit || formModal.kind !== "editing") return;
+    if (!canEdit || changing || formModal.kind !== "editing") return;
     const draft = formModal.draft;
     const title = draft.title.trim();
 
     if (!title) return;
-    let operation: Promise<ProjectCanvas> | null = null;
+    let operation: (() => Promise<ProjectCanvas>) | null = null;
 
     if (draft.kind === "section")
-      operation = rpc.call("project.section.create", {
-        ...mutation,
-        title,
-        x: draft.placeHere ? viewportRect.x + viewportRect.width / 2 : undefined,
-        y: draft.placeHere ? viewportRect.y + viewportRect.height / 2 : undefined,
-      });
+      operation = () =>
+        rpc.call("project.section.create", {
+          ...mutation,
+          title,
+          x: draft.placeHere ? viewportRect.x + viewportRect.width / 2 : undefined,
+          y: draft.placeHere ? viewportRect.y + viewportRect.height / 2 : undefined,
+        });
 
     if (draft.kind === "rename")
-      operation = rpc.call("project.section.update", {
-        ...mutation,
-        sectionId: draft.id,
-        title,
-      });
+      operation = () =>
+        rpc.call("project.section.update", {
+          ...mutation,
+          sectionId: draft.id,
+          title,
+        });
 
     if (draft.kind === "rename-view") {
       const original = project?.views.find((view) => view.id === draft.id);
 
       if (original)
-        operation = rpc.call("project.view.put", {
-          ...mutation,
-          id: original.id,
-          title,
-          anchorKind: original.anchorKind,
-          regionId: original.regionId,
-          anchorId: original.anchorId,
-          rect: original.rect,
-        });
+        operation = () =>
+          rpc.call("project.view.put", {
+            ...mutation,
+            id: original.id,
+            title,
+            anchorKind: original.anchorKind,
+            regionId: original.regionId,
+            anchorId: original.anchorId,
+            rect: original.rect,
+          });
     }
 
     if (draft.kind === "view") {
@@ -1673,19 +1640,20 @@ function ProjectCanvasBody({
           ? centerSection
           : null;
 
-      operation = rpc.call("project.view.put", {
-        ...mutation,
-        id: draft.id,
-        title,
-        anchorKind: anchor ? "section" : "free",
-        regionId: anchor?.id ?? null,
-        anchorId: anchor?.id ?? null,
-        rect: {
-          ...viewportRect,
-          x: viewportRect.x - (anchor?.x ?? 0),
-          y: viewportRect.y - (anchor?.y ?? 0),
-        },
-      });
+      operation = () =>
+        rpc.call("project.view.put", {
+          ...mutation,
+          id: draft.id,
+          title,
+          anchorKind: anchor ? "section" : "free",
+          regionId: anchor?.id ?? null,
+          anchorId: anchor?.id ?? null,
+          rect: {
+            ...viewportRect,
+            x: viewportRect.x - (anchor?.x ?? 0),
+            y: viewportRect.y - (anchor?.y ?? 0),
+          },
+        });
     }
 
     if (operation === null) {
@@ -2003,35 +1971,44 @@ function ProjectCanvasBody({
 
   const moveLayerNode = useCallback(
     (sectionId: string, id: string, position: { x: number; y: number }) => {
-      void rpc.call("node.move", { board: { sectionId }, id, position }).then(
-        () => refreshBoard(sectionId),
-        (reason) => setError(reason instanceof Error ? reason.message : "Module could not move."),
-      );
+      const board = boards.get(sectionId);
+
+      if (!board) return;
+      const nodes = board.nodes.map((node) => (node.id === id ? { ...node, position } : node));
+      void moveLayer(sectionId, { nodes }, () =>
+        rpc.call("node.move", { board: { sectionId }, id, position }),
+      ).then((saved) => {
+        if (saved && mountedRef.current) refreshBoard(sectionId, true);
+      });
     },
-    [rpc, refreshBoard],
+    [boards, moveLayer, rpc, refreshBoard],
   );
 
   const moveLayerIsland = useCallback(
     (sectionId: string, id: string, position: { x: number; y: number }) => {
-      const composition = boards.get(sectionId)?.composition;
+      const board = boards.get(sectionId);
 
-      if (composition)
-        void rpc
-          .call("board.compose", {
-            board: { sectionId },
-            composition: updateIsland(composition, id, { offset: position }),
-          })
-          .then(
-            () => refreshBoard(sectionId),
-            (reason) =>
-              setError(reason instanceof Error ? reason.message : "Group could not move."),
-          );
+      if (!board?.composition) return;
+      const composition = updateIsland(board.composition, id, { offset: position });
+      void moveLayer(sectionId, { composition }, () =>
+        rpc.call("board.compose", {
+          board: { sectionId },
+          composition,
+          expectedRevision: board.revision,
+        }),
+      ).then((saved) => {
+        if (saved && mountedRef.current) refreshBoard(sectionId, true);
+      });
     },
-    [boards, rpc, refreshBoard],
+    [boards, moveLayer, rpc, refreshBoard],
   );
 
   function moveSection(event: React.PointerEvent<HTMLElement>, section: ProjectSection) {
-    if (event.button !== 0 || (event.target instanceof Element && event.target.closest("button")))
+    if (
+      changing ||
+      event.button !== 0 ||
+      (event.target instanceof Element && event.target.closest("button"))
+    )
       return;
     event.stopPropagation();
     sectionDragCleanupRef.current?.();
@@ -2069,7 +2046,16 @@ function ProjectCanvasBody({
       cleanupDrag();
 
       if (Math.hypot(next.clientX - start.x, next.clientY - start.y) >= 4)
-        run(rpc.call("project.section.move", { ...mutation, sectionId: section.id, x, y }));
+        void run(
+          () => rpc.call("project.section.move", { ...mutation, sectionId: section.id, x, y }),
+          {
+            preview: {
+              sections: project?.sections.map((entry) =>
+                entry.id === section.id ? { ...entry, x, y } : entry,
+              ),
+            },
+          },
+        );
     };
 
     const cancel = () => {
@@ -2128,6 +2114,7 @@ function ProjectCanvasBody({
         </ActionMenuItem>
         <ActionMenuItem
           surface={surface}
+          disabled={changing}
           onSelect={() => {
             const content = effectiveGeometry.get(section.id);
 
@@ -2139,7 +2126,7 @@ function ProjectCanvasBody({
                   : sectionRect(section);
 
             if (!rect) return;
-            run(
+            run(() =>
               rpc.call("project.view.put", {
                 ...mutation,
                 title: section.title,
@@ -2160,8 +2147,9 @@ function ProjectCanvasBody({
         </ActionMenuItem>
         <ActionMenuItem
           surface={surface}
+          disabled={changing}
           onSelect={() =>
-            run(
+            run(() =>
               rpc.call("project.section.update", {
                 ...mutation,
                 sectionId: section.id,
@@ -2200,8 +2188,11 @@ function ProjectCanvasBody({
         <ActionMenuItem
           surface={surface}
           variant="destructive"
+          disabled={changing}
           onSelect={() =>
-            run(rpc.call("project.section.archive", { ...mutation, sectionId: section.id }))
+            run(() => rpc.call("project.section.archive", { ...mutation, sectionId: section.id }), {
+              message: "Archiving section…",
+            })
           }
         >
           <Icon name="Archive" aria-hidden />
@@ -2242,6 +2233,7 @@ function ProjectCanvasBody({
             </ActionMenuItem>
             <ActionMenuItem
               surface={surface}
+              disabled={changing}
               onSelect={() => {
                 if (!project) return;
                 const views = [...project.views];
@@ -2254,10 +2246,12 @@ function ProjectCanvasBody({
                     views[index - 1] = view;
                     views[index] = before;
                     run(
-                      rpc.call("project.view.reorder", {
-                        ...mutation,
-                        ids: views.map((entry) => entry.id),
-                      }),
+                      () =>
+                        rpc.call("project.view.reorder", {
+                          ...mutation,
+                          ids: views.map((entry) => entry.id),
+                        }),
+                      { preview: { views } },
                     );
                   }
                 }
@@ -2268,7 +2262,12 @@ function ProjectCanvasBody({
             </ActionMenuItem>
             <ActionMenuItem
               surface={surface}
-              onSelect={() => run(rpc.call("project.view.home", { ...mutation, id: view.id }))}
+              disabled={changing}
+              onSelect={() =>
+                run(() => rpc.call("project.view.home", { ...mutation, id: view.id }), {
+                  preview: { homeViewId: view.id },
+                })
+              }
             >
               <Icon name="Star" aria-hidden />
               Set as home
@@ -2294,7 +2293,12 @@ function ProjectCanvasBody({
             <ActionMenuItem
               surface={surface}
               variant="destructive"
-              onSelect={() => run(rpc.call("project.view.remove", { ...mutation, id: view.id }))}
+              disabled={changing}
+              onSelect={() =>
+                run(() => rpc.call("project.view.remove", { ...mutation, id: view.id }), {
+                  message: "Removing view…",
+                })
+              }
             >
               <Icon name="Trash2" aria-hidden />
               Remove
@@ -2332,7 +2336,7 @@ function ProjectCanvasBody({
       key={option.threadId}
       type="button"
       className="cnv-project-row"
-      disabled={adopting}
+      disabled={changing}
       onClick={() => adopt(option.threadId, option.title)}
     >
       <Icon name="GridView" className="cnv-project-icon" aria-hidden />
@@ -2403,6 +2407,12 @@ function ProjectCanvasBody({
         <ViewOnlyBanner ownerName={accessState?.access?.ownerName ?? null} />
       ) : null}
       <div className="cnv-project-toasts">
+        {(changeMessage || moving.size > 0) && !saving ? (
+          <div className="cnv-project-toast" role="status">
+            <Icon name="Loading" className="cnv-project-icon cnv-project-spin" aria-hidden />
+            {changeMessage ?? "Saving position…"}
+          </div>
+        ) : null}
         {pendingView ? (
           <div className="cnv-project-toast" role="status">
             <Icon name="Loading" className="cnv-project-icon cnv-project-spin" aria-hidden />
@@ -2839,8 +2849,12 @@ function ProjectCanvasBody({
                               onGeometry={onGeometry}
                               onSources={onSources}
                               onSelect={selectLayerNode}
-                              onMoveNode={canEdit ? moveLayerNode : undefined}
-                              onMoveIsland={canEdit ? moveLayerIsland : undefined}
+                              onMoveNode={
+                                canEdit && !moving.has(section.id) ? moveLayerNode : undefined
+                              }
+                              onMoveIsland={
+                                canEdit && !moving.has(section.id) ? moveLayerIsland : undefined
+                              }
                             />
                           ) : null}
                         </div>
@@ -3295,9 +3309,10 @@ function ProjectCanvasBody({
                       ? [
                           {
                             label: "Restore section",
+                            disabled: changing,
                             icon: "RotateCcw" as const,
                             onSelect: () =>
-                              run(
+                              run(() =>
                                 rpc.call("project.section.restore", {
                                   ...mutation,
                                   sectionId: section.id,
@@ -3321,8 +3336,9 @@ function ProjectCanvasBody({
                       <button
                         type="button"
                         className="cnv-project-toast-action"
+                        disabled={changing}
                         onClick={() =>
-                          run(
+                          run(() =>
                             rpc.call("project.section.restore", {
                               ...mutation,
                               sectionId: section.id,
@@ -3454,7 +3470,7 @@ function ProjectCanvasBody({
               <button
                 type="submit"
                 className="cnv-project-primary-button"
-                disabled={saving || form.title.trim() === ""}
+                disabled={changing || saving || form.title.trim() === ""}
                 title={form.title.trim() === "" ? "Enter a name first" : undefined}
               >
                 {saving ? "Saving…" : form.kind === "section" ? "Add section" : "Save"}
@@ -3506,8 +3522,12 @@ function ProjectCanvasBody({
                     <button
                       type="button"
                       className="cnv-project-toast-action"
+                      disabled={changing}
                       onClick={() =>
-                        run(rpc.call("project.undo", { ...mutation, changeId: entry.id }), false)
+                        run(() => rpc.call("project.undo", { ...mutation, changeId: entry.id }), {
+                          history: false,
+                          message: "Undoing change…",
+                        })
                       }
                     >
                       <Icon name="ArrowTurnBackward" className="cnv-project-icon" aria-hidden />
@@ -3517,8 +3537,12 @@ function ProjectCanvasBody({
                     <button
                       type="button"
                       className="cnv-project-toast-action"
+                      disabled={changing}
                       onClick={() =>
-                        run(rpc.call("project.redo", { ...mutation, changeId: entry.id }), false)
+                        run(() => rpc.call("project.redo", { ...mutation, changeId: entry.id }), {
+                          history: false,
+                          message: "Redoing change…",
+                        })
                       }
                     >
                       <Icon name="ArrowTurnForward" className="cnv-project-icon" aria-hidden />

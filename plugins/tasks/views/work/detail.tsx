@@ -155,13 +155,23 @@ export function WorkDetail({
   const [ownerOpen, setOwnerOpen] = useState(false);
   const [url, setUrl] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const [linking, setLinking] = useState(false);
+  const [pending, setPending] = useState<ReadonlySet<string>>(() => new Set());
 
-  const run = (action: () => void | Promise<void>) => {
+  const run = (key: string, action: () => void | Promise<void>) => {
+    if (pending.has(key)) return;
+    setPending((current) => new Set(current).add(key));
     setError(null);
     void Promise.resolve()
       .then(action)
-      .catch((cause: unknown) => setError(errorMessage(cause)));
+      .catch((cause: unknown) => setError(errorMessage(cause)))
+      .finally(() =>
+        setPending((current) => {
+          const next = new Set(current);
+          next.delete(key);
+
+          return next;
+        }),
+      );
   };
 
   const ownerName = detail.owner?.displayName ?? WORK_DETAIL_COPY.noOwner;
@@ -223,6 +233,8 @@ export function WorkDetail({
               <button
                 type="button"
                 aria-label={WORK_DETAIL_COPY.owner}
+                aria-busy={pending.has("owner")}
+                disabled={pending.has("owner")}
                 className="flex items-center gap-1.5 rounded-md px-1 py-0.5 hover:bg-state-hover"
               >
                 <Avatar className="size-5">
@@ -253,7 +265,7 @@ export function WorkDetail({
                   className="block w-full rounded-sm px-2 py-1.5 text-left text-sm hover:bg-state-hover"
                   onClick={() => {
                     setOwnerOpen(false);
-                    run(() => onOwnerChange(member.id));
+                    run("owner", () => onOwnerChange(member.id));
                   }}
                 >
                   {member.name}
@@ -322,9 +334,10 @@ export function WorkDetail({
             <WorkGlyph name="milestone" className="size-3.5" />
           </span>
           <Select
+            disabled={pending.has("milestone")}
             value={current?.id ?? NO_MILESTONE}
             onValueChange={(value) =>
-              run(() =>
+              run("milestone", () =>
                 onMilestoneChange(value === NO_MILESTONE ? null : value),
               )
             }
@@ -332,6 +345,7 @@ export function WorkDetail({
             <SelectTrigger
               size="sm"
               aria-label={WORK_COPY.milestone}
+              aria-busy={pending.has("milestone")}
               className="h-7 w-auto min-w-0 max-w-full gap-1.5 text-xs"
               data-work-milestone-select=""
             >
@@ -571,8 +585,15 @@ export function WorkDetail({
           </TabsContent>
           <TabsContent value="pr">
             {onRefresh ? (
-              <Button size="xs" variant="ghost" onClick={() => run(onRefresh)}>
-                {WORK_DETAIL_COPY.refresh}
+              <Button
+                size="xs"
+                variant="ghost"
+                disabled={pending.has("refresh")}
+                onClick={() => run("refresh", onRefresh)}
+              >
+                {pending.has("refresh")
+                  ? "Refreshing…"
+                  : WORK_DETAIL_COPY.refresh}
               </Button>
             ) : null}
             {detail.pullRequests.map((pr) => (
@@ -596,9 +617,16 @@ export function WorkDetail({
                       <Button
                         size="xs"
                         variant="soft"
-                        onClick={() => run(() => onApproveRepository(pr.repo))}
+                        disabled={pending.has(`approve:${pr.repo}`)}
+                        onClick={() =>
+                          run(`approve:${pr.repo}`, () =>
+                            onApproveRepository(pr.repo),
+                          )
+                        }
                       >
-                        {approveRepositoryLabel(pr.repo)}
+                        {pending.has(`approve:${pr.repo}`)
+                          ? "Connecting…"
+                          : approveRepositoryLabel(pr.repo)}
                       </Button>
                     ) : null}
                   </>
@@ -645,11 +673,16 @@ export function WorkDetail({
                     <Button
                       size="xs"
                       variant="ghost"
+                      disabled={pending.has(`unlink:${pr.repo}:${pr.number}`)}
                       onClick={() =>
-                        run(() => onUnlinkPullRequest(pr.repo, pr.number))
+                        run(`unlink:${pr.repo}:${pr.number}`, () =>
+                          onUnlinkPullRequest(pr.repo, pr.number),
+                        )
                       }
                     >
-                      {WORK_DETAIL_COPY.unlinkPullRequest}
+                      {pending.has(`unlink:${pr.repo}:${pr.number}`)
+                        ? "Unlinking…"
+                        : WORK_DETAIL_COPY.unlinkPullRequest}
                     </Button>
                   ) : null}
                 </div>
@@ -660,16 +693,11 @@ export function WorkDetail({
               onSubmit={(event) => {
                 event.preventDefault();
 
-                if (!url.trim() || linking) return;
-                setLinking(true);
-                setError(null);
-                void Promise.resolve()
-                  .then(() => onLinkPullRequest(url.trim()))
-                  .then(
-                    () => setUrl(""),
-                    (cause: unknown) => setError(errorMessage(cause)),
-                  )
-                  .finally(() => setLinking(false));
+                if (!url.trim()) return;
+                run("link", async () => {
+                  await onLinkPullRequest(url.trim());
+                  setUrl((current) => (current === url ? "" : current));
+                });
               }}
             >
               <Input
@@ -678,8 +706,14 @@ export function WorkDetail({
                 onChange={(event) => setUrl(event.target.value)}
                 className="min-w-0 flex-1"
               />
-              <Button size="xs" type="submit" disabled={linking || !url.trim()}>
-                {WORK_DETAIL_COPY.linkPullRequest}
+              <Button
+                size="xs"
+                type="submit"
+                disabled={pending.has("link") || !url.trim()}
+              >
+                {pending.has("link")
+                  ? "Linking…"
+                  : WORK_DETAIL_COPY.linkPullRequest}
               </Button>
             </form>
           </TabsContent>
@@ -722,7 +756,8 @@ export function WorkDetail({
           <Button
             size="xs"
             variant="ghost"
-            onClick={() => run(onFollowEvidence)}
+            disabled={pending.has("follow")}
+            onClick={() => run("follow", onFollowEvidence)}
           >
             {WORK_DETAIL_COPY.followEvidence}
           </Button>
