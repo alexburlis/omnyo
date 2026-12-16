@@ -68,14 +68,18 @@ const SIDEBAR_MOBILE_SWIPE_MAX_IDLE_MS = 100;
 
 export const SIDEBAR_MOBILE_REALIZE_TIMEOUT_MS = 250;
 
-/** Four fifths of the travel lands within 80 ms, so the drawer reads as instant. */
+/** The slowest the drawer ever moves by itself: after a tap or a gentle release. */
 export const SIDEBAR_MOBILE_SPRING: SpringMotion = {
-  response: 0.16,
+  response: 0.1,
   dampingRatio: 0.92,
-  durationMs: 160,
+  durationMs: 100,
 };
 
-/** One keyframe per 10 ms, denser than a 60 Hz frame. */
+/** The fastest flick still shows a few frames of travel. */
+export const SIDEBAR_MOBILE_FLICK_MIN_MS = 50;
+
+const SIDEBAR_MOBILE_MAX_RELEASE_VELOCITY = 30;
+
 const SIDEBAR_MOBILE_SPRING_KEYFRAMES = 16;
 
 /**
@@ -175,7 +179,8 @@ function clamp01(value: number): number {
 /**
  * The spring that carries the drawer from `from` to `to` progress. A
  * gesture's release velocity (px/s) becomes the spring's initial velocity,
- * so the drawer keeps the finger's speed instead of restarting from rest.
+ * so the drawer keeps the finger's speed instead of restarting from rest. A
+ * flick fast enough to cover the rest sooner than the spring shortens it.
  */
 function getSidebarMobileSettle(
   from: number,
@@ -193,20 +198,39 @@ function getSidebarMobileSettle(
       ? 0
       : velocityX / getSidebarMobilePanelWidth() / distance;
 
-  const initialVelocity = Math.min(12, Math.max(-4, rawVelocity));
+  const initialVelocity = Math.min(
+    SIDEBAR_MOBILE_MAX_RELEASE_VELOCITY,
+    Math.max(-4, rawVelocity),
+  );
 
-  const { durationMs } = SIDEBAR_MOBILE_SPRING;
+  const durationMs =
+    initialVelocity <= 0
+      ? SIDEBAR_MOBILE_SPRING.durationMs
+      : Math.round(
+          Math.min(
+            SIDEBAR_MOBILE_SPRING.durationMs,
+            Math.max(SIDEBAR_MOBILE_FLICK_MIN_MS, 1000 / initialVelocity),
+          ),
+        );
+
+  const spring: SpringMotion = {
+    ...SIDEBAR_MOBILE_SPRING,
+    response:
+      (SIDEBAR_MOBILE_SPRING.response * durationMs) /
+      SIDEBAR_MOBILE_SPRING.durationMs,
+    durationMs,
+  };
 
   return {
     durationMs,
-    easing: springEasing(SIDEBAR_MOBILE_SPRING, initialVelocity),
+    easing: springEasing(spring, initialVelocity),
     positions: Array.from(
       { length: SIDEBAR_MOBILE_SPRING_KEYFRAMES + 1 },
       (_, index) =>
         index === SIDEBAR_MOBILE_SPRING_KEYFRAMES
           ? 1
           : springPositionAt(
-              SIDEBAR_MOBILE_SPRING,
+              spring,
               (durationMs * index) / SIDEBAR_MOBILE_SPRING_KEYFRAMES / 1000,
               initialVelocity,
             ),
@@ -2326,7 +2350,8 @@ const SidebarMobilePanel = React.forwardRef<
         lastCloseDetentTimeRef.current = -Infinity;
         onOpenChange(false);
       },
-      getSettleMs: () => getSidebarMobileSettle(0, 1).durationMs,
+      getSettleMs: ({ progress, fromProgress, velocityX }) =>
+        getSidebarMobileSettle(fromProgress, progress, velocityX).durationMs,
       shouldDismiss: shouldCloseSidebarMobileSwipe,
       onProgress: ({ progress, fromProgress, velocityX, settling }) => {
         const now = performance.now();

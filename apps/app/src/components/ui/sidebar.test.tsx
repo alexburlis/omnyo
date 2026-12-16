@@ -2112,12 +2112,12 @@ describe("mobile sidebar swipe performance and responsiveness", () => {
     ).toBe(false);
   });
 
-  it("uses the 160ms spring settle while leaving tap-open immediately interactive", () => {
+  it("uses the 100ms spring settle while leaving tap-open immediately interactive", () => {
     vi.useFakeTimers();
     renderCompactSidebarHarness();
     settleMobileRealization();
 
-    expect(SIDEBAR_MOBILE_SPRING.durationMs).toBe(160);
+    expect(SIDEBAR_MOBILE_SPRING.durationMs).toBe(100);
 
     fireEvent.click(screen.getByRole("button", { name: "Toggle Sidebar" }));
 
@@ -2129,7 +2129,7 @@ describe("mobile sidebar swipe performance and responsiveness", () => {
     }
 
     expect(panel.style.scale).toBe("1");
-    expect(panel.style.transition).toContain("160ms linear(");
+    expect(panel.style.transition).toContain("100ms linear(");
     expect(content.style.filter).toBe("blur(0px)");
     expect(
       screen.getByTestId("sidebar-mobile-backdrop").style.pointerEvents,
@@ -2145,6 +2145,54 @@ describe("mobile sidebar swipe performance and responsiveness", () => {
     expect(panel.style.scale).toBe("");
     expect(content.style.filter).toBe("");
   });
+
+  it.each([
+    { flick: "hyper fast", distance: 40, elapsedMs: 4, settleMs: 50 },
+    { flick: "tiny fast", distance: 24, elapsedMs: 4, settleMs: 56 },
+    { flick: "fast", distance: 80, elapsedMs: 20, settleMs: 70 },
+    { flick: "gentle", distance: 180, elapsedMs: 300, settleMs: 100 },
+  ])(
+    "closes a $flick swipe at the finger's speed even when its events arrive together",
+    ({ distance, elapsedMs, settleMs }) => {
+      vi.useFakeTimers();
+      renderCompactSidebarHarness();
+      fireEvent.click(screen.getByRole("button", { name: "Toggle Sidebar" }));
+      settleMobileToggle();
+
+      const panel = getMobilePanel();
+
+      if (panel === null) throw new Error("Expected mobile sidebar panel");
+
+      const fireAt = (
+        target: Element | Window,
+        type: "touchstart" | "touchmove" | "touchend",
+        x: number,
+        timeStamp: number,
+      ) => {
+        const touch = createTouch(x, 160);
+        const event = new Event(type, { bubbles: true, cancelable: true });
+        Object.defineProperties(event, {
+          touches: {
+            value:
+              type === "touchend" ? createTouchList() : createTouchList(touch),
+          },
+          changedTouches: { value: createTouchList(touch) },
+          timeStamp: { value: timeStamp },
+        });
+        fireEvent(target, event);
+      };
+
+      fireAt(panel, "touchstart", 300, 1000);
+      fireAt(window, "touchmove", 300 - distance, 1000 + elapsedMs);
+      fireAt(window, "touchend", 300 - distance, 1001 + elapsedMs);
+
+      expect(panel.style.transition).toContain(`translate ${settleMs}ms`);
+      act(() => {
+        vi.advanceTimersByTime(settleMs);
+      });
+      expect(panel.dataset.state).toBe("closed");
+    },
+  );
 
   it("drives tap-open via WAAPI animations without synchronous getComputedStyle reflows and cancels cleanly on interruption", () => {
     vi.useFakeTimers();
