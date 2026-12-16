@@ -237,26 +237,24 @@ export function RouteNavigationProvider({
 
       if (ready || isCompact || fromHome) {
         const release = beginForegroundThreadOpen(nextPathname);
-        foregroundNavigationReleaseRef.current = release;
-        updateOptimisticPathname(null);
-        navigateImmediately(path, options);
 
-        const releaseAfterPaint = () => {
-          if (foregroundNavigationReleaseRef.current === release) {
+        const finish = () => {
+          document.removeEventListener("visibilitychange", finish);
+
+          if (foregroundNavigationReleaseRef.current === finish)
             foregroundNavigationReleaseRef.current = null;
-          }
-
           release();
         };
 
-        if (
-          typeof window !== "undefined" &&
-          typeof window.requestAnimationFrame === "function"
-        ) {
-          window.requestAnimationFrame(releaseAfterPaint);
-        } else {
-          setTimeout(releaseAfterPaint, 0);
-        }
+        foregroundNavigationReleaseRef.current = finish;
+        updateOptimisticPathname(null);
+        navigateImmediately(path, options);
+
+        if (document.visibilityState === "hidden") finish();
+        else if (typeof window.requestAnimationFrame === "function") {
+          document.addEventListener("visibilitychange", finish, { once: true });
+          window.requestAnimationFrame(finish);
+        } else setTimeout(finish, 0);
 
         return;
       }

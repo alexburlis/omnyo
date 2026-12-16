@@ -10,6 +10,7 @@ import {
 import { createPortal } from "react-dom";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { isForegroundThreadOpenBusy } from "@/lib/foreground-thread-priority";
 import { PluginContext } from "@/components/plugin/plugin-context";
 import { experimental_useAppNavigate } from "@/lib/plugin-sdk-hooks";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -161,6 +162,38 @@ describe("RouteAnchor transition navigation", () => {
       pathname: "/threads/thr-new",
     });
   });
+
+  it.each(["visible", "hidden"] as const)(
+    "releases home navigation priority if frames stop while %s",
+    (visibility) => {
+      const state = vi
+        .spyOn(document, "visibilityState", "get")
+        .mockReturnValue(visibility);
+
+      vi.stubGlobal(
+        "requestAnimationFrame",
+        vi.fn(() => 42),
+      );
+
+      try {
+        render(
+          <MemoryRouter initialEntries={["/"]}>
+            <RouteNavigationProvider>
+              <RouteAnchor href="/threads/thr-next">Open next</RouteAnchor>
+            </RouteNavigationProvider>
+          </MemoryRouter>,
+        );
+        fireEvent.click(screen.getByRole("link", { name: "Open next" }));
+        expect(isForegroundThreadOpenBusy()).toBe(visibility === "visible");
+        state.mockReturnValue("hidden");
+        fireEvent(document, new Event("visibilitychange"));
+        expect(isForegroundThreadOpenBusy()).toBe(false);
+      } finally {
+        state.mockRestore();
+        vi.unstubAllGlobals();
+      }
+    },
+  );
 
   it("opens a cold chat directly from home without a pending launcher render", () => {
     samples.length = 0;

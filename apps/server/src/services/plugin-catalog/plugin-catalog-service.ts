@@ -344,18 +344,17 @@ export function createPluginCatalogService(deps: {
 
   type Metadata = Awaited<ReturnType<typeof readPluginMetadata>>;
 
-  const searchMetadata = new WeakMap<
-    MarketplaceEntry,
-    { data: Metadata; stamps: string[] }
-  >();
+  type Listing =
+    | { kind: "discovered"; files: string[] }
+    | { kind: "verified"; files: string[]; stamps: string[]; data: Metadata };
 
-  async function stamps(files: string[], before?: number) {
+  const searchMetadata = new WeakMap<MarketplaceEntry, Listing>();
+
+  async function fileStamps(files: string[]) {
     try {
-      const values = await Promise.all(
+      return await Promise.all(
         files.map(async (path) => {
           const file = await stat(path, { bigint: true });
-
-          if (before !== undefined && file.ctimeMs >= before) return null;
 
           return [
             file.dev,
@@ -366,8 +365,6 @@ export function createPluginCatalogService(deps: {
           ].join("/");
         }),
       );
-
-      return values.every((value) => value !== null) ? values : null;
     } catch {
       return null;
     }
@@ -378,23 +375,29 @@ export function createPluginCatalogService(deps: {
     bundled: BundledPluginRegistration,
   ) {
     const cached = searchMetadata.get(entry);
+    const before = cached ? await fileStamps(cached.files) : null;
 
-    if (cached) {
-      const current = await stamps(cached.data.files);
+    if (cached?.kind === "verified" && isDeepStrictEqual(before, cached.stamps))
+      return cached.data;
 
-      if (current?.every((value, i) => value === cached.stamps[i]))
-        return cached.data;
-      searchMetadata.delete(entry);
-    }
-
-    const before = Date.now();
     const data = await entryMetadata(bundled);
 
-    if (data) {
-      const current = await stamps(data.files, before);
+    if (!data) {
+      searchMetadata.delete(entry);
 
-      if (current) searchMetadata.set(entry, { data, stamps: current });
+      return null;
     }
+
+    const files = data.files;
+
+    searchMetadata.set(
+      entry,
+      before &&
+        isDeepStrictEqual(cached?.files, files) &&
+        isDeepStrictEqual(before, await fileStamps(files))
+        ? { kind: "verified", files, stamps: before, data }
+        : { kind: "discovered", files },
+    );
 
     return data;
   }

@@ -1,5 +1,12 @@
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  rename,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { performance } from "node:perf_hooks";
@@ -19,6 +26,7 @@ import {
   pluginPackageJsonSchema,
 } from "@omnyo/domain";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import * as metadata from "../../../src/services/plugins/manifest.js";
 import { createPluginCatalogService } from "../../../src/services/plugin-catalog/plugin-catalog-service.js";
 import {
   SERVER_MOVE_FROZEN_RETRY_MS,
@@ -379,6 +387,67 @@ describe("plugin catalog service", () => {
     expect(results.map((entry) => entry.entryId)).not.toContain("docs");
     expect(results.map((entry) => entry.entryId)).toContain("workflows");
     expect(warnings.some((warning) => warning.includes("docs"))).toBe(true);
+  });
+
+  it("does not associate stale metadata with an older tree swapped in during validation", async () => {
+    const docs = listBundledPluginRegistrations().find(
+      (plugin) => plugin.name === "docs",
+    );
+
+    if (!docs) throw new Error("Missing docs registration");
+
+    const prepare = async (name: string) => {
+      const root = join(dataDir, name);
+      await mkdir(root);
+      await Promise.all([
+        writeFile(join(root, "server.js"), ""),
+        writeFile(
+          join(root, "package.json"),
+          JSON.stringify({
+            name: "omnyo-plugin-simple-notes",
+            version: "1.0.0",
+            omnyo: {
+              name,
+              description: "Test fixture",
+              server: "./server.js",
+              branding: { icon: "Zap" },
+            },
+          }),
+        ),
+      ]);
+
+      return root;
+    };
+
+    const [active, staged] = await Promise.all([
+      prepare("Initial"),
+      prepare("Replacement"),
+    ]);
+
+    const catalog = service({ bundledPlugins: [{ ...docs, rootDir: active }] });
+    const read = metadata.readPluginMetadata;
+    const spy = vi.spyOn(metadata, "readPluginMetadata");
+
+    try {
+      expect((await catalog.search(""))[0]?.displayName).toBe("Initial");
+      spy.mockImplementationOnce(async (path) => {
+        const previous = await read(path);
+        await rename(active, join(dataDir, "retired"));
+        await rename(staged, active);
+
+        return previous;
+      });
+      await catalog.search("");
+      expect((await catalog.search(""))[0]?.displayName).toBe("Replacement");
+      spy.mockClear();
+      expect((await catalog.search(""))[0]?.displayName).toBe("Replacement");
+      expect(spy).not.toHaveBeenCalled();
+      await catalog.refreshMarketplaces({ name: "omnyo-official" });
+      expect((await catalog.search(""))[0]?.displayName).toBe("Replacement");
+      expect(spy).toHaveBeenCalledOnce();
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it("rechecks the files behind a warm listing and never retains failed reads", async () => {

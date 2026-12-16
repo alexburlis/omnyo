@@ -183,7 +183,7 @@ export async function readPluginMetadata(rootDir: string): Promise<{
       ? resolveBrandingAsset(omnyo.branding.icon, "omnyo.branding.icon")
       : undefined;
 
-  const files = [packageJsonPath, serverEntry];
+  const files = [rootDir, packageJsonPath, serverEntry];
 
   if (hostEntry) files.push(hostEntry);
   let compactIcon: Buffer | null = null;
