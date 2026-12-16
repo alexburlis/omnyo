@@ -2231,11 +2231,6 @@ html[data-window-vibrancy]
   display: none;
 }
 
-[data-sidebar="panel"][data-vaul-drawer-direction]
-  [data-testid="app-nav-rail"] {
-  --omnyo-rail-surface: transparent;
-}
-
 /* The drawer has no right edge: its hairline dissolves before the panel ends. */
 [data-sidebar="panel"][data-vaul-drawer-direction]
   [data-testid="sidebar-bottom-rail"] {

@@ -979,9 +979,9 @@ describe("App strip", () => {
 
       expect(
         Array.from(
-          rail().querySelectorAll("[data-rail-space-label]"),
-          (label) => label.textContent,
-        ),
+          rail().querySelectorAll("[data-rail-space]"),
+          (app) => app.textContent?.replace(/\d+$/, "") ?? "",
+        ).filter((name) => name !== ""),
       ).toEqual(
         isCompactViewport
           ? ["Chats", "Bots", "Team", "Work", "Canvas"]
@@ -1051,11 +1051,11 @@ describe("App strip", () => {
     expect(tablist.getAttribute("aria-orientation")).toBe("horizontal");
 
     railButton("Chats").focus();
-    fireEvent.keyDown(tablist, { key: "ArrowRight" });
+    fireEvent.keyDown(railButton("Chats"), { key: "ArrowRight" });
     expect(document.activeElement).toBe(railButton("Bots"));
-    fireEvent.keyDown(tablist, { key: "ArrowRight" });
+    fireEvent.keyDown(railButton("Bots"), { key: "ArrowRight" });
     expect(document.activeElement).toBe(railButton("Team"));
-    fireEvent.keyDown(tablist, { key: "ArrowLeft" });
+    fireEvent.keyDown(railButton("Team"), { key: "ArrowLeft" });
     expect(document.activeElement).toBe(railButton("Bots"));
 
     fireEvent.click(railButton("Team"));
@@ -1267,9 +1267,11 @@ describe("App strip", () => {
     );
     renderRail(THREAD_PATH);
     expect(
-      railButton("Team").querySelector("[data-rail-badge]")?.textContent,
+      railButton("Team").querySelector("[data-slot=nav-badge]")?.textContent,
     ).toBe("4");
-    expect(railButton("Docs").querySelector("[data-rail-badge]")).toBeNull();
+    expect(
+      railButton("Docs").querySelector("[data-slot=nav-badge]"),
+    ).toBeNull();
     expect(screen.queryByRole("button", { name: /^All projects/u })).toBeNull();
   });
 });
@@ -1445,9 +1447,11 @@ describe("Rail plugin lifecycle and folding", () => {
     );
     renderRail(THREAD_PATH);
 
-    const strip = screen.getByRole("navigation", {
-      name: "Primary navigation",
-    });
+    const strip = screen
+      .getByRole("navigation", { name: "Primary navigation" })
+      .querySelector<HTMLElement>("[data-slot=nav-strip]");
+
+    if (strip === null) throw new Error("Expected the app strip");
 
     for (const [element, width] of [
       [railButton("Chats"), 80],
@@ -1461,13 +1465,19 @@ describe("Rail plugin lifecycle and folding", () => {
     resizeStrip(strip, 120);
     expect(railLabels()).not.toContain("Docs");
     expect(railLabels()).not.toContain("Skills");
-    const toolsBadge = railButton("Tools").querySelector("[data-rail-badge]");
+
+    const toolsBadge = railButton("Tools").querySelector(
+      "[data-slot=nav-badge]",
+    );
+
     expect(toolsBadge?.classList.contains("bg-attention")).toBe(true);
     expect(toolsBadge?.textContent).toBe("");
 
     resizeStrip(strip, 300);
     expect(railLabels()).toEqual(railLabelsWith(["Docs", "Skills"]));
-    expect(railButton("Tools").querySelector("[data-rail-badge]")).toBeNull();
+    expect(
+      railButton("Tools").querySelector("[data-slot=nav-badge]"),
+    ).toBeNull();
   });
 });
 
@@ -1540,28 +1550,30 @@ it("scopes the Chats badge to the selected project and turns red when failures e
   try {
     renderRail("/");
     expect(
-      railButton("Chats").querySelector("[data-rail-badge]")?.textContent,
+      railButton("Chats").querySelector("[data-slot=nav-badge]")?.textContent,
     ).toBe("1");
     expect(
       railButton("Chats")
-        .querySelector("[data-rail-badge]")
+        .querySelector("[data-slot=nav-badge]")
         ?.getAttribute("data-tone"),
     ).toBe("failed");
 
     act(() => {
       expect(mocks.railJump?.(1)).toBe(true);
     });
-    expect(railButton("Chats").querySelector("[data-rail-badge]")).toBeNull();
+    expect(
+      railButton("Chats").querySelector("[data-slot=nav-badge]"),
+    ).toBeNull();
 
     act(() => {
       expect(mocks.railJump?.(0)).toBe(true);
     });
     expect(
-      railButton("Chats").querySelector("[data-rail-badge]")?.textContent,
+      railButton("Chats").querySelector("[data-slot=nav-badge]")?.textContent,
     ).toBe("1");
     expect(
       railButton("Chats")
-        .querySelector("[data-rail-badge]")
+        .querySelector("[data-slot=nav-badge]")
         ?.getAttribute("data-tone"),
     ).toBe("failed");
   } finally {
@@ -1667,7 +1679,7 @@ describe("Rail account card and hover outline", () => {
       account.compareDocumentPosition(machines) &
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
-    expect(within(foot).getByTestId("rail-machines-dot")).toBeDefined();
+    expect(machines.querySelector("[data-slot=nav-badge]")).not.toBeNull();
 
     fireEvent.click(account);
     const card = await screen.findByTestId("account-card");
@@ -1718,7 +1730,7 @@ describe("Rail account card and hover outline", () => {
     const { store } = renderRail(THREAD_PATH, { splitLayout: layout });
     const teamTile = railButton("Team");
     expect(teamTile.getAttribute("aria-label")).toBe("Team · open in pane 2");
-    expect(teamTile.getAttribute("data-rail-tile-state")).toBe("open");
+    expect(teamTile.hasAttribute("data-open-elsewhere")).toBe(true);
 
     fireEvent.pointerEnter(teamTile);
     expect(store.get(hoveredRailSpaceAtom)).toBe("team");

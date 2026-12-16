@@ -23,10 +23,10 @@ export function visibleRailToolCount({
   return Math.min(totalPinned, Math.max(0, Math.floor(free / slot)));
 }
 
-function naturalAppsWidth(apps: HTMLElement, tileWidth: number): number {
+function naturalAppsWidth(strip: HTMLElement, tileWidth: number): number {
   let width = 0;
 
-  for (const tile of apps.querySelectorAll<HTMLElement>("[data-rail-space]")) {
+  for (const tile of strip.querySelectorAll<HTMLElement>("[data-rail-space]")) {
     width += Math.max(tile.offsetWidth, tileWidth) + STRIP_GAP;
   }
 
@@ -35,13 +35,12 @@ function naturalAppsWidth(apps: HTMLElement, tileWidth: number): number {
 
 export function useRailToolFold({
   stripRef,
-  appsRef,
   launcherRef,
   appsKey,
   totalPinned,
 }: {
+  /** The strip that holds both the apps and the tools. */
   stripRef: RefObject<HTMLElement | null>;
-  appsRef: RefObject<HTMLElement | null>;
   launcherRef: RefObject<HTMLElement | null>;
   /** Changes when the apps shown, or the one that carries its name, change. */
   appsKey: string;
@@ -51,10 +50,9 @@ export function useRailToolFold({
 
   useLayoutEffect(() => {
     const strip = stripRef.current;
-    const apps = appsRef.current;
     const launcher = launcherRef.current;
 
-    if (strip === null || apps === null || launcher === null) {
+    if (strip === null || launcher === null) {
       setVisible(totalPinned);
 
       return;
@@ -75,7 +73,7 @@ export function useRailToolFold({
             strip.clientWidth -
             (Number.parseFloat(style.paddingLeft) || 0) -
             (Number.parseFloat(style.paddingRight) || 0),
-          appsWidth: naturalAppsWidth(apps, launcher.offsetWidth),
+          appsWidth: naturalAppsWidth(strip, launcher.offsetWidth),
           toolWidth: launcher.offsetWidth,
           totalPinned,
         }),
@@ -86,11 +84,11 @@ export function useRailToolFold({
     const observer = new ResizeObserver(measure);
     observer.observe(strip);
 
-    for (const tile of apps.querySelectorAll("[data-rail-space]"))
+    for (const tile of strip.querySelectorAll("[data-rail-space]"))
       observer.observe(tile);
 
     return () => observer.disconnect();
-  }, [appsKey, appsRef, launcherRef, stripRef, totalPinned]);
+  }, [appsKey, launcherRef, stripRef, totalPinned]);
 
   return Math.min(visible, totalPinned);
 }

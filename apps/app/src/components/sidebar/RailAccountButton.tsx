@@ -74,28 +74,36 @@ export function RailAccountButton({
                     {statusNote ? (
                       <span className="sr-only">{statusNote}</span>
                     ) : null}
-                    <span className="relative inline-flex size-[30px] items-center justify-center rounded-full ring-1 ring-[color-mix(in_oklab,var(--ink)_15%,transparent)]">
-                      <Avatar
+                    <span className="relative inline-flex">
+                      <span
                         className={cn(
-                          "size-[26px]",
-                          hasConnectionLoss && "grayscale",
+                          "inline-flex size-[30px] items-center justify-center rounded-full border border-[color-mix(in_oklab,var(--ink)_15%,transparent)]",
+                          dotTone !== null &&
+                            "[mask-image:radial-gradient(circle_at_calc(100%-3.5px)_calc(100%-3.5px),transparent_5px,black_5.5px)]",
                         )}
                       >
-                        <AvatarImage
-                          src={account.data.avatarUrl ?? undefined}
-                          alt=""
-                        />
-                        <AvatarFallback className="bg-state-active text-[9.5px] font-[650] text-foreground">
-                          {authorInitials(account.data.displayName)}
-                        </AvatarFallback>
-                      </Avatar>
+                        <Avatar
+                          className={cn(
+                            "size-[26px]",
+                            hasConnectionLoss && "grayscale",
+                          )}
+                        >
+                          <AvatarImage
+                            src={account.data.avatarUrl ?? undefined}
+                            alt=""
+                          />
+                          <AvatarFallback className="bg-state-active text-[9.5px] font-[650] text-foreground">
+                            {authorInitials(account.data.displayName)}
+                          </AvatarFallback>
+                        </Avatar>
+                      </span>
                       {dotTone !== null ? (
                         <span
                           aria-hidden="true"
                           data-testid="rail-account-dot"
                           data-tone={dotTone}
                           className={cn(
-                            "absolute right-0 bottom-0 size-[7px] rounded-full ring-2 ring-(--omnyo-rail-surface)",
+                            "absolute right-0 bottom-0 size-[7px] rounded-full",
                             dotTone === "connection-lost"
                               ? "bg-destructive"
                               : "bg-attention",

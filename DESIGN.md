@@ -376,10 +376,10 @@ icons, which need 3:1.
 The column reads from where you are, to what needs you, to who you are.
 
 - **Desktop, top to bottom:** window controls, the app strip, the project row, the list, the footer. There is no vertical rail.
-- **App strip** (`AppNavRail`): one row in a `--rail-track` with the open app raised as an icon-and-name pill; other apps show only their icon and a tooltip. Pinned tools follow and fold into Tools, which stays last, before any app name is cut.
+- **App strip** (`AppNavRail`, drawn with `NavStrip`): one row in a `--rail-track` with the open app raised as an icon-and-name pill; other apps show only their icon and a tooltip. An open tool gets a flat fill, so only one pill is ever raised. Pinned tools follow and fold into Tools, which stays last, before any app name is cut.
 - **Project row** (`SidebarListHeader`): the project switcher, Search and New chat. New chat is the only ink button in the column.
 - **Footer** (`SidebarFooterBar`): account, usage, updates when one waits, machines and Settings.
-- **Phone drawer:** the project name is the 21 px title with updates, the ⋯ menu and the account beside it. Search and a full-width New chat sit above a tab bar (`SidebarBottomBar`) that names every app at 11 px with 22 px icons, with Tools last.
+- **Phone drawer:** the project name is the 21 px title with updates, the ⋯ menu and the account beside it. Search and a full-width New chat sit above a tab bar (`SidebarBottomBar`) that names every app at 11 px with 22 px icons and raises the open one, with Tools last.
 - `Chats` is the primary all-threads workspace; `Bots` groups Automations, State Machines and Sentry behind one sidebar (`bots_list`) and app destination; installed plugins supply `Team`, `Work` and `Canvas`.
 - GitHub, Sentry and Workflows are the default pinned tools when available; Tools lets users search and pin remaining tools. A mark signals work waiting on the owner: an app or tool shows an amber count (red when an item failed), and a project shows an amber or red dot.
 - A folder dropped anywhere on the sidebar opens Add project, unless a reply box inside it takes the drop.
