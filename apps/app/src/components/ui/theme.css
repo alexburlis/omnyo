@@ -1829,10 +1829,23 @@ html[data-window-focused="false"] {
     --material-line: CanvasText;
   }
 
+  /* Adjusted text gets a Canvas box behind it, which hides HighlightText, so
+   * the row and its text opt out. Badges and key hints keep their own fill. */
   [data-highlighted],
   [aria-selected="true"] {
+    forced-color-adjust: none;
     background: Highlight;
     color: HighlightText;
+  }
+
+  :is([data-highlighted], [aria-selected="true"]) * {
+    color: HighlightText;
+  }
+
+  :is([data-highlighted], [aria-selected="true"])
+    :is([data-slot="nav-badge"], [data-slot="kbd"]) {
+    background: Canvas;
+    color: CanvasText;
   }
 
   [role="switch"][aria-checked="true"],

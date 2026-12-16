@@ -18,7 +18,7 @@ import {
 } from "@omnyo/shared-ui/context-menu";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { MENU_LABEL_TRUNCATE_CLASS } from "@omnyo/shared-ui/menu-styles";
-import { Pill } from "@omnyo/shared-ui/pill";
+import { Badge } from "@omnyo/shared-ui/badge";
 import {
   CONTROL_HOVER_TRANSITION,
   CONTROL_PRESS_FEEDBACK,
@@ -593,13 +593,13 @@ function MatrixGroupLabel({ group }: { group: ModelPickerMatrixGroup }) {
         {GroupIcon ? <GroupIcon className="size-4 shrink-0" /> : null}
         <span className="min-w-0 truncate">{group.label}</span>
         {group.newChat ? (
-          <Pill
+          <Badge
             variant="outline"
             size="sm"
-            className="shrink-0 font-normal text-subtle-foreground"
+            className="shrink-0 text-subtle-foreground"
           >
             New chat
-          </Pill>
+          </Badge>
         ) : null}
       </div>
     </div>

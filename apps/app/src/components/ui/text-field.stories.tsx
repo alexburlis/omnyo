@@ -87,7 +87,7 @@ export function Overview() {
       </Section>
       <Section
         title="States"
-        note="A field has no hover style. A read-only field looks like one at rest, but cannot be edited."
+        note="A field has no hover style. A read-only field has a filled background and a faint edge, so it does not invite typing. Its text stays dark, because people still read and copy it."
       >
         <Stage>
           <SpecimenGrid minWidth="12rem">

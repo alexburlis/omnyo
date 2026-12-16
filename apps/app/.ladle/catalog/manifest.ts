@@ -156,7 +156,7 @@ export const CATALOG: readonly CatalogEntry[] = [
     "Fields",
     "file-drop-zone",
     "File drop zone",
-    "Take one file, dropped or chosen.",
+    "Take one or more files, dropped or chosen.",
   ),
   component(
     "Fields",
@@ -215,9 +215,9 @@ export const CATALOG: readonly CatalogEntry[] = [
   component(
     "Rows and lists",
     "badge",
-    "Badge and pill",
+    "Badge",
     "Label something with a word.",
-    ["badge", "pill"],
+    ["badge"],
   ),
 
   component(

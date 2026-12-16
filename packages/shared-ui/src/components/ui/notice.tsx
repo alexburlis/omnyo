@@ -1,7 +1,7 @@
 import type { ComponentPropsWithoutRef, ReactNode } from "react";
 import { cn } from "../../lib/utils";
 import { Icon, type IconName } from "./icon";
-import type { StatusTone } from "./status-row";
+import { StatusDot, type StatusTone } from "./status-row";
 
 const NOTICE_FRAME_CLASS: Record<StatusTone, string> = {
   error: "border-destructive/25 bg-destructive/8",
@@ -27,12 +27,13 @@ const NOTICE_TITLE_CLASS: Record<StatusTone, string> = {
   neutral: "text-foreground",
 };
 
-const NOTICE_DEFAULT_ICON: Record<StatusTone, IconName> = {
+/** `active` and `pending` have no icon: they keep the dot a status row gives them. */
+const NOTICE_DEFAULT_ICON: Record<StatusTone, IconName | null> = {
   error: "AlertCircle",
   warning: "AlertTriangle",
   success: "CircleCheck",
-  active: "CircleCheck",
-  pending: "Info",
+  active: null,
+  pending: null,
   neutral: "Info",
 };
 
@@ -50,7 +51,7 @@ export type NoticeProps = Omit<
   footer?: ReactNode;
 };
 
-/** One-row status banner: tone icon, bold heading and message on one line, actions on the right. Actions float after the text, so they share its last line when it has room and drop to their own right-aligned row only when it does not. On touch, action buttons draw at 28 px with a 36 px hit area so they stay centered on the text line. `bare` drops the frame for a notice inside a surface that already has chrome. */
+/** One-row status banner: tone mark, bold heading and message on one line, actions on the right. Actions float after the text, so they share its last line when it has room and drop to their own right-aligned row only when it does not. On touch, action buttons draw at 28 px with a 36 px hit area so they stay centered on the text line. `bare` drops the frame for a notice inside a surface that already has chrome. */
 export function Notice({
   tone = "neutral",
   variant = "framed",
@@ -77,7 +78,7 @@ export function Notice({
       )}
       {...props}
     >
-      {iconName === null ? null : (
+      {iconName !== null ? (
         <Icon
           name={iconName}
           className={cn(
@@ -86,7 +87,11 @@ export function Notice({
           )}
           aria-hidden="true"
         />
-      )}
+      ) : icon === undefined ? (
+        <span className="flex h-5 w-3.5 shrink-0 items-center justify-center">
+          <StatusDot tone={tone} />
+        </span>
+      ) : null}
       <div
         className={cn(
           "flow-root min-w-0 flex-1",

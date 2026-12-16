@@ -95,7 +95,7 @@ export function Overview() {
       </Section>
       <Section
         title="States"
-        note="A text area has no hover style and is at least 60 px tall. On touch screens its text is 16 px instead of 14 px."
+        note="A text area has no hover style and is at least 60 px tall. On touch screens its text is 16 px instead of 14 px. A read-only one is filled like a read-only Text field."
       >
         <Stage>
           <SpecimenGrid minWidth="14rem">

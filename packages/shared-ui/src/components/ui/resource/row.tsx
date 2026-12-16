@@ -5,6 +5,7 @@ import {
   type ActionMenuSurface,
 } from "../action-menu-items";
 import { Button } from "../button";
+import { DelayedLoading } from "../delayed-loading";
 import { EmptyStatePanel } from "../empty-state";
 import { FOCUS_RING_CLASS } from "../focus-ring";
 import {
@@ -455,26 +456,30 @@ export function ResourceListState({
     );
 
   if (state === "loading") {
-    return frame(
-      <ResourceListPanel>
-        <span role="status" className="sr-only">
-          {message}
-        </span>
-        <div aria-hidden="true">
-          {Array.from({ length: loadingRows }, (_, index) => (
-            <div
-              key={index}
-              className="grid grid-cols-[1.5rem_minmax(0,1fr)] items-center gap-3 py-3"
-            >
-              <Skeleton className="size-6 rounded-sm" />
-              <div className="space-y-1.5">
-                <Skeleton className="h-3.5 w-36" />
-                <Skeleton className="h-3 w-56 max-w-full" />
-              </div>
+    return (
+      <DelayedLoading>
+        {frame(
+          <ResourceListPanel>
+            <span role="status" className="sr-only">
+              {message}
+            </span>
+            <div aria-hidden="true">
+              {Array.from({ length: loadingRows }, (_, index) => (
+                <div
+                  key={index}
+                  className="grid grid-cols-[1.5rem_minmax(0,1fr)] items-center gap-3 py-3"
+                >
+                  <Skeleton className="size-6 rounded-sm" />
+                  <div className="space-y-1.5">
+                    <Skeleton className="h-3.5 w-36" />
+                    <Skeleton className="h-3 w-56 max-w-full" />
+                  </div>
+                </div>
+              ))}
             </div>
-          ))}
-        </div>
-      </ResourceListPanel>,
+          </ResourceListPanel>,
+        )}
+      </DelayedLoading>
     );
   }
 

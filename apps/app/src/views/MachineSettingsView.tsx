@@ -15,7 +15,7 @@ import { Icon } from "@omnyo/shared-ui/icon";
 import { DelayedLoading } from "@omnyo/shared-ui/delayed-loading";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import { CONTROL_HOVER_TRANSITION } from "@omnyo/shared-ui/motion";
-import { Pill } from "@omnyo/shared-ui/pill";
+import { Badge } from "@omnyo/shared-ui/badge";
 import { ResourceOverflowMenu } from "@omnyo/shared-ui/resource-list";
 import { machineActions } from "@/components/machines/machine-actions";
 import { MachineLifecycleActions } from "@/components/machines/MachineLifecycleActions";
@@ -712,13 +712,13 @@ export function MachineSettingsView() {
                       to={getSettingsRoutePath("updates")}
                       className="shrink-0 rounded outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
                     >
-                      <Pill
+                      <Badge
                         variant="outline"
                         size="sm"
                         className="border-attention/50 bg-surface-attention text-warning-text transition-colors hover:border-attention hover:text-foreground"
                       >
                         {updateIssueCount} to fix
-                      </Pill>
+                      </Badge>
                     </Link>
                   ) : null}
                 </>

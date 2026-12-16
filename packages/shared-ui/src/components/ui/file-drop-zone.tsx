@@ -45,78 +45,324 @@ function matchesAccept(file: File, accept: string | undefined): boolean {
     });
 }
 
-export function FileDropZone({
-  accept,
-  maxBytes,
-  file,
-  onFileSelect,
-  onFileReject,
-  onClear,
-  disabled = false,
-  busy = false,
-  title = "Drop a file here",
-  hint,
-  className,
-}: {
+function countOf(count: number, noun: string): string {
+  return `${count} ${noun}${count === 1 ? "" : "s"}`;
+}
+
+/** Names up to three files, and counts the rest. */
+function listNames(files: readonly File[]): string {
+  const names = files.map((file) => file.name);
+
+  const shown =
+    names.length > 3
+      ? [...names.slice(0, 2), countOf(names.length - 2, "other")]
+      : names;
+
+  return shown.length === 1
+    ? (shown[0] ?? "")
+    : `${shown.slice(0, -1).join(", ")} and ${shown.at(-1)}`;
+}
+
+/**
+ * Splits dropped or chosen files into those to keep and one message that
+ * names what was left out and why.
+ */
+function checkFiles(
+  candidates: readonly File[],
+  {
+    accept,
+    maxBytes,
+    hint,
+    room,
+    maxFiles,
+  }: {
+    accept?: string;
+    maxBytes?: number;
+    hint?: string;
+    room: number;
+    maxFiles?: number;
+  },
+): { kept: File[]; message: string | undefined } {
+  const unsupported = candidates.filter((file) => !matchesAccept(file, accept));
+  const supported = candidates.filter((file) => matchesAccept(file, accept));
+
+  const tooLarge = supported.filter(
+    (file) => maxBytes !== undefined && file.size > maxBytes,
+  );
+
+  const fitting = supported.filter((file) => !tooLarge.includes(file));
+  const kept = fitting.slice(0, room);
+  const leftOut = fitting.length - kept.length;
+  const sentences: string[] = [];
+
+  if (unsupported.length > 0) {
+    sentences.push(
+      unsupported.length === 1
+        ? `${listNames(unsupported)} is not a supported file.`
+        : `${listNames(unsupported)} are not supported files.`,
+    );
+  }
+
+  const [onlyTooLarge] = tooLarge;
+
+  if (maxBytes !== undefined && onlyTooLarge !== undefined) {
+    sentences.push(
+      tooLarge.length === 1
+        ? `${onlyTooLarge.name} is ${formatFileSize(onlyTooLarge.size)}. Choose a file no larger than ${formatFileSize(maxBytes)}.`
+        : `${listNames(tooLarge)} are larger than ${formatFileSize(maxBytes)}.`,
+    );
+  }
+
+  if (leftOut > 0 && maxFiles !== undefined) {
+    sentences.push(
+      `You can add ${countOf(maxFiles, "file")} at most, so ${leftOut} ${leftOut === 1 ? "was" : "were"} left out.`,
+    );
+
+    if (kept.length === 0) sentences.push("Remove a file to add another.");
+  }
+
+  // INVARIANT: The hint is last, because hints do not end with a period.
+  if (unsupported.length > 0 && hint !== undefined) sentences.push(hint);
+
+  return {
+    kept,
+    message: sentences.length === 0 ? undefined : sentences.join(" "),
+  };
+}
+
+/** Keeps a row's identity when another one goes, also for two equal files. */
+function rowKeys(files: readonly ChosenFile[]): string[] {
+  const seen = new Map<string, number>();
+
+  return files.map(({ name, size }) => {
+    const id = `${size}:${name}`;
+    const copy = seen.get(id) ?? 0;
+    seen.set(id, copy + 1);
+
+    return `${copy}:${id}`;
+  });
+}
+
+type PendingFocus =
+  | { after: "choose" }
+  | { after: "remove"; index: number; count: number };
+
+interface FileDropZoneSharedProps {
+  /** Extensions, types or groups such as `image/*`, separated by commas. */
   accept?: string;
   maxBytes?: number;
-  file: ChosenFile | null;
-  onFileSelect: (file: File) => void;
+  /** Called once per drop or choice, after the files that pass are selected. */
   onFileReject?: (message: string) => void;
-  onClear?: () => void;
   disabled?: boolean;
   busy?: boolean;
   title?: string;
   hint?: string;
   className?: string;
+}
+
+interface SingleFileDropZoneProps extends FileDropZoneSharedProps {
+  multiple?: false;
+  file: ChosenFile | null;
+  onFileSelect: (file: File) => void;
+  onClear?: () => void;
+  files?: never;
+  onFilesSelect?: never;
+  onRemove?: never;
+  maxFiles?: never;
+}
+
+interface MultipleFileDropZoneProps extends FileDropZoneSharedProps {
+  multiple: true;
+  files: readonly ChosenFile[];
+  onFilesSelect: (files: File[]) => void;
+  onRemove: (index: number) => void;
+  maxFiles?: number;
+  file?: never;
+  onFileSelect?: never;
+  onClear?: never;
+}
+
+export type FileDropZoneProps =
+  | SingleFileDropZoneProps
+  | MultipleFileDropZoneProps;
+
+function ChosenFileRow({
+  file,
+  busy,
+  onRemove,
+  removeRef,
+  className,
+}: {
+  file: ChosenFile;
+  busy: boolean;
+  onRemove?: (focused: boolean) => void;
+  removeRef?: (button: HTMLButtonElement | null) => void;
+  className?: string;
 }) {
+  return (
+    <div
+      className={cn(
+        "flex min-w-0 items-center gap-3 rounded-lg border border-border bg-surface-raised px-3 py-2.5 shadow-control",
+        className,
+      )}
+    >
+      <span className="grid size-8 shrink-0 place-items-center rounded-md bg-state-hover text-muted-foreground">
+        <Icon
+          name={busy ? "Spinner" : "FileText"}
+          aria-hidden="true"
+          className={cn("size-4", busy && "animate-spin")}
+        />
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-sm font-medium text-foreground">
+          {file.name}
+        </span>
+        <span className="block text-xs text-subtle-foreground">
+          {busy ? "Checking…" : formatFileSize(file.size)}
+        </span>
+      </span>
+      {onRemove === undefined ? null : (
+        <Button
+          ref={removeRef}
+          type="button"
+          variant="ghost"
+          size="icon-xs"
+          disabled={busy}
+          aria-label={`Remove ${file.name}`}
+          onClick={(event) =>
+            onRemove(document.activeElement === event.currentTarget)
+          }
+          className="text-muted-foreground"
+        >
+          <Icon name="X" aria-hidden="true" />
+        </Button>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Takes one file, or several with `multiple`. In single mode a chosen file
+ * replaces the zone; in multiple mode the zone stays and the files are listed
+ * under it.
+ */
+export function FileDropZone(props: FileDropZoneProps) {
+  const {
+    accept,
+    maxBytes,
+    onFileReject,
+    disabled = false,
+    busy = false,
+    hint,
+    className,
+  } = props;
+
   const inputId = useId();
   const hintId = useId();
   const inputRef = useRef<HTMLInputElement>(null);
-  const focusAfterClear = useRef(false);
+  const removeButtons = useRef<(HTMLButtonElement | null)[]>([]);
+
+  const pendingFocus = useRef<PendingFocus | null>(null);
   const dragDepth = useRef(0);
   const [dragging, setDragging] = useState(false);
+
+  const chosen: readonly ChosenFile[] = props.multiple
+    ? props.files
+    : props.file === null
+      ? []
+      : [props.file];
+
+  const maxFiles = props.multiple ? props.maxFiles : undefined;
+
+  const fullTitle =
+    maxFiles !== undefined && chosen.length >= maxFiles
+      ? `${chosen.length} of ${countOf(maxFiles, "file")} added`
+      : undefined;
+
+  const full = fullTitle !== undefined;
   const inactive = disabled || busy;
 
-  /** Remove goes away with the file, so the empty zone takes the focus it had. */
+  const title =
+    props.title ?? (props.multiple ? "Drop files here" : "Drop a file here");
+
+  /**
+   * A removed row takes its Remove button with it, and a single chosen file
+   * takes the zone with it, so focus moves on instead of falling to the page.
+   */
   useLayoutEffect(() => {
-    if (file !== null || !focusAfterClear.current) return;
-    focusAfterClear.current = false;
-    inputRef.current?.focus();
-  }, [file]);
+    const pending = pendingFocus.current;
 
-  const take = (candidate: File | undefined) => {
-    if (candidate === undefined) return;
+    if (pending === null || busy) return;
 
-    if (!matchesAccept(candidate, accept)) {
-      onFileReject?.(
-        [`${candidate.name} is not a supported file.`, hint]
-          .filter((part) => part !== undefined)
-          .join(" "),
-      );
+    if (pending.after === "choose") {
+      pendingFocus.current = null;
+
+      if (document.activeElement === document.body) {
+        removeButtons.current[0]?.focus();
+      }
 
       return;
     }
 
-    if (maxBytes !== undefined && candidate.size > maxBytes) {
-      onFileReject?.(
-        `${candidate.name} is ${formatFileSize(candidate.size)}. Choose a file no larger than ${formatFileSize(maxBytes)}.`,
-      );
+    if (chosen.length >= pending.count) return;
+    pendingFocus.current = null;
+    const buttons = removeButtons.current.slice(0, chosen.length);
+    const next = buttons[Math.min(pending.index, buttons.length - 1)];
+    (next ?? inputRef.current)?.focus();
+  }, [busy, chosen.length]);
+
+  const removeAt = (index: number, focused: boolean) => {
+    pendingFocus.current = focused
+      ? { after: "remove", index, count: chosen.length }
+      : null;
+
+    if (props.multiple) props.onRemove(index);
+    else props.onClear?.();
+  };
+
+  const take = (candidates: readonly File[]) => {
+    if (candidates.length === 0) return;
+
+    if (!props.multiple && candidates.length > 1) {
+      onFileReject?.(`Choose one file. You dropped ${candidates.length}.`);
 
       return;
     }
 
-    onFileSelect(candidate);
+    const { kept, message } = checkFiles(candidates, {
+      accept,
+      maxBytes,
+      hint,
+      maxFiles,
+      room:
+        maxFiles === undefined
+          ? candidates.length
+          : Math.max(0, maxFiles - chosen.length),
+    });
+
+    if (props.multiple) {
+      if (kept.length > 0) props.onFilesSelect(kept);
+    } else if (kept[0] !== undefined) {
+      if (document.activeElement === inputRef.current) {
+        pendingFocus.current = { after: "choose" };
+      }
+
+      props.onFileSelect(kept[0]);
+    }
+
+    if (message !== undefined) onFileReject?.(message);
   };
 
   const onChange = (event: ChangeEvent<HTMLInputElement>) => {
-    take(event.currentTarget.files?.[0]);
+    take(Array.from(event.currentTarget.files ?? []));
     event.currentTarget.value = "";
   };
 
   const onDragEnter = (event: DragEvent<HTMLElement>) => {
     if (inactive || !event.dataTransfer.types.includes("Files")) return;
     event.preventDefault();
+
+    if (full) return;
     dragDepth.current += 1;
     setDragging(true);
   };
@@ -138,54 +384,28 @@ export function FileDropZone({
     event.preventDefault();
     dragDepth.current = 0;
     setDragging(false);
-    take(event.dataTransfer.files[0]);
+    take(Array.from(event.dataTransfer.files));
   };
 
-  if (file !== null) {
+  if (!props.multiple && props.file !== null) {
     return (
-      <div
-        className={cn(
-          "flex min-w-0 items-center gap-3 rounded-lg border border-border bg-surface-raised px-3 py-2.5 shadow-control",
-          className,
-        )}
-      >
-        <span className="grid size-8 shrink-0 place-items-center rounded-md bg-state-hover text-muted-foreground">
-          <Icon
-            name={busy ? "Spinner" : "FileText"}
-            aria-hidden="true"
-            className={cn("size-4", busy && "animate-spin")}
-          />
-        </span>
-        <span className="min-w-0 flex-1">
-          <span className="block truncate text-sm font-medium text-foreground">
-            {file.name}
-          </span>
-          <span className="block text-xs text-subtle-foreground">
-            {busy ? "Checking…" : formatFileSize(file.size)}
-          </span>
-        </span>
-        {onClear === undefined ? null : (
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-xs"
-            disabled={busy}
-            aria-label={`Remove ${file.name}`}
-            onClick={(event) => {
-              focusAfterClear.current =
-                document.activeElement === event.currentTarget;
-              onClear();
-            }}
-            className="text-muted-foreground"
-          >
-            <Icon name="X" aria-hidden="true" />
-          </Button>
-        )}
-      </div>
+      <ChosenFileRow
+        file={props.file}
+        busy={busy}
+        onRemove={
+          props.onClear === undefined
+            ? undefined
+            : (focused) => removeAt(0, focused)
+        }
+        removeRef={(button) => {
+          removeButtons.current[0] = button;
+        }}
+        className={className}
+      />
     );
   }
 
-  return (
+  const zone = (
     <label
       htmlFor={inputId}
       onDragEnter={onDragEnter}
@@ -193,11 +413,12 @@ export function FileDropZone({
       onDragLeave={onDragLeave}
       onDrop={onDrop}
       data-dragging={dragging ? "true" : undefined}
+      data-full={full ? "true" : undefined}
       className={cn(
-        "group/drop flex min-w-0 cursor-pointer flex-col items-center justify-center gap-2 rounded-lg border-[1.5px] border-dashed border-border bg-surface-raised px-4 py-6 text-center hover:border-input hover:bg-state-hover has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-ring/80 data-[dragging=true]:border-foreground/50 data-[dragging=true]:bg-state-active",
+        "group/drop flex min-w-0 cursor-pointer flex-col items-center justify-center gap-2 rounded-lg border-[1.5px] border-dashed border-border bg-surface-raised px-4 py-6 text-center hover:border-input hover:bg-state-hover has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-ring/80 data-[dragging=true]:border-foreground/50 data-[dragging=true]:bg-state-active data-[full=true]:cursor-default data-[full=true]:hover:border-border data-[full=true]:hover:bg-surface-raised",
         CONTROL_HOVER_TRANSITION,
         inactive && "pointer-events-none opacity-50",
-        className,
+        props.multiple ? "flex-1" : className,
       )}
     >
       <input
@@ -205,8 +426,15 @@ export function FileDropZone({
         id={inputId}
         type="file"
         accept={accept}
+        multiple={props.multiple}
         disabled={inactive}
+        aria-disabled={full || undefined}
         aria-describedby={hint === undefined ? undefined : hintId}
+        onClick={(event) => {
+          // INVARIANT: A full zone keeps its input focusable, because disabling
+
+          if (full) event.preventDefault();
+        }}
         onChange={onChange}
         className="sr-only"
       />
@@ -214,13 +442,24 @@ export function FileDropZone({
         <Icon name="Download" aria-hidden="true" className="size-4" />
       </span>
       <span className="text-sm font-medium text-foreground">
-        {dragging ? "Release to add the file" : title}
+        {fullTitle ??
+          (dragging
+            ? props.multiple
+              ? "Release to add the files"
+              : "Release to add the file"
+            : title)}
       </span>
       <span className="text-xs text-muted-foreground">
-        or{" "}
-        <span className="font-medium text-foreground underline decoration-border underline-offset-2 group-hover/drop:decoration-foreground">
-          choose a file
-        </span>
+        {full ? (
+          "Remove a file to add another."
+        ) : (
+          <>
+            or{" "}
+            <span className="font-medium text-foreground underline decoration-border underline-offset-2 group-hover/drop:decoration-foreground">
+              {props.multiple ? "choose files" : "choose a file"}
+            </span>
+          </>
+        )}
       </span>
       {hint === undefined ? null : (
         <span id={hintId} className="text-xs text-subtle-foreground">
@@ -228,5 +467,31 @@ export function FileDropZone({
         </span>
       )}
     </label>
+  );
+
+  if (!props.multiple) return zone;
+
+  const keys = rowKeys(chosen);
+
+  return (
+    <div className={cn("flex min-w-0 flex-col gap-2", className)}>
+      {zone}
+      {chosen.length === 0 ? null : (
+        <ul aria-label="Chosen files" className="flex min-w-0 flex-col gap-2">
+          {chosen.map((file, index) => (
+            <li key={keys[index]}>
+              <ChosenFileRow
+                file={file}
+                busy={busy}
+                onRemove={(focused) => removeAt(index, focused)}
+                removeRef={(button) => {
+                  removeButtons.current[index] = button;
+                }}
+              />
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
   );
 }

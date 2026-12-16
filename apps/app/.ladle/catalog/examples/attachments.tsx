@@ -111,9 +111,11 @@ export function AttachmentsExample(props: {
         </div>
       </Card>
       <FileDropZone
-        file={null}
-        onFileSelect={(file) => add([file])}
-        title="Drop a log or screenshot here"
+        multiple
+        files={[]}
+        onFilesSelect={add}
+        onRemove={remove}
+        title="Drop logs or screenshots here"
       />
     </div>
   );

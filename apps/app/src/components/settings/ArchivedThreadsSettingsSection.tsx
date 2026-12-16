@@ -13,7 +13,7 @@ import { EmptyStateBlock, EmptyStatePanel } from "@omnyo/shared-ui/empty-state";
 import { Skeleton } from "@omnyo/shared-ui/skeleton";
 import { Icon, type IconName } from "@omnyo/shared-ui/icon";
 import { Notice } from "@omnyo/shared-ui/notice";
-import { Pill } from "@omnyo/shared-ui/pill";
+import { Badge } from "@omnyo/shared-ui/badge";
 import { SearchField } from "@omnyo/shared-ui/search-field";
 import { COARSE_POINTER_INPUT_HEIGHT_CLASS } from "@omnyo/shared-ui/coarse-pointer-sizing";
 import { cn } from "@omnyo/shared-ui/lib/utils";
@@ -364,8 +364,8 @@ export function ArchivedThreadsSettingsSection() {
                         <span className="flex min-w-0 items-center gap-2 text-sm">
                           <ThreadTitle title={getThreadDisplayTitle(thread)} />
                           {thread.parentThreadId !== null ? (
-                            <Pill variant="outline" className="shrink-0">
-                              <span className="inline-flex items-center gap-1 align-middle">
+                            <Badge variant="outline" className="shrink-0">
+                              <span className="flex items-center gap-1">
                                 <Icon
                                   name="ChildThread"
                                   className="size-3"
@@ -373,7 +373,7 @@ export function ArchivedThreadsSettingsSection() {
                                 />
                                 {CHILD_THREAD_NOUN}
                               </span>
-                            </Pill>
+                            </Badge>
                           ) : null}
                         </span>
                         {thread.archivedAt !== null ? (

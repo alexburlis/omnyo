@@ -58,6 +58,19 @@ full list; main and manual runs always run the full list. Use
   it with the registry items' packages. A shared-ui component a plugin needs
   becomes a registry item in `packages/plugin-registry/registry.json`.
   Plugin-only logic moves into the plugin.
+- **Host modules declared for the copy.** The `native-context-menu` and
+  `native-presentation-context` flavors re-export
+  `@omnyo/shared-ui/native-context-menu` and
+  `@omnyo/shared-ui/native-presentation-context`, which the plugin build
+  replaces with the running app's modules. `@omnyo/shared-ui` is not
+  published, so `build-registry.mjs` adds a `<name>.runtime.d.ts` file to each
+  of these items: a `declare module` generated from the shared-ui source, which
+  the flavor references on its first line. `--check` fails when that source
+  changes and the registry is not regenerated, and
+  `packages/plugin-registry/src/__tests__/typecheck-outside-repo.test.ts`
+  type-checks every item in a directory where `@omnyo/shared-ui` cannot be
+  found. Keep one copy of the registry components per TypeScript program,
+  because two copies would declare the same module twice.
 - **Its own test config.** `vitest.config.ts` uses `defineConfig` from
   `vitest/config` with `resolve: { tsconfigPaths: true }`, not
   `vitest.shared.ts`, which a copy does not have. Vite maps `@/` only in

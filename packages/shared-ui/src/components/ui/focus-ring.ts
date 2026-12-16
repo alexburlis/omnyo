@@ -10,3 +10,7 @@ export const FIELD_FOCUS_RING_CLASS =
 /** Follows `aria-invalid`, so a field turns red when it says it is wrong. */
 export const FIELD_INVALID_CLASS =
   "aria-invalid:border-destructive aria-invalid:focus-visible:border-destructive aria-invalid:focus-visible:outline-destructive/35";
+
+/** Follows the `readonly` attribute. `:read-only` also matches a disabled field and a file field. */
+export const FIELD_READ_ONLY_CLASS =
+  "[&[readonly]]:border-border-hairline [&[readonly]]:bg-surface-recessed";

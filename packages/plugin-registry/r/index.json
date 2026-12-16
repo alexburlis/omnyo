@@ -246,10 +246,6 @@
       "type": "registry:ui"
     },
     {
-      "name": "pill",
-      "type": "registry:ui"
-    },
-    {
       "name": "plugin-icon",
       "type": "registry:ui"
     },

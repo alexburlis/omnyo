@@ -361,7 +361,7 @@ export function Overview() {
       </Section>
       <Section
         title="Loading, empty and error"
-        note="Use ResourceListState in the place of the list. Error shows Retry only when you pass onRetry. Wrap the loading state in DelayedLoading, so a quick load does not flash."
+        note="Use ResourceListState in the place of the list. Error shows Retry only when you pass onRetry. Loading appears after 200 ms, so a quick load does not flash."
       >
         <Stage className="flex flex-col gap-4">
           <Specimen label="loading">

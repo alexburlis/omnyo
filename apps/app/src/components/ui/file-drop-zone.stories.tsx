@@ -13,6 +13,8 @@ import {
 } from "../../../.ladle/catalog/catalog-page";
 import { FileDropZoneExample } from "../../../.ladle/catalog/examples/file-drop-zone";
 import fileDropZoneSource from "../../../.ladle/catalog/examples/file-drop-zone.tsx?raw";
+import { FileDropZoneMultipleExample } from "../../../.ladle/catalog/examples/file-drop-zone-multiple";
+import fileDropZoneMultipleSource from "../../../.ladle/catalog/examples/file-drop-zone-multiple.tsx?raw";
 
 export default { title: "components/File drop zone" };
 
@@ -57,6 +59,45 @@ function Zone({
   );
 }
 
+const SCREENSHOTS: ChosenFile[] = [
+  { name: "crash-report.log", size: 48_210 },
+  { name: "settings-window.png", size: 1_284_096 },
+  { name: "sidebar-overlap.png", size: 902_144 },
+];
+
+function ManyZone({
+  initial = [],
+  busy,
+}: {
+  initial?: ChosenFile[];
+  busy?: boolean;
+}) {
+  const [files, setFiles] = useState(initial);
+
+  return (
+    <FileDropZone
+      multiple
+      accept=".log,.txt,image/*"
+      maxBytes={5 * 1024 * 1024}
+      maxFiles={3}
+      files={files}
+      busy={busy}
+      title="Drop logs or screenshots here"
+      hint="Up to 5 MB each and 3 in all"
+      className="w-full"
+      onFilesSelect={(added) =>
+        setFiles((current) => [
+          ...current,
+          ...added.map(({ name, size }) => ({ name, size })),
+        ])
+      }
+      onRemove={(index) =>
+        setFiles((current) => current.filter((_, at) => at !== index))
+      }
+    />
+  );
+}
+
 /**
  * Whether a file is being dragged over the zone is internal state. This sends
  * the zone the same `dragenter` event the browser sends, so the zone enters it
@@ -91,6 +132,7 @@ export function Overview() {
       <Guide
         use={[
           "One file that is dropped or chosen, such as a workflow or an icon.",
+          "Several files for a form, such as logs and screenshots for a bug report: pass multiple.",
           "A file you can check by its extension and size before using it.",
         ]}
         avoid={[
@@ -103,6 +145,13 @@ export function Overview() {
         note="The zone checks the file and tells you through onFileReject. It draws no error itself, so show the message under it. Drop a file, or choose one, to try it."
       >
         <FileDropZoneExample />
+      </Example>
+      <Example
+        title="Several files"
+        source={fileDropZoneMultipleSource}
+        note="With multiple, the zone stays so more files can be added, and the chosen files are listed under it. Files that pass are kept; onFileReject gets one message for the rest. Once maxFiles are chosen, the zone says so and takes no more."
+      >
+        <FileDropZoneMultipleExample />
       </Example>
       <Section
         title="States"
@@ -137,12 +186,21 @@ export function Overview() {
             <Specimen label="Checking the file">
               <Zone initial={WORKFLOW} busy />
             </Specimen>
+            <Specimen label="Several files chosen">
+              <ManyZone initial={SCREENSHOTS.slice(0, 2)} />
+            </Specimen>
+            <Specimen label="Several files, list full">
+              <ManyZone initial={SCREENSHOTS} />
+            </Specimen>
+            <Specimen label="Checking several files">
+              <ManyZone initial={SCREENSHOTS.slice(0, 2)} busy />
+            </Specimen>
           </SpecimenGrid>
         </Stage>
       </Section>
       <Section
         title="What it checks"
-        note="Each check refuses the file and calls onFileReject with a sentence. The file is not chosen."
+        note="Each check refuses the file and calls onFileReject with a sentence. The file is not chosen. With multiple, the files that pass are still chosen, and one message names the rest and why."
       >
         <Facts
           columns={["Prop", "What it does"]}
@@ -158,6 +216,14 @@ export function Overview() {
             [
               "hint",
               "A small line in the zone, read aloud with it. Say what is allowed. It is also added to the message for a file of the wrong type.",
+            ],
+            [
+              "multiple",
+              "Without it, several files dropped at once are all refused with “Choose one file. You dropped 3.”",
+            ],
+            [
+              "maxFiles",
+              "With multiple, keeps the files that fit and says how many were left out. A full list stops taking files until one is removed.",
             ],
           ]}
         />
@@ -190,10 +256,16 @@ export function Overview() {
           rows={[
             [
               "Tab",
-              "Moves to the zone. Once a file is chosen, the zone is replaced by the file and its Remove button.",
+              "Moves to the zone. Once a file is chosen, the zone is replaced by the file and its Remove button. With multiple, the zone stays and Tab then moves through each file's Remove.",
             ],
-            ["Return or Space on the zone", "Opens the file chooser."],
-            ["Return or Space on Remove", "Removes the file."],
+            [
+              "Return or Space on the zone",
+              "Opens the file chooser, unless the list is full. After one file is chosen, focus moves to its Remove button.",
+            ],
+            [
+              "Return or Space on Remove",
+              "Removes the file. Focus moves to the next file's Remove, else the previous one, else the zone.",
+            ],
           ]}
         />
       </Section>

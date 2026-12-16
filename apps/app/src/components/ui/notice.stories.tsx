@@ -72,7 +72,7 @@ export function Overview() {
       </Example>
       <Section
         title="Tones"
-        note="Pick the tone for how much the person needs to act. The icon follows the tone unless you pass one."
+        note="Pick the tone for how much the person needs to act. The icon follows the tone unless you pass one. Active and pending show the dot they have in a status row, so running and waiting never look finished."
       >
         <Stage className="flex flex-col gap-4">
           <Specimen label="error: something failed, or cannot continue">
@@ -117,17 +117,30 @@ export function Overview() {
               }
             />
           </Specimen>
+          <Specimen label="active: something is running now">
+            <Notice
+              tone="active"
+              heading="Moving the server"
+              className="w-full"
+            >
+              Chats stay open. This machine takes over in about a minute.
+            </Notice>
+          </Specimen>
+          <Specimen label="pending: something is waiting to start">
+            <Notice
+              tone="pending"
+              heading="Waiting for Studio Mac"
+              className="w-full"
+            >
+              The update installs when the machine is back online.
+            </Notice>
+          </Specimen>
           <Specimen label="neutral: plain information">
             <Notice tone="neutral" heading="Saved to" className="w-full">
               <code className="font-mono">~/.omnyo/exports/chat-1042.md</code>
             </Notice>
           </Specimen>
         </Stage>
-        <p className="max-w-2xl text-sm text-muted-foreground">
-          The tones <code className="font-mono">active</code> and{" "}
-          <code className="font-mono">pending</code> exist for status rows. A
-          notice draws them the same as success and neutral, so use those two.
-        </p>
       </Section>
       <Section
         title="Parts"
