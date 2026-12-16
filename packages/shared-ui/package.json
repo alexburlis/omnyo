@@ -219,11 +219,6 @@
       "types": "./src/components/ui/load-error.tsx",
       "default": "./src/components/ui/load-error.tsx"
     },
-    "./pill": {
-      "source": "./src/components/ui/pill.tsx",
-      "types": "./src/components/ui/pill.tsx",
-      "default": "./src/components/ui/pill.tsx"
-    },
     "./popover": {
       "source": "./src/components/ui/popover.tsx",
       "types": "./src/components/ui/popover.tsx",

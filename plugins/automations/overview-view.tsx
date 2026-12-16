@@ -18,7 +18,6 @@ import {
   automationIconName,
 } from "./detail-view.js";
 import { Icon } from "@/components/ui/icon";
-import { DelayedLoading } from "@/components/ui/delayed-loading";
 import {
   ResourcePagination,
   useResourcePagination,
@@ -820,11 +819,7 @@ export function AutomationOverviewView({
       />
     );
   } else if (entries === null) {
-    body = (
-      <DelayedLoading>
-        <ResourceListState state="loading" message="Loading automations" />
-      </DelayedLoading>
-    );
+    body = <ResourceListState state="loading" message="Loading automations" />;
   } else if (entries.length === 0) {
     body = (
       <ResourceListState state="empty" message="No automations installed." />

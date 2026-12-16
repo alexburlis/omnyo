@@ -479,7 +479,7 @@ function ThreadShelvedBadge({ threadId }: { threadId: string }) {
   return (
     <Badge
       variant="outline"
-      className="shrink-0 text-2xs font-normal text-muted-foreground"
+      className="shrink-0 text-2xs text-muted-foreground"
     >
       Shelved
     </Badge>
