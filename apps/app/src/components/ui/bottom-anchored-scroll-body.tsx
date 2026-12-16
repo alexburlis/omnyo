@@ -51,6 +51,10 @@ export type BottomAnchorActionsContextValue = Omit<
   "isAtBottom"
 >;
 
+type LiveBottomAnchorActions = BottomAnchorActionsContextValue & {
+  getIsAtBottom: () => boolean;
+};
+
 interface BottomAnchoredScrollBodyProps {
   children: ReactNode;
   footer: ReactNode;
@@ -135,18 +139,28 @@ export const BottomAnchorContext =
   createContext<BottomAnchorContextValue | null>(null);
 
 export const BottomAnchorActionsContext =
-  createContext<BottomAnchorActionsContextValue | null>(null);
+  createContext<LiveBottomAnchorActions | null>(null);
 
 export function useBottomAnchoredScroll(): BottomAnchorContextValue | null {
   return useContext(BottomAnchorContext);
 }
 
-export function useBottomAnchoredScrollActions(): BottomAnchorActionsContextValue | null {
+export function useBottomAnchoredScrollActions():
+  | LiveBottomAnchorActions
+  | BottomAnchorContextValue
+  | null {
   const actions = useContext(BottomAnchorActionsContext);
 
   if (actions !== null) return actions;
 
   return use(BottomAnchorContext);
+}
+
+/** Read inside an event or layout effect without subscribing the row list to every edge change. */
+export function readIsAtBottom(
+  anchor: LiveBottomAnchorActions | BottomAnchorContextValue,
+): boolean {
+  return "getIsAtBottom" in anchor ? anchor.getIsAtBottom() : anchor.isAtBottom;
 }
 
 function maxScrollOffset(scrollArea: HTMLElement): number {
@@ -1275,8 +1289,9 @@ export function BottomAnchoredScrollBody({
     };
   }, [syncScrollMetrics]);
 
-  const bottomAnchorActionsValue = useMemo<BottomAnchorActionsContextValue>(
+  const bottomAnchorActionsValue = useMemo<LiveBottomAnchorActions>(
     () => ({
+      getIsAtBottom: () => isAtBottomRef.current,
       getScrollElement,
       initialRestoreRowId,
       scrollToBottom,

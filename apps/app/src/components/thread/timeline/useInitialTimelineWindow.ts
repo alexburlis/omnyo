@@ -6,7 +6,10 @@ import {
   useState,
   type RefObject,
 } from "react";
-import { useBottomAnchoredScroll } from "@/components/ui/bottom-anchored-scroll-body";
+import {
+  readIsAtBottom,
+  useBottomAnchoredScrollActions,
+} from "@/components/ui/bottom-anchored-scroll-body";
 
 export const INITIAL_TIMELINE_ROWS = 6;
 
@@ -23,7 +26,7 @@ export function useInitialTimelineWindow({
   count: number;
   enabled: boolean;
 }) {
-  const anchor = useBottomAnchoredScroll();
+  const anchor = useBottomAnchoredScrollActions();
 
   const [windowState, setWindowState] = useState({
     count,
@@ -72,7 +75,7 @@ export function useInitialTimelineWindow({
         "[data-timeline-row-id]",
       );
 
-      if (element && current && !current.isAtBottom)
+      if (element && current && !readIsAtBottom(current))
         current.holdContentPosition({ edge: "top", element, update });
       else update();
     },
@@ -88,7 +91,12 @@ export function useInitialTimelineWindow({
   }, [anchor, reveal, start]);
 
   useLayoutEffect(() => {
-    if (enabled && anchor && !anchor.initialRestoreRowId && anchor.isAtBottom)
+    if (
+      enabled &&
+      anchor &&
+      !anchor.initialRestoreRowId &&
+      readIsAtBottom(anchor)
+    )
       anchor.scrollToBottom();
   }, [anchor, enabled, start]);
 

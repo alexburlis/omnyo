@@ -1,3 +1,4 @@
+import { isPluginRuntimeLive } from "@/lib/plugin-runtime-status";
 import type { ReactNode } from "react";
 import { PERSONAL_PROJECT_ID } from "@omnyo/domain";
 import { pluginCliCall } from "@omnyo/domain/plugin-cli";
@@ -515,10 +516,7 @@ export function PluginIncludes({
 
   if (!plugin.enabled || items.length === 0) return null;
 
-  const live =
-    plugin.status === "running" ||
-    plugin.status === "degraded" ||
-    plugin.status === "needs-configuration";
+  const live = isPluginRuntimeLive(plugin.status);
 
   const liveCapabilitiesNote =
     "This plugin isn't running, so its commands, settings, agent tools, app surfaces, and thread integrations can't be listed.";

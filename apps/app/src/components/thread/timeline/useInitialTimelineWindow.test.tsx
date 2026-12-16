@@ -9,10 +9,14 @@ import {
 import { useLayoutEffect, useRef } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
+  BottomAnchorActionsContext,
   BottomAnchorContext,
   type BottomAnchorContextValue,
 } from "@/components/ui/bottom-anchored-scroll-body";
-import { useInitialTimelineWindow } from "./useInitialTimelineWindow";
+import {
+  LOCAL_TIMELINE_HISTORY_READY,
+  useInitialTimelineWindow,
+} from "./useInitialTimelineWindow";
 
 let frames: FrameRequestCallback[];
 
@@ -33,9 +37,11 @@ function Body({ id }: { id: number }) {
 function Timeline({
   count = 40,
   targeted = false,
+  onCommit,
 }: {
   count?: number;
   targeted?: boolean;
+  onCommit?: () => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
 
@@ -43,6 +49,10 @@ function Timeline({
     listRef: ref,
     count,
     enabled: !targeted,
+  });
+
+  useLayoutEffect(() => {
+    onCommit?.();
   });
 
   return (
@@ -202,4 +212,39 @@ it("reanchors the newest row after deferred prepends", () => {
   act(() => vi.advanceTimersByTime(16));
   expect(anchor.scrollToBottom).toHaveBeenCalled();
   expect(screen.getByText("Message 39")).toBeTruthy();
+});
+
+it("reads the live scroll edge for a prepend without rerendering the list on edge changes", () => {
+  const renders = vi.fn();
+  const ready = vi.fn();
+  const actions = { ...anchor, getIsAtBottom: () => anchor.isAtBottom };
+  const rows = <Timeline onCommit={renders} />;
+
+  const tree = () => (
+    <BottomAnchorActionsContext value={actions}>
+      <BottomAnchorContext value={anchor}>{rows}</BottomAnchorContext>
+    </BottomAnchorActionsContext>
+  );
+
+  viewport.addEventListener(LOCAL_TIMELINE_HISTORY_READY, ready);
+  const view = render(tree());
+  expect(renders).toHaveBeenCalledTimes(1);
+  renders.mockClear();
+  anchor = { ...anchor, isAtBottom: false };
+  view.rerender(tree());
+  expect(renders).not.toHaveBeenCalled();
+
+  fireEvent.click(
+    screen.getByRole("button", { name: "Show earlier messages" }),
+  );
+  expect(anchor.holdContentPosition).toHaveBeenCalledTimes(1);
+  expect(renders).toHaveBeenCalledTimes(1);
+  expect(screen.getByText("Message 0")).toBeTruthy();
+  expect(ready).toHaveBeenCalledTimes(1);
+
+  renders.mockClear();
+  anchor = { ...anchor, isAtBottom: true };
+  view.rerender(tree());
+  expect(renders).not.toHaveBeenCalled();
+  expect(ready).toHaveBeenCalledTimes(1);
 });

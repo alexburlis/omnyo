@@ -1,3 +1,4 @@
+import { isPluginRuntimeLive } from "@/lib/plugin-runtime-status";
 import { shellRefreshAuth } from "./native-shell/native-shell";
 import {
   PluginPortalRetentionContext,
@@ -417,13 +418,7 @@ export async function fetchFrontendCandidates(
       continue;
     }
 
-    if (
-      plugin.status !== "running" &&
-      plugin.status !== "needs-configuration" &&
-      plugin.status !== "degraded"
-    ) {
-      continue;
-    }
+    if (!isPluginRuntimeLive(plugin.status)) continue;
 
     const bundle = plugin.app.bundle;
 

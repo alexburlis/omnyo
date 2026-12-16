@@ -26,6 +26,7 @@ const mocks = vi.hoisted(() => ({
       description: null,
       icon: null,
       enabled: true,
+      status: "running",
     },
   ],
   isError: false,
@@ -126,6 +127,7 @@ describe("ArchiveStorageCleanupBannerHost", () => {
         description: null,
         icon: null,
         enabled: true,
+        status: "running",
       },
     ];
     mocks.isError = false;
@@ -279,6 +281,34 @@ describe("ArchiveStorageCleanupBannerHost", () => {
     });
   });
 
+  it.each(["running", "degraded", "needs-configuration"])(
+    "waits for the storage plugin before its first read and resumes when %s",
+    async (status) => {
+      const plugin = mocks.plugins[0]!;
+      mocks.plugins = [{ ...plugin, status: "starting" }];
+
+      const callRpc = setupRpc({
+        deleteStorageOnArchive: false,
+        hostBytes: 40_000_000_000,
+      });
+
+      const { wrapper } = createQueryClientTestHarness();
+      const view = render(<ArchiveStorageCleanupBannerHost />, { wrapper });
+      expect(callRpc).not.toHaveBeenCalled();
+
+      mocks.plugins = [{ ...plugin, status }];
+      view.rerender(<ArchiveStorageCleanupBannerHost />);
+      await screen.findByRole("region", {
+        name: "Automatic archive storage cleanup",
+      });
+      expect(callRpc.mock.calls.map(([args]) => args.method).sort()).toEqual([
+        "hosts",
+        "managedState",
+        "state",
+      ]);
+    },
+  );
+
   it("stays silent when storage-retention is disabled or host storage RPC fails", async () => {
     mocks.plugins = [
       {
@@ -287,6 +317,7 @@ describe("ArchiveStorageCleanupBannerHost", () => {
         description: null,
         icon: null,
         enabled: false,
+        status: "disabled",
       },
     ];
 
@@ -317,6 +348,7 @@ describe("ArchiveStorageCleanupBannerHost", () => {
         description: null,
         icon: null,
         enabled: true,
+        status: "running",
       },
     ];
 

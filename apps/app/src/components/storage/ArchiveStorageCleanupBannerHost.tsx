@@ -1,3 +1,4 @@
+import { isPluginRuntimeLive } from "@/lib/plugin-runtime-status";
 import { useCallback, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { z } from "zod";
@@ -134,14 +135,17 @@ function formatGigabytes(bytes: number): string {
 
 export function ArchiveStorageCleanupBannerHost() {
   const queryClient = useQueryClient();
-  const pluginListQuery = usePluginList({ enabled: true });
+  const [dismissed, setDismissed] = useState<boolean>(() => readSnoozed());
+  const pluginListQuery = usePluginList({ enabled: !dismissed });
 
   const retentionEnabled =
     pluginListQuery.data?.plugins.some(
-      (plugin) => plugin.id === STORAGE_RETENTION_PLUGIN_ID && plugin.enabled,
+      (plugin) =>
+        plugin.id === STORAGE_RETENTION_PLUGIN_ID &&
+        plugin.enabled &&
+        isPluginRuntimeLive(plugin.status),
     ) === true;
 
-  const [dismissed, setDismissed] = useState<boolean>(() => readSnoozed());
   const [saving, setSaving] = useState(false);
 
   const stateQuery = useQuery({
