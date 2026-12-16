@@ -3,7 +3,6 @@ import { LoadError } from "@omnyo/shared-ui/load-error";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   experimental_copyToClipboard,
-  experimental_Icon as Icon,
   useRpc,
 } from "@omnyo/plugin-sdk/app";
 import {
@@ -12,7 +11,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
+import { SearchField } from "@/components/ui/search-field";
 import { ResourceContextMenu } from "@/components/ui/resource-list";
 import type { teamChatRpcContract } from "../contract";
 import type {
@@ -21,7 +20,6 @@ import type {
   TeamProfile,
 } from "../contract-shared";
 import { ProfileAvatar } from "./ChannelTimeline";
-import { WELL_INSET_CLASS } from "./depth";
 import { getChatStore } from "./state";
 import { channelDisplayName, formatClockTime } from "./types";
 
@@ -255,51 +253,34 @@ export const SearchModal = memo(function SearchModal({
           <DialogTitle>Search messages</DialogTitle>
         </DialogHeader>
         <div className="space-y-3">
-          <div className="relative">
-            <Icon
-              name="Search"
-              aria-hidden="true"
-              className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 size-3.5 text-subtle-foreground"
-            />
-            <Input
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              onKeyDown={(e) => {
-                if (results.length === 0) return;
+          <SearchField
+            surface="recessed"
+            value={query}
+            onValueChange={setQuery}
+            onKeyDown={(e) => {
+              if (results.length === 0) return;
 
-                if (e.key === "ArrowDown") {
-                  e.preventDefault();
-                  setSelectedIndex((prev) => (prev + 1) % results.length);
-                } else if (e.key === "ArrowUp") {
-                  e.preventDefault();
-                  setSelectedIndex(
-                    (prev) => (prev - 1 + results.length) % results.length,
-                  );
-                } else if (e.key === "Enter") {
-                  const chosen = results[clampedIndex];
+              if (e.key === "ArrowDown") {
+                e.preventDefault();
+                setSelectedIndex((prev) => (prev + 1) % results.length);
+              } else if (e.key === "ArrowUp") {
+                e.preventDefault();
+                setSelectedIndex(
+                  (prev) => (prev - 1 + results.length) % results.length,
+                );
+              } else if (e.key === "Enter") {
+                const chosen = results[clampedIndex];
 
-                  if (chosen) {
-                    e.preventDefault();
-                    selectResult(chosen);
-                  }
+                if (chosen) {
+                  e.preventDefault();
+                  selectResult(chosen);
                 }
-              }}
-              placeholder="Search channels and direct messages…"
-              aria-label="Search query"
-              className={`rounded-lg border-transparent bg-surface-recessed pl-8 pr-8 pointer-coarse:pl-8 pointer-coarse:pr-8 text-xs placeholder:text-subtle-foreground focus-visible:border-ring/60 ${WELL_INSET_CLASS}`}
-              autoFocus
-            />
-            {query.length > 0 ? (
-              <button
-                type="button"
-                aria-label="Clear search"
-                onClick={() => setQuery("")}
-                className="absolute right-2 top-1/2 -translate-y-1/2 rounded-md p-0.5 text-muted-foreground hover:bg-state-hover hover:text-foreground"
-              >
-                <Icon name="X" className="size-3.5" />
-              </button>
-            ) : null}
-          </div>
+              }
+            }}
+            placeholder="Search channels and direct messages…"
+            aria-label="Search query"
+            autoFocus
+          />
           <div className="flex flex-wrap items-center gap-1.5 text-xs">
             {activeChannelId && !activeChannelId.startsWith("optimistic_") ? (
               <button

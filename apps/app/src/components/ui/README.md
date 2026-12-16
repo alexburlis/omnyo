@@ -68,8 +68,10 @@ shadcn-derived and hand-authored primitives live side by side.
 
 ## Stories
 
-Stories are co-located with the component they exercise. Use visual catalogs for
-primitives and scenario-driven stories for stateful components. Mock data should
+Shared components have a page in the component catalog, written as the story file
+`<name>.stories.tsx` in this folder. Read
+[the catalog guide](../../../.ladle/catalog/README.md) before adding or changing
+one. App components have scenario stories next to the component. Mock data should
 be hand-written and stories must not rely on real network calls, real WebSocket
 connections, or real timers.
 
@@ -83,18 +85,3 @@ monkey-patching the `useWebSocket` hook.
 roles, where nothing animates, the shared helpers in
 `@omnyo/shared-ui/motion` and the guard tests. Read it before adding or
 changing any transition or animation.
-
-## Story Coverage
-
-| Batch | Scope                                        | Status   |
-| ----- | -------------------------------------------- | -------- |
-| B0    | Ladle bootstrap and migrated starter stories | Complete |
-| B1    | Controls                                     | Complete |
-| B2    | Overlays                                     | Complete |
-| B3    | Layout                                       | Complete |
-| B4    | Content                                      | Complete |
-| B5a   | Sidebar header                               | Complete |
-| B5b   | Sidebar menu                                 | Complete |
-| B5c   | Sidebar groups and footer                    | Complete |
-| B6    | Thread timeline                              | Complete |
-| B7    | Replay fixtures                              | Complete |

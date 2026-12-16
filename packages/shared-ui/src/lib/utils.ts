@@ -4,8 +4,16 @@ import { extendTailwindMerge } from "tailwind-merge";
 const twMerge = extendTailwindMerge({
   extend: {
     theme: {
+      radius: ["row"],
       text: ["caption", "2xs", "prose", "lead", "display", "numeral"],
-      shadow: ["control", "control-primary", "card", "card-hover", "lift"],
+      shadow: [
+        "control",
+        "control-primary",
+        "card",
+        "card-hover",
+        "lift",
+        "thumb",
+      ],
     },
   },
 });

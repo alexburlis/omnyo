@@ -18,6 +18,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { SearchField } from "@/components/ui/search-field";
 import { DISCLOSURE_CHEVRON_TRANSITION } from "@/components/ui/motion";
 import {
   ResourceContextMenu,
@@ -27,7 +28,6 @@ import type { teamChatRpcContract } from "../contract";
 import { ProfileAvatar } from "./ChannelTimeline";
 import { ChannelProjectField } from "./ChannelProjectField";
 import { ChannelPaneButton } from "./ChannelPaneButton";
-import { WELL_INSET_CLASS } from "./depth";
 import { channelsForProject } from "./channel-project";
 import { GENERAL_CHANNEL_ID, type ChannelSummary } from "../contract-shared";
 import { toggleStarredChannel, useStarredChannelIds } from "./starred";
@@ -832,30 +832,14 @@ const ChatSidebarInner = memo(function ChatSidebarInner({
         </div>
       ) : null}
 
-      <div className="relative">
-        <Icon
-          name="Search"
-          aria-hidden="true"
-          className="pointer-events-none absolute left-2 pointer-coarse:left-2.5 top-1/2 -translate-y-1/2 size-3.5 text-subtle-foreground"
-        />
-        <Input
-          value={filterQuery}
-          onChange={(e) => setFilterQuery(e.target.value)}
-          placeholder="Find a conversation…"
-          aria-label="Find a conversation"
-          className={`h-7 rounded-lg border-transparent bg-surface-recessed pl-7 pr-7 pointer-coarse:pl-8 pointer-coarse:pr-8 text-xs placeholder:text-subtle-foreground focus-visible:border-ring/60 ${WELL_INSET_CLASS}`}
-        />
-        {filterQuery.length > 0 ? (
-          <button
-            type="button"
-            aria-label="Clear filter"
-            onClick={() => setFilterQuery("")}
-            className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded-md p-0.5 text-muted-foreground hover:bg-state-hover hover:text-foreground"
-          >
-            <Icon name="X" className="size-3" />
-          </button>
-        ) : null}
-      </div>
+      <SearchField
+        surface="recessed"
+        clearOnEscape
+        value={filterQuery}
+        onValueChange={setFilterQuery}
+        placeholder="Find a conversation…"
+        aria-label="Find a conversation"
+      />
 
       <ChannelPaneButton
         subPath="threads"

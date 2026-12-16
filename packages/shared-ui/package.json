@@ -14,6 +14,11 @@
       "types": "./src/components/ui/alert.tsx",
       "default": "./src/components/ui/alert.tsx"
     },
+    "./attachment-chip": {
+      "source": "./src/components/ui/attachment-chip.tsx",
+      "types": "./src/components/ui/attachment-chip.tsx",
+      "default": "./src/components/ui/attachment-chip.tsx"
+    },
     "./avatar": {
       "source": "./src/components/ui/avatar.tsx",
       "types": "./src/components/ui/avatar.tsx",
@@ -149,6 +154,11 @@
       "types": "./src/components/ui/input.tsx",
       "default": "./src/components/ui/input.tsx"
     },
+    "./kbd": {
+      "source": "./src/components/ui/kbd.tsx",
+      "types": "./src/components/ui/kbd.tsx",
+      "default": "./src/components/ui/kbd.tsx"
+    },
     "./label": {
       "source": "./src/components/ui/label.tsx",
       "types": "./src/components/ui/label.tsx",
@@ -179,6 +189,11 @@
       "types": "./src/components/ui/motion.ts",
       "default": "./src/components/ui/motion.ts"
     },
+    "./nav-strip": {
+      "source": "./src/components/ui/nav-strip.tsx",
+      "types": "./src/components/ui/nav-strip.tsx",
+      "default": "./src/components/ui/nav-strip.tsx"
+    },
     "./notice": {
       "source": "./src/components/ui/notice.tsx",
       "types": "./src/components/ui/notice.tsx",
@@ -193,6 +208,11 @@
       "source": "./src/components/ui/overlay-trigger.ts",
       "types": "./src/components/ui/overlay-trigger.ts",
       "default": "./src/components/ui/overlay-trigger.ts"
+    },
+    "./list-row": {
+      "source": "./src/components/ui/list-row.tsx",
+      "types": "./src/components/ui/list-row.tsx",
+      "default": "./src/components/ui/list-row.tsx"
     },
     "./load-error": {
       "source": "./src/components/ui/load-error.tsx",
@@ -248,6 +268,11 @@
       "source": "./src/components/ui/responsive-overlay.tsx",
       "types": "./src/components/ui/responsive-overlay.tsx",
       "default": "./src/components/ui/responsive-overlay.tsx"
+    },
+    "./search-field": {
+      "source": "./src/components/ui/search-field.tsx",
+      "types": "./src/components/ui/search-field.tsx",
+      "default": "./src/components/ui/search-field.tsx"
     },
     "./section-header": {
       "source": "./src/components/ui/section-header.tsx",

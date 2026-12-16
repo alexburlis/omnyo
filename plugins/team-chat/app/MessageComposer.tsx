@@ -12,6 +12,10 @@ import {
   experimental_VoiceInputTextarea as VoiceInputTextarea,
   useRpc,
 } from "@omnyo/plugin-sdk/app";
+import {
+  AttachmentChip,
+  type AttachmentStatus,
+} from "@/components/ui/attachment-chip";
 import { Button } from "@/components/ui/button";
 import { Notice } from "@/components/ui/notice";
 import type { teamChatRpcContract } from "../contract";
@@ -77,6 +81,42 @@ function writeDraft(key: string, value: string): void {
       window.localStorage.setItem(key, value);
     }
   } catch {}
+}
+
+function uploadStatus(
+  upload: UploadProgress,
+  onRetry: () => void,
+): AttachmentStatus {
+  switch (upload.status) {
+    case "uploading":
+      return {
+        phase: "uploading",
+        progress: Math.min(
+          100,
+          (upload.uploadedBytes / Math.max(1, upload.sizeBytes)) * 100,
+        ),
+      };
+    case "error":
+      return {
+        phase: "failed",
+        message: upload.errorMessage ?? "Failed",
+        onRetry,
+      };
+    case "staged":
+      return { phase: "ready" };
+  }
+}
+
+function uploadThumbnail(upload: UploadProgress): string | undefined {
+  if (upload.localPreviewUrl !== undefined) return upload.localPreviewUrl;
+
+  return upload.attachment?.isImage === true
+    ? teamChatImageThumbUrl(
+        upload.attachment.downloadUrl,
+        upload.attachment.mime,
+        320,
+      )
+    : undefined;
 }
 
 export const MessageComposer = memo(function MessageComposer({
@@ -1073,87 +1113,20 @@ export const MessageComposer = memo(function MessageComposer({
 
       {uploads.length > 0 ? (
         <div className="mx-3 mt-2.5 flex flex-wrap gap-2">
-          {uploads.map((up) => {
-            const uploadPct = Math.min(
-              100,
-              Math.round((up.uploadedBytes / Math.max(1, up.sizeBytes)) * 100),
-            );
+          {uploads.map((up) => (
+            <AttachmentChip
+              key={up.localId}
+              name={up.fileName}
+              detail={formatBytes(up.sizeBytes)}
+              thumbnailSrc={uploadThumbnail(up)}
+              status={uploadStatus(up, () => {
+                const file = retryFilesRef.current.get(up.localId);
 
-            return (
-              <div
-                key={up.localId}
-                className="flex items-center gap-2 rounded-lg bg-surface-recessed px-2.5 py-1.5 text-xs"
-              >
-                {up.localPreviewUrl || up.attachment?.isImage ? (
-                  <img
-                    src={
-                      up.localPreviewUrl ??
-                      teamChatImageThumbUrl(
-                        up.attachment!.downloadUrl,
-                        up.attachment!.mime,
-                        320,
-                      )
-                    }
-                    alt={up.fileName}
-                    decoding="async"
-                    className="size-8 rounded-md object-cover"
-                  />
-                ) : (
-                  <Icon
-                    name="FileText"
-                    className="size-4 text-muted-foreground"
-                  />
-                )}
-                <div className="min-w-0 max-w-44">
-                  <p className="truncate font-medium">{up.fileName}</p>
-                  {up.status === "uploading" ? (
-                    <div className="mt-0.5 space-y-1">
-                      <p className="text-2xs text-muted-foreground">
-                        Uploading {uploadPct}%
-                      </p>
-                      <div className="h-1 w-full overflow-hidden rounded-full bg-background">
-                        <div
-                          className="h-full rounded-full bg-primary"
-                          style={{ width: `${uploadPct}%` }}
-                        />
-                      </div>
-                    </div>
-                  ) : up.status === "error" ? (
-                    <p className="text-2xs text-destructive-text">
-                      {up.errorMessage ?? "Failed"}
-                    </p>
-                  ) : (
-                    <p className="text-2xs text-muted-foreground">
-                      {formatBytes(up.sizeBytes)}
-                    </p>
-                  )}
-                </div>
-                {up.status === "error" ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const file = retryFilesRef.current.get(up.localId);
-
-                      if (file) void startFileUpload(file, up.localId);
-                    }}
-                    className="rounded-md px-1.5 py-0.5 text-caption font-medium text-foreground hover:bg-state-hover"
-                  >
-                    Retry
-                  </button>
-                ) : null}
-                <button
-                  type="button"
-                  aria-label={`Remove ${up.fileName}`}
-                  onClick={() => {
-                    void removeUpload(up.localId, up.attachment);
-                  }}
-                  className="rounded-md p-0.5 text-muted-foreground hover:text-foreground"
-                >
-                  <Icon name="X" className="size-3.5" />
-                </button>
-              </div>
-            );
-          })}
+                if (file) void startFileUpload(file, up.localId);
+              })}
+              onRemove={() => void removeUpload(up.localId, up.attachment)}
+            />
+          ))}
         </div>
       ) : null}
 

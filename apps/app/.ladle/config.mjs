@@ -42,8 +42,10 @@ export default {
   stories: [
     "src/**/*.stories.tsx",
     "../../plugins/automations/*.stories.tsx",
+    ".ladle/catalog/*.stories.tsx",
     ".ladle/workflows.stories.tsx",
     ".ladle/workflow-setup.stories.tsx",
+    ".ladle/team-chat.stories.tsx",
     "../../plugins/provider-usage/*.stories.tsx",
     "../../plugins/tasks/*.stories.tsx",
     "../../plugins/keep-awake/*.stories.tsx",
@@ -51,7 +53,18 @@ export default {
     "../../plugins/push-notifications/*.stories.tsx",
     "../../standalone-plugins/canvas/components/*.stories.tsx",
   ],
-  defaultStory: "",
+  defaultStory: "start-here--catalog",
+  storyOrder: (stories) => {
+    const order = ["start-here", "foundations", "patterns", "components"];
+
+    const rank = (story) => {
+      const index = order.indexOf(story.split("--")[0]);
+
+      return index === -1 ? order.length : index;
+    };
+
+    return [...stories].sort((left, right) => rank(left) - rank(right));
+  },
   viteConfig: "./.ladle/vite.config.ts",
   host: "0.0.0.0",
 

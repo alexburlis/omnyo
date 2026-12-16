@@ -80,7 +80,9 @@ export function FileDropZone({
 
     if (!matchesAccept(candidate, accept)) {
       onFileReject?.(
-        `${candidate.name} is not a supported file. Choose a ${accept} file.`,
+        [`${candidate.name} is not a supported file.`, hint]
+          .filter((part) => part !== undefined)
+          .join(" "),
       );
 
       return;
@@ -178,9 +180,9 @@ export function FileDropZone({
       onDrop={onDrop}
       data-dragging={dragging ? "true" : undefined}
       className={cn(
-        "group/drop flex min-w-0 cursor-pointer flex-col items-center justify-center gap-2 rounded-lg border-[1.5px] border-dashed border-border bg-surface-raised px-4 py-6 text-center hover:border-input hover:bg-state-hover has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-ring/60 data-[dragging=true]:border-foreground/50 data-[dragging=true]:bg-state-active",
+        "group/drop flex min-w-0 cursor-pointer flex-col items-center justify-center gap-2 rounded-lg border-[1.5px] border-dashed border-border bg-surface-raised px-4 py-6 text-center hover:border-input hover:bg-state-hover has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-ring/80 data-[dragging=true]:border-foreground/50 data-[dragging=true]:bg-state-active",
         CONTROL_HOVER_TRANSITION,
-        inactive && "pointer-events-none opacity-60",
+        inactive && "pointer-events-none opacity-50",
         className,
       )}
     >

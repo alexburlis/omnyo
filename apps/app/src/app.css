@@ -2121,6 +2121,21 @@ html[data-window-vibrancy]
       var(--motion-ease-snappy) both;
   }
 
+  /* Paints --rim-light on the edge only. The mask leaves a hairline ring, so
+   * the fill underneath keeps its own colour. Needs a positioned element. */
+  .omnyo-rim::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    padding: var(--hairline);
+    border-radius: inherit;
+    background: var(--rim-light);
+    mask:
+      linear-gradient(black 0 0) content-box exclude,
+      linear-gradient(black 0 0);
+    pointer-events: none;
+  }
+
   .omnyo-card-lift {
     position: relative;
     transition: translate var(--motion-duration-base) var(--motion-ease-smooth);

@@ -56,15 +56,20 @@ export function CopyActionButton({
   const { copied, copy } = useCopyFeedback(onCopyText);
 
   return (
-    <Button
-      type="button"
-      variant={variant}
-      size={size}
-      className={cn("text-muted-foreground", className)}
-      onClick={() => void copy(text)}
-      aria-label={label}
-    >
-      {copied ? copiedLabel : idleLabel}
-    </Button>
+    <>
+      <Button
+        type="button"
+        variant={variant}
+        size={size}
+        className={cn("text-muted-foreground", className)}
+        onClick={() => void copy(text)}
+        aria-label={label}
+      >
+        {copied ? copiedLabel : idleLabel}
+      </Button>
+      <span role="status" className="sr-only">
+        {copied ? copiedLabel : null}
+      </span>
+    </>
   );
 }
