@@ -3,9 +3,6 @@ import {
   confirmDeletionGroup,
 } from "../../services/threads/handoff-deletion.js";
 import { assertRetirableThreads } from "../../services/threads/thread-read-access.js";
-import { writerBusy } from "../../services/terminals/native-writer.js";
-import { terminalContinuation } from "../../services/terminals/terminal-continuation.js";
-import { browserRequestProblem } from "../../browser-request-guard.js";
 import { mergeSharedThreadSearch } from "../../services/threads/shared-thread-history.js";
 import {
   readableThreadScope,
@@ -20,7 +17,6 @@ import { countUnarchivedThreadDescendants } from "../../services/threads/thread-
 import { cancelAbandonedProviderCreations } from "../../services/threads/thread-environment-providers.js";
 import { and, eq, inArray } from "drizzle-orm";
 import {
-  nativeWriterHeld,
   THREAD_SEARCH_LIMIT_PER_GROUP_DEFAULT,
   THREAD_SEARCH_LIMIT_PER_GROUP_MAX,
   countNonDeletedAssignedChildThreads,
@@ -50,8 +46,6 @@ import {
 } from "@omnyo/domain";
 import {
   assertHostAllowedForCaller,
-  requireOwnerRole,
-  assertNotMachineOrAnonymousGate,
   assertNotMachineGate,
   assertNotThreadCaller,
   getRequestAuthSource,
@@ -692,30 +686,6 @@ export function registerThreadBaseRoutes(
       : context.json(result, 200);
   });
 
-  post(routes.terminalContinuation, async (context, payload) => {
-    const problem = browserRequestProblem(context, deps, {
-      requireJsonForMutation: true,
-    });
-
-    if (problem)
-      throw new ApiError(problem.status, "forbidden_origin", problem.error);
-    assertNotThreadCaller(context, "continue a chat in Terminal");
-    const owner = requireOwnerRole(context, "continue a chat in Terminal");
-    assertNotMachineOrAnonymousGate(
-      context,
-      "Open the chat in your owner session.",
-    );
-    context.header("Cache-Control", "private, no-store");
-
-    return context.json(
-      await terminalContinuation(
-        deps,
-        context.req.param("id"),
-        owner.userId,
-        payload,
-      ),
-    );
-  });
   get(routes.nativeSessions, (context, query) => {
     assertHostAllowedForCaller(
       context,
@@ -1060,21 +1030,6 @@ export function registerThreadBaseRoutes(
           "retention_changed",
           "A chat is no longer eligible for archive expiry",
         );
-      }
-
-      if (
-        nativeWriterHeld(
-          tx,
-          tree.map((t) => t.id),
-        )
-      ) {
-        if (cutoff !== undefined)
-          throw new ApiError(
-            409,
-            "retention_changed",
-            "A chat is no longer eligible for archive expiry",
-          );
-        writerBusy();
       }
 
       const ids = new Set(tree.map((t) => t.id));

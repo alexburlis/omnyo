@@ -48,20 +48,20 @@ export default function plugin(api: PluginApi) {
         "Start Claude Code with the Claude in Chrome browser tools. Needs the Chrome extension and a claude.ai login on the host.",
       default: false,
     },
-      sandboxEnabled: {
-        type: "boolean",
-        label: "Claude Code sandbox",
-        description:
-          "Run Bash commands in Claude Code's sandbox in Accept Edits and Approve for me modes. Turn off to use Claude Code's own command approvals and sandbox settings instead.",
-        default: true,
-      },
-      codeModeEnabled: {
-        type: "boolean",
-        label: "Code Mode (experimental)",
-        description:
-          "Start new Claude Code threads in Claude Code's experimental Code Mode, where Claude writes JavaScript that makes several tool calls in one step. Needs Claude Code 2.1.323 or later, an Opus 5.5, Sonnet 5.5, Haiku 5.5 or Fable 5.2 model, and the Anthropic API. Omnyo's sandbox covers only shell commands run from that code. Claude in Chrome is unavailable in Code Mode. Existing threads keep their mode, and Code Mode threads stay on a supported model.",
-        default: false,
-      },
+    sandboxEnabled: {
+      type: "boolean",
+      label: "Claude Code sandbox",
+      description:
+        "Run Bash commands in Claude Code's sandbox in Accept Edits and Approve for me modes. Turn off to use Claude Code's own command approvals and sandbox settings instead.",
+      default: true,
+    },
+    codeModeEnabled: {
+      type: "boolean",
+      label: "Code Mode (experimental)",
+      description:
+        "Start new Claude Code threads in Claude Code's experimental Code Mode, where Claude writes JavaScript that makes several tool calls in one step. Needs Claude Code 2.1.323 or later, an Opus 5.5, Sonnet 5.5, Haiku 5.5 or Fable 5.2 model, and the Anthropic API. Omnyo's sandbox covers only shell commands run from that code. Claude in Chrome is unavailable in Code Mode. Existing threads keep their mode, and Code Mode threads stay on a supported model.",
+      default: false,
+    },
     fullAccessApprovalsEnabled: {
       type: "boolean",
       label: "Approvals in Full Access",
@@ -72,7 +72,6 @@ export default function plugin(api: PluginApi) {
   });
 
   api.providers.register({
-    experimental_bridgeOptions: { terminalContinuations: [] },
     id: "claude-code",
     displayName: "Claude Code",
     icon: "./icons/claude-code.svg",

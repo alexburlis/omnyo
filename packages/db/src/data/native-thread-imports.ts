@@ -1,10 +1,3 @@
-import {
-  canonicalNativeId,
-  isNativeUuid,
-  nativeWriter,
-  nativeDeletionPending,
-  nativeTerminalHeld,
-} from "./native-thread-writers.js";
 import { createHash } from "node:crypto";
 import {
   and,
@@ -22,11 +15,42 @@ import type { DbQueryConnection, DbTransaction } from "../connection.js";
 import {
   environments,
   events,
+  nativeCleanupHolds,
   nativeThreadImports,
   protectedNativeSessions,
   threads,
-  workAttemptThreads,
 } from "../schema.js";
+
+export function isNativeUuid(id: string) {
+  return /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/iu.test(id);
+}
+
+export function canonicalNativeId(id: string) {
+  return isNativeUuid(id) ? id.toLowerCase() : id;
+}
+
+function nativeDeletionPending(
+  db: DbQueryConnection,
+  key: NativeThreadImportSourceKey,
+) {
+  return (
+    db
+      .select({ id: nativeCleanupHolds.threadId })
+      .from(nativeCleanupHolds)
+      .where(
+        and(
+          eq(nativeCleanupHolds.hostId, key.hostId),
+          eq(nativeCleanupHolds.providerId, key.providerId),
+          eq(
+            nativeCleanupHolds.sessionId,
+            canonicalNativeId(key.sourceProviderThreadId),
+          ),
+          eq(nativeCleanupHolds.reason, "pending"),
+        ),
+      )
+      .get() !== undefined
+  );
+}
 
 const THREAD_EDIT_MESSAGE_OPERATION = "edit_message";
 
@@ -226,12 +250,7 @@ export function insertNativeThreadImportInTransaction(
   tx: DbTransaction,
   args: { threadId: string; source: NewNativeThreadImport },
 ): void {
-  const writer = nativeWriter(tx, args.source);
-
-  if (
-    (writer && writer.phase !== "available") ||
-    nativeDeletionPending(tx, args.source)
-  )
+  if (nativeDeletionPending(tx, args.source))
     throw new NativeSessionUnavailableError();
 
   const target = tx
@@ -386,34 +405,6 @@ function listImportClaims(
     .map((row) => ({ ...row, via: "import" as const }));
 }
 
-export function assertNativeTerminalScope(
-  db: DbQueryConnection,
-  key: NativeThreadImportSourceKey,
-  reader: string,
-  cwd: string,
-) {
-  assertNativeSessionScope(db, key, reader, cwd);
-
-  const claims = [
-    ...listIdentityClaims(db, key, true),
-    ...listImportClaims(db, key),
-  ];
-
-  if (
-    db
-      .select({ id: workAttemptThreads.threadId })
-      .from(workAttemptThreads)
-      .where(
-        inArray(
-          workAttemptThreads.threadId,
-          claims.map((c) => c.threadId),
-        ),
-      )
-      .get()
-  )
-    throw new NativeSessionUnavailableError();
-}
-
 export function listNativeSessionClaims(
   db: DbQueryConnection,
   args: { hostId: string; providerId: string },
@@ -509,8 +500,6 @@ export function deletedThreadNativeSessions(
   )
     return;
 
-  if (nativeTerminalHeld(db, [threadId])) return;
-
   if (profile && profile.hostId !== hostId) return;
 
   const identities = db
@@ -562,17 +551,10 @@ export function deletedThreadNativeSessions(
           OR (thread_id=${threadId} AND reason!='pending')
           OR (thread_id!=${threadId} AND reason!='not-exclusive')) LIMIT 1`);
 
-    const writer = nativeWriter(db, {
-      hostId,
-      providerId,
-      sourceProviderThreadId: id,
-    });
-
     if (
       !shared &&
       !held &&
       !imported &&
-      (!writer || writer.phase === "available") &&
       !isProtectedNativeSession(db, providerId, id)
     )
       sessionIds.push(id);
