@@ -246,6 +246,20 @@
     > .ct-age {
     right: var(--ct-age-inset, 0px);
   }
+  /* A state mark sits where the age would, so it makes room for the menu too. */
+  :is(.ct-row, .ctf-row-main, .ctf-kid-row):hover .ctf-row-mark,
+  :is(.ct-row, .ctf-row-main, .ctf-kid-row):has(:focus-visible) .ctf-row-mark,
+  :is(.ct-row, .ctf-row-main, .ctf-kid-row):has(.cg-row-menu[data-state="open"]) .ctf-row-mark,
+  :is(
+      .ctf-row[data-menu-open="true"] > .ctf-row-surface > .ctf-row-main,
+      .ctf-kid-row[data-menu-open="true"]
+    )
+    .ctf-row-mark {
+    translate: calc(-1 * var(--ct-age-inset, 0px)) 0;
+  }
+  :is(.ct-row, .ctf-row-main, .ctf-kid-row):has(.ctf-row-mark) {
+    --ct-age-width: 0px;
+  }
   :is(.ct-row, .ctf-row-main, .ctf-kid-row):hover
     :is(.ct-row-title, .ct-row-summary, .ctf-title, .ctf-kid-title),
   :is(.ct-row, .ctf-row-main, .ctf-kid-row):has(:focus-visible)
@@ -257,7 +271,7 @@
       .ctf-kid-row[data-menu-open="true"]
     )
     :is(.ctf-title, .ctf-kid-title) {
-    --ct-cover: calc(var(--ct-age-inset, 0px) + 30px);
+    --ct-cover: calc(var(--ct-age-inset, 0px) + var(--ct-age-width, 30px));
     -webkit-mask-image: linear-gradient(
       to right,
       #000 calc(100% - var(--ct-cover) - 16px),

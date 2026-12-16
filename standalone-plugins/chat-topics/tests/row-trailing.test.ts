@@ -84,6 +84,23 @@ describe("row trailing controls", () => {
     );
   });
 
+  it("moves a state mark aside for the row menu, like the age it replaces", () => {
+    const css = read("app.css");
+    const start = css.indexOf("A state mark sits where the age would");
+    const rule = css.slice(start, css.indexOf("}", start));
+
+    for (const shown of [
+      /:hover \.ctf-row-mark/u,
+      /:has\(:focus-visible\) \.ctf-row-mark/u,
+      /:has\(\.cg-row-menu\[data-state="open"\]\)\s+\.ctf-row-mark/u,
+      /\[data-menu-open="true"\][\s\S]*\.ctf-row-mark/u,
+    ]) {
+      assert.match(rule, shown, "the mark moves whenever the menu button shows");
+    }
+
+    assert.match(rule, /translate: calc\(-1 \* var\(--ct-age-inset, 0px\)\) 0;/u);
+  });
+
   it("keeps the other routes to a split and guards rename input", () => {
     const feed = read("components/feed.tsx");
     assert.match(feed, /useSidebarThreadSplit/u, "rows still drag into the main view");
