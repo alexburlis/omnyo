@@ -124,6 +124,15 @@ Replace the function with `Icon` and the matching name; keep its size and placem
 
 Hand-drawn glyphs at 10 px (`glyphs.tsx`, `size-2.5`) keep that size through `className`; the shared stroke at 10 px is thinner than the drawn 1.2. Check them at 1× and 2×.
 
+The context-window controls use two small disclosures. Replace the SVG
+in `ThreadContextWindowDetails.tsx` with `<Icon name="ChevronRight" aria-hidden
+className={…} />` and the one in `ThreadContextWindowIndicator.tsx` with
+`ChevronDown`. Keep the existing size, rotation, transition and visibility
+classes. Leave the separate usage ring alone. For Canvas zoom, replace the
+two `HudGlyph` calls in `world.tsx` with `<Icon name="Minus" aria-hidden />`
+and `<Icon name="Plus" aria-hidden />`. Keep the accessible names on their
+buttons. Delete `HudGlyph` once both calls have moved.
+
 ### No name
 
 When `ICON_NAMES` has no glyph for the picture:
@@ -158,12 +167,12 @@ An icon inside a shared `Button` needs no size at all; the button's `[&_[data-ic
 | Site | Why |
 | --- | --- |
 | Brand marks and logos: `GithubFaviconIcon.tsx`, `OnboardingMark.tsx`, `OnboardingIntro.tsx`, `IosPlatformIcon.tsx`, the Stats masthead mark (`stats/app.tsx:352`, `.stats-brand-mark`) | Not interface glyphs. The Stats mark is skipped with `unless`. |
-| Meters, rings and charts: `ThreadContextWindowIndicator.tsx`, `ThreadContextWindowDetails.tsx`, `plugins/account-usage/components/usage-rail.tsx`, `usage-footer.tsx`, `usage-avatar-ring.tsx`, `plugins/push-notifications/chat-notices.tsx`, `chat-topics/components/peek.tsx`, `task-overview.tsx`, `stats-chart.tsx`, `stats-fabric.tsx` (and `.stats-fabric-trunk svg`), `inline-ui/chart.tsx`, `canvas/components/bound-module.tsx`, `board-layer.tsx`, `world.tsx`, `project-chat.tsx:500` (connectors), `state-machines/src/ui/graph/Canvas.tsx`, `MachineHardwareGraphic.tsx` | Data drawings. |
+| Meters, rings and charts: the usage ring in `ThreadContextWindowIndicator.tsx`, `plugins/account-usage/components/usage-rail.tsx`, `usage-footer.tsx`, `usage-avatar-ring.tsx`, `plugins/push-notifications/chat-notices.tsx`, `chat-topics/components/peek.tsx`, `task-overview.tsx`, `stats-chart.tsx`, `stats-fabric.tsx` (and `.stats-fabric-trunk svg`), `inline-ui/chart.tsx`, `canvas/components/bound-module.tsx`, `board-layer.tsx`, `project-chat.tsx:500` (connectors), `state-machines/src/ui/graph/Canvas.tsx`, `MachineHardwareGraphic.tsx` | Data drawings. |
 | Artwork registered with `app.experimental_icons.register`: Skill Discovery (`app.tsx:44`, `:45`), Glance (`CompanionIcon`, `glance/app.tsx:125`), Storage Retention (`icons/database-restore.tsx`), Push Notifications (`notification-icons.tsx`) | Already reaches `Icon` through the registry. |
 | Status marks drawn by hand: `chat-topics/components/state-dot.tsx`, `row-rail.tsx:164`, `plugins/tasks/shared/icons.tsx` (status and priority) | [Status marks](status-marks.md). |
 | `apps/app/src/components/ui/disclosure.tsx` | Already uses `omnyo-icon-stroke` and `data-icon-root`. |
 | Drag arrows in `MacosSpotlightSection.tsx:191` and `MacosAppDragTile.tsx:100` | Illustrations of a macOS gesture. |
-| `standalone-plugins/report-bug/app.tsx:200` | The animated thank-you tick, drawn with `pathLength` so it can stroke in: a [Success check](../components/success-check.md). |
+| `standalone-plugins/report-bug/app.tsx:200` | The animated thank-you tick, drawn with `pathLength` so it can stroke in. Keep its custom scene timing. Use [Success check](../components/success-check.md) for ordinary confirmations. |
 | `standalone-plugins/self-improvement/screenshot.ts`, `report-bug/src/redacted-screenshot.ts`, `packages/plugin-build/src/svg-asset.ts` | `svg` strings for images and assets, not glyphs. |
 | `.stats-page svg:focus-visible` (`stats/app.css:20`) | A focus outline for chart marks: [Focus rings](focus-rings.md). Skipped with `unless`. |
 | `.stm-kind svg` (`state-machines/src/styles/base.css:84`, `:95`, `:106`) | Part of State Machines' `KindGlyph` tile, coloured per step kind; see [Icon tiles](icon-tiles.md), Leave alone. Skipped with `unless`. |
@@ -186,6 +195,18 @@ An icon inside a shared `Button` needs no size at all; the button's `[&_[data-ic
 ```inventory
 {
   "rules": [
+    {"id": "context-disclosure", "tag": "svg", "pattern": "DISCLOSURE_CHEVRON_TRANSITION", "paths": ["apps/app/src/components/thread/timeline/ThreadContextWindowDetails.tsx", "apps/app/src/components/thread/timeline/ThreadContextWindowIndicator.tsx"], "note": "Use ChevronRight in the details and ChevronDown in the indicator. Keep the 12 px size, rotation, visibility and transition."},
+    {"id": "canvas-zoom", "tag": "svg", "pattern": "viewBox=\"0 0 24 24\"", "paths": ["standalone-plugins/canvas/components/world.tsx"], "note": "Replace both HudGlyph calls with Icon (Minus and Plus). [Icon buttons](icon-buttons.md) owns their controls."},
+    {"id": "product-mark", "tag": "svg", "pattern": "", "paths": ["apps/app/src/components/onboarding/OnboardingIntro.tsx", "apps/app/src/components/onboarding/OnboardingMark.tsx", "apps/app/src/components/pull-request/GithubFaviconIcon.tsx", "apps/app/src/components/settings/IosPlatformIcon.tsx"], "leave": true, "note": "Keep brand artwork, platform marks and the Stats masthead."},
+    {"id": "stats-brand", "tag": "svg", "pattern": "stats-brand-mark", "paths": ["standalone-plugins/stats/app.tsx"], "leave": true, "note": "The Stats logo identifies the plugin."},
+    {"id": "illustration", "tag": "svg", "pattern": "", "paths": ["apps/app/src/components/machines/MachineHardwareGraphic.tsx", "apps/app/src/components/permissions/MacosAppDragTile.tsx", "apps/app/src/components/settings/MacosSpotlightSection.tsx"], "leave": true, "note": "Hardware silhouettes and drag diagrams explain a specific device or gesture."},
+    {"id": "context-meter", "tag": "svg", "pattern": "viewBox=\"0 0 16 16\"", "paths": ["apps/app/src/components/thread/timeline/ThreadContextWindowIndicator.tsx"], "unless": "DISCLOSURE_CHEVRON_TRANSITION", "leave": true, "note": "The ring shows the proportion of context used. Its arc length carries data."},
+    {"id": "data-drawing", "tag": "svg", "pattern": "", "paths": ["plugins/account-usage/components/usage-avatar-ring.tsx", "plugins/account-usage/components/usage-footer.tsx", "plugins/account-usage/components/usage-rail.tsx", "plugins/push-notifications/chat-notices.tsx", "standalone-plugins/canvas/components/board-layer.tsx", "standalone-plugins/canvas/components/bound-module.tsx", "standalone-plugins/canvas/components/project-chat.tsx", "standalone-plugins/chat-topics/components/peek.tsx", "standalone-plugins/chat-topics/components/task-overview.tsx", "standalone-plugins/inline-ui/chart.tsx", "standalone-plugins/state-machines/src/ui/graph/Canvas.tsx", "standalone-plugins/stats/components/stats-chart.tsx", "standalone-plugins/stats/components/stats-fabric.tsx"], "leave": true, "note": "These charts, connectors, usage arcs and countdowns encode values or geometry. Preserve their labels, data and motion preferences."},
+    {"id": "registered-icons", "tag": "svg", "pattern": "", "paths": ["plugins/push-notifications/notification-icons.tsx", "plugins/storage-retention/icons/database-restore.tsx", "standalone-plugins/skill-discovery/app.tsx", "standalone-plugins/glance/components/companion.tsx"], "leave": true, "note": "Artwork already supplied to the icon registry. Keep the drawing behind the registered name."},
+    {"id": "disclosure-root", "tag": "svg", "pattern": "omnyo-icon-stroke", "paths": ["apps/app/src/components/ui/disclosure.tsx"], "leave": true, "note": "The disclosure primitive already follows the stroke and icon root contract."},
+    {"id": "thank-you", "tag": "svg", "pattern": "viewBox=\"0 0 24 24\"", "paths": ["standalone-plugins/report-bug/app.tsx"], "leave": true, "note": "This completion illustration draws its own animated stroke in the thank-you scene. Preserve the animation and timing."},
+    {"id": "screenshot-xml", "tag": "svg", "pattern": "", "paths": ["standalone-plugins/report-bug/src/redacted-screenshot.ts", "standalone-plugins/self-improvement/screenshot.ts", "packages/plugin-build/src/svg-asset.ts"], "fileTypes": ["ts"], "leave": true, "note": "SVG strings used for screenshot encoding and the asset validator's example root are outside the component renderer."},
+    {"id": "callback-arrows", "pattern": "svg\\(\"svg\",", "paths": ["plugins/ask-user-question/src/sidebar/callback-links-dom.ts"], "leave": true, "note": "The sidebar overlay draws connectors between measured rows, outside React."},
     {
       "id": "raw-hugeicons",
       "pattern": "<HugeiconsIcon\\b",
@@ -229,7 +250,24 @@ An icon inside a shared `Button` needs no size at all; the button's `[&_[data-ic
 
 _Generated by `node scripts/design-system-inventory.mjs` from the block above. Do not edit by hand; rerun it after a change._
 
-**73 matching lines in 23 files** (plugins 48 · standalone plugins 25), plus 1 listed by hand.
+**76 matching lines in 26 files** (app 2 · standalone plugins 26 · plugins 48), plus 1 listed by hand.
+
+### `context-disclosure` — 2 elements in 2 files
+
+Use ChevronRight in the details and ChevronDown in the indicator. Keep the 12 px size, rotation, visibility and transition.
+
+| File | Lines |
+| --- | --- |
+| [apps/app/src/components/thread/timeline/ThreadContextWindowDetails.tsx](../../../apps/app/src/components/thread/timeline/ThreadContextWindowDetails.tsx) | 193 |
+| [apps/app/src/components/thread/timeline/ThreadContextWindowIndicator.tsx](../../../apps/app/src/components/thread/timeline/ThreadContextWindowIndicator.tsx) | 195 |
+
+### `canvas-zoom` — 1 elements in 1 files
+
+Replace both HudGlyph calls with Icon (Minus and Plus). [Icon buttons](icon-buttons.md) owns their controls.
+
+| File | Lines |
+| --- | --- |
+| [standalone-plugins/canvas/components/world.tsx](../../../standalone-plugins/canvas/components/world.tsx) | 1862 |
 
 ### `raw-hugeicons` — 26 lines in 7 files
 
@@ -280,6 +318,112 @@ Plugin CSS that sizes or colours an icon through `svg`. Put the size and colour 
 | File | Where | Change |
 | --- | --- | --- |
 | [plugins/secrets/app.tsx](../../../plugins/secrets/app.tsx) | `reveal button icon (177)` | `ViewIcon` / `ViewOffSlashIcon` → `Icon name="Eye"` / `"EyeOff"`. The file's other raw icon (216) is a spinner, counted in [Spinners](spinners.md). |
+
+## Left alone on purpose
+
+38 more sites match this family but stay as they are, for the reason in each rule. They are listed so that every raw element in the [census](README.md#census) has an owner.
+
+### `product-mark` — 4 elements in 4 files
+
+Keep brand artwork, platform marks and the Stats masthead.
+
+| File | Lines |
+| --- | --- |
+| [apps/app/src/components/onboarding/OnboardingIntro.tsx](../../../apps/app/src/components/onboarding/OnboardingIntro.tsx) | 74 |
+| [apps/app/src/components/onboarding/OnboardingMark.tsx](../../../apps/app/src/components/onboarding/OnboardingMark.tsx) | 10 |
+| [apps/app/src/components/pull-request/GithubFaviconIcon.tsx](../../../apps/app/src/components/pull-request/GithubFaviconIcon.tsx) | 40 |
+| [apps/app/src/components/settings/IosPlatformIcon.tsx](../../../apps/app/src/components/settings/IosPlatformIcon.tsx) | 4 |
+
+### `stats-brand` — 1 elements in 1 files
+
+The Stats logo identifies the plugin.
+
+| File | Lines |
+| --- | --- |
+| [standalone-plugins/stats/app.tsx](../../../standalone-plugins/stats/app.tsx) | 352 |
+
+### `illustration` — 8 elements in 3 files
+
+Hardware silhouettes and drag diagrams explain a specific device or gesture.
+
+| File | Lines |
+| --- | --- |
+| [apps/app/src/components/machines/MachineHardwareGraphic.tsx](../../../apps/app/src/components/machines/MachineHardwareGraphic.tsx) | 50, 169, 238, 391, 486, 552 |
+| [apps/app/src/components/permissions/MacosAppDragTile.tsx](../../../apps/app/src/components/permissions/MacosAppDragTile.tsx) | 100 |
+| [apps/app/src/components/settings/MacosSpotlightSection.tsx](../../../apps/app/src/components/settings/MacosSpotlightSection.tsx) | 191 |
+
+### `context-meter` — 1 elements in 1 files
+
+The ring shows the proportion of context used. Its arc length carries data.
+
+| File | Lines |
+| --- | --- |
+| [apps/app/src/components/thread/timeline/ThreadContextWindowIndicator.tsx](../../../apps/app/src/components/thread/timeline/ThreadContextWindowIndicator.tsx) | 272 |
+
+### `data-drawing` — 13 elements in 13 files
+
+These charts, connectors, usage arcs and countdowns encode values or geometry. Preserve their labels, data and motion preferences.
+
+| File | Lines |
+| --- | --- |
+| [plugins/account-usage/components/usage-avatar-ring.tsx](../../../plugins/account-usage/components/usage-avatar-ring.tsx) | 56 |
+| [plugins/account-usage/components/usage-footer.tsx](../../../plugins/account-usage/components/usage-footer.tsx) | 449 |
+| [plugins/account-usage/components/usage-rail.tsx](../../../plugins/account-usage/components/usage-rail.tsx) | 265 |
+| [plugins/push-notifications/chat-notices.tsx](../../../plugins/push-notifications/chat-notices.tsx) | 696 |
+| [standalone-plugins/canvas/components/board-layer.tsx](../../../standalone-plugins/canvas/components/board-layer.tsx) | 439 |
+| [standalone-plugins/canvas/components/bound-module.tsx](../../../standalone-plugins/canvas/components/bound-module.tsx) | 200 |
+| [standalone-plugins/canvas/components/project-chat.tsx](../../../standalone-plugins/canvas/components/project-chat.tsx) | 500 |
+| [standalone-plugins/chat-topics/components/peek.tsx](../../../standalone-plugins/chat-topics/components/peek.tsx) | 26 |
+| [standalone-plugins/chat-topics/components/task-overview.tsx](../../../standalone-plugins/chat-topics/components/task-overview.tsx) | 33 |
+| [standalone-plugins/inline-ui/chart.tsx](../../../standalone-plugins/inline-ui/chart.tsx) | 206 |
+| [standalone-plugins/state-machines/src/ui/graph/Canvas.tsx](../../../standalone-plugins/state-machines/src/ui/graph/Canvas.tsx) | 1183 |
+| [standalone-plugins/stats/components/stats-chart.tsx](../../../standalone-plugins/stats/components/stats-chart.tsx) | 145 |
+| [standalone-plugins/stats/components/stats-fabric.tsx](../../../standalone-plugins/stats/components/stats-fabric.tsx) | 41 |
+
+### `registered-icons` — 5 elements in 4 files
+
+Artwork already supplied to the icon registry. Keep the drawing behind the registered name.
+
+| File | Lines |
+| --- | --- |
+| [plugins/push-notifications/notification-icons.tsx](../../../plugins/push-notifications/notification-icons.tsx) | 9 |
+| [plugins/storage-retention/icons/database-restore.tsx](../../../plugins/storage-retention/icons/database-restore.tsx) | 3 |
+| [standalone-plugins/glance/components/companion.tsx](../../../standalone-plugins/glance/components/companion.tsx) | 31 |
+| [standalone-plugins/skill-discovery/app.tsx](../../../standalone-plugins/skill-discovery/app.tsx) | 11, 28 |
+
+### `disclosure-root` — 1 elements in 1 files
+
+The disclosure primitive already follows the stroke and icon root contract.
+
+| File | Lines |
+| --- | --- |
+| [apps/app/src/components/ui/disclosure.tsx](../../../apps/app/src/components/ui/disclosure.tsx) | 56 |
+
+### `thank-you` — 1 elements in 1 files
+
+This completion illustration draws its own animated stroke in the thank-you scene. Preserve the animation and timing.
+
+| File | Lines |
+| --- | --- |
+| [standalone-plugins/report-bug/app.tsx](../../../standalone-plugins/report-bug/app.tsx) | 200 |
+
+### `screenshot-xml` — 3 elements in 3 files
+
+SVG strings used for screenshot encoding and the asset validator's example root are outside the component renderer.
+
+| File | Lines |
+| --- | --- |
+| [packages/plugin-build/src/svg-asset.ts](../../../packages/plugin-build/src/svg-asset.ts) | 237 |
+| [standalone-plugins/report-bug/src/redacted-screenshot.ts](../../../standalone-plugins/report-bug/src/redacted-screenshot.ts) | 589 |
+| [standalone-plugins/self-improvement/screenshot.ts](../../../standalone-plugins/self-improvement/screenshot.ts) | 214 |
+
+### `callback-arrows` — 1 lines in 1 files
+
+The sidebar overlay draws connectors between measured rows, outside React.
+
+| File | Lines |
+| --- | --- |
+| [plugins/ask-user-question/src/sidebar/callback-links-dom.ts](../../../plugins/ask-user-question/src/sidebar/callback-links-dom.ts) | 910 |
 
 <!-- inventory:end -->
 

@@ -162,6 +162,8 @@ Several text areas send their text to an agent: the private question in `plugins
 ```inventory
 {
   "rules": [
+    {"id": "annotation-editor", "pattern": "createElement\\(\"textarea\"\\)", "paths": ["plugins/agent-annotations/page-script.ts"], "leave": true, "note": "The injection script creates a native field in its shadow root, with no React runtime. Keep its length limit and keyboard handling."},
+    {"id": "example-textareas", "tag": "textarea", "pattern": "", "paths": ["packages/plugin-sdk/src/app-contract.ts", "plugins/voice-mode/scripts/verify-live.mjs"], "fileTypes": ["ts", "mjs"], "leave": true, "note": "The SDK comment describes a native element and the voice check constructs a test page."},
     {
       "id": "raw-textarea",
       "pattern": "<textarea\\b",
@@ -221,7 +223,24 @@ Every raw `<textarea>` outside the composer, the Team Chat message editor and th
 
 ## Left alone on purpose
 
-0 more sites match this family but stay as they are, for the reason in each rule, plus 3 listed by hand. They are listed so that every raw element in the [census](README.md#census) has an owner.
+3 more sites match this family but stay as they are, for the reason in each rule, plus 3 listed by hand. They are listed so that every raw element in the [census](README.md#census) has an owner.
+
+### `annotation-editor` — 1 lines in 1 files
+
+The injection script creates a native field in its shadow root, with no React runtime. Keep its length limit and keyboard handling.
+
+| File | Lines |
+| --- | --- |
+| [plugins/agent-annotations/page-script.ts](../../../plugins/agent-annotations/page-script.ts) | 502 |
+
+### `example-textareas` — 2 elements in 2 files
+
+The SDK comment describes a native element and the voice check constructs a test page.
+
+| File | Lines |
+| --- | --- |
+| [packages/plugin-sdk/src/app-contract.ts](../../../packages/plugin-sdk/src/app-contract.ts) | 202 |
+| [plugins/voice-mode/scripts/verify-live.mjs](../../../plugins/voice-mode/scripts/verify-live.mjs) | 87 |
 
 ### Left alone, listed by hand
 

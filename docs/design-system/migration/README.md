@@ -234,8 +234,9 @@ stops on a palette token that `theme.css` lacks
 
 ## Done
 
-A family is done when its inventory reads "None left" for every rule and its
-"Listed by hand" table is empty. Then delete the family page, regenerate, and
+A family is done when every migration rule reads "None left" and its
+"Listed by hand" table is empty. Keep the page while it owns exceptions. When no
+sites remain, remove its link from Order, delete the page, regenerate and
 turn the family's search rule into a guard where one exists:
 `design-tokens.test.ts` for tokens in shared code, a lint rule for the rest.
 
@@ -284,7 +285,7 @@ sites splits into one pull request per area (app, plugins, standalone plugins).
    - Small parts: [Icons](icons.md), [Keycaps](keycaps.md),
      [Tooltips](tooltips.md), [Avatars](avatars.md), [Buttons](buttons.md),
      [Icon buttons](icon-buttons.md), [Link buttons](link-buttons.md),
-     [Copy buttons](copy-buttons.md), [Checkboxes](checkboxes.md),
+     [Copy buttons](copy-buttons.md), [Field labels](field-labels.md), [Checkboxes](checkboxes.md),
      [Switches](switches.md), [Text fields](text-fields.md),
      [Text areas](textareas.md), [Search fields](search-fields.md),
      [Selects](selects.md), [Other native inputs](other-native-inputs.md),
@@ -305,6 +306,7 @@ sites splits into one pull request per area (app, plugins, standalone plugins).
      [Attachments](attachments.md), [Composer stack](composer-stack.md),
      [Code blocks](code-blocks.md), [Dialogs](dialogs.md),
      [Menus and popovers](menus-and-popovers.md),
+     [Interaction containers](interaction-containers.md),
      [Window chrome insets](window-chrome-insets.md) and
      [App parts to share](app-parts-to-share.md).
    - Last, [Plugin-local primitives](plugin-local-primitives.md): delete each
@@ -328,45 +330,106 @@ Before starting a family, settle the questions on its page that start with
 
 ## Census
 
-Every raw interactive element in app, package and plugin code has an owner:
-a family that moves it, or a family that leaves it alone with a reason. A
-rule (`"tag"` rules match a whole opening tag, across lines) or a hand-listed
-site with `"lines"` inside the element's opening tag claims it. Token
-families change classes, not elements, so they cannot claim one. At most one
-family moves an element; when another page's recipe would remove it (a button
-inside a toast, a field that becomes a `CommandInput`), that page says so beside
-the site, and the census still counts it once. Use
-`node scripts/design-system-inventory.mjs --census` to list the elements no
-family owns and `--claims <file>` to see who owns each line of a file.
+The table below checks the web app, packages, bundled plugins and standalone
+plugins. Each match needs exactly one family that either moves it or
+explains why it stays. For example, when replacing a toast removes its
+buttons too, check the button inventory before migrating them.
+
+- **Controls** include buttons, inputs other than hidden fields, selects, text areas,
+  summaries, anchors and elements with a widget role.
+- **Other native elements** include [labels](field-labels.md),
+  [keycaps](keycaps.md), [tables](data-tables.md), [rules](dividers.md),
+  [progress and quota meters](progress-bars.md), [images](avatars.md),
+  [SVGs](icons.md) and [dialogs](dialogs.md). Content images, charts and
+  native meters have specific reasons to stay.
+- **Interaction containers** include editable elements, click, pointer,
+  touch and keyboard handlers, and elements with a zero tab index.
+  [Check what owns the interaction](interaction-containers.md) before
+  converting a wrapper to a control.
+- **Script and markup** include literal HTML in source, DOM factories
+  (including the annotation and sidebar helpers), scripted widget roles
+  and tab order.
+  Smoke fixtures and matching examples in comments or strings have explicit
+  exceptions so a reader can account for the matches.
+
+Each opening tag counts once under its first matching category. A `tag`
+rule matches that exact opener across lines. Ordinary line rules and
+hand-listed `lines` claim anything whose opening tag spans the line, so
+prefer a tag rule when elements share a line. Entries without `tag` count
+matching source lines per category. Limit a line rule to one category with
+`"census": "dom-element"`, for example, when a download handler creates a
+link inside a button's opening tag. Token rules cannot claim an element.
+
+This is a static inventory. It scans the literal forms, extensions and
+exclusions below, outside the shared components, registry, stories and
+standard test paths. It cannot infer arbitrary dynamic tag names, handlers
+passed only through spreads or markup received at run time. When introducing
+a new factory, add its call pattern here and a family rule for its uses.
+For text and structure such as headings, lists and code, use the class and
+token inventories, including [Section headers](section-headers.md),
+[Code blocks](code-blocks.md) and [Cards](cards.md).
+
+Run `node scripts/design-system-inventory.mjs --census` to see missing or
+competing assignments. Use `--claims <file>` to inspect the rules and lines
+for one file.
 
 ```census
 {
+  "defaults": {"exclude": ["packages/shared-ui/src/components/ui/", "packages/plugin-registry/", "re:/testing/"], "fileTypes": ["tsx", "jsx", "ts", "js", "mjs", "html"]},
   "tokenFamilies": ["focus-rings", "text-sizes", "font-families", "radii", "borders", "shadows", "materials", "scrims", "motion-values", "layers", "control-heights", "touch-targets", "hover-reveal", "disabled-opacity", "spacing-literals", "surface-fills", "status-fills", "raw-colors", "plugin-css-tokens", "token-fallbacks", "unused-tokens"],
   "items": [
-    { "id": "button", "label": "`<button>`", "tag": "button", "pattern": "", "exclude": ["packages/shared-ui/src/components/ui/", "packages/plugin-registry/", "re:/testing/"] },
-    { "id": "input", "label": "`<input>` (not hidden)", "tag": "input", "pattern": "", "unless": "type=[\"']hidden[\"']", "exclude": ["packages/shared-ui/src/components/ui/", "packages/plugin-registry/", "re:/testing/"] },
-    { "id": "select", "label": "`<select>`", "tag": "select", "pattern": "", "exclude": ["packages/shared-ui/src/components/ui/", "packages/plugin-registry/", "re:/testing/"] },
-    { "id": "textarea", "label": "`<textarea>`", "tag": "textarea", "pattern": "", "exclude": ["packages/shared-ui/src/components/ui/", "packages/plugin-registry/", "re:/testing/"] },
-    { "id": "summary", "label": "`<summary>`", "tag": "summary", "pattern": "", "exclude": ["packages/shared-ui/src/components/ui/", "packages/plugin-registry/", "re:/testing/"] },
-    { "id": "styled-link", "label": "`<a>` with a class", "tag": "a", "pattern": "className=", "exclude": ["packages/shared-ui/src/components/ui/", "packages/plugin-registry/", "re:/testing/"] },
-    { "id": "role-widget", "label": "Other element with a widget `role`", "tag": "*", "pattern": "\\brole=[\"'{`]+(?:button|tab|tablist|switch|checkbox|radio|radiogroup|menuitem|menuitemcheckbox|menuitemradio|menu|option|listbox|slider|dialog|alertdialog|progressbar|tooltip|combobox)\\b", "unless": "^<(?:button|input|select|textarea|summary|a) ", "exclude": ["packages/shared-ui/src/components/ui/", "packages/plugin-registry/", "re:/testing/"] }
+    {"id": "button", "label": "`<button>`", "tag": "button"},
+    {"id": "input", "label": "`<input>` (not hidden)", "tag": "input", "unless": "type=[\"']hidden[\"']"},
+    {"id": "select", "label": "`<select>`", "tag": "select"},
+    {"id": "textarea", "label": "`<textarea>`", "tag": "textarea"},
+    {"id": "summary", "label": "`<summary>`", "tag": "summary"},
+    {"id": "anchor", "label": "`<a>`", "tag": "a"},
+    {"id": "label", "label": "`<label>`", "tag": "label"},
+    {"id": "kbd", "label": "`<kbd>`", "tag": "kbd"},
+    {"id": "table", "label": "`<table>`", "tag": "table"},
+    {"id": "hr", "label": "`<hr>`", "tag": "hr"},
+    {"id": "progress", "label": "`<progress>`, `<meter>`", "tag": "progress|meter"},
+    {"id": "img", "label": "`<img>`", "tag": "img"},
+    {"id": "svg", "label": "`<svg>`", "tag": "svg"},
+    {"id": "dialog", "label": "`<dialog>`", "tag": "dialog"},
+    {"id": "contenteditable", "label": "`contentEditable` element", "tag": "*", "pattern": "\\scontenteditable(?=\\s|=|/?>)(?!\\s*=\\s*\\{?\\s*[\"']?false)", "flags": "i"},
+    {"id": "role-widget", "label": "Other element with a widget `role`", "tag": "*", "pattern": "\\srole\\s*=\\s*(?:\\{[^{}]*?)?[\"'`](?:button|link|tab|tablist|switch|checkbox|radio|radiogroup|menuitem|menuitemcheckbox|menuitemradio|menu|menubar|option|listbox|slider|dialog|alertdialog|progressbar|tooltip|combobox|textbox|searchbox|spinbutton|tree|treeitem|grid|gridcell|treegrid|scrollbar|toolbar)[\"'`]"},
+    {"id": "handler", "label": "Non-interactive element with a pointer or key handler", "tag": "*", "pattern": "\\son(?:click|auxclick|dblclick|doubleclick|mousedown|mouseup|pointerdown|pointerup|keydown|keyup|keypress|touchstart|touchend|contextmenu)(?:capture)?\\s*=", "flags": "i"},
+    {"id": "focusable", "label": "Non-interactive element made focusable (`tabIndex` 0)", "tag": "*", "pattern": "\\stabindex\\s*=\\s*(?:\\{[^{}]*?[?:]\\s*|\\{\\s*)?[\"']?0(?=[\"'}\\s/>])", "flags": "i"},
+    {"id": "dom-element", "label": "DOM or element factory call", "pattern": "\\b(?:createElementNS\\(\\s*[^,()]+,|(?:createElement|part|svg)\\()\\s*[\"'`](?:button|input|select|textarea|summary|details|a|label|kbd|table|hr|progress|meter|img|svg|dialog)[\"'`]"},
+    {"id": "dom-role", "label": "Widget `role` set from script", "pattern": "(?:setAttribute\\(\\s*[\"']role[\"']\\s*,|\\.role\\s*=)\\s*[\"'`](?:button|link|tab|tablist|switch|checkbox|radio|radiogroup|menuitem|menuitemcheckbox|menuitemradio|menu|menubar|option|listbox|slider|dialog|alertdialog|progressbar|tooltip|combobox|textbox|searchbox|spinbutton|tree|treeitem|grid|gridcell|treegrid|scrollbar|toolbar)[\"'`]"},
+    {"id": "dom-focus", "label": "Scripted tab order", "pattern": "(?:\\.tabIndex\\s*=(?!=)|setAttribute\\(\\s*[\"']tabindex[\"']\\s*,)"}
   ]
 }
 ```
 
 <!-- census:start -->
 
-_Generated by `node scripts/design-system-inventory.mjs`. `--check` fails while any element has no family or more than one family moves it._
+_Generated by `node scripts/design-system-inventory.mjs`. `--check` requires exactly one family per match, including exceptions._
 
 | Element | Total | To move | Left alone | No family |
 | --- | --- | --- | --- | --- |
-| `<button>` | 849 | 717 | 132 | 0 |
-| `<input>` (not hidden) | 203 | 192 | 11 | 0 |
+| `<button>` | 858 | 717 | 141 | 0 |
+| `<input>` (not hidden) | 204 | 192 | 12 | 0 |
 | `<select>` | 148 | 148 | 0 | 0 |
-| `<textarea>` | 39 | 37 | 2 | 0 |
+| `<textarea>` | 41 | 37 | 4 | 0 |
 | `<summary>` | 103 | 99 | 4 | 0 |
-| `<a>` with a class | 68 | 16 | 52 | 0 |
-| Other element with a widget `role` | 60 | 34 | 26 | 0 |
+| `<a>` | 82 | 16 | 66 | 0 |
+| `<label>` | 439 | 436 | 3 | 0 |
+| `<kbd>` | 18 | 14 | 4 | 0 |
+| `<table>` | 17 | 12 | 5 | 0 |
+| `<hr>` | 3 | 0 | 3 | 0 |
+| `<progress>`, `<meter>` | 2 | 1 | 1 | 0 |
+| `<img>` | 52 | 6 | 46 | 0 |
+| `<svg>` | 68 | 27 | 41 | 0 |
+| `<dialog>` | 0 | 0 | 0 | 0 |
+| `contentEditable` element | 1 | 0 | 1 | 0 |
+| Other element with a widget `role` | 99 | 38 | 61 | 0 |
+| Non-interactive element with a pointer or key handler | 140 | 5 | 135 | 0 |
+| Non-interactive element made focusable (`tabIndex` 0) | 18 | 2 | 16 | 0 |
+| DOM or element factory call | 17 | 0 | 17 | 0 |
+| Widget `role` set from script | 3 | 0 | 3 | 0 |
+| Scripted tab order | 4 | 0 | 4 | 0 |
 
 <!-- census:end -->
 
@@ -383,57 +446,59 @@ _Generated by `node scripts/design-system-inventory.mjs`._
 | --- | --- | --- | --- | --- | --- |
 | [App parts to share](app-parts-to-share.md) | **Build first**, [five app parts moved to shared-ui, a new swatch picker and a wider SDK image preview](app-parts-to-share.md#build-first) | 25 | 19 | 13 | 4 |
 | [Attachments](attachments.md) | [Attachment chip](../components/attachment-chip.md) | 37 | 7 | 2 | 9 |
-| [Avatars](avatars.md) | [Avatar](../components/avatar.md) | 6 | 6 | 2 | 4 |
+| [Avatars](avatars.md) | [Avatar](../components/avatar.md) | 11 | 7 | 2 | 54 |
 | [Borders](borders.md) | [Color → Lines](../foundations/color.md#lines) (`border-border`, `border-border-hairline`, `border-border-seam`, `border-input`) and [Size and shape → Lines](../foundations/size-and-shape.md#lines) (`--hairline`) | 71 | 42 | 3 | 0 |
-| [Buttons](buttons.md) | [Button](../components/button.md) | 469 | 92 | 61 | 19 |
+| [Buttons](buttons.md) | [Button](../components/button.md) | 469 | 92 | 61 | 36 |
 | [Cards](cards.md) | [Card](../components/card.md) | 138 | 71 | 48 | 17 |
 | [Checkboxes](checkboxes.md) | [Checkbox](../components/checkbox.md) | 64 | 36 | 0 | 0 |
-| [Closeable tabs](closeable-tabs.md) | Build first, see [Build first](closeable-tabs.md#build-first) | 12 | 6 | 2 | 1 |
+| [Closeable tabs](closeable-tabs.md) | Build first, see [Build first](closeable-tabs.md#build-first) | 13 | 6 | 2 | 1 |
 | [Code blocks](code-blocks.md) | `experimental_Diff` and `experimental_SourceCode` from `@omnyo/plugin-sdk/app` for patches and files ([Modules, Plugin SDK host components](../modules.md#plugin-sdk-host-components)); **Build first** a shared class for commands and logs ([Build first](code-blocks.md#build-first)) | 38 | 27 | 3 | 0 |
-| [Composer stack](composer-stack.md) | [Composer stack](../components/prompt-stack-disclosure.md) | 9 | 6 | 1 | 14 |
+| [Composer stack](composer-stack.md) | [Composer stack](../components/prompt-stack-disclosure.md) | 9 | 6 | 1 | 16 |
 | [Control heights](control-heights.md) | [`Button` sizes and `coarse-pointer-sizing`](../foundations/touch.md#coarse-pointer-sizing) | 43 | 26 | 50 | 0 |
 | [Copy buttons](copy-buttons.md) | [Copy button](../components/copy-button.md) | 11 | 9 | 17 | 5 |
 | [Count badges](count-badges.md) | [`SECTION_COUNT_CLASS`](../components/section-header.md) for a quiet count beside a title, and [`NavBadgeMark`](../components/navigation-strip.md) for a dot or count that says work or news is waiting | 45 | 30 | 12 | 10 |
-| [Data tables](data-tables.md) | **Build first**, [a styled `Table`](data-tables.md#build-first) published as `@omnyo/shared-ui/table`, or [Resource list](../components/resource-list.md) for lists of things that open | 14 | 11 | 1 | 3 |
-| [Dialogs](dialogs.md) | [Dialog](../components/dialog.md), [Confirmation](../components/confirm-delete-dialog.md) and [Rename dialog](../components/rename-dialog.md) | 23 | 18 | 13 | 8 |
+| [Data tables](data-tables.md) | **Build first**, [a styled `Table`](data-tables.md#build-first) published as `@omnyo/shared-ui/table`, or [Resource list](../components/resource-list.md) for lists of things that open | 14 | 11 | 1 | 5 |
+| [Dialogs](dialogs.md) | [Dialog](../components/dialog.md), [Confirmation](../components/confirm-delete-dialog.md) and [Rename dialog](../components/rename-dialog.md) | 23 | 18 | 13 | 11 |
 | [Disabled opacity](disabled-opacity.md) | [`disabled:opacity-50`](../foundations/states.md#every-state-at-a-glance) | 12 | 8 | 11 | 0 |
-| [Dividers](dividers.md) | a border on the neighbouring group (`border-t`, or `divide-y` on the parent) in a line token from [Color → Lines](../foundations/color.md#lines) | 31 | 18 | 1 | 0 |
+| [Dividers](dividers.md) | a border on the neighbouring group (`border-t`, or `divide-y` on the parent) in a line token from [Color → Lines](../foundations/color.md#lines) | 31 | 18 | 1 | 3 |
 | [Empty and loading states](empty-loading-states.md) | [Empty state](../components/empty-state.md) and [Loading](../components/skeleton.md) | 247 | 151 | 45 | 0 |
+| [Field labels](field-labels.md) | [Label](../components/text-field.md#label) for the name of a control | 428 | 120 | 0 | 3 |
 | [Focus rings](focus-rings.md) | [Focus](../foundations/focus.md) (`FOCUS_RING_CLASS`, `INSET_FOCUS_RING_CLASS`, `FIELD_FOCUS_RING_CLASS`) | 359 | 175 | 8 | 0 |
 | [Font families](font-families.md) | [Type → Families](../foundations/type.md#families) (`font-sans`, `font-mono`, `font-serif`, or `var(--font-*)` in CSS) | 3 | 3 | 0 | 0 |
 | [Hover reveal](hover-reveal.md) | [`HOVER_REVEAL_NO_HOVER_VISIBLE_CLASS`](../foundations/touch.md#hover-reveal) | 15 | 10 | 4 | 0 |
 | [Icon buttons](icon-buttons.md) | [Button](../components/button.md) at an icon size | 252 | 86 | 44 | 8 |
 | [Icon tiles](icon-tiles.md) | **Build first**, a new [`IconTile`](icon-tiles.md#build-first) in `packages/shared-ui` | 44 | 30 | 7 | 3 |
-| [Icons](icons.md) | [Icon](../components/icon.md) | 73 | 23 | 1 | 0 |
-| [Inline renames](inline-renames.md) | [Inline rename](../components/inline-rename.md) | 7 | 5 | 3 | 1 |
+| [Icons](icons.md) | [Icon](../components/icon.md) | 76 | 26 | 1 | 38 |
+| [Inline renames](inline-renames.md) | [Inline rename](../components/inline-rename.md) | 7 | 5 | 3 | 2 |
+| [Interaction containers](interaction-containers.md) | [Button](../components/button.md) for a single action, [List row](../components/list-row.md) for a single row target, or the existing container for coordinated events | 0 | 0 | 0 | 155 |
 | [Key and value rows](key-value-rows.md) | **Build first**, [`DetailCard` and `DetailRow`](key-value-rows.md#build-first) moved from the app into `@omnyo/shared-ui/detail-card` | 35 | 31 | 1 | 7 |
-| [Keycaps](keycaps.md) | [Keyboard hint](../components/kbd.md) | 27 | 18 | 2 | 0 |
+| [Keycaps](keycaps.md) | [Keyboard hint](../components/kbd.md) | 27 | 18 | 2 | 4 |
 | [Label chips](label-chips.md) | [`Badge`](../components/badge.md) for a word that names something, `StatusBadge` for a state with a colour, and `MetaChip` for a glyph with a tooltip (both in [Status row](../components/status-row.md)) | 129 | 55 | 27 | 4 |
 | [Layers](layers.md) | [`APP_OVERLAY_LAYER`](../foundations/layers.md#app_overlay_layer) plus the `--layer-*` tokens in [Build first](layers.md#build-first) | 32 | 20 | 6 | 0 |
-| [Link buttons](link-buttons.md) | [Button](../components/button.md) `variant="link"` | 78 | 49 | 17 | 44 |
-| [List rows](list-rows.md) | [List row](../components/list-row.md) | 40 | 18 | 15 | 29 |
+| [Link buttons](link-buttons.md) | [Button](../components/button.md) `variant="link"` | 79 | 50 | 16 | 66 |
+| [List rows](list-rows.md) | [List row](../components/list-row.md) | 40 | 18 | 15 | 37 |
 | [Materials](materials.md) | [`--material-raised-filter`](../foundations/elevation.md#materials) | 22 | 14 | 0 | 0 |
-| [Menus and popovers](menus-and-popovers.md) | [Dropdown menu](../components/dropdown-menu.md), [Popover](../components/popover.md), [Command](../components/command.md) and [Context menu](../components/context-menu.md) | 69 | 39 | 37 | 31 |
+| [Menus and popovers](menus-and-popovers.md) | [Dropdown menu](../components/dropdown-menu.md), [Popover](../components/popover.md), [Command](../components/command.md) and [Context menu](../components/context-menu.md) | 69 | 39 | 37 | 44 |
 | [Motion values](motion-values.md) | [Motion](../foundations/motion.md) | 55 | 16 | 5 | 0 |
 | [Notices](notices.md) | [Notice](../components/notice.md) and [Load error](../components/load-error.md) | 111 | 71 | 39 | 2 |
-| [Option cards](option-cards.md) | Build first, see [Build first](option-cards.md#build-first) | 18 | 9 | 2 | 2 |
+| [Option cards](option-cards.md) | Build first, see [Build first](option-cards.md#build-first) | 19 | 9 | 2 | 2 |
 | [Other native inputs](other-native-inputs.md) | [Radio group](../components/radio-group.md), [Slider](../components/slider.md) and [File drop zone](../components/file-drop-zone.md) | 7 | 7 | 0 | 1 |
 | [Plugin CSS tokens](plugin-css-tokens.md) | host tokens read as `var(--token)` from [Color](../foundations/color.md), [States](../foundations/states.md) and [Status tones](../foundations/status-tones.md) | 21 | 5 | 0 | 0 |
 | [Plugin-local primitives](plugin-local-primitives.md) | the shared module each export copies, from [the component index](../README.md#index) and [Modules](../modules.md) | 20 | 20 | 1 | 0 |
-| [Progress bars](progress-bars.md) | [Progress](../components/progress.md) | 16 | 15 | 1 | 2 |
+| [Progress bars](progress-bars.md) | [Progress](../components/progress.md) | 18 | 15 | 1 | 3 |
 | [Radii](radii.md) | [Size and shape → Radius](../foundations/size-and-shape.md#radius) (`rounded-sm`, `rounded-md`, `rounded-lg`, `rounded-row`, `rounded-xl`, `rounded-2xl`, or `var(--radius-*)` in CSS) | 381 | 89 | 0 | 0 |
 | [Raw colours](raw-colors.md) | the named colour utilities in [Color](../foundations/color.md) and [Status tones](../foundations/status-tones.md) | 21 | 11 | 0 | 0 |
 | [Scrims](scrims.md) | **Build first**, new [`--media-scrim` tokens](scrims.md#build-first) in `theme.css` | 12 | 3 | 0 | 0 |
 | [Search fields](search-fields.md) | [Search field](../components/search-field.md) | 29 | 24 | 16 | 3 |
 | [Section headers](section-headers.md) | [Section](../components/section-header.md) | 124 | 79 | 13 | 11 |
 | [Segmented controls](segmented-controls.md) | [Segmented control](../components/segmented-control.md) | 28 | 15 | 5 | 8 |
-| [Selects](selects.md) | [Select](../components/select.md) | 169 | 72 | 9 | 0 |
+| [Selects](selects.md) | [Select](../components/select.md) | 170 | 72 | 9 | 0 |
 | [Settings sections](settings-sections.md) | **Build first**, [`SettingsSection` and `SettingsWithControl`](settings-sections.md#build-first) moved from the app into `@omnyo/shared-ui/settings-section` | 18 | 9 | 5 | 0 |
 | [Shadows](shadows.md) | [Elevation](../foundations/elevation.md) (`shadow-card`, `shadow-control`, `shadow-control-primary`, `shadow-lift`, `shadow-(--material-shadow-raised)`, `shadow-(--material-shadow-float)`) | 54 | 35 | 0 | 0 |
 | [Spacing literals](spacing-literals.md) | [Spacing scale](../foundations/size-and-shape.md#spacing) | 51 | 34 | 0 | 0 |
 | [Spinners](spinners.md) | **Build first**, a new [`Spinner`](spinners.md#build-first) in `packages/shared-ui` | 129 | 80 | 8 | 0 |
 | [Status fills](status-fills.md) | **Build first**: [`--surface-success`, `--surface-running` and their borders, plus `--surface-attention-border`](status-fills.md#build-first), beside the existing `--surface-destructive` and `--surface-attention` on [Status tones](../foundations/status-tones.md) | 28 | 13 | 8 | 0 |
-| [Status marks](status-marks.md) | [`StatusDot`](../components/status-row.md) with a `StatusTone`, inside `StatusBadge` or `StatusRow` where the site already shows a word or a row | 140 | 46 | 17 | 4 |
+| [Status marks](status-marks.md) | [`StatusDot`](../components/status-row.md) with a `StatusTone`, inside `StatusBadge` or `StatusRow` where the site already shows a word or a row | 141 | 46 | 17 | 8 |
 | [Step indicators](step-indicators.md) | [Steps](../components/step-indicator.md) | 3 | 3 | 0 | 6 |
 | [Success toasts](success-toasts.md) | [Success check](../components/success-check.md) | 30 | 19 | 0 | 0 |
 | [Superseded modules](superseded-modules.md) | [Notice](../components/notice.md) | 20 | 9 | 0 | 0 |
@@ -442,10 +507,10 @@ _Generated by `node scripts/design-system-inventory.mjs`._
 | [Tabs](tabs.md) | [Tabs](../components/tabs.md) | 26 | 12 | 0 | 2 |
 | [Text fields](text-fields.md) | [Text field](../components/text-field.md) | 92 | 34 | 3 | 4 |
 | [Text sizes](text-sizes.md) | [Type → Sizes](../foundations/type.md#sizes) (`text-2xs`, `text-caption`, `text-xs`, `text-sm`, `text-base`, `text-lead`, `text-display` and their `--text-*` variables) | 467 | 81 | 6 | 0 |
-| [Text areas](textareas.md) | [Text area](../components/textarea.md) | 37 | 22 | 0 | 3 |
+| [Text areas](textareas.md) | [Text area](../components/textarea.md) | 37 | 22 | 0 | 6 |
 | [Toasts](toasts.md) | `toast` from `sonner` in a plugin, which the host swaps for its recording toaster, and `appToast` in the app ([App parts → Toasts](../app-parts.md#toasts)) | 13 | 6 | 1 | 0 |
 | [Token fallbacks](token-fallbacks.md) | `var(--token)` with no fallback | 341 | 20 | 1 | 0 |
-| [Tooltips](tooltips.md) | [Tooltip](../components/tooltip.md) | 55 | 35 | 82 | 1 |
+| [Tooltips](tooltips.md) | [Tooltip](../components/tooltip.md) | 55 | 35 | 82 | 11 |
 | [Touch targets](touch-targets.md) | **Build first**, [`COARSE_POINTER_TOUCH_TARGET_CLASS`](touch-targets.md#build-first) in `coarse-pointer-sizing` | 78 | 50 | 3 | 0 |
 | [Unused tokens](unused-tokens.md) | removal from [`theme.css`](../../../apps/app/src/components/ui/theme.css) | 29 | 9 | 0 | 0 |
 | [Window chrome insets](window-chrome-insets.md) | `MACOS_TRAFFIC_LIGHT_RESERVE_PADDING_CLASS` in [`omnyo-desktop.ts`](../../../apps/app/src/lib/omnyo-desktop.ts), plus two tokens to [build first](window-chrome-insets.md#build-first) | 5 | 5 | 1 | 0 |

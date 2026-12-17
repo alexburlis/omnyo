@@ -298,6 +298,7 @@ The `PromptStackCard` frame does not need to move. It is `CONTEXT_CARD_CLASS` pl
 
 ```inventory
 { "rules": [
+    {"id": "editor-role", "pattern": "setAttribute\\(\"role\", \"(?:combobox|textbox)\"\\)", "paths": ["apps/app/src/components/promptbox/PromptBoxInternal.tsx"], "leave": true, "note": "The editor changes its role when typeahead opens and closes. Preserve the active descendant, controls and expanded state on the same DOM node."},
   { "id": "copied-composer-row-class", "pattern": "min-h-8\\b[^\"]*\\bhover:bg-background/80", "paths": ["apps/app/src", "packages", "plugins", "standalone-plugins"], "exclude": ["apps/app/src/components/promptbox/banner/PromptStackCard.tsx", "packages/plugin-registry"], "fileTypes": ["ts", "tsx"], "note": "A copy of the composer stack's row class. Variant A. Add `INSET_FOCUS_RING_CLASS` now; replace the copy with `PROMPT_STACK_CARD_HEADER_BUTTON_CLASS` after Build first." },
   { "id": "copied-row-class-buttons", "tag": "button", "leave": true, "pattern": "className=\\{(?:cn\\(\\s*)?(?:WORKFLOW_HEADER_BUTTON_CLASS|HEADER_BUTTON_CLASS)\\b", "paths": ["plugins/browser-automation", "plugins/workflows"], "note": "Leave: the row buttons that draw a copied row class through its constant: the browser preview card's header toggle (`browser-automation/app.tsx`, `HEADER_BUTTON_CLASS`), the workflow card row and the folded workflow stack (`workflows/src/app.tsx`, `WORKFLOW_HEADER_BUTTON_CLASS`). The button markup stays as it is; their look changes in the constant, which `copied-composer-row-class` counts (Variant A). The folded stack keeps its `\"w-full\"`, which overrides the constant's `w-auto`." },
   { "id": "app-trailing-parts", "pattern": "<PromptStack(?:DisclosureChevron|Trailing)\\b", "paths": ["apps/app/src", "packages", "plugins", "standalone-plugins"], "exclude": ["apps/app/src/components/promptbox/banner/prompt-stack-header.tsx", "packages/plugin-registry"], "fileTypes": ["tsx"], "note": "The app's own trailing slot and turning chevron. Variants B and C; they wait for the first open question." },
@@ -344,7 +345,15 @@ The app's own trailing slot and turning chevron. Variants B and C; they wait for
 
 ## Left alone on purpose
 
-14 more sites match this family but stay as they are, for the reason in each rule. They are listed so that every raw element in the [census](README.md#census) has an owner.
+16 more sites match this family but stay as they are, for the reason in each rule. They are listed so that every raw element in the [census](README.md#census) has an owner.
+
+### `editor-role` — 2 lines in 1 files
+
+The editor changes its role when typeahead opens and closes. Preserve the active descendant, controls and expanded state on the same DOM node.
+
+| File | Lines |
+| --- | --- |
+| [apps/app/src/components/promptbox/PromptBoxInternal.tsx](../../../apps/app/src/components/promptbox/PromptBoxInternal.tsx) | 4323, 4339 |
 
 ### `copied-row-class-buttons` — 3 elements in 2 files
 

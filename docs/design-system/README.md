@@ -22,7 +22,7 @@ detail behind them. When the two disagree, the code is right; fix the page.
 | `apps/app` (desktop and web app) | Yes | Imports `@omnyo/shared-ui/<module>`. App-only parts are in [App parts](app-parts.md). |
 | `packages/shared-ui` | Yes | The components and tokens themselves. |
 | `packages/thread-view` and other packages that render in the app | Yes | Same imports as the app. |
-| `plugins/*` (bundled) | Yes | Import `@/components/ui/<module>`. Forkable plugins (`scripts/forkable-plugins.json`) map `@/` onto shared-ui source through their tsconfig. |
+| `plugins/*` (bundled) | Yes | Forkable plugins use `@/components/ui/<module>`. For other plugins check the [package table](migration/README.md#packages). Some map `@/` to their own source and use `@omnyo/shared-ui/<module>`. |
 | `standalone-plugins/*` | Yes | Import `@omnyo/shared-ui/<module>` through a `workspace:*` dependency, like the app. `inline-ui` and `local-voice` do not have it yet; see [Migration](migration/README.md#when-a-package-cannot-import-shared-ui-yet). (`linear-bot` and `slack-bot` draw no UI.) |
 | Plugins built outside this repository | Yes | Copy components with `npx shadcn add ./vendor/omnyo-ui/<module>.json`; the items come from `packages/plugin-registry/r/`. |
 | `apps/mobile` (React Native) | Tokens only | Cannot use shared-ui. Its tokens in `apps/mobile/global.css` should match; see [Mobile tokens](foundations/mobile-tokens.md). A family that changes `theme.css` also changes `apps/mobile`; see [During the web migration](foundations/mobile-tokens.md#during-the-web-migration). |
@@ -402,15 +402,10 @@ them from the page. Generated from the pages:
   change. A new catalog entry needs a page, and a new excluded module needs a
   row in [Modules](modules.md).
 - `node scripts/design-system-inventory.mjs` regenerates the index above, the
-  open-question counts and every migration inventory. `--check` fails when one
-  is out of date, when a catalog entry has no page, when Modules leaves out an
-  excluded module, when no foundation page names a `theme.css` token, when no
-  page names a `packages/shared-ui` export, when a relative link here is
-  broken, when a raw `<button>`, `<input>`, `<select>`, `<textarea>`,
-  `<summary>`, class-styled `<a>` or role widget outside `shared-ui` is not
-  claimed by a family or is moved by two (the
-  [census](migration/README.md#census)), or when a
-  migration family is missing from the playbook's
-  [Order](migration/README.md#order).
-- `--census` prints the unclaimed elements as JSON, and `--claims <file>` shows
-  which family claims each element in one file.
+  open-question counts and every migration inventory. Run it with `--check`
+  to detect stale tables, missing catalog pages, omitted exclusions,
+  undocumented `theme.css` tokens and shared UI exports, broken links and
+  families missing from the [migration order](migration/README.md#order).
+- Every [census](migration/README.md#census) match must belong to exactly one
+  family, including exceptions. Use `--census` to see missing and competing
+  claims as JSON and `--claims <file>` to inspect one file.

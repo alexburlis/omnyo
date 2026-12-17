@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
   anchorsOf,
@@ -198,7 +199,7 @@ test("counts a token as documented by name, wildcard, range or its plain twin", 
     ":root {",
     "  --card: white;",
     "  --ring: blue;",
-    "  --ansi-0: #000; --ansi-15: #fff;",
+    "  --ansi-0: #000; --ansi-15: #fff; --ansi-16: #ccc;",
     "  --text-sm--line-height: 1.25rem;",
     "  --orphan: 1px;",
     "}",
@@ -207,10 +208,12 @@ test("counts a token as documented by name, wildcard, range or its plain twin", 
   const pages = [
     "| `--card` | the card fill |",
     "`--ansi-0…15` are the terminal colours.",
+    "Palette references to `--ansi-*` and `--color-*` do not document new tokens.",
     "`--text-*--line-height` pairs each size.",
   ].join("\n");
 
   assert.deepEqual(undocumentedTokens(css, pages), [
+    "--ansi-16",
     "--color-ring",
     "--orphan",
     "--ring",
@@ -435,7 +438,13 @@ test("a tag rule matches the tag text and reports the opening line", () => {
     () => BUTTONS,
   );
 
-  assert.deepEqual(result.hits, [{ file: "apps/app/src/bar.tsx", lines: [4] }]);
+  assert.deepEqual(result.hits, [
+    {
+      file: "apps/app/src/bar.tsx",
+      lines: [4],
+      offsets: [BUTTONS.indexOf("<button")],
+    },
+  ]);
 });
 
 test("puts leave-alone rules and sites in their own section", () => {
@@ -539,8 +548,155 @@ test("a census element is owned by any non-token rule or pinned line inside its 
   ]);
   assert.match(
     renderCensus([contested]),
-    /moved by more than one family[\s\S]*\[buttons\]\(buttons\.md\), \[icon-buttons\]\(icon-buttons\.md\)/,
+    /claimed by more than one family[\s\S]*\[buttons\]\(buttons\.md\), \[icon-buttons\]\(icon-buttons\.md\)/,
   );
+
+  pages.at(-1).sites[0].leave = true;
+  assert.deepEqual(
+    takeCensus(census, pages, [file], () => BUTTONS)[0].contested,
+    contested.contested,
+  );
+});
+
+test("the playbook counts conditional roles, SVG targets and script calls inside JSX separately", () => {
+  const census = parseCensus(
+    readFileSync(
+      new URL("../docs/design-system/migration/README.md", import.meta.url),
+      "utf8",
+    ),
+  );
+
+  const file = "plugins/demo/app.tsx";
+
+  const source = [
+    '<div role={open ? "dialog" : undefined}>',
+    '<button onClick={() => document.createElement("a")}>Export</button>',
+    "<svg><path onClick={pick} /></svg>",
+    "<span tabIndex={active ? 0 : -1} />",
+    '<div onKeyDown={() => node.closest("[contenteditable=true]")} />',
+    "</div>",
+    'part("div", "label");',
+    'part("button", "pin");',
+  ].join("\n");
+
+  const pages = [
+    {
+      name: "link-buttons.md",
+      results: [
+        {
+          rule: { id: "download", census: "dom-element", leave: true },
+          hits: [{ file, lines: [2] }],
+        },
+      ],
+      sites: [],
+    },
+  ];
+
+  const rows = takeCensus(census, pages, [file], () => source);
+
+  assert.deepEqual(
+    Object.fromEntries(
+      rows
+        .filter((row) => row.unclaimed.length)
+        .map((row) => [row.id, row.unclaimed.map((hit) => hit.line)]),
+    ),
+    {
+      "role-widget": [1],
+      button: [2],
+      svg: [3],
+      handler: [3, 5],
+      focusable: [4],
+      "dom-element": [8],
+    },
+  );
+  assert.equal(rows.find((row) => row.id === "dom-element").left, 1);
+});
+
+test("tag claims distinguish neighbours and count a focusable button once", () => {
+  const census = parseCensus(
+    [
+      "```census",
+      JSON.stringify({
+        defaults: { fileTypes: ["html"], exclude: ["plugins/fixture/"] },
+        items: [
+          { id: "button", tag: "button" },
+          { id: "focusable", tag: "*", pattern: "tabindex=" },
+        ],
+      }),
+      "```",
+    ].join("\n"),
+  );
+
+  const file = "plugins/demo/page.html";
+  const files = [file, "plugins/fixture/page.html", "plugins/demo/other.tsx"];
+
+  const read = () =>
+    '<button tabindex="0">Save</button><button>Cancel</button>';
+
+  const results = scan(
+    [{ ...census.items[0], pattern: /tabindex=/u }],
+    files,
+    read,
+  );
+
+  const [buttons, focus] = takeCensus(
+    census,
+    [{ name: "buttons.md", results, sites: [] }],
+    files,
+    read,
+  );
+
+  assert.equal(buttons.moved, 1);
+  assert.deepEqual(buttons.unclaimed, [{ file, line: 1 }]);
+  assert.equal(focus.moved, 0);
+  assert.deepEqual(focus.unclaimed, []);
+});
+
+test("a census item with no tag counts lines, such as DOM-built elements", () => {
+  const census = parseCensus(
+    [
+      "```census",
+      JSON.stringify({
+        tokenFamilies: [],
+        items: [
+          {
+            id: "dom-element",
+            pattern: "createElement\\([\"'](?:button|a)[\"']",
+            fileTypes: ["ts"],
+            paths: ["apps/app/src"],
+          },
+        ],
+      }),
+      "```",
+    ].join("\n"),
+  );
+
+  const file = "apps/app/src/boot.ts";
+
+  const text = [
+    'const reload = document.createElement("button");',
+    'reload.textContent = "Reload";',
+    'const link = document.createElement("a");',
+    'const box = document.createElement("div");',
+  ].join("\n");
+
+  const pages = [
+    {
+      name: "buttons.md",
+      results: [],
+      sites: [{ file, lines: [1] }],
+    },
+  ];
+
+  const [dom] = takeCensus(
+    census,
+    pages,
+    [file, "apps/app/src/x.tsx"],
+    () => text,
+  );
+
+  assert.equal(dom.moved, 1);
+  assert.deepEqual(dom.unclaimed, [{ file, line: 3 }]);
 });
 
 test("names the families the playbook's order leaves out", () => {
@@ -550,4 +706,5 @@ test("names the families the playbook's order leaves out", () => {
   assert.deepEqual(missingFromOrder(readme, ["spinners", "tabs", "cards"]), [
     "cards",
   ]);
+  assert.deepEqual(missingFromOrder("## Status", ["cards"]), ["cards"]);
 });

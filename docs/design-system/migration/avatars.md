@@ -133,7 +133,7 @@ The GitHub avatar sets both `alt={login}` and `title={login}` (`glyphs.tsx:181`)
 
 | Site | Why |
 | --- | --- |
-| `UpdatesSettingsSection.tsx:1202` `ProviderAvatar` (its `button` at 1216) | A button with a provider glyph, not a person: 24 px round buttons stacked with `-ml-1.5` and a `ring-2 ring-card` gap, a `ProviderIcon`, a spinning activity ring and a failure dot, behind a `Tooltip`. Excluded from the rule; the button is listed by hand as left alone, because `Button`'s icon sizes are `rounded-md` ([Icon buttons](icon-buttons.md) drops `rounded-full`) and the stack and its ring need circles. |
+| `UpdatesSettingsSection.tsx` · `ProviderAvatar` | Keep the 24 px round buttons stacked with `-ml-1.5` and a `ring-2 ring-card` gap. Each has a `ProviderIcon`, an activity ring, a failure dot and a `Tooltip`. The `provider-avatar-button` rule tracks this exception because [Icon buttons](icon-buttons.md) would lose the circular shape. |
 | `plugins/account-usage/components/usage-avatar-ring.tsx` `UsageAvatarRing` | A meter drawn around an avatar. Excluded. |
 | `AccountAvatar`, `RailAccountButton`, `PluginAuthorAvatar`, `PluginCardAuthorAvatar`, Canvas `PersonAvatar` (`share.tsx:112`), Tasks `slip.tsx`, `group-header.tsx`, `detail.tsx` | Already on `Avatar`. Excluded or not matched. `RailAccountButton`'s own `button` (`RailAccountButton.tsx:74`) is the `PopoverTrigger` around that `Avatar`: a 36 px round footer control (`h-9 min-w-9 rounded-full`) with a status-dot mask, whose name shows only in a wide footer. `Button` has no round or avatar size, so it stays (listed by hand). |
 | Chat Topics `.ct-coworker-avatar` (`app.css:2307`, used at `components/project-items.tsx:389`) | A 26 px tinted tile with a coworker glyph (an `Icon`) and a `.ct-presence-dot`, not a picture of a person. Rule `not-a-person-css`. |
@@ -159,6 +159,12 @@ The GitHub avatar sets both `alt={login}` and `title={login}` (`glyphs.tsx:181`)
 ```inventory
 {
   "rules": [
+    {"id": "provider-avatar-button", "tag": "button", "pattern": "data-provider-avatar=", "paths": ["apps/app/src/components/settings/UpdatesSettingsSection.tsx"], "leave": true, "note": "Keep the overlapping 24 px circles in `ProviderAvatar` with their provider glyph, spinner ring and failure dot. `Avatar` represents a person. The rounded corners on `Button` would break the circular stack and spinner."},
+    {"id": "portrait-image", "tag": "img", "pattern": "avatarUrl|github\\.com/\\$\\{encodeURIComponent\\(login\\)", "paths": ["apps/app/src/components/settings/TeamSettingsPage.tsx", "plugins/omnyo-account/app.tsx", "standalone-plugins/workspace-github/components/glyphs.tsx"], "note": "Move the image with its local wrapper using the matching recipe above. Keep the fallback and accessible name."},
+    {"id": "team-portrait", "tag": "img", "pattern": "avatarUrl", "paths": ["plugins/team-chat/app.tsx", "plugins/team-chat/app/ChannelTimeline.tsx"], "note": "Team Chat's square tinted pictures wait for the shape decision below."},
+    {"id": "content-preview", "tag": "img", "pattern": "fast\\?\\.|src=\\{(?:src\\}|screenshot\\}|previewUrl\\}|state\\.previewSrc|resizeSnapshotUrl|fastPreview\\?|\\s*imageItem\\.|sources\\.preview|lastVisibleImageSrc|activePlaceholder|displaySrc|attachmentDownloadUrl|teamChatImageThumbUrl|node\\.src|thumbUrl|attachment\\.downloadUrl|assetSrc|preview\\?\\.|state\\.autoCapture|item\\.previewUrl|state\\.lightboxImage|shot\\.url)|base64,\\$\\{(?:frame|frozen\\.image)\\.data\\}", "exclude": ["packages/shared-ui/", "packages/plugin-registry/", "re:/testing/"], "leave": true, "note": "Content, attachments and captured frames. Preserve alt text, image sources, loading, previews and zoom. The composer image tile is owned by [Attachments](attachments.md)."},
+    {"id": "asset-image", "tag": "img", "pattern": "icon-192|src=\\{(?:logoUrl|source\\.icon|dataUrl|omnyo(?:Dark)?LogoUrl|icon\\.dataUrl|iconSrc|permission\\.app\\.iconDataUrl|computerUseIcon|customEmojiObj\\.imageUrl|ce\\.imageUrl|custom\\.imageUrl)|data-rail-tile-icon", "exclude": ["packages/shared-ui/", "packages/plugin-registry/", "re:/testing/"], "leave": true, "note": "These are application and project marks, pairing QR codes and custom emoji. Preserve the artwork and its text alternative."},
+    {"id": "image-transfer", "pattern": "createElement\\(\"img\"\\)|<img\\b", "paths": ["apps/app/src/lib/message-clipboard.ts", "apps/app/src/lib/clipboard.ts", "standalone-plugins/report-bug/src/redacted-screenshot.ts"], "leave": true, "note": "Clipboard payloads, image decoding and screenshot clones need image bytes outside the app renderer."},
     {
       "id": "local-avatar",
       "pattern": "^\\s*(?:export\\s+)?(?:const\\s+\\w*Avatar\\s*=\\s*memo\\(function|function)\\s+\\w*Avatar\\s*[(<]",
@@ -187,7 +193,6 @@ The GitHub avatar sets both `alt={login}` and `title={login}` (`glyphs.tsx:181`)
   "sites": [
     { "file": "plugins/team-chat/app.tsx", "symbol": "channel member stack (593)", "note": "Three 16 px square tinted avatars in a `-space-x-1` stack. Waits on the square tinted question." },
     { "file": "plugins/team-chat/app/ChatSidebar.tsx", "symbol": "renderDmEmblem group branch (770)", "note": "A 20 px square with a `Users` glyph where single DMs show `ProfileAvatar`. An `Avatar` with an icon fallback, after the square tinted question." },
-    { "file": "apps/app/src/components/settings/UpdatesSettingsSection.tsx", "symbol": "ProviderAvatar button (1216)", "leave": true, "note": "Leave: one of a stack of overlapping 24 px circles (-ml-1.5, ring-2 ring-card) with a provider glyph, a spinner ring drawn around the circle and a failure dot. Not a person, so not Avatar; and Button's icon sizes are rounded-md, which would break the overlapping stack and its round spinner.", "lines": [1216] },
     { "file": "apps/app/src/components/sidebar/RailAccountButton.tsx", "symbol": "rail account trigger (74)", "leave": true, "note": "Leave: the round 36 px PopoverTrigger around an Avatar that is already shared, with a status-dot mask; Button has no round or avatar size.", "lines": [74] }
   ]
 }
@@ -197,7 +202,26 @@ The GitHub avatar sets both `alt={login}` and `title={login}` (`glyphs.tsx:181`)
 
 _Generated by `node scripts/design-system-inventory.mjs` from the block above. Do not edit by hand; rerun it after a change._
 
-**6 matching lines in 6 files** (app 1 · plugins 4 · standalone plugins 1), plus 2 listed by hand.
+**11 matching lines in 7 files** (app 2 · plugins 7 · standalone plugins 2), plus 2 listed by hand.
+
+### `portrait-image` — 3 elements in 3 files
+
+Move the image with its local wrapper using the matching recipe above. Keep the fallback and accessible name.
+
+| File | Lines |
+| --- | --- |
+| [apps/app/src/components/settings/TeamSettingsPage.tsx](../../../apps/app/src/components/settings/TeamSettingsPage.tsx) | 115 |
+| [plugins/omnyo-account/app.tsx](../../../plugins/omnyo-account/app.tsx) | 185 |
+| [standalone-plugins/workspace-github/components/glyphs.tsx](../../../standalone-plugins/workspace-github/components/glyphs.tsx) | 179 |
+
+### `team-portrait` — 2 elements in 2 files
+
+Team Chat's square tinted pictures wait for the shape decision below.
+
+| File | Lines |
+| --- | --- |
+| [plugins/team-chat/app.tsx](../../../plugins/team-chat/app.tsx) | 597 |
+| [plugins/team-chat/app/ChannelTimeline.tsx](../../../plugins/team-chat/app/ChannelTimeline.tsx) | 103 |
 
 ### `local-avatar` — 6 lines in 6 files
 
@@ -221,7 +245,74 @@ A local component named `*Avatar` that draws its own picture or initial. `Avatar
 
 ## Left alone on purpose
 
-2 more sites match this family but stay as they are, for the reason in each rule, plus 2 listed by hand. They are listed so that every raw element in the [census](README.md#census) has an owner.
+53 more sites match this family but stay as they are, for the reason in each rule, plus 1 listed by hand. They are listed so that every raw element in the [census](README.md#census) has an owner.
+
+### `provider-avatar-button` — 1 elements in 1 files
+
+Keep the overlapping 24 px circles in `ProviderAvatar` with their provider glyph, spinner ring and failure dot. `Avatar` represents a person. The rounded corners on `Button` would break the circular stack and spinner.
+
+| File | Lines |
+| --- | --- |
+| [apps/app/src/components/settings/UpdatesSettingsSection.tsx](../../../apps/app/src/components/settings/UpdatesSettingsSection.tsx) | 1216 |
+
+### `content-preview` — 31 elements in 24 files
+
+Content, attachments and captured frames. Preserve alt text, image sources, loading, previews and zoom. The composer image tile is owned by [Attachments](attachments.md).
+
+| File | Lines |
+| --- | --- |
+| [apps/app/src/components/git-diff/GitDiffCardBody.tsx](../../../apps/app/src/components/git-diff/GitDiffCardBody.tsx) | 807 |
+| [apps/app/src/components/plugin/management/PluginMarketplaceListing.tsx](../../../apps/app/src/components/plugin/management/PluginMarketplaceListing.tsx) | 243 |
+| [apps/app/src/components/plugin/PluginImagePreview.tsx](../../../apps/app/src/components/plugin/PluginImagePreview.tsx) | 35 |
+| [apps/app/src/components/promptbox/AttachmentPreview.tsx](../../../apps/app/src/components/promptbox/AttachmentPreview.tsx) | 158 |
+| [apps/app/src/components/promptbox/editor/PromptImageAnchorPill.tsx](../../../apps/app/src/components/promptbox/editor/PromptImageAnchorPill.tsx) | 225, 272 |
+| [apps/app/src/components/secondary-panel/BrowserTabContent.tsx](../../../apps/app/src/components/secondary-panel/BrowserTabContent.tsx) | 1105 |
+| [apps/app/src/components/secondary-panel/FilePreview.tsx](../../../apps/app/src/components/secondary-panel/FilePreview.tsx) | 1306 |
+| [apps/app/src/components/sidebar/ProjectFace.tsx](../../../apps/app/src/components/sidebar/ProjectFace.tsx) | 170, 210 |
+| [apps/app/src/components/thread/timeline/ConversationAttachments.tsx](../../../apps/app/src/components/thread/timeline/ConversationAttachments.tsx) | 258 |
+| [apps/app/src/components/thread/timeline/TimelineRowDetails.tsx](../../../apps/app/src/components/thread/timeline/TimelineRowDetails.tsx) | 138 |
+| [apps/app/src/components/ui/image-lightbox.tsx](../../../apps/app/src/components/ui/image-lightbox.tsx) | 247 |
+| [apps/app/src/components/ui/markdown-preview.tsx](../../../apps/app/src/components/ui/markdown-preview.tsx) | 1466 |
+| [apps/app/src/components/ui/zoomable-image.tsx](../../../apps/app/src/components/ui/zoomable-image.tsx) | 256, 274 |
+| [plugins/browser-automation/app.tsx](../../../plugins/browser-automation/app.tsx) | 226 |
+| [plugins/browser-automation/visual-controls.tsx](../../../plugins/browser-automation/visual-controls.tsx) | 289 |
+| [plugins/tasks/views/activity/task-activity.tsx](../../../plugins/tasks/views/activity/task-activity.tsx) | 199 |
+| [plugins/tasks/views/detail/attachments.tsx](../../../plugins/tasks/views/detail/attachments.tsx) | 154, 330 |
+| [plugins/team-chat/app/ChannelTimeline.tsx](../../../plugins/team-chat/app/ChannelTimeline.tsx) | 655 |
+| [plugins/team-chat/app/ChatMarkdown.tsx](../../../plugins/team-chat/app/ChatMarkdown.tsx) | 379 |
+| [plugins/team-chat/app/LightboxImage.tsx](../../../plugins/team-chat/app/LightboxImage.tsx) | 35, 42 |
+| [standalone-plugins/canvas/components/item-share.tsx](../../../standalone-plugins/canvas/components/item-share.tsx) | 638 |
+| [standalone-plugins/canvas/components/media.tsx](../../../standalone-plugins/canvas/components/media.tsx) | 168 |
+| [standalone-plugins/report-bug/app.tsx](../../../standalone-plugins/report-bug/app.tsx) | 856, 938, 1103 |
+| [standalone-plugins/self-improvement/app.tsx](../../../standalone-plugins/self-improvement/app.tsx) | 493 |
+
+### `asset-image` — 16 elements in 11 files
+
+These are application and project marks, pairing QR codes and custom emoji. Preserve the artwork and its text alternative.
+
+| File | Lines |
+| --- | --- |
+| [apps/app/src/components/permissions/MacosAppDragTile.tsx](../../../apps/app/src/components/permissions/MacosAppDragTile.tsx) | 84 |
+| [apps/app/src/components/plugin/management/plugin-ui.tsx](../../../apps/app/src/components/plugin/management/plugin-ui.tsx) | 181 |
+| [apps/app/src/components/settings/BrowserSourceIcon.tsx](../../../apps/app/src/components/settings/BrowserSourceIcon.tsx) | 14 |
+| [apps/app/src/components/settings/MobileAppSection.tsx](../../../apps/app/src/components/settings/MobileAppSection.tsx) | 73 |
+| [apps/app/src/components/sidebar/ProjectFace.tsx](../../../apps/app/src/components/sidebar/ProjectFace.tsx) | 170, 210 |
+| [apps/app/src/components/ui/omnyo-logo.tsx](../../../apps/app/src/components/ui/omnyo-logo.tsx) | 8, 14 |
+| [apps/app/src/components/workspace-open-target/WorkspaceOpenTargetIcon.tsx](../../../apps/app/src/components/workspace-open-target/WorkspaceOpenTargetIcon.tsx) | 90, 104 |
+| [plugins/connect/app.tsx](../../../plugins/connect/app.tsx) | 320 |
+| [plugins/provider-codex/app.tsx](../../../plugins/provider-codex/app.tsx) | 109, 119 |
+| [plugins/team-chat/app/ChannelTimeline.tsx](../../../plugins/team-chat/app/ChannelTimeline.tsx) | 754, 981 |
+| [plugins/team-chat/app/ChatMarkdown.tsx](../../../plugins/team-chat/app/ChatMarkdown.tsx) | 424 |
+
+### `image-transfer` — 3 lines in 3 files
+
+Clipboard payloads, image decoding and screenshot clones need image bytes outside the app renderer.
+
+| File | Lines |
+| --- | --- |
+| [apps/app/src/lib/clipboard.ts](../../../apps/app/src/lib/clipboard.ts) | 22 |
+| [apps/app/src/lib/message-clipboard.ts](../../../apps/app/src/lib/message-clipboard.ts) | 19 |
+| [standalone-plugins/report-bug/src/redacted-screenshot.ts](../../../standalone-plugins/report-bug/src/redacted-screenshot.ts) | 396 |
 
 ### `not-a-person-css` — 2 lines in 2 files
 
@@ -236,7 +327,6 @@ Leave: plugin tiles in an avatar's place that are not a person: Chat Topics' cow
 
 | File | Where | Change |
 | --- | --- | --- |
-| [apps/app/src/components/settings/UpdatesSettingsSection.tsx](../../../apps/app/src/components/settings/UpdatesSettingsSection.tsx) | `ProviderAvatar button (1216)`, lines 1216 | Leave: one of a stack of overlapping 24 px circles (-ml-1.5, ring-2 ring-card) with a provider glyph, a spinner ring drawn around the circle and a failure dot. Not a person, so not Avatar; and Button's icon sizes are rounded-md, which would break the overlapping stack and its round spinner. |
 | [apps/app/src/components/sidebar/RailAccountButton.tsx](../../../apps/app/src/components/sidebar/RailAccountButton.tsx) | `rail account trigger (74)`, lines 74 | Leave: the round 36 px PopoverTrigger around an Avatar that is already shared, with a status-dot mask; Button has no round or avatar size. |
 
 <!-- inventory:end -->

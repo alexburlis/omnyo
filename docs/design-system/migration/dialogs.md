@@ -336,6 +336,9 @@ Follow the [Rename dialog example](../components/rename-dialog.md#example).
 ```inventory
 {
   "rules": [
+    {"id": "composer-popup", "tag": "div", "pattern": "data-promptbox-typeahead-menu=", "paths": ["apps/app/src/components/promptbox/ComposerPopupHost.tsx"], "leave": true, "note": "The composer switches between a drawer and an anchored popup. Preserve the conditional dialog role and the inert exit state."},
+    {"id": "guide-surface", "tag": "div", "pattern": "role=\\{probe", "paths": ["plugins/plugin-api-docs/src/surface-card.tsx"], "leave": true, "note": "The guide renders a separate probe to measure its positioned card. Only the visible copy has a name, dialog role and Escape listener."},
+    {"id": "annotation-dialog", "pattern": "setAttribute\\(\"role\", \"dialog\"\\)", "paths": ["plugins/agent-annotations/page-script.ts"], "leave": true, "note": "Injected into the annotated page's shadow root, with its own focus and dismissal logic. An app portal cannot own this dialog."},
     {
       "id": "hand-made-modal",
       "pattern": "(?<![\\[\\w'\"])aria-modal=",
@@ -488,7 +491,31 @@ Callers of the local State Machines `Dialog` wrapper. Confirmations become `Conf
 
 ## Left alone on purpose
 
-5 more sites match this family but stay as they are, for the reason in each rule, plus 3 listed by hand. They are listed so that every raw element in the [census](README.md#census) has an owner.
+8 more sites match this family but stay as they are, for the reason in each rule, plus 3 listed by hand. They are listed so that every raw element in the [census](README.md#census) has an owner.
+
+### `composer-popup` — 1 elements in 1 files
+
+The composer switches between a drawer and an anchored popup. Preserve the conditional dialog role and the inert exit state.
+
+| File | Lines |
+| --- | --- |
+| [apps/app/src/components/promptbox/ComposerPopupHost.tsx](../../../apps/app/src/components/promptbox/ComposerPopupHost.tsx) | 160 |
+
+### `guide-surface` — 1 elements in 1 files
+
+The guide renders a separate probe to measure its positioned card. Only the visible copy has a name, dialog role and Escape listener.
+
+| File | Lines |
+| --- | --- |
+| [plugins/plugin-api-docs/src/surface-card.tsx](../../../plugins/plugin-api-docs/src/surface-card.tsx) | 127 |
+
+### `annotation-dialog` — 1 lines in 1 files
+
+Injected into the annotated page's shadow root, with its own focus and dismissal logic. An app portal cannot own this dialog.
+
+| File | Lines |
+| --- | --- |
+| [plugins/agent-annotations/page-script.ts](../../../plugins/agent-annotations/page-script.ts) | 477 |
 
 ### `app-wide-overlays` — 5 elements in 5 files
 

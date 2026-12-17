@@ -199,6 +199,9 @@ Do not keep a local copy. Add the size or variant to `packages/shared-ui/src/com
 ```inventory
 {
   "rules": [
+    {"id": "per-key-chord", "tag": "kbd", "pattern": "", "paths": ["apps/app/src/components/commands/AppCommandShortcutOverlay.tsx"], "leave": true, "note": "Separate chord keys use two physical sizes that the shared cap lacks."},
+    {"id": "inline-tooltip-text", "tag": "kbd", "pattern": "font-sans leading-4 tabular-nums", "paths": ["apps/app/src/components/layout/WindowTopRowControls.tsx", "apps/app/src/components/sidebar/SidebarHistoryNavigationControls.tsx"], "leave": true, "note": "Keep the two inline tooltip shortcuts pending the decision below."},
+    {"id": "illustrated-shortcut", "tag": "kbd", "pattern": "", "paths": ["plugins/plugin-api-docs/src/wireframes.tsx"], "leave": true, "note": "A key in a product illustration has no live shortcut."},
     {
       "id": "raw-kbd",
       "pattern": "<kbd\\b",
@@ -272,6 +275,35 @@ Plugin CSS that styles a keycap (`.cnv-project-kbd`, `.sd-search kbd`, `.stm-kbd
 | --- | --- | --- |
 | [standalone-plugins/workspace-github/components/inspector.tsx](../../../standalone-plugins/workspace-github/components/inspector.tsx) | `CommentBox ⌘↵ to send (748)` | Plain-text shortcut → `<Kbd>⌘↵</Kbd> to send`; `aria-keyshortcuts` on the textarea. |
 | [apps/app/src/components/sharing/ThreadCommentsPanel.tsx](../../../apps/app/src/components/sharing/ThreadCommentsPanel.tsx) | `new comment hint (487)` | "Cmd/Ctrl+Enter to send" → `<Kbd>{modifierSubmitShortcutLabel()}</Kbd> to send`. |
+
+## Left alone on purpose
+
+4 more sites match this family but stay as they are, for the reason in each rule. They are listed so that every raw element in the [census](README.md#census) has an owner.
+
+### `per-key-chord` — 1 elements in 1 files
+
+Separate chord keys use two physical sizes that the shared cap lacks.
+
+| File | Lines |
+| --- | --- |
+| [apps/app/src/components/commands/AppCommandShortcutOverlay.tsx](../../../apps/app/src/components/commands/AppCommandShortcutOverlay.tsx) | 218 |
+
+### `inline-tooltip-text` — 2 elements in 2 files
+
+Keep the two inline tooltip shortcuts pending the decision below.
+
+| File | Lines |
+| --- | --- |
+| [apps/app/src/components/layout/WindowTopRowControls.tsx](../../../apps/app/src/components/layout/WindowTopRowControls.tsx) | 108 |
+| [apps/app/src/components/sidebar/SidebarHistoryNavigationControls.tsx](../../../apps/app/src/components/sidebar/SidebarHistoryNavigationControls.tsx) | 100 |
+
+### `illustrated-shortcut` — 1 elements in 1 files
+
+A key in a product illustration has no live shortcut.
+
+| File | Lines |
+| --- | --- |
+| [plugins/plugin-api-docs/src/wireframes.tsx](../../../plugins/plugin-api-docs/src/wireframes.tsx) | 847 |
 
 <!-- inventory:end -->
 

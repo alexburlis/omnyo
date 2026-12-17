@@ -221,6 +221,7 @@ Add it to `packages/shared-ui/src/components/ui/tooltip.tsx`, its catalog page `
 ```inventory
 {
   "rules": [
+    {"id": "focusable-hint", "tag": "span", "pattern": "tabIndex=\\{0\\}", "paths": ["apps/app/src/components/settings/UpdatesSettingsSection.tsx", "apps/app/src/components/tools/PluginDetail.tsx", "apps/app/src/components/tools/plugin-detail-table.tsx", "plugins/automations/detail-view.tsx", "plugins/automations/metadata.tsx", "plugins/tasks/views/detail/threads.tsx", "plugins/tasks/views/work/detail.tsx"], "leave": true, "note": "Keep the keyboard stop on the existing hint trigger. This makes the description of a disabled action, icon or clipped text reachable without hovering. Do not add a second stop on its disabled child."},
     {
       "id": "hand-made-hint",
       "pattern": "role=\"tooltip\"|\\buseHint<",
@@ -545,7 +546,21 @@ A second provider under the app's. Delete it; tests wrap their own (tests are no
 
 ## Left alone on purpose
 
-0 more sites match this family but stay as they are, for the reason in each rule, plus 1 listed by hand. They are listed so that every raw element in the [census](README.md#census) has an owner.
+10 more sites match this family but stay as they are, for the reason in each rule, plus 1 listed by hand. They are listed so that every raw element in the [census](README.md#census) has an owner.
+
+### `focusable-hint` — 10 elements in 7 files
+
+Keep the keyboard stop on the existing hint trigger. This makes the description of a disabled action, icon or clipped text reachable without hovering. Do not add a second stop on its disabled child.
+
+| File | Lines |
+| --- | --- |
+| [apps/app/src/components/settings/UpdatesSettingsSection.tsx](../../../apps/app/src/components/settings/UpdatesSettingsSection.tsx) | 317, 1322, 1510 |
+| [apps/app/src/components/tools/plugin-detail-table.tsx](../../../apps/app/src/components/tools/plugin-detail-table.tsx) | 43 |
+| [apps/app/src/components/tools/PluginDetail.tsx](../../../apps/app/src/components/tools/PluginDetail.tsx) | 124 |
+| [plugins/automations/detail-view.tsx](../../../plugins/automations/detail-view.tsx) | 148, 272 |
+| [plugins/automations/metadata.tsx](../../../plugins/automations/metadata.tsx) | 32 |
+| [plugins/tasks/views/detail/threads.tsx](../../../plugins/tasks/views/detail/threads.tsx) | 213 |
+| [plugins/tasks/views/work/detail.tsx](../../../plugins/tasks/views/work/detail.tsx) | 585 |
 
 ### Left alone, listed by hand
 

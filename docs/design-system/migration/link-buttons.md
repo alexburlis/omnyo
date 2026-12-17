@@ -405,6 +405,10 @@ the same change, and the line leaves this inventory without a move.
 ```inventory
 {
   "rules": [
+    {"id": "machine-name-toggle", "tag": "button", "pattern": "aria-controls=\\{detailId\\}", "paths": ["apps/app/src/components/settings/UpdatesSettingsSection.tsx"], "note": "Use `variant=\"link\" size=\"inline\"` for the machine name in `MachineUpdateRow`. Keep `aria-expanded`, `aria-controls`, the rotating chevron and the surrounding `font-medium` span. Preserve the row-wide hit area with `static after:inset-0 pointer-coarse:after:inset-0`."},
+    {"id": "native-destinations", "tag": "a", "pattern": "\\shref=", "unless": "\\sclass(?:Name)?=", "fileTypes": ["ts", "tsx", "jsx", "js", "html"], "exclude": ["packages/shared-ui/src/components/ui/", "packages/plugin-registry/", "re:/testing/"], "leave": true, "note": "Plain links and anchors under `Button asChild` retain navigation, route handling, downloads, link context menus and modifier clicks. Keep the original `target` and `rel`. The server move response is static HTML."},
+    {"id": "download-anchor", "pattern": "(?:anchor|link) = document\\.createElement\\(\"a\"\\)", "paths": ["apps/app/src/lib/download-blob.ts", "plugins/automations/workflow-panel-shared.ts", "plugins/team-chat/app/SlackImportView.tsx", "standalone-plugins/self-improvement/draft.ts", "standalone-plugins/skill-discovery/skill-inspector.tsx", "standalone-plugins/stats/components/stats-format.ts"], "leave": true, "note": "Programmatic downloads use a temporary anchor with a filename. Preserve object URL cleanup. There is no visible control here.", "census": "dom-element"},
+    {"id": "inline-activation", "tag": "span", "pattern": "role=\"link\"", "paths": ["apps/app/src/components/thread/timeline/ConversationMessageMentions.tsx", "apps/app/src/components/thread/timeline/TimelineTitleView.tsx"], "leave": true, "note": "An inline mention or title segment activates a callback without an href. Keep the focus stop, Enter and Space handling, propagation guard and any clipboard attributes. A block-sized button would break the surrounding text."},
     {
       "id": "link-restyled",
       "pattern": "[\"'`](?=[^\"'`]*\\bh-auto\\b)(?=[^\"'`]*(?<![\\w:-])(?:p|px)-0(?![\\w.-]))",
@@ -470,7 +474,6 @@ the same change, and the line leaves this inventory without a move.
     { "file": "apps/app/src/components/plugin/management/OpenPluginGuideButton.tsx", "symbol": "OpenPluginGuideButton", "note": "`variant=\"link\" size=\"sm\"` with `px-0 text-muted-foreground hover:text-foreground` → `variant=\"link-muted\" size=\"inline\"`." },
     { "file": "apps/app/src/components/onboarding/OnboardingViews.tsx", "symbol": "Check again (570), alternate action (809), Show or Hide terminal (817), ProjectsStep Select all (924), Select none (932)", "lines": [570, 809, 817, 924, 932], "note": "Muted text actions whose colour comes from the wrapper → `variant=\"link-muted\" size=\"inline\"`. Check again keeps its icon; Select all and Select none keep `disabled={busy}`." },
     { "file": "apps/app/src/components/secondary-panel/info/info-list.tsx", "symbol": "InfoListMoreRow", "lines": [508], "note": "\"N more\" / \"Show less\" in `INFO_LIST_QUIET_CONTROL_CLASS` (subtle `text-2xs`) → `variant=\"link-muted\" size=\"inline\"` in a `text-2xs` wrapper. Keep `aria-expanded`, the indent style, the leading caret slot and the chevron; the `li` keeps its indent guides." },
-    { "file": "apps/app/src/components/settings/UpdatesSettingsSection.tsx", "symbol": "MachineUpdateRow machine name", "lines": [1590], "note": "A title that expands its row (`aria-expanded`, `aria-controls`, turning chevron) → `variant=\"link\" size=\"inline\"` inside the span that sets `font-medium`; keep the row-wide hit area with `static after:inset-0 pointer-coarse:after:inset-0`." },
     { "file": "apps/app/src/components/thread/ArchivedThreadToastDescription.tsx", "symbol": "ArchivedThreadToastDescription", "lines": [27], "note": "Thread title that opens the chat → `variant=\"link\" size=\"inline\" className=\"min-w-0 max-w-full\"` inside a `min-w-0 flex-1` span, with the title in a `truncate` span; drop `rounded-sm`, the focus ring and the `title` that repeats it." },
     { "file": "apps/app/src/components/thread/ThreadInboxReason.tsx", "symbol": "NeedsYouLip reason text", "lines": [535], "note": "Text that expands itself (`aria-expanded`) → `variant=\"link\" size=\"inline\" className=\"max-w-full\"` inside a `min-w-0 flex-1 text-xs leading-5 font-medium` span, with the text in a span that carries `truncate` or `whitespace-normal break-words`; drop the `title` that repeats it." },
     { "file": "apps/app/src/components/thread/pending-interactions/ThreadPendingInteractionBanner.tsx", "symbol": "CommandPreview Show N more lines", "lines": [752], "note": "Full-width Show more strip → `variant=\"link-muted\" size=\"inline\"` inside a `border-t border-border px-3 py-1.5 text-xs` wrapper; the hover fill goes." },
@@ -495,7 +498,15 @@ the same change, and the line leaves this inventory without a move.
 
 _Generated by `node scripts/design-system-inventory.mjs` from the block above. Do not edit by hand; rerun it after a change._
 
-**78 matching lines in 49 files** (app 17 · plugins 11 · standalone plugins 50), plus 17 listed by hand.
+**79 matching lines in 50 files** (app 18 · plugins 11 · standalone plugins 50), plus 16 listed by hand.
+
+### `machine-name-toggle` — 1 elements in 1 files
+
+Use `variant="link" size="inline"` for the machine name in `MachineUpdateRow`. Keep `aria-expanded`, `aria-controls`, the rotating chevron and the surrounding `font-medium` span. Preserve the row-wide hit area with `static after:inset-0 pointer-coarse:after:inset-0`.
+
+| File | Lines |
+| --- | --- |
+| [apps/app/src/components/settings/UpdatesSettingsSection.tsx](../../../apps/app/src/components/settings/UpdatesSettingsSection.tsx) | 1590 |
 
 ### `link-restyled` — 8 lines in 6 files
 
@@ -596,7 +607,6 @@ The plugin CSS behind those classes, Workdesk's footer list rule and Skill Disco
 | [apps/app/src/components/plugin/management/OpenPluginGuideButton.tsx](../../../apps/app/src/components/plugin/management/OpenPluginGuideButton.tsx) | `OpenPluginGuideButton` | `variant="link" size="sm"` with `px-0 text-muted-foreground hover:text-foreground` → `variant="link-muted" size="inline"`. |
 | [apps/app/src/components/onboarding/OnboardingViews.tsx](../../../apps/app/src/components/onboarding/OnboardingViews.tsx) | `Check again (570), alternate action (809), Show or Hide terminal (817), ProjectsStep Select all (924), Select none (932)`, lines 570, 809, 817, 924, 932 | Muted text actions whose colour comes from the wrapper → `variant="link-muted" size="inline"`. Check again keeps its icon; Select all and Select none keep `disabled={busy}`. |
 | [apps/app/src/components/secondary-panel/info/info-list.tsx](../../../apps/app/src/components/secondary-panel/info/info-list.tsx) | `InfoListMoreRow`, lines 508 | "N more" / "Show less" in `INFO_LIST_QUIET_CONTROL_CLASS` (subtle `text-2xs`) → `variant="link-muted" size="inline"` in a `text-2xs` wrapper. Keep `aria-expanded`, the indent style, the leading caret slot and the chevron; the `li` keeps its indent guides. |
-| [apps/app/src/components/settings/UpdatesSettingsSection.tsx](../../../apps/app/src/components/settings/UpdatesSettingsSection.tsx) | `MachineUpdateRow machine name`, lines 1590 | A title that expands its row (`aria-expanded`, `aria-controls`, turning chevron) → `variant="link" size="inline"` inside the span that sets `font-medium`; keep the row-wide hit area with `static after:inset-0 pointer-coarse:after:inset-0`. |
 | [apps/app/src/components/thread/ArchivedThreadToastDescription.tsx](../../../apps/app/src/components/thread/ArchivedThreadToastDescription.tsx) | `ArchivedThreadToastDescription`, lines 27 | Thread title that opens the chat → `variant="link" size="inline" className="min-w-0 max-w-full"` inside a `min-w-0 flex-1` span, with the title in a `truncate` span; drop `rounded-sm`, the focus ring and the `title` that repeats it. |
 | [apps/app/src/components/thread/ThreadInboxReason.tsx](../../../apps/app/src/components/thread/ThreadInboxReason.tsx) | `NeedsYouLip reason text`, lines 535 | Text that expands itself (`aria-expanded`) → `variant="link" size="inline" className="max-w-full"` inside a `min-w-0 flex-1 text-xs leading-5 font-medium` span, with the text in a span that carries `truncate` or `whitespace-normal break-words`; drop the `title` that repeats it. |
 | [apps/app/src/components/thread/pending-interactions/ThreadPendingInteractionBanner.tsx](../../../apps/app/src/components/thread/pending-interactions/ThreadPendingInteractionBanner.tsx) | `CommandPreview Show N more lines`, lines 752 | Full-width Show more strip → `variant="link-muted" size="inline"` inside a `border-t border-border px-3 py-1.5 text-xs` wrapper; the hover fill goes. |
@@ -613,7 +623,50 @@ The plugin CSS behind those classes, Workdesk's footer list rule and Skill Disco
 
 ## Left alone on purpose
 
-40 more sites match this family but stay as they are, for the reason in each rule, plus 4 listed by hand. They are listed so that every raw element in the [census](README.md#census) has an owner.
+62 more sites match this family but stay as they are, for the reason in each rule, plus 4 listed by hand. They are listed so that every raw element in the [census](README.md#census) has an owner.
+
+### `native-destinations` — 14 elements in 14 files
+
+Plain links and anchors under `Button asChild` retain navigation, route handling, downloads, link context menus and modifier clicks. Keep the original `target` and `rel`. The server move response is static HTML.
+
+| File | Lines |
+| --- | --- |
+| [apps/app/src/components/machines/ServerMoveOverlayView.tsx](../../../apps/app/src/components/machines/ServerMoveOverlayView.tsx) | 208 |
+| [apps/app/src/components/plugin/PluginUrlLink.tsx](../../../apps/app/src/components/plugin/PluginUrlLink.tsx) | 231 |
+| [apps/app/src/components/project/ProjectRepositories.tsx](../../../apps/app/src/components/project/ProjectRepositories.tsx) | 608 |
+| [apps/app/src/components/secondary-panel/FilePreview.tsx](../../../apps/app/src/components/secondary-panel/FilePreview.tsx) | 1487 |
+| [apps/app/src/components/ui/app-route-anchor.tsx](../../../apps/app/src/components/ui/app-route-anchor.tsx) | 514 |
+| [packages/omnyo-app/src/moved-responder.ts](../../../packages/omnyo-app/src/moved-responder.ts) | 125 |
+| [plugins/automations/bot-home.tsx](../../../plugins/automations/bot-home.tsx) | 574 |
+| [standalone-plugins/canvas/components/media.tsx](../../../standalone-plugins/canvas/components/media.tsx) | 161 |
+| [standalone-plugins/sentry/src/ui/investigations.tsx](../../../standalone-plugins/sentry/src/ui/investigations.tsx) | 161 |
+| [standalone-plugins/sentry/src/ui/issue-card.tsx](../../../standalone-plugins/sentry/src/ui/issue-card.tsx) | 183 |
+| [standalone-plugins/sentry/src/ui/view.tsx](../../../standalone-plugins/sentry/src/ui/view.tsx) | 764 |
+| [standalone-plugins/skill-discovery/curated-browser.tsx](../../../standalone-plugins/skill-discovery/curated-browser.tsx) | 324 |
+| [standalone-plugins/workspace-github/components/github-app-banner.tsx](../../../standalone-plugins/workspace-github/components/github-app-banner.tsx) | 91 |
+| [standalone-plugins/workspace-github/components/investigation.tsx](../../../standalone-plugins/workspace-github/components/investigation.tsx) | 255 |
+
+### `download-anchor` — 6 lines in 6 files
+
+Programmatic downloads use a temporary anchor with a filename. Preserve object URL cleanup. There is no visible control here.
+
+| File | Lines |
+| --- | --- |
+| [apps/app/src/lib/download-blob.ts](../../../apps/app/src/lib/download-blob.ts) | 5 |
+| [plugins/automations/workflow-panel-shared.ts](../../../plugins/automations/workflow-panel-shared.ts) | 21 |
+| [plugins/team-chat/app/SlackImportView.tsx](../../../plugins/team-chat/app/SlackImportView.tsx) | 586 |
+| [standalone-plugins/self-improvement/draft.ts](../../../standalone-plugins/self-improvement/draft.ts) | 28 |
+| [standalone-plugins/skill-discovery/skill-inspector.tsx](../../../standalone-plugins/skill-discovery/skill-inspector.tsx) | 431 |
+| [standalone-plugins/stats/components/stats-format.ts](../../../standalone-plugins/stats/components/stats-format.ts) | 144 |
+
+### `inline-activation` — 2 elements in 2 files
+
+An inline mention or title segment activates a callback without an href. Keep the focus stop, Enter and Space handling, propagation guard and any clipboard attributes. A block-sized button would break the surrounding text.
+
+| File | Lines |
+| --- | --- |
+| [apps/app/src/components/thread/timeline/ConversationMessageMentions.tsx](../../../apps/app/src/components/thread/timeline/ConversationMessageMentions.tsx) | 180 |
+| [apps/app/src/components/thread/timeline/TimelineTitleView.tsx](../../../apps/app/src/components/thread/timeline/TimelineTitleView.tsx) | 280 |
 
 ### `real-link-underlined` — 37 elements in 28 files
 

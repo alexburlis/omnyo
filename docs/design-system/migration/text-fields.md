@@ -86,7 +86,7 @@ Variant E, from `plugins/connect/app.tsx`:
 
 1. Swap `<input` for `<Input`, keep the attributes, drop the class string.
 2. When the last `input`, `select` and `textarea` in the file have moved, delete the `field`, `input` or `control` constant. Until then leave it: the [Selects](selects.md) and [Text areas](textareas.md) families still use it.
-3. Name the field. A wrapping `<label>` with text already names it; leave it. A field without visible text needs `aria-label`.
+3. Name the field. Keep a wrapping label during the input swap. [Field labels](field-labels.md) covers moving its text to `Label`. A field without visible text needs `aria-label`.
 
 ```tsx
 // Before: apps/app/src/components/onboarding/OnboardingViews.tsx

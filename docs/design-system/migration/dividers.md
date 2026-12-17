@@ -165,6 +165,7 @@ Waits on [Open questions](#open-questions). No shared part draws a rule with a l
 ```inventory
 {
   "rules": [
+    {"id": "thematic-break", "tag": "hr", "pattern": "", "paths": ["apps/app/src/components/plugin/management/PluginMarketplaceListing.tsx", "apps/app/src/components/plugin/management/PluginOverviewMarkdown.tsx", "apps/app/src/components/ui/markdown-preview.tsx"], "leave": true, "note": "Keep the native thematic break and its existing border in listings and Markdown."},
     {
       "id": "group-divider",
       "tag": "div|span|li",
@@ -261,6 +262,20 @@ A tick or a label's rule drawn in plugin CSS (variants B and C). Waits with them
 | File | Where | Change |
 | --- | --- | --- |
 | [apps/app/src/components/thread/timeline/ThreadTimelineRows.tsx](../../../apps/app/src/components/thread/timeline/ThreadTimelineRows.tsx) | `Unread divider, the rule after "New"`, lines 1376 | A labelled divider (variant C): `role="separator" aria-label="New messages"`, the word New and a 56 px accent fade after it, which retracts once read (`app.css:1938`). It is `w-14`, not `flex-1`, so the rules miss it. Waits on Open questions. |
+
+## Left alone on purpose
+
+3 more sites match this family but stay as they are, for the reason in each rule. They are listed so that every raw element in the [census](README.md#census) has an owner.
+
+### `thematic-break` — 3 elements in 3 files
+
+Keep the native thematic break and its existing border in listings and Markdown.
+
+| File | Lines |
+| --- | --- |
+| [apps/app/src/components/plugin/management/PluginMarketplaceListing.tsx](../../../apps/app/src/components/plugin/management/PluginMarketplaceListing.tsx) | 311 |
+| [apps/app/src/components/plugin/management/PluginOverviewMarkdown.tsx](../../../apps/app/src/components/plugin/management/PluginOverviewMarkdown.tsx) | 99 |
+| [apps/app/src/components/ui/markdown-preview.tsx](../../../apps/app/src/components/ui/markdown-preview.tsx) | 1546 |
 
 <!-- inventory:end -->
 

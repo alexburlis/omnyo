@@ -700,8 +700,9 @@ Add the missing piece to the shared component and its catalog page first, in its
     },
     {
       "id": "grid-pickers",
+      "unless": "formatModelLoadErrorTitle",
       "tag": "div|button",
-      "pattern": "role=\"grid\"|ALL_MODELS_BUTTON_CLASS_NAME|aria-expanded=\\{more\\.expanded\\}|data-model-matrix-cell=|data-model-matrix-name=\"\"|data-model-favorite-(?:name|option)=|MENU_ITEM_LAST_HOVERED_CLASS|MODEL_PICKER_CHIP_CLASS_NAME|tabIndex=\\{-1\\} disabled=\\{disabled\\} className=\"flex h-8 w-full",
+      "pattern": "role=\"grid(?:cell)?\"|ALL_MODELS_BUTTON_CLASS_NAME|aria-expanded=\\{more\\.expanded\\}|data-model-matrix-cell=|data-model-matrix-name=\"\"|data-model-favorite-(?:name|option)=|MENU_ITEM_LAST_HOVERED_CLASS|MODEL_PICKER_CHIP_CLASS_NAME|tabIndex=\\{-1\\} disabled=\\{disabled\\} className=\"flex h-8 w-full",
       "paths": [
         "apps/app/src/components/pickers/ModelPickerMatrix.tsx",
         "apps/app/src/components/pickers/ModelReasoningMenu.tsx",
@@ -709,7 +710,7 @@ Add the missing piece to the shared component and its catalog page first, in its
         "apps/app/src/components/sidebar/RailToolsLauncher.tsx"
       ],
       "leave": true,
-      "note": "The model picker and the rail tools launcher: a `role=\"grid\"` with `aria-activedescendant` inside `PopoverContent`, and the buttons in its cells, whose highlight follows the grid's active cell. `Command` draws a one-dimensional list, not a grid. The favourite toggle (`FavoriteLevelToggle`, `model-picker-chip.tsx`) is the grid's edit-mode cell, and the Model picker settings grid reuses it; it draws the same `MODEL_PICKER_CHIP_CLASS_NAME` chip as the reasoning cells, so it stays with them. The \"Handoff to new chat\" row under the model grid (`ModelReasoningMenu.tsx`) already shares the menu hover (`MenuHoverProvider`, `MENU_ITEM_LAST_HOVERED_CLASS`), sits in the same popover, which has no menu root for a `DropdownMenuItem`, and keeps the `text-xs` of the grid rows above it (`MENU_ITEM_BASE_CLASS` is `text-sm`)."
+      "note": "The error cell with formatModelLoadErrorTitle belongs to [Notices](notices.md). Preserve its grid position. The model picker and the rail tools launcher: a `role=\"grid\"` with `aria-activedescendant` inside `PopoverContent`, and the buttons in its cells, whose highlight follows the grid's active cell. `Command` draws a one-dimensional list, not a grid. The favourite toggle (`FavoriteLevelToggle`, `model-picker-chip.tsx`) is the grid's edit-mode cell, and the Model picker settings grid reuses it; it draws the same `MODEL_PICKER_CHIP_CLASS_NAME` chip as the reasoning cells, so it stays with them. The \"Handoff to new chat\" row under the model grid (`ModelReasoningMenu.tsx`) already shares the menu hover (`MenuHoverProvider`, `MENU_ITEM_LAST_HOVERED_CLASS`), sits in the same popover, which has no menu root for a `DropdownMenuItem`, and keeps the `text-xs` of the grid rows above it (`MENU_ITEM_BASE_CLASS` is `text-sm`)."
     },
     {
       "id": "caret-menus",
@@ -966,7 +967,7 @@ A one-line `DropdownMenuContent` with no `mobileTitle`, or with a width or scrol
 
 ## Left alone on purpose
 
-29 more sites match this family but stay as they are, for the reason in each rule, plus 2 listed by hand. They are listed so that every raw element in the [census](README.md#census) has an owner.
+42 more sites match this family but stay as they are, for the reason in each rule, plus 2 listed by hand. They are listed so that every raw element in the [census](README.md#census) has an owner.
 
 ### `command-palette` — 8 elements in 5 files
 
@@ -980,16 +981,16 @@ The app command palette: its `role="combobox"` input band (`PALETTE_INPUT_CLASS`
 | [apps/app/src/components/commands/ThreadSearchPaletteMode.tsx](../../../apps/app/src/components/commands/ThreadSearchPaletteMode.tsx) | 570, 603 |
 | [apps/app/src/components/commands/ThreadSearchPalettePlaceholder.tsx](../../../apps/app/src/components/commands/ThreadSearchPalettePlaceholder.tsx) | 47, 74 |
 
-### `grid-pickers` — 11 elements in 4 files
+### `grid-pickers` — 24 elements in 4 files
 
-The model picker and the rail tools launcher: a `role="grid"` with `aria-activedescendant` inside `PopoverContent`, and the buttons in its cells, whose highlight follows the grid's active cell. `Command` draws a one-dimensional list, not a grid. The favourite toggle (`FavoriteLevelToggle`, `model-picker-chip.tsx`) is the grid's edit-mode cell, and the Model picker settings grid reuses it; it draws the same `MODEL_PICKER_CHIP_CLASS_NAME` chip as the reasoning cells, so it stays with them. The "Handoff to new chat" row under the model grid (`ModelReasoningMenu.tsx`) already shares the menu hover (`MenuHoverProvider`, `MENU_ITEM_LAST_HOVERED_CLASS`), sits in the same popover, which has no menu root for a `DropdownMenuItem`, and keeps the `text-xs` of the grid rows above it (`MENU_ITEM_BASE_CLASS` is `text-sm`).
+The error cell with formatModelLoadErrorTitle belongs to [Notices](notices.md). Preserve its grid position. The model picker and the rail tools launcher: a `role="grid"` with `aria-activedescendant` inside `PopoverContent`, and the buttons in its cells, whose highlight follows the grid's active cell. `Command` draws a one-dimensional list, not a grid. The favourite toggle (`FavoriteLevelToggle`, `model-picker-chip.tsx`) is the grid's edit-mode cell, and the Model picker settings grid reuses it; it draws the same `MODEL_PICKER_CHIP_CLASS_NAME` chip as the reasoning cells, so it stays with them. The "Handoff to new chat" row under the model grid (`ModelReasoningMenu.tsx`) already shares the menu hover (`MenuHoverProvider`, `MENU_ITEM_LAST_HOVERED_CLASS`), sits in the same popover, which has no menu root for a `DropdownMenuItem`, and keeps the `text-xs` of the grid rows above it (`MENU_ITEM_BASE_CLASS` is `text-sm`).
 
 | File | Lines |
 | --- | --- |
 | [apps/app/src/components/pickers/model-picker-chip.tsx](../../../apps/app/src/components/pickers/model-picker-chip.tsx) | 29 |
-| [apps/app/src/components/pickers/ModelPickerMatrix.tsx](../../../apps/app/src/components/pickers/ModelPickerMatrix.tsx) | 328, 568, 797, 969, 1062, 1220, 1263 |
+| [apps/app/src/components/pickers/ModelPickerMatrix.tsx](../../../apps/app/src/components/pickers/ModelPickerMatrix.tsx) | 328, 526, 567, 568, 625, 702, 796, 797, 831, 943, 969, 1030, 1062, 1160, 1166, 1219, 1220, 1263 |
 | [apps/app/src/components/pickers/ModelReasoningMenu.tsx](../../../apps/app/src/components/pickers/ModelReasoningMenu.tsx) | 157 |
-| [apps/app/src/components/sidebar/RailToolsLauncher.tsx](../../../apps/app/src/components/sidebar/RailToolsLauncher.tsx) | 222, 363 |
+| [apps/app/src/components/sidebar/RailToolsLauncher.tsx](../../../apps/app/src/components/sidebar/RailToolsLauncher.tsx) | 221, 222, 246, 363 |
 
 ### `caret-menus` — 8 elements in 3 files
 

@@ -575,6 +575,11 @@ row above says.
 ```inventory
 {
   "rules": [
+    {"id": "startup-reload", "pattern": "createElement\\(\"button\"\\)", "paths": ["apps/app/src/main.tsx"], "leave": true, "note": "Reload has to work when startup fails before React mounts. Keep the native button and its reload listener."},
+    {"id": "external-embed-gate", "pattern": "createElement\\(\"button\"\\)", "paths": ["plugins/docs/app.tsx"], "leave": true, "note": "Notes returns a DOM node to the editor. Keep the explicit click before creating the external iframe and preserve its sandbox."},
+    {"id": "callback-edge", "pattern": "createElement\\(\"button\"\\)", "paths": ["plugins/ask-user-question/src/sidebar/callback-links-dom.ts"], "leave": true, "note": "The sidebar overlay owns these positioned chips outside React. Preserve their edge assignment, focus and click listeners."},
+    {"id": "annotation-buttons", "pattern": "part\\(\"button\",", "paths": ["plugins/agent-annotations/page-script.ts"], "leave": true, "note": "The injected annotation UI runs inside the inspected page. The pin and editor actions must work without the app renderer."},
+    {"id": "browser-smoke-fixtures", "tag": "button|input", "pattern": "", "paths": ["plugins/browser-automation/smoke.ts", "plugins/browser-automation/smoke-deltas.ts", "plugins/browser-automation/smoke-install.ts", "plugins/browser-automation/smoke-visuals.ts"], "fileTypes": ["ts"], "leave": true, "note": "These controls belong to synthetic pages used to verify browser actions and screenshots. Keep the fixture markup stable."},
     {
       "id": "plugin-button-class",
       "pattern": "\\b(?:sd-button|cnv-button|cnv-header-button|cnv-project-primary-button|cnv-project-quiet-button|ctf-button|ct-tags-add|pa-button|pa-error-button|sentry-primary|sentry-solve|bt-branch-button|stm-tool--text|stm-button|cnv-project-toast-action|ct-more|pa-inline-dismiss|stm-log-new|stm-cause-link|stm-header-status|wd-action|wd-decision|wt-purge|wt-side-back|omnyo-inline-file__execute|cnv-project-chat-target|cnv-project-crumb|cnv-layout-warning|ct-roll-item|ct-empty-new|ct-section-action|ct-finished-toggle|ct-kids ct-meta|ctf-row-act|ctf-pill|stm-triage-chip|stm-state-chip|stm-run-chat|stm-brief-ext-link|stm-brief-pr-link|stm-brief-step|wd-toggle)(?![\\w-])",
@@ -966,7 +971,50 @@ A Tasks menu or popover trigger drawn by the caller's class string: `RAIL_ROW_CL
 
 ## Left alone on purpose
 
-0 more sites match this family but stay as they are, for the reason in each rule, plus 19 listed by hand. They are listed so that every raw element in the [census](README.md#census) has an owner.
+17 more sites match this family but stay as they are, for the reason in each rule, plus 19 listed by hand. They are listed so that every raw element in the [census](README.md#census) has an owner.
+
+### `startup-reload` — 1 lines in 1 files
+
+Reload has to work when startup fails before React mounts. Keep the native button and its reload listener.
+
+| File | Lines |
+| --- | --- |
+| [apps/app/src/main.tsx](../../../apps/app/src/main.tsx) | 15 |
+
+### `external-embed-gate` — 1 lines in 1 files
+
+Notes returns a DOM node to the editor. Keep the explicit click before creating the external iframe and preserve its sandbox.
+
+| File | Lines |
+| --- | --- |
+| [plugins/docs/app.tsx](../../../plugins/docs/app.tsx) | 398 |
+
+### `callback-edge` — 1 lines in 1 files
+
+The sidebar overlay owns these positioned chips outside React. Preserve their edge assignment, focus and click listeners.
+
+| File | Lines |
+| --- | --- |
+| [plugins/ask-user-question/src/sidebar/callback-links-dom.ts](../../../plugins/ask-user-question/src/sidebar/callback-links-dom.ts) | 1125 |
+
+### `annotation-buttons` — 4 lines in 1 files
+
+The injected annotation UI runs inside the inspected page. The pin and editor actions must work without the app renderer.
+
+| File | Lines |
+| --- | --- |
+| [plugins/agent-annotations/page-script.ts](../../../plugins/agent-annotations/page-script.ts) | 392, 515, 518, 524 |
+
+### `browser-smoke-fixtures` — 10 elements in 4 files
+
+These controls belong to synthetic pages used to verify browser actions and screenshots. Keep the fixture markup stable.
+
+| File | Lines |
+| --- | --- |
+| [plugins/browser-automation/smoke-deltas.ts](../../../plugins/browser-automation/smoke-deltas.ts) | 61, 65, 65, 65, 69, 69 |
+| [plugins/browser-automation/smoke-install.ts](../../../plugins/browser-automation/smoke-install.ts) | 60 |
+| [plugins/browser-automation/smoke-visuals.ts](../../../plugins/browser-automation/smoke-visuals.ts) | 65, 65 |
+| [plugins/browser-automation/smoke.ts](../../../plugins/browser-automation/smoke.ts) | 88 |
 
 ### Left alone, listed by hand
 

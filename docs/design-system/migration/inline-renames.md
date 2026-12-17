@@ -145,6 +145,7 @@ Uses of the Chat Topics hooks and the rename state in the other plugins each sit
 ```inventory
 {
   "rules": [
+    {"id": "editable-task-title", "tag": "h1", "pattern": "contentEditable", "paths": ["plugins/tasks/views/detail/index.tsx"], "leave": true, "note": "Work edits the heading in place. Enter blurs, blur saves a changed trimmed title and empty input restores the old title. Inline rename needs a separate opener and lacks this task contract."},
     {
       "id": "local-inline-edit-hook",
       "pattern": "=\\s*useInline(?:Text|Title)Edit\\(",
@@ -206,7 +207,15 @@ Rename state held by hand next to a raw input or an `Input` with Save and Cancel
 
 ## Left alone on purpose
 
-0 more sites match this family but stay as they are, for the reason in each rule, plus 1 listed by hand. They are listed so that every raw element in the [census](README.md#census) has an owner.
+1 more sites match this family but stay as they are, for the reason in each rule, plus 1 listed by hand. They are listed so that every raw element in the [census](README.md#census) has an owner.
+
+### `editable-task-title` — 1 elements in 1 files
+
+Work edits the heading in place. Enter blurs, blur saves a changed trimmed title and empty input restores the old title. Inline rename needs a separate opener and lacks this task contract.
+
+| File | Lines |
+| --- | --- |
+| [plugins/tasks/views/detail/index.tsx](../../../plugins/tasks/views/detail/index.tsx) | 90 |
 
 ### Left alone, listed by hand
 

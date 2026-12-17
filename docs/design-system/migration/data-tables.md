@@ -233,6 +233,7 @@ Add `component("Rows and lists", "table", "Data table", "Compare numbers across 
 ```inventory
 {
   "rules": [
+    {"id": "document-tables", "tag": "table", "pattern": "", "paths": ["apps/app/src/components/secondary-panel/FilePreview.tsx", "apps/app/src/components/ui/markdown-preview.tsx"], "leave": true, "note": "CSV previews use calculated widths. Markdown tables preserve the source document and horizontal scrolling. Keep both as content tables."},
     {
       "id": "hand-made-data-tables",
       "pattern": "<table\\b",
@@ -331,7 +332,16 @@ The button in a list-table's first cell that opens the machine or version (its :
 
 ## Left alone on purpose
 
-3 more sites match this family but stay as they are, for the reason in each rule. They are listed so that every raw element in the [census](README.md#census) has an owner.
+5 more sites match this family but stay as they are, for the reason in each rule. They are listed so that every raw element in the [census](README.md#census) has an owner.
+
+### `document-tables` — 2 elements in 2 files
+
+CSV previews use calculated widths. Markdown tables preserve the source document and horizontal scrolling. Keep both as content tables.
+
+| File | Lines |
+| --- | --- |
+| [apps/app/src/components/secondary-panel/FilePreview.tsx](../../../apps/app/src/components/secondary-panel/FilePreview.tsx) | 1166 |
+| [apps/app/src/components/ui/markdown-preview.tsx](../../../apps/app/src/components/ui/markdown-preview.tsx) | 1315 |
 
 ### `inline-ui-tables` — 3 elements in 3 files
 

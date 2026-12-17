@@ -465,6 +465,7 @@ Then delete `.wt-files button` and `.wt-files button[aria-pressed="true"]` from 
 
 ```inventory
 { "rules": [
+    {"id": "outline-structure", "tag": "div|details|ul|li", "pattern": "role=\"tree(?:item)?\"", "paths": ["standalone-plugins/canvas/components/project-switcher.tsx", "standalone-plugins/canvas/components/project.tsx", "standalone-plugins/chat-topics/components/project-items.tsx", "standalone-plugins/state-machines/src/ui/outline/Outline.tsx"], "leave": true, "note": "Preserve the outline hierarchy, expanded state, roving focus and arrow keys. The action inside each branch has its own inventory."},
   {"id": "rounded-10-row", "pattern": "rounded-\\[10px\\] px-2(?:\\.5)?\\b", "unless": "items-center gap-1\\.5 rounded-\\[10px\\] px-2 py-1 text-left text-xs text-muted-foreground", "paths": ["apps/app/src", "plugins", "standalone-plugins"], "fileTypes": ["tsx", "ts"], "note": "Hand-copied 10 px rows (Team Chat, Automations). The Team Chat “Other channels” row is listed by hand (ChatSidebar.tsx:1049); its class line stays in radii's count."},
   {"id": "current-page-fill", "pattern": "aria-\\[current=(?:page|true)\\]:bg-", "unless": "rounded-\\[10px\\]", "paths": ["apps/app/src", "packages", "plugins", "standalone-plugins"], "exclude": ["packages/shared-ui/src/components/ui", "packages/plugin-registry"], "fileTypes": ["tsx", "ts"], "note": "A row class whose selected fill follows aria-current. One line can serve several rows (Tasks rowClass)."},
   {"id": "automations-action-rows", "pattern": "\\bmin-h-7\\b[^\"'`]*\\brounded-md px-2\\b", "paths": ["plugins/automations"], "fileTypes": ["tsx"], "note": "Action rows in the Automations bots sidebar."},
@@ -611,7 +612,18 @@ Pull request rows (glyph, title, #number) in PullPicker and the inspector's rela
 
 ## Left alone on purpose
 
-18 more sites match this family but stay as they are, for the reason in each rule, plus 11 listed by hand. They are listed so that every raw element in the [census](README.md#census) has an owner.
+26 more sites match this family but stay as they are, for the reason in each rule, plus 11 listed by hand. They are listed so that every raw element in the [census](README.md#census) has an owner.
+
+### `outline-structure` — 8 elements in 4 files
+
+Preserve the outline hierarchy, expanded state, roving focus and arrow keys. The action inside each branch has its own inventory.
+
+| File | Lines |
+| --- | --- |
+| [standalone-plugins/canvas/components/project-switcher.tsx](../../../standalone-plugins/canvas/components/project-switcher.tsx) | 77 |
+| [standalone-plugins/canvas/components/project.tsx](../../../standalone-plugins/canvas/components/project.tsx) | 3021, 3086 |
+| [standalone-plugins/chat-topics/components/project-items.tsx](../../../standalone-plugins/chat-topics/components/project-items.tsx) | 449, 636 |
+| [standalone-plugins/state-machines/src/ui/outline/Outline.tsx](../../../standalone-plugins/state-machines/src/ui/outline/Outline.tsx) | 154, 212, 303 |
 
 ### `sidebar-thread-rows` — 7 elements in 5 files
 

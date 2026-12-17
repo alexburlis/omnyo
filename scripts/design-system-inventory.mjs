@@ -8,7 +8,7 @@
  *   a catalog entry has no page, modules.md leaves out an excluded module,
  *   no foundation page names a theme.css token, no page names a shared-ui
  *   export, a relative link or anchor is broken, a raw element in the census
- *   has no family, or the playbook's Order leaves out a family
+ *   has no family or conflicting claims, or the playbook's Order leaves out a family
  * node scripts/design-system-inventory.mjs --json    print the counts
  * node scripts/design-system-inventory.mjs --census   print every raw element
  *   the census counts that no family owns yet (no writes)
@@ -142,6 +142,7 @@ function compileRule(rule, source) {
     unless:
       typeof rule.unless === "string" ? new RegExp(rule.unless, flags) : null,
     tag: rule.tag ?? null,
+    census: rule.census,
     leave: rule.leave === true,
     paths: rule.paths ?? DEFAULT_PATHS,
     exclude: rule.exclude ?? [],
@@ -151,10 +152,6 @@ function compileRule(rule, source) {
   };
 }
 
-/** Intrinsic elements a `"tag": "*"` rule or census item looks at. */
-const ANY_ELEMENT =
-  "a|abbr|article|aside|b|blockquote|button|code|dd|details|dialog|div|dl|dt|em|fieldset|figure|footer|form|h1|h2|h3|h4|h5|h6|header|hr|i|img|input|kbd|label|legend|li|main|mark|menu|meter|nav|ol|option|output|p|pre|progress|section|select|small|span|strong|summary|svg|table|tbody|td|textarea|th|thead|tr|u|ul|video";
-
 /**
  * JSX opening tags of `names` (element names joined by `|`, or `*`) in a
  * source file: their first and last line and their text. Attribute strings,
@@ -162,7 +159,7 @@ const ANY_ELEMENT =
  * inside `onClick={() => a > b}` does not end the tag.
  */
 export function openingTags(text, names) {
-  const alternatives = names === "*" ? ANY_ELEMENT : names;
+  const alternatives = names === "*" ? "[a-z][a-zA-Z0-9-]*" : names;
 
   const opener = new RegExp(`<(${alternatives})(?=[\\s>/])`, "gu");
 
@@ -239,6 +236,7 @@ export function openingTags(text, names) {
 
     tags.push({
       name: match[1],
+      offset: from,
       start: lineOf(from),
       end: lineOf(end),
       text: text.slice(from, end + 1).replace(/\s+/gu, " "),
@@ -268,16 +266,16 @@ function ruleCoversFile(rule, file) {
   );
 }
 
+function matchingTags(rule, text) {
+  return openingTags(text, rule.tag).filter(
+    (tag) =>
+      rule.pattern.test(tag.text) && !(rule.unless?.test(tag.text) ?? false),
+  );
+}
+
 /** Lines (1-based) in `text` that a rule matches. */
 export function matchingLines(rule, text, split = null) {
-  if (rule.tag)
-    return openingTags(text, rule.tag)
-      .filter(
-        (tag) =>
-          rule.pattern.test(tag.text) &&
-          !(rule.unless?.test(tag.text) ?? false),
-      )
-      .map((tag) => tag.start);
+  if (rule.tag) return matchingTags(rule, text).map((tag) => tag.start);
 
   const lines = [];
 
@@ -330,11 +328,19 @@ export function scan(rules, files, readText) {
 
       if (text === null) continue;
 
-      const lines = matchingLines(
-        rule,
-        text,
-        rule.tag ? null : linesOf(file, text),
-      );
+      if (rule.tag) {
+        const tags = matchingTags(rule, text);
+
+        if (tags.length > 0)
+          hits.push({
+            file,
+            lines: tags.map((tag) => tag.start),
+            offsets: tags.map((tag) => tag.offset),
+          });
+        continue;
+      }
+
+      const lines = matchingLines(rule, text, linesOf(file, text));
 
       if (lines.length > 0) hits.push({ file, lines });
     }
@@ -630,7 +636,7 @@ function packageRoutes(root) {
 export function missingFromOrder(readme, slugs) {
   const order = /^## Order\s*$([\s\S]*?)(?=^## |(?![\s\S]))/mu.exec(readme);
 
-  if (!order) return [];
+  if (!order) return slugs;
 
   const linked = new Set(
     [...order[1].matchAll(/\]\(([\w-]+)\.md[#)]/gu)].map((match) => match[1]),
@@ -649,7 +655,7 @@ export function parseCensus(markdown) {
 
   return {
     items: (parsed.items ?? []).map((item) => ({
-      ...compileRule({ pattern: "", ...item }, "census"),
+      ...compileRule({ pattern: "", ...parsed.defaults, ...item }, "census"),
       label: item.label ?? item.id,
     })),
     tokenFamilies: parsed.tokenFamilies ?? [],
@@ -657,9 +663,11 @@ export function parseCensus(markdown) {
 }
 
 /**
- * Every raw element the census counts, and the family that owns it. A rule
- * hit or a hand-listed line inside an element's opening tag claims it; token
+ * Every raw element the census counts, and the family that owns it. Tag rules
+ * claim the exact opener. Line rules and hand-listed lines claim by range. Token
  * families cannot claim one, because they change a class, not the element.
+ * An item with no `tag` counts matching lines instead (an element made with
+ * `document.createElement`, a role set with `setAttribute`).
  */
 export function takeCensus(census, pages, files, readText) {
   const claims = new Map();
@@ -675,8 +683,10 @@ export function takeCensus(census, pages, files, readText) {
 
     for (const { rule, hits } of page.results)
       for (const hit of hits)
-        for (const line of hit.lines)
+        for (const [index, line] of hit.lines.entries())
           claim(hit.file, line, {
+            offset: hit.offsets?.[index],
+            census: rule.census,
             page: page.name,
             rule: rule.id,
             leave: rule.leave,
@@ -691,6 +701,8 @@ export function takeCensus(census, pages, files, readText) {
         });
   }
 
+  const counted = new Map();
+
   return census.items.map((item) => {
     const rows = { moved: 0, left: 0, unclaimed: [], contested: [] };
 
@@ -700,27 +712,36 @@ export function takeCensus(census, pages, files, readText) {
 
       if (text === null) continue;
 
-      for (const tag of openingTags(text, item.tag ?? "*")) {
-        if (
-          !item.pattern.test(tag.text) ||
-          (item.unless?.test(tag.text) ?? false)
-        )
-          continue;
+      const elements = item.tag
+        ? matchingTags(item, text)
+        : matchingLines(item, text).map((line) => ({
+            start: line,
+            end: line,
+          }));
 
-        const owners = (claims.get(file) ?? []).filter(
-          (owner) => owner.line >= tag.start && owner.line <= tag.end,
-        );
+      for (const tag of elements) {
+        if (item.tag) {
+          if (!counted.has(file)) counted.set(file, new Set());
+          const seen = counted.get(file);
 
-        const movers = [
-          ...new Set(
-            owners.filter((owner) => !owner.leave).map((owner) => owner.page),
-          ),
-        ].sort();
+          if (seen.has(tag.offset)) continue;
+          seen.add(tag.offset);
+        }
 
-        if (movers.length > 1)
-          rows.contested.push({ file, line: tag.start, pages: movers });
+        const owners = (claims.get(file) ?? []).filter((owner) => {
+          if (owner.census && owner.census !== item.id) return false;
 
-        if (movers.length > 0) rows.moved++;
+          return owner.offset === undefined
+            ? owner.line >= tag.start && owner.line <= tag.end
+            : owner.offset === tag.offset;
+        });
+
+        const families = [...new Set(owners.map((owner) => owner.page))].sort();
+
+        if (families.length > 1)
+          rows.contested.push({ file, line: tag.start, pages: families });
+
+        if (owners.some((owner) => !owner.leave)) rows.moved++;
         else if (owners.length > 0) rows.left++;
         else rows.unclaimed.push({ file, line: tag.start });
       }
@@ -733,7 +754,7 @@ export function takeCensus(census, pages, files, readText) {
 export function renderCensus(results, depth = 3) {
   const out = [
     "",
-    "_Generated by `node scripts/design-system-inventory.mjs`. `--check` fails while any element has no family or more than one family moves it._",
+    "_Generated by `node scripts/design-system-inventory.mjs`. `--check` requires exactly one family per match, including exceptions._",
     "",
     "| Element | Total | To move | Left alone | No family |",
     "| --- | --- | --- | --- | --- |",
@@ -762,7 +783,7 @@ export function renderCensus(results, depth = 3) {
     (result) => (result.contested ?? []).length > 0,
   )) {
     out.push(
-      `### ${row.label} moved by more than one family`,
+      `### ${row.label} claimed by more than one family`,
       "",
       "| File | Line | Families |",
       "| --- | --- | --- |",
@@ -817,7 +838,8 @@ export function buildInventories(root = REPO_ROOT, only = []) {
     const before = readFileSync(path, "utf8");
     const blocks = parseInventoryBlocks(before, name);
 
-    if (blocks.length === 0) continue;
+    if (blocks.length === 0)
+      throw new Error(`${name}: missing inventory block`);
 
     const rules = blocks
       .flatMap((block) => block.rules)
@@ -862,7 +884,7 @@ export function buildInventories(root = REPO_ROOT, only = []) {
   const readmePath = join(directory, "README.md");
   const readme = readFileSync(readmePath, "utf8");
 
-  if (only.length === 0 && readme.includes(STATUS_START)) {
+  if (only.length === 0) {
     const rows = [
       "",
       "_Generated by `node scripts/design-system-inventory.mjs`._",
@@ -878,9 +900,9 @@ export function buildInventories(root = REPO_ROOT, only = []) {
 
     const parsedCensus = parseCensus(readme);
 
-    census = parsedCensus
-      ? takeCensus(parsedCensus, outputs, files, readText)
-      : [];
+    if (!parsedCensus?.items.length)
+      throw new Error("Migration README needs a non-empty census block");
+    census = takeCensus(parsedCensus, outputs, files, readText);
 
     const sections = [
       [STATUS_START, STATUS_END, rows],
@@ -893,9 +915,7 @@ export function buildInventories(root = REPO_ROOT, only = []) {
       before: readme,
       after: sections.reduce(
         (text, [start, end, body]) =>
-          text.includes(start)
-            ? replaceBetween(text, start, end, body, "README.md")
-            : text,
+          replaceBetween(text, start, end, body, "README.md"),
         readme,
       ),
       counts: null,
@@ -973,7 +993,7 @@ export function findGaps(catalog, exclusions, exists, modulesPage) {
 
 /**
  * Custom properties declared in `theme.css` that no foundation page names.
- * A page covers a token by naming it, by a wildcard (`--text-*--line-height`),
+ * A page covers a token by naming it, by the `--text-*--line-height` convention,
  * by a numbered range (`--ansi-0…15`), or, for a `--color-<name>` Tailwind
  * mapping, by naming `--<name>`.
  */
@@ -986,27 +1006,29 @@ export function undocumentedTokens(css, pages) {
 
   const named = new Set(pages.match(/--[\w*-]+(?:…\d+)?/g) ?? []);
 
-  const patterns = [...named].flatMap((name) => {
-    const range = /^(--[\w-]*?)\d+…\d+$/.exec(name);
+  const ranges = [...named]
+    .map((name) => /^(--[\w-]*?)(\d+)…(\d+)$/u.exec(name))
+    .filter(Boolean);
 
-    if (range) return [new RegExp(`^${escapeRegExp(range[1])}\\d+$`)];
+  const covered = (token) => {
+    if (named.has(token)) return true;
 
-    return name.includes("*")
-      ? [
-          new RegExp(
-            `^${name
-              .split("*")
-              .map((part) => escapeRegExp(part))
-              .join("[\\w-]+")}$`,
-          ),
-        ]
-      : [];
-  });
+    if (token.startsWith("--color-")) return named.has(`--${token.slice(8)}`);
 
-  const covered = (token) =>
-    named.has(token) ||
-    patterns.some((pattern) => pattern.test(token)) ||
-    (token.startsWith("--color-") && covered(`--${token.slice(8)}`));
+    if (/^--text-[\w-]+--line-height$/u.test(token))
+      return named.has("--text-*--line-height");
+
+    return ranges.some(([, prefix, first, last]) => {
+      if (!token.startsWith(prefix)) return false;
+      const suffix = token.slice(prefix.length);
+
+      return (
+        /^\d+$/u.test(suffix) &&
+        Number(suffix) >= Number(first) &&
+        Number(suffix) <= Number(last)
+      );
+    });
+  };
 
   return declared.filter((token) => !covered(token)).sort();
 }
@@ -1197,9 +1219,7 @@ async function buildIndex(root = REPO_ROOT) {
         ],
       ].reduce(
         (text, [start, end, body]) =>
-          text.includes(start)
-            ? replaceBetween(text, start, end, body, "README.md")
-            : text,
+          replaceBetween(text, start, end, body, "README.md"),
         before,
       ),
     },
@@ -1391,7 +1411,7 @@ async function main(argv) {
 
   for (const { file, line, pages } of contested)
     process.stderr.write(
-      `${file}:${line} is moved by more than one family: ${pages.join(", ")}\n`,
+      `${file}:${line} is claimed by more than one family: ${pages.join(", ")}\n`,
     );
 
   if (argv.includes("--check")) {
