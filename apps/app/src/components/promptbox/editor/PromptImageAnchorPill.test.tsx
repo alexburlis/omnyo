@@ -256,8 +256,11 @@ describe("PromptImageAnchorPill preview", () => {
     hover(chip("Img2"));
     advance(400);
     expect(openPreviews()).toEqual(["second.png"]);
+    const card = preview("second.png").closest("[data-omnyo-portaled-overlay]");
+    expect(card?.getAttribute("data-omnyo-native-occlusion")).toBe("passive");
 
     fireEvent.click(chip("Img2"));
+    expect(card?.hasAttribute("data-omnyo-native-occlusion")).toBe(false);
     advance(0);
     fireEvent.keyDown(document.body, { key: "Escape" });
     expect(openPreviews()).toEqual([]);

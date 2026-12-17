@@ -638,6 +638,7 @@ function ShortcutSheet({
   onEdit: (command: KeyboardCommandId, anchor: HTMLElement) => void;
   shortcutFor: (command: KeyboardCommandId) => AppShortcut | null;
 }) {
+  const portalScopeProps = usePortalScopeProps();
   const { platform } = editor;
   const modifierGlyph = isMacKeyboardPlatform(platform) ? "⌘" : "Ctrl";
 
@@ -664,6 +665,7 @@ function ShortcutSheet({
     return (
       <div className="pointer-events-none fixed inset-x-0 bottom-6 z-90 flex justify-center">
         <button
+          {...portalScopeProps}
           className={cn(
             "pointer-events-auto flex items-center gap-2 rounded-full bg-popover/95 py-1.5 pr-3 pl-2 text-xs text-foreground shadow-lg ring-1 ring-border backdrop-blur-md animate-in fade-in-0 slide-in-from-bottom-2 duration-(--motion-duration-base)",
             FOCUS_RING_CLASS,
@@ -681,6 +683,7 @@ function ShortcutSheet({
   return (
     <div className="pointer-events-none fixed inset-0 z-90 flex items-center justify-center p-6">
       <section
+        {...portalScopeProps}
         aria-label="Keyboard shortcuts"
         className="pointer-events-auto flex max-h-[min(36rem,calc(100vh-6rem))] w-[min(52rem,100%)] flex-col overflow-hidden rounded-2xl bg-popover/90 text-popover-foreground shadow-xl ring-1 ring-border backdrop-blur-xl animate-in fade-in-0 zoom-in-[0.98] duration-(--motion-duration-base)"
         data-testid="app-shortcut-sheet"
@@ -973,6 +976,7 @@ function ShortcutEditorPopover({
         {...portalScopeProps}
         aria-label={`Change the shortcut for ${label}`}
         aria-modal="true"
+        data-omnyo-native-occlusion="window"
         className="z-95 w-76 max-h-[max(0px,var(--radix-popover-content-available-height))] max-w-[max(0px,var(--radix-popover-content-available-width))] overflow-auto rounded-2xl bg-popover/95 p-3 text-popover-foreground shadow-xl ring-1 ring-border backdrop-blur-xl outline-none animate-in fade-in-0 zoom-in-95 duration-(--motion-duration-base)"
         data-testid="app-shortcut-editor"
         ref={panelRef}

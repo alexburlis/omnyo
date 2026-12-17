@@ -339,16 +339,24 @@ interactive surface must also own hit testing, focus and dismissal.
 - **Respect native boundaries.** Preserve plugin scope and retention through
   `usePortalScopeProps`. Mark floating content with
   `data-omnyo-portaled-overlay` for no-drag regions and the browser occlusion
-  bridge. Coordinate dimming or hiding intersecting native views with their
-  host. Browser top-layer elements, iframes, Electron child views, OS dialogs
+  bridge. Mark the interactive surface, including a collapsed trigger, instead
+  of its full-window positioning wrapper. An owning shelf leaves its own native
+  child visible. Other intersecting panels hide the child. Set
+  `data-omnyo-native-occlusion="passive"` on hover previews so they yield to
+  the native view without pausing playback. Remove it when pinned. Use
+  `data-omnyo-native-occlusion="window"` on a window-wide modal so even a
+  distant native control yields. Release input and occlusion on dismissal.
+  Browser top-layer elements, iframes, Electron child views, OS dialogs
   and mobile presenters each have separate ordering. Bind them to the right
   window, fit its work area and restore the owner on dismissal.
 - **Review exceptions.** Use [the app layer map](apps/app/src/components/ui/app-overlay-layers.ts)
   and shared components. Keep local stacking inside its owner. The
   [overlay check](scripts/overlay-layers.test.mjs) runs with `pnpm lint`,
-  `pnpm run check:overlays` and the root script tests. It records literal layers
-  at or above the shared portal band (50), direct React portals, browser
-  top-layer operations and Electron window/view creation. Remove retired
+  `pnpm run check:overlays` and the root script tests. It checks the shared
+  token values and records layer expressions, literal layers at or above the
+  shared portal band (50), React and Radix portal targets, browser top-layer
+  usage and Electron window, view and always-on-top calls. Review each
+  changed owner or target, even when the totals stay the same. Remove retired
   entries. For a new low-level use, document the owner, why a shared primitive
   is insufficient, collision handling and a focused regression check in the
   change. The inventory includes legacy risks and non-overlay mounts.
@@ -365,10 +373,14 @@ interactive surface must also own hit testing, focus and dismissal.
   scenarios to [the renderer fixtures](apps/app/tests/overlay-smoke.jsx)
   and assert native ownership in [the Electron test](apps/desktop/test/overlay-native.mjs).
   The [geometry check](apps/desktop/test/overlay-geometry.mjs) measures text
-  lines, clip bounds and overlay hit targets after layout. It reports scrollable
-  content and ellipses separately. A pass covers the mounted states and sizes
-  exercised. Test additional routes, keyboard states and native presenters
-  when their behavior changes.
+  lines, clip bounds and overlay hit targets after layout. It samples centers
+  and edges, including opaque solid covers that ignore pointer input. Horizontal
+  ellipses cannot excuse vertical clipping. Scroll each action into view and
+  check it there. The header fixture opens Glance over a running action, delivers
+  a late failure, checks focus return and activates Retry.
+  A pass covers the mounted states, sizes and sampled points. Add cases for
+  changed routes and presenters. Use pixel checks for images, filters and
+  pseudo-elements that can obscure controls.
 
 ## Window chrome
 

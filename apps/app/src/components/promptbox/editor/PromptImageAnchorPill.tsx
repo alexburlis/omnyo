@@ -82,6 +82,7 @@ function useAnchorPreview() {
 
   return {
     open: mode !== "closed",
+    passive: mode === "hover",
     hide,
     toggle: () => (mode === "pinned" ? hide() : show("pinned")),
     enterChip: (event: PointerEvent<HTMLElement>) => {
@@ -246,6 +247,8 @@ export function PromptImageAnchorPill({
       <HoverCardTrigger asChild>{chip}</HoverCardTrigger>
       <HoverCardContent
         ref={previewRef}
+        data-omnyo-native-occlusion={preview.passive ? "passive" : undefined}
+        inert={!preview.open}
         side="top"
         className="w-auto max-w-[min(16rem,var(--radix-hover-card-content-available-width))] p-1.5"
         onPointerEnter={preview.enterPreview}

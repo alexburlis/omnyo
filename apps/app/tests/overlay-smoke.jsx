@@ -1,5 +1,5 @@
 import { createRoot } from "react-dom/client";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   HoverCard,
   HoverCardContent,
@@ -29,6 +29,9 @@ import {
   ContextMenuItem,
   ContextMenuTrigger,
 } from "@omnyo/shared-ui/context-menu";
+import { CompactSecondaryPanelShelf } from "../src/components/secondary-panel/CompactSecondaryPanelShelf";
+import { installPluginRuntime } from "../src/lib/plugin-frontend";
+import { ToolbarCardView } from "../../../standalone-plugins/glance/components/companion";
 import { ProjectActionsBarView } from "../../../standalone-plugins/project-actions/bar-view";
 import "../../../standalone-plugins/project-actions/app.css";
 import { CanvasFullScreen } from "../../../standalone-plugins/canvas/components/fullscreen";
@@ -37,10 +40,205 @@ import "../../../standalone-plugins/canvas/app.css";
 const nextFrame = () =>
   new Promise((resolve) => requestAnimationFrame(() => resolve()));
 
+function ProjectHeader({ failed, onRetry, peer }) {
+  const [open, setOpen] = useState(false);
+  const [showError, setShowError] = useState(false);
+  useEffect(() => {
+    if (failed) setShowError(true);
+  }, [failed]);
+
+  const action = {
+    id: "launch",
+    label: "Launch Mac",
+    kind: "command",
+    argv: [],
+  };
+
+  const headline = "Action-item editing is ready";
+
+  const run = failed
+    ? {
+        id: action.id,
+        status: "failed",
+        detail: "Build failed. Check project settings.",
+      }
+    : {
+        id: action.id,
+        status: "running",
+        startedAt: 7000,
+        activity: {
+          text: "Launching example",
+          progress: { current: 4, total: 4 },
+        },
+      };
+
+  return (
+    <div
+      style={{
+        position: "fixed",
+        display: "flex",
+        left: 28,
+        top: 10,
+        width: peer ? 300 : 168,
+        height: 28,
+        overflow: "clip",
+        transform: "translateZ(0)",
+      }}
+    >
+      <TooltipProvider delayDuration={0}>
+        <ProjectActionsBarView
+          compact={false}
+          now={10000}
+          snapshot={{ revision: 1, states: [], actions: [action], runs: [run] }}
+          starting={new Map()}
+          actionErrors={new Map()}
+          dismissedRunFailures={new Map()}
+          flashing={new Set()}
+          openErrorActionId={showError ? action.id : null}
+          onOpenError={() => setShowError(true)}
+          onCloseError={() => setShowError(false)}
+          onExecute={onRetry}
+        />
+        {peer && (
+          <ToolbarCardView
+            threadId="fixture"
+            open={open}
+            setOpen={setOpen}
+            card={{
+              kind: "card",
+              line: headline,
+              readiness: "absent",
+              work: null,
+              stale: false,
+              view: {
+                card: {
+                  status: "done",
+                  phase: "done",
+                  goal: "Make action-item editing work",
+                  headline,
+                },
+                proofs: [],
+              },
+              presentation: {
+                status: "done",
+                headline,
+                blocker: null,
+                next: null,
+                lastReported: null,
+              },
+            }}
+            source={{ current: true, loading: false, diff: null, error: null }}
+            loop={{ loop: null, refresh: async () => {} }}
+            seenError={false}
+          />
+        )}
+      </TooltipProvider>
+    </div>
+  );
+}
+
+async function checkHeaderInteraction() {
+  installPluginRuntime();
+  const node = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(node);
+  let retried = false;
+
+  const render = (failed) =>
+    root.render(
+      <ProjectHeader
+        peer
+        failed={failed}
+        onRetry={() => {
+          retried = true;
+        }}
+      />,
+    );
+
+  const status = () => document.querySelector(".pa-status");
+  const failure = () => document.querySelector(".pa-error-popover");
+  const card = () => document.querySelector("[data-glance-companion=popover]");
+
+  try {
+    render(false);
+    await settle();
+    node.querySelector(".pa-running").dispatchEvent(
+      new PointerEvent("pointermove", {
+        bubbles: true,
+        pointerType: "mouse",
+      }),
+    );
+
+    for (let i = 0; i < 80 && !status(); i++) await nextFrame();
+    await settle();
+
+    if (!status()?.textContent.includes("Step 4 of 4"))
+      throw new Error("Missing progress hint");
+    const trigger = node.querySelector("[data-glance-companion=toolbar]");
+    assertReachable(trigger);
+    trigger.click();
+    await settle();
+
+    if (!card()?.textContent.includes("4 of 4"))
+      throw new Error("Missing completed Glance card");
+
+    if (status()) throw new Error("Project Actions hint covered Glance");
+
+    const close = card().querySelector('[aria-label="Close chat card"]');
+    assertReachable(close);
+    close.focus();
+    render(true);
+    await settle();
+
+    if (failure() || !card() || document.activeElement !== close)
+      throw new Error("A late failure displaced the active Glance card");
+    const glance = window.inspectGeometry(card());
+    assertReachable(close);
+    close.click();
+    const dismissed = () => !card() && document.activeElement === trigger;
+
+    for (let i = 0; i < 80 && !dismissed(); i++) await nextFrame();
+    await settle();
+
+    if (card())
+      throw new Error(
+        "Glance remained mounted after Close, state " + card().dataset.state,
+      );
+
+    if (!trigger.isConnected || document.activeElement !== trigger)
+      throw new Error(
+        "Glance did not restore focus, opener connected " +
+          trigger.isConnected +
+          ", focused " +
+          document.activeElement?.localName +
+          " " +
+          document.activeElement?.getAttribute("aria-label"),
+      );
+    const failed = node.querySelector(".pa-failed .pa-button");
+    assertReachable(failed);
+    failed.click();
+    await settle();
+
+    if (!failure() || node.contains(failure()) || status())
+      throw new Error("Missing portaled failure");
+    const error = window.inspectGeometry(failure());
+    const retry = failure().querySelector(".pa-error-retry");
+    assertReachable(retry);
+    retry.click();
+
+    if (!retried) throw new Error("Retry was not activated");
+
+    return { glance, error };
+  } finally {
+    root.unmount();
+    node.remove();
+  }
+}
+
 function Surface({ name, activate }) {
   const composerRef = useRef(null);
   const popupRef = useRef(null);
   const controller = useRenameController();
+  const [dismissed, setDismissed] = useState(false);
 
   const strip = {
     position: "fixed",
@@ -52,45 +250,7 @@ function Surface({ name, activate }) {
     transform: "translateZ(0)",
   };
 
-  if (name === "header") {
-    return (
-      <div style={{ ...strip, left: 28, top: 10, width: 168, height: 28 }}>
-        <TooltipProvider delayDuration={0}>
-          <ProjectActionsBarView
-            compact={false}
-            now={10000}
-            snapshot={{
-              revision: 1,
-              states: [],
-              actions: [
-                {
-                  id: "launch",
-                  label: "Launch Mac",
-                  kind: "command",
-                  argv: [],
-                },
-              ],
-              runs: [
-                {
-                  id: "launch",
-                  status: "running",
-                  startedAt: 7000,
-                  activity: {
-                    text: "Launching example",
-                    progress: { current: 4, total: 4 },
-                  },
-                },
-              ],
-            }}
-            starting={new Map()}
-            actionErrors={new Map()}
-            dismissedRunFailures={new Map()}
-            flashing={new Set()}
-          />
-        </TooltipProvider>
-      </div>
-    );
-  }
+  if (name === "header") return <ProjectHeader />;
 
   if (name === "rename") {
     return (
@@ -138,14 +298,18 @@ function Surface({ name, activate }) {
     return (
       <div data-thread-window="" style={pane}>
         <TimelineSelectionMenu
-          selection={{
-            text: "Selected",
-            rect: new DOMRect(20, 72, 100, 20),
-            sourceSeqEnd: 12,
-          }}
+          selection={
+            dismissed
+              ? null
+              : {
+                  text: "Selected",
+                  rect: new DOMRect(20, 72, 100, 20),
+                  sourceSeqEnd: 12,
+                }
+          }
           onAddToChat={() => {}}
           onDraftNote={() => {}}
-          onDismiss={() => {}}
+          onDismiss={() => setDismissed(true)}
           pluginActions={Array.from({ length: 10 }, (_, index) => ({
             key: String(index),
             label:
@@ -304,11 +468,35 @@ async function measureSurface(name) {
     const results = window.inspectGeometry();
 
     if (pane) {
-      const last = Array.from(surface.querySelectorAll("button")).at(-1);
-      last.scrollIntoView({ block: "nearest", behavior: "instant" });
-      await nextFrame();
-      assertReachable(last);
-      last.click();
+      const buttons = Array.from(surface.querySelectorAll("button"));
+
+      for (const button of buttons) {
+        button.scrollIntoView({ block: "nearest", behavior: "instant" });
+        await nextFrame();
+
+        if (!surface.isConnected || surface.dataset.state === "closed")
+          throw new Error(name + " dismissed while scrolling");
+        assertReachable(button);
+        const sample = window.inspectGeometry(surface);
+
+        if (sample.issues.length)
+          throw new Error(
+            name + " after scroll " + JSON.stringify(sample.issues),
+          );
+      }
+
+      const last = buttons.at(-1);
+
+      if (name === "selection") {
+        for (const type of ["pointerdown", "pointerup"])
+          last.dispatchEvent(
+            new PointerEvent(type, { bubbles: true, pointerType: "touch" }),
+          );
+        await settle();
+
+        if (surface.isConnected && surface.dataset.state !== "closed")
+          throw new Error("Selection menu did not dismiss");
+      } else last.click();
 
       if (selected !== 9)
         throw new Error(name + " did not activate last command");
@@ -331,12 +519,23 @@ function TestPanel() {
   const [drawer, setDrawer] = useState(null);
   window.showDrawer = setDrawer;
   const [hint, setHint] = useState(false);
+  const [shelf, setShelf] = useState(false);
+  window.showShelf = setShelf;
   window.showHint = setHint;
   window.showBlocker = (open) => setBlocking(open);
   const opener = useRef(null);
 
   return (
     <>
+      {shelf && (
+        <CompactSecondaryPanelShelf
+          open
+          onClose={() => setShelf(false)}
+          srLabel="Browser"
+        >
+          <div id="browser-slot" style={{ flex: 1 }} />
+        </CompactSecondaryPanelShelf>
+      )}
       {drawer !== null && (
         <ResponsiveDrawerShell
           open={drawer}
@@ -433,11 +632,32 @@ export function start() {
   movable.style.cssText =
     "position:fixed;left:8px;top:8px;width:120px;height:110px";
   window.positionOverlay = (where) => {
+    movable.hidden = false;
     movable.style.left = where === "away" ? "8px" : "calc(100% - 130px)";
     movable.style.top = where === "browser" ? "140px" : "8px";
+    movable.style.width = "120px";
+    movable.style.height = "110px";
+
+    if (where === "zoom-edge")
+      Object.assign(movable.style, {
+        left: "480px",
+        top: "42px",
+        width: "10px",
+        height: "10px",
+      });
+
+    if (where === "passive") movable.dataset.omnyoNativeOcclusion = "passive";
+    else if (where === "modal") {
+      movable.style.left = "8px";
+      movable.setAttribute("aria-modal", "true");
+      movable.dataset.omnyoNativeOcclusion = "window";
+    } else {
+      movable.removeAttribute("aria-modal");
+      delete movable.dataset.omnyoNativeOcclusion;
+    }
   };
 
-  const stop = observeNativeViewOcclusion(
+  let stop = observeNativeViewOcclusion(
     () =>
       new DOMRect(
         (innerWidth * 400) / 920,
@@ -456,6 +676,29 @@ export function start() {
   window.prepareSurfaces = () => {
     stop();
     movable.remove();
+  };
+
+  window.checkHeaderInteraction = checkHeaderInteraction;
+  window.observeShelf = async () => {
+    await settle();
+    const slot = document.querySelector("#browser-slot");
+
+    if (
+      !slot?.closest("[data-omnyo-portaled-overlay]") ||
+      !slot.getBoundingClientRect().height
+    )
+      throw new Error("Missing browser owner surface");
+    movable.hidden = true;
+    stop();
+    stop = observeNativeViewOcclusion(
+      () => slot.getBoundingClientRect(),
+      (covered) =>
+        window.omnyoDesktop.browser.setVisibleWithoutFocus({
+          tabId: "test",
+          visible: !covered,
+        }),
+      slot,
+    );
   };
 
   window.measureSurface = measureSurface;
@@ -506,6 +749,78 @@ export function start() {
       .inspectGeometry(portal)
       .issues.map((issue) => issue.kind);
 
+    const check = () => window.inspectGeometry(portal);
+    portal.replaceChildren(broken);
+    broken.style.cssText =
+      "position:fixed;left:25px;top:50px;width:80px;height:24px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:16px/24px sans-serif";
+    broken.textContent = "A long intentionally truncated action label";
+    const intended = check();
+
+    if (!intended.ellipses || intended.issues.length)
+      throw new Error(
+        "Intentional ellipsis rejected " + JSON.stringify(intended),
+      );
+    broken.style.height = "8px";
+
+    if (!check().issues.some((issue) => issue.kind === "clipped-text"))
+      throw new Error("Horizontal ellipsis masked vertical clipping");
+
+    broken.style.cssText =
+      "position:fixed;left:25px;top:50px;width:120px;height:60px";
+    action.style.cssText = "display:block;width:100px;height:36px";
+    broken.replaceChildren(action);
+    cover.style.cssText =
+      "position:fixed;left:25px;top:50px;width:25px;height:36px;background:black";
+    portal.append(cover);
+
+    if (!check().issues.some((issue) => issue.kind === "covered-control"))
+      throw new Error("Missed partial control coverage");
+
+    cover.style.width = "100px";
+    cover.style.pointerEvents = "none";
+    const sheets = document.adoptedStyleSheets.length;
+    const painted = check();
+
+    for (const kind of ["covered-text", "covered-control"])
+      if (!painted.issues.some((issue) => issue.kind === kind))
+        throw new Error("Missed pointer-transparent cover " + kind);
+    cover.style.background = "transparent";
+
+    if (document.adoptedStyleSheets.length !== sheets || check().issues.length)
+      throw new Error(
+        "Passive paint check altered the document or rejected transparent decoration",
+      );
+    cover.remove();
+    broken.style.overflow = "auto";
+    broken.style.height = "20px";
+
+    if (!check().issues.some((issue) => issue.kind === "clipped-control"))
+      throw new Error("Scroll area cannot reveal the entire control");
+
+    broken.style.height = "60px";
+    action.style.marginTop = "40px";
+    const partial = check();
+
+    if (!partial.scrollable || partial.issues.length)
+      throw new Error(
+        "Reachable scroll content rejected " + JSON.stringify(partial),
+      );
+
+    cover.style.cssText =
+      "position:fixed;left:25px;top:90px;width:25px;height:20px;background:black";
+    portal.append(cover);
+
+    if (!check().issues.some((issue) => issue.kind === "covered-control"))
+      throw new Error(
+        "Missed obstruction on visible portion of scrolling control",
+      );
+
+    cover.remove();
+    broken.scrollTop = broken.scrollHeight;
+
+    if (check().issues.length)
+      throw new Error("Unobstructed action failed after scrolling");
+    assertReachable(action);
     portal.remove();
 
     return negative;

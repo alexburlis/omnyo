@@ -254,8 +254,37 @@ function ToolbarCard({ threadId }: PlacementProps) {
   const { source, card } = useChatCard(threadId);
   const loop = useChatLoop(threadId);
   const [open, setOpen] = useState(false);
-  const visible = card.kind !== "hidden";
   const seenError = useMarkSeen(threadId, source, open && card.kind === "card");
+
+  return (
+    <ToolbarCardView
+      threadId={threadId}
+      source={source}
+      card={card}
+      loop={loop}
+      open={open}
+      setOpen={setOpen}
+      seenError={seenError}
+    />
+  );
+}
+
+export function ToolbarCardView({
+  threadId,
+  source,
+  card,
+  loop,
+  open,
+  setOpen,
+  seenError,
+}: PlacementProps &
+  ReturnType<typeof useChatCard> & {
+    loop: LoopSource;
+    open: boolean;
+    setOpen: (open: boolean) => void;
+    seenError: boolean;
+  }) {
+  const visible = card.kind !== "hidden";
   const pillRef = useRef<HTMLButtonElement>(null);
   const statusId = useId();
 
@@ -278,7 +307,7 @@ function ToolbarCard({ threadId }: PlacementProps) {
     observer.observe(pill);
 
     return () => observer.disconnect();
-  }, [open, visible]);
+  }, [open, setOpen, visible]);
 
   if (card.kind === "hidden") return null;
 

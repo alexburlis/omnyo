@@ -5,6 +5,13 @@ repository-wide Oxlint (`oxlint --config .oxlintrc.json .`) and per-package
 `turbo run lint` checks. Use `xvfb-run -a pnpm lint` on headless Linux.
 Before landing repository-wide changes, also run `pnpm format:check` from the root.
 
+Before an authorized merge, run `pnpm check:merge <PR number>` with GitHub CLI
+read access and a clean checkout of the published PR head. The command checks
+that the PR is open, ready and includes the current `main`, runs both overlay
+checks, then reads both revisions and the checkout again. A failure or a change
+to either revision invalidates the result. The command does not merge or
+restrict the GitHub merge button.
+
 Required lint checks enforce Oxlint `correctness` rules, the comment policy,
 React hook ordering and dependencies, unsafe production assertion chains,
 production module mocking, accumulator copies, readable spacing, asynchronous

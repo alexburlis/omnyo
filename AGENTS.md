@@ -11,7 +11,8 @@
 # Window and overlay changes
 
 - Follow [Windows, popovers and clipping](DESIGN.md#windows-popovers-and-clipping) across the app, shared UI, plugins and native hosts. Preserve layout clips, portal escaping content, and verify stacking, reachable controls and topmost dismissal together.
-- Run the affected behavior tests and both overlay checks through the build queue. Root `pnpm lint` and `pnpm test:scripts` each run both checks automatically. When working on overlays alone, run `pnpm run check:overlays` and `pnpm run check:overlays:native`. Review any change to `scripts/overlay-layers.test.mjs` against the ownership and collision rules in `DESIGN.md`.
+- Run the affected behavior tests and both overlay checks through the build queue. Root `pnpm lint` and `pnpm test:scripts` each run both checks automatically. When working on overlays alone, run `pnpm run check:overlays` and `pnpm run check:overlays:native`. Review changes to `scripts/lib/overlay-layers.mjs` and `scripts/overlay-layers.test.mjs` against the ownership and collision rules in `DESIGN.md`.
+- **Before any authorized merge**, run `pnpm check:merge <PR number>` in a clean checkout of the published PR head. Stop if it fails. Match the reported head and main commits to GitHub immediately before merging. Repeat the check if either changes. This read-only check neither grants merge permission nor enforces GitHub branch protection.
 
 # Singular Build Queue
 

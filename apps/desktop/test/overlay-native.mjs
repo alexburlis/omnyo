@@ -156,7 +156,16 @@ async function run() {
 
     for (const zoom of [1, 1.25]) {
       wc.setZoomFactor(zoom);
-      find.layout(host);
+      await until(
+        () => evaluate(`innerWidth === ${920 / zoom}`),
+        "zoom viewport",
+      );
+      // INVARIANT: This strip touches Find only after its native bounds are converted at 125%.
+      await evaluate("window.positionOverlay('zoom-edge')");
+      await until(
+        () => !webView.getVisible() && findView.getVisible() === (zoom === 1),
+        "zoom-only Find update",
+      );
       await evaluate("window.positionOverlay('away')");
       await until(
         () => webView.getVisible() && findView.getVisible(),
@@ -176,6 +185,33 @@ async function run() {
       await until(
         () => webView.getVisible() && findView.getVisible(),
         "restored views",
+      );
+      await evaluate("window.positionOverlay('passive')");
+      await until(
+        () =>
+          evaluate('!!document.querySelector("[data-omnyo-native-overlap]")'),
+        "suppressed attachment preview",
+      );
+      assert.ok(webView.getVisible() && findView.getVisible());
+      await evaluate("window.positionOverlay('both')");
+      await until(
+        () => !webView.getVisible() && !findView.getVisible(),
+        "pinned preview",
+      );
+      await evaluate("window.positionOverlay('away')");
+      await until(
+        () => webView.getVisible() && findView.getVisible(),
+        "unpinned preview",
+      );
+      await evaluate("window.positionOverlay('modal')");
+      await until(
+        () => !webView.getVisible() && !findView.getVisible(),
+        "disjoint shortcut modal",
+      );
+      await evaluate("window.positionOverlay('away')");
+      await until(
+        () => webView.getVisible() && findView.getVisible(),
+        "dismissed shortcut modal",
       );
       await evaluate("window.showHint(true)");
       await until(
@@ -261,6 +297,27 @@ async function run() {
     assert.equal(host.getChildWindows().length, 0);
     console.log("Native modal parentage and cleanup passed");
     find.close(host);
+    wc.setZoomFactor(1);
+    host.setContentSize(600, 480);
+    await until(
+      () => evaluate("innerWidth === 600"),
+      "compact browser viewport",
+    );
+    browser.setBounds({
+      hostWindow: host,
+      request: {
+        tabId: "test",
+        bounds: { x: 0, y: 48, width: 600, height: 432 },
+      },
+    });
+    await evaluate("window.showShelf(true)");
+    await until(() => !webView.getVisible(), "shelf above unrelated browser");
+    await evaluate("window.observeShelf()");
+    await until(() => webView.getVisible(), "shelf's own browser");
+    await evaluate("window.positionOverlay('browser')");
+    await until(() => !webView.getVisible(), "overlay above shelf browser");
+    await evaluate("window.showShelf(false)");
+    console.log("Compact browser owner and peer passed");
     browser.detach({ hostWindow: host, tabId: "test" });
     await evaluate("window.prepareSurfaces()");
 
@@ -302,6 +359,30 @@ async function run() {
         if (["selection", "top", "bottom"].includes(name))
           assert.ok(sample.actions >= 10);
       }
+    }
+
+    wc.setZoomFactor(1);
+
+    for (const [width, height] of [
+      [780, 280],
+      [920, 480],
+    ]) {
+      host.setContentSize(width, height);
+      await until(
+        () => evaluate(`innerWidth === ${width} && innerHeight === ${height}`),
+        "header viewport",
+      );
+
+      const { glance, error } = await evaluate(
+        "window.checkHeaderInteraction()",
+      );
+
+      for (const sample of [glance, error]) {
+        assert.ok(sample.texts && sample.panels && sample.actions);
+        assert.deepEqual(sample.issues, []);
+      }
+
+      console.log("Glance and late Project Actions failure passed", width);
     }
 
     const negative = await evaluate("window.checkDefects()");

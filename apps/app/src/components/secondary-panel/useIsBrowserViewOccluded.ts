@@ -60,23 +60,13 @@ export function observeNativeViewOcclusion(
     let moving = false;
 
     for (const element of overlays) {
-      if (element.closest("[hidden], [inert], [data-omnyo-retention-hidden]"))
-        continue;
-
-      const intersects =
-        rect && rectsIntersect(rect, element.getBoundingClientRect());
-
-      // INVARIANT: A passive hint must not hide a browser or interrupt media.
+      // INVARIANT: The hosting shelf cannot occlude its own native child.
       if (
-        !element.matches(
-          '[role="dialog"], [aria-modal="true"], [role="menu"], [role="listbox"], [role="toolbar"]',
-        ) &&
-        (element.matches('[role="tooltip"]') ||
-          element.querySelector(':scope > [role="tooltip"]'))
-      ) {
-        if (intersects) hints.add(element);
+        (content && element.contains(content)) ||
+        element.dataset.state === "closed" ||
+        element.closest("[hidden], [inert], [data-omnyo-retention-hidden]")
+      )
         continue;
-      }
 
       if (
         element
@@ -89,9 +79,30 @@ export function observeNativeViewOcclusion(
       )
         moving = true;
 
+      const box = element.getBoundingClientRect();
+
+      if (!rect || box.width <= 0 || box.height <= 0) continue;
+
+      const intersects = rectsIntersect(rect, box);
+      const mode = element.dataset.omnyoNativeOcclusion;
+
+      // INVARIANT: A passive hint must not hide a browser or interrupt media.
       if (
-        intersects &&
-        (hiddenHints.has(element) ||
+        mode === "passive" ||
+        (!element.matches(
+          '[role="dialog"], [aria-modal="true"], [role="menu"], [role="listbox"], [role="toolbar"]',
+        ) &&
+          (element.matches('[role="tooltip"]') ||
+            element.querySelector(':scope > [role="tooltip"]')))
+      ) {
+        if (intersects) hints.add(element);
+        continue;
+      }
+
+      // INVARIANT: Pane dialogs only own their bounds. A window modal owns all native input.
+      if (
+        (intersects || mode === "window") &&
+        (hiddenByViews.has(element) ||
           getComputedStyle(element).visibility === "visible")
       )
         covered = true;
@@ -140,7 +151,9 @@ export function observeNativeViewOcclusion(
       } else {
         const touchesOverlay = (node: Node) =>
           node instanceof Element &&
-          (node.matches(selector) || node.querySelector(selector) !== null);
+          (node.matches(selector) ||
+            node.querySelector(selector) !== null ||
+            (content != null && node.contains(content)));
 
         if ([...record.addedNodes, ...record.removedNodes].some(touchesOverlay))
           dirty = true;
@@ -160,6 +173,7 @@ export function observeNativeViewOcclusion(
     attributes: true,
     attributeFilter: [
       "data-omnyo-portaled-overlay",
+      "data-omnyo-native-occlusion",
       "aria-modal",
       "role",
       "popover",
