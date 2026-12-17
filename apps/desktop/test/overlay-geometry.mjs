@@ -1,9 +1,9 @@
 export function inspectGeometry(
   root = document.body,
   observe = window.__overlayObserve,
+  viewport = window.visualViewport,
 ) {
   const started = performance.now();
-  const viewport = window.visualViewport;
   const left = viewport?.offsetLeft ?? 0;
   const top = viewport?.offsetTop ?? 0;
 
@@ -260,8 +260,14 @@ export function inspectGeometry(
       ) {
         const origin = start - (horizontal ? el.scrollLeft : el.scrollTop);
         next[axis] = { start: origin, end: origin + extent, size };
-      } else if (overflow === "hidden" || overflow === "clip") {
-        delete next[axis];
+      } else if (clip[axis] && (overflow === "hidden" || overflow === "clip")) {
+        // INVARIANT: Scrolling can reveal a label, but cannot undo its own clipping.
+        const scroll = clip[axis];
+        next[axis] = {
+          start: Math.max(scroll.start, start),
+          end: Math.min(scroll.end, start + size),
+          size: scroll.size,
+        };
       }
     }
 

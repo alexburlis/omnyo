@@ -22,7 +22,22 @@ import {
   settle,
 } from "./overlay-interactions.mjs";
 
-function ProjectHeader({ failed, onRetry, peer }) {
+import { measureServerOverlay } from "./overlay-dev-servers.jsx";
+
+export async function DevServerChips() {
+  return [
+    await measureServerOverlay(ProjectHeader, { compact: false, count: 3 }),
+    await measureServerOverlay(ProjectHeader, { compact: false, count: 1 }),
+  ];
+}
+
+export async function DevServerHeader() {
+  return [
+    await measureServerOverlay(ProjectHeader, { compact: true, count: 3 }),
+  ];
+}
+
+function ProjectHeader({ failed, onRetry, peer, children }) {
   const [open, setOpen] = useState(false);
   const [showError, setShowError] = useState(false);
   useEffect(() => {
@@ -61,8 +76,8 @@ function ProjectHeader({ failed, onRetry, peer }) {
         display: "flex",
         left: 28,
         top: 10,
-        width: peer ? 300 : 168,
-        height: 28,
+        width: peer || children ? 300 : 168,
+        height: children ? 32 : 28,
         overflow: "clip",
         transform: "translateZ(0)",
       }}
@@ -81,6 +96,7 @@ function ProjectHeader({ failed, onRetry, peer }) {
           onCloseError={() => setShowError(false)}
           onExecute={onRetry}
         />
+        {children}
         {peer && (
           <ToolbarCardView
             threadId="fixture"

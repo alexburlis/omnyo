@@ -2,14 +2,20 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { createDesktopDialogWindow } from "../src/desktop-dialog-window";
 
-export async function NativeViews({
-  browser,
-  find,
-  host,
-  wc,
-  evaluate,
-  until,
-}) {
+const desktopBounds = { x: 400, y: 0, width: 520, height: 350 };
+
+async function observeBrowser({ host, evaluate }, bounds) {
+  await evaluate(
+    "window.observeBrowser(" +
+      JSON.stringify(bounds) +
+      "," +
+      host.getContentSize()[0] +
+      ")",
+  );
+}
+
+async function openViews(context, bounds = desktopBounds) {
+  const { find, browser, host } = context;
   find.open(host, { topOffset: 48 });
   const findView = host.contentView.children.at(-1);
   browser.attach({
@@ -19,7 +25,7 @@ export async function NativeViews({
       threadId: "fixture",
       visible: false,
       url: "",
-      bounds: { x: 400, y: 0, width: 520, height: 350 },
+      bounds,
     },
   });
   browser.setVisibleWithoutFocus({
@@ -35,6 +41,115 @@ export async function NativeViews({
       findView.getVisible(),
   );
   assert.ok(findView.getBounds().x >= webView.getBounds().x);
+  await observeBrowser(context, bounds);
+
+  async function expectViews({ label, browser: visible, find: findVisible }) {
+    await context.until(
+      () =>
+        webView.getVisible() === visible &&
+        findView.getVisible() === findVisible,
+      label + " (Browser=" + visible + ", Find=" + findVisible + ")",
+    );
+    assert.equal(host.contentView.children.at(-1), findView, label);
+  }
+
+  return { webView, findView, expectViews };
+}
+
+async function runNativeFlow(context, id, bounds) {
+  const { evaluate, browser, find, host } = context;
+  const { expectViews } = await openViews(context, bounds);
+  await evaluate(
+    "window.activeFlow = window.nativeFlows[" +
+      JSON.stringify(id) +
+      "](); void 0",
+  );
+
+  try {
+    let count = 0;
+
+    for (;;) {
+      const { done, value } = await evaluate("window.activeFlow.next()");
+
+      if (done) break;
+      await expectViews(value);
+      count++;
+    }
+
+    assert.ok(count, id + " produced no native checkpoints");
+    await expectViews({ label: id + " cleanup", browser: true, find: true });
+    console.log(id, count, "native checkpoints passed");
+  } finally {
+    await evaluate(
+      "window.activeFlow.return().then(() => { delete window.activeFlow; window.prepareSurfaces() })",
+    );
+    find.close(host);
+    browser.detach({ hostWindow: host, tabId: "test" });
+  }
+}
+
+export async function Shortcuts(context) {
+  await runNativeFlow(context, "Shortcuts", desktopBounds);
+}
+
+export async function ImagePreview(context) {
+  await runNativeFlow(context, "ImagePreview", {
+    ...desktopBounds,
+    width: 260,
+  });
+}
+
+export async function LocalUnlock(context) {
+  const { setViewport, evaluate, browser, find, host, reload } = context;
+  await setViewport([920, 280, 1]);
+
+  const { expectViews } = await openViews(context, {
+    ...desktopBounds,
+    height: 280,
+  });
+
+  try {
+    for (const compact of [false, true]) {
+      if (compact) {
+        await setViewport([390, 320, 1]);
+        const bounds = { x: 0, y: 0, width: 390, height: 320 };
+        browser.setBounds({
+          hostWindow: host,
+          request: { tabId: "test", bounds },
+        });
+        find.layout(host);
+        await observeBrowser(context, bounds);
+      }
+
+      const label = compact ? "unlock drawer" : "unlock dialog";
+      const result = await evaluate("window.checkUnlock(" + compact + ")");
+      await expectViews({ label, browser: false, find: false });
+      console.log(label, JSON.stringify(result));
+    }
+
+    await setViewport([920, 480, 1]);
+    await reload();
+    browser.setBounds({
+      hostWindow: host,
+      request: { tabId: "test", bounds: desktopBounds },
+    });
+    find.layout(host);
+    await observeBrowser(context, desktopBounds);
+    await expectViews({ label: "unlock release", browser: true, find: true });
+    assert.equal(
+      await evaluate('document.querySelector("input[type=password]") === null'),
+      true,
+    );
+  } finally {
+    await evaluate("window.prepareSurfaces()");
+    find.close(host);
+    browser.detach({ hostWindow: host, tabId: "test" });
+  }
+}
+
+export async function NativeViews(context) {
+  const { browser, find, host, wc, evaluate, until } = context;
+  const { webView, findView } = await openViews(context);
 
   for (const zoom of [1, 1.25]) {
     wc.setZoomFactor(zoom);
@@ -119,6 +234,7 @@ export async function NativeViews({
       "menu dismissal",
     );
     assert.equal(host.contentView.children.at(-1), findView);
+    await evaluate("window.showTestMenu(false)");
     console.log("Native visibility and child order passed", zoom);
   }
 

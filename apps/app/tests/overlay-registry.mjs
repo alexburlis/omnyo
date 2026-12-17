@@ -8,6 +8,15 @@ const shared = "packages/shared-ui/src/components/ui";
 
 const components = "apps/app/src/components";
 
+const shortcuts = components + "/commands/AppCommandShortcutOverlay.tsx#";
+
+const servers = "standalone-plugins/glance/components/dev-servers.tsx#";
+
+const nativeZooms = [
+  [920, 480, 1],
+  [920, 480, 1.25],
+];
+
 const actions = "standalone-plugins/project-actions/bar-view.tsx";
 
 /** Each id names an exported renderer fixture or a native driver. Sites name actual production expressions. */
@@ -29,6 +38,40 @@ export const overlayRegistry = [
       shared +
         "/responsive-overlay.tsx#PersistentResponsiveDrawerShell aria-modal",
       shared + "/context-menu.tsx#HtmlContextMenuContent ContextMenuContent",
+    ],
+  },
+  {
+    id: "Shortcuts",
+    kind: "native",
+    viewports: nativeZooms,
+    sites: [
+      shortcuts + "AppCommandShortcutOverlay createPortal",
+      shortcuts + "ShortcutBadges positioned layer",
+      shortcuts + "ShortcutEditorPopover PopoverContent",
+      shortcuts + "ShortcutSheet positioned layer",
+      shortcuts + "ShortcutSheet positioned layer #2",
+    ],
+  },
+  {
+    id: "ImagePreview",
+    kind: "native",
+    viewports: nativeZooms,
+    sites: [
+      components +
+        "/promptbox/editor/PromptImageAnchorPill.tsx#PromptImageAnchorPill HoverCardContent",
+    ],
+  },
+  {
+    id: "LocalUnlock",
+    kind: "native",
+    sites: [
+      components +
+        "/LocalAuthUnlockOverlay.tsx#LocalAuthUnlockOverlay DialogContent",
+      shared + "/dialog.tsx#Dialog.body Dialog",
+      shared + "/dialog.tsx#DialogContent DialogContent",
+      shared + "/dialog.tsx#DialogContent DialogPortal",
+      shared + "/dialog.tsx#DialogContent ResponsiveDrawerShell",
+      shared + "/dialog.tsx#DialogOverlay positioned layer",
     ],
   },
   {
@@ -114,6 +157,29 @@ export const overlayRegistry = [
     ],
   },
   {
+    id: "DevServerChips",
+    kind: "flow",
+    sites: [
+      servers + "DevServerChips PopoverContent",
+      servers + "ServerChip PopoverContent",
+    ],
+    minActions: 1,
+    viewports: [
+      [780, 280, 1],
+      [920, 480, 1],
+    ],
+  },
+  {
+    id: "DevServerHeader",
+    kind: "flow",
+    sites: [servers + "ServerHeader PopoverContent"],
+    minActions: 1,
+    viewports: [
+      [390, 380, 1],
+      [920, 480, 1.25],
+    ],
+  },
+  {
     id: "Canvas",
     minActions: 1,
     kind: "flow",
@@ -126,6 +192,14 @@ export const overlayRegistry = [
     ],
   },
 ];
+
+export function nativeOverlayRuns(registry = overlayRegistry) {
+  return registry
+    .filter((entry) => entry.kind === "native")
+    .flatMap((entry) =>
+      (entry.viewports ?? [null]).map((viewport) => ({ entry, viewport })),
+    );
+}
 
 export function overlayRuns(registry = overlayRegistry) {
   const runs = [];

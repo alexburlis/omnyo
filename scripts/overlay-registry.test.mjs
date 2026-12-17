@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  nativeOverlayRuns,
   observeOverlay,
   overlayMarkers,
   overlayRegistry,
@@ -162,9 +163,33 @@ test("all renderer cases expand into runnable scenarios and keep required varian
 
   for (const id of ["Canvas", "HeaderInteraction"])
     assert.equal(runs.filter((r) => r.id === id).length, 2);
+});
+
+test("Glance keeps its desktop and compact branches and native checks run at both zooms", () => {
+  const renderer = overlayRuns();
+  const chips = renderer.filter((r) => r.id === "DevServerChips");
+  const header = renderer.filter((r) => r.id === "DevServerHeader");
   assert.ok(
-    overlayRegistry.some((c) => c.kind === "native" && c.id === "NativeViews"),
+    chips.some(({ viewport: [w, h, z] }) => w / z > 767 && h / z <= 280),
   );
+  assert.ok(header.some(({ viewport: [w, , z] }) => w / z <= 390));
+  assert.ok(header.some(({ viewport: [w, , z] }) => w / z <= 767 && z > 1));
+
+  const native = nativeOverlayRuns();
+
+  for (const id of ["NativeViews", "LocalUnlock"])
+    assert.ok(
+      native.some(({ entry }) => entry.id === id),
+      id,
+    );
+
+  for (const id of ["Shortcuts", "ImagePreview"]) {
+    const zooms = native
+      .filter(({ entry }) => entry.id === id)
+      .map(({ viewport }) => viewport[2]);
+
+    assert.ok(zooms.includes(1) && zooms.includes(1.25), id);
+  }
 });
 
 test("executing the wrong expression cannot satisfy a site, even from the same owner", () => {

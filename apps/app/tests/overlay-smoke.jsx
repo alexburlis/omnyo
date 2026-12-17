@@ -31,6 +31,9 @@ import {
   settle,
 } from "./overlay-interactions.mjs";
 import * as fixtures from "./overlay-fixtures.jsx";
+import { shortcuts } from "./overlay-shortcuts.jsx";
+import { imagePreview } from "./overlay-image-preview.jsx";
+import { checkUnlock } from "./overlay-unlock.mjs";
 import {
   observeOverlay,
   overlayRegistry,
@@ -216,6 +219,8 @@ function TestPanel() {
   const [canvas, setCanvas] = useState(false);
   const [drawer, setDrawer] = useState(null);
   window.showDrawer = setDrawer;
+  const [menu, setMenu] = useState(false);
+  window.showTestMenu = setMenu;
   const [hint, setHint] = useState(false);
   const [shelf, setShelf] = useState(false);
   window.showShelf = setShelf;
@@ -249,24 +254,26 @@ function TestPanel() {
           </button>
         </ResponsiveDrawerShell>
       )}
-      <ContextMenu nativeMenu={false}>
-        <ContextMenuTrigger
-          id="test-menu"
-          style={{ position: "fixed", right: 12, top: 42 }}
-        >
-          Menu
-        </ContextMenuTrigger>
-        <ContextMenuContent>
-          <ContextMenuItem
-            id="test-item"
-            onSelect={() => {
-              window.menuActivated = true;
-            }}
+      {menu && (
+        <ContextMenu nativeMenu={false}>
+          <ContextMenuTrigger
+            id="test-menu"
+            style={{ position: "fixed", right: 12, top: 42 }}
           >
-            Test command
-          </ContextMenuItem>
-        </ContextMenuContent>
-      </ContextMenu>
+            Menu
+          </ContextMenuTrigger>
+          <ContextMenuContent>
+            <ContextMenuItem
+              id="test-item"
+              onSelect={() => {
+                window.menuActivated = true;
+              }}
+            >
+              Test command
+            </ContextMenuItem>
+          </ContextMenuContent>
+        </ContextMenu>
+      )}
       {hint && (
         <TooltipProvider>
           <Tooltip open>
@@ -355,24 +362,29 @@ export function start() {
     }
   };
 
-  let stop = observeNativeViewOcclusion(
-    () =>
-      new DOMRect(
-        (innerWidth * 400) / 920,
-        0,
-        (innerWidth * 520) / 920,
-        (innerWidth * 350) / 920,
-      ),
-    (covered) =>
-      window.omnyoDesktop.browser.setVisibleWithoutFocus({
-        tabId: "test",
-        visible: !covered,
-      }),
-  );
+  let stop;
+  window.observeBrowser = ({ x, y, width, height }, hostWidth) => {
+    stop?.();
+    stop = observeNativeViewOcclusion(
+      () => {
+        const scale = innerWidth / hostWidth;
+
+        return new DOMRect(x * scale, y * scale, width * scale, height * scale);
+      },
+      (covered) =>
+        window.omnyoDesktop.browser.setVisibleWithoutFocus({
+          tabId: "test",
+          visible: !covered,
+        }),
+    );
+  };
+
+  window.nativeFlows = { Shortcuts: shortcuts, ImagePreview: imagePreview };
+  window.checkUnlock = checkUnlock;
 
   createRoot(container).render(<TestPanel />);
   window.prepareSurfaces = () => {
-    stop();
+    stop?.();
     movable.remove();
   };
 
@@ -399,7 +411,10 @@ export function start() {
     );
   };
 
-  window.openTestMenu = () => {
+  window.openTestMenu = async () => {
+    // INVARIANT: Mount the memoized menu inside the active fixture's recording interval.
+    window.showTestMenu(true);
+    await settle();
     window.menuActivated = false;
     document.querySelector("#test-menu").dispatchEvent(
       new MouseEvent("contextmenu", {
@@ -518,6 +533,32 @@ export function start() {
     if (check().issues.length)
       throw new Error("Unobstructed action failed after scrolling");
     assertReachable(action);
+
+    const row = document.createElement("span");
+    row.style.cssText =
+      "display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font:16px/24px sans-serif";
+    row.textContent = "A long, scrollable shortcut label";
+    action.replaceChildren(row);
+    action.style.marginTop = "100px";
+    broken.scrollTop = 0;
+    const below = check();
+
+    if (!below.scrollable || !below.ellipses || below.issues.length)
+      throw new Error(
+        "Reachable nested label rejected " + JSON.stringify(below),
+      );
+
+    row.style.height = "8px";
+
+    if (!check().issues.some((issue) => issue.kind === "clipped-text"))
+      throw new Error("Outer scroll masked a clipped nested label");
+
+    row.style.height = "24px";
+    broken.scrollTop = broken.scrollHeight;
+    assertReachable(action);
+
+    if (check().issues.length)
+      throw new Error("Revealed nested label was clipped");
     portal.remove();
 
     return negative;

@@ -89,10 +89,14 @@ export const rendererTrace = {
       return file ? traceSites(source, file) : source;
     },
   },
-  transform(source, id) {
-    const file = sourceFile(id);
+  transform: {
+    // INVARIANT: Trace source owners before React Compiler rewrites JSX in its own pre-plugin.
+    order: "pre",
+    handler(source, id) {
+      const file = sourceFile(id);
 
-    return file ? traceSites(source, file) : null;
+      return file ? traceSites(source, file) : null;
+    },
   },
 };
 

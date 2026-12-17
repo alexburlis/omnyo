@@ -5,6 +5,7 @@ import { app, BrowserWindow, ipcMain, session } from "electron";
 import { createDesktopBrowserViewManager } from "../src/desktop-browser-view";
 import * as nativeFixtures from "./overlay-native-fixtures.mjs";
 import {
+  nativeOverlayRuns,
   overlayRegistry,
   overlayRuns,
   requireSiteHits,
@@ -111,7 +112,26 @@ async function run() {
     },
   );
 
-  try {
+  async function setViewport([width, height, zoom]) {
+    host.setContentSize(width, height);
+    wc.setZoomFactor(zoom);
+    await until(
+      () =>
+        evaluate(
+          `(async () => {
+            const matches = () => [innerWidth, visualViewport.width].every(w => Math.abs(w - ${width / zoom}) <= 1)
+              && [innerHeight, visualViewport.height].every(h => Math.abs(h - ${height / zoom}) <= 1);
+            if (!matches()) return false;
+            // Deliver resize and scroll events before mounting menus that dismiss on either.
+            await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+            return matches();
+          })()`,
+        ),
+      "renderer viewport",
+    );
+  }
+
+  async function loadApp() {
     await host.loadURL(origin + "/auth/callback?status=error");
     await until(
       () =>
@@ -133,12 +153,22 @@ async function run() {
     await evaluate(
       'import(location.origin + "/tests/overlay-smoke.jsx").then(m => m.start())',
     );
+  }
 
-    for (const entry of overlayRegistry.filter(
-      (item) => item.kind === "native",
-    )) {
-      globalThis.__overlayHits = new Set();
-      await evaluate("globalThis.__overlayHits = new Set(); void 0");
+  async function runNative(entry, viewport) {
+    if (viewport) await setViewport(viewport);
+    globalThis.__overlayHits = new Set();
+    await evaluate("globalThis.__overlayHits = new Set(); void 0");
+
+    async function collectHits() {
+      const rendererHits = await evaluate(
+        "Array.from(globalThis.__overlayHits)",
+      );
+
+      for (const key of rendererHits) globalThis.__overlayHits.add(key);
+    }
+
+    try {
       await nativeFixtures[entry.id]({
         browser,
         find,
@@ -146,35 +176,42 @@ async function run() {
         wc,
         evaluate,
         until,
+        setViewport,
+        async reload() {
+          await collectHits();
+          await loadApp();
+          await evaluate("globalThis.__overlayHits = new Set(); void 0");
+        },
       });
-
-      const rendererHits = await evaluate(
-        "Array.from(globalThis.__overlayHits)",
+      await collectHits();
+      requireSiteHits(entry, globalThis.__overlayHits);
+      console.log(
+        "Native fixture",
+        entry.id,
+        entry.sites.length,
+        "sites",
+        viewport ?? "",
       );
-
-      requireSiteHits(
-        entry,
-        new Set([...globalThis.__overlayHits, ...rendererHits]),
-      );
+    } finally {
       delete globalThis.__overlayHits;
       await evaluate("delete globalThis.__overlayHits");
-      console.log("Native fixture", entry.id, entry.sites.length, "sites");
     }
+  }
+
+  try {
+    await loadApp();
+
+    const nativeRuns = nativeOverlayRuns();
+
+    for (const { entry, viewport } of nativeRuns)
+      await runNative(entry, viewport);
 
     const runs = overlayRuns();
 
     for (const run of runs) {
       const entry = overlayRegistry.find((item) => item.id === run.id);
       const [width, height, zoom] = run.viewport;
-      host.setContentSize(width, height);
-      wc.setZoomFactor(zoom);
-      await until(
-        () =>
-          evaluate(
-            `Math.abs(innerWidth - ${width / zoom}) <= 1 && Math.abs(innerHeight - ${height / zoom}) <= 1`,
-          ),
-        "renderer viewport",
-      );
+      await setViewport(run.viewport);
       console.log("Checking", run.id, width, height, zoom, run.placement);
 
       const samples = await evaluate(
@@ -202,6 +239,8 @@ async function run() {
       "Overlay registry",
       overlayRegistry.length,
       "fixtures",
+      nativeRuns.length,
+      "native runs",
       runs.length,
       "renderer runs",
     );

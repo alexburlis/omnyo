@@ -13,6 +13,26 @@ export async function settle() {
   await nextFrame();
 }
 
+/** Cut through the rendered panel without moving it, triggering transitions or recording site hits. */
+export function assertClipDetected(panel) {
+  const { bottom } = panel.getBoundingClientRect();
+
+  const { issues } = window.inspectGeometry(panel, null, {
+    height: bottom - 8,
+  });
+
+  if (
+    !issues.some(
+      (issue) =>
+        issue.kind === "clipped-panel" && Math.abs(issue.excess - 8) <= 1,
+    )
+  )
+    throw new Error(
+      "Missed deliberate clip on " +
+        (panel.getAttribute("aria-label") ?? panel.tagName),
+    );
+}
+
 export function assertReachable(button) {
   if (!button) throw new Error("Missing overlay action");
   const rect = button.getBoundingClientRect();

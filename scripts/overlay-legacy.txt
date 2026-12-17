@@ -1,14 +1,8 @@
 apps/app/.ladle/story-dialog-stage.tsx#DialogStage Dialog
 apps/app/src/components/AppToasterView.tsx#AppToasterView Toaster
-apps/app/src/components/LocalAuthUnlockOverlay.tsx#LocalAuthUnlockOverlay DialogContent
 apps/app/src/components/app-update/AppUpdateHost.tsx#AppUpdateRestartingOverlay BlockingOverlay
 apps/app/src/components/app-update/AppUpdateHost.tsx#AppUpdateResultDialog DialogContent
 apps/app/src/components/app-update/UpdateOmnyoNowDialog.tsx#UpdateOmnyoNowDialog DialogContent
-apps/app/src/components/commands/AppCommandShortcutOverlay.tsx#AppCommandShortcutOverlay createPortal
-apps/app/src/components/commands/AppCommandShortcutOverlay.tsx#ShortcutBadges positioned layer
-apps/app/src/components/commands/AppCommandShortcutOverlay.tsx#ShortcutEditorPopover PopoverContent
-apps/app/src/components/commands/AppCommandShortcutOverlay.tsx#ShortcutSheet positioned layer
-apps/app/src/components/commands/AppCommandShortcutOverlay.tsx#ShortcutSheet positioned layer #2
 apps/app/src/components/commands/CommandPalette.tsx#CommandPalette DialogContent
 apps/app/src/components/commands/PaletteThreadViewMenu.tsx#PaletteThreadViewMenu DropdownMenuContent
 apps/app/src/components/commands/ThreadSearchPaletteMode.tsx#ThreadSearchPaletteStatus TooltipContent
@@ -112,7 +106,6 @@ apps/app/src/components/promptbox/dock/NewChatDock.tsx#MachineMenu DropdownMenuC
 apps/app/src/components/promptbox/dock/NewChatDock.tsx#NewChatDock createPortal
 apps/app/src/components/promptbox/dock/NewChatDock.tsx#ProjectDock ContextMenuContent
 apps/app/src/components/promptbox/dock/NewChatDock.tsx#WorkspaceMenu PopoverContent
-apps/app/src/components/promptbox/editor/PromptImageAnchorPill.tsx#PromptImageAnchorPill HoverCardContent
 apps/app/src/components/secondary-panel/BrowserNewTabScreen.tsx#BrowserRecentRow ContextMenuContent
 apps/app/src/components/secondary-panel/BrowserTabContent.tsx#BrowserControlBanner TooltipContent
 apps/app/src/components/secondary-panel/BrowserTabContent.tsx#BrowserControlBanner TooltipContent #2
@@ -314,11 +307,6 @@ packages/shared-ui/src/components/ui/context-menu.tsx#ContextMenuSubContent Html
 packages/shared-ui/src/components/ui/context-menu.tsx#HtmlContextMenuContent ContextMenuPortal
 packages/shared-ui/src/components/ui/context-menu.tsx#HtmlContextMenuSubContent ContextMenuPortal
 packages/shared-ui/src/components/ui/context-menu.tsx#HtmlContextMenuSubContent ContextMenuSubContent
-packages/shared-ui/src/components/ui/dialog.tsx#Dialog.body Dialog
-packages/shared-ui/src/components/ui/dialog.tsx#DialogContent DialogContent
-packages/shared-ui/src/components/ui/dialog.tsx#DialogContent DialogPortal
-packages/shared-ui/src/components/ui/dialog.tsx#DialogContent ResponsiveDrawerShell
-packages/shared-ui/src/components/ui/dialog.tsx#DialogOverlay positioned layer
 packages/shared-ui/src/components/ui/drawer.tsx#Drawer Drawer
 packages/shared-ui/src/components/ui/drawer.tsx#DrawerContent DrawerContent
 packages/shared-ui/src/components/ui/drawer.tsx#DrawerContent DrawerPortal
@@ -520,9 +508,6 @@ standalone-plugins/chat-topics/components/project-items.tsx#ItemRow ContextMenuC
 standalone-plugins/chat-topics/components/task-manager.tsx#TaskManagerToggle PopoverContent
 standalone-plugins/chime/app.tsx#module AppOverlaySlot
 standalone-plugins/glance/app.tsx#setupGlance AppOverlaySlot
-standalone-plugins/glance/components/dev-servers.tsx#DevServerChips PopoverContent
-standalone-plugins/glance/components/dev-servers.tsx#ServerChip PopoverContent
-standalone-plugins/glance/components/dev-servers.tsx#ServerHeader PopoverContent
 standalone-plugins/inline-ui/chart.tsx#ChartView role=tooltip
 standalone-plugins/pursue/app.tsx#GoalDialogContent DialogContent
 standalone-plugins/pursue/app.tsx#module AppOverlaySlot
