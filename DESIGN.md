@@ -345,7 +345,8 @@ interactive surface must also own hit testing, focus and dismissal.
   window, fit its work area and restore the owner on dismissal.
 - **Review exceptions.** Use [the app layer map](apps/app/src/components/ui/app-overlay-layers.ts)
   and shared components. Keep local stacking inside its owner. The
-  [CI check](scripts/overlay-layers.test.mjs) records existing literal layers
+  [overlay check](scripts/overlay-layers.test.mjs) runs with `pnpm lint`,
+  `pnpm run check:overlays` and the root script tests. It records literal layers
   at or above the shared portal band (50), direct React portals, browser
   top-layer operations and Electron window/view creation. Remove retired
   entries. For a new low-level use, document the owner, why a shared primitive
