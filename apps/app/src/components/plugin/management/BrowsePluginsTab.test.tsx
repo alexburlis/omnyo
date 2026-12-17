@@ -11,7 +11,7 @@ import {
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 import { MemoryRouter, useLocation } from "react-router-dom";
-import { StrictMode } from "react";
+import { StrictMode, useState, type ComponentProps } from "react";
 import {
   afterInitialCatalogFrame,
   beginInitialCatalogFrame,
@@ -28,7 +28,7 @@ import type {
 } from "@/hooks/queries/plugin-catalog-queries";
 import { createQueryClientTestHarness } from "@/test/queryClientTestHarness";
 import { makeInstalledPlugin } from "@/test/fixtures/plugins";
-import { BrowsePluginsTab } from "./BrowsePluginsTab";
+import { BrowsePluginsTab as BrowseTab } from "./BrowsePluginsTab";
 import { CompactViewportOverrideProvider } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { PLUGINS_BROWSE_DESCRIPTION } from "../plugins-collection-copy";
 
@@ -125,6 +125,14 @@ function LocationProbe() {
   const location = useLocation();
 
   return <output data-testid="location-search">{location.search}</output>;
+}
+
+function BrowsePluginsTab(
+  props: Omit<ComponentProps<typeof BrowseTab>, "shelfExpansion">,
+) {
+  const shelfExpansion = useState(false);
+
+  return <BrowseTab {...props} shelfExpansion={shelfExpansion} />;
 }
 
 function renderBrowse(
@@ -277,14 +285,16 @@ describe("BrowsePluginsTab", () => {
     ]);
 
     beginInitialCatalogFrame();
-    const read = vi.fn(async () => {});
+    const read = vi.fn(async () => cardOrder());
     const pending = afterInitialCatalogFrame(read);
     expect(read).not.toHaveBeenCalled();
     await act(async () => {
       for (const callback of frames.splice(0)) callback(performance.now());
     });
     expect(read).toHaveBeenCalledOnce();
-    await pending;
+    expect(await pending).toEqual(
+      entries.map((entry) => `Open ${entry.displayName} details`),
+    );
 
     const last = await screen.findByRole("button", {
       name: "Open Plugin 7 details",

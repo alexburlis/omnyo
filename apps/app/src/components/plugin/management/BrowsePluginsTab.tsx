@@ -46,14 +46,20 @@ const SHELF_ENTRY_LIMIT = 6;
 
 const INITIAL_SHELF_COUNT = 3;
 
+interface ShelfExpansionProps {
+  shelfExpansion: [boolean, (expanded: boolean) => void];
+}
+
 export function BrowsePluginsTab({
+  shelfExpansion,
   onInstall,
   onUninstall,
   onOpenPlugin,
   onInstallFromSource,
-}: ShelfActions & {
-  onInstallFromSource: () => void;
-}) {
+}: ShelfActions &
+  ShelfExpansionProps & {
+    onInstallFromSource: () => void;
+  }) {
   const isCompact = useIsCompactViewport();
 
   const {
@@ -343,6 +349,7 @@ export function BrowsePluginsTab({
             )}
             {shelves.length > 0 ? (
               <BrowseShelves
+                shelfExpansion={shelfExpansion}
                 hidden={trimmedQuery !== ""}
                 shelves={shelves}
                 onInstall={onInstall}
@@ -364,14 +371,15 @@ interface ShelfActions {
 }
 
 function BrowseShelves({
+  shelfExpansion: [showAllShelves, setShowAllShelves],
   shelves,
   hidden,
   ...actions
-}: ShelfActions & {
-  shelves: PluginBrowseShelf[];
-  hidden: boolean;
-}) {
-  const [showAllShelves, setShowAllShelves] = useState(false);
+}: ShelfActions &
+  ShelfExpansionProps & {
+    shelves: PluginBrowseShelf[];
+    hidden: boolean;
+  }) {
   const deferShelves = !showAllShelves && shelves.length > INITIAL_SHELF_COUNT;
 
   useEffect(() => {
@@ -381,13 +389,10 @@ function BrowseShelves({
       return;
     }
 
-    const frame = requestAnimationFrame(() => {
-      finishInitialCatalogFrame();
-      setShowAllShelves(true);
-    });
+    const frame = requestAnimationFrame(() => setShowAllShelves(true));
 
     return () => cancelAnimationFrame(frame);
-  }, [deferShelves]);
+  }, [deferShelves, setShowAllShelves]);
 
   const visibleShelves = deferShelves
     ? shelves.slice(0, INITIAL_SHELF_COUNT)
