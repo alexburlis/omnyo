@@ -4,6 +4,7 @@ import { experimental_Icon as Icon } from "@omnyo/plugin-sdk/app";
 import { age, createdLabel } from "../lib/feed.ts";
 import { replacesAge, type RowMark } from "../lib/inbox.ts";
 import { subchatAriaLabel, subchatHint } from "../lib/subchat-label.ts";
+import { StatusDot } from "@omnyo/shared-ui/status-dot";
 import { useHint } from "./hint.tsx";
 import type { DotKind } from "./state-dot.tsx";
 
@@ -164,8 +165,13 @@ function RowMarkGlyph({ mark }: { mark: RowMark | DotKind }) {
           <path d="M5 1.2A3.8 3.8 0 1 1 1.2 5" />
         </svg>
       );
+    case "need":
+      return <StatusDot tone="warning" />;
     case "failed":
-      return <Icon name="CircleX" className="size-[15px]" aria-hidden />;
+      return <StatusDot tone="error" />;
+    case "wait":
+    case "que":
+      return <StatusDot tone="pending" />;
     default:
       return null;
   }

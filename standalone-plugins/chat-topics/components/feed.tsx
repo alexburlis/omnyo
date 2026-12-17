@@ -377,6 +377,8 @@ function needsYouLine(item: Item): string | null {
 function trailingMark(item: Item, dot: DotKind): RowMark | null {
   const mark = rowMark(dot, item.entry);
 
+  if (item.section === "waiting" && mark === "wait") return null;
+
   return needsYou(item) && mark !== "failed" ? null : mark;
 }
 

@@ -57,6 +57,26 @@
   --color-destructive-text: var(--destructive-text);
   --color-attention: var(--attention);
   --color-attention-text: var(--attention-text);
+  /* Status marks and their text, mixed here from each scheme's own tokens so
+   * they follow every palette. Light --attention is too pale for a 3:1 mark on
+   * white or on the amber tint; in dark it equals --attention-text, so the mix
+   * changes nothing there. Text on its own tint steps towards ink to clear
+   * 4.5:1, in oklab so amber does not swing to orange. */
+  --color-status-needs-you: color-mix(
+    in oklch,
+    var(--attention) 32%,
+    var(--attention-text)
+  );
+  --color-status-needs-you-text: color-mix(
+    in oklab,
+    var(--attention-text) 72%,
+    var(--foreground)
+  );
+  --color-status-running-text: color-mix(
+    in oklab,
+    var(--timeline-accent) 60%,
+    var(--foreground)
+  );
   --color-warning: var(--warning);
   --color-warning-text: var(--warning-text);
   --color-success: var(--success);
@@ -1553,6 +1573,8 @@ html[data-native-platform="ios"]
   [class~="bg-success/10"],
   [class~="bg-success/12"],
   [class~="bg-success/15"],
+  [class~="bg-status-needs-you/16"],
+  [class~="bg-status-needs-you/24"],
   [class~="bg-surface-attention"],
   [class~="bg-surface-destructive"],
   [class~="bg-surface-elevated"],
@@ -1571,7 +1593,9 @@ html[data-native-platform="ios"]
   [class~="bg-surface-selected/30"],
   [class~="bg-surface-thumb"],
   [class~="bg-timeline-accent/10"],
+  [class~="bg-timeline-accent/12"],
   [class~="bg-timeline-accent/14"],
+  [class~="bg-timeline-accent/7"],
   [class~="bg-warning/10"],
   [class~="bg-warning/15"],
   [class~="bg-warning/25"],

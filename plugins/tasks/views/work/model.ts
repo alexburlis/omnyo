@@ -331,10 +331,10 @@ export function slipTone(item: WorkItem): SlipTone {
     return { tone: "active", label: WORK_COPY.chatRunningState };
 
   if (item.stage === "done")
-    return { tone: "neutral", label: WORK_STAGE_NAMES.done };
+    return { tone: "success", label: WORK_STAGE_NAMES.done };
 
   if (item.stage === "live")
-    return { tone: "success", label: WORK_STAGE_NAMES.live };
+    return { tone: "result", label: WORK_STAGE_NAMES.live };
 
   if (checksPending(item))
     return { tone: "pending", label: WORK_COPY.checksRunning };

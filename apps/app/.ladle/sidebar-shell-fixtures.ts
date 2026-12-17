@@ -160,7 +160,16 @@ function storyWork(spec: ChatSpec) {
           },
         ]
       : [],
-    waits: [],
+    waits:
+      state === "queued"
+        ? [
+            {
+              id: `wait_${id}`,
+              reason: text,
+              actor: { kind: "external", id: null, label: "Omnyo" },
+            },
+          ]
+        : [],
     coverageComplete: true,
     unknownReason: null,
     assessment: null,

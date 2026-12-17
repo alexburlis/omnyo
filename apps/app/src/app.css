@@ -1077,9 +1077,9 @@
 }
 
 /*
- * The working dot breathes while a soft ring drifts outward and fades. Both
- * animate only `transform` and `opacity`, which run on the compositor, so a
- * live chat costs the main thread nothing per frame.
+ * The core of the working orb breathes. It animates only `transform` and
+ * `opacity`, which run on the compositor, so a live chat costs the main thread
+ * nothing per frame.
  */
 @keyframes omnyo-working-breathe {
   0%,
@@ -1090,37 +1090,6 @@
   50% {
     opacity: 1;
     transform: scale(1);
-  }
-}
-
-@keyframes omnyo-working-ping {
-  0% {
-    opacity: 0.45;
-    transform: scale(1);
-  }
-  70%,
-  100% {
-    opacity: 0;
-    transform: scale(2.8);
-  }
-}
-
-.omnyo-working-breathe {
-  animation: omnyo-working-breathe 2s var(--motion-ease-in-out) infinite;
-}
-
-.omnyo-working-ping {
-  animation: omnyo-working-ping 2s var(--motion-ease-out) infinite;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .omnyo-working-breathe {
-    animation: none;
-  }
-
-  .omnyo-working-ping {
-    animation: none;
-    opacity: 0;
   }
 }
 

@@ -294,8 +294,8 @@ yes:
 | An icon                             | `Icon` with a name from `ICON_NAMES`, listed on the catalog’s Icon page. An unknown name draws `Zap` and no check catches it.                                                                                                                                                                                                                                                                                                                                           |
 | Copying text                        | `CopyButton`. For a menu item, `copyToClipboardWithToast` from `@/lib/clipboard` in the app and `experimental_copyToClipboard` from the plugin SDK in a plugin.                                                                                                                                                                                                                                                                                                         |
 | Raised, sunken and clickable groups | `Card` with `variant` `default`, `recessed`, `interactive` or `flat`.                                                                                                                                                                                                                                                                                                                                                                                                   |
-| “Thing + state + meta + actions”    | `StatusList` and `StatusRow` with a `StatusTone`; `StatusDot` and `StatusBadge` on their own. The error line sits under the title, never inline. Use `variant="plain"` inside a panel or card, which already has an edge.                                                                                                                                                                                                                                               |
-| A status banner or notice           | `Notice` with a `StatusTone`: one 32 px row with a tone icon or dot, bold `heading`, message, muted `meta` and `xs` actions. Actions trail the text: they share its last line when it has room and take their own right-aligned row only when it does not. On touch they draw at 28 px with a 36 px hit area to stay centered on the line. Never stack a badge, a repeated title and the message. `variant="bare"` drops the frame inside a card that has its own edge. |
+| “Thing + state + meta + actions”    | `StatusList` and `StatusRow` with a `StatusTone`; `StatusDot` and `StatusBadge` on their own. The tone picks one shape, the same everywhere: see [Status marks](#status-marks). The error line sits under the title, never inline. Use `variant="plain"` inside a panel or card, which already has an edge.                                                                                                                                                             |
+| A status banner or notice           | `Notice` with a `StatusTone`: one 32 px row with a status-tone mark, bold `heading`, message, muted `meta` and `xs` actions. Actions trail the text: they share its last line when it has room and take their own right-aligned row only when it does not. On touch they draw at 28 px with a 36 px hit area to stay centered on the line. Never stack a badge, a repeated title and the message. `variant="bare"` drops the frame inside a card that has its own edge. |
 | A titled group that can fold        | `CollapsibleSection` (or `CollapsibleSectionHeader` around your own body). The caller owns and remembers `open`.                                                                                                                                                                                                                                                                                                                                                        |
 | A short word next to a name         | `Badge` (Beta, Built in, a version, a branch). It stays quiet and shortens itself. A state with a colour is a `StatusBadge`, never a tinted `Badge`.                                                                                                                                                                                                                                                                                                                    |
 | A small glyph or count with meaning | `MetaChip` with a `description`; the description is its tooltip and accessible name, so no icon is left unexplained.                                                                                                                                                                                                                                                                                                                                                    |
@@ -391,6 +391,25 @@ The column reads from where you are, to what needs you, to who you are.
 - Say "needs you" once per column. Amber and red belong to work waiting on the owner; a waiting update or an offline machine is a notice and takes ink (`NavBadgeTone` `neutral`). The avatar's dot is red only when the server connection is lost.
 - A folder dropped anywhere on the sidebar opens Add project, unless a reply box inside it takes the drop.
 - On macOS, `⌘1` to `⌘9` select the first nine projects, `⌥⌘1` to `⌥⌘5` open apps, and `⇧⌘L` opens Tools.
+
+### Status marks
+
+One mark per meaning, drawn by `StatusDot`, so a state reads the same in a chat row, a badge, a notice and the timeline, with or without colour.
+
+| Meaning   | `StatusTone` | Mark              | Colour                                                  |
+| --------- | ------------ | ----------------- | ------------------------------------------------------- |
+| Running   | `active`     | Open arc          | `text-timeline-accent`; ink in the sidebar              |
+| Waiting   | `pending`    | Dashed ring       | `text-muted-foreground`                                 |
+| Needs you | `warning`    | Dot with a halo   | `text-status-needs-you`                                 |
+| Failed    | `error`      | Ring with a cross | `text-destructive-text`                                 |
+| Done      | `success`    | Check             | `text-muted-foreground`, because it asks nothing of you |
+| Result    | `result`     | Check             | `text-success-foreground`, the only green mark          |
+| Neither   | `neutral`    | Small dot         | `text-subtle-foreground`                                |
+
+- Keep green for a result worth seeing, such as a deploy going live. A `Notice` counts as one, so its `success` draws the green check.
+- The arc stays still in lists. It spins only where live work is the subject: the chat timeline, a workflow’s running agent and a sidebar row.
+- Leave the mark out when the heading above already says it: no dashed ring under Waiting, no amber dot under Needs you.
+- Never draw a coloured circle by hand for one of these meanings. A dot that means something else, such as unread, a machine or person online, or a tag colour, keeps its own style.
 
 ### List & panes
 

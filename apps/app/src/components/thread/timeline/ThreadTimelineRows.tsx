@@ -2186,7 +2186,6 @@ function renderLedgerRowGlyph(
         state={state}
         variant={isReasoning ? "hollow" : "solid"}
         dotKind={isReasoning ? "thought" : "work"}
-        toneClassName="bg-success"
       />
     );
   }
@@ -2426,7 +2425,6 @@ function TimelineRowView({
             horizontalPadding={horizontalPadding}
             glyph={
               <TimelineRowDotGlyph
-                toneClassName="bg-success"
                 dotKind="work"
                 state={
                   glyphState === "running" && index !== lastIndex

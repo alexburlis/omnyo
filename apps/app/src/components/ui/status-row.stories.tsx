@@ -38,14 +38,19 @@ const TONES: readonly {
   },
   { tone: "success", label: "Done", use: "It finished and nothing is left" },
   {
+    tone: "result",
+    label: "Live",
+    use: "A result worth seeing, such as a deploy going live. The only green one",
+  },
+  {
     tone: "pending",
     label: "Starting",
     use: "It has not begun, or is waiting for something else",
   },
   {
     tone: "warning",
-    label: "Port in use",
-    use: "It works, but someone should look",
+    label: "Needs you",
+    use: "It waits for a person, or works but someone should look",
   },
   { tone: "error", label: "Didn’t start", use: "It failed" },
   {
@@ -99,7 +104,7 @@ export function Overview() {
       </Example>
       <Section
         title="Tones"
-        note="The tone colors the dot and the status word. A row's dot is hidden from screen readers, so always give the row a status word."
+        note="The tone picks the mark's shape and the colour of the mark and the status word. Each shape also reads without colour. A row's mark is hidden from screen readers, so always give the row a status word."
       >
         <Stage className="flex flex-col gap-3">
           {TONES.map(({ tone, label, use }) => (

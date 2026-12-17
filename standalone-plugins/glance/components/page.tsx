@@ -8,9 +8,10 @@ import {
   experimental_useAppNavigate,
   type PluginSidebarThread,
 } from "@omnyo/plugin-sdk/app";
+import { StatusDot } from "@omnyo/shared-ui/status-dot";
 import { useIndex } from "./data";
 import { useReadinessMap } from "./readiness";
-import { nextLines, PhaseLane, readyLabel, statusDots, statusLabels, SummaryRows } from "./shared";
+import { nextLines, PhaseLane, readyLabel, statusLabels, statusTones, SummaryRows } from "./shared";
 import { useInboxStates } from "./inbox-views";
 import { cardPresentation, type PresentationStatus } from "./presentation";
 import { ProjectImagePreview } from "./project-image";
@@ -189,12 +190,7 @@ export function GlancePage() {
                   count={entries.length}
                   countLabel={`${entries.length} ${entries.length === 1 ? "chat" : "chats"}`}
                   description={groupDescriptions[status]}
-                  leading={
-                    <span
-                      aria-hidden="true"
-                      className={`size-1.5 shrink-0 rounded-full ${statusDots[status]}`}
-                    />
-                  }
+                  leading={<StatusDot tone={statusTones[status]} />}
                   open={!collapsed.has(status)}
                   onOpenChange={(open) => toggle(status, open)}
                 >
@@ -255,7 +251,7 @@ export function GlancePage() {
                                     : presentation.headline}
                                 </span>
                                 {ready ? (
-                                  <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-success/10 px-1.5 py-0.5 text-xs font-medium text-success-foreground">
+                                  <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-muted px-1.5 py-0.5 text-xs font-medium text-muted-foreground">
                                     <Icon name="Archive" className="size-3" aria-hidden="true" />
                                     {readyLabel}
                                   </span>

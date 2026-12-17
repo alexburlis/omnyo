@@ -10,10 +10,11 @@ import { StatusDot, type StatusTone } from "./status-dot";
 export { StatusDot, type StatusTone };
 
 const STATUS_BADGE_CLASS: Record<StatusTone, string> = {
-  active: "bg-success/12 text-success-foreground",
-  success: "bg-success/12 text-success-foreground",
+  active: "bg-timeline-accent/12 text-status-running-text",
+  success: "bg-state-hover text-muted-foreground",
+  result: "bg-success/12 text-success-foreground",
   pending: "bg-state-hover text-muted-foreground",
-  warning: "bg-warning/15 text-warning-text",
+  warning: "bg-status-needs-you/16 text-status-needs-you-text",
   error: "bg-destructive/10 text-destructive-text",
   neutral: "bg-state-hover text-muted-foreground",
 };
@@ -31,6 +32,7 @@ export function StatusBadge({
 }) {
   return (
     <span
+      data-tone={tone}
       className={cn(
         "inline-flex h-5 shrink-0 items-center whitespace-nowrap rounded-full px-2 text-xs font-medium",
         STATUS_BADGE_CLASS[tone],

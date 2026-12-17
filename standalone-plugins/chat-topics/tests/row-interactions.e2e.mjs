@@ -4067,7 +4067,7 @@ try {
       globalThis.__rowInteractions.ready(["active"]);
       await new Promise(requestAnimationFrame);
       const dot = document.querySelector('[data-sidebar-thread-id="active"] .ct-dot');
-      const path = dot.querySelector(".ct-dot-check path");
+      const check = dot.querySelector('[data-tone="success"]');
 
       return {
         dot: dot.dataset.dot,
@@ -4076,8 +4076,8 @@ try {
           .filter(
             (animation) => animation.effect?.getTiming().iterations !== Number.POSITIVE_INFINITY,
           ).length,
-        dasharray: getComputedStyle(path).strokeDasharray,
-        opacity: getComputedStyle(dot.querySelector(".ct-dot-check")).opacity,
+        dasharray: getComputedStyle(check.querySelector("path")).strokeDasharray,
+        opacity: getComputedStyle(check).opacity,
       };
     });
 

@@ -128,7 +128,7 @@ describe("slip state dot", () => {
         "active",
         "Chat running",
       ],
-      [makeWorkItem("ATL-8", "Released", "live"), "success", "Deployed"],
+      [makeWorkItem("ATL-8", "Released", "live"), "result", "Deployed"],
       [
         item("ATL-9", {
           chats: quiet,

@@ -72,7 +72,7 @@ export function Overview() {
       </Example>
       <Section
         title="Tones"
-        note="Pick the tone for how much the person needs to act. The icon follows the tone unless you pass one. Active and pending show the dot they have in a status row, so running and waiting never look finished."
+        note="Pick the tone for how much the person needs to act. Every tone except neutral draws the mark it has in a status row; success draws the green check, because a notice only speaks up for a result worth seeing. Pass an icon to replace the mark."
       >
         <Stage className="flex flex-col gap-4">
           <Specimen label="error: something failed, or cannot continue">

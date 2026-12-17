@@ -86,14 +86,14 @@ The list follows Omnyo's project switcher. A project shows only its chats, witho
 repeating its name, because the switcher above the list names it. Each chat takes
 one line: the title, a muted pencil when it has an unsent draft, and one mark at
 the trailing edge. A long title fades out at its trailing edge instead of ending
-in an ellipsis. The mark shows a state that needs attention; every other row
-shows its age instead. An unread title is bold. With every project in one list,
+in an ellipsis. The mark shows a chat that needs attention, works or waits; every
+other row shows its age instead. An unread title is bold. With every project in one list,
 a dot before the title shows the state:
 
-- red: Failed; yellow: Needs you; yellow ring: Blocked;
+- red ring with a cross: Failed; amber dot: Needs you; amber ring: Blocked;
 - separate green dot: unread result; spinning ring: Working, with the number of
   running subagents inside when there are any; dashed ring: Waiting;
-- green check: Ready to archive; grey ring with a centre pip: External;
+- grey check: Ready to archive; grey ring with a centre pip: External;
 - no mark: Open.
 
 A project's chats sort into Needs you, Working, Pinned, Open and Shelf. Needs you
@@ -208,8 +208,9 @@ Questions, failures and decisions still appear as cards while work runs. The
 footer capsule expands Working in place; Esc collapses it.
 
 - **Rows.** Each chat takes one line: its project icon, the title, and at the
-  trailing edge either a state mark (red cross for failed, hollow ring for
-  blocked, spinner for working) or its age. A long title fades out at its trailing edge instead of ending in an
+  trailing edge either a state mark (red ring with a cross for failed, hollow
+  ring for blocked, dashed ring for waiting, spinner for working) or its age.
+  Under Waiting, the heading says it, so a row there keeps its own timing instead. A long title fades out at its trailing edge instead of ending in an
   ellipsis. A chat with one open single-choice or text question offers Answer:
   choose it, or move to the row with J / K, and the question, its choices and a
   reply field unfold in the list; the recommended choice is marked, and typed
