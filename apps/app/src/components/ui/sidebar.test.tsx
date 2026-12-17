@@ -7,11 +7,17 @@ import {
   render,
   screen,
 } from "@testing-library/react";
+import { Provider as JotaiProvider, createStore } from "jotai";
 import { memo, useState } from "react";
 import { flushSync } from "react-dom";
 import { renderToString } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CompactViewportOverrideProvider } from "@omnyo/shared-ui/hooks/use-compact-viewport";
+import {
+  resetTapHapticStateForTest,
+  useChatOpenHaptic,
+  visibleChatIdsAtom,
+} from "@/lib/visible-chat-haptics";
 import {
   installNativeShellForTest,
   removeNativeShellForTest,
@@ -35,6 +41,7 @@ import {
 
 afterEach(() => {
   cleanup();
+  resetTapHapticStateForTest();
   removeNativeShellForTest();
   vi.restoreAllMocks();
   vi.useRealTimers();
@@ -763,7 +770,9 @@ describe("mobile sidebar glass overlay stacking", () => {
       `translate ${SIDEBAR_MOBILE_SPRING.durationMs}ms linear(`,
     );
     expect(inset.style.scale).toBe("0.96");
-    expect(shell.messages()).toEqual([]);
+    expect(shell.messages()).toEqual([
+      { type: "haptic", kind: "impact-light" },
+    ]);
 
     settleMobileToggle();
 
@@ -783,6 +792,10 @@ describe("mobile sidebar glass overlay stacking", () => {
 
     fireEvent.click(backdrop);
 
+    expect(shell.messages()).toEqual([
+      { type: "haptic", kind: "impact-light" },
+      { type: "haptic", kind: "impact-light" },
+    ]);
     expect(panel.style.translate).toBe(`-${SIDEBAR_MOBILE_PANEL_SLIDE_PX}px`);
     expect(panel.style.scale).toBe("0.975");
     expect(panel.style.opacity).toBe("0.001");
@@ -893,7 +906,6 @@ describe("mobile sidebar persistence", () => {
     expect(panel.dataset.state).toBe("closed");
     expect(shell.messages()).toEqual([
       { type: "haptic", kind: "impact-light" },
-      { type: "haptic", kind: "selection" },
       { type: "haptic", kind: "impact-light" },
     ]);
     expect(panelStatesAtDragStyleClear).toEqual(["closed"]);
@@ -902,7 +914,7 @@ describe("mobile sidebar persistence", () => {
     });
   });
 
-  it("ignores tiny backward lift-off jitter and avoids double-buzzing right after crossing the open detent", () => {
+  it("keeps drag quiet mid-swipe and plays one landing haptic after settle", () => {
     vi.useFakeTimers();
     const shell = installNativeShellForTest();
     renderSelectableSwipeHarness();
@@ -918,13 +930,16 @@ describe("mobile sidebar persistence", () => {
     vi.advanceTimersByTime(4);
     fireTouchEnd(window, createTouch(206, 160));
 
-    expect(shell.messages()).toEqual([{ type: "haptic", kind: "selection" }]);
+    expect(shell.messages()).toEqual([]);
 
     settleMobileToggle();
     expect(getMobilePanel()?.dataset.state).toBe("open");
+    expect(shell.messages()).toEqual([
+      { type: "haptic", kind: "impact-light" },
+    ]);
   });
 
-  it("fires a crisp un-latch selection tick when backing out across the open threshold", () => {
+  it("stays quiet when backing out across the open threshold and cancelling the swipe", () => {
     vi.useFakeTimers();
     const shell = installNativeShellForTest();
     renderSelectableSwipeHarness();
@@ -938,13 +953,11 @@ describe("mobile sidebar persistence", () => {
     vi.advanceTimersByTime(120);
     fireTouchEnd(window, createTouch(80, 160));
 
-    expect(shell.messages()).toEqual([
-      { type: "haptic", kind: "selection" },
-      { type: "haptic", kind: "selection" },
-    ]);
+    expect(shell.messages()).toEqual([]);
 
     settleMobileToggle();
     expect(getMobilePanel()?.dataset.state).toBe("closed");
+    expect(shell.messages()).toEqual([]);
   });
 
   it("allows an immediate swipe-open while a close settle is still in flight", () => {
@@ -2791,4 +2804,384 @@ describe("mobile sidebar swipe performance and responsiveness", () => {
       expect(panel.style.translate).toBe("");
     },
   );
+
+  it("maintains steady rAF pacing across consecutive frames without synchronous phase beating", () => {
+    vi.useFakeTimers();
+    renderSelectableSwipeHarness();
+
+    const prose = screen.getByText("Selectable message prose");
+    const panel = getMobilePanel();
+
+    if (panel === null) throw new Error("Expected mobile sidebar panel");
+
+    fireTouch(prose, "touchstart", createTouch(40, 160));
+    fireTouch(window, "touchmove", createTouch(80, 160));
+
+    const afterLeadingTranslate = panel.style.translate;
+
+    fireTouch(window, "touchmove", createTouch(120, 160));
+    fireTouch(window, "touchmove", createTouch(160, 160));
+    expect(panel.style.translate).toBe(afterLeadingTranslate);
+
+    act(() => {
+      vi.advanceTimersByTime(20);
+    });
+
+    const afterFrame1Translate = panel.style.translate;
+    expect(Number.parseFloat(afterFrame1Translate)).toBeGreaterThan(
+      Number.parseFloat(afterLeadingTranslate),
+    );
+
+    vi.advanceTimersByTime(1);
+    fireTouch(window, "touchmove", createTouch(210, 160));
+    expect(panel.style.translate).toBe(afterFrame1Translate);
+
+    act(() => {
+      vi.advanceTimersByTime(20);
+    });
+
+    expect(Number.parseFloat(panel.style.translate)).toBeGreaterThan(
+      Number.parseFloat(afterFrame1Translate),
+    );
+  });
+
+  it("skips redundant closing-attribute and saturated backdrop writes on later drag frames", () => {
+    vi.useFakeTimers();
+    renderSelectableSwipeHarness();
+    settleMobileRealization();
+
+    const prose = screen.getByText("Selectable message prose");
+    const panel = getMobilePanel();
+    const backdrop = screen.getByTestId("sidebar-mobile-backdrop");
+
+    if (panel === null) throw new Error("Expected mobile sidebar panel");
+
+    fireTouch(prose, "touchstart", createTouch(30, 160));
+    fireTouch(window, "touchmove", createTouch(170, 160));
+    expect(backdrop.style.opacity).toBe("1");
+
+    const removeAttrSpy = vi.spyOn(panel, "removeAttribute");
+    const opacityWrites: string[] = [];
+    const originalStyle = backdrop.style;
+
+    const trackedStyle = new Proxy(originalStyle, {
+      set(target, prop, value, receiver) {
+        if (prop === "opacity") {
+          opacityWrites.push(String(value));
+        }
+
+        return Reflect.set(target, prop, value, receiver);
+      },
+    });
+
+    Object.defineProperty(backdrop, "style", {
+      configurable: true,
+      get: () => trackedStyle,
+    });
+
+    try {
+      act(() => {
+        vi.advanceTimersByTime(20);
+      });
+
+      fireTouch(window, "touchmove", createTouch(220, 160));
+
+      act(() => {
+        vi.advanceTimersByTime(20);
+      });
+
+      fireTouch(window, "touchmove", createTouch(280, 160));
+
+      act(() => {
+        vi.advanceTimersByTime(20);
+      });
+
+      expect(
+        removeAttrSpy.mock.calls.some(
+          ([attr]) => attr === "data-sidebar-mobile-closing",
+        ),
+      ).toBe(false);
+      expect(opacityWrites).toHaveLength(0);
+    } finally {
+      Reflect.deleteProperty(backdrop, "style");
+    }
+  });
+
+  it("waits for WAAPI finished promises before committing open and firing landing haptic", async () => {
+    vi.useFakeTimers();
+    const shell = installNativeShellForTest();
+
+    const originalAnimateDescriptor = Object.getOwnPropertyDescriptor(
+      HTMLElement.prototype,
+      "animate",
+    );
+
+    const pendingFinishedResolvers: Array<() => void> = [];
+
+    Object.defineProperty(HTMLElement.prototype, "animate", {
+      configurable: true,
+      writable: true,
+      value(this: HTMLElement) {
+        const finished = new Promise<void>((resolve) => {
+          pendingFinishedResolvers.push(resolve);
+        });
+
+        return {
+          cancel: vi.fn(),
+          playState: "running",
+          finished,
+        } as unknown as Animation;
+      },
+    });
+
+    try {
+      renderSelectableSwipeHarness();
+      settleMobileRealization();
+
+      const prose = screen.getByText("Selectable message prose");
+      const panel = getMobilePanel();
+
+      if (panel === null) throw new Error("Expected mobile sidebar panel");
+
+      fireTouch(prose, "touchstart", createTouch(30, 160));
+      vi.advanceTimersByTime(16);
+      fireTouch(window, "touchmove", createTouch(210, 160));
+      vi.advanceTimersByTime(8);
+      fireTouchEnd(window, createTouch(210, 160));
+
+      expect(pendingFinishedResolvers.length).toBeGreaterThan(0);
+
+      settleMobileToggle();
+      expect(panel.dataset.state).toBe("closed");
+      expect(shell.messages()).toEqual([]);
+
+      await act(async () => {
+        for (const resolve of pendingFinishedResolvers.splice(0)) {
+          resolve();
+        }
+
+        await Promise.resolve();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      expect(panel.dataset.state).toBe("open");
+      expect(shell.messages()).toEqual([
+        { type: "haptic", kind: "impact-light" },
+      ]);
+
+      act(() => {
+        vi.advanceTimersByTime(50);
+      });
+
+      pendingFinishedResolvers.length = 0;
+      fireEvent.click(screen.getByTestId("sidebar-mobile-backdrop"));
+      settleMobileToggle();
+
+      await act(async () => {
+        for (const resolve of pendingFinishedResolvers.splice(0)) {
+          resolve();
+        }
+
+        await Promise.resolve();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      expect(panel.dataset.state).toBe("closed");
+
+      pendingFinishedResolvers.length = 0;
+      fireTouch(prose, "touchstart", createTouch(30, 160, 2));
+      vi.advanceTimersByTime(16);
+      fireTouch(window, "touchmove", createTouch(210, 160, 2));
+      vi.advanceTimersByTime(8);
+      fireTouchEnd(window, createTouch(210, 160, 2));
+
+      const interruptedResolvers = pendingFinishedResolvers.splice(0);
+      expect(interruptedResolvers.length).toBeGreaterThan(0);
+
+      fireTouch(prose, "touchstart", createTouch(30, 160, 3));
+      vi.advanceTimersByTime(16);
+      fireTouch(window, "touchmove", createTouch(45, 160, 3));
+      vi.advanceTimersByTime(120);
+      fireTouchEnd(window, createTouch(45, 160, 3));
+
+      await act(async () => {
+        for (const resolve of [
+          ...interruptedResolvers,
+          ...pendingFinishedResolvers.splice(0),
+        ]) {
+          resolve();
+        }
+
+        await Promise.resolve();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      settleMobileToggle();
+      expect(panel.dataset.state).toBe("closed");
+      expect(shell.messages()).toEqual([
+        { type: "haptic", kind: "impact-light" },
+        { type: "haptic", kind: "impact-light" },
+      ]);
+    } finally {
+      if (originalAnimateDescriptor) {
+        Object.defineProperty(
+          HTMLElement.prototype,
+          "animate",
+          originalAnimateDescriptor,
+        );
+      } else {
+        Reflect.deleteProperty(HTMLElement.prototype, "animate");
+      }
+    }
+  });
+
+  it("fires instant haptic on thread-row touchend without double-buzzing and ignores scrolls, swipes, long-presses, and row buttons", () => {
+    vi.useFakeTimers();
+    const shell = installNativeShellForTest();
+    const store = createStore();
+    store.set(visibleChatIdsAtom, ["thr_visible"]);
+
+    function ThreadTapHarness() {
+      const { closeMobileSidebar } = useSidebarActions();
+      const playChatOpenHaptic = useChatOpenHaptic();
+
+      const openRow = (id: string) => {
+        closeMobileSidebar();
+        playChatOpenHaptic(id);
+      };
+
+      return (
+        <>
+          <Sidebar>
+            <div
+              data-testid="sidebar-scroller"
+              style={{ overflowY: "auto", height: 200 }}
+            >
+              <a
+                href="/threads/thr_1"
+                data-sidebar-thread-id="thr_1"
+                onClick={(event) => {
+                  event.preventDefault();
+                  openRow("thr_1");
+                }}
+              >
+                Thread 1
+                <button
+                  type="button"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                  }}
+                >
+                  Menu
+                </button>
+              </a>
+              <a
+                href="/threads/thr_visible"
+                data-sidebar-thread-id="thr_visible"
+                onClick={(event) => {
+                  event.preventDefault();
+                  openRow("thr_visible");
+                }}
+              >
+                Visible Thread
+              </a>
+              <a
+                href="/threads/thr_click"
+                data-sidebar-thread-id="thr_click"
+                onClick={(event) => {
+                  event.preventDefault();
+                  openRow("thr_click");
+                }}
+              >
+                Click Thread
+              </a>
+            </div>
+          </Sidebar>
+          <SidebarInset>
+            <SidebarTrigger />
+            Main content
+          </SidebarInset>
+        </>
+      );
+    }
+
+    render(
+      <JotaiProvider store={store}>
+        <CompactViewportOverrideProvider isCompactViewport>
+          <SidebarProvider defaultOpenMobile>
+            <ThreadTapHarness />
+          </SidebarProvider>
+        </CompactViewportOverrideProvider>
+      </JotaiProvider>,
+    );
+
+    const threadLink = screen.getByRole("link", { name: /Thread 1/u });
+    const visibleLink = screen.getByRole("link", { name: "Visible Thread" });
+    const clickLink = screen.getByRole("link", { name: "Click Thread" });
+    const nestedButton = screen.getByRole("button", { name: "Menu" });
+
+    fireTouch(threadLink, "touchstart", createTouch(80, 100));
+    fireTouchEnd(threadLink, createTouch(82, 101));
+
+    expect(shell.messages()).toEqual([
+      { type: "haptic", kind: "impact-light" },
+    ]);
+
+    fireEvent.click(threadLink);
+    expect(shell.messages()).toEqual([
+      { type: "haptic", kind: "impact-light" },
+    ]);
+    settleMobileToggle();
+
+    fireEvent.click(screen.getByRole("button", { name: "Toggle Sidebar" }));
+    settleMobileToggle();
+    expect(shell.messages()).toEqual([
+      { type: "haptic", kind: "impact-light" },
+      { type: "haptic", kind: "impact-light" },
+    ]);
+
+    fireTouch(visibleLink, "touchstart", createTouch(80, 140, 2));
+    fireTouchEnd(visibleLink, createTouch(80, 140, 2));
+    expect(shell.messages()).toEqual([
+      { type: "haptic", kind: "impact-light" },
+      { type: "haptic", kind: "impact-light" },
+      { type: "haptic", kind: "impact-light" },
+    ]);
+    fireEvent.click(visibleLink);
+    expect(shell.messages()).toEqual([
+      { type: "haptic", kind: "impact-light" },
+      { type: "haptic", kind: "impact-light" },
+      { type: "haptic", kind: "impact-light" },
+    ]);
+    settleMobileToggle();
+
+    fireEvent.click(screen.getByRole("button", { name: "Toggle Sidebar" }));
+    settleMobileToggle();
+    const countBeforeIgnored = shell.messages().length;
+
+    fireTouch(threadLink, "touchstart", createTouch(80, 100, 3));
+    fireTouch(threadLink, "touchmove", createTouch(80, 124, 3));
+    fireTouchEnd(threadLink, createTouch(80, 124, 3));
+    expect(shell.messages()).toHaveLength(countBeforeIgnored);
+
+    fireTouch(threadLink, "touchstart", createTouch(120, 100, 4));
+    fireTouch(threadLink, "touchmove", createTouch(90, 100, 4));
+    fireTouchEnd(threadLink, createTouch(90, 100, 4));
+    expect(shell.messages()).toHaveLength(countBeforeIgnored);
+
+    fireTouch(threadLink, "touchstart", createTouch(80, 100, 5));
+    vi.advanceTimersByTime(460);
+    fireTouchEnd(threadLink, createTouch(80, 100, 5));
+    expect(shell.messages()).toHaveLength(countBeforeIgnored);
+
+    fireTouch(nestedButton, "touchstart", createTouch(220, 100, 6));
+    fireTouchEnd(nestedButton, createTouch(220, 100, 6));
+    expect(shell.messages()).toHaveLength(countBeforeIgnored);
+
+    fireEvent.click(clickLink);
+    expect(shell.messages()).toHaveLength(countBeforeIgnored + 1);
+  });
 });

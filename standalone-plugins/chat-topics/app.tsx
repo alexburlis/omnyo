@@ -448,8 +448,8 @@ const ChatRow = memo(function ChatRow({
 
             openFromClick(event, (_split, openIntent) => {
               onHintEnd();
-              navigate.toThread(thread.id, chatTapOptions(openIntent));
               onNavigate();
+              navigate.toThread(thread.id, chatTapOptions(openIntent));
             });
           }}
         >

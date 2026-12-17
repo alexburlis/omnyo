@@ -2146,11 +2146,11 @@ export function InboxFeed({
       if (show) {
         const intent = resolveOpenIntent(open);
 
+        onNavigate();
         navigate.toThread(
           item.family === null ? openTarget(entry, threads) : threadId,
           userInitiated ? chatTapOptions(intent) : { split: intent === "beside", open: intent },
         );
-        onNavigate();
       }
 
       scheduleFocus(keyOf(section, threadId));
@@ -2387,11 +2387,11 @@ export function InboxFeed({
   ) => {
     const intent = resolveOpenIntent(open);
 
+    onNavigate();
     navigate.toThread(
       threadId,
       userInitiated ? chatTapOptions(intent) : { split: intent === "beside", open: intent },
     );
-    onNavigate();
   };
 
   const member = (item: Item, run: InboxRun) => {
@@ -2421,8 +2421,8 @@ export function InboxFeed({
 
   const reply = (threadId: string) => {
     setOverlay(null);
-    navigate.toThread(threadId, chatTapOptions());
     onNavigate();
+    navigate.toThread(threadId, chatTapOptions());
     setComposerFor(threadId);
   };
 
