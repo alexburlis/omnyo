@@ -3387,7 +3387,7 @@ component receives no props and owns its chrome, positioning, visibility,
 focus, and responsive behavior. It can call app-level SDK hooks and either
 render fixed UI directly or create a React portal without losing plugin,
 router, query, realtime, or sidebar thread/action context. Overlays share the
-app's tooltip provider (300 ms delay, hoverable content disabled), including
+app's tooltip provider (700 ms delay, hoverable content enabled), including
 through portals; host SDK components need no plugin-owned tooltip provider.
 The pane-local code-highlighting worker pool is not inherited here; its hooks
 support rendering without a pool. Hooks whose contract
@@ -3403,9 +3403,9 @@ sibling overlays remain mounted.
 2. **App-level versus pane-level context.** Define the selected route in split
    layouts and document which pane-local capabilities remain unavailable to a
    once-per-window owner, including composer and side-panel hosts.
-3. **Host-owned layer.** Decide whether arbitrary fixed/portalled content is
-   sufficient or Omnyo should provide a named overlay root, z-index band,
-   collision area, docking, or drag persistence.
+3. **Host-owned layer.** Follow [Windows, popovers and clipping](../DESIGN.md#windows-popovers-and-clipping).
+   A slot grants no stacking priority. Review whether the SDK needs a named
+   overlay root, docking or drag persistence for custom surfaces.
 4. **Responsive and accessibility policy.** Audit keyboard access, focus
    restoration, escape behavior, compact drawers, reduced motion, and whether
    any of those must become host-owned rather than plugin-owned.
@@ -4092,7 +4092,8 @@ reimplementing it, and `indicatorLabel` carries the matching accessible string.
 
 ## `app.slots.experimental_threadHeaderAction` (`@omnyo/plugin-sdk/app`)
 
-**Kept experimental (2026-08-22).** zero consumers; item 1 (merging behind one registration with `api.ui.registerThreadAction`) is cheapest to decide before the first one.
+**Experimental.** Branch Tree, Canvas, Chat Groups, Glance, Project Actions
+and Pursue register controls here.
 
 **What it does.** Renders a plugin component in the thread's header controls.
 Each wide pane renders the controls in its in-card header row. Phone-width
@@ -4132,13 +4133,11 @@ shrink`, `overflow-x: clip`, vertical overflow stays visible) before the
    app-wide.
 4. **Per-pane mounting.** Confirm plugins handle mounting once per pane, and
    that a popover opened in one pane cannot leak into another.
-5. **Height discipline.** The host clamps the control's layout box
-   (`max-h-7 max-w-64`) so it cannot grow the chrome row, and does NOT clip
-   vertical overflow — clipping it would also hide a popover anchored below
-   the control, which is the normal way to show anything taller. In a pane
-   row it clips horizontal overflow, so an unportalled popover wider than the
-   plugin controls is cut at their edges. Decide whether the host should
-   require a portal.
+5. **Height discipline.** The host bounds each group with `max-h-7` and
+   clips the workflow row horizontally. The row hides below 26rem of header
+   width even in a wide window. Keep triggers inline. Status hints, overflow
+   panels and error actions must use a shared portal and yield to the active
+   interaction. See [Windows, popovers and clipping](../DESIGN.md#windows-popovers-and-clipping).
 6. **Other headers.** Plugin panels: decided (2026-11-21): they do not need
    this slot. A nav panel's own `headerContent` renders in the page's
    header row. Still open: whether the compose screen

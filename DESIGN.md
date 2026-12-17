@@ -304,6 +304,60 @@ On macOS, shared right-click menus use NSMenu. An explicit `nativeMenu={false}`
 allows HTML content when a menu needs controls beyond native menu items. On
 web, Windows and Linux, shared right-click menus keep their HTML rendering.
 
+## Windows, popovers and clipping
+
+Every floating surface belongs to one window and one interaction. Identify
+the presenter, pane, trigger, parent surface and dismissal path. The frontmost
+interactive surface must also own hit testing, focus and dismissal.
+
+- **Keep layout boundaries intact.** A header, scroll area, canvas, split pane
+  or transformed ancestor may clip its own content. Keep the trigger, meter
+  and decorative badges there. Put escaping content in a shared portal in the
+  owning document. Use Tooltip for passive descriptions, Popover for controls,
+  the shared menus for actions and Dialog or the responsive drawer for modal
+  work. Verify the content actually portals. A bigger z-index cannot escape a
+  clipping ancestor or a parent stacking context.
+- **Order by ownership.** A passive hint yields to an unrelated interactive
+  surface. Opening a peer replaces the previous transient surface. Background
+  results stay available at their trigger without taking over an active
+  interaction. A submenu, picker or confirmation belongs above its parent.
+  Keep deliberately persistent panels and notices usable without covering
+  the active controls. During exit, a retired surface must release input.
+- **Keep input and paint order together.** Only the top eligible child handles
+  Escape, Back or an outside press. Return keyboard focus to its visible opener
+  or the nearest live owner. Preserve focus at the new target on an outside
+  click. A modal owns its scrim, isolates background input and contains Tab,
+  including its child portals. Close on owner teardown or loss of the anchor.
+  A portal marker alone cannot identify a child.
+- **Fit the usable space.** Use the owner pane or window's visual viewport,
+  including safe areas, keyboard and native chrome. Flip or shift at edges,
+  cap both dimensions to the available space, wrap long text and scroll
+  within the surface. Keep every action reachable. Use a compact sheet when
+  the anchored layout no longer fits. Recompute or dismiss on scroll, pane
+  resize, zoom, keyboard changes and anchor movement. A hidden trigger must
+  never leave an invisible focus trap.
+- **Respect native boundaries.** Preserve plugin scope and retention through
+  `usePortalScopeProps`. Mark floating content with
+  `data-omnyo-portaled-overlay` for no-drag regions and the browser occlusion
+  bridge. Coordinate dimming or hiding intersecting native views with their
+  host. Browser top-layer elements, iframes, Electron child views, OS dialogs
+  and mobile presenters each have separate ordering. Bind them to the right
+  window, fit its work area and restore the owner on dismissal.
+- **Review exceptions.** Use [the app layer map](apps/app/src/components/ui/app-overlay-layers.ts)
+  and shared components. Keep local stacking inside its owner. The
+  [CI check](scripts/overlay-layers.test.mjs) records existing literal layers
+  at or above the shared portal band (50), direct React portals, browser
+  top-layer operations and Electron window/view creation. Remove retired
+  entries. For a new low-level use, document the owner, why a shared primitive
+  is insufficient, collision handling and a focused regression check in the
+  change. The inventory includes legacy risks and non-overlay mounts.
+- **Verify behavior.** Exercise the actual trigger in a clipped container,
+  near both edges, in a short window and at compact width. Check bounds,
+  scrolling to the last action, the pointer target, keyboard focus and
+  dismissal. Cover a peer already open, a late result and a nested child.
+  For native overlaps verify the owning presenter separately. Static checks
+  cannot establish geometry, computed stacking, or native hit testing.
+
 ## Window chrome
 
 - Desktop windows put the work on one card without a bottom status bar. The list column, the content column and the inspector share `--canvas` and are divided by 1 px `--card-edge` lines. The card has a 16 px radius and sits 8 px inside the window’s top, bottom and trailing edges.
