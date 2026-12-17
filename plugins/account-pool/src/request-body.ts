@@ -18,7 +18,7 @@ const encodedUserSchema = z.object({}).passthrough();
 const SESSION_COMPONENT =
   /(?:^|_)session_([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/iu;
 
-const MAX_DECODED_CODEX_BODY_BYTES = 64 * 1024 * 1024;
+export const MAX_DECODED_CODEX_BODY_BYTES = 128 * 1024 * 1024;
 
 const MAX_DIAGNOSTIC_CODEX_BODY_BYTES = 8 * 1024 * 1024;
 

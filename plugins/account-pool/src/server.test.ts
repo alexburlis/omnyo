@@ -13,6 +13,7 @@ import {
   HISTORY_OFFER,
   HISTORY_PACKED,
   HISTORY_ROUTE,
+  packHistory,
   RESPONSES_ROUTE,
 } from "./history.js";
 import { createHash } from "node:crypto";
@@ -7441,6 +7442,92 @@ it.each(["identity", "zstd"])(
     ).toEqual([base.digest, warm.digest, late.digest]);
   },
 );
+
+it("keeps cached main history when an unrelated request shares the same hub token", async () => {
+  const mainContext = Array.from({ length: 4096 }, (_, index) =>
+    createHash("sha256").update(`main:${index}`).digest("hex"),
+  ).join("");
+
+  const auxContext = Array.from({ length: 2048 }, (_, index) =>
+    createHash("sha256").update(`aux:${index}`).digest("hex"),
+  ).join("");
+
+  const main1 = historyEntry(
+    Buffer.from(JSON.stringify({ model: "gpt-6.2-sol", input: mainContext })),
+  );
+
+  const main2 = historyEntry(
+    Buffer.from(
+      JSON.stringify({ model: "gpt-6.2-sol", input: mainContext + "turn-2" }),
+    ),
+  );
+
+  const aux = historyEntry(
+    Buffer.from(JSON.stringify({ model: "gpt-6.2-sol", input: auxContext })),
+  );
+
+  const patch = encodeHistory(main1, main2);
+
+  if (patch === null) throw new Error("Main turns must share history.");
+  const packed = await packHistory(patch);
+
+  const received: string[] = [];
+
+  const fixture = await createOAuthRequestFixture(
+    "codex",
+    async (_url, init) => {
+      const body = new Uint8Array(await new Response(init?.body).arrayBuffer());
+      received.push(historyEntry(body).digest);
+
+      return new Response("event: done\ndata: {}\n\n", {
+        status: 200,
+        headers: { "content-type": "text/event-stream" },
+      });
+    },
+    Date.now,
+  );
+
+  const send = (
+    route: string,
+    bytes: Uint8Array,
+    headers: Record<string, string>,
+  ) =>
+    fetchPool(fixture, "POST", route, {
+      headers: {
+        ...authHeaders(fixture.key),
+        [HUB_TOKEN_HEADER]: fixture.key,
+        [HISTORY_HEADER]: HISTORY_OFFER,
+        ...headers,
+      },
+      body: new Uint8Array(bytes),
+    });
+
+  const res1 = await send(RESPONSES_ROUTE, main1.bytes, {
+    "content-encoding": "identity",
+  });
+
+  expect(res1.status).toBe(200);
+  expect(res1.headers.get(HISTORY_HEADER)).toBe(historyAck(main1));
+  expect(await res1.text()).toBe("event: done\ndata: {}\n\n");
+
+  const resAux = await send(RESPONSES_ROUTE, aux.bytes, {
+    "content-encoding": "identity",
+  });
+
+  expect(resAux.status).toBe(200);
+  expect(resAux.headers.get(HISTORY_HEADER)).toBe(historyAck(aux));
+  expect(await resAux.text()).toBe("event: done\ndata: {}\n\n");
+
+  const res2 = await send(HISTORY_ROUTE, packed.body, {
+    [HISTORY_ENCODING_HEADER]: "identity",
+    ...(packed.compressed ? { [HISTORY_HEADER]: HISTORY_PACKED } : {}),
+  });
+
+  expect(res2.status).toBe(200);
+  expect(res2.headers.get(HISTORY_HEADER)).toBe(historyAck(main2));
+  expect(await res2.text()).toBe("event: done\ndata: {}\n\n");
+  expect(received).toEqual([main1.digest, aux.digest, main2.digest]);
+});
 
 it("logs a sanitized transport cause when pooled fetch fails", async () => {
   const fixture = await createFixture({
