@@ -1880,6 +1880,10 @@ body.sidebar-resizing [data-sidebar="panel"] {
   -webkit-app-region: no-drag;
 }
 
+[data-omnyo-native-overlap] {
+  visibility: hidden;
+}
+
 :where([data-sonner-toaster])::before,
 :where([data-chat-notices]) {
   app-region: no-drag;

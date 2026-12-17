@@ -612,11 +612,13 @@
 }
 :where(.sentry-panel) .sentry-dialog {
   position: fixed;
-  inset-block: 12px;
-  inset-inline-end: 12px;
-  z-index: 61;
-  width: min(560px, calc(100vw - 24px));
-  max-height: calc(100dvh - 24px);
+  inset-block: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-bottom));
+  inset-inline-end: max(12px, env(safe-area-inset-right));
+  z-index: 50;
+  width: min(
+    560px,
+    calc(100dvw - max(12px, env(safe-area-inset-left)) - max(12px, env(safe-area-inset-right)))
+  );
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: 24px;

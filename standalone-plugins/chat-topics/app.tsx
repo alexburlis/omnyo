@@ -2,6 +2,8 @@ import { RowStateGlyph } from "./components/row-state.tsx";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
 import { createPortal } from "react-dom";
+import { usePortalScopeProps } from "@omnyo/shared-ui/lib/portal-scope";
+import { hasOverlayPeer, observeOverlayPeer } from "./components/hint.tsx";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { z } from "zod";
 import {
@@ -567,6 +569,7 @@ function ViewToggle({ view, onChange }: { view: ViewMode; onChange: (view: ViewM
 }
 
 interface Hint extends HintPlacement {
+  anchor: HTMLElement;
   title: string;
   summary: string | null;
 }
@@ -583,9 +586,30 @@ function isClipped(row: HTMLElement): boolean {
   );
 }
 
-function HoverHint({ hint }: { hint: Hint }) {
+function HoverHint({ hint, onDismiss }: { hint: Hint; onDismiss: () => void }) {
+  const scope = usePortalScopeProps();
+
+  useEffect(() => {
+    const stop = observeOverlayPeer(() => {
+      if (!hint.anchor.isConnected || hasOverlayPeer(hint.anchor)) onDismiss();
+    });
+
+    const viewport = window.visualViewport;
+    window.addEventListener("resize", onDismiss);
+    viewport?.addEventListener("resize", onDismiss);
+    viewport?.addEventListener("scroll", onDismiss);
+
+    return () => {
+      stop();
+      window.removeEventListener("resize", onDismiss);
+      viewport?.removeEventListener("resize", onDismiss);
+      viewport?.removeEventListener("scroll", onDismiss);
+    };
+  }, [hint.anchor, onDismiss]);
+
   return createPortal(
     <div
+      {...scope}
       role="tooltip"
       className="ct-hint"
       data-side={hint.side}
@@ -751,9 +775,17 @@ function ChatList(props: PluginThreadListProps) {
       const list = scrollRef.current;
       const row = link.closest<HTMLElement>(".ct-row");
 
-      if (list === null || row === null || !row.isConnected || !isClipped(row)) return;
+      if (
+        list === null ||
+        row === null ||
+        !row.isConnected ||
+        !isClipped(row) ||
+        hasOverlayPeer(link)
+      )
+        return;
 
       setHint({
+        anchor: link,
         title,
         summary,
         ...placeHint(
@@ -1360,7 +1392,7 @@ function ChatList(props: PluginThreadListProps) {
               })}
             </ListMotion>
           )}
-          {hint === null ? null : <HoverHint hint={hint} />}
+          {hint === null ? null : <HoverHint hint={hint} onDismiss={endHint} />}
         </ChatSelection>
       </InboxViewMenu>
       <OverlayScrollbar target={scrollRef} topInset={toolbarHeight} />

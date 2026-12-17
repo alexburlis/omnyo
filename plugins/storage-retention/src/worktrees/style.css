@@ -764,11 +764,8 @@ details[open]
   color: var(--warning-text);
 }
 .wt-side-popover {
-  position: fixed;
-  z-index: 100;
-  width: min(380px, calc(100vw - 24px));
-  max-height: min(520px, 65vh);
   display: flex;
+  overflow: auto;
   flex-direction: column;
   background: var(--popover, var(--background));
   color: var(--foreground);

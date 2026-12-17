@@ -115,14 +115,58 @@ describe("useIsBrowserViewOccluded", () => {
     expect(result.current).toBe(false);
   });
 
+  it("tracks nested insertion, motion without resizing, and retention", async () => {
+    vi.useFakeTimers();
+    const host = document.createElement("div");
+    document.body.append(host);
+    const { result } = renderWithContent();
+    const dialog = document.createElement("div");
+    dialog.setAttribute("aria-modal", "true");
+    placeAt(dialog, { left: 30, top: 40, width: 200, height: 100 });
+    host.append(dialog);
+    await flushChecks();
+    expect(result.current).toBe(false);
+    placeAt(dialog, { left: 300, top: 40, width: 200, height: 100 });
+    host.dispatchEvent(new Event("scroll"));
+    await flushChecks();
+    expect(result.current).toBe(true);
+    host.setAttribute("data-omnyo-retention-hidden", "");
+    await flushChecks();
+    expect(result.current).toBe(false);
+    host.removeAttribute("data-omnyo-retention-hidden");
+    await flushChecks();
+    expect(result.current).toBe(true);
+    host.replaceChildren();
+    await flushChecks();
+    expect(result.current).toBe(false);
+  });
+
   it("keeps the page visible for popovers elsewhere and for tooltips", async () => {
     vi.useFakeTimers();
     const { result } = renderWithContent();
 
     mountOverlay({ left: 0, top: 600, width: 320, height: 200 });
-    mountOverlay({ left: 500, top: 10, width: 80, height: 24 }, "tooltip");
-    await flushChecks();
 
+    const hint = mountOverlay(
+      { left: 500, top: 10, width: 80, height: 24 },
+      "tooltip",
+    );
+
+    await flushChecks();
+    const element = hint.firstElementChild;
+    expect(element?.hasAttribute("data-omnyo-native-overlap")).toBe(true);
+    expect(result.current).toBe(false);
+    element?.setAttribute("role", "dialog");
+    await flushChecks();
+    expect(result.current).toBe(true);
+    expect(element?.hasAttribute("data-omnyo-native-overlap")).toBe(false);
+    element?.removeAttribute("role");
+    await flushChecks();
+    expect(result.current).toBe(false);
+    expect(element?.hasAttribute("data-omnyo-native-overlap")).toBe(true);
+    hint.remove();
+    await flushChecks();
+    expect(element?.hasAttribute("data-omnyo-native-overlap")).toBe(false);
     expect(result.current).toBe(false);
   });
 });

@@ -155,25 +155,17 @@
 }
 
 .cnv-fullscreen {
-  position: fixed;
-  inset: 0;
-  z-index: 51;
   padding-top: env(safe-area-inset-top);
   padding-bottom: env(safe-area-inset-bottom);
-  display: flex;
-  flex-direction: column;
-  background: var(--background);
-  app-region: no-drag;
-  -webkit-app-region: no-drag;
-  animation: cnv-fullscreen-in var(--motion-duration-base, 250ms)
-    var(--motion-ease-out, cubic-bezier(0, 0, 0.58, 1));
 }
-
-@keyframes cnv-fullscreen-in {
-  from {
-    opacity: 0;
-    transform: scale(0.985);
-  }
+.cnv-fullscreen-sheet > [data-persistent-drawer-handle] {
+  display: none;
+}
+.cnv-fullscreen-sheet > .cnv-fullscreen {
+  flex: 1;
+  height: auto;
+  min-height: 0;
+  padding-bottom: 0;
 }
 
 .cnv-toolbar[data-full-screen="true"] {

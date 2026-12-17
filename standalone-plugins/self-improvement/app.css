@@ -11,7 +11,7 @@ html[data-self-improvement-picking] :not([data-self-improvement], [data-self-imp
 .self-improvement-picker {
   position: fixed;
   inset: 0;
-  z-index: 2147483646;
+  z-index: 49;
   pointer-events: none;
   color: var(--popover-foreground);
   font-size: 13px;
@@ -21,7 +21,11 @@ html[data-self-improvement-picking] :not([data-self-improvement], [data-self-imp
   bottom: calc(16px + env(safe-area-inset-bottom));
   right: 16px;
   width: min(360px, calc(100vw - 32px));
-  max-height: min(75dvh, 640px);
+  max-height: min(
+    640px,
+    calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 60px)
+  );
+  overflow: auto;
   display: flex;
   flex-direction: column;
   gap: 10px;

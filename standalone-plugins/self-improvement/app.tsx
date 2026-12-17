@@ -1,15 +1,25 @@
-import { useEffect, useReducer, useRef, useState, useSyncExternalStore } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useReducer,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { createPortal } from "react-dom";
 import {
   definePluginApp,
   experimental_ProviderModelPicker as ProviderModelPicker,
   experimental_useAppContext,
   experimental_useAppNavigate,
+  experimental_useVisibleAppContext,
   useRpc,
   useSdk,
 } from "@omnyo/plugin-sdk/app";
 import { toast } from "sonner";
 import { Button } from "@omnyo/shared-ui/button";
+import { usePortalScopeProps } from "@omnyo/shared-ui/lib/portal-scope";
+import { foregroundOwnsInput } from "./overlay-ownership";
 import { Icon } from "@omnyo/shared-ui/icon";
 import {
   MAX_STORED_SNAPSHOTS,
@@ -60,6 +70,8 @@ let state: PickerState = { kind: "idle", notes: [] };
 
 let nextId = 0;
 
+let opener: HTMLElement | null = null;
+
 let diagnosticsCollector: RuntimeDiagnosticsCollector | null = null;
 
 const listeners = new Set<() => void>();
@@ -85,8 +97,19 @@ function usePicker() {
   return useSyncExternalStore(subscribe, () => state);
 }
 
-function toggle() {
+function toggle(target?: HTMLElement) {
+  if (state.kind === "idle") {
+    if (foregroundOwnsInput(document)) return;
+    opener =
+      target ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
+  }
+
   dispatch({ type: "toggle" });
+
+  if (state.kind === "idle") {
+    if (opener?.isConnected) opener.focus({ preventScroll: true });
+    opener = null;
+  }
 }
 
 function SidebarAction() {
@@ -100,7 +123,7 @@ function SidebarAction() {
       className="self-improvement-action relative size-8 pointer-coarse:size-10"
       aria-label="Customize Omnyo"
       aria-pressed={picker.kind !== "idle"}
-      onClick={toggle}
+      onClick={(event) => toggle(event.currentTarget)}
       disabled={picker.kind === "sending"}
     >
       <span title="Customize Omnyo" className="grid size-full place-items-center">
@@ -176,7 +199,7 @@ function PickerLayer() {
     const options = { capture: true, signal: controller.signal };
 
     const block = (event: Event) => {
-      if (!selectable(event.target)) return;
+      if (foregroundOwnsInput(document) || !selectable(event.target)) return;
       event.preventDefault();
       event.stopImmediatePropagation();
     };
@@ -197,7 +220,7 @@ function PickerLayer() {
     document.addEventListener(
       "pointerup",
       (event) => {
-        if (!selectable(event.target)) return;
+        if (foregroundOwnsInput(document) || !selectable(event.target)) return;
         block(event);
 
         if (event.button === 0) {
@@ -210,7 +233,7 @@ function PickerLayer() {
     document.addEventListener(
       "click",
       (event) => {
-        if (!selectable(event.target)) return;
+        if (foregroundOwnsInput(document) || !selectable(event.target)) return;
         block(event);
 
         if (event.detail === 0) pick(event.target, threadId, sdk);
@@ -220,7 +243,7 @@ function PickerLayer() {
     document.addEventListener(
       "keydown",
       (event) => {
-        if (event.key !== "Escape" || event.isComposing) return;
+        if (event.key !== "Escape" || event.isComposing || foregroundOwnsInput(document)) return;
         event.preventDefault();
         event.stopImmediatePropagation();
         toggle();
@@ -694,6 +717,51 @@ function Overlay() {
   const picker = usePicker();
   const { defaults, reload } = useDefaults(picker.kind !== "idle");
   const [above, setAbove] = useState(false);
+  const [blocked, setBlocked] = useState(false);
+  const visible = experimental_useVisibleAppContext();
+
+  const owner = JSON.stringify([
+    visible.view,
+    visible.projectId,
+    visible.threadId,
+    visible.panel?.kind,
+    visible.panel?.resourceId,
+  ]);
+
+  const ownerRef = useRef(owner);
+  const scope = usePortalScopeProps("self-improvement");
+  const active = picker.kind !== "idle";
+
+  useLayoutEffect(() => {
+    if (ownerRef.current === owner) return;
+    ownerRef.current = owner;
+
+    if (state.kind !== "idle" && state.kind !== "sending") {
+      dispatch({ type: "toggle" });
+      opener = null;
+    }
+  }, [owner]);
+
+  useLayoutEffect(() => {
+    if (!active) return;
+    const check = () => setBlocked(foregroundOwnsInput(document));
+    const observer = new MutationObserver(check);
+    observer.observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: [
+        "aria-modal",
+        "data-state",
+        "data-omnyo-retention-hidden",
+        "hidden",
+        "inert",
+      ],
+    });
+    check();
+
+    return () => observer.disconnect();
+  }, [active]);
   useEffect(() => {
     const collector = createRuntimeDiagnosticsCollector(window);
     diagnosticsCollector = collector;
@@ -704,7 +772,8 @@ function Overlay() {
     };
   }, []);
 
-  if (picker.kind === "idle") return null;
+  if (picker.kind === "idle" || blocked || scope["data-omnyo-retention-hidden"] !== undefined)
+    return null;
   const { notes } = picker;
   const picking = picker.kind === "picking";
   const busy = picker.kind === "sending";
@@ -715,14 +784,27 @@ function Overlay() {
       data-self-improvement=""
       className="self-improvement-picker"
     >
-      {!busy && <PickerLayer />}
+      {picking && <PickerLayer />}
       {notes.map((note, index) => (
         <PickedElementRing element={note.element} number={index + 1} key={note.id} />
       ))}
       <section
         aria-label="Omnyo Customizer"
-        data-omnyo-portaled-overlay=""
+        {...scope}
         className="self-improvement-panel"
+        onKeyDown={(event) => {
+          if (
+            !busy &&
+            !picking &&
+            !event.defaultPrevented &&
+            !event.nativeEvent.isComposing &&
+            event.key === "Escape"
+          ) {
+            event.preventDefault();
+            event.stopPropagation();
+            toggle();
+          }
+        }}
         data-above={above}
         data-picking={picking}
       >
@@ -773,7 +855,7 @@ function Overlay() {
             aria-label={notes.length ? "Pause Customizer" : "Close Customizer"}
             disabled={busy}
             aria-keyshortcuts="Escape"
-            onClick={toggle}
+            onClick={() => toggle()}
           >
             <Icon name="X" aria-hidden className="size-4" />
           </Button>
@@ -786,7 +868,7 @@ function Overlay() {
 }
 
 export default definePluginApp((app) => {
-  app.commands.register({ id: "toggle", title: "Customize Omnyo", run: toggle });
+  app.commands.register({ id: "toggle", title: "Customize Omnyo", run: () => toggle() });
   app.slots.experimental_sidebarFooterCard({ id: "select", component: SidebarAction });
   app.slots.experimental_appOverlay({ id: "picker", component: Overlay });
   app.slots.settingsSection({ id: "defaults", title: "Chat defaults", component: Settings });

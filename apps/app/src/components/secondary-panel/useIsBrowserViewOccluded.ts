@@ -1,9 +1,19 @@
 import { type RefObject, useEffect, useState } from "react";
 import { BROWSER_VIEW_BOUNDS_SYNC_EVENT } from "@/lib/browser-view-bounds-sync";
 
-const PORTALED_OVERLAY_SELECTOR = "[data-omnyo-portaled-overlay]";
+const selector =
+  '[data-omnyo-portaled-overlay], [aria-modal="true"], dialog[open], [popover]';
 
-const SETTLED_POSITION_CHECK_DELAY_MS = 150;
+/** More than one native child can overlap the same passive hint. */
+const hiddenByViews = new WeakMap<HTMLElement, number>();
+
+function markHint(element: HTMLElement, hidden: boolean) {
+  const count = (hiddenByViews.get(element) ?? 0) + (hidden ? 1 : -1);
+
+  if (count > 0) hiddenByViews.set(element, count);
+  else hiddenByViews.delete(element);
+  element.toggleAttribute("data-omnyo-native-overlap", count > 0);
+}
 
 function rectsIntersect(a: DOMRect, b: DOMRect): boolean {
   return (
@@ -18,22 +28,175 @@ function rectsIntersect(a: DOMRect, b: DOMRect): boolean {
   );
 }
 
-function listOccludingOverlays(): HTMLElement[] {
-  return [
-    ...document.querySelectorAll<HTMLElement>(PORTALED_OVERLAY_SELECTOR),
-  ].filter(
-    (overlay) =>
-      overlay.matches('[role="dialog"]') ||
-      overlay.querySelector('[role="tooltip"]') === null,
-  );
-}
+export function observeNativeViewOcclusion(
+  bounds: () => DOMRect | undefined,
+  publish: (occluded: boolean) => void,
+  content?: HTMLElement | null,
+) {
+  let frame: number | undefined;
+  let previous: boolean | undefined;
+  let overlays = new Set<HTMLElement>();
+  let dirty = true;
+  let hiddenHints = new Set<HTMLElement>();
 
-function isOccluded(element: HTMLElement, overlays: HTMLElement[]): boolean {
-  const contentRect = element.getBoundingClientRect();
+  function check() {
+    frame = undefined;
 
-  return overlays.some((overlay) =>
-    rectsIntersect(contentRect, overlay.getBoundingClientRect()),
-  );
+    if (dirty) {
+      const current = new Set(document.querySelectorAll<HTMLElement>(selector));
+
+      for (const element of overlays)
+        if (!current.has(element)) resize.unobserve(element);
+
+      for (const element of current)
+        if (!overlays.has(element)) resize.observe(element);
+      overlays = current;
+      dirty = false;
+    }
+
+    const rect = bounds();
+    const hints = new Set<HTMLElement>();
+    let covered = false;
+    let moving = false;
+
+    for (const element of overlays) {
+      if (element.closest("[hidden], [inert], [data-omnyo-retention-hidden]"))
+        continue;
+
+      const intersects =
+        rect && rectsIntersect(rect, element.getBoundingClientRect());
+
+      // INVARIANT: A passive hint must not hide a browser or interrupt media.
+      if (
+        !element.matches(
+          '[role="dialog"], [aria-modal="true"], [role="menu"], [role="listbox"], [role="toolbar"]',
+        ) &&
+        (element.matches('[role="tooltip"]') ||
+          element.querySelector(':scope > [role="tooltip"]'))
+      ) {
+        if (intersects) hints.add(element);
+        continue;
+      }
+
+      if (
+        element
+          .getAnimations?.()
+          .some(
+            (animation) =>
+              animation.playState === "running" &&
+              animation.effect?.getTiming().iterations !== Infinity,
+          )
+      )
+        moving = true;
+
+      if (
+        intersects &&
+        (hiddenHints.has(element) ||
+          getComputedStyle(element).visibility === "visible")
+      )
+        covered = true;
+    }
+
+    for (const hint of hints) if (!hiddenHints.has(hint)) markHint(hint, true);
+
+    for (const hint of hiddenHints) if (!hints.has(hint)) markHint(hint, false);
+    hiddenHints = hints;
+
+    if (previous !== covered) {
+      previous = covered;
+      publish(covered);
+    }
+
+    if (moving) schedule();
+  }
+
+  function schedule() {
+    frame ??= requestAnimationFrame(check);
+  }
+
+  const resize = new ResizeObserver(schedule);
+
+  if (content) resize.observe(content);
+
+  const mutations = new MutationObserver((records) => {
+    for (const record of records) {
+      if (record.type === "attributes") {
+        if (
+          record.attributeName === "data-omnyo-portaled-overlay" ||
+          record.attributeName === "aria-modal" ||
+          record.attributeName === "open" ||
+          record.attributeName === "popover"
+        )
+          dirty = true;
+        else if (
+          ![...overlays].some(
+            (overlay) =>
+              record.target.contains(overlay) ||
+              (record.attributeName === "role" &&
+                overlay === record.target.parentNode),
+          )
+        )
+          continue;
+      } else {
+        const touchesOverlay = (node: Node) =>
+          node instanceof Element &&
+          (node.matches(selector) || node.querySelector(selector) !== null);
+
+        if ([...record.addedNodes, ...record.removedNodes].some(touchesOverlay))
+          dirty = true;
+        else if (
+          !(record.target instanceof HTMLElement && overlays.has(record.target))
+        )
+          continue;
+      }
+
+      schedule();
+    }
+  });
+
+  mutations.observe(document.body, {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    attributeFilter: [
+      "data-omnyo-portaled-overlay",
+      "aria-modal",
+      "role",
+      "popover",
+      "open",
+      "data-omnyo-retention-hidden",
+      "hidden",
+      "inert",
+      "style",
+      "class",
+      "data-state",
+    ],
+  });
+
+  const events = [
+    "scroll",
+    "resize",
+    "toggle",
+    "transitionrun",
+    "transitionend",
+    "animationstart",
+    "animationend",
+    BROWSER_VIEW_BOUNDS_SYNC_EVENT,
+  ];
+
+  for (const type of events) window.addEventListener(type, schedule, true);
+  check();
+
+  return () => {
+    mutations.disconnect();
+
+    for (const hint of hiddenHints) markHint(hint, false);
+    resize.disconnect();
+
+    for (const type of events) window.removeEventListener(type, schedule, true);
+
+    if (frame !== undefined) cancelAnimationFrame(frame);
+  };
 }
 
 export function useIsBrowserViewOccluded(
@@ -49,72 +212,11 @@ export function useIsBrowserViewOccluded(
       return;
     }
 
-    const frames = new Set<number>();
-    const timers = new Set<ReturnType<typeof setTimeout>>();
-    let observedOverlays: HTMLElement[] = [];
-
-    const check = () => {
-      const element = contentRef.current;
-      const overlays = listOccludingOverlays();
-
-      const nextOverlays = overlays.filter(
-        (overlay) => !observedOverlays.includes(overlay),
-      );
-
-      for (const overlay of observedOverlays) {
-        if (!overlays.includes(overlay)) resizeObserver.unobserve(overlay);
-      }
-
-      for (const overlay of nextOverlays) resizeObserver.observe(overlay);
-      observedOverlays = overlays;
-      setOccluded(element !== null && isOccluded(element, overlays));
-    };
-
-    const scheduleChecks = () => {
-      const frame = requestAnimationFrame(() => {
-        frames.delete(frame);
-        check();
-
-        const settledFrame = requestAnimationFrame(() => {
-          frames.delete(settledFrame);
-          check();
-        });
-
-        frames.add(settledFrame);
-      });
-
-      frames.add(frame);
-
-      const timer = setTimeout(() => {
-        timers.delete(timer);
-        check();
-      }, SETTLED_POSITION_CHECK_DELAY_MS);
-
-      timers.add(timer);
-    };
-
-    const resizeObserver = new ResizeObserver(check);
-
-    if (contentRef.current) resizeObserver.observe(contentRef.current);
-    const mutationObserver = new MutationObserver(scheduleChecks);
-    mutationObserver.observe(document.body, { childList: true });
-    window.addEventListener("resize", scheduleChecks);
-    window.addEventListener(BROWSER_VIEW_BOUNDS_SYNC_EVENT, scheduleChecks);
-    check();
-
-    return () => {
-      mutationObserver.disconnect();
-      resizeObserver.disconnect();
-      window.removeEventListener("resize", scheduleChecks);
-      window.removeEventListener(
-        BROWSER_VIEW_BOUNDS_SYNC_EVENT,
-        scheduleChecks,
-      );
-
-      for (const frame of frames) cancelAnimationFrame(frame);
-
-      for (const timer of timers) clearTimeout(timer);
-    };
+    return observeNativeViewOcclusion(
+      () => contentRef.current?.getBoundingClientRect(),
+      setOccluded,
+      contentRef.current,
+    );
   }, [contentRef, enabled]);
 
   return enabled && occluded;

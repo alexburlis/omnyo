@@ -98,7 +98,9 @@ it("waits for complete discovery, responds per action, rolls back failures and i
     start.reject(new Error("offline"));
     targets.resolve({ projects: [{ id: "proj_app", name: "App" }], hosts: [] });
   });
-  cleanup();
+  // INVARIANT: The host holds the resource scope while the inbox is closed.
+  renderSlot({ component: () => null }, {}, options);
+  slot.lifecycle.unmount();
   statusResult = new Promise(() => {});
   renderSlot(page, { subPath: "" }, options);
   expect(screen.queryByText("Loading Sentry…")).toBeNull();

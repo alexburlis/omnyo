@@ -1,6 +1,7 @@
 import { useEffect, useReducer, useRef } from "react";
-import type { FormEvent } from "react";
+import type { ComponentProps, FormEvent } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
+import { usePortalScopeProps } from "@omnyo/shared-ui/lib/portal-scope";
 import {
   routeSchema,
   type Route,
@@ -9,6 +10,18 @@ import {
 } from "../../contract";
 import { assertNever } from "../state-machine";
 import { ProjectChoicesError } from "./project-choices-error";
+
+export function SentryEditorSurface(props: ComponentProps<typeof Dialog.Content>) {
+  const scopeProps = usePortalScopeProps();
+
+  return (
+    <Dialog.Portal>
+      <div className="sentry-panel" style={{ display: "contents" }}>
+        <Dialog.Content {...scopeProps} {...props} />
+      </div>
+    </Dialog.Portal>
+  );
+}
 
 const repositoryKey = (repository: ProjectRepository) =>
   JSON.stringify([repository.hostId, repository.path]);
@@ -395,7 +408,7 @@ export function ProjectSetup({
         if (!open && !saving) onClose();
       }}
     >
-      <Dialog.Content
+      <SentryEditorSurface
         className="sentry-dialog sentry-form"
         onInteractOutside={onInteractOutside}
         onOpenAutoFocus={(event) => {
@@ -571,7 +584,7 @@ export function ProjectSetup({
             </div>
           </fieldset>
         </form>
-      </Dialog.Content>
+      </SentryEditorSurface>
     </Dialog.Root>
   );
 }

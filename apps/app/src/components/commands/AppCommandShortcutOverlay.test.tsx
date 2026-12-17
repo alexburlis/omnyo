@@ -270,9 +270,10 @@ describe("AppCommandShortcutOverlay", () => {
     fireEvent.click(button, { button: 0, metaKey: true });
 
     expect(onNewThread).not.toHaveBeenCalled();
-    expect(screen.getByTestId("app-shortcut-editor").textContent).toContain(
-      "New chat",
-    );
+    const panel = screen.getByTestId("app-shortcut-editor");
+    expect(panel.textContent).toContain("New chat");
+    expect(panel.hasAttribute("data-omnyo-portaled-overlay")).toBe(true);
+    expect(document.activeElement).toBe(panel);
 
     releaseCommand();
     fireEvent.keyDown(window, { key: "j", metaKey: true, shiftKey: true });

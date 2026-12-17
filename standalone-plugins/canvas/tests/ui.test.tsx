@@ -481,7 +481,7 @@ describe("side panel", () => {
     expect(screen.queryByRole("button", { name: /full screen/iu })).toBeNull();
   });
 
-  it("opens the zoomable board from a compact outline and returns to the outline", async () => {
+  it("dismisses Share before compact fullscreen and restores both openers", async () => {
     compact = true;
 
     renderPanel("thr_mobile_full");
@@ -494,12 +494,25 @@ describe("side panel", () => {
     expect(await within(dialog).findByRole("region", { name: /^Canvas board/u })).toBeTruthy();
     expect(within(dialog).getByRole("button", { name: "Zoom in" })).toBeTruthy();
     expect(within(dialog).getByRole("button", { name: "Zoom out" })).toBeTruthy();
-    fireEvent.click(within(dialog).getByRole("button", { name: "Exit full screen" }));
+    const item = within(dialog).getByRole("article", { name: "Note: Thread list under 1 s" });
+    act(() => item.focus());
+    const share = within(item).getByRole("button", { name: "Share item" });
+    act(() => share.focus());
+    fireEvent.click(share);
+    const child = await screen.findByRole("dialog", { name: "Share item" });
+    expect(child.hasAttribute("data-omnyo-portaled-overlay")).toBe(true);
+    fireEvent.keyDown(child, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Share item" })).toBeNull());
+    expect(screen.getByRole("dialog", { name: "Canvas" })).toBe(dialog);
+    expect(document.activeElement).toBe(share);
+    fireEvent.keyDown(share, { key: "Escape" });
 
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Canvas" })).toBeNull());
     expect(await screen.findByRole("region", { name: "Decide" })).toBeTruthy();
     expect(screen.queryByRole("region", { name: /^Canvas board/u })).toBeNull();
-    expect(screen.getByRole("button", { name: "Full screen" })).toBeTruthy();
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Full screen" })),
+    );
   });
 
   it("sends a decision through the thread composer and restores the draft", async () => {

@@ -291,6 +291,8 @@ import {
   OMNYO_DESKTOP_APP_COMMAND_CHANNEL,
   OMNYO_DESKTOP_SHORTCUT_HINT_INTERRUPTED_CHANNEL,
   OMNYO_DESKTOP_OPEN_WINDOW_FIND_CHANNEL,
+  WINDOW_FIND_BOUNDS_CHANNEL,
+  WINDOW_FIND_OCCLUSION_CHANNEL,
   OMNYO_DESKTOP_RELOAD_WINDOW_CHANNEL,
   OMNYO_DESKTOP_SET_SPLIT_NAVIGATION_ENABLED_CHANNEL,
   OMNYO_DESKTOP_CLOSE_WINDOW_REQUEST_CHANNEL,
@@ -4549,7 +4551,24 @@ async function runDesktopApp(): Promise<void> {
   registerDesktopUpdateIpc();
   desktopFindViewManager = createDesktopFindViewManager({
     preloadPath: findBarPreloadPath,
+    onBounds(hostId, bounds) {
+      const host = electronWebContents.fromId(hostId);
+
+      if (host && !host.isDestroyed())
+        host.send(WINDOW_FIND_BOUNDS_CHANNEL, bounds);
+    },
   });
+  trustedApplicationIpc.on(
+    WINDOW_FIND_OCCLUSION_CHANNEL,
+    (event, occluded: unknown) => {
+      if (
+        typeof occluded === "boolean" &&
+        resolveApplicationWindow(event.sender)
+      ) {
+        desktopFindViewManager?.setOccluded(event.sender.id, occluded);
+      }
+    },
+  );
   trustedApplicationIpc.on(
     OMNYO_DESKTOP_OPEN_WINDOW_FIND_CHANNEL,
     (event, payload: unknown) => {
@@ -4572,6 +4591,7 @@ async function runDesktopApp(): Promise<void> {
   });
   desktopBrowserViewManager = createDesktopBrowserViewManager({
     pagePreloadPath: browserPagePreloadPath,
+    onViewAttached: (hostId) => desktopFindViewManager?.raise(hostId),
     openExternalUrl: openDesktopExternalUrl,
     openImportLink: ({ hostWebContentsId, url }) =>
       acceptImportLink(url, hostWebContentsId),

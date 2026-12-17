@@ -19,6 +19,7 @@ import {
   DialogDescription,
   DialogTitle,
 } from "@omnyo/shared-ui/dialog";
+import { MOTION_DURATION_MS } from "@omnyo/shared-ui/motion";
 import { Popover, PopoverContent } from "@omnyo/shared-ui/popover";
 import {
   DropdownMenu,
@@ -280,6 +281,7 @@ describe("plugin responsive drawer", () => {
     expect(panel.style.transition).toBe("none");
     expect(panel.style.transform).toBe("translate3d(0, 100%, 0)");
     expect(panel.hasAttribute("inert")).toBe(true);
+    expect(backdrop?.hasAttribute("inert")).toBe(true);
     expect(backdrop?.style.transition).toBe("none");
     expect(backdrop?.style.opacity).toBe("0");
   });
@@ -1052,7 +1054,7 @@ describe("PersistentResponsiveDrawerShell", () => {
 
       expect(onOpenChange).not.toHaveBeenCalled();
       expect(content.style.transition).toBe(
-        "transform 150ms var(--motion-ease-sheet)",
+        `transform ${MOTION_DURATION_MS.sidebar}ms var(--motion-ease-sheet)`,
       );
 
       fireEvent.pointerDown(handle, { button: 0, clientY: 200, pointerId: 2 });
@@ -1063,7 +1065,7 @@ describe("PersistentResponsiveDrawerShell", () => {
       expect(onOpenChange).toHaveBeenCalledWith(false);
       view.rerender(drawer(false));
       expect(content.style.transition).toBe(
-        "transform 300ms var(--motion-ease-sheet)",
+        `transform ${Math.round(MOTION_DURATION_MS.sheet * 0.75)}ms var(--motion-ease-sheet)`,
       );
     },
   );

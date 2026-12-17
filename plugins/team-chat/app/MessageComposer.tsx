@@ -2,6 +2,7 @@ import {
   memo,
   useCallback,
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -14,6 +15,12 @@ import {
 } from "@omnyo/plugin-sdk/app";
 import { Button } from "@/components/ui/button";
 import { Notice } from "@/components/ui/notice";
+import {
+  Popover,
+  PopoverAnchor,
+  PopoverContent,
+  PopoverTrigger,
+} from "@omnyo/shared-ui/popover";
 import type { teamChatRpcContract } from "../contract";
 import type {
   AttachmentSummary,
@@ -107,7 +114,22 @@ export const MessageComposer = memo(function MessageComposer({
   const [emojiPickerOpen, setEmojiPickerOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
-  const emojiContainerRef = useRef<HTMLDivElement | null>(null);
+  const composerRef = useRef<HTMLDivElement>(null);
+
+  const composerAnchor = useMemo(
+    () => ({
+      current: {
+        get contextElement() {
+          return composerRef.current ?? undefined;
+        },
+        getBoundingClientRect: () =>
+          composerRef.current?.getBoundingClientRect() ?? new DOMRect(),
+      },
+    }),
+    [],
+  );
+
+  const suggestionsId = useId();
 
   const pendingSelectionRef = useRef<{
     start: number;
@@ -203,34 +225,6 @@ export const MessageComposer = memo(function MessageComposer({
 
     el.setSelectionRange(pending.start, pending.end);
   }, [body]);
-
-  useEffect(() => {
-    if (!emojiPickerOpen) return;
-
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        setEmojiPickerOpen(false);
-      }
-    };
-
-    const handlePointerDown = (event: PointerEvent) => {
-      if (
-        emojiContainerRef.current &&
-        event.target instanceof Node &&
-        !emojiContainerRef.current.contains(event.target)
-      ) {
-        setEmojiPickerOpen(false);
-      }
-    };
-
-    document.addEventListener("keydown", handleKeyDown);
-    document.addEventListener("pointerdown", handlePointerDown);
-
-    return () => {
-      document.removeEventListener("keydown", handleKeyDown);
-      document.removeEventListener("pointerdown", handlePointerDown);
-    };
-  }, [emojiPickerOpen]);
 
   const updateBody = useCallback(
     (next: string) => {
@@ -816,12 +810,21 @@ export const MessageComposer = memo(function MessageComposer({
     });
   };
 
-  const visibleAutocomplete = autocompleteDismissed ? null : autocomplete;
+  const visibleAutocomplete =
+    autocompleteDismissed || emojiPickerOpen ? null : autocomplete;
 
   const activeMentionIndex =
     visibleAutocomplete && visibleAutocomplete.items.length > 0
       ? selectedMentionIndex % visibleAutocomplete.items.length
       : 0;
+
+  useEffect(() => {
+    if (visibleAutocomplete) {
+      document
+        .getElementById(`${suggestionsId}-${activeMentionIndex}`)
+        ?.scrollIntoView?.({ block: "nearest" });
+    }
+  }, [activeMentionIndex, suggestionsId, visibleAutocomplete]);
 
   if (bots.screen)
     return (
@@ -838,6 +841,7 @@ export const MessageComposer = memo(function MessageComposer({
 
   return (
     <div
+      ref={composerRef}
       data-testid="team-chat-composer"
       onDragEnter={(e) => {
         e.preventDefault();
@@ -898,39 +902,65 @@ export const MessageComposer = memo(function MessageComposer({
           Drop files to attach
         </div>
       ) : null}
-      {visibleAutocomplete ? (
-        <div
-          role="listbox"
-          aria-label="Suggestions"
-          className="absolute bottom-full left-0 z-20 mb-1.5 max-h-48 w-72 overflow-y-auto rounded-xl border border-border bg-card p-1 shadow-md"
-        >
-          {visibleAutocomplete.items.map((item, idx) => (
-            <button
-              key={item.token}
-              type="button"
-              role="option"
-              aria-selected={idx === activeMentionIndex}
-              onClick={() =>
-                applyAutocomplete(
-                  item.token,
-                  visibleAutocomplete.prefix,
-                  item.kind,
-                )
-              }
-              className={`flex w-full items-center justify-between rounded-md px-2 py-1.5 text-left text-xs ${item.kind === "bot" ? "min-h-7 [overflow-wrap:anywhere] pointer-coarse:min-h-11" : ""} ${
-                idx === activeMentionIndex
-                  ? "bg-state-active text-foreground"
-                  : "hover:bg-state-hover"
-              }`}
-            >
-              <span className="font-medium text-foreground">{item.label}</span>
-              <span className="truncate text-muted-foreground">
-                {item.hint}
-              </span>
-            </button>
-          ))}
-        </div>
-      ) : null}
+      <Popover
+        open={visibleAutocomplete !== null}
+        onOpenChange={(open) => {
+          if (!open) setAutocompleteDismissed(true);
+        }}
+        presentation="floating"
+      >
+        <PopoverAnchor virtualRef={composerAnchor} />
+        {visibleAutocomplete ? (
+          <PopoverContent
+            id={suggestionsId}
+            role="listbox"
+            aria-label="Suggestions"
+            side="top"
+            align="start"
+            sideOffset={6}
+            collisionPadding={8}
+            hideWhenDetached
+            updatePositionStrategy="always"
+            onOpenAutoFocus={(event) => event.preventDefault()}
+            onCloseAutoFocus={(event) => event.preventDefault()}
+            onInteractOutside={(event) => {
+              if (event.target === textareaRef.current) event.preventDefault();
+            }}
+            className="max-h-[min(12rem,var(--radix-popover-content-available-height))] w-72 max-w-(--radix-popover-content-available-width) overflow-y-auto overscroll-contain rounded-xl border border-border bg-card p-1 shadow-md"
+          >
+            {visibleAutocomplete.items.map((item, idx) => (
+              <button
+                key={item.token}
+                id={`${suggestionsId}-${idx}`}
+                type="button"
+                tabIndex={-1}
+                role="option"
+                aria-selected={idx === activeMentionIndex}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() =>
+                  applyAutocomplete(
+                    item.token,
+                    visibleAutocomplete.prefix,
+                    item.kind,
+                  )
+                }
+                className={`flex w-full items-center justify-between rounded-md px-2 py-1.5 text-left text-xs ${item.kind === "bot" ? "min-h-7 [overflow-wrap:anywhere] pointer-coarse:min-h-11" : ""} ${
+                  idx === activeMentionIndex
+                    ? "bg-state-active text-foreground"
+                    : "hover:bg-state-hover"
+                }`}
+              >
+                <span className="min-w-0 font-medium text-foreground [overflow-wrap:anywhere]">
+                  {item.label}
+                </span>
+                <span className="truncate text-muted-foreground">
+                  {item.hint}
+                </span>
+              </button>
+            ))}
+          </PopoverContent>
+        ) : null}
+      </Popover>
 
       {toolbarOpen ? (
         <div
@@ -1164,6 +1194,13 @@ export const MessageComposer = memo(function MessageComposer({
         onVoiceInputActiveChange={setVoiceActive}
         placeholder={placeholder}
         rows={2}
+        aria-autocomplete="list"
+        aria-controls={visibleAutocomplete ? suggestionsId : undefined}
+        aria-activedescendant={
+          visibleAutocomplete
+            ? `${suggestionsId}-${activeMentionIndex}`
+            : undefined
+        }
         className="w-full resize-none bg-transparent px-3.5 pt-3 pb-2 text-sm leading-relaxed text-foreground placeholder:text-muted-foreground focus:outline-none"
         onPaste={(e) => {
           const items = e.clipboardData?.files;
@@ -1191,13 +1228,6 @@ export const MessageComposer = memo(function MessageComposer({
                   (prev - 1 + visibleAutocomplete.items.length) %
                   visibleAutocomplete.items.length,
               );
-
-              return;
-            }
-
-            if (e.key === "Escape") {
-              e.preventDefault();
-              setAutocompleteDismissed(true);
 
               return;
             }
@@ -1273,46 +1303,61 @@ export const MessageComposer = memo(function MessageComposer({
             </Button>
             {!showAlsoSendToChannel ? (
               <>
-                <div ref={emojiContainerRef} className="relative">
-                  <Button
-                    type="button"
-                    size="icon-sm"
-                    variant="ghost"
-                    aria-label="Insert emoji"
-                    aria-expanded={emojiPickerOpen}
-                    onMouseDown={(e) => e.preventDefault()}
-                    onClick={() => setEmojiPickerOpen((open) => !open)}
-                  >
-                    <span aria-hidden="true" className="text-sm leading-none">
-                      ☺︎
-                    </span>
-                  </Button>
-                  {emojiPickerOpen ? (
-                    <div
-                      role="dialog"
-                      aria-label="Emoji picker"
-                      className="absolute bottom-full left-0 z-20 mb-1.5 w-60 rounded-xl border border-border bg-card p-2 shadow-md"
+                <Popover
+                  open={emojiPickerOpen}
+                  onOpenChange={(open) => {
+                    setEmojiPickerOpen(open);
+
+                    if (open) setAutocompleteDismissed(true);
+                  }}
+                  presentation="floating"
+                >
+                  <PopoverTrigger asChild>
+                    <Button
+                      type="button"
+                      size="icon-sm"
+                      variant="ghost"
+                      aria-label="Insert emoji"
+                      onMouseDown={(e) => e.preventDefault()}
                     >
-                      <div className="grid grid-cols-8 gap-1">
-                        {COMMON_PICKER_EMOJIS.map((item) => (
-                          <button
-                            key={item.name}
-                            type="button"
-                            aria-label={`:${item.name}:`}
-                            onMouseDown={(e) => e.preventDefault()}
-                            onClick={() => {
-                              insertAtCaret(item.emoji);
-                              setEmojiPickerOpen(false);
-                            }}
-                            className="rounded-md p-1 text-sm hover:bg-state-hover"
-                          >
-                            {item.emoji}
-                          </button>
-                        ))}
-                      </div>
+                      <span aria-hidden="true" className="text-sm leading-none">
+                        ☺︎
+                      </span>
+                    </Button>
+                  </PopoverTrigger>
+                  <PopoverContent
+                    aria-label="Emoji picker"
+                    side="top"
+                    align="start"
+                    sideOffset={6}
+                    collisionPadding={8}
+                    hideWhenDetached
+                    updatePositionStrategy="always"
+                    onCloseAutoFocus={(event) => {
+                      if (document.activeElement === textareaRef.current)
+                        event.preventDefault();
+                    }}
+                    className="max-h-(--radix-popover-content-available-height) w-60 max-w-(--radix-popover-content-available-width) overflow-y-auto overscroll-contain rounded-xl border border-border bg-card p-2 shadow-md"
+                  >
+                    <div className="grid grid-cols-8 gap-1">
+                      {COMMON_PICKER_EMOJIS.map((item) => (
+                        <button
+                          key={item.name}
+                          type="button"
+                          aria-label={`:${item.name}:`}
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={() => {
+                            insertAtCaret(item.emoji);
+                            setEmojiPickerOpen(false);
+                          }}
+                          className="rounded-md p-1 text-sm hover:bg-state-hover"
+                        >
+                          {item.emoji}
+                        </button>
+                      ))}
                     </div>
-                  ) : null}
-                </div>
+                  </PopoverContent>
+                </Popover>
                 <Button
                   type="button"
                   size="icon-sm"

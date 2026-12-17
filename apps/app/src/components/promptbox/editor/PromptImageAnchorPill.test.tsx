@@ -159,6 +159,22 @@ function unhover(target: HTMLElement) {
 describe("PromptImageAnchorPill preview", () => {
   beforeEach(() => {
     vi.useFakeTimers();
+    vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(
+      1024,
+    );
+    vi.spyOn(document.documentElement, "clientHeight", "get").mockReturnValue(
+      768,
+    );
+    const getBoundingClientRect = HTMLElement.prototype.getBoundingClientRect;
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+      function (this: HTMLElement) {
+        if (this.hasAttribute("data-image-anchor")) {
+          return new DOMRect(100, 100, 40, 20);
+        }
+
+        return getBoundingClientRect.call(this);
+      },
+    );
   });
 
   afterEach(() => {
@@ -166,6 +182,7 @@ describe("PromptImageAnchorPill preview", () => {
     editor = null;
     window.getSelection()?.removeAllRanges();
     vi.useRealTimers();
+    vi.restoreAllMocks();
   });
 
   it("never opens a preview from select-all, undo, caret moves, focus, touch or a drag", async () => {
@@ -198,6 +215,10 @@ describe("PromptImageAnchorPill preview", () => {
     expect(openPreviews()).toEqual([]);
     advance(300);
     expect(openPreviews()).toEqual(["first.png"]);
+    expect(
+      preview("first.png").closest("[data-omnyo-portaled-overlay]"),
+    ).not.toBeNull();
+    expect(editor?.view.dom.contains(preview("first.png"))).toBe(false);
 
     unhover(chip("Img1"));
     hover(preview("first.png"));

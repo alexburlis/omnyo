@@ -1,13 +1,15 @@
 import {
+  type CSSProperties,
   useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
-  type CSSProperties,
 } from "react";
 import { createPortal } from "react-dom";
+import * as PopoverPrimitive from "@radix-ui/react-popover";
+import { usePortalScopeProps } from "@/lib/portal-scope";
 import {
   findAppKeybindingOverride,
   isMacKeyboardPlatform,
@@ -51,8 +53,6 @@ const SHEET_COLLAPSED_STORAGE_KEY = "omnyo.shortcutOverlay.sheetCollapsed";
 
 const TARGET_RESCAN_INTERVAL_MS = 250;
 
-const EDITOR_WIDTH_PX = 304;
-
 const EDITOR_GAP_PX = 8;
 
 const VIEWPORT_MARGIN_PX = 8;
@@ -78,7 +78,7 @@ interface ShortcutTarget {
 }
 
 interface EditingState {
-  anchor: DOMRect;
+  anchor: HTMLElement;
   command: KeyboardCommandId;
   restoreFocus: HTMLElement | null;
   source: "element" | "sheet";
@@ -393,7 +393,7 @@ export function AppCommandShortcutOverlay() {
   const openEditor = useCallback(
     (
       command: KeyboardCommandId,
-      anchor: DOMRect,
+      anchor: HTMLElement,
       source: EditingState["source"],
     ) => {
       setPendingAssignment(null);
@@ -444,7 +444,7 @@ export function AppCommandShortcutOverlay() {
         event.stopImmediatePropagation();
         swallowGestureUntilRef.current =
           Date.now() + SWALLOWED_GESTURE_WINDOW_MS;
-        openEditor(command, element.getBoundingClientRect(), "element");
+        openEditor(command, element, "element");
 
         return;
       }
@@ -635,7 +635,7 @@ function ShortcutSheet({
   editor: ReturnType<typeof useAppShortcutEditor>;
   isEditable: (command: KeyboardCommandId) => boolean;
   onCollapsedChange: (collapsed: boolean) => void;
-  onEdit: (command: KeyboardCommandId, anchor: DOMRect) => void;
+  onEdit: (command: KeyboardCommandId, anchor: HTMLElement) => void;
   shortcutFor: (command: KeyboardCommandId) => AppShortcut | null;
 }) {
   const { platform } = editor;
@@ -731,10 +731,7 @@ function ShortcutSheet({
                         )}
                         data-app-shortcut-row={row.command}
                         onClick={(event) =>
-                          onEdit(
-                            row.command,
-                            event.currentTarget.getBoundingClientRect(),
-                          )
+                          onEdit(row.command, event.currentTarget)
                         }
                         title={row.description}
                         type="button"
@@ -758,26 +755,6 @@ function ShortcutSheet({
   );
 }
 
-function editorPosition(anchor: DOMRect): CSSProperties {
-  const left = Math.min(
-    Math.max(
-      anchor.left + anchor.width / 2 - EDITOR_WIDTH_PX / 2,
-      VIEWPORT_MARGIN_PX,
-    ),
-    window.innerWidth - EDITOR_WIDTH_PX - VIEWPORT_MARGIN_PX,
-  );
-
-  const spaceBelow = window.innerHeight - anchor.bottom;
-
-  return spaceBelow >= 240 || spaceBelow >= anchor.top
-    ? { left, top: anchor.bottom + EDITOR_GAP_PX, width: EDITOR_WIDTH_PX }
-    : {
-        bottom: window.innerHeight - anchor.top + EDITOR_GAP_PX,
-        left,
-        width: EDITOR_WIDTH_PX,
-      };
-}
-
 function ShortcutEditorPopover({
   editing,
   editor,
@@ -793,7 +770,10 @@ function ShortcutEditorPopover({
   shortcut: AppShortcut | null;
   suspendShortcuts: () => () => void;
 }) {
-  const { command } = editing;
+  const { anchor, command } = editing;
+  const anchorRef = useRef(anchor);
+  anchorRef.current = anchor;
+  const portalScopeProps = usePortalScopeProps();
 
   const {
     assignCommand,
@@ -974,145 +954,165 @@ function ShortcutEditorPopover({
     };
   }, [command, platform, setPendingAssignment, suspendShortcuts]);
 
+  useEffect(() => {
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry && !entry.isIntersecting) onClose();
+    });
+
+    observer.observe(anchor);
+
+    return () => observer.disconnect();
+  }, [anchor, onClose]);
+
   const liveKeys = liveModifierKeycaps(liveModifiers, platform);
 
   return (
-    <div
-      aria-label={`Change the shortcut for ${label}`}
-      aria-modal="true"
-      className="fixed z-95 rounded-2xl bg-popover/95 p-3 text-popover-foreground shadow-xl ring-1 ring-border backdrop-blur-xl outline-none animate-in fade-in-0 zoom-in-95 duration-(--motion-duration-base)"
-      data-testid="app-shortcut-editor"
-      ref={panelRef}
-      role="dialog"
-      style={editorPosition(editing.anchor)}
-      tabIndex={-1}
-    >
-      <div className="flex items-start gap-2">
-        <div className="min-w-0 flex-1">
-          <p className="truncate text-sm font-medium text-foreground">
-            {label}
-          </p>
-          <p className="text-xs text-subtle-foreground">
-            {conflict === null
-              ? "Press the new shortcut · Esc to cancel"
-              : "That shortcut is taken"}
-          </p>
-        </div>
-        <Button
-          aria-label="Close shortcut editor"
-          className="-mt-1 -mr-1 size-6"
-          onClick={onClose}
-          size="icon"
-          type="button"
-          variant="ghost"
-        >
-          <Icon className="size-3.5" name="X" />
-        </Button>
-      </div>
-      <div
-        aria-live="polite"
-        className={cn(
-          "mt-3 flex h-14 items-center justify-center gap-2 rounded-lg border border-dashed",
-          conflict === null
-            ? "border-ring/60 bg-surface-selected"
-            : "border-warning/60 bg-surface-attention",
-        )}
+    <PopoverPrimitive.Root open>
+      <PopoverPrimitive.Anchor virtualRef={anchorRef} />
+      <PopoverPrimitive.Content
+        {...portalScopeProps}
+        aria-label={`Change the shortcut for ${label}`}
+        aria-modal="true"
+        className="z-95 w-76 max-h-[max(0px,var(--radix-popover-content-available-height))] max-w-[max(0px,var(--radix-popover-content-available-width))] overflow-auto rounded-2xl bg-popover/95 p-3 text-popover-foreground shadow-xl ring-1 ring-border backdrop-blur-xl outline-none animate-in fade-in-0 zoom-in-95 duration-(--motion-duration-base)"
+        data-testid="app-shortcut-editor"
+        ref={panelRef}
+        role="dialog"
+        collisionPadding={VIEWPORT_MARGIN_PX}
+        sticky="always"
+        sideOffset={EDITOR_GAP_PX}
+        updatePositionStrategy="always"
+        onInteractOutside={(event) => event.preventDefault()}
+        onOpenAutoFocus={(event) => event.preventDefault()}
+        onCloseAutoFocus={(event) => event.preventDefault()}
+        tabIndex={-1}
       >
-        {conflict !== null ? (
-          <Keycaps
-            keys={appShortcutKeycaps(conflict.shortcut, platform)}
-            size="lg"
-          />
-        ) : liveKeys.length > 0 ? (
-          <>
-            <Keycaps keys={liveKeys} size="lg" />
-            <span className="animate-pulse text-sm text-subtle-foreground motion-reduce:animate-none">
-              …
-            </span>
-          </>
-        ) : shortcut !== null ? (
-          <Keycaps
-            className="opacity-50"
-            keys={appShortcutKeycaps(shortcut, platform)}
-            size="lg"
-          />
-        ) : (
-          <span className="text-sm text-subtle-foreground">
-            Type a shortcut
-          </span>
-        )}
-      </div>
-      {error !== null ? (
-        <p className="mt-2 text-xs text-destructive-text" role="alert">
-          {error}
-        </p>
-      ) : null}
-      {conflict !== null ? (
-        <div className="mt-3 space-y-2" role="alert">
-          <p className="text-xs text-foreground">
-            Already used by{" "}
-            {conflict.conflicts
-              .map((id) => editor.labels.get(id) ?? id)
-              .join(", ")}
-            . Replace it?
-          </p>
-          <div className="flex justify-end gap-1.5">
-            <Button
-              onClick={() => editor.setPendingAssignment(null)}
-              size="sm"
-              type="button"
-              variant="ghost"
-            >
-              Try another
-            </Button>
-            <Button
-              disabled={editor.disabled}
-              onClick={() => assign(conflict.shortcut, true)}
-              size="sm"
-              type="button"
-            >
-              Replace
-            </Button>
+        <div className="flex items-start gap-2">
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-sm font-medium text-foreground">
+              {label}
+            </p>
+            <p className="text-xs text-subtle-foreground">
+              {conflict === null
+                ? "Press the new shortcut · Esc to cancel"
+                : "That shortcut is taken"}
+            </p>
           </div>
+          <Button
+            aria-label="Close shortcut editor"
+            className="-mt-1 -mr-1 size-6"
+            onClick={onClose}
+            size="icon"
+            type="button"
+            variant="ghost"
+          >
+            <Icon className="size-3.5" name="X" />
+          </Button>
         </div>
-      ) : (
-        <div className="mt-3 flex items-center gap-1">
-          {defaultShortcut !== null ? (
-            <span className="flex min-w-0 flex-1 items-center gap-1.5 text-xs text-subtle-foreground">
-              Default
-              <Keycaps keys={appShortcutKeycaps(defaultShortcut, platform)} />
-            </span>
-          ) : (
-            <span className="flex-1" />
+        <div
+          aria-live="polite"
+          className={cn(
+            "mt-3 flex h-14 items-center justify-center gap-2 rounded-lg border border-dashed",
+            conflict === null
+              ? "border-ring/60 bg-surface-selected"
+              : "border-warning/60 bg-surface-attention",
           )}
-          {customized ? (
-            <Button
-              disabled={editor.disabled}
-              onClick={() => {
-                resetCommands([command]);
-                finish(defaultShortcut);
-              }}
-              size="sm"
-              type="button"
-              variant="ghost"
-            >
-              <Icon className="size-3.5" name="RotateCcw" />
-              Reset
-            </Button>
-          ) : null}
-          {shortcut !== null ? (
-            <Button
-              disabled={editor.disabled}
-              onClick={() => assign(null, false)}
-              size="sm"
-              type="button"
-              variant="ghost"
-            >
-              Remove
-            </Button>
-          ) : null}
+        >
+          {conflict !== null ? (
+            <Keycaps
+              keys={appShortcutKeycaps(conflict.shortcut, platform)}
+              size="lg"
+            />
+          ) : liveKeys.length > 0 ? (
+            <>
+              <Keycaps keys={liveKeys} size="lg" />
+              <span className="animate-pulse text-sm text-subtle-foreground motion-reduce:animate-none">
+                …
+              </span>
+            </>
+          ) : shortcut !== null ? (
+            <Keycaps
+              className="opacity-50"
+              keys={appShortcutKeycaps(shortcut, platform)}
+              size="lg"
+            />
+          ) : (
+            <span className="text-sm text-subtle-foreground">
+              Type a shortcut
+            </span>
+          )}
         </div>
-      )}
-    </div>
+        {error !== null ? (
+          <p className="mt-2 text-xs text-destructive-text" role="alert">
+            {error}
+          </p>
+        ) : null}
+        {conflict !== null ? (
+          <div className="mt-3 space-y-2" role="alert">
+            <p className="text-xs text-foreground [overflow-wrap:anywhere]">
+              Already used by{" "}
+              {conflict.conflicts
+                .map((id) => editor.labels.get(id) ?? id)
+                .join(", ")}
+              . Replace it?
+            </p>
+            <div className="flex flex-wrap justify-end gap-1.5">
+              <Button
+                onClick={() => editor.setPendingAssignment(null)}
+                size="sm"
+                type="button"
+                variant="ghost"
+              >
+                Try another
+              </Button>
+              <Button
+                disabled={editor.disabled}
+                onClick={() => assign(conflict.shortcut, true)}
+                size="sm"
+                type="button"
+              >
+                Replace
+              </Button>
+            </div>
+          </div>
+        ) : (
+          <div className="mt-3 flex items-center gap-1">
+            {defaultShortcut !== null ? (
+              <span className="flex min-w-0 flex-1 items-center gap-1.5 text-xs text-subtle-foreground">
+                Default
+                <Keycaps keys={appShortcutKeycaps(defaultShortcut, platform)} />
+              </span>
+            ) : (
+              <span className="flex-1" />
+            )}
+            {customized ? (
+              <Button
+                disabled={editor.disabled}
+                onClick={() => {
+                  resetCommands([command]);
+                  finish(defaultShortcut);
+                }}
+                size="sm"
+                type="button"
+                variant="ghost"
+              >
+                <Icon className="size-3.5" name="RotateCcw" />
+                Reset
+              </Button>
+            ) : null}
+            {shortcut !== null ? (
+              <Button
+                disabled={editor.disabled}
+                onClick={() => assign(null, false)}
+                size="sm"
+                type="button"
+                variant="ghost"
+              >
+                Remove
+              </Button>
+            ) : null}
+          </div>
+        )}
+      </PopoverPrimitive.Content>
+    </PopoverPrimitive.Root>
   );
 }

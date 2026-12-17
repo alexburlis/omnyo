@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { experimental_Icon as Icon } from "@omnyo/plugin-sdk/app";
 import { age, createdLabel } from "../lib/feed.ts";
 import { subchatAriaLabel, subchatHint } from "../lib/subchat-label.ts";
-import { useHint } from "./hint.tsx";
+import { ChipHint } from "./hint.tsx";
 
 const MINUTE = 60_000;
 
@@ -79,24 +79,21 @@ export function RowChip({
   tone = "neutral",
   focusable = true,
 }: RowChipProps) {
-  const { ref, trigger, hint } = useHint<HTMLSpanElement>(description);
-
   return (
-    <span
-      ref={ref}
-      {...trigger}
-      className="ct-meta"
-      data-tone={tone}
-      data-icon-only={label === undefined ? "" : undefined}
-      data-ct-trailing=""
-      role="img"
-      aria-label={description}
-      tabIndex={focusable ? 0 : undefined}
-    >
-      <Icon name={icon} className="size-3 shrink-0" aria-hidden />
-      {label === undefined ? null : <span aria-hidden>{label}</span>}
-      {hint}
-    </span>
+    <ChipHint text={description}>
+      <span
+        className="ct-meta"
+        data-tone={tone}
+        data-icon-only={label === undefined ? "" : undefined}
+        data-ct-trailing=""
+        role="img"
+        aria-label={description}
+        tabIndex={focusable ? 0 : undefined}
+      >
+        <Icon name={icon} className="size-3 shrink-0" aria-hidden />
+        {label === undefined ? null : <span aria-hidden>{label}</span>}
+      </span>
+    </ChipHint>
   );
 }
 
@@ -110,45 +107,40 @@ export function SubChatToggle({
   title,
   onToggle,
 }: SubChatToggleProps) {
-  const { ref, trigger, hint } = useHint<HTMLButtonElement>(
-    subchatHint(count, fresh, expanded, earlier),
-  );
-
   return (
-    <button
-      ref={ref}
-      {...trigger}
-      type="button"
-      className="ct-kids ct-meta"
-      data-fresh={fresh > 0}
-      aria-label={subchatAriaLabel(count, fresh, expanded, title, earlier)}
-      aria-expanded={expanded}
-      onClick={(event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        onToggle();
-      }}
-    >
-      {count === earlier ? (
-        <Icon
-          name={expanded ? "ChevronDown" : "ChevronRight"}
-          className="size-3.5 shrink-0"
-          aria-hidden
-        />
-      ) : (
-        <>
-          <Icon name="Layers" className="size-3 shrink-0" aria-hidden />
-          <span className="ct-kids-count">{count - earlier}</span>
-        </>
-      )}
-      {fresh > 0 ? (
-        <span
-          className="absolute -top-px -right-px size-1.5 rounded-full bg-[var(--attention,var(--foreground))] shadow-[0_0_0_1.5px_var(--sidebar,var(--background))]"
-          aria-hidden
-        />
-      ) : null}
-      {hint}
-    </button>
+    <ChipHint text={subchatHint(count, fresh, expanded, earlier)}>
+      <button
+        type="button"
+        className="ct-kids ct-meta"
+        data-fresh={fresh > 0}
+        aria-label={subchatAriaLabel(count, fresh, expanded, title, earlier)}
+        aria-expanded={expanded}
+        onClick={(event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          onToggle();
+        }}
+      >
+        {count === earlier ? (
+          <Icon
+            name={expanded ? "ChevronDown" : "ChevronRight"}
+            className="size-3.5 shrink-0"
+            aria-hidden
+          />
+        ) : (
+          <>
+            <Icon name="Layers" className="size-3 shrink-0" aria-hidden />
+            <span className="ct-kids-count">{count - earlier}</span>
+          </>
+        )}
+        {fresh > 0 ? (
+          <span
+            className="absolute -top-px -right-px size-1.5 rounded-full bg-[var(--attention,var(--foreground))] shadow-[0_0_0_1.5px_var(--sidebar,var(--background))]"
+            aria-hidden
+          />
+        ) : null}
+      </button>
+    </ChipHint>
   );
 }
 

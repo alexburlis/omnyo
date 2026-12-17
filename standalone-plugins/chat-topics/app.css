@@ -924,10 +924,6 @@ html[data-window-vibrancy] .ctf-row-mark-spin {
   color: var(--foreground);
 }
 .ct-tip {
-  position: fixed;
-  inset: auto;
-  z-index: 50;
-  max-width: min(280px, calc(100vw - 16px));
   margin: 0;
   padding: 6px 10px;
   border: 0;

@@ -82,6 +82,13 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+function placeToolbarPill(pill: HTMLElement) {
+  // INVARIANT: Detached triggers must hide the card. JSDOM has no layout.
+  vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(1024);
+  vi.spyOn(document.documentElement, "clientHeight", "get").mockReturnValue(768);
+  vi.spyOn(pill, "getBoundingClientRect").mockReturnValue(new DOMRect(80, 8, 96, 24));
+}
+
 interface FixtureData {
   view: CardView | null;
   conversationSeq: number;
@@ -2312,7 +2319,7 @@ describe("Glance user journeys", () => {
     }
   });
 
-  it("puts a status pill in the title bar and opens the same card below it", async () => {
+  it("puts a status pill in the title bar and opens the corresponding card", async () => {
     const { rpc } = fixtures();
     vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
     const slot = renderPlacement("toolbar", rpc);
@@ -2337,6 +2344,7 @@ describe("Glance user journeys", () => {
     await act(() => vi.advanceTimersByTimeAsync(3000));
     expect(slot.inspection.rpcCalls.some((call) => call.method === "card.markSeen")).toBe(false);
 
+    placeToolbarPill(pill);
     fireEvent.click(pill);
     const popover = screen.getByRole("dialog", { name: "Chat card" });
     expect(pill.getAttribute("aria-expanded")).toBe("true");
@@ -2355,14 +2363,52 @@ describe("Glance user journeys", () => {
     expect(document.activeElement).toBe(pill);
     fireEvent.click(pill);
     fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    await act(() => vi.advanceTimersByTimeAsync(1));
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(document.activeElement).toBe(pill);
     fireEvent.click(pill);
+    await act(() => vi.advanceTimersByTimeAsync(1));
     fireEvent.pointerDown(within(screen.getByRole("dialog")).getByText("Needs you"));
     expect(screen.getByRole("dialog")).toBeTruthy();
-    fireEvent.pointerDown(document.body);
+    fireEvent.pointerDown(document.body, { button: 0 });
+    fireEvent.click(document.body);
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(pill.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("closes the toolbar card when its clipped trigger leaves the visible pane", async () => {
+    const intersections = new Map<Element, () => void>();
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        constructor(
+          private readonly callback: (
+            entries: Pick<IntersectionObserverEntry, "intersectionRatio" | "target">[],
+          ) => void,
+        ) {}
+
+        observe(target: Element) {
+          intersections.set(target, () => this.callback([{ target, intersectionRatio: 0 }]));
+        }
+
+        disconnect() {
+          intersections.clear();
+        }
+      },
+    );
+    const { rpc } = fixtures();
+    renderPlacement("toolbar", rpc);
+
+    const pill = await screen.findByRole("button", { name: "Chat card" });
+    fireEvent.click(pill);
+    expect(screen.getByRole("dialog", { name: "Chat card" })).toBeTruthy();
+    const clip = intersections.get(pill);
+    expect(clip).toBeTypeOf("function");
+    act(() => clip?.());
+
+    expect(screen.queryByRole("dialog", { name: "Chat card" })).toBeNull();
+    expect(pill.getAttribute("aria-expanded")).toBe("false");
+    expect(intersections.has(pill)).toBe(false);
   });
 
   it("marks a server-update wait with a progress bar in the quiet title-bar pill", async () => {
@@ -2458,6 +2504,7 @@ describe("Glance user journeys", () => {
     const pill = await screen.findByRole("button", { name: "Chat card" });
     await waitFor(() => expect(pill.querySelector("[data-glance-loop]")?.textContent).toBe("3h"));
 
+    placeToolbarPill(pill);
     fireEvent.click(pill);
     const section = within(screen.getByRole("dialog")).getByRole("region", { name: "Loop" });
     expect(section.textContent).toContain("Next check in 3h · 1 check");

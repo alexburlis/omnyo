@@ -1,4 +1,6 @@
 import { useEffect, useId, useRef } from "react";
+import * as PopoverPrimitive from "@radix-ui/react-popover";
+import { usePortalScopeProps } from "../../lib/portal-scope";
 import { Icon } from "./icon";
 import { COARSE_POINTER_ICON_SIZE_CLASS } from "./coarse-pointer-sizing";
 import { cn } from "../../lib/utils";
@@ -18,6 +20,7 @@ export function InlineRenameEditor({
   const composingRef = useRef(false);
   const openingRef = useRef(true);
   const errorId = useId();
+  const portalScopeProps = usePortalScopeProps();
 
   useEffect(() => {
     const input = inputRef.current;
@@ -64,105 +67,131 @@ export function InlineRenameEditor({
   };
 
   return (
-    <span
-      ref={groupRef}
-      data-sidebar-rename-editor=""
-      className="relative z-50 flex min-w-0 flex-1 items-center gap-1"
-      aria-busy={isPending}
-      onBlur={(event) => {
-        if (
-          openingRef.current ||
-          event.currentTarget.contains(event.relatedTarget)
-        )
-          return;
-        restoreFocusRef.current = false;
+    <PopoverPrimitive.Root open={Boolean(session.error)}>
+      <PopoverPrimitive.Anchor asChild>
+        <span
+          ref={groupRef}
+          data-sidebar-rename-editor=""
+          className="relative z-50 flex min-w-0 flex-1 items-center gap-1"
+          aria-busy={isPending}
+          onBlur={(event) => {
+            if (
+              openingRef.current ||
+              event.currentTarget.contains(event.relatedTarget)
+            )
+              return;
+            restoreFocusRef.current = false;
 
-        if (!isPending) void submit(false);
-      }}
-      onClick={(event) => {
-        event.preventDefault();
-        event.stopPropagation();
-      }}
-      onDoubleClick={(event) => {
-        event.preventDefault();
-        event.stopPropagation();
-      }}
-      onPointerDown={(event) => event.stopPropagation()}
-      onPointerUp={(event) => event.stopPropagation()}
-      onContextMenu={(event) => event.stopPropagation()}
-      onDragStart={(event) => {
-        event.preventDefault();
-        event.stopPropagation();
-      }}
-      onKeyUp={(event) => event.stopPropagation()}
-      onKeyDown={(event) => {
-        event.stopPropagation();
-
-        if (event.nativeEvent.isComposing || composingRef.current) return;
-
-        if (event.key === "Escape") {
-          event.preventDefault();
-          cancel(true);
-        } else if (event.key === "Enter" && event.target === inputRef.current) {
-          event.preventDefault();
-          void submit(true);
-        }
-      }}
-    >
-      <input
-        ref={inputRef}
-        aria-label={session.label}
-        aria-invalid={Boolean(session.error)}
-        aria-describedby={session.error ? errorId : undefined}
-        autoCapitalize="sentences"
-        autoCorrect="off"
-        className={cn(
-          "-mx-1 min-w-0 flex-1 appearance-none rounded-sm border-0 bg-background px-1 py-0 [font:inherit] shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--ink)_22%,transparent)] outline-none focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-ring/60 dark:bg-popover",
-          fitContent && "field-sizing-content",
-          isPending && "animate-shine motion-reduce:opacity-60",
-        )}
-        spellCheck={false}
-        value={session.draft}
-        placeholder={session.placeholder}
-        readOnly={isPending || session.cannotRetry}
-        onChange={(event) => controller.change(event.target.value)}
-        onCompositionStart={() => {
-          composingRef.current = true;
-        }}
-        onCompositionEnd={() => {
-          composingRef.current = false;
-        }}
-      />
-      {isPending && (
-        <span role="status" aria-label="Saving name" className="sr-only">
-          Saving name
-        </span>
-      )}
-      {session.onClear && session.name && (
-        <button
-          type="button"
-          aria-label="Clear custom name"
-          disabled={isPending || session.cannotRetry}
-          className={cn(
-            SIDEBAR_CONTROL_BUTTON_CLASS,
-            "inline-flex items-center justify-center disabled:opacity-50",
-          )}
+            if (!isPending) void submit(false);
+          }}
           onClick={(event) => {
-            void submit(event.detail === 0, true);
+            event.preventDefault();
+            event.stopPropagation();
+          }}
+          onDoubleClick={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+          }}
+          onPointerDown={(event) => event.stopPropagation()}
+          onPointerUp={(event) => event.stopPropagation()}
+          onContextMenu={(event) => event.stopPropagation()}
+          onDragStart={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+          }}
+          onKeyUp={(event) => event.stopPropagation()}
+          onKeyDown={(event) => {
+            event.stopPropagation();
+
+            if (event.nativeEvent.isComposing || composingRef.current) return;
+
+            if (event.key === "Escape") {
+              event.preventDefault();
+              cancel(true);
+            } else if (
+              event.key === "Enter" &&
+              event.target === inputRef.current
+            ) {
+              event.preventDefault();
+              void submit(true);
+            }
           }}
         >
-          <Icon name="RotateCcw" className={COARSE_POINTER_ICON_SIZE_CLASS} />
-        </button>
-      )}
-      {session.error && (
-        <span
-          id={errorId}
-          role="alert"
-          className="absolute left-0 top-full z-50 mt-1 w-full min-w-40 rounded-lg bg-(--material-raised) px-2 py-1 text-xs text-destructive-text shadow-(--material-shadow-raised) whitespace-normal"
-        >
-          {session.error}
+          <input
+            ref={inputRef}
+            aria-label={session.label}
+            aria-invalid={Boolean(session.error)}
+            aria-describedby={session.error ? errorId : undefined}
+            autoCapitalize="sentences"
+            autoCorrect="off"
+            className={cn(
+              "-mx-1 min-w-0 flex-1 appearance-none rounded-sm border-0 bg-background px-1 py-0 [font:inherit] shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--ink)_22%,transparent)] outline-none focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-ring/60 dark:bg-popover",
+              fitContent && "field-sizing-content",
+              isPending && "animate-shine motion-reduce:opacity-60",
+            )}
+            spellCheck={false}
+            value={session.draft}
+            placeholder={session.placeholder}
+            readOnly={isPending || session.cannotRetry}
+            onChange={(event) => controller.change(event.target.value)}
+            onCompositionStart={() => {
+              composingRef.current = true;
+            }}
+            onCompositionEnd={() => {
+              composingRef.current = false;
+            }}
+          />
+          {isPending && (
+            <span role="status" aria-label="Saving name" className="sr-only">
+              Saving name
+            </span>
+          )}
+          {session.onClear && session.name && (
+            <button
+              type="button"
+              aria-label="Clear custom name"
+              disabled={isPending || session.cannotRetry}
+              className={cn(
+                SIDEBAR_CONTROL_BUTTON_CLASS,
+                "inline-flex items-center justify-center disabled:opacity-50",
+              )}
+              onClick={(event) => {
+                void submit(event.detail === 0, true);
+              }}
+            >
+              <Icon
+                name="RotateCcw"
+                className={COARSE_POINTER_ICON_SIZE_CLASS}
+              />
+            </button>
+          )}
         </span>
+      </PopoverPrimitive.Anchor>
+      {session.error && (
+        <PopoverPrimitive.Portal>
+          <PopoverPrimitive.Content
+            {...portalScopeProps}
+            id={errorId}
+            role="alert"
+            align="start"
+            sideOffset={4}
+            collisionPadding={8}
+            hideWhenDetached
+            onOpenAutoFocus={(event) => event.preventDefault()}
+            onCloseAutoFocus={(event) => event.preventDefault()}
+            onInteractOutside={(event) => event.preventDefault()}
+            onEscapeKeyDown={(event) => {
+              if (groupRef.current?.contains(document.activeElement)) {
+                event.preventDefault();
+                cancel(true);
+              }
+            }}
+            className="z-50 w-max max-w-[min(22rem,var(--radix-popover-content-available-width))] max-h-(--radix-popover-content-available-height) overflow-auto rounded-lg bg-(--material-raised) px-2 py-1 text-xs text-destructive-text shadow-(--material-shadow-raised) whitespace-normal [overflow-wrap:anywhere]"
+          >
+            {session.error}
+          </PopoverPrimitive.Content>
+        </PopoverPrimitive.Portal>
       )}
-    </span>
+    </PopoverPrimitive.Root>
   );
 }

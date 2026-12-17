@@ -11,12 +11,10 @@ import { transitionPointerGesture, type PointerGesture } from "../lib/selection-
 import { transitionPopover, type PopoverState } from "../lib/task-manager.ts";
 import {
   transitionAnswers,
-  transitionHint,
   transitionInlineEdit,
   transitionPeek,
   transitionSaveState,
   type AnswerFlights,
-  type HintState,
   type InlineEditState,
   type PeekState,
   type SaveState,
@@ -256,24 +254,6 @@ describe("PointerGesture (SM-113)", () => {
     state = transitionPointerGesture(state, { type: "MOVE", pointerId: 8, id: "b" });
     state = transitionPointerGesture(state, { type: "POINTER_UP", pointerId: 8 });
     assert.deepEqual(state, { kind: "swallow-click" });
-  });
-});
-
-describe("HintState (SM-114)", () => {
-  it("cancels pending hover on focus and skips re-arming timer when already open", () => {
-    let state: HintState = "closed";
-    state = transitionHint(state, { type: "POINTER_ENTER" });
-    assert.equal(state, "pending");
-
-    state = transitionHint(state, { type: "FOCUS", focusVisible: false });
-    assert.equal(state, "closed");
-
-    state = transitionHint(state, { type: "POINTER_ENTER" });
-    state = transitionHint(state, { type: "FOCUS", focusVisible: true });
-    assert.equal(state, "open");
-
-    state = transitionHint(state, { type: "POINTER_ENTER" });
-    assert.equal(state, "open");
   });
 });
 

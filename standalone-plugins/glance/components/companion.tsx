@@ -1,8 +1,7 @@
-import { useEffect, useId, useRef, useState, type FocusEvent, type KeyboardEvent } from "react";
-import { createPortal } from "react-dom";
+import { useEffect, useId, useRef, useState } from "react";
+import { Popover, PopoverContent, PopoverTrigger } from "@omnyo/shared-ui/popover";
 import { Button } from "@omnyo/shared-ui/button";
 import {
-  experimental_usePluginId,
   experimental_Icon as Icon,
   type ExperimentalThreadCompanionProps,
   type PluginSidebarThread,
@@ -226,28 +225,6 @@ function AsideCard({
   );
 }
 
-interface PanelPosition {
-  left: number;
-  top: number;
-  maxHeight: number;
-}
-
-const panelWidth = 384;
-
-function panelPosition(pill: DOMRect): PanelPosition {
-  const width = Math.min(panelWidth, window.innerWidth - 24);
-  const top = pill.bottom + 8;
-
-  return {
-    left: Math.max(
-      12,
-      Math.min(pill.left + pill.width / 2 - width / 2, window.innerWidth - width - 12),
-    ),
-    top,
-    maxHeight: Math.max(120, window.innerHeight - top - 12),
-  };
-}
-
 interface PillSummary {
   status: PresentationStatus;
   line: string;
@@ -274,161 +251,115 @@ function pillSummary(card: VisibleCard): PillSummary {
 }
 
 function ToolbarCard({ threadId }: PlacementProps) {
-  const pluginId = experimental_usePluginId();
   const { source, card } = useChatCard(threadId);
   const loop = useChatLoop(threadId);
-  const [panel, setPanel] = useState<PanelPosition | null>(null);
-  const open = panel !== null;
+  const [open, setOpen] = useState(false);
+  const visible = card.kind !== "hidden";
   const seenError = useMarkSeen(threadId, source, open && card.kind === "card");
   const pillRef = useRef<HTMLButtonElement>(null);
-  const panelRef = useRef<HTMLDivElement>(null);
-  const panelId = useId();
   const statusId = useId();
 
   useEffect(() => {
     if (!open) return;
-    panelRef.current?.focus({ preventScroll: true });
+    const pill = pillRef.current;
 
-    const onPointerDown = (event: PointerEvent) => {
-      const target = event.target;
+    if (!visible || !pill) {
+      setOpen(false);
 
-      if (
-        target instanceof Node &&
-        !pillRef.current?.contains(target) &&
-        !panelRef.current?.contains(target) &&
-        !(target instanceof Element && target.closest("[data-omnyo-portaled-overlay]") !== null)
-      )
-        setPanel(null);
-    };
+      return;
+    }
 
-    const onResize = () => {
-      const pill = pillRef.current?.getBoundingClientRect();
-      setPanel(pill === undefined ? null : panelPosition(pill));
-    };
+    if (typeof IntersectionObserver === "undefined") return;
 
-    document.addEventListener("pointerdown", onPointerDown, true);
-    window.addEventListener("resize", onResize);
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry && entry.intersectionRatio === 0) setOpen(false);
+    });
 
-    return () => {
-      document.removeEventListener("pointerdown", onPointerDown, true);
-      window.removeEventListener("resize", onResize);
-    };
-  }, [open]);
+    observer.observe(pill);
+
+    return () => observer.disconnect();
+  }, [open, visible]);
 
   if (card.kind === "hidden") return null;
 
   const { status, line, updating, stale } = pillSummary(card);
 
-  const toggle = () => {
-    const pill = pillRef.current?.getBoundingClientRect();
-
-    if (!open) void loop.refresh();
-    setPanel(open || pill === undefined ? null : panelPosition(pill));
-  };
-
-  const close = () => {
-    setPanel(null);
-    pillRef.current?.focus({ preventScroll: true });
-  };
-
-  const onKeyDown = (event: KeyboardEvent) => {
-    if (event.key !== "Escape" || !open || event.defaultPrevented) return;
-    event.stopPropagation();
-    close();
-  };
-
-  const onBlur = (event: FocusEvent<HTMLDivElement>) => {
-    const next = event.relatedTarget;
-
-    if (
-      next instanceof Node &&
-      !panelRef.current?.contains(next) &&
-      !pillRef.current?.contains(next) &&
-      !(next instanceof Element && next.closest("[data-omnyo-portaled-overlay]"))
-    )
-      setPanel(null);
-  };
-
   return (
-    <>
-      <button
-        ref={pillRef}
-        type="button"
-        aria-label="Chat card"
-        aria-haspopup="dialog"
-        aria-expanded={open}
-        aria-controls={open ? panelId : undefined}
-        aria-describedby={statusId}
-        title={line}
-        data-glance-companion="toolbar"
-        className={`inline-flex h-6 max-w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-full px-2 text-xs transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring ${
-          status === "needs-you"
-            ? "bg-warning/10 text-foreground hover:bg-warning/15"
-            : "text-muted-foreground hover:bg-state-hover aria-expanded:bg-state-active"
-        }`}
-        onClick={toggle}
-        onKeyDown={onKeyDown}
-      >
-        {updating ? (
-          <span
-            aria-hidden="true"
-            data-glance-update-progress=""
-            className="h-0.75 w-11 shrink-0 overflow-hidden rounded-full bg-surface-recessed"
-          >
-            <span className="block h-full w-1/3 animate-indeterminate-progress rounded-full bg-timeline-accent" />
-          </span>
-        ) : (
-          <span
-            aria-hidden="true"
-            className={`size-2 shrink-0 rounded-full ${statusDots[status]}`}
-          />
-        )}
-        {status === "idle" ? null : (
-          <span aria-hidden="true" className="min-w-0 truncate">
-            {statusLabels[status]}
-          </span>
-        )}
-        <StaleStatus stale={stale} />
-        {loop.loop === null ? null : <LoopBadge loop={loop.loop} now={loop.now} />}
-        <span id={statusId} className="sr-only">
-          {`${statusLabels[status]}. ${line}.${loop.loop === null ? "" : " Loop running."}`}
-        </span>
-      </button>
-      {panel === null
-        ? null
-        : createPortal(
-            <div
-              ref={panelRef}
-              id={panelId}
-              role="dialog"
-              aria-label="Chat card"
-              tabIndex={-1}
-              data-omnyo-portaled-overlay=""
-              data-omnyo-plugin-root=""
-              data-omnyo-plugin={pluginId}
-              data-glance-companion="popover"
-              style={{ left: panel.left, top: panel.top, maxHeight: panel.maxHeight }}
-              className="fixed z-50 flex w-96 max-w-[calc(100vw-24px)] origin-top-right flex-col overflow-hidden rounded-xl border border-border-hairline bg-(--material-raised) p-0 backdrop-blur-xl text-sm text-foreground shadow-(--material-shadow-float) outline-none motion-safe:animate-in motion-safe:fade-in-0 motion-safe:zoom-in-95"
-              onKeyDown={onKeyDown}
-              onBlur={onBlur}
+    <Popover
+      open={open}
+      onOpenChange={(next) => {
+        if (next) void loop.refresh();
+        setOpen(next);
+      }}
+    >
+      <PopoverTrigger asChild>
+        <button
+          ref={pillRef}
+          type="button"
+          aria-label="Chat card"
+          aria-describedby={statusId}
+          title={line}
+          data-glance-companion="toolbar"
+          className={`inline-flex h-6 max-w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-full px-2 text-xs transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring ${
+            status === "needs-you"
+              ? "bg-warning/10 text-foreground hover:bg-warning/15"
+              : "text-muted-foreground hover:bg-state-hover aria-expanded:bg-state-active"
+          }`}
+        >
+          {updating ? (
+            <span
+              aria-hidden="true"
+              data-glance-update-progress=""
+              className="h-0.75 w-11 shrink-0 overflow-hidden rounded-full bg-surface-recessed"
             >
-              <CompanionSurface
-                threadId={threadId}
-                variant="popover"
-                onClose={close}
-                card={card}
-                seenError={seenError}
-                loop={loop}
-                current={source.current}
-                loading={source.loading}
-                error={source.error}
-                diff={source.diff}
-                refresh={source.refresh}
-              />
-            </div>,
-            document.body,
+              <span className="block h-full w-1/3 animate-indeterminate-progress rounded-full bg-timeline-accent" />
+            </span>
+          ) : (
+            <span
+              aria-hidden="true"
+              className={`size-2 shrink-0 rounded-full ${statusDots[status]}`}
+            />
           )}
-    </>
+          {status === "idle" ? null : (
+            <span aria-hidden="true" className="min-w-0 truncate">
+              {statusLabels[status]}
+            </span>
+          )}
+          <StaleStatus stale={stale} />
+          {loop.loop === null ? null : <LoopBadge loop={loop.loop} now={loop.now} />}
+          <span id={statusId} className="sr-only">
+            {`${statusLabels[status]}. ${line}.${loop.loop === null ? "" : " Loop running."}`}
+          </span>
+        </button>
+      </PopoverTrigger>
+      <PopoverContent
+        aria-label="Chat card"
+        data-glance-companion="popover"
+        sideOffset={8}
+        collisionPadding={12}
+        hideWhenDetached
+        updatePositionStrategy="always"
+        mobileTitle="Chat card"
+        className="flex max-h-(--radix-popover-content-available-height) max-w-(--radix-popover-content-available-width) flex-col overflow-y-auto border border-border-hairline p-0 text-sm text-foreground"
+      >
+        <CompanionSurface
+          threadId={threadId}
+          variant="popover"
+          onClose={() => {
+            setOpen(false);
+            pillRef.current?.focus({ preventScroll: true });
+          }}
+          card={card}
+          seenError={seenError}
+          loop={loop}
+          current={source.current}
+          loading={source.loading}
+          error={source.error}
+          diff={source.diff}
+          refresh={source.refresh}
+        />
+      </PopoverContent>
+    </Popover>
   );
 }
 

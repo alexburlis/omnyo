@@ -648,6 +648,9 @@ describe("plugins/team-chat clean-room UI redesign", () => {
     textarea.setSelectionRange(5, 5);
     fireEvent.click(screen.getByRole("button", { name: "Insert emoji" }));
     const emojiDialog = screen.getByRole("dialog", { name: "Emoji picker" });
+    const composer = screen.getByTestId("team-chat-composer");
+    expect(composer.contains(emojiDialog)).toBe(false);
+    expect(emojiDialog.hasAttribute("data-omnyo-portaled-overlay")).toBe(true);
     fireEvent.click(
       within(emojiDialog).getByRole("button", { name: ":rocket:" }),
     );
@@ -658,9 +661,18 @@ describe("plugins/team-chat clean-room UI redesign", () => {
     textarea.setSelectionRange(5, 5);
     fireEvent.click(screen.getByRole("button", { name: "Mention someone" }));
     expect(textarea.value).toBe("Ping @");
-    expect(
-      await screen.findByRole("listbox", { name: "Suggestions" }),
-    ).toBeTruthy();
+
+    const suggestions = await screen.findByRole("listbox", {
+      name: "Suggestions",
+    });
+
+    expect(composer.contains(suggestions)).toBe(false);
+    expect(document.activeElement).toBe(textarea);
+    fireEvent.keyDown(textarea, { key: "Escape" });
+    await waitFor(() =>
+      expect(screen.queryByRole("listbox", { name: "Suggestions" })).toBeNull(),
+    );
+    expect(document.activeElement).toBe(textarea);
 
     slot.unmount();
 

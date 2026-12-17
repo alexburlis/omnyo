@@ -247,7 +247,7 @@ export function PromptImageAnchorPill({
       <HoverCardContent
         ref={previewRef}
         side="top"
-        className="w-auto max-w-64 p-1.5"
+        className="w-auto max-w-[min(16rem,var(--radix-hover-card-content-available-width))] p-1.5"
         onPointerEnter={preview.enterPreview}
         onPointerLeave={preview.leave}
         onEscapeKeyDown={(event) => {
@@ -272,7 +272,7 @@ export function PromptImageAnchorPill({
         <img
           src={state.previewSrc}
           alt={state.attachment.name}
-          className="max-h-40 max-w-60 rounded-sm object-contain"
+          className="max-h-40 max-w-full rounded-sm object-contain"
         />
         <p className="mt-1 truncate px-0.5 text-xs text-muted-foreground">
           {anchor.label} · {state.attachment.name}

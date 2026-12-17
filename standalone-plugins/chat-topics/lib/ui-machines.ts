@@ -93,31 +93,6 @@ export function transitionSaveState(state: SaveState, event: SaveEvent): SaveSta
   }
 }
 
-export type HintState = "closed" | "pending" | "open";
-
-export type HintEvent =
-  | { type: "POINTER_ENTER" }
-  | { type: "FOCUS"; focusVisible: boolean }
-  | { type: "TIMER_FIRED" }
-  | { type: "HIDE" };
-
-export function transitionHint(state: HintState, event: HintEvent): HintState {
-  switch (event.type) {
-    case "POINTER_ENTER":
-      return state === "open" ? "open" : "pending";
-    case "FOCUS":
-      if (event.focusVisible) return "open";
-
-      return state === "pending" ? "closed" : state;
-    case "TIMER_FIRED":
-      return state === "pending" ? "open" : state;
-    case "HIDE":
-      return "closed";
-    default:
-      return assertNever(event);
-  }
-}
-
 export type PeekState =
   | { kind: "closed" }
   | { kind: "pending"; key: string }

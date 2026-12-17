@@ -34,11 +34,7 @@
   outline-offset: 2px;
 }
 .ct-task-overview {
-  position: fixed;
-  inset: auto;
   box-sizing: border-box;
-  width: min(352px, calc(100vw - 16px));
-  height: min(362px, calc(100dvh - 24px));
   display: flex;
   flex-direction: column;
   overflow: hidden;

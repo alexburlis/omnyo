@@ -5,6 +5,7 @@ import { canSend, reviewAction, transition, type Note, type PickerState } from "
 import { destination, prepareBatch } from "../submission";
 import { serializeDraft } from "../draft";
 import { selectionSvg } from "../screenshot";
+import { foregroundOwnsInput } from "../overlay-ownership";
 
 const sampleSelection = {
   tag: "button",
@@ -317,4 +318,19 @@ test("a failed batch drains in-flight work and identifies the broken screenshot"
   assert.equal(active, 0);
   assert(peak > 1 && peak <= 4);
   assert(started < notes.length);
+});
+
+test("yields picking to connected foreground dialogs until they retire", () => {
+  const { document } = new JSDOM(`
+    <div data-self-improvement role="dialog" data-omnyo-portaled-overlay></div>
+    <div inert><div role="alertdialog"></div></div>
+    <div id="peer" role="dialog" data-omnyo-portaled-overlay data-state="closed"></div>
+  `).window;
+
+  assert.equal(foregroundOwnsInput(document), false);
+  const peer = document.getElementById("peer")!;
+  peer.setAttribute("data-state", "open");
+  assert.equal(foregroundOwnsInput(document), true);
+  peer.setAttribute("data-omnyo-retention-hidden", "");
+  assert.equal(foregroundOwnsInput(document), false);
 });
