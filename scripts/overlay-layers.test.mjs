@@ -24,7 +24,7 @@ test("legacy exemptions are frozen at registry adoption", async () => {
     createHash("sha256")
       .update(snapshot.replaceAll("\r\n", "\n"))
       .digest("hex"),
-    "255657db2fb6f25931cc5d96b8683f665d4ab3900726379c9194e158e2426293",
+    "f22880afbc3ba42a0ffb1d461b9ccea6134e85cb32cd78519a892a6ede94f020",
     "Never add legacy exemptions. Review deletions before updating the checksum in this test.",
   );
 });
@@ -251,8 +251,7 @@ test("global overlay layers require explicit review under DESIGN.md", async () =
     "plugins/tasks/editor/tasks-editor.tsx":
       "TasksEditor createPortal@document.body, TasksEditor z=50",
     "plugins/tasks/views/board/index.tsx": "BoardView z=50",
-    "standalone-plugins/canvas/app.css":
-      ".cnv-overlay-toast z=1000, .cnv-overlay-toast z=1000",
+    "standalone-plugins/canvas/app.css": ".cnv-overlay-toast z=1000",
     "standalone-plugins/canvas/components/html-frame.tsx":
       "HtmlFrame z=2147483647",
     "standalone-plugins/chat-topics/app.css": ".ct-hint z=50",

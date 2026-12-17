@@ -102,7 +102,7 @@ export function AppUpdateHost({
     const presentation = describeAppUpdateResult(pendingResult);
 
     if (presentation.tone !== "error") {
-      appToast[presentation.tone](presentation.title, { badge: true });
+      appToast[presentation.tone](presentation.title);
       acknowledgeResult({ id: pendingResult.id });
 
       return;

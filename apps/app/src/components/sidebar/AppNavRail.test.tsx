@@ -90,11 +90,7 @@ import {
   makeSidebarBootstrapResponse,
 } from "@/test/fixtures/projects";
 import { SidebarUpdatesBadge } from "./SidebarUpdatesBadge";
-import {
-  AppNavRail,
-  NavRailNewThreadButton,
-  NavRailSettingsButton,
-} from "./AppNavRail";
+import { AppNavRail, NavRailSettingsButton } from "./AppNavRail";
 import { SidebarVisibilityCustomize } from "./SidebarVisibilityControls";
 import { SidebarNavigationModelProvider } from "./SidebarNavigationModel";
 import {
@@ -358,7 +354,6 @@ function RailHarness({
           ) : null}
         </>
       )}
-      <NavRailNewThreadButton />
       <output data-testid="pathname">{location.pathname}</output>
       <output data-testid="sidebar-scope">
         {sidebarScope.kind === "project" ? sidebarScope.projectId : "inbox"}
@@ -987,10 +982,13 @@ describe("AppNavRail", () => {
   });
 
   it("keeps the header New chat button when stored preferences leave New chat out", () => {
-    renderRail(THREAD_PATH, { visibleKeys: ["__core__/extensions"] });
+    renderRail(THREAD_PATH, {
+      visibleKeys: ["__core__/extensions"],
+      includeListHeader: true,
+    });
 
     fireEvent.click(screen.getByRole("button", { name: "New chat" }));
-    expect(mocks.onNewChat).toHaveBeenCalledTimes(1);
+    expect(mocks.dispatch).toHaveBeenCalledExactlyOnceWith("thread.new", null);
   });
 });
 

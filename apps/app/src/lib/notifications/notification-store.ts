@@ -15,7 +15,6 @@ export interface AppNotification {
   title: ReactNode;
   description: ReactNode | null;
   actions: readonly AppNotificationAction[];
-  badge: boolean;
   persistent?: boolean;
   createdAt: number;
 }
@@ -34,8 +33,6 @@ const CLOSED_STATE: NotificationCenterState = { open: false, focusedId: null };
 let notifications: readonly AppNotification[] = [];
 
 let centerState: NotificationCenterState = CLOSED_STATE;
-
-let seenAt = 0;
 
 let nextSequence = 0;
 
@@ -135,7 +132,6 @@ export function dismissPersistentNotification(toastId: string | number): void {
 
 export function openNotificationCenter(focusedId: string | null = null): void {
   centerState = { open: true, focusedId };
-  seenAt = Date.now();
   emit();
 }
 
@@ -150,35 +146,9 @@ export function consumeNotificationCenterRequest(
   return true;
 }
 
-export function closeNotificationCenter(): void {
-  if (!centerState.open && centerState.focusedId === null) {
-    return;
-  }
-
-  if (centerState.open) {
-    notifications = notifications.filter(
-      (notification) => notification.persistent,
-    );
-  }
-
-  centerState = CLOSED_STATE;
-  emit();
-}
-
-export function toggleNotificationCenter(): void {
-  if (centerState.open) {
-    closeNotificationCenter();
-
-    return;
-  }
-
-  openNotificationCenter();
-}
-
 export function resetNotificationStore(): void {
   notifications = [];
   centerState = CLOSED_STATE;
-  seenAt = 0;
   nextSequence = 0;
   emit();
 }
@@ -191,12 +161,6 @@ export function getNotificationCenterState(): NotificationCenterState {
   return centerState;
 }
 
-export function getUnseenNotificationCount(): number {
-  return notifications.filter(
-    (notification) => notification.badge && notification.createdAt > seenAt,
-  ).length;
-}
-
 export function useNotifications(): readonly AppNotification[] {
   return useSyncExternalStore(subscribe, getNotifications, getNotifications);
 }
@@ -206,13 +170,5 @@ export function useNotificationCenterState(): NotificationCenterState {
     subscribe,
     getNotificationCenterState,
     getNotificationCenterState,
-  );
-}
-
-export function useUnseenNotificationCount(): number {
-  return useSyncExternalStore(
-    subscribe,
-    getUnseenNotificationCount,
-    getUnseenNotificationCount,
   );
 }

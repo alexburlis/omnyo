@@ -58,7 +58,6 @@ import {
   useSidebarActions,
   useSidebarDesktopOpen,
 } from "@/components/ui/sidebar.js";
-import { AppCommandShortcutPill } from "@/components/commands/AppCommandShortcutHint";
 import {
   useAppCommandShortcut,
   useIndexedAppCommandHandlers,
@@ -125,7 +124,6 @@ import {
   type SidebarNavigationItem,
 } from "./sidebarNavigationItems";
 import { appCommandTarget } from "@/lib/app-command-targets";
-import { PROJECT_LIST_ACTION_BUTTON_CLASS } from "@omnyo/shared-ui/sidebar-row-classes";
 import { getSettingsRouteIntent } from "@/views/settings-view-split";
 import {
   composeEventHandlers,
@@ -1327,75 +1325,5 @@ function RailMachinesButton() {
         ) : null}
       </RailButton>
     </>
-  );
-}
-
-export function NavRailNewThreadButton() {
-  const { items, actions, isShortcutModifierHeld } = useSidebarNavigation();
-  const split = useSidebarNavigationSplit(NEW_THREAD_NAVIGATION_ITEM_ID);
-  const openBesideLabel = useOpenBesideLabel();
-
-  const item = items.find(
-    (candidate) => candidate.action.kind === "new-thread",
-  );
-
-  if (item === undefined) return null;
-  const shortcut = isShortcutModifierHeld ? item.shortcut : null;
-
-  return (
-    <ContextMenu>
-      <ContextMenuTrigger asChild>
-        <Button
-          type="button"
-          size="sm"
-          variant="ghost"
-          className={cn(PROJECT_LIST_ACTION_BUTTON_CLASS, "w-auto flex-1")}
-          disabled={item.isDisabled}
-          {...appCommandTarget("thread.new")}
-          aria-keyshortcuts={item.shortcut?.ariaKeyShortcuts}
-          aria-label={
-            item.shortcut ? `${item.label} (${item.shortcut.label})` : undefined
-          }
-          {...split.splitProps}
-          onClick={(event) => {
-            const open = classifyOpenIntent(event);
-
-            if (open === null) return;
-
-            actions.activate(item.id, {
-              open,
-              openInSplit: open === "beside",
-            });
-          }}
-        >
-          <SidebarNavigationIcon icon={item.icon} />
-          <span className="min-w-0 flex-1 truncate text-left">
-            {item.label}
-          </span>
-          {shortcut ? <AppCommandShortcutPill shortcut={shortcut} /> : null}
-        </Button>
-      </ContextMenuTrigger>
-      <ContextMenuContent
-        size="compact"
-        aria-label={truncateMenuLabel(`${item.label} options`)}
-      >
-        <ContextMenuItem
-          disabled={item.isDisabled}
-          onSelect={() => actions.activate(item.id, { openInSplit: false })}
-        >
-          <Icon name="MessageSquarePlus" aria-hidden="true" />
-          {item.label}
-        </ContextMenuItem>
-        {split.isAvailable ? (
-          <ContextMenuItem
-            disabled={item.isDisabled}
-            onSelect={() => actions.activate(item.id, { openInSplit: true })}
-          >
-            <Icon name="Columns2" aria-hidden="true" />
-            {openBesideLabel}
-          </ContextMenuItem>
-        ) : null}
-      </ContextMenuContent>
-    </ContextMenu>
   );
 }

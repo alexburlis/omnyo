@@ -163,7 +163,6 @@ describe("AppUpdateHost", () => {
           outcome === "updated"
             ? "Updated Omnyo Server to 1.1.0"
             : "Update cancelled",
-          { badge: true },
         );
       });
       await waitFor(() => {

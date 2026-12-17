@@ -37,7 +37,6 @@ apps/app/src/components/machines/MoveServerDialog.tsx#MoveServerDialog DialogCon
 apps/app/src/components/machines/ServerMoveOverlayView.tsx#ServerMoveOverlayView BlockingOverlay
 apps/app/src/components/new-chat-launcher/NewChatLauncherOverlay.tsx#NewChatLauncherOverlay DialogContent
 apps/app/src/components/notifications/NotificationCenter.tsx#HeaderAction TooltipContent
-apps/app/src/components/notifications/NotificationCenter.tsx#NotificationCenter PopoverContent
 apps/app/src/components/notifications/NotificationCenter.tsx#NotificationRow ContextMenuContent
 apps/app/src/components/onboarding/OnboardingViews.tsx#AutomationsStep DropdownMenuContent
 apps/app/src/components/onboarding/OnboardingViews.tsx#BrowserStep DropdownMenuContent
@@ -175,7 +174,6 @@ apps/app/src/components/sharing/SharePopover.tsx#SharePopover TooltipContent
 apps/app/src/components/showcase-hero/ShowcaseArchetypeCards.tsx#ShowcaseExampleCard TooltipContent
 apps/app/src/components/sidebar/AppNavRail.tsx#AppNavRail ContextMenuContent
 apps/app/src/components/sidebar/AppNavRail.tsx#AppNavRail PopoverContent
-apps/app/src/components/sidebar/AppNavRail.tsx#NavRailNewThreadButton ContextMenuContent
 apps/app/src/components/sidebar/AppNavRail.tsx#RailButton TooltipContent
 apps/app/src/components/sidebar/AppNavRail.tsx#RailItem ContextMenuContent
 apps/app/src/components/sidebar/RailAccountButton.tsx#RailAccountButton PopoverContent
@@ -494,7 +492,6 @@ plugins/voice-mode/app.tsx#VoiceControls data-omnyo-portaled-overlay
 plugins/voice-mode/app.tsx#module AppOverlaySlot
 standalone-plugins/branch-tree/app.tsx#ActionMenu DropdownMenuContent
 standalone-plugins/canvas/app.css#.cnv-overlay-toast positioned layer
-standalone-plugins/canvas/app.css#.cnv-overlay-toast positioned layer #2
 standalone-plugins/canvas/app.tsx#module AppOverlaySlot
 standalone-plugins/canvas/app.tsx#module ComposerPopupSlot
 standalone-plugins/canvas/components/html-frame.tsx#HtmlFrame positioned layer
