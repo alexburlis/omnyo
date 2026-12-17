@@ -1,6 +1,7 @@
 import { WORK_STAGES } from "../../work/stage";
 import type { StatusTone } from "@/components/ui/status-row";
 import type { WorkGrouping } from "./preferences";
+import type { IconName } from "@/components/ui/icon";
 import type { TaskPriority, TaskStatus } from "../../shared/contract";
 import type {
   WorkItem,
@@ -8,12 +9,18 @@ import type {
   WorkSummary,
 } from "../../shared/work-contract";
 import {
+  byAttention,
+  checksFailing,
+  workAttentionKind,
+  type WorkAttentionKind,
+} from "../../shared/work-order";
+import { PRIORITY_LABELS } from "../list/lib";
+import {
   WORK_COPY,
   WORK_EVIDENCE_COPY,
   WORK_STAGE_NAMES,
   checksFailedLabel,
   laneSignalLabel,
-  reviewRequestedLabel,
 } from "./copy";
 
 export const ACTIVE_STAGES: readonly WorkStage[] = [
@@ -34,6 +41,11 @@ export const MOVE_TARGETS: readonly WorkStage[] = [
   "in_review",
   "done",
 ];
+
+/** Merged, Deployed and Done hold finished work: quiet rows, where the other stages hold cards. */
+export function settledStage(stage: WorkStage): boolean {
+  return stage === "merged" || stage === "live" || stage === "done";
+}
 
 const STAGE_STATUS: Record<WorkStage, TaskStatus | null> = {
   backlog: "backlog",
@@ -261,29 +273,19 @@ export function shortTargetDate(targetDate: string, now: number): string {
   });
 }
 
+/** What waits on a person comes first; "priority" otherwise keeps the ledger's order. */
 export function sortWorkItems(
   items: readonly WorkItem[],
   sort: WorkSort,
 ): WorkItem[] {
-  if (sort === "priority") return [...items];
-
   return [...items].sort(
     (left, right) =>
-      Number(right.needsReview !== null) - Number(left.needsReview !== null) ||
-      (right.stageAt ?? right.updatedAt).localeCompare(
-        left.stageAt ?? left.updatedAt,
-      ),
-  );
-}
-
-export function checksFailing(item: WorkItem): boolean {
-  const pr = item.pullRequest;
-
-  return (
-    pr !== null &&
-    pr.access === "approved" &&
-    pr.fetchError === null &&
-    pr.checks.state === "failing"
+      byAttention(left, right) ||
+      (sort === "priority"
+        ? 0
+        : (right.stageAt ?? right.updatedAt).localeCompare(
+            left.stageAt ?? left.updatedAt,
+          )),
   );
 }
 
@@ -512,48 +514,70 @@ export function shortAge(iso: string, now: number): string {
   return `${age.count}${age.unit.charAt(0)}`;
 }
 
-export interface SlipAttention {
-  kind: "review" | "failing" | "repository";
+export interface SlipFact {
+  /** Set when a person has to act on it. */
+  attention: WorkAttentionKind | null;
+  /** Null when the state mark already draws the shape. */
+  icon: IconName | null;
   text: string;
-  spoken: string;
 }
 
-export function slipAttention(
-  item: WorkItem,
-  now: number,
-): SlipAttention | null {
-  const review = item.needsReview;
+/** The one fact worth printing on a slip: an exception, never the usual state of its stage. */
+export function slipFact(item: WorkItem, now: number): SlipFact | null {
+  const pr = item.pullRequest;
+  const attention = workAttentionKind(item);
 
-  if (review !== null) {
-    const at = review.requestedAt;
+  switch (attention) {
+    case "review": {
+      const at = item.needsReview?.requestedAt ?? null;
+      const age = at === null ? "" : spokenAge(at, now);
 
-    const text = reviewRequestedLabel(
-      at === null ? null : shortAge(at, now) || null,
-    );
+      return {
+        attention,
+        icon: "Eye",
+        text: age
+          ? `${WORK_COPY.reviewRequested} ${age}`
+          : WORK_COPY.reviewRequested,
+      };
+    }
 
-    const age = at === null ? "" : spokenAge(at, now);
+    case "failing": {
+      const checks = pr?.checks;
 
-    return {
-      kind: "review",
-      text,
-      spoken: age ? `${WORK_COPY.reviewRequested} ${age}` : text,
-    };
+      return {
+        attention,
+        icon: null,
+        text:
+          checks === undefined || checks.failed === null
+            ? WORK_COPY.checksFailed
+            : checksFailedLabel(checks.failed, checks.total),
+      };
+    }
+
+    case "repository":
+      return {
+        attention,
+        icon: "Unavailable",
+        text: WORK_COPY.repositoryNotConnected,
+      };
+    case null:
+      break;
   }
 
-  if (checksFailing(item)) {
-    const failed = item.pullRequest?.checks.failed ?? null;
+  if (pr?.fetchError)
+    return { attention, icon: "AlertCircle", text: WORK_COPY.prUnavailable };
 
-    const text =
-      failed === null ? WORK_COPY.checksFailed : checksFailedLabel(failed);
+  if (item.chats.unknown && !item.chats.running)
+    return { attention, icon: "CircleQuestion", text: WORK_COPY.chatUnknown };
 
-    return { kind: "failing", text, spoken: text };
-  }
+  if (item.stage === "merged" && item.deploy.state === "no_source")
+    return { attention, icon: "CloudOff", text: WORK_COPY.noDeploySignal };
 
-  if (item.pullRequest?.access === "not_approved")
+  if (item.deploy.state === "unavailable")
     return {
-      kind: "repository",
-      text: WORK_COPY.repositoryNotConnected,
-      spoken: WORK_COPY.repositoryNotConnected,
+      attention,
+      icon: "AlertCircle",
+      text: WORK_COPY.deployUnavailable,
     };
 
   return null;
@@ -561,13 +585,13 @@ export function slipAttention(
 
 interface EvidenceSegment {
   text: string;
-  /** Set when the attention line can carry the same fact instead. */
-  attention?: SlipAttention["kind"];
+  /** Set when the slip's own fact can carry the same news instead. */
+  attention?: WorkAttentionKind;
 }
 
 const segment = (
   text: string,
-  attention?: SlipAttention["kind"],
+  attention?: WorkAttentionKind,
 ): EvidenceSegment => (attention ? { text, attention } : { text });
 
 function aged(label: string, at: string | null, now: number): string {
@@ -662,18 +686,17 @@ function stageEvidence(item: WorkItem, now: number): EvidenceSegment[] {
 }
 
 /**
- * The evidence fragments on a slip or list row, as running text. Facts the
+ * The evidence fragments on a list row, as running text. Facts the row's own
  * attention line already states are left out, and hand-set status is marked.
  */
 export function slipEvidence(
   item: WorkItem,
   now: number,
-  attention: SlipAttention | null,
+  attention: WorkAttentionKind | null,
 ): string[] {
   const texts = stageEvidence(item, now)
     .filter(
-      (entry) =>
-        entry.attention === undefined || entry.attention !== attention?.kind,
+      (entry) => entry.attention === undefined || entry.attention !== attention,
     )
     .map((entry) => entry.text);
 
@@ -683,15 +706,19 @@ export function slipEvidence(
   return texts;
 }
 
+/** Key, title and stage, then only what adds to them: a state, a fact and urgency. */
 export function slipAccessibleName(item: WorkItem, now: number): string {
-  const attention = slipAttention(item, now);
+  const stage = WORK_STAGE_NAMES[item.stage];
+  const state = slipTone(item).label;
+  const fact = slipFact(item, now)?.text;
 
   return [
     item.key,
     item.title,
-    WORK_STAGE_NAMES[item.stage],
-    slipTone(item).label,
-    ...(attention ? [attention.spoken] : []),
+    stage,
+    ...(state === stage ? [] : [state]),
+    ...(fact === undefined || fact === state ? [] : [fact]),
+    ...(item.priority === "urgent" ? [PRIORITY_LABELS.urgent] : []),
   ].join(", ");
 }
 

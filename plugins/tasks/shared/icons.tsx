@@ -117,13 +117,40 @@ const PRIORITY_LIT_BARS: Record<Exclude<TaskPriority, "urgent">, number> = {
   none: 0,
 };
 
+/** `outline` draws urgent in ink, for a surface whose own colour already means something else. */
 export function PriorityIcon({
   priority,
+  variant = "filled",
   className,
 }: {
   priority: TaskPriority;
+  variant?: "filled" | "outline";
   className?: string;
 }) {
+  if (priority === "urgent" && variant === "outline") {
+    return (
+      <svg
+        viewBox="0 0 14 14"
+        aria-hidden
+        data-priority-icon={priority}
+        fill="none"
+        stroke="currentColor"
+        className={cn("size-3.5 shrink-0 text-foreground", className)}
+      >
+        <rect
+          x="0.65"
+          y="0.65"
+          width="12.7"
+          height="12.7"
+          rx="3"
+          strokeWidth="1.3"
+        />
+        <path d="M7 3.5v4" strokeWidth="1.6" strokeLinecap="round" />
+        <circle cx="7" cy="10.4" r="1" fill="currentColor" stroke="none" />
+      </svg>
+    );
+  }
+
   if (priority === "urgent") {
     return (
       <svg

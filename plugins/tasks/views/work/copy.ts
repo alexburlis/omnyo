@@ -214,6 +214,8 @@ export const WORK_COPY = {
   checksRunning: "Checks running",
   checksFailed: "Checks failed",
   prUnavailable: "PR status unavailable",
+  noDeploySignal: "No deploy signal",
+  deployUnavailable: "Deploy status unavailable",
 };
 
 /** Slip and list-row evidence: running text, so fragments stay lower-case unless they start with a proper token. */
@@ -237,8 +239,13 @@ export const WORK_EVIDENCE_COPY = {
 export const itemsCountLabel = (count: number) =>
   `${count} ${count === 1 ? "item" : "items"}`;
 
-export const checksFailedLabel = (count: number) =>
-  `${count} ${count === 1 ? "check" : "checks"} failed`;
+export const checksFailedLabel = (
+  count: number,
+  total: number | null = null,
+) =>
+  total === null
+    ? `${count} ${count === 1 ? "check" : "checks"} failed`
+    : `${count} of ${total} checks failed`;
 
 export const deploySourcesLabel = (count: number) =>
   `${count} deploy ${count === 1 ? "source" : "sources"}`;

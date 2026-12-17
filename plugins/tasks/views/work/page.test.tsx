@@ -13,7 +13,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { WorkLedger } from "../../shared/work-contract";
 import type { WorkRoute } from "../../shell/routes";
 import { WORK_FOCUS_SCOPE_CLASS } from "./focus";
-import { EMPTY_FILTERS, slipEvidence, type PaneMode } from "./model";
+import { EMPTY_FILTERS, type PaneMode } from "./model";
 import { WorkPage, type WorkViewSnapshot, type WorkViewState } from "./page";
 import {
   defaultWorkViewPreference,
@@ -214,27 +214,24 @@ describe("Work page inspector", () => {
   });
 });
 
-describe("Work page lanes narrower than 240 px", () => {
+describe("Work page narrow lanes", () => {
   const LANE_CONTAINER = '[class~="@container/work-lane"]';
-  const KEY_HIDDEN_IN_NARROW_LANE = "@max-[240px]/work-lane:hidden";
 
-  const keyPart = (slip: HTMLElement) =>
-    slip.querySelector<HTMLElement>("[data-work-slip-key]");
-
-  it("lets a board lane drop the slip key with its separator and keeps the key in the name", () => {
+  it("lets a narrow lane drop a finished row's age and keeps its key", () => {
     render(<Harness data={LEDGER} mode="wide" />);
     const lane = screen.getByRole("region", { name: "Merged · 7 days" });
     const slip = within(lane).getByRole("button", { name: /^ATL-305, / });
-    const part = keyPart(slip);
+
+    const [key, age, ...rest] = [
+      ...(slip.querySelector("[data-work-slip-peek]")?.children ?? []),
+    ];
 
     expect(lane.parentElement?.matches(LANE_CONTAINER)).toBe(true);
-    expect(part?.classList.contains(KEY_HIDDEN_IN_NARROW_LANE)).toBe(true);
-    expect(part?.textContent).toBe("ATL-305 · ");
-    expect(
-      slip
-        .querySelector("[data-work-slip-meta]")
-        ?.textContent?.slice("ATL-305 · ".length),
-    ).toMatch(/^deployment unknown · /);
+    expect(key?.textContent).toBe("ATL-305");
+    expect(key?.className).not.toContain("hidden");
+    expect(age?.textContent).toBe("4h");
+    expect(age?.classList.contains("@max-[280px]/work-lane:hidden")).toBe(true);
+    expect(rest).toEqual([]);
   });
 
   it("hides the rail's window note in a narrow cell and keeps it in the cell's name", () => {
@@ -254,25 +251,6 @@ describe("Work page lanes narrower than 240 px", () => {
     ).toBe(true);
   });
 
-  it("leaves no dangling separator after a key with nothing behind it", () => {
-    const parked = makeWorkItem("ATL-901", "Parked idea", "todo");
-
-    expect(slipEvidence(parked, STORY_NOW, null)).toEqual([]);
-    render(
-      <Harness
-        data={{ ...WORK_LEDGER, items: [parked] }}
-        mode="wide"
-        display={EVERY_STAGE}
-      />,
-    );
-    const slip = screen.getByRole("button", { name: /^ATL-901, / });
-
-    expect(keyPart(slip)?.textContent).toBe("ATL-901");
-    expect(slip.querySelector("[data-work-slip-meta]")?.textContent).toBe(
-      "ATL-901",
-    );
-  });
-
   it("measures every board lane from an unbordered, unpadded wrapper", () => {
     render(<Harness data={LEDGER} mode="wide" display={EVERY_STAGE} />);
 
@@ -290,9 +268,29 @@ describe("Work page lanes narrower than 240 px", () => {
       expect(wrapper?.className).not.toMatch(/(^|\s)(border|p[xytrbl]?-)/);
     }
 
-    expect(lanes.some((lane) => lane.className.includes("border-l"))).toBe(
-      true,
+    expect(lanes.some((lane) => lane.className.includes("border"))).toBe(false);
+  });
+
+  it("grounds lanes of cards and leaves finished work on the page", () => {
+    render(<Harness data={LEDGER} mode="wide" display={EVERY_STAGE} />);
+
+    expect(
+      [...document.querySelectorAll("[data-work-lane-well]")].map((well) =>
+        well.closest("[data-work-lane]")?.getAttribute("data-work-lane"),
+      ),
+    ).toEqual(["backlog", "todo", "in_progress", "in_review"]);
+  });
+
+  it("fills the rail when one stage is on its own", () => {
+    render(
+      <Harness data={LEDGER} mode="wide" route={{ ...ROUTE, view: "live" }} />,
     );
+
+    const columns =
+      document.querySelector<HTMLElement>("[data-work-rail] > .grid")?.style
+        .gridTemplateColumns ?? "";
+
+    expect(columns).toContain("1fr)");
   });
 
   it("treats the narrow stage panel, which has no seam or padding, as a lane", () => {
@@ -341,8 +339,9 @@ describe("Work page grouping", () => {
     expect(document.querySelector("[data-work-milestone]")).toBeNull();
   });
 
-  it("shows the milestone on comfortable slips only when nothing else names it", () => {
-    const view = render(<Harness data={LEDGER} mode="wide" />);
+  it("names the milestone on comfortable list rows only when nothing else does", () => {
+    const list = { ...ROUTE, layout: "list" as const };
+    const view = render(<Harness data={LEDGER} mode="wide" route={list} />);
 
     expect(
       screen
@@ -352,7 +351,12 @@ describe("Work page grouping", () => {
     view.unmount();
 
     render(
-      <Harness data={LEDGER} mode="wide" display={{ density: "compact" }} />,
+      <Harness
+        data={LEDGER}
+        mode="wide"
+        route={list}
+        display={{ density: "compact" }}
+      />,
     );
     expect(document.querySelector("[data-work-milestone]")).toBeNull();
   });
