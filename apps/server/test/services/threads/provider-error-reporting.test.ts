@@ -279,6 +279,83 @@ describe("terminal provider diagnostics", () => {
     });
   });
 
+  it.each([
+    ["manual-stop", "interrupted", "current"],
+    ["app-update", "interrupted", "current"],
+    ["host-removed", "interrupted", "current"],
+    [null, "completed", "current"],
+    [null, "interrupted", "stale"],
+  ] as const)(
+    "rejects an idle failure with marker %s, status %s and %s turn",
+    async (reason, status, turnId) => {
+      const capture = vi
+        .spyOn(reporting, "captureProcessError")
+        .mockImplementation(() => {});
+
+      await withTestHarness(async (harness) => {
+        const { thread, failure } = seedFailure(harness, unexpected);
+        const threadId = thread.id;
+        harness.db
+          .update(threads)
+          .set({ status: "idle" })
+          .where(eq(threads.id, threadId))
+          .run();
+        updateFailure(
+          harness.db,
+          failure.id,
+          { turnId, errorCode: "turn_interrupted_unknown" },
+          Date.now(),
+        );
+
+        const next = () =>
+          getLatestThreadSequence(harness.db, { threadId }) + 1;
+
+        if (reason !== null) {
+          seedEvent(harness.deps, {
+            threadId,
+            sequence: next(),
+            type: "system/thread/interrupted",
+            scope: { kind: "thread" },
+            data: { reason },
+          });
+        }
+
+        seedEvent(harness.deps, {
+          threadId,
+          sequence: next(),
+          type: "turn/completed",
+          scope: { kind: "turn", turnId: "current" },
+          data: { status, providerThreadId: "provider" },
+        });
+        captureDueProviderFailures(harness.db);
+        expect(capture).not.toHaveBeenCalled();
+      });
+    },
+  );
+
+  it("reports the provider inactivity watchdog as a timeout", async () => {
+    const capture = vi
+      .spyOn(reporting, "captureProcessError")
+      .mockImplementation(() => {});
+
+    await withTestHarness(async (harness) => {
+      const { failure } = seedFailure(harness, null);
+      updateFailure(
+        harness.db,
+        failure.id,
+        { errorCode: "provider_turn_idle" },
+        Date.now(),
+      );
+      captureDueProviderFailures(harness.db);
+      expect(capture.mock.calls[0]?.[1]?.diagnostic).toMatchObject({
+        operation: "thread-interrupted",
+        failureClass: "timeout",
+        failureCode: "provider_turn_idle",
+        dependency: "provider",
+      });
+    });
+  });
+
   it("does not emit from a transaction that rolls back", async () => {
     const capture = vi
       .spyOn(reporting, "captureProcessError")

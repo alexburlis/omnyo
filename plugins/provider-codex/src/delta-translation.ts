@@ -69,6 +69,10 @@ interface CodexEventTranslationState {
   latestRateLimitId: string;
   injectedToolsByName: Map<string, CodexInjectedTool>;
   retryErrorsByTurnKey: Map<string, Map<string, CodexErrorInfo>>;
+  openTurnsByThreadId: Map<
+    string,
+    { turnId: string; approvalDenialCount?: number }
+  >;
 }
 
 export function createCodexEventTranslationState(): CodexEventTranslationState {
@@ -77,6 +81,7 @@ export function createCodexEventTranslationState(): CodexEventTranslationState {
     latestRateLimitId: "codex",
     injectedToolsByName: new Map(),
     retryErrorsByTurnKey: new Map(),
+    openTurnsByThreadId: new Map(),
   };
 }
 
@@ -598,6 +603,7 @@ export function clearCodexEventTranslationThreadState(
   state: CodexEventTranslationState,
   threadId: string,
 ): void {
+  state.openTurnsByThreadId.delete(threadId);
   const prefix = codexTurnKey({ threadId });
 
   for (const key of state.retryErrorsByTurnKey.keys()) {
@@ -1150,6 +1156,41 @@ function translateCodexItemShape(
   }
 }
 
+const approvalLimitWarning =
+  /^Automatic approval review rejected too many approval requests for this turn \([1-9]\d{0,3} consecutive, ([1-9]\d{0,3}) in the last [1-9]\d{0,3} reviews\); interrupting the turn\.$/u;
+
+function takeCodexApprovalLimitError(
+  state: CodexEventTranslationState,
+  scope: { threadId: string; turnId: string; status: ThreadEventTurnStatus },
+): ThreadDelta[] {
+  const { threadId, turnId, status } = scope;
+  const turn = state.openTurnsByThreadId.get(threadId);
+
+  if (turn?.turnId !== turnId) return [];
+  state.openTurnsByThreadId.delete(threadId);
+
+  const { approvalDenialCount } = turn;
+
+  if (status !== "interrupted" || approvalDenialCount === undefined) return [];
+
+  const denials = approvalDenialCount === 1 ? "denial" : "denials";
+
+  return [
+    {
+      kind: "provider.error",
+      providerTurnId: turnId,
+      message: `Codex stopped this turn after ${approvalDenialCount} automatic approval ${denials}.`,
+      willRetry: false,
+      errorInfo: {
+        category: "policy",
+        providerCode: "codex_approval_limit",
+        httpStatusCode: null,
+        approvalDenialCount,
+      },
+    },
+  ];
+}
+
 function closeUnparsedCodexTurn(
   state: CodexEventTranslationState,
   rawEvent: JsonRpcMessage,
@@ -1161,6 +1202,10 @@ function closeUnparsedCodexTurn(
   }
 
   const { threadId, turn } = closure.data.params;
+
+  const status =
+    turn.status === undefined ? "failed" : toTurnStatus(turn.status);
+
   takeCodexRetryErrors(state, { threadId, turnId: turn.id });
 
   return [
@@ -1169,10 +1214,15 @@ function closeUnparsedCodexTurn(
       rawType: rawEvent.method,
       providerTurnId: turn.id,
     }),
+    ...takeCodexApprovalLimitError(state, {
+      threadId,
+      turnId: turn.id,
+      status,
+    }),
     {
       kind: "turn.boundary",
       providerTurnId: turn.id,
-      status: turn.status === undefined ? "failed" : toTurnStatus(turn.status),
+      status,
       ...(turn.error?.message
         ? { error: { message: turn.error.message } }
         : {}),
@@ -1200,6 +1250,8 @@ export function translateCodexEventToDeltas(
   const parsed = codexHandledEventSchema.safeParse(rawEvent);
 
   if (!parsed.success) {
+    if (rawEvent.method === "guardianWarning") return [];
+
     if (!isHandledCodexMethod(rawEvent.method)) {
       return buildUnhandledCodexDeltas({ rawEvent });
     }
@@ -1230,29 +1282,38 @@ export function translateCodexEventToDeltas(
       ];
     }
 
-    case "turn/started":
-      return [
-        { kind: "turn.open", providerTurnId: handledEvent.params.turn.id },
-      ];
+    case "turn/started": {
+      const { threadId, turn } = handledEvent.params;
+
+      if (state.openTurnsByThreadId.get(threadId)?.turnId !== turn.id) {
+        state.openTurnsByThreadId.set(threadId, { turnId: turn.id });
+      }
+
+      return [{ kind: "turn.open", providerTurnId: turn.id }];
+    }
+
     case "turn/completed": {
-      takeCodexRetryErrors(state, {
-        threadId: handledEvent.params.threadId,
-        turnId: handledEvent.params.turn.id,
-      });
-      const { error } = handledEvent.params.turn;
-      const status = toTurnStatus(handledEvent.params.turn.status);
+      const { threadId, turn } = handledEvent.params;
+      takeCodexRetryErrors(state, { threadId, turnId: turn.id });
+      const { error } = turn;
+      const status = toTurnStatus(turn.status);
 
       const message = error?.message
         ? (summarizeCodexRequestRejection(error.message) ?? error.message)
         : undefined;
 
       return [
+        ...takeCodexApprovalLimitError(state, {
+          threadId,
+          turnId: turn.id,
+          status,
+        }),
         {
           kind: "turn.boundary",
-          providerTurnId: handledEvent.params.turn.id,
+          providerTurnId: turn.id,
           status,
           ...(message ? { error: { message } } : {}),
-          providerCheckpointId: handledEvent.params.turn.id,
+          providerCheckpointId: turn.id,
         },
       ];
     }
@@ -1554,6 +1615,22 @@ export function translateCodexEventToDeltas(
             : {}),
         },
       ];
+    case "guardianWarning": {
+      const { threadId, message } = handledEvent.params;
+      const turn = state.openTurnsByThreadId.get(threadId);
+
+      if (turn !== undefined) {
+        const match = approvalLimitWarning.exec(message);
+        const approvalDenialCount = Number(match?.[1]);
+
+        if (match?.[0] === message && approvalDenialCount <= 1_000) {
+          turn.approvalDenialCount = approvalDenialCount;
+        }
+      }
+
+      return [];
+    }
+
     case "warning":
       return [
         {
