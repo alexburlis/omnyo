@@ -6,6 +6,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import electron from "electron";
+import { nativeTrace, rendererTrace } from "./overlay-trace.mjs";
 
 const desktop = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -32,6 +33,7 @@ try {
     outdir: out,
     outExtension: { ".js": ".cjs" },
     bundle: true,
+    plugins: [nativeTrace],
     conditions: ["source"],
     platform: "node",
     external: ["electron"],
@@ -47,6 +49,7 @@ try {
     configLoader: "runner",
     server: { host: "127.0.0.1", port: 0, hmr: false, open: false },
     plugins: [
+      rendererTrace,
       {
         name: "overlay-test-offline",
         configureServer(instance) {

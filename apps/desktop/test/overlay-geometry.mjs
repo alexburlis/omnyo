@@ -1,4 +1,7 @@
-export function inspectGeometry(root = document.body) {
+export function inspectGeometry(
+  root = document.body,
+  observe = window.__overlayObserve,
+) {
   const started = performance.now();
   const viewport = window.visualViewport;
   const left = viewport?.offsetLeft ?? 0;
@@ -208,7 +211,8 @@ export function inspectGeometry(root = document.body) {
       !style.backgroundColor.includes("/")
     )
       passiveCovers.add(el);
-    const panel = el.matches(surfaces);
+    const marked = rect.width && rect.height && observe?.(el, style);
+    const panel = marked || el.matches(surfaces);
     const clip = el.matches(":modal,:popover-open") ? bounds : parent;
 
     if (panel && rect.width && rect.height) {

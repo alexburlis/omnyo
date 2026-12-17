@@ -47,7 +47,7 @@
     "lint": "pnpm run check:overlays && pnpm run check:overlays:native && oxlint --config .oxlintrc.json . && turbo run lint",
     "check:merge": "node scripts/check-merge.mjs",
     "check:overlays:native": "node scripts/build-queue.mjs --label overlay-native -- node apps/desktop/test/run-overlay-smoke.mjs",
-    "check:overlays": "node scripts/build-queue.mjs --label check:overlays -- node --test scripts/overlay-layers.test.mjs",
+    "check:overlays": "node scripts/build-queue.mjs --label check:overlays -- node --test scripts/overlay-*.test.mjs",
     "check:plugin-forks": "node scripts/check-plugin-forks.mjs",
     "typecheck": "node scripts/build-queue.mjs --label typecheck --supersede auto -- turbo run typecheck --concurrency=6",
     "test": "node scripts/test-modes.mjs dev",

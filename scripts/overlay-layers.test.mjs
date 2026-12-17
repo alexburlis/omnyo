@@ -1,65 +1,61 @@
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { join } from "node:path";
 import { test } from "node:test";
-import { promisify } from "node:util";
-import { fileURLToPath } from "node:url";
 
 import { APP_OVERLAY_LAYER } from "../apps/app/src/components/ui/app-overlay-layers.ts";
+import { overlayRegistry } from "../apps/app/tests/overlay-registry.mjs";
+import {
+  checkCoverage,
+  collectOverlays,
+  fixtureExports,
+} from "./lib/overlay-coverage.mjs";
 import { layerClaims } from "./lib/overlay-layers.mjs";
 
-const root = fileURLToPath(new URL("../", import.meta.url));
+const inventory = collectOverlays();
 
-async function currentClaims() {
-  const { stdout } = await promisify(execFile)(
-    "git",
-    [
-      "ls-files",
-      "-z",
-      "--cached",
-      "--others",
-      "--exclude-standard",
-      "--",
-      "apps",
-      "packages",
-      "plugins",
-      "standalone-plugins",
-      "examples",
-    ],
-    { cwd: root, maxBuffer: 8 * 1024 * 1024 },
+test("legacy exemptions are frozen at registry adoption", async () => {
+  const snapshot = await readFile(
+    new URL("./overlay-legacy.txt", import.meta.url),
+    "utf8",
   );
 
-  const files = stdout
-    .split("\0")
-    .filter(
-      (file) =>
-        /\.(?:[cm]?[jt]sx?|s?css|html?|astro|svelte|vue)$/u.test(file) &&
-        !/(?:^|\/)(?:__tests__|__fixtures__|test|tests|fixtures|node_modules|dist|build|generated|bundled-types)\/|\.(?:stories|test|spec|bench|gen|generated|d)\./u.test(
-          file,
-        ),
-    )
-    .sort();
+  assert.equal(
+    createHash("sha256")
+      .update(snapshot.replaceAll("\r\n", "\n"))
+      .digest("hex"),
+    "255657db2fb6f25931cc5d96b8683f665d4ab3900726379c9194e158e2426293",
+    "Never add legacy exemptions. Review deletions before updating the checksum in this test.",
+  );
+});
 
-  const result = {};
+test("every new overlay has a matching registered fixture", async () => {
+  const read = (file) => readFile(new URL(file, import.meta.url), "utf8");
+  const renderer = "../apps/app/tests/overlay-fixtures.jsx";
+  const native = "../apps/desktop/test/overlay-native-fixtures.mjs";
 
-  for (let i = 0; i < files.length; i += 48) {
-    await Promise.all(
-      files.slice(i, i + 48).map(async (file) => {
-        const claims = layerClaims(
-          await readFile(join(root, file), "utf8"),
-          file,
-        );
+  const [legacy, ui, desktop, { sites }] = await Promise.all([
+    read("./overlay-legacy.txt"),
+    read(renderer),
+    read(native),
+    inventory,
+  ]);
 
-        if (claims) result[file] = claims;
-      }),
-    );
+  const fixtures = fixtureExports(ui, renderer);
+
+  for (const [id, kind] of fixtureExports(desktop, native)) {
+    assert.equal(kind, "flow", "Native fixtures must be async");
+    assert.ok(!fixtures.has(id), "Duplicate fixture " + id);
+    fixtures.set(id, "native");
   }
 
-  return Object.fromEntries(
-    Object.entries(result).sort(([a], [b]) => a.localeCompare(b)),
-  );
-}
+  checkCoverage({
+    sites,
+    legacy: legacy.trim().split(/\r?\n/u).filter(Boolean),
+    registry: overlayRegistry,
+    fixtures,
+  });
+});
 
 test("tracks shared layers by owner, including the boundary between toasts and portals", () => {
   assert.deepEqual(APP_OVERLAY_LAYER, {
@@ -277,7 +273,7 @@ test("global overlay layers require explicit review under DESIGN.md", async () =
   };
 
   assert.deepEqual(
-    await currentClaims(),
+    (await inventory).layers,
     existing,
     "Prefer a shared overlay. Review new global layers and remove retired claims under DESIGN.md.",
   );

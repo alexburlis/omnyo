@@ -1,10 +1,5 @@
 import { createRoot } from "react-dom/client";
-import { useEffect, useRef, useState } from "react";
-import {
-  HoverCard,
-  HoverCardContent,
-  HoverCardTrigger,
-} from "@omnyo/shared-ui/hover-card";
+import { useRef, useState } from "react";
 import {
   Tooltip,
   TooltipContent,
@@ -12,10 +7,6 @@ import {
   TooltipTrigger,
 } from "@omnyo/shared-ui/tooltip";
 import { ResponsiveDrawerShell } from "@omnyo/shared-ui/responsive-overlay";
-import { InlineRenameEditor } from "@omnyo/shared-ui/inline-rename-editor";
-import { useRenameController } from "@omnyo/shared-ui/inline-rename";
-import { ComposerPopupHost } from "../src/components/promptbox/ComposerPopupHost";
-import { TimelineSelectionMenu } from "../src/components/thread/timeline/TimelineSelectionMenu";
 import { BlockingOverlay } from "../src/components/layout/BlockingOverlay";
 import { observeNativeViewOcclusion } from "../src/components/secondary-panel/useIsBrowserViewOccluded";
 import {
@@ -30,395 +21,43 @@ import {
   ContextMenuTrigger,
 } from "@omnyo/shared-ui/context-menu";
 import { CompactSecondaryPanelShelf } from "../src/components/secondary-panel/CompactSecondaryPanelShelf";
-import { installPluginRuntime } from "../src/lib/plugin-frontend";
-import { ToolbarCardView } from "../../../standalone-plugins/glance/components/companion";
-import { ProjectActionsBarView } from "../../../standalone-plugins/project-actions/bar-view";
-import "../../../standalone-plugins/project-actions/app.css";
 import { CanvasFullScreen } from "../../../standalone-plugins/canvas/components/fullscreen";
 import "../../../standalone-plugins/canvas/app.css";
 
-const nextFrame = () =>
-  new Promise((resolve) => requestAnimationFrame(() => resolve()));
+import {
+  assertReachable,
+  escapeAndRestore,
+  nextFrame,
+  settle,
+} from "./overlay-interactions.mjs";
+import * as fixtures from "./overlay-fixtures.jsx";
+import {
+  observeOverlay,
+  overlayRegistry,
+  requireSiteHits,
+} from "./overlay-registry.mjs";
 
-function ProjectHeader({ failed, onRetry, peer }) {
-  const [open, setOpen] = useState(false);
-  const [showError, setShowError] = useState(false);
-  useEffect(() => {
-    if (failed) setShowError(true);
-  }, [failed]);
-
-  const action = {
-    id: "launch",
-    label: "Launch Mac",
-    kind: "command",
-    argv: [],
-  };
-
-  const headline = "Action-item editing is ready";
-
-  const run = failed
-    ? {
-        id: action.id,
-        status: "failed",
-        detail: "Build failed. Check project settings.",
-      }
-    : {
-        id: action.id,
-        status: "running",
-        startedAt: 7000,
-        activity: {
-          text: "Launching example",
-          progress: { current: 4, total: 4 },
-        },
-      };
-
-  return (
-    <div
-      style={{
-        position: "fixed",
-        display: "flex",
-        left: 28,
-        top: 10,
-        width: peer ? 300 : 168,
-        height: 28,
-        overflow: "clip",
-        transform: "translateZ(0)",
-      }}
-    >
-      <TooltipProvider delayDuration={0}>
-        <ProjectActionsBarView
-          compact={false}
-          now={10000}
-          snapshot={{ revision: 1, states: [], actions: [action], runs: [run] }}
-          starting={new Map()}
-          actionErrors={new Map()}
-          dismissedRunFailures={new Map()}
-          flashing={new Set()}
-          openErrorActionId={showError ? action.id : null}
-          onOpenError={() => setShowError(true)}
-          onCloseError={() => setShowError(false)}
-          onExecute={onRetry}
-        />
-        {peer && (
-          <ToolbarCardView
-            threadId="fixture"
-            open={open}
-            setOpen={setOpen}
-            card={{
-              kind: "card",
-              line: headline,
-              readiness: "absent",
-              work: null,
-              stale: false,
-              view: {
-                card: {
-                  status: "done",
-                  phase: "done",
-                  goal: "Make action-item editing work",
-                  headline,
-                },
-                proofs: [],
-              },
-              presentation: {
-                status: "done",
-                headline,
-                blocker: null,
-                next: null,
-                lastReported: null,
-              },
-            }}
-            source={{ current: true, loading: false, diff: null, error: null }}
-            loop={{ loop: null, refresh: async () => {} }}
-            seenError={false}
-          />
-        )}
-      </TooltipProvider>
-    </div>
-  );
-}
-
-async function checkHeaderInteraction() {
-  installPluginRuntime();
-  const node = document.body.appendChild(document.createElement("div"));
-  const root = createRoot(node);
-  let retried = false;
-
-  const render = (failed) =>
-    root.render(
-      <ProjectHeader
-        peer
-        failed={failed}
-        onRetry={() => {
-          retried = true;
-        }}
-      />,
-    );
-
-  const status = () => document.querySelector(".pa-status");
-  const failure = () => document.querySelector(".pa-error-popover");
-  const card = () => document.querySelector("[data-glance-companion=popover]");
-
-  try {
-    render(false);
-    await settle();
-    node.querySelector(".pa-running").dispatchEvent(
-      new PointerEvent("pointermove", {
-        bubbles: true,
-        pointerType: "mouse",
-      }),
-    );
-
-    for (let i = 0; i < 80 && !status(); i++) await nextFrame();
-    await settle();
-
-    if (!status()?.textContent.includes("Step 4 of 4"))
-      throw new Error("Missing progress hint");
-    const trigger = node.querySelector("[data-glance-companion=toolbar]");
-    assertReachable(trigger);
-    trigger.click();
-    await settle();
-
-    if (!card()?.textContent.includes("4 of 4"))
-      throw new Error("Missing completed Glance card");
-
-    if (status()) throw new Error("Project Actions hint covered Glance");
-
-    const close = card().querySelector('[aria-label="Close chat card"]');
-    assertReachable(close);
-    close.focus();
-    render(true);
-    await settle();
-
-    if (failure() || !card() || document.activeElement !== close)
-      throw new Error("A late failure displaced the active Glance card");
-    const glance = window.inspectGeometry(card());
-    assertReachable(close);
-    close.click();
-    const dismissed = () => !card() && document.activeElement === trigger;
-
-    for (let i = 0; i < 80 && !dismissed(); i++) await nextFrame();
-    await settle();
-
-    if (card())
-      throw new Error(
-        "Glance remained mounted after Close, state " + card().dataset.state,
-      );
-
-    if (!trigger.isConnected || document.activeElement !== trigger)
-      throw new Error(
-        "Glance did not restore focus, opener connected " +
-          trigger.isConnected +
-          ", focused " +
-          document.activeElement?.localName +
-          " " +
-          document.activeElement?.getAttribute("aria-label"),
-      );
-    const failed = node.querySelector(".pa-failed .pa-button");
-    assertReachable(failed);
-    failed.click();
-    await settle();
-
-    if (!failure() || node.contains(failure()) || status())
-      throw new Error("Missing portaled failure");
-    const error = window.inspectGeometry(failure());
-    const retry = failure().querySelector(".pa-error-retry");
-    assertReachable(retry);
-    retry.click();
-
-    if (!retried) throw new Error("Retry was not activated");
-
-    return { glance, error };
-  } finally {
-    root.unmount();
-    node.remove();
-  }
-}
-
-function Surface({ name, activate }) {
-  const composerRef = useRef(null);
-  const popupRef = useRef(null);
-  const controller = useRenameController();
-  const [dismissed, setDismissed] = useState(false);
-
-  const strip = {
-    position: "fixed",
-    right: 12,
-    bottom: 8,
-    width: 144,
-    height: 32,
-    overflow: "clip",
-    transform: "translateZ(0)",
-  };
-
-  if (name === "header") return <ProjectHeader />;
-
-  if (name === "rename") {
-    return (
-      <div style={strip}>
-        <InlineRenameEditor
-          controller={controller}
-          session={{
-            kind: "thread",
-            id: "fixture",
-            label: "Rename",
-            draft: "",
-            name: "Old",
-            error: "Name cannot be empty. Enter a name to continue.",
-          }}
-        />
-      </div>
-    );
-  }
-
-  if (name === "hover") {
-    return (
-      <div style={strip}>
-        <HoverCard open>
-          <HoverCardTrigger asChild>
-            <button type="button">Preview</button>
-          </HoverCardTrigger>
-          <HoverCardContent>
-            Image preview at the composer boundary
-          </HoverCardContent>
-        </HoverCard>
-      </div>
-    );
-  }
-
-  const pane = {
-    position: "fixed",
-    left: 16,
-    top: 16,
-    bottom: 24,
-    width: 288,
-    overflow: "clip",
-  };
-
-  if (name === "selection") {
-    return (
-      <div data-thread-window="" style={pane}>
-        <TimelineSelectionMenu
-          selection={
-            dismissed
-              ? null
-              : {
-                  text: "Selected",
-                  rect: new DOMRect(20, 72, 100, 20),
-                  sourceSeqEnd: 12,
-                }
-          }
-          onAddToChat={() => {}}
-          onDraftNote={() => {}}
-          onDismiss={() => setDismissed(true)}
-          pluginActions={Array.from({ length: 10 }, (_, index) => ({
-            key: String(index),
-            label:
-              "ActionWithAnUnbrokenLabelLongerThanTheAvailableWidth" + index,
-            icon: null,
-            pluginId: null,
-            onSelect: () => activate(index),
-          }))}
-        />
-      </div>
-    );
-  }
-
-  return (
-    <div data-thread-window="" style={pane}>
-      <div style={{ position: "absolute", inset: 12, overflow: "hidden" }}>
-        <form
-          ref={composerRef}
-          style={{
-            position: "absolute",
-            left: 4,
-            right: 4,
-            [name === "top" ? "bottom" : "top"]: 4,
-            height: 48,
-          }}
-        >
-          Composer
-          <ComposerPopupHost
-            composerRef={composerRef}
-            popupRef={popupRef}
-            open
-            interactive={false}
-            placement={name}
-            onClose={() => {}}
-            label="Suggestions"
-            reportLayout={null}
-            popupKey={null}
-          >
-            <div
-              style={{
-                overflowY: "auto",
-                maxHeight: "var(--promptbox-typeahead-max-height)",
-              }}
-            >
-              {Array.from({ length: 10 }, (_, index) => (
-                <button
-                  key={index}
-                  type="button"
-                  style={{ display: "block", height: 36 }}
-                  onClick={() => activate(index)}
-                >
-                  Suggestion {index}
-                </button>
-              ))}
-            </div>
-          </ComposerPopupHost>
-        </form>
-      </div>
-    </div>
-  );
-}
-
-async function settle() {
-  await nextFrame();
-  await nextFrame();
-  await Promise.all(
-    document
-      .getAnimations()
-      .filter((a) => a.effect?.getTiming().iterations !== Infinity)
-      .map((a) => a.finished.catch(() => undefined)),
-  );
-  await nextFrame();
-}
-
-function assertReachable(button) {
-  const rect = button.getBoundingClientRect();
-
-  if (
-    !rect.width ||
-    !button.contains(
-      document.elementFromPoint(
-        rect.x + rect.width / 2,
-        rect.y + rect.height / 2,
-      ),
-    )
-  )
-    throw new Error(
-      "Unreachable action " + button.id + " " + JSON.stringify(rect),
-    );
-}
-
-async function measureSurface(name) {
+async function measureSurface(entry, placement) {
   const node = document.body.appendChild(document.createElement("div"));
   const root = createRoot(node);
   let selected = null;
 
+  const Fixture = fixtures[entry.id];
+
   try {
     root.render(
-      <Surface
-        name={name}
+      <Fixture
+        placement={placement}
         activate={(index) => {
           selected = index;
         }}
       />,
     );
+    await settle();
+    const opener = entry.trigger && node.querySelector(entry.trigger);
 
-    if (name === "header") {
-      await settle();
-      node.querySelector(".pa-running").dispatchEvent(
+    if (entry.hover) {
+      node.querySelector(entry.hover).dispatchEvent(
         new PointerEvent("pointermove", {
           bubbles: true,
           pointerType: "mouse",
@@ -426,25 +65,46 @@ async function measureSurface(name) {
       );
     }
 
-    const selector = "[data-omnyo-portaled-overlay]";
+    if (entry.trigger) {
+      assertReachable(opener);
+      opener.focus();
 
-    for (let i = 0; i < 80 && !document.querySelector(selector); i++)
-      await nextFrame();
+      const press = new KeyboardEvent("keydown", {
+        key: "Enter",
+        code: "Enter",
+        bubbles: true,
+        cancelable: true,
+      });
+
+      if (opener.dispatchEvent(press)) opener.click();
+    }
+
+    const match = () => document.querySelector(entry.selector);
+
+    for (let i = 0; i < 80 && !match(); i++) await nextFrame();
     await settle();
-    const surface = document.querySelector(selector);
+    const element = match();
+
+    const surface = element?.closest(
+      "[data-omnyo-portaled-overlay],dialog[open],[popover]:popover-open,[aria-modal=true]",
+    );
 
     if (
       !surface ||
-      node.contains(surface) ||
-      !surface.checkVisibility({ visibilityProperty: true })
+      (node.contains(surface) && !surface.matches(":modal,:popover-open")) ||
+      !element.checkVisibility({
+        visibilityProperty: true,
+        opacityProperty: true,
+      }) ||
+      !surface.textContent.includes(entry.text) ||
+      surface.closest("[inert],[hidden],[data-state=closed]")
     )
-      throw new Error("Missing visible portal for " + name);
+      throw new Error(
+        "Missing visible overlay " + entry.id + " " + entry.selector,
+      );
 
-    if (name === "header" && !surface.textContent.includes("Step 4 of 4"))
-      throw new Error("Missing progress description");
-
-    if (["top", "bottom"].includes(name) && surface.dataset.side !== name)
-      throw new Error("Incorrect composer placement " + surface.dataset.side);
+    if (placement && surface.dataset.side !== placement)
+      throw new Error("Incorrect placement " + surface.dataset.side);
     const pane = node.querySelector("[data-thread-window]");
 
     if (pane) {
@@ -461,33 +121,50 @@ async function measureSurface(name) {
         rect.bottom > area.bottom + 1
       )
         throw new Error(
-          name + " escaped its pane " + JSON.stringify({ rect, area }),
+          entry.id + " escaped its pane " + JSON.stringify({ rect, area }),
         );
     }
 
-    const results = window.inspectGeometry();
+    const results = window.inspectGeometry(document.body, null);
+    const target = window.inspectGeometry(surface);
 
-    if (pane) {
-      const buttons = Array.from(surface.querySelectorAll("button"));
+    if (
+      target.issues.length ||
+      !target.panels ||
+      !target.texts ||
+      target.actions < (entry.minActions ?? 0)
+    )
+      throw new Error(
+        "Missing geometry on " + entry.id + " " + JSON.stringify(target),
+      );
 
-      for (const button of buttons) {
+    const controls = Array.from(
+      surface.querySelectorAll(
+        'button:not(:disabled),[role="menuitem"]:not([aria-disabled="true"]),a[href]',
+      ),
+    );
+
+    if (entry.activateLast || target.scrollable) {
+      for (const button of controls) {
         button.scrollIntoView({ block: "nearest", behavior: "instant" });
         await nextFrame();
 
         if (!surface.isConnected || surface.dataset.state === "closed")
-          throw new Error(name + " dismissed while scrolling");
+          throw new Error(entry.id + " dismissed while scrolling");
         assertReachable(button);
         const sample = window.inspectGeometry(surface);
 
         if (sample.issues.length)
           throw new Error(
-            name + " after scroll " + JSON.stringify(sample.issues),
+            entry.id + " after scroll " + JSON.stringify(sample.issues),
           );
       }
+    }
 
-      const last = buttons.at(-1);
+    if (entry.activateLast) {
+      const last = controls.at(-1);
 
-      if (name === "selection") {
+      if (entry.activateLast === "touch") {
         for (const type of ["pointerdown", "pointerup"])
           last.dispatchEvent(
             new PointerEvent(type, { bubbles: true, pointerType: "touch" }),
@@ -495,21 +172,42 @@ async function measureSurface(name) {
         await settle();
 
         if (surface.isConnected && surface.dataset.state !== "closed")
-          throw new Error("Selection menu did not dismiss");
+          throw new Error(entry.id + " did not dismiss");
       } else last.click();
 
-      if (selected !== 9)
-        throw new Error(name + " did not activate last command");
-    } else if (
-      name === "rename" &&
-      document.activeElement?.getAttribute("aria-label") !== "Rename"
-    )
-      throw new Error("Rename error stole editor focus");
+      if (selected !== entry.minActions - 1)
+        throw new Error(entry.id + " did not activate last command");
+    }
 
-    return results;
+    if (entry.focus && !document.activeElement?.matches(entry.focus))
+      throw new Error("Lost focus " + entry.id);
+
+    if (opener) await escapeAndRestore(element, opener);
+
+    return [results];
   } finally {
     root.unmount();
     node.remove();
+  }
+}
+
+async function runOverlay({ id, placement }) {
+  const entry = overlayRegistry.find((item) => item.id === id);
+  globalThis.__overlayHits = new Set();
+  window.__overlayObserve = observeOverlay(entry, globalThis.__overlayHits);
+
+  try {
+    const samples =
+      entry.kind === "surface"
+        ? await measureSurface(entry, placement)
+        : await fixtures[id]();
+
+    requireSiteHits(entry, globalThis.__overlayHits);
+
+    return samples;
+  } finally {
+    delete globalThis.__overlayHits;
+    delete window.__overlayObserve;
   }
 }
 
@@ -678,7 +376,7 @@ export function start() {
     movable.remove();
   };
 
-  window.checkHeaderInteraction = checkHeaderInteraction;
+  window.runOverlay = runOverlay;
   window.observeShelf = async () => {
     await settle();
     const slot = document.querySelector("#browser-slot");
@@ -701,7 +399,6 @@ export function start() {
     );
   };
 
-  window.measureSurface = measureSurface;
   window.openTestMenu = () => {
     window.menuActivated = false;
     document.querySelector("#test-menu").dispatchEvent(
@@ -824,71 +521,5 @@ export function start() {
     portal.remove();
 
     return negative;
-  };
-
-  window.checkCanvas = async () => {
-    const opener = document.querySelector("#open-canvas");
-    opener.focus();
-    opener.click();
-
-    for (let i = 0; i < 80 && !document.querySelector("#share-item"); i++)
-      await nextFrame();
-    await settle();
-    const trigger = document.querySelector("#share-item");
-    assertReachable(trigger);
-    const parent = window.inspectGeometry();
-    trigger.focus();
-    trigger.click();
-
-    for (let i = 0; i < 80 && !document.querySelector("#share-target"); i++)
-      await nextFrame();
-    const button = document.querySelector("#share-target");
-    await settle();
-    assertReachable(button);
-
-    // INVARIANT: A modal drawer deliberately covers its parent until dismissal.
-    const active =
-      button.closest("[data-persistent-drawer-content]") ?? document.body;
-
-    const samples = Array.from({ length: 21 }, () =>
-      window.inspectGeometry(active),
-    );
-
-    const times = samples.map((sample) => sample.ms).sort((a, b) => a - b);
-
-    const escape = async (target, restore) => {
-      target.dispatchEvent(
-        new KeyboardEvent("keydown", {
-          key: "Escape",
-          code: "Escape",
-          cancelable: true,
-          bubbles: true,
-        }),
-      );
-
-      const dismissed = () =>
-        (!target.isConnected || target.closest("[inert]")) &&
-        document.activeElement === restore;
-
-      for (let i = 0; i < 80 && !dismissed(); i++) await nextFrame();
-      await settle();
-
-      if (!dismissed())
-        throw new Error(
-          "Escape failed to dismiss and restore focus to " + restore.id,
-        );
-    };
-
-    await escape(button, trigger);
-    assertReachable(trigger);
-    await escape(trigger, opener);
-    assertReachable(opener);
-
-    return {
-      parent,
-      fixed: samples[0],
-      medianMs: times[10],
-      p95Ms: times[19],
-    };
   };
 }

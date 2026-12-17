@@ -360,6 +360,32 @@ interactive surface must also own hit testing, focus and dismissal.
   entries. For a new low-level use, document the owner, why a shared primitive
   is insufficient, collision handling and a focused regression check in the
   change. The inventory includes legacy risks and non-overlay mounts.
+- **Register each new overlay.** Run `pnpm run check:overlays` to see the
+  missing source keys. Each key identifies the file, enclosing owner, overlay
+  API and occurrence. Add those keys to `sites` in the
+  [shared registry](apps/app/tests/overlay-registry.mjs). Use the same
+  `id` as the exported fixture function. Extend an existing fixture only
+  if it exercises every assigned site on each run.
+  - For a single surface, follow `Picker` in the
+    [renderer fixtures](apps/app/tests/overlay-fixtures.jsx). Mount the real
+    component. Give the registry its trigger, a specific selector, expected
+    text and action count. The runner opens it, measures short, narrow and
+    zoomed windows and checks Escape and focus return for trigger cases.
+  - For nested or competing overlays, use an async `flow` like
+    `HeaderInteraction`. Return geometry samples of the active surfaces.
+    For window or view ordering, add an async `native` case in the
+    [Electron fixtures](apps/desktop/test/overlay-native-fixtures.mjs).
+  - The [legacy inventory](scripts/overlay-legacy.txt) lists pre-existing
+    sites still awaiting coverage. Delete entries when retiring or covering
+    them. If a sibling shares the same owner and API, cover the whole group
+    so an insertion cannot transfer an exemption. Review the deletion-only
+    diff before updating the snapshot checksum in the static test.
+  - Discovery recognizes shared UI and Radix primitives, portals, browser
+    top-layer elements, overlay markers, plugin slots, positioned layers
+    and Electron constructors. For a new pattern, add a failing example in
+    [discovery tests](scripts/overlay-discovery.test.mjs), extend the
+    [scanner](scripts/lib/overlay-layers.mjs) and verify that the fixture
+    records the site. A host outside Electron needs its own driver.
 - **Verify behavior.** Exercise the actual trigger in a clipped container,
   near both edges, in a short window and at compact width. Check bounds,
   scrolling to the last action, the pointer target, keyboard focus and
@@ -369,9 +395,10 @@ interactive surface must also own hit testing, focus and dismissal.
 - **Check the rendered window.** Root `pnpm lint` and `pnpm test:scripts`
   both run `pnpm run check:overlays:native` automatically. This check uses
   a hidden Electron window and a disposable profile. On headless Linux,
-  wrap the command with `xvfb-run -a`. Add
-  scenarios to [the renderer fixtures](apps/app/tests/overlay-smoke.jsx)
-  and assert native ownership in [the Electron test](apps/desktop/test/overlay-native.mjs).
+  wrap the command with `xvfb-run -a`. The [test build](apps/desktop/test/overlay-trace.mjs)
+  traces registered expressions per run. It marks renderer content so the
+  geometry check can identify which component actually appeared. A missing
+  site fails the case even when another overlay fits the screen.
   The [geometry check](apps/desktop/test/overlay-geometry.mjs) measures text
   lines, clip bounds and overlay hit targets after layout. It samples centers
   and edges, including opaque solid covers that ignore pointer input. Horizontal

@@ -3,7 +3,12 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { app, BrowserWindow, ipcMain, session } from "electron";
 import { createDesktopBrowserViewManager } from "../src/desktop-browser-view";
-import { createDesktopDialogWindow } from "../src/desktop-dialog-window";
+import * as nativeFixtures from "./overlay-native-fixtures.mjs";
+import {
+  overlayRegistry,
+  overlayRuns,
+  requireSiteHits,
+} from "../../app/tests/overlay-registry.mjs";
 import { createDesktopFindViewManager } from "../src/desktop-find-view";
 import {
   OMNYO_DESKTOP_GET_WINDOW_STATE_CHANNEL,
@@ -125,207 +130,42 @@ async function run() {
     console.log("App route", JSON.stringify(page));
     assert.deepEqual(page.issues, []);
 
-    find.open(host, { topOffset: 48 });
-    const findView = host.contentView.children.at(-1);
-    browser.attach({
-      hostWindow: host,
-      request: {
-        tabId: "test",
-        threadId: "fixture",
-        visible: false,
-        url: "",
-        bounds: { x: 400, y: 0, width: 520, height: 350 },
-      },
-    });
-    browser.setVisibleWithoutFocus({
-      hostWindow: host,
-      request: { tabId: "test", visible: true },
-    });
-    const webView = host.contentView.children.at(-2);
-    assert.equal(host.contentView.children.at(-1), findView);
-    assert.ok(
-      webView &&
-        webView !== findView &&
-        webView.getVisible() &&
-        findView.getVisible(),
-    );
-    assert.ok(findView.getBounds().x >= webView.getBounds().x);
     await evaluate(
       'import(location.origin + "/tests/overlay-smoke.jsx").then(m => m.start())',
     );
 
-    for (const zoom of [1, 1.25]) {
-      wc.setZoomFactor(zoom);
-      await until(
-        () => evaluate(`innerWidth === ${920 / zoom}`),
-        "zoom viewport",
+    for (const entry of overlayRegistry.filter(
+      (item) => item.kind === "native",
+    )) {
+      globalThis.__overlayHits = new Set();
+      await evaluate("globalThis.__overlayHits = new Set(); void 0");
+      await nativeFixtures[entry.id]({
+        browser,
+        find,
+        host,
+        wc,
+        evaluate,
+        until,
+      });
+
+      const rendererHits = await evaluate(
+        "Array.from(globalThis.__overlayHits)",
       );
-      // INVARIANT: This strip touches Find only after its native bounds are converted at 125%.
-      await evaluate("window.positionOverlay('zoom-edge')");
-      await until(
-        () => !webView.getVisible() && findView.getVisible() === (zoom === 1),
-        "zoom-only Find update",
+
+      requireSiteHits(
+        entry,
+        new Set([...globalThis.__overlayHits, ...rendererHits]),
       );
-      await evaluate("window.positionOverlay('away')");
-      await until(
-        () => webView.getVisible() && findView.getVisible(),
-        "uncovered views",
-      );
-      await evaluate("window.positionOverlay('browser')");
-      await until(
-        () => !webView.getVisible() && findView.getVisible(),
-        "browser-only overlap",
-      );
-      await evaluate("window.positionOverlay('both')");
-      await until(
-        () => !webView.getVisible() && !findView.getVisible(),
-        "Find overlap",
-      );
-      await evaluate("window.positionOverlay('away')");
-      await until(
-        () => webView.getVisible() && findView.getVisible(),
-        "restored views",
-      );
-      await evaluate("window.positionOverlay('passive')");
-      await until(
-        () =>
-          evaluate('!!document.querySelector("[data-omnyo-native-overlap]")'),
-        "suppressed attachment preview",
-      );
-      assert.ok(webView.getVisible() && findView.getVisible());
-      await evaluate("window.positionOverlay('both')");
-      await until(
-        () => !webView.getVisible() && !findView.getVisible(),
-        "pinned preview",
-      );
-      await evaluate("window.positionOverlay('away')");
-      await until(
-        () => webView.getVisible() && findView.getVisible(),
-        "unpinned preview",
-      );
-      await evaluate("window.positionOverlay('modal')");
-      await until(
-        () => !webView.getVisible() && !findView.getVisible(),
-        "disjoint shortcut modal",
-      );
-      await evaluate("window.positionOverlay('away')");
-      await until(
-        () => webView.getVisible() && findView.getVisible(),
-        "dismissed shortcut modal",
-      );
-      await evaluate("window.showHint(true)");
-      await until(
-        () =>
-          evaluate(`Array.from(document.querySelectorAll("[data-omnyo-native-overlap]")).some(
-        (el) => el.querySelector('[role="tooltip"]') && getComputedStyle(el).visibility === "hidden"
-      )`),
-        "suppressed tooltip",
-      );
-      assert.ok(webView.getVisible() && findView.getVisible());
-      await evaluate("window.showHint(false)");
-      await until(
-        () =>
-          evaluate('!document.querySelector("[data-omnyo-native-overlap]")'),
-        "hint cleanup",
-      );
-      await evaluate("window.openTestMenu()");
-      await until(
-        () => !webView.getVisible() && !findView.getVisible(),
-        "context menu over native views",
-      );
-      assert.equal(await evaluate("window.selectTestItem()"), true);
-      await until(
-        () => webView.getVisible() && findView.getVisible(),
-        "menu dismissal",
-      );
-      assert.equal(host.contentView.children.at(-1), findView);
-      console.log("Native visibility and child order passed", zoom);
+      delete globalThis.__overlayHits;
+      await evaluate("delete globalThis.__overlayHits");
+      console.log("Native fixture", entry.id, entry.sites.length, "sites");
     }
 
-    await evaluate("window.showBlocker(true)");
-    await until(
-      () => !webView.getVisible() && !findView.getVisible(),
-      "nested application blocker",
-    );
-    await until(
-      () => evaluate('document.activeElement?.matches("[data-test-blocker]")'),
-      "modal focus",
-    );
-    await evaluate("window.showBlocker(false)");
-    await until(
-      () => webView.getVisible() && findView.getVisible(),
-      "dismissed blocker",
-    );
+    const runs = overlayRuns();
 
-    await evaluate("window.showDrawer(true)");
-    await until(
-      () =>
-        !webView.getVisible() &&
-        !findView.getVisible() &&
-        evaluate('!!document.querySelector("#drawer-close")'),
-      "open drawer",
-    );
-    await evaluate('document.querySelector("#drawer-close").click()');
-    await until(
-      () =>
-        webView.getVisible() &&
-        findView.getVisible() &&
-        evaluate(
-          '!!document.querySelector("[data-persistent-drawer-backdrop][data-state=closed]")',
-        ),
-      "native views after retained drawer dismissal",
-    );
-    await evaluate("window.showDrawer(null)");
-    console.log("Closed retained drawer released native views");
-
-    const modal = createDesktopDialogWindow({
-      parentWindow: host,
-      preloadPath: join(__dirname, "find.cjs"),
-      title: "Test",
-      width: 320,
-    });
-
-    try {
-      assert.equal(modal.getParentWindow(), host);
-      assert.ok(host.getChildWindows().includes(modal));
-      assert.ok(modal.isModal());
-      assert.equal(modal.isVisible(), false);
-    } finally {
-      modal.destroy();
-    }
-
-    assert.equal(host.getChildWindows().length, 0);
-    console.log("Native modal parentage and cleanup passed");
-    find.close(host);
-    wc.setZoomFactor(1);
-    host.setContentSize(600, 480);
-    await until(
-      () => evaluate("innerWidth === 600"),
-      "compact browser viewport",
-    );
-    browser.setBounds({
-      hostWindow: host,
-      request: {
-        tabId: "test",
-        bounds: { x: 0, y: 48, width: 600, height: 432 },
-      },
-    });
-    await evaluate("window.showShelf(true)");
-    await until(() => !webView.getVisible(), "shelf above unrelated browser");
-    await evaluate("window.observeShelf()");
-    await until(() => webView.getVisible(), "shelf's own browser");
-    await evaluate("window.positionOverlay('browser')");
-    await until(() => !webView.getVisible(), "overlay above shelf browser");
-    await evaluate("window.showShelf(false)");
-    console.log("Compact browser owner and peer passed");
-    browser.detach({ hostWindow: host, tabId: "test" });
-    await evaluate("window.prepareSurfaces()");
-
-    for (const [width, height, zoom] of [
-      [780, 280, 1],
-      [390, 380, 1],
-      [920, 480, 1.25],
-    ]) {
+    for (const run of runs) {
+      const entry = overlayRegistry.find((item) => item.id === run.id);
+      const [width, height, zoom] = run.viewport;
       host.setContentSize(width, height);
       wc.setZoomFactor(zoom);
       await until(
@@ -335,55 +175,36 @@ async function run() {
           ),
         "renderer viewport",
       );
+      console.log("Checking", run.id, width, height, zoom, run.placement);
 
-      for (const name of [
-        "header",
-        "hover",
-        "rename",
-        "selection",
-        "top",
-        "bottom",
-      ]) {
-        const sample = await evaluate(`window.measureSurface("${name}")`);
-        console.log(
-          "Surface",
-          width,
-          height,
-          zoom,
-          name,
-          JSON.stringify(sample),
+      const samples = await evaluate(
+        "window.runOverlay(" + JSON.stringify(run) + ")",
+      );
+
+      console.log("Measured", JSON.stringify(samples));
+      assert.ok(
+        Array.isArray(samples) && samples.length > 0,
+        run.id + " produced no geometry",
+      );
+
+      for (const sample of samples) {
+        assert.deepEqual(sample.issues, []);
+        assert.ok(
+          sample.panels &&
+            sample.texts &&
+            sample.actions >= (entry.minActions ?? 0),
+          run.id + " incomplete sample",
         );
-        assert.deepEqual(sample.issues, []);
-        assert.ok(sample.panels && sample.texts);
-
-        if (["selection", "top", "bottom"].includes(name))
-          assert.ok(sample.actions >= 10);
       }
     }
 
-    wc.setZoomFactor(1);
-
-    for (const [width, height] of [
-      [780, 280],
-      [920, 480],
-    ]) {
-      host.setContentSize(width, height);
-      await until(
-        () => evaluate(`innerWidth === ${width} && innerHeight === ${height}`),
-        "header viewport",
-      );
-
-      const { glance, error } = await evaluate(
-        "window.checkHeaderInteraction()",
-      );
-
-      for (const sample of [glance, error]) {
-        assert.ok(sample.texts && sample.panels && sample.actions);
-        assert.deepEqual(sample.issues, []);
-      }
-
-      console.log("Glance and late Project Actions failure passed", width);
-    }
+    console.log(
+      "Overlay registry",
+      overlayRegistry.length,
+      "fixtures",
+      runs.length,
+      "renderer runs",
+    );
 
     const negative = await evaluate("window.checkDefects()");
     console.log("Detected defects", negative);
@@ -395,20 +216,6 @@ async function run() {
       "covered-control",
     ])
       assert.ok(negative.includes(kind));
-
-    wc.setZoomFactor(1);
-
-    for (const width of [920, 390]) {
-      host.setContentSize(width, 480);
-      await until(() => evaluate(`innerWidth === ${width}`), "Canvas viewport");
-      const results = await evaluate("window.checkCanvas()");
-      console.log("Canvas", width, JSON.stringify(results));
-      assert.deepEqual(results.parent.issues, []);
-      assert.deepEqual(results.fixed.issues, []);
-      assert.ok(
-        results.fixed.panels && results.fixed.texts && results.fixed.actions,
-      );
-    }
 
     assert.equal(host.isVisible(), false);
   } finally {

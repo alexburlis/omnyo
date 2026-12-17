@@ -5,6 +5,12 @@ repository-wide Oxlint (`oxlint --config .oxlintrc.json .`) and per-package
 `turbo run lint` checks. Use `xvfb-run -a pnpm lint` on headless Linux.
 Before landing repository-wide changes, also run `pnpm format:check` from the root.
 
+The static overlay check compares production sites with the
+[fixture registry](../apps/app/tests/overlay-registry.mjs). New overlays
+need a fixture. The guard rejects duplicate, stale and missing registrations.
+The hidden Electron check runs those fixtures and verifies that they reach
+the registered sites. Both checks run in `pnpm test:scripts` as well.
+
 Before an authorized merge, run `pnpm check:merge <PR number>` with GitHub CLI
 read access and a clean checkout of the published PR head. The command checks
 that the PR is open, ready and includes the current `main`, runs both overlay

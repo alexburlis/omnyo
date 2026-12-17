@@ -1,0 +1,592 @@
+apps/app/.ladle/story-dialog-stage.tsx#DialogStage Dialog
+apps/app/src/components/AppToasterView.tsx#AppToasterView Toaster
+apps/app/src/components/LocalAuthUnlockOverlay.tsx#LocalAuthUnlockOverlay DialogContent
+apps/app/src/components/app-update/AppUpdateHost.tsx#AppUpdateRestartingOverlay BlockingOverlay
+apps/app/src/components/app-update/AppUpdateHost.tsx#AppUpdateResultDialog DialogContent
+apps/app/src/components/app-update/UpdateOmnyoNowDialog.tsx#UpdateOmnyoNowDialog DialogContent
+apps/app/src/components/commands/AppCommandShortcutOverlay.tsx#AppCommandShortcutOverlay createPortal
+apps/app/src/components/commands/AppCommandShortcutOverlay.tsx#ShortcutBadges positioned layer
+apps/app/src/components/commands/AppCommandShortcutOverlay.tsx#ShortcutEditorPopover PopoverContent
+apps/app/src/components/commands/AppCommandShortcutOverlay.tsx#ShortcutSheet positioned layer
+apps/app/src/components/commands/AppCommandShortcutOverlay.tsx#ShortcutSheet positioned layer #2
+apps/app/src/components/commands/CommandPalette.tsx#CommandPalette DialogContent
+apps/app/src/components/commands/PaletteThreadViewMenu.tsx#PaletteThreadViewMenu DropdownMenuContent
+apps/app/src/components/commands/ThreadSearchPaletteMode.tsx#ThreadSearchPaletteStatus TooltipContent
+apps/app/src/components/dialogs/AddMachineDialog.tsx#AddMachineDialog DialogContent
+apps/app/src/components/dialogs/ProjectMachineSetupDialog.tsx#ProjectMachineSetupDialog DialogContent
+apps/app/src/components/dialogs/ProjectPathDialog.tsx#ProjectPathDialog DialogContent
+apps/app/src/components/dialogs/ProjectPathDialog.tsx#ProjectPathDialogContent DropdownMenuContent
+apps/app/src/components/dialogs/ProviderCliInstallLogDialog.tsx#ProviderCliInstallLogDialog DialogContent
+apps/app/src/components/dialogs/RemotePathBrowser.tsx#RemotePathBrowser TooltipContent
+apps/app/src/components/dialogs/ThreadArchiveDialog.tsx#ThreadArchiveDialog DialogContent
+apps/app/src/components/dialogs/ThreadGitActionDialog.tsx#ThreadGitActionDialog DialogContent
+apps/app/src/components/git-diff/GitDiffCardHeader.tsx#GitDiffCardHeader ContextMenuContent
+apps/app/src/components/layout/AppBreadcrumbs.tsx#AppBreadcrumbs ContextMenuContent
+apps/app/src/components/layout/AppBreadcrumbs.tsx#AppBreadcrumbs ContextMenuContent #2
+apps/app/src/components/layout/AppLayout.tsx#AppLayout PluginAppOverlays
+apps/app/src/components/layout/AppLayout.tsx#SidebarTriggerOverlay positioned layer
+apps/app/src/components/layout/AppShellFrame.tsx#AppShellFrame positioned layer
+apps/app/src/components/layout/DesktopZoomIndicator.tsx#DesktopZoomIndicator positioned layer
+apps/app/src/components/layout/PaneScopeChip.tsx#PaneScopeChip ContextMenuContent
+apps/app/src/components/layout/PluginPageFocusButton.tsx#PluginPageFocusButton TooltipContent
+apps/app/src/components/layout/WindowRightPanelToggle.tsx#WindowRightPanelToggle ContextMenuContent
+apps/app/src/components/layout/WindowTopRowControls.tsx#WindowTopRowControls TooltipContent
+apps/app/src/components/machines/MachineReconnectDialog.tsx#MachineReconnectDialog DialogContent
+apps/app/src/components/machines/MachineStatusDot.tsx#MachineStatusDot TooltipContent
+apps/app/src/components/machines/MoveServerDialog.tsx#MoveServerDialog DialogContent
+apps/app/src/components/machines/ServerMoveOverlayView.tsx#ServerMoveOverlayView BlockingOverlay
+apps/app/src/components/new-chat-launcher/NewChatLauncherOverlay.tsx#NewChatLauncherOverlay DialogContent
+apps/app/src/components/notifications/NotificationCenter.tsx#HeaderAction TooltipContent
+apps/app/src/components/notifications/NotificationCenter.tsx#NotificationCenter PopoverContent
+apps/app/src/components/notifications/NotificationCenter.tsx#NotificationRow ContextMenuContent
+apps/app/src/components/onboarding/OnboardingViews.tsx#AutomationsStep DropdownMenuContent
+apps/app/src/components/onboarding/OnboardingViews.tsx#BrowserStep DropdownMenuContent
+apps/app/src/components/pickers/BranchPicker.tsx#BranchPicker PopoverContent
+apps/app/src/components/pickers/EnvironmentPicker.tsx#EnvironmentPickerUI PopoverContent
+apps/app/src/components/pickers/MachinePicker.tsx#MachinePickerUI PopoverContent
+apps/app/src/components/pickers/ModelFavoritesBar.tsx#KeepSegment ContextMenuContent
+apps/app/src/components/pickers/ModelFavoritesBar.tsx#ReasonTooltip TooltipContent
+apps/app/src/components/pickers/ModelFavoritesBar.tsx#TrackChip ContextMenuContent
+apps/app/src/components/pickers/ModelFavoritesBar.tsx#TrackGroup ContextMenuContent
+apps/app/src/components/pickers/ModelFavoritesBar.tsx#TrackModelSegment ContextMenuContent
+apps/app/src/components/pickers/ModelFavoritesBar.tsx#TrackPickSegment ContextMenuContent
+apps/app/src/components/pickers/ModelPickerMatrix.tsx#ModelPickerMatrix ContextMenuContent
+apps/app/src/components/pickers/ModelReasoningPicker.tsx#ModelReasoningPicker.picker PopoverContent
+apps/app/src/components/pickers/ModelSpeedControl.tsx#ModelSpeedControl TooltipContent
+apps/app/src/components/pickers/ParentThreadPicker.tsx#ParentThreadPicker PopoverContent
+apps/app/src/components/pickers/ProjectSelector.tsx#ProjectSelector PopoverContent
+apps/app/src/components/pickers/ReuseEnvironmentPicker.tsx#ReuseEnvironmentPicker PopoverContent
+apps/app/src/components/pickers/SessionOptionsMenu.tsx#SessionOptionsMenu DropdownMenuContent
+apps/app/src/components/plugin/ExperimentalFileLink.tsx#ExperimentalFileLink ContextMenuContent
+apps/app/src/components/plugin/PluginAppOverlays.tsx#PluginAppOverlay AppOverlaySlot
+apps/app/src/components/plugin/PluginComposerActions.tsx#PluginComposerActionList PopoverContent
+apps/app/src/components/plugin/PluginComposerPopup.tsx#PluginComposerPopup ComposerPopupSlot
+apps/app/src/components/plugin/PluginPanelRightPanelHost.tsx#PluginPanelRightPanelHost.routedPage TooltipContent
+apps/app/src/components/plugin/PluginPanelRightPanelHost.tsx#PluginPanelRightPanelHost.routedPage createPortal
+apps/app/src/components/plugin/PluginResponsiveDrawerShell.tsx#PluginResponsiveDrawerShell ResponsiveDrawerShell
+apps/app/src/components/plugin/PluginSettings.tsx#SettingOptionPicker DropdownMenuContent
+apps/app/src/components/plugin/PluginSidebarEntry.tsx#SidebarEntryRow ContextMenuContent
+apps/app/src/components/plugin/PluginSidebarEntry.tsx#SidebarEntryRow TooltipContent
+apps/app/src/components/plugin/PluginSidebarFooterItems.tsx#PluginSidebarFooterItems ContextMenuContent
+apps/app/src/components/plugin/PluginSidebarFooterItems.tsx#PluginSidebarFooterItems DropdownMenuContent
+apps/app/src/components/plugin/management/AddPluginDialog.tsx#AddPluginDialog DialogContent
+apps/app/src/components/plugin/management/PluginBrowseControls.tsx#PluginBrowseCategoryFilter PopoverContent
+apps/app/src/components/plugin/management/PluginBrowseControls.tsx#PluginControlsMenu DropdownMenuContent
+apps/app/src/components/plugin/management/PluginCatalogInstallControl.tsx#PluginCatalogInstallControl TooltipContent
+apps/app/src/components/plugin/management/PluginCatalogInstallControl.tsx#PluginInstallJobControl TooltipContent
+apps/app/src/components/plugin/management/PluginRowSignal.tsx#PluginRowSignalView TooltipContent
+apps/app/src/components/plugin/management/PluginRowSignal.tsx#PluginRowSignalView TooltipContent #2
+apps/app/src/components/plugin/management/UpdatePluginDialog.tsx#UpdatePluginDialog DialogContent
+apps/app/src/components/project/ProjectActionsMenu.tsx#ProjectActionsMenu DropdownMenuContent
+apps/app/src/components/promptbox/AttachmentPreview.tsx#AttachmentPreview ContextMenuContent
+apps/app/src/components/promptbox/AttachmentPreview.tsx#AttachmentPreview ContextMenuContent #2
+apps/app/src/components/promptbox/CompactBeforeSendChip.tsx#CompactBeforeSendChip TooltipContent
+apps/app/src/components/promptbox/ComposerPopupHost.tsx#ComposerPopupHost ResponsiveDrawerShell
+apps/app/src/components/promptbox/ComposerRailExtras.tsx#OverflowingComposerRailExtras PopoverContent
+apps/app/src/components/promptbox/ComposerSendMenu.tsx#ComposerSendMenu ContextMenuContent
+apps/app/src/components/promptbox/ComposerSendMenu.tsx#ComposerSendMenu.desktopSendBar DropdownMenuContent
+apps/app/src/components/promptbox/ComposerSuggestion.tsx#SuggestionAction TooltipContent
+apps/app/src/components/promptbox/ComposerSuggestionCard.tsx#CardIconAction TooltipContent
+apps/app/src/components/promptbox/MicrophonePreferencesPopoverContent.tsx#MicrophonePreferencesPopoverContent PopoverContent
+apps/app/src/components/promptbox/PromptBoxActionsMenu.tsx#PromptBoxActionsMenu DropdownMenuContent
+apps/app/src/components/promptbox/PromptBoxInternal.tsx#PromptBoxInternal ComposerPopupHost
+apps/app/src/components/promptbox/PromptBoxInternal.tsx#PromptBoxInternal PluginComposerPopup
+apps/app/src/components/promptbox/PromptBoxInternal.tsx#PromptSubmitButton TooltipContent
+apps/app/src/components/promptbox/ThreadExecutionMachine.tsx#ThreadExecutionMachine PopoverContent
+apps/app/src/components/promptbox/VoiceInputButton.tsx#VoiceInputButton Popover
+apps/app/src/components/promptbox/VoiceInputButton.tsx#VoiceInputButton TooltipContent
+apps/app/src/components/promptbox/VoiceRecordingBar.tsx#VoiceRecordingBar TooltipContent
+apps/app/src/components/promptbox/VoiceRecordingBar.tsx#VoiceRecordingBar TooltipContent #2
+apps/app/src/components/promptbox/banner/QueuedMessageStartOnMenu.tsx#QueuedMessageStartOnMenu DropdownMenuContent
+apps/app/src/components/promptbox/banner/QueuedMessageStartOnMenu.tsx#QueuedMessageStartOnMenu TooltipContent
+apps/app/src/components/promptbox/banner/QueuedMessagesList.tsx#QueuedMessageRow ContextMenuContent
+apps/app/src/components/promptbox/banner/QueuedMessagesList.tsx#QueuedMessageRow TooltipContent
+apps/app/src/components/promptbox/banner/QueuedMessagesList.tsx#QueuedMessageRow TooltipContent #2
+apps/app/src/components/promptbox/banner/QueuedMessagesList.tsx#QueuedMessageRow TooltipContent #3
+apps/app/src/components/promptbox/banner/QueuedMessagesList.tsx#QueuedMessagesSurface TooltipContent
+apps/app/src/components/promptbox/banner/QueuedMessagesList.tsx#SortableGroupBoundaryHandle TooltipContent
+apps/app/src/components/promptbox/banner/ThreadBackgroundCommandsCard.tsx#BackgroundCommandsCard ContextMenuContent
+apps/app/src/components/promptbox/banner/ThreadBackgroundCommandsCard.tsx#BackgroundCommandsCard ContextMenuContent #2
+apps/app/src/components/promptbox/banner/ThreadGoalCard.tsx#ThreadGoalCard PopoverContent
+apps/app/src/components/promptbox/composer-terminal.tsx#ComposerTerminalToggleButton TooltipContent
+apps/app/src/components/promptbox/dock/NewChatDock.tsx#MachineMenu DropdownMenuContent
+apps/app/src/components/promptbox/dock/NewChatDock.tsx#NewChatDock createPortal
+apps/app/src/components/promptbox/dock/NewChatDock.tsx#ProjectDock ContextMenuContent
+apps/app/src/components/promptbox/dock/NewChatDock.tsx#WorkspaceMenu PopoverContent
+apps/app/src/components/promptbox/editor/PromptImageAnchorPill.tsx#PromptImageAnchorPill HoverCardContent
+apps/app/src/components/secondary-panel/BrowserNewTabScreen.tsx#BrowserRecentRow ContextMenuContent
+apps/app/src/components/secondary-panel/BrowserTabContent.tsx#BrowserControlBanner TooltipContent
+apps/app/src/components/secondary-panel/BrowserTabContent.tsx#BrowserControlBanner TooltipContent #2
+apps/app/src/components/secondary-panel/FilePreview.tsx#FilePreviewHeader DropdownMenuContent
+apps/app/src/components/secondary-panel/FilePreview.tsx#FilePreviewHeader TooltipContent
+apps/app/src/components/secondary-panel/FilePreview.tsx#FilePreviewHeader TooltipContent #2
+apps/app/src/components/secondary-panel/FilePreview.tsx#FilePreviewHeader TooltipContent #3
+apps/app/src/components/secondary-panel/FilePreview.tsx#FilePreviewHeader TooltipContent #4
+apps/app/src/components/secondary-panel/FilePreview.tsx#FilePreviewLineWrapButton TooltipContent
+apps/app/src/components/secondary-panel/FilePreviewChrome.tsx#FilePreviewPath ContextMenuContent
+apps/app/src/components/secondary-panel/FilePreviewChrome.tsx#FilePreviewPath TooltipContent
+apps/app/src/components/secondary-panel/GitDiffToolbar.tsx#GitDiffSelector DropdownMenuContent
+apps/app/src/components/secondary-panel/GitDiffToolbar.tsx#GitDiffToolbar TooltipContent
+apps/app/src/components/secondary-panel/GitDiffToolbar.tsx#GitDiffToolbar TooltipContent #2
+apps/app/src/components/secondary-panel/GitDiffToolbar.tsx#GitDiffToolbar TooltipContent #3
+apps/app/src/components/secondary-panel/NewTabFileSearch.tsx#FileResultRow ContextMenuContent
+apps/app/src/components/secondary-panel/NewTabFileSearch.tsx#RecentResultRow ContextMenuContent
+apps/app/src/components/secondary-panel/SecondaryPanelTabStrip.tsx#SecondaryPanelTabStrip.dndTabs DragOverlay
+apps/app/src/components/secondary-panel/SecondaryPanelTabStrip.tsx#SecondaryPanelTabStrip.dndTabs createPortal
+apps/app/src/components/secondary-panel/SecondaryPanelTabStrip.tsx#SortablePanelTab ContextMenuContent
+apps/app/src/components/secondary-panel/ThreadMetadataContent.tsx#EnvironmentRow TooltipContent
+apps/app/src/components/secondary-panel/ThreadMetadataContent.tsx#GitStatusRow TooltipContent
+apps/app/src/components/secondary-panel/ThreadMetadataContent.tsx#PullRequestRow TooltipContent
+apps/app/src/components/secondary-panel/ThreadSecondaryPanel.tsx#PinnedIconTab TooltipContent
+apps/app/src/components/secondary-panel/ThreadSecondaryPanel.tsx#ThreadSecondaryPanelContent.renderConversationCollapseButton TooltipContent
+apps/app/src/components/secondary-panel/info/info-list.tsx#InfoListRow ContextMenuContent
+apps/app/src/components/secondary-panel/info/info-list.tsx#InfoListRow.row TooltipContent
+apps/app/src/components/secondary-panel/info/info-list.tsx#InfoRowAction TooltipContent
+apps/app/src/components/secondary-panel/info/info-list.tsx#InfoRowTouchActionsMenu DropdownMenuContent
+apps/app/src/components/settings/AppearanceSettingsPage.tsx#AppearanceSettingsSection DropdownMenuContent
+apps/app/src/components/settings/AppearanceSettingsPage.tsx#AppearanceSettingsSection DropdownMenuContent #2
+apps/app/src/components/settings/AppearanceSettingsPage.tsx#FaviconColorSettingsControl DropdownMenuContent
+apps/app/src/components/settings/ArchivedThreadsSettingsSection.tsx#ArchiveFilterMenu DropdownMenuContent
+apps/app/src/components/settings/BrowserImportDialog.tsx#BrowserImportDialog DialogContent
+apps/app/src/components/settings/ChoiceDropdownSetting.tsx#ChoiceDropdownSetting DropdownMenuContent
+apps/app/src/components/settings/FileOpenersSettingsSection.tsx#ExtensionOpenerControl DropdownMenuContent
+apps/app/src/components/settings/FilesSettingsPage.tsx#LocalOpenTargetPreferenceControl DropdownMenuContent
+apps/app/src/components/settings/GeneralSettingsPage.tsx#GeneralSettingsSection DropdownMenuContent
+apps/app/src/components/settings/InstallCliSkillsDialog.tsx#InstallCliSkillsDialog DialogContent
+apps/app/src/components/settings/MachineEnvironmentImportDialog.tsx#MachineEnvironmentImportDialog DialogContent
+apps/app/src/components/settings/MachinesSettingsSection.tsx#MachineAgentClis TooltipContent
+apps/app/src/components/settings/ProvidersSettingsSection.tsx#ProviderActionsMenu DropdownMenuContent
+apps/app/src/components/settings/TeamSettingsPage.tsx#TeamSettingsPage DialogContent
+apps/app/src/components/settings/UpdatesSettingsSection.tsx#FailureIndicator TooltipContent
+apps/app/src/components/settings/UpdatesSettingsSection.tsx#MachineRowNote TooltipContent
+apps/app/src/components/settings/UpdatesSettingsSection.tsx#ProviderAvatar TooltipContent
+apps/app/src/components/settings/UpdatesSettingsSection.tsx#ProviderDetailRow TooltipContent
+apps/app/src/components/settings/UpdatesSettingsSection.tsx#RowStateControl.content TooltipContent
+apps/app/src/components/settings/VoiceInputSettingsSection.tsx#VoiceInputSettingsSectionContent Popover
+apps/app/src/components/settings/VoiceInputSettingsSection.tsx#VoiceInputSettingsSectionContent TooltipContent
+apps/app/src/components/sharing/ContinueInOwnChatBar.tsx#ContinueInOwnChatBar SelectContent
+apps/app/src/components/sharing/ContinueInOwnChatBar.tsx#ContinueInOwnChatBar SelectContent #2
+apps/app/src/components/sharing/SharePopover.tsx#SharePopover PopoverContent
+apps/app/src/components/sharing/SharePopover.tsx#SharePopover SelectContent
+apps/app/src/components/sharing/SharePopover.tsx#SharePopover SelectContent #2
+apps/app/src/components/sharing/SharePopover.tsx#SharePopover SelectContent #3
+apps/app/src/components/sharing/SharePopover.tsx#SharePopover SelectContent #4
+apps/app/src/components/sharing/SharePopover.tsx#SharePopover TooltipContent
+apps/app/src/components/showcase-hero/ShowcaseArchetypeCards.tsx#ShowcaseExampleCard TooltipContent
+apps/app/src/components/sidebar/AppNavRail.tsx#AppNavRail ContextMenuContent
+apps/app/src/components/sidebar/AppNavRail.tsx#AppNavRail PopoverContent
+apps/app/src/components/sidebar/AppNavRail.tsx#NavRailNewThreadButton ContextMenuContent
+apps/app/src/components/sidebar/AppNavRail.tsx#RailButton TooltipContent
+apps/app/src/components/sidebar/AppNavRail.tsx#RailItem ContextMenuContent
+apps/app/src/components/sidebar/RailAccountButton.tsx#RailAccountButton PopoverContent
+apps/app/src/components/sidebar/RailAccountButton.tsx#RailAccountButton TooltipContent
+apps/app/src/components/sidebar/RailSpaceTile.tsx#RailSpaceTile ContextMenuContent
+apps/app/src/components/sidebar/RailSpaceTile.tsx#RailSpaceTile TooltipContent
+apps/app/src/components/sidebar/RailToolsLauncher.tsx#RailToolsLauncher ContextMenuContent
+apps/app/src/components/sidebar/RailToolsLauncher.tsx#RailToolsLauncher PopoverContent
+apps/app/src/components/sidebar/RailToolsLauncher.tsx#RailToolsLauncher TooltipContent
+apps/app/src/components/sidebar/RailToolsLauncher.tsx#RailToolsLauncher.renderGroup ContextMenuContent
+apps/app/src/components/sidebar/SectionSidebar.tsx#SectionSidebarActionRow ContextMenuContent
+apps/app/src/components/sidebar/SectionSidebar.tsx#SectionSidebarRow ContextMenuContent
+apps/app/src/components/sidebar/SidebarChrome.tsx#SidebarResizeHandle ContextMenuContent
+apps/app/src/components/sidebar/SidebarHistoryNavigationControls.tsx#SidebarHistoryNavButton ContextMenuContent
+apps/app/src/components/sidebar/SidebarHistoryNavigationControls.tsx#SidebarHistoryNavButton TooltipContent
+apps/app/src/components/sidebar/SidebarListHeader.tsx#SidebarListHeader ContextMenuContent
+apps/app/src/components/sidebar/SidebarListHeader.tsx#SidebarListHeader DropdownMenuContent
+apps/app/src/components/sidebar/SidebarListHeader.tsx#SidebarListHeader TooltipContent
+apps/app/src/components/sidebar/SidebarListHeader.tsx#SidebarListHeader TooltipContent #2
+apps/app/src/components/sidebar/SidebarPluginAttentionGlyph.tsx#SidebarPluginAttentionGlyph ContextMenuContent
+apps/app/src/components/sidebar/SidebarUpdatesBadge.tsx#SidebarUpdatesBadge ContextMenuContent
+apps/app/src/components/sidebar/SidebarUpdatesBadge.tsx#SidebarUpdatesBadge ContextMenuContent #2
+apps/app/src/components/sidebar/SidebarUpdatesBadge.tsx#SidebarUpdatesBadge TooltipContent
+apps/app/src/components/sidebar/SidebarUpdatesBadge.tsx#SidebarUpdatesBadge TooltipContent #2
+apps/app/src/components/storage/ArchiveStorageCleanupBannerHost.tsx#ArchiveStorageCleanupBannerHost positioned layer
+apps/app/src/components/thread-companion/ThreadCompanions.tsx#ThreadCompanionInstance createPortal
+apps/app/src/components/thread/ThreadActionsMenu.tsx#ThreadActionsMenu DropdownMenuContent
+apps/app/src/components/thread/ThreadContinueControl.tsx#ThreadContinueControl PopoverContent
+apps/app/src/components/thread/ThreadWorkspaceOpenButton.tsx#ThreadWorkspaceOpenButton ContextMenuContent
+apps/app/src/components/thread/WorkspaceChangesList.tsx#WorkspaceChangesListItem ContextMenuContent
+apps/app/src/components/thread/pending-interactions/PendingInteractionShell.tsx#PendingInteractionShell ResponsiveDrawerShell
+apps/app/src/components/thread/terminal/TerminalFrame.tsx#TerminalFrame TooltipContent
+apps/app/src/components/thread/terminal/TerminalFrame.tsx#TerminalFrame TooltipContent #2
+apps/app/src/components/thread/terminal/TerminalFrame.tsx#TerminalFrame TooltipContent #3
+apps/app/src/components/thread/terminal/TerminalLinkOpenDialog.tsx#TerminalLinkOpenDialog DialogContent
+apps/app/src/components/thread/terminal/ThreadTerminalView.tsx#ThreadTerminalView ContextMenuContent
+apps/app/src/components/thread/timeline/ChildActivityRow.tsx#ChildActivityRow ContextMenuContent
+apps/app/src/components/thread/timeline/ConversationAttachments.tsx#ConversationAttachments ContextMenuContent
+apps/app/src/components/thread/timeline/ConversationAttachments.tsx#ConversationAttachments ContextMenuContent #2
+apps/app/src/components/thread/timeline/MessageActionBar.tsx#DesktopMessageAction TooltipContent
+apps/app/src/components/thread/timeline/MessageActionBar.tsx#MessageActionBar DropdownMenuContent
+apps/app/src/components/thread/timeline/MessageActionBar.tsx#MessageTimestamp PopoverContent
+apps/app/src/components/thread/timeline/MessageActionBar.tsx#MessageTimestamp TooltipContent
+apps/app/src/components/thread/timeline/PreviewActivityRow.tsx#PreviewActivityRow ContextMenuContent
+apps/app/src/components/thread/timeline/TerminalOutputBlock.tsx#TerminalOutputBlock ContextMenuContent
+apps/app/src/components/thread/timeline/ThreadContextWindowIndicator.tsx#ThreadContextWindowIndicator PopoverContent
+apps/app/src/components/thread/timeline/TimelineCodeBlock.tsx#TimelineDetailHeader ContextMenuContent
+apps/app/src/components/thread/timeline/ToolCallDetailBlock.tsx#ToolCallDetailBlock ContextMenuContent
+apps/app/src/components/thread/timeline/TurnGitPill.tsx#TurnGitCommitRow ContextMenuContent
+apps/app/src/components/thread/timeline/TurnGitPill.tsx#TurnGitPill ContextMenuContent
+apps/app/src/components/thread/timeline/TurnGitPill.tsx#TurnGitPill PopoverContent
+apps/app/src/components/thread/timeline/TurnGitPill.tsx#TurnGitPushRow ContextMenuContent
+apps/app/src/components/thread/timeline/message-actions.tsx#MessageDesktopContextMenu ContextMenuContent
+apps/app/src/components/thread/toc/ThreadTableOfContents.tsx#ThreadTableOfContents ResponsiveDrawerShell
+apps/app/src/components/thread/toc/ThreadTableOfContents.tsx#ThreadTableOfContents TooltipContent
+apps/app/src/components/thread/toc/ThreadTableOfContents.tsx#TocPanelContents ContextMenuContent
+apps/app/src/components/tools/PluginDetail.tsx#PluginLocalSource TooltipContent
+apps/app/src/components/tools/plugin-detail-table.tsx#PluginDetailGlyph TooltipContent
+apps/app/src/components/ui/GlobalLinkContextMenuHost.tsx#GlobalLinkContextMenuHost ContextMenuContent
+apps/app/src/components/ui/copy-button.tsx#CopyableInlineLabel ContextMenuContent
+apps/app/src/components/ui/disclosure.tsx#CollapsibleHeader TooltipContent
+apps/app/src/components/ui/image-lightbox.tsx#ImageLightbox DialogContent
+apps/app/src/components/ui/image-lightbox.tsx#ImageLightbox DialogPortal
+apps/app/src/components/ui/image-lightbox.tsx#ImageLightbox aria-modal
+apps/app/src/components/ui/image-lightbox.tsx#ImageLightbox createPortal
+apps/app/src/components/ui/image-lightbox.tsx#ImageLightbox positioned layer
+apps/app/src/components/ui/managed-preview-link.tsx#ManagedPreviewLink TooltipContent
+apps/app/src/components/ui/markdown-code-fence-renderers.tsx#CodeFenceRendererHost createPortal
+apps/app/src/components/ui/markdown-mermaid-diagram.tsx#MermaidDiagramDialog DialogContent
+apps/app/src/components/ui/markdown-preview.tsx#MarkdownCodeBlock ContextMenuContent
+apps/app/src/components/ui/markdown-preview.tsx#MarkdownPlainAnchor ContextMenuContent
+apps/app/src/components/ui/markdown-preview.tsx#MarkdownRenderedImage ContextMenuContent
+apps/app/src/components/ui/markdown-preview.tsx#renderMarkdownLocalFileContextMenuItem ContextMenuSubContent
+apps/app/src/components/ui/route-navigation-indicator.tsx#RouteNavigationIndicator positioned layer
+apps/app/src/components/ui/sidebar.tsx#SidebarMenuButton TooltipContent
+apps/app/src/components/ui/sidebar.tsx#SidebarMobilePanel aria-modal
+apps/app/src/components/ui/sidebar.tsx#SidebarMobilePanel positioned layer
+apps/app/src/components/ui/sidebar.tsx#SidebarMobilePanel positioned layer #2
+apps/app/src/components/ui/sidebar.tsx#SidebarTrigger ContextMenuContent
+apps/app/src/components/ui/split-button.tsx#OptionalTooltip TooltipContent
+apps/app/src/components/ui/split-button.tsx#SplitButton DropdownMenuContent
+apps/app/src/components/ui/tab-pill.tsx#TabPillCloseButton TooltipContent
+apps/app/src/components/ui/web-link-context-menu-items.tsx#WebLinkContextMenuItems ContextMenuSubContent
+apps/app/src/components/workspace/workspace-status.tsx#SquashMergeInfo TooltipContent
+apps/app/src/lib/iframe-drag-guard.tsx#IframeDragGuardOverlay positioned layer
+apps/app/src/lib/plugin-portal-retention.tsx#createPluginPortal createPortal
+apps/app/src/views/NeedsYouPage.tsx#NeedsYouItemRow ContextMenuContent
+apps/app/src/views/RootComposeStartingChats.tsx#RootComposeStartingChats ContextMenuContent
+apps/app/src/views/home-orientation/HomeOrientation.tsx#HomeNeedsRowButton ContextMenuContent
+apps/app/src/views/thread-detail/PaneHeaderContextMenu.tsx#PaneHeaderContextMenu ContextMenuContent
+apps/app/src/views/thread-detail/PaneHeaderContextMenu.tsx#PaneHeaderControls DropdownMenuContent
+apps/app/src/views/thread-detail/PaneHeaderContextMenu.tsx#PaneHeaderControls TooltipContent
+apps/app/src/views/thread-detail/PaneHeaderContextMenu.tsx#PaneHeaderControls TooltipContent #2
+apps/app/src/views/thread-detail/PaneMaximizeButton.tsx#PaneArrangementButton PopoverContent
+apps/app/src/views/thread-detail/PaneMaximizeButton.tsx#PaneArrangementButton TooltipContent
+apps/app/src/views/thread-detail/PaneMaximizeButton.tsx#PaneArrangementButton TooltipContent #2
+apps/app/src/views/thread-detail/PaneTabStrip.tsx#PaneTabStrip PopoverContent
+apps/app/src/views/thread-detail/ThreadDetailHeader.tsx#ThreadArchiveHeaderButton TooltipContent
+apps/app/src/views/thread-detail/ThreadDetailHeader.tsx#ThreadComposerDetails PopoverContent
+apps/app/src/views/thread-detail/ThreadDetailHeader.tsx#ThreadDetailHeader.threadHeaderContextMenu ContextMenuContent
+apps/app/src/views/thread-detail/ThreadDetailHeader.tsx#ThreadProjectGlyph ContextMenuContent
+apps/app/src/views/thread-detail/ThreadDetailHeader.tsx#ThreadProjectGlyph.glyph TooltipContent
+apps/app/src/views/thread-detail/ThreadDetailPromptArea.tsx#ThreadDetailPromptArea.mobileNeedsYouSheet ResponsiveDrawerShell
+apps/app/src/views/thread-detail/ThreadDetailPromptArea.tsx#ThreadDetailPromptArea.sentMessageEditorPortal createPortal
+apps/desktop/src/desktop-browser-view.ts#createDesktopBrowserViewManager.createPopupWindow.popupWindow BrowserWindow
+apps/desktop/src/macos-permission-guidance.ts#createMacosPermissionGuidanceController.openSettingsWithGuidance setAlwaysOnTop
+apps/desktop/src/macos-permission-guidance.ts#createMacosPermissionGuidanceController.openSettingsWithGuidance.win BrowserWindow
+apps/desktop/src/main.ts#checkLoopbackOutboxOnRemoteLoad BrowserWindow
+apps/desktop/src/main.ts#loadLogViewerWindow.browserWindow BrowserWindow
+apps/desktop/src/main.ts#openConnectSignIn.signInWindow BrowserWindow
+apps/desktop/src/main.ts#runDesktopApp.browserWindowCreator.create BrowserWindow
+apps/mobile/app/_layout.tsx#RootLayout Toaster
+apps/mobile/src/screens/settings/ServerOptions.ios.tsx#ServerOptionsButton Menu
+apps/mobile/src/screens/settings/ServerOptions.ios.tsx#ServerOptionsRow ContextMenu
+apps/mobile/src/ui/ActionSheet.tsx#ActionSheet Sheet
+apps/mobile/src/ui/ActionSheet.tsx#ActionSheet Sheet #2
+apps/mobile/src/ui/ActionSheet.tsx#ActionSheet Sheet #3
+apps/mobile/src/ui/Sheet.tsx#Sheet BottomSheetModal
+apps/mobile/src/ui/Toast.tsx#Toaster Toaster
+apps/web/src/blog/lightbox.tsx#LightboxImage aria-modal
+apps/web/src/blog/lightbox.tsx#LightboxImage createPortal
+packages/plugin-sdk/src/internal/composer-customization-validation.ts#parseRegions ComposerPopupSlot
+packages/plugin-sdk/src/testing/app.tsx#testPluginSdkApp role=dialog
+packages/shared-ui/src/components/ui/action-menu-items.tsx#ActionMenuSubContent ContextMenuSubContent
+packages/shared-ui/src/components/ui/action-menu-items.tsx#ActionMenuSubContent DropdownMenuSubContent
+packages/shared-ui/src/components/ui/alert-dialog.tsx#AlertDialogContent AlertDialogContent
+packages/shared-ui/src/components/ui/alert-dialog.tsx#AlertDialogContent AlertDialogPortal
+packages/shared-ui/src/components/ui/alert-dialog.tsx#AlertDialogOverlay positioned layer
+packages/shared-ui/src/components/ui/branch-picker-primitives.tsx#BranchPickerPopover PopoverContent
+packages/shared-ui/src/components/ui/command.tsx#CommandDialog DialogContent
+packages/shared-ui/src/components/ui/compact-long-press-menu.tsx#CompactLongPressMenu.menu DropdownMenuContent
+packages/shared-ui/src/components/ui/confirm-delete-dialog.tsx#WebConfirmDeleteDialog DialogContent
+packages/shared-ui/src/components/ui/context-menu.tsx#ContextMenu ContextMenu
+packages/shared-ui/src/components/ui/context-menu.tsx#ContextMenuContent HtmlContextMenuContent
+packages/shared-ui/src/components/ui/context-menu.tsx#ContextMenuContent NativeContextMenuContent
+packages/shared-ui/src/components/ui/context-menu.tsx#ContextMenuPortal ContextMenuPortal
+packages/shared-ui/src/components/ui/context-menu.tsx#ContextMenuSubContent HtmlContextMenuSubContent
+packages/shared-ui/src/components/ui/context-menu.tsx#HtmlContextMenuContent ContextMenuPortal
+packages/shared-ui/src/components/ui/context-menu.tsx#HtmlContextMenuSubContent ContextMenuPortal
+packages/shared-ui/src/components/ui/context-menu.tsx#HtmlContextMenuSubContent ContextMenuSubContent
+packages/shared-ui/src/components/ui/dialog.tsx#Dialog.body Dialog
+packages/shared-ui/src/components/ui/dialog.tsx#DialogContent DialogContent
+packages/shared-ui/src/components/ui/dialog.tsx#DialogContent DialogPortal
+packages/shared-ui/src/components/ui/dialog.tsx#DialogContent ResponsiveDrawerShell
+packages/shared-ui/src/components/ui/dialog.tsx#DialogOverlay positioned layer
+packages/shared-ui/src/components/ui/drawer.tsx#Drawer Drawer
+packages/shared-ui/src/components/ui/drawer.tsx#DrawerContent DrawerContent
+packages/shared-ui/src/components/ui/drawer.tsx#DrawerContent DrawerPortal
+packages/shared-ui/src/components/ui/drawer.tsx#DrawerOverlay positioned layer
+packages/shared-ui/src/components/ui/dropdown-menu.tsx#DropdownMenuContent DropdownMenuContent
+packages/shared-ui/src/components/ui/dropdown-menu.tsx#DropdownMenuContent DropdownMenuPortal
+packages/shared-ui/src/components/ui/dropdown-menu.tsx#DropdownMenuContent ResponsiveDrawerShell
+packages/shared-ui/src/components/ui/dropdown-menu.tsx#DropdownMenuSubContent DropdownMenuSubContent
+packages/shared-ui/src/components/ui/menubar.tsx#Menubar Menubar
+packages/shared-ui/src/components/ui/menubar.tsx#MenubarContent MenubarContent
+packages/shared-ui/src/components/ui/menubar.tsx#MenubarContent MenubarPortal
+packages/shared-ui/src/components/ui/menubar.tsx#MenubarMenu Menu
+packages/shared-ui/src/components/ui/menubar.tsx#MenubarPortal MenubarPortal
+packages/shared-ui/src/components/ui/menubar.tsx#MenubarSubContent MenubarSubContent
+packages/shared-ui/src/components/ui/meta-chip.tsx#MetaChip TooltipContent
+packages/shared-ui/src/components/ui/navigation-menu.tsx#NavigationMenu NavigationMenu
+packages/shared-ui/src/components/ui/navigation-menu.tsx#NavigationMenuContent NavigationMenuContent
+packages/shared-ui/src/components/ui/option-display.tsx#OptionDisplay TooltipContent
+packages/shared-ui/src/components/ui/popover.tsx#PopoverContent PopoverContent
+packages/shared-ui/src/components/ui/popover.tsx#PopoverContent PopoverPortal
+packages/shared-ui/src/components/ui/popover.tsx#PopoverContent ResponsiveDrawerShell
+packages/shared-ui/src/components/ui/question-form.tsx#QuestionForm createPortal
+packages/shared-ui/src/components/ui/rename-dialog.tsx#RenameDialog DialogContent
+packages/shared-ui/src/components/ui/resource/detail-controls.tsx#withTooltip TooltipContent
+packages/shared-ui/src/components/ui/resource/row.tsx#ResourceActionButton TooltipContent
+packages/shared-ui/src/components/ui/resource/row.tsx#ResourceOverflowMenu DropdownMenuContent
+packages/shared-ui/src/components/ui/resource/row.tsx#ResourceOverflowMenuItems TooltipContent
+packages/shared-ui/src/components/ui/resource/toolbar.tsx#ResourceControlButton TooltipContent
+packages/shared-ui/src/components/ui/resource/toolbar.tsx#ResourceCreateButton DropdownMenuContent
+packages/shared-ui/src/components/ui/resource/toolbar.tsx#ResourceCreateButton TooltipContent
+packages/shared-ui/src/components/ui/resource/toolbar.tsx#ResourceFilterMenu DropdownMenuContent
+packages/shared-ui/src/components/ui/resource/toolbar.tsx#ResourceMultiSelectMenu DropdownMenuContent
+packages/shared-ui/src/components/ui/resource/toolbar.tsx#ResourceSortMenu DropdownMenuContent
+packages/shared-ui/src/components/ui/resource/toolbar.tsx#ResourceToolbar TooltipContent
+packages/shared-ui/src/components/ui/responsive-context-menu.tsx#ResponsiveDesktopContextMenu ContextMenuContent
+packages/shared-ui/src/components/ui/responsive-overlay.tsx#PersistentResponsiveDrawerShell positioned layer
+packages/shared-ui/src/components/ui/responsive-overlay.tsx#ResponsiveDrawerShell PersistentResponsiveDrawerShell
+packages/shared-ui/src/components/ui/select.tsx#Select Select
+packages/shared-ui/src/components/ui/select.tsx#SelectContent ResponsiveDrawerShell
+packages/shared-ui/src/components/ui/select.tsx#SelectContent.floating SelectContent
+packages/shared-ui/src/components/ui/select.tsx#SelectContent.floating SelectPortal
+packages/shared-ui/src/components/ui/sheet.tsx#SheetContent DialogContent
+packages/shared-ui/src/components/ui/sheet.tsx#SheetContent DialogPortal
+packages/shared-ui/src/components/ui/sheet.tsx#SheetOverlay positioned layer
+packages/shared-ui/src/components/ui/tooltip.tsx#TooltipContent.TooltipContentComponent TooltipContent
+packages/shared-ui/src/components/ui/tooltip.tsx#TooltipContent.TooltipContentComponent TooltipPortal
+plugins/account-pool/AccountListRow.tsx#AccountListRow.rowBody DropdownMenuContent
+plugins/account-pool/NativeClaudeProfiles.tsx#MachineProfiles DialogContent
+plugins/account-pool/NativeClaudeProfiles.tsx#MachineProfiles DialogContent #2
+plugins/account-pool/NativeClaudeProfiles.tsx#MachineProfiles DialogContent #3
+plugins/account-pool/app.tsx#AccountPoolSettings Dialog
+plugins/account-pool/app.tsx#AddAccountMenu DropdownMenuContent
+plugins/account-pool/app.tsx#DialogFrame DialogContent
+plugins/account-usage/components/usage-footer.tsx#FooterUsage PopoverContent
+plugins/agent-annotations/page-script.ts#installAgentAnnotations positioned layer
+plugins/agent-annotations/page-script.ts#installAgentAnnotations.openEditor role=dialog
+plugins/ask-user-question/app.tsx#module AppOverlaySlot
+plugins/ask-user-question/src/sidebar/callback-links-dom.ts#ensureChip data-omnyo-portaled-overlay
+plugins/automations/app.tsx#DeleteAutomationDialog DialogContent
+plugins/automations/app.tsx#module ComposerPopupSlot
+plugins/automations/detail-view.tsx#AutomationEnvironmentVariables TooltipContent
+plugins/automations/detail-view.tsx#AutomationLifecycleControl TooltipContent
+plugins/automations/metadata.tsx#AutomationMetadataItem TooltipContent
+plugins/automations/src/recipe-chooser.tsx#starterComposer ComposerPopupSlot
+plugins/browser-automation/app.tsx#BrowserPreviewLightbox DialogContent
+plugins/browser-automation/app.tsx#module AppOverlaySlot
+plugins/chat-importer/src/ui/ChatImportPanel.tsx#ChatImportPanel SelectContent
+plugins/composer-predictions/app.tsx#SuggestReplyAction TooltipContent
+plugins/composer-predictions/app.tsx#module AppOverlaySlot
+plugins/connect/app.tsx#TurnOffDialog DialogContent
+plugins/docs/app.tsx#DocumentAction TooltipContent
+plugins/docs/app.tsx#NotesWorkspace DialogContent
+plugins/docs/app.tsx#NotesWorkspace DialogContent #2
+plugins/docs/app.tsx#NotesWorkspace SelectContent
+plugins/docs/app.tsx#Tree ContextMenuContent
+plugins/docs/app.tsx#Tree ContextMenuContent #2
+plugins/docs/app.tsx#Tree SelectContent
+plugins/environment-modal-sandbox/app.tsx#LaunchOptionsSettings DropdownMenuContent
+plugins/environment-modal-sandbox/app.tsx#LaunchOptionsSettings DropdownMenuContent #2
+plugins/environment-modal-sandbox/app.tsx#ModalMachineInputsControl DropdownMenuContent
+plugins/environment-project-checkout/app.tsx#CheckoutInputsControl PopoverContent
+plugins/git/FileRow.tsx#FileRow ContextMenuContent
+plugins/git/GitChangesTray.tsx#ChangesPopover PopoverContent
+plugins/git/PullRequestCard.tsx#PullRequestAction DropdownMenuContent
+plugins/memory/app.tsx#MemoryEditor SelectContent
+plugins/monaco-editor/components/FileTreePanel.tsx#ResizeHandle ContextMenuContent
+plugins/monaco-editor/components/FileTreePanel.tsx#Rows ContextMenuContent
+plugins/omnyo-account/app.tsx#SignInDialog DialogContent
+plugins/omnyo-account/app.tsx#SignOutDialog DialogContent
+plugins/prompt-library/app.tsx#module ComposerPopupSlot
+plugins/provider-usage/app.tsx#MachineSelector DropdownMenu
+plugins/provider-usage/settings.tsx#UsageLocationPicker DropdownMenu
+plugins/provider-usage/usage-ui.tsx#UsageSourceMenu DropdownMenuContent
+plugins/push-notifications/app.tsx#module AppOverlaySlot
+plugins/scheduled-send/app.tsx#SendLaterPicker DialogContent
+plugins/scheduled-send/app.tsx#SendLaterPicker SelectContent
+plugins/storage-retention/app.tsx#DeveloperStorage DropdownMenuContent
+plugins/storage-retention/app.tsx#DeveloperStorage SelectContent
+plugins/storage-retention/app.tsx#RetentionField SelectContent
+plugins/storage-retention/app.tsx#RowActionButton TooltipContent
+plugins/storage-retention/app.tsx#module AppOverlaySlot
+plugins/storage-retention/src/worktrees/sidebar.tsx#SidebarStatus PopoverContent
+plugins/storage-retention/src/worktrees/sidebar.tsx#SidebarStatus createPortal
+plugins/tasks/components/hint.tsx#Hint TooltipContent
+plugins/tasks/editor/tasks-editor.tsx#TasksEditor PopoverContent
+plugins/tasks/editor/tasks-editor.tsx#TasksEditor createPortal
+plugins/tasks/shell/sidebar.tsx#TasksSidebar TooltipContent
+plugins/tasks/shell/topbar.tsx#RefreshTasksButton TooltipContent
+plugins/tasks/views/activity/task-activity.tsx#AgentNotificationControl TooltipContent
+plugins/tasks/views/board/index.tsx#BoardView positioned layer
+plugins/tasks/views/detail/attachments.tsx#Lightbox DialogContent
+plugins/tasks/views/detail/rail.tsx#DispatchTargetMenu PopoverContent
+plugins/tasks/views/detail/rail.tsx#DueDateMenu PopoverContent
+plugins/tasks/views/detail/rail.tsx#LabelsMenu PopoverContent
+plugins/tasks/views/detail/rail.tsx#PriorityMenu DropdownMenuContent
+plugins/tasks/views/detail/rail.tsx#ProjectMenu PopoverContent
+plugins/tasks/views/detail/rail.tsx#StatusMenu DropdownMenuContent
+plugins/tasks/views/detail/threads.tsx#DispatchControl DropdownMenuContent
+plugins/tasks/views/list/filter-bar.tsx#FilterChip DropdownMenuContent
+plugins/tasks/views/list/filter-bar.tsx#SortChip DropdownMenuContent
+plugins/tasks/views/list/property-menus.tsx#PriorityEditor DropdownMenuContent
+plugins/tasks/views/list/property-menus.tsx#StatusEditor DropdownMenuContent
+plugins/tasks/views/list/property-menus.tsx#TaskContextMenu ContextMenuContent
+plugins/tasks/views/list/property-menus.tsx#TaskContextMenu ContextMenuSubContent
+plugins/tasks/views/list/property-menus.tsx#TaskContextMenu ContextMenuSubContent #2
+plugins/tasks/views/list/property-menus.tsx#TaskContextMenu ContextMenuSubContent #3
+plugins/tasks/views/list/property-menus.tsx#TaskContextMenu ContextMenuSubContent #4
+plugins/tasks/views/list/property-menus.tsx#TaskContextMenu ContextMenuSubContent #5
+plugins/tasks/views/manage/manage-panel.tsx#FolderRow SelectContent
+plugins/tasks/views/manage/manage-panel.tsx#LabelsSection SelectContent
+plugins/tasks/views/manage/new-project-dialog.tsx#NewProjectDialog DialogContent
+plugins/tasks/views/manage/new-project-dialog.tsx#NewProjectDialog SelectContent
+plugins/tasks/views/manage/new-task-dialog.tsx#NewTaskDialog DialogContent
+plugins/tasks/views/manage/new-task-dialog.tsx#NewTaskDialog PopoverContent
+plugins/tasks/views/manage/new-task-dialog.tsx#TaskFieldPicker PopoverContent
+plugins/tasks/views/manage/omnyo-project-link.tsx#OmnyoProjectLinkPicker SelectContent
+plugins/tasks/views/manage/preset-dialog.tsx#PresetDialog DialogContent
+plugins/tasks/views/manage/preset-dialog.tsx#PresetDialog SelectContent
+plugins/tasks/views/manage/preset-dialog.tsx#PresetDialog SelectContent #2
+plugins/tasks/views/work/deploy-source-dialog.tsx#DeploySourceDialog DialogContent
+plugins/tasks/views/work/deploy-source-dialog.tsx#DeploySourceDialog SelectContent
+plugins/tasks/views/work/detail.tsx#WorkDetail PopoverContent
+plugins/tasks/views/work/detail.tsx#WorkDetail SelectContent
+plugins/tasks/views/work/header.tsx#DisplayPopover PopoverContent
+plugins/tasks/views/work/header.tsx#FiltersPopover PopoverContent
+plugins/tasks/views/work/menu.tsx#WorkMoveMenu DropdownMenuContent
+plugins/tasks/views/work/milestone-dialog.tsx#MilestoneDialog DialogContent
+plugins/tasks/views/work/publication.tsx#ClosureDecision DialogContent
+plugins/tasks/views/work/publication.tsx#WorkPublication DialogContent
+plugins/tasks/views/work/rail.tsx#HiddenStagesMenu DropdownMenuContent
+plugins/tasks/views/work/rail.tsx#RailCell TooltipContent
+plugins/tasks/views/work/sidebar.tsx#MilestoneRow DropdownMenuContent
+plugins/team-chat/app.tsx#TeamChatPanel DialogContent
+plugins/team-chat/app.tsx#TeamChatPanel DialogContent #2
+plugins/team-chat/app.tsx#module AppOverlaySlot
+plugins/team-chat/app/ChannelProjectField.tsx#ChannelProjectField SelectContent
+plugins/team-chat/app/ChannelTimeline.tsx#ChannelTimeline DialogContent
+plugins/team-chat/app/ChatSidebar.tsx#ChatSidebarInner DialogContent
+plugins/team-chat/app/ChatSidebar.tsx#ChatSidebarInner DialogContent #2
+plugins/team-chat/app/MessageComposer.tsx#MessageComposer PopoverContent
+plugins/team-chat/app/MessageComposer.tsx#MessageComposer PopoverContent #2
+plugins/team-chat/app/SearchModal.tsx#SearchModal DialogContent
+plugins/team-chat/app/ThreadPane.tsx#ThreadPane.inner DialogContent
+plugins/theme-preview/specimens.tsx#OverlaySpecimens DialogContent
+plugins/theme-preview/specimens.tsx#OverlaySpecimens DropdownMenuContent
+plugins/theme-preview/specimens.tsx#OverlaySpecimens HoverCardContent
+plugins/theme-preview/specimens.tsx#OverlaySpecimens PopoverContent
+plugins/theme-preview/specimens.tsx#OverlaySpecimens TooltipContent
+plugins/theme-preview/theme-picker.tsx#ThemePicker SelectContent
+plugins/voice-mode/app.tsx#VoiceControls data-omnyo-portaled-overlay
+plugins/voice-mode/app.tsx#module AppOverlaySlot
+standalone-plugins/branch-tree/app.tsx#ActionMenu DropdownMenuContent
+standalone-plugins/canvas/app.css#.cnv-overlay-toast positioned layer
+standalone-plugins/canvas/app.css#.cnv-overlay-toast positioned layer #2
+standalone-plugins/canvas/app.tsx#module AppOverlaySlot
+standalone-plugins/canvas/app.tsx#module ComposerPopupSlot
+standalone-plugins/canvas/components/html-frame.tsx#HtmlFrame positioned layer
+standalone-plugins/canvas/components/item-share.tsx#ItemPermissionSelect SelectContent
+standalone-plugins/canvas/components/item-share.tsx#ItemShareButton PopoverContent
+standalone-plugins/canvas/components/item-share.tsx#ItemSharePopoverBody SelectContent
+standalone-plugins/canvas/components/project-board-row.tsx#ProjectBoardRow ContextMenuContent
+standalone-plugins/canvas/components/project.tsx#ProjectCanvasBody.board ContextMenuContent
+standalone-plugins/canvas/components/project.tsx#ProjectCanvasBody.board ContextMenuContent #2
+standalone-plugins/canvas/components/project.tsx#ProjectCanvasBody.board DropdownMenuContent
+standalone-plugins/canvas/components/project.tsx#ProjectCanvasBody.board DropdownMenuContent #2
+standalone-plugins/canvas/components/share.tsx#AccessSummaryView PopoverContent
+standalone-plugins/canvas/components/share.tsx#AudienceButton Popover
+standalone-plugins/canvas/components/share.tsx#LevelSelect SelectContent
+standalone-plugins/canvas/components/share.tsx#ShareConfirmSheetView DialogContent
+standalone-plugins/canvas/components/share.tsx#SharePanelView PopoverContent
+standalone-plugins/chat-groups/app.tsx#ChatRow DropdownMenuContent
+standalone-plugins/chat-topics/app.tsx#HoverHint createPortal
+standalone-plugins/chat-topics/app.tsx#HoverHint role=tooltip
+standalone-plugins/chat-topics/components/chat-group-row.tsx#ChatGroupRow ContextMenuContent
+standalone-plugins/chat-topics/components/feed.tsx#InboxFeed createPortal
+standalone-plugins/chat-topics/components/hint.tsx#ChipHint TooltipContent
+standalone-plugins/chat-topics/components/inbox-view-menu.tsx#InboxViewMenu ContextMenuContent
+standalone-plugins/chat-topics/components/peek.tsx#PeekPanel PopoverContent
+standalone-plugins/chat-topics/components/project-items.tsx#ItemRow ContextMenuContent
+standalone-plugins/chat-topics/components/task-manager.tsx#TaskManagerToggle PopoverContent
+standalone-plugins/chime/app.tsx#module AppOverlaySlot
+standalone-plugins/glance/app.tsx#setupGlance AppOverlaySlot
+standalone-plugins/glance/components/dev-servers.tsx#DevServerChips PopoverContent
+standalone-plugins/glance/components/dev-servers.tsx#ServerChip PopoverContent
+standalone-plugins/glance/components/dev-servers.tsx#ServerHeader PopoverContent
+standalone-plugins/inline-ui/chart.tsx#ChartView role=tooltip
+standalone-plugins/pursue/app.tsx#GoalDialogContent DialogContent
+standalone-plugins/pursue/app.tsx#module AppOverlaySlot
+standalone-plugins/report-bug/app.tsx#ReportBugOverlay DialogContent
+standalone-plugins/report-bug/app.tsx#ReportBugOverlay DialogContent #2
+standalone-plugins/report-bug/app.tsx#module AppOverlaySlot
+standalone-plugins/self-improvement/app.tsx#Overlay createPortal
+standalone-plugins/self-improvement/app.tsx#module AppOverlaySlot
+standalone-plugins/sentry/app.tsx#module AppOverlaySlot
+standalone-plugins/sentry/src/ui/project-setup.tsx#ProjectSetup Dialog
+standalone-plugins/sentry/src/ui/project-setup.tsx#SentryEditorSurface DialogContent
+standalone-plugins/sentry/src/ui/project-setup.tsx#SentryEditorSurface DialogPortal
+standalone-plugins/sentry/src/ui/style.css#:where(.sentry-panel) .sentry-dialog positioned layer
+standalone-plugins/sentry/src/ui/view.tsx#SentryView Dialog
+standalone-plugins/skill-discovery/app.css#.sd-modal-backdrop positioned layer
+standalone-plugins/skill-discovery/app.css#.sd-modal-dialog positioned layer
+standalone-plugins/skill-discovery/app.tsx#module AppOverlaySlot
+standalone-plugins/skill-discovery/app.tsx#module ComposerPopupSlot
+standalone-plugins/skill-discovery/pack-import-popover.tsx#SkillPackImportOverlay DialogContent
+standalone-plugins/skill-discovery/pack-import-popover.tsx#SkillPackImportOverlay DialogPortal
+standalone-plugins/state-machines/src/ui/editor/DraftEditor.tsx#DraftEditorLoaded Dialog
+standalone-plugins/state-machines/src/ui/editor/DraftEditor.tsx#DraftEditorLoaded Dialog #2
+standalone-plugins/state-machines/src/ui/editor/DraftEditor.tsx#DraftEditorLoaded Sheet
+standalone-plugins/state-machines/src/ui/editor/PublishDialog.tsx#PublishDialog Dialog
+standalone-plugins/state-machines/src/ui/graph/Canvas.tsx#Canvas ContextMenuContent
+standalone-plugins/state-machines/src/ui/graph/Canvas.tsx#Canvas ContextMenuSubContent
+standalone-plugins/state-machines/src/ui/graph/Canvas.tsx#Canvas DropdownMenuContent
+standalone-plugins/state-machines/src/ui/graph/Canvas.tsx#ShortcutHelp role=dialog
+standalone-plugins/state-machines/src/ui/inspector/StateInspector.tsx#ManualSection Dialog
+standalone-plugins/state-machines/src/ui/instance/InstanceScreen.tsx#InstanceLoaded Sheet
+standalone-plugins/state-machines/src/ui/instance/StartInstanceDialog.tsx#StartInstanceDialog Dialog
+standalone-plugins/state-machines/src/ui/log/InstanceLog.tsx#OutputDialog Dialog
+standalone-plugins/state-machines/src/ui/outline/Outline.tsx#Outline DropdownMenuContent
+standalone-plugins/state-machines/src/ui/primitives.tsx#Dialog DialogContent
+standalone-plugins/state-machines/src/ui/run/ActiveWork.tsx#CancelStepDialog Dialog
+standalone-plugins/state-machines/src/ui/run/ActiveWork.tsx#MarkUnknownDialog Dialog
+standalone-plugins/state-machines/src/ui/run/RunControls.tsx#RunControls Dialog
+standalone-plugins/state-machines/src/ui/run/RunControls.tsx#RunControls Dialog #2
+standalone-plugins/state-machines/src/ui/run/RunControls.tsx#RunControls DropdownMenuContent
+standalone-plugins/state-machines/src/ui/screens/Versions.tsx#VersionScreen Dialog
+standalone-plugins/tidy/app.tsx#TidyPageHeader DialogContent
+standalone-plugins/tidy/app.tsx#module AppOverlaySlot
+standalone-plugins/workdesk/views.tsx#GlobalDrawer DialogContent
+standalone-plugins/workdesk/views.tsx#RecordRow Select
+standalone-plugins/workdesk/views.tsx#WorkdeskPage Select
+standalone-plugins/workdesk/views.tsx#WorkdeskPage Select #2
+standalone-plugins/workdesk/views.tsx#module AppOverlaySlot
+standalone-plugins/workspace-github/app.tsx#GithubPanel DialogContent
+standalone-plugins/workspace-github/app.tsx#GithubPanel SelectContent
+standalone-plugins/workspace-github/app.tsx#NewIssueForm SelectContent
+standalone-plugins/workspace-github/app.tsx#PullScopeSelect SelectContent
+standalone-plugins/workspace-github/app.tsx#module AppOverlaySlot
+standalone-plugins/workspace-github/components/bot-draft.tsx#Publication DialogContent
+standalone-plugins/workspace-github/components/bulk-merge.tsx#BulkMergeDialog DialogContent
+standalone-plugins/workspace-github/components/bulk-merge.tsx#BulkMergeDialog SelectContent
+standalone-plugins/workspace-github/components/inspector.tsx#InspectorHeader DropdownMenuContent
+standalone-plugins/workspace-github/components/inspector.tsx#PickerMenu DropdownMenuContent
+standalone-plugins/workspace-github/components/item-actions.tsx#ItemActions DialogContent
+standalone-plugins/workspace-github/components/item-actions.tsx#ItemActions SelectContent
+standalone-plugins/workspace-github/components/item-actions.tsx#StateChangeDialog DialogContent
+standalone-plugins/workspace-github/components/workbench.tsx#RowMenu DropdownMenuContent
+standalone-plugins/workspace-github/components/workbench.tsx#SearchField PopoverContent
+standalone-plugins/workspace-github/components/workbench.tsx#ShortcutSheet DialogContent
+standalone-plugins/workspace-github/components/workbench.tsx#StatusBar DropdownMenuContent
