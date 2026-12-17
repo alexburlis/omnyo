@@ -131,6 +131,7 @@ export function TerminalHandoff({
   return (
     <details
       ref={panel}
+      data-terminal-handoff=""
       className="min-w-0 px-3 py-1 text-xs"
       onToggle={(e) => {
         if (e.currentTarget.open && online) void run("preview");

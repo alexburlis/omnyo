@@ -56,7 +56,6 @@ export function RowAge({ at, verb }: { at: number; verb: string }) {
 interface SubChatToggleProps {
   count: number;
   earlier?: number;
-  fresh: number;
   expanded: boolean;
   title: string;
   onToggle: () => void;
@@ -105,14 +104,11 @@ export { subchatHint };
 export function SubChatToggle({
   count,
   earlier = 0,
-  fresh,
   expanded,
   title,
   onToggle,
 }: SubChatToggleProps) {
-  const { ref, trigger, hint } = useHint<HTMLButtonElement>(
-    subchatHint(count, fresh, expanded, earlier),
-  );
+  const { ref, trigger, hint } = useHint<HTMLButtonElement>(subchatHint(count, expanded, earlier));
 
   return (
     <button
@@ -120,8 +116,7 @@ export function SubChatToggle({
       {...trigger}
       type="button"
       className="ct-kids ct-meta"
-      data-fresh={fresh > 0}
-      aria-label={subchatAriaLabel(count, fresh, expanded, title, earlier)}
+      aria-label={subchatAriaLabel(count, expanded, title, earlier)}
       aria-expanded={expanded}
       onClick={(event) => {
         event.preventDefault();
@@ -141,12 +136,6 @@ export function SubChatToggle({
           <span className="ct-kids-count">{count - earlier}</span>
         </>
       )}
-      {fresh > 0 ? (
-        <span
-          className="absolute -top-px -right-px size-1.5 rounded-full bg-[var(--attention,var(--foreground))] shadow-[0_0_0_1.5px_var(--sidebar,var(--background))]"
-          aria-hidden
-        />
-      ) : null}
       {hint}
     </button>
   );

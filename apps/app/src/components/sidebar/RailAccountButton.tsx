@@ -56,7 +56,7 @@ export function RailAccountButton({
           isSettingsActive={isSettingsActive}
           settingsToggleRoutePath={settingsToggleRoutePath}
         >
-          <span className="flex">
+          <span className="flex w-16">
             <Tooltip>
               <TooltipTrigger asChild>
                 <PopoverTrigger asChild>
@@ -66,7 +66,8 @@ export function RailAccountButton({
                     aria-label={`${account.data.displayName} account`}
                     aria-expanded={open}
                     className={cn(
-                      "relative flex size-9 shrink-0 items-center justify-center rounded-full transition-colors",
+                      "relative flex h-12 w-full shrink-0 items-center justify-center rounded-[14px] bg-(--rail-track) transition-colors",
+                      "shadow-[inset_0_0_0_0.5px_color-mix(in_oklab,var(--ink)_8%,transparent)]",
                       "hover:bg-state-hover",
                       FOCUS_RING_CLASS,
                     )}

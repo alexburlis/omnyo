@@ -14,16 +14,12 @@ import {
   DropdownMenuShortcut,
   DropdownMenuTrigger,
 } from "@omnyo/shared-ui/dropdown-menu";
-import {
-  useIsSidebarCompactViewport,
-  useCloseMobileSidebar,
-} from "@/components/ui/sidebar";
+import { useCloseMobileSidebar } from "@/components/ui/sidebar";
 import {
   useAppCommandRunner,
   useAppCommandShortcut,
 } from "@/components/commands/AppCommandProvider";
 import { ProjectActionsMenuItems } from "@/components/project/ProjectActionsMenu";
-import { PluginFooterSidebarCards } from "@/components/plugin/PluginSidebarFooterCards";
 import { useOptionalRouteNavigation } from "@/components/ui/app-route-anchor";
 import { useOptimisticPathname } from "@/components/ui/app-route-anchor";
 import {
@@ -32,6 +28,7 @@ import {
   TooltipTrigger,
 } from "@omnyo/shared-ui/tooltip";
 import { appCommandTarget } from "@/lib/app-command-targets";
+import { MACOS_WINDOW_NO_DRAG_CLASS } from "@/lib/omnyo-desktop";
 import {
   getPluginPanelRoutePluginId,
   getRootComposeRoutePath,
@@ -63,6 +60,12 @@ const SIDEBAR_LIST_HEADER_ICON_BUTTON_CLASS = cn(
   CHROME_SUBTLE_ICON_BUTTON_FOREGROUND_CLASS,
 );
 
+const SIDEBAR_NEW_CHAT_BUTTON_CLASS = cn(
+  "size-8 pointer-coarse:size-9 shrink-0 rounded-full bg-white text-black",
+  "shadow-[0_1px_2px_rgb(0_0_0/0.18),inset_0_0_0_0.5px_rgb(0_0_0/0.12)]",
+  "hover:bg-white/90 hover:text-black active:bg-white/80",
+);
+
 function RailJumpShortcutHint({ index }: { index: number }) {
   const commandId = RAIL_JUMP_APP_COMMAND_IDS[index];
   const shortcut = useAppCommandShortcut(commandId ?? "rail.jump.1");
@@ -78,13 +81,16 @@ export function SidebarListHeader({
   isChatOnlyMember = false,
   onSearch,
   onNewChat,
+  variant = "row",
 }: {
   app: SidebarSpace | "plugins";
   testId?: string;
   isChatOnlyMember?: boolean;
   onSearch?: () => void;
   onNewChat?: () => void;
+  variant?: "row" | "inline";
 }) {
+  const inline = variant === "inline";
   const catalog = useProjectRailCatalog();
   const sidebarScope = useSidebarScope();
   const setSidebarScope = useSetSidebarScope();
@@ -95,7 +101,6 @@ export function SidebarListHeader({
   const setRootComposeProjectId = useSetRootComposeProjectId();
   const commandRunner = useAppCommandRunner();
   const closeOnMobile = useCloseMobileSidebar();
-  const isCompactViewport = useIsSidebarCompactViewport();
   const searchShortcut = useAppCommandShortcut("thread.search");
   const newChatShortcut = useAppCommandShortcut("thread.new");
   const location = useLocation();
@@ -177,6 +182,7 @@ export function SidebarListHeader({
         className={cn(
           "mr-auto flex h-7 pointer-coarse:h-9 min-w-0 items-center gap-1.5 rounded-[8px] px-1.5 text-left text-[13.5px] font-semibold text-sidebar-foreground transition-colors outline-none",
           "hover:bg-state-hover focus-visible:ring-2 focus-visible:ring-sidebar-ring",
+          inline && MACOS_WINDOW_NO_DRAG_CLASS,
         )}
       >
         {scopedProject === null ? (
@@ -200,7 +206,10 @@ export function SidebarListHeader({
           </span>
           <Icon
             name="ChevronDown"
-            className="size-3.5 shrink-0 text-muted-foreground"
+            className={cn(
+              "size-3.5 shrink-0 text-muted-foreground",
+              inline && "@max-[11rem]/toprow:hidden",
+            )}
             aria-hidden="true"
           />
         </span>
@@ -228,7 +237,13 @@ export function SidebarListHeader({
     <div
       data-testid={testId ?? "sidebar-list-header"}
       data-sidebar-project-scope={scopedProject?.id}
-      className="flex h-[42px] pointer-coarse:h-11 shrink-0 items-center gap-0.5 px-1.5"
+      data-variant={variant}
+      className={cn(
+        "flex min-w-0 items-center gap-0.5",
+        inline
+          ? "flex-1 self-stretch"
+          : "h-[42px] pointer-coarse:h-11 shrink-0 px-1.5",
+      )}
     >
       <DropdownMenu>
         {scopedMenuProps !== null ? (
@@ -331,7 +346,11 @@ export function SidebarListHeader({
             }
             {...appCommandTarget("thread.search")}
             aria-keyshortcuts={searchShortcut?.ariaKeyshortcuts}
-            className={SIDEBAR_LIST_HEADER_ICON_BUTTON_CLASS}
+            className={cn(
+              SIDEBAR_LIST_HEADER_ICON_BUTTON_CLASS,
+              inline &&
+                cn(MACOS_WINDOW_NO_DRAG_CLASS, "@max-[14rem]/toprow:hidden"),
+            )}
             onClick={handleSearch}
           >
             <Icon name="Search" className="size-4" aria-hidden="true" />
@@ -343,42 +362,37 @@ export function SidebarListHeader({
       </Tooltip>
 
       {app === "agents" && !isChatOnlyMember ? (
-        <>
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                aria-label={
-                  newChatShortcut
-                    ? `New chat (${newChatShortcut.label})`
-                    : "New chat"
-                }
-                {...appCommandTarget("thread.new")}
-                aria-keyshortcuts={newChatShortcut?.ariaKeyshortcuts}
-                className={SIDEBAR_LIST_HEADER_ICON_BUTTON_CLASS}
-                onClick={handleNewChat}
-              >
-                <Icon
-                  name="MessageSquarePlus"
-                  className="size-4"
-                  aria-hidden="true"
-                />
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent>
-              {newChatShortcut
-                ? `New chat ${newChatShortcut.label}`
-                : "New chat"}
-            </TooltipContent>
-          </Tooltip>
-          {!isCompactViewport ? (
-            <div data-footer-region="sidebar" className="contents">
-              <PluginFooterSidebarCards />
-            </div>
-          ) : null}
-        </>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              aria-label={
+                newChatShortcut
+                  ? `New chat (${newChatShortcut.label})`
+                  : "New chat"
+              }
+              {...appCommandTarget("thread.new")}
+              aria-keyshortcuts={newChatShortcut?.ariaKeyshortcuts}
+              className={cn(
+                SIDEBAR_NEW_CHAT_BUTTON_CLASS,
+                "ml-1",
+                inline && MACOS_WINDOW_NO_DRAG_CLASS,
+              )}
+              onClick={handleNewChat}
+            >
+              <Icon
+                name="MessageSquarePlus"
+                className="size-[18px]"
+                aria-hidden="true"
+              />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent>
+            {newChatShortcut ? `New chat ${newChatShortcut.label}` : "New chat"}
+          </TooltipContent>
+        </Tooltip>
       ) : null}
     </div>
   );

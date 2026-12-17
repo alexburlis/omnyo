@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { useInRouterContext } from "react-router-dom";
 import { Button } from "@omnyo/shared-ui/button";
 import { Icon } from "@omnyo/shared-ui/icon";
@@ -87,7 +87,7 @@ export function WindowTopRowControls({
         data-testid="window-top-row-controls"
         data-placement={placement}
         className={cn(
-          "flex min-w-0 items-center gap-0.5",
+          "flex shrink-0 items-center gap-0.5",
           usesDesktopChrome && MACOS_WINDOW_NO_DRAG_CLASS,
         )}
       >
@@ -134,7 +134,7 @@ export function WindowTopRowControls({
   );
 }
 
-export function WindowLeftColumnTopRow() {
+export function WindowLeftColumnTopRow({ children }: { children?: ReactNode }) {
   const isSidebarShowing = useOptionalIsSidebarShowing() ?? false;
   const isCompactViewport = useIsCompactViewport();
   const [desktopInfo] = useState(getOmnyoDesktopInfo);
@@ -146,11 +146,16 @@ export function WindowLeftColumnTopRow() {
     <div
       data-testid="window-left-top-row"
       className={cn(
-        "flex h-9 shrink-0 items-center px-1.5 pt-1",
+        "@container/toprow flex h-10 shrink-0 items-center gap-1 px-1.5 pt-1",
         usesDesktopChrome && MACOS_WINDOW_DRAG_CLASS,
       )}
     >
-      {isSidebarShowing ? <WindowTopRowControls placement="sidebar" /> : null}
+      {isSidebarShowing ? (
+        <>
+          <WindowTopRowControls placement="sidebar" />
+          {children}
+        </>
+      ) : null}
     </div>
   );
 }

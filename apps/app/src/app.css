@@ -56,7 +56,7 @@
     --omnyo-sidebar-rail-padding: 8px;
     --omnyo-sidebar-control-size: 28px;
     --omnyo-sidebar-control-icon-size: 16px;
-    --omnyo-nav-rail-width: 4.5rem;
+    --omnyo-nav-rail-width: 5.5rem;
   }
 
   @media (width < 48rem) and (pointer: coarse) {
@@ -2404,4 +2404,29 @@ html[data-window-focused="true"]
 .account-connection-dot[data-connection="connecting"] {
   border: 2px solid var(--warning);
   border-right-color: transparent;
+}
+
+@layer components {
+  [data-terminal-handoff] {
+    position: relative;
+    isolation: isolate;
+  }
+
+  [data-terminal-handoff]::before {
+    content: "";
+    position: absolute;
+    inset: -20px 0 0;
+    z-index: -1;
+    pointer-events: none;
+    background: linear-gradient(
+      to bottom,
+      transparent,
+      color-mix(in oklab, var(--background) 45%, transparent) 55%,
+      color-mix(in oklab, var(--background) 72%, transparent)
+    );
+    -webkit-backdrop-filter: blur(14px) saturate(160%);
+    backdrop-filter: blur(14px) saturate(160%);
+    -webkit-mask-image: linear-gradient(to bottom, transparent, #000 60%);
+    mask-image: linear-gradient(to bottom, transparent, #000 60%);
+  }
 }

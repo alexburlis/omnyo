@@ -521,7 +521,6 @@ const ChatRow = memo(function ChatRow({
               <SubChatToggle
                 count={node.children.length}
                 earlier={node.children.filter((child) => child.continuation).length}
-                fresh={node.newChildren}
                 expanded={expanded}
                 title={title}
                 onToggle={() => onToggle(thread.id)}

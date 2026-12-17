@@ -44,12 +44,6 @@ vi.mock("@/components/project/ProjectActionsMenu", () => ({
   ProjectActionsMenuItems: () => null,
 }));
 
-vi.mock("@/components/plugin/PluginSidebarFooterCards", () => ({
-  PluginFooterSidebarCards: () => (
-    <button type="button" className="ct-task-toggle" aria-label="Stats" />
-  ),
-}));
-
 vi.mock("@/components/ui/app-route-anchor", () => ({
   useOptionalRouteNavigation: () => null,
   useOptimisticPathname: () => null,
@@ -59,11 +53,11 @@ vi.mock("@/lib/root-compose-selection", () => ({
   useSetRootComposeProjectId: () => () => {},
 }));
 
-function renderHeader() {
+function renderHeader(variant: "row" | "inline" = "row") {
   render(
     <MemoryRouter initialEntries={["/"]}>
       <TooltipProvider delayDuration={0}>
-        <SidebarListHeader app="agents" />
+        <SidebarListHeader app="agents" variant={variant} />
       </TooltipProvider>
     </MemoryRouter>,
   );
@@ -91,19 +85,22 @@ describe("SidebarListHeader", () => {
     expect(title.nextElementSibling?.tagName.toLowerCase()).toBe("svg");
   });
 
-  it("styles header actions like the window top-row controls", () => {
+  it("styles Search like the window top-row controls and New chat as the primary action", () => {
     renderHeader();
 
-    for (const name of ["Search", "New chat"]) {
-      const button = screen.getByRole("button", { name });
+    const search = screen.getByRole("button", { name: "Search" });
+    expect(search.className).toContain("size-7");
+    expect(search.className).toContain("rounded-[8px]");
+    expect(search.className).toContain("hover:bg-state-hover");
+    expect(search.className).toContain("text-subtle-foreground");
+    expect(search.className).toContain("hover:text-muted-foreground");
+    expect(search.className).not.toContain("hover:text-foreground");
 
-      expect(button.className).toContain("size-7");
-      expect(button.className).toContain("rounded-[8px]");
-      expect(button.className).toContain("hover:bg-state-hover");
-      expect(button.className).toContain("text-subtle-foreground");
-      expect(button.className).toContain("hover:text-muted-foreground");
-      expect(button.className).not.toContain("hover:text-foreground");
-    }
+    const newChat = screen.getByRole("button", { name: "New chat" });
+    expect(newChat.className).toContain("size-8");
+    expect(newChat.className).toContain("rounded-full");
+    expect(newChat.className).toContain("bg-white");
+    expect(newChat.className).toContain("text-black");
 
     expect(
       screen
@@ -115,9 +112,18 @@ describe("SidebarListHeader", () => {
         .getByRole("button", { name: "New chat" })
         .getAttribute("data-app-command"),
     ).toBe("thread.new");
-    const statsButton = screen.getByRole("button", { name: "Stats" });
-    expect(statsButton).not.toBeNull();
-    const footerRegion = statsButton.closest('[data-footer-region="sidebar"]');
-    expect(footerRegion?.className).toBe("contents");
+    expect(document.querySelector('[data-footer-region="sidebar"]')).toBeNull();
+  });
+
+  it("fits inline into the window top row without its own row chrome", () => {
+    renderHeader("inline");
+
+    const header = screen.getByTestId("sidebar-list-header");
+    expect(header.getAttribute("data-variant")).toBe("inline");
+    expect(header.className).toContain("flex-1");
+    expect(header.className).not.toContain("h-[42px]");
+    expect(screen.getByRole("button", { name: "Search" }).className).toContain(
+      "@max-[14rem]/toprow:hidden",
+    );
   });
 });

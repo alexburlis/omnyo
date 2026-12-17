@@ -615,7 +615,6 @@ function RowMenu({
           <SubChatToggle
             count={node.children.length}
             earlier={node.children.filter((child) => child.continuation).length}
-            fresh={node.newChildren}
             expanded={context.expanded.has(thread.id)}
             title={thread.displayTitle}
             onToggle={() => context.toggleSubchats(thread.id)}
@@ -770,7 +769,6 @@ function KidRow({ node, thread, context }: KidRowProps) {
                 <SubChatToggle
                   count={node.children.length}
                   earlier={node.children.filter((child) => child.continuation).length}
-                  fresh={node.newChildren}
                   expanded={context.expanded.has(thread.id)}
                   title={thread.displayTitle}
                   onToggle={() => context.toggleSubchats(thread.id)}
@@ -1422,7 +1420,10 @@ function FeedRow({
               summary={null}
               context={context}
             >
-              <RowProject projectId={entry.projectId} mark={rowMark(dot, entry)} />
+              <RowProject
+                projectId={entry.projectId}
+                mark={item.section === "shelf" ? null : rowMark(dot, entry)}
+              />
               {thread?.originPluginId !== null && thread?.originPluginId !== undefined ? (
                 <span
                   className="ct-bot-mark"
@@ -3138,14 +3139,16 @@ export function InboxFeed({
       "waiting",
       VIEW_LABEL.waiting,
       waitingCount,
-      <div className="ctf-timeline">
-        {waitingLanes.map(({ lane, rows }) => (
-          <Fragment key={lane}>
-            <SubGroup label={WAITING_LANE_LABEL[lane]} motionKey={`group:wait-${lane}`} />
-            {members(rows)}
-          </Fragment>
-        ))}
-      </div>,
+      waitingLanes.length === 0 ? null : (
+        <div className="ctf-timeline">
+          {waitingLanes.map(({ lane, rows }) => (
+            <Fragment key={lane}>
+              <SubGroup label={WAITING_LANE_LABEL[lane]} motionKey={`group:wait-${lane}`} />
+              {members(rows)}
+            </Fragment>
+          ))}
+        </div>
+      ),
     ),
     shelf: block(
       "shelf",

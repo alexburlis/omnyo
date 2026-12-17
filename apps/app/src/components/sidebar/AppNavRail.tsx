@@ -75,7 +75,10 @@ import {
   getSettingsRoutePath,
   SETTINGS_ROUTE_PATH,
 } from "@/lib/route-paths";
-import { PluginSidebarFooterCards } from "@/components/plugin/PluginSidebarFooterCards";
+import {
+  PluginFooterSidebarCards,
+  PluginSidebarFooterCards,
+} from "@/components/plugin/PluginSidebarFooterCards";
 import { useSetRootComposeProjectId } from "@/lib/root-compose-selection";
 import { usePluginNavPanelChrome } from "@/lib/plugin-nav-panel-chrome";
 import {
@@ -1187,6 +1190,9 @@ export function AppNavRail({
                         </RailButton>
                       )}
                       <RailMachinesButton />
+                      <div data-footer-region="sidebar" className="contents">
+                        <PluginFooterSidebarCards />
+                      </div>
                     </div>
                   )}
                   <PluginSidebarFooterCards placement="rail" />

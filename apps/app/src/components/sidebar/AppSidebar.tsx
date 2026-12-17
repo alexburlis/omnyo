@@ -299,12 +299,14 @@ export function AppSidebar({
         closeFooterCustomizing={closeFooterCustomizing}
         setNavigationCustomizing={setNavigationCustomizing}
       />
-      <SidebarListHeader
-        app="agents"
-        testId="app-sidebar-top-reserve-row"
-        isChatOnlyMember={isChatOnlyMember}
-        onNewChat={handleNewChat}
-      />
+      {isCompactViewport ? (
+        <SidebarListHeader
+          app="agents"
+          testId="app-sidebar-top-reserve-row"
+          isChatOnlyMember={isChatOnlyMember}
+          onNewChat={handleNewChat}
+        />
+      ) : null}
       {isChatOnlyMember ? null : <PluginSidebarEntry />}
       <div className="relative flex min-h-0 flex-1 flex-col">
         {isChatOnlyMember ? (
@@ -428,7 +430,17 @@ export function AppSidebar({
             </div>
             <SidebarCollapsibleBody data-testid="nav-rail-sidebar-body">
               <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-                <WindowLeftColumnTopRow />
+                <WindowLeftColumnTopRow>
+                  {isBodyHidden ? null : (
+                    <SidebarListHeader
+                      app="agents"
+                      variant="inline"
+                      testId="app-sidebar-top-reserve-row"
+                      isChatOnlyMember={isChatOnlyMember}
+                      onNewChat={handleNewChat}
+                    />
+                  )}
+                </WindowLeftColumnTopRow>
                 <div className="flex min-h-0 flex-1">
                   <div
                     data-testid="app-sidebar-body"

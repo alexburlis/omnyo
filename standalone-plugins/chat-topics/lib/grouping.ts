@@ -109,7 +109,6 @@ export interface ChatNode {
   own: ChatState;
   state: ChatState;
   attentionAt: number;
-  newChildren: number;
   descendants: number;
 }
 
@@ -344,7 +343,6 @@ export function buildTree(threads: readonly GroupThread[]): ChatTree {
       own,
       state: own,
       attentionAt: thread.latestAttentionAt,
-      newChildren: 0,
       descendants: 0,
     });
   }
@@ -393,8 +391,6 @@ export function buildTree(threads: readonly GroupThread[]): ChatTree {
     for (const child of node.children) {
       settle(child);
       node.descendants += 1 + child.descendants;
-
-      if (child.thread.isUnread || child.newChildren > 0) node.newChildren += 1;
     }
 
     node.family = [
