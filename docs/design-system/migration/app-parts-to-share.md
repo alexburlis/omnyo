@@ -10,9 +10,9 @@ Each part below exists in `apps/app/src/components/ui` and is described in [App 
 | Split button | [`split-button.tsx`](../../../apps/app/src/components/ui/split-button.tsx) `SplitButton` | `@omnyo/shared-ui/split-button` | 2, plus 1 in shared-ui |
 | Diff tally | [`diff-stats-tally.tsx`](../../../apps/app/src/components/ui/diff-stats-tally.tsx) `DiffStatsTally`, `DiffSizeBar` | `@omnyo/shared-ui/diff-stats-tally` | 3 |
 | Start truncation | [`truncate-start.tsx`](../../../apps/app/src/components/ui/truncate-start.tsx) `TruncateStart` | `@omnyo/shared-ui/truncate-start` | 2 |
-| Error detail | [`error-detail.tsx`](../../../apps/app/src/components/ui/error-detail.tsx) `ErrorDetail` | `@omnyo/shared-ui/error-detail` | 4 |
-| Colour swatch picker | none | `@omnyo/shared-ui/color-swatch-picker` (new) | 2 |
-| Image lightbox | [`image-lightbox.tsx`](../../../apps/app/src/components/ui/image-lightbox.tsx), reached by plugins only through the SDK's `experimental_ImagePreview` | the SDK component, widened | 3 by hand |
+| Error detail | [`error-detail.tsx`](../../../apps/app/src/components/ui/error-detail.tsx) `ErrorDetail` | `@omnyo/shared-ui/error-detail` | 2, plus 2 raw `details` listed by hand at their `summary` |
+| Colour swatch picker | none | `@omnyo/shared-ui/color-swatch-picker` (new) | 4: 2 pickers, each a group and its swatch radio |
+| Image lightbox | [`image-lightbox.tsx`](../../../apps/app/src/components/ui/image-lightbox.tsx), reached by plugins only through the SDK's `experimental_ImagePreview` | the SDK component, widened | 5 by hand |
 
 ## Spot it
 
@@ -24,7 +24,7 @@ Each part below exists in `apps/app/src/components/ui` and is described in [App 
 | Start truncation | `plugins/environment-git-worktree/app.tsx:514` `<span className="min-w-0 truncate text-left [direction:rtl]"><bdi dir="ltr">{worktree.path}</bdi></span>` | A path cut at its start so the end stays visible. Also `plugins/monaco-editor/components/FileToolbar.tsx:196` (`style={{ direction: "rtl", textAlign: "left" }}`). |
 | Error detail | `apps/app/src/components/AppErrorBoundary.tsx:60` `<details className="mt-4">` with `Error details` and a `pre` | Raw failure text hidden behind a disclosure. Also `MachinesSettingsSection.tsx:254`, `UpdatePluginDialog.tsx:112` and `plugins/automations/workflow-run-history.tsx:231` ("Technical details" over a run's output). |
 | Colour swatch picker | `plugins/tasks/views/manage/shared.tsx:45` `ColorSwatchPicker`: `role="radiogroup"` around 20 px `button role="radio"` squares with `ring-2 ring-ring ring-offset-2` when checked | Picking a colour from a palette. Also Canvas's island accent (`standalone-plugins/canvas/components/editor.tsx:294`, 26 px `.cnv-swatch`, 8 px radius). Neither moves focus with the arrow keys. |
-| Image lightbox | `plugins/tasks/views/detail/attachments.tsx:94` `Lightbox`: a `fixed inset-0 z-50` `role="dialog"` with its own Escape listener and an `img` from `attachmentDownloadUrl` | A full-window image viewer. Also `plugins/team-chat/app/LightboxImage.tsx:5` and `plugins/browser-automation/app.tsx:414` (a `Dialog` around a screenshot). |
+| Image lightbox | `plugins/tasks/views/detail/attachments.tsx:94` `Lightbox`: a `fixed inset-0 z-50` `role="dialog"` (`:135`) with its own Escape listener, its own Close button (`:166`) and an `img` from `attachmentDownloadUrl` | A full-window image viewer, or the plugin's own thumbnail that opens one. Also `plugins/team-chat/app/LightboxImage.tsx:5` with its Download link (`:54`) and the thumbnail that opens it (`ChannelTimeline.tsx:647`), `plugins/browser-automation/app.tsx:414` (a `Dialog` around a screenshot), and Self-improvement's screenshot thumbnail, which grows in place (`standalone-plugins/self-improvement/app.tsx:487`, `aria-expanded`). |
 
 ## Recipe
 
@@ -220,7 +220,8 @@ Blocked until the SDK preview takes what the plugins have (Build first). `experi
 - Render it only when `img.mime` is PNG, JPEG or WebP; `mime` is a free string, and the host shows "Image preview is unavailable" for anything else.
 - Delete `LightboxImage`, the `lightboxImage` state and the `Dialog` around it in `ChannelTimeline.tsx:1450` and `ThreadPane.tsx`. Team Chat's dialog is already the shared `Dialog`; what goes is the plugin's own thumbnail and viewer.
 - The download link under the image (`LightboxImage.tsx:53`) has no place in the preview; keep a download action next to the attachment.
-- Tasks (`attachments.tsx:94`): delete `Lightbox`, its `fixed inset-0 z-50` overlay and its `keydown` Escape listener. Browser automation (`app.tsx:414`): delete `LightboxBody` and its `Dialog`.
+- Tasks (`attachments.tsx:94`): delete `Lightbox`, its `fixed inset-0 z-50` overlay (`:135`), its Close button (`:166`) and its `keydown` Escape listener. Browser automation (`app.tsx:414`): delete `LightboxBody` and its `Dialog`.
+- Self-improvement (`standalone-plugins/self-improvement/app.tsx:487`): the button that toggles `aria-expanded` to enlarge the screenshot in place becomes `<ImagePreview src={shot.url} alt="Selected element" mimeType="image/png" />`, and its `[aria-expanded="true"] img` rule in the plugin CSS goes. `shot.url` is a PNG `data:` URL: wait for the SDK to take one, or pass a `blob:` URL made from it (`URL.createObjectURL`, revoked when the note goes).
 
 ### When the target lacks something
 
@@ -239,6 +240,7 @@ Each missing size, tone or prop is listed in Build first. For anything else, add
 | `LiveInspector.tsx:314` "Technical details" | A key and value section, not error text. [Section headers](section-headers.md). |
 | Other `<details>` and `Collapsible` folds | [Section headers](section-headers.md). Its `native-details` rule skips the two `details` this page counts. |
 | Closeable tabs (`TabPill`, `PaneTabStrip`) | Their own family, [Closeable tabs](closeable-tabs.md). |
+| The app's own image thumbnails (`apps/app/src/components/git-diff/GitDiffCardBody.tsx:792`, `secondary-panel/FilePreview.tsx:1281`, `thread/timeline/TimelineRowDetails.tsx:126`) and the host's `PluginImagePreview` thumbnail (`apps/app/src/components/plugin/PluginImagePreview.tsx:29`) | They already open the app's `ImageLightbox`; `PluginImagePreview` is the host side of `experimental_ImagePreview`, the target itself. Listed as left alone. |
 | `plugins/automations/workflow-panel.tsx:1475` "Technical details" | An execution digest and the bindings of a workflow copy, not failure text. The `hidden-error-details` rule excludes the file; the `details` is counted under [Section headers](section-headers.md). |
 | `apps/app/src/views/thread-detail/thread-header-menu-items.ts:39` | A `+N −N` string inside a menu item label, not a tally element. |
 | [`standalone-plugins/workspace-github/workbench.css:101`](../../../standalone-plugins/workspace-github/workbench.css) (`.wgh-diff-track`) | The track of `DiffBar` ([`glyphs.tsx:106`](../../../standalone-plugins/workspace-github/components/glyphs.tsx)). It goes with `DiffBar`; while `DiffBar` stays (see [Open questions](#open-questions)), keep it. |
@@ -330,7 +332,7 @@ The app's `ImageLightbox` already reaches plugins as `experimental_ImagePreview`
 | Need | Copies | Today |
 | --- | --- | --- |
 | A plugin download URL as `src` | Tasks (`attachmentDownloadUrl`), Team Chat (`downloadUrl`) | Only `blob:` URLs |
-| A `data:` URL as `src` | Browser automation (base64 screenshot frames) | Only `blob:` URLs |
+| A `data:` URL as `src` | Browser automation (base64 screenshot frames), Self-improvement (the captured PNG) | Only `blob:` URLs |
 | A list with previous and next | Tasks attachments | One image |
 | Open from a trigger the plugin draws | Team Chat (a thumbnail with `srcSet`, a context menu and prefetch on hover, `ChannelTimeline.tsx:647`), Tasks (a 144 × 96 px cover thumbnail with a file name overlay and a context menu, `attachments.tsx:324`) | The preview always draws its own `max-h-64` thumbnail button |
 
@@ -394,17 +396,30 @@ This is an SDK change: decide it with the SDK owners, then widen `ExperimentalIm
       "exclude": [
         "packages/shared-ui/src/components/ui",
         "packages/plugin-registry",
-        "plugins/automations/workflow-panel.tsx"
+        "plugins/automations/workflow-panel.tsx",
+        "apps/app/src/components/AppErrorBoundary.tsx",
+        "plugins/automations/workflow-run-history.tsx"
       ],
-      "note": "Raw failure text behind an Error details or Technical details disclosure. Becomes an always-visible ErrorDetail."
+      "note": "Raw failure text behind an Error details or Technical details disclosure. Becomes an always-visible ErrorDetail. The two raw `<details>` (`AppErrorBoundary.tsx`, `workflow-run-history.tsx`) are listed by hand at their `summary` instead, so each counts once."
     },
     {
       "id": "swatch-radio-groups",
-      "pattern": "aria-checked=\\{[^}]*\\b(?:swatch|accent|colou?r)\\b",
-      "flags": "",
-      "fileTypes": ["tsx"],
+      "tag": "div|button",
+      "pattern": "\\brole=\"radiogroup\"[^>]*\\baria-label=\"[^\"]*(?:[Cc]olou?r|[Aa]ccent)|aria-checked=\\{[^}]*\\b(?:swatch|accent|colou?r)\\b",
       "exclude": ["packages/shared-ui/src/components/ui", "packages/plugin-registry"],
-      "note": "A hand-made colour swatch radio. Becomes ColorSwatchPicker."
+      "note": "A hand-made colour swatch picker: the radiogroup and its swatch radios. Becomes ColorSwatchPicker."
+    },
+    {
+      "id": "app-lightbox-thumbnails",
+      "tag": "button",
+      "pattern": "\\bcursor-zoom-in\\b",
+      "paths": [
+        "apps/app/src/components/git-diff/GitDiffCardBody.tsx",
+        "apps/app/src/components/secondary-panel/FilePreview.tsx",
+        "apps/app/src/components/thread/timeline/TimelineRowDetails.tsx"
+      ],
+      "leave": true,
+      "note": "The app's own image thumbnails: the image is the button (cursor-zoom-in) and it opens the app's ImageLightbox directly. The Image lightbox part moves plugin copies onto that lightbox; there is nothing here to replace."
     }
   ],
   "sites": [
@@ -415,7 +430,8 @@ This is an SDK change: decide it with the SDK owners, then widen `ExperimentalIm
     },
     {
       "file": "apps/app/src/components/ui/split-button.tsx",
-      "symbol": "SplitButton",
+      "symbol": "SplitButton (main half and chevron)",
+      "lines": [99, 120],
       "note": "Owner. Move to shared-ui without the command prop, with variant, size and an optional primaryAction."
     },
     {
@@ -440,13 +456,46 @@ This is an SDK change: decide it with the SDK owners, then widen `ExperimentalIm
     },
     {
       "file": "plugins/tasks/views/detail/attachments.tsx",
-      "symbol": "Lightbox (line 94)",
-      "note": "Own fixed dialog with an Escape listener. Becomes experimental_ImagePreview once it takes download URLs and a list."
+      "symbol": "Lightbox (from line 94): its role=dialog layer and its Close button",
+      "lines": [135, 166],
+      "note": "Own fixed dialog with an Escape listener and its own Close button. Becomes experimental_ImagePreview once it takes download URLs and a list; ImageLightbox brings its own close control."
     },
     {
       "file": "plugins/team-chat/app/LightboxImage.tsx",
-      "symbol": "LightboxImage (line 5)",
-      "note": "Becomes experimental_ImagePreview once it takes download URLs."
+      "symbol": "LightboxImage (from line 5) and its Download link",
+      "lines": [54],
+      "note": "Becomes experimental_ImagePreview once it takes download URLs. The Download link under the image goes with it; keep a download action next to the attachment."
+    },
+    {
+      "file": "plugins/team-chat/app/ChannelTimeline.tsx",
+      "symbol": "image attachment thumbnail (button)",
+      "lines": [647],
+      "note": "The plugin's own thumbnail that opens LightboxImage. experimental_ImagePreview draws the thumbnail button itself, once it takes download URLs and a plugin-drawn trigger (Build first)."
+    },
+    {
+      "file": "standalone-plugins/self-improvement/app.tsx",
+      "symbol": "ScreenshotPreview thumbnail (button)",
+      "lines": [487],
+      "note": "Enlarges the captured screenshot in place (aria-expanded). experimental_ImagePreview draws the thumbnail and opens the app's lightbox. The capture is a PNG data: URL, so it waits for the SDK preview to take one (Build first), or passes a blob: URL made from it."
+    },
+    {
+      "file": "apps/app/src/components/AppErrorBoundary.tsx",
+      "symbol": "Error details summary",
+      "lines": [61],
+      "note": "The details and summary pair (60 to 67) becomes an always-visible ErrorDetail. Listed here, at the summary, instead of by the hidden-error-details rule, which skips this file."
+    },
+    {
+      "file": "plugins/automations/workflow-run-history.tsx",
+      "symbol": "Technical details summary",
+      "lines": [222],
+      "note": "The fold over a run's output (221 to 236). Listed here, at the summary, instead of by the hidden-error-details rule, which skips this file. Stays until the open question on run output is answered; then ErrorDetail with copyLabel=\"Copy output\"."
+    },
+    {
+      "file": "apps/app/src/components/plugin/PluginImagePreview.tsx",
+      "symbol": "PluginImagePreview thumbnail (button)",
+      "lines": [29],
+      "leave": true,
+      "note": "The host side of the SDK's experimental_ImagePreview, the target plugin copies move onto. Its thumbnail button is unstyled on purpose (the caller's className) and opens ImageLightbox."
     },
     {
       "file": "plugins/browser-automation/app.tsx",
@@ -461,7 +510,7 @@ This is an SDK change: decide it with the SDK owners, then widen `ExperimentalIm
 
 _Generated by `node scripts/design-system-inventory.mjs` from the block above. Do not edit by hand; rerun it after a change._
 
-**25 matching lines in 21 files** (app 8 · plugins 13 · standalone plugins 4), plus 9 listed by hand.
+**25 matching lines in 19 files** (app 7 · plugins 13 · standalone plugins 5), plus 13 listed by hand.
 
 ### `hand-made-overflow-fades` — 12 lines in 9 files
 
@@ -506,39 +555,61 @@ Right-to-left direction used to cut a path at its start. Becomes TruncateStart.
 | [plugins/environment-git-worktree/app.tsx](../../../plugins/environment-git-worktree/app.tsx) | 514 |
 | [plugins/monaco-editor/components/FileToolbar.tsx](../../../plugins/monaco-editor/components/FileToolbar.tsx) | 196 |
 
-### `hidden-error-details` — 4 lines in 4 files
+### `hidden-error-details` — 2 lines in 2 files
 
-Raw failure text behind an Error details or Technical details disclosure. Becomes an always-visible ErrorDetail.
+Raw failure text behind an Error details or Technical details disclosure. Becomes an always-visible ErrorDetail. The two raw `<details>` (`AppErrorBoundary.tsx`, `workflow-run-history.tsx`) are listed by hand at their `summary` instead, so each counts once.
 
 | File | Lines |
 | --- | --- |
-| [apps/app/src/components/AppErrorBoundary.tsx](../../../apps/app/src/components/AppErrorBoundary.tsx) | 62 |
 | [apps/app/src/components/plugin/management/UpdatePluginDialog.tsx](../../../apps/app/src/components/plugin/management/UpdatePluginDialog.tsx) | 112 |
 | [apps/app/src/components/settings/MachinesSettingsSection.tsx](../../../apps/app/src/components/settings/MachinesSettingsSection.tsx) | 254 |
-| [plugins/automations/workflow-run-history.tsx](../../../plugins/automations/workflow-run-history.tsx) | 231 |
 
-### `swatch-radio-groups` — 2 lines in 2 files
+### `swatch-radio-groups` — 4 elements in 2 files
 
-A hand-made colour swatch radio. Becomes ColorSwatchPicker.
+A hand-made colour swatch picker: the radiogroup and its swatch radios. Becomes ColorSwatchPicker.
 
 | File | Lines |
 | --- | --- |
-| [plugins/tasks/views/manage/shared.tsx](../../../plugins/tasks/views/manage/shared.tsx) | 63 |
-| [standalone-plugins/canvas/components/editor.tsx](../../../standalone-plugins/canvas/components/editor.tsx) | 302 |
+| [plugins/tasks/views/manage/shared.tsx](../../../plugins/tasks/views/manage/shared.tsx) | 53, 59 |
+| [standalone-plugins/canvas/components/editor.tsx](../../../standalone-plugins/canvas/components/editor.tsx) | 294, 296 |
 
 ### Listed by hand
 
 | File | Where | Change |
 | --- | --- | --- |
 | [apps/app/src/components/ui/overflow-fade.tsx](../../../apps/app/src/components/ui/overflow-fade.tsx) | `OverflowFade` | Owner. Move to shared-ui and add the popover tone and the 64 px md size. |
-| [apps/app/src/components/ui/split-button.tsx](../../../apps/app/src/components/ui/split-button.tsx) | `SplitButton` | Owner. Move to shared-ui without the command prop, with variant, size and an optional primaryAction. |
+| [apps/app/src/components/ui/split-button.tsx](../../../apps/app/src/components/ui/split-button.tsx) | `SplitButton (main half and chevron)`, lines 99, 120 | Owner. Move to shared-ui without the command prop, with variant, size and an optional primaryAction. |
 | [apps/app/src/components/ui/diff-stats-tally.tsx](../../../apps/app/src/components/ui/diff-stats-tally.tsx) | `DiffStatsTally, DiffSizeBar, getDiffSizeBarBlocks` | Owner. Move to shared-ui with its own en-US number format. |
 | [apps/app/src/components/ui/truncate-start.tsx](../../../apps/app/src/components/ui/truncate-start.tsx) | `TruncateStart` | Owner. Move to shared-ui as it is. |
 | [apps/app/src/components/ui/error-detail.tsx](../../../apps/app/src/components/ui/error-detail.tsx) | `ErrorDetail` | Owner. Move to shared-ui after CopyIconButton exists; drop the opacity modifiers. |
 | [packages/shared-ui/src/components/ui/resource/toolbar.tsx](../../../packages/shared-ui/src/components/ui/resource/toolbar.tsx) | `ResourceCreateButton (line 959)` | A filled split button glued by hand inside shared-ui. Use SplitButton variant="default" once it moves. |
-| [plugins/tasks/views/detail/attachments.tsx](../../../plugins/tasks/views/detail/attachments.tsx) | `Lightbox (line 94)` | Own fixed dialog with an Escape listener. Becomes experimental_ImagePreview once it takes download URLs and a list. |
-| [plugins/team-chat/app/LightboxImage.tsx](../../../plugins/team-chat/app/LightboxImage.tsx) | `LightboxImage (line 5)` | Becomes experimental_ImagePreview once it takes download URLs. |
+| [plugins/tasks/views/detail/attachments.tsx](../../../plugins/tasks/views/detail/attachments.tsx) | `Lightbox (from line 94): its role=dialog layer and its Close button`, lines 135, 166 | Own fixed dialog with an Escape listener and its own Close button. Becomes experimental_ImagePreview once it takes download URLs and a list; ImageLightbox brings its own close control. |
+| [plugins/team-chat/app/LightboxImage.tsx](../../../plugins/team-chat/app/LightboxImage.tsx) | `LightboxImage (from line 5) and its Download link`, lines 54 | Becomes experimental_ImagePreview once it takes download URLs. The Download link under the image goes with it; keep a download action next to the attachment. |
+| [plugins/team-chat/app/ChannelTimeline.tsx](../../../plugins/team-chat/app/ChannelTimeline.tsx) | `image attachment thumbnail (button)`, lines 647 | The plugin's own thumbnail that opens LightboxImage. experimental_ImagePreview draws the thumbnail button itself, once it takes download URLs and a plugin-drawn trigger (Build first). |
+| [standalone-plugins/self-improvement/app.tsx](../../../standalone-plugins/self-improvement/app.tsx) | `ScreenshotPreview thumbnail (button)`, lines 487 | Enlarges the captured screenshot in place (aria-expanded). experimental_ImagePreview draws the thumbnail and opens the app's lightbox. The capture is a PNG data: URL, so it waits for the SDK preview to take one (Build first), or passes a blob: URL made from it. |
+| [apps/app/src/components/AppErrorBoundary.tsx](../../../apps/app/src/components/AppErrorBoundary.tsx) | `Error details summary`, lines 61 | The details and summary pair (60 to 67) becomes an always-visible ErrorDetail. Listed here, at the summary, instead of by the hidden-error-details rule, which skips this file. |
+| [plugins/automations/workflow-run-history.tsx](../../../plugins/automations/workflow-run-history.tsx) | `Technical details summary`, lines 222 | The fold over a run's output (221 to 236). Listed here, at the summary, instead of by the hidden-error-details rule, which skips this file. Stays until the open question on run output is answered; then ErrorDetail with copyLabel="Copy output". |
 | [plugins/browser-automation/app.tsx](../../../plugins/browser-automation/app.tsx) | `LightboxBody (line 414)` | A Dialog around a base64 screenshot. Becomes experimental_ImagePreview once it takes data: URLs. |
+
+## Left alone on purpose
+
+3 more sites match this family but stay as they are, for the reason in each rule, plus 1 listed by hand. They are listed so that every raw element in the [census](README.md#census) has an owner.
+
+### `app-lightbox-thumbnails` — 3 elements in 3 files
+
+The app's own image thumbnails: the image is the button (cursor-zoom-in) and it opens the app's ImageLightbox directly. The Image lightbox part moves plugin copies onto that lightbox; there is nothing here to replace.
+
+| File | Lines |
+| --- | --- |
+| [apps/app/src/components/git-diff/GitDiffCardBody.tsx](../../../apps/app/src/components/git-diff/GitDiffCardBody.tsx) | 792 |
+| [apps/app/src/components/secondary-panel/FilePreview.tsx](../../../apps/app/src/components/secondary-panel/FilePreview.tsx) | 1281 |
+| [apps/app/src/components/thread/timeline/TimelineRowDetails.tsx](../../../apps/app/src/components/thread/timeline/TimelineRowDetails.tsx) | 126 |
+
+### Left alone, listed by hand
+
+| File | Where | Change |
+| --- | --- | --- |
+| [apps/app/src/components/plugin/PluginImagePreview.tsx](../../../apps/app/src/components/plugin/PluginImagePreview.tsx) | `PluginImagePreview thumbnail (button)`, lines 29 | The host side of the SDK's experimental_ImagePreview, the target plugin copies move onto. Its thumbnail button is unstyled on purpose (the caller's className) and opens ImageLightbox. |
 
 <!-- inventory:end -->
 

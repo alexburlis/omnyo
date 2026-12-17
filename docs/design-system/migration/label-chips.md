@@ -20,11 +20,15 @@ Hand-made word pills, tags and tinted state pills move onto the shared tag compo
 | Variant | What it looks like | Example |
 | --- | --- | --- |
 | `SettingsBadge` clone | `rounded-sm border border-border bg-muted/40 px-1.5 py-0.5 text-2xs leading-none text-subtle-foreground` | [`settings-section.tsx:125`](../../../apps/app/src/components/ui/settings-section.tsx), [`plugins/account-pool/AccountListRow.tsx:18`](../../../plugins/account-pool/AccountListRow.tsx), [`MachinePicker.tsx:49`](../../../apps/app/src/components/pickers/MachinePicker.tsx) |
-| Quiet word pill | `rounded-*` with `bg-state-hover`, `bg-muted`, `bg-secondary` or `bg-surface-recessed`, `px-1` to `px-2`, `text-2xs` or `text-xs`, holding a word | [`plugins/automations/workflow-panel.tsx:158`](../../../plugins/automations/workflow-panel.tsx) (`IntakeTag`), [`plugins/team-chat/app/ChannelTimeline.tsx:444`](../../../plugins/team-chat/app/ChannelTimeline.tsx) ("Bot"), [`standalone-plugins/canvas/components/project.tsx:3044`](../../../standalone-plugins/canvas/components/project.tsx) |
-| Tinted state pill | `rounded-full bg-success/12 … text-success-foreground` or another tone, with a word | [`OnboardingViews.tsx:469`](../../../apps/app/src/components/onboarding/OnboardingViews.tsx), [`DecisionView.tsx:880`](../../../apps/app/src/components/thread/decision-view/DecisionView.tsx) |
+| Quiet word pill | `rounded-*` with `bg-state-hover`, `bg-muted`, `bg-secondary` or `bg-surface-recessed`, `px-1` to `px-2`, `text-2xs` or `text-xs`, holding a word | [`plugins/automations/workflow-panel.tsx:158`](../../../plugins/automations/workflow-panel.tsx) (`IntakeTag`), [`plugins/team-chat/app/ChannelTimeline.tsx:444`](../../../plugins/team-chat/app/ChannelTimeline.tsx) ("Bot"), [`standalone-plugins/canvas/components/project.tsx:3044`](../../../standalone-plugins/canvas/components/project.tsx). The same pill without a text size of its own, inheriting it from the row (team-chat `ThreadsView.tsx:140` channel chip, `app.tsx:663` bookmark chip), or at 13 px (chat-groups `app.tsx:248` project chip), is listed by hand. |
+| Outlined word pill | `rounded-*` with `border border-border` (or `-hairline`) or `ring-1 ring-inset ring-border`, no fill, `px-1` to `px-2`, a small text size, holding a word or a name | [`ThreadContinueControl.tsx:550`](../../../apps/app/src/components/thread/ThreadContinueControl.tsx) ("Failed"), [`OnboardingViews.tsx:1314`](../../../apps/app/src/components/onboarding/OnboardingViews.tsx), [`plugins/tasks/views/board/index.tsx:457`](../../../plugins/tasks/views/board/index.tsx) (label tag with a colour dot), [`SlackImportView.tsx:1505`](../../../plugins/team-chat/app/SlackImportView.tsx) (public or private), Workspace GitHub reviewer, assignee and label chips ([`inspector.tsx`](../../../standalone-plugins/workspace-github/components/inspector.tsx) 1026, 1435, 1470). The PR state pill in [`ThreadMetadataContent.tsx:533`](../../../apps/app/src/components/secondary-panel/ThreadMetadataContent.tsx) (`bg-background`, inherited size, a state glyph) is listed by hand. |
+| Tinted state pill | `rounded-full bg-success/12 … text-success-foreground` or another tone, with a word | [`OnboardingViews.tsx:469`](../../../apps/app/src/components/onboarding/OnboardingViews.tsx), [`DecisionView.tsx:880`](../../../apps/app/src/components/thread/decision-view/DecisionView.tsx); "Running" on `bg-surface-selected` in [`ChatSidebar.tsx:894`](../../../plugins/team-chat/app/ChatSidebar.tsx) (listed by hand) |
+| Glyph chip | A glyph whose meaning is only in `title`, `aria-label` or `sr-only` text: `<span className="flex shrink-0" title={…}><PriorityIcon /><span className="sr-only">…</span></span>`, `<span role="img" title={kind.label} aria-label={kind.label}>` | [`plugins/tasks/views/board/index.tsx`](../../../plugins/tasks/views/board/index.tsx) 70 and 444, [`plugins/automations/bots-sidebar.tsx:349`](../../../plugins/automations/bots-sidebar.tsx), Chat Topics `RowChip` |
 | Tinted tone map | A `Record` from a state to `bg-<tone>/N text-<tone>-text` for a pill | [`HomeOrientation.tsx:69`](../../../apps/app/src/views/home-orientation/HomeOrientation.tsx), [`standalone-plugins/glance/components/shared.tsx:22`](../../../standalone-plugins/glance/components/shared.tsx), [`standalone-plugins/canvas/components/item-share.tsx:78`](../../../standalone-plugins/canvas/components/item-share.tsx) |
 | Recoloured `Badge` | `Badge` with a colour or type size in `className` | [`TurnGitPill.tsx:285`](../../../apps/app/src/components/thread/timeline/TurnGitPill.tsx), [`PluginOfficialBadge.tsx:5`](../../../apps/app/src/components/plugin/management/PluginOfficialBadge.tsx), [`MachineSettingsView.tsx:715`](../../../apps/app/src/views/MachineSettingsView.tsx) |
 | Plugin CSS chip | A `-pill`, `-chip`, `-badge` or `-tag` class with a `data-tone` or `--tone` modifier | [`state-machines/src/styles/base.css:195`](../../../standalone-plugins/state-machines/src/styles/base.css) (`.stm-pill`), [`inline-ui/app.css:228`](../../../standalone-plugins/inline-ui/app.css) (`.omnyo-inline-badge`), [`workdesk/app.css:451`](../../../standalone-plugins/workdesk/app.css) (`.wd-chip`) |
+| Plugin CSS chip under another name | The same small bordered or tinted word pill, on a class without that suffix, or toned by a separate class | Sentry `.sentry-state` with `.sentry-state-active` and `.sentry-regressed` ([`style.css:422`](../../../standalone-plugins/sentry/src/ui/style.css)), `.sentry-effort` (`:584`); State Machines `.stm-token` and `.stm-token--muted` ([`inspector.css:466`](../../../standalone-plugins/state-machines/src/styles/inspector.css)), `.stm-outline-trigger` ([`chrome.css:860`](../../../standalone-plugins/state-machines/src/styles/chrome.css)); Storage Retention's `.wt-badge` tones `.wt-dirty`, `.wt-unmerged`, `.wt-unavailable` ([`worktrees/style.css:350`](../../../plugins/storage-retention/src/worktrees/style.css)) |
+| Plugin CSS chip in JSX | The markup that draws a plugin chip class | `<span className="wt-badge wt-dirty">Uncommitted edits</span>` in [`worktrees/app.tsx`](../../../plugins/storage-retention/src/worktrees/app.tsx) 85, 1720, 1724 and [`git-retention-panel.tsx`](../../../plugins/storage-retention/src/worktrees/git-retention-panel.tsx) 261, 264 |
 
 ```tsx
 // SettingsBadge clone — apps/app/src/components/ui/settings-section.tsx:125
@@ -101,6 +105,35 @@ const HOME_KIND_TONE_CLASS: Record<HomeRowKind, string> = {
 - Keep only width classes on `className` (`shrink-0`, `max-w-40`). Drop text size, colour, radius, padding and `leading-*`. Pass `title` when a `max-w-*` can cut the word.
 - A glyph and a word go in one `span` inside the badge: `<Badge variant="outline" size="sm"><span className="flex items-center gap-1"><Icon name="GitBranch" aria-hidden="true" className="size-3" />{name}</span></Badge>` ([Badge](../components/badge.md), States).
 - Sizes change: `Badge sm` is 18 px high at `text-xs` (22 px on a phone), where the old pills were 16 to 20 px at 10 or 11 px. Check that tight rows still fit.
+- A quiet pill with no text size of its own (team-chat `ThreadsView.tsx:140`, the bookmark `span` at `app.tsx:663`) takes `Badge variant="secondary"` at the default size beside 14 px text, `size="sm"` beside 12 px text. A `title` it carries for a cut-off URL stays, on a `span` inside the badge.
+- A bare word with no pill around it that another plugin draws as a pill (branch-tree's "Original" at `app.tsx:365`, 9 px with `title="Original chat"`; Canvas draws the same label at `project.tsx:348`) becomes `<Badge variant="secondary" size="sm">Original chat</Badge>`; drop the `title`.
+
+### Outlined word pill
+
+```tsx
+// Before — standalone-plugins/workspace-github/components/inspector.tsx:1468
+<li
+  key={label}
+  className="flex items-center gap-1.5 rounded px-1.5 py-0.5 text-xs text-foreground ring-1 ring-inset ring-border"
+>
+  <LabelSwatch color={labelColors[label]} />
+  {label}
+</li>
+
+// After — the list item keeps its role, the badge draws the pill
+<li key={label}>
+  <Badge variant="outline" size="sm">
+    <span className="flex items-center gap-1.5">
+      <LabelSwatch color={labelColors[label]} />
+      {label}
+    </span>
+  </Badge>
+</li>
+```
+
+- `outline` is `border-border bg-background`, so the pill gains the page fill. The ring-drawn pills (`ring-1 ring-inset ring-border`) become a real border.
+- A leading mark (a GitHub label swatch, a task label's colour dot, an `Avatar`, `PullRequestStateIcon`) goes inside the badge in one `span` with the word, as above. The colour of a label is not a state: keep the dot, never tint the badge.
+- A word inside that names a state ("Failed" in a menu option, a reviewer's "Approved") is a `StatusBadge` instead: `<StatusBadge tone="error">Failed</StatusBadge>`. Workspace GitHub's reviewer chips keep the login in an outline `Badge` and put the review state beside it as `StatusBadge` (from `reviewStateClass`).
 
 ### Tinted state pill and tinted tone map
 
@@ -168,7 +201,27 @@ Render the shared component and delete the class with all its modifiers. Map eac
 | `--info`, `--muted`, `--plain`, `--neutral`, `--none`, no modifier | `Badge variant="outline"`, or `StatusBadge tone="neutral"` when it names a state |
 | `--selected`, `--current` | Not a label: the chip is a control. Leave alone. |
 
+A chip class without the suffix moves the same way, and so do the classes that tone it:
+
+| Plugin class | Target |
+| --- | --- |
+| Storage Retention `.wt-badge` ([`worktrees/style.css:340`](../../../plugins/storage-retention/src/worktrees/style.css)) with `.wt-unavailable`, `.wt-dirty` (amber at 10 %, through the `--wt-amber` alias) and `.wt-unmerged` (`--wt-purple`, the PR merged colour, at 9 %) | "Unavailable" `StatusBadge tone="error"`, "Uncommitted edits" `StatusBadge tone="warning"`, "Check failed" (`git-retention-panel.tsx:264`) `StatusBadge tone="error"`, "N to review" (`:261`) `Badge variant="outline" size="sm"`. `ComparisonBadge` (`worktrees/app.tsx:85`) names a branch's state against its base: `StatusBadge`, with `.wt-unmerged` (Ahead, Diverged) as `active`; keep the purple only if it is read as a PR state, whose marks keep their own `--pr-merged` language ([Status tones](../foundations/status-tones.md)). Change each JSX use, then delete the four classes. |
+| Sentry `.sentry-state` (5 px radius, `--sentry-line` border, `text-xs`), `.sentry-state-active`, `.sentry-regressed`; used at `issue-card.tsx` 88 and 94, `view.tsx` 311, 676, 952, 977, `investigations.tsx:110` | `Badge variant="outline" size="sm"`; "Regressed" becomes `StatusBadge tone="error"`, the active state `StatusBadge tone="active"` |
+| Sentry `.sentry-effort` (4 px, accent at 12 %, "{level} effort", `view.tsx:307`) | `Badge variant="secondary" size="sm"` |
+| State Machines `.stm-token` (24 px, 7 px radius, hairline border on `--surface-raised`) and `.stm-token--muted`; outcome names, "No model chosen" and the model with its reasoning level (`StateInspector.tsx` 466, 491, 494) | `Badge variant="outline"`; the muted one `variant="secondary"` |
+| State Machines `.stm-outline-trigger` (20 px rounded-full hairline pill naming a transition's trigger, `Outline.tsx:315`), the twin of `.stm-trigger-pill` | `Badge variant="outline" size="sm"`. The dashed border on `--secondary` transitions (`chrome.css:877`) has no `Badge` look: keep that one rule until it has one. |
+
+```tsx
+// Before — plugins/storage-retention/src/worktrees/app.tsx:1724
+<span className="wt-badge wt-dirty">Uncommitted edits</span>
+
+// After
+<StatusBadge tone="warning">Uncommitted edits</StatusBadge>
+```
+
 Inline UI's `.omnyo-inline-badge` draws badges that agents write into chat ([`inline-ui/blocks.tsx:97`](../../../standalone-plugins/inline-ui/blocks.tsx), tones `positive`, `warning`, `negative`, `neutral`, `muted`). Keep its directive and tone names; render `StatusBadge` (`positive` → `result`, `warning` → `warning`, `negative` → `error`) or `Badge` (`neutral`, `muted`).
+
+The state pill in Inline UI's ordered-steps block (`.omnyo-inline-steps__state`, [`steps.css:100`](../../../standalone-plugins/inline-ui/steps.css), drawn at [`steps.tsx:44`](../../../standalone-plugins/inline-ui/steps.tsx)) is the same kind of chat badge: a state word in a pill tinted by the item's `data-state`. Render `<StatusBadge tone={…}>` with the word capitalised (the CSS does it with `::first-letter` today): `running` → `active`, `done` → `result`, `waiting` and `blocked` → `warning`, `failed` → `error`, any other word an agent writes → `neutral`. Delete `.omnyo-inline-steps__state` and its `::first-letter` rule (`:111`); keep `--inline-step-tone` and `--inline-step-text`, which still colour the numbered marker. [Step indicators](step-indicators.md) leaves the block itself as chat content. Inline UI cannot import shared-ui yet: add `"@omnyo/shared-ui": "workspace:*"` to its `dependencies` first, as [buttons](buttons.md#pdf-preview-local-voice-and-inline-ui-need-setup-first) says; the same holds for `.omnyo-inline-badge`.
 
 ### When the target lacks something
 
@@ -180,8 +233,9 @@ Inline UI's `.omnyo-inline-badge` draws badges that agents write into chat ([`in
 
 | Site | Why |
 | --- | --- |
-| Interactive chips: Tasks `FilterChip`, `SortChip` ([`filter-bar.tsx:40`](../../../plugins/tasks/views/list/filter-bar.tsx)), Git `ReadyGitChip`, `GitChangesChip` ([`GitChangesTray.tsx:208`](../../../plugins/git/GitChangesTray.tsx)), [`TabPill`](../../../apps/app/src/components/ui/tab-pill.tsx), `CardPill`, `CompactBeforeSendChip`, `PaletteModeChip`, `TrackChip`, `FavoritePickChip`, State Machines `.stm-state-chip`, `.stm-triage-chip`, Chat Topics `.ctf-pill`, Canvas `.cnv-chip` (buttons) | You can press them. Not labels. Named in `unless` where CSS. |
-| Mention pills: `MessageMentionPill`, `PromptMentionPill` ([`ConversationMessageMentions.tsx:102`](../../../apps/app/src/components/thread/timeline/ConversationMessageMentions.tsx)), `PromptImageAnchorPill`, `ResolvedThreadMentionPill`, `ThreadRelationPill`, `.prompt-mention-pill` in `apps/app/src/app.css` | Inline references inside text with their own behaviour. `app.css` is excluded. |
+| Interactive chips: Tasks `FilterChip`, `SortChip` ([`filter-bar.tsx:40`](../../../plugins/tasks/views/list/filter-bar.tsx)), Git `ReadyGitChip`, `GitChangesChip` ([`GitChangesTray.tsx:208`](../../../plugins/git/GitChangesTray.tsx)), [`TabPill`](../../../apps/app/src/components/ui/tab-pill.tsx), `CardPill`, `CompactBeforeSendChip`, `PaletteModeChip`, `TrackChip`, `FavoritePickChip`, State Machines `.stm-state-chip`, `.stm-triage-chip`, Chat Topics `.ctf-pill`, Canvas `.cnv-chip` (buttons) | You can press them. Not labels. Named in `unless` where CSS. Canvas' "N new" and "N updated" `.cnv-chip` buttons ([`panel.tsx:749`](../../../standalone-plugins/canvas/components/panel.tsx), `:760`) focus the changed modules and carry a success or attention tint; `Badge` and `StatusBadge` cannot be pressed and `Button` has no such tone, so the `pressable-chips` rule keeps them. |
+| Mention pills: `MessageMentionPill`, `PromptMentionPill` ([`ConversationMessageMentions.tsx:102`](../../../apps/app/src/components/thread/timeline/ConversationMessageMentions.tsx)), `PromptImageAnchorPill`, `ResolvedThreadMentionPill`, `ThreadRelationPill`, `.prompt-mention-pill` in `apps/app/src/app.css` | Inline references inside text with their own behaviour. `app.css` is excluded. The raw `<button>` that opens a path or attachment mention (`ConversationMessageMentions.tsx:234`) is kept by the `pressable-chips` rule. |
+| Needs you triage pager in [`DecisionView.tsx:364`](../../../apps/app/src/components/thread/decision-view/DecisionView.tsx) (`rounded-full border … bg-surface-raised px-1 py-0.5 text-[11px] tabular-nums`) | A `nav` with previous and next buttons around "N of M", not a chip. [Count badges](count-badges.md) hands it here as a glyph and a number; this page keeps it as it is, so the hand-off has one owner. |
 | Already shared: `CrashedPluginChip` and `PluginOfficialBadge` use `Badge` (only their `className` is a site), automations `StatusPill` ([`workflow-setup.tsx:173`](../../../plugins/automations/workflow-setup.tsx)) wraps `StatusBadge`, Tasks `StagedAttachmentChip` | Shared already. |
 | Counts: `QueuedMessagesCountPill`, `InfoCountPill`, `CountChip`, `PromptStackMoreCount` | [Count badges](count-badges.md). `tabular-nums` excludes them here. |
 | `<code>` and `font-mono` spans, State Machines `.stm-brief-code-chip` | Inline code, not a label. Excluded. |
@@ -245,6 +299,35 @@ Inline UI's `.omnyo-inline-badge` draws badges that agents write into chat ([`in
       "fileTypes": ["css"],
       "exclude": ["apps/app/src/app.css"],
       "note": "Plugin CSS for a pill, chip, badge or tag and its tone modifiers. Buttons, code chips, hover and focus rules and descendant selectors are left out."
+    },
+    {
+      "id": "outlined-word-pills",
+      "pattern": "[\"'`](?=[^\"'`]*(?<![\\w:-])rounded(?:-full|-sm|-md)?(?![\\w-]))(?=[^\"'`]*(?<![\\w:-])(?:border border-(?:border|border-hairline)|ring-1 ring-inset ring-border)(?![\\w-]))(?=[^\"'`]*(?<![\\w:-])px-(?:1|1\\.5|2)(?![\\w.-]))(?=[^\"'`]*(?<![\\w:-])text-(?:2xs|xs|caption|\\[1[01]px\\])(?![\\w-]))(?![^\"'`]*(?:(?<![\\w:-])bg-|tabular-nums|font-mono|hover:|cursor-pointer|focus-visible|focus-within|(?<![\\w-])h-(?:6|7|8|9|10)(?![\\w.-])|(?<![\\w-])w-full(?![\\w-])|(?<![\\w-])p-\\d|min-h-))",
+      "unless": "<code|<pre|<kbd",
+      "exclude": ["packages/shared-ui/src/components/ui", "packages/plugin-registry", "plugins/plugin-api-docs/src/wireframes.tsx", "plugins/theme-preview"],
+      "note": "A small rounded pill drawn by a border or an inset ring, with no fill, holding a word or a name. Counts, code, controls and boxes are left out as in `quiet-word-pills`. `Badge variant=\"outline\" size=\"sm\"`; a state word inside becomes `StatusBadge`."
+    },
+    {
+      "id": "css-chip-other-names",
+      "pattern": "^\\s*(?::where\\([^)]*\\)\\s+)?\\.(?:sentry-state|sentry-state-active|sentry-regressed|sentry-effort|stm-token|stm-outline-trigger|wt-dirty|wt-unmerged|wt-unavailable)(?:--[a-z0-9-]+)?\\s*[{,]\\s*$",
+      "fileTypes": ["css"],
+      "paths": ["standalone-plugins/sentry", "standalone-plugins/state-machines", "plugins/storage-retention"],
+      "note": "Plugin chip classes the `-pill`/`-chip`/`-badge`/`-tag` rule cannot see, and the separate classes that tone `.wt-badge`. Delete with their last JSX use (table in Plugin CSS chip)."
+    },
+    {
+      "id": "plugin-chip-jsx",
+      "pattern": "className=\\{?[\"'`]wt-badge(?![\\w-])",
+      "fileTypes": ["tsx"],
+      "paths": ["plugins/storage-retention"],
+      "note": "The JSX that draws Storage Retention's `.wt-badge`, the markup to change before its CSS goes. `StatusBadge` for a state, `Badge` for a count."
+    },
+    {
+      "id": "pressable-chips",
+      "tag": "button",
+      "pattern": "className=\"cnv-chip\"|className=\\{mentionPillClassName\\(true\\)\\}",
+      "paths": ["standalone-plugins/canvas/components/panel.tsx", "apps/app/src/components/thread/timeline/ConversationMessageMentions.tsx"],
+      "leave": true,
+      "note": "Raw buttons drawn as chips that you press: Canvas' \"N new\" and \"N updated\" `.cnv-chip`s, which focus the changed modules (Badge and StatusBadge cannot be pressed, Button has no success or attention tone), and the path or attachment mention pill, an inline reference inside message text with its own behaviour. Not labels; see Leave alone."
     }
   ],
   "sites": [
@@ -257,15 +340,25 @@ Inline UI's `.omnyo-inline-badge` draws badges that agents write into chat ([`in
     { "file": "plugins/automations/overview-view.tsx", "symbol": "problem state pill (540)", "note": "`bg-warning/10 text-warning-text` or `bg-destructive/10 text-destructive-text` across lines. `StatusBadge` with `warning` or `error`." },
     { "file": "plugins/automations/workflow-setup.tsx", "symbol": "ReviewChip (975)", "note": "`h-6` pill with an icon, `bg-warning/15 text-warning-text` or `bg-state-hover`. `StatusBadge tone=\"warning\"` or `Badge`; the glyph goes inside." },
     { "file": "plugins/account-usage/components/usage-footer.tsx", "symbol": "provider ready pill (1141)", "note": "`bg-destructive/10 text-destructive-text` when no account is ready, otherwise `bg-state-hover`, built across lines. `StatusBadge` with `error` or `neutral`." },
-    { "file": "plugins/tasks/views/list/row.tsx", "symbol": "RAIL_CHIP_CLASS (33)", "note": "Bordered `rounded-md` chips for `ActiveChip`, `DueChip`, `ProjectChip` and `LabelChip`. `Badge variant=\"outline\" size=\"sm\"`; the label colour dot stays inside. `DueChip` overdue and today become `StatusBadge` `error` and `warning`." },
+    { "file": "plugins/tasks/views/list/row.tsx", "symbol": "DUE_CHIP_CLASS overdue (48)", "note": "The `overdue` entry of `DueChip`'s tone map, split over two lines, so `tinted-tone-maps` counts only `today` (50). Overdue becomes `StatusBadge tone=\"error\"` and today `warning`; delete the map. `RAIL_CHIP_CLASS` (34), shared by `ActiveChip`, `DueChip`, `ProjectChip` and `LabelChip`, is counted by `outlined-word-pills` and becomes `Badge variant=\"outline\" size=\"sm\"` with the label colour dot inside." },
     { "file": "plugins/tasks/views/detail/rail.tsx", "symbol": "LabelChip (78)", "note": "Bordered `rounded-md` label tag with a colour dot. `Badge variant=\"outline\" size=\"sm\"` with the dot inside." },
     { "file": "plugins/tasks/views/board/index.tsx", "symbol": "glyph chip (70)", "note": "Hand-written `MetaChip`: icon, label, `title` and `sr-only` description. `MetaChip`." },
     { "file": "standalone-plugins/chat-topics/components/row-rail.tsx", "symbol": "RowChip (78)", "note": "Same props and roles as `MetaChip`, styled by `.ct-meta`. `MetaChip`; delete `.ct-meta`." },
-    { "file": "standalone-plugins/workspace-github/components/glyphs.tsx", "symbol": "RefPill (146), LabelPill (214), DraftPill (222)", "note": "Ring-outlined 16 and 20 px tags (`ring-warning/45`, `ring-border`). `Badge variant=\"outline\" size=\"sm\"`; a GitHub label is a word, not a state." },
-    { "file": "plugins/team-chat/app/SlackImportView.tsx", "symbol": "claim state tags (1720)", "note": "\"Joined & Verified\" on `bg-success/15` and the `public_only` tag on a border, both 10 px. `StatusBadge tone=\"result\"` and `Badge variant=\"outline\" size=\"sm\"`." },
+    { "file": "standalone-plugins/workspace-github/components/glyphs.tsx", "symbol": "RefPill (146), LabelPill (214)", "note": "Ring-outlined tags: `RefPill`'s untinted branch name (20 px, `ring-border`, `font-mono`, so `outlined-word-pills` skips it; the lane-tinted `wgh-ref` look stays, see Leave alone) and `LabelPill` (16 px, `ring-warning/45`). `Badge variant=\"outline\" size=\"sm\"`; a GitHub label is a word, not a state. `DraftPill` (222, `ring-border`) is counted by `outlined-word-pills`." },
+    { "file": "plugins/team-chat/app/SlackImportView.tsx", "symbol": "Joined & Verified (1720)", "note": "\"Joined & Verified\" on `bg-success/15` with `text-foreground`, 10 px. `StatusBadge tone=\"result\"`. Its \"Pending Confirmation\" twin (1724) is counted by `outlined-word-pills`." },
     { "file": "standalone-plugins/canvas/components/project-switcher.tsx", "symbol": "New (121)", "note": "\"New\" on an unread canvas in a grey `rounded-full bg-muted text-2xs` pill. `Badge variant=\"outline\" size=\"sm\"`. The count on line 95 is on Count badges." },
     { "file": "standalone-plugins/canvas/app.css", "symbol": ".cnv-node-flag (413)", "note": "\"New\" or \"Updated\" on a canvas node (`node.tsx:308`): `--text-2xs` bold in `--background` on solid `--success`, pinned 9 px above the node's top edge. `Badge variant=\"secondary\" size=\"sm\"` placed with `className` (opaque, so it still reads over the edge); it is a tag, not a result, so the green goes. Several nodes can show it at once, so not `default`." },
-    { "file": "standalone-plugins/state-machines/src/styles/chrome.css", "symbol": ".stm-outline-start (818)", "note": "\"Start\" in the outline (`Outline.tsx:231`): 16 px, `--surface-recessed`, `text-2xs`. `Badge variant=\"secondary\" size=\"sm\"`, like `.stm-meta-chip--start`." }
+    { "file": "standalone-plugins/state-machines/src/styles/chrome.css", "symbol": ".stm-outline-start (818)", "note": "\"Start\" in the outline (`Outline.tsx:231`): 16 px, `--surface-recessed`, `text-2xs`. `Badge variant=\"secondary\" size=\"sm\"`, like `.stm-meta-chip--start`." },
+    { "file": "apps/app/src/components/secondary-panel/ThreadMetadataContent.tsx", "symbol": "PR state pill (533)", "note": "Outlined `rounded-full border border-border bg-background px-1.5` pill with `PullRequestStateIcon` and the state word, at the row's text size. `Badge variant=\"outline\" size=\"sm\"` with the glyph and word in one `span`; the GitHub favicon before it stays." },
+    { "file": "plugins/team-chat/app/ChatSidebar.tsx", "symbol": "Import from Slack Running (894)", "note": "\"Running\" on `rounded-full bg-surface-selected … text-2xs font-semibold`, a fill `quiet-word-pills` does not list. `StatusBadge tone=\"active\"`." },
+    { "file": "plugins/team-chat/app/ThreadsView.tsx", "symbol": "channel chip (140)", "note": "`rounded-md bg-surface-recessed px-2 py-0.5 font-medium` with the channel name, text size from the row. `Badge variant=\"secondary\" size=\"sm\"`." },
+    { "file": "plugins/team-chat/app.tsx", "symbol": "bookmark chip span (663)", "note": "The bookmark drawn as a `span` when its URL is not a safe link (the link twin is at 644): `rounded-md bg-surface-recessed px-2 py-0.5`, inherited size, `title={bm.url}`. `Badge variant=\"secondary\"`; keep the `title` on an inner `span`." },
+    { "file": "standalone-plugins/chat-groups/app.tsx", "symbol": "project header chip (248)", "note": "`min-h-[26px] px-[7px] py-[3px] border border-border rounded-full bg-muted text-[13px] font-semibold` with a Folder icon and the project name, inside the group heading. `Badge variant=\"secondary\"` with the icon and name in one `span`." },
+    { "file": "standalone-plugins/branch-tree/app.tsx", "symbol": "Original (365)", "note": "Bare \"Original\" at `text-[9px]` with `title=\"Original chat\"`; Canvas draws the same label as a pill (`project.tsx:348`). `Badge variant=\"secondary\" size=\"sm\"` reading \"Original chat\"; drop the `title`." },
+    { "file": "plugins/tasks/views/board/index.tsx", "symbol": "priority glyph (444)", "note": "`PriorityIcon` in a `span` with a `title` and an `sr-only` \"… priority\", like the glyph chip at 70. `MetaChip` with that `description`." },
+    { "file": "plugins/automations/bots-sidebar.tsx", "symbol": "bot kind glyph (349)", "note": "`role=\"img\"` kind glyph whose meaning is only in `title` and `aria-label`. `MetaChip icon={kind.icon} description={kind.label}`." },
+    { "file": "apps/app/src/components/thread/decision-view/DecisionView.tsx", "symbol": "Needs you triage nav (364)", "leave": true, "note": "A pill-shaped `nav` with previous and next buttons around \"N of M\", not a chip. Count badges hands it here; it stays as it is." },
+    { "file": "standalone-plugins/inline-ui/steps.css", "symbol": ".omnyo-inline-steps__state (100)", "note": "State pill of the ordered-steps block an agent writes into chat (`steps.tsx:44`), tinted by the item's `data-state`. `StatusBadge`: running `active`, done `result`, waiting and blocked `warning`, failed `error`, anything else `neutral`. Needs `@omnyo/shared-ui` in Inline UI's dependencies first. The steps block itself stays (step indicators)." }
   ]
 }
 ```
@@ -274,7 +367,7 @@ Inline UI's `.omnyo-inline-badge` draws badges that agents write into chat ([`in
 
 _Generated by `node scripts/design-system-inventory.mjs` from the block above. Do not edit by hand; rerun it after a change._
 
-**104 matching lines in 48 files** (app 17 · plugins 26 · standalone plugins 61), plus 18 listed by hand.
+**129 matching lines in 55 files** (app 19 · plugins 38 · standalone plugins 72), plus 27 listed by hand.
 
 ### `settings-badge-clones` — 4 lines in 4 files
 
@@ -366,6 +459,40 @@ Plugin CSS for a pill, chip, badge or tag and its tone modifiers. Buttons, code 
 | [standalone-plugins/stats/app.css](../../../standalone-plugins/stats/app.css) | 904, 915, 916 |
 | [standalone-plugins/workdesk/app.css](../../../standalone-plugins/workdesk/app.css) | 207, 451, 470, 477 |
 
+### `outlined-word-pills` — 10 lines in 7 files
+
+A small rounded pill drawn by a border or an inset ring, with no fill, holding a word or a name. Counts, code, controls and boxes are left out as in `quiet-word-pills`. `Badge variant="outline" size="sm"`; a state word inside becomes `StatusBadge`.
+
+| File | Lines |
+| --- | --- |
+| [apps/app/src/components/onboarding/OnboardingViews.tsx](../../../apps/app/src/components/onboarding/OnboardingViews.tsx) | 1314 |
+| [apps/app/src/components/thread/ThreadContinueControl.tsx](../../../apps/app/src/components/thread/ThreadContinueControl.tsx) | 550 |
+| [plugins/tasks/views/board/index.tsx](../../../plugins/tasks/views/board/index.tsx) | 457 |
+| [plugins/tasks/views/list/row.tsx](../../../plugins/tasks/views/list/row.tsx) | 34 |
+| [plugins/team-chat/app/SlackImportView.tsx](../../../plugins/team-chat/app/SlackImportView.tsx) | 1505, 1724 |
+| [standalone-plugins/workspace-github/components/glyphs.tsx](../../../standalone-plugins/workspace-github/components/glyphs.tsx) | 224 |
+| [standalone-plugins/workspace-github/components/inspector.tsx](../../../standalone-plugins/workspace-github/components/inspector.tsx) | 1026, 1435, 1470 |
+
+### `css-chip-other-names` — 10 lines in 4 files
+
+Plugin chip classes the `-pill`/`-chip`/`-badge`/`-tag` rule cannot see, and the separate classes that tone `.wt-badge`. Delete with their last JSX use (table in Plugin CSS chip).
+
+| File | Lines |
+| --- | --- |
+| [plugins/storage-retention/src/worktrees/style.css](../../../plugins/storage-retention/src/worktrees/style.css) | 350, 357, 364 |
+| [standalone-plugins/sentry/src/ui/style.css](../../../standalone-plugins/sentry/src/ui/style.css) | 422, 432, 435, 584 |
+| [standalone-plugins/state-machines/src/styles/chrome.css](../../../standalone-plugins/state-machines/src/styles/chrome.css) | 860 |
+| [standalone-plugins/state-machines/src/styles/inspector.css](../../../standalone-plugins/state-machines/src/styles/inspector.css) | 466, 497 |
+
+### `plugin-chip-jsx` — 5 lines in 2 files
+
+The JSX that draws Storage Retention's `.wt-badge`, the markup to change before its CSS goes. `StatusBadge` for a state, `Badge` for a count.
+
+| File | Lines |
+| --- | --- |
+| [plugins/storage-retention/src/worktrees/app.tsx](../../../plugins/storage-retention/src/worktrees/app.tsx) | 85, 1720, 1724 |
+| [plugins/storage-retention/src/worktrees/git-retention-panel.tsx](../../../plugins/storage-retention/src/worktrees/git-retention-panel.tsx) | 261, 264 |
+
 ### Listed by hand
 
 | File | Where | Change |
@@ -379,15 +506,43 @@ Plugin CSS for a pill, chip, badge or tag and its tone modifiers. Buttons, code 
 | [plugins/automations/overview-view.tsx](../../../plugins/automations/overview-view.tsx) | `problem state pill (540)` | `bg-warning/10 text-warning-text` or `bg-destructive/10 text-destructive-text` across lines. `StatusBadge` with `warning` or `error`. |
 | [plugins/automations/workflow-setup.tsx](../../../plugins/automations/workflow-setup.tsx) | `ReviewChip (975)` | `h-6` pill with an icon, `bg-warning/15 text-warning-text` or `bg-state-hover`. `StatusBadge tone="warning"` or `Badge`; the glyph goes inside. |
 | [plugins/account-usage/components/usage-footer.tsx](../../../plugins/account-usage/components/usage-footer.tsx) | `provider ready pill (1141)` | `bg-destructive/10 text-destructive-text` when no account is ready, otherwise `bg-state-hover`, built across lines. `StatusBadge` with `error` or `neutral`. |
-| [plugins/tasks/views/list/row.tsx](../../../plugins/tasks/views/list/row.tsx) | `RAIL_CHIP_CLASS (33)` | Bordered `rounded-md` chips for `ActiveChip`, `DueChip`, `ProjectChip` and `LabelChip`. `Badge variant="outline" size="sm"`; the label colour dot stays inside. `DueChip` overdue and today become `StatusBadge` `error` and `warning`. |
+| [plugins/tasks/views/list/row.tsx](../../../plugins/tasks/views/list/row.tsx) | `DUE_CHIP_CLASS overdue (48)` | The `overdue` entry of `DueChip`'s tone map, split over two lines, so `tinted-tone-maps` counts only `today` (50). Overdue becomes `StatusBadge tone="error"` and today `warning`; delete the map. `RAIL_CHIP_CLASS` (34), shared by `ActiveChip`, `DueChip`, `ProjectChip` and `LabelChip`, is counted by `outlined-word-pills` and becomes `Badge variant="outline" size="sm"` with the label colour dot inside. |
 | [plugins/tasks/views/detail/rail.tsx](../../../plugins/tasks/views/detail/rail.tsx) | `LabelChip (78)` | Bordered `rounded-md` label tag with a colour dot. `Badge variant="outline" size="sm"` with the dot inside. |
 | [plugins/tasks/views/board/index.tsx](../../../plugins/tasks/views/board/index.tsx) | `glyph chip (70)` | Hand-written `MetaChip`: icon, label, `title` and `sr-only` description. `MetaChip`. |
 | [standalone-plugins/chat-topics/components/row-rail.tsx](../../../standalone-plugins/chat-topics/components/row-rail.tsx) | `RowChip (78)` | Same props and roles as `MetaChip`, styled by `.ct-meta`. `MetaChip`; delete `.ct-meta`. |
-| [standalone-plugins/workspace-github/components/glyphs.tsx](../../../standalone-plugins/workspace-github/components/glyphs.tsx) | `RefPill (146), LabelPill (214), DraftPill (222)` | Ring-outlined 16 and 20 px tags (`ring-warning/45`, `ring-border`). `Badge variant="outline" size="sm"`; a GitHub label is a word, not a state. |
-| [plugins/team-chat/app/SlackImportView.tsx](../../../plugins/team-chat/app/SlackImportView.tsx) | `claim state tags (1720)` | "Joined & Verified" on `bg-success/15` and the `public_only` tag on a border, both 10 px. `StatusBadge tone="result"` and `Badge variant="outline" size="sm"`. |
+| [standalone-plugins/workspace-github/components/glyphs.tsx](../../../standalone-plugins/workspace-github/components/glyphs.tsx) | `RefPill (146), LabelPill (214)` | Ring-outlined tags: `RefPill`'s untinted branch name (20 px, `ring-border`, `font-mono`, so `outlined-word-pills` skips it; the lane-tinted `wgh-ref` look stays, see Leave alone) and `LabelPill` (16 px, `ring-warning/45`). `Badge variant="outline" size="sm"`; a GitHub label is a word, not a state. `DraftPill` (222, `ring-border`) is counted by `outlined-word-pills`. |
+| [plugins/team-chat/app/SlackImportView.tsx](../../../plugins/team-chat/app/SlackImportView.tsx) | `Joined & Verified (1720)` | "Joined & Verified" on `bg-success/15` with `text-foreground`, 10 px. `StatusBadge tone="result"`. Its "Pending Confirmation" twin (1724) is counted by `outlined-word-pills`. |
 | [standalone-plugins/canvas/components/project-switcher.tsx](../../../standalone-plugins/canvas/components/project-switcher.tsx) | `New (121)` | "New" on an unread canvas in a grey `rounded-full bg-muted text-2xs` pill. `Badge variant="outline" size="sm"`. The count on line 95 is on Count badges. |
 | [standalone-plugins/canvas/app.css](../../../standalone-plugins/canvas/app.css) | `.cnv-node-flag (413)` | "New" or "Updated" on a canvas node (`node.tsx:308`): `--text-2xs` bold in `--background` on solid `--success`, pinned 9 px above the node's top edge. `Badge variant="secondary" size="sm"` placed with `className` (opaque, so it still reads over the edge); it is a tag, not a result, so the green goes. Several nodes can show it at once, so not `default`. |
 | [standalone-plugins/state-machines/src/styles/chrome.css](../../../standalone-plugins/state-machines/src/styles/chrome.css) | `.stm-outline-start (818)` | "Start" in the outline (`Outline.tsx:231`): 16 px, `--surface-recessed`, `text-2xs`. `Badge variant="secondary" size="sm"`, like `.stm-meta-chip--start`. |
+| [apps/app/src/components/secondary-panel/ThreadMetadataContent.tsx](../../../apps/app/src/components/secondary-panel/ThreadMetadataContent.tsx) | `PR state pill (533)` | Outlined `rounded-full border border-border bg-background px-1.5` pill with `PullRequestStateIcon` and the state word, at the row's text size. `Badge variant="outline" size="sm"` with the glyph and word in one `span`; the GitHub favicon before it stays. |
+| [plugins/team-chat/app/ChatSidebar.tsx](../../../plugins/team-chat/app/ChatSidebar.tsx) | `Import from Slack Running (894)` | "Running" on `rounded-full bg-surface-selected … text-2xs font-semibold`, a fill `quiet-word-pills` does not list. `StatusBadge tone="active"`. |
+| [plugins/team-chat/app/ThreadsView.tsx](../../../plugins/team-chat/app/ThreadsView.tsx) | `channel chip (140)` | `rounded-md bg-surface-recessed px-2 py-0.5 font-medium` with the channel name, text size from the row. `Badge variant="secondary" size="sm"`. |
+| [plugins/team-chat/app.tsx](../../../plugins/team-chat/app.tsx) | `bookmark chip span (663)` | The bookmark drawn as a `span` when its URL is not a safe link (the link twin is at 644): `rounded-md bg-surface-recessed px-2 py-0.5`, inherited size, `title={bm.url}`. `Badge variant="secondary"`; keep the `title` on an inner `span`. |
+| [standalone-plugins/chat-groups/app.tsx](../../../standalone-plugins/chat-groups/app.tsx) | `project header chip (248)` | `min-h-[26px] px-[7px] py-[3px] border border-border rounded-full bg-muted text-[13px] font-semibold` with a Folder icon and the project name, inside the group heading. `Badge variant="secondary"` with the icon and name in one `span`. |
+| [standalone-plugins/branch-tree/app.tsx](../../../standalone-plugins/branch-tree/app.tsx) | `Original (365)` | Bare "Original" at `text-[9px]` with `title="Original chat"`; Canvas draws the same label as a pill (`project.tsx:348`). `Badge variant="secondary" size="sm"` reading "Original chat"; drop the `title`. |
+| [plugins/tasks/views/board/index.tsx](../../../plugins/tasks/views/board/index.tsx) | `priority glyph (444)` | `PriorityIcon` in a `span` with a `title` and an `sr-only` "… priority", like the glyph chip at 70. `MetaChip` with that `description`. |
+| [plugins/automations/bots-sidebar.tsx](../../../plugins/automations/bots-sidebar.tsx) | `bot kind glyph (349)` | `role="img"` kind glyph whose meaning is only in `title` and `aria-label`. `MetaChip icon={kind.icon} description={kind.label}`. |
+| [standalone-plugins/inline-ui/steps.css](../../../standalone-plugins/inline-ui/steps.css) | `.omnyo-inline-steps__state (100)` | State pill of the ordered-steps block an agent writes into chat (`steps.tsx:44`), tinted by the item's `data-state`. `StatusBadge`: running `active`, done `result`, waiting and blocked `warning`, failed `error`, anything else `neutral`. Needs `@omnyo/shared-ui` in Inline UI's dependencies first. The steps block itself stays (step indicators). |
+
+## Left alone on purpose
+
+3 more sites match this family but stay as they are, for the reason in each rule, plus 1 listed by hand. They are listed so that every raw element in the [census](README.md#census) has an owner.
+
+### `pressable-chips` — 3 elements in 2 files
+
+Raw buttons drawn as chips that you press: Canvas' "N new" and "N updated" `.cnv-chip`s, which focus the changed modules (Badge and StatusBadge cannot be pressed, Button has no success or attention tone), and the path or attachment mention pill, an inline reference inside message text with its own behaviour. Not labels; see Leave alone.
+
+| File | Lines |
+| --- | --- |
+| [apps/app/src/components/thread/timeline/ConversationMessageMentions.tsx](../../../apps/app/src/components/thread/timeline/ConversationMessageMentions.tsx) | 234 |
+| [standalone-plugins/canvas/components/panel.tsx](../../../standalone-plugins/canvas/components/panel.tsx) | 749, 760 |
+
+### Left alone, listed by hand
+
+| File | Where | Change |
+| --- | --- | --- |
+| [apps/app/src/components/thread/decision-view/DecisionView.tsx](../../../apps/app/src/components/thread/decision-view/DecisionView.tsx) | `Needs you triage nav (364)` | A pill-shaped `nav` with previous and next buttons around "N of M", not a chip. Count badges hands it here; it stays as it is. |
 
 <!-- inventory:end -->
 

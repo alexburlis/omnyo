@@ -7,15 +7,20 @@
  * node scripts/design-system-inventory.mjs --check   exit 1 when one is stale,
  *   a catalog entry has no page, modules.md leaves out an excluded module,
  *   no foundation page names a theme.css token, no page names a shared-ui
- *   export or a relative link is broken
+ *   export, a relative link or anchor is broken, a raw element in the census
+ *   has no family, or the playbook's Order leaves out a family
  * node scripts/design-system-inventory.mjs --json    print the counts
+ * node scripts/design-system-inventory.mjs --census   print every raw element
+ *   the census counts that no family owns yet (no writes)
+ * node scripts/design-system-inventory.mjs --claims <file>   print which family
+ *   rules and hand-listed sites claim lines in one source file (no writes)
  * node scripts/design-system-inventory.mjs --page spinners.md --json
  *   only that page: --json prints each rule's matches, --preview prints the
  *   generated section, neither writes; without them the page is rewritten
  */
 import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join, relative } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -37,6 +42,10 @@ const INDEX_END = "<!-- catalog-index:end -->";
 const QUESTIONS_START = "<!-- open-questions:start -->";
 
 const QUESTIONS_END = "<!-- open-questions:end -->";
+
+const CENSUS_START = "<!-- census:start -->";
+
+const CENSUS_END = "<!-- census:end -->";
 
 const PACKAGES_START = "<!-- packages:start -->";
 
@@ -121,17 +130,122 @@ function compileRule(rule, source) {
 
   const flags = (rule.flags ?? "").replace(/g/gu, "");
 
+  if (rule.tag !== undefined && !/^[a-z][a-z0-9|]*$|^\*$/u.test(rule.tag))
+    throw new Error(
+      `${source}: rule ${rule.id} has a tag that is not lower-case element names joined by |, or *`,
+    );
+
   return {
     id: rule.id,
     note: rule.note ?? "",
     pattern: new RegExp(rule.pattern, flags),
     unless:
       typeof rule.unless === "string" ? new RegExp(rule.unless, flags) : null,
+    tag: rule.tag ?? null,
+    leave: rule.leave === true,
     paths: rule.paths ?? DEFAULT_PATHS,
     exclude: rule.exclude ?? [],
-    fileTypes: rule.fileTypes ?? DEFAULT_FILE_TYPES,
+    fileTypes:
+      rule.fileTypes ?? (rule.tag ? ["tsx", "jsx"] : DEFAULT_FILE_TYPES),
     includeTests: rule.includeTests === true,
   };
+}
+
+/** Intrinsic elements a `"tag": "*"` rule or census item looks at. */
+const ANY_ELEMENT =
+  "a|abbr|article|aside|b|blockquote|button|code|dd|details|dialog|div|dl|dt|em|fieldset|figure|footer|form|h1|h2|h3|h4|h5|h6|header|hr|i|img|input|kbd|label|legend|li|main|mark|menu|meter|nav|ol|option|output|p|pre|progress|section|select|small|span|strong|summary|svg|table|tbody|td|textarea|th|thead|tr|u|ul|video";
+
+/**
+ * JSX opening tags of `names` (element names joined by `|`, or `*`) in a
+ * source file: their first and last line and their text. Attribute strings,
+ * braces, template literals and comments inside braces are skipped, so a `>`
+ * inside `onClick={() => a > b}` does not end the tag.
+ */
+export function openingTags(text, names) {
+  const alternatives = names === "*" ? ANY_ELEMENT : names;
+
+  const opener = new RegExp(`<(${alternatives})(?=[\\s>/])`, "gu");
+
+  const lineStarts = [0];
+
+  for (
+    let index = text.indexOf("\n");
+    index !== -1;
+    index = text.indexOf("\n", index + 1)
+  )
+    lineStarts.push(index + 1);
+
+  const lineOf = (offset) => {
+    let low = 0;
+    let high = lineStarts.length - 1;
+
+    while (low < high) {
+      const middle = (low + high + 1) >> 1;
+
+      if (lineStarts[middle] <= offset) low = middle;
+      else high = middle - 1;
+    }
+
+    return low + 1;
+  };
+
+  const tags = [];
+
+  for (const match of text.matchAll(opener)) {
+    const from = match.index;
+
+    let depth = 0;
+    let quote = null;
+    let end = -1;
+
+    for (
+      let at = from + match[0].length;
+      at < text.length && at - from < 8000;
+      at++
+    ) {
+      const char = text[at];
+
+      if (quote !== null) {
+        if (char === "\\") at++;
+        else if (char === quote) quote = null;
+
+        continue;
+      }
+
+      if (depth > 0 && char === "/" && text[at + 1] === "/") {
+        const newline = text.indexOf("\n", at);
+
+        at = newline === -1 ? text.length : newline;
+        continue;
+      }
+
+      if (depth > 0 && char === "/" && text[at + 1] === "*") {
+        const close = text.indexOf("*/", at + 2);
+
+        at = close === -1 ? text.length : close + 1;
+        continue;
+      }
+
+      if (char === '"' || char === "'" || char === "`") quote = char;
+      else if (char === "{") depth++;
+      else if (char === "}") depth--;
+      else if (char === ">" && depth === 0) {
+        end = at;
+        break;
+      }
+    }
+
+    if (end === -1) continue;
+
+    tags.push({
+      name: match[1],
+      start: lineOf(from),
+      end: lineOf(end),
+      text: text.slice(from, end + 1).replace(/\s+/gu, " "),
+    });
+  }
+
+  return tags;
 }
 
 function ruleCoversFile(rule, file) {
@@ -155,10 +269,19 @@ function ruleCoversFile(rule, file) {
 }
 
 /** Lines (1-based) in `text` that a rule matches. */
-export function matchingLines(rule, text) {
+export function matchingLines(rule, text, split = null) {
+  if (rule.tag)
+    return openingTags(text, rule.tag)
+      .filter(
+        (tag) =>
+          rule.pattern.test(tag.text) &&
+          !(rule.unless?.test(tag.text) ?? false),
+      )
+      .map((tag) => tag.start);
+
   const lines = [];
 
-  text.split("\n").forEach((line, index) => {
+  (split ?? text.split("\n")).forEach((line, index) => {
     if (rule.pattern.test(line) && !(rule.unless?.test(line) ?? false))
       lines.push(index + 1);
   });
@@ -190,6 +313,14 @@ export function scan(rules, files, readText) {
     return cache.get(file);
   };
 
+  const splits = new Map();
+
+  const linesOf = (file, text) => {
+    if (!splits.has(file)) splits.set(file, text.split("\n"));
+
+    return splits.get(file);
+  };
+
   return rules.map((rule) => {
     const hits = [];
 
@@ -198,7 +329,12 @@ export function scan(rules, files, readText) {
       const text = read(file);
 
       if (text === null) continue;
-      const lines = matchingLines(rule, text);
+
+      const lines = matchingLines(
+        rule,
+        text,
+        rule.tag ? null : linesOf(file, text),
+      );
 
       if (lines.length > 0) hits.push({ file, lines });
     }
@@ -225,38 +361,29 @@ function summary(hits) {
   return { sites, files: files.size, byArea };
 }
 
-/** The generated section for one page, without its markers. */
-export function renderInventory(results, sites, depth = 3) {
-  const out = [
-    "",
-    "_Generated by `node scripts/design-system-inventory.mjs` from the block above. Do not edit by hand; rerun it after a change._",
-    "",
-  ];
+function siteWhere(site) {
+  const symbol = site.symbol ? `\`${site.symbol}\`` : "";
 
-  const all = results.flatMap((result) => result.hits);
-  const total = summary(all);
+  const lines = Array.isArray(site.lines) ? site.lines.join(", ") : "";
 
-  const areas = [...total.byArea.entries()]
-    .map(([area, count]) => `${area} ${count}`)
-    .join(" · ");
+  return [symbol, lines === "" ? "" : `lines ${lines}`]
+    .filter(Boolean)
+    .join(", ");
+}
 
-  out.push(
-    `**${total.sites} matching lines in ${total.files} files**${areas === "" ? "" : ` (${areas})`}${sites.length > 0 ? `, plus ${sites.length} listed by hand` : ""}.`,
-    "",
-  );
-
+function renderRules(out, results, depth) {
   for (const { rule, hits } of results) {
     const counts = summary(hits);
 
     out.push(
-      `### \`${rule.id}\` — ${counts.sites} lines in ${counts.files} files`,
+      `### \`${rule.id}\` — ${counts.sites} ${rule.tag ? "elements" : "lines"} in ${counts.files} files`,
       "",
     );
 
     if (rule.note !== "") out.push(rule.note, "");
 
     if (hits.length === 0) {
-      out.push("None left.", "");
+      out.push(rule.leave ? "None." : "None left.", "");
       continue;
     }
 
@@ -269,21 +396,59 @@ export function renderInventory(results, sites, depth = 3) {
 
     out.push("");
   }
+}
 
-  if (sites.length > 0) {
+function renderSites(out, heading, sites, depth) {
+  if (sites.length === 0) return;
+
+  out.push(heading, "", "| File | Where | Change |", "| --- | --- | --- |");
+
+  for (const site of sites)
     out.push(
-      "### Listed by hand",
-      "",
-      "| File | Where | Change |",
-      "| --- | --- | --- |",
+      `| ${link(site.file, depth)} | ${siteWhere(site)} | ${site.note ?? ""} |`,
     );
 
-    for (const site of sites)
-      out.push(
-        `| ${link(site.file, depth)} | ${site.symbol ? `\`${site.symbol}\`` : ""} | ${site.note ?? ""} |`,
-      );
+  out.push("");
+}
 
-    out.push("");
+/** The generated section for one page, without its markers. */
+export function renderInventory(results, sites, depth = 3) {
+  const out = [
+    "",
+    "_Generated by `node scripts/design-system-inventory.mjs` from the block above. Do not edit by hand; rerun it after a change._",
+    "",
+  ];
+
+  const move = results.filter((result) => !result.rule.leave);
+  const keep = results.filter((result) => result.rule.leave);
+  const moveSites = sites.filter((site) => site.leave !== true);
+  const keepSites = sites.filter((site) => site.leave === true);
+  const total = summary(move.flatMap((result) => result.hits));
+
+  const areas = [...total.byArea.entries()]
+    .map(([area, count]) => `${area} ${count}`)
+    .join(" · ");
+
+  out.push(
+    `**${total.sites} matching lines in ${total.files} files**${areas === "" ? "" : ` (${areas})`}${moveSites.length > 0 ? `, plus ${moveSites.length} listed by hand` : ""}.`,
+    "",
+  );
+
+  renderRules(out, move, depth);
+  renderSites(out, "### Listed by hand", moveSites, depth);
+
+  const kept = summary(keep.flatMap((result) => result.hits));
+
+  if (keep.length > 0 || keepSites.length > 0) {
+    out.push(
+      "## Left alone on purpose",
+      "",
+      `${kept.sites} more sites match this family but stay as they are, for the reason in each rule${keepSites.length > 0 ? `, plus ${keepSites.length} listed by hand` : ""}. They are listed so that every raw element in the [census](README.md#census) has an owner.`,
+      "",
+    );
+
+    renderRules(out, keep, depth);
+    renderSites(out, "### Left alone, listed by hand", keepSites, depth);
   }
 
   return out.join("\n");
@@ -461,6 +626,159 @@ function packageRoutes(root) {
   });
 }
 
+/** Family pages the playbook's "## Order" section does not link. */
+export function missingFromOrder(readme, slugs) {
+  const order = /^## Order\s*$([\s\S]*?)(?=^## |(?![\s\S]))/mu.exec(readme);
+
+  if (!order) return [];
+
+  const linked = new Set(
+    [...order[1].matchAll(/\]\(([\w-]+)\.md[#)]/gu)].map((match) => match[1]),
+  );
+
+  return slugs.filter((slug) => !linked.has(slug));
+}
+
+/** The ```census block of the migration playbook. */
+export function parseCensus(markdown) {
+  const match = /^```census[^\n]*\n([\s\S]*?)^```/mu.exec(markdown);
+
+  if (!match) return null;
+
+  const parsed = JSON.parse(match[1]);
+
+  return {
+    items: (parsed.items ?? []).map((item) => ({
+      ...compileRule({ pattern: "", ...item }, "census"),
+      label: item.label ?? item.id,
+    })),
+    tokenFamilies: parsed.tokenFamilies ?? [],
+  };
+}
+
+/**
+ * Every raw element the census counts, and the family that owns it. A rule
+ * hit or a hand-listed line inside an element's opening tag claims it; token
+ * families cannot claim one, because they change a class, not the element.
+ */
+export function takeCensus(census, pages, files, readText) {
+  const claims = new Map();
+
+  const claim = (file, line, owner) => {
+    if (!claims.has(file)) claims.set(file, []);
+    claims.get(file).push({ line, ...owner });
+  };
+
+  for (const page of pages) {
+    if (census.tokenFamilies.includes(page.name.replace(/\.md$/u, "")))
+      continue;
+
+    for (const { rule, hits } of page.results)
+      for (const hit of hits)
+        for (const line of hit.lines)
+          claim(hit.file, line, {
+            page: page.name,
+            rule: rule.id,
+            leave: rule.leave,
+          });
+
+    for (const site of page.sites)
+      for (const line of Array.isArray(site.lines) ? site.lines : [])
+        claim(site.file, line, {
+          page: page.name,
+          rule: "listed by hand",
+          leave: site.leave === true,
+        });
+  }
+
+  return census.items.map((item) => {
+    const rows = { moved: 0, left: 0, unclaimed: [], contested: [] };
+
+    for (const file of files) {
+      if (!ruleCoversFile(item, file)) continue;
+      const text = readText(file);
+
+      if (text === null) continue;
+
+      for (const tag of openingTags(text, item.tag ?? "*")) {
+        if (
+          !item.pattern.test(tag.text) ||
+          (item.unless?.test(tag.text) ?? false)
+        )
+          continue;
+
+        const owners = (claims.get(file) ?? []).filter(
+          (owner) => owner.line >= tag.start && owner.line <= tag.end,
+        );
+
+        const movers = [
+          ...new Set(
+            owners.filter((owner) => !owner.leave).map((owner) => owner.page),
+          ),
+        ].sort();
+
+        if (movers.length > 1)
+          rows.contested.push({ file, line: tag.start, pages: movers });
+
+        if (movers.length > 0) rows.moved++;
+        else if (owners.length > 0) rows.left++;
+        else rows.unclaimed.push({ file, line: tag.start });
+      }
+    }
+
+    return { id: item.id, label: item.label, note: item.note, ...rows };
+  });
+}
+
+export function renderCensus(results, depth = 3) {
+  const out = [
+    "",
+    "_Generated by `node scripts/design-system-inventory.mjs`. `--check` fails while any element has no family or more than one family moves it._",
+    "",
+    "| Element | Total | To move | Left alone | No family |",
+    "| --- | --- | --- | --- | --- |",
+    ...results.map(
+      (row) =>
+        `| ${row.label} | ${row.moved + row.left + row.unclaimed.length} | ${row.moved} | ${row.left} | ${row.unclaimed.length} |`,
+    ),
+    "",
+  ];
+
+  for (const row of results.filter((result) => result.unclaimed.length > 0)) {
+    out.push(
+      `### ${row.label} with no family`,
+      "",
+      "| File | Line |",
+      "| --- | --- |",
+    );
+
+    for (const { file, line } of row.unclaimed)
+      out.push(`| ${link(file, depth)} | ${line} |`);
+
+    out.push("");
+  }
+
+  for (const row of results.filter(
+    (result) => (result.contested ?? []).length > 0,
+  )) {
+    out.push(
+      `### ${row.label} moved by more than one family`,
+      "",
+      "| File | Line | Families |",
+      "| --- | --- | --- |",
+    );
+
+    for (const { file, line, pages } of row.contested)
+      out.push(
+        `| ${link(file, depth)} | ${line} | ${pages.map((page) => `[${page.replace(/\.md$/u, "")}](${page})`).join(", ")} |`,
+      );
+
+    out.push("");
+  }
+
+  return out.join("\n");
+}
+
 /** Recomputes every page, or only `only`; returns [{ path, before, after, counts }]. */
 export function buildInventories(root = REPO_ROOT, only = []) {
   const directory = join(root, MIGRATION_DIR);
@@ -472,16 +790,27 @@ export function buildInventories(root = REPO_ROOT, only = []) {
 
   const files = trackedFiles(root);
 
+  const texts = new Map();
+
   const readText = (file) => {
-    try {
-      return readFileSync(join(root, file), "utf8");
-    } catch {
-      return null;
+    if (!texts.has(file)) {
+      let text = null;
+
+      try {
+        text = readFileSync(join(root, file), "utf8");
+      } catch {
+        text = null;
+      }
+
+      texts.set(file, text);
     }
+
+    return texts.get(file);
   };
 
   const outputs = [];
   const status = [];
+  let census = [];
 
   for (const name of pages) {
     const path = join(directory, name);
@@ -505,16 +834,28 @@ export function buildInventories(root = REPO_ROOT, only = []) {
       name,
     );
 
-    const counts = summary(results.flatMap((result) => result.hits));
+    const counts = summary(
+      results
+        .filter((result) => !result.rule.leave)
+        .flatMap((result) => result.hits),
+    );
 
-    outputs.push({ path, before, after, counts, results, sites });
+    const left =
+      summary(
+        results
+          .filter((result) => result.rule.leave)
+          .flatMap((result) => result.hits),
+      ).sites + sites.filter((site) => site.leave === true).length;
+
+    outputs.push({ path, name, before, after, counts, results, sites });
     status.push({
       name,
       title: titleOf(before, name),
       target: targetOf(before, name),
       lines: counts.sites,
       files: counts.files,
-      listed: sites.length,
+      listed: sites.filter((site) => site.leave !== true).length,
+      left,
     });
   }
 
@@ -526,40 +867,53 @@ export function buildInventories(root = REPO_ROOT, only = []) {
       "",
       "_Generated by `node scripts/design-system-inventory.mjs`._",
       "",
-      "| Family | Target | Matching lines | Files | Listed by hand |",
-      "| --- | --- | --- | --- | --- |",
+      "| Family | Target | Matching lines | Files | Listed by hand | Left alone |",
+      "| --- | --- | --- | --- | --- | --- |",
       ...status.map(
         (row) =>
-          `| [${row.title}](${row.name}) | ${row.target} | ${row.lines} | ${row.files} | ${row.listed} |`,
+          `| [${row.title}](${row.name}) | ${row.target} | ${row.lines} | ${row.files} | ${row.listed} | ${row.left} |`,
       ),
       "",
     ].join("\n");
 
-    const withStatus = replaceBetween(
-      readme,
-      STATUS_START,
-      STATUS_END,
-      rows,
-      "README.md",
-    );
+    const parsedCensus = parseCensus(readme);
+
+    census = parsedCensus
+      ? takeCensus(parsedCensus, outputs, files, readText)
+      : [];
+
+    const sections = [
+      [STATUS_START, STATUS_END, rows],
+      [PACKAGES_START, PACKAGES_END, renderPackages(packageRoutes(root))],
+      [CENSUS_START, CENSUS_END, renderCensus(census)],
+    ];
 
     outputs.push({
       path: readmePath,
       before: readme,
-      after: withStatus.includes(PACKAGES_START)
-        ? replaceBetween(
-            withStatus,
-            PACKAGES_START,
-            PACKAGES_END,
-            renderPackages(packageRoutes(root)),
-            "README.md",
-          )
-        : withStatus,
+      after: sections.reduce(
+        (text, [start, end, body]) =>
+          text.includes(start)
+            ? replaceBetween(text, start, end, body, "README.md")
+            : text,
+        readme,
+      ),
       counts: null,
     });
   }
 
-  return { outputs, status };
+  return {
+    outputs,
+    status,
+    census,
+    unordered:
+      only.length === 0
+        ? missingFromOrder(
+            readme,
+            pages.map((name) => name.replace(/\.md$/u, "")),
+          )
+        : [],
+  };
 }
 
 /** The page a catalog entry is documented on, relative to the docs folder. */
@@ -880,6 +1234,12 @@ async function buildIndex(root = REPO_ROOT) {
   };
 }
 
+function valueOf(argv, flag) {
+  const index = argv.indexOf(flag);
+
+  return index === -1 || argv[index + 1] === undefined ? null : argv[index + 1];
+}
+
 /** `--page a.md --page b.md` limits a run to those migration pages. */
 export function pagesFrom(argv) {
   return argv.flatMap((arg, index) =>
@@ -920,7 +1280,73 @@ async function main(argv) {
     return 0;
   }
 
-  const { outputs: inventories, status } = buildInventories();
+  const claimsFor = valueOf(argv, "--claims");
+
+  if (claimsFor !== null || argv.includes("--census")) {
+    const { outputs: pages, census } = buildInventories();
+
+    if (claimsFor !== null) {
+      const file = relative(REPO_ROOT, resolve(claimsFor));
+
+      const rows = pages.flatMap((page) => [
+        ...(page.results ?? []).flatMap(({ rule, hits }) =>
+          hits
+            .filter((hit) => hit.file === file)
+            .flatMap((hit) =>
+              hit.lines.map((line) => ({
+                line,
+                family: page.name,
+                rule: rule.id,
+                leave: rule.leave,
+              })),
+            ),
+        ),
+        ...(page.sites ?? [])
+          .filter((site) => site.file === file)
+          .map((site) => ({
+            line: Array.isArray(site.lines) ? site.lines.join(",") : null,
+            family: page.name,
+            rule: `listed by hand: ${site.symbol ?? ""}`,
+            leave: site.leave === true,
+          })),
+      ]);
+
+      const unclaimed = census.flatMap((item) =>
+        item.unclaimed
+          .filter((hit) => hit.file === file)
+          .map((hit) => ({ line: hit.line, element: item.id })),
+      );
+
+      process.stdout.write(
+        `${JSON.stringify({ file, claims: rows, unclaimed }, null, 2)}\n`,
+      );
+    } else
+      process.stdout.write(
+        `${JSON.stringify(
+          census.map((item) => ({
+            id: item.id,
+            moved: item.moved,
+            left: item.left,
+            unclaimed: item.unclaimed.map((hit) => `${hit.file}:${hit.line}`),
+            contested: item.contested.map(
+              (hit) => `${hit.file}:${hit.line} (${hit.pages.join(", ")})`,
+            ),
+          })),
+          null,
+          2,
+        )}\n`,
+      );
+
+    return 0;
+  }
+
+  const {
+    outputs: inventories,
+    status,
+    census,
+    unordered,
+  } = buildInventories();
+
   const index = await buildIndex();
   const outputs = [...inventories, index.output];
   const stale = outputs.filter((output) => output.before !== output.after);
@@ -946,6 +1372,28 @@ async function main(argv) {
 
   for (const line of links) process.stderr.write(`broken link: ${line}\n`);
 
+  const unclaimed = census.reduce(
+    (total, item) => total + item.unclaimed.length,
+    0,
+  );
+
+  for (const slug of unordered)
+    process.stderr.write(
+      `${MIGRATION_DIR}/README.md: the Order section does not link ${slug}.md\n`,
+    );
+
+  if (unclaimed > 0)
+    process.stderr.write(
+      `${unclaimed} raw elements have no family; see the census in ${MIGRATION_DIR}/README.md\n`,
+    );
+
+  const contested = census.flatMap((item) => item.contested);
+
+  for (const { file, line, pages } of contested)
+    process.stderr.write(
+      `${file}:${line} is moved by more than one family: ${pages.join(", ")}\n`,
+    );
+
   if (argv.includes("--check")) {
     for (const output of stale)
       process.stderr.write(`stale: ${relative(REPO_ROOT, output.path)}\n`);
@@ -960,7 +1408,10 @@ async function main(argv) {
       missingModules.length > 0 ||
       tokens.length > 0 ||
       exports.length > 0 ||
-      links.length > 0
+      links.length > 0 ||
+      unclaimed > 0 ||
+      contested.length > 0 ||
+      unordered.length > 0
       ? 1
       : 0;
   }

@@ -133,11 +133,11 @@ The GitHub avatar sets both `alt={login}` and `title={login}` (`glyphs.tsx:181`)
 
 | Site | Why |
 | --- | --- |
-| `UpdatesSettingsSection.tsx:1202` `ProviderAvatar` | A button with a provider glyph, not a person. Excluded. |
+| `UpdatesSettingsSection.tsx:1202` `ProviderAvatar` (its `button` at 1216) | A button with a provider glyph, not a person: 24 px round buttons stacked with `-ml-1.5` and a `ring-2 ring-card` gap, a `ProviderIcon`, a spinning activity ring and a failure dot, behind a `Tooltip`. Excluded from the rule; the button is listed by hand as left alone, because `Button`'s icon sizes are `rounded-md` ([Icon buttons](icon-buttons.md) drops `rounded-full`) and the stack and its ring need circles. |
 | `plugins/account-usage/components/usage-avatar-ring.tsx` `UsageAvatarRing` | A meter drawn around an avatar. Excluded. |
-| `AccountAvatar`, `RailAccountButton`, `PluginAuthorAvatar`, `PluginCardAuthorAvatar`, Canvas `PersonAvatar` (`share.tsx:112`), Tasks `slip.tsx`, `group-header.tsx`, `detail.tsx` | Already on `Avatar`. Excluded or not matched. |
-| Chat Topics `.ct-coworker-avatar` | A coworker glyph with a presence dot (an `Icon`), not a picture of a person. |
-| Sentry `.sentry-project-icon`, `ProjectFace` | Project letters, not people. |
+| `AccountAvatar`, `RailAccountButton`, `PluginAuthorAvatar`, `PluginCardAuthorAvatar`, Canvas `PersonAvatar` (`share.tsx:112`), Tasks `slip.tsx`, `group-header.tsx`, `detail.tsx` | Already on `Avatar`. Excluded or not matched. `RailAccountButton`'s own `button` (`RailAccountButton.tsx:74`) is the `PopoverTrigger` around that `Avatar`: a 36 px round footer control (`h-9 min-w-9 rounded-full`) with a status-dot mask, whose name shows only in a wide footer. `Button` has no round or avatar size, so it stays (listed by hand). |
+| Chat Topics `.ct-coworker-avatar` (`app.css:2307`, used at `components/project-items.tsx:389`) | A 26 px tinted tile with a coworker glyph (an `Icon`) and a `.ct-presence-dot`, not a picture of a person. Rule `not-a-person-css`. |
+| Sentry `.sentry-project-icon` (`style.css:249`, used at `view.tsx:478` and `:493`) | A 23 px tile with a project's first letter or a ◫ glyph: project letters, not people. Rule `not-a-person-css`. |
 | `plugins/team-chat/server/slack/*` names with `Avatar` | Server code that caches pictures. Not matched (`.ts` only, no component). |
 
 ## Check your work
@@ -174,11 +174,21 @@ The GitHub avatar sets both `alt={login}` and `title={login}` (`glyphs.tsx:181`)
         "standalone-plugins/canvas/components/share.tsx"
       ],
       "note": "A local component named `*Avatar` that draws its own picture or initial. `Avatar`, `AvatarImage`, `AvatarFallback`."
+    },
+    {
+      "id": "not-a-person-css",
+      "leave": true,
+      "pattern": "^\\s*(?::where\\(\\.sentry-panel\\)\\s+)?\\.(?:ct-coworker-avatar|sentry-project-icon)\\s*\\{",
+      "paths": ["standalone-plugins/chat-topics/app.css", "standalone-plugins/sentry/src/ui/style.css"],
+      "fileTypes": ["css"],
+      "note": "Leave: plugin tiles in an avatar's place that are not a person: Chat Topics' coworker glyph with a presence dot, and Sentry's project letter tile."
     }
   ],
   "sites": [
     { "file": "plugins/team-chat/app.tsx", "symbol": "channel member stack (593)", "note": "Three 16 px square tinted avatars in a `-space-x-1` stack. Waits on the square tinted question." },
-    { "file": "plugins/team-chat/app/ChatSidebar.tsx", "symbol": "renderDmEmblem group branch (770)", "note": "A 20 px square with a `Users` glyph where single DMs show `ProfileAvatar`. An `Avatar` with an icon fallback, after the square tinted question." }
+    { "file": "plugins/team-chat/app/ChatSidebar.tsx", "symbol": "renderDmEmblem group branch (770)", "note": "A 20 px square with a `Users` glyph where single DMs show `ProfileAvatar`. An `Avatar` with an icon fallback, after the square tinted question." },
+    { "file": "apps/app/src/components/settings/UpdatesSettingsSection.tsx", "symbol": "ProviderAvatar button (1216)", "leave": true, "note": "Leave: one of a stack of overlapping 24 px circles (-ml-1.5, ring-2 ring-card) with a provider glyph, a spinner ring drawn around the circle and a failure dot. Not a person, so not Avatar; and Button's icon sizes are rounded-md, which would break the overlapping stack and its round spinner.", "lines": [1216] },
+    { "file": "apps/app/src/components/sidebar/RailAccountButton.tsx", "symbol": "rail account trigger (74)", "leave": true, "note": "Leave: the round 36 px PopoverTrigger around an Avatar that is already shared, with a status-dot mask; Button has no round or avatar size.", "lines": [74] }
   ]
 }
 ```
@@ -208,6 +218,26 @@ A local component named `*Avatar` that draws its own picture or initial. `Avatar
 | --- | --- | --- |
 | [plugins/team-chat/app.tsx](../../../plugins/team-chat/app.tsx) | `channel member stack (593)` | Three 16 px square tinted avatars in a `-space-x-1` stack. Waits on the square tinted question. |
 | [plugins/team-chat/app/ChatSidebar.tsx](../../../plugins/team-chat/app/ChatSidebar.tsx) | `renderDmEmblem group branch (770)` | A 20 px square with a `Users` glyph where single DMs show `ProfileAvatar`. An `Avatar` with an icon fallback, after the square tinted question. |
+
+## Left alone on purpose
+
+2 more sites match this family but stay as they are, for the reason in each rule, plus 2 listed by hand. They are listed so that every raw element in the [census](README.md#census) has an owner.
+
+### `not-a-person-css` — 2 lines in 2 files
+
+Leave: plugin tiles in an avatar's place that are not a person: Chat Topics' coworker glyph with a presence dot, and Sentry's project letter tile.
+
+| File | Lines |
+| --- | --- |
+| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 2307 |
+| [standalone-plugins/sentry/src/ui/style.css](../../../standalone-plugins/sentry/src/ui/style.css) | 249 |
+
+### Left alone, listed by hand
+
+| File | Where | Change |
+| --- | --- | --- |
+| [apps/app/src/components/settings/UpdatesSettingsSection.tsx](../../../apps/app/src/components/settings/UpdatesSettingsSection.tsx) | `ProviderAvatar button (1216)`, lines 1216 | Leave: one of a stack of overlapping 24 px circles (-ml-1.5, ring-2 ring-card) with a provider glyph, a spinner ring drawn around the circle and a failure dot. Not a person, so not Avatar; and Button's icon sizes are rounded-md, which would break the overlapping stack and its round spinner. |
+| [apps/app/src/components/sidebar/RailAccountButton.tsx](../../../apps/app/src/components/sidebar/RailAccountButton.tsx) | `rail account trigger (74)`, lines 74 | Leave: the round 36 px PopoverTrigger around an Avatar that is already shared, with a status-dot mask; Button has no round or avatar size. |
 
 <!-- inventory:end -->
 

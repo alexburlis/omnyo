@@ -17,7 +17,7 @@ The rules on [Layers](../foundations/layers.md#rules) decide most sites:
 | A. App surface above the overlay layer | `z-60`, `z-90`, `z-95`, `z-100`, `z-[100]`, `focus:z-[100]`, inline `zIndex: "90"` / `"100"` | `apps/app/src/components/layout/BlockingOverlay.tsx:174`; `apps/app/src/components/commands/AppCommandShortcutOverlay.tsx` 571, 665, 682, 983; `apps/app/src/components/layout/AppShellFrame.tsx:35`; `apps/app/src/lib/split-resize-snap.ts` 86, 87; `apps/app/src/components/ui/route-navigation-indicator.tsx:84`; `apps/app/src/lib/split-drag/splitDragSession.ts` 321, 368 |
 | B. App surface on the overlay layer by hand | `fixed inset-0 z-50` on something that is not a shared overlay, or `z-index: 50` in app CSS | `apps/app/src/components/ui/image-lightbox.tsx` 244, 288; `apps/app/src/lib/iframe-drag-guard.tsx:21`; `apps/app/src/components/onboarding/onboarding-intro.css:7` (`.omnyo-intro`, listed by hand) |
 | C. App surface just under compact chrome | `fixed z-40` | `apps/app/src/views/RootComposeView.tsx:1171` (the pinned right-panel toggle) |
-| D. Plugin surface on the app ladder | `fixed … z-50` in a plugin; CSS `z-index` from 41 to 2147483646 | `plugins/tasks/views/board/index.tsx:1071` (drag ghost); `standalone-plugins/canvas/app.css` 160 (51), 578, 614 (1000); `standalone-plugins/canvas/project.css:29` (100); `standalone-plugins/project-actions/app.css` 100, 373 (100), 177 (110); `plugins/storage-retention/src/worktrees/style.css:768` (100); `plugins/ask-user-question/src/sidebar/callback-links-dom.ts` 169, 211 (41); `standalone-plugins/self-improvement/app.css:14` (2147483646) |
+| D. Plugin surface on the app ladder | `fixed … z-50` in a plugin; CSS `z-index` from 41 to 2147483646; a `fixed` plugin surface over the whole window at any number | `plugins/tasks/views/board/index.tsx:1071` (drag ghost); `plugins/voice-mode/app.tsx:202` (the floating Voice Mode status bar, `fixed bottom-6 … z-50` on `bg-popover`) and `plugins/push-notifications/chat-notices.tsx:218` (the chat notification stack, `fixed z-30`), both listed by hand; `standalone-plugins/canvas/app.css` 160 (51), 578, 614 (1000); `standalone-plugins/canvas/project.css:29` (100); `standalone-plugins/project-actions/app.css` 100, 373 (100), 177 (110); `plugins/storage-retention/src/worktrees/style.css:768` (100); `plugins/ask-user-question/src/sidebar/callback-links-dom.ts` 169, 211 (41); `standalone-plugins/self-improvement/app.css:14` (2147483646) |
 | E. Small arbitrary z | `z-[1]`, `z-[4]`, `z-[5]` | `plugins/tasks/views/activity/provider-logo.tsx:8`, `plugins/tasks/views/activity/task-activity.tsx` 134, 257, `standalone-plugins/canvas/components/project-section.tsx:322`, `standalone-plugins/chat-groups/app.tsx:881` |
 
 Variant A, `apps/app/src/components/commands/AppCommandShortcutOverlay.tsx:983`:
@@ -59,11 +59,12 @@ Variant E, `standalone-plugins/chat-groups/app.tsx:881`:
 
 | Site | Owner |
 | --- | --- |
-| A hand-built floating panel with `z-50` and a popover fill: `standalone-plugins/glance/components/companion.tsx:409`, `plugins/tasks/editor/tasks-editor.tsx:646`, `plugins/voice-mode/app.tsx:202`, `standalone-plugins/workspace-github/components/workbench.tsx:506` | [menus-and-popovers](menus-and-popovers.md). Moving to `Popover` or `DropdownMenu` removes the `z-50`. The rule skips a `z-50` line that also has `bg-popover` or `bg-(--material-raised)`. |
+| A hand-built floating panel with `z-50` and a popover fill: `standalone-plugins/glance/components/companion.tsx:409`, `plugins/tasks/editor/tasks-editor.tsx:646` | [menus-and-popovers](menus-and-popovers.md). Moving to `Popover` or `DropdownMenu` removes the `z-50`. The rule skips a `z-50` line that also has `bg-popover` or `bg-(--material-raised)`. Two surfaces with the same classes stay as they are, so this page lists them by hand: the Voice Mode status bar (`plugins/voice-mode/app.tsx:202`), a status bar, not a popover (menus-and-popovers leaves it), and the Workspace GitHub filter suggestion list (`workbench.tsx:506`), which [search-fields](search-fields.md) keeps and menus-and-popovers leaves. |
 | `apps/app/src/components/thread/timeline/TimelineSelectionMenu.tsx:24` (`SELECTION_MENU_CONTENT_CLASS`) | Already Radix popover content at the overlay layer; [menus-and-popovers](menus-and-popovers.md) leaves it alone (a virtual anchor at the text selection). Skipped by the same `unless`. Name it `z-(--layer-overlay)` once the tokens exist. |
 | `plugins/tasks/views/detail/attachments.tsx:141` (the plugin `Lightbox`) | [app-parts-to-share](../app-parts.md): it moves to `ImageLightbox` through `experimental_ImagePreview`. |
 | `.sentry-dialog` (`standalone-plugins/sentry/src/ui/style.css:617`, 61), `.sd-modal-backdrop` (`standalone-plugins/skill-discovery/app.css:1498`, 50) | [dialogs](dialogs.md) |
 | `.ct-tip` and `.ct-hint` (`standalone-plugins/chat-topics/app.css` 936, 2162, 50) | [tooltips](tooltips.md) |
+| `.pa-status` (`standalone-plugins/project-actions/app.css:96`, 100), the hover card under a project action | [tooltips](tooltips.md) moves it to `Tooltip`. This page still counts its `z-index` line; it goes with the card. |
 | `.pa-popover` (`standalone-plugins/project-actions/app.css:373`) under the `<details>` menu `.pa-menu` | [menus-and-popovers](menus-and-popovers.md) also lists `.pa-menu`; this page counts the z-index too. Whichever moves first deletes the line. |
 
 Lines this page shares with other families, each fixing a different class: `image-lightbox.tsx` 244 and 288 ([scrims](scrims.md)); `AppCommandShortcutOverlay.tsx:983` ([materials](materials.md)).
@@ -122,9 +123,9 @@ The image lightbox and the iframe drag guard sit at 50 because they must cover e
 
 A plugin does not choose an app layer. In order of preference:
 
-1. **Floating UI becomes a shared overlay.** `.pa-status` and `.pa-error-popover` (`project-actions/app.css` 96, 173) and `.wt-side-popover` (`storage-retention/src/worktrees/style.css:766`) are popovers: use `Popover`, `PopoverTrigger` and `PopoverContent` and delete the `position` and `z-index` rules. Project Actions is a standalone plugin, so it imports `@omnyo/shared-ui/popover`; Storage Retention is a bundled plugin and imports `@/components/ui/popover`. A toast (`.cnv-overlay-toast`, declared twice with the same rules, at `canvas/app.css:573` and `:609`) becomes `toast()` from `sonner`, which the host stacks at `APP_OVERLAY_LAYER.toast`; delete both copies.
+1. **Floating UI becomes a shared overlay.** `.pa-error-popover` (`project-actions/app.css:173`) and `.wt-side-popover` (`storage-retention/src/worktrees/style.css:766`) are popovers: use `Popover`, `PopoverTrigger` and `PopoverContent` and delete the `position` and `z-index` rules. `.pa-status` (`app.css:96`) is a hover card with no controls: it becomes a `Tooltip` ([tooltips](tooltips.md)), which brings its own layer. Project Actions is a standalone plugin, so it imports `@omnyo/shared-ui/popover`; Storage Retention is a bundled plugin and imports `@/components/ui/popover`. A toast (`.cnv-overlay-toast`, declared twice with the same rules, at `canvas/app.css:573` and `:609`) becomes `toast()` from `sonner`, which the host stacks at `APP_OVERLAY_LAYER.toast`; delete both copies.
 2. **A full-window plugin view stays inside the plugin.** `.cnv-fullscreen` (51) and `.cnv-project[data-fullscreen="true"]` (100) cover the plugin's own page. Give the plugin root `isolation: isolate` and drop the z-index to `1`, or use `Dialog` if it must cover app chrome.
-3. **A layer inside the plugin uses a small number on an isolated container.** The Tasks drag ghost (`board/index.tsx:1071`, `fixed … z-50`) becomes `z-30` inside the board's `isolate` container, or uses dnd-kit's `DragOverlay`.
+3. **A layer inside the plugin uses a small number on an isolated container.** The Tasks drag ghost (`board/index.tsx:1071`, `fixed … z-50`) becomes `z-30` inside the board's `isolate` container, or uses dnd-kit's `DragOverlay`. The Workspace GitHub filter suggestion list (`workspace-github/components/workbench.tsx:506`, `absolute inset-x-0 top-full z-50` under the field), which stays hand-built, becomes `z-20` with `isolate` on the workbench's root, so it still covers the list below it.
 
 ```css
 /* before (standalone-plugins/project-actions/app.css:173) */
@@ -144,6 +145,15 @@ A plugin does not choose an app layer. In order of preference:
 ```
 
 `callback-links-dom.ts` (169, 211, `z-index: 41`) draws the "needs you" link edges into the host sidebar, above the page and below compact chrome. That is an app layer. Leave 41 until it has a row; see [Open questions](#open-questions).
+
+Two bundled plugins draw a status surface fixed over the whole window, outside their own page: the Voice Mode bar (`plugins/voice-mode/app.tsx:202`, `fixed bottom-6 left-1/2 z-50`) and the chat notification stack (`plugins/push-notifications/chat-notices.tsx:218`, `fixed z-30`, placed beside the composer by `placement`). Neither is a popover, a dialog or a toast the host stacks, and neither lives inside an isolated plugin root, so options 1 to 3 do not fit. Each needs a row on the ladder, named in its class (`z-(--layer-…)`) once Build first adds it. The stack's `z-30` is not a local layer: it is `fixed` and competes with app chrome. Leave both numbers until the rows exist; see [Open questions](#open-questions).
+
+```tsx
+// before (plugins/push-notifications/chat-notices.tsx:218)
+className="pointer-events-none fixed z-30 flex flex-col gap-2.5"
+// after, once the ladder has a row for it
+className="pointer-events-none fixed z-(--layer-…) flex flex-col gap-2.5"
+```
 
 `self-improvement/app.css:14` (`.self-improvement-picker`, 2147483646) is the element picker that must sit above everything, including shared overlays. Leave it for now; see [Open questions](#open-questions).
 
@@ -175,7 +185,7 @@ Do not add a number between two layers to fix an ordering bug; open the surface 
 
 | Site | Why |
 | --- | --- |
-| `z-10`, `z-20`, `z-30`, `-z-10` (118 uses) | Local layers inside a component. |
+| `z-10`, `z-20`, `z-30`, `-z-10` (118 uses) | Local layers inside a component. Not the `fixed z-30` chat notification stack (`chat-notices.tsx:218`), which floats over the window and is listed by hand. |
 | `SecondaryPanelLayout.tsx:449` (`absolute inset-0 z-40`), `bottom-anchored-scroll-body.tsx:1356` (`relative z-40`) | Local to the panel and the scroll body. [Layers](../foundations/layers.md) says keep or ask. The rule skips them. |
 | `z-[21]` (`SplitThreadArea.tsx:2204`, `ThreadDetailHeader.tsx:405`) | Split chrome; one level above the resize handle's neighbours. |
 | `MACOS_WINDOW_NO_DRAG_CLASS` (`apps/app/src/lib/omnyo-desktop.ts:25`, `relative z-50`) | Already a named constant for a control inside a window-drag region. Excluded. |
@@ -309,7 +319,10 @@ Whether the ladder should instead move to shared-ui as a published `OVERLAY_LAYE
   "sites": [
     { "file": "apps/app/src/components/ui/SplitResizeDivider.tsx", "symbol": "divider className (278)", "note": "Writes `z-[25]` again; use `PANEL_RESIZE_HANDLE_LAYER_CLASS` from `panelTransitionTokens.ts`." },
     { "file": "packages/shared-ui/src/components/ui/context-menu.tsx", "symbol": "CONTEXT_MENU_LAYER_CLASS (118)", "note": "`z-[70]` becomes `z-(--layer-context-menu)` once the tokens exist. Build first, step 3." },
-    { "file": "apps/app/src/components/onboarding/onboarding-intro.css", "symbol": ".omnyo-intro (7)", "note": "Full-window first-run intro at `z-index: 50` by hand. `var(--layer-overlay)`. Variant B." }
+    { "file": "apps/app/src/components/onboarding/onboarding-intro.css", "symbol": ".omnyo-intro (7)", "note": "Full-window first-run intro at `z-index: 50` by hand. `var(--layer-overlay)`. Variant B." },
+    { "file": "plugins/voice-mode/app.tsx", "symbol": "Voice Mode status bar (202)", "note": "`pointer-events-auto fixed bottom-6 left-1/2 z-50 … bg-popover … shadow-lg`: a floating status bar, not a popover, so `ladder-z-class` skips it and menus-and-popovers leaves it. Name its row (`z-(--layer-…)`) once the ladder has one. Variant D; Open questions." },
+    { "file": "standalone-plugins/workspace-github/components/workbench.tsx", "symbol": "filter suggestion list (506)", "note": "`absolute inset-x-0 top-full z-50 … bg-popover`: the token suggestion list under the filter field, which search-fields keeps (recipe E) and menus-and-popovers leaves, so `ladder-z-class` skips it and no other family removes the `z-50`. A layer inside the plugin: `z-20` with `isolate` on the workbench's root. Variant D, option 3." },
+    { "file": "plugins/push-notifications/chat-notices.tsx", "symbol": "chat notification stack (218)", "note": "`pointer-events-none fixed z-30` section over the whole window. Not a local layer: it is fixed and competes with app chrome. Name its row (`z-(--layer-…)`) once the ladder has one. Variant D; Open questions." }
   ]
 }
 ```
@@ -318,7 +331,7 @@ Whether the ladder should instead move to shared-ui as a published `OVERLAY_LAYE
 
 _Generated by `node scripts/design-system-inventory.mjs` from the block above. Do not edit by hand; rerun it after a change._
 
-**32 matching lines in 20 files** (app 15 · plugins 7 · standalone plugins 10), plus 3 listed by hand.
+**32 matching lines in 20 files** (app 15 · plugins 7 · standalone plugins 10), plus 6 listed by hand.
 
 ### `ladder-z-class` — 14 lines in 9 files
 
@@ -375,6 +388,9 @@ z-[1] to z-[9]; Tailwind 4 writes them as z-1 to z-9. Variant E.
 | [apps/app/src/components/ui/SplitResizeDivider.tsx](../../../apps/app/src/components/ui/SplitResizeDivider.tsx) | `divider className (278)` | Writes `z-[25]` again; use `PANEL_RESIZE_HANDLE_LAYER_CLASS` from `panelTransitionTokens.ts`. |
 | [packages/shared-ui/src/components/ui/context-menu.tsx](../../../packages/shared-ui/src/components/ui/context-menu.tsx) | `CONTEXT_MENU_LAYER_CLASS (118)` | `z-[70]` becomes `z-(--layer-context-menu)` once the tokens exist. Build first, step 3. |
 | [apps/app/src/components/onboarding/onboarding-intro.css](../../../apps/app/src/components/onboarding/onboarding-intro.css) | `.omnyo-intro (7)` | Full-window first-run intro at `z-index: 50` by hand. `var(--layer-overlay)`. Variant B. |
+| [plugins/voice-mode/app.tsx](../../../plugins/voice-mode/app.tsx) | `Voice Mode status bar (202)` | `pointer-events-auto fixed bottom-6 left-1/2 z-50 … bg-popover … shadow-lg`: a floating status bar, not a popover, so `ladder-z-class` skips it and menus-and-popovers leaves it. Name its row (`z-(--layer-…)`) once the ladder has one. Variant D; Open questions. |
+| [standalone-plugins/workspace-github/components/workbench.tsx](../../../standalone-plugins/workspace-github/components/workbench.tsx) | `filter suggestion list (506)` | `absolute inset-x-0 top-full z-50 … bg-popover`: the token suggestion list under the filter field, which search-fields keeps (recipe E) and menus-and-popovers leaves, so `ladder-z-class` skips it and no other family removes the `z-50`. A layer inside the plugin: `z-20` with `isolate` on the workbench's root. Variant D, option 3. |
+| [plugins/push-notifications/chat-notices.tsx](../../../plugins/push-notifications/chat-notices.tsx) | `chat notification stack (218)` | `pointer-events-none fixed z-30` section over the whole window. Not a local layer: it is fixed and competes with app chrome. Name its row (`z-(--layer-…)`) once the ladder has one. Variant D; Open questions. |
 
 <!-- inventory:end -->
 
@@ -382,5 +398,5 @@ z-[1] to z-[9]; Tailwind 4 writes them as z-1 to z-9. Variant E.
 
 - The ladder lives in the app, and shared-ui writes its layers as literals (`context-menu.tsx:118`). (Also on [Layers](../foundations/layers.md#open-questions).) **Until decided:** follow Build first: keep `APP_OVERLAY_LAYER` in the app and add the `--layer-*` CSS mirror.
 - The split drag drop label (`splitDragSession.ts:368`, 90) and drag ghost (`:321`, 100) borrow the shortcut overlay's and the skip link's numbers. **Until decided:** give them the `shortcutOverlay` and `top` rows from Build first, and add no rows.
-- The pinned right-panel toggle (`RootComposeView.tsx:1171`, 40) and the "needs you" link edges (`callback-links-dom.ts:169`, `:211`, 41) have no row on the ladder. **Until decided:** leave both numbers as they are.
+- The pinned right-panel toggle (`RootComposeView.tsx:1171`, 40), the "needs you" link edges (`callback-links-dom.ts:169`, `:211`, 41), the Voice Mode status bar (`voice-mode/app.tsx:202`, 50) and the chat notification stack (`chat-notices.tsx:218`, 30) have no row on the ladder. **Until decided:** leave these numbers as they are.
 - `.self-improvement-picker` (`self-improvement/app.css:14`) sits at 2147483646, above every app layer, including the `top` row. **Until decided:** leave it as it is.

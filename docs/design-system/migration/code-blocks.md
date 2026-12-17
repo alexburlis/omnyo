@@ -1,18 +1,18 @@
 # Code blocks
 
-Plugins that print a file, a patch, a command, a log or JSON in their own `<pre>` move onto the host's code viewers, or onto one shared look. Target: `experimental_Diff` and `experimental_SourceCode` from `@omnyo/plugin-sdk/app` for patches and files ([Modules, Plugin SDK host components](../modules.md#plugin-sdk-host-components)); **Build first** a shared class for commands and logs ([Build first](#build-first)).
+Plugins and app screens that print a file, a patch, a command, a log or JSON in their own `<pre>` move onto the host's code viewers, or onto one shared look. Target: `experimental_Diff` and `experimental_SourceCode` from `@omnyo/plugin-sdk/app` for patches and files ([Modules, Plugin SDK host components](../modules.md#plugin-sdk-host-components)); **Build first** a shared class for commands and logs ([Build first](#build-first)).
 
-Thirty `<pre>` lines in plugins pick their own look. Text runs from 10 px (`text-2xs`) and 10.5 px (`report-bug/app.tsx:1016`) to 14 px (`.sd-prompt-content`). Radii are 4 px (`rounded`), 6 px (`rounded-md`, `.cnv-code`), 7 px (`.sd-file-content`) and 8 px (`rounded-lg`, `.stm-code-block`). Fills are `bg-surface-recessed`, `bg-surface-recessed/70`, `bg-background/70`, `var(--surface-raised)` or a plugin variable (`--sd-side`). The host already draws files and patches with Omnyo's highlighter and live code theme (`packages/plugin-sdk/src/app-contract.ts`: `SourceCodeProps` 474, `DiffProps` 498, the components 5181 and 5190). Workspace GitHub uses `Diff` in one file (`components/inspector.tsx:624`) and prints a raw patch in another (`components/bot-draft.tsx:200`). [Color](../foundations/color.md#surfaces) names `--surface-recessed` as the fill for code blocks.
+Thirty-one `<pre>` lines and one block `<code>` in plugins pick their own look, and so do nine hand-built boxes in app screens ([App screens](#app-screens)). Text runs from 10 px (`text-2xs`) and 10.5 px (`report-bug/app.tsx:1016`) to 14 px (`.sd-prompt-content`). Radii are 4 px (`rounded`), 6 px (`rounded-md`, `.cnv-code`), 7 px (`.sd-file-content`) and 8 px (`rounded-lg`, `.stm-code-block`). Fills are `bg-surface-recessed`, `bg-surface-recessed/70`, `bg-background/70`, `var(--surface-raised)` or a plugin variable (`--sd-side`). The host already draws files and patches with Omnyo's highlighter and live code theme (`packages/plugin-sdk/src/app-contract.ts`: `SourceCodeProps` 474, `DiffProps` 498, the components 5181 and 5190). Workspace GitHub uses `Diff` in one file (`components/inspector.tsx:624`) and prints a raw patch in another (`components/bot-draft.tsx:200`). [Color](../foundations/color.md#surfaces) names `--surface-recessed` as the fill for code blocks.
 
-The app is out of scope: it has its own code parts (`TimelineCodeBlock`, the Markdown code block in `markdown-preview.tsx:870`; see [App parts](../app-parts.md)). Shared UI has one `<pre>`, the question preview in `question-form.tsx:1318`; it is [Question form](../components/question-form.md)'s own look.
+The app's own code parts stay out of scope (`TimelineCodeBlock`, the Markdown code block in `markdown-preview.tsx:870`, the tool-call and decision views; see [App parts](../app-parts.md) and [Leave alone](#leave-alone)). Hand-built log, command, JSON and file boxes in app screens and dialogs are in: they are not code renderers, and take the same targets as a plugin's. Shared UI has one `<pre>`, the question preview in `question-form.tsx:1318`; it is [Question form](../components/question-form.md)'s own look.
 
 ## Spot it
 
 | Variant | What it looks like | Lines | Sites |
 | --- | --- | --- | --- |
 | A. A patch in a `<pre>` | `<pre className="whitespace-pre-wrap text-xs select-text">{view.patch}</pre>` | 1 | `standalone-plugins/workspace-github/components/bot-draft.tsx:200` |
-| B. A file's text, with its path at hand | `<pre className="sd-file-content">{file.content}</pre>` under `<code>{file.path}</code>` | 5 | `standalone-plugins/skill-discovery`: `curated-browser.tsx:347`, `library-page.tsx:368`, `pack-explorer.tsx:211`, `skill-inspector.tsx:388`; `plugins/automations/src/recipe-chooser.tsx:464` (`stage.review.payload.path`) |
-| C. A command, log, JSON, script or prompt | `rounded-md bg-surface-recessed px-2 py-1.5 font-mono text-2xs`, `.stm-code-block`, `.stm-brief-pre`, `.sd-file-content sd-prompt-content`, or a bare `<pre>` | 22 | `standalone-plugins/glance/components/card.tsx` 169, 181, 190; `plugins/automations`: `workflow-run-history.tsx:233`, `workflow-setup.tsx:968`, `workflow-panel.tsx:1491`, `detail-view.tsx` 244, 544, `src/bot-webhook-panel.tsx:152`; `standalone-plugins/state-machines/src/ui`: `log/InstanceLog.tsx:542`, `inspector/StateInspector.tsx:481`, `inspector/TransitionInspector.tsx:199`, `screens/RunOverviewScreen.tsx` 519, 535; `standalone-plugins/report-bug/app.tsx:1016`; `standalone-plugins/skill-discovery`: `library-page.tsx:2115`, `pack-explorer.tsx:256`, `library-draft.tsx:201`; `standalone-plugins/canvas/components`: `sources.tsx:454`, `editor-value.tsx` 22, 25, 29 |
+| B. A file's text, with its path at hand | `<pre className="sd-file-content">{file.content}</pre>` under `<code>{file.path}</code>` | 7 | `standalone-plugins/skill-discovery`: `curated-browser.tsx:347`, `library-page.tsx:368`, `pack-explorer.tsx:211`, `skill-inspector.tsx:388`; `plugins/automations/src/recipe-chooser.tsx:464` (`stage.review.payload.path`); app: `apps/app/src/components/project/ProjectRepositories.tsx:677` (a member's file preview under its label and path), `apps/app/src/components/git-diff/DiffReview.tsx:194` (`Excerpt`: a review anchor's lines with muted context before and after) |
+| C. A command, log, JSON, script or prompt | `rounded-md bg-surface-recessed px-2 py-1.5 font-mono text-2xs`, `.stm-code-block`, `.stm-brief-pre`, `.sd-file-content sd-prompt-content`, a `<code className="block">`, or a bare `<pre>` | 24 plugin, 8 app | `standalone-plugins/glance/components/card.tsx` 169, 181, 190; `plugins/automations`: `workflow-run-history.tsx:233`, `workflow-setup.tsx:968`, `workflow-panel.tsx:1491`, `detail-view.tsx` 244, 544, `src/bot-webhook-panel.tsx:152`; `standalone-plugins/state-machines/src/ui`: `log/InstanceLog.tsx:542`, `inspector/StateInspector.tsx:481`, `inspector/TransitionInspector.tsx:199`, `screens/RunOverviewScreen.tsx` 519, 535; `standalone-plugins/report-bug/app.tsx:1016`; `standalone-plugins/skill-discovery`: `library-page.tsx:2115`, `pack-explorer.tsx:256`, `library-draft.tsx:201`; `standalone-plugins/canvas/components`: `sources.tsx:454`, `editor-value.tsx` 22, 25, 29; `standalone-plugins/workspace-github/components/bot-draft.tsx:173` (the drafted pull request body, printed verbatim); `plugins/account-pool/NativeClaudeProfiles.tsx:841` (a sign-in command as `<code className="block select-all …">`); app: `dialogs/ProviderCliInstallLogDialog.tsx:96` (a CLI install log box, `pre` at 112), `app-update/AppUpdateHost.tsx:298` (the update log box, `pre` at 306), `dialogs/AddMachineDialog.tsx:542` (the enrollment command box, `pre` at 575 and 589), `settings/UsagePrivacyControls.tsx:245` (analytics payload JSON), `thread/terminal/TerminalHandoff.tsx:213` (historical terminal output), `git-diff/DiffReview.tsx` 666 and 692 (the review notes prompt before a retry and before sending) |
 | D. A Canvas code node | `.cnv-code`, `+` and `-` rows coloured by hand when the language is `diff` or `patch` | 2 | `standalone-plugins/canvas/components/node.tsx:838`, `item-share.tsx:626` |
 
 Variant A, `standalone-plugins/workspace-github/components/bot-draft.tsx:192`:
@@ -108,10 +108,41 @@ import { CODE_BLOCK_CLASS } from "@omnyo/shared-ui/chrome-style-tokens";
 
 Wait for the [open question](#open-questions).
 
+### App screens
+
+App code imports the host component behind the SDK one, and the class once Build first adds it.
+
+| Site | Variant | Change |
+| --- | --- | --- |
+| `ProjectRepositories.tsx:677` | B | `<SourceCodeHost content={preview.data.content} path={file} overflow="wrap" className="max-h-72" />` (`import { SourceCodeHost } from "@/components/code/SourceCodeHost";`, the component `experimental_SourceCode` renders). The `{member.label} · {file}` line above stays. |
+| `DiffReview.tsx:194` (`Excerpt`) | B | `SourceCodeHost` with `path={anchor.path}`, `content` the `before` line, `anchor.lines` and the `after` line joined with `"\n"`, and `highlightedLines={{ start, end }}` (1-based within that `content`, a `SourceCodeLineRange`) over `anchor.lines`, which replaces the muted before and after. If the excerpt stays a few plain lines, use `CODE_BLOCK_CLASS` instead. |
+| `ProviderCliInstallLogDialog.tsx:96`, `AppUpdateHost.tsx:298` | C | The `pre` takes `cn(CODE_BLOCK_CLASS, "max-h-80 min-h-32")` and the frame drops its border, radius and fill; the "Command output" header with Copy log, or the `CopyButton`, stays above or over it. |
+| `AddMachineDialog.tsx:542` | C | Both `pre`s (575, 589) take `CODE_BLOCK_CLASS` (keep `break-all`; the 589 one keeps `text-sm` only if the short command must stay larger). The frame stays: it also holds the platform switch and the setup code. |
+| `UsagePrivacyControls.tsx:245`, `TerminalHandoff.tsx:213`, `DiffReview.tsx:666`, `:692` | C | `CODE_BLOCK_CLASS`, keeping a height cap through `cn()` (`max-h-48` in `TerminalHandoff`). The review notes prompt is text the agent gets verbatim, like the plugin prompt bodies. |
+
+```tsx
+// Before: apps/app/src/components/dialogs/ProviderCliInstallLogDialog.tsx:96
+<div className="overflow-hidden rounded-lg border border-border bg-surface-recessed">
+  <div className="flex items-center justify-between gap-2 border-b border-border px-3 py-1.5">…Command output, Copy log…</div>
+  <pre className="max-h-80 min-h-32 overflow-auto p-3 font-mono text-xs leading-5 whitespace-pre-wrap break-words text-foreground">{state.log}</pre>
+</div>
+
+// After, once Build first adds the class
+import { CODE_BLOCK_CLASS } from "@omnyo/shared-ui/chrome-style-tokens";
+
+<div className="space-y-1.5">
+  <div className="flex items-center justify-between gap-2">…Command output, Copy log…</div>
+  <pre tabIndex={0} aria-label="Command output" className={cn(CODE_BLOCK_CLASS, "max-h-80 min-h-32")}>{state.log}</pre>
+</div>
+```
+
+Until the [open question](#open-questions) on `CODE_BLOCK_CLASS` is settled, move the two B sites and leave the C sites, as for plugins.
+
 ### Imports
 
 | Where | `experimental_Diff`, `experimental_SourceCode` | `CODE_BLOCK_CLASS` (after Build first) |
 | --- | --- | --- |
+| `apps/app` | `PluginDiff` from `@/components/plugin/PluginDiff`, `SourceCodeHost` from `@/components/code/SourceCodeHost` | `@omnyo/shared-ui/chrome-style-tokens` |
 | Standalone plugin in this repository | `@omnyo/plugin-sdk/app` | `@omnyo/shared-ui/chrome-style-tokens` |
 | Bundled plugin (`plugins/*`) | `@omnyo/plugin-sdk/app` | `@/components/ui/chrome-style-tokens` |
 | A plugin built outside this repository | `@omnyo/plugin-sdk/app` | Install [`chrome-style-tokens.json`](../../../packages/plugin-registry/r/chrome-style-tokens.json), then `@/components/ui/chrome-style-tokens` |
@@ -124,9 +155,8 @@ Wait for the [open question](#open-questions).
 | `plugins/docs/app.tsx` 1276, 1281 | A pending change to a document's metadata, struck out and inserted in `--diff-removed` and `--diff-added`. Not a patch. Excluded. |
 | `plugins/automations/src/profile-intake.tsx:76` | Preformatted prose in `font-sans`. Excluded. |
 | `plugins/automations/workflow-panel.tsx` 1471, 1484 | A brief's preview in sans text (`text-sm`, `text-xs`). Prose. Skipped with `unless`. |
-| `standalone-plugins/workspace-github/components/bot-draft.tsx:173` | A pull request body: prose. Skipped with `unless`. |
 | Error text in a `<pre>` behind a disclosure | [App parts to share](app-parts-to-share.md) moves it to `ErrorDetail`. |
-| `apps/app/src` (23 `<pre>` lines) | The app's own code parts. Not counted. |
+| The other 13 `<pre>` lines in `apps/app/src`: `PluginDiff.tsx`, `PluginOverviewMarkdown.tsx`, `DecisionCodeAndDiff.tsx`, `ThreadPendingInteractionBanner.tsx`, `ThreadTimelineRows.tsx`, `ToolCallDetailBlock.tsx`, `error-detail.tsx`, `event-code-block.tsx`, `markdown-mermaid-diagram.tsx`, `markdown-preview.tsx`, `question-form.tsx` (two), and `AppErrorBoundary.tsx:64` (error text, which [App parts to share](app-parts-to-share.md) moves to `ErrorDetail`) | The app's own code parts and renderers. Not counted. |
 
 ## Check your work
 
@@ -169,7 +199,7 @@ Then:
     {
       "id": "plugin-pre",
       "pattern": "<pre\\b",
-      "unless": "rounded-lg bg-surface-recessed p-3 text-sm\"|whitespace-pre-wrap break-words text-xs\">|rounded-md border p-3 text-xs select-text",
+      "unless": "rounded-lg bg-surface-recessed p-3 text-sm\"|whitespace-pre-wrap break-words text-xs\">",
       "paths": ["plugins", "standalone-plugins"],
       "fileTypes": ["tsx"],
       "exclude": [
@@ -177,10 +207,33 @@ Then:
         "plugins/docs/app.tsx",
         "plugins/automations/src/profile-intake.tsx"
       ],
-      "note": "A plugin's own code, patch, log or JSON block. Variants A to D. The `unless` skips the three prose blocks in Leave alone."
+      "note": "A plugin's own code, patch, log or JSON block. Variants A to D. The `unless` skips the two prose blocks in Automations' workflow panel (Leave alone)."
+    },
+    {
+      "id": "plugin-code-block",
+      "pattern": "<code className=\"block\\b",
+      "paths": ["plugins", "standalone-plugins"],
+      "fileTypes": ["tsx"],
+      "note": "A command shown as a selectable block `<code>` instead of a `<pre>` (Account Pool's sign-in command). Variant C."
+    },
+    {
+      "id": "app-pre",
+      "pattern": "<pre\\b",
+      "paths": [
+        "apps/app/src/components/project/ProjectRepositories.tsx",
+        "apps/app/src/components/git-diff/DiffReview.tsx",
+        "apps/app/src/components/settings/UsagePrivacyControls.tsx",
+        "apps/app/src/components/thread/terminal/TerminalHandoff.tsx"
+      ],
+      "fileTypes": ["tsx"],
+      "note": "Bare `<pre>`s in app screens: a file preview and a review excerpt (variant B, `SourceCodeHost`), analytics JSON, terminal output and a review prompt (variant C). The framed log and command boxes are listed by hand."
     }
   ],
-  "sites": []
+  "sites": [
+    { "file": "apps/app/src/components/dialogs/ProviderCliInstallLogDialog.tsx", "symbol": "CLI install log box (96)", "note": "A framed log box with a Command output header, Copy log and a `pre` (112). Variant C: the `pre` takes `CODE_BLOCK_CLASS`; the frame's border and fill go.", "lines": [96, 112] },
+    { "file": "apps/app/src/components/app-update/AppUpdateHost.tsx", "symbol": "update log box (298)", "note": "A framed update log with a `CopyButton` over a `pre` (306). Variant C: the `pre` takes `CODE_BLOCK_CLASS`; the frame's border and fill go.", "lines": [298, 306] },
+    { "file": "apps/app/src/components/dialogs/AddMachineDialog.tsx", "symbol": "enrollment command box (542)", "note": "The command box with a platform switch, a setup code and two `pre`s (575, 589). Variant C: the `pre`s take `CODE_BLOCK_CLASS`; the frame stays for the switch and code.", "lines": [542, 575, 589] }
+  ]
 }
 ```
 
@@ -188,11 +241,11 @@ Then:
 
 _Generated by `node scripts/design-system-inventory.mjs` from the block above. Do not edit by hand; rerun it after a change._
 
-**30 matching lines in 22 files** (plugins 7 · standalone plugins 23).
+**38 matching lines in 27 files** (plugins 8 · standalone plugins 24 · app 6), plus 3 listed by hand.
 
-### `plugin-pre` — 30 lines in 22 files
+### `plugin-pre` — 31 lines in 22 files
 
-A plugin's own code, patch, log or JSON block. Variants A to D. The `unless` skips the three prose blocks in Leave alone.
+A plugin's own code, patch, log or JSON block. Variants A to D. The `unless` skips the two prose blocks in Automations' workflow panel (Leave alone).
 
 | File | Lines |
 | --- | --- |
@@ -217,11 +270,38 @@ A plugin's own code, patch, log or JSON block. Variants A to D. The `unless` ski
 | [standalone-plugins/state-machines/src/ui/inspector/TransitionInspector.tsx](../../../standalone-plugins/state-machines/src/ui/inspector/TransitionInspector.tsx) | 199 |
 | [standalone-plugins/state-machines/src/ui/log/InstanceLog.tsx](../../../standalone-plugins/state-machines/src/ui/log/InstanceLog.tsx) | 542 |
 | [standalone-plugins/state-machines/src/ui/screens/RunOverviewScreen.tsx](../../../standalone-plugins/state-machines/src/ui/screens/RunOverviewScreen.tsx) | 519, 535 |
-| [standalone-plugins/workspace-github/components/bot-draft.tsx](../../../standalone-plugins/workspace-github/components/bot-draft.tsx) | 200 |
+| [standalone-plugins/workspace-github/components/bot-draft.tsx](../../../standalone-plugins/workspace-github/components/bot-draft.tsx) | 173, 200 |
+
+### `plugin-code-block` — 1 lines in 1 files
+
+A command shown as a selectable block `<code>` instead of a `<pre>` (Account Pool's sign-in command). Variant C.
+
+| File | Lines |
+| --- | --- |
+| [plugins/account-pool/NativeClaudeProfiles.tsx](../../../plugins/account-pool/NativeClaudeProfiles.tsx) | 841 |
+
+### `app-pre` — 6 lines in 4 files
+
+Bare `<pre>`s in app screens: a file preview and a review excerpt (variant B, `SourceCodeHost`), analytics JSON, terminal output and a review prompt (variant C). The framed log and command boxes are listed by hand.
+
+| File | Lines |
+| --- | --- |
+| [apps/app/src/components/git-diff/DiffReview.tsx](../../../apps/app/src/components/git-diff/DiffReview.tsx) | 194, 666, 692 |
+| [apps/app/src/components/project/ProjectRepositories.tsx](../../../apps/app/src/components/project/ProjectRepositories.tsx) | 677 |
+| [apps/app/src/components/settings/UsagePrivacyControls.tsx](../../../apps/app/src/components/settings/UsagePrivacyControls.tsx) | 245 |
+| [apps/app/src/components/thread/terminal/TerminalHandoff.tsx](../../../apps/app/src/components/thread/terminal/TerminalHandoff.tsx) | 213 |
+
+### Listed by hand
+
+| File | Where | Change |
+| --- | --- | --- |
+| [apps/app/src/components/dialogs/ProviderCliInstallLogDialog.tsx](../../../apps/app/src/components/dialogs/ProviderCliInstallLogDialog.tsx) | `CLI install log box (96)`, lines 96, 112 | A framed log box with a Command output header, Copy log and a `pre` (112). Variant C: the `pre` takes `CODE_BLOCK_CLASS`; the frame's border and fill go. |
+| [apps/app/src/components/app-update/AppUpdateHost.tsx](../../../apps/app/src/components/app-update/AppUpdateHost.tsx) | `update log box (298)`, lines 298, 306 | A framed update log with a `CopyButton` over a `pre` (306). Variant C: the `pre` takes `CODE_BLOCK_CLASS`; the frame's border and fill go. |
+| [apps/app/src/components/dialogs/AddMachineDialog.tsx](../../../apps/app/src/components/dialogs/AddMachineDialog.tsx) | `enrollment command box (542)`, lines 542, 575, 589 | The command box with a platform switch, a setup code and two `pre`s (575, 589). Variant C: the `pre`s take `CODE_BLOCK_CLASS`; the frame stays for the switch and code. |
 
 <!-- inventory:end -->
 
 ## Open questions
 
-- **Owner:** Is `CODE_BLOCK_CLASS` (12 px mono, 6 px radius, recessed fill, foreground text) the look for commands, logs and JSON? Two other owners exist: the SDK's `Markdown` (`app-contract.ts:4365`) draws a fenced block exactly like a chat message, with a language label, a wrap toggle and a copy button (`markdown-preview.tsx:870`), and `experimental_SourceCode` highlights JSON given a `.json` path. Four of the 22 sites draw their text in `text-muted-foreground` today (`workflow-run-history.tsx:233`, `workflow-setup.tsx:968`, `workflow-panel.tsx:1491`, `report-bug/app.tsx:1016`); the class makes them `text-foreground`. **Until decided:** move variants A and B; leave C.
+- **Owner:** Is `CODE_BLOCK_CLASS` (12 px mono, 6 px radius, recessed fill, foreground text) the look for commands, logs and JSON? Two other owners exist: the SDK's `Markdown` (`app-contract.ts:4365`) draws a fenced block exactly like a chat message, with a language label, a wrap toggle and a copy button (`markdown-preview.tsx:870`), and `experimental_SourceCode` highlights JSON given a `.json` path. Four of the 24 plugin sites draw their text in `text-muted-foreground` today (`workflow-run-history.tsx:233`, `workflow-setup.tsx:968`, `workflow-panel.tsx:1491`, `report-bug/app.tsx:1016`); the class makes them `text-foreground`. **Until decided:** move variants A and B; leave C.
 - **Owner:** A Canvas code node knows its language but not a file path (`node.tsx:834`), sits on a board that pans and zooms (`onPointerDown` stops the pan), and turns muted text to its on-fill colour (`.cnv-code`, `canvas/app.css:681`). Should it use `SourceCode` and `Diff` with a name made from the language, or `CODE_BLOCK_CLASS`? **Until decided:** leave both Canvas lines.

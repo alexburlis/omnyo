@@ -151,12 +151,31 @@ import { SearchField } from "@omnyo/shared-ui/search-field";
 | A match count and previous and next buttons (`BrowserFindBar`) | No slot for trailing controls. Leave alone until the owner decides. |
 | A search that runs on Return with a Search button | Not a search field: a query form. Keep `Input` (see Leave alone). |
 
+### Fields that become `CommandInput`
+
+Four filter fields here drive a hand-built result list that
+[Menus and popovers](menus-and-popovers.md#hand-built-listbox--command) turns
+into a `Command` list. There the field becomes the list's `CommandInput`, not
+a `SearchField`:
+
+| Field | Its list |
+| --- | --- |
+| `apps/app/src/components/promptbox/dock/NewChatDock.tsx:1213`, worktree search | The Start in popover's `MenuRow`s (`:1314`) |
+| `apps/app/src/components/thread/ThreadContinueControl.tsx:511`, model filter | The retry models (`:535`) |
+| `standalone-plugins/skill-discovery/curated-browser.tsx:373`, curated search | The curated results (`:453`, `:520`) |
+| `standalone-plugins/canvas/components/share.tsx:272`, Add people by name | The teammate suggestions (`:285`) |
+
+Move each one together with its list, in the same change as the Menus and
+popovers site. If that change has to wait, move the field to `SearchField`
+now; `CommandInput` replaces it later.
+
 ## Leave alone
 
 | Site | Why |
 | --- | --- |
 | `CommandInput` in [Command list](../components/command.md), and the palettes (`apps/app/src/components/commands/PaletteShell.tsx:72`, `LazyCommandPaletteBody.tsx:40`, `ThreadSearchPalettePlaceholder.tsx:47`) | The palette's input band (`PALETTE_INPUT_CLASS`) |
 | `apps/app/src/components/secondary-panel/BrowserTabContent.tsx:266` | The browser address bar |
+| The suggestion list under Workspace GitHub's filter field (`workbench.tsx:502`, its options at `:509`) | Kept by recipe E: no shared list reads `repo:` and `author:` tokens inserted at the caret. |
 | `apps/app/src/components/secondary-panel/BrowserFindBar.tsx:144` | Find in page: a match count, previous and next, its own keys. See Open questions. |
 | `apps/app/src/components/secondary-panel/NewTabContentSearch.tsx:417` | A query form: Match case, a Search button and Esc to cancel a running search |
 | Fields already on `SearchField` (`SettingsRootList.tsx`, `ArchivedThreadsSettingsSection.tsx`, `RemotePathBrowser.tsx`, `NewTabFileSearch.tsx`, `plugins/team-chat/app/ChatSidebar.tsx:840`, `SearchModal.tsx`, `plugins/tasks/views/work/header.tsx`) | Done. `standalone-plugins/workspace-github/app.tsx` is not among them: its `SearchField` is the local copy from `workbench.tsx` (recipe E). |
@@ -214,13 +233,17 @@ import { SearchField } from "@omnyo/shared-ui/search-field";
     { "file": "plugins/team-chat/app/ChatSidebar.tsx", "symbol": "ChatSidebarInner", "note": "Two Filter teammates `Input`s with `h-8 text-xs`; the first has no `aria-label`." },
     { "file": "plugins/team-chat/app/SlackImportView.tsx", "symbol": "SlackImportView", "note": "Filter teammates `Input` with `h-8 text-xs` and no `aria-label`." },
     { "file": "standalone-plugins/workspace-github/components/repository-settings.tsx", "symbol": "RepositorySettings", "note": "Search repositories `Input`." },
-    { "file": "standalone-plugins/canvas/components/share.tsx", "symbol": "SharePanelView", "note": "Add people by name `Input` that filters the teammate buttons under it; keep the list and the No teammate matches line." },
-    { "file": "standalone-plugins/workspace-github/components/workbench.tsx", "symbol": "SearchField", "note": "Local copy with token suggestions; replace its box, keep the list, rename it and its use in `app.tsx` (recipe E)." },
-    { "file": "plugins/prompt-library/app.tsx", "symbol": "PromptLibraryPopup", "note": "Raw input beside a magnifier that turns into a spinner; use `busy`." },
-    { "file": "plugins/monaco-editor/components/FileTreePanel.tsx", "symbol": "FileTreePanel", "note": "Filter files raw `type=\"text\"` input; Escape clears, then closes the panel." },
-    { "file": "standalone-plugins/state-machines/src/ui/log/InstanceLog.tsx", "symbol": "InstanceLog", "note": "`.stm-input stm-log-search` raw input with an `sr-only` label." },
-    { "file": "standalone-plugins/workdesk/views.tsx", "symbol": "WorkdeskPage", "note": "`.wd-search` wrapper with an icon and a raw input." },
-    { "file": "standalone-plugins/canvas/components/project.tsx", "symbol": "ProjectCanvasBody", "note": "`.cnv-project-search` label with an icon and a raw input (Find a section or view)." }
+    { "file": "standalone-plugins/canvas/components/share.tsx", "symbol": "SharePanelView", "note": "Add people by name `Input` that filters the teammate buttons under it; keep the No teammate matches line. The buttons (285) are not this page's: list-rows hands them to menus-and-popovers as a Command list. If they become one, the field becomes its `CommandInput` and this site goes with them." },
+    { "file": "standalone-plugins/workspace-github/components/workbench.tsx", "symbol": "SearchField", "lines": [439], "note": "Local copy with token suggestions; replace its box (the raw `role=\"combobox\"` input at 439), keep the list, rename it and its use in `app.tsx` (recipe E)." },
+    { "file": "plugins/prompt-library/app.tsx", "symbol": "PromptLibraryPopup", "lines": [938], "note": "Raw input beside a magnifier that turns into a spinner; use `busy={isSlowSearch}`." },
+    { "file": "plugins/monaco-editor/components/FileTreePanel.tsx", "symbol": "FileTreePanel", "lines": [159], "note": "Filter files raw `type=\"text\"` input; Escape clears, then closes the panel." },
+    { "file": "standalone-plugins/state-machines/src/ui/log/InstanceLog.tsx", "symbol": "InstanceLog", "lines": [276], "note": "`.stm-input stm-log-search` raw input with an `sr-only` label, which becomes its `aria-label`; delete `.stm-log-search`." },
+    { "file": "standalone-plugins/workdesk/views.tsx", "symbol": "WorkdeskPage", "lines": [1146], "note": "`.wd-search` wrapper with an icon and a raw input; `aria-label=\"Search actions and work\"`. Delete `.wd-search` (`app.css:86`) in the same commit." },
+    { "file": "standalone-plugins/canvas/components/project.tsx", "symbol": "ProjectCanvasBody", "lines": [2997], "note": "`.cnv-project-search` label with an icon and a raw input (Find a section or view)." },
+    { "file": "apps/app/src/components/secondary-panel/GitDiffToolbar.tsx", "symbol": "Clear file filter (189)", "lines": [189], "note": "The filter box's own clear button. `SearchField`'s clear button replaces it and puts focus back in the field, as this one does; keep Escape → `onChange(null)` in `onKeyDown`. The box itself is counted by `icon-over-input` at 166; icon-buttons sends this button here." },
+    { "file": "apps/app/src/components/secondary-panel/BrowserFindBar.tsx", "symbol": "Find in page input", "lines": [144], "leave": true, "note": "Find in page needs a match count, previous and next buttons and its own keys; `SearchField` has no trailing slot (Open questions)." },
+    { "file": "apps/app/src/components/secondary-panel/BrowserTabContent.tsx", "symbol": "address bar input", "lines": [266], "leave": true, "note": "The browser's address and search bar (\"Enter a URL\"), not a search field." },
+    { "file": "standalone-plugins/workspace-github/components/workbench.tsx", "symbol": "filter suggestion listbox", "lines": [502, 509], "leave": true, "note": "The local field's `role=\"listbox\"` of `repo:`, `author:` and `label:` tokens inserted at the caret, and its options. Recipe E keeps it: no shared list reads those tokens; menus-and-popovers leaves it for the same reason." }
   ]
 }
 ```
@@ -229,7 +252,7 @@ import { SearchField } from "@omnyo/shared-ui/search-field";
 
 _Generated by `node scripts/design-system-inventory.mjs` from the block above. Do not edit by hand; rerun it after a change._
 
-**29 matching lines in 24 files** (app 3 · plugins 8 · standalone plugins 16 · shared-ui 2), plus 15 listed by hand.
+**29 matching lines in 24 files** (app 3 · plugins 8 · standalone plugins 16 · shared-ui 2), plus 16 listed by hand.
 
 ### `raw-search-input` — 12 lines in 12 files
 
@@ -289,13 +312,26 @@ Plugin CSS for a hand-built search box (top-level blocks only; media-query copie
 | [plugins/team-chat/app/ChatSidebar.tsx](../../../plugins/team-chat/app/ChatSidebar.tsx) | `ChatSidebarInner` | Two Filter teammates `Input`s with `h-8 text-xs`; the first has no `aria-label`. |
 | [plugins/team-chat/app/SlackImportView.tsx](../../../plugins/team-chat/app/SlackImportView.tsx) | `SlackImportView` | Filter teammates `Input` with `h-8 text-xs` and no `aria-label`. |
 | [standalone-plugins/workspace-github/components/repository-settings.tsx](../../../standalone-plugins/workspace-github/components/repository-settings.tsx) | `RepositorySettings` | Search repositories `Input`. |
-| [standalone-plugins/canvas/components/share.tsx](../../../standalone-plugins/canvas/components/share.tsx) | `SharePanelView` | Add people by name `Input` that filters the teammate buttons under it; keep the list and the No teammate matches line. |
-| [standalone-plugins/workspace-github/components/workbench.tsx](../../../standalone-plugins/workspace-github/components/workbench.tsx) | `SearchField` | Local copy with token suggestions; replace its box, keep the list, rename it and its use in `app.tsx` (recipe E). |
-| [plugins/prompt-library/app.tsx](../../../plugins/prompt-library/app.tsx) | `PromptLibraryPopup` | Raw input beside a magnifier that turns into a spinner; use `busy`. |
-| [plugins/monaco-editor/components/FileTreePanel.tsx](../../../plugins/monaco-editor/components/FileTreePanel.tsx) | `FileTreePanel` | Filter files raw `type="text"` input; Escape clears, then closes the panel. |
-| [standalone-plugins/state-machines/src/ui/log/InstanceLog.tsx](../../../standalone-plugins/state-machines/src/ui/log/InstanceLog.tsx) | `InstanceLog` | `.stm-input stm-log-search` raw input with an `sr-only` label. |
-| [standalone-plugins/workdesk/views.tsx](../../../standalone-plugins/workdesk/views.tsx) | `WorkdeskPage` | `.wd-search` wrapper with an icon and a raw input. |
-| [standalone-plugins/canvas/components/project.tsx](../../../standalone-plugins/canvas/components/project.tsx) | `ProjectCanvasBody` | `.cnv-project-search` label with an icon and a raw input (Find a section or view). |
+| [standalone-plugins/canvas/components/share.tsx](../../../standalone-plugins/canvas/components/share.tsx) | `SharePanelView` | Add people by name `Input` that filters the teammate buttons under it; keep the No teammate matches line. The buttons (285) are not this page's: list-rows hands them to menus-and-popovers as a Command list. If they become one, the field becomes its `CommandInput` and this site goes with them. |
+| [standalone-plugins/workspace-github/components/workbench.tsx](../../../standalone-plugins/workspace-github/components/workbench.tsx) | `SearchField`, lines 439 | Local copy with token suggestions; replace its box (the raw `role="combobox"` input at 439), keep the list, rename it and its use in `app.tsx` (recipe E). |
+| [plugins/prompt-library/app.tsx](../../../plugins/prompt-library/app.tsx) | `PromptLibraryPopup`, lines 938 | Raw input beside a magnifier that turns into a spinner; use `busy={isSlowSearch}`. |
+| [plugins/monaco-editor/components/FileTreePanel.tsx](../../../plugins/monaco-editor/components/FileTreePanel.tsx) | `FileTreePanel`, lines 159 | Filter files raw `type="text"` input; Escape clears, then closes the panel. |
+| [standalone-plugins/state-machines/src/ui/log/InstanceLog.tsx](../../../standalone-plugins/state-machines/src/ui/log/InstanceLog.tsx) | `InstanceLog`, lines 276 | `.stm-input stm-log-search` raw input with an `sr-only` label, which becomes its `aria-label`; delete `.stm-log-search`. |
+| [standalone-plugins/workdesk/views.tsx](../../../standalone-plugins/workdesk/views.tsx) | `WorkdeskPage`, lines 1146 | `.wd-search` wrapper with an icon and a raw input; `aria-label="Search actions and work"`. Delete `.wd-search` (`app.css:86`) in the same commit. |
+| [standalone-plugins/canvas/components/project.tsx](../../../standalone-plugins/canvas/components/project.tsx) | `ProjectCanvasBody`, lines 2997 | `.cnv-project-search` label with an icon and a raw input (Find a section or view). |
+| [apps/app/src/components/secondary-panel/GitDiffToolbar.tsx](../../../apps/app/src/components/secondary-panel/GitDiffToolbar.tsx) | `Clear file filter (189)`, lines 189 | The filter box's own clear button. `SearchField`'s clear button replaces it and puts focus back in the field, as this one does; keep Escape → `onChange(null)` in `onKeyDown`. The box itself is counted by `icon-over-input` at 166; icon-buttons sends this button here. |
+
+## Left alone on purpose
+
+0 more sites match this family but stay as they are, for the reason in each rule, plus 3 listed by hand. They are listed so that every raw element in the [census](README.md#census) has an owner.
+
+### Left alone, listed by hand
+
+| File | Where | Change |
+| --- | --- | --- |
+| [apps/app/src/components/secondary-panel/BrowserFindBar.tsx](../../../apps/app/src/components/secondary-panel/BrowserFindBar.tsx) | `Find in page input`, lines 144 | Find in page needs a match count, previous and next buttons and its own keys; `SearchField` has no trailing slot (Open questions). |
+| [apps/app/src/components/secondary-panel/BrowserTabContent.tsx](../../../apps/app/src/components/secondary-panel/BrowserTabContent.tsx) | `address bar input`, lines 266 | The browser's address and search bar ("Enter a URL"), not a search field. |
+| [standalone-plugins/workspace-github/components/workbench.tsx](../../../standalone-plugins/workspace-github/components/workbench.tsx) | `filter suggestion listbox`, lines 502, 509 | The local field's `role="listbox"` of `repo:`, `author:` and `label:` tokens inserted at the caret, and its options. Recipe E keeps it: no shared list reads those tokens; menus-and-popovers leaves it for the same reason. |
 
 <!-- inventory:end -->
 

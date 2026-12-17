@@ -76,6 +76,7 @@ The plugin CSS behind the class banners:
 | `.wt-error` | [`plugins/storage-retention/src/worktrees/style.css:389`](../../../plugins/storage-retention/src/worktrees/style.css) | Red line with 10 px block padding |
 | `.pa-inline-error` | [`standalone-plugins/project-actions/app.css:272`](../../../standalone-plugins/project-actions/app.css) | Error line with a Retry button inside the overflow menu |
 | `.cnv-project-chat-error` | [`standalone-plugins/canvas/project.css:1107`](../../../standalone-plugins/canvas/project.css) | Red line under the project chat |
+| `.sentry-setup-note` | [`standalone-plugins/sentry/src/ui/style.css:675`](../../../standalone-plugins/sentry/src/ui/style.css) | Plain neutral box around one sentence (`project-setup.tsx:551`, "Watching starts after saving…"): 1 px `--sentry-line` border, 7 px radius, `--sentry-soft` fill, muted text. `Notice` (neutral) |
 | `.ct-tags-error` | [`standalone-plugins/chat-topics/app.css:2243`](../../../standalone-plugins/chat-topics/app.css) | Red text. Its load failure (`tag-settings.tsx:296`) is counted by the load-error rule; the save error at `:338` is a plain red line (see Leave alone). |
 
 ## Recipe
@@ -231,6 +232,7 @@ Keep the function and its props when it has many callers; replace its body with 
 | `.cnv-notice`, `.wt-side-notice`, `.cnv-layout-warning`, inline-ui `.omnyo-inline-callout`, `TurnGitPill`, automations `ProposalBanner`, `PrivateStatusBanner`, composer-predictions `PredictionBanner`, workflows `WorkflowStatusBanner` | A full-panel message, a pill, a chat callout or a banner that is not a status notice. |
 | Field validation messages under an input; failure strings passed to `toast`, `appToast`, `Error()` or `throw` | Not notices. |
 | Plain red lines with no box: `<p role="alert" className="… text-destructive-text">{error}</p>` after a failed action (83 one-line elements, such as `MoveServerDialog.tsx:297` and `TeamSettingsPage.tsx:1061`), and `tag-settings.tsx:338` | Not counted; see Open questions. The local components that draw one (`ErrorBanner`, `CardAlert`) and the CSS-class lines (`.wd-error`, `.wt-error`, `.cnv-project-chat-error`) are counted. |
+| Connect's remote-access flash (`plugins/connect/app.tsx:1770`): a green `Check` and "Remote access turned off" for 4 s after the person turns it off | A short result of what the person just did, not a notice. [Success check](../components/success-check.md) names it (`<SuccessCheck animate size="sm" />`, family [Status marks](status-marks.md)). |
 | Canvas `.cnv-overlay-toast` (`project-entry-points.tsx:530`) | A toast. [Status fills](status-fills.md) hands its failed state here, but toasts are not this family. |
 | State Machines `.stm-problem` rows (`DraftOverview.tsx:88`, `PublishDialog.tsx:180`) and Project Actions `.pa-status-error` text (`bar-view.tsx:70`) | A list of validation problems and the failure text inside a status line, not banners. |
 | `ThreadListProblem` (`ThreadListPlaceholder.tsx:83`) | Sits between an empty state and a notice. Not counted; see Open questions. |
@@ -281,14 +283,14 @@ Keep the function and its props when it has many callers; replace its body with 
     },
     {
       "id": "css-class-notice",
-      "pattern": "className=\"(?:sd-notice|ctf-notice|sentry-notice|sentry-error|ct-notice|wd-error|wt-error|pa-inline-error|cnv-project-chat-error)\"",
+      "pattern": "className=\"(?:sd-notice|ctf-notice|sentry-notice|sentry-error|ct-notice|wd-error|wt-error|pa-inline-error|cnv-project-chat-error|sentry-setup-note)\"",
       "unless": ">No [^<]*yet\\.<|<div className=\"sd-notice\">\\s*$|<li\\b",
       "fileTypes": ["tsx"],
-      "note": "A plugin CSS class drawn as a notice or an error line. Becomes `Notice` or `LoadError`; delete the class when it has no users. The empty-list line, the Skill Discovery delete confirmation and the review issue rows are skipped."
+      "note": "A plugin CSS class drawn as a notice, an error line or a plain neutral box (`.sentry-setup-note`). Becomes `Notice` or `LoadError`; delete the class when it has no users. The empty-list line, the Skill Discovery delete confirmation and the review issue rows are skipped."
     },
     {
       "id": "load-error-copy",
-      "pattern": "(>|^\\s*)(Couldn[’']t|Could not|Failed to|Unable to) (load|read|open|show|display|reach|fetch)\\b",
+      "pattern": "(>|^\\s*)(Couldn(?:[’']|&apos;)t|Could not|Failed to|Unable to) (load|read|open|show|display|reach|fetch)\\b",
       "unless": "<Alert(?:Title|Description)\\b",
       "fileTypes": ["tsx"],
       "exclude": [
@@ -300,11 +302,17 @@ Keep the function and its props when it has many callers; replace its body with 
         "plugins/pdf-preview/app.tsx"
       ],
       "note": "Hand-written \"couldn't load\" copy. Becomes `LoadError`. Files whose load errors carry a CSS class are counted by `css-class-notice`; the PDF preview's whole-panel error is Empty and loading states; lines inside the retired `Alert` are Superseded modules."
+    },
+    {
+      "id": "tinted-box-dismiss",
+      "tag": "button",
+      "pattern": "aria-label=\"Dismiss [^\"]*error\".*className=\"(?:shrink-0 )?rounded-md p-0\\.5 hover:bg-state-hover\"",
+      "note": "The raw X inside a Team Chat tinted error box (`app.tsx` panel error, `ChatSidebar.tsx` sidebar error, `ThreadPane.tsx` thread error). It moves with its box, which `tinted-box` counts: `Button variant=\"ghost\" size=\"icon-xs\"` with the same `aria-label` in the `Notice`'s `actions`."
     }
   ],
   "sites": [
     { "file": "apps/app/src/components/tools/plugin-detail-banner.tsx", "symbol": "PluginBannerBar (15)", "note": "Full-width strip with tone, icon, title, detail, action and `ErrorDetail`. Rebuild the body on `Notice variant=\"bare\"`; callers stay." },
-    { "file": "plugins/monaco-editor/app.tsx", "symbol": "NoticeRow (621)", "note": "Error, warning and neutral fill strips. Bare `Notice` inside a wrapper that keeps `focusRef` and `tabIndex` for the conflict row." },
+    { "file": "plugins/monaco-editor/app.tsx", "symbol": "NoticeRow (621)", "note": "Error, warning and neutral fill strips. Bare `Notice` inside a wrapper that keeps `focusRef` and `tabIndex` for the conflict row. Its underlined `NoticeAction` button (`:669`) moves with it, onto `actions` as `Button size=\"xs\"`.", "lines": [669] },
     { "file": "plugins/tasks/views/work/page.tsx", "symbol": "Notice (159)", "note": "`border-b` strip with `AlertTriangle`, `role=\"status\"`. `Notice tone=\"warning\" variant=\"bare\"` inside the strip." },
     { "file": "plugins/provider-usage/app.tsx", "symbol": "UsageNotice (278)", "note": "Icon, message and an `xs` Retry. `Notice` with `actions`, or `LoadError` where it reports a failed load." },
     { "file": "standalone-plugins/glance/components/card.tsx", "symbol": "CardAlert (383)", "note": "Red line with Retry inside the card. `Notice tone=\"error\" variant=\"bare\"` with Retry in `actions`." },
@@ -324,7 +332,26 @@ Keep the function and its props when it has many callers; replace its body with 
     { "file": "standalone-plugins/glance/components/dev-servers.tsx", "symbol": "dev server error (987)", "note": "`bg-surface-recessed` row with `AlertCircle`, `role=\"status\"` and a soft `xs` Retry. The message is not always a failed load (an expired status at `:626`, a failed restart at `:917`), so `Notice icon=\"AlertCircle\" role=\"status\"` with Retry in `actions`, not `LoadError`." },
     { "file": "standalone-plugins/leftover-processes/components/panel.tsx", "symbol": "Auto-stop is off (574)", "note": "`border border-border bg-state-hover` box with `Info`. `Notice` (neutral, its default `Info` mark) with \"Auto-stop is off.\" as `heading`." },
     { "file": "standalone-plugins/workspace-github/components/inspector.tsx", "symbol": "Verdict (200)", "note": "`.wgh-verdict` box (`workbench.css` 109 to 131): tone tint at 9 % with a 3 px inset bar, icon, title, detail and code. `Notice` with ready → `success`, blocked → `error`, attention → `warning`, none → `neutral`; `merged` waits (Open questions). Delete the `.wgh-verdict` rules once `:546` has moved too." },
-    { "file": "standalone-plugins/workspace-github/components/repository-settings.tsx", "symbol": "repository catalog (241)", "note": "\"Could not load repositories.\" in a ternary with the loading text (`:242`). `LoadError` with `onRetry` for the error." }
+    { "file": "standalone-plugins/workspace-github/components/repository-settings.tsx", "symbol": "repository catalog (241)", "note": "\"Could not load repositories.\" in a ternary with the loading text (`:242`). `LoadError` with `onRetry` for the error." },
+    { "file": "plugins/automations/bots-sidebar.tsx", "symbol": "BotsSidebar load errors", "lines": [268, 295], "note": "Two `role=\"alert\"` red lines, the sidebar's load error (`{currentError}`) and one per failed source, each with a hand-styled Retry button that calls `load`. `LoadError title=\"Couldn’t load bots\"` with `message={currentError}` (or `source.message` for a source) and `onRetry={load}`; it draws the retry button." },
+    { "file": "standalone-plugins/workdesk/views.tsx", "symbol": "list load error Retry", "lines": [1000], "note": "The raw Retry button inside the `.wd-error` line (`:999`, counted by `css-class-notice`). It goes with the line: `LoadError` with a `title` naming the list, `message={error}` and `onRetry={() => void refresh()}`." },
+    { "file": "apps/app/src/components/plugin/management/plugin-ui.tsx", "symbol": "RollbackNote (355)", "lines": [363], "note": "Neutral box (`rounded-lg border border-border bg-muted/30`) with a `RotateCcw` icon and one sentence. `Notice icon=\"RotateCcw\"` (neutral); keep `data-testid=\"rollback-note\"` on a wrapper if a test reads it." },
+    { "file": "apps/app/src/components/commands/ThreadSearchPaletteMode.tsx", "symbol": "thread search load error", "lines": [635], "note": "`role=\"alert\"` block with \"Couldn’t load threads\" (a ternary string set at `:488`, which the copy rule cannot see) and a soft Try again. `LoadError title=\"Couldn’t load threads\"` with the query error as `message`, `retryLabel=\"Try again\"` and the same refetch in `onRetry`." },
+    { "file": "apps/app/src/components/promptbox/mentions/MentionMenu.tsx", "symbol": "MenuStatusRow error", "lines": [916], "note": "`MenuStatusRow role=\"alert\"` with \"Couldn’t load commands.\" or \"Couldn’t search mentions.\" in a ternary and an `ErrorDetail`. `LoadError` inside the row with the ternary's sentence as `title` and the error as `message`, or `Notice tone=\"error\" variant=\"bare\"` with `ErrorDetail` in `footer` until `LoadError` has a detail slot." },
+    { "file": "apps/app/src/components/onboarding/OnboardingViews.tsx", "symbol": "cleanup settings unavailable", "lines": [1006, 1059], "note": "\"Couldn't check automatic Git cleanup settings.\" and \"Couldn't check automatic archive cleanup.\" in `role=\"alert\"` rows with an outline Try again or Retry. The copy rule has no \"check\". `LoadError` with that sentence as `title` (no full stop), a short `message` (\"Try again.\") and `onRetry={props.onRetry}`." },
+    { "file": "plugins/team-chat/app.tsx", "symbol": "archived channel banner (857)", "lines": [857], "note": "`rounded-lg bg-surface-recessed` row with an `Archive` icon, \"You are viewing an archived channel (read-only).\" and an owner-only Unarchive button, in place of the composer. `Notice icon=\"Archive\"` (neutral) with Unarchive as a `soft` `xs` action." },
+    { "file": "plugins/account-pool/app.tsx", "symbol": "Antigravity quota failed (1367)", "lines": [1367], "note": "\"Couldn’t load Antigravity. Check the machine connection and try again.\" as a bare string in a ternary inside a `role=\"status\"` div; the copy rule needs `>` or a line start before it. `LoadError title=\"Couldn’t load Antigravity\" message=\"Check the machine connection and try again.\"` with a retry." },
+    { "file": "standalone-plugins/glance/components/card.tsx", "symbol": "failed card (1200)", "lines": [1200], "note": "`role=\"alert\"` raised-material pill with `CircleX`, `{card.error}` and a soft Retry. `LoadError` with a `title` naming the card, `message={card.error}` and `onRetry={refresh}`; Materials counts only its blur." },
+    { "file": "standalone-plugins/glance/components/project-image.tsx", "symbol": "ProjectImagePreview failure (144)", "lines": [144], "note": "`role=\"alert\"` red block with `{current.error}` and an underlined \"Retry image\" button (Link buttons lists the button). `LoadError title=\"Couldn’t load the image\"` with `message={current.error}`, `onRetry={startLoad}` and `retryLabel=\"Retry image\"`." },
+    { "file": "standalone-plugins/decisions/app.tsx", "symbol": "renderOverviewContent errors", "lines": [87, 95, 108], "note": "Red `role=\"alert\"` lines: the load failure (`{view.error}`, `:87`) and the partial-load error above the list (`{view.partialError}`, `:95`, `:108`). `LoadError title=\"Couldn’t load questions\"` with `message={view.error}` and a refetch for the first; `Notice tone=\"error\"` (or `LoadError`) for the partial errors." },
+    { "file": "standalone-plugins/leftover-processes/components/panel.tsx", "symbol": "host scan failures", "lines": [292, 297], "note": "\"Could not scan this machine. {host.detail}\" and one red line per `host.failures` entry. The copy rule has no \"scan\". `LoadError title=\"Couldn’t scan this machine\"` with `message={host.detail}` for the scan, or the file's own `ErrorNotice`, which is already a `Notice`." },
+    { "file": "standalone-plugins/chime/app.tsx", "symbol": "settings load failure (242)", "lines": [242], "note": "The settings load failure drawn as muted text: `<p className=\"chime-muted\">{state.message}</p>`. `LoadError title=\"Couldn’t load settings\"` with `message={state.message}` and a retry that reloads the settings." },
+    { "file": "standalone-plugins/canvas/components/bound-module.tsx", "symbol": "module refresh failed (162)", "lines": [162], "note": "\"Refresh failed: {source.error}. Last successful data remains below.\" in red with `role=\"status\"` above the stale module data. The copy rule misses \"Refresh failed\". `Notice tone=\"warning\" variant=\"bare\"` (the data still shows), or `LoadError` with a retry." },
+    { "file": "standalone-plugins/canvas/components/project-section.tsx", "symbol": "section source load error (321)", "lines": [321], "note": "`absolute z-[4] p-2 bg-card text-destructive-text` `role=\"alert\"` box placed at the section's coordinates. `LoadError` (a `title` naming the section's source, `message={loadError}`) inside a wrapper that keeps the position; Layers counts its `z-[4]`." },
+    { "file": "standalone-plugins/canvas/components/media.tsx", "symbol": "image preview failure (138)", "lines": [138], "note": "`<div role=\"alert\">Image preview could not load.` with a `cnv-button` Retry. \"could not load\" after a noun escapes the copy rule. `LoadError title=\"Couldn’t load the image preview\"` with a short `message` and the same `onRetry`." },
+    { "file": "standalone-plugins/canvas/components/node.tsx", "symbol": "BoardVideo failure (663)", "lines": [663], "note": "`<div role=\"alert\">Video could not load.` with a `cnv-button` Retry. `LoadError title=\"Couldn’t load the video\"` with a short `message` and `onRetry={() => setFailed(false)}`." },
+    { "file": "standalone-plugins/canvas/app.css", "symbol": ".cnv-layout-warning (717)", "leave": true, "lines": [717], "note": "Leave: the \"Modules overlap\" warning pill on the canvas HUD (`world.tsx:1697`), a button that focuses the overlapping modules, not a status notice. Its button is not counted here." },
+    { "file": "standalone-plugins/inline-ui/blocks.tsx", "symbol": "Callout (87)", "leave": true, "lines": [87], "note": "Leave: `<aside className=\"omnyo-inline-callout\" data-tone>` (CSS at `app.css:168` to `:207`) is a callout an agent writes into a chat reply with the Inline UI blocks, not an app status notice." }
   ]
 }
 ```
@@ -333,7 +360,7 @@ Keep the function and its props when it has many callers; replace its body with 
 
 _Generated by `node scripts/design-system-inventory.mjs` from the block above. Do not edit by hand; rerun it after a change._
 
-**106 matching lines in 70 files** (app 27 · shared-ui 1 · plugins 27 · standalone plugins 51), plus 22 listed by hand.
+**111 matching lines in 71 files** (app 28 · shared-ui 1 · plugins 30 · standalone plugins 52), plus 39 listed by hand.
 
 ### `tinted-box` — 31 lines in 28 files
 
@@ -370,9 +397,9 @@ One class string with a status border and a status fill. Becomes `Notice` with t
 | [standalone-plugins/tidy/app.tsx](../../../standalone-plugins/tidy/app.tsx) | 256 |
 | [standalone-plugins/workspace-github/components/sync-notice.tsx](../../../standalone-plugins/workspace-github/components/sync-notice.tsx) | 132 |
 
-### `css-class-notice` — 44 lines in 16 files
+### `css-class-notice` — 45 lines in 17 files
 
-A plugin CSS class drawn as a notice or an error line. Becomes `Notice` or `LoadError`; delete the class when it has no users. The empty-list line, the Skill Discovery delete confirmation and the review issue rows are skipped.
+A plugin CSS class drawn as a notice, an error line or a plain neutral box (`.sentry-setup-note`). Becomes `Notice` or `LoadError`; delete the class when it has no users. The empty-list line, the Skill Discovery delete confirmation and the review issue rows are skipped.
 
 | File | Lines |
 | --- | --- |
@@ -384,6 +411,7 @@ A plugin CSS class drawn as a notice or an error line. Becomes `Notice` or `Load
 | [standalone-plugins/project-actions/bar-view.tsx](../../../standalone-plugins/project-actions/bar-view.tsx) | 386, 487 |
 | [standalone-plugins/sentry/src/ui/investigations.tsx](../../../standalone-plugins/sentry/src/ui/investigations.tsx) | 142 |
 | [standalone-plugins/sentry/src/ui/project-choices-error.tsx](../../../standalone-plugins/sentry/src/ui/project-choices-error.tsx) | 12 |
+| [standalone-plugins/sentry/src/ui/project-setup.tsx](../../../standalone-plugins/sentry/src/ui/project-setup.tsx) | 551 |
 | [standalone-plugins/sentry/src/ui/view.tsx](../../../standalone-plugins/sentry/src/ui/view.tsx) | 386, 392, 395, 524, 687, 991 |
 | [standalone-plugins/skill-discovery/curated-browser.tsx](../../../standalone-plugins/skill-discovery/curated-browser.tsx) | 563 |
 | [standalone-plugins/skill-discovery/curated-picker.tsx](../../../standalone-plugins/skill-discovery/curated-picker.tsx) | 274 |
@@ -393,14 +421,14 @@ A plugin CSS class drawn as a notice or an error line. Becomes `Notice` or `Load
 | [standalone-plugins/skill-discovery/prompt-browser.tsx](../../../standalone-plugins/skill-discovery/prompt-browser.tsx) | 187, 307 |
 | [standalone-plugins/workdesk/views.tsx](../../../standalone-plugins/workdesk/views.tsx) | 874, 880, 999, 1131 |
 
-### `load-error-copy` — 31 lines in 27 files
+### `load-error-copy` — 32 lines in 27 files
 
 Hand-written "couldn't load" copy. Becomes `LoadError`. Files whose load errors carry a CSS class are counted by `css-class-notice`; the PDF preview's whole-panel error is Empty and loading states; lines inside the retired `Alert` are Superseded modules.
 
 | File | Lines |
 | --- | --- |
 | [apps/app/src/components/git-diff/DiffReview.tsx](../../../apps/app/src/components/git-diff/DiffReview.tsx) | 994 |
-| [apps/app/src/components/git-diff/GitDiffCardBody.tsx](../../../apps/app/src/components/git-diff/GitDiffCardBody.tsx) | 865 |
+| [apps/app/src/components/git-diff/GitDiffCardBody.tsx](../../../apps/app/src/components/git-diff/GitDiffCardBody.tsx) | 865, 1052 |
 | [apps/app/src/components/plugin/PluginSettings.tsx](../../../apps/app/src/components/plugin/PluginSettings.tsx) | 669, 807 |
 | [apps/app/src/components/project/ProjectRepositories.tsx](../../../apps/app/src/components/project/ProjectRepositories.tsx) | 83 |
 | [apps/app/src/components/settings/MachineEnvironmentSettings.tsx](../../../apps/app/src/components/settings/MachineEnvironmentSettings.tsx) | 405 |
@@ -427,12 +455,22 @@ Hand-written "couldn't load" copy. Becomes `LoadError`. Files whose load errors 
 | [standalone-plugins/workspace-github/app.tsx](../../../standalone-plugins/workspace-github/app.tsx) | 821, 1085 |
 | [standalone-plugins/workspace-github/components/inspector.tsx](../../../standalone-plugins/workspace-github/components/inspector.tsx) | 548 |
 
+### `tinted-box-dismiss` — 3 elements in 3 files
+
+The raw X inside a Team Chat tinted error box (`app.tsx` panel error, `ChatSidebar.tsx` sidebar error, `ThreadPane.tsx` thread error). It moves with its box, which `tinted-box` counts: `Button variant="ghost" size="icon-xs"` with the same `aria-label` in the `Notice`'s `actions`.
+
+| File | Lines |
+| --- | --- |
+| [plugins/team-chat/app.tsx](../../../plugins/team-chat/app.tsx) | 727 |
+| [plugins/team-chat/app/ChatSidebar.tsx](../../../plugins/team-chat/app/ChatSidebar.tsx) | 824 |
+| [plugins/team-chat/app/ThreadPane.tsx](../../../plugins/team-chat/app/ThreadPane.tsx) | 318 |
+
 ### Listed by hand
 
 | File | Where | Change |
 | --- | --- | --- |
 | [apps/app/src/components/tools/plugin-detail-banner.tsx](../../../apps/app/src/components/tools/plugin-detail-banner.tsx) | `PluginBannerBar (15)` | Full-width strip with tone, icon, title, detail, action and `ErrorDetail`. Rebuild the body on `Notice variant="bare"`; callers stay. |
-| [plugins/monaco-editor/app.tsx](../../../plugins/monaco-editor/app.tsx) | `NoticeRow (621)` | Error, warning and neutral fill strips. Bare `Notice` inside a wrapper that keeps `focusRef` and `tabIndex` for the conflict row. |
+| [plugins/monaco-editor/app.tsx](../../../plugins/monaco-editor/app.tsx) | `NoticeRow (621)`, lines 669 | Error, warning and neutral fill strips. Bare `Notice` inside a wrapper that keeps `focusRef` and `tabIndex` for the conflict row. Its underlined `NoticeAction` button (`:669`) moves with it, onto `actions` as `Button size="xs"`. |
 | [plugins/tasks/views/work/page.tsx](../../../plugins/tasks/views/work/page.tsx) | `Notice (159)` | `border-b` strip with `AlertTriangle`, `role="status"`. `Notice tone="warning" variant="bare"` inside the strip. |
 | [plugins/provider-usage/app.tsx](../../../plugins/provider-usage/app.tsx) | `UsageNotice (278)` | Icon, message and an `xs` Retry. `Notice` with `actions`, or `LoadError` where it reports a failed load. |
 | [standalone-plugins/glance/components/card.tsx](../../../standalone-plugins/glance/components/card.tsx) | `CardAlert (383)` | Red line with Retry inside the card. `Notice tone="error" variant="bare"` with Retry in `actions`. |
@@ -453,6 +491,34 @@ Hand-written "couldn't load" copy. Becomes `LoadError`. Files whose load errors 
 | [standalone-plugins/leftover-processes/components/panel.tsx](../../../standalone-plugins/leftover-processes/components/panel.tsx) | `Auto-stop is off (574)` | `border border-border bg-state-hover` box with `Info`. `Notice` (neutral, its default `Info` mark) with "Auto-stop is off." as `heading`. |
 | [standalone-plugins/workspace-github/components/inspector.tsx](../../../standalone-plugins/workspace-github/components/inspector.tsx) | `Verdict (200)` | `.wgh-verdict` box (`workbench.css` 109 to 131): tone tint at 9 % with a 3 px inset bar, icon, title, detail and code. `Notice` with ready → `success`, blocked → `error`, attention → `warning`, none → `neutral`; `merged` waits (Open questions). Delete the `.wgh-verdict` rules once `:546` has moved too. |
 | [standalone-plugins/workspace-github/components/repository-settings.tsx](../../../standalone-plugins/workspace-github/components/repository-settings.tsx) | `repository catalog (241)` | "Could not load repositories." in a ternary with the loading text (`:242`). `LoadError` with `onRetry` for the error. |
+| [plugins/automations/bots-sidebar.tsx](../../../plugins/automations/bots-sidebar.tsx) | `BotsSidebar load errors`, lines 268, 295 | Two `role="alert"` red lines, the sidebar's load error (`{currentError}`) and one per failed source, each with a hand-styled Retry button that calls `load`. `LoadError title="Couldn’t load bots"` with `message={currentError}` (or `source.message` for a source) and `onRetry={load}`; it draws the retry button. |
+| [standalone-plugins/workdesk/views.tsx](../../../standalone-plugins/workdesk/views.tsx) | `list load error Retry`, lines 1000 | The raw Retry button inside the `.wd-error` line (`:999`, counted by `css-class-notice`). It goes with the line: `LoadError` with a `title` naming the list, `message={error}` and `onRetry={() => void refresh()}`. |
+| [apps/app/src/components/plugin/management/plugin-ui.tsx](../../../apps/app/src/components/plugin/management/plugin-ui.tsx) | `RollbackNote (355)`, lines 363 | Neutral box (`rounded-lg border border-border bg-muted/30`) with a `RotateCcw` icon and one sentence. `Notice icon="RotateCcw"` (neutral); keep `data-testid="rollback-note"` on a wrapper if a test reads it. |
+| [apps/app/src/components/commands/ThreadSearchPaletteMode.tsx](../../../apps/app/src/components/commands/ThreadSearchPaletteMode.tsx) | `thread search load error`, lines 635 | `role="alert"` block with "Couldn’t load threads" (a ternary string set at `:488`, which the copy rule cannot see) and a soft Try again. `LoadError title="Couldn’t load threads"` with the query error as `message`, `retryLabel="Try again"` and the same refetch in `onRetry`. |
+| [apps/app/src/components/promptbox/mentions/MentionMenu.tsx](../../../apps/app/src/components/promptbox/mentions/MentionMenu.tsx) | `MenuStatusRow error`, lines 916 | `MenuStatusRow role="alert"` with "Couldn’t load commands." or "Couldn’t search mentions." in a ternary and an `ErrorDetail`. `LoadError` inside the row with the ternary's sentence as `title` and the error as `message`, or `Notice tone="error" variant="bare"` with `ErrorDetail` in `footer` until `LoadError` has a detail slot. |
+| [apps/app/src/components/onboarding/OnboardingViews.tsx](../../../apps/app/src/components/onboarding/OnboardingViews.tsx) | `cleanup settings unavailable`, lines 1006, 1059 | "Couldn't check automatic Git cleanup settings." and "Couldn't check automatic archive cleanup." in `role="alert"` rows with an outline Try again or Retry. The copy rule has no "check". `LoadError` with that sentence as `title` (no full stop), a short `message` ("Try again.") and `onRetry={props.onRetry}`. |
+| [plugins/team-chat/app.tsx](../../../plugins/team-chat/app.tsx) | `archived channel banner (857)`, lines 857 | `rounded-lg bg-surface-recessed` row with an `Archive` icon, "You are viewing an archived channel (read-only)." and an owner-only Unarchive button, in place of the composer. `Notice icon="Archive"` (neutral) with Unarchive as a `soft` `xs` action. |
+| [plugins/account-pool/app.tsx](../../../plugins/account-pool/app.tsx) | `Antigravity quota failed (1367)`, lines 1367 | "Couldn’t load Antigravity. Check the machine connection and try again." as a bare string in a ternary inside a `role="status"` div; the copy rule needs `>` or a line start before it. `LoadError title="Couldn’t load Antigravity" message="Check the machine connection and try again."` with a retry. |
+| [standalone-plugins/glance/components/card.tsx](../../../standalone-plugins/glance/components/card.tsx) | `failed card (1200)`, lines 1200 | `role="alert"` raised-material pill with `CircleX`, `{card.error}` and a soft Retry. `LoadError` with a `title` naming the card, `message={card.error}` and `onRetry={refresh}`; Materials counts only its blur. |
+| [standalone-plugins/glance/components/project-image.tsx](../../../standalone-plugins/glance/components/project-image.tsx) | `ProjectImagePreview failure (144)`, lines 144 | `role="alert"` red block with `{current.error}` and an underlined "Retry image" button (Link buttons lists the button). `LoadError title="Couldn’t load the image"` with `message={current.error}`, `onRetry={startLoad}` and `retryLabel="Retry image"`. |
+| [standalone-plugins/decisions/app.tsx](../../../standalone-plugins/decisions/app.tsx) | `renderOverviewContent errors`, lines 87, 95, 108 | Red `role="alert"` lines: the load failure (`{view.error}`, `:87`) and the partial-load error above the list (`{view.partialError}`, `:95`, `:108`). `LoadError title="Couldn’t load questions"` with `message={view.error}` and a refetch for the first; `Notice tone="error"` (or `LoadError`) for the partial errors. |
+| [standalone-plugins/leftover-processes/components/panel.tsx](../../../standalone-plugins/leftover-processes/components/panel.tsx) | `host scan failures`, lines 292, 297 | "Could not scan this machine. {host.detail}" and one red line per `host.failures` entry. The copy rule has no "scan". `LoadError title="Couldn’t scan this machine"` with `message={host.detail}` for the scan, or the file's own `ErrorNotice`, which is already a `Notice`. |
+| [standalone-plugins/chime/app.tsx](../../../standalone-plugins/chime/app.tsx) | `settings load failure (242)`, lines 242 | The settings load failure drawn as muted text: `<p className="chime-muted">{state.message}</p>`. `LoadError title="Couldn’t load settings"` with `message={state.message}` and a retry that reloads the settings. |
+| [standalone-plugins/canvas/components/bound-module.tsx](../../../standalone-plugins/canvas/components/bound-module.tsx) | `module refresh failed (162)`, lines 162 | "Refresh failed: {source.error}. Last successful data remains below." in red with `role="status"` above the stale module data. The copy rule misses "Refresh failed". `Notice tone="warning" variant="bare"` (the data still shows), or `LoadError` with a retry. |
+| [standalone-plugins/canvas/components/project-section.tsx](../../../standalone-plugins/canvas/components/project-section.tsx) | `section source load error (321)`, lines 321 | `absolute z-[4] p-2 bg-card text-destructive-text` `role="alert"` box placed at the section's coordinates. `LoadError` (a `title` naming the section's source, `message={loadError}`) inside a wrapper that keeps the position; Layers counts its `z-[4]`. |
+| [standalone-plugins/canvas/components/media.tsx](../../../standalone-plugins/canvas/components/media.tsx) | `image preview failure (138)`, lines 138 | `<div role="alert">Image preview could not load.` with a `cnv-button` Retry. "could not load" after a noun escapes the copy rule. `LoadError title="Couldn’t load the image preview"` with a short `message` and the same `onRetry`. |
+| [standalone-plugins/canvas/components/node.tsx](../../../standalone-plugins/canvas/components/node.tsx) | `BoardVideo failure (663)`, lines 663 | `<div role="alert">Video could not load.` with a `cnv-button` Retry. `LoadError title="Couldn’t load the video"` with a short `message` and `onRetry={() => setFailed(false)}`. |
+
+## Left alone on purpose
+
+0 more sites match this family but stay as they are, for the reason in each rule, plus 2 listed by hand. They are listed so that every raw element in the [census](README.md#census) has an owner.
+
+### Left alone, listed by hand
+
+| File | Where | Change |
+| --- | --- | --- |
+| [standalone-plugins/canvas/app.css](../../../standalone-plugins/canvas/app.css) | `.cnv-layout-warning (717)`, lines 717 | Leave: the "Modules overlap" warning pill on the canvas HUD (`world.tsx:1697`), a button that focuses the overlapping modules, not a status notice. Its button is not counted here. |
+| [standalone-plugins/inline-ui/blocks.tsx](../../../standalone-plugins/inline-ui/blocks.tsx) | `Callout (87)`, lines 87 | Leave: `<aside className="omnyo-inline-callout" data-tone>` (CSS at `app.css:168` to `:207`) is a callout an agent writes into a chat reply with the Inline UI blocks, not an app status notice. |
 
 <!-- inventory:end -->
 

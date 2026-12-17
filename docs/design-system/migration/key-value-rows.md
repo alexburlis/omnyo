@@ -11,7 +11,7 @@ There is no shared owner yet. The app has `DetailCard` and `DetailRow` in [`apps
 | Tailwind `<dl>` grid | `plugins/account-pool/app.tsx:2501` `<dl className="grid grid-cols-[7rem_1fr] gap-x-3 gap-y-2 border-t border-border pt-4 text-sm">` with `<dt className="text-muted-foreground">Email</dt>` | The most common copy: a two-column grid, label muted. Label columns seen: 44 px, 76 px (`4.75rem`), 96 px, 112 px (`7rem`, `w-28`), 128 px (`8rem`), and `auto` or `max-content`. |
 | Local component | `plugins/omnyo-account/app.tsx:194` `function DetailRow` (`flex items-baseline gap-3`, `dt` `w-24 text-xs text-muted-foreground`, `dd` `truncate text-sm`); `standalone-plugins/state-machines/src/ui/inspector/fields.tsx:338` `KvGrid` and `KvRow` (`mono` prop); `apps/app/src/components/plugin/management/plugin-ui.tsx:317` `KeyValueGrid` (`grid-cols-[8rem_1fr]`, mono values) | A plugin's own `DetailRow`. The rule finds the `<dl>` inside each. |
 | Plugin CSS `<dl>` | `standalone-plugins/skill-discovery/library-page.tsx:342` `<dl className="sd-meta">` with `.sd-meta { grid-template-columns: max-content minmax(0, 1fr); gap: 7px 12px; border-top: 1px solid var(--sd-faint) }` (`app.css:515`) | The same list styled in plugin CSS: `.sd-meta`, `.stm-kv-grid`, `.stm-kv-list`, `.stm-brief-kv`, `.ctf-peek-lines`, and Sentry's plain `<dl>` (`issue-card.tsx:139`). |
-| Label over value | `apps/app/src/components/plugin/management/PluginMarketplaceListing.tsx:82` `<dl className="grid grid-cols-2 gap-x-6 gap-y-4">` with `PluginDetailMetadataItem` (`dt` `text-2xs font-medium text-subtle-foreground`, `dd` `text-xs`) | Stacked pairs laid out in columns. Also `apps/app/src/components/settings/CapabilityInventory.tsx:63`. |
+| Label over value | `apps/app/src/components/plugin/management/PluginMarketplaceListing.tsx:82` `<dl className="grid grid-cols-2 gap-x-6 gap-y-4">` with `PluginDetailMetadataItem` (`dt` `text-2xs font-medium text-subtle-foreground`, `dd` `text-xs`) | Stacked pairs laid out in columns. Also `apps/app/src/components/settings/CapabilityInventory.tsx:63` and the goal card's Tokens used and Time spent (`apps/app/src/components/promptbox/banner/ThreadGoalCard.tsx:180`, `grid grid-cols-2 gap-3 text-xs`, `dt` `text-subtle-foreground`, `dd` `font-medium tabular-nums`). |
 | Value at the end | `plugins/workflows/src/app.tsx:1402` `<dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-xs">` with `<dd className="text-right text-muted-foreground">` | Numbers or short values aligned to the right edge. Also the composer's chat details (`apps/app/src/views/thread-detail/ThreadDetailHeader.tsx:577`) and `.stm-brief-kv` (`justify-content: space-between`). |
 | Divided rows | `plugins/automations/workflow-setup.tsx:777` `<dl className="mt-4 grid gap-px overflow-hidden rounded-lg border border-border-seam bg-border-seam text-sm sm:grid-cols-[max-content_minmax(0,1fr)]">` | Rows separated by lines. Also `.stm-kv-list` (`base.css:494`, 8 px rows, hairline border) and `standalone-plugins/stats/components/stats-health.tsx:39` (`border-b` rows, two columns from `sm`). |
 | Stacks on narrow screens | `plugins/automations/workflow-panel.tsx:671` `grid … sm:grid-cols-[max-content_minmax(0,1fr)]` | Label above value until the `sm` breakpoint (640 px), then side by side. |
@@ -107,6 +107,37 @@ Render `DetailCard appearance="flat"` and `DetailRow`, then delete the list's CS
 </DetailCard>
 ```
 
+The goal card (`ThreadGoalCard.tsx:180`) is the same shape with a meter under one value:
+
+```tsx
+// Before
+<dl className="grid grid-cols-2 gap-3 px-3.5 pb-3 pt-3 text-xs">
+  <div className="min-w-0">
+    <dt className="text-subtle-foreground">Tokens used</dt>
+    <dd className="mt-0.5 truncate font-medium tabular-nums text-foreground">
+      {goal.tokensUsed.toLocaleString()}
+      …
+    </dd>
+    <Progress aria-label={formatTokenUsage(goal)} className="mt-1.5 h-1" value={…} />
+  </div>
+  …
+</dl>
+
+// After
+<DetailCard appearance="flat" className="grid grid-cols-2 gap-3 px-3.5 pb-3 pt-3">
+  <DetailRow label="Tokens used" orientation="vertical" valueClassName="truncate font-medium tabular-nums">
+    {goal.tokensUsed.toLocaleString()}
+    …
+    {goal.tokenBudget === null ? null : <Progress aria-label={formatTokenUsage(goal)} className="mt-1.5 h-1" value={…} />}
+  </DetailRow>
+  <DetailRow label="Time spent" orientation="vertical" valueClassName="font-medium tabular-nums">
+    {formatDuration(goal.timeUsedSeconds)}
+  </DetailRow>
+</DetailCard>
+```
+
+The `Progress` moves inside the value, so it sits in the `dd`; the label turns from `text-subtle-foreground` to the shared `text-muted-foreground`.
+
 ### Divided rows
 
 `<DetailCard appearance="flat" divided>`. The `gap-px` border trick in `workflow-setup.tsx:777` (recessed label cells on a `bg-border-seam` grid) becomes plain divided rows inside `Card variant="flat" className="px-3"`; the label cells lose their recessed fill.
@@ -141,7 +172,7 @@ Missing today and planned in Build first: `textSize`, `divided`, `valueAlign`, `
 
 | Sites | Why |
 | --- | --- |
-| Stat tiles: `standalone-plugins/glance/components/card.tsx:238` (Facts grid), `apps/app/src/components/promptbox/banner/ThreadGoalCard.tsx:180`, `standalone-plugins/state-machines/src/ui/screens/RunOverviewScreen.tsx:659` (`.stm-brief-kpis`), `standalone-plugins/state-machines/src/ui/instance/LiveInspector.tsx:272` (`.stm-run-summary`, three stat cells), `standalone-plugins/workspace-github/components/inspector.tsx:272` (`MetaGrid`, a strip of stat cells) | Large values in tiles or a strip, not a label and value list. No shared owner; see Open questions. |
+| Stat tiles: `standalone-plugins/glance/components/card.tsx:238` (Facts grid), `standalone-plugins/state-machines/src/ui/screens/RunOverviewScreen.tsx:659` (`.stm-brief-kpis`), `standalone-plugins/state-machines/src/ui/instance/LiveInspector.tsx:272` (`.stm-run-summary`, three stat cells), `standalone-plugins/workspace-github/components/inspector.tsx:272` (`MetaGrid`, a strip of stat cells); and without a `dl`: `plugins/account-pool/AccountListRow.tsx:58` (`QuotaValue`, a quota cell, uppercase 10 px label over a percentage), `standalone-plugins/chat-topics/components/task-overview.tsx:223` (the Machine usage strip of `.ct-task-metric` tiles) and `.omnyo-inline-metric` (`standalone-plugins/inline-ui/app.css:141`, the agent-written metrics block) | Large values in tiles or a strip, not a label and value list. No shared owner; see Open questions. The `<dl>` tiles are counted under `stat-tiles` and the others listed by hand, all left alone. |
 | `plugins/account-usage/components/speed-allowance.tsx:227` | Inline factor chips (`flex flex-wrap`), not rows. |
 | `apps/app/src/components/ui/markdown-preview.tsx:2370` | Markdown front matter, drawn by the Markdown renderer as part of the document. |
 | `plugins/account-pool/app.tsx:1005` | A quota row whose value is a meter, built from `div`s. |
@@ -241,7 +272,6 @@ Add `component("Rows and lists", "detail-card", "Key and value list", "Show fact
         "packages/shared-ui/src/components/ui",
         "packages/plugin-registry",
         "apps/app/src/components/ui/detail-card.tsx",
-        "apps/app/src/components/promptbox/banner/ThreadGoalCard.tsx",
         "plugins/account-usage/components/speed-allowance.tsx",
         "standalone-plugins/glance/components/card.tsx",
         "standalone-plugins/workspace-github/components/inspector.tsx"
@@ -255,6 +285,19 @@ Add `component("Rows and lists", "detail-card", "Key and value list", "Show fact
       "fileTypes": ["tsx"],
       "exclude": ["apps/app/src/components/ui/markdown-preview.tsx"],
       "note": "Label and value pairs drawn with spans inside a link. Keep the spans and use DETAIL_GRID_CLASS, DETAIL_LABEL_CLASS and DETAIL_VALUE_CLASS."
+    },
+    {
+      "id": "stat-tiles",
+      "tag": "dl",
+      "pattern": "stm-brief-kpis|stm-run-summary|aria-label=\"Facts\"|border-border-seam bg-surface-raised",
+      "paths": [
+        "standalone-plugins/glance/components/card.tsx",
+        "standalone-plugins/state-machines/src/ui/instance/LiveInspector.tsx",
+        "standalone-plugins/state-machines/src/ui/screens/RunOverviewScreen.tsx",
+        "standalone-plugins/workspace-github/components/inspector.tsx"
+      ],
+      "leave": true,
+      "note": "Stat tiles written as a `<dl>`: Glance's Facts grid, `.stm-run-summary`, `.stm-brief-kpis` and the GitHub `MetaGrid` strip. Large values in tiles or cells, not a label and value list, and no shared part owns them yet (see Open questions)."
     }
   ],
   "sites": [
@@ -262,6 +305,27 @@ Add `component("Rows and lists", "detail-card", "Key and value list", "Show fact
       "file": "apps/app/src/components/ui/detail-card.tsx",
       "symbol": "DetailCard, DetailRow, DetailRowIconLabel, DETAIL_GRID_CLASS, DETAIL_ROW_ICON_CLASS",
       "note": "The owner. Move to packages/shared-ui with the new props, add the registry item and catalog entry, and repoint its four app importers."
+    },
+    {
+      "file": "plugins/account-pool/AccountListRow.tsx",
+      "symbol": "QuotaValue",
+      "lines": [58],
+      "leave": true,
+      "note": "A quota stat cell: an uppercase 10 px window label over a percentage, drawn with `div`s. A stat tile; it waits for the open question."
+    },
+    {
+      "file": "standalone-plugins/chat-topics/components/task-overview.tsx",
+      "symbol": "Machine usage strip, Metric (.ct-task-metric)",
+      "lines": [223],
+      "leave": true,
+      "note": "Three `Metric` tiles (label, value and sparkline, `task-manager.css:93`) on a tinted strip. Stat tiles; they wait for the open question."
+    },
+    {
+      "file": "standalone-plugins/inline-ui/app.css",
+      "symbol": ".omnyo-inline-metric",
+      "lines": [141],
+      "leave": true,
+      "note": "Bordered 9 px tiles (label, value, detail) for the agent-written metrics block (`blocks.tsx:57`), content under `data-omnyo-inline-ui`. Stat tiles; they wait for the open question."
     }
   ]
 }
@@ -271,9 +335,9 @@ Add `component("Rows and lists", "detail-card", "Key and value list", "Show fact
 
 _Generated by `node scripts/design-system-inventory.mjs` from the block above. Do not edit by hand; rerun it after a change._
 
-**34 matching lines in 30 files** (app 6 · plugins 11 · standalone plugins 17), plus 1 listed by hand.
+**35 matching lines in 31 files** (app 7 · plugins 11 · standalone plugins 17), plus 1 listed by hand.
 
-### `hand-made-definition-lists` — 33 lines in 29 files
+### `hand-made-definition-lists` — 34 lines in 30 files
 
 A hand-made definition list. Becomes DetailCard with DetailRow once the module is in shared-ui. Stat tiles and inline chips are excluded.
 
@@ -282,6 +346,7 @@ A hand-made definition list. Becomes DetailCard with DetailRow once the module i
 | [apps/app/src/components/plugin/management/AddPluginDialog.tsx](../../../apps/app/src/components/plugin/management/AddPluginDialog.tsx) | 229 |
 | [apps/app/src/components/plugin/management/plugin-ui.tsx](../../../apps/app/src/components/plugin/management/plugin-ui.tsx) | 323 |
 | [apps/app/src/components/plugin/management/PluginMarketplaceListing.tsx](../../../apps/app/src/components/plugin/management/PluginMarketplaceListing.tsx) | 82 |
+| [apps/app/src/components/promptbox/banner/ThreadGoalCard.tsx](../../../apps/app/src/components/promptbox/banner/ThreadGoalCard.tsx) | 180 |
 | [apps/app/src/components/settings/CapabilityInventory.tsx](../../../apps/app/src/components/settings/CapabilityInventory.tsx) | 63 |
 | [apps/app/src/views/thread-detail/ThreadDetailHeader.tsx](../../../apps/app/src/views/thread-detail/ThreadDetailHeader.tsx) | 577 |
 | [plugins/account-pool/app.tsx](../../../plugins/account-pool/app.tsx) | 2501 |
@@ -323,11 +388,34 @@ Label and value pairs drawn with spans inside a link. Keep the spans and use DET
 | --- | --- | --- |
 | [apps/app/src/components/ui/detail-card.tsx](../../../apps/app/src/components/ui/detail-card.tsx) | `DetailCard, DetailRow, DetailRowIconLabel, DETAIL_GRID_CLASS, DETAIL_ROW_ICON_CLASS` | The owner. Move to packages/shared-ui with the new props, add the registry item and catalog entry, and repoint its four app importers. |
 
+## Left alone on purpose
+
+4 more sites match this family but stay as they are, for the reason in each rule, plus 3 listed by hand. They are listed so that every raw element in the [census](README.md#census) has an owner.
+
+### `stat-tiles` — 4 elements in 4 files
+
+Stat tiles written as a `<dl>`: Glance's Facts grid, `.stm-run-summary`, `.stm-brief-kpis` and the GitHub `MetaGrid` strip. Large values in tiles or cells, not a label and value list, and no shared part owns them yet (see Open questions).
+
+| File | Lines |
+| --- | --- |
+| [standalone-plugins/glance/components/card.tsx](../../../standalone-plugins/glance/components/card.tsx) | 238 |
+| [standalone-plugins/state-machines/src/ui/instance/LiveInspector.tsx](../../../standalone-plugins/state-machines/src/ui/instance/LiveInspector.tsx) | 272 |
+| [standalone-plugins/state-machines/src/ui/screens/RunOverviewScreen.tsx](../../../standalone-plugins/state-machines/src/ui/screens/RunOverviewScreen.tsx) | 659 |
+| [standalone-plugins/workspace-github/components/inspector.tsx](../../../standalone-plugins/workspace-github/components/inspector.tsx) | 272 |
+
+### Left alone, listed by hand
+
+| File | Where | Change |
+| --- | --- | --- |
+| [plugins/account-pool/AccountListRow.tsx](../../../plugins/account-pool/AccountListRow.tsx) | `QuotaValue`, lines 58 | A quota stat cell: an uppercase 10 px window label over a percentage, drawn with `div`s. A stat tile; it waits for the open question. |
+| [standalone-plugins/chat-topics/components/task-overview.tsx](../../../standalone-plugins/chat-topics/components/task-overview.tsx) | `Machine usage strip, Metric (.ct-task-metric)`, lines 223 | Three `Metric` tiles (label, value and sparkline, `task-manager.css:93`) on a tinted strip. Stat tiles; they wait for the open question. |
+| [standalone-plugins/inline-ui/app.css](../../../standalone-plugins/inline-ui/app.css) | `.omnyo-inline-metric`, lines 141 | Bordered 9 px tiles (label, value, detail) for the agent-written metrics block (`blocks.tsx:57`), content under `data-omnyo-inline-ui`. Stat tiles; they wait for the open question. |
+
 <!-- inventory:end -->
 
 ## Open questions
 
-- **Owner:** Stat tiles (`ThreadGoalCard.tsx:180`, Glance facts at `glance/components/card.tsx:238`, `.stm-brief-kpis`, `.stm-run-summary`, the GitHub `MetaGrid`) use `<dl>` too but show large values in cells, and no shared part owns them. Should Build first add a tile layout, or should they get their own family? **Until decided:** leave them as they are (Leave alone).
+- **Owner:** Stat tiles (Glance facts at `glance/components/card.tsx:238`, `.stm-brief-kpis`, `.stm-run-summary`, the GitHub `MetaGrid`, and without a `dl` the Account Pool quota cells, Chat Topics' `.ct-task-metric` and inline UI's `.omnyo-inline-metric`) show large values in cells, and no shared part owns them. Should Build first add a tile layout, or should they get their own family? **Until decided:** leave them as they are (Leave alone).
 - `DetailCard`'s `card` look is a 6 px radius on `bg-surface-raised` (`apps/app/src/components/ui/detail-card.tsx:55`), while [Card](../components/card.md) is 16 px on `bg-card`. **Until decided:** move `DetailCard` as it is, with its own `card` look, as Build first says; do not wrap it in `Card`.
-- Plugins draw some labels in `text-subtle-foreground` at `text-2xs` (`PluginMarketplaceListing.tsx:94`, `workflows/src/app.tsx:1402`, `AddPluginDialog.tsx:229`); the shared label is `text-muted-foreground` at the list's size, so these labels get darker and larger. **Until decided:** take the shared label look; do not pass a text tier or size through `labelClassName`.
+- Plugins draw some labels in `text-subtle-foreground` at `text-2xs` (`PluginMarketplaceListing.tsx:94`, `workflows/src/app.tsx:1402`, `AddPluginDialog.tsx:229`), and the goal card at `text-xs` (`ThreadGoalCard.tsx:182`); the shared label is `text-muted-foreground` at the list's size, so these labels get darker and larger. **Until decided:** take the shared label look; do not pass a text tier or size through `labelClassName`.
 - `orientation="responsive"` stacks below a 36 rem container width, as `SettingsDetailRow` does (`settings-section.tsx:27`), while the Automations copies switch at the 640 px viewport breakpoint (`workflow-panel.tsx:671`, `sm:grid-cols-…`). **Until decided:** use `orientation="responsive"` with its 36 rem container threshold; do not add a viewport breakpoint.

@@ -21,16 +21,16 @@ Neighbouring families own the rest, and their sites are not counted here:
 
 | Variant | What it looks like | Example |
 | --- | --- | --- |
-| Empty line | A muted `<p>` or `<div>` whose text starts with "No", "Nothing", "None" or "There are no" | [`ProjectDetailSettingsView.tsx:431`](../../../apps/app/src/views/ProjectDetailSettingsView.tsx) |
-| Empty panel text | The same, centred with `py-8` across a whole pane | [`ThreadTimelineSurface.tsx:340`](../../../apps/app/src/components/thread/timeline/ThreadTimelineSurface.tsx) |
-| Centred block | `flex flex-col items-center … text-center py-8` with an icon, a `font-medium` title, a line and sometimes a button | [`standalone-plugins/workspace-github/app.tsx:860`](../../../standalone-plugins/workspace-github/app.tsx), [`plugins/prompt-library/app.tsx:1022`](../../../plugins/prompt-library/app.tsx), [`CommandPaletteBody.tsx:534`](../../../apps/app/src/components/commands/CommandPaletteBody.tsx) |
+| Empty line | A muted `<p>` or `<div>` whose text starts with "No", "Nothing", "None" or "There are no"; also a search miss that quotes the query (`No shortcuts match “{search}”.`) and an empty list that says what will appear ("Your chats will appear here.", "Routes appear here when …") | [`ProjectDetailSettingsView.tsx:431`](../../../apps/app/src/views/ProjectDetailSettingsView.tsx), [`KeyboardSettingsSection.tsx:722`](../../../apps/app/src/components/settings/KeyboardSettingsSection.tsx), [`standalone-plugins/smart-queues/app.tsx:42`](../../../standalone-plugins/smart-queues/app.tsx) |
+| Empty panel text | The same, centred with `py-6` to `py-8` (or `my-10`) across a whole pane, sometimes in a plain bordered box; also a no-selection hint ("Select a module … to inspect or edit it.") | [`ThreadTimelineSurface.tsx:340`](../../../apps/app/src/components/thread/timeline/ThreadTimelineSurface.tsx), [`ProjectPathDialog.tsx:495`](../../../apps/app/src/components/dialogs/ProjectPathDialog.tsx), [`standalone-plugins/canvas/components/editor.tsx:161`](../../../standalone-plugins/canvas/components/editor.tsx) |
+| Centred block | `flex flex-col items-center … text-center py-8` (or `grid place-content-center … text-center`) with an icon, a `font-medium` title, a line and sometimes a button | [`standalone-plugins/workspace-github/app.tsx:860`](../../../standalone-plugins/workspace-github/app.tsx), [`plugins/prompt-library/app.tsx:1022`](../../../plugins/prompt-library/app.tsx), [`CommandPaletteBody.tsx:534`](../../../apps/app/src/components/commands/CommandPaletteBody.tsx), [`standalone-plugins/canvas/components/view-only.tsx:15`](../../../standalone-plugins/canvas/components/view-only.tsx) |
 | Disc copy | `grid size-11 place-items-center rounded-full … ring-1`, then a `text-base font-semibold` title: `EmptyStateBlock` copied by hand | [`standalone-plugins/workspace-github/components/empty-state.tsx:15`](../../../standalone-plugins/workspace-github/components/empty-state.tsx), [`standalone-plugins/tidy/app.tsx:286`](../../../standalone-plugins/tidy/app.tsx), [`plugins/pdf-preview/app.tsx:75`](../../../plugins/pdf-preview/app.tsx) |
 | Dashed box | `rounded-lg border border-dashed border-border` around text or around an `EmptyStateBlock` | [`standalone-plugins/decisions/app.tsx:99`](../../../standalone-plugins/decisions/app.tsx), [`plugins/memory/app.tsx:493`](../../../plugins/memory/app.tsx), [`InstalledPluginsTab.tsx:55`](../../../apps/app/src/components/plugin/management/InstalledPluginsTab.tsx) |
 | Plugin CSS empty | A `.*-empty`, `.*-empty-text` or `.*-placeholder` class in a plugin stylesheet | `.stm-empty-text` (State Machines), `.ctf-empty`, `.ct-empty`, `.ct-task-empty` (Chat Topics), `.wd-empty` (Workdesk), `.sentry-empty`, `.cnv-project-empty`, `.wt-empty` |
-| Loading text at once | "Loading…" or "Loading <thing>…" rendered the moment the data is missing, with no `DelayedLoading`; sometimes as the last branch of a ternary (`: "Loading chats…"`) | [`ProvidersSettingsSection.tsx:393`](../../../apps/app/src/components/settings/ProvidersSettingsSection.tsx), [`standalone-plugins/sentry/app.tsx:76`](../../../standalone-plugins/sentry/app.tsx), [`plugins/omnyo-account/app.tsx:746`](../../../plugins/omnyo-account/app.tsx) |
-| Home-made skeleton | A tinted block or shimmer with its own keyframes, or bars drawn without `Skeleton` | `.sd-pack-skeleton-row` (`sd-shimmer` 1.2 s), `.report-bug-shimmer` (1.1 s), `.ctf-skeleton-*`, `.wt-skeleton div`, `StatsSkeleton` |
+| Loading text at once | "Loading…" or "Loading <thing>…" rendered the moment the data is missing, with no `DelayedLoading`; sometimes as the last branch of a ternary (`: "Loading chats…"`). The same wait spelled "Checking <thing>…" or "Opening <thing>…" (`<p role="status">Checking bot access…</p>`, "Opening Omnyo…") is this variant too | [`ProvidersSettingsSection.tsx:393`](../../../apps/app/src/components/settings/ProvidersSettingsSection.tsx), [`standalone-plugins/sentry/app.tsx:76`](../../../standalone-plugins/sentry/app.tsx), [`plugins/omnyo-account/app.tsx:746`](../../../plugins/omnyo-account/app.tsx) |
+| Home-made skeleton | A tinted block or shimmer with its own keyframes, or bars drawn without `Skeleton` (`h-3 w-28 rounded-sm bg-state-hover` rows while a list is `null`) | `.sd-pack-skeleton-row` (`sd-shimmer` 1.2 s), `.report-bug-shimmer` (1.1 s), `.ctf-skeleton-*`, `.wt-skeleton div`, `StatsSkeleton`, the onboarding placeholder rows (`OnboardingViews.tsx:631`, `:878`, `:1188`, `RecommendedSkillsStep.tsx:85`) |
 | Skeleton at once | Shared `Skeleton` blocks with no `DelayedLoading` around them | [`plugins/chat-importer/src/ui/ChatImportPanel.tsx:217`](../../../plugins/chat-importer/src/ui/ChatImportPanel.tsx), [`plugins/keep-awake/app.tsx:202`](../../../plugins/keep-awake/app.tsx) and the rest under "Listed by hand" |
-| Local empty component | A file-local `EmptyState` that is not built on the shared parts | [`packages/templates/src/plugin-scaffold.ts:653`](../../../packages/templates/src/plugin-scaffold.ts) (teaches every new plugin a dashed box), the app's [`PickerEmptyState.tsx:15`](../../../apps/app/src/components/pickers/PickerEmptyState.tsx) (six pickers) |
+| Local empty component | A file-local `EmptyState` that is not built on the shared parts | [`packages/templates/src/plugin-scaffold.ts:653`](../../../packages/templates/src/plugin-scaffold.ts) (teaches every new plugin a dashed box), the app's [`PickerEmptyState.tsx:15`](../../../apps/app/src/components/pickers/PickerEmptyState.tsx) (six pickers), [`ThreadSearchPalettePlaceholder.tsx:23`](../../../apps/app/src/components/commands/ThreadSearchPalettePlaceholder.tsx) `PaletteStatusMessage` (the thread palette's empty, hint and loading text) |
 
 ```tsx
 // Empty line — apps/app/src/views/ProjectDetailSettingsView.tsx:430
@@ -94,6 +94,18 @@ The shared parts set the type size. A 13 px `text-sm` line that becomes `EmptySt
 
 `EmptyState` takes a string only. When the text holds markup (a `<code>`, a link), use `EmptyStatePanel` or the block's `description`, which take nodes.
 
+A search miss that quotes the query builds the string with a template literal; the curly quotes stay:
+
+```tsx
+// Before — standalone-plugins/canvas/components/share.tsx:280
+<p className="text-xs text-muted-foreground">No teammate matches “{query}”.</p>
+
+// After
+<EmptyState message={`No teammate matches “${query}”.`} />
+```
+
+A line that says what will appear instead of "No …" ("Your chats will appear here." in Branch Tree, "Routes appear here when messages queue behind a busy chat." in Smart Queues) is the same empty line. Keep its words.
+
 ### Empty panel text and centred block
 
 ```tsx
@@ -113,6 +125,10 @@ The shared parts set the type size. A 13 px `text-sm` line that becomes `EmptySt
   className="py-12"
 />
 ```
+
+A block centred with `grid h-full place-content-center gap-3 p-6 text-center` (Canvas `CanvasUnavailable` and `ItemUnavailable`, `view-only.tsx:15`, `:29`) is the same block: the `h2` is `title`, the muted line `description`, the Back button `actions` (`<Button variant="outline" size="sm" onClick={onBack}>Back to Canvas</Button>`). Keep the `h-full` on a wrapper so it still fills the pane.
+
+A centred line in a plain bordered box (`rounded-md border px-3 py-6 text-center`, `ProjectPathDialog.tsx:495`, "Every machine is offline…") becomes `EmptyStatePanel`; the border turns dashed. A no-selection hint that fills an inspector (`canvas/components/editor.tsx:161`) or a reading pane (`canvas/components/project.tsx:2588`) is `EmptyState` or `EmptyStatePanel` by the table above; a loading branch in the same ternary ("Opening section…") goes behind `DelayedLoading`.
 
 Split a two-sentence line into `title` (why it is empty) and `description` (what to do), keeping the words. Add an `icon` only when the site had one or the empty-state page names one for the case (`Search` for no match, `SlidersHorizontal` for filters).
 
@@ -198,6 +214,8 @@ Replace the element with the matching part, then delete the class and every rule
 </div>
 ```
 
+The same goes for a wait spelled "Checking <thing>…" or "Opening <thing>…" (`BotAccessSettingsPage.tsx:389`, Team Chat `BotPanel.tsx:478`, Sentry `settings-summary.tsx:41`, "Opening Omnyo…" in `OnboardingGate.tsx:39`, "Checking the speech model…" in `local-voice/app.tsx:256`): the words only say the data is not here yet. When the other branch of the ternary is a failure ("Bot access unavailable."), give the failure its own line or a [`LoadError`](notices.md) and put only the wait behind `DelayedLoading`. A "Checking…" label inside a button while it works is Button's busy state (Leave alone).
+
 Give the wrapper a `min-h-*` equal to the line so the layout does not jump when the text appears. A loading line that already sits behind a route-level loader or a `DelayedLoading` stays as it is for now, such as `MachineSettingsView.tsx:495`, `MachinesSettingsSection.tsx:1417`, `MachineEnvironmentSettings.tsx:325` and `plugins/docs/app.tsx:2476`. A bare text line behind `DelayedLoading` is the interim form; it becomes `SpinnerLine` when [Spinners](spinners.md) lands.
 
 `DelayedLoading` fades in only a single element child (`delayed-loading.tsx:29`). Text, a fragment or several children still wait 200 ms but then appear without the fade. Wrap text in an element: `standalone-plugins/workspace-github/app.tsx:230` passes `{label}`; make it `<DelayedLoading><span>{label}</span></DelayedLoading>`.
@@ -222,7 +240,27 @@ Draw each block with `Skeleton`, sized like the content it stands for, and delet
 </div>
 ```
 
-`StatsSkeleton` (`standalone-plugins/stats/components/stats-skeleton.tsx:9`) keeps its layout and swaps `SkeletonBar` for `<Skeleton aria-hidden className="mt-1 h-2 w-3/5" />`; its disabled `<select>` placeholders become `Skeleton` blocks the size of the real field. Report Bug's capturing tile (`.report-bug-shimmer`) becomes a `Skeleton` with the tile's size.
+`StatsSkeleton` (`standalone-plugins/stats/components/stats-skeleton.tsx:9`) keeps its layout and swaps `SkeletonBar` for `<Skeleton aria-hidden className="mt-1 h-2 w-3/5" />`; its disabled `<select>` placeholders (line 26) become `Skeleton` blocks the size of the real field (`<Skeleton aria-hidden className="h-7 w-full rounded-md" />` under the label text). The same bar is copied into the empty facet slots of `stats-fabric.tsx:76` while the report is `null`; swap it the same way, inside `DelayedLoading`.
+
+Onboarding draws its loading rows by hand with `bg-state-hover` blocks: the agent list while `agents === null` (`OnboardingViews.tsx:631`), the project scan (`:878`), `OnboardingPluginSections` while `sections === null` (`:1188`) and the skills check (`RecommendedSkillsStep.tsx:85`). Keep each row's layout and draw its tile and bars with `Skeleton` at the same sizes, inside one `DelayedLoading` per list, with `role="status"` and a label on an element outside it:
+
+```tsx
+// Before — apps/app/src/components/onboarding/OnboardingViews.tsx:631
+<span className="size-10 rounded-lg bg-state-hover" />
+<span className="flex flex-1 flex-col gap-1.5">
+  <span className="h-3 w-28 rounded-sm bg-state-hover" />
+  <span className="h-2.5 w-40 rounded-sm bg-state-hover" />
+</span>
+
+// After
+<Skeleton aria-hidden className="size-10 rounded-lg" />
+<span className="flex flex-1 flex-col gap-1.5">
+  <Skeleton aria-hidden className="h-3 w-28" />
+  <Skeleton aria-hidden className="h-2.5 w-40" />
+</span>
+```
+
+Report Bug's capturing tile (`.report-bug-shimmer`) becomes a `Skeleton` with the tile's size.
 
 ### Skeleton at once
 
@@ -252,7 +290,9 @@ The 29 app files that import `Skeleton` without `DelayedLoading` are not listed:
 
 ### Local empty component
 
-The plugin template ([`plugin-scaffold.ts:653`](../../../packages/templates/src/plugin-scaffold.ts)) writes a local `EmptyState` (a dashed box with `role="status"`) into every new plugin. Make it import `EmptyStatePanel` from `@/components/ui/empty-state`, add `"empty-state"` (and `"delayed-loading"` for "Loading todos…" at line 709) to `STARTER_ITEMS` in [`packages/templates/scripts/generate-plugin-scaffold.mjs`](../../../packages/templates/scripts/generate-plugin-scaffold.mjs) (today `button`, `card`, `input`, `checkbox`, `dialog`) so the starter vendors them, regenerate the starter files, and use `<EmptyStatePanel role="status">`. `EmptyOrError` in Workflows keeps its `panel` variant (already on `EmptyStateBlock`). Its `inline` variant (`plugins/workflows/src/app.tsx:721`, a `role="alert"` muted line) shows only errors (a bad attribute, a failed load, "Workflow run not found."), so it belongs to [Notices](notices.md) and is not counted here.
+The plugin template ([`plugin-scaffold.ts:653`](../../../packages/templates/src/plugin-scaffold.ts)) writes a local `EmptyState` (a dashed box with `role="status"`) into every new plugin. Make it import `EmptyStatePanel` from `@/components/ui/empty-state`, add `"empty-state"` (and `"delayed-loading"` for "Loading todos…" at line 709) to `STARTER_ITEMS` in [`packages/templates/scripts/generate-plugin-scaffold.mjs`](../../../packages/templates/scripts/generate-plugin-scaffold.mjs) (today `button`, `card`, `input`, `checkbox`, `dialog`) so the starter vendors them, regenerate the starter files, and use `<EmptyStatePanel role="status">`. The thread palette's `PaletteStatusMessage` (`apps/app/src/components/commands/ThreadSearchPalettePlaceholder.tsx:23`, a centred `px-3 py-4 text-sm` paragraph) shows every message the palette has: no match, "Type at least 2 characters", and "Loading threads" or "Searching threads" (`ThreadSearchPaletteMode.tsx:485`), all at once. Render the empty and hint messages with `<EmptyState message={emptyMessage} className="px-3 py-4" />`, and the two loading messages with `ListLoadingPlaceholder label="Loading threads"` (or `"Searching threads"`) inside `DelayedLoading`; then delete `PaletteStatusMessage`. `ListLoadingPlaceholder` has no delay of its own.
+
+`EmptyOrError` in Workflows keeps its `panel` variant (already on `EmptyStateBlock`). Its `inline` variant (`plugins/workflows/src/app.tsx:721`, a `role="alert"` muted line) shows only errors (a bad attribute, a failed load, "Workflow run not found."), so it belongs to [Notices](notices.md) and is not counted here.
 
 ### When the parts are not enough
 
@@ -275,7 +315,7 @@ The plugin template ([`plugin-scaffold.ts:653`](../../../packages/templates/src/
 | `FilePreview.tsx:1459` `UnsupportedFilePreview` | Shows the file itself (a tile with its extension and name), not an empty place. |
 | The Tasks board's empty column drop zone (`plugins/tasks/views/board/index.tsx:514`), dashed filter chips (`plugins/tasks/views/list/filter-bar.tsx`), drop overlays (`plugins/team-chat/app/MessageComposer.tsx:937`, `standalone-plugins/report-bug/app.tsx:758`) | A drop target or a control, not an empty state. Excluded by `unless` on `h-*`, `inline-flex`, `hover:`, `absolute`. |
 | Team Chat `load-state.tsx:163` | A dashed box drawn with `Skeleton` blocks: the loading shape of an empty-state panel. Excluded by file. |
-| Onboarding illustration bars (`OnboardingViews.tsx:633`, `:880`, `RecommendedSkillsStep.tsx:85`), `plugins/plugin-api-docs/src/wireframes.tsx` | Drawings, not loading states. |
+| `plugins/plugin-api-docs/src/wireframes.tsx` | Drawings of the product, not loading states. The onboarding bars once listed here (`OnboardingViews.tsx:633`, `:880`, `RecommendedSkillsStep.tsx:85`) render only while their data is missing, so they are home-made skeletons and listed by hand. |
 | `AppCommandShortcutOverlay.tsx:1029` (`animate-pulse` "…") | Shows that a shortcut is being recorded, not a load. |
 | Busy labels in buttons ("Saving…", "Archiving…") | Button state ([Button](../components/button.md), Busy). |
 
@@ -300,10 +340,10 @@ The plugin template ([`plugin-scaffold.ts:653`](../../../packages/templates/src/
     {
       "id": "empty-text-line",
       "pattern": "^\\s*(?:No|Nothing|None|There (?:are|is) no|You have no) [^=;(){}<>\"'`]*$",
-      "unless": "No folder · |Nothing goes to Work|No permissions, learning|No suggested reply|^\\s*No prompts found\\s*$|^\\s*No agents installed\\s*$",
+      "unless": "No folder · |Nothing goes to Work|No permissions, learning|No suggested reply|^\\s*No prompts found\\s*$|^\\s*No agents installed\\s*$|^\\s*No messages yet\\. Say hello",
       "fileTypes": ["tsx"],
       "exclude": ["packages/shared-ui/src/components/ui", "packages/plugin-registry"],
-      "note": "JSX text on its own line that starts with an empty-state phrase. The element around it is the site. `No agents installed` (`MachinesSettingsSection.tsx:343`) is a link, skipped."
+      "note": "JSX text on its own line that starts with an empty-state phrase. The element around it is the site. `No agents installed` (`MachinesSettingsSection.tsx:343`) is a link, skipped. Team Chat's \"No messages yet. Say hello…\" (`ChannelTimeline.tsx:1375`) is the last line of the welcome card listed by hand at 1357, skipped so the card counts once."
     },
     {
       "id": "empty-text-inline",
@@ -312,6 +352,13 @@ The plugin template ([`plugin-scaffold.ts:653`](../../../packages/templates/src/
       "fileTypes": ["tsx"],
       "exclude": ["packages/shared-ui/src/components/ui", "packages/plugin-registry", "standalone-plugins/workspace-github/components/inspector.tsx"],
       "note": "A `<p>` or `<div>` on one line whose text is an empty-state phrase. `No skills assigned.` (`plugins/automations/bot-home.tsx:434`) is a value beside \"Assigned skills\", skipped."
+    },
+    {
+      "id": "empty-text-match",
+      "pattern": "(?:^|>)\\s*(?:No|Nothing)\\b[^<>{}=\"]*\\bmatch(?:es)?\\s+“\\{",
+      "fileTypes": ["tsx"],
+      "exclude": ["packages/shared-ui/src/components/ui", "packages/plugin-registry", "apps/app/src/components/commands/CommandPaletteBody.tsx"],
+      "note": "A search miss that quotes the query (`No shortcuts match “{search}”.`, `Nothing matches “{search}”.`), which the two rules above miss because of the brace. `EmptyState` with a template literal. `CommandPaletteBody.tsx` is counted once, by its centred block."
     },
     {
       "id": "centred-block",
@@ -366,6 +413,21 @@ The plugin template ([`plugin-scaffold.ts:653`](../../../packages/templates/src/
       "note": "Loading text as the last branch of a ternary inside a status line (`: \"Loading chats…\"`, `{error ?? \"Loading limits…\"}`), shown at once. Same change as above. Sentry's `Loading issues…` subtitle is a header value, skipped."
     },
     {
+      "id": "checking-text",
+      "pattern": "<p\\b[^>]*>\\s*(?:Checking|Opening)\\b[^<{}]*…\\s*</p>",
+      "unless": "sr-only",
+      "fileTypes": ["tsx"],
+      "exclude": [
+        "packages/shared-ui/src/components/ui",
+        "packages/plugin-registry",
+        "apps/app/src/views/MachineSettingsView.tsx",
+        "apps/app/src/components/settings/MachineAccessSettings.tsx",
+        "apps/app/src/components/settings/MachinesSettingsSection.tsx",
+        "apps/app/src/components/settings/MachineEnvironmentSettings.tsx"
+      ],
+      "note": "The same wait spelled \"Checking …\" or \"Opening …\" in a one-line `<p>`, usually an early return while the data is missing (`<p role=\"status\">Checking bot access…</p>`). Put it behind `DelayedLoading`. Multi-line and ternary forms are listed by hand; a \"Checking…\" label inside a button is Button's busy state."
+    },
+    {
       "id": "css-empty-skeleton",
       "pattern": "^\\s*(?::where\\([^)]*\\)\\s+)?\\.[a-z][a-z0-9-]*-(?:empty|skeleton|shimmer|placeholder)(?:-text)?\\s*[{,]",
       "unless": "stats-filters-empty",
@@ -375,7 +437,7 @@ The plugin template ([`plugin-scaffold.ts:653`](../../../packages/templates/src/
     }
   ],
   "sites": [
-    { "file": "standalone-plugins/stats/components/stats-skeleton.tsx", "symbol": "StatsSkeleton, SkeletonBar", "note": "Bars drawn without `Skeleton`, disabled `<select>` placeholders, no `DelayedLoading`." },
+    { "file": "standalone-plugins/stats/components/stats-skeleton.tsx", "symbol": "StatsSkeleton, SkeletonBar, disabled select placeholder", "lines": [26], "note": "Bars drawn without `Skeleton`, disabled `<select>` placeholders (line 26, one per speed filter), no `DelayedLoading`. Each `<select>` becomes a `Skeleton` block the size of the real field; [Selects](selects.md) excludes the file and points here." },
     { "file": "plugins/chat-importer/src/ui/ChatImportPanel.tsx", "symbol": "LoadingRows (217)", "note": "Shared `Skeleton` shown at once. Wrap in `DelayedLoading`; `role=\"status\"` outside." },
     { "file": "plugins/team-chat/app/load-state.tsx", "symbol": "MessageRowsSkeleton, ThreadCardsSkeleton, ConversationRowsSkeleton, PinnedMessagesSkeleton, SearchResultsSkeleton, ImportFormSkeleton", "note": "Six shared-`Skeleton` compositions, all shown at once (`app.tsx:810`, `:1670`, `ThreadPane.tsx:338`, `:371`, `ChatSidebar.tsx:1042`, `:1254`, `SearchModal.tsx:361`, `ThreadsView.tsx:74`, `SlackImportView.tsx:872`, `:1039`). Add the delay inside each." },
     { "file": "plugins/team-chat/app/SlackImportView.tsx", "symbol": "owner gate card (880)", "note": "\"Workspace owner required\" in a centred card. `EmptyStateBlock` with the same title and description; [Cards](cards.md) hands it here." },
@@ -401,7 +463,25 @@ The plugin template ([`plugin-scaffold.ts:653`](../../../packages/templates/src/
     { "file": "plugins/tasks/views/work/slip.tsx", "symbol": "WorkSlipSkeleton (449)", "note": "Composition shown at once by `board.tsx:621`. Add the delay inside." },
     { "file": "plugins/tasks/views/work/sidebar.tsx", "symbol": "count (442), projects (472)", "note": "`Skeleton` shown at once. Wrap each in `DelayedLoading`." },
     { "file": "plugins/tasks/views/work/rail.tsx", "symbol": "lane counts (229, 462)", "note": "Count placeholders shown at once. Wrap in `DelayedLoading`." },
-    { "file": "standalone-plugins/canvas/components/share.tsx", "symbol": "audience loading (514)", "note": "`Skeleton` shown at once beside an `sr-only` label. Wrap the block in `DelayedLoading`; keep the status outside." }
+    { "file": "standalone-plugins/canvas/components/share.tsx", "symbol": "audience loading (514)", "note": "`Skeleton` shown at once beside an `sr-only` label. Wrap the block in `DelayedLoading`; keep the status outside." },
+    { "file": "plugins/pdf-preview/app.tsx", "symbol": "error block Try again", "lines": [86], "note": "The hand-made primary \"Try again\" in the whole-panel error block whose disc `disc-copy` counts at line 75. It becomes `actions={<Button size=\"sm\" onClick={retry}>…</Button>}` on `EmptyStateBlock tone=\"error\"` (see Disc copy); [Buttons](buttons.md) hands it here." },
+    { "file": "apps/app/src/components/dialogs/ProjectPathDialog.tsx", "symbol": "every machine offline", "lines": [495], "note": "\"Every machine is offline. Bring one online to browse its folders.\" centred in a plain bordered box. `EmptyStatePanel`." },
+    { "file": "apps/app/src/components/commands/ThreadSearchPalettePlaceholder.tsx", "symbol": "PaletteStatusMessage", "lines": [23], "note": "Local centred paragraph for the thread palette's empty, hint and loading text. `EmptyState` for the empty and hint text; delete it (see Local empty component)." },
+    { "file": "apps/app/src/components/commands/ThreadSearchPaletteMode.tsx", "symbol": "Loading threads, Searching threads", "lines": [485], "note": "Loading words shown at once through `PaletteStatusMessage` (line 655). `ListLoadingPlaceholder` inside `DelayedLoading`." },
+    { "file": "apps/app/src/components/onboarding/OnboardingViews.tsx", "symbol": "agent rows, project scan rows, OnboardingPluginSections", "lines": [631, 878, 1188], "note": "Loading rows drawn with `bg-state-hover` tiles and bars while `agents === null` (631), while the scan runs (878) and while `sections === null` (1188). `Skeleton` at the same sizes inside `DelayedLoading`." },
+    { "file": "apps/app/src/components/onboarding/RecommendedSkillsStep.tsx", "symbol": "skills check rows", "lines": [85], "note": "Bars drawn while `checking` is true. `Skeleton` inside `DelayedLoading`." },
+    { "file": "apps/app/src/components/onboarding/OnboardingGate.tsx", "symbol": "OnboardingLoading", "lines": [39], "note": "Full-screen \"Opening Omnyo…\" status shown at once. Keep `role=\"status\"` outside and the words inside `DelayedLoading`." },
+    { "file": "plugins/team-chat/app/ChannelTimeline.tsx", "symbol": "empty channel card", "lines": [1357], "note": "The welcome card of a channel with no messages: a 36 px disc, a title (\"Welcome to #…\" or \"No messages yet\"), the topic and a line. `EmptyStateBlock` (44 px disc) with the topic in `description`; its last line (1375, \"No messages yet. Say hello…\") goes with it, so `empty-text-line` skips that line. [Cards](cards.md) hands it here." },
+    { "file": "plugins/team-chat/app/BotPanel.tsx", "symbol": "permissions, private results, facts", "lines": [478, 841, 931], "note": "\"Checking permissions…\", \"Checking private results…\" and \"Checking facts…\" in a bare `<p>`, shown at once, in a ternary with the failure (\"Bot access unavailable.\"). `DelayedLoading` for the wait; the failure becomes its own line or `LoadError`." },
+    { "file": "plugins/account-usage/components/usage-footer.tsx", "symbol": "popover header subtitle", "lines": [1345], "note": "A bare `\"Loading…\"` subtitle in the usage popover header, shown at once. Render nothing until the first reading arrives, or put the word behind `DelayedLoading`." },
+    { "file": "standalone-plugins/branch-tree/app.tsx", "symbol": "empty chat list", "lines": [720], "note": "\"Your chats will appear here.\" when the list is ready but empty. `EmptyState`." },
+    { "file": "standalone-plugins/canvas/components/project.tsx", "symbol": "outline pane", "lines": [2588], "note": "\"Choose a section in Contents to read it here.\" centred over the outline pane, and \"Opening section…\" shown at once in the same `<p>`. `EmptyState` for the hint, `DelayedLoading` for the wait." },
+    { "file": "standalone-plugins/canvas/components/view-only.tsx", "symbol": "CanvasUnavailable, ItemUnavailable", "lines": [15, 29], "note": "`grid h-full place-content-center … text-center` sections with a title, a line and a Back button. `EmptyStateBlock` with the button in `actions`." },
+    { "file": "standalone-plugins/canvas/components/editor.tsx", "symbol": "inspector no selection", "lines": [161], "note": "\"Select a module or an island title on the board to inspect or edit it.\" filling the inspector. `EmptyState`; its `text-[13px]` goes." },
+    { "file": "standalone-plugins/glance/components/card.tsx", "symbol": "evidence detail: excerpt unavailable, not linked", "lines": [177, 188], "note": "\"Output excerpt unavailable.\" and \"Not linked\", beside \"No text output.\" (179, counted by `empty-text-inline`). The same empty line." },
+    { "file": "standalone-plugins/local-voice/app.tsx", "symbol": "Checking the speech model", "lines": [256], "note": "`<p role=\"status\">` shown as soon as the status is `null`. `DelayedLoading` inside the status element." },
+    { "file": "standalone-plugins/stats/components/stats-fabric.tsx", "symbol": "empty facet slot bar", "lines": [76], "note": "The `SkeletonBar` copy drawn in empty facet slots while the report is `null`, with no delay. `<Skeleton aria-hidden className=\"mt-1 h-2 w-3/5\" />` inside `DelayedLoading`." },
+    { "file": "standalone-plugins/smart-queues/app.tsx", "symbol": "empty route list", "lines": [42], "note": "\"Routes appear here when messages queue behind a busy chat.\" when there are no jobs. `EmptyState`." }
   ]
 }
 ```
@@ -410,11 +490,11 @@ The plugin template ([`plugin-scaffold.ts:653`](../../../packages/templates/src/
 
 _Generated by `node scripts/design-system-inventory.mjs` from the block above. Do not edit by hand; rerun it after a change._
 
-**220 matching lines in 136 files** (app 50 · plugins 76 · standalone plugins 93 · other packages 1), plus 27 listed by hand.
+**247 matching lines in 151 files** (app 53 · plugins 93 · standalone plugins 100 · other packages 1), plus 45 listed by hand.
 
-### `empty-text-line` — 62 lines in 49 files
+### `empty-text-line` — 61 lines in 48 files
 
-JSX text on its own line that starts with an empty-state phrase. The element around it is the site. `No agents installed` (`MachinesSettingsSection.tsx:343`) is a link, skipped.
+JSX text on its own line that starts with an empty-state phrase. The element around it is the site. `No agents installed` (`MachinesSettingsSection.tsx:343`) is a link, skipped. Team Chat's "No messages yet. Say hello…" (`ChannelTimeline.tsx:1375`) is the last line of the welcome card listed by hand at 1357, skipped so the card counts once.
 
 | File | Lines |
 | --- | --- |
@@ -453,7 +533,6 @@ JSX text on its own line that starts with an empty-state phrase. The element aro
 | [plugins/tasks/views/detail/rail.tsx](../../../plugins/tasks/views/detail/rail.tsx) | 705 |
 | [plugins/tasks/views/manage/manage-panel.tsx](../../../plugins/tasks/views/manage/manage-panel.tsx) | 799 |
 | [plugins/team-chat/app.tsx](../../../plugins/team-chat/app.tsx) | 1409, 1673 |
-| [plugins/team-chat/app/ChannelTimeline.tsx](../../../plugins/team-chat/app/ChannelTimeline.tsx) | 1375 |
 | [plugins/team-chat/app/ChatSidebar.tsx](../../../plugins/team-chat/app/ChatSidebar.tsx) | 1317, 1493, 1497 |
 | [plugins/team-chat/app/SearchModal.tsx](../../../plugins/team-chat/app/SearchModal.tsx) | 364 |
 | [plugins/team-chat/app/ThreadPane.tsx](../../../plugins/team-chat/app/ThreadPane.tsx) | 374 |
@@ -522,6 +601,17 @@ A `<p>` or `<div>` on one line whose text is an empty-state phrase. `No skills a
 | [standalone-plugins/state-machines/src/ui/screens/MachinePage.tsx](../../../standalone-plugins/state-machines/src/ui/screens/MachinePage.tsx) | 345 |
 | [standalone-plugins/state-machines/src/ui/screens/MachineSettings.tsx](../../../standalone-plugins/state-machines/src/ui/screens/MachineSettings.tsx) | 65 |
 | [standalone-plugins/workspace-github/components/private-checks.tsx](../../../standalone-plugins/workspace-github/components/private-checks.tsx) | 99 |
+
+### `empty-text-match` — 4 lines in 4 files
+
+A search miss that quotes the query (`No shortcuts match “{search}”.`, `Nothing matches “{search}”.`), which the two rules above miss because of the brace. `EmptyState` with a template literal. `CommandPaletteBody.tsx` is counted once, by its centred block.
+
+| File | Lines |
+| --- | --- |
+| [apps/app/src/components/settings/KeyboardSettingsSection.tsx](../../../apps/app/src/components/settings/KeyboardSettingsSection.tsx) | 722 |
+| [standalone-plugins/canvas/components/project.tsx](../../../standalone-plugins/canvas/components/project.tsx) | 3235 |
+| [standalone-plugins/canvas/components/share.tsx](../../../standalone-plugins/canvas/components/share.tsx) | 280 |
+| [standalone-plugins/skill-discovery/pack-explorer.tsx](../../../standalone-plugins/skill-discovery/pack-explorer.tsx) | 160 |
 
 ### `centred-block` — 5 lines in 4 files
 
@@ -624,6 +714,34 @@ Loading text as the last branch of a ternary inside a status line (`: "Loading c
 | [standalone-plugins/chat-groups/app.tsx](../../../standalone-plugins/chat-groups/app.tsx) | 874 |
 | [standalone-plugins/chat-topics/app.tsx](../../../standalone-plugins/chat-topics/app.tsx) | 1270 |
 
+### `checking-text` — 24 lines in 21 files
+
+The same wait spelled "Checking …" or "Opening …" in a one-line `<p>`, usually an early return while the data is missing (`<p role="status">Checking bot access…</p>`). Put it behind `DelayedLoading`. Multi-line and ternary forms are listed by hand; a "Checking…" label inside a button is Button's busy state.
+
+| File | Lines |
+| --- | --- |
+| [apps/app/src/components/settings/BotAccessSettingsPage.tsx](../../../apps/app/src/components/settings/BotAccessSettingsPage.tsx) | 389 |
+| [apps/app/src/components/settings/MobileUpdateLogin.tsx](../../../apps/app/src/components/settings/MobileUpdateLogin.tsx) | 63 |
+| [plugins/automations/bot-home-picker.tsx](../../../plugins/automations/bot-home-picker.tsx) | 243 |
+| [plugins/automations/bot-home.tsx](../../../plugins/automations/bot-home.tsx) | 276 |
+| [plugins/automations/src/bot-access-review.tsx](../../../plugins/automations/src/bot-access-review.tsx) | 148 |
+| [plugins/automations/src/bot-connector-reply.tsx](../../../plugins/automations/src/bot-connector-reply.tsx) | 425 |
+| [plugins/automations/src/bot-event-rule.tsx](../../../plugins/automations/src/bot-event-rule.tsx) | 311 |
+| [plugins/automations/src/bot-handoff-panel.tsx](../../../plugins/automations/src/bot-handoff-panel.tsx) | 274 |
+| [plugins/automations/src/bot-suggestion-inbox.tsx](../../../plugins/automations/src/bot-suggestion-inbox.tsx) | 319, 438 |
+| [plugins/automations/src/bot-webhook-panel.tsx](../../../plugins/automations/src/bot-webhook-panel.tsx) | 213 |
+| [plugins/automations/src/connector-panel.tsx](../../../plugins/automations/src/connector-panel.tsx) | 152 |
+| [plugins/automations/src/discovery/panel.tsx](../../../plugins/automations/src/discovery/panel.tsx) | 78 |
+| [plugins/automations/src/luna-routing-panel.tsx](../../../plugins/automations/src/luna-routing-panel.tsx) | 184 |
+| [plugins/automations/src/recipe-chooser.tsx](../../../plugins/automations/src/recipe-chooser.tsx) | 703 |
+| [plugins/memory/bot-knowledge-panel.tsx](../../../plugins/memory/bot-knowledge-panel.tsx) | 121 |
+| [plugins/memory/bot-knowledge-workspace.tsx](../../../plugins/memory/bot-knowledge-workspace.tsx) | 129, 170 |
+| [plugins/memory/bot-remember.tsx](../../../plugins/memory/bot-remember.tsx) | 148 |
+| [plugins/tasks/views/work/linked-linear-review.tsx](../../../plugins/tasks/views/work/linked-linear-review.tsx) | 119 |
+| [standalone-plugins/sentry/src/ui/settings-summary.tsx](../../../standalone-plugins/sentry/src/ui/settings-summary.tsx) | 41 |
+| [standalone-plugins/workspace-github/components/investigation-entry.tsx](../../../standalone-plugins/workspace-github/components/investigation-entry.tsx) | 109 |
+| [standalone-plugins/workspace-github/components/item-actions.tsx](../../../standalone-plugins/workspace-github/components/item-actions.tsx) | 275, 492 |
+
 ### `css-empty-skeleton` — 20 lines in 10 files
 
 Plugin CSS for an empty state or a skeleton. Delete it with the markup that uses it.
@@ -645,7 +763,7 @@ Plugin CSS for an empty state or a skeleton. Delete it with the markup that uses
 
 | File | Where | Change |
 | --- | --- | --- |
-| [standalone-plugins/stats/components/stats-skeleton.tsx](../../../standalone-plugins/stats/components/stats-skeleton.tsx) | `StatsSkeleton, SkeletonBar` | Bars drawn without `Skeleton`, disabled `<select>` placeholders, no `DelayedLoading`. |
+| [standalone-plugins/stats/components/stats-skeleton.tsx](../../../standalone-plugins/stats/components/stats-skeleton.tsx) | `StatsSkeleton, SkeletonBar, disabled select placeholder`, lines 26 | Bars drawn without `Skeleton`, disabled `<select>` placeholders (line 26, one per speed filter), no `DelayedLoading`. Each `<select>` becomes a `Skeleton` block the size of the real field; [Selects](selects.md) excludes the file and points here. |
 | [plugins/chat-importer/src/ui/ChatImportPanel.tsx](../../../plugins/chat-importer/src/ui/ChatImportPanel.tsx) | `LoadingRows (217)` | Shared `Skeleton` shown at once. Wrap in `DelayedLoading`; `role="status"` outside. |
 | [plugins/team-chat/app/load-state.tsx](../../../plugins/team-chat/app/load-state.tsx) | `MessageRowsSkeleton, ThreadCardsSkeleton, ConversationRowsSkeleton, PinnedMessagesSkeleton, SearchResultsSkeleton, ImportFormSkeleton` | Six shared-`Skeleton` compositions, all shown at once (`app.tsx:810`, `:1670`, `ThreadPane.tsx:338`, `:371`, `ChatSidebar.tsx:1042`, `:1254`, `SearchModal.tsx:361`, `ThreadsView.tsx:74`, `SlackImportView.tsx:872`, `:1039`). Add the delay inside each. |
 | [plugins/team-chat/app/SlackImportView.tsx](../../../plugins/team-chat/app/SlackImportView.tsx) | `owner gate card (880)` | "Workspace owner required" in a centred card. `EmptyStateBlock` with the same title and description; [Cards](cards.md) hands it here. |
@@ -672,6 +790,24 @@ Plugin CSS for an empty state or a skeleton. Delete it with the markup that uses
 | [plugins/tasks/views/work/sidebar.tsx](../../../plugins/tasks/views/work/sidebar.tsx) | `count (442), projects (472)` | `Skeleton` shown at once. Wrap each in `DelayedLoading`. |
 | [plugins/tasks/views/work/rail.tsx](../../../plugins/tasks/views/work/rail.tsx) | `lane counts (229, 462)` | Count placeholders shown at once. Wrap in `DelayedLoading`. |
 | [standalone-plugins/canvas/components/share.tsx](../../../standalone-plugins/canvas/components/share.tsx) | `audience loading (514)` | `Skeleton` shown at once beside an `sr-only` label. Wrap the block in `DelayedLoading`; keep the status outside. |
+| [plugins/pdf-preview/app.tsx](../../../plugins/pdf-preview/app.tsx) | `error block Try again`, lines 86 | The hand-made primary "Try again" in the whole-panel error block whose disc `disc-copy` counts at line 75. It becomes `actions={<Button size="sm" onClick={retry}>…</Button>}` on `EmptyStateBlock tone="error"` (see Disc copy); [Buttons](buttons.md) hands it here. |
+| [apps/app/src/components/dialogs/ProjectPathDialog.tsx](../../../apps/app/src/components/dialogs/ProjectPathDialog.tsx) | `every machine offline`, lines 495 | "Every machine is offline. Bring one online to browse its folders." centred in a plain bordered box. `EmptyStatePanel`. |
+| [apps/app/src/components/commands/ThreadSearchPalettePlaceholder.tsx](../../../apps/app/src/components/commands/ThreadSearchPalettePlaceholder.tsx) | `PaletteStatusMessage`, lines 23 | Local centred paragraph for the thread palette's empty, hint and loading text. `EmptyState` for the empty and hint text; delete it (see Local empty component). |
+| [apps/app/src/components/commands/ThreadSearchPaletteMode.tsx](../../../apps/app/src/components/commands/ThreadSearchPaletteMode.tsx) | `Loading threads, Searching threads`, lines 485 | Loading words shown at once through `PaletteStatusMessage` (line 655). `ListLoadingPlaceholder` inside `DelayedLoading`. |
+| [apps/app/src/components/onboarding/OnboardingViews.tsx](../../../apps/app/src/components/onboarding/OnboardingViews.tsx) | `agent rows, project scan rows, OnboardingPluginSections`, lines 631, 878, 1188 | Loading rows drawn with `bg-state-hover` tiles and bars while `agents === null` (631), while the scan runs (878) and while `sections === null` (1188). `Skeleton` at the same sizes inside `DelayedLoading`. |
+| [apps/app/src/components/onboarding/RecommendedSkillsStep.tsx](../../../apps/app/src/components/onboarding/RecommendedSkillsStep.tsx) | `skills check rows`, lines 85 | Bars drawn while `checking` is true. `Skeleton` inside `DelayedLoading`. |
+| [apps/app/src/components/onboarding/OnboardingGate.tsx](../../../apps/app/src/components/onboarding/OnboardingGate.tsx) | `OnboardingLoading`, lines 39 | Full-screen "Opening Omnyo…" status shown at once. Keep `role="status"` outside and the words inside `DelayedLoading`. |
+| [plugins/team-chat/app/ChannelTimeline.tsx](../../../plugins/team-chat/app/ChannelTimeline.tsx) | `empty channel card`, lines 1357 | The welcome card of a channel with no messages: a 36 px disc, a title ("Welcome to #…" or "No messages yet"), the topic and a line. `EmptyStateBlock` (44 px disc) with the topic in `description`; its last line (1375, "No messages yet. Say hello…") goes with it, so `empty-text-line` skips that line. [Cards](cards.md) hands it here. |
+| [plugins/team-chat/app/BotPanel.tsx](../../../plugins/team-chat/app/BotPanel.tsx) | `permissions, private results, facts`, lines 478, 841, 931 | "Checking permissions…", "Checking private results…" and "Checking facts…" in a bare `<p>`, shown at once, in a ternary with the failure ("Bot access unavailable."). `DelayedLoading` for the wait; the failure becomes its own line or `LoadError`. |
+| [plugins/account-usage/components/usage-footer.tsx](../../../plugins/account-usage/components/usage-footer.tsx) | `popover header subtitle`, lines 1345 | A bare `"Loading…"` subtitle in the usage popover header, shown at once. Render nothing until the first reading arrives, or put the word behind `DelayedLoading`. |
+| [standalone-plugins/branch-tree/app.tsx](../../../standalone-plugins/branch-tree/app.tsx) | `empty chat list`, lines 720 | "Your chats will appear here." when the list is ready but empty. `EmptyState`. |
+| [standalone-plugins/canvas/components/project.tsx](../../../standalone-plugins/canvas/components/project.tsx) | `outline pane`, lines 2588 | "Choose a section in Contents to read it here." centred over the outline pane, and "Opening section…" shown at once in the same `<p>`. `EmptyState` for the hint, `DelayedLoading` for the wait. |
+| [standalone-plugins/canvas/components/view-only.tsx](../../../standalone-plugins/canvas/components/view-only.tsx) | `CanvasUnavailable, ItemUnavailable`, lines 15, 29 | `grid h-full place-content-center … text-center` sections with a title, a line and a Back button. `EmptyStateBlock` with the button in `actions`. |
+| [standalone-plugins/canvas/components/editor.tsx](../../../standalone-plugins/canvas/components/editor.tsx) | `inspector no selection`, lines 161 | "Select a module or an island title on the board to inspect or edit it." filling the inspector. `EmptyState`; its `text-[13px]` goes. |
+| [standalone-plugins/glance/components/card.tsx](../../../standalone-plugins/glance/components/card.tsx) | `evidence detail: excerpt unavailable, not linked`, lines 177, 188 | "Output excerpt unavailable." and "Not linked", beside "No text output." (179, counted by `empty-text-inline`). The same empty line. |
+| [standalone-plugins/local-voice/app.tsx](../../../standalone-plugins/local-voice/app.tsx) | `Checking the speech model`, lines 256 | `<p role="status">` shown as soon as the status is `null`. `DelayedLoading` inside the status element. |
+| [standalone-plugins/stats/components/stats-fabric.tsx](../../../standalone-plugins/stats/components/stats-fabric.tsx) | `empty facet slot bar`, lines 76 | The `SkeletonBar` copy drawn in empty facet slots while the report is `null`, with no delay. `<Skeleton aria-hidden className="mt-1 h-2 w-3/5" />` inside `DelayedLoading`. |
+| [standalone-plugins/smart-queues/app.tsx](../../../standalone-plugins/smart-queues/app.tsx) | `empty route list`, lines 42 | "Routes appear here when messages queue behind a busy chat." when there are no jobs. `EmptyState`. |
 
 <!-- inventory:end -->
 

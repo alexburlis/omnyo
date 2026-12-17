@@ -269,7 +269,9 @@ Do not keep a local copy. Add it to `packages/shared-ui/src/components/ui/copy-b
 | `plugins/account-pool/app.tsx` `useCopyToClipboard` | Already built on `useCopyFeedback`, with a select-the-text fallback and its own status lines. Its sign-in code `Button` (`size-9 … max-sm:pointer-coarse:size-11`) is an [icon-buttons](icon-buttons.md) site. |
 | `apps/app/src/components/settings/TeamSettingsPage.tsx` | Already `CopyActionButton`. |
 | `apps/app/src/lib/clipboard.ts` `useClipboardCopy`, `packages/shared-ui/src/components/ui/copy-button.tsx` | The owners. Excluded. Delete `useClipboardCopy` once its last caller is gone (`CopyableInlineLabel` and the three app sites above). |
+| `apps/app/src/components/ui/copy-button.tsx` `CopyableInlineLabel` | The app's end-truncated copyable text: one button holding the text and a hover-revealed `CopyGlyph`, inside a context menu with a copy item. It is a label, not a copy button, and stays app-only; after Build first it only swaps in the shared `CopyGlyph` (see the recipe above). |
 | `apps/app/src/components/secondary-panel/FilePreviewChrome.tsx` path button | A start-truncated path whose click copies with a toast, with a two-item menu (file path, relative path). `CopyableInlineLabel` truncates at the end and has one item. Leave until it can do both (Open questions). |
+| `plugins/automations/workflow-draft-reader.tsx` `CopyDraftButton`, `plugins/plugin-api-docs/src/surface-card.tsx` `SurfaceCard` | They show a failed state ("Copy failed", an `AlertCircle`) or a busy one ("Copying…") that `CopyActionButton` cannot, so moving them now would silence a failed copy. Leave until the second open question is decided; the inventory counts them as left alone. |
 | `apps/app/src/components/thread/timeline/TurnGitPill.tsx` commit rows | The whole row copies its SHA with a toast; it is a row ([list-rows](list-rows.md)), and its `title` is a [tooltips](tooltips.md) site. |
 | `standalone-plugins/glance/components/dev-servers.tsx` popover row "Copy URL" | A menu row in a popover that closes on click. |
 | `plugins/account-usage/components/account-repair.tsx` `openPage` | Copies the code as a side effect of opening the sign-in page; there is no copy button. |
@@ -344,9 +346,19 @@ Behaviour: `useCopyFeedback(onCopyText)` (1500 ms). A press while the check show
       "exclude": [
         "packages/shared-ui/src/components/ui/",
         "packages/plugin-registry",
-        "apps/app/src/lib/clipboard.ts"
+        "apps/app/src/lib/clipboard.ts",
+        "plugins/automations/workflow-draft-reader.tsx",
+        "plugins/plugin-api-docs/src/surface-card.tsx"
       ],
-      "note": "A copy button with its own copied flag or copy state and timer. Replace with `CopyActionButton`, `CopyIconButton` or `useCopyFeedback`."
+      "note": "A copy button with its own copied flag or copy state and timer. Replace with `CopyActionButton`, `CopyIconButton` or `useCopyFeedback`. The two buttons with a failed or busy state are counted by `copy-state-with-failure`."
+    },
+    {
+      "id": "copy-state-with-failure",
+      "leave": true,
+      "pattern": "\\[\\s*\\w*[cC]op(?:ied|yState|yStatus|yPhase)\\w*\\s*,\\s*set\\w+\\s*\\]\\s*=\\s*useState|useState<[^>]*\"copied\"",
+      "paths": ["plugins/automations/workflow-draft-reader.tsx", "plugins/plugin-api-docs/src/surface-card.tsx"],
+      "fileTypes": ["ts", "tsx"],
+      "note": "Leave: `CopyDraftButton` (\"Copy failed\" in the button) and `SurfaceCard` (\"Copying…\" and an `AlertCircle` on failure). `CopyActionButton` has no failed or busy state, so moving them would silence a failed copy; they wait for the second open question."
     },
     {
       "id": "app-clipboard-hook",
@@ -358,14 +370,17 @@ Behaviour: `useCopyFeedback(onCopyText)` (1500 ms). A press while the check show
     }
   ],
   "sites": [
-    { "file": "apps/app/src/components/ui/copy-button.tsx", "symbol": "CopyButton, CopyGlyph", "note": "Build first, then make `CopyButton` a wrapper around `CopyIconButton` and re-export the shared `CopyGlyph`." },
-    { "file": "apps/app/src/views/thread-detail/ThreadDetailHeader.tsx", "symbol": "ThreadComposerDetails", "note": "Raw 20 px copy button with a success toast → `CopyIconButton size=\"icon-xs\"`, error toast only." },
+    { "file": "apps/app/src/components/ui/copy-button.tsx", "symbol": "CopyButton, CopyGlyph", "note": "Build first, then make `CopyButton` a wrapper around `CopyIconButton` and re-export the shared `CopyGlyph`.", "lines": [90] },
+    { "file": "apps/app/src/components/ui/copy-button.tsx", "symbol": "CopyableInlineLabel", "leave": true, "lines": [132], "note": "Leave: the app's end-truncated copyable text, a button holding the text and a hover-revealed `CopyGlyph` inside a context menu with a copy item. It stays app-only; after Build first it only swaps in the shared `CopyGlyph`." },
+    { "file": "apps/app/src/views/thread-detail/ThreadDetailHeader.tsx", "symbol": "ThreadComposerDetails", "note": "Raw 20 px copy button with a success toast → `CopyIconButton size=\"icon-xs\"`, error toast only.", "lines": [587] },
     { "file": "apps/app/src/components/settings/MobileAppSection.tsx", "symbol": "MemberMobilePairingSection", "note": "Icon-only `Button size=\"sm\"` copying with a toast → `CopyIconButton size=\"icon-sm\"`." },
     { "file": "apps/app/src/components/onboarding/OnboardingViews.tsx", "symbol": "AgentSignInGuide (2), CopyableLine", "note": "Copies confirmed by the toast `OnboardingFlow` passes → `CopyIconButton` for the icon-only ones, `CopyActionButton icon` for \"Copy link\"; `onCopy` returns the write's result." },
     { "file": "apps/app/src/components/secondary-panel/BrowserTabDeck.tsx", "symbol": "BrowserTabElsewhere", "note": "\"Copy link\" Button with a toast → `CopyActionButton icon`." },
     { "file": "apps/app/src/components/settings/UpdatesSettingsSection.tsx", "symbol": "OmnyoAppUpdateRows", "note": "`RowStateControl` copying the upgrade command with a toast → `useCopyFeedback` driving `actionIcon`, plus a status line." },
     { "file": "plugins/account-pool/NativeClaudeProfiles.tsx", "symbol": "MachineProfiles", "note": "\"Copy command\" with no confirmation on success → `CopyActionButton variant=\"outline\" size=\"default\"`; keep the failure line in `onCopyText`." },
-    { "file": "standalone-plugins/glance/components/dev-servers.tsx", "symbol": "ServerListRow", "note": "Raw 24 px copy button with no confirmation → `CopyIconButton size=\"icon-sm\"`." },
+    { "file": "standalone-plugins/glance/components/dev-servers.tsx", "symbol": "ServerListRow", "note": "Raw 24 px copy button with no confirmation → `CopyIconButton size=\"icon-sm\"` with `label={`Copy URL for ${endpoint}`}`; drop `title=\"Copy URL\"`.", "lines": [420] },
+    { "file": "plugins/inline-vis/app.tsx", "symbol": "CopyDocumentAction", "lines": [208], "note": "Icon-only raw button on `DOCUMENT_ACTION_CLASS` that writes with `navigator.clipboard`, swaps `Copy` for `Check` and its `title` to \"Copied\" for `DOCUMENT_COPIED_MS` (its flag is counted at `:199`). `CopyIconButton` with `label={`Copy ${file}`}` and `onCopyText` returning the write's result." },
+    { "file": "plugins/plugin-api-docs/src/surface-card.tsx", "symbol": "SurfaceCard", "leave": true, "lines": [277], "note": "Leave: the \"Copy for agent\" raw button with `copying`, `copied` and `failed` states (2000 ms; its state is `copy-state-with-failure`). It shows \"Copying…\" and an `AlertCircle` on failure, which `CopyActionButton` cannot, so it waits for the second open question; then `CopyActionButton icon size=\"sm\" idleLabel=\"Copy for agent\"`, and `CopyIconButton` in the mobile layout." },
     { "file": "apps/app/src/components/ui/markdown-mermaid-diagram.tsx", "symbol": "MermaidDiagramDialog", "note": "`CopyButton` resized with `size-7 rounded-md hover:bg-state-hover` and `iconClassName=\"size-4\"` → `size=\"icon\"`." },
     { "file": "apps/app/src/components/secondary-panel/FilePreview.tsx", "symbol": "FilePreviewHeader", "note": "`CopyButton` with hover fill and radius classes → `size=\"icon-xs\"`, `className=\"shrink-0\"`." },
     { "file": "apps/app/src/components/git-diff/GitDiffCardHeader.tsx", "symbol": "GitDiffCardHeader", "note": "`CopyButton className=\"rounded-md hover:bg-state-hover\"` → no className." },
@@ -373,7 +388,8 @@ Behaviour: `useCopyFeedback(onCopyText)` (1500 ms). A press while the check show
     { "file": "apps/app/src/components/thread/timeline/TimelineCodeBlock.tsx", "symbol": "TimelineDetailHeader", "note": "`CopyButton` with its own radius and focus ring → `className=\"ml-auto\"`." },
     { "file": "apps/app/src/components/ui/error-detail.tsx", "symbol": "ErrorDetail", "note": "`CopyButton className=\"… rounded\"` → keep the placement, drop `rounded`." },
     { "file": "apps/app/src/components/app-update/AppUpdateHost.tsx", "symbol": "AppUpdateResultDialog", "note": "`CopyButton` with `iconClassName=\"size-3\"` and a success toast → drop both; keep placement and opacity." },
-    { "file": "standalone-plugins/state-machines/src/ui/run/ActiveWork.tsx", "symbol": "context values, hash copy (336)", "note": "Local `IconButton icon=\"Copy\"` (28 px `.stm-icon-button`) with no confirmation → `CopyIconButton size=\"icon\"` with `label={`Copy ${entry.path}`}` and `onCopyText` returning the SDK write's result. icon-buttons moves the other `IconButton` callers." }
+    { "file": "standalone-plugins/state-machines/src/ui/run/ActiveWork.tsx", "symbol": "context values, hash copy (336)", "note": "Local `IconButton icon=\"Copy\"` (28 px `.stm-icon-button`) with no confirmation → `CopyIconButton size=\"icon\"` with `label={`Copy ${entry.path}`}` and `onCopyText` returning the SDK write's result. icon-buttons moves the other `IconButton` callers." },
+    { "file": "apps/app/src/components/secondary-panel/FilePreviewChrome.tsx", "symbol": "FilePreviewPath", "leave": true, "lines": [65], "note": "Leave: a start-truncated path (`TruncateStart`) whose click copies with a toast, with a two-item context menu (file path, relative path). `CopyableInlineLabel` truncates at the end and has one item, so it waits for the open question; Link buttons leaves it too." }
   ]
 }
 ```
@@ -382,20 +398,18 @@ Behaviour: `useCopyFeedback(onCopyText)` (1500 ms). A press while the check show
 
 _Generated by `node scripts/design-system-inventory.mjs` from the block above. Do not edit by hand; rerun it after a change._
 
-**13 matching lines in 11 files** (plugins 8 · standalone plugins 1 · app 4), plus 16 listed by hand.
+**11 matching lines in 9 files** (plugins 6 · standalone plugins 1 · app 4), plus 17 listed by hand.
 
-### `hand-copied-state` — 9 lines in 8 files
+### `hand-copied-state` — 7 lines in 6 files
 
-A copy button with its own copied flag or copy state and timer. Replace with `CopyActionButton`, `CopyIconButton` or `useCopyFeedback`.
+A copy button with its own copied flag or copy state and timer. Replace with `CopyActionButton`, `CopyIconButton` or `useCopyFeedback`. The two buttons with a failed or busy state are counted by `copy-state-with-failure`.
 
 | File | Lines |
 | --- | --- |
-| [plugins/automations/workflow-draft-reader.tsx](../../../plugins/automations/workflow-draft-reader.tsx) | 93 |
 | [plugins/connect/app.tsx](../../../plugins/connect/app.tsx) | 332, 413 |
 | [plugins/docs/app.tsx](../../../plugins/docs/app.tsx) | 1074 |
 | [plugins/inline-vis/app.tsx](../../../plugins/inline-vis/app.tsx) | 199 |
 | [plugins/monaco-editor/components/FileToolbar.tsx](../../../plugins/monaco-editor/components/FileToolbar.tsx) | 159 |
-| [plugins/plugin-api-docs/src/surface-card.tsx](../../../plugins/plugin-api-docs/src/surface-card.tsx) | 51 |
 | [plugins/team-chat/app/ChannelTimeline.tsx](../../../plugins/team-chat/app/ChannelTimeline.tsx) | 187 |
 | [standalone-plugins/state-machines/src/ui/screens/RunOverviewScreen.tsx](../../../standalone-plugins/state-machines/src/ui/screens/RunOverviewScreen.tsx) | 246 |
 
@@ -413,14 +427,15 @@ The app's `useClipboardCopy` driving a Button's icon and label (2000 ms). Replac
 
 | File | Where | Change |
 | --- | --- | --- |
-| [apps/app/src/components/ui/copy-button.tsx](../../../apps/app/src/components/ui/copy-button.tsx) | `CopyButton, CopyGlyph` | Build first, then make `CopyButton` a wrapper around `CopyIconButton` and re-export the shared `CopyGlyph`. |
-| [apps/app/src/views/thread-detail/ThreadDetailHeader.tsx](../../../apps/app/src/views/thread-detail/ThreadDetailHeader.tsx) | `ThreadComposerDetails` | Raw 20 px copy button with a success toast → `CopyIconButton size="icon-xs"`, error toast only. |
+| [apps/app/src/components/ui/copy-button.tsx](../../../apps/app/src/components/ui/copy-button.tsx) | `CopyButton, CopyGlyph`, lines 90 | Build first, then make `CopyButton` a wrapper around `CopyIconButton` and re-export the shared `CopyGlyph`. |
+| [apps/app/src/views/thread-detail/ThreadDetailHeader.tsx](../../../apps/app/src/views/thread-detail/ThreadDetailHeader.tsx) | `ThreadComposerDetails`, lines 587 | Raw 20 px copy button with a success toast → `CopyIconButton size="icon-xs"`, error toast only. |
 | [apps/app/src/components/settings/MobileAppSection.tsx](../../../apps/app/src/components/settings/MobileAppSection.tsx) | `MemberMobilePairingSection` | Icon-only `Button size="sm"` copying with a toast → `CopyIconButton size="icon-sm"`. |
 | [apps/app/src/components/onboarding/OnboardingViews.tsx](../../../apps/app/src/components/onboarding/OnboardingViews.tsx) | `AgentSignInGuide (2), CopyableLine` | Copies confirmed by the toast `OnboardingFlow` passes → `CopyIconButton` for the icon-only ones, `CopyActionButton icon` for "Copy link"; `onCopy` returns the write's result. |
 | [apps/app/src/components/secondary-panel/BrowserTabDeck.tsx](../../../apps/app/src/components/secondary-panel/BrowserTabDeck.tsx) | `BrowserTabElsewhere` | "Copy link" Button with a toast → `CopyActionButton icon`. |
 | [apps/app/src/components/settings/UpdatesSettingsSection.tsx](../../../apps/app/src/components/settings/UpdatesSettingsSection.tsx) | `OmnyoAppUpdateRows` | `RowStateControl` copying the upgrade command with a toast → `useCopyFeedback` driving `actionIcon`, plus a status line. |
 | [plugins/account-pool/NativeClaudeProfiles.tsx](../../../plugins/account-pool/NativeClaudeProfiles.tsx) | `MachineProfiles` | "Copy command" with no confirmation on success → `CopyActionButton variant="outline" size="default"`; keep the failure line in `onCopyText`. |
-| [standalone-plugins/glance/components/dev-servers.tsx](../../../standalone-plugins/glance/components/dev-servers.tsx) | `ServerListRow` | Raw 24 px copy button with no confirmation → `CopyIconButton size="icon-sm"`. |
+| [standalone-plugins/glance/components/dev-servers.tsx](../../../standalone-plugins/glance/components/dev-servers.tsx) | `ServerListRow`, lines 420 | Raw 24 px copy button with no confirmation → `CopyIconButton size="icon-sm"` with `label={`Copy URL for ${endpoint}`}`; drop `title="Copy URL"`. |
+| [plugins/inline-vis/app.tsx](../../../plugins/inline-vis/app.tsx) | `CopyDocumentAction`, lines 208 | Icon-only raw button on `DOCUMENT_ACTION_CLASS` that writes with `navigator.clipboard`, swaps `Copy` for `Check` and its `title` to "Copied" for `DOCUMENT_COPIED_MS` (its flag is counted at `:199`). `CopyIconButton` with `label={`Copy ${file}`}` and `onCopyText` returning the write's result. |
 | [apps/app/src/components/ui/markdown-mermaid-diagram.tsx](../../../apps/app/src/components/ui/markdown-mermaid-diagram.tsx) | `MermaidDiagramDialog` | `CopyButton` resized with `size-7 rounded-md hover:bg-state-hover` and `iconClassName="size-4"` → `size="icon"`. |
 | [apps/app/src/components/secondary-panel/FilePreview.tsx](../../../apps/app/src/components/secondary-panel/FilePreview.tsx) | `FilePreviewHeader` | `CopyButton` with hover fill and radius classes → `size="icon-xs"`, `className="shrink-0"`. |
 | [apps/app/src/components/git-diff/GitDiffCardHeader.tsx](../../../apps/app/src/components/git-diff/GitDiffCardHeader.tsx) | `GitDiffCardHeader` | `CopyButton className="rounded-md hover:bg-state-hover"` → no className. |
@@ -429,6 +444,27 @@ The app's `useClipboardCopy` driving a Button's icon and label (2000 ms). Replac
 | [apps/app/src/components/ui/error-detail.tsx](../../../apps/app/src/components/ui/error-detail.tsx) | `ErrorDetail` | `CopyButton className="… rounded"` → keep the placement, drop `rounded`. |
 | [apps/app/src/components/app-update/AppUpdateHost.tsx](../../../apps/app/src/components/app-update/AppUpdateHost.tsx) | `AppUpdateResultDialog` | `CopyButton` with `iconClassName="size-3"` and a success toast → drop both; keep placement and opacity. |
 | [standalone-plugins/state-machines/src/ui/run/ActiveWork.tsx](../../../standalone-plugins/state-machines/src/ui/run/ActiveWork.tsx) | `context values, hash copy (336)` | Local `IconButton icon="Copy"` (28 px `.stm-icon-button`) with no confirmation → `CopyIconButton size="icon"` with `label={`Copy ${entry.path}`}` and `onCopyText` returning the SDK write's result. icon-buttons moves the other `IconButton` callers. |
+
+## Left alone on purpose
+
+2 more sites match this family but stay as they are, for the reason in each rule, plus 3 listed by hand. They are listed so that every raw element in the [census](README.md#census) has an owner.
+
+### `copy-state-with-failure` — 2 lines in 2 files
+
+Leave: `CopyDraftButton` ("Copy failed" in the button) and `SurfaceCard` ("Copying…" and an `AlertCircle` on failure). `CopyActionButton` has no failed or busy state, so moving them would silence a failed copy; they wait for the second open question.
+
+| File | Lines |
+| --- | --- |
+| [plugins/automations/workflow-draft-reader.tsx](../../../plugins/automations/workflow-draft-reader.tsx) | 93 |
+| [plugins/plugin-api-docs/src/surface-card.tsx](../../../plugins/plugin-api-docs/src/surface-card.tsx) | 51 |
+
+### Left alone, listed by hand
+
+| File | Where | Change |
+| --- | --- | --- |
+| [apps/app/src/components/ui/copy-button.tsx](../../../apps/app/src/components/ui/copy-button.tsx) | `CopyableInlineLabel`, lines 132 | Leave: the app's end-truncated copyable text, a button holding the text and a hover-revealed `CopyGlyph` inside a context menu with a copy item. It stays app-only; after Build first it only swaps in the shared `CopyGlyph`. |
+| [plugins/plugin-api-docs/src/surface-card.tsx](../../../plugins/plugin-api-docs/src/surface-card.tsx) | `SurfaceCard`, lines 277 | Leave: the "Copy for agent" raw button with `copying`, `copied` and `failed` states (2000 ms; its state is `copy-state-with-failure`). It shows "Copying…" and an `AlertCircle` on failure, which `CopyActionButton` cannot, so it waits for the second open question; then `CopyActionButton icon size="sm" idleLabel="Copy for agent"`, and `CopyIconButton` in the mobile layout. |
+| [apps/app/src/components/secondary-panel/FilePreviewChrome.tsx](../../../apps/app/src/components/secondary-panel/FilePreviewChrome.tsx) | `FilePreviewPath`, lines 65 | Leave: a start-truncated path (`TruncateStart`) whose click copies with a toast, with a two-item context menu (file path, relative path). `CopyableInlineLabel` truncates at the end and has one item, so it waits for the open question; Link buttons leaves it too. |
 
 <!-- inventory:end -->
 

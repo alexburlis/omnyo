@@ -16,7 +16,7 @@ Ownership with other families:
 
 | Site | Owner |
 | --- | --- |
-| The Tasks attachment preview, [`plugins/tasks/views/detail/attachments.tsx:136`](../../../plugins/tasks/views/detail/attachments.tsx) | The proposed `image-lightboxes` family in [App parts](../app-parts.md). It is a full-window image viewer, so the more specific family owns it. The rules below exclude the file. |
+| The Tasks attachment preview, [`plugins/tasks/views/detail/attachments.tsx:135`](../../../plugins/tasks/views/detail/attachments.tsx) | The Image lightbox part of [App parts to share](app-parts-to-share.md), which lists its `role="dialog"` layer and Close button by hand. It is a full-window image viewer, so the more specific family owns it. The rules below exclude the file. |
 | The focus ring on the Account Pool `DialogFrame` close button (`plugins/account-pool/app.tsx:1183`) | The focus-rings family. Deleting the hand-built close button here removes that line as well. |
 | The spinner inside `ConfirmDeleteDialogContent` (`confirm-delete-dialog.tsx:78`) | [Spinners](spinners.md). |
 | Hand-built floating panels with `role="dialog"` that are not modal (emoji pickers, the Glance companion) | [Menus and popovers](menus-and-popovers.md). |
@@ -294,10 +294,10 @@ Follow the [Rename dialog example](../components/rename-dialog.md#example).
 
 | Site | Why |
 | --- | --- |
-| [`BlockingOverlay.tsx:134`](../../../apps/app/src/components/layout/BlockingOverlay.tsx), [`AppCommandShortcutOverlay.tsx:982`](../../../apps/app/src/components/commands/AppCommandShortcutOverlay.tsx) | App-wide overlays with their own layer. Excluded from the rules. |
+| [`BlockingOverlay.tsx:134`](../../../apps/app/src/components/layout/BlockingOverlay.tsx), [`AppCommandShortcutOverlay.tsx:982`](../../../apps/app/src/components/commands/AppCommandShortcutOverlay.tsx) | App-wide overlays with their own layer. Excluded from the rules; the `app-wide-overlays` rule lists their `role="dialog"` layers as left alone. |
 | [`image-lightbox.tsx:286`](../../../apps/app/src/components/ui/image-lightbox.tsx) | The lightbox. It is built on Radix with `usePersistentOverlayFocus`. Excluded. |
-| [`CompactSecondaryPanelShelf.tsx:173`](../../../apps/app/src/components/secondary-panel/CompactSecondaryPanelShelf.tsx), [`sidebar.tsx:2407`](../../../apps/app/src/components/ui/sidebar.tsx) | The persistent phone panel sheet and the phone sidebar. Excluded. |
-| [`standalone-plugins/canvas/components/fullscreen.tsx:48`](../../../standalone-plugins/canvas/components/fullscreen.tsx) | Full-screen canvas, not a dialog. Excluded. |
+| [`CompactSecondaryPanelShelf.tsx:173`](../../../apps/app/src/components/secondary-panel/CompactSecondaryPanelShelf.tsx), [`sidebar.tsx:2407`](../../../apps/app/src/components/ui/sidebar.tsx) | The persistent phone panel sheet and the phone sidebar. Excluded; listed as left alone by `app-wide-overlays`. |
+| [`standalone-plugins/canvas/components/fullscreen.tsx:48`](../../../standalone-plugins/canvas/components/fullscreen.tsx) | Full-screen canvas, not a dialog. Excluded; listed as left alone by `app-wide-overlays`. |
 | [`apps/app/src/lib/plugin-frontend.ts`](../../../apps/app/src/lib/plugin-frontend.ts) | The plugin runtime re-exports Radix for plugins. Excluded. |
 | [`packages/plugin-sdk/src/testing`](../../../packages/plugin-sdk/src/testing) | Test harness stand-ins. Excluded. |
 | [`standalone-plugins/canvas/components/share.tsx:340`](../../../standalone-plugins/canvas/components/share.tsx) | Already the shared `Dialog`; it sets `role="alertdialog"` on purpose. |
@@ -309,7 +309,7 @@ Follow the [Rename dialog example](../components/rename-dialog.md#example).
 | [`plugins/theme-preview/specimens.tsx:818`](../../../plugins/theme-preview/specimens.tsx) | A specimen. |
 | [`plugins/tasks/views/work/publication.tsx:1008`](../../../plugins/tasks/views/work/publication.tsx) | Three choices, not a yes/no confirmation. |
 | [`standalone-plugins/report-bug/app.tsx:683`](../../../standalone-plugins/report-bug/app.tsx), [`standalone-plugins/workdesk/views.tsx:1366`](../../../standalone-plugins/workdesk/views.tsx) | Already the shared `Dialog` with no surface override. |
-| Inline confirm strips: [`plugins/storage-retention/app.tsx:797`](../../../plugins/storage-retention/app.tsx), [`managed-panel.tsx:815`](../../../plugins/storage-retention/managed-panel.tsx), [`src/worktrees/app.tsx:1341`](../../../plugins/storage-retention/src/worktrees/app.tsx), [`skill-inspector.tsx:441`](../../../standalone-plugins/skill-discovery/skill-inspector.tsx), [`plugins/memory/app.tsx:229`](../../../plugins/memory/app.tsx), [`ChannelTimeline.tsx:586`](../../../plugins/team-chat/app/ChannelTimeline.tsx) | A row that swaps to "Delete? Cancel / Delete" in place. Whether they become dialogs is an open question. |
+| Inline confirm strips: [`plugins/storage-retention/app.tsx:797`](../../../plugins/storage-retention/app.tsx), [`managed-panel.tsx:815`](../../../plugins/storage-retention/managed-panel.tsx), [`src/worktrees/app.tsx:1341`](../../../plugins/storage-retention/src/worktrees/app.tsx), [`skill-inspector.tsx:441`](../../../standalone-plugins/skill-discovery/skill-inspector.tsx), [`plugins/memory/app.tsx:229`](../../../plugins/memory/app.tsx), [`ChannelTimeline.tsx:586`](../../../plugins/team-chat/app/ChannelTimeline.tsx), [`KeyboardSettingsSection.tsx:647`](../../../apps/app/src/components/settings/KeyboardSettingsSection.tsx) ("Shortcut already used … Replace it?"), [`standalone-plugins/canvas/components/sources.tsx:520`](../../../standalone-plugins/canvas/components/sources.tsx) ("Replace your edited definition …?"), [`standalone-plugins/project-actions/bar-view.tsx:244`](../../../standalone-plugins/project-actions/bar-view.tsx) ("Quit …?", `.pa-confirm`) | A row that swaps to "Delete? Cancel / Delete" (or Replace, or Force quit) in place. Whether they become dialogs is an open question. The last three are listed by hand as left alone. |
 | State Machines `Sheet` (`primitives.tsx:269`) | Already the SDK drawer shell. Only its `motionDurationMs` goes (see the recipe). |
 
 ## Check your work
@@ -352,7 +352,7 @@ Follow the [Rename dialog example](../components/rename-dialog.md#example).
         "standalone-plugins/canvas/components/fullscreen.tsx",
         "plugins/tasks/views/detail/attachments.tsx"
       ],
-      "note": "A hand-made modal layer. Becomes `Dialog` with `DialogContent`. The Tasks attachment preview is left to the proposed image-lightboxes family."
+      "note": "A hand-made modal layer. Becomes `Dialog` with `DialogContent`. The Tasks attachment preview is left to App parts to share (Image lightbox)."
     },
     {
       "id": "raw-radix-dialog",
@@ -379,6 +379,20 @@ Follow the [Rename dialog example](../components/rename-dialog.md#example).
       "paths": ["standalone-plugins/state-machines/src"],
       "fileTypes": ["tsx"],
       "note": "Callers of the local State Machines `Dialog` wrapper. Confirmations become `ConfirmDeleteDialog`; forms use the shared `Dialog` parts."
+    },
+    {
+      "id": "app-wide-overlays",
+      "tag": "div",
+      "pattern": "(?=.*\\brole=\"dialog\")(?=.*\\baria-modal=\"true\")",
+      "paths": [
+        "apps/app/src/components/layout/BlockingOverlay.tsx",
+        "apps/app/src/components/commands/AppCommandShortcutOverlay.tsx",
+        "apps/app/src/components/secondary-panel/CompactSecondaryPanelShelf.tsx",
+        "apps/app/src/components/ui/sidebar.tsx",
+        "standalone-plugins/canvas/components/fullscreen.tsx"
+      ],
+      "leave": true,
+      "note": "Modal layers that are not dialogs: the blocking overlay (traps Tab itself and stays mounted, inert, to animate out), the shortcut editor anchored to the clicked row, the persistent phone panel sheet and the phone sidebar (drag to dismiss, `APP_OVERLAY_LAYER`), and the full-screen Canvas portalled to the body. `hand-made-modal` excludes these files."
     }
   ],
   "sites": [
@@ -394,7 +408,10 @@ Follow the [Rename dialog example](../components/rename-dialog.md#example).
     { "file": "standalone-plugins/workspace-github/components/item-actions.tsx", "symbol": "close/reopen confirmation (486)", "note": "\"{verb} {noun} #N?\" with a permission check. `ConfirmDeleteDialog` with `confirmDisabled` while checking; the error goes in `description`." },
     { "file": "apps/app/src/components/settings/MachineRenameDialog.tsx", "symbol": "MachineRenameDialogContent (49)", "note": "Already on `RenameDialog`. Add `useNameValidation` (it ignores an empty name today) and a Cancel button." },
     { "file": "standalone-plugins/canvas/components/project.tsx", "symbol": "rename-view / rename form (3399)", "note": "\"Rename view\" and \"Rename section\" in `ProjectDrawer` with `autoFocus` and select-on-focus. Move to `RenameDialog` + `useNameValidation`; the other drawer forms stay." },
-    { "file": "standalone-plugins/skill-discovery/library-page.tsx", "symbol": "Rename item (509)", "note": "\"Rename item\" in the `.sd-editor` form. Move to `RenameDialog` + `useNameValidation`." }
+    { "file": "standalone-plugins/skill-discovery/library-page.tsx", "symbol": "Rename item (509)", "note": "\"Rename item\" in the `.sd-editor` form. Move to `RenameDialog` + `useNameValidation`." },
+    { "file": "apps/app/src/components/settings/KeyboardSettingsSection.tsx", "symbol": "Shortcut already used confirm strip (role=alert)", "lines": [647], "leave": true, "note": "Inline confirm strip: \"Shortcut already used by … Replace it?\" with Replace binding and Cancel in place. Kept until the open question on inline confirm strips is answered." },
+    { "file": "standalone-plugins/canvas/components/sources.tsx", "symbol": "replace definition confirm strip (role=alert)", "lines": [520], "leave": true, "note": "Inline confirm strip: \"Replace your edited definition with the … example?\" with Replace definition and Keep editing in place. Kept until the open question on inline confirm strips is answered; Notices sends it here." },
+    { "file": "standalone-plugins/project-actions/bar-view.tsx", "symbol": "force quit confirm strip (.pa-confirm, role=group)", "lines": [244], "leave": true, "note": "Inline confirm strip: the action swaps to \"Quit {label}?\" with Force quit and Cancel in place (`.pa-confirm`, `app.css:147`). Kept until the open question on inline confirm strips is answered." }
   ]
 }
 ```
@@ -407,7 +424,7 @@ _Generated by `node scripts/design-system-inventory.mjs` from the block above. D
 
 ### `hand-made-modal` — 1 lines in 1 files
 
-A hand-made modal layer. Becomes `Dialog` with `DialogContent`. The Tasks attachment preview is left to the proposed image-lightboxes family.
+A hand-made modal layer. Becomes `Dialog` with `DialogContent`. The Tasks attachment preview is left to App parts to share (Image lightbox).
 
 | File | Lines |
 | --- | --- |
@@ -469,10 +486,34 @@ Callers of the local State Machines `Dialog` wrapper. Confirmations become `Conf
 | [standalone-plugins/canvas/components/project.tsx](../../../standalone-plugins/canvas/components/project.tsx) | `rename-view / rename form (3399)` | "Rename view" and "Rename section" in `ProjectDrawer` with `autoFocus` and select-on-focus. Move to `RenameDialog` + `useNameValidation`; the other drawer forms stay. |
 | [standalone-plugins/skill-discovery/library-page.tsx](../../../standalone-plugins/skill-discovery/library-page.tsx) | `Rename item (509)` | "Rename item" in the `.sd-editor` form. Move to `RenameDialog` + `useNameValidation`. |
 
+## Left alone on purpose
+
+5 more sites match this family but stay as they are, for the reason in each rule, plus 3 listed by hand. They are listed so that every raw element in the [census](README.md#census) has an owner.
+
+### `app-wide-overlays` — 5 elements in 5 files
+
+Modal layers that are not dialogs: the blocking overlay (traps Tab itself and stays mounted, inert, to animate out), the shortcut editor anchored to the clicked row, the persistent phone panel sheet and the phone sidebar (drag to dismiss, `APP_OVERLAY_LAYER`), and the full-screen Canvas portalled to the body. `hand-made-modal` excludes these files.
+
+| File | Lines |
+| --- | --- |
+| [apps/app/src/components/commands/AppCommandShortcutOverlay.tsx](../../../apps/app/src/components/commands/AppCommandShortcutOverlay.tsx) | 980 |
+| [apps/app/src/components/layout/BlockingOverlay.tsx](../../../apps/app/src/components/layout/BlockingOverlay.tsx) | 132 |
+| [apps/app/src/components/secondary-panel/CompactSecondaryPanelShelf.tsx](../../../apps/app/src/components/secondary-panel/CompactSecondaryPanelShelf.tsx) | 171 |
+| [apps/app/src/components/ui/sidebar.tsx](../../../apps/app/src/components/ui/sidebar.tsx) | 2405 |
+| [standalone-plugins/canvas/components/fullscreen.tsx](../../../standalone-plugins/canvas/components/fullscreen.tsx) | 43 |
+
+### Left alone, listed by hand
+
+| File | Where | Change |
+| --- | --- | --- |
+| [apps/app/src/components/settings/KeyboardSettingsSection.tsx](../../../apps/app/src/components/settings/KeyboardSettingsSection.tsx) | `Shortcut already used confirm strip (role=alert)`, lines 647 | Inline confirm strip: "Shortcut already used by … Replace it?" with Replace binding and Cancel in place. Kept until the open question on inline confirm strips is answered. |
+| [standalone-plugins/canvas/components/sources.tsx](../../../standalone-plugins/canvas/components/sources.tsx) | `replace definition confirm strip (role=alert)`, lines 520 | Inline confirm strip: "Replace your edited definition with the … example?" with Replace definition and Keep editing in place. Kept until the open question on inline confirm strips is answered; Notices sends it here. |
+| [standalone-plugins/project-actions/bar-view.tsx](../../../standalone-plugins/project-actions/bar-view.tsx) | `force quit confirm strip (.pa-confirm, role=group)`, lines 244 | Inline confirm strip: the action swaps to "Quit {label}?" with Force quit and Cancel in place (`.pa-confirm`, `app.css:147`). Kept until the open question on inline confirm strips is answered. |
+
 <!-- inventory:end -->
 
 ## Open questions
 
 - **Owner:** [`DESIGN.md`, Components](../../../DESIGN.md#components) says undoable actions take effect at once and record an `ActionHistory` entry, yet three undoable actions ask first: archiving a thread (`ThreadArchiveDialog.tsx:102`, "unarchived"), Tidy's "Archive N chats?" (`standalone-plugins/tidy/app.tsx:509`, "can be unarchived at any time") and State Machines' "Delete N states and N transitions?" (`DraftEditor.tsx:520`, "You can undo this." at `:548`). Should they keep a confirmation at all? **Until decided:** keep each confirmation and move it onto the shared parts as the recipe says.
 - **Owner:** The Sentry project editor is a non-modal panel docked right (`style.css:613`, `modal={false}`) so the list stays usable. Make it a centred modal `Dialog`, or give `DialogContent` a docked placement? **Until decided:** leave both Sentry Radix dialogs (`project-setup.tsx:391`, `view.tsx:441`) and `.sentry-dialog` as they are.
-- **Owner:** The six inline confirm strips under Leave alone swap a row to "Delete? Cancel / Delete" in place. Keep them, or move them to `ConfirmDeleteDialog`? **Until decided:** keep them as they are.
+- **Owner:** The nine inline confirm strips under Leave alone swap a row to "Delete? Cancel / Delete" (or Replace, or Force quit) in place. Keep them, or move them to `ConfirmDeleteDialog`? **Until decided:** keep them as they are.

@@ -269,7 +269,7 @@ page's questions before migrating the family that depends on it, then delete
 them from the page. Generated from the pages:
 
 <!-- open-questions:start -->
-368 questions on 119 pages.
+373 questions on 121 pages.
 
 | Page | Open questions |
 | --- | --- |
@@ -303,6 +303,7 @@ them from the page. Generated from the pages:
 | [Focus](foundations/focus.md#open-questions) (`foundations/focus.md`) | 4 |
 | [Touch](foundations/touch.md#open-questions) (`foundations/touch.md`) | 4 |
 | [Attachments](migration/attachments.md#open-questions) (`migration/attachments.md`) | 4 |
+| [Cards](migration/cards.md#open-questions) (`migration/cards.md`) | 4 |
 | [Closeable tabs](migration/closeable-tabs.md#open-questions) (`migration/closeable-tabs.md`) | 4 |
 | [Data tables](migration/data-tables.md#open-questions) (`migration/data-tables.md`) | 4 |
 | [Key and value rows](migration/key-value-rows.md#open-questions) (`migration/key-value-rows.md`) | 4 |
@@ -328,7 +329,6 @@ them from the page. Generated from the pages:
 | [Motion](foundations/motion.md#open-questions) (`foundations/motion.md`) | 3 |
 | [Status tones](foundations/status-tones.md#open-questions) (`foundations/status-tones.md`) | 3 |
 | [Avatars](migration/avatars.md#open-questions) (`migration/avatars.md`) | 3 |
-| [Cards](migration/cards.md#open-questions) (`migration/cards.md`) | 3 |
 | [Composer stack](migration/composer-stack.md#open-questions) (`migration/composer-stack.md`) | 3 |
 | [Control heights](migration/control-heights.md#open-questions) (`migration/control-heights.md`) | 3 |
 | [Copy buttons](migration/copy-buttons.md#open-questions) (`migration/copy-buttons.md`) | 3 |
@@ -360,6 +360,7 @@ them from the page. Generated from the pages:
 | [Layers](foundations/layers.md#open-questions) (`foundations/layers.md`) | 2 |
 | [Code blocks](migration/code-blocks.md#open-questions) (`migration/code-blocks.md`) | 2 |
 | [Disabled opacity](migration/disabled-opacity.md#open-questions) (`migration/disabled-opacity.md`) | 2 |
+| [Dividers](migration/dividers.md#open-questions) (`migration/dividers.md`) | 2 |
 | [Icon tiles](migration/icon-tiles.md#open-questions) (`migration/icon-tiles.md`) | 2 |
 | [Icons](migration/icons.md#open-questions) (`migration/icons.md`) | 2 |
 | [Keycaps](migration/keycaps.md#open-questions) (`migration/keycaps.md`) | 2 |
@@ -376,6 +377,7 @@ them from the page. Generated from the pages:
 | [Tabs](migration/tabs.md#open-questions) (`migration/tabs.md`) | 2 |
 | [Text fields](migration/text-fields.md#open-questions) (`migration/text-fields.md`) | 2 |
 | [Text sizes](migration/text-sizes.md#open-questions) (`migration/text-sizes.md`) | 2 |
+| [Toasts](migration/toasts.md#open-questions) (`migration/toasts.md`) | 2 |
 | [Touch targets](migration/touch-targets.md#open-questions) (`migration/touch-targets.md`) | 2 |
 | [Unused tokens](migration/unused-tokens.md#open-questions) (`migration/unused-tokens.md`) | 2 |
 | [Attachment chip](components/attachment-chip.md#open-questions) (`components/attachment-chip.md`) | 1 |
@@ -403,5 +405,12 @@ them from the page. Generated from the pages:
   open-question counts and every migration inventory. `--check` fails when one
   is out of date, when a catalog entry has no page, when Modules leaves out an
   excluded module, when no foundation page names a `theme.css` token, when no
-  page names a `packages/shared-ui` export, or when a relative link here is
-  broken.
+  page names a `packages/shared-ui` export, when a relative link here is
+  broken, when a raw `<button>`, `<input>`, `<select>`, `<textarea>`,
+  `<summary>`, class-styled `<a>` or role widget outside `shared-ui` is not
+  claimed by a family or is moved by two (the
+  [census](migration/README.md#census)), or when a
+  migration family is missing from the playbook's
+  [Order](migration/README.md#order).
+- `--census` prints the unclaimed elements as JSON, and `--claims <file>` shows
+  which family claims each element in one file.

@@ -2,6 +2,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   anchorsOf,
+  missingFromOrder,
+  openingTags,
+  parseCensus,
+  renderCensus,
+  takeCensus,
   areaOf,
   brokenLinks,
   exportedNames,
@@ -366,4 +371,183 @@ test("routes each package to the import it can use today", () => {
     ).route,
     "`@/components/ui/<module>` (7 files use `@omnyo/shared-ui/<module>`)",
   );
+});
+
+const BUTTONS = [
+  "export function Bar() {",
+  "  return (",
+  "    <div>",
+  "      <button",
+  '        type="button"',
+  '        className="rounded border px-2 py-1"',
+  "        onClick={() => (a > b ? go() : stop())}",
+  "      >",
+  "        End call",
+  "      </button>",
+  '      <button type="button" className="contents" />',
+  '      <Button variant="ghost" />',
+  "    </div>",
+  "  );",
+  "}",
+].join("\n");
+
+test("reads whole JSX opening tags across lines, past arrows in braces", () => {
+  const tags = openingTags(BUTTONS, "button");
+
+  assert.deepEqual(
+    tags.map((tag) => [tag.start, tag.end]),
+    [
+      [4, 8],
+      [11, 11],
+    ],
+  );
+
+  assert.match(tags[0].text, /className="rounded border px-2 py-1"/);
+  assert.equal(
+    openingTags(BUTTONS, "*").filter((tag) => tag.name === "div").length,
+    1,
+  );
+});
+
+test("a tag rule matches the tag text and reports the opening line", () => {
+  const [block] = parseInventoryBlocks(
+    [
+      "```inventory",
+      '{ "rules": [ { "id": "bordered", "tag": "button", "pattern": "className=\\"[^\\"]*\\\\bborder\\\\b" } ] }',
+      "```",
+    ].join("\n"),
+  );
+
+  const [result] = scan(
+    block.rules.map((rule) => ({
+      ...rule,
+      pattern: new RegExp(rule.pattern),
+      unless: null,
+      tag: rule.tag,
+      leave: false,
+      note: "",
+      paths: ["apps/app/src"],
+      exclude: [],
+      fileTypes: ["tsx"],
+      includeTests: false,
+    })),
+    ["apps/app/src/bar.tsx"],
+    () => BUTTONS,
+  );
+
+  assert.deepEqual(result.hits, [{ file: "apps/app/src/bar.tsx", lines: [4] }]);
+});
+
+test("puts leave-alone rules and sites in their own section", () => {
+  const rule = (id, leave) => ({ id, note: "", leave, tag: "button" });
+
+  const text = renderInventory(
+    [
+      {
+        rule: rule("move", false),
+        hits: [{ file: "apps/app/src/a.tsx", lines: [4] }],
+      },
+      {
+        rule: rule("keep", true),
+        hits: [{ file: "apps/app/src/b.tsx", lines: [9] }],
+      },
+    ],
+    [
+      {
+        file: "apps/app/src/c.tsx",
+        symbol: "Row",
+        lines: [12],
+        note: "Use ListRow",
+      },
+      {
+        file: "apps/app/src/d.tsx",
+        symbol: "Hit",
+        lines: [3],
+        leave: true,
+        note: "Canvas hit target",
+      },
+    ],
+  );
+
+  const [moved, kept] = text.split("## Left alone on purpose");
+
+  assert.match(
+    moved,
+    /\*\*1 matching lines in 1 files\*\* \(app 1\), plus 1 listed by hand/,
+  );
+  assert.match(moved, /`Row`, lines 12/);
+  assert.match(kept, /`keep` — 1 elements in 1 files/);
+  assert.match(kept, /`Hit`, lines 3/);
+});
+
+test("a census element is owned by any non-token rule or pinned line inside its tag", () => {
+  const census = parseCensus(
+    [
+      "```census",
+      '{ "tokenFamilies": ["focus-rings"], "items": [ { "id": "button", "tag": "button", "pattern": "", "paths": ["apps/app/src"] } ] }',
+      "```",
+    ].join("\n"),
+  );
+
+  const file = "apps/app/src/bar.tsx";
+
+  const pages = [
+    {
+      name: "focus-rings.md",
+      results: [
+        { rule: { id: "ring", leave: false }, hits: [{ file, lines: [11] }] },
+      ],
+      sites: [],
+    },
+    {
+      name: "buttons.md",
+      results: [
+        { rule: { id: "raw", leave: false }, hits: [{ file, lines: [6] }] },
+      ],
+      sites: [],
+    },
+  ];
+
+  const [button] = takeCensus(census, pages, [file], () => BUTTONS);
+
+  assert.equal(button.moved, 1);
+  assert.deepEqual(button.unclaimed, [{ file, line: 11 }]);
+
+  pages.push({
+    name: "list-rows.md",
+    results: [],
+    sites: [{ file, lines: [11], leave: true }],
+  });
+
+  const [after] = takeCensus(census, pages, [file], () => BUTTONS);
+
+  assert.equal(after.left, 1);
+  assert.deepEqual(after.unclaimed, []);
+  assert.deepEqual(after.contested, []);
+
+  pages.push({
+    name: "icon-buttons.md",
+    results: [],
+    sites: [{ file, lines: [7] }],
+  });
+
+  const [contested] = takeCensus(census, pages, [file], () => BUTTONS);
+
+  assert.equal(contested.moved, 1);
+  assert.deepEqual(contested.contested, [
+    { file, line: 4, pages: ["buttons.md", "icon-buttons.md"] },
+  ]);
+  assert.match(
+    renderCensus([contested]),
+    /moved by more than one family[\s\S]*\[buttons\]\(buttons\.md\), \[icon-buttons\]\(icon-buttons\.md\)/,
+  );
+});
+
+test("names the families the playbook's order leaves out", () => {
+  const readme =
+    "## Order\n\n1. [Spinners](spinners.md) and [Tabs](tabs.md#build-first).\n\n## Status\n\n[Cards](cards.md)\n";
+
+  assert.deepEqual(missingFromOrder(readme, ["spinners", "tabs", "cards"]), [
+    "cards",
+  ]);
 });

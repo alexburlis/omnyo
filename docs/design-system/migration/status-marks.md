@@ -26,7 +26,9 @@ This family owns marks that stand for one of the seven meanings. Neighbours own 
 | Dot ternary | The same dot, coloured by a ternary or `&&` | [`TerminalFrame.tsx:121`](../../../apps/app/src/components/thread/terminal/TerminalFrame.tsx), [`TurnGitPill.tsx:178`](../../../apps/app/src/components/thread/timeline/TurnGitPill.tsx), [`HomeOrientation.tsx:289`](../../../apps/app/src/views/home-orientation/HomeOrientation.tsx) |
 | State icon map | `CircleCheck`, `CircleX` or `CircleDashed` chosen per state, with its own colour class | [`ServerMoveOverlayView.tsx:20`](../../../apps/app/src/components/machines/ServerMoveOverlayView.tsx), [`TimelineTurnActivityLine.tsx:42`](../../../apps/app/src/components/thread/timeline/TimelineTurnActivityLine.tsx), [`plugins/automations/detail-view.tsx:382`](../../../plugins/automations/detail-view.tsx), [`packages/domain/src/update-state.ts:28`](../../../packages/domain/src/update-state.ts) |
 | Local mark component | A plugin function that draws its own dot or glyph per tone | [`plugins/connect/app.tsx:275`](../../../plugins/connect/app.tsx) (`StatusDot`), [`standalone-plugins/state-machines/src/ui/primitives.tsx:57`](../../../standalone-plugins/state-machines/src/ui/primitives.tsx) (`StatusDot`), [`plugins/automations/workflow-run-history.tsx:63`](../../../plugins/automations/workflow-run-history.tsx) (`RunGlyph`) |
-| Plugin CSS mark | A `-status-dot`, `-run-icon` or `-presence-dot` class with one rule per state, or a named dot (`.stm-live-dot`, `.stm-now-dot`, `.stm-work-dot`, `.pa-dot-on`) coloured from a status variable, often with a `0 0 0 3px` halo | [`standalone-plugins/state-machines/src/styles/base.css:306`](../../../standalone-plugins/state-machines/src/styles/base.css), [`standalone-plugins/chat-topics/app.css:2418`](../../../standalone-plugins/chat-topics/app.css), [`state-machines/src/styles/inspector.css:868`](../../../standalone-plugins/state-machines/src/styles/inspector.css) (`.stm-now-dot`), [`project-actions/app.css:304`](../../../standalone-plugins/project-actions/app.css) (`.pa-dot`) |
+| Plugin CSS mark | A `-status-dot`, `-run-icon` or `-presence-dot` class with one rule per state, or a named dot (`.stm-live-dot`, `.stm-now-dot`, `.stm-work-dot`, `.pa-dot-on`, `.cnv-tone`, `.wd-dot`) coloured from a status variable or a `data-*` attribute, often with a `0 0 0 3px` halo; a solid tone disc with a check (`.stm-decision-recorded-glyph`); a running spin class on an icon (`.ct-run-spinner`) | [`standalone-plugins/state-machines/src/styles/base.css:306`](../../../standalone-plugins/state-machines/src/styles/base.css), [`standalone-plugins/chat-topics/app.css:2418`](../../../standalone-plugins/chat-topics/app.css), [`state-machines/src/styles/inspector.css:868`](../../../standalone-plugins/state-machines/src/styles/inspector.css) (`.stm-now-dot`), [`project-actions/app.css:304`](../../../standalone-plugins/project-actions/app.css) (`.pa-dot`), [`canvas/app.css:468`](../../../standalone-plugins/canvas/app.css) (`.cnv-tone`), [`workdesk/app.css:382`](../../../standalone-plugins/workdesk/app.css) (`.wd-dot`) |
+| CSS dot before a word | A `::before` pseudo-element that draws a 5 or 6 px `currentColor` dot in front of a status word or a count, coloured by a sibling class or `data-tone` | [`sentry/src/ui/style.css:151`](../../../standalone-plugins/sentry/src/ui/style.css) (`.sentry-health::before`, "Connected", "Sync failed"), [`stats/app.css:247`](../../../standalone-plugins/stats/app.css) (`.stats-metric-kicker::before`, "Live now"), [`chat-topics/app.css:2808`](../../../standalone-plugins/chat-topics/app.css) (`[data-tone="attention"]::before` on a group count) |
+| Text glyph mark | A literal character (`●`, `?`) or a bare `Icon` per state, coloured by a plugin class, or an icon whose meaning sits only in `title` | [`plugins/storage-retention/src/worktrees/sidebar.tsx:456`](../../../plugins/storage-retention/src/worktrees/sidebar.tsx) (`●` and a count, a `Check`, or `?`, coloured by `.wt-side-dirty`, `.wt-side-clean`, `.wt-side-unknown`), [`chat-topics/components/project-items.tsx:428`](../../../standalone-plugins/chat-topics/components/project-items.tsx) (`<span title={item.status.label}>`) |
 
 ```tsx
 // Dot tone map — apps/app/src/components/settings/VersionOverview.tsx:7
@@ -236,6 +238,50 @@ case "needs-input":
 
 Check each plugin's own words before mapping (`ended` may be Done or Result in that plugin). If the plugin CSS sizes the mark (the Chat Topics presence dot is 9 px), see [Open questions](#open-questions).
 
+More plugin marks, and their tones:
+
+| Mark | Becomes | Delete |
+| --- | --- | --- |
+| Canvas `.cnv-tone` (`node.tsx:314`, 7 px, `role="img"`, "… tone" in `aria-label` and `title`) | ``<StatusDot tone={NODE_TONE[node.tone]} label={`${toneLabels[node.tone]} tone`} />`` where `NODE_TONE` is a new `Record<Exclude<CanvasNode["tone"], "neutral">, StatusTone>` beside `toneLabels` (`node.tsx:49`): `positive` → `result`, `warning` → `warning`, `negative` → `error`, `info` → `neutral`. The `title` goes | `.cnv-tone` and its four `[data-tone]` rules (`app.css:468` to `:489`) |
+| Chat Topics `.ct-run-spinner` on `Icon name="Loading"` (`project-items.tsx:284`) | `StatusDot tone="active"`, still, like its `.ct-run-icon` siblings ([Spinners](spinners.md) hands it here) | `.ct-run-spinner`, `@keyframes ct-spin` (`app.css:2437`, `:2440`) and its entry in the paused-drawer rule (`:80`) |
+| Workdesk `.wd-dot` (`views.tsx:691`, a timeline dot per entry, coloured by `data-outcome`) | `StatusDot`: `implemented` → `success`, `verified` → `result`, `shipped` → `result`; `data-important` keeps the row's own emphasis, not a ring on the mark | `.wd-dot` and the four `.wd-entry[…] .wd-dot` rules (`app.css:382` to `:405`) |
+| State Machines `.stm-decision-recorded-glyph` (`DecisionActions.tsx:131`, 20 px solid `--success` disc, 12 px check, `stm-pop`) | `StatusDot tone="success"` beside "Decision recorded", or [`SuccessCheck`](../components/success-check.md) if the moment should animate | `.stm-decision-recorded-glyph`, its `svg` rule and its `stm-pop` entry (`attention.css:287`, `:297`, `:347`) |
+
+### CSS dot before a word
+
+The word stays; the pseudo-element becomes a mark beside it, or the pair becomes a `StatusBadge`:
+
+```tsx
+// Before — standalone-plugins/sentry/src/ui/settings-summary.tsx:54 with .sentry-health::before (style.css:151)
+<span className="sentry-health sentry-health-live">Connected</span>
+
+// After
+<StatusBadge tone="success">Connected</StatusBadge>
+```
+
+Sentry's `-live`, `-stale` and `-partial` map to `success`, `warning` and `neutral`; delete `.sentry-health::before` and the three tone rules (`style.css:151` to `:167`) with the last user (`view.tsx:362`, `:735`, `:859`; `settings-summary.tsx:44`, `:49`, `:54`). Stats' "Live now" kicker (`stats-summary.tsx:13`) is `<StatusDot tone="active" />` before the word; delete `.stats-metric-kicker::before`. Chat Topics' attention dot before a group count (`:is(.ctf-heading-count, .ct-count)[data-tone="attention"]::before`, `app.css:2808`, and its forced-colours copy at `:2931`) becomes `<StatusDot tone="warning" />` in the slot where `GroupHeading` already renders `<StatusDot tone="error" />` for failed.
+
+### Text glyph mark
+
+```tsx
+// Before — plugins/storage-retention/src/worktrees/sidebar.tsx:456
+<span className={count ? "wt-side-dirty" : unknown ? "wt-side-unknown" : "wt-side-clean"}>
+  {count ? (<><span aria-hidden="true">●</span> {count}{unknown ? "+" : ""}</>)
+    : unknown ? "?" : <Icon name="Check" aria-label="No dirty files" />}
+</span>
+
+// After
+<span className="inline-flex items-center gap-1">
+  <StatusDot
+    tone={count ? "warning" : unknown ? "neutral" : "success"}
+    label={count ? undefined : unknown ? "Status unknown" : "No dirty files"}
+  />
+  {count ? `${count}${unknown ? "+" : ""}` : null}
+</span>
+```
+
+Clean is Done (`success`, grey, not green); uncommitted files wait on the person (`warning`); unknown is `neutral`. The count stays as text. The same three classes colour counts in `sidebar-details.tsx:156` and `:190`; move those with it and delete `.wt-side-dirty`, `.wt-side-clean` and `.wt-side-unknown` (`style.css:739` to `:747`) once nothing uses them. An icon whose state is only in `title` (`project-items.tsx:428`) needs a tone first: the SDK's `status` (`packages/plugin-sdk/src/app-contract.ts:1473`) carries an `IconName` and a `label`, no tone, and its one producer, State Machines' project sidebar, sends `Check` with the completion time as the label (`project-sidebar.tsx:396`, `:647`; Chat Topics reads it back in `parseFinishedCompletedAt`, `project-items.tsx:104`). Draw `<StatusDot tone="success" label="Finished" />` for `Check`, not the timestamp as its name, and give any other icon `aria-label` instead of `title` until `status` gains a `StatusTone`.
+
 Named dots map the same way. State Machines colours them from its own variables: `--stm-live` → `active`, `--stm-attention` → `warning`, `--stm-failed` → `error`, `--stm-paused` → `neutral`; `.stm-now-dot` and `.stm-work-dot` take the colour of the run's phase (`--stm-now-color`, `--stm-work-color`, `inspector.css:807` to `:827` and `:1034` to `:1066`), so pass the tone of that phase. `.stm-work--uncertain .stm-work-dot` (a dashed ring) is `pending`. `.stm-now-dot--breathing` pulses while the step executes; the `active` arc replaces it (whether it spins there is in [Open questions](#open-questions)). Project Actions' `.pa-dot-on`, `-attention`, `-off` and `-unknown` (`bar-view.tsx:345`, `:477`) mean "Running", "Needs attention", "Not running" and a status check that could not run (`CHECK_TEXT` and `checkState` in `project-actions/server.ts:246`): `active`, `warning`, `neutral` and `neutral`.
 
 Chat Topics' feed rows draw their running arc by hand. `RowMarkGlyph` ([`standalone-plugins/chat-topics/components/row-rail.tsx:160`](../../../standalone-plugins/chat-topics/components/row-rail.tsx)) returns `<svg className="ctf-row-mark-spin">` for `run` (`:164`) and a `StatusDot` for `need`, `failed`, `wait` and `que`. `RowTrailing` draws it at `feed.tsx:1208` and `:1474`. These rows are chats, so the chat-row rule above applies: draw `experimental_ThreadStatusGlyph` with the row thread's `indicator` (`PluginSidebarThread.indicator`) and `useSidebarThreadRowStatus(threadId)` as `rowStatus`. Keep `trailingMark` (`feed.tsx:378`) deciding whether the slot shows a mark or the age. Then delete `.ctf-row-mark-spin` (`app.css:1365`) and its entries in the closed-drawer pause rule (`:80`), the vibrancy rule (`:824`) and the reduced-motion rule (`:2184`). [Spinners](spinners.md) hands these running marks here.
@@ -248,13 +294,14 @@ Chat Topics' feed rows draw their running arc by hand. `RowMarkGlyph` ([`standal
 
 | Site | Why |
 | --- | --- |
-| [`MachineStatusDot.tsx`](../../../apps/app/src/components/machines/MachineStatusDot.tsx) | The app's machine presence dot (online, offline). `DESIGN.md` lets "a machine or person online" keep its own style. Excluded. Its `attention` and `failed` tones are an open question. |
-| [`AccountAvatar.tsx`](../../../apps/app/src/components/layout/AccountAvatar.tsx) connection dot, Team Chat presence dots ([`ChatSidebar.tsx:793`](../../../plugins/team-chat/app/ChatSidebar.tsx), [`team-chat/app.tsx:484`](../../../plugins/team-chat/app.tsx)) | Connection and presence, named in `DESIGN.md` as their own marks. |
+| [`MachineStatusDot.tsx`](../../../apps/app/src/components/machines/MachineStatusDot.tsx) | The app's machine presence dot (online, offline). `DESIGN.md` lets "a machine or person online" keep its own style. Excluded. Its `attention` and `failed` tones are an open question. Storage Retention's machine row draws the same online or offline dot by hand ([`plugins/storage-retention/app.tsx:2016`](../../../plugins/storage-retention/app.tsx)); listed by hand as left alone. |
+| [`AccountAvatar.tsx`](../../../apps/app/src/components/layout/AccountAvatar.tsx) connection dot, Team Chat presence dots ([`ChatSidebar.tsx:793`](../../../plugins/team-chat/app/ChatSidebar.tsx), `:1515` in the group-DM member picker, [`team-chat/app.tsx:484`](../../../plugins/team-chat/app.tsx)) | Connection and presence, named in `DESIGN.md` as their own marks. The `dot-tone-ternaries` rule skips `online` on purpose. |
 | Unread, unseen and changed dots: [`MentionMenu.tsx:708`](../../../apps/app/src/components/promptbox/mentions/MentionMenu.tsx) ("Recently installed"), [`glance/components/card.tsx:226`, `:912`](../../../standalone-plugins/glance/components/card.tsx), [`glance/components/page.tsx:264`](../../../standalone-plugins/glance/components/page.tsx) ("Changed since you last looked"), Chat Topics `.ct-unread-dot` and `.ct-item-dot` (`app.css:767`, `:787`; "Unseen changes" in [`project-items.tsx:438`](../../../standalone-plugins/chat-topics/components/project-items.tsx)) | Unread is not a status (`DESIGN.md`). None of the rules here match them. |
 | `dirty` and `saving` in Monaco's `SaveDot` ([`FileToolbar.tsx:120`](../../../plugins/monaco-editor/components/FileToolbar.tsx)) | Unsaved changes, not a status. Only its `error` state moves to `StatusDot tone="error"`. |
-| Tag and label colour dots: Tasks `LabelChip`, `ProjectDot`, the Workspace GitHub lane dots | Tag colours keep their own style (`DESIGN.md`). |
+| Tag and label colour dots: Tasks `LabelChip`, `ProjectDot`, the Workspace GitHub lane dots (`.wgh-lane-dot`, [`workbench.css:41`](../../../standalone-plugins/workspace-github/workbench.css), drawn by `RepoTag` in `glyphs.tsx:140` in the repository's lane hue) | Tag and identity colours keep their own style (`DESIGN.md`); no `StatusTone` fits a repository. |
+| The tone dot in agent-written status tables (`.omnyo-inline-status__value::before` and the `td[data-tone]` rules, [`inline-ui/records.css:88`](../../../standalone-plugins/inline-ui/records.css) to `:114`, drawn by `records.tsx:73`) | Content an agent wrote, under `data-omnyo-inline-ui`, like the table [Data tables](data-tables.md) leaves. Its tones are the agent's words, not the host's marks. |
 | Pull request and issue state: [`pull-request-display.ts:15`](../../../apps/app/src/lib/pull-request-display.ts) `PULL_REQUEST_STATE_DISPLAY`, `PullRequestStateIcon`, Workspace GitHub `StateGlyph` | Open, draft, merged and closed are GitHub's states with GitHub's glyphs, not the seven meanings, and `DESIGN.md` lets a dot that means something else keep its own style. The purple `text-pr-merged` and `bg-pr-merged` stay. Excluded from the dot rule. The checks lines in the same file (line 75) are status marks. |
-| App owners: [`ThreadStatusGlyph.tsx`](../../../apps/app/src/components/thread/ThreadStatusGlyph.tsx), `TimelineRowGlyph`, `TimelineStatusIndicator`, `TimelineWorkingDot`, `TodoStatusIcon`, `SlipDot`, Tasks `TaskWorkingDot` | They are the shared marks for their surface and already draw `StatusDot` or the sidebar's arc. Named in the `unless` of the component rule. One gap: `TimelineRowGlyph` ([`TimelineRowHeader.tsx:134`](../../../apps/app/src/components/thread/timeline/TimelineRowHeader.tsx)) draws `StatusDot` only while running and otherwise draws the icon its caller passes, red when failed. A caller that passes `CircleCheck` or `CircleX` for a state (`CHILD_ACTIVITY_GLYPH` in [`ChildActivityRow.tsx:34`](../../../apps/app/src/components/thread/timeline/ChildActivityRow.tsx)) is counted by the icon rule; give those states a `StatusTone`. `TimelineRowDotGlyph` in the same file already draws `StatusDot` from `state` and `settledTone`. |
+| App owners: [`ThreadStatusGlyph.tsx`](../../../apps/app/src/components/thread/ThreadStatusGlyph.tsx), `TimelineRowGlyph`, `TimelineStatusIndicator`, `TimelineWorkingDot`, `TodoStatusIcon`, `SlipDot`, Tasks `TaskWorkingDot` | They are the shared marks for their surface and already draw `StatusDot` or the sidebar's arc. Named in the `unless` of the component rule. One gap: `TimelineRowGlyph` ([`TimelineRowHeader.tsx:134`](../../../apps/app/src/components/thread/timeline/TimelineRowHeader.tsx)) draws `StatusDot` only while running and otherwise draws the icon its caller passes, red when failed. A caller that passes `CircleCheck` or `CircleX` for a state (`CHILD_ACTIVITY_GLYPH` in [`ChildActivityRow.tsx:34`](../../../apps/app/src/components/thread/timeline/ChildActivityRow.tsx)) is counted by the icon rule; give those states a `StatusTone`. `TimelineRowDotGlyph` in the same file draws `StatusDot` for running, failed and `settledTone`, but its `hollow` branch (`TimelineRowHeader.tsx:124`) and its `toneClassName` branch (`:128`) still draw a dot by hand; those two are listed under sites. |
 | Tasks `StatusIcon` (workflow stage pies) | A stage of a task's workflow, not one of the seven meanings. |
 | [`GeneratedConversationMessage.tsx:344`](../../../apps/app/src/components/thread/timeline/GeneratedConversationMessage.tsx) | Icons per event kind for system messages; `child-completed` and `child-failed` sit among `MessageSquare`, `UserRound` and `ListTodo`. Excluded. |
 | [`app-toast.tsx:109`](../../../apps/app/src/components/ui/app-toast.tsx) `iconForTone` | The toast owner's tone glyphs. Excluded, and no family moves its success `CircleCheck`: [Spinners](spinners.md) changes only its `loading` glyph, and [Icon tiles](icon-tiles.md) keeps `iconForTone` for the notification centre. |
@@ -352,6 +399,13 @@ Chat Topics' feed rows draw their running arc by hand. `RowMarkGlyph` ([`standal
       "pattern": "^\\s*\\.(?:stm-(?:live|now|work|attention-since|triage-chip|triage-clear|pill)-dot|pa-dot)(?:-{1,2}[a-z0-9-]+)?\\s*[{,]",
       "fileTypes": ["css"],
       "note": "Status dots whose class names the rule above cannot guess: State Machines `.stm-live-dot`, `.stm-now-dot`, `.stm-work-dot`, `.stm-attention-since-dot`, `.stm-triage-chip-dot`, `.stm-triage-clear-dot`, `.stm-pill-dot`, and Project Actions `.pa-dot`. Per-state colours set through descendant selectors (`.stm-work--uncertain .stm-work-dot`) go with them."
+    },
+    {
+      "id": "css-plugin-marks",
+      "pattern": "^\\s*(?::where\\(\\.sentry-panel\\) )?(?:\\.cnv-tone(?:\\[data-tone=\"[a-z]+\"\\])?|\\.ct-run-spinner|@keyframes ct-spin|:is\\(\\.ctf-heading-count, \\.ct-count\\)\\[data-tone=\"attention\"\\]::before|\\.sentry-health::before|\\.stats-metric-kicker::before|\\.stm-decision-recorded-glyph(?: svg)?|(?:\\.wd-entry\\[data-[a-z]+=\"[a-z]+\"\\] )?\\.wd-dot)\\s*\\{",
+      "paths": ["standalone-plugins"],
+      "fileTypes": ["css"],
+      "note": "Plugin CSS marks the two rules above cannot guess by name: Canvas `.cnv-tone` and its `[data-tone]` fills, Chat Topics' running spin (`.ct-run-spinner`, `@keyframes ct-spin`) and its attention dot before a group count, the `::before` dots of Sentry's `.sentry-health` and Stats' \"Live now\" kicker, State Machines' `.stm-decision-recorded-glyph`, and Workdesk's `.wd-dot` with its per-outcome fills. Delete them with the markup that uses them."
     }
   ],
   "sites": [
@@ -367,6 +421,13 @@ Chat Topics' feed rows draw their running arc by hand. `RowMarkGlyph` ([`standal
     { "file": "standalone-plugins/chat-groups/app.tsx", "symbol": "working glyphs (284, 366)", "note": "A still `Spinner` for a working group and for a row with working children. The row takes `experimental_ThreadStatusGlyph`; the group heading takes `StatusDot tone=\"active\"`." },
     { "file": "standalone-plugins/chat-topics/components/row-rail.tsx", "symbol": "RowMarkGlyph (160)", "note": "Hand-drawn running arc (`.ctf-row-mark-spin`, line 164) beside `StatusDot`s on feed rows, handed over by Spinners. `experimental_ThreadStatusGlyph` with the thread's `indicator` and `useSidebarThreadRowStatus`; delete `.ctf-row-mark-spin` (`app.css:1365`) and its entries at `:80`, `:824` and `:2184`." },
     { "file": "standalone-plugins/branch-tree/app.tsx", "symbol": "row mark (388)", "note": "Draws `useSidebarThreadRowStatus` as an icon name with its own `bt-spin`. Render `experimental_ThreadStatusGlyph` with `rowStatus` instead." },
+    { "file": "apps/app/src/components/thread/timeline/TimelineRowHeader.tsx", "symbol": "TimelineRowDotGlyph hollow and toneClassName branches", "lines": [124, 128], "note": "The `hollow` branch draws a faded ring by hand (124) and the `toneClassName` branch paints a dot from the caller's class (128). Map the callers' classes to a `StatusTone` and draw `StatusDot` (a hollow, not-started dot is `pending`)." },
+    { "file": "plugins/storage-retention/src/worktrees/sidebar.tsx", "symbol": "checkout dirty, clean or unknown mark", "lines": [456], "note": "A literal `●` and a count, a `Check`, or `?`, coloured by `.wt-side-dirty`, `.wt-side-clean`, `.wt-side-unknown` (the same classes colour counts in `sidebar-details.tsx:156`, `:190`). `StatusDot` with `warning`, `success` or `neutral`; the count stays as text (see Text glyph mark)." },
+    { "file": "standalone-plugins/chat-topics/components/project-items.tsx", "symbol": "plugin item status glyph", "lines": [428], "note": "`<span title={item.status.label}><Icon name={item.status.icon} className=\"size-3\" /></span>`: a state mark whose meaning lives only in `title`. The SDK's `status` has no tone and its one producer (State Machines) sends `Check` with a timestamp label: `<StatusDot tone=\"success\" label=\"Finished\" />` for `Check`, `aria-label` on any other icon (see Text glyph mark)." },
+    { "file": "plugins/storage-retention/app.tsx", "symbol": "machine online dot", "lines": [2016], "leave": true, "note": "Left alone: machine online or offline is presence, which `DESIGN.md` lets keep its own style, like `MachineStatusDot`. `dot-tone-ternaries` skips `online` on purpose." },
+    { "file": "plugins/team-chat/app/ChatSidebar.tsx", "symbol": "group-DM member presence dot", "lines": [1515], "leave": true, "note": "Left alone: a person's presence in the group-DM member picker, like the presence dots at 793 and `app.tsx:484`." },
+    { "file": "standalone-plugins/inline-ui/records.css", "symbol": ".omnyo-inline-status__value::before and td[data-tone] (97–114)", "lines": [88], "leave": true, "note": "Left alone: the tone dot inside an agent-written status table (`records.tsx:73`), content under `data-omnyo-inline-ui` like the table [Data tables](data-tables.md) leaves." },
+    { "file": "standalone-plugins/workspace-github/workbench.css", "symbol": ".wgh-lane-dot", "lines": [41], "leave": true, "note": "Left alone: a 6 px dot in the repository's lane hue (`RepoTag`, `glyphs.tsx:140`), an identity colour, not a status; no `StatusTone` fits. [Label chips](label-chips.md) leaves `RepoTag` and [Raw colours](raw-colors.md) leaves `--wgh-lane`." },
     { "file": "standalone-plugins/report-bug/app.tsx", "symbol": "sent badge (189)", "note": "A hand-drawn green check in a tinted circle with a halo, styled by `.report-bug-badge-circle` and `.report-bug-badge-halo`. `SuccessCheck size=\"lg\" animate` ([Success check](../components/success-check.md)); the sparkles stay." }
   ]
 }
@@ -376,7 +437,7 @@ Chat Topics' feed rows draw their running arc by hand. `RowMarkGlyph` ([`standal
 
 _Generated by `node scripts/design-system-inventory.mjs` from the block above. Do not edit by hand; rerun it after a change._
 
-**121 matching lines in 43 files** (app 35 · plugins 35 · standalone plugins 48 · other packages 3), plus 14 listed by hand.
+**140 matching lines in 46 files** (app 35 · plugins 35 · standalone plugins 67 · other packages 3), plus 17 listed by hand.
 
 ### `dot-tone-maps` — 49 lines in 9 files
 
@@ -466,6 +527,19 @@ Status dots whose class names the rule above cannot guess: State Machines `.stm-
 | [standalone-plugins/state-machines/src/styles/inspector.css](../../../standalone-plugins/state-machines/src/styles/inspector.css) | 232, 868, 950, 1076 |
 | [standalone-plugins/state-machines/src/styles/overview.css](../../../standalone-plugins/state-machines/src/styles/overview.css) | 167, 174, 178, 198 |
 
+### `css-plugin-marks` — 19 lines in 6 files
+
+Plugin CSS marks the two rules above cannot guess by name: Canvas `.cnv-tone` and its `[data-tone]` fills, Chat Topics' running spin (`.ct-run-spinner`, `@keyframes ct-spin`) and its attention dot before a group count, the `::before` dots of Sentry's `.sentry-health` and Stats' "Live now" kicker, State Machines' `.stm-decision-recorded-glyph`, and Workdesk's `.wd-dot` with its per-outcome fills. Delete them with the markup that uses them.
+
+| File | Lines |
+| --- | --- |
+| [standalone-plugins/canvas/app.css](../../../standalone-plugins/canvas/app.css) | 468, 475, 479, 483, 487 |
+| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 2437, 2440, 2808, 2931 |
+| [standalone-plugins/sentry/src/ui/style.css](../../../standalone-plugins/sentry/src/ui/style.css) | 151 |
+| [standalone-plugins/state-machines/src/styles/attention.css](../../../standalone-plugins/state-machines/src/styles/attention.css) | 287, 297, 347 |
+| [standalone-plugins/stats/app.css](../../../standalone-plugins/stats/app.css) | 247 |
+| [standalone-plugins/workdesk/app.css](../../../standalone-plugins/workdesk/app.css) | 382, 390, 396, 399, 402 |
+
 ### Listed by hand
 
 | File | Where | Change |
@@ -483,7 +557,23 @@ Status dots whose class names the rule above cannot guess: State Machines `.stm-
 | [standalone-plugins/chat-groups/app.tsx](../../../standalone-plugins/chat-groups/app.tsx) | `working glyphs (284, 366)` | A still `Spinner` for a working group and for a row with working children. The row takes `experimental_ThreadStatusGlyph`; the group heading takes `StatusDot tone="active"`. |
 | [standalone-plugins/chat-topics/components/row-rail.tsx](../../../standalone-plugins/chat-topics/components/row-rail.tsx) | `RowMarkGlyph (160)` | Hand-drawn running arc (`.ctf-row-mark-spin`, line 164) beside `StatusDot`s on feed rows, handed over by Spinners. `experimental_ThreadStatusGlyph` with the thread's `indicator` and `useSidebarThreadRowStatus`; delete `.ctf-row-mark-spin` (`app.css:1365`) and its entries at `:80`, `:824` and `:2184`. |
 | [standalone-plugins/branch-tree/app.tsx](../../../standalone-plugins/branch-tree/app.tsx) | `row mark (388)` | Draws `useSidebarThreadRowStatus` as an icon name with its own `bt-spin`. Render `experimental_ThreadStatusGlyph` with `rowStatus` instead. |
+| [apps/app/src/components/thread/timeline/TimelineRowHeader.tsx](../../../apps/app/src/components/thread/timeline/TimelineRowHeader.tsx) | `TimelineRowDotGlyph hollow and toneClassName branches`, lines 124, 128 | The `hollow` branch draws a faded ring by hand (124) and the `toneClassName` branch paints a dot from the caller's class (128). Map the callers' classes to a `StatusTone` and draw `StatusDot` (a hollow, not-started dot is `pending`). |
+| [plugins/storage-retention/src/worktrees/sidebar.tsx](../../../plugins/storage-retention/src/worktrees/sidebar.tsx) | `checkout dirty, clean or unknown mark`, lines 456 | A literal `●` and a count, a `Check`, or `?`, coloured by `.wt-side-dirty`, `.wt-side-clean`, `.wt-side-unknown` (the same classes colour counts in `sidebar-details.tsx:156`, `:190`). `StatusDot` with `warning`, `success` or `neutral`; the count stays as text (see Text glyph mark). |
+| [standalone-plugins/chat-topics/components/project-items.tsx](../../../standalone-plugins/chat-topics/components/project-items.tsx) | `plugin item status glyph`, lines 428 | `<span title={item.status.label}><Icon name={item.status.icon} className="size-3" /></span>`: a state mark whose meaning lives only in `title`. The SDK's `status` has no tone and its one producer (State Machines) sends `Check` with a timestamp label: `<StatusDot tone="success" label="Finished" />` for `Check`, `aria-label` on any other icon (see Text glyph mark). |
 | [standalone-plugins/report-bug/app.tsx](../../../standalone-plugins/report-bug/app.tsx) | `sent badge (189)` | A hand-drawn green check in a tinted circle with a halo, styled by `.report-bug-badge-circle` and `.report-bug-badge-halo`. `SuccessCheck size="lg" animate` ([Success check](../components/success-check.md)); the sparkles stay. |
+
+## Left alone on purpose
+
+0 more sites match this family but stay as they are, for the reason in each rule, plus 4 listed by hand. They are listed so that every raw element in the [census](README.md#census) has an owner.
+
+### Left alone, listed by hand
+
+| File | Where | Change |
+| --- | --- | --- |
+| [plugins/storage-retention/app.tsx](../../../plugins/storage-retention/app.tsx) | `machine online dot`, lines 2016 | Left alone: machine online or offline is presence, which `DESIGN.md` lets keep its own style, like `MachineStatusDot`. `dot-tone-ternaries` skips `online` on purpose. |
+| [plugins/team-chat/app/ChatSidebar.tsx](../../../plugins/team-chat/app/ChatSidebar.tsx) | `group-DM member presence dot`, lines 1515 | Left alone: a person's presence in the group-DM member picker, like the presence dots at 793 and `app.tsx:484`. |
+| [standalone-plugins/inline-ui/records.css](../../../standalone-plugins/inline-ui/records.css) | `.omnyo-inline-status__value::before and td[data-tone] (97–114)`, lines 88 | Left alone: the tone dot inside an agent-written status table (`records.tsx:73`), content under `data-omnyo-inline-ui` like the table [Data tables](data-tables.md) leaves. |
+| [standalone-plugins/workspace-github/workbench.css](../../../standalone-plugins/workspace-github/workbench.css) | `.wgh-lane-dot`, lines 41 | Left alone: a 6 px dot in the repository's lane hue (`RepoTag`, `glyphs.tsx:140`), an identity colour, not a status; no `StatusTone` fits. [Label chips](label-chips.md) leaves `RepoTag` and [Raw colours](raw-colors.md) leaves `--wgh-lane`. |
 
 <!-- inventory:end -->
 

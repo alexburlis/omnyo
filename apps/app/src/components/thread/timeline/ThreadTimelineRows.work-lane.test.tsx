@@ -123,11 +123,7 @@ describe("timeline ledger rows", () => {
   it.each([
     ["finished", { status: "completed" }, "success"],
     ["stopped", { status: "interrupted" }, "neutral"],
-    [
-      "refused",
-      { status: "completed", approvalStatus: "denied" },
-      "neutral",
-    ],
+    ["refused", { status: "completed", approvalStatus: "denied" }, "neutral"],
     [
       "waiting for approval",
       { status: "pending", approvalStatus: "waiting_for_approval" },

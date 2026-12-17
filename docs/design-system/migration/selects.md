@@ -13,6 +13,7 @@ A native select draws the browser's menu, ignores the theme in its list, has no 
 | C. Plugin input class | `className="stm-input"` and its modifiers (`select.stm-input`, `forms.css:95`) | State Machines: `NewMachine.tsx` (15), `GuardBuilder.tsx` (4), `StartInstanceDialog.tsx` (3), `ContextEditor.tsx`, `StateInspector.tsx`, `Versions.tsx`, `inspector/fields.tsx` |
 | D. Local wrapper | A component that wraps a raw select with a chevron | `NativeSelect` in `plugins/automations/workflow-setup.tsx:43` (used in `workflow-setup.tsx`, `workflow-panel.tsx:138`, `src/profile-intake.tsx`), `Select` in `standalone-plugins/workdesk/views.tsx:286` (`.wd-select`, a `quiet` look), `SelectShell` in `standalone-plugins/chime/app.tsx:173` (`.chime-select`) |
 | E. Resized shared trigger | `<SelectTrigger className="h-7 … text-xs">` or `h-8`, or a trigger with its border and shadow removed | `apps/app/src/components/sharing/SharePopover.tsx:613`, `ContinueInOwnChatBar.tsx:335`, `plugins/tasks/views/manage/manage-panel.tsx:177`, `plugins/storage-retention/app.tsx:2259`, `standalone-plugins/workspace-github/app.tsx:1035`, `plugins/docs/app.tsx:2350` (`border-transparent px-2 shadow-none`), `plugins/theme-preview/theme-picker.tsx:235` (`disabled:opacity-100`), `standalone-plugins/canvas/components/item-share.tsx:167` (`ItemPermissionSelect`, height passed in through a `className` prop) |
+| F. A `<details>` list used as a single-choice picker | A `summary` that names the current value opens a list of buttons, one of them `aria-pressed`; picking one sets the value | `plugins/storage-retention/src/worktrees/app.tsx:1975` ("Compare with {base}", the base branch for the diff; `.wt-base-list` in `src/worktrees/style.css:573`) |
 
 Variant C, from `standalone-plugins/state-machines/src/ui/screens/NewMachine.tsx`:
 
@@ -126,6 +127,47 @@ Replace each use, then delete the wrapper and its CSS:
 
 Use `size="sm"` for `h-6` and `h-7`; drop `h-8` to the default size. Keep width and placement classes. Drop text colour classes such as `text-muted-foreground` (`plugins/tasks/views/manage/manage-panel.tsx:703`): the trigger draws its placeholder in `--muted-foreground`, so a muted value reads as no value. A trigger that sets both `size="sm"` and `h-7` (`plugins/tasks/views/work/detail.tsx:346`) keeps only `size="sm"`. This family owns these sites; [Control heights](control-heights.md) leaves resized triggers to it.
 
+### F: a `<details>` list → `Select`
+
+The list chooses one value, so it is a select, not a disclosure. The `summary` text becomes a visible label and `SelectValue` shows the current choice.
+
+```tsx
+// Before: plugins/storage-retention/src/worktrees/app.tsx
+<details>
+  <summary>Compare with {refLabel(selection.base)}</summary>
+  <div className="wt-base-list">
+    {bases.map((base) => (
+      <button
+        key={base}
+        aria-pressed={selection.base === base}
+        onClick={() => setSelection({ ...selection, base })}
+      >
+        {refLabel(base)}
+      </button>
+    ))}
+  </div>
+</details>
+
+// After
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+
+<span className="flex items-center gap-2">
+  <span id={compareLabelId}>Compare with</span>
+  <Select value={selection.base} onValueChange={(base) => setSelection({ ...selection, base })}>
+    <SelectTrigger size="sm" aria-labelledby={compareLabelId} className="w-auto">
+      <SelectValue />
+    </SelectTrigger>
+    <SelectContent>
+      {bases.map((base) => (
+        <SelectItem key={base} value={base}>{refLabel(base)}</SelectItem>
+      ))}
+    </SelectContent>
+  </Select>
+</span>
+```
+
+`bases` is the de-duplicated list the code builds inline today (the current base, then each local branch as `refs/heads/…`), and `compareLabelId` comes from `useId()`. The trigger's phone sheet takes its title from `aria-labelledby`. Delete `.wt-base-list` and `.wt-base-list button` (`style.css:573`, `:579`) and the `.wt-base-list button[aria-pressed="true"]` half of the rule shared with `.wt-files` (`:597`); `.wt-files` stays.
+
 ### When `Select` lacks what a site needs
 
 | Need | Do |
@@ -162,7 +204,7 @@ Use `size="sm"` for `h-6` and `h-7`; drop `h-8` to the default size. Keep width 
 
 ## Inventory
 
-Every raw select starts with `<select` on its line. Uses of the local wrappers and single-line resized triggers have rules too. A resized trigger whose `className` sits on a later line carries nothing that other triggers lack, so those are listed by hand.
+Every raw select starts with `<select` on its line. Uses of the local wrappers and single-line resized triggers have rules too. A resized trigger whose `className` sits on a later line carries nothing that other triggers lack, so those are listed by hand. So is the `<details>` picker (variant F), with the line of its `summary` and of its option `button`.
 
 ```inventory
 {
@@ -208,7 +250,8 @@ Every raw select starts with `<select` on its line. Uses of the local wrappers a
     { "file": "plugins/tasks/views/work/detail.tsx", "symbol": "WorkDetail", "note": "Milestone trigger with `size=\"sm\"` and `h-7 … text-xs`." },
     { "file": "plugins/theme-preview/theme-picker.tsx", "symbol": "ThemePicker", "note": "Theme trigger with `h-8 … text-sm disabled:opacity-100`." },
     { "file": "plugins/docs/app.tsx", "symbol": "Tree", "note": "Vault trigger drawn borderless (`border-transparent px-2 shadow-none`); needs a quiet variant first." },
-    { "file": "standalone-plugins/canvas/components/item-share.tsx", "symbol": "ItemPermissionSelect", "note": "Trigger takes `className` from a prop that defaults to `h-8 w-32`; both callers (`:471`, `:512`) pass `h-8 w-28 shrink-0`. Drop `h-8` from the default and the callers." }
+    { "file": "standalone-plugins/canvas/components/item-share.tsx", "symbol": "ItemPermissionSelect", "note": "Trigger takes `className` from a prop that defaults to `h-8 w-32`; both callers (`:471`, `:512`) pass `h-8 w-28 shrink-0`. Drop `h-8` from the default and the callers." },
+    { "file": "plugins/storage-retention/src/worktrees/app.tsx", "symbol": "Compare with picker (1975)", "lines": [1976, 1986], "note": "Variant F: a `<details>` whose `summary` (\"Compare with {base}\") opens `.wt-base-list`, a row of `aria-pressed` branch buttons that sets the diff's base. One `Select` with a `SelectItem` per branch; delete the `.wt-base-list` rules." }
   ]
 }
 ```
@@ -217,7 +260,7 @@ Every raw select starts with `<select` on its line. Uses of the local wrappers a
 
 _Generated by `node scripts/design-system-inventory.mjs` from the block above. Do not edit by hand; rerun it after a change._
 
-**169 matching lines in 72 files** (app 8 · plugins 80 · standalone plugins 81), plus 8 listed by hand.
+**169 matching lines in 72 files** (app 8 · plugins 80 · standalone plugins 81), plus 9 listed by hand.
 
 ### `raw-select` — 147 lines in 60 files
 
@@ -333,6 +376,7 @@ A shared trigger with its height or text size changed by `className`. Use `size`
 | [plugins/theme-preview/theme-picker.tsx](../../../plugins/theme-preview/theme-picker.tsx) | `ThemePicker` | Theme trigger with `h-8 … text-sm disabled:opacity-100`. |
 | [plugins/docs/app.tsx](../../../plugins/docs/app.tsx) | `Tree` | Vault trigger drawn borderless (`border-transparent px-2 shadow-none`); needs a quiet variant first. |
 | [standalone-plugins/canvas/components/item-share.tsx](../../../standalone-plugins/canvas/components/item-share.tsx) | `ItemPermissionSelect` | Trigger takes `className` from a prop that defaults to `h-8 w-32`; both callers (`:471`, `:512`) pass `h-8 w-28 shrink-0`. Drop `h-8` from the default and the callers. |
+| [plugins/storage-retention/src/worktrees/app.tsx](../../../plugins/storage-retention/src/worktrees/app.tsx) | `Compare with picker (1975)`, lines 1976, 1986 | Variant F: a `<details>` whose `summary` ("Compare with {base}") opens `.wt-base-list`, a row of `aria-pressed` branch buttons that sets the diff's base. One `Select` with a `SelectItem` per branch; delete the `.wt-base-list` rules. |
 
 <!-- inventory:end -->
 

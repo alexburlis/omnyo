@@ -26,6 +26,7 @@ This family owns a status tint on a **surface**: a card, panel, frame, row or ba
 | Tinted frame | `border-<tone>/N` alone on a panel | [`plugins/automations/workflow-panel.tsx:1519`](../../../plugins/automations/workflow-panel.tsx) (`border-success/30`), [`ThreadInboxReason.tsx:531`](../../../apps/app/src/components/thread/ThreadInboxReason.tsx) (`border-attention/30`) |
 | Arbitrary mix | `bg-[color-mix(in_oklab,var(--attention)_8%,…)]` | [`ThreadInboxReason.tsx:530`](../../../apps/app/src/components/thread/ThreadInboxReason.tsx), [`plugins/tasks/views/work/slip.tsx:47`](../../../plugins/tasks/views/work/slip.tsx) |
 | Plugin CSS mix | `background` or `border-color: color-mix(in oklab, var(--success) N%, …)` | [`state-machines/src/styles/overview.css:194`](../../../standalone-plugins/state-machines/src/styles/overview.css), [`state-machines/src/styles/attention.css:7`](../../../standalone-plugins/state-machines/src/styles/attention.css) |
+| Tone panel through plugin variables | A panel whose modifiers swap the plugin's own tint variables (`background: var(--stm-attention-bg)`) and whose border is mixed from a tone variable (`color-mix(in oklab, var(--stm-now-color) 30%, transparent)`); the rule cannot see the status colour, so it is listed by hand | [`state-machines/src/styles/inspector.css:831`](../../../standalone-plugins/state-machines/src/styles/inspector.css) (`.stm-now`) |
 | Status-tinted hover | `hover:bg-success/10`, `hover:bg-status-needs-you/24` on a control | [`workspace-github/components/workbench.tsx:806`](../../../standalone-plugins/workspace-github/components/workbench.tsx), [`glance/components/companion.tsx:367`](../../../standalone-plugins/glance/components/companion.tsx) |
 | Inside shared components | The same tints in the owners themselves | [`notice.tsx:6`](../../../packages/shared-ui/src/components/ui/notice.tsx), [`alert.tsx:16`](../../../packages/shared-ui/src/components/ui/alert.tsx), [`activity-row-styles.ts:15`](../../../packages/shared-ui/src/components/ui/activity-row-styles.ts) |
 
@@ -133,6 +134,34 @@ Use the host's variables; no import is needed.
 ```
 
 Plugin CSS already reads host surface tokens this way, for example `background: var(--surface-attention)` in [`canvas/app.css:217`](../../../standalone-plugins/canvas/app.css).
+
+A panel that switches tone through the plugin's own variables changes on the panel, not in the variables, which other parts still read:
+
+```css
+/* Before — standalone-plugins/state-machines/src/styles/inspector.css:831 */
+.stm-now {
+  border: 1px solid color-mix(in oklab, var(--stm-now-color) 30%, transparent);
+  background: var(--stm-current-bg); /* color-mix(in oklab, var(--success) 8%, var(--popover)) */
+}
+.stm-now--attention { background: var(--stm-attention-bg); }
+.stm-now--failed { background: var(--stm-failed-bg); }
+
+/* After */
+.stm-now {
+  border: 1px solid var(--surface-running-border);
+  background: var(--surface-running);
+}
+.stm-now--attention {
+  border-color: var(--surface-attention-border);
+  background: var(--surface-attention);
+}
+.stm-now--failed {
+  border-color: var(--surface-destructive-border);
+  background: var(--surface-destructive);
+}
+```
+
+Use `--surface-running` for a state that is in progress and `--surface-success` where the panel says a result. `.stm-now--paused` and `--ended` are grey (`--stm-hairline`, `--surface-recessed`) and belong to [Surface fills](surface-fills.md). The `--stm-*-bg` definitions in `base.css` are [Plugin CSS tokens](plugin-css-tokens.md)'.
 
 ### Imports
 
@@ -285,7 +314,8 @@ No `--surface-warning`. `StatusTone` `warning` is needs-you amber, which already
     { "file": "packages/shared-ui/src/components/ui/workflow-progress.tsx", "symbol": "error line (900)", "note": "`bg-destructive/5 ring-destructive/15`. `bg-surface-destructive ring-surface-destructive-border`." },
     { "file": "packages/shared-ui/src/components/ui/resource/detail-controls.tsx", "symbol": "copied state (101)", "note": "`border-success/30 bg-success/10`. The success pair." },
     { "file": "apps/app/src/components/ui/theme.stories.tsx", "symbol": "STATUS_SETS (672)", "note": "Catalog tints `bg-destructive/8`, `bg-success/8`. Point them at the tokens." },
-    { "file": "apps/app/src/app.css", "symbol": "[data-needs-you-layout=\"attached\"] (1342)", "note": "`border: 1px solid color-mix(in oklab, var(--attention) 30%, transparent)`. `var(--surface-attention-border)`." }
+    { "file": "apps/app/src/app.css", "symbol": "[data-needs-you-layout=\"attached\"] (1342)", "note": "`border: 1px solid color-mix(in oklab, var(--attention) 30%, transparent)`. `var(--surface-attention-border)`." },
+    { "file": "standalone-plugins/state-machines/src/styles/inspector.css", "symbol": ".stm-now and its --attention and --failed modifiers", "lines": [831, 842, 846], "note": "The Now panel (`LiveInspector.tsx:135`), tinted per tone through the plugin's `--stm-current-bg` (success 8 %), `--stm-attention-bg` and `--stm-failed-bg`, with a border mixed 30 % from `--stm-now-color`. Point each tone at the status surface token and its border (`--surface-running` or `--surface-success`, `--surface-attention`, `--surface-destructive`). The grey `--paused` and `--ended` rule (850, `--stm-hairline` and `--stm-final-bg`) is not a status tint; it is Surface fills'. Only Radii claims a line of it today (the radius)." }
   ]
 }
 ```
@@ -294,7 +324,7 @@ No `--surface-warning`. `StatusTone` `warning` is needs-you amber, which already
 
 _Generated by `node scripts/design-system-inventory.mjs` from the block above. Do not edit by hand; rerun it after a change._
 
-**28 matching lines in 13 files** (app 9 · plugins 4 · standalone plugins 15), plus 7 listed by hand.
+**28 matching lines in 13 files** (app 9 · plugins 4 · standalone plugins 15), plus 8 listed by hand.
 
 ### `tw-status-tints` — 12 lines in 9 files
 
@@ -335,6 +365,7 @@ A status colour mixed by hand into a surface, in plugin CSS or an arbitrary Tail
 | [packages/shared-ui/src/components/ui/resource/detail-controls.tsx](../../../packages/shared-ui/src/components/ui/resource/detail-controls.tsx) | `copied state (101)` | `border-success/30 bg-success/10`. The success pair. |
 | [apps/app/src/components/ui/theme.stories.tsx](../../../apps/app/src/components/ui/theme.stories.tsx) | `STATUS_SETS (672)` | Catalog tints `bg-destructive/8`, `bg-success/8`. Point them at the tokens. |
 | [apps/app/src/app.css](../../../apps/app/src/app.css) | `[data-needs-you-layout="attached"] (1342)` | `border: 1px solid color-mix(in oklab, var(--attention) 30%, transparent)`. `var(--surface-attention-border)`. |
+| [standalone-plugins/state-machines/src/styles/inspector.css](../../../standalone-plugins/state-machines/src/styles/inspector.css) | `.stm-now and its --attention and --failed modifiers`, lines 831, 842, 846 | The Now panel (`LiveInspector.tsx:135`), tinted per tone through the plugin's `--stm-current-bg` (success 8 %), `--stm-attention-bg` and `--stm-failed-bg`, with a border mixed 30 % from `--stm-now-color`. Point each tone at the status surface token and its border (`--surface-running` or `--surface-success`, `--surface-attention`, `--surface-destructive`). The grey `--paused` and `--ended` rule (850, `--stm-hairline` and `--stm-final-bg`) is not a status tint; it is Surface fills'. Only Radii claims a line of it today (the radius). |
 
 <!-- inventory:end -->
 

@@ -17,7 +17,8 @@ Neighbouring families:
 | Site | Family |
 | --- | --- |
 | A bar or percentage for one task (`role="progressbar"`) | [`progress-bars`](progress-bars.md) |
-| Phases of a running agent or workflow (Glance `PhaseLane`, `WorkflowPhaseStrip`) | Not here; see [Leave alone](#leave-alone). [`progress-bars`](progress-bars.md) also leaves them. |
+| Phases of a running agent or workflow (Glance `PhaseLane` and `GlancePhaseMeter`, `WorkflowPhaseStrip`) | Owned here and left alone; see [Leave alone](#leave-alone). [`progress-bars`](progress-bars.md) also leaves them. |
+| Numbered instruction markers in plugin CSS, and segmented progress inside a chip (Workdesk's `.wd-ladder`) | Owned here and left alone; see [Leave alone](#leave-alone). |
 | Coloured status dots drawn by hand | [`status-marks`](status-marks.md). It excludes `lifecycle-track.tsx` and sends it here. |
 | The step strip of an agent question | Already `QuestionStepper` in [Question form](../components/question-form.md). |
 
@@ -178,13 +179,14 @@ Then delete `lifecycle-track.tsx`. `currentIndex` of 7 still shows every step co
 
 | Site | Why |
 | --- | --- |
-| `apps/app/src/components/onboarding/OnboardingViews.tsx:157` | Onboarding steps are buttons that jump back to a done step, with brand motion. The Steps page says markers take no clicks. |
+| `apps/app/src/components/onboarding/OnboardingViews.tsx:153` (rule `onboarding-step-buttons`) | Onboarding steps are buttons that jump back to a done step, with brand motion (`data-motion`, `--step-stagger`). The Steps page says markers take no clicks. |
 | `standalone-plugins/state-machines/src/ui/outline/Outline.tsx:216`, `standalone-plugins/state-machines/src/ui/graph/Canvas.tsx:1445` | `aria-current="step"` marks a machine's current state in a tree and a graph, not a flow someone moves through. |
-| `standalone-plugins/glance/components/shared.tsx:110` `PhaseLane`, `standalone-plugins/glance/components/card.tsx:762` | Phases of a running agent, coloured by run status, as one `role="img"`. The Steps page sends running work to Workflow progress and says the indicator has no tones. |
+| `standalone-plugins/glance/components/shared.tsx:116` `PhaseLane` (used in `page.tsx:259`), `shared.tsx:273` `GlancePhaseMeter` (used in `card.tsx:775`, beside the "Step N of 4" text at `:762`) | Phases of a running agent, coloured by run status, as one `role="img"`. The Steps page sends running work to Workflow progress and says the indicator has no tones. |
 | `standalone-plugins/project-actions/bar-view.tsx:38` | "Step N of M" text in a running action's status line. |
 | `apps/app/src/components/machines/ServerMoveOverlayView.tsx:359` `ServerMoveStepList` | Steps of a running server move with failed, skipped and stopped states and an icon per status. Running work with status belongs to [Workflow progress](../components/workflow-progress.md), not to the indicator. |
 | `standalone-plugins/chat-topics/components/peek.tsx:48` `PeekProgress` | A `role="progressbar"` drawn as segments; [`progress-bars`](progress-bars.md) leaves it. |
-| `standalone-plugins/state-machines/src/ui/screens/MachineHub.tsx:99` (`.stm-steps`), `standalone-plugins/sentry/src/ui/project-setup.tsx:423` (`.sentry-setup-step`), `standalone-plugins/inline-ui/steps.css` | Numbered instructions or a chat block of ordered steps, not a position in a flow. |
+| `standalone-plugins/state-machines/src/ui/screens/MachineHub.tsx:99` (`.stm-steps`, discs drawn at `src/styles/chrome.css:708`), `standalone-plugins/sentry/src/ui/project-setup.tsx:423`, `:470` (`.sentry-setup-step`, rings drawn at `src/ui/style.css:693`), `standalone-plugins/inline-ui/steps.css` | Numbered instructions or a chat block of ordered steps, not a position in a flow. |
+| `standalone-plugins/workdesk/views.tsx:277` `Outcome` (`.wd-ladder`, `app.css:481`) | Four tiny pips inside the outcome chip for identified → implemented → verified → shipped, hidden from screen readers; the chip's word names the step. A mark inside a chip, and `StepIndicator` has no chip-sized form. |
 
 ## Check your work
 
@@ -198,12 +200,48 @@ Then delete `lifecycle-track.tsx`. `currentIndex` of 7 still shows every step co
 ## Inventory
 
 ```inventory
-{ "rules": [
-  { "id": "aria-current-step", "pattern": "aria-current=\\{[^}]*\"step\"", "paths": ["apps/app/src", "packages", "plugins", "standalone-plugins"], "exclude": ["packages/shared-ui/src/components/ui", "packages/plugin-registry", "apps/app/src/components/onboarding/OnboardingViews.tsx", "standalone-plugins/state-machines/src/ui/outline/Outline.tsx", "standalone-plugins/state-machines/src/ui/graph/Canvas.tsx"], "fileTypes": ["tsx"], "note": "A hand-drawn step track. Onboarding and the State Machines tree and graph are left alone." },
-  { "id": "step-n-of-m-label", "pattern": "aria-label=\\{`Step \\$\\{\\w+\\} of ", "paths": ["apps/app/src", "packages", "plugins", "standalone-plugins"], "exclude": ["packages/shared-ui/src/components/ui", "packages/plugin-registry"], "fileTypes": ["tsx"], "note": "A step position named only in an aria-label." },
-  { "id": "numbered-step-chips", "pattern": "const reached = \\w*[Ss]tep >= item\\.step", "paths": ["apps/app/src", "plugins", "standalone-plugins"], "fileTypes": ["tsx"], "note": "Numbered chips that mark reached and current steps by hand (Team Chat Slack import)." }
-],
-  "sites": [] }
+{
+  "rules": [
+    {
+      "id": "aria-current-step",
+      "pattern": "aria-current=\\{[^}]*\"step\"",
+      "paths": ["apps/app/src", "packages", "plugins", "standalone-plugins"],
+      "exclude": ["packages/shared-ui/src/components/ui", "packages/plugin-registry", "apps/app/src/components/onboarding/OnboardingViews.tsx", "standalone-plugins/state-machines/src/ui/outline/Outline.tsx", "standalone-plugins/state-machines/src/ui/graph/Canvas.tsx"],
+      "fileTypes": ["tsx"],
+      "note": "A hand-drawn step track. Onboarding and the State Machines tree and graph are left alone."
+    },
+    {
+      "id": "step-n-of-m-label",
+      "pattern": "aria-label=\\{`Step \\$\\{\\w+\\} of ",
+      "paths": ["apps/app/src", "packages", "plugins", "standalone-plugins"],
+      "exclude": ["packages/shared-ui/src/components/ui", "packages/plugin-registry"],
+      "fileTypes": ["tsx"],
+      "note": "A step position named only in an aria-label."
+    },
+    {
+      "id": "numbered-step-chips",
+      "pattern": "const reached = \\w*[Ss]tep >= item\\.step",
+      "paths": ["apps/app/src", "plugins", "standalone-plugins"],
+      "fileTypes": ["tsx"],
+      "note": "Numbered chips that mark reached and current steps by hand (Team Chat Slack import)."
+    },
+    {
+      "id": "onboarding-step-buttons",
+      "tag": "button",
+      "pattern": "^(?=.*aria-current=\\{[^}]*\"step\")(?=.*group/step)",
+      "paths": ["apps/app/src/components/onboarding/OnboardingViews.tsx"],
+      "leave": true,
+      "note": "Onboarding's step markers are buttons (`aria-current=\"step\"`, `group/step`) that jump back to a done step, with brand motion (`data-motion`, `--step-stagger`). `StepIndicator` markers take no clicks."
+    }
+  ],
+  "sites": [
+    { "file": "standalone-plugins/glance/components/shared.tsx", "symbol": "PhaseLane", "lines": [116], "leave": true, "note": "Four phase bars of a running agent, coloured by run status, as one `role=\"img\"`. Running work is Workflow progress's, and `StepIndicator` has no tones; progress-bars leaves it too." },
+    { "file": "standalone-plugins/glance/components/shared.tsx", "symbol": "GlancePhaseMeter", "lines": [273], "leave": true, "note": "The same phases of running work as four segments with a sweep, one `role=\"img\"` (used at `card.tsx:775`). Left for the same reason as `PhaseLane`." },
+    { "file": "standalone-plugins/sentry/src/ui/style.css", "symbol": ".sentry-setup-step > span", "lines": [693], "leave": true, "note": "24 px numbered rings beside setup instructions (`project-setup.tsx:423`, `:470`): numbered instructions, not a position in a flow." },
+    { "file": "standalone-plugins/state-machines/src/styles/chrome.css", "symbol": ".stm-steps > li::before", "lines": [708], "leave": true, "note": "22 px numbered discs on an ordered list of instructions (`MachineHub.tsx:99`): numbered instructions, not a position in a flow." },
+    { "file": "standalone-plugins/workdesk/app.css", "symbol": ".wd-ladder", "lines": [481], "leave": true, "note": "Four 4×3 px pips inside the outcome chip (identified → implemented → verified → shipped, `views.tsx:277`, `aria-hidden`). A mark inside a chip whose word names the step; `StepIndicator` has no chip-sized form." }
+  ]
+}
 ```
 
 <!-- inventory:start -->
@@ -235,6 +273,28 @@ Numbered chips that mark reached and current steps by hand (Team Chat Slack impo
 | File | Lines |
 | --- | --- |
 | [plugins/team-chat/app/SlackImportView.tsx](../../../plugins/team-chat/app/SlackImportView.tsx) | 982 |
+
+## Left alone on purpose
+
+1 more sites match this family but stay as they are, for the reason in each rule, plus 5 listed by hand. They are listed so that every raw element in the [census](README.md#census) has an owner.
+
+### `onboarding-step-buttons` — 1 elements in 1 files
+
+Onboarding's step markers are buttons (`aria-current="step"`, `group/step`) that jump back to a done step, with brand motion (`data-motion`, `--step-stagger`). `StepIndicator` markers take no clicks.
+
+| File | Lines |
+| --- | --- |
+| [apps/app/src/components/onboarding/OnboardingViews.tsx](../../../apps/app/src/components/onboarding/OnboardingViews.tsx) | 153 |
+
+### Left alone, listed by hand
+
+| File | Where | Change |
+| --- | --- | --- |
+| [standalone-plugins/glance/components/shared.tsx](../../../standalone-plugins/glance/components/shared.tsx) | `PhaseLane`, lines 116 | Four phase bars of a running agent, coloured by run status, as one `role="img"`. Running work is Workflow progress's, and `StepIndicator` has no tones; progress-bars leaves it too. |
+| [standalone-plugins/glance/components/shared.tsx](../../../standalone-plugins/glance/components/shared.tsx) | `GlancePhaseMeter`, lines 273 | The same phases of running work as four segments with a sweep, one `role="img"` (used at `card.tsx:775`). Left for the same reason as `PhaseLane`. |
+| [standalone-plugins/sentry/src/ui/style.css](../../../standalone-plugins/sentry/src/ui/style.css) | `.sentry-setup-step > span`, lines 693 | 24 px numbered rings beside setup instructions (`project-setup.tsx:423`, `:470`): numbered instructions, not a position in a flow. |
+| [standalone-plugins/state-machines/src/styles/chrome.css](../../../standalone-plugins/state-machines/src/styles/chrome.css) | `.stm-steps > li::before`, lines 708 | 22 px numbered discs on an ordered list of instructions (`MachineHub.tsx:99`): numbered instructions, not a position in a flow. |
+| [standalone-plugins/workdesk/app.css](../../../standalone-plugins/workdesk/app.css) | `.wd-ladder`, lines 481 | Four 4×3 px pips inside the outcome chip (identified → implemented → verified → shipped, `views.tsx:277`, `aria-hidden`). A mark inside a chip whose word names the step; `StepIndicator` has no chip-sized form. |
 
 <!-- inventory:end -->
 

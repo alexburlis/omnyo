@@ -207,18 +207,41 @@ Delete the error classes only. The four sites already set `aria-invalid`, and `I
 
 ## Inventory
 
-Raw fields are written over several lines, with `<input` alone on the first line and `type` on another. A line search cannot tell a text field from a checkbox on the `<input` line, so the rules are narrow: the first finds every raw input in files whose raw inputs are all text fields; the second finds the `type` line of typed text fields in files that also hold checkboxes, radios or search fields. Untyped text fields in those mixed files are listed by hand. Both rules search only the `paths` they list, so a raw text field in any other file is not counted: when you find one, add its file to the matching rule's `paths`.
+Raw fields are written over several lines, with `<input` alone on the first line and `type` on another. The three `tag` rules read the whole opening tag, so they can tell a text field from a checkbox; each finds one kind of field wherever it is: a local class string (variant A), State Machines' `stm-input` (variant C) and Skill Discovery's bare `name` fields under `.sd-form` (variant D). The two line rules cover the rest: the first finds every raw input in files whose raw inputs are all text fields; the second finds the `type` line of typed text fields in files that also hold checkboxes, radios or search fields. Untyped text fields in those mixed files are listed by hand with the line of each `<input`. The line rules search only the `paths` they list, so a raw text field in any other file is not counted: when you find one, add its file to the matching rule's `paths`. The fields that stay as they are (see Leave alone) are listed by hand with `leave`, so the [census](README.md#census) knows they have an owner.
 
 ```inventory
 {
   "rules": [
+    {
+      "id": "local-class-string-input",
+      "tag": "input",
+      "pattern": "className=\\{(?:field|input|control)\\}",
+      "unless": "\\btype=\"(?:checkbox|radio|file|hidden|range|color|search)\"",
+      "exclude": ["packages/shared-ui/src/components/ui", "packages/plugin-registry"],
+      "note": "Variant A: a raw input drawn by the file's `field`, `input` or `control` string (`DiffReview.tsx`, Automations `bot-editor.tsx`, `src/bot-event-rule.tsx`, `src/bot-upkeep-view.tsx`, `src/luna-brief.tsx`, Team Chat `BotPanel.tsx`, Workspace GitHub `investigation-entry.tsx`). Move each to `Input`. The uncontrolled ones (`bot-event-rule.tsx` `target` and `file`, `investigation-entry.tsx` `file` and `command`) keep `name`, `defaultValue`, `ref` and `aria-describedby`; Automations' handle field keeps its `@` prefix span. Delete the string when the file's last raw `select` and `textarea` have moved too."
+    },
+    {
+      "id": "stm-input-field",
+      "tag": "input",
+      "pattern": "className=[{\"`]+stm-input(?![\\w-])",
+      "unless": "stm-title-input|stm-log-search",
+      "paths": ["standalone-plugins/state-machines"],
+      "note": "Variant C: a State Machines field on `.stm-input` (`ContextEditor.tsx`, `GuardBuilder.tsx`, `StateInspector.tsx`, `inspector/fields.tsx`, `StartInstanceDialog.tsx`, `NewMachine.tsx`). `Input`, keeping `font-mono`; `stm-input--invalid` becomes `aria-invalid`, `stm-input--short` (`fields.tsx` `DurationField`) a width class, and `StartInstanceDialog`'s computed `type` (number or text) passes through. The title rename (`DraftEditor.tsx`, Inline renames) and the log search (`InstanceLog.tsx`, Search fields) are skipped."
+    },
+    {
+      "id": "sd-form-bare-input",
+      "tag": "input",
+      "pattern": "^<input name=\"",
+      "unless": "\\btype=",
+      "paths": ["standalone-plugins/skill-discovery"],
+      "note": "Variant D: an untyped field with no class under `.sd-form input:not([type=\"checkbox\"])` (`library-page.tsx` `OperationEditor`: titles and the project-relative path; `pack-explorer.tsx` `PackExportForm`: publisher, pack ID, version, license). These forms are uncontrolled: `Input` keeps `name`, `defaultValue`, `required`, `pattern` and `maxLength`, and `FormData` reads the same values. Narrow `.sd-form input` when the last one has moved."
+    },
     {
       "id": "raw-text-input",
       "pattern": "<input\\b",
       "fileTypes": ["tsx"],
       "paths": [
         "apps/app/src/components/onboarding/OnboardingViews.tsx",
-        "plugins/automations/src/bot-upkeep-view.tsx",
         "plugins/storage-retention/managed-panel.tsx",
         "plugins/tasks/views/detail/rail.tsx",
         "plugins/team-chat/app/ChannelTimeline.tsx",
@@ -228,8 +251,7 @@ Raw fields are written over several lines, with `<input` alone on the first line
         "standalone-plugins/chat-topics/components/tag-settings.tsx",
         "standalone-plugins/sentry/src/ui/policy-control.tsx",
         "standalone-plugins/sentry/src/ui/project-setup.tsx",
-        "standalone-plugins/sentry/src/ui/route-editor.tsx",
-        "standalone-plugins/state-machines/src/ui/inspector/GuardBuilder.tsx"
+        "standalone-plugins/sentry/src/ui/route-editor.tsx"
       ],
       "note": "Every raw `<input` line in files whose raw inputs are all one-line text fields. Move each to `Input`. A checkbox, radio or search input added to one of these files would be counted here by mistake; move the file's path to the second rule if that happens."
     },
@@ -238,15 +260,9 @@ Raw fields are written over several lines, with `<input` alone on the first line
       "pattern": "^\\s*type=\"(?:text|number|date|datetime-local|time|url|email|password|tel)\"\\s*$|<input\\b[^>]*\\btype=\"(?:text|number|date|datetime-local|time|url|email|password|tel)\"",
       "fileTypes": ["tsx"],
       "paths": [
-        "apps/app/src/components/git-diff/DiffReview.tsx",
-        "plugins/automations/src/bot-event-rule.tsx",
-        "plugins/automations/src/luna-brief.tsx",
         "plugins/tasks/views/manage/new-task-dialog.tsx",
-        "plugins/team-chat/app/BotPanel.tsx",
         "standalone-plugins/canvas/components/node-inspector.tsx",
         "standalone-plugins/sentry/src/ui/view.tsx",
-        "standalone-plugins/state-machines/src/ui/editor/ContextEditor.tsx",
-        "standalone-plugins/state-machines/src/ui/screens/NewMachine.tsx",
         "standalone-plugins/workdesk/views.tsx"
       ],
       "note": "The `type` line of a raw typed text field (number, date, datetime-local, url, text) in a file that also holds other raw inputs. These files use no `Input` with a `type` line of its own."
@@ -260,21 +276,13 @@ Raw fields are written over several lines, with `<input` alone on the first line
     }
   ],
   "sites": [
-    { "file": "plugins/automations/bot-editor.tsx", "symbol": "BotEditor", "note": "3 untyped raw inputs with the `field` string (name, handle, local value). The file's checkboxes are in Checkboxes." },
-    { "file": "plugins/automations/src/bot-event-rule.tsx", "symbol": "Advanced", "note": "2 untyped raw inputs with the `input` string (`target`, `file`), in an uncontrolled form: keep `name` and `defaultValue`." },
-    { "file": "plugins/automations/src/luna-brief.tsx", "symbol": "Coverage", "note": "1 untyped raw input (`detail.id`) with the `field` string." },
-    { "file": "plugins/team-chat/app/BotPanel.tsx", "symbol": "Conversation", "note": "1 untyped raw input (purpose) with the `field` string." },
-    { "file": "standalone-plugins/canvas/components/node-inspector.tsx", "symbol": "NodeInspector", "note": "4 untyped raw inputs in `.cnv-field` labels (title, link, two `list` bindings)." },
-    { "file": "standalone-plugins/canvas/components/project.tsx", "symbol": "ProjectDrawer form", "note": "1 `.cnv-input` title field in the Rename view / Rename section form. The form fits `RenameDialog` (see Rename dialog); the field moves either way." },
-    { "file": "standalone-plugins/skill-discovery/library-page.tsx", "symbol": "OperationEditor", "note": "6 untyped raw inputs in `.sd-form` (title, path), uncontrolled with `name` and `defaultValue`." },
-    { "file": "standalone-plugins/skill-discovery/pack-explorer.tsx", "symbol": "PackExportForm", "note": "4 untyped raw inputs in `.sd-form` (publisher, slug, version, license) with `pattern`." },
-    { "file": "standalone-plugins/state-machines/src/ui/editor/ContextEditor.tsx", "symbol": "ContextEditor", "note": "2 untyped `.stm-input` fields (name, initial value)." },
-    { "file": "standalone-plugins/state-machines/src/ui/inspector/StateInspector.tsx", "symbol": "OutcomesEditor, WaitSection, ManualSection and the argument text field", "note": "4 untyped `.stm-input` fields." },
-    { "file": "standalone-plugins/state-machines/src/ui/inspector/fields.tsx", "symbol": "CommitInput, DurationField", "note": "2 untyped `.stm-input` fields with `aria-invalid`; `stm-input--short` becomes a width class." },
-    { "file": "standalone-plugins/state-machines/src/ui/instance/StartInstanceDialog.tsx", "symbol": "StartInstanceDialog", "note": "1 raw input whose `type` is computed (number or text)." },
-    { "file": "standalone-plugins/state-machines/src/ui/screens/NewMachine.tsx", "symbol": "NewMachine", "note": "2 untyped `.stm-input` fields (name, description)." },
-    { "file": "standalone-plugins/workspace-github/components/investigation-entry.tsx", "symbol": "InvestigationEntry", "note": "2 untyped raw inputs with the `field` string (`file`, `command`)." },
-    { "file": "standalone-plugins/workspace-github/components/workbench.tsx", "symbol": "RailViews", "note": "1 raw input for a new saved view's name, `h-7 … bg-surface-recessed … focus-visible:ring-1`." }
+    { "file": "standalone-plugins/canvas/components/node-inspector.tsx", "symbol": "NodeInspector", "lines": [410, 459, 531, 539], "note": "4 untyped raw inputs in `.cnv-field` labels (title, link or file path, and the two `list` bindings, which keep `list` and their `<datalist>`). The file's number fields are counted by `raw-typed-text-input`." },
+    { "file": "standalone-plugins/canvas/components/project.tsx", "symbol": "ProjectDrawer form", "lines": [3411], "note": "1 `.cnv-input` title field in the Rename view / Rename section form. The form fits `RenameDialog` (see Rename dialog); the field moves either way." },
+    { "file": "standalone-plugins/workspace-github/components/workbench.tsx", "symbol": "RailViews", "lines": [245], "note": "1 raw input for a new saved view's name, `h-7 … bg-surface-recessed … focus-visible:ring-1`. `Input` with `aria-label=\"Saved view name\"`; keep `autoFocus`, `onKeyDown` and `onBlur`." },
+    { "file": "plugins/tasks/views/detail/sections.tsx", "symbol": "new sub-task title", "leave": true, "lines": [137], "note": "Leave: a borderless title field (`bg-transparent … outline-none`) that fills the 36 px sub-task row it sits in. `Input` has no borderless look, and restyling it with `border-0 bg-transparent` is not allowed (Open questions)." },
+    { "file": "plugins/tasks/views/manage/new-task-dialog.tsx", "symbol": "task title", "leave": true, "lines": [512], "note": "Leave: the dialog's borderless `text-base font-semibold` title field, framed by the dialog itself. Same reason as the sub-task title." },
+    { "file": "standalone-plugins/canvas/components/project-chat.tsx", "symbol": "canvas chat line", "leave": true, "lines": [880], "note": "Leave: a one-line chat line (`.cnv-project-chat-line`) that hands off to `experimental_NewThreadComposer` on focus. It writes to an Omnyo chat, so it follows the Chat toolbar pattern, not this family." },
+    { "file": "plugins/plugin-api-docs/src/wireframes.tsx", "symbol": "command palette search band, responsive drawer Draft note", "leave": true, "lines": [962, 1087], "note": "Leave: drawings of the UI in the plugin API guide (a read-only `>release` palette band, a demo drawer field), not forms anyone fills in." }
   ]
 }
 ```
@@ -283,16 +291,51 @@ Raw fields are written over several lines, with `<input` alone on the first line
 
 _Generated by `node scripts/design-system-inventory.mjs` from the block above. Do not edit by hand; rerun it after a change._
 
-**62 matching lines in 27 files** (app 4 · plugins 13 · standalone plugins 45), plus 15 listed by hand.
+**92 matching lines in 34 files** (app 4 · plugins 20 · standalone plugins 68), plus 3 listed by hand.
 
-### `raw-text-input` — 36 lines in 13 files
+### `local-class-string-input` — 17 elements in 7 files
+
+Variant A: a raw input drawn by the file's `field`, `input` or `control` string (`DiffReview.tsx`, Automations `bot-editor.tsx`, `src/bot-event-rule.tsx`, `src/bot-upkeep-view.tsx`, `src/luna-brief.tsx`, Team Chat `BotPanel.tsx`, Workspace GitHub `investigation-entry.tsx`). Move each to `Input`. The uncontrolled ones (`bot-event-rule.tsx` `target` and `file`, `investigation-entry.tsx` `file` and `command`) keep `name`, `defaultValue`, `ref` and `aria-describedby`; Automations' handle field keeps its `@` prefix span. Delete the string when the file's last raw `select` and `textarea` have moved too.
+
+| File | Lines |
+| --- | --- |
+| [apps/app/src/components/git-diff/DiffReview.tsx](../../../apps/app/src/components/git-diff/DiffReview.tsx) | 778, 789 |
+| [plugins/automations/bot-editor.tsx](../../../plugins/automations/bot-editor.tsx) | 526, 542, 810 |
+| [plugins/automations/src/bot-event-rule.tsx](../../../plugins/automations/src/bot-event-rule.tsx) | 650, 700, 720 |
+| [plugins/automations/src/bot-upkeep-view.tsx](../../../plugins/automations/src/bot-upkeep-view.tsx) | 156, 168 |
+| [plugins/automations/src/luna-brief.tsx](../../../plugins/automations/src/luna-brief.tsx) | 233, 247 |
+| [plugins/team-chat/app/BotPanel.tsx](../../../plugins/team-chat/app/BotPanel.tsx) | 630, 1063, 1147 |
+| [standalone-plugins/workspace-github/components/investigation-entry.tsx](../../../standalone-plugins/workspace-github/components/investigation-entry.tsx) | 222, 226 |
+
+### `stm-input-field` — 20 elements in 6 files
+
+Variant C: a State Machines field on `.stm-input` (`ContextEditor.tsx`, `GuardBuilder.tsx`, `StateInspector.tsx`, `inspector/fields.tsx`, `StartInstanceDialog.tsx`, `NewMachine.tsx`). `Input`, keeping `font-mono`; `stm-input--invalid` becomes `aria-invalid`, `stm-input--short` (`fields.tsx` `DurationField`) a width class, and `StartInstanceDialog`'s computed `type` (number or text) passes through. The title rename (`DraftEditor.tsx`, Inline renames) and the log search (`InstanceLog.tsx`, Search fields) are skipped.
+
+| File | Lines |
+| --- | --- |
+| [standalone-plugins/state-machines/src/ui/editor/ContextEditor.tsx](../../../standalone-plugins/state-machines/src/ui/editor/ContextEditor.tsx) | 100, 130, 300, 326 |
+| [standalone-plugins/state-machines/src/ui/inspector/fields.tsx](../../../standalone-plugins/state-machines/src/ui/inspector/fields.tsx) | 75, 262 |
+| [standalone-plugins/state-machines/src/ui/inspector/GuardBuilder.tsx](../../../standalone-plugins/state-machines/src/ui/inspector/GuardBuilder.tsx) | 374, 403, 540 |
+| [standalone-plugins/state-machines/src/ui/inspector/StateInspector.tsx](../../../standalone-plugins/state-machines/src/ui/inspector/StateInspector.tsx) | 902, 1119, 1336, 1479 |
+| [standalone-plugins/state-machines/src/ui/instance/StartInstanceDialog.tsx](../../../standalone-plugins/state-machines/src/ui/instance/StartInstanceDialog.tsx) | 243 |
+| [standalone-plugins/state-machines/src/ui/screens/NewMachine.tsx](../../../standalone-plugins/state-machines/src/ui/screens/NewMachine.tsx) | 181, 389, 456, 565, 891, 901 |
+
+### `sd-form-bare-input` — 10 elements in 2 files
+
+Variant D: an untyped field with no class under `.sd-form input:not([type="checkbox"])` (`library-page.tsx` `OperationEditor`: titles and the project-relative path; `pack-explorer.tsx` `PackExportForm`: publisher, pack ID, version, license). These forms are uncontrolled: `Input` keeps `name`, `defaultValue`, `required`, `pattern` and `maxLength`, and `FormData` reads the same values. Narrow `.sd-form input` when the last one has moved.
+
+| File | Lines |
+| --- | --- |
+| [standalone-plugins/skill-discovery/library-page.tsx](../../../standalone-plugins/skill-discovery/library-page.tsx) | 548, 570, 577, 601, 611, 638 |
+| [standalone-plugins/skill-discovery/pack-explorer.tsx](../../../standalone-plugins/skill-discovery/pack-explorer.tsx) | 1092, 1096, 1106, 1110 |
+
+### `raw-text-input` — 31 lines in 11 files
 
 Every raw `<input` line in files whose raw inputs are all one-line text fields. Move each to `Input`. A checkbox, radio or search input added to one of these files would be counted here by mistake; move the file's path to the second rule if that happens.
 
 | File | Lines |
 | --- | --- |
 | [apps/app/src/components/onboarding/OnboardingViews.tsx](../../../apps/app/src/components/onboarding/OnboardingViews.tsx) | 769 |
-| [plugins/automations/src/bot-upkeep-view.tsx](../../../plugins/automations/src/bot-upkeep-view.tsx) | 156, 168 |
 | [plugins/storage-retention/managed-panel.tsx](../../../plugins/storage-retention/managed-panel.tsx) | 457 |
 | [plugins/tasks/views/detail/rail.tsx](../../../plugins/tasks/views/detail/rail.tsx) | 216 |
 | [plugins/team-chat/app/ChannelTimeline.tsx](../../../plugins/team-chat/app/ChannelTimeline.tsx) | 1002 |
@@ -303,23 +346,16 @@ Every raw `<input` line in files whose raw inputs are all one-line text fields. 
 | [standalone-plugins/sentry/src/ui/policy-control.tsx](../../../standalone-plugins/sentry/src/ui/policy-control.tsx) | 62 |
 | [standalone-plugins/sentry/src/ui/project-setup.tsx](../../../standalone-plugins/sentry/src/ui/project-setup.tsx) | 429, 494, 521, 531, 542 |
 | [standalone-plugins/sentry/src/ui/route-editor.tsx](../../../standalone-plugins/sentry/src/ui/route-editor.tsx) | 121, 125, 129, 133, 142, 172, 181, 192, 200, 208, 212, 217 |
-| [standalone-plugins/state-machines/src/ui/inspector/GuardBuilder.tsx](../../../standalone-plugins/state-machines/src/ui/inspector/GuardBuilder.tsx) | 374, 403, 540 |
 
-### `raw-typed-text-input` — 22 lines in 10 files
+### `raw-typed-text-input` — 10 lines in 4 files
 
 The `type` line of a raw typed text field (number, date, datetime-local, url, text) in a file that also holds other raw inputs. These files use no `Input` with a `type` line of its own.
 
 | File | Lines |
 | --- | --- |
-| [apps/app/src/components/git-diff/DiffReview.tsx](../../../apps/app/src/components/git-diff/DiffReview.tsx) | 779, 790 |
-| [plugins/automations/src/bot-event-rule.tsx](../../../plugins/automations/src/bot-event-rule.tsx) | 701 |
-| [plugins/automations/src/luna-brief.tsx](../../../plugins/automations/src/luna-brief.tsx) | 248 |
 | [plugins/tasks/views/manage/new-task-dialog.tsx](../../../plugins/tasks/views/manage/new-task-dialog.tsx) | 696 |
-| [plugins/team-chat/app/BotPanel.tsx](../../../plugins/team-chat/app/BotPanel.tsx) | 632, 1064 |
 | [standalone-plugins/canvas/components/node-inspector.tsx](../../../standalone-plugins/canvas/components/node-inspector.tsx) | 446, 959, 973, 984, 997 |
 | [standalone-plugins/sentry/src/ui/view.tsx](../../../standalone-plugins/sentry/src/ui/view.tsx) | 1100 |
-| [standalone-plugins/state-machines/src/ui/editor/ContextEditor.tsx](../../../standalone-plugins/state-machines/src/ui/editor/ContextEditor.tsx) | 101, 131 |
-| [standalone-plugins/state-machines/src/ui/screens/NewMachine.tsx](../../../standalone-plugins/state-machines/src/ui/screens/NewMachine.tsx) | 182, 390, 457, 566 |
 | [standalone-plugins/workdesk/views.tsx](../../../standalone-plugins/workdesk/views.tsx) | 863, 1254, 1277 |
 
 ### `error-drawn-with-classes` — 4 lines in 4 files
@@ -337,21 +373,22 @@ An `Input` that already sets `aria-invalid` and also paints the error by hand. D
 
 | File | Where | Change |
 | --- | --- | --- |
-| [plugins/automations/bot-editor.tsx](../../../plugins/automations/bot-editor.tsx) | `BotEditor` | 3 untyped raw inputs with the `field` string (name, handle, local value). The file's checkboxes are in Checkboxes. |
-| [plugins/automations/src/bot-event-rule.tsx](../../../plugins/automations/src/bot-event-rule.tsx) | `Advanced` | 2 untyped raw inputs with the `input` string (`target`, `file`), in an uncontrolled form: keep `name` and `defaultValue`. |
-| [plugins/automations/src/luna-brief.tsx](../../../plugins/automations/src/luna-brief.tsx) | `Coverage` | 1 untyped raw input (`detail.id`) with the `field` string. |
-| [plugins/team-chat/app/BotPanel.tsx](../../../plugins/team-chat/app/BotPanel.tsx) | `Conversation` | 1 untyped raw input (purpose) with the `field` string. |
-| [standalone-plugins/canvas/components/node-inspector.tsx](../../../standalone-plugins/canvas/components/node-inspector.tsx) | `NodeInspector` | 4 untyped raw inputs in `.cnv-field` labels (title, link, two `list` bindings). |
-| [standalone-plugins/canvas/components/project.tsx](../../../standalone-plugins/canvas/components/project.tsx) | `ProjectDrawer form` | 1 `.cnv-input` title field in the Rename view / Rename section form. The form fits `RenameDialog` (see Rename dialog); the field moves either way. |
-| [standalone-plugins/skill-discovery/library-page.tsx](../../../standalone-plugins/skill-discovery/library-page.tsx) | `OperationEditor` | 6 untyped raw inputs in `.sd-form` (title, path), uncontrolled with `name` and `defaultValue`. |
-| [standalone-plugins/skill-discovery/pack-explorer.tsx](../../../standalone-plugins/skill-discovery/pack-explorer.tsx) | `PackExportForm` | 4 untyped raw inputs in `.sd-form` (publisher, slug, version, license) with `pattern`. |
-| [standalone-plugins/state-machines/src/ui/editor/ContextEditor.tsx](../../../standalone-plugins/state-machines/src/ui/editor/ContextEditor.tsx) | `ContextEditor` | 2 untyped `.stm-input` fields (name, initial value). |
-| [standalone-plugins/state-machines/src/ui/inspector/StateInspector.tsx](../../../standalone-plugins/state-machines/src/ui/inspector/StateInspector.tsx) | `OutcomesEditor, WaitSection, ManualSection and the argument text field` | 4 untyped `.stm-input` fields. |
-| [standalone-plugins/state-machines/src/ui/inspector/fields.tsx](../../../standalone-plugins/state-machines/src/ui/inspector/fields.tsx) | `CommitInput, DurationField` | 2 untyped `.stm-input` fields with `aria-invalid`; `stm-input--short` becomes a width class. |
-| [standalone-plugins/state-machines/src/ui/instance/StartInstanceDialog.tsx](../../../standalone-plugins/state-machines/src/ui/instance/StartInstanceDialog.tsx) | `StartInstanceDialog` | 1 raw input whose `type` is computed (number or text). |
-| [standalone-plugins/state-machines/src/ui/screens/NewMachine.tsx](../../../standalone-plugins/state-machines/src/ui/screens/NewMachine.tsx) | `NewMachine` | 2 untyped `.stm-input` fields (name, description). |
-| [standalone-plugins/workspace-github/components/investigation-entry.tsx](../../../standalone-plugins/workspace-github/components/investigation-entry.tsx) | `InvestigationEntry` | 2 untyped raw inputs with the `field` string (`file`, `command`). |
-| [standalone-plugins/workspace-github/components/workbench.tsx](../../../standalone-plugins/workspace-github/components/workbench.tsx) | `RailViews` | 1 raw input for a new saved view's name, `h-7 … bg-surface-recessed … focus-visible:ring-1`. |
+| [standalone-plugins/canvas/components/node-inspector.tsx](../../../standalone-plugins/canvas/components/node-inspector.tsx) | `NodeInspector`, lines 410, 459, 531, 539 | 4 untyped raw inputs in `.cnv-field` labels (title, link or file path, and the two `list` bindings, which keep `list` and their `<datalist>`). The file's number fields are counted by `raw-typed-text-input`. |
+| [standalone-plugins/canvas/components/project.tsx](../../../standalone-plugins/canvas/components/project.tsx) | `ProjectDrawer form`, lines 3411 | 1 `.cnv-input` title field in the Rename view / Rename section form. The form fits `RenameDialog` (see Rename dialog); the field moves either way. |
+| [standalone-plugins/workspace-github/components/workbench.tsx](../../../standalone-plugins/workspace-github/components/workbench.tsx) | `RailViews`, lines 245 | 1 raw input for a new saved view's name, `h-7 … bg-surface-recessed … focus-visible:ring-1`. `Input` with `aria-label="Saved view name"`; keep `autoFocus`, `onKeyDown` and `onBlur`. |
+
+## Left alone on purpose
+
+0 more sites match this family but stay as they are, for the reason in each rule, plus 4 listed by hand. They are listed so that every raw element in the [census](README.md#census) has an owner.
+
+### Left alone, listed by hand
+
+| File | Where | Change |
+| --- | --- | --- |
+| [plugins/tasks/views/detail/sections.tsx](../../../plugins/tasks/views/detail/sections.tsx) | `new sub-task title`, lines 137 | Leave: a borderless title field (`bg-transparent … outline-none`) that fills the 36 px sub-task row it sits in. `Input` has no borderless look, and restyling it with `border-0 bg-transparent` is not allowed (Open questions). |
+| [plugins/tasks/views/manage/new-task-dialog.tsx](../../../plugins/tasks/views/manage/new-task-dialog.tsx) | `task title`, lines 512 | Leave: the dialog's borderless `text-base font-semibold` title field, framed by the dialog itself. Same reason as the sub-task title. |
+| [standalone-plugins/canvas/components/project-chat.tsx](../../../standalone-plugins/canvas/components/project-chat.tsx) | `canvas chat line`, lines 880 | Leave: a one-line chat line (`.cnv-project-chat-line`) that hands off to `experimental_NewThreadComposer` on focus. It writes to an Omnyo chat, so it follows the Chat toolbar pattern, not this family. |
+| [plugins/plugin-api-docs/src/wireframes.tsx](../../../plugins/plugin-api-docs/src/wireframes.tsx) | `command palette search band, responsive drawer Draft note`, lines 962, 1087 | Leave: drawings of the UI in the plugin API guide (a read-only `>release` palette band, a demo drawer field), not forms anyone fills in. |
 
 <!-- inventory:end -->
 

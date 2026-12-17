@@ -12,7 +12,7 @@ There is no shared table to use. `packages/shared-ui/src/components/ui/table.tsx
 | Plugin CSS table | `standalone-plugins/stats/components/stats-overview.tsx:82` `<table data-testid="stats-breakdown" className="stats-data-table">` with `.stats-data-table { min-width: 1100px; font-size: 11px }` and a sticky 10 px header (`standalone-plugins/stats/app.css:766`) | The same in plugin CSS. Also `stats-speed.tsx:109` and Canvas's `.cnv-module-table` (`standalone-plugins/canvas/components/bound-module.tsx:60`, 12 px, `8px 6px` cells, end-aligned numbers, `editor.css:270`). |
 | Framed table | `apps/app/src/components/tools/PluginCapabilities.tsx:697` `table-fixed border-collapse` inside a bordered box, headers `px-4 py-2 font-medium` on `bg-surface-recessed/55` with a `border-l` between them | A table in a card with shaded headers. Also `plugin-detail-table.tsx:22`, a two-column `block` table whose rows become grids and stack below 28 rem. |
 | Data behind a chart | `standalone-plugins/stats/components/stats-chart.tsx:303` a bare `<table>` inside the "Chart data" fold | The readable version of a chart. |
-| List drawn as a table | `standalone-plugins/state-machines/src/ui/screens/MachineList.tsx:98` `<table className="stm-table">` whose first cell holds a `button.stm-row-link` that opens the machine, with a context menu per row | Each row is a thing you open, not a row of numbers. Also `Versions.tsx:74`. `.stm-table` (`src/styles/base.css:347`) draws 34 px headers, 56 px rows and a hover fill. |
+| List drawn as a table | `standalone-plugins/state-machines/src/ui/screens/MachineList.tsx:98` `<table className="stm-table">` whose first cell holds a `button.stm-row-link` (`:165`) that opens the machine, with a context menu per row | Each row is a thing you open, not a row of numbers. Also `Versions.tsx:74`, whose `button.stm-row-link.stm-row-link--inline` (`:132`) opens the version and holds the "Latest" `Chip`. `.stm-table` (`src/styles/base.css:347`) draws 34 px headers, 56 px rows and a hover fill; `.stm-row-link::after` (`:422`) stretches the button over the row. |
 
 ## Recipe
 
@@ -60,7 +60,7 @@ There is no shared table to use. `packages/shared-ui/src/components/ui/table.tsx
 
 | `.stm-table` | `ResourceRow` |
 | --- | --- |
-| The first cell's `button.stm-row-link` | `title` and `onOpen`, with `openLabel` |
+| The first cell's `button.stm-row-link` (`MachineList.tsx:165`, `Versions.tsx:132`) | `title` and `onOpen`, with `openLabel`. The "Latest" `Chip` inside the Versions button goes in `titleMeta`. Delete `.stm-row-link` and its `::after` (`base.css:401` to `:435`) with the tables. |
 | Status cell | `state` |
 | Short facts in other columns | `description`, `titleMeta` or `trailingMeta` |
 | Cells hidden on narrow screens (`stm-hide-compact`) | Drop them, or move them into `description` |
@@ -144,7 +144,7 @@ Render `Table` and its parts, then delete `.stats-data-table` (once its size is 
 | --- | --- |
 | `apps/app/src/components/ui/markdown-preview.tsx:1315` | Tables inside rendered Markdown, styled by the Markdown renderer. |
 | `apps/app/src/components/secondary-panel/FilePreview.tsx:1166` | The CSV preview: a document's own rows, in a scroller with its own cell styles. |
-| `standalone-plugins/inline-ui` (`chart.tsx:403`, `comparison.tsx:127`, `records.tsx:42`) | Agent-written content blocks inside chat messages, under the plugin's own `data-omnyo-inline-ui` CSS. They are content, not controls; only Inline UI's controls move ([migration README](README.md#when-a-package-cannot-import-shared-ui-yet)). |
+| `standalone-plugins/inline-ui` (`chart.tsx:403`, `comparison.tsx:127`, `records.tsx:42`) | Agent-written content blocks inside chat messages, under the plugin's own `data-omnyo-inline-ui` CSS. They are content, not controls; only Inline UI's controls move ([migration README](README.md#when-a-package-cannot-import-shared-ui-yet)). Rule `inline-ui-tables`. |
 | `apps/app/src/components/pickers/ModelPickerMatrix.tsx:331`, `apps/app/src/components/sidebar/RailToolsLauncher.tsx:365` | `role="grid"` widgets with arrow-key navigation, not data tables. |
 | `apps/app/.ladle/catalog/catalog-page.tsx:424`, `apps/web` | The catalog's own page and the marketing site, outside the product. |
 | The frame around a table (`PluginCapabilities.tsx:696`, `plugin-detail-table.tsx:21`, `plugins/storage-retention/app.tsx:2364`) | Counted under [Cards](cards.md). |
@@ -256,6 +256,21 @@ Add `component("Rows and lists", "table", "Data table", "Compare numbers across 
       "fileTypes": ["tsx"],
       "paths": ["standalone-plugins/state-machines"],
       "note": "A list of things to open, drawn as a table. Becomes ResourceListPanel with ResourceRow now."
+    },
+    {
+      "id": "table-row-open-buttons",
+      "tag": "button",
+      "pattern": "className=\"stm-row-link(?: stm-row-link--inline)?\"",
+      "paths": ["standalone-plugins/state-machines/src/ui/screens"],
+      "note": "The button in a list-table's first cell that opens the machine or version (its ::after covers the row). Becomes ResourceRow title and onOpen with openLabel, with the table."
+    },
+    {
+      "id": "inline-ui-tables",
+      "leave": true,
+      "tag": "table",
+      "pattern": "className=\"omnyo-inline-(?:status|chart|comparison)__table\"",
+      "paths": ["standalone-plugins/inline-ui"],
+      "note": "Leave: tables in agent-written Inline UI blocks inside chat messages, styled by the plugin's own data-omnyo-inline-ui CSS. Chat content, not controls."
     }
   ],
   "sites": [
@@ -272,7 +287,7 @@ Add `component("Rows and lists", "table", "Data table", "Compare numbers across 
 
 _Generated by `node scripts/design-system-inventory.mjs` from the block above. Do not edit by hand; rerun it after a change._
 
-**12 matching lines in 11 files** (app 2 · plugins 3 · standalone plugins 7), plus 1 listed by hand.
+**14 matching lines in 11 files** (app 2 · plugins 3 · standalone plugins 9), plus 1 listed by hand.
 
 ### `hand-made-data-tables` — 10 lines in 9 files
 
@@ -299,11 +314,34 @@ A list of things to open, drawn as a table. Becomes ResourceListPanel with Resou
 | [standalone-plugins/state-machines/src/ui/screens/MachineList.tsx](../../../standalone-plugins/state-machines/src/ui/screens/MachineList.tsx) | 98 |
 | [standalone-plugins/state-machines/src/ui/screens/Versions.tsx](../../../standalone-plugins/state-machines/src/ui/screens/Versions.tsx) | 74 |
 
+### `table-row-open-buttons` — 2 elements in 2 files
+
+The button in a list-table's first cell that opens the machine or version (its ::after covers the row). Becomes ResourceRow title and onOpen with openLabel, with the table.
+
+| File | Lines |
+| --- | --- |
+| [standalone-plugins/state-machines/src/ui/screens/MachineList.tsx](../../../standalone-plugins/state-machines/src/ui/screens/MachineList.tsx) | 165 |
+| [standalone-plugins/state-machines/src/ui/screens/Versions.tsx](../../../standalone-plugins/state-machines/src/ui/screens/Versions.tsx) | 132 |
+
 ### Listed by hand
 
 | File | Where | Change |
 | --- | --- | --- |
 | [packages/shared-ui/src/components/ui/table.tsx](../../../packages/shared-ui/src/components/ui/table.tsx) | `Table, TableHeader, TableBody, TableFooter, TableRow, TableHead, TableCell, TableCaption` | The owner. Restyle from the copies, add the new props, export it from package.json, replace its catalog exclusion with an entry and regenerate r/table.json. |
+
+## Left alone on purpose
+
+3 more sites match this family but stay as they are, for the reason in each rule. They are listed so that every raw element in the [census](README.md#census) has an owner.
+
+### `inline-ui-tables` — 3 elements in 3 files
+
+Leave: tables in agent-written Inline UI blocks inside chat messages, styled by the plugin's own data-omnyo-inline-ui CSS. Chat content, not controls.
+
+| File | Lines |
+| --- | --- |
+| [standalone-plugins/inline-ui/chart.tsx](../../../standalone-plugins/inline-ui/chart.tsx) | 403 |
+| [standalone-plugins/inline-ui/comparison.tsx](../../../standalone-plugins/inline-ui/comparison.tsx) | 127 |
+| [standalone-plugins/inline-ui/records.tsx](../../../standalone-plugins/inline-ui/records.tsx) | 42 |
 
 <!-- inventory:end -->
 

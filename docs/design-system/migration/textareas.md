@@ -137,8 +137,9 @@ Several text areas send their text to an agent: the private question in `plugins
 
 | Site | Why |
 | --- | --- |
-| `apps/app/src/components/promptbox/VoiceInputTextarea.tsx:80` | The composer's own text area, behind the voice input |
-| `plugins/team-chat/app/ChannelTimeline.tsx:502` | The in-place message editor: borderless inside the message card, Return saves and Esc cancels, like the composer |
+| `apps/app/src/components/promptbox/VoiceInputTextarea.tsx:80` | The composer's own text area, behind the voice input; its look comes from the caller's `className`. Listed by hand, left alone. |
+| `plugins/team-chat/app/ChannelTimeline.tsx:502` | The in-place message editor: borderless inside the message card, Return saves and Esc cancels, like the composer. Listed by hand, left alone. |
+| `plugins/tasks/views/activity/task-activity.tsx:525`, the comment box | A bordered frame with a `focus-within` ring around `TasksEditor`, a rich `contentEditable` editor, not a text area. [Cards](cards.md) sends the frame here; [Focus rings](focus-rings.md) counts its ring. Listed by hand, left alone. |
 | `packages/plugin-sdk/src/testing/app.tsx` | Test doubles of host components |
 | `plugins/agent-annotations/page-script.ts:502` | `document.createElement("textarea")` in a script injected into the browsed page, not React; it cannot import shared components. The rule reads `.tsx` only, so it is not counted. |
 | A `Textarea` restyled with `text-xs`, or made borderless inside a composer (`plugins/automations/detail-view.tsx:680`, `apps/app/src/components/sharing/ThreadCommentsPanel.tsx:408`) | Already the shared component. The text size is an open question on [Text area](../components/textarea.md), not a raw site. |
@@ -175,7 +176,11 @@ Several text areas send their text to an agent: the private question in `plugins
       "note": "Every raw `<textarea>` outside the composer, the Team Chat message editor and the SDK test doubles. Move each to `Textarea`."
     }
   ],
-  "sites": []
+  "sites": [
+    { "file": "apps/app/src/components/promptbox/VoiceInputTextarea.tsx", "symbol": "VoiceInputTextarea", "lines": [80], "leave": true, "note": "The composer's own text area behind the voice input. Its look comes from the caller's `className` (the prompt box), and it only adds room for the microphone controls." },
+    { "file": "plugins/team-chat/app/ChannelTimeline.tsx", "symbol": "message edit field", "lines": [502], "leave": true, "note": "The in-place message editor: borderless inside the message card, Return saves and Esc cancels, like the composer." },
+    { "file": "plugins/tasks/views/activity/task-activity.tsx", "symbol": "comment box frame", "lines": [525], "leave": true, "note": "A bordered frame with a `focus-within` ring around `TasksEditor`, a rich `contentEditable` editor, not a text area. `Textarea` cannot hold it; [Focus rings](focus-rings.md) counts the ring (variant F)." }
+  ]
 }
 ```
 
@@ -213,6 +218,18 @@ Every raw `<textarea>` outside the composer, the Team Chat message editor and th
 | [standalone-plugins/state-machines/src/ui/run/ActiveWork.tsx](../../../standalone-plugins/state-machines/src/ui/run/ActiveWork.tsx) | 299 |
 | [standalone-plugins/state-machines/src/ui/screens/NewMachine.tsx](../../../standalone-plugins/state-machines/src/ui/screens/NewMachine.tsx) | 931 |
 | [standalone-plugins/workspace-github/components/mention-card.tsx](../../../standalone-plugins/workspace-github/components/mention-card.tsx) | 79 |
+
+## Left alone on purpose
+
+0 more sites match this family but stay as they are, for the reason in each rule, plus 3 listed by hand. They are listed so that every raw element in the [census](README.md#census) has an owner.
+
+### Left alone, listed by hand
+
+| File | Where | Change |
+| --- | --- | --- |
+| [apps/app/src/components/promptbox/VoiceInputTextarea.tsx](../../../apps/app/src/components/promptbox/VoiceInputTextarea.tsx) | `VoiceInputTextarea`, lines 80 | The composer's own text area behind the voice input. Its look comes from the caller's `className` (the prompt box), and it only adds room for the microphone controls. |
+| [plugins/team-chat/app/ChannelTimeline.tsx](../../../plugins/team-chat/app/ChannelTimeline.tsx) | `message edit field`, lines 502 | The in-place message editor: borderless inside the message card, Return saves and Esc cancels, like the composer. |
+| [plugins/tasks/views/activity/task-activity.tsx](../../../plugins/tasks/views/activity/task-activity.tsx) | `comment box frame`, lines 525 | A bordered frame with a `focus-within` ring around `TasksEditor`, a rich `contentEditable` editor, not a text area. `Textarea` cannot hold it; [Focus rings](focus-rings.md) counts the ring (variant F). |
 
 <!-- inventory:end -->
 

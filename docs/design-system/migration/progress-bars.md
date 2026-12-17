@@ -146,7 +146,7 @@ The bar now has a name and a role. Put the bar and its text in one `role="status
 | `plugins/provider-usage/usage-ui.tsx:191`, `plugins/provider-usage/settings.tsx:83`, `plugins/account-pool/app.tsx:1008`, `plugins/account-usage/components/usage-footer.tsx:846`, `ThreadContextWindowIndicator.tsx:108`, `ThreadContextWindowDetails.tsx`, `standalone-plugins/stats/components/*` | Meters (quota, context window, usage share), not task progress. [Progress](../components/progress.md) sends them elsewhere. There is no shared meter yet, so each keeps its own colours and minimum width (`Math.max(usedPercent, 2)`) until one exists. |
 | `plugins/automations/src/bot-usage.tsx:85` (`<meter>`) | A daily quota meter, native and labelled. |
 | `plugins/account-usage/components/usage-rail.tsx:38` (`TONE_FILL`) and Glance's `PhaseLane` pips (`standalone-plugins/glance/components/shared.tsx:110`) | [Status marks](status-marks.md) sends these here. The rail colours a usage meter by tone; `PhaseLane` draws 10 × 4 px segments (`h-1 w-2.5`) as one `role="img"` ("step 2 of 4"). Neither is a task bar; segments belong with [Step indicators](step-indicators.md) if they move. |
-| `standalone-plugins/chat-topics/components/peek.tsx:54` (`PeekProgress`, `.ctf-peek-progress`) | Segments when there are few steps; a different display. Excluded by file and by `unless`. |
+| `standalone-plugins/chat-topics/components/peek.tsx:52` (`PeekProgress`, `.ctf-peek-progress`) and `plugins/automations/workflow-setup.tsx:240` (`FactsProgress`, one pill per weekly fact) | Segments when there are few steps; a different display. `PeekProgress` is excluded by file and by `unless`. Both are listed by hand as left alone. |
 | `standalone-plugins/inline-ui/comparison.tsx:106` | A comparison range bar, not progress. |
 | `MiniAppScenes.tsx:290`, `ShowcaseHeroCarousel.tsx` with `.omnyo-hero-progress-fill` (`apps/app/src/app.css:1830`), `plugins/plugin-api-docs/src/wireframes.tsx:677` | A slide timer and drawings, not task progress. The wireframe is excluded by `exclude`. |
 | `AttachmentChip`'s bar, `StepIndicator`, `WorkflowProgress` internals | Already shared components. |
@@ -220,7 +220,9 @@ The bar now has a name and a role. Put the bar and its text in one `role="status
     }
   ],
   "sites": [
-    { "file": "standalone-plugins/project-actions/bar-view.tsx", "symbol": "pa-meter (46)", "note": "A 2 px edge line with a width fill and its own sweep, `aria-hidden`. The CSS rule counts `.pa-meter`; this is the markup." }
+    { "file": "standalone-plugins/project-actions/bar-view.tsx", "symbol": "pa-meter (46)", "note": "A 2 px edge line with a width fill and its own sweep, `aria-hidden`. The CSS rule counts `.pa-meter`; this is the markup." },
+    { "file": "standalone-plugins/chat-topics/components/peek.tsx", "symbol": "PeekProgress (.ctf-peek-progress, role=progressbar)", "lines": [52], "leave": true, "note": "One segment per step up to SEGMENT_MAX, a bar only beyond that: a segment display for few steps, not a task bar. Excluded from `aria-progressbar`." },
+    { "file": "plugins/automations/workflow-setup.tsx", "symbol": "FactsProgress (role=status)", "lines": [240], "leave": true, "note": "One `h-1.5 w-5` pill per weekly fact (filled, green when complete) beside a count: a segment display for a few steps, like PeekProgress and Glance's PhaseLane, not a Progress bar. Segments belong with Step indicators if they move." }
   ]
 }
 ```
@@ -286,6 +288,17 @@ A plugin's own bar track (for State Machines, the `.stm-meter progress` rule; `.
 | File | Where | Change |
 | --- | --- | --- |
 | [standalone-plugins/project-actions/bar-view.tsx](../../../standalone-plugins/project-actions/bar-view.tsx) | `pa-meter (46)` | A 2 px edge line with a width fill and its own sweep, `aria-hidden`. The CSS rule counts `.pa-meter`; this is the markup. |
+
+## Left alone on purpose
+
+0 more sites match this family but stay as they are, for the reason in each rule, plus 2 listed by hand. They are listed so that every raw element in the [census](README.md#census) has an owner.
+
+### Left alone, listed by hand
+
+| File | Where | Change |
+| --- | --- | --- |
+| [standalone-plugins/chat-topics/components/peek.tsx](../../../standalone-plugins/chat-topics/components/peek.tsx) | `PeekProgress (.ctf-peek-progress, role=progressbar)`, lines 52 | One segment per step up to SEGMENT_MAX, a bar only beyond that: a segment display for few steps, not a task bar. Excluded from `aria-progressbar`. |
+| [plugins/automations/workflow-setup.tsx](../../../plugins/automations/workflow-setup.tsx) | `FactsProgress (role=status)`, lines 240 | One `h-1.5 w-5` pill per weekly fact (filled, green when complete) beside a count: a segment display for a few steps, like PeekProgress and Glance's PhaseLane, not a Progress bar. Segments belong with Step indicators if they move. |
 
 <!-- inventory:end -->
 

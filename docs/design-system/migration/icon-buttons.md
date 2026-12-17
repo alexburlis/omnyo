@@ -18,7 +18,7 @@ Ownership:
 - Copy buttons are [copy-buttons](copy-buttons.md), tab close buttons [closeable-tabs](closeable-tabs.md), a search field's clear button [search-fields](search-fields.md), an attachment's remove button [attachments](attachments.md), the dismiss inside a tinted error box [notices](notices.md). The rules below exclude or skip them.
 - Wrapping text Buttons and `pointer-coarse:min-h-11` belong to [control-heights](control-heights.md) and [touch-targets](touch-targets.md). A resized icon Button is owned here, as `control-heights` says.
 - `:focus-visible` selector lines of the plugin icon classes are skipped by `plugin-icon-css`; [focus-rings](focus-rings.md) counts the ring under them.
-- Canvas `.cnv-tool` is owned here, including the few that show a label beside the icon (`data-labelled`). The workbench mode toggles in `canvas/components/panel.tsx:835` are also counted by [segmented-controls](segmented-controls.md) on their `aria-pressed` line (836); move them once, as the segmented-controls page decides for the group.
+- Canvas `.cnv-tool` is owned here, including the few that show a label beside the icon (`data-labelled`). The workbench mode toggles in `canvas/components/panel.tsx:835` are the exception: they are one pressed-state group, so [Segmented controls](segmented-controls.md) owns and moves them, and this page does not count them.
 - A `.stm-tool` that shows text (`.stm-tool--text`), and its caret, is [buttons](buttons.md). `:is(.stm-tool, .stm-cause-link):hover` (`state-machines/src/styles/base.css:179`) is counted here; drop `.stm-cause-link` from it when buttons moves that one.
 
 ## Spot it
@@ -29,8 +29,10 @@ Ownership:
 | B. Raw padded icon button | `className="rounded-md p-1 text-muted-foreground hover:bg-state-hover hover:text-foreground"` around a 14 px icon | 17 lines. `plugins/team-chat/app/ChannelTimeline.tsx` message actions (7), `ChatSidebar.tsx` (5), `apps/app/src/components/notifications/NotificationCenter.tsx` (`ROW_ACTION_CLASS`), `ThreadMetadataContent.tsx` (2), `SharePopover.tsx` and `ThreadCommentsPanel.tsx` (destructive dismiss, `rounded p-0.5 text-destructive-text hover:bg-destructive/12`) |
 | C. Icon Button resized with `className` | `<Button variant="ghost" size="icon" className="size-8 text-subtle-foreground" …>` | 77 Buttons in 34 files, plus `FilePreview.tsx`'s header constant, listed by hand below. JSX spans lines, so no rule finds them. Most often `size-7` (repeats `icon`), `size-6`, `size-8`, `h-7 w-7`, `rounded-full` |
 | D. A local icon-button component | `function ToolbarButton(…) { return <button className={cn("flex size-6 shrink-0 items-center justify-center rounded-md transition-colors", …)} title={unavailableReason ?? label} …> }` | `plugins/monaco-editor/components/FileToolbar.tsx` `ToolbarButton`; `apps/app/src/components/ui/open-in-editor-button.tsx` `OpenInEditorButton`; `plugins/docs/app.tsx` `DocumentAction`; `standalone-plugins/state-machines/src/ui/inspector/fields.tsx` `IconButton` (28 px, `title`, a `danger` tone) |
-| E. Plugin CSS icon button | `<button className="cnv-project-icon-button" aria-label="…">` with `.cnv-project-icon-button { width: 26px; height: 26px; border-radius: 7px; … }` | `standalone-plugins/canvas` (`.cnv-project-icon-button`, `.cnv-hud-button`), `branch-tree` (`.bt-icon-button`), `skill-discovery` (`.sd-icon-button`), `chat-topics` (`.ct-retry-button` 24 × 26 px, `.ct-tags-button` 26 px), `project-actions` (`.pa-icon-only`, `.pa-stop`, `.pa-error-close`), `state-machines` (`.stm-icon-button`, `.stm-tool`), and also `canvas` `.cnv-tool` (28 px toolbar), `workdesk` (`.wd-refresh` 30 px round, `.wd-done` 26 px round), `chat-topics` (`.ctf-answer-send` 26 px fill, `.ct-project-new` 24 px), `chat-groups` and `chat-topics` (`.cg-row-menu`, 28 × 36 px row menu), `storage-retention` worktrees (`.wt-side-close`, a `×` glyph) |
+| E. Plugin CSS icon button | `<button className="cnv-project-icon-button" aria-label="…">` with `.cnv-project-icon-button { width: 26px; height: 26px; border-radius: 7px; … }` | `standalone-plugins/canvas` (`.cnv-project-icon-button`, `.cnv-hud-button`, `.cnv-project-chat-expand`, `.cnv-project-row-menu`), `branch-tree` (`.bt-icon-button`), `skill-discovery` (`.sd-icon-button`), `chat-topics` (`.ct-retry-button` 24 × 26 px, `.ct-tags-button` 26 px, `.ct-task-toggle` 28 px), `project-actions` (`.pa-icon-only`, `.pa-stop`, `.pa-error-close`), `state-machines` (`.stm-icon-button`, `.stm-tool`, `.stm-floating-close`, `.stm-icon-toggle`), and also `canvas` `.cnv-tool` (28 px toolbar), `workdesk` (`.wd-refresh` 30 px round, `.wd-done` 26 px round), `chat-topics` (`.ctf-answer-send` 26 px fill, `.ct-project-new` 24 px), `chat-groups` and `chat-topics` (`.cg-row-menu`, 28 × 36 px row menu), `chat-groups` `.cg-archive-suggestion`, `storage-retention` worktrees (`.wt-side-close`, a `×` glyph). Some have no class and are styled by an element selector: `.wt-detail header button` (worktrees changes inspector close), `.ct-task-overview-title button` (Task Manager overview close), `:where(.sentry-panel) button` (Sentry `RouteEditor` close) |
 | F. The plugin scaffold teaches it | `<Button variant="ghost" size="icon" className="size-7 text-muted-foreground hover:text-foreground" …><Icon name="Trash2" className="size-4" /></Button>` | `packages/templates/src/plugin-scaffold.ts` (every new plugin starts with it) |
+| G. Glyph button | A square button whose glyph is a character, not an `Icon`: `className="inline-flex h-6 min-w-6 items-center justify-center rounded-md px-1.5 text-xs font-bold …"` around `B` | `plugins/team-chat/app/MessageComposer.tsx` Bold, Italic and Strikethrough (981, 990, 999), the quick-reaction emoji in `ChannelTimeline.tsx` (830, `px-1.5 py-0.5`), `workspace-github/components/workbench.tsx` Keyboard shortcuts (1257, a `Kbd` "?") |
+| H. Disclosure toggle | An icon-only chevron with `aria-expanded` that folds a section or a row's children: `className="cg-row-toggle"`, `className="sd-disclosure"`, `className="ct-kids"`, or `GitDiffCardHeader.tsx`'s `inline-flex w-8 … rounded-md` with its hover in a ternary | `GitDiffCardHeader.tsx:162`, `PendingInteractionShell.tsx:166`, `chat-groups/app.tsx:412`, `chat-topics/components/project-items.tsx:256`, `skill-discovery/library-page.tsx:1548`, `:1715` |
 
 ## Recipe
 
@@ -72,7 +74,11 @@ A site that also grows on touch by hand (`pointer-coarse:size-9`, `max-md:pointe
 | `FOCUS_RING_CLASS` or `INSET_FOCUS_RING_CLASS` from `focus-ring` (`NotificationCenter.tsx` `ROW_ACTION_CLASS`) | Delete. Button draws `FOCUS_RING_CLASS`, 2 px outside its edge, and `className` may not swap it. Leave at least 4 px between the button and an `overflow-hidden` edge so the ring is not clipped. |
 | `title` | Delete, and wrap the Button in a [Tooltip](../components/tooltip.md) when the label is not obvious. |
 | Hover-reveal (`opacity-0 group-hover:opacity-100`, `HOVER_REVEAL_NO_HOVER_VISIBLE_CLASS`) | Keep; it is placement, and [hover-reveal](hover-reveal.md) owns it. |
-| Placement (`absolute`, `ml-auto`, `shrink-0`, `-mr-1`, `self-start`) | Keep. |
+| Placement (`absolute`, `ml-auto`, `shrink-0`, `-mr-1`, `self-start`, `relative z-10`) | Keep. |
+| A class constant shared by several raw buttons (`STAR_BUTTON_CLASS_NAME`, `STORAGE_SEARCH_BUTTON_CLASS`, `INFO_ROW_ACTION_CLASS`, `headerIconButtonClass`, `ACTION_BUTTON_CLASS`, `TRIGGER_CLASS`) | Delete it once its last button moves. The `raw-square` rule counts the constant and `raw-square-tags` counts each button that uses it. |
+| A `className` prop that callers pass in (`ModelSpeedControl`, inline-vis `OpenPreviewAction`, `InfoRowAction`, `MessageActionBar`'s `HOVER_REVEAL_CLASS`) | Keep the prop and merge it last: `className={cn("text-muted-foreground", className)}`. Check what each caller passes: placement and reveal classes stay, a size or fill does not. `ModelFavoritesBar` passes `SPEED_SEGMENT_CLASS_NAME` (`ModelFavoritesBar.tsx:305`, `:587`) to draw the speed toggle as a bar segment; keep that look when the toggle moves. |
+| A shared header size on a raw button: `COARSE_POINTER_HEADER_ICON_BUTTON_CLASS` or `HEADER_ICON_BUTTON_CLASS` (`BrowserFindBar.tsx:72` `BrowserChromeIconButton`, `SharePopover.tsx:438` visibility chip, Agent Annotations' `buttonClass` at `plugins/agent-annotations/app.tsx:713`, `:738`, `:792`) | `variant="ghost" size="icon"`, and keep the constant (and `CHROME_SUBTLE_ICON_BUTTON_FOREGROUND_CLASS` where it is there) in `className`, as `PluginPageFocusButton.tsx:57` and `ThreadSecondaryPanel.tsx` already do: `className={cn(COARSE_POINTER_HEADER_ICON_BUTTON_CLASS, CHROME_SUBTLE_ICON_BUTTON_FOREGROUND_CLASS)}`. The box is the same 28 / 36 px; the constant only adds the 20 px phone glyph, which [touch-targets](touch-targets.md) decides. Delete the hand-written hover, focus ring, press feedback, `disabled:*` and Agent Annotations' `bg-state-active` pressed fill (ghost draws `aria-pressed`). The visibility chip keeps its `--timeline-accent` tint like a destructive tint, plus `data-[state=open]:bg-(--timeline-accent)/18` so ghost's open fill does not replace it while its popover is open. |
+| `cursor-not-allowed opacity-40` with `onClick={… ? handler : undefined}` (`GitDiffCardHeader.tsx:162`) | `disabled={!hasChanges}` alone. Button dims a disabled button and drops its pointer events. |
 | An `<a href>` drawn as an icon button | `<Button asChild variant="ghost" size="icon-sm"><a …>…</a></Button>` |
 | Destructive tint (`text-destructive-text hover:bg-destructive/12`, `.stm-icon-button--danger`) | No shared variant yet. Leave the tint and move the size; see Open questions. |
 
@@ -146,7 +152,7 @@ The `span` stays: it lets the tooltip open over a disabled button. The icon grow
 
 The box grows from 22 to 24 px and the icon from 14 to 16 px. The `title` goes ([tooltips](tooltips.md)).
 
-`NotificationCenter.tsx` `ROW_ACTION_CLASS` (line 54) styles both Dismiss (line 236) and `NotificationCopyButton` (line 94), a [copy-buttons](copy-buttons.md) site that waits for that family's Build first. Move Dismiss now to `<Button type="button" variant="ghost" size="icon-sm" className="text-muted-foreground" aria-label="Dismiss notification" onClick={dismissItem}>`. Keep the constant until copy-buttons replaces the copy button, which deletes it: the `raw-padded` rule keeps listing line 55 until then.
+`NotificationCenter.tsx` `ROW_ACTION_CLASS` (line 54) styles both Dismiss (line 236) and `NotificationCopyButton` (line 94), a [copy-buttons](copy-buttons.md) site that waits for that family's Build first. Move Dismiss now to `<Button type="button" variant="ghost" size="icon-sm" className="text-muted-foreground" aria-label="Dismiss notification" onClick={dismissItem}>`. Keep the constant until copy-buttons replaces the copy button, which deletes it: the `raw-padded` rule keeps listing line 55 until then, while `raw-square-tags` counts the Dismiss button itself (236).
 
 The `raw-padded` rule also matches a shared `Button size="icon"` resized with `size-6 … rounded-full p-0` (`ThreadMetadataContent.tsx:186`, Clear parent thread). Move that one as [variant C](#c-resized-button--pick-the-size): `size="icon-sm"`, keep `shrink-0` and `text-muted-foreground`, and drop the size, radius, padding, hover, `max-md:pointer-coarse:*` and `[&_[data-icon-root]]` classes. The icon grows from 12 to 16 px.
 
@@ -239,11 +245,91 @@ Monaco's `ToolbarButton` becomes a ghost `icon-sm` Button inside `<Tooltip><Tool
 | `.cnv-tool` (canvas board toolbar in `panel.tsx`, project header in `project-header.tsx`, `share.tsx`, `project-adopt.tsx`, `project.tsx:2517`; 28 px, transparent, muted, `aria-pressed` fill) | `icon` with `variant="ghost" className="text-muted-foreground"`. With `data-labelled` (an icon and a word) it is a text Button: `variant="ghost"`, default size; where `data-labelled={!compact}`, pick the size from `compact` | `.cnv-tool` rules in `canvas/app.css` and `project.css`, and its entry in the `:is(.cnv-tool…, .cnv-hud-button, .cnv-header-button):hover` list (`app.css:761`). Drop `className="cnv-project-icon"` from the icon. Keep `cnv-add-to-project` as a hook while `app.css:152` hides its label on narrow screens |
 | `.wd-refresh` (`workdesk/views.tsx:1120`, 30 px round, no `type`) | `icon` | `.wd-refresh` and its entry in `:is(.wd-refresh, .wd-select-quiet select, .wd-toggle):hover` (`app.css:71`) |
 | `.wd-done` (`views.tsx:914`, 26 px round, border, green on hover, `title="Mark done"`) | `icon-sm` with `variant="outline"` | `.wd-done`, `.wd-done:hover`. The green hover goes (see Open questions) |
-| `.ctf-answer-send` (`answer-card.tsx:101`, 26 px, `--ctf-select` fill, `type="submit"`; 34 px on touch) | `icon-sm` with the default variant, `type="submit"` | `.ctf-answer-send` and its `:disabled` and coarse-pointer rules in `chat-topics/app.css` |
+| `.ctf-answer-send` (`answer-card.tsx:101`, 26 px, `--ctf-select` fill, `type="submit"`; 34 px on touch) | `icon-sm` with the default variant, `type="submit"`. If [Option cards](option-cards.md#open-questions) moves `AnswerCard` to the question form, the form's Submit replaces this button; until then it moves here | `.ctf-answer-send` and its `:disabled` and coarse-pointer rules in `chat-topics/app.css` |
 | `.ct-project-new` (`chat-topics/app.tsx:1398`, 24 px, revealed on row hover) | `icon-sm` | Only the box rules (`app.css:450`, `:2212`), listed under sites. Keep the class as the hook for the reveal rules (`:462`, `:1108`), which [hover-reveal](hover-reveal.md) leaves alone |
 | `.cg-row-menu` (`chat-groups/app.tsx:492`, `chat-topics/components/chat-actions.tsx:69`; 28 × 36 px row menu trigger) | `icon` | Only the box rules: `chat-groups/app.css:315`, `:333`; `chat-topics/app.css:1011` (shared with `.ct-retry-button`), `:2213`. Keep the class for the row reveal and rail placement rules. The rule counts the class in TSX only; the CSS is listed under sites |
 | `.pa-error-close` (`project-actions/bar-view.tsx:100`, 20 px, a hand-drawn `×` path) | `icon-xs`, with `<Icon name="X" aria-hidden />` instead of the `svg` | `.pa-error-close`, `:hover` |
 | `.wt-side-close` (`storage-retention/src/worktrees/sidebar.tsx:514`, a 20 px `×` glyph, no `type`) | `icon-sm`, with `<Icon name="X" aria-hidden />` | `.wt-side-close`. `sidebar.tsx:327` focuses it with `querySelector(".wt-side-close")`: forward a ref or query a data attribute instead |
+| `.cnv-project-chat-expand` (`canvas/components/project-chat.tsx:894`, 30 px round, recessed fill, primary on hover, an `ArrowUp`) | `icon` with `variant="soft"`, `className="shrink-0"` | `.cnv-project-chat-expand` and its hover and focus rules (`project.css:1065` to `:1092`). The primary fill on hover goes |
+| `.cnv-project-row-menu` (`canvas/components/project.tsx:3056`, 26 px, inside `DropdownMenuTrigger asChild`) | `icon-sm`; ghost draws `data-state="open"` | Only the box rules (`project.css:630` to `:642`). Keep the class as the hook for the row reveal (`:645` to `:653`, which [hover-reveal](hover-reveal.md) fixes) |
+| `.cg-row-toggle` (`chat-groups/app.tsx:412`, 20 × 36 px chevron) | `icon-xs`, see [H](#h-disclosure-toggle--button-with-aria-expanded) | `.cg-row-toggle`, `.cg-row-toggle:hover` (`app.css:241` to `:258`) |
+| `.cg-archive-suggestion` (`chat-groups/app.tsx:533`, the row's trailing Archive) | `icon-sm`; put the success colour on the `Icon` (`className="text-success-foreground"`). Keep `data-archive-suggestion` and `data-sidebar-thread-trailing-indicator`; the `Spinner` swap is [spinners](spinners.md)' | `.cg-archive-suggestion`, `:hover`, `:disabled` (`app.css:301` to `:313`) |
+| `.ct-kids` (`chat-topics/components/project-items.tsx:256`, a plugin item's children chevron) | `icon-xs`, see [H](#h-disclosure-toggle--button-with-aria-expanded) | `.ct-kids` hover and expanded tint (`app.css:913` to `:929`) once `row-rail.tsx`'s `ct-kids ct-meta` count stops using them |
+| `.ct-task-toggle` (`chat-topics/components/task-manager.tsx:188`, 28 px, 36 px on touch, `role="switch"`) | `icon`. Keep `role="switch"` and `aria-checked` ([switches](switches.md) excludes it on purpose, and `tests/row-interactions.e2e.mjs:1159` finds it by that role). Ghost draws its on fill from `aria-pressed` only, so the checked fill stays in plugin CSS; [menus-and-popovers](menus-and-popovers.md) wraps it in `PopoverAnchor` | `.ct-task-toggle` box, hover and coarse-pointer rules (`task-manager.css:1`, `:15`, `:277`). Keep `.ct-task-toggle[aria-checked="true"]` and its hover (`:19`, `:23`), which the rule skips |
+| `.ct-task-overview-title button` (`chat-topics/components/task-overview.tsx:219`, 28 px X) | `icon` with `<Icon name="X" aria-hidden />`; keep `aria-label="Close task overview"` | `.ct-task-overview-title button` (`task-manager.css:79`) |
+| `.sd-disclosure` (`skill-discovery/library-page.tsx:1548`, `:1715`, 21 px wide, 28 px tall) | `icon-xs`, see [H](#h-disclosure-toggle--button-with-aria-expanded). [list-rows](list-rows.md) keeps `.sd-branch-row` as the wrapper | `.sd-disclosure` rules in `app.css` (`:321` to `:343`, `:1166` to `:1173`, `:1212`). Size `.sd-disclosure-spacer` to 20 px so rows without children still line up |
+| `.stm-floating-close` (`state-machines/src/ui/panel.tsx:21`, a docked aside's X) | `icon-sm`; `title="Close"` goes ([tooltips](tooltips.md)) | `.stm-floating-close` and its hover and `svg` rules (`inspector.css:37` to `:72`) |
+| `.stm-icon-toggle` (`state-machines/src/ui/shell.tsx:185` `DetailsToggle`, 28 px, `aria-pressed` fill) | `icon`; keep `aria-pressed`, ghost draws the pressed fill. [segmented-controls](segmented-controls.md) sends it here: one toggle, not a group | `.stm-icon-toggle` rules (`chrome.css:260` to `:290`) and its entry in the `:focus-visible` list at `:294` |
+
+### G. Glyph button → `Button` with the glyph as its child
+
+```tsx
+// Before: plugins/team-chat/app/MessageComposer.tsx:981
+<button
+  type="button"
+  aria-label="Bold"
+  onMouseDown={(e) => e.preventDefault()}
+  onClick={() => applyInlineWrap("**", "**")}
+  className="inline-flex h-6 min-w-6 items-center justify-center rounded-md px-1.5 text-xs font-bold text-muted-foreground transition-colors duration-(--motion-duration-fast) hover:bg-state-hover hover:text-foreground"
+>
+  B
+</button>
+
+// After
+<Button
+  type="button"
+  variant="ghost"
+  size="icon-sm"
+  className="text-muted-foreground"
+  aria-label="Bold"
+  onMouseDown={(e) => e.preventDefault()}
+  onClick={() => applyInlineWrap("**", "**")}
+>
+  <span aria-hidden="true" className="text-xs font-bold">B</span>
+</Button>
+```
+
+The glyph's own style (`font-bold`, `font-serif italic`, `line-through`) moves to a `span` inside. Keep the letter: the icon set (`icon.tsx`, `icon-registry.ts`) has no `Bold`, `Italic` or `Strikethrough` glyph, and `Icon` draws its `Zap` fallback for a name it does not know. A quick-reaction emoji (`ChannelTimeline.tsx:830`) is the emoji as the child of a `size="icon-sm"` ghost Button. Workspace GitHub's Keyboard shortcuts button keeps its `<Kbd>?</Kbd>` as the child of a `size="icon-xs"` ghost Button. Team Chat's emoji picker cells are not glyph buttons (Leave alone).
+
+### H. Disclosure toggle → `Button` with `aria-expanded`
+
+```tsx
+// Before: apps/app/src/components/git-diff/GitDiffCardHeader.tsx:162
+<button
+  type="button"
+  className={cn(
+    "inline-flex w-8 shrink-0 items-center justify-center rounded-md text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
+    CONTROL_HOVER_TRANSITION,
+    hasChanges ? "hover:text-foreground" : "cursor-not-allowed opacity-40",
+  )}
+  onClick={hasChanges ? onToggleCollapsed : undefined}
+  disabled={!hasChanges}
+  aria-label={…}
+  aria-expanded={hasChanges ? !isCollapsed : undefined}
+>
+  <Icon name="ChevronRight" className={cn("size-3.5 shrink-0", DISCLOSURE_CHEVRON_TRANSITION, hasChanges && !isCollapsed && "rotate-90")} />
+</button>
+
+// After
+<Button
+  type="button"
+  variant="ghost"
+  size="icon"
+  className="shrink-0 text-muted-foreground"
+  onClick={onToggleCollapsed}
+  disabled={!hasChanges}
+  aria-label={…}
+  aria-expanded={hasChanges ? !isCollapsed : undefined}
+>
+  <Icon
+    name="ChevronRight"
+    aria-hidden="true"
+    className={cn(DISCLOSURE_CHEVRON_TRANSITION, hasChanges && !isCollapsed && "rotate-90")}
+  />
+</Button>
+```
+
+The chevron keeps its turn (`rotate-90` with `DISCLOSURE_CHEVRON_TRANSITION`, or `rotate-180` in `PendingInteractionShell.tsx`); [section headers](section-headers.md) leaves the turn alone. Only its size class goes. Plugin disclosures (`.cg-row-toggle`, `.ct-kids`, `.sd-disclosure`) take `size="icon-xs"`: they sit in 28 to 36 px rows beside a title. A plugin that turned the icon with CSS (`.sd-disclosure[aria-expanded="true"] [data-icon-root]`) moves the turn to the `Icon`'s `className`. A row that is itself the disclosure (the whole header row is the button) is [section headers](section-headers.md) or [list rows](list-rows.md), not this family.
 
 ### The scaffold
 
@@ -258,17 +344,28 @@ Do not keep the hand-made box. Add the size or variant to `packages/shared-ui/sr
 | Site | Why |
 | --- | --- |
 | Title-bar and sidebar-header buttons: `TOP_ROW_ICON_BUTTON_CLASS` (`SidebarHistoryNavigationControls.tsx`, used by `WindowTopRowControls.tsx`), `SIDEBAR_LIST_HEADER_ICON_BUTTON_CLASS` and the New chat Button in `SidebarListHeader.tsx` (`size-[30px] rounded-[8px] pointer-coarse:size-9`) | Window chrome: 28 or 30 px with the 8 px title-bar radius ([size and shape](../foundations/size-and-shape.md)) and `CHROME_SUBTLE_ICON_BUTTON_FOREGROUND_CLASS`. Button has no chrome size. The padded rule skips `rounded-[8px]`; see Open questions. |
-| Buttons sized with a shared constant: `COARSE_POINTER_HEADER_ICON_BUTTON_CLASS`, `COARSE_POINTER_COMPACT_ICON_BUTTON_CLASS`, `COARSE_POINTER_CHILD_ICON_BUTTON_CLASS`, `HEADER_PANE_ACTION_ICON_BUTTON_CLASS` | Documented header and toolbar sizes in [Touch](../foundations/touch.md); [touch-targets](touch-targets.md) decides them. |
-| Drag handles: `SidebarFooterSettings.tsx`, `sortable-settings-rows.tsx`, `plugins/account-pool/app.tsx` `AccountRow` reorder, `QueuedMessagesList.tsx` handle | `touch-none`, grab cursors and dnd-kit listeners; a handle is dragged, not pressed. The square rule skips `touch-none`. |
+| Buttons sized with a shared constant: `COARSE_POINTER_HEADER_ICON_BUTTON_CLASS`, `COARSE_POINTER_COMPACT_ICON_BUTTON_CLASS`, `COARSE_POINTER_CHILD_ICON_BUTTON_CLASS`, `HEADER_PANE_ACTION_ICON_BUTTON_CLASS`, and `HEADER_ICON_BUTTON_CLASS` (`AppPageHeader.tsx:38`, the same header size), on a `Button` | Documented header and toolbar sizes in [Touch](../foundations/touch.md); [touch-targets](touch-targets.md) decides them. A raw `<button>` with one of these constants is not left: it moves to a ghost `size="icon"` Button that keeps the constant (see Map the rest, counted by the `raw-header-size` rule). Agent Annotations' corner count there is [count-badges](count-badges.md)', its `disabled:opacity-40` [disabled-opacity](disabled-opacity.md)'s and its `title`s [tooltips](tooltips.md)'. |
+| Drag handles: `SidebarFooterSettings.tsx`, `sortable-settings-rows.tsx`, `plugins/account-pool/app.tsx` `AccountRow` reorder, `QueuedMessagesList.tsx` handle (1367), `NewTabActions.tsx` reorder handle (311, `NEW_TAB_ACTION_DRAG_HANDLE_CLASS`) | `touch-none`, grab cursors and dnd-kit listeners (`ref={setActivatorNodeRef}`, `{...listeners}`); a handle is dragged, not pressed. The square rule skips `touch-none`; the `drag-handles` rule below counts the raw ones. |
+| `apps/app/src/components/native-shell/NativeShellChatsPage.tsx:40` New chat | A 44 px round button in the iPhone shell's glass navigation bar, on `NATIVE_SHELL_NAV_BUTTON_CLASS`, shared with the Settings `RouteAnchor` in `NativeShellPage.tsx:60`. The shell uses native iOS metrics on purpose (`NativeShellPage.tsx:7`), and Button's icon sizes stop at 28 and 36 px, as with the window chrome above. |
+| `apps/app/src/components/thread/toc/ThreadTableOfContents.tsx:1339` rail markers | A marker in the collapsed table-of-contents rail (`nav` "Chat position"): a 32 px hit area whose content is a drawn 10 × 14 px bar, solid at `aria-current="location"`, pulsing while a jump is pending. It holds no icon, and a ghost hover fill would paint over the rail. |
+| `standalone-plugins/canvas/components/node.tsx:376` `.cnv-resize-handle` | A resize grip, not a pressable action: pointer capture drives the module width, ArrowLeft and ArrowRight resize by 40 px (`aria-keyshortcuts`), and it sits on the module's corner with a CSS grip. Button would add press feedback and a hover fill to a drag handle. |
 | `apps/app/src/components/ui/image-lightbox.tsx` previous, next, close | 44 px round controls on a photo, `bg-black/45 text-white`. Button has no on-media variant ([scrims](scrims.md)). |
 | `apps/app/src/components/ui/copy-button.tsx`, `ThreadDetailHeader.tsx` copy, `glance/components/dev-servers.tsx` copy, the State Machines `IconButton icon="Copy"` in `run/ActiveWork.tsx:336` | [copy-buttons](copy-buttons.md). Excluded. `ChannelTimeline.tsx`'s copy-link button (Variant B) has the same class as its neighbours, so the padded rule counts it here too; move it with copy-buttons. |
 | `PaneTabStrip.tsx` close, `tab-pill.tsx` | [closeable-tabs](closeable-tabs.md). Excluded. |
 | `GitDiffToolbar.tsx` clear | [search-fields](search-fields.md). Excluded. |
 | `AttachmentPreview.tsx`, `plugins/tasks/views/detail/attachments.tsx` | [attachments](attachments.md). Excluded. |
 | Dismiss inside team-chat's tinted error boxes (`app.tsx`, `ChatSidebar.tsx`, `ThreadPane.tsx`: `rounded-md p-0.5 hover:bg-state-hover`) | [notices](notices.md) moves the box and gives it a `Button size="icon-xs"` dismiss. The padded rule skips that exact class. |
-| Team-chat emoji cells (`ChannelTimeline.tsx`, `MessageComposer.tsx`: `rounded-md p-1 text-sm`) | A grid of emoji, not icon buttons. Skipped. |
+| Team-chat emoji cells (`ChannelTimeline.tsx:956`, `:971`, `MessageComposer.tsx:1271`: `rounded-md p-1 text-sm`) | A palette of emoji sized by its eight grid columns (22 to 25 px a cell), not icon buttons: Button's fixed icon sizes, 32 or 36 px on touch, would break the grid. The padded rule skips them; the `emoji-cells` rule below counts them as left alone. The picker panels around them (`ChannelTimeline.tsx:949`, `MessageComposer.tsx:1265`) are [menus and popovers](menus-and-popovers.md). |
 | `packages/shared-ui/src/components/ui/resource/row.tsx` (`ResourceActionButton`, `size-6`), `resource/toolbar.tsx` (`size-8`) | Shared code; excluded from the rules. See Open questions. |
 | `plugins/plugin-api-docs/src/wireframes.tsx`, `plugins/theme-preview/` | Drawings of the product and the theme preview. Excluded. |
+
+### Icon buttons inside a plugin toast
+
+[Toasts](toasts.md) is in the same wave and deletes a toast box together with
+its buttons. Skill Discovery's `.sd-toast` close (`library-page.tsx:2315`,
+`.sd-icon-button`, "Dismiss notice") goes with the toast: migrate the toast
+first, or in the same change, and the line leaves this inventory without a
+move.
 
 ## Check your work
 
@@ -322,20 +419,59 @@ Do not keep the hand-made box. Add the size or variant to `packages/shared-ui/sr
       "note": "A raw button sized by padding around its icon (`rounded-md p-1`, `p-0.5`). Replace with `Button size=\"icon-sm\"` (22 px and up) or `\"icon-xs\"`."
     },
     {
+      "id": "raw-square-tags",
+      "tag": "button|a",
+      "pattern": "className=\\{(?:cn\\( ?)?(?:ROW_ACTION_CLASS|STAR_BUTTON_CLASS_NAME|TOOLBAR_BUTTON_CLASS_NAME|STORAGE_SEARCH_BUTTON_CLASS|INFO_ROW_ACTION_CLASS|headerIconButtonClass|ACTION_BUTTON_CLASS|COMMIT_LINK_CLASS|EXPAND_BUTTON_CLASS|FRAME_OPEN_ACTION_CLASS|TRIGGER_CLASS|WORKFLOW_OPEN_BUTTON_CLASS|splitChipEndClass)\\b|data-speed-tier=|aria-label=\\{`Open \\$\\{file\\} in sidebar`\\}|cn\\( iconClassName, \"cursor-pointer hover:bg-state-hover\"|\"(?:inline-flex w-8 shrink-0 items-center justify-center rounded-md text-muted-foreground|flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md\"|pointer-events-auto relative z-10 inline-flex shrink-0 items-center justify-center)",
+      "exclude": [
+        "packages/shared-ui/src/components/ui/",
+        "packages/plugin-registry",
+        "plugins/account-usage/components/speed-allowance.tsx"
+      ],
+      "note": "A raw icon-only button or link whose box `raw-square` cannot see on one line: it uses a class constant counted where it is defined (`STAR_BUTTON_CLASS_NAME`, `INFO_ROW_ACTION_CLASS`, `TRIGGER_CLASS`, `COMMIT_LINK_CLASS`, …), a `className` prop that carries one (`ModelSpeedControl`, inline-vis `OpenPreviewAction`), or a class split over several strings (`GitDiffCardHeader`, monaco `FileTreePanel`, `ComposerSuggestion`'s `SuggestionAction`, `UpdatesSettingsSection`'s `FailureIndicator`). The element is the site. Replace with `Button variant=\"ghost\"` at an icon size; `SuggestionAction` takes `size=\"xs\"` when it shows a word. `speed-allowance.tsx`'s `ROW_ACTION_CLASS` is a text Retry button, excluded."
+    },
+    {
+      "id": "glyph-buttons",
+      "tag": "button",
+      "pattern": "\"(?:inline-flex h-6 min-w-6 items-center justify-center rounded-md px-1\\.5|grid h-5 place-items-center rounded px-1 hover:bg-state-hover)|aria-label=\\{`React \\$\\{emoji\\}`\\}",
+      "note": "A square button whose glyph is a character (Team Chat's Bold, Italic and Strikethrough, a quick-reaction emoji, Workspace GitHub's `Kbd` \"?\"). `Button variant=\"ghost\" size=\"icon-sm\"` (or `icon-xs` for the `Kbd`) with the glyph as its child, see G."
+    },
+    {
       "id": "plugin-icon-class",
-      "pattern": "\\b(?:bt-icon-button|cnv-project-icon-button|sd-icon-button|stm-icon-button|stm-tool|ct-retry-button|ct-tags-button|pa-icon-only|pa-stop|cnv-hud-button|cnv-tool|wd-refresh|wd-done|ctf-answer-send|ct-project-new|cg-row-menu|pa-error-close|wt-side-close)(?![\\w-])",
-      "unless": "stm-tool--text|min-w-\\[|isContainerContextMenuTarget|querySelector",
+      "pattern": "\\b(?:bt-icon-button|cnv-project-icon-button|sd-icon-button|stm-icon-button|stm-tool|ct-retry-button|ct-tags-button|pa-icon-only|pa-stop|cnv-hud-button|cnv-tool|wd-refresh|wd-done|ctf-answer-send|ct-project-new|cg-row-menu|pa-error-close|wt-side-close|cnv-project-chat-expand|cnv-project-row-menu|cg-row-toggle|cg-archive-suggestion|ct-kids|ct-task-toggle|sd-disclosure|stm-floating-close|stm-icon-toggle)(?![\\w-])",
+      "unless": "stm-tool--text|min-w-\\[|isContainerContextMenuTarget|querySelector|ct-kids ct-meta",
       "paths": ["plugins", "standalone-plugins"],
+      "exclude": ["standalone-plugins/canvas/components/panel.tsx"],
       "fileTypes": ["tsx"],
-      "note": "A raw button drawn as an icon button by plugin CSS. Replace with `Button variant=\"ghost\"` at the matching icon size."
+      "note": "A raw button drawn as an icon button by plugin CSS. Replace with `Button variant=\"ghost\"` at the matching icon size. The board toolbar in `canvas/components/panel.tsx` is listed by hand, because its workbench toggles belong to [Segmented controls](segmented-controls.md)."
     },
     {
       "id": "plugin-icon-css",
-      "pattern": "(?:^|[\\s,>(])\\.(?:bt-icon-button|cnv-project-icon-button|sd-icon-button|stm-icon-button|stm-tool|ct-retry-button|ct-tags-button|pa-icon-only|pa-stop|cnv-hud-button|cnv-tool|wd-refresh|wd-done|ctf-answer-send|pa-error-close|wt-side-close)(?![\\w-])[^{]*[{,]\\s*$",
-      "unless": ":focus-visible",
+      "pattern": "(?:^|[\\s,>(])\\.(?:bt-icon-button|cnv-project-icon-button|sd-icon-button|stm-icon-button|stm-tool|ct-retry-button|ct-tags-button|pa-icon-only|pa-stop|cnv-hud-button|cnv-tool|wd-refresh|wd-done|ctf-answer-send|pa-error-close|wt-side-close|cnv-project-chat-expand|cg-row-toggle|cg-archive-suggestion|ct-task-toggle|sd-disclosure|stm-floating-close|stm-icon-toggle)(?![\\w-])[^{]*[{,]\\s*$",
+      "unless": ":focus-visible|\\.(?:stm-icon-toggle|stm-floating-close) svg\\b|\\.ct-task-toggle\\[aria-checked",
       "paths": ["plugins", "standalone-plugins"],
       "fileTypes": ["css"],
-      "note": "The plugin CSS behind those classes. Delete with the last user. `:focus-visible` lines are focus-rings; `.cg-row-menu` and `.ct-project-new` keep their reveal rules, so their box rules are listed under sites."
+      "note": "The plugin CSS behind those classes. Delete with the last user. `:focus-visible` lines are focus-rings; `.cg-row-menu`, `.ct-project-new`, `.cnv-project-row-menu` and `.ct-kids` keep their reveal or row rules, so their box rules are listed under sites or in the plugin CSS table. The `svg` rules of `.stm-icon-toggle` and `.stm-floating-close` (`chrome.css:287`, `inspector.css:69`) are counted once, by [Icons](icons.md)' `css-svg-rule`; delete them with the button all the same. `.ct-task-toggle[aria-checked=\"true\"]` stays: it draws the switch's on fill, which ghost does not."
+    },
+    {
+      "id": "raw-header-size",
+      "tag": "button",
+      "pattern": "\\b(?:COARSE_POINTER_(?:HEADER|COMPACT|CHILD)(?:_REDUCED_GLYPH)?_ICON_BUTTON_CLASS|HEADER_PANE_ACTION_ICON_BUTTON_CLASS|HEADER_ICON_BUTTON_CLASS)\\b|className=\\{(?:cn\\( ?)?buttonClass\\b",
+      "note": "A raw button sized by a shared header constant (`COARSE_POINTER_HEADER_ICON_BUTTON_CLASS`, or `HEADER_ICON_BUTTON_CLASS`, which is the same class; Agent Annotations' `buttonClass` wraps it) that draws its own hover, focus ring, press feedback and pressed fill. Replace with `Button variant=\"ghost\" size=\"icon\"` (the same 28 / 36 px box) and keep the constant in `className`, as the header Buttons already do; [touch-targets](touch-targets.md) decides the constant."
+    },
+    {
+      "id": "drag-handles",
+      "tag": "button",
+      "leave": true,
+      "pattern": "ref=\\{setActivatorNodeRef\\}",
+      "note": "Left alone: a dnd-kit drag handle (`ref={setActivatorNodeRef}`, `{...listeners}`, `touch-none`, grab cursors). It is dragged, not pressed, so Button's press feedback and hover fill do not fit."
+    },
+    {
+      "id": "emoji-cells",
+      "tag": "button",
+      "leave": true,
+      "pattern": "className=\"(?:flex items-center justify-center )?rounded-md p-1 (?:text-sm )?hover:bg-state-hover\"",
+      "paths": ["plugins/team-chat"],
+      "note": "Left alone: a cell in Team Chat's emoji picker grid (an emoji or a custom-emoji image), a palette option sized by its column: eight columns in a 224 or 240 px panel (`w-56`, `w-60`) leave 22 to 25 px a cell. Button's icon sizes are fixed and grow to 32 or 36 px on touch, which would break the grid."
     }
   ],
   "sites": [
@@ -369,18 +505,23 @@ Do not keep the hand-made box. Add the size or variant to `packages/shared-ui/sr
     { "file": "plugins/tasks/editor/tasks-editor.tsx", "symbol": "TasksEditor actions", "note": "`size-7` on `icon`: delete." },
     { "file": "plugins/tasks/shell/topbar.tsx", "symbol": "TaskPager (2), RefreshTasksButton, TasksTopbar back", "note": "`size-6 max-md:pointer-coarse:size-9` → `icon-sm`; `size-7 … active:bg-state-active … max-md:pointer-coarse:size-9` → `icon`." },
     { "file": "plugins/tasks/views/manage/manage-panel.tsx", "symbol": "LabelsSection (2), FolderRow (2)", "note": "`size-6` → `icon-sm`." },
-    { "file": "plugins/monaco-editor/components/FileToolbar.tsx", "symbol": "ToolbarButton", "note": "Local 24 px icon button with `title` and an unavailable state → ghost `icon-sm` Button; show the reason as text or a Tooltip." },
+    { "file": "plugins/monaco-editor/components/FileToolbar.tsx", "symbol": "ToolbarButton", "lines": [220], "note": "Local 24 px icon button with `title` and an unavailable state → ghost `icon-sm` Button; show the reason as text or a Tooltip." },
+    { "file": "standalone-plugins/canvas/components/panel.tsx", "symbol": "board toolbar: New conversation, Undo, Redo, Jump to latest, Exit full screen, Full screen", "lines": [789, 800, 814, 848, 859, 870], "note": "`.cnv-tool` → `Button variant=\"ghost\" size=\"icon\"`, as in the `.cnv-tool` row above. The workbench toggles between Redo and Jump to latest (line 835) are not here: [Segmented controls](segmented-controls.md) moves that group." },
     { "file": "standalone-plugins/canvas/components/item-share.tsx", "symbol": "ItemSharePopoverBody remove", "note": "`size-7` on `icon`: delete." },
-    { "file": "standalone-plugins/sentry/src/ui/route-editor.tsx", "symbol": "RouteEditor close (112)", "note": "A raw `×` text glyph styled by `:where(.sentry-panel) button` (34 px, bordered) → `variant=\"ghost\" size=\"icon-sm\"` with `<Icon name=\"X\" aria-hidden />`; keep `aria-label=\"Close repository mapping\"`. Move it with the other Sentry buttons ([buttons](buttons.md))." },
+    { "file": "standalone-plugins/sentry/src/ui/route-editor.tsx", "symbol": "RouteEditor close", "lines": [112], "note": "A raw `×` text glyph styled by `:where(.sentry-panel) button` (34 px, bordered) → `variant=\"ghost\" size=\"icon-sm\"` with `<Icon name=\"X\" aria-hidden />`; keep `aria-label=\"Close repository mapping\"`. Move it with the other Sentry buttons ([buttons](buttons.md))." },
     { "file": "standalone-plugins/self-improvement/app.tsx", "symbol": "SidebarAction, Review, Overlay (3)", "note": "`size-7` on `icon`: delete. `SidebarAction` (`size-8 pointer-coarse:size-10`) has no step: `icon`, or ask." },
     { "file": "standalone-plugins/workspace-github/app.tsx", "symbol": "PanelHeader refresh, GithubPanel new issue", "note": "`size-8` → `icon`; `size-7` on `icon`: delete." },
     { "file": "standalone-plugins/workspace-github/components/inspector.tsx", "symbol": "InspectorHeader (4)", "note": "`size-7` on `icon`: delete." },
     { "file": "standalone-plugins/workspace-github/components/workbench.tsx", "symbol": "WorkRow (4), RowMenu", "note": "`size-6` → `icon-sm`." },
     { "file": "packages/templates/src/plugin-scaffold.ts", "symbol": "todo remove button", "note": "The scaffold writes `size=\"icon\" className=\"size-7 text-muted-foreground hover:text-foreground\"` into every new plugin → `className=\"text-muted-foreground\"`." },
-    { "file": "plugins/storage-retention/src/worktrees/app.tsx", "symbol": "changes inspector close (1967)", "note": "A raw `×` glyph styled by `.wt-detail header button` (`style.css:559`) → `variant=\"ghost\" size=\"icon-sm\"` with `<Icon name=\"X\" aria-hidden />`, `type=\"button\"`; keep `aria-label`. Delete the CSS rule with it." },
+    { "file": "plugins/storage-retention/src/worktrees/app.tsx", "symbol": "changes inspector close", "lines": [1967], "note": "A raw `×` glyph styled by `.wt-detail header button` (`style.css:559`) → `variant=\"ghost\" size=\"icon-sm\"` with `<Icon name=\"X\" aria-hidden />`, `type=\"button\"`; keep `aria-label`. Delete the CSS rule with it." },
     { "file": "plugins/storage-retention/src/worktrees/sidebar.tsx", "symbol": "popover focus (327)", "note": "`querySelector(\".wt-side-close\")` → a ref or data attribute on the new close Button." },
     { "file": "standalone-plugins/chat-groups/app.css", "symbol": ".cg-row-menu (315), .cg-row-menu:hover (333)", "note": "Box rules for the row menu trigger; delete when it is an `icon` Button. Keep the reveal rules (328–330, 367)." },
-    { "file": "standalone-plugins/chat-topics/app.css", "symbol": ".ct-project-new (450), .cg-row-menu in the box list (1011), the hover list (2212, 2213)", "note": "Delete these entries with the buttons. Keep the reveal, rail and coarse-pointer rules (184, 190, 252, 288–322, 462, 1107–1108) that use the classes as hooks." }
+    { "file": "standalone-plugins/chat-topics/app.css", "symbol": ".ct-project-new (450), .cg-row-menu in the box list (1011), the hover list (2212, 2213)", "note": "Delete these entries with the buttons. Keep the reveal, rail and coarse-pointer rules (184, 190, 252, 288–322, 462, 1107–1108) that use the classes as hooks." },
+    { "file": "standalone-plugins/chat-topics/components/task-overview.tsx", "symbol": "Task Manager overview close", "lines": [219], "note": "A raw X button with no class, sized 28 px by `.ct-task-overview-title button` (`task-manager.css:79`) → `variant=\"ghost\" size=\"icon\"` with `<Icon name=\"X\" aria-hidden />`; keep `aria-label=\"Close task overview\"`. Delete the CSS rule with it." },
+    { "file": "apps/app/src/components/native-shell/NativeShellChatsPage.tsx", "symbol": "New chat nav-bar button", "lines": [40], "leave": true, "note": "Left alone: a 44 px round button in the iPhone shell's glass navigation bar on `NATIVE_SHELL_NAV_BUTTON_CLASS`, shared with the Settings `RouteAnchor` (`NativeShellPage.tsx:60`). The shell keeps native iOS metrics on purpose (`NativeShellPage.tsx:7`) and Button has no 44 px size, as with the window chrome buttons." },
+    { "file": "apps/app/src/components/thread/toc/ThreadTableOfContents.tsx", "symbol": "collapsed rail marker", "lines": [1339], "leave": true, "note": "Left alone: a position marker in the collapsed table-of-contents rail. Its content is a drawn bar that turns solid at `aria-current=\"location\"` and pulses while a jump is pending; it holds no icon, and a ghost hover fill would paint over the rail." },
+    { "file": "standalone-plugins/canvas/components/node.tsx", "symbol": "cnv-resize-handle", "lines": [376], "leave": true, "note": "Left alone: a resize grip on the module's corner. Pointer capture drives the width and ArrowLeft and ArrowRight resize by 40 px; Button would add press feedback and a hover fill to a drag handle." }
   ]
 }
 ```
@@ -389,7 +530,7 @@ Do not keep the hand-made box. Add the size or variant to `packages/shared-ui/sr
 
 _Generated by `node scripts/design-system-inventory.mjs` from the block above. Do not edit by hand; rerun it after a change._
 
-**191 matching lines in 73 files** (app 22 · plugins 40 · standalone plugins 129), plus 42 listed by hand.
+**252 matching lines in 86 files** (app 40 · plugins 55 · standalone plugins 157), plus 44 listed by hand.
 
 ### `raw-square` — 46 lines in 32 files
 
@@ -443,54 +584,106 @@ A raw button sized by padding around its icon (`rounded-md p-1`, `p-0.5`). Repla
 | [plugins/team-chat/app/ChannelTimeline.tsx](../../../plugins/team-chat/app/ChannelTimeline.tsx) | 813, 851, 870, 893, 909, 927, 941 |
 | [plugins/team-chat/app/ChatSidebar.tsx](../../../plugins/team-chat/app/ChatSidebar.tsx) | 1033, 1127, 1145, 1245, 1609 |
 
-### `plugin-icon-class` — 60 lines in 24 files
+### `raw-square-tags` — 25 elements in 18 files
 
-A raw button drawn as an icon button by plugin CSS. Replace with `Button variant="ghost"` at the matching icon size.
+A raw icon-only button or link whose box `raw-square` cannot see on one line: it uses a class constant counted where it is defined (`STAR_BUTTON_CLASS_NAME`, `INFO_ROW_ACTION_CLASS`, `TRIGGER_CLASS`, `COMMIT_LINK_CLASS`, …), a `className` prop that carries one (`ModelSpeedControl`, inline-vis `OpenPreviewAction`), or a class split over several strings (`GitDiffCardHeader`, monaco `FileTreePanel`, `ComposerSuggestion`'s `SuggestionAction`, `UpdatesSettingsSection`'s `FailureIndicator`). The element is the site. Replace with `Button variant="ghost"` at an icon size; `SuggestionAction` takes `size="xs"` when it shows a word. `speed-allowance.tsx`'s `ROW_ACTION_CLASS` is a text Retry button, excluded.
+
+| File | Lines |
+| --- | --- |
+| [apps/app/src/components/git-diff/GitDiffCardHeader.tsx](../../../apps/app/src/components/git-diff/GitDiffCardHeader.tsx) | 162 |
+| [apps/app/src/components/notifications/NotificationCenter.tsx](../../../apps/app/src/components/notifications/NotificationCenter.tsx) | 236 |
+| [apps/app/src/components/pickers/ModelPickerMatrix.tsx](../../../apps/app/src/components/pickers/ModelPickerMatrix.tsx) | 1309 |
+| [apps/app/src/components/pickers/ModelReasoningPicker.tsx](../../../apps/app/src/components/pickers/ModelReasoningPicker.tsx) | 1837 |
+| [apps/app/src/components/pickers/ModelSpeedControl.tsx](../../../apps/app/src/components/pickers/ModelSpeedControl.tsx) | 102 |
+| [apps/app/src/components/promptbox/ComposerSuggestion.tsx](../../../apps/app/src/components/promptbox/ComposerSuggestion.tsx) | 280 |
+| [apps/app/src/components/secondary-panel/info/info-list.tsx](../../../apps/app/src/components/secondary-panel/info/info-list.tsx) | 402, 444 |
+| [apps/app/src/components/secondary-panel/info/ThreadStorageSection.tsx](../../../apps/app/src/components/secondary-panel/info/ThreadStorageSection.tsx) | 273, 283 |
+| [apps/app/src/components/settings/UpdatesSettingsSection.tsx](../../../apps/app/src/components/settings/UpdatesSettingsSection.tsx) | 326 |
+| [apps/app/src/components/thread/pending-interactions/PendingInteractionShell.tsx](../../../apps/app/src/components/thread/pending-interactions/PendingInteractionShell.tsx) | 166, 412 |
+| [apps/app/src/components/thread/timeline/MessageActionBar.tsx](../../../apps/app/src/components/thread/timeline/MessageActionBar.tsx) | 185, 571 |
+| [apps/app/src/components/thread/timeline/TurnGitPill.tsx](../../../apps/app/src/components/thread/timeline/TurnGitPill.tsx) | 195 |
+| [plugins/browser-automation/app.tsx](../../../plugins/browser-automation/app.tsx) | 377 |
+| [plugins/inline-vis/app.tsx](../../../plugins/inline-vis/app.tsx) | 385, 398, 949 |
+| [plugins/monaco-editor/components/FileTreePanel.tsx](../../../plugins/monaco-editor/components/FileTreePanel.tsx) | 179 |
+| [plugins/tasks/views/list/property-menus.tsx](../../../plugins/tasks/views/list/property-menus.tsx) | 162, 224 |
+| [plugins/workflows/src/app.tsx](../../../plugins/workflows/src/app.tsx) | 846 |
+| [standalone-plugins/glance/components/dev-servers.tsx](../../../standalone-plugins/glance/components/dev-servers.tsx) | 337 |
+
+### `glyph-buttons` — 5 elements in 3 files
+
+A square button whose glyph is a character (Team Chat's Bold, Italic and Strikethrough, a quick-reaction emoji, Workspace GitHub's `Kbd` "?"). `Button variant="ghost" size="icon-sm"` (or `icon-xs` for the `Kbd`) with the glyph as its child, see G.
+
+| File | Lines |
+| --- | --- |
+| [plugins/team-chat/app/ChannelTimeline.tsx](../../../plugins/team-chat/app/ChannelTimeline.tsx) | 830 |
+| [plugins/team-chat/app/MessageComposer.tsx](../../../plugins/team-chat/app/MessageComposer.tsx) | 981, 990, 999 |
+| [standalone-plugins/workspace-github/components/workbench.tsx](../../../standalone-plugins/workspace-github/components/workbench.tsx) | 1257 |
+
+### `plugin-icon-class` — 63 lines in 27 files
+
+A raw button drawn as an icon button by plugin CSS. Replace with `Button variant="ghost"` at the matching icon size. The board toolbar in `canvas/components/panel.tsx` is listed by hand, because its workbench toggles belong to [Segmented controls](segmented-controls.md).
 
 | File | Lines |
 | --- | --- |
 | [plugins/storage-retention/src/worktrees/sidebar.tsx](../../../plugins/storage-retention/src/worktrees/sidebar.tsx) | 514 |
 | [standalone-plugins/branch-tree/app.tsx](../../../standalone-plugins/branch-tree/app.tsx) | 139, 397 |
-| [standalone-plugins/canvas/components/panel.tsx](../../../standalone-plugins/canvas/components/panel.tsx) | 789, 800, 814, 835, 848, 859, 870 |
 | [standalone-plugins/canvas/components/project-adopt.tsx](../../../standalone-plugins/canvas/components/project-adopt.tsx) | 56 |
-| [standalone-plugins/canvas/components/project-chat.tsx](../../../standalone-plugins/canvas/components/project-chat.tsx) | 650, 659, 818 |
+| [standalone-plugins/canvas/components/project-chat.tsx](../../../standalone-plugins/canvas/components/project-chat.tsx) | 650, 659, 818, 896 |
 | [standalone-plugins/canvas/components/project-header.tsx](../../../standalone-plugins/canvas/components/project-header.tsx) | 204, 245, 259, 276 |
-| [standalone-plugins/canvas/components/project.tsx](../../../standalone-plugins/canvas/components/project.tsx) | 2439, 2470, 2486, 2517, 2768, 2987, 3476 |
+| [standalone-plugins/canvas/components/project.tsx](../../../standalone-plugins/canvas/components/project.tsx) | 2439, 2470, 2486, 2517, 2768, 2987, 3058, 3476 |
 | [standalone-plugins/canvas/components/share.tsx](../../../standalone-plugins/canvas/components/share.tsx) | 59 |
 | [standalone-plugins/canvas/components/world.tsx](../../../standalone-plugins/canvas/components/world.tsx) | 1666, 1685 |
-| [standalone-plugins/chat-groups/app.tsx](../../../standalone-plugins/chat-groups/app.tsx) | 492 |
+| [standalone-plugins/chat-groups/app.tsx](../../../standalone-plugins/chat-groups/app.tsx) | 414, 492, 535 |
 | [standalone-plugins/chat-topics/app.tsx](../../../standalone-plugins/chat-topics/app.tsx) | 558, 1398 |
 | [standalone-plugins/chat-topics/components/answer-card.tsx](../../../standalone-plugins/chat-topics/components/answer-card.tsx) | 101 |
 | [standalone-plugins/chat-topics/components/chat-actions.tsx](../../../standalone-plugins/chat-topics/components/chat-actions.tsx) | 69 |
 | [standalone-plugins/chat-topics/components/feed.tsx](../../../standalone-plugins/chat-topics/components/feed.tsx) | 541 |
 | [standalone-plugins/chat-topics/components/inbox-settings.tsx](../../../standalone-plugins/chat-topics/components/inbox-settings.tsx) | 28, 37 |
+| [standalone-plugins/chat-topics/components/project-items.tsx](../../../standalone-plugins/chat-topics/components/project-items.tsx) | 258 |
 | [standalone-plugins/chat-topics/components/tag-settings.tsx](../../../standalone-plugins/chat-topics/components/tag-settings.tsx) | 185, 194, 203 |
+| [standalone-plugins/chat-topics/components/task-manager.tsx](../../../standalone-plugins/chat-topics/components/task-manager.tsx) | 197 |
 | [standalone-plugins/project-actions/bar-view.tsx](../../../standalone-plugins/project-actions/bar-view.tsx) | 100, 352, 500 |
-| [standalone-plugins/skill-discovery/library-page.tsx](../../../standalone-plugins/skill-discovery/library-page.tsx) | 1651, 1792, 1973, 2315 |
+| [standalone-plugins/skill-discovery/library-page.tsx](../../../standalone-plugins/skill-discovery/library-page.tsx) | 1550, 1651, 1717, 1792, 1973, 2315 |
 | [standalone-plugins/skill-discovery/pack-explorer.tsx](../../../standalone-plugins/skill-discovery/pack-explorer.tsx) | 941 |
 | [standalone-plugins/state-machines/src/ui/graph/Canvas.tsx](../../../standalone-plugins/state-machines/src/ui/graph/Canvas.tsx) | 1637, 1646, 1658, 1667, 1679, 1708, 1719, 1916 |
 | [standalone-plugins/state-machines/src/ui/inspector/fields.tsx](../../../standalone-plugins/state-machines/src/ui/inspector/fields.tsx) | 376 |
 | [standalone-plugins/state-machines/src/ui/log/InstanceLog.tsx](../../../standalone-plugins/state-machines/src/ui/log/InstanceLog.tsx) | 418 |
 | [standalone-plugins/state-machines/src/ui/outline/Outline.tsx](../../../standalone-plugins/state-machines/src/ui/outline/Outline.tsx) | 248 |
+| [standalone-plugins/state-machines/src/ui/panel.tsx](../../../standalone-plugins/state-machines/src/ui/panel.tsx) | 23 |
+| [standalone-plugins/state-machines/src/ui/shell.tsx](../../../standalone-plugins/state-machines/src/ui/shell.tsx) | 187 |
 | [standalone-plugins/workdesk/views.tsx](../../../standalone-plugins/workdesk/views.tsx) | 914, 1120 |
 
-### `plugin-icon-css` — 68 lines in 11 files
+### `plugin-icon-css` — 91 lines in 15 files
 
-The plugin CSS behind those classes. Delete with the last user. `:focus-visible` lines are focus-rings; `.cg-row-menu` and `.ct-project-new` keep their reveal rules, so their box rules are listed under sites.
+The plugin CSS behind those classes. Delete with the last user. `:focus-visible` lines are focus-rings; `.cg-row-menu`, `.ct-project-new`, `.cnv-project-row-menu` and `.ct-kids` keep their reveal or row rules, so their box rules are listed under sites or in the plugin CSS table. The `svg` rules of `.stm-icon-toggle` and `.stm-floating-close` (`chrome.css:287`, `inspector.css:69`) are counted once, by [Icons](icons.md)' `css-svg-rule`; delete them with the button all the same. `.ct-task-toggle[aria-checked="true"]` stays: it draws the switch's on fill, which ghost does not.
 
 | File | Lines |
 | --- | --- |
 | [plugins/storage-retention/src/worktrees/style.css](../../../plugins/storage-retention/src/worktrees/style.css) | 792 |
 | [standalone-plugins/branch-tree/app.css](../../../standalone-plugins/branch-tree/app.css) | 20, 25, 154 |
 | [standalone-plugins/canvas/app.css](../../../standalone-plugins/canvas/app.css) | 86, 105, 111, 115, 123, 124, 135, 739, 756, 761 |
-| [standalone-plugins/canvas/project.css](../../../standalone-plugins/canvas/project.css) | 149, 158, 161, 215, 230, 354, 357, 358, 1301, 1428 |
+| [standalone-plugins/canvas/project.css](../../../standalone-plugins/canvas/project.css) | 149, 158, 161, 215, 230, 354, 357, 358, 1065, 1084, 1301, 1428 |
+| [standalone-plugins/chat-groups/app.css](../../../standalone-plugins/chat-groups/app.css) | 241, 252, 301, 305, 311 |
 | [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 288, 291, 294, 300, 322, 1012, 1024, 1079, 1101, 2214, 2215, 2529, 2547, 2593, 2596 |
+| [standalone-plugins/chat-topics/task-manager.css](../../../standalone-plugins/chat-topics/task-manager.css) | 1, 15, 277 |
 | [standalone-plugins/project-actions/app.css](../../../standalone-plugins/project-actions/app.css) | 38, 139, 142, 213, 227, 393, 420 |
-| [standalone-plugins/skill-discovery/app.css](../../../standalone-plugins/skill-discovery/app.css) | 129, 149, 166, 170, 1176 |
+| [standalone-plugins/skill-discovery/app.css](../../../standalone-plugins/skill-discovery/app.css) | 129, 149, 166, 170, 321, 327, 337, 341, 1166, 1171, 1176, 1212 |
 | [standalone-plugins/state-machines/src/styles/base.css](../../../standalone-plugins/state-machines/src/styles/base.css) | 161, 179, 188 |
+| [standalone-plugins/state-machines/src/styles/chrome.css](../../../standalone-plugins/state-machines/src/styles/chrome.css) | 260, 277, 282, 294 |
 | [standalone-plugins/state-machines/src/styles/forms.css](../../../standalone-plugins/state-machines/src/styles/forms.css) | 142, 159, 169, 179, 358, 435, 440 |
 | [standalone-plugins/state-machines/src/styles/graph.css](../../../standalone-plugins/state-machines/src/styles/graph.css) | 702, 709, 718 |
+| [standalone-plugins/state-machines/src/styles/inspector.css](../../../standalone-plugins/state-machines/src/styles/inspector.css) | 37, 59 |
 | [standalone-plugins/workdesk/app.css](../../../standalone-plugins/workdesk/app.css) | 56, 71, 526, 546 |
+
+### `raw-header-size` — 5 elements in 3 files
+
+A raw button sized by a shared header constant (`COARSE_POINTER_HEADER_ICON_BUTTON_CLASS`, or `HEADER_ICON_BUTTON_CLASS`, which is the same class; Agent Annotations' `buttonClass` wraps it) that draws its own hover, focus ring, press feedback and pressed fill. Replace with `Button variant="ghost" size="icon"` (the same 28 / 36 px box) and keep the constant in `className`, as the header Buttons already do; [touch-targets](touch-targets.md) decides the constant.
+
+| File | Lines |
+| --- | --- |
+| [apps/app/src/components/secondary-panel/BrowserFindBar.tsx](../../../apps/app/src/components/secondary-panel/BrowserFindBar.tsx) | 72 |
+| [apps/app/src/components/sharing/SharePopover.tsx](../../../apps/app/src/components/sharing/SharePopover.tsx) | 438 |
+| [plugins/agent-annotations/app.tsx](../../../plugins/agent-annotations/app.tsx) | 713, 738, 792 |
 
 ### Listed by hand
 
@@ -526,18 +719,50 @@ The plugin CSS behind those classes. Delete with the last user. `:focus-visible`
 | [plugins/tasks/editor/tasks-editor.tsx](../../../plugins/tasks/editor/tasks-editor.tsx) | `TasksEditor actions` | `size-7` on `icon`: delete. |
 | [plugins/tasks/shell/topbar.tsx](../../../plugins/tasks/shell/topbar.tsx) | `TaskPager (2), RefreshTasksButton, TasksTopbar back` | `size-6 max-md:pointer-coarse:size-9` → `icon-sm`; `size-7 … active:bg-state-active … max-md:pointer-coarse:size-9` → `icon`. |
 | [plugins/tasks/views/manage/manage-panel.tsx](../../../plugins/tasks/views/manage/manage-panel.tsx) | `LabelsSection (2), FolderRow (2)` | `size-6` → `icon-sm`. |
-| [plugins/monaco-editor/components/FileToolbar.tsx](../../../plugins/monaco-editor/components/FileToolbar.tsx) | `ToolbarButton` | Local 24 px icon button with `title` and an unavailable state → ghost `icon-sm` Button; show the reason as text or a Tooltip. |
+| [plugins/monaco-editor/components/FileToolbar.tsx](../../../plugins/monaco-editor/components/FileToolbar.tsx) | `ToolbarButton`, lines 220 | Local 24 px icon button with `title` and an unavailable state → ghost `icon-sm` Button; show the reason as text or a Tooltip. |
+| [standalone-plugins/canvas/components/panel.tsx](../../../standalone-plugins/canvas/components/panel.tsx) | `board toolbar: New conversation, Undo, Redo, Jump to latest, Exit full screen, Full screen`, lines 789, 800, 814, 848, 859, 870 | `.cnv-tool` → `Button variant="ghost" size="icon"`, as in the `.cnv-tool` row above. The workbench toggles between Redo and Jump to latest (line 835) are not here: [Segmented controls](segmented-controls.md) moves that group. |
 | [standalone-plugins/canvas/components/item-share.tsx](../../../standalone-plugins/canvas/components/item-share.tsx) | `ItemSharePopoverBody remove` | `size-7` on `icon`: delete. |
-| [standalone-plugins/sentry/src/ui/route-editor.tsx](../../../standalone-plugins/sentry/src/ui/route-editor.tsx) | `RouteEditor close (112)` | A raw `×` text glyph styled by `:where(.sentry-panel) button` (34 px, bordered) → `variant="ghost" size="icon-sm"` with `<Icon name="X" aria-hidden />`; keep `aria-label="Close repository mapping"`. Move it with the other Sentry buttons ([buttons](buttons.md)). |
+| [standalone-plugins/sentry/src/ui/route-editor.tsx](../../../standalone-plugins/sentry/src/ui/route-editor.tsx) | `RouteEditor close`, lines 112 | A raw `×` text glyph styled by `:where(.sentry-panel) button` (34 px, bordered) → `variant="ghost" size="icon-sm"` with `<Icon name="X" aria-hidden />`; keep `aria-label="Close repository mapping"`. Move it with the other Sentry buttons ([buttons](buttons.md)). |
 | [standalone-plugins/self-improvement/app.tsx](../../../standalone-plugins/self-improvement/app.tsx) | `SidebarAction, Review, Overlay (3)` | `size-7` on `icon`: delete. `SidebarAction` (`size-8 pointer-coarse:size-10`) has no step: `icon`, or ask. |
 | [standalone-plugins/workspace-github/app.tsx](../../../standalone-plugins/workspace-github/app.tsx) | `PanelHeader refresh, GithubPanel new issue` | `size-8` → `icon`; `size-7` on `icon`: delete. |
 | [standalone-plugins/workspace-github/components/inspector.tsx](../../../standalone-plugins/workspace-github/components/inspector.tsx) | `InspectorHeader (4)` | `size-7` on `icon`: delete. |
 | [standalone-plugins/workspace-github/components/workbench.tsx](../../../standalone-plugins/workspace-github/components/workbench.tsx) | `WorkRow (4), RowMenu` | `size-6` → `icon-sm`. |
 | [packages/templates/src/plugin-scaffold.ts](../../../packages/templates/src/plugin-scaffold.ts) | `todo remove button` | The scaffold writes `size="icon" className="size-7 text-muted-foreground hover:text-foreground"` into every new plugin → `className="text-muted-foreground"`. |
-| [plugins/storage-retention/src/worktrees/app.tsx](../../../plugins/storage-retention/src/worktrees/app.tsx) | `changes inspector close (1967)` | A raw `×` glyph styled by `.wt-detail header button` (`style.css:559`) → `variant="ghost" size="icon-sm"` with `<Icon name="X" aria-hidden />`, `type="button"`; keep `aria-label`. Delete the CSS rule with it. |
+| [plugins/storage-retention/src/worktrees/app.tsx](../../../plugins/storage-retention/src/worktrees/app.tsx) | `changes inspector close`, lines 1967 | A raw `×` glyph styled by `.wt-detail header button` (`style.css:559`) → `variant="ghost" size="icon-sm"` with `<Icon name="X" aria-hidden />`, `type="button"`; keep `aria-label`. Delete the CSS rule with it. |
 | [plugins/storage-retention/src/worktrees/sidebar.tsx](../../../plugins/storage-retention/src/worktrees/sidebar.tsx) | `popover focus (327)` | `querySelector(".wt-side-close")` → a ref or data attribute on the new close Button. |
 | [standalone-plugins/chat-groups/app.css](../../../standalone-plugins/chat-groups/app.css) | `.cg-row-menu (315), .cg-row-menu:hover (333)` | Box rules for the row menu trigger; delete when it is an `icon` Button. Keep the reveal rules (328–330, 367). |
 | [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | `.ct-project-new (450), .cg-row-menu in the box list (1011), the hover list (2212, 2213)` | Delete these entries with the buttons. Keep the reveal, rail and coarse-pointer rules (184, 190, 252, 288–322, 462, 1107–1108) that use the classes as hooks. |
+| [standalone-plugins/chat-topics/components/task-overview.tsx](../../../standalone-plugins/chat-topics/components/task-overview.tsx) | `Task Manager overview close`, lines 219 | A raw X button with no class, sized 28 px by `.ct-task-overview-title button` (`task-manager.css:79`) → `variant="ghost" size="icon"` with `<Icon name="X" aria-hidden />`; keep `aria-label="Close task overview"`. Delete the CSS rule with it. |
+
+## Left alone on purpose
+
+5 more sites match this family but stay as they are, for the reason in each rule, plus 3 listed by hand. They are listed so that every raw element in the [census](README.md#census) has an owner.
+
+### `drag-handles` — 2 elements in 2 files
+
+Left alone: a dnd-kit drag handle (`ref={setActivatorNodeRef}`, `{...listeners}`, `touch-none`, grab cursors). It is dragged, not pressed, so Button's press feedback and hover fill do not fit.
+
+| File | Lines |
+| --- | --- |
+| [apps/app/src/components/promptbox/banner/QueuedMessagesList.tsx](../../../apps/app/src/components/promptbox/banner/QueuedMessagesList.tsx) | 1367 |
+| [apps/app/src/components/secondary-panel/NewTabActions.tsx](../../../apps/app/src/components/secondary-panel/NewTabActions.tsx) | 311 |
+
+### `emoji-cells` — 3 elements in 2 files
+
+Left alone: a cell in Team Chat's emoji picker grid (an emoji or a custom-emoji image), a palette option sized by its column: eight columns in a 224 or 240 px panel (`w-56`, `w-60`) leave 22 to 25 px a cell. Button's icon sizes are fixed and grow to 32 or 36 px on touch, which would break the grid.
+
+| File | Lines |
+| --- | --- |
+| [plugins/team-chat/app/ChannelTimeline.tsx](../../../plugins/team-chat/app/ChannelTimeline.tsx) | 956, 971 |
+| [plugins/team-chat/app/MessageComposer.tsx](../../../plugins/team-chat/app/MessageComposer.tsx) | 1271 |
+
+### Left alone, listed by hand
+
+| File | Where | Change |
+| --- | --- | --- |
+| [apps/app/src/components/native-shell/NativeShellChatsPage.tsx](../../../apps/app/src/components/native-shell/NativeShellChatsPage.tsx) | `New chat nav-bar button`, lines 40 | Left alone: a 44 px round button in the iPhone shell's glass navigation bar on `NATIVE_SHELL_NAV_BUTTON_CLASS`, shared with the Settings `RouteAnchor` (`NativeShellPage.tsx:60`). The shell keeps native iOS metrics on purpose (`NativeShellPage.tsx:7`) and Button has no 44 px size, as with the window chrome buttons. |
+| [apps/app/src/components/thread/toc/ThreadTableOfContents.tsx](../../../apps/app/src/components/thread/toc/ThreadTableOfContents.tsx) | `collapsed rail marker`, lines 1339 | Left alone: a position marker in the collapsed table-of-contents rail. Its content is a drawn bar that turns solid at `aria-current="location"` and pulses while a jump is pending; it holds no icon, and a ghost hover fill would paint over the rail. |
+| [standalone-plugins/canvas/components/node.tsx](../../../standalone-plugins/canvas/components/node.tsx) | `cnv-resize-handle`, lines 376 | Left alone: a resize grip on the module's corner. Pointer capture drives the width and ArrowLeft and ArrowRight resize by 40 px; Button would add press feedback and a hover fill to a drag handle. |
 
 <!-- inventory:end -->
 

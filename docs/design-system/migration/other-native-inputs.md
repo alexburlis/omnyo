@@ -171,7 +171,7 @@ Keep the upload progress under the zone. A drop on a whole dialog or page (varia
 | Site | Why |
 | --- | --- |
 | `apps/app/src/components/promptbox/PromptBoxInternal.tsx:4464`, `plugins/team-chat/app/MessageComposer.tsx:1218`, `plugins/tasks/views/manage/new-task-dialog.tsx:755`, `plugins/tasks/views/detail/index.tsx:654`, `plugins/tasks/views/activity/task-activity.tsx:569` | Chat and comment attachments: a paperclip button and a hidden input. [Attachments](attachments.md) owns them. |
-| `plugins/automations/workflow-setup.tsx:294` | "Load from file" fills a text box; a button that opens the chooser fits it, not a drop zone |
+| `plugins/automations/workflow-setup.tsx:293` | A visually hidden (`sr-only`) file input inside a "Load from file" label that fills a text box; a button that opens the chooser fits it, not a drop zone. The `file-input` rule excludes the file, and a hand-listed site records it as left alone. The label's look is [focus-rings](focus-rings.md)' and [control-heights](control-heights.md)'. |
 | `packages/shared-ui/src/components/ui/question-form.tsx:1038`, `file-drop-zone.tsx` | Shared code that already owns its input |
 | `apps/app/src/lib/chat-file-drop.ts`, `apps/app/src/components/sidebar/useRailFolderDrop.ts` | Whole-surface drops: files on a reply box, a folder on the sidebar |
 | Native radios in bordered tiles (`workflow-panel.tsx:1238`, `skill-inspector.tsx:270`, `NewMachine.tsx:833`), and `role="radio"` or `role="radiogroup"` built by hand (`MachineSettingsView.tsx:146`, `DecisionView.tsx:833`, `plugins/prompt-library/app.tsx:952`, `pack-explorer.tsx:775`, `canvas/components/editor.tsx:294`, `:312`, `plugins/tasks/views/manage/shared.tsx:54`) | [Option cards](option-cards.md), [Segmented controls](segmented-controls.md) and [App parts to share](app-parts-to-share.md) (colour swatches) |
@@ -238,7 +238,9 @@ Each native input carries its `type` on a line of its own. Attachment inputs are
       "note": "A file input outside the chat attachments. Move it to `FileDropZone`."
     }
   ],
-  "sites": []
+  "sites": [
+    { "file": "plugins/automations/workflow-setup.tsx", "symbol": "Load from file", "lines": [293], "leave": true, "note": "Left alone: a visually hidden file input inside a \"Load from file\" label that reads a small text file into a text box. A button that opens the chooser fits it, not a drop zone." }
+  ]
 }
 ```
 
@@ -275,6 +277,16 @@ A file input outside the chat attachments. Move it to `FileDropZone`.
 | [standalone-plugins/report-bug/app.tsx](../../../standalone-plugins/report-bug/app.tsx) | 812 |
 | [standalone-plugins/skill-discovery/library-page.tsx](../../../standalone-plugins/skill-discovery/library-page.tsx) | 2440 |
 | [standalone-plugins/state-machines/src/ui/screens/NewMachine.tsx](../../../standalone-plugins/state-machines/src/ui/screens/NewMachine.tsx) | 915 |
+
+## Left alone on purpose
+
+0 more sites match this family but stay as they are, for the reason in each rule, plus 1 listed by hand. They are listed so that every raw element in the [census](README.md#census) has an owner.
+
+### Left alone, listed by hand
+
+| File | Where | Change |
+| --- | --- | --- |
+| [plugins/automations/workflow-setup.tsx](../../../plugins/automations/workflow-setup.tsx) | `Load from file`, lines 293 | Left alone: a visually hidden file input inside a "Load from file" label that reads a small text file into a text box. A button that opens the chooser fits it, not a drop zone. |
 
 <!-- inventory:end -->
 

@@ -11,6 +11,7 @@ Ownership:
 - Wrapping multi-line Buttons (`h-auto min-h-7 whitespace-normal pointer-coarse:min-h-11`, 45 lines, most in Automations and Memory, some on `variant="link"`) belong to [control-heights](control-heights.md) and [touch-targets](touch-targets.md). The link variant on them is already right.
 - A hand-drawn focus ring on a link button (`focus-visible:ring-1 focus-visible:ring-ring`) disappears with the move, but the ring itself is counted by [focus-rings](focus-rings.md).
 - Copy state on a link-styled path is [copy-buttons](copy-buttons.md); a link action inside a notice is [notices](notices.md).
+- Real links (`<a href>`) drawn as underlined text belong here too, but stay as they are: the inventory lists them under Left alone so the [census](README.md#census) knows their owner.
 
 ## Spot it
 
@@ -19,12 +20,14 @@ Ownership:
 | `variant="link"` resized into a line | `<Button variant="link" size="sm" className="h-auto p-0 text-xs underline underline-offset-4 hover:underline">` | `apps/app/src/components/git-diff/GitDiffCardBody.tsx` (3), `apps/app/src/components/code/OmnyoSourceCode.tsx`, `apps/app/src/components/ui/app-toast.tsx` (muted Show more), `plugins/account-pool/app.tsx` (`align-baseline text-sm text-foreground underline`), `plugins/automations/workflow-panel.tsx`. A ghost Button made into a link: `apps/app/src/components/permissions/MacosAppDragTile.tsx` (`h-auto px-0 py-0 text-[11px] font-medium text-primary hover:bg-transparent hover:underline`). A muted link with an icon: `apps/app/src/components/plugin/management/OpenPluginGuideButton.tsx` (`px-0 text-muted-foreground hover:text-foreground`) |
 | Raw button, primary text, underline on hover | `<button type="button" className="text-primary hover:underline disabled:opacity-50">change</button>` | `apps/app/src/components/dialogs/ProjectMachineSetupDialog.tsx`; `plugins/tasks/views/activity/comment-author.tsx` (`truncate font-semibold text-primary`); `standalone-plugins/stats/components/stats-overview.tsx` (`font-medium text-primary underline-offset-4`); `plugins/team-chat/app/SlackImportView.tsx` "Select all" (`text-xs font-medium text-primary`) |
 | Raw button, underlined at rest, colour of the text around it | `<button className="rounded-sm underline underline-offset-2 hover:text-foreground …">Check microphone access</button>` | `apps/app/src/components/settings/VoiceInputSettingsSection.tsx`; `apps/app/src/components/thread/user-questions/NativeThreadAttention.tsx` `AttentionThreadLink` (`text-foreground underline decoration-dotted`); `plugins/plugin-api-docs/src/annotation.tsx` (`underline decoration-border underline-offset-2`); `standalone-plugins/glance/components/project-image.tsx` "Retry image", "View image" (`underline`) |
-| Muted text action or Show more | `<button aria-expanded={expanded} className="block rounded-sm text-left text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline …">` | `plugins/storage-retention/app.tsx` `ShowMoreToggle` and the thread title in `ExternalWorktrees`; `apps/app/src/components/thread/timeline/ThreadTimelineRows.tsx` "Show N quick steps" (`text-xs text-subtle-foreground underline decoration-border`, `min-h-7 … pointer-coarse:min-h-11`); `apps/app/src/components/tools/plugin-detail-table.tsx` "Show full description"; `plugins/team-chat/app/ChannelTimeline.tsx` "replied to a thread" (`text-caption text-muted-foreground`); `standalone-plugins/glance/components/status-banner.tsx` "+N more"; `apps/app/src/components/onboarding/OnboardingViews.tsx` `ProjectsStep` "Select all", "Select none" (`enabled:hover:text-foreground`, no underline). With no underline at all: `ToolCallDetailBlock.tsx` "Show less", `conversation-message-overflow.tsx` (both toggles), `TerminalFrame.tsx` "Got it", `OnboardingViews.tsx` "Check again", the alternate action and "Show terminal", `stats-overview.tsx` "Open chat", Workspace GitHub's "Show more checks", "Show full description" and "Clear" |
-| A title that opens its item | `<button type="button" onClick={() => onOpenThread(group.threadId)} className="truncate text-left text-sm font-medium text-foreground hover:underline">` | `standalone-plugins/decisions/app.tsx`; `standalone-plugins/tidy/app.tsx` `EntryCard` (`font-semibold text-foreground decoration-border`, `title="Open this chat"`); `standalone-plugins/tidy/ArchiveApproval.tsx` `ChatList` |
+| Muted text action or Show more | `<button aria-expanded={expanded} className="block rounded-sm text-left text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline …">` | `plugins/storage-retention/app.tsx` `ShowMoreToggle` and the thread title in `ExternalWorktrees`; `apps/app/src/components/thread/timeline/ThreadTimelineRows.tsx` "Show N quick steps" (`text-xs text-subtle-foreground underline decoration-border`, `min-h-7 … pointer-coarse:min-h-11`); `apps/app/src/components/tools/plugin-detail-table.tsx` "Show full description"; `plugins/team-chat/app/ChannelTimeline.tsx` "replied to a thread" (`text-caption text-muted-foreground`); `standalone-plugins/glance/components/status-banner.tsx` "+N more"; `apps/app/src/components/onboarding/OnboardingViews.tsx` `ProjectsStep` "Select all", "Select none" (`enabled:hover:text-foreground`, no underline). With no underline at all: `ToolCallDetailBlock.tsx` "Show less", `conversation-message-overflow.tsx` (both toggles), `TerminalFrame.tsx` "Got it", `OnboardingViews.tsx` "Check again", the alternate action and "Show terminal", `stats-overview.tsx` "Open chat", Workspace GitHub's "Show more checks", "Show full description", "Clear", "+N with nothing open" (`workbench.tsx:361`) and "N more" with a chevron (`workbench.tsx:833`), `ThreadContextWindowIndicator.tsx` "Show details" (phone only), `ThreadTimelineRows.tsx` "Show earlier messages" (`text-xs text-muted-foreground`, no hover), `info-list.tsx` `InfoListMoreRow` ("N more", subtle `text-2xs` from `INFO_LIST_QUIET_CONTROL_CLASS`), Team Chat's channel topic and "Add a topic" in the header (`plugins/team-chat/app.tsx`), the project crumb in Tasks' top bar (`plugins/tasks/shell/topbar.tsx`), Report Bug's "Add follow-up email (optional)", Team Chat's bookmark "Remove" in channel details (`plugins/team-chat/app.tsx`, `text-muted-foreground hover:text-destructive-text`) |
+| A Show more strip with padding or a fill | `<button className="block w-full border-t border-border px-3 py-1.5 text-left text-xs text-muted-foreground hover:bg-state-hover hover:text-foreground">Show 4 more lines</button>` | `apps/app/src/components/thread/pending-interactions/ThreadPendingInteractionBanner.tsx` `CommandPreview`; `apps/app/src/components/thread/timeline/TerminalOutputBlock.tsx` "Show full command" (`px-4 py-1.5 text-2xs`, inset focus ring); the timeline's middle fold "… N steps" in `ThreadTimelineRows.tsx` (`w-full gap-3 text-timeline-meta`, a 20 px `…` slot on the rail column) |
+| A title that opens its item | `<button type="button" onClick={() => onOpenThread(group.threadId)} className="truncate text-left text-sm font-medium text-foreground hover:underline">` | `standalone-plugins/decisions/app.tsx`; `standalone-plugins/tidy/app.tsx` `EntryCard` (`font-semibold text-foreground decoration-border`, `title="Open this chat"`); `standalone-plugins/tidy/ArchiveApproval.tsx` `ChatList`; the thread title in the archived-chat toast (`apps/app/src/components/thread/ArchivedThreadToastDescription.tsx`, no colour, `title` repeating it); Leftover Processes' `ChatGroup` title (`font-semibold text-foreground hover:text-muted-foreground` and a ChevronRight); underlined on hover through a `group` span: Storage Retention's `ThreadTitle` (with inline `Pill` tags) and Workspace GitHub's Launchpad lines (`group-enabled:group-hover:underline`, a tone icon first). Drawn by plugin CSS: Canvas's `.cnv-project-chat-title` and `.cnv-project-section-title`, State Machines' `.stm-attention-machine` (muted, underline on hover) |
+| A title that expands its row or itself | `<button aria-expanded={expanded} aria-controls={detailId} className="inline-flex min-w-0 … font-medium text-foreground after:absolute after:inset-0 …">{host.name}<Icon name="ChevronDown" … /></button>` | `apps/app/src/components/settings/UpdatesSettingsSection.tsx` `MachineUpdateRow` (the machine name opens the row's details; `after:inset-0` makes the whole row the hit area); `apps/app/src/components/thread/ThreadInboxReason.tsx` `NeedsYouLip` (the reason text switches between `truncate` and `whitespace-normal break-words`); Glance's goal in `standalone-plugins/glance/components/card.tsx` (the whole muted goal paragraph, `line-clamp-2` until clicked, no `aria-expanded`) |
 | A menu trigger drawn as link text | `<button type="button" className="flex items-center gap-0.5 rounded-sm font-medium text-foreground hover:underline …">{project.name}<Icon name="ChevronDown" … /></button>` | `apps/app/src/components/onboarding/OnboardingViews.tsx` `AutomationsStep` ("Runs in ▾") |
-| Plugin CSS link classes | `.stm-link { padding: 0; color: inherit; font: inherit; text-decoration: underline; text-decoration-color: color-mix(in oklab, var(--foreground) 35%, transparent) }` | `standalone-plugins/state-machines`: `.stm-link` (`src/styles/base.css`, used in `src/ui/log/InstanceLog.tsx`), `.stm-text-button` (`src/styles/inspector.css`, 12 px muted, used in `src/ui/inspector/StateInspector.tsx`, `src/ui/instance/LiveInspector.tsx`); `standalone-plugins/skill-discovery`: `.sd-link-button` (`app.css`, 24 px, faint underline, used in `library-page.tsx` 4 times and `prompt-browser.tsx`); State Machines' `.stm-meta-link` (`src/styles/chrome.css`, muted 12 px, underline on hover, used in `MachinePage.tsx` 3 times and `MachineHub.tsx`); Workdesk's `.wd-footer li button` (`app.css:768`, the "chats without a checkpoint" list in `views.tsx`) |
+| Plugin CSS link classes | `.stm-link { padding: 0; color: inherit; font: inherit; text-decoration: underline; text-decoration-color: color-mix(in oklab, var(--foreground) 35%, transparent) }` | `standalone-plugins/state-machines`: `.stm-link` (`src/styles/base.css`, used in `src/ui/log/InstanceLog.tsx`), `.stm-text-button` (`src/styles/inspector.css`, 12 px muted, used in `src/ui/inspector/StateInspector.tsx`, `src/ui/instance/LiveInspector.tsx`); `standalone-plugins/skill-discovery`: `.sd-link-button` (`app.css`, 24 px, faint underline, used in `library-page.tsx` 4 times and `prompt-browser.tsx`); State Machines' `.stm-meta-link` (`src/styles/chrome.css`, muted 12 px, underline on hover, used in `MachinePage.tsx` 3 times and `MachineHub.tsx`); Workdesk's `.wd-footer li button` (`app.css:768`, the "chats without a checkpoint" list in `views.tsx`); Skill Discovery's breadcrumb steps, bare buttons in `nav.sd-crumb` styled by `.sd-crumb button` (`app.css:449`, muted 12 px, a fill on hover, used twice in `library-page.tsx`) |
 
-Of the raw ones only `ThreadTimelineRows` grows on touch. Several draw no focus ring of their own: `ProjectMachineSetupDialog`, `comment-author`, `stats-overview`, `SlackImportView`, `decisions`, the storage-retention thread title, glance's `project-image` and team-chat's "replied to a thread".
+Of the raw ones only `ThreadTimelineRows` "Show N quick steps" and `ThreadContextWindowIndicator` "Show details" grow on touch. Several draw no focus ring of their own: `ProjectMachineSetupDialog`, `comment-author`, `stats-overview`, `SlackImportView`, `decisions`, the storage-retention thread title, glance's `project-image` and team-chat's "replied to a thread".
 
 ## Recipe
 
@@ -45,6 +48,8 @@ Of the raw ones only `ThreadTimelineRows` grows on touch. Several draw no focus 
 | Muted or subtle text, foreground on hover (`text-muted-foreground`, `text-subtle-foreground`, `.stm-text-button`) | `variant="link-muted" size="inline"` |
 | Colour of the text around it, underlined at rest (`underline`, `.stm-link`, `.sd-link-button`) | `variant="link-muted" size="inline"` in muted text, `variant="link" size="inline"` in foreground or coloured text; add `className="underline"` to keep the resting underline |
 | A title that opens its item (`text-foreground`, `font-medium` or `font-semibold`, `hover:underline`) | `variant="link" size="inline"` inside the element that sets the title's type |
+| A title that expands its row or itself (`aria-expanded`) | `variant="link" size="inline"`; keep `aria-expanded` and `aria-controls` |
+| A Show more strip with padding, a full width or a hover fill | `variant="link-muted" size="inline"` inside a wrapper that keeps the padding and the edge; the fill goes |
 | `variant="link"` with `h-auto p-0` or `px-0 py-0` | Same variant, `size="inline"`; delete the `className` except placement and `underline` |
 
 ### Every variant
@@ -192,6 +197,106 @@ The raw `<button>` had no `type`; Button's `type="button"` keeps it from submitt
 
 The title turns from `text-foreground` to `text-primary`. In the default palette `--primary` (`oklch(0.27 0.014 268)` light, `oklch(0.82 0.008 267)` dark) is close to the ink (`oklch(0.25 0.012 268)`, `oklch(0.897 0.01 267)`); in other palettes it is a hue. See Open questions. Do the same for `tidy/app.tsx` `EntryCard`, `tidy/ArchiveApproval.tsx` `ChatList` (which wraps with `break-words` instead of truncating: leave out the `truncate` span), `plugins/tasks/views/activity/comment-author.tsx` and `standalone-plugins/stats/components/stats-overview.tsx` (keeps `disabled={loading}`).
 
+More titles that open their item:
+
+| Site | After |
+| --- | --- |
+| `apps/app/src/components/thread/ArchivedThreadToastDescription.tsx` | `variant="link" size="inline" className="min-w-0 max-w-full"` around `<span className="truncate"><ThreadTitle … /></span>`, inside a `min-w-0 flex-1` span; drop `rounded-sm`, the focus ring and the `title` that repeats the text. The title turns from the toast's text colour to `text-primary`. |
+| `standalone-plugins/leftover-processes/components/panel.tsx` `ChatGroup` | `variant="link" size="inline" className="min-w-0"` with a `truncate` span and the ChevronRight (Button sizes it to 16 px); `text-sm font-semibold` moves to the row. Drop `rounded-sm`, `FOCUS_RING_CLASS` and `hover:text-muted-foreground`: the title underlines on hover instead of fading. |
+| `plugins/storage-retention/app.tsx` `ThreadTitle` | `variant="link" size="inline" className="block min-w-0 break-words"` with `type="button"`, inside a `text-sm` wrapper. `block` replaces Button's `inline-flex` so the title and its `inline-block` `Pill` tags flow and wrap as text; the `group` span goes, because the variant underlines the text (an `inline-block` pill is not underlined). Drop the `title` that repeats it. |
+| `standalone-plugins/workspace-github/app.tsx` `InspectorSummary` Launchpad lines | `variant="link" size="inline"` keeping the tone `Icon` and `disabled={sum(line.groups) === 0}`; the `group` span and `h-7` go. `text-sm` moves to the `ul`; give it `gap-3` so the lines keep their 32 px pitch. A disabled line fades with Button's `disabled:opacity-50` instead of turning muted. |
+| `standalone-plugins/canvas/components/project-chat.tsx` (`.cnv-project-chat-title`) | `variant="link" size="inline" className="min-w-0 max-w-full"` with the `ThreadTitle` in a `truncate` span; the card header sets the type. "Open this chat here" becomes a [Tooltip](../components/tooltip.md). `.cnv-project-chat-title` also styles two spans (`project-chat.tsx:566`, `:714`), so delete only its button reset (`padding`, `border`, `background`, `cursor`) in `project.css:1172`. |
+| `standalone-plugins/canvas/components/project.tsx` (`.cnv-project-section-title`) | `variant="link" size="inline" className="min-w-0 max-w-[45%]"` with the title in a `truncate` span; the section header sets `text-base font-semibold`. Keep `tabIndex={-1}`; "Go to this section" becomes a Tooltip. Delete `.cnv-project-section-title` and its `:hover` (`project.css:330`, `:348`): the negative margin, padding and hover fill go. |
+| `standalone-plugins/state-machines/src/ui/attention/AttentionCard.tsx` (`.stm-attention-machine`) | `variant="link-muted" size="inline"` in a `text-sm font-medium` wrapper; drop `m-0`. Delete `.stm-attention-machine`, its `:hover` and its entry in the `:focus-visible` list (`attention.css:38`, `:49`, `:55`). |
+
+### Title that expands its row or itself → `variant="link" size="inline"`
+
+```tsx
+// Before: apps/app/src/components/settings/UpdatesSettingsSection.tsx MachineUpdateRow
+<span className="flex min-w-0 items-baseline gap-2">
+  <button
+    type="button"
+    aria-expanded={expanded}
+    aria-controls={detailId}
+    className="inline-flex min-w-0 cursor-pointer items-center gap-1 rounded-sm text-left font-medium text-foreground after:absolute after:inset-0 focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
+    onClick={onToggle}
+  >
+    <span className="min-w-0 truncate">{host.name}</span>
+    <Icon aria-hidden name="ChevronDown" className={cn("size-3.5 shrink-0 text-subtle-foreground", DISCLOSURE_CHEVRON_TRANSITION, expanded && "rotate-180")} />
+  </button>
+  {/* tags */}
+</span>
+
+// After: the wrapper sets the weight; the row stays the hit area
+<span className="flex min-w-0 items-baseline gap-2">
+  <span className="min-w-0 font-medium">
+    <Button
+      type="button"
+      variant="link"
+      size="inline"
+      aria-expanded={expanded}
+      aria-controls={detailId}
+      className="static max-w-full after:inset-0 pointer-coarse:after:inset-0"
+      onClick={onToggle}
+    >
+      <span className="truncate">{host.name}</span>
+      <Icon aria-hidden name="ChevronDown" className={cn("text-subtle-foreground", DISCLOSURE_CHEVRON_TRANSITION, expanded && "rotate-180")} />
+    </Button>
+  </span>
+  {/* tags */}
+</span>
+```
+
+The inline size draws its hit area with `relative` and an `::after` 4 px above and below the text. `static` and `after:inset-0` (also under `pointer-coarse:`) hand the `::after` back to the row's `relative` grid, so a click anywhere on the row still opens it, as today. The chevron grows to 16 px.
+
+`apps/app/src/components/thread/ThreadInboxReason.tsx` `NeedsYouLip`: wrap the Button in `<span className="min-w-0 flex-1 text-xs leading-5 font-medium">` and put the text in `<span className={expanded ? "whitespace-normal break-words" : "truncate"}>`; the Button takes `className="max-w-full"`. Keep `aria-expanded`; drop `rounded-sm`, the focus ring and the `title` that repeats the text.
+
+`standalone-plugins/glance/components/card.tsx` goal: `variant="link-muted" size="inline" className="block w-full"` inside a `text-xs leading-snug` wrapper, adding `aria-expanded={goalExpanded}`. Keep the inner span that sets `line-clamp-2` until expanded, and the subtle "Goal" label in it. `block` replaces Button's `inline-flex` so the clamp and the wrapping work as text, as in storage-retention's `ThreadTitle`; `size="inline"` already wraps (`whitespace-normal`). Drop `cursor-pointer` and the focus ring.
+
+### Show more strip → a link in a padded wrapper
+
+```tsx
+// Before: apps/app/src/components/thread/pending-interactions/ThreadPendingInteractionBanner.tsx CommandPreview
+<button
+  type="button"
+  onClick={() => setShowsAllLines((value) => !value)}
+  className={cn(
+    "block w-full border-t border-border px-3 py-1.5 text-left text-xs text-muted-foreground hover:bg-state-hover hover:text-foreground",
+    CONTROL_HOVER_TRANSITION,
+  )}
+>
+  {showsAllLines ? "Show less" : `Show ${hiddenLineCount} more lines`}
+</button>
+
+// After: the strip is a wrapper; the hover fill goes
+<div className="border-t border-border px-3 py-1.5 text-xs">
+  <Button type="button" variant="link-muted" size="inline" onClick={() => setShowsAllLines((value) => !value)}>
+    {showsAllLines ? "Show less" : `Show ${hiddenLineCount} more lines`}
+  </Button>
+</div>
+```
+
+The click target shrinks from the whole strip to the label and its inline hit area. The frame around the preview (`rounded-lg border border-border bg-card`) is [cards](cards.md)'.
+
+| Site | After |
+| --- | --- |
+| `apps/app/src/components/thread/timeline/TerminalOutputBlock.tsx` "Show full command" | `variant="link-muted" size="inline"` in a `px-4 py-1.5 text-2xs` wrapper; keep `aria-expanded`. The inset focus ring goes: Button draws its own. |
+| `apps/app/src/components/thread/timeline/ThreadTimelineRows.tsx` middle fold | `variant="link-muted" size="inline" className="w-full justify-start gap-3"`, keeping `data-testid="timeline-middle-fold"`, the 20 px `…` slot span (so it stays on the rail column) and the `truncate` label. `justify-start` and `gap-3` replace Button's centring and 4 px gap; `text-timeline-meta` becomes muted and the hand ring goes. |
+
+### More muted actions
+
+| Site | After |
+| --- | --- |
+| `apps/app/src/components/thread/timeline/ThreadContextWindowIndicator.tsx` "Show details" | `variant="link-muted" size="inline"` in a `ml-auto mt-2 text-xs max-md:pointer-coarse:mt-3 max-md:pointer-coarse:text-sm` wrapper; keep `aria-expanded`, `aria-controls` and the turning chevron (its `svg` has `data-icon-root`, so Button sizes it to 16 px). `pointer-coarse:py-1` goes: the inline hit area grows on touch. |
+| `apps/app/src/components/thread/timeline/ThreadTimelineRows.tsx` `TimelineRowsList` "Show earlier messages" | `variant="link-muted" size="inline"` in a `mx-auto mb-3 text-xs` wrapper. It gains a hover colour and underline. |
+| `apps/app/src/components/secondary-panel/info/info-list.tsx` `InfoListMoreRow` | `variant="link-muted" size="inline"` in a `text-2xs` wrapper that keeps the indent style; keep `aria-expanded`, the leading caret slot and the chevron. The `li` keeps its indent guides. The row loses its `h-6` and `focus-visible:bg-state-hover`. |
+| `plugins/team-chat/app.tsx` channel topic, "Add a topic" | `variant="link-muted" size="inline" className="hidden max-w-full @md:inline-flex"` with the text in a `truncate` span; `text-xs` (topic) or `text-caption` ("Add a topic") moves to the header line. "Edit topic & details" becomes a Tooltip ([tooltips](tooltips.md) counts it). |
+| `plugins/tasks/shell/topbar.tsx` `TasksTopbar` project crumb | `variant="link-muted" size="inline" className="hidden min-w-0 gap-2 @md:inline-flex"`, keeping the colour swatch span and the name in a `truncate` span. |
+| `standalone-plugins/report-bug/app.tsx` "Add follow-up email (optional)" | `variant="link-muted" size="inline"` in a `text-xs` wrapper, keeping the Mail icon; the gap drops from 6 px to 4 px. |
+| `standalone-plugins/workspace-github/components/workbench.tsx` "+N with nothing open", "N more" | `variant="link-muted" size="inline"`; the first in a `mx-1.5 pl-8 text-xs` wrapper, the second keeps its ChevronDown and moves `pl-9 text-xs` to its `li`. `h-6`, `h-7` and `rounded-md` go. |
+| `apps/app/src/components/onboarding/OnboardingViews.tsx` "Check again", the alternate action, "Show terminal" | `variant="link-muted" size="inline"`; the surrounding line already sets muted `text-xs`. "Check again" keeps its icon. |
+| `plugins/team-chat/app.tsx` `TeamChatPanel` bookmark "Remove" (channel details, Bookmarks) | `variant="link-muted" size="inline" className="shrink-0"`; the bookmark row already sets `text-xs`. The red hover goes: Button has no quiet destructive look (see [buttons](buttons.md)' open question), and the row's context menu keeps "Remove bookmark" in its destructive tone. |
+
 ### Menu trigger drawn as link text
 
 ```tsx
@@ -223,6 +328,8 @@ The chevron grows from 12 px to Button's 16 px icon size; that is Button's rule,
 | `.sd-link-button` (library page Reset, collection chips, Undo; prompt browser Retry) | `variant="link-muted" size="inline" className="underline"` | `.sd-link-button` in `app.css` (four rules, including the `:hover` and the shared `.sd-link-button, .sd-icon-button` rule: keep `.sd-icon-button` there) |
 | `.stm-meta-link` (`MachinePage.tsx:111` Show more runs, `:370` more chats, `:388` View log; `MachineHub.tsx:62` unpublished changes) | `variant="link-muted" size="inline"` in a `text-xs` wrapper. Keep `stm-runs-more` for its placement until [spacing-literals](spacing-literals.md) moves it; keep `aria-expanded` | `.stm-meta-link`, `:hover` in `src/styles/chrome.css`, and its entry in the `:is(…):focus-visible` list (`:297`) |
 | `.wd-footer li button` (Workdesk "chats without a checkpoint", `views.tsx:1319`, no `type`) | `<Button type="button" variant="link-muted" size="inline">`; keep the `↗` | `.wd-footer li button` and its `:hover` in `workdesk/app.css` |
+| `.sd-crumb button` (Skill Discovery's "Collection path" and "Location" breadcrumbs, `library-page.tsx:1775`, `:1946`) | `variant="link-muted" size="inline"`; the `nav.sd-crumb` keeps its 12 px type and `›` separators | `.sd-crumb button` and its `:hover` in `app.css` (`:449`, `:457`); the hover fill goes |
+| `.stm-attention-machine`, `.cnv-project-section-title`, `.cnv-project-chat-title` | See [More titles that open their item](#title-that-opens-its-item--variantlink-sizeinline) | As listed there |
 
 ### When Button lacks what a site needs
 
@@ -237,14 +344,22 @@ Do not keep a local copy. Add it to `packages/shared-ui/src/components/ui/button
 | `apps/app/src/components/promptbox/AttachmentPreview.tsx` `FileAttachmentName` | Part of the composer's attachment chip, which [attachments](attachments.md) replaces with `AttachmentChip`. |
 | `plugins/monaco-editor/app.tsx` `NoticeAction` | The action inside the editor's own notice; [notices](notices.md) moves the notice and its action together. |
 | `plugins/theme-preview/theme-picker.tsx` "Retry theme" | The theme preview draws with inline styles from the previewed theme (`v("destructive-text", …)`), not the app's tokens. |
-| Real links (`<a href>`, router `Link`, `Button asChild` around them) with `hover:underline` | They navigate; Button's `link` variant is for actions. |
-| `plugins/plugin-api-docs/src/wireframes.tsx` | A drawing of the product. |
+| Real links (`<a href>`, router `Link`, `Button asChild` around them) with `underline` or `hover:underline`: external pages (plugin authors and repositories, pull requests, GitHub branches and checks, install guides), app routes in Automations, Team Chat and Chat Topics, the `omnyo://` deep link in `MobileUpdateLogin.tsx`, `data:` downloads (`bot-connector-reply.tsx`, `profile-intake.tsx`), links in rendered Markdown (`PluginOverviewMarkdown.tsx`, Team Chat's `ChatMarkdown.tsx`, `managed-preview-link.tsx`) | They navigate; Button's `link` variant is for actions. Rule `real-link-underlined` lists them; Team Chat's `LightboxImage.tsx` download link moves with its lightbox ([app parts to share](app-parts-to-share.md)). Their touch heights (`min-h-7 pointer-coarse:min-h-11`) and outlines are [touch-targets](touch-targets.md)' and [focus-rings](focus-rings.md)'. |
+| `apps/app/src/components/layout/AppShellFrame.tsx` "Skip to main content", `apps/app/src/components/secondary-panel/ThreadMetadataContent.tsx` `PullRequestRow` | Real links drawn without an underline: the skip link (`href="#main-content"`, hidden until focused) and the pull request row (`target="_blank"`). They navigate. |
+| `plugins/plugin-api-docs/src/wireframes.tsx` | A drawing of the product. Its annotation targets and badges are `<a href="#surface-…">` boxes measured against the drawing (rule `wireframe-annotation-link`). |
+
+### Link buttons inside a plugin toast
+
+[Toasts](toasts.md) is in the same wave and deletes a toast box together with
+its buttons. Skill Discovery's `.sd-toast` Undo (`library-page.tsx:2304`,
+`.sd-link-button`) becomes the toast's `action`: migrate the toast first, or in
+the same change, and the line leaves this inventory without a move.
 
 ## Check your work
 
 - Search: `node scripts/design-system-inventory.mjs --page link-buttons.md --preview` lists what is left.
 - App tests, one file at a time through the queue, for example `node scripts/build-queue.mjs --label link-buttons -- pnpm --filter @omnyo/app exec vitest run --config vitest.config.ts src/components/ui/app-toast.test.tsx`. Others: `src/components/ui/menu-metrics.test.ts` and `src/platform-behavior.test.tsx` (after Build first), and the test beside each file you touch (`src/components/onboarding/OnboardingViews.test.tsx`, `src/components/permissions/MacosAppDragTile.test.tsx`, `src/components/settings/VoiceInputSettingsSection.test.tsx`).
-- Plugin tests: `node scripts/build-queue.mjs --label link-buttons -- pnpm --filter <package> test`. Packages: `omnyo-plugin-account-pool`, `omnyo-plugin-automations`, `omnyo-plugin-plugin-api-docs`, `omnyo-plugin-omnyo--storage-retention`, `omnyo-plugin-tasks`, `omnyo-plugin-team-chat`, and the standalone `omnyo-plugin-glance`, `omnyo-plugin-stats`, `omnyo-plugin-tidy`, `omnyo-plugin-state-machines` and `omnyo-plugin-decisions`. `omnyo-plugin-skill-discovery` has no `test` script; check it in the app.
+- Plugin tests: `node scripts/build-queue.mjs --label link-buttons -- pnpm --filter <package> test`. Packages: `omnyo-plugin-account-pool`, `omnyo-plugin-automations`, `omnyo-plugin-plugin-api-docs`, `omnyo-plugin-omnyo--storage-retention`, `omnyo-plugin-tasks`, `omnyo-plugin-team-chat`, and the standalone `omnyo-plugin-glance`, `omnyo-plugin-stats`, `omnyo-plugin-tidy`, `omnyo-plugin-state-machines`, `omnyo-plugin-decisions`, `omnyo-plugin-canvas`, `omnyo-plugin-leftover-processes`, `omnyo-plugin-omnyo--report-bug`, `omnyo-plugin-workdesk` and `omnyo-plugin-workspace-github`. `omnyo-plugin-skill-discovery` has no `test` script; check it in the app.
 - Catalog: `pnpm --filter @omnyo/app storybook`, Components → Button (`components--button--overview`). Compare with the inline specimens in a sentence, a muted line and a truncated title.
 - Light and dark: an inline link in body text must be told apart at rest. In the default palette a hover-only `link` in foreground text is not; keep or add `underline` there.
 - Coarse pointer: the inline hit area reaches 36 px; check that two inline links on adjacent lines do not overlap.
@@ -253,7 +368,7 @@ Do not keep a local copy. Add it to `packages/shared-ui/src/components/ui/button
 
 ## Build first
 
-`packages/shared-ui/src/components/ui/button.tsx` gets one size and one variant, derived from the 39 link buttons the page first listed (21 raw buttons, 9 styled by plugin CSS and 9 resized Buttons). A later check added 16 more muted ones (four `.stm-meta-link`, Workdesk's footer list and 11 muted actions with no underline); they need the same two additions.
+`packages/shared-ui/src/components/ui/button.tsx` gets one size and one variant, derived from the 39 link buttons the page first listed (21 raw buttons, 9 styled by plugin CSS and 9 resized Buttons). A later check added 16 more muted ones (four `.stm-meta-link`, Workdesk's footer list and 11 muted actions with no underline), and the census 25 more raw ones: titles that open or expand their item, a clamped goal that expands in place, Show more strips, muted actions and breadcrumbs. They need the same two additions; the titles that expand their row also rely on overriding the inline hit area (`static after:inset-0`).
 
 ### `size="inline"`
 
@@ -298,6 +413,28 @@ Do not keep a local copy. Add it to `packages/shared-ui/src/components/ui/button
       "note": "A Button squeezed into a line with `h-auto p-0` (or `px-0 py-0`). Use `size=\"inline\"` with `variant=\"link\"` or `\"link-muted\"`."
     },
     {
+      "id": "raw-underlined-button",
+      "tag": "button",
+      "pattern": "(?<![\\w-])(?:[\\w-]+:)*underline(?![\\w-])",
+      "exclude": ["packages/shared-ui/src/components/ui/", "packages/plugin-registry/", "re:/testing/", "apps/app/src/components/ui/file-path-link.tsx", "apps/app/src/components/secondary-panel/FilePreviewChrome.tsx", "apps/app/src/components/promptbox/AttachmentPreview.tsx", "plugins/monaco-editor/", "plugins/theme-preview/"],
+      "note": "A raw `<button>` drawn as a link: underlined at rest (`underline`) or on hover (`hover:underline`). Primary text → `variant=\"link\" size=\"inline\"`; muted or subtle text → `variant=\"link-muted\" size=\"inline\"`; a title in foreground text → `variant=\"link\" size=\"inline\"`; add `className=\"underline\"` where it underlined at rest. Skips the start-truncated paths, the attachment name, the editor's notice action and the theme preview (Leave alone)."
+    },
+    {
+      "id": "muted-text-button",
+      "tag": "button",
+      "pattern": "^(?=.*(?<![\\w:-])text-(?:muted|subtle)-foreground(?![\\w/-]))(?=.*(?<![\\w-])hover:text-foreground(?![\\w/-]))",
+      "unless": "(?<![\\w-])(?:[\\w-]+:)*underline(?![\\w-])|(?<![\\w-])(?:[\\w-]+:)*bg-|(?<![\\w-])size-\\d|(?<![\\w-])border(?:-[trblxy])?(?![\\w-])|\\brounded-(?:md|lg|xl|full)\\b|(?<![\\w-])px-[2-9]|(?<![\\w-])p-\\d|\\brole=|aria-current=|aria-hidden=|cursor-default",
+      "exclude": ["packages/shared-ui/src/components/ui/", "packages/plugin-registry/", "re:/testing/"],
+      "note": "A raw `<button>` in muted or subtle text that turns foreground on hover, with no fill, border or padding: Show more, Show less, Clear, a header topic, a breadcrumb. → `variant=\"link-muted\" size=\"inline\"`; type and placement go on a wrapper. Skips filled, bordered and padded buttons, icon buttons, step markers and picker rows."
+    },
+    {
+      "id": "plugin-css-title-button",
+      "tag": "button",
+      "pattern": "className=\"(?:cnv-project-chat-title|cnv-project-section-title|stm-attention-machine)(?![\\w-])",
+      "paths": ["standalone-plugins"],
+      "note": "A raw title button drawn by plugin CSS: Canvas's chat and section titles, State Machines' machine name on an attention card. Canvas titles → `variant=\"link\" size=\"inline\"` with a `truncate` span; `.stm-attention-machine` → `variant=\"link-muted\" size=\"inline\"`."
+    },
+    {
       "id": "plugin-link-class",
       "pattern": "className=\"(?:sd-link-button|stm-link|stm-text-button|stm-meta-link)(?:\\s[^\"]*)?\"",
       "paths": ["standalone-plugins"],
@@ -306,39 +443,51 @@ Do not keep a local copy. Add it to `packages/shared-ui/src/components/ui/button
     },
     {
       "id": "plugin-link-css",
-      "pattern": "(?:^|[\\s,])\\.(?:sd-link-button|stm-link|stm-text-button|stm-meta-link|wd-footer li button)(?![\\w-])[^{]*[{,]\\s*$",
+      "pattern": "(?:^|[\\s,])\\.(?:sd-link-button|stm-link|stm-text-button|stm-meta-link|stm-attention-machine|cnv-project-section-title|wd-footer li button|sd-crumb button)(?![\\w-])[^{]*[{,]\\s*$",
       "unless": ":focus-visible",
       "paths": ["standalone-plugins"],
       "fileTypes": ["css"],
-      "note": "The plugin CSS behind those classes, and Workdesk's footer list rule. Delete with the last user. `:focus-visible` lines are counted by focus-rings."
+      "note": "The plugin CSS behind those classes, Workdesk's footer list rule and Skill Discovery's breadcrumb buttons (`.sd-crumb button`). Delete with the last user. `:focus-visible` lines are counted by focus-rings."
+    },
+    {
+      "id": "real-link-underlined",
+      "tag": "a",
+      "pattern": "^(?=.*\\bhref=)(?=.*(?<![\\w-])(?:[\\w-]+:)*underline(?![\\w-]))",
+      "exclude": ["packages/shared-ui/src/components/ui/", "packages/plugin-registry/", "re:/testing/", "plugins/team-chat/app/LightboxImage.tsx"],
+      "leave": true,
+      "note": "A real link (`<a href>`) underlined at rest or on hover: an external page, an app route, a deep link, a `data:` download, a link in rendered Markdown. It navigates, so it stays an `<a>`; Button's link variants are for actions. Its touch height and focus outline are counted by touch-targets and focus-rings. Skips Team Chat's `LightboxImage` download link, which app-parts-to-share moves with the lightbox."
+    },
+    {
+      "id": "wireframe-annotation-link",
+      "tag": "a",
+      "pattern": "href=\\{`#surface-",
+      "paths": ["plugins/plugin-api-docs/src/wireframes.tsx"],
+      "leave": true,
+      "note": "Annotation targets and badges laid over the drawn wireframe that jump to `#surface-<id>`. Their boxes are measured against the drawing, which is a picture of the product, not a link in text."
     }
   ],
   "sites": [
     { "file": "apps/app/src/components/plugin/management/OpenPluginGuideButton.tsx", "symbol": "OpenPluginGuideButton", "note": "`variant=\"link\" size=\"sm\"` with `px-0 text-muted-foreground hover:text-foreground` → `variant=\"link-muted\" size=\"inline\"`." },
-    { "file": "apps/app/src/components/dialogs/ProjectMachineSetupDialog.tsx", "symbol": "ProjectMachineSetupDialogContent", "note": "Raw \"change\" (`text-primary hover:underline`) → `variant=\"link\" size=\"inline\"`." },
-    { "file": "apps/app/src/components/settings/VoiceInputSettingsSection.tsx", "symbol": "microphoneSettingDescription", "note": "Raw underlined \"Check microphone access\" → `variant=\"link-muted\" size=\"inline\" className=\"underline\"`." },
-    { "file": "apps/app/src/components/thread/user-questions/NativeThreadAttention.tsx", "symbol": "AttentionThreadLink", "note": "Raw dotted-underline thread title → `variant=\"link\" size=\"inline\" className=\"underline\"`." },
-    { "file": "apps/app/src/components/thread/timeline/ThreadTimelineRows.tsx", "symbol": "TurnGroupBody", "note": "\"Show N quick steps\" → `variant=\"link-muted\" size=\"inline\" className=\"underline\"` in a `text-xs` wrapper." },
-    { "file": "apps/app/src/components/tools/plugin-detail-table.tsx", "symbol": "PluginDetailRow", "note": "\"Show full description\" → `variant=\"link-muted\" size=\"inline\"`; keep `aria-expanded` and `aria-controls`." },
-    { "file": "apps/app/src/components/onboarding/OnboardingViews.tsx", "symbol": "ProjectsStep (Select all, Select none), AutomationsStep (project menu trigger), Check again (570), alternate action (809), Show or Hide terminal (817)", "note": "Muted text actions → `variant=\"link-muted\" size=\"inline\"`; the trigger → `variant=\"link\" size=\"inline\"`. Check again keeps its icon." },
-    { "file": "plugins/plugin-api-docs/src/annotation.tsx", "symbol": "renderSurfaceCopy", "note": "Raw underlined reference → `variant=\"link-muted\" size=\"inline\" className=\"underline\"`." },
-    { "file": "plugins/storage-retention/app.tsx", "symbol": "ShowMoreToggle, ExternalWorktrees thread title", "note": "Muted text actions with no `type` → `variant=\"link-muted\" size=\"inline\"`." },
-    { "file": "plugins/tasks/views/activity/comment-author.tsx", "symbol": "CommentAuthor", "note": "Primary title that opens a thread → `variant=\"link\" size=\"inline\"` with a `truncate` span; drop the repeating `title`." },
-    { "file": "plugins/team-chat/app/ChannelTimeline.tsx", "symbol": "MessageRow \"replied to a thread\"", "note": "→ `variant=\"link-muted\" size=\"inline\"` in a `text-caption` wrapper." },
-    { "file": "plugins/team-chat/app/SlackImportView.tsx", "symbol": "SlackImportView \"Select all\"", "note": "→ `variant=\"link\" size=\"inline\"` in a `text-xs font-medium` wrapper." },
-    { "file": "standalone-plugins/decisions/app.tsx", "symbol": "renderOverviewContent group title", "note": "Title that opens the chat → `variant=\"link\" size=\"inline\"` with a `truncate` span." },
-    { "file": "standalone-plugins/glance/components/project-image.tsx", "symbol": "ProjectImagePreview (Retry image, View image)", "note": "Raw underlined actions → `variant=\"link\" size=\"inline\" className=\"underline\"`." },
-    { "file": "standalone-plugins/glance/components/status-banner.tsx", "symbol": "StatusBanner \"+N more\"", "note": "→ `variant=\"link-muted\" size=\"inline\"`; keep `aria-expanded`." },
-    { "file": "standalone-plugins/stats/components/stats-overview.tsx", "symbol": "StatsOverview group filter, Open chat (130)", "note": "Primary title that filters → `variant=\"link\" size=\"inline\"`; keep `disabled={loading}`; drop the repeating `title`. Open chat (muted `text-xs`) → `variant=\"link-muted\" size=\"inline\"`; keep its `aria-label`." },
-    { "file": "standalone-plugins/tidy/app.tsx", "symbol": "EntryCard title", "note": "Title that opens the chat → `variant=\"link\" size=\"inline\"`; `title=\"Open this chat\"` becomes a Tooltip or goes." },
-    { "file": "standalone-plugins/tidy/ArchiveApproval.tsx", "symbol": "ChatList title", "note": "Title that opens the chat → `variant=\"link\" size=\"inline\"`; it wraps, so no `truncate` span." },
-    { "file": "apps/app/src/components/thread/timeline/ToolCallDetailBlock.tsx", "symbol": "ToolCallDetailBlock Show less (92)", "note": "Muted text action → `variant=\"link-muted\" size=\"inline\"`; keep `aria-expanded`." },
-    { "file": "apps/app/src/components/thread/timeline/conversation-message-overflow.tsx", "symbol": "ConversationMessageOverflowToggle (194), ConversationMessageInlineOverflowToggle (225)", "note": "Muted `text-xs font-medium` toggles → `variant=\"link-muted\" size=\"inline\"` with the type on a wrapper; the inline one keeps `pointer-events-auto`, its fade background and `pl-1.5`." },
-    { "file": "apps/app/src/components/thread/terminal/TerminalFrame.tsx", "symbol": "TerminalFrame help Got it (224)", "note": "Subtle text action → `variant=\"link-muted\" size=\"inline\" className=\"ml-auto\"`." },
-    { "file": "standalone-plugins/workspace-github/components/inspector.tsx", "symbol": "checks Show more (256), description Show full (331)", "note": "Muted `h-6 text-xs` toggles → `variant=\"link-muted\" size=\"inline\"` in a `text-xs` wrapper; keep `aria-expanded`." },
-    { "file": "standalone-plugins/workspace-github/components/workbench.tsx", "symbol": "Repositories Clear (301)", "note": "Muted text action → `variant=\"link-muted\" size=\"inline\"`." },
-    { "file": "standalone-plugins/workdesk/views.tsx", "symbol": "WorkdeskPage footer chats without a checkpoint (1319)", "note": "`.wd-footer li button` → `variant=\"link-muted\" size=\"inline\"`, `type=\"button\"`." }
-  ]
+    { "file": "apps/app/src/components/onboarding/OnboardingViews.tsx", "symbol": "Check again (570), alternate action (809), Show or Hide terminal (817), ProjectsStep Select all (924), Select none (932)", "lines": [570, 809, 817, 924, 932], "note": "Muted text actions whose colour comes from the wrapper → `variant=\"link-muted\" size=\"inline\"`. Check again keeps its icon; Select all and Select none keep `disabled={busy}`." },
+    { "file": "apps/app/src/components/secondary-panel/info/info-list.tsx", "symbol": "InfoListMoreRow", "lines": [508], "note": "\"N more\" / \"Show less\" in `INFO_LIST_QUIET_CONTROL_CLASS` (subtle `text-2xs`) → `variant=\"link-muted\" size=\"inline\"` in a `text-2xs` wrapper. Keep `aria-expanded`, the indent style, the leading caret slot and the chevron; the `li` keeps its indent guides." },
+    { "file": "apps/app/src/components/settings/UpdatesSettingsSection.tsx", "symbol": "MachineUpdateRow machine name", "lines": [1590], "note": "A title that expands its row (`aria-expanded`, `aria-controls`, turning chevron) → `variant=\"link\" size=\"inline\"` inside the span that sets `font-medium`; keep the row-wide hit area with `static after:inset-0 pointer-coarse:after:inset-0`." },
+    { "file": "apps/app/src/components/thread/ArchivedThreadToastDescription.tsx", "symbol": "ArchivedThreadToastDescription", "lines": [27], "note": "Thread title that opens the chat → `variant=\"link\" size=\"inline\" className=\"min-w-0 max-w-full\"` inside a `min-w-0 flex-1` span, with the title in a `truncate` span; drop `rounded-sm`, the focus ring and the `title` that repeats it." },
+    { "file": "apps/app/src/components/thread/ThreadInboxReason.tsx", "symbol": "NeedsYouLip reason text", "lines": [535], "note": "Text that expands itself (`aria-expanded`) → `variant=\"link\" size=\"inline\" className=\"max-w-full\"` inside a `min-w-0 flex-1 text-xs leading-5 font-medium` span, with the text in a span that carries `truncate` or `whitespace-normal break-words`; drop the `title` that repeats it." },
+    { "file": "apps/app/src/components/thread/pending-interactions/ThreadPendingInteractionBanner.tsx", "symbol": "CommandPreview Show N more lines", "lines": [752], "note": "Full-width Show more strip → `variant=\"link-muted\" size=\"inline\"` inside a `border-t border-border px-3 py-1.5 text-xs` wrapper; the hover fill goes." },
+    { "file": "apps/app/src/components/thread/timeline/TerminalOutputBlock.tsx", "symbol": "TerminalOutputBlock Show full command", "lines": [172], "note": "Padded Show more (`px-4 py-1.5 text-2xs`) → `variant=\"link-muted\" size=\"inline\"` in a `px-4 py-1.5 text-2xs` wrapper; keep `aria-expanded`; the inset ring goes." },
+    { "file": "apps/app/src/components/thread/timeline/ThreadTimelineRows.tsx", "symbol": "TimelineRowsList middle fold (3387), Show earlier messages (3473)", "lines": [3387, 3473], "note": "The fold → `variant=\"link-muted\" size=\"inline\" className=\"w-full justify-start gap-3\"`, keeping the 20 px `…` slot and `data-testid`; \"Show earlier messages\" → `variant=\"link-muted\" size=\"inline\"` in a `mx-auto mb-3 text-xs` wrapper." },
+    { "file": "plugins/storage-retention/app.tsx", "symbol": "ThreadTitle", "lines": [1886], "note": "Title with inline `Pill` tags, underlined on hover through a `group` span → `variant=\"link\" size=\"inline\" className=\"block min-w-0 break-words\"` with `type=\"button\"`, inside a `text-sm` wrapper, so the title and pills flow as text; drop the `group` span and the `title` that repeats it." },
+    { "file": "standalone-plugins/leftover-processes/components/panel.tsx", "symbol": "ChatGroup title", "lines": [239], "note": "Title that opens the chat → `variant=\"link\" size=\"inline\"` with a `truncate` span, keeping the ChevronRight icon; drop `rounded-sm`, `FOCUS_RING_CLASS` and the hover colour." },
+    { "file": "standalone-plugins/skill-discovery/library-page.tsx", "symbol": "Collection path (1775) and Location (1946) breadcrumbs", "lines": [1775, 1946], "note": "Bare buttons in `nav.sd-crumb`, styled by `.sd-crumb button` → `variant=\"link-muted\" size=\"inline\"`; the nav keeps its 12 px muted type and `›` separators." },
+    { "file": "standalone-plugins/workdesk/views.tsx", "symbol": "WorkdeskPage footer chats without a checkpoint", "lines": [1319], "note": "`.wd-footer li button` → `variant=\"link-muted\" size=\"inline\"`, `type=\"button\"`." },
+    { "file": "standalone-plugins/workspace-github/app.tsx", "symbol": "InspectorSummary Launchpad line", "lines": [314], "note": "A line that opens its groups, underlined on hover through a `group` span → `variant=\"link\" size=\"inline\"`, keeping the tone icon and `disabled`; `text-sm` and a `gap-3` move to the `ul`." },
+    { "file": "standalone-plugins/workspace-github/components/workbench.tsx", "symbol": "RailRepositories quiet repositories toggle", "lines": [361], "note": "\"+N with nothing open\" / \"Hide quiet repositories\" → `variant=\"link-muted\" size=\"inline\"` in a `mx-1.5 pl-8 text-xs` wrapper." },
+    { "file": "standalone-plugins/glance/components/card.tsx", "symbol": "GlanceView goal", "lines": [895], "note": "The muted goal paragraph, clamped to two lines (`line-clamp-2`), that expands in place → `variant=\"link-muted\" size=\"inline\" className=\"block w-full\"` in a `text-xs leading-snug` wrapper; add `aria-expanded`, keep the clamping span. `size=\"inline\"` wraps (`whitespace-normal`)." },
+    { "file": "plugins/team-chat/app.tsx", "symbol": "TeamChatPanel bookmark Remove", "lines": [1395], "note": "Muted text action, red on hover, in a bookmark row → `variant=\"link-muted\" size=\"inline\" className=\"shrink-0\"`. The red hover goes (Button has no quiet destructive look); the row's context menu keeps the destructive \"Remove bookmark\"." },
+    { "file": "apps/app/src/components/layout/AppShellFrame.tsx", "symbol": "Skip to main content", "lines": [32], "leave": true, "note": "A real in-page link (`href=\"#main-content\"`), hidden until focused. It navigates, so it stays an `<a>`." },
+    { "file": "apps/app/src/components/secondary-panel/ThreadMetadataContent.tsx", "symbol": "PullRequestRow", "lines": [521], "leave": true, "note": "A real external link to the pull request (`href={pullRequest.url}`, `target=\"_blank\"`) drawn as a row with no underline. It navigates." },
+    { "file": "apps/app/src/components/ui/file-path-link.tsx", "symbol": "FilePathLink", "lines": [29], "leave": true, "note": "A start-truncated file path (`TruncateStart`); a path link is its own part (app parts on start truncation). Its `title` is a tooltips site." },
+    { "file": "plugins/theme-preview/theme-picker.tsx", "symbol": "Retry theme", "lines": [335], "leave": true, "note": "The theme preview draws with inline styles from the previewed theme (`v(\"destructive-text\", …)`), not the app's tokens." }  ]
 }
 ```
 
@@ -346,7 +495,7 @@ Do not keep a local copy. Add it to `packages/shared-ui/src/components/ui/button
 
 _Generated by `node scripts/design-system-inventory.mjs` from the block above. Do not edit by hand; rerun it after a change._
 
-**36 matching lines in 18 files** (app 6 · plugins 2 · standalone plugins 28), plus 24 listed by hand.
+**78 matching lines in 49 files** (app 17 · plugins 11 · standalone plugins 50), plus 17 listed by hand.
 
 ### `link-restyled` — 8 lines in 6 files
 
@@ -360,6 +509,57 @@ A Button squeezed into a line with `h-auto p-0` (or `px-0 py-0`). Use `size="inl
 | [apps/app/src/components/ui/app-toast.tsx](../../../apps/app/src/components/ui/app-toast.tsx) | 209 |
 | [plugins/account-pool/app.tsx](../../../plugins/account-pool/app.tsx) | 2552 |
 | [plugins/automations/workflow-panel.tsx](../../../plugins/automations/workflow-panel.tsx) | 1601 |
+
+### `raw-underlined-button` — 19 elements in 17 files
+
+A raw `<button>` drawn as a link: underlined at rest (`underline`) or on hover (`hover:underline`). Primary text → `variant="link" size="inline"`; muted or subtle text → `variant="link-muted" size="inline"`; a title in foreground text → `variant="link" size="inline"`; add `className="underline"` where it underlined at rest. Skips the start-truncated paths, the attachment name, the editor's notice action and the theme preview (Leave alone).
+
+| File | Lines |
+| --- | --- |
+| [apps/app/src/components/dialogs/ProjectMachineSetupDialog.tsx](../../../apps/app/src/components/dialogs/ProjectMachineSetupDialog.tsx) | 267 |
+| [apps/app/src/components/onboarding/OnboardingViews.tsx](../../../apps/app/src/components/onboarding/OnboardingViews.tsx) | 1363 |
+| [apps/app/src/components/settings/VoiceInputSettingsSection.tsx](../../../apps/app/src/components/settings/VoiceInputSettingsSection.tsx) | 93 |
+| [apps/app/src/components/thread/timeline/ThreadTimelineRows.tsx](../../../apps/app/src/components/thread/timeline/ThreadTimelineRows.tsx) | 1685 |
+| [apps/app/src/components/thread/user-questions/NativeThreadAttention.tsx](../../../apps/app/src/components/thread/user-questions/NativeThreadAttention.tsx) | 302 |
+| [apps/app/src/components/tools/plugin-detail-table.tsx](../../../apps/app/src/components/tools/plugin-detail-table.tsx) | 119 |
+| [plugins/plugin-api-docs/src/annotation.tsx](../../../plugins/plugin-api-docs/src/annotation.tsx) | 105 |
+| [plugins/storage-retention/app.tsx](../../../plugins/storage-retention/app.tsx) | 2550, 2674 |
+| [plugins/tasks/views/activity/comment-author.tsx](../../../plugins/tasks/views/activity/comment-author.tsx) | 41 |
+| [plugins/team-chat/app/ChannelTimeline.tsx](../../../plugins/team-chat/app/ChannelTimeline.tsx) | 486 |
+| [plugins/team-chat/app/SlackImportView.tsx](../../../plugins/team-chat/app/SlackImportView.tsx) | 1458 |
+| [standalone-plugins/decisions/app.tsx](../../../standalone-plugins/decisions/app.tsx) | 117 |
+| [standalone-plugins/glance/components/project-image.tsx](../../../standalone-plugins/glance/components/project-image.tsx) | 146, 151 |
+| [standalone-plugins/glance/components/status-banner.tsx](../../../standalone-plugins/glance/components/status-banner.tsx) | 258 |
+| [standalone-plugins/stats/components/stats-overview.tsx](../../../standalone-plugins/stats/components/stats-overview.tsx) | 117 |
+| [standalone-plugins/tidy/app.tsx](../../../standalone-plugins/tidy/app.tsx) | 356 |
+| [standalone-plugins/tidy/ArchiveApproval.tsx](../../../standalone-plugins/tidy/ArchiveApproval.tsx) | 56 |
+
+### `muted-text-button` — 14 elements in 10 files
+
+A raw `<button>` in muted or subtle text that turns foreground on hover, with no fill, border or padding: Show more, Show less, Clear, a header topic, a breadcrumb. → `variant="link-muted" size="inline"`; type and placement go on a wrapper. Skips filled, bordered and padded buttons, icon buttons, step markers and picker rows.
+
+| File | Lines |
+| --- | --- |
+| [apps/app/src/components/thread/terminal/TerminalFrame.tsx](../../../apps/app/src/components/thread/terminal/TerminalFrame.tsx) | 224 |
+| [apps/app/src/components/thread/timeline/conversation-message-overflow.tsx](../../../apps/app/src/components/thread/timeline/conversation-message-overflow.tsx) | 194, 225 |
+| [apps/app/src/components/thread/timeline/ThreadContextWindowIndicator.tsx](../../../apps/app/src/components/thread/timeline/ThreadContextWindowIndicator.tsx) | 184 |
+| [apps/app/src/components/thread/timeline/ToolCallDetailBlock.tsx](../../../apps/app/src/components/thread/timeline/ToolCallDetailBlock.tsx) | 92 |
+| [plugins/tasks/shell/topbar.tsx](../../../plugins/tasks/shell/topbar.tsx) | 255 |
+| [plugins/team-chat/app.tsx](../../../plugins/team-chat/app.tsx) | 526, 535 |
+| [standalone-plugins/report-bug/app.tsx](../../../standalone-plugins/report-bug/app.tsx) | 1045 |
+| [standalone-plugins/stats/components/stats-overview.tsx](../../../standalone-plugins/stats/components/stats-overview.tsx) | 130 |
+| [standalone-plugins/workspace-github/components/inspector.tsx](../../../standalone-plugins/workspace-github/components/inspector.tsx) | 256, 331 |
+| [standalone-plugins/workspace-github/components/workbench.tsx](../../../standalone-plugins/workspace-github/components/workbench.tsx) | 301, 833 |
+
+### `plugin-css-title-button` — 3 elements in 3 files
+
+A raw title button drawn by plugin CSS: Canvas's chat and section titles, State Machines' machine name on an attention card. Canvas titles → `variant="link" size="inline"` with a `truncate` span; `.stm-attention-machine` → `variant="link-muted" size="inline"`.
+
+| File | Lines |
+| --- | --- |
+| [standalone-plugins/canvas/components/project-chat.tsx](../../../standalone-plugins/canvas/components/project-chat.tsx) | 638 |
+| [standalone-plugins/canvas/components/project.tsx](../../../standalone-plugins/canvas/components/project.tsx) | 2706 |
+| [standalone-plugins/state-machines/src/ui/attention/AttentionCard.tsx](../../../standalone-plugins/state-machines/src/ui/attention/AttentionCard.tsx) | 165 |
 
 ### `plugin-link-class` — 13 lines in 7 files
 
@@ -375,13 +575,15 @@ A raw button styled as a link by plugin CSS. Use `Button variant="link-muted" si
 | [standalone-plugins/state-machines/src/ui/screens/MachineHub.tsx](../../../standalone-plugins/state-machines/src/ui/screens/MachineHub.tsx) | 62 |
 | [standalone-plugins/state-machines/src/ui/screens/MachinePage.tsx](../../../standalone-plugins/state-machines/src/ui/screens/MachinePage.tsx) | 111, 370, 388 |
 
-### `plugin-link-css` — 15 lines in 5 files
+### `plugin-link-css` — 21 lines in 7 files
 
-The plugin CSS behind those classes, and Workdesk's footer list rule. Delete with the last user. `:focus-visible` lines are counted by focus-rings.
+The plugin CSS behind those classes, Workdesk's footer list rule and Skill Discovery's breadcrumb buttons (`.sd-crumb button`). Delete with the last user. `:focus-visible` lines are counted by focus-rings.
 
 | File | Lines |
 | --- | --- |
-| [standalone-plugins/skill-discovery/app.css](../../../standalone-plugins/skill-discovery/app.css) | 130, 150, 165, 175 |
+| [standalone-plugins/canvas/project.css](../../../standalone-plugins/canvas/project.css) | 330, 348 |
+| [standalone-plugins/skill-discovery/app.css](../../../standalone-plugins/skill-discovery/app.css) | 130, 150, 165, 175, 449, 457 |
+| [standalone-plugins/state-machines/src/styles/attention.css](../../../standalone-plugins/state-machines/src/styles/attention.css) | 38, 49 |
 | [standalone-plugins/state-machines/src/styles/base.css](../../../standalone-plugins/state-machines/src/styles/base.css) | 139, 152, 156 |
 | [standalone-plugins/state-machines/src/styles/chrome.css](../../../standalone-plugins/state-machines/src/styles/chrome.css) | 115, 133, 297 |
 | [standalone-plugins/state-machines/src/styles/inspector.css](../../../standalone-plugins/state-machines/src/styles/inspector.css) | 381, 398, 408 |
@@ -392,29 +594,78 @@ The plugin CSS behind those classes, and Workdesk's footer list rule. Delete wit
 | File | Where | Change |
 | --- | --- | --- |
 | [apps/app/src/components/plugin/management/OpenPluginGuideButton.tsx](../../../apps/app/src/components/plugin/management/OpenPluginGuideButton.tsx) | `OpenPluginGuideButton` | `variant="link" size="sm"` with `px-0 text-muted-foreground hover:text-foreground` → `variant="link-muted" size="inline"`. |
-| [apps/app/src/components/dialogs/ProjectMachineSetupDialog.tsx](../../../apps/app/src/components/dialogs/ProjectMachineSetupDialog.tsx) | `ProjectMachineSetupDialogContent` | Raw "change" (`text-primary hover:underline`) → `variant="link" size="inline"`. |
-| [apps/app/src/components/settings/VoiceInputSettingsSection.tsx](../../../apps/app/src/components/settings/VoiceInputSettingsSection.tsx) | `microphoneSettingDescription` | Raw underlined "Check microphone access" → `variant="link-muted" size="inline" className="underline"`. |
-| [apps/app/src/components/thread/user-questions/NativeThreadAttention.tsx](../../../apps/app/src/components/thread/user-questions/NativeThreadAttention.tsx) | `AttentionThreadLink` | Raw dotted-underline thread title → `variant="link" size="inline" className="underline"`. |
-| [apps/app/src/components/thread/timeline/ThreadTimelineRows.tsx](../../../apps/app/src/components/thread/timeline/ThreadTimelineRows.tsx) | `TurnGroupBody` | "Show N quick steps" → `variant="link-muted" size="inline" className="underline"` in a `text-xs` wrapper. |
-| [apps/app/src/components/tools/plugin-detail-table.tsx](../../../apps/app/src/components/tools/plugin-detail-table.tsx) | `PluginDetailRow` | "Show full description" → `variant="link-muted" size="inline"`; keep `aria-expanded` and `aria-controls`. |
-| [apps/app/src/components/onboarding/OnboardingViews.tsx](../../../apps/app/src/components/onboarding/OnboardingViews.tsx) | `ProjectsStep (Select all, Select none), AutomationsStep (project menu trigger), Check again (570), alternate action (809), Show or Hide terminal (817)` | Muted text actions → `variant="link-muted" size="inline"`; the trigger → `variant="link" size="inline"`. Check again keeps its icon. |
-| [plugins/plugin-api-docs/src/annotation.tsx](../../../plugins/plugin-api-docs/src/annotation.tsx) | `renderSurfaceCopy` | Raw underlined reference → `variant="link-muted" size="inline" className="underline"`. |
-| [plugins/storage-retention/app.tsx](../../../plugins/storage-retention/app.tsx) | `ShowMoreToggle, ExternalWorktrees thread title` | Muted text actions with no `type` → `variant="link-muted" size="inline"`. |
-| [plugins/tasks/views/activity/comment-author.tsx](../../../plugins/tasks/views/activity/comment-author.tsx) | `CommentAuthor` | Primary title that opens a thread → `variant="link" size="inline"` with a `truncate` span; drop the repeating `title`. |
-| [plugins/team-chat/app/ChannelTimeline.tsx](../../../plugins/team-chat/app/ChannelTimeline.tsx) | `MessageRow "replied to a thread"` | → `variant="link-muted" size="inline"` in a `text-caption` wrapper. |
-| [plugins/team-chat/app/SlackImportView.tsx](../../../plugins/team-chat/app/SlackImportView.tsx) | `SlackImportView "Select all"` | → `variant="link" size="inline"` in a `text-xs font-medium` wrapper. |
-| [standalone-plugins/decisions/app.tsx](../../../standalone-plugins/decisions/app.tsx) | `renderOverviewContent group title` | Title that opens the chat → `variant="link" size="inline"` with a `truncate` span. |
-| [standalone-plugins/glance/components/project-image.tsx](../../../standalone-plugins/glance/components/project-image.tsx) | `ProjectImagePreview (Retry image, View image)` | Raw underlined actions → `variant="link" size="inline" className="underline"`. |
-| [standalone-plugins/glance/components/status-banner.tsx](../../../standalone-plugins/glance/components/status-banner.tsx) | `StatusBanner "+N more"` | → `variant="link-muted" size="inline"`; keep `aria-expanded`. |
-| [standalone-plugins/stats/components/stats-overview.tsx](../../../standalone-plugins/stats/components/stats-overview.tsx) | `StatsOverview group filter, Open chat (130)` | Primary title that filters → `variant="link" size="inline"`; keep `disabled={loading}`; drop the repeating `title`. Open chat (muted `text-xs`) → `variant="link-muted" size="inline"`; keep its `aria-label`. |
-| [standalone-plugins/tidy/app.tsx](../../../standalone-plugins/tidy/app.tsx) | `EntryCard title` | Title that opens the chat → `variant="link" size="inline"`; `title="Open this chat"` becomes a Tooltip or goes. |
-| [standalone-plugins/tidy/ArchiveApproval.tsx](../../../standalone-plugins/tidy/ArchiveApproval.tsx) | `ChatList title` | Title that opens the chat → `variant="link" size="inline"`; it wraps, so no `truncate` span. |
-| [apps/app/src/components/thread/timeline/ToolCallDetailBlock.tsx](../../../apps/app/src/components/thread/timeline/ToolCallDetailBlock.tsx) | `ToolCallDetailBlock Show less (92)` | Muted text action → `variant="link-muted" size="inline"`; keep `aria-expanded`. |
-| [apps/app/src/components/thread/timeline/conversation-message-overflow.tsx](../../../apps/app/src/components/thread/timeline/conversation-message-overflow.tsx) | `ConversationMessageOverflowToggle (194), ConversationMessageInlineOverflowToggle (225)` | Muted `text-xs font-medium` toggles → `variant="link-muted" size="inline"` with the type on a wrapper; the inline one keeps `pointer-events-auto`, its fade background and `pl-1.5`. |
-| [apps/app/src/components/thread/terminal/TerminalFrame.tsx](../../../apps/app/src/components/thread/terminal/TerminalFrame.tsx) | `TerminalFrame help Got it (224)` | Subtle text action → `variant="link-muted" size="inline" className="ml-auto"`. |
-| [standalone-plugins/workspace-github/components/inspector.tsx](../../../standalone-plugins/workspace-github/components/inspector.tsx) | `checks Show more (256), description Show full (331)` | Muted `h-6 text-xs` toggles → `variant="link-muted" size="inline"` in a `text-xs` wrapper; keep `aria-expanded`. |
-| [standalone-plugins/workspace-github/components/workbench.tsx](../../../standalone-plugins/workspace-github/components/workbench.tsx) | `Repositories Clear (301)` | Muted text action → `variant="link-muted" size="inline"`. |
-| [standalone-plugins/workdesk/views.tsx](../../../standalone-plugins/workdesk/views.tsx) | `WorkdeskPage footer chats without a checkpoint (1319)` | `.wd-footer li button` → `variant="link-muted" size="inline"`, `type="button"`. |
+| [apps/app/src/components/onboarding/OnboardingViews.tsx](../../../apps/app/src/components/onboarding/OnboardingViews.tsx) | `Check again (570), alternate action (809), Show or Hide terminal (817), ProjectsStep Select all (924), Select none (932)`, lines 570, 809, 817, 924, 932 | Muted text actions whose colour comes from the wrapper → `variant="link-muted" size="inline"`. Check again keeps its icon; Select all and Select none keep `disabled={busy}`. |
+| [apps/app/src/components/secondary-panel/info/info-list.tsx](../../../apps/app/src/components/secondary-panel/info/info-list.tsx) | `InfoListMoreRow`, lines 508 | "N more" / "Show less" in `INFO_LIST_QUIET_CONTROL_CLASS` (subtle `text-2xs`) → `variant="link-muted" size="inline"` in a `text-2xs` wrapper. Keep `aria-expanded`, the indent style, the leading caret slot and the chevron; the `li` keeps its indent guides. |
+| [apps/app/src/components/settings/UpdatesSettingsSection.tsx](../../../apps/app/src/components/settings/UpdatesSettingsSection.tsx) | `MachineUpdateRow machine name`, lines 1590 | A title that expands its row (`aria-expanded`, `aria-controls`, turning chevron) → `variant="link" size="inline"` inside the span that sets `font-medium`; keep the row-wide hit area with `static after:inset-0 pointer-coarse:after:inset-0`. |
+| [apps/app/src/components/thread/ArchivedThreadToastDescription.tsx](../../../apps/app/src/components/thread/ArchivedThreadToastDescription.tsx) | `ArchivedThreadToastDescription`, lines 27 | Thread title that opens the chat → `variant="link" size="inline" className="min-w-0 max-w-full"` inside a `min-w-0 flex-1` span, with the title in a `truncate` span; drop `rounded-sm`, the focus ring and the `title` that repeats it. |
+| [apps/app/src/components/thread/ThreadInboxReason.tsx](../../../apps/app/src/components/thread/ThreadInboxReason.tsx) | `NeedsYouLip reason text`, lines 535 | Text that expands itself (`aria-expanded`) → `variant="link" size="inline" className="max-w-full"` inside a `min-w-0 flex-1 text-xs leading-5 font-medium` span, with the text in a span that carries `truncate` or `whitespace-normal break-words`; drop the `title` that repeats it. |
+| [apps/app/src/components/thread/pending-interactions/ThreadPendingInteractionBanner.tsx](../../../apps/app/src/components/thread/pending-interactions/ThreadPendingInteractionBanner.tsx) | `CommandPreview Show N more lines`, lines 752 | Full-width Show more strip → `variant="link-muted" size="inline"` inside a `border-t border-border px-3 py-1.5 text-xs` wrapper; the hover fill goes. |
+| [apps/app/src/components/thread/timeline/TerminalOutputBlock.tsx](../../../apps/app/src/components/thread/timeline/TerminalOutputBlock.tsx) | `TerminalOutputBlock Show full command`, lines 172 | Padded Show more (`px-4 py-1.5 text-2xs`) → `variant="link-muted" size="inline"` in a `px-4 py-1.5 text-2xs` wrapper; keep `aria-expanded`; the inset ring goes. |
+| [apps/app/src/components/thread/timeline/ThreadTimelineRows.tsx](../../../apps/app/src/components/thread/timeline/ThreadTimelineRows.tsx) | `TimelineRowsList middle fold (3387), Show earlier messages (3473)`, lines 3387, 3473 | The fold → `variant="link-muted" size="inline" className="w-full justify-start gap-3"`, keeping the 20 px `…` slot and `data-testid`; "Show earlier messages" → `variant="link-muted" size="inline"` in a `mx-auto mb-3 text-xs` wrapper. |
+| [plugins/storage-retention/app.tsx](../../../plugins/storage-retention/app.tsx) | `ThreadTitle`, lines 1886 | Title with inline `Pill` tags, underlined on hover through a `group` span → `variant="link" size="inline" className="block min-w-0 break-words"` with `type="button"`, inside a `text-sm` wrapper, so the title and pills flow as text; drop the `group` span and the `title` that repeats it. |
+| [standalone-plugins/leftover-processes/components/panel.tsx](../../../standalone-plugins/leftover-processes/components/panel.tsx) | `ChatGroup title`, lines 239 | Title that opens the chat → `variant="link" size="inline"` with a `truncate` span, keeping the ChevronRight icon; drop `rounded-sm`, `FOCUS_RING_CLASS` and the hover colour. |
+| [standalone-plugins/skill-discovery/library-page.tsx](../../../standalone-plugins/skill-discovery/library-page.tsx) | `Collection path (1775) and Location (1946) breadcrumbs`, lines 1775, 1946 | Bare buttons in `nav.sd-crumb`, styled by `.sd-crumb button` → `variant="link-muted" size="inline"`; the nav keeps its 12 px muted type and `›` separators. |
+| [standalone-plugins/workdesk/views.tsx](../../../standalone-plugins/workdesk/views.tsx) | `WorkdeskPage footer chats without a checkpoint`, lines 1319 | `.wd-footer li button` → `variant="link-muted" size="inline"`, `type="button"`. |
+| [standalone-plugins/workspace-github/app.tsx](../../../standalone-plugins/workspace-github/app.tsx) | `InspectorSummary Launchpad line`, lines 314 | A line that opens its groups, underlined on hover through a `group` span → `variant="link" size="inline"`, keeping the tone icon and `disabled`; `text-sm` and a `gap-3` move to the `ul`. |
+| [standalone-plugins/workspace-github/components/workbench.tsx](../../../standalone-plugins/workspace-github/components/workbench.tsx) | `RailRepositories quiet repositories toggle`, lines 361 | "+N with nothing open" / "Hide quiet repositories" → `variant="link-muted" size="inline"` in a `mx-1.5 pl-8 text-xs` wrapper. |
+| [standalone-plugins/glance/components/card.tsx](../../../standalone-plugins/glance/components/card.tsx) | `GlanceView goal`, lines 895 | The muted goal paragraph, clamped to two lines (`line-clamp-2`), that expands in place → `variant="link-muted" size="inline" className="block w-full"` in a `text-xs leading-snug` wrapper; add `aria-expanded`, keep the clamping span. `size="inline"` wraps (`whitespace-normal`). |
+| [plugins/team-chat/app.tsx](../../../plugins/team-chat/app.tsx) | `TeamChatPanel bookmark Remove`, lines 1395 | Muted text action, red on hover, in a bookmark row → `variant="link-muted" size="inline" className="shrink-0"`. The red hover goes (Button has no quiet destructive look); the row's context menu keeps the destructive "Remove bookmark". |
+
+## Left alone on purpose
+
+40 more sites match this family but stay as they are, for the reason in each rule, plus 4 listed by hand. They are listed so that every raw element in the [census](README.md#census) has an owner.
+
+### `real-link-underlined` — 37 elements in 28 files
+
+A real link (`<a href>`) underlined at rest or on hover: an external page, an app route, a deep link, a `data:` download, a link in rendered Markdown. It navigates, so it stays an `<a>`; Button's link variants are for actions. Its touch height and focus outline are counted by touch-targets and focus-rings. Skips Team Chat's `LightboxImage` download link, which app-parts-to-share moves with the lightbox.
+
+| File | Lines |
+| --- | --- |
+| [apps/app/src/components/pickers/model-load-error-message.tsx](../../../apps/app/src/components/pickers/model-load-error-message.tsx) | 118 |
+| [apps/app/src/components/plugin/management/AddPluginDialog.tsx](../../../apps/app/src/components/plugin/management/AddPluginDialog.tsx) | 212, 247 |
+| [apps/app/src/components/plugin/management/PluginAuthorPage.tsx](../../../apps/app/src/components/plugin/management/PluginAuthorPage.tsx) | 185 |
+| [apps/app/src/components/plugin/management/PluginMarketplaceListing.tsx](../../../apps/app/src/components/plugin/management/PluginMarketplaceListing.tsx) | 125, 180 |
+| [apps/app/src/components/plugin/management/PluginOverviewMarkdown.tsx](../../../apps/app/src/components/plugin/management/PluginOverviewMarkdown.tsx) | 48 |
+| [apps/app/src/components/settings/MobileUpdateLogin.tsx](../../../apps/app/src/components/settings/MobileUpdateLogin.tsx) | 122 |
+| [apps/app/src/components/settings/UpstreamCredit.tsx](../../../apps/app/src/components/settings/UpstreamCredit.tsx) | 10 |
+| [apps/app/src/components/ui/managed-preview-link.tsx](../../../apps/app/src/components/ui/managed-preview-link.tsx) | 482 |
+| [plugins/account-pool/NativeClaudeProfiles.tsx](../../../plugins/account-pool/NativeClaudeProfiles.tsx) | 243 |
+| [plugins/automations/bot-home.tsx](../../../plugins/automations/bot-home.tsx) | 351 |
+| [plugins/automations/src/bot-connector-reply.tsx](../../../plugins/automations/src/bot-connector-reply.tsx) | 815 |
+| [plugins/automations/src/bot-suggestion-inbox.tsx](../../../plugins/automations/src/bot-suggestion-inbox.tsx) | 78 |
+| [plugins/automations/src/bot-suggestion-review.tsx](../../../plugins/automations/src/bot-suggestion-review.tsx) | 322 |
+| [plugins/automations/src/luna-brief.tsx](../../../plugins/automations/src/luna-brief.tsx) | 350, 378, 412 |
+| [plugins/automations/src/luna-routing-panel.tsx](../../../plugins/automations/src/luna-routing-panel.tsx) | 246, 367, 418, 434 |
+| [plugins/automations/src/profile-intake.tsx](../../../plugins/automations/src/profile-intake.tsx) | 867 |
+| [plugins/automations/src/recipe-chooser.tsx](../../../plugins/automations/src/recipe-chooser.tsx) | 143 |
+| [plugins/automations/workflow-research.tsx](../../../plugins/automations/workflow-research.tsx) | 263, 270 |
+| [plugins/plugin-api-docs/src/surface-card.tsx](../../../plugins/plugin-api-docs/src/surface-card.tsx) | 250 |
+| [plugins/provider-acp-next/app.tsx](../../../plugins/provider-acp-next/app.tsx) | 367 |
+| [plugins/tasks/views/work/linear-triage.tsx](../../../plugins/tasks/views/work/linear-triage.tsx) | 347 |
+| [plugins/team-chat/app/BotPanel.tsx](../../../plugins/team-chat/app/BotPanel.tsx) | 206 |
+| [plugins/team-chat/app/ChatMarkdown.tsx](../../../plugins/team-chat/app/ChatMarkdown.tsx) | 364 |
+| [standalone-plugins/canvas/components/item-share.tsx](../../../standalone-plugins/canvas/components/item-share.tsx) | 657 |
+| [standalone-plugins/chat-topics/components/feed.tsx](../../../standalone-plugins/chat-topics/components/feed.tsx) | 1061 |
+| [standalone-plugins/workspace-github/components/bot-draft.tsx](../../../standalone-plugins/workspace-github/components/bot-draft.tsx) | 206, 216 |
+| [standalone-plugins/workspace-github/components/investigation.tsx](../../../standalone-plugins/workspace-github/components/investigation.tsx) | 132 |
+| [standalone-plugins/workspace-github/components/mention-card.tsx](../../../standalone-plugins/workspace-github/components/mention-card.tsx) | 55 |
+
+### `wireframe-annotation-link` — 3 elements in 1 files
+
+Annotation targets and badges laid over the drawn wireframe that jump to `#surface-<id>`. Their boxes are measured against the drawing, which is a picture of the product, not a link in text.
+
+| File | Lines |
+| --- | --- |
+| [plugins/plugin-api-docs/src/wireframes.tsx](../../../plugins/plugin-api-docs/src/wireframes.tsx) | 140, 214, 437 |
+
+### Left alone, listed by hand
+
+| File | Where | Change |
+| --- | --- | --- |
+| [apps/app/src/components/layout/AppShellFrame.tsx](../../../apps/app/src/components/layout/AppShellFrame.tsx) | `Skip to main content`, lines 32 | A real in-page link (`href="#main-content"`), hidden until focused. It navigates, so it stays an `<a>`. |
+| [apps/app/src/components/secondary-panel/ThreadMetadataContent.tsx](../../../apps/app/src/components/secondary-panel/ThreadMetadataContent.tsx) | `PullRequestRow`, lines 521 | A real external link to the pull request (`href={pullRequest.url}`, `target="_blank"`) drawn as a row with no underline. It navigates. |
+| [apps/app/src/components/ui/file-path-link.tsx](../../../apps/app/src/components/ui/file-path-link.tsx) | `FilePathLink`, lines 29 | A start-truncated file path (`TruncateStart`); a path link is its own part (app parts on start truncation). Its `title` is a tooltips site. |
+| [plugins/theme-preview/theme-picker.tsx](../../../plugins/theme-preview/theme-picker.tsx) | `Retry theme`, lines 335 | The theme preview draws with inline styles from the previewed theme (`v("destructive-text", …)`), not the app's tokens. |
 
 <!-- inventory:end -->
 

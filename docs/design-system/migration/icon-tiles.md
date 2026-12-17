@@ -19,9 +19,10 @@ Neighbouring families own the rest:
 | Recessed | `bg-surface-recessed`, sometimes with `border border-border-hairline` | [`OnboardingViews.tsx:1802`](../../../apps/app/src/components/onboarding/OnboardingViews.tsx) (`BROWSER_TILE_CLASS`), [`NewChatDock.tsx:497`](../../../apps/app/src/components/promptbox/dock/NewChatDock.tsx), [`AppCommandShortcutOverlay.tsx:689`](../../../apps/app/src/components/commands/AppCommandShortcutOverlay.tsx) |
 | Raised | `border border-border bg-surface-raised shadow-control` | [`plugins/automations/workflow-panel.tsx:150`](../../../plugins/automations/workflow-panel.tsx) (local `IconTile`), [`plugins/provider-codex/app.tsx:115`](../../../plugins/provider-codex/app.tsx), [`mcp-elicitation-form.tsx:93`](../../../packages/shared-ui/src/components/ui/mcp-elicitation-form.tsx) |
 | Tone | A tinted fill and text colour for success, warning, error or accent | [`plugins/git/GitChangesTray.tsx:85`](../../../plugins/git/GitChangesTray.tsx) (success), [`ProviderCliInstallLogDialog.tsx:78`](../../../apps/app/src/components/dialogs/ProviderCliInstallLogDialog.tsx) (error), [`standalone-plugins/glance/components/loop.tsx:274`](../../../standalone-plugins/glance/components/loop.tsx) (accent) |
-| Tone picked in code | The base classes on one line and the fill from a ternary or a map below it | [`NotificationCenter.tsx:164`](../../../apps/app/src/components/notifications/NotificationCenter.tsx) (`TONE_BADGE_CLASS`), [`plugins/keep-awake/app.tsx:221`](../../../plugins/keep-awake/app.tsx), [`plugins/automations/workflow-setup.tsx:1074`](../../../plugins/automations/workflow-setup.tsx) |
-| Brand mark inside | The tile holds a `ProviderIcon` or `PluginIcon` instead of an `Icon` | [`plugins/provider-usage/settings.tsx:267`](../../../plugins/provider-usage/settings.tsx), [`plugins/storage-retention/app.tsx:865`](../../../plugins/storage-retention/app.tsx), [`OnboardingViews.tsx:589`](../../../apps/app/src/components/onboarding/OnboardingViews.tsx) |
-| Plugin CSS tile | A class with a fixed width and height, `place-items: center` and a fill, plus a `svg` size rule | `.stm-header-tile` (32 px, [`inspector.css:163`](../../../standalone-plugins/state-machines/src/styles/inspector.css)), `.stm-cause-glyph` (34 px, tone), `.stm-triage-glyph` (24 px, tone; [Status marks](status-marks.md) hands it here) |
+| Tone picked in code | The base classes on one line and the fill from a ternary or a map below it | [`NotificationCenter.tsx:164`](../../../apps/app/src/components/notifications/NotificationCenter.tsx) (`TONE_BADGE_CLASS`), [`plugins/keep-awake/app.tsx:221`](../../../plugins/keep-awake/app.tsx), [`plugins/automations/workflow-setup.tsx:1074`](../../../plugins/automations/workflow-setup.tsx), [`plugins/push-notifications/chat-notices.tsx:362`](../../../plugins/push-notifications/chat-notices.tsx) (26 px, `${tone.tile}` from the `TONES` map at `:96`, `:104`) |
+| Brand mark inside | The tile holds a `ProviderIcon`, `PluginIcon` or another drawing instead of an `Icon` | [`plugins/provider-usage/settings.tsx:267`](../../../plugins/provider-usage/settings.tsx), [`plugins/storage-retention/app.tsx:865`](../../../plugins/storage-retention/app.tsx), [`OnboardingViews.tsx:589`](../../../apps/app/src/components/onboarding/OnboardingViews.tsx), [`MachinesSettingsSection.tsx:659`](../../../apps/app/src/components/settings/MachinesSettingsSection.tsx) (`MachineHardwareGraphic` in a 56 × 48 px `bg-muted/30` tile, off the scale) |
+| Recessed tile with text | A recessed tile that shows a word instead of a glyph: the file module's extension, `w-8 h-[38px] … rounded-[5px] bg-surface-recessed text-2xs font-bold` | [`standalone-plugins/canvas/components/node.tsx:709`](../../../standalone-plugins/canvas/components/node.tsx) |
+| Plugin CSS tile | A class with a fixed width and height, `place-items: center` and a fill, plus a `svg` size rule | `.stm-header-tile` (32 px, [`inspector.css:163`](../../../standalone-plugins/state-machines/src/styles/inspector.css)), `.stm-cause-glyph` (34 px, tone), `.stm-triage-glyph` (24 px, tone; [Status marks](status-marks.md) hands it here), Sentry `.sentry-severity` (23 px, error-tinted border and fill around a "!", [`style.css:339`](../../../standalone-plugins/sentry/src/ui/style.css); `-fatal` deepens the fill) |
 
 ```tsx
 // Local copy — plugins/automations/workflow-panel.tsx:150
@@ -45,7 +46,7 @@ function IconTile({ icon }: { icon: string }) {
 </span>
 ```
 
-Counted on the 39 lines the three class rules match: size 28 px ×9, 32 px ×13, 36 px ×6, 40 px ×11; `rounded-lg` ×20, `rounded-md` ×10, `rounded-full` ×8, `rounded-xl` ×1; fill `bg-state-hover` ×16, `bg-surface-recessed` ×9, `bg-surface-raised` ×4, `bg-muted`, `bg-card`, `bg-background` ×1 each, the fill on another line ×3, and one with a border and no fill (`ProjectPathDialog.tsx:523`). Four more tiles sit off the scale and are listed by hand: three at 24 px and one at 29 px. Glyphs: 28 px round tiles hold 14 px, 28 px square tiles 16 px, 32 and 36 px tiles 16 px, 40 px tiles 20 px (8 of 10).
+Counted on the 39 lines the three class rules match: size 28 px ×9, 32 px ×13, 36 px ×6, 40 px ×11; `rounded-lg` ×20, `rounded-md` ×10, `rounded-full` ×8, `rounded-xl` ×1; fill `bg-state-hover` ×16, `bg-surface-recessed` ×9, `bg-surface-raised` ×4, `bg-muted`, `bg-card`, `bg-background` ×1 each, the fill on another line ×3, and one with a border and no fill (`ProjectPathDialog.tsx:523`). Five more tiles sit off the scale and are listed by hand: three at 24 px, one at 29 px and one at 56 × 48 px. Two more are listed by hand because no class rule sees them: a 26 px tile whose fill comes from a map, and a 32 × 38 px file tile with text. Glyphs: 28 px round tiles hold 14 px, 28 px square tiles 16 px, 32 and 36 px tiles 16 px, 40 px tiles 20 px (8 of 10).
 
 ## Recipe
 
@@ -133,9 +134,29 @@ Delete the class map (`TONE_BADGE_CLASS`, line 67) once nothing reads it. A spin
 </IconTile>
 ```
 
+### Tone from a map, off by 2 px
+
+Push Notifications' chat notice tile (`chat-notices.tsx:362`, `grid size-[26px] … rounded-lg ${tone.tile}`) takes its fill from the `TONES` map (`tile:` at `:96` and `:104`). Take the nearest step and a tone, and drop the `tile` field from the map:
+
+```tsx
+// Before
+<span aria-hidden className={`grid size-[26px] shrink-0 place-items-center rounded-lg ${tone.tile}`}>
+  <Icon name={tone.icon} className="size-3.5" aria-hidden />
+</span>
+
+// After: needs-you → warning, failed → error
+<IconTile size="xs" tone={phase.tone === "failed" ? "error" : "warning"} icon={tone.icon} />
+```
+
+The tile grows from 26 to 28 px; the attention tint (`bg-attention/17`) becomes the warning tint, and the failed tint gains the error ring.
+
+### Recessed tile with text
+
+The Canvas file module's tile (`node.tsx:709`) shows the file's extension, not a glyph. Draw it as `<IconTile size="sm" variant="recessed">{extension.toUpperCase()}</IconTile>` (32 px square, 6 px shorter than today), with the text's size and weight on a `span` inside, or as `icon="FileText"` if the extension adds nothing the name does not already say. The tile stays `aria-hidden`; the file name beside it names the file.
+
 ### Plugin CSS tile
 
-Replace the element with `IconTile` and delete the class and its `svg` rule: `.stm-header-tile` (`DraftOverview.tsx:53`) becomes `<IconTile variant="recessed" icon=…>`; `.stm-cause-glyph` (`CauseSummary.tsx:75`, 34 px, `--stm-tone` at 14%) becomes `size="md" shape="round"` with the matching `tone`; `.stm-triage-glyph` (`TriageDeck.tsx:380`, 24 px) becomes `size="xs" shape="round"` with `tone="success"` or `tone="warning"`, which grows it to 28 px. Both drop their `--stm-tone` mix (14–16%) for the tone's own tint.
+Replace the element with `IconTile` and delete the class and its `svg` rule: `.stm-header-tile` (`DraftOverview.tsx:53`) becomes `<IconTile variant="recessed" icon=…>`; `.stm-cause-glyph` (`CauseSummary.tsx:75`, 34 px, `--stm-tone` at 14%) becomes `size="md" shape="round"` with the matching `tone`; `.stm-triage-glyph` (`TriageDeck.tsx:380`, 24 px) becomes `size="xs" shape="round"` with `tone="success"` or `tone="warning"`, which grows it to 28 px. Sentry's `.sentry-severity` (`issue-card.tsx:78`, 23 px, "!") becomes `<IconTile size="xs" tone="error" icon="AlertCircle" />` (28 px); keep the level in words beside it or in the row's label, since the tile is `aria-hidden` and today carries `aria-label`. `-fatal`'s deeper fill goes; say "Fatal" in text. Both drop their `--stm-tone` mix (14–16%) for the tone's own tint.
 
 ### When `IconTile` is not enough
 
@@ -153,7 +174,9 @@ Replace the element with `IconTile` and delete the class and its `svg` rule: `.s
 | `EmptyStateBlock`'s own disc (`empty-state.tsx:89`, 44 px, `size-11`) | Part of a shared component, outside the tile scale. |
 | `canvas/app.css` `.cnv-node-tile` | A whole node face, not an icon tile. |
 | `.stm-decision-recorded-glyph` (20 px, solid success) | A status mark: [Status marks](status-marks.md). |
-| State Machines `KindGlyph` (`standalone-plugins/state-machines/src/ui/kind.tsx`, `.stm-kind` in `styles/base.css:72`, 20, 24 and 32 px) | A tile coloured per step kind from `--stm-kind-*`. `IconTile` has no categorical colours; see Open questions. |
+| State Machines `KindGlyph` (`standalone-plugins/state-machines/src/ui/kind.tsx`, `.stm-kind` in `styles/base.css:72`, 20, 24 and 32 px) | A tile coloured per step kind from `--stm-kind-*`. `IconTile` has no categorical colours; see Open questions. Listed by hand as left alone. |
+| Stats `.stats-brand-mark` (`standalone-plugins/stats/app.css:56`, `app.tsx:352`) | The masthead logo: an `svg` with its own 44 px bordered, accent-tinted frame. The frame is part of the brand mark, and [Icons](icons.md) skips it as brand artwork. Listed by hand as left alone. |
+| A 16 px check bullet in a feature list (`plugins/automations/workflow-panel.tsx:432`, `rounded-full bg-success/15` around a 10 px `Check`) | Decoration below the tile scale, not a status. Listed by hand as left alone. |
 
 ## Check your work
 
@@ -270,17 +293,23 @@ The glyph size goes on the `Icon` the tile draws. Sizes do not change on a coars
     },
     {
       "id": "css-tile",
-      "pattern": "^\\s*\\.(?:stm-header-tile|stm-cause-glyph|stm-triage-glyph)\\s*\\{",
+      "pattern": "^\\s*(?::where\\(\\.sentry-panel\\) )?\\.(?:stm-header-tile|stm-cause-glyph|stm-triage-glyph|sentry-severity(?:-fatal)?)\\s*\\{",
       "paths": ["standalone-plugins"],
       "fileTypes": ["css"],
-      "note": "Plugin CSS tiles. Delete with their `svg` and tone rules."
+      "note": "Plugin CSS tiles, including Sentry's `.sentry-severity` and its `-fatal` fill. Delete with their `svg` and tone rules."
     }
   ],
   "sites": [
     { "file": "apps/app/src/components/settings/SettingsRootList.tsx", "symbol": "RowContent tile (41)", "note": "29 px (`size-[29px]`) `rounded-lg` tile on an 8% ink tint with a 17 px glyph: off the scale and off the soft fill. `IconTile size=\"xs\"` once the open question on sizes is answered." },
     { "file": "standalone-plugins/report-bug/app.tsx", "symbol": "dialog title tile (768)", "note": "24 px `rounded-md bg-primary/12 text-primary` tile with a 14 px `Bug`. Off the scale and the tones; `IconTile size=\"xs\"` after the open question." },
     { "file": "plugins/tasks/views/activity/task-activity.tsx", "symbol": "FileAttachmentCard tile (149)", "note": "24 px `rounded-sm bg-secondary` file tile around a raw `HugeiconsIcon` (the glyph is [Icons](icons.md)). `IconTile size=\"xs\" icon=\"FileText\"` after the open question." },
-    { "file": "plugins/tasks/views/detail/attachments.tsx", "symbol": "file row tile (271)", "note": "Same 24 px file tile as the activity card. Move both together." }
+    { "file": "plugins/tasks/views/detail/attachments.tsx", "symbol": "file row tile (271)", "note": "Same 24 px file tile as the activity card. Move both together." },
+    { "file": "apps/app/src/components/settings/MachinesSettingsSection.tsx", "symbol": "machine card hardware tile", "lines": [659], "note": "A 56 × 48 px `rounded-lg border border-border/60 bg-muted/30` tile around `MachineHardwareGraphic`. Off the scale; `IconTile size=\"lg\"` with the graphic as `children` once the open question on sizes is answered." },
+    { "file": "plugins/push-notifications/chat-notices.tsx", "symbol": "chat notice tile, TONES tile (96, 104)", "lines": [362], "note": "A 26 px tile whose fill comes from the `TONES` map. `IconTile size=\"xs\"` with `tone=\"warning\"` (needs you) or `tone=\"error\"` (failed); drop the map's `tile` field. [Label chips](label-chips.md) hands the map here." },
+    { "file": "standalone-plugins/canvas/components/node.tsx", "symbol": "file module extension tile", "lines": [709], "note": "A 32 × 38 px recessed tile showing the file's extension. `IconTile size=\"sm\" variant=\"recessed\"` with the extension as `children`, or `icon=\"FileText\"`." },
+    { "file": "plugins/automations/workflow-panel.tsx", "symbol": "template feature check bullet", "lines": [432], "leave": true, "note": "Left alone: a 16 px decorative check bullet in a feature list, below the tile scale and not a status." },
+    { "file": "standalone-plugins/stats/app.css", "symbol": ".stats-brand-mark", "lines": [56], "leave": true, "note": "Left alone: the masthead logo's own 44 px bordered, accent-tinted frame (`app.tsx:352`). The frame is part of the brand mark." },
+    { "file": "standalone-plugins/state-machines/src/styles/base.css", "symbol": ".stm-kind (KindGlyph)", "lines": [72], "leave": true, "note": "Left alone: a 20, 24 or 32 px tile tinted per step kind from `--stm-kind-*`. `IconTile` has no categorical colours (see Open questions)." }
   ]
 }
 ```
@@ -289,7 +318,7 @@ The glyph size goes on the `Icon` the tile draws. Sizes do not change on a coars
 
 _Generated by `node scripts/design-system-inventory.mjs` from the block above. Do not edit by hand; rerun it after a change._
 
-**42 matching lines in 29 files** (app 12 · plugins 21 · standalone plugins 6 · shared-ui 3), plus 4 listed by hand.
+**44 matching lines in 30 files** (app 12 · plugins 21 · standalone plugins 8 · shared-ui 3), plus 7 listed by hand.
 
 ### `tile` — 33 lines in 22 files
 
@@ -339,12 +368,13 @@ Shared components with a hand-drawn tile. Move them right after `IconTile` lands
 | [packages/shared-ui/src/components/ui/file-drop-zone.tsx](../../../packages/shared-ui/src/components/ui/file-drop-zone.tsx) | 209, 441 |
 | [packages/shared-ui/src/components/ui/mcp-elicitation-form.tsx](../../../packages/shared-ui/src/components/ui/mcp-elicitation-form.tsx) | 93 |
 
-### `css-tile` — 3 lines in 3 files
+### `css-tile` — 5 lines in 4 files
 
-Plugin CSS tiles. Delete with their `svg` and tone rules.
+Plugin CSS tiles, including Sentry's `.sentry-severity` and its `-fatal` fill. Delete with their `svg` and tone rules.
 
 | File | Lines |
 | --- | --- |
+| [standalone-plugins/sentry/src/ui/style.css](../../../standalone-plugins/sentry/src/ui/style.css) | 339, 351 |
 | [standalone-plugins/state-machines/src/styles/attention.css](../../../standalone-plugins/state-machines/src/styles/attention.css) | 96 |
 | [standalone-plugins/state-machines/src/styles/inspector.css](../../../standalone-plugins/state-machines/src/styles/inspector.css) | 163 |
 | [standalone-plugins/state-machines/src/styles/overview.css](../../../standalone-plugins/state-machines/src/styles/overview.css) | 71 |
@@ -357,10 +387,25 @@ Plugin CSS tiles. Delete with their `svg` and tone rules.
 | [standalone-plugins/report-bug/app.tsx](../../../standalone-plugins/report-bug/app.tsx) | `dialog title tile (768)` | 24 px `rounded-md bg-primary/12 text-primary` tile with a 14 px `Bug`. Off the scale and the tones; `IconTile size="xs"` after the open question. |
 | [plugins/tasks/views/activity/task-activity.tsx](../../../plugins/tasks/views/activity/task-activity.tsx) | `FileAttachmentCard tile (149)` | 24 px `rounded-sm bg-secondary` file tile around a raw `HugeiconsIcon` (the glyph is [Icons](icons.md)). `IconTile size="xs" icon="FileText"` after the open question. |
 | [plugins/tasks/views/detail/attachments.tsx](../../../plugins/tasks/views/detail/attachments.tsx) | `file row tile (271)` | Same 24 px file tile as the activity card. Move both together. |
+| [apps/app/src/components/settings/MachinesSettingsSection.tsx](../../../apps/app/src/components/settings/MachinesSettingsSection.tsx) | `machine card hardware tile`, lines 659 | A 56 × 48 px `rounded-lg border border-border/60 bg-muted/30` tile around `MachineHardwareGraphic`. Off the scale; `IconTile size="lg"` with the graphic as `children` once the open question on sizes is answered. |
+| [plugins/push-notifications/chat-notices.tsx](../../../plugins/push-notifications/chat-notices.tsx) | `chat notice tile, TONES tile (96, 104)`, lines 362 | A 26 px tile whose fill comes from the `TONES` map. `IconTile size="xs"` with `tone="warning"` (needs you) or `tone="error"` (failed); drop the map's `tile` field. [Label chips](label-chips.md) hands the map here. |
+| [standalone-plugins/canvas/components/node.tsx](../../../standalone-plugins/canvas/components/node.tsx) | `file module extension tile`, lines 709 | A 32 × 38 px recessed tile showing the file's extension. `IconTile size="sm" variant="recessed"` with the extension as `children`, or `icon="FileText"`. |
+
+## Left alone on purpose
+
+0 more sites match this family but stay as they are, for the reason in each rule, plus 3 listed by hand. They are listed so that every raw element in the [census](README.md#census) has an owner.
+
+### Left alone, listed by hand
+
+| File | Where | Change |
+| --- | --- | --- |
+| [plugins/automations/workflow-panel.tsx](../../../plugins/automations/workflow-panel.tsx) | `template feature check bullet`, lines 432 | Left alone: a 16 px decorative check bullet in a feature list, below the tile scale and not a status. |
+| [standalone-plugins/stats/app.css](../../../standalone-plugins/stats/app.css) | `.stats-brand-mark`, lines 56 | Left alone: the masthead logo's own 44 px bordered, accent-tinted frame (`app.tsx:352`). The frame is part of the brand mark. |
+| [standalone-plugins/state-machines/src/styles/base.css](../../../standalone-plugins/state-machines/src/styles/base.css) | `.stm-kind (KindGlyph)`, lines 72 | Left alone: a 20, 24 or 32 px tile tinted per step kind from `--stm-kind-*`. `IconTile` has no categorical colours (see Open questions). |
 
 <!-- inventory:end -->
 
 ## Open questions
 
 - **Owner:** State Machines' `KindGlyph` (`standalone-plugins/state-machines/src/ui/kind.tsx`) tints each step kind with its own colour (`--stm-kind-*` at 14%, `styles/base.css:72`), and `IconTile` has no categorical colours. Should `IconTile` take one, or does `KindGlyph` stay? **Until decided:** `KindGlyph` stays (Leave alone).
-- Four tiles sit off the 28–40 px scale: 24 px in Report Bug's dialog title (`report-bug/app.tsx:768`, `bg-primary/12 text-primary`, a primary tint no tone covers), the two Tasks file tiles (24 px, `rounded-sm bg-secondary`), and 29 px with a 17 px glyph in `SettingsRootList.tsx:41` (an 8% ink tint). **Until decided:** leave these four as they are; do not add a 24 px step for them.
+- Five tiles sit off the 28–40 px scale: 24 px in Report Bug's dialog title (`report-bug/app.tsx:768`, `bg-primary/12 text-primary`, a primary tint no tone covers), the two Tasks file tiles (24 px, `rounded-sm bg-secondary`), 29 px with a 17 px glyph in `SettingsRootList.tsx:41` (an 8% ink tint), and the 56 × 48 px machine tile around `MachineHardwareGraphic` in `MachinesSettingsSection.tsx:659`. **Until decided:** leave these five as they are; do not add a 24 px or a 56 px step for them.

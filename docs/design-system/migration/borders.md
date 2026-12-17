@@ -57,8 +57,15 @@ As they are in the code:
 
 Who owns a line that two families match:
 
-- `bg-border/60`, `bg-sidebar-border/50` (a line drawn as a fill) belong to
-  [surface-fills](surface-fills.md).
+- A line drawn as an element of its own, even in a faded line token
+  (`my-1 h-px bg-border/60` between the branch pickers' sections in
+  `environment-git-worktree/app.tsx:455` and
+  `environment-project-checkout/app.tsx:611`), belongs to
+  [dividers](dividers.md): it deletes the line and gives the next group a
+  `border-t border-border-hairline` edge, so there is no fill left to recolour.
+  A faded line token used as a plain fill (the `bg-sidebar-border/50`
+  skeleton bars in `ThreadListPlaceholder.tsx`) is not a line. The rules here
+  match only `border-`, `divide-` and `ring-` colours.
 - Status-coloured edges (`border-warning/60`, `border-destructive/40`,
   `ring-[color-mix(…var(--attention)…)]`) belong to
   [status-fills](status-fills.md) or [notices](notices.md). The rules here
@@ -243,14 +250,7 @@ border-b-(length:--hairline) border-(--material-line)
       "pattern": "(?<![\\w-])(?:[\\w\\[\\]&>=/()-]+:)*(?:border(?:-[trblxyse])?|divide(?:-[xy])?|ring)-(?:(?:border|border-hairline|border-seam|border-seam-vertical|foreground|muted-foreground|subtle-foreground|sidebar-border|sidebar-foreground|input|accent|ring|primary)/\\d+(?![\\w-])|\\[color-mix\\(in_\\w+,var\\(--(?:ink|foreground|border|input|muted-foreground)\\))",
       "unless": "\"border border-muted-foreground/50\"|backdrop-blur|focus(?:-visible|-within)?:(?:border|ring)-|\\brounded-full\\b[^\"'`]*\\bsize-(?:1|1\\.5|2|2\\.5|\\[[2-9]px\\])(?![\\w-])|\\bsize-(?:1|1\\.5|2|2\\.5|\\[[2-9]px\\])(?![\\w-])[^\"'`]*\\brounded-full|\\bbg-primary/\\d+|\\bh-\\[74px\\] w-\\[\\d+px\\]|\\bbg-accent/\\d+ text-accent-ink\\b",
       "fileTypes": ["ts", "tsx"],
-      "exclude": [
-        "packages/shared-ui/src/components/ui",
-        "packages/plugin-registry",
-        "plugins/theme-preview",
-        "plugins/plugin-api-docs/src/wireframes.tsx",
-        "plugins/account-usage/components/usage-footer.tsx",
-        "plugins/tasks/views/work/lifecycle-track.tsx"
-      ],
+      "exclude": ["packages/shared-ui/src/components/ui", "packages/plugin-registry", "plugins/theme-preview", "plugins/plugin-api-docs/src/wireframes.tsx", "plugins/account-usage/components/usage-footer.tsx", "plugins/tasks/views/work/lifecycle-track.tsx"],
       "note": "Variants A–D: a line, divider or ring colour with an opacity modifier, or mixed by hand in a class. Use `border-border-seam`, `border-border-hairline`, `border-border`, `border-input` or `border-surface-selected-border`. Skips focus edges (focus-rings), frosted lines (materials), dots and meters, accent tiles with `bg-primary/N` (surface-fills), Report Bug tiles (attachments) and the Canvas badge tone map (label-chips)."
     },
     {
@@ -258,27 +258,14 @@ border-b-(length:--hairline) border-(--material-line)
       "pattern": "(?:^|[\\s;{])border(?:-(?:top|right|bottom|left|block|inline)(?:-(?:start|end))?)?(?:-color)?\\s*:[^;]*color-mix\\(in \\w+,\\s*var\\(--(?:foreground|ink|border|input|muted-foreground)\\)",
       "unless": "\\bdotted\\b",
       "fileTypes": ["css", "ts", "tsx"],
-      "exclude": [
-        "packages/shared-ui/src/components/ui",
-        "packages/plugin-registry",
-        "apps/app/src/components/ui/theme.css",
-        "plugins/theme-preview",
-        "plugins/agent-annotations/page-script.ts",
-        "plugins/inline-vis/frame.ts",
-        "standalone-plugins/canvas/lib/frame-styles.ts"
-      ],
+      "exclude": ["packages/shared-ui/src/components/ui", "packages/plugin-registry", "apps/app/src/components/ui/theme.css", "plugins/theme-preview", "plugins/agent-annotations/page-script.ts", "plugins/inline-vis/frame.ts", "standalone-plugins/canvas/lib/frame-styles.ts"],
       "note": "Variant E: a border colour mixed from a neutral in plugin CSS. Use `var(--border-hairline)`, `var(--border-seam)`, `var(--border)` or `var(--input)`."
     },
     {
       "id": "half-pixel-line",
       "pattern": "(?:border(?:-[trblxyse])?|divide-[xy]|ring)-\\[0?\\.5px\\]|border(?:-(?:top|right|bottom|left))?(?:-width)?\\s*:\\s*0?\\.5px\\b",
       "fileTypes": ["css", "ts", "tsx"],
-      "exclude": [
-        "packages/shared-ui/src/components/ui",
-        "packages/plugin-registry",
-        "apps/app/src/components/ui/theme.css",
-        "plugins/theme-preview"
-      ],
+      "exclude": ["packages/shared-ui/src/components/ui", "packages/plugin-registry", "apps/app/src/components/ui/theme.css", "plugins/theme-preview"],
       "note": "Variant F: a 0.5 px line. Use the `--hairline` width (`border-b-(length:--hairline)`, `var(--hairline)`)."
     }
   ],

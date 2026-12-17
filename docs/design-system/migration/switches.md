@@ -172,7 +172,7 @@ Keep `.ct-task-preference` for the row (border, 44 px touch height, `justify-con
 
 ## Inventory
 
-`role="switch"` sits on a line of its own. The CSS rule counts the plugin blocks that draw a track; each goes in the same commit as its switch. The Chat Topics checkbox carries nothing on one line that other checkboxes lack, so it is listed by hand.
+`role="switch"` sits on a line of its own. The CSS rule counts the plugin blocks that draw a track; each goes in the same commit as its switch. The Chat Topics checkbox carries nothing on one line that other checkboxes lack, so it is listed by hand with the line of its `<input`.
 
 ```inventory
 {
@@ -199,7 +199,7 @@ Keep `.ct-task-preference` for the row (border, 44 px touch height, `justify-con
     }
   ],
   "sites": [
-    { "file": "standalone-plugins/chat-topics/components/task-overview.tsx", "symbol": "TaskOverview", "note": "Show usage in sidebar: a native checkbox drawn as a switch by `.ct-task-preference input` (recipe C)." }
+    { "file": "standalone-plugins/chat-topics/components/task-overview.tsx", "symbol": "TaskOverview", "lines": [300], "note": "Show usage in sidebar: a native checkbox drawn as a switch by `.ct-task-preference input` (recipe C)." }
   ]
 }
 ```
@@ -233,7 +233,7 @@ Plugin CSS that draws a switch. Delete it with the switch it styles.
 
 | File | Where | Change |
 | --- | --- | --- |
-| [standalone-plugins/chat-topics/components/task-overview.tsx](../../../standalone-plugins/chat-topics/components/task-overview.tsx) | `TaskOverview` | Show usage in sidebar: a native checkbox drawn as a switch by `.ct-task-preference input` (recipe C). |
+| [standalone-plugins/chat-topics/components/task-overview.tsx](../../../standalone-plugins/chat-topics/components/task-overview.tsx) | `TaskOverview`, lines 300 | Show usage in sidebar: a native checkbox drawn as a switch by `.ct-task-preference input` (recipe C). |
 
 <!-- inventory:end -->
 
