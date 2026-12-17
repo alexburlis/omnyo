@@ -119,6 +119,41 @@ it("mounts six real bodies before first paint and exposes all older messages by 
   expect(mounted).toHaveLength(40);
 });
 
+it("builds scroll range for short rows in the first deferred pass without delaying the initial paint", () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  Object.defineProperties(viewport, {
+    clientHeight: { value: 934 },
+    scrollHeight: { get: () => Math.max(934, mounted.length * 68 + 220) },
+  });
+  const onCommit = vi.fn();
+  const view = draw({ count: 200, onCommit });
+
+  expect(mounted).toHaveLength(12);
+  onCommit.mockClear();
+  act(() => frames.splice(0).forEach((frame) => frame(0)));
+  act(() => frames.splice(0).forEach((frame) => frame(16)));
+  act(() => vi.advanceTimersByTime(16));
+
+  expect(viewport.scrollHeight - viewport.clientHeight).toBeGreaterThanOrEqual(
+    1_200,
+  );
+  expect(mounted.length).toBeLessThan(200);
+  expect(onCommit).toHaveBeenCalledTimes(1);
+  view.unmount();
+});
+
+it("keeps the normal small batch when a reader has already scrolled away", () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  Object.defineProperty(viewport, "scrollHeight", { value: 550 });
+  anchor.isAtBottom = false;
+  draw();
+  act(() => frames.splice(0).forEach((frame) => frame(0)));
+  act(() => frames.splice(0).forEach((frame) => frame(16)));
+  act(() => vi.advanceTimersByTime(16));
+  expect(mounted).toHaveLength(12);
+  expect(anchor.holdContentPosition).toHaveBeenCalledTimes(1);
+});
+
 it("progressively prepends after first paint and preserves a reader's existing anchor", () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   anchor.isAtBottom = false;

@@ -13,6 +13,8 @@ import {
 
 export const INITIAL_TIMELINE_ROWS = 6;
 
+const SCROLL_BUFFER_ROWS = INITIAL_TIMELINE_ROWS * 4;
+
 export const LOCAL_TIMELINE_HISTORY_READY =
   "omnyo:timeline-local-history-ready";
 
@@ -55,14 +57,28 @@ export function useInitialTimelineWindow({
   latest.current = { anchor, count, start };
 
   const reveal = useCallback(
-    (all = false) => {
+    (reason: "interaction" | "background" | "all" = "interaction") => {
       const { anchor: current, count: total, start: first } = latest.current;
 
       if (first === 0) return;
 
-      const target = all
-        ? total
-        : Math.min(total, total - first + INITIAL_TIMELINE_ROWS);
+      const following = current && readIsAtBottom(current);
+
+      const viewport =
+        reason === "background" && following
+          ? current.getScrollElement()
+          : null;
+
+      const needsBuffer =
+        viewport &&
+        viewport.clientHeight > 0 &&
+        viewport.scrollHeight < viewport.clientHeight * 2 &&
+        total - first < SCROLL_BUFFER_ROWS;
+
+      const batch = needsBuffer ? SCROLL_BUFFER_ROWS : INITIAL_TIMELINE_ROWS;
+
+      const target =
+        reason === "all" ? total : Math.min(total, total - first + batch);
 
       const update = () =>
         setWindowState((value) =>
@@ -75,7 +91,7 @@ export function useInitialTimelineWindow({
         "[data-timeline-row-id]",
       );
 
-      if (element && current && !readIsAtBottom(current))
+      if (element && current && !following)
         current.holdContentPosition({ edge: "top", element, update });
       else update();
     },
@@ -113,7 +129,8 @@ export function useInitialTimelineWindow({
 
     let frame = requestAnimationFrame(() => {
       frame = requestAnimationFrame(() => {
-        if (!cancelled) timer = window.setTimeout(() => reveal(), 16);
+        if (!cancelled)
+          timer = window.setTimeout(() => reveal("background"), 16);
       });
     });
 
@@ -149,7 +166,7 @@ export function useInitialTimelineWindow({
             viewport.contains(document.activeElement))) ||
         ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f")
       )
-        reveal(true);
+        reveal("all");
     };
 
     let touchY: number | null = null;
@@ -177,7 +194,7 @@ export function useInitialTimelineWindow({
     viewport.addEventListener("scroll", scroll, { passive: true });
 
     const hashChange = () => {
-      if (window.location.hash) reveal(true);
+      if (window.location.hash) reveal("all");
     };
 
     window.addEventListener("hashchange", hashChange);
@@ -193,5 +210,5 @@ export function useInitialTimelineWindow({
     };
   }, [anchor, reveal, start]);
 
-  return { start, revealAll: () => reveal(true) };
+  return { start, revealAll: () => reveal("all") };
 }
