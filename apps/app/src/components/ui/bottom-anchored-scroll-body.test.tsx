@@ -431,6 +431,23 @@ describe("BottomAnchoredScrollBody", () => {
     expect(timeline.rowTop("row-10")).toBe(before);
   });
 
+  it("publishes the first move away from the bottom before the scroll frame paints", () => {
+    const ids = rowIds("row", 20);
+
+    const { viewport, maxScroll } = renderTimeline({
+      ids,
+      heights: uniformHeights(ids),
+    });
+
+    act(() => {
+      viewport.dispatchEvent(new WheelEvent("wheel", { deltaY: -120 }));
+      expect(anchorApi?.isAtBottom).toBe(true);
+      viewport.scrollTop = maxScroll() - 120;
+      viewport.dispatchEvent(new Event("scroll"));
+      expect(anchorApi?.isAtBottom).toBe(false);
+    });
+  });
+
   it("does not move a detached reader when new content arrives below", () => {
     const ids = rowIds("row", 20);
     const timeline = renderTimeline({ ids, heights: uniformHeights(ids) });

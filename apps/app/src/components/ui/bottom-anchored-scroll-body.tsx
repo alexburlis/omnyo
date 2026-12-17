@@ -871,7 +871,10 @@ export function BottomAnchoredScrollBody({
     if (movedUp && (activeIntent || unclaimedScroll)) {
       userMomentumUntilRef.current =
         window.performance.now() + USER_SCROLL_MOMENTUM_MS;
-      enterReadingMode(captureReadingAnchor(scrollArea));
+      const anchor = captureReadingAnchor(scrollArea);
+
+      // INVARIANT: Show Jump to latest in the first scrolled frame. Subsequent scrolls stay in reading mode.
+      flushSync(() => enterReadingMode(anchor));
       syncScrollMetrics(scrollArea);
 
       return;
