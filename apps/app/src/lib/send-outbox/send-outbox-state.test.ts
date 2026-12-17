@@ -1,5 +1,6 @@
 import { QueryClient } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { createDeferredPromise } from "@omnyo/test-helpers";
 import type { SidebarBootstrapResponse } from "@omnyo/server-contract";
 import {
   makeThreadListEntry,
@@ -21,10 +22,10 @@ import type { SendOutboxStore } from "./send-outbox-store";
 
 const state = vi.hoisted(() => {
   const entries: OutboxEntry[] = [];
-  const listeners = new Set<() => void>();
+  const listeners = new Set<(staged?: OutboxEntry) => void>();
 
-  const announce = () => {
-    for (const listener of listeners) listener();
+  const announce = (staged?: OutboxEntry) => {
+    for (const listener of listeners) listener(staged);
   };
 
   const store: SendOutboxStore = {
@@ -37,7 +38,7 @@ const state = vi.hoisted(() => {
       };
 
       entries.push(structuredClone(staged));
-      announce();
+      announce(staged);
 
       return staged;
     },
@@ -554,6 +555,51 @@ it("does not resurrect a deleted queued message from a stale pre-delivery read",
     queryClient.getQueryData(threadQueuedMessagesQueryKey(activeThread.id)),
   ).toEqual([]);
   expect(staleReconcile([])).toEqual([]);
+});
+
+it("publishes a committed local send without rereading the entire queue", async () => {
+  const outbox = await import("./send-outbox");
+  const { stageTimelineFollowUp } = await import("./stage-timeline-follow-up");
+  const { queryClient, args } = fixture();
+  await outbox.startSendOutbox(queryClient);
+  const list = vi.spyOn(state.store, "list");
+
+  try {
+    state.wake.mockClear();
+    expect(await stageTimelineFollowUp(args)).toBe(true);
+    expect(outbox.readSendOutboxSnapshot()).toEqual(state.entries);
+    expect(state.wake).toHaveBeenCalledOnce();
+    expect(list).not.toHaveBeenCalled();
+    state.entries.splice(0);
+
+    for (const changed of state.listeners) changed();
+    expect(list).toHaveBeenCalledOnce();
+    await vi.waitFor(() => expect(outbox.readSendOutboxSnapshot()).toEqual([]));
+  } finally {
+    list.mockRestore();
+  }
+});
+
+it("preserves a committed send when a prior snapshot arrives late", async () => {
+  const outbox = await import("./send-outbox");
+  const { stageTimelineFollowUp } = await import("./stage-timeline-follow-up");
+  const { queryClient, args } = fixture();
+  await outbox.startSendOutbox(queryClient);
+  const stale = createDeferredPromise<OutboxEntry[]>();
+  const list = vi.spyOn(state.store, "list").mockReturnValueOnce(stale.promise);
+
+  try {
+    const refresh = outbox.startSendOutbox(queryClient);
+    await vi.waitFor(() => expect(list).toHaveBeenCalledOnce());
+    expect(await stageTimelineFollowUp(args)).toBe(true);
+    stale.resolve([]);
+    await refresh;
+    expect(outbox.readSendOutboxSnapshot()).toEqual(state.entries);
+    expect(outbox.readSendOutboxSnapshot()).toHaveLength(1);
+  } finally {
+    stale.resolve([]);
+    list.mockRestore();
+  }
 });
 
 it("publishes a staged send once, including when IndexedDB reads back an equal copy", async () => {

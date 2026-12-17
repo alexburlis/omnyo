@@ -36,6 +36,8 @@ export interface OutboxChatAlias {
   threadId: string;
 }
 
+type OutboxListener = (locallyStaged?: OutboxEntry) => void;
+
 export interface SendOutboxStore {
   stage(entry: NewOutboxEntry): Promise<OutboxEntry>;
   list(): Promise<OutboxEntry[]>;
@@ -55,7 +57,7 @@ export interface SendOutboxStore {
   readAlias(pendingChatId: string): Promise<string | null>;
   readKnownStoreId(): Promise<string | null>;
   rememberStoreId(storeId: string): Promise<void>;
-  subscribe(listener: () => void): () => void;
+  subscribe(listener: OutboxListener): () => void;
 }
 
 function requestResult<TValue>(request: IDBRequest<TValue>): Promise<TValue> {
@@ -119,23 +121,23 @@ function openSendOutboxDatabase(): Promise<IDBDatabase> {
 
 export function createIndexedDbSendOutboxStore(): SendOutboxStore {
   let database: Promise<IDBDatabase> | null = null;
-  const listeners = new Set<() => void>();
+  const listeners = new Set<OutboxListener>();
 
   const channel =
     typeof BroadcastChannel === "undefined"
       ? null
       : new BroadcastChannel(CHANGE_CHANNEL);
 
-  const notifyLocal = (): void => {
-    for (const listener of listeners) listener();
+  const notifyLocal = (locallyStaged?: OutboxEntry): void => {
+    for (const listener of listeners) listener(locallyStaged);
   };
 
   if (channel !== null) {
-    channel.onmessage = notifyLocal;
+    channel.onmessage = () => notifyLocal();
   }
 
-  const announce = (): void => {
-    notifyLocal();
+  const announce = (staged?: OutboxEntry): void => {
+    notifyLocal(channel === null ? undefined : staged);
     channel?.postMessage("changed");
   };
 
@@ -190,7 +192,7 @@ export function createIndexedDbSendOutboxStore(): SendOutboxStore {
 
       store.add(staged);
       await done;
-      announce();
+      announce(staged);
 
       return staged;
     },

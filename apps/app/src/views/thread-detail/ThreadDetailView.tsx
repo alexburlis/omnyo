@@ -3341,7 +3341,7 @@ function ThreadDetailViewContent(
     <AfterThreadReadPaint
       fallback={loadingComposer}
       preload={ThreadDetailPromptArea.preload}
-      readyOnMount={ThreadDetailPromptArea.isLoaded()}
+      isEditorLoaded={ThreadDetailPromptArea.isLoaded}
     >
       {(thread.providerId === "codex" || thread.providerId === "claude-code") &&
       thread.archivedAt === null &&

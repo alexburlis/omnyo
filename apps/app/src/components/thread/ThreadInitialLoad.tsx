@@ -111,25 +111,23 @@ export function AfterThreadReadPaint({
   children,
   fallback,
   preload,
-  readyOnMount = false,
+  isEditorLoaded,
 }: {
   children: ReactNode;
   fallback: ReactNode;
   preload: () => void;
-  readyOnMount?: boolean;
+  isEditorLoaded?: () => boolean;
 }) {
   const revealed = useThreadInitialLoadRevealed();
 
-  const [phase, setPhase] = useState<"warm" | "cold" | "mounted">(
-    revealed && readyOnMount ? "warm" : "cold",
-  );
+  const [mounted, setMounted] = useState(false);
 
   useEffect(() => {
-    if (!revealed || phase === "mounted") return;
+    if (!revealed || mounted) return;
 
-    const mount = () => setPhase("mounted");
+    const mount = () => setMounted(true);
 
-    if (phase === "warm") {
+    if (isEditorLoaded?.()) {
       const task = window.setTimeout(mount, 0);
 
       return () => window.clearTimeout(task);
@@ -154,9 +152,9 @@ export function AfterThreadReadPaint({
       cancelAnimationFrame(frame);
       window.clearTimeout(task);
     };
-  }, [phase, preload, revealed]);
+  }, [isEditorLoaded, mounted, preload, revealed]);
 
-  return phase === "mounted" ? children : fallback;
+  return mounted ? children : fallback;
 }
 
 export function useThreadInitialLoadPending(

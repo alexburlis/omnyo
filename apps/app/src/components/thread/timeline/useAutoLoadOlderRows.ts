@@ -92,15 +92,15 @@ export function useAutoLoadOlderRows({
       const movedUp = scrollTop < lastScrollTop;
       lastScrollTop = scrollTop;
 
-      if (!hasLocalHistory() && movedUp && isNearTop(scrollElement))
+      if (movedUp && isNearTop(scrollElement) && !hasLocalHistory())
         startLoad();
     };
 
     const onWheel = (event: WheelEvent) => {
       if (
-        !hasLocalHistory() &&
         event.deltaY < 0 &&
-        scrollElement.scrollTop <= 0
+        scrollElement.scrollTop <= 0 &&
+        !hasLocalHistory()
       )
         startLoad();
     };

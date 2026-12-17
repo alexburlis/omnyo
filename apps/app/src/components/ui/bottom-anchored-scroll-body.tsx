@@ -270,8 +270,6 @@ function selectLeafReadingAnchors(row: HTMLElement) {
   return { candidates, leaves };
 }
 
-const ANCHOR_CAPTURE_IDLE_MS = 150;
-
 function readAnchorBaselineOffset(anchor: ReadingAnchor): number | null {
   return anchor.leafContentOffset ?? anchor.rowContentOffset;
 }
@@ -409,17 +407,6 @@ export function BottomAnchoredScrollBody({
     },
     [],
   );
-
-  const captureAnchor = useCallback(() => {
-    const scrollArea = scrollAreaRef.current;
-    const mode = modeRef.current;
-
-    if (!scrollArea) return;
-
-    if (mode.kind === "reading" || mode.kind === "holding-layout") {
-      mode.anchor = captureReadingAnchor(scrollArea);
-    }
-  }, [captureReadingAnchor]);
 
   const attach = useCallback(() => {
     modeRef.current = { kind: "following-bottom" };
@@ -1040,7 +1027,6 @@ export function BottomAnchoredScrollBody({
 
   const latestRef = useRef({
     applyPendingRestore,
-    captureAnchor,
     detach: () => enterReadingMode(null),
     handleLayoutChange,
     handleScroll,
@@ -1051,7 +1037,6 @@ export function BottomAnchoredScrollBody({
   useLayoutEffect(() => {
     latestRef.current = {
       applyPendingRestore,
-      captureAnchor,
       detach: () => enterReadingMode(null),
       handleLayoutChange,
       handleScroll,
@@ -1114,23 +1099,8 @@ export function BottomAnchoredScrollBody({
     const scrollContent = scrollContentRef.current;
 
     if (!scrollArea || !scrollContent) return;
-    let anchorIdleTimeout: number | null = null;
 
-    const onScroll = () => {
-      if (anchorIdleTimeout !== null) {
-        window.clearTimeout(anchorIdleTimeout);
-      }
-
-      anchorIdleTimeout = window.setTimeout(() => {
-        anchorIdleTimeout = null;
-
-        if (modeRef.current.kind === "reading") {
-          latestRef.current.captureAnchor();
-        }
-      }, ANCHOR_CAPTURE_IDLE_MS);
-
-      latestRef.current.handleScroll();
-    };
+    const onScroll = () => latestRef.current.handleScroll();
 
     const onScrollToTop = (event: Event) => {
       event.preventDefault();
@@ -1274,10 +1244,6 @@ export function BottomAnchoredScrollBody({
       scrollArea.removeEventListener("contextmenu", onPointerEnd);
       document.removeEventListener("keydown", onKeyDown);
       scrollArea.removeEventListener(PAGE_SCROLL_TO_TOP_EVENT, onScrollToTop);
-
-      if (anchorIdleTimeout !== null) {
-        window.clearTimeout(anchorIdleTimeout);
-      }
 
       if (followFrameRef.current !== null) {
         window.cancelAnimationFrame(followFrameRef.current);

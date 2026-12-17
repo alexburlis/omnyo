@@ -384,6 +384,29 @@ describe("BottomAnchoredScrollBody", () => {
     expect(anchorApi?.isAtBottom).toBe(true);
   });
 
+  it("anchors immediately without rescanning a stationary timeline after scrolling", () => {
+    vi.useFakeTimers();
+
+    try {
+      const ids = rowIds("row", 20);
+      const timeline = renderTimeline({ ids, heights: uniformHeights(ids) });
+      const scans = vi.spyOn(timeline.viewport, "querySelectorAll");
+
+      timeline.userScrollTo(1_230);
+      expect(anchorApi?.isAtBottom).toBe(false);
+      expect(scans).toHaveBeenCalled();
+      scans.mockClear();
+      act(() => {
+        vi.advanceTimersByTime(250);
+      });
+      expect(scans).not.toHaveBeenCalled();
+      timeline.resizeRow("row-0", 180);
+      expect(timeline.rowTop("row-12")).toBe(-30);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("keeps the visible message still while older history is prepended", () => {
     const ids = rowIds("row", 20);
     const heights = uniformHeights(ids);
