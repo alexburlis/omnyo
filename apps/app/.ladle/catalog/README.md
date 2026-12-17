@@ -12,8 +12,10 @@ here**.
 3. If a pattern already does most of the job, copy the pattern instead.
 
 Older code does not use the library everywhere yet.
-[What still has to move](migrations.md) lists each family, the component to use
-and the places left.
+[The migration guide](../../../../docs/design-system/migration/README.md) lists
+each family, the component to use, a recipe and every place left. Every
+component and token also has a reference page in
+[`docs/design-system`](../../../../docs/design-system/README.md).
 
 ## Add or change a page
 

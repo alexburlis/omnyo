@@ -1,0 +1,379 @@
+# Omnyo design system
+
+This folder is the full reference for Omnyo's design system: every token, every
+shared component, every pattern, the app-only parts and the plan for moving
+the rest of the UI onto them. It is written so that you can migrate a screen
+with these pages alone, without reading the component source first.
+
+- **Building something new?** Go down [the decision list](#before-you-build),
+  then open the page for what you need from [the index](#index).
+- **Migrating old code?** Start at [Migration](migration/README.md). It lists
+  every family of hand-written UI, the component or token that replaces it, a
+  recipe and every place left, by file and line.
+
+[`DESIGN.md`](../../DESIGN.md) keeps the short rules: the motion system, the
+"which component" table, status marks and navigation. These pages go into the
+detail behind them. When the two disagree, the code is right; fix the page.
+
+## Scope
+
+| Area | Covered | How it uses the system |
+| --- | --- | --- |
+| `apps/app` (desktop and web app) | Yes | Imports `@omnyo/shared-ui/<module>`. App-only parts are in [App parts](app-parts.md). |
+| `packages/shared-ui` | Yes | The components and tokens themselves. |
+| `packages/thread-view` and other packages that render in the app | Yes | Same imports as the app. |
+| `plugins/*` (bundled) | Yes | Import `@/components/ui/<module>`. Forkable plugins (`scripts/forkable-plugins.json`) map `@/` onto shared-ui source through their tsconfig. |
+| `standalone-plugins/*` | Yes | Import `@omnyo/shared-ui/<module>` through a `workspace:*` dependency, like the app. |
+| Plugins built outside this repository | Yes | Copy components with `npx shadcn add ./vendor/omnyo-ui/<module>.json`; the items come from `packages/plugin-registry/r/`. |
+| `apps/mobile` (React Native) | Tokens only | Cannot use shared-ui. Its tokens in `apps/mobile/global.css` should match; see [Mobile tokens](foundations/mobile-tokens.md). |
+| `apps/landing`, `apps/web` marketing pages, email | No | Separate brand surfaces. Email is in `DESIGN.md`. |
+
+## Where things live
+
+| What | Where |
+| --- | --- |
+| Components | [`packages/shared-ui/src/components/ui`](../../packages/shared-ui/src/components/ui), plus `hooks/` and `lib/` beside it |
+| Tokens | [`apps/app/src/components/ui/theme.css`](../../apps/app/src/components/ui/theme.css): every colour, type size, radius, shadow, row metric and palette, light and dark |
+| Class tokens | `focus-ring`, `coarse-pointer-sizing`, `chrome-style-tokens`, `menu-styles`, `sidebar-row-classes`, `activity-row-styles`, `hover-reveal`, `motion` in shared-ui; see [Foundations](#foundations-beyond-the-catalog) |
+| Catalog | `pnpm --filter @omnyo/app storybook`, start at **Start here**. Index: [`apps/app/.ladle/catalog/manifest.ts`](../../apps/app/.ladle/catalog/manifest.ts) |
+| Catalog examples | [`apps/app/.ladle/catalog/examples`](../../apps/app/.ladle/catalog/examples): the code each page runs and prints |
+| Plugin registry | [`packages/plugin-registry/r`](../../packages/plugin-registry/r): one JSON item per module a plugin can install |
+| Guards | `catalog-manifest.test.ts`, `design-tokens.test.ts`, the `omnyo/forkable-plugin-imports` lint rule and [`scripts/design-system-inventory.mjs`](../../scripts/design-system-inventory.mjs) |
+
+## Before you build
+
+Stop at the first yes. This is the list from `DESIGN.md`, with links.
+
+1. **Does a pattern already do it?** Copy the closest of the
+   [patterns](#patterns): list panel, chat toolbar, attachments, review panel.
+2. **Does a shared component do it?** Find it in [the index](#index) by what you
+   are trying to do.
+3. **Is it only missing a size, state or variant?** Add it to the shared
+   component, its catalog page and its page here. `className` places a
+   component and fits it into its frame. Colour, type size, height and states
+   belong to the component.
+4. **Do two places need it?** Add a component to `packages/shared-ui`, give it a
+   catalog page ([how](../../apps/app/.ladle/catalog/README.md)) and a page
+   here.
+5. **Otherwise** keep it next to its one caller, built from shared components
+   and the tokens in [Foundations](#foundations-beyond-the-catalog).
+
+## Rules for every component
+
+- **Tokens, never raw values.** A colour, type size, radius, shadow, border,
+  focus ring, duration or layer that has a token uses it. Each foundation page
+  has a "raw value → token" table for old code.
+- **`className` places, it does not restyle.** Margins, grid placement, width,
+  and dropping a border the frame already draws are fine. Colour, type size,
+  height, radius and state styles are not; add a variant instead.
+- **Fine and coarse pointers.** Every control has a mouse size and a touch size.
+  Use the component's sizes; never set a height by hand. See [Touch](foundations/touch.md).
+- **Keyboard focus is always visible.** Use the focus ring classes in
+  [Focus](foundations/focus.md); a hand-made ring after `outline-none` also
+  needs `focus-visible:outline-solid`.
+- **Forced colours and both themes.** Every page here says what changes in dark
+  mode and in Windows high contrast. Check both before you merge.
+- **Motion follows `DESIGN.md`.** Durations and easings come from
+  [Motion](foundations/motion.md); nothing animates where `DESIGN.md` says so.
+- **Status has one mark per meaning.** See [Status tones](foundations/status-tones.md).
+
+## Index
+
+Every page the catalog has, grouped as the catalog groups them.
+
+<!-- catalog-index:start -->
+
+_Generated by `node scripts/design-system-inventory.mjs` from the catalog manifest._
+
+### Foundations
+
+| Page | Use it to | Modules |
+| --- | --- | --- |
+| [Color](foundations/color.md) | Pick a surface, text or status color. |  |
+| [Type](foundations/type.md) | Pick a text size and emphasis. |  |
+| [Size and shape](foundations/size-and-shape.md) | Pick a control height, hit area, icon size, spacing or corner radius. |  |
+| [Elevation](foundations/elevation.md) | Pick a shadow, a raised edge or a layer. |  |
+| [States](foundations/states.md) | Show hover, press, focus, selection and errors the same way everywhere. |  |
+| [Motion](foundations/motion.md) | Pick a duration and a curve. |  |
+
+### Actions
+
+| Page | Use it to | Modules |
+| --- | --- | --- |
+| [Button](components/button.md) | Let someone do something. | `button` |
+| [Copy button](components/copy-button.md) | Copy text and confirm it in place. | `copy-button` |
+
+### Fields
+
+| Page | Use it to | Modules |
+| --- | --- | --- |
+| [Text field](components/text-field.md) | Take one line of text. | `input`, `label` |
+| [Text area](components/textarea.md) | Take several lines of text. | `textarea` |
+| [Search field](components/search-field.md) | Filter or search what is next to it. | `search-field` |
+| [Checkbox](components/checkbox.md) | Turn on any number of options, applied on save. | `checkbox` |
+| [Radio group](components/radio-group.md) | Choose one option when each needs an explanation. | `radio-group` |
+| [Switch](components/switch.md) | Turn one setting on or off, applied at once. | `switch` |
+| [Slider](components/slider.md) | Set a value by feel, in a range. | `slider` |
+| [File drop zone](components/file-drop-zone.md) | Take one or more files, dropped or chosen. | `file-drop-zone` |
+| [Inline rename](components/inline-rename.md) | Rename something where its name is shown. | `inline-rename`, `inline-rename-editor` |
+
+### Pickers
+
+| Page | Use it to | Modules |
+| --- | --- | --- |
+| [Select](components/select.md) | Choose one of a known list in a form. | `select` |
+| [Segmented control](components/segmented-control.md) | Switch between two to five views or modes. | `segmented-control` |
+| [Toggle group](components/toggle-group.md) | Turn related options on or off, side by side. | `toggle-group` |
+| [Command list](components/command.md) | Search a long list and choose with the keyboard. | `command`, `option-display` |
+
+### Rows and lists
+
+| Page | Use it to | Modules |
+| --- | --- | --- |
+| [List row](components/list-row.md) | Pick the item that the rest of a panel shows. | `list-row` |
+| [Status row](components/status-row.md) | Show a thing, its state, details and actions on one line. | `status-row`, `status-dot`, `meta-chip` |
+| [Resource list](components/resource-list.md) | Browse, search and filter a collection on a full page. | `resource-list`, `resource-pagination` |
+| [Badge](components/badge.md) | Label something with a word. | `badge` |
+
+### Navigation
+
+| Page | Use it to | Modules |
+| --- | --- | --- |
+| [Navigation strip](components/navigation-strip.md) | Switch between an app's top-level places, with badges. | `nav-strip` |
+| [Tabs](components/tabs.md) | Switch between sections of one page. | `tabs` |
+| [Steps](components/step-indicator.md) | Show progress through a flow and move between its steps. | `step-indicator`, `step-transition` |
+
+### Panels
+
+| Page | Use it to | Modules |
+| --- | --- | --- |
+| [Card](components/card.md) | Group related content on a raised, sunken or clickable surface. | `card` |
+| [Section](components/section-header.md) | Title a group, count it and let it fold. | `section-header`, `collapsible` |
+| [Composer stack](components/prompt-stack-disclosure.md) | Fold a list that sits on top of the composer. | `prompt-stack-disclosure` |
+
+### Dialogs and sheets
+
+| Page | Use it to | Modules |
+| --- | --- | --- |
+| [Dialog](components/dialog.md) | Ask for input or a decision before anything else. A sheet on phones. | `dialog`, `responsive-overlay` |
+| [Confirmation](components/confirm-delete-dialog.md) | Confirm an action that cannot be undone. | `confirm-delete-dialog` |
+| [Rename dialog](components/rename-dialog.md) | Rename something that has no name on screen to edit. | `rename-dialog` |
+
+### Menus and popovers
+
+| Page | Use it to | Modules |
+| --- | --- | --- |
+| [Dropdown menu](components/dropdown-menu.md) | Offer actions or options from a button. | `dropdown-menu`, `action-menu-items` |
+| [Context menu](components/context-menu.md) | Offer the same actions on right-click or long press. | `context-menu`, `responsive-context-menu`, `compact-long-press-menu`, `native-context-menu` |
+| [Popover](components/popover.md) | Show controls or details next to what opened them. | `popover`, `hover-card` |
+| [Tooltip](components/tooltip.md) | Name an icon-only control. | `tooltip` |
+| [Keyboard hint](components/kbd.md) | Show the shortcut for an action. | `kbd` |
+
+### Notices
+
+| Page | Use it to | Modules |
+| --- | --- | --- |
+| [Notice](components/notice.md) | Tell someone about a problem or result, next to what it affects. | `notice` |
+
+### Loading, empty and error
+
+| Page | Use it to | Modules |
+| --- | --- | --- |
+| [Loading](components/skeleton.md) | Hold the place of content that is still loading. | `skeleton`, `delayed-loading` |
+| [Progress](components/progress.md) | Show how far along a task is. | `progress` |
+| [Empty state](components/empty-state.md) | Say why there is nothing here and what to do next. | `empty-state` |
+| [Load error](components/load-error.md) | Say that content could not load, and offer to retry. | `load-error` |
+| [Success check](components/success-check.md) | Confirm that a longer task finished. | `success-check` |
+
+### Media
+
+| Page | Use it to | Modules |
+| --- | --- | --- |
+| [Icon](components/icon.md) | Draw a glyph at the interface weight. | `icon` |
+| [Avatar](components/avatar.md) | Show a person or a plugin. | `avatar`, `plugin-icon` |
+| [Attachment chip](components/attachment-chip.md) | Show one file and how its upload is going. | `attachment-chip` |
+
+### Agent questions and progress
+
+| Page | Use it to | Modules |
+| --- | --- | --- |
+| [Question form](components/question-form.md) | Let someone answer an agent. | `question-form` |
+| [Workflow progress](components/workflow-progress.md) | Show the phases of a running workflow. | `workflow-progress` |
+
+### Patterns
+
+| Page | Use it to | Modules |
+| --- | --- | --- |
+| [List panel](patterns/list-panel.md) | Search a list in a panel, with its loading, empty and error states. |  |
+| [Chat toolbar](patterns/chat-toolbar.md) | Put choices and the send action under a text area, like the composer. |  |
+| [Attachments](patterns/attachments.md) | Show files being added, uploaded, retried and removed. |  |
+| [Compact review panel](patterns/review-panel.md) | Review changes one by one in a narrow side panel. |  |
+
+<!-- catalog-index:end -->
+
+### Foundations beyond the catalog
+
+| Page | Covers |
+| --- | --- |
+| [Layers](foundations/layers.md) | z-index and overlay order, `APP_OVERLAY_LAYER` |
+| [Focus](foundations/focus.md) | Focus ring classes and when each applies |
+| [Touch](foundations/touch.md) | Coarse-pointer sizing and touch targets |
+| [Status tones](foundations/status-tones.md) | `StatusTone`, the marks and their fills |
+| [Mobile tokens](foundations/mobile-tokens.md) | How `apps/mobile` mirrors the tokens |
+
+### Everything else
+
+| Page | Covers |
+| --- | --- |
+| [Modules](modules.md) | Every shared-ui module that has no catalog page: unused stock, superseded parts, behaviour, hooks and class tokens, and what to use instead |
+| [App parts](app-parts.md) | UI parts that live only in the app, and which ones should move into shared-ui |
+| [Migration](migration/README.md) | How to move old code onto the system, family by family |
+
+## Open questions
+
+Most pages end with **Open questions**: places where the code, the catalog and
+`DESIGN.md` disagree, or where a migration needs a product decision. Settle a
+page's questions before migrating the family that depends on it, then delete
+them from the page. Generated from the pages:
+
+<!-- open-questions:start -->
+631 questions on 123 pages.
+
+| Page | Open questions |
+| --- | --- |
+| [App parts](app-parts.md#open-questions) (`app-parts.md`) | 12 |
+| [Modules without a catalog page](modules.md#open-questions) (`modules.md`) | 12 |
+| [Dialog](components/dialog.md#open-questions) (`components/dialog.md`) | 10 |
+| [Question form](components/question-form.md#open-questions) (`components/question-form.md`) | 10 |
+| [States](foundations/states.md#open-questions) (`foundations/states.md`) | 10 |
+| [Status marks](migration/status-marks.md#open-questions) (`migration/status-marks.md`) | 10 |
+| [Resource list](components/resource-list.md#open-questions) (`components/resource-list.md`) | 9 |
+| [Workflow progress](components/workflow-progress.md#open-questions) (`components/workflow-progress.md`) | 9 |
+| [Color](foundations/color.md#open-questions) (`foundations/color.md`) | 9 |
+| [Size and shape](foundations/size-and-shape.md#open-questions) (`foundations/size-and-shape.md`) | 9 |
+| [Surface fills](migration/surface-fills.md#open-questions) (`migration/surface-fills.md`) | 9 |
+| [Buttons](migration/buttons.md#open-questions) (`migration/buttons.md`) | 8 |
+| [Icon buttons](migration/icon-buttons.md#open-questions) (`migration/icon-buttons.md`) | 8 |
+| [Option cards](migration/option-cards.md#open-questions) (`migration/option-cards.md`) | 8 |
+| [Command list](components/command.md#open-questions) (`components/command.md`) | 7 |
+| [Dropdown menu](components/dropdown-menu.md#open-questions) (`components/dropdown-menu.md`) | 7 |
+| [Inline rename](components/inline-rename.md#open-questions) (`components/inline-rename.md`) | 7 |
+| [Section](components/section-header.md#open-questions) (`components/section-header.md`) | 7 |
+| [Focus](foundations/focus.md#open-questions) (`foundations/focus.md`) | 7 |
+| [Mobile tokens](foundations/mobile-tokens.md#open-questions) (`foundations/mobile-tokens.md`) | 7 |
+| [Motion](foundations/motion.md#open-questions) (`foundations/motion.md`) | 7 |
+| [App parts to share](migration/app-parts-to-share.md#open-questions) (`migration/app-parts-to-share.md`) | 7 |
+| [Count badges](migration/count-badges.md#open-questions) (`migration/count-badges.md`) | 7 |
+| [Icon tiles](migration/icon-tiles.md#open-questions) (`migration/icon-tiles.md`) | 7 |
+| [Layers](migration/layers.md#open-questions) (`migration/layers.md`) | 7 |
+| [Status fills](migration/status-fills.md#open-questions) (`migration/status-fills.md`) | 7 |
+| [Badge](components/badge.md#open-questions) (`components/badge.md`) | 6 |
+| [Button](components/button.md#open-questions) (`components/button.md`) | 6 |
+| [Card](components/card.md#open-questions) (`components/card.md`) | 6 |
+| [File drop zone](components/file-drop-zone.md#open-questions) (`components/file-drop-zone.md`) | 6 |
+| [Navigation strip](components/navigation-strip.md#open-questions) (`components/navigation-strip.md`) | 6 |
+| [Rename dialog](components/rename-dialog.md#open-questions) (`components/rename-dialog.md`) | 6 |
+| [Status row](components/status-row.md#open-questions) (`components/status-row.md`) | 6 |
+| [Steps](components/step-indicator.md#open-questions) (`components/step-indicator.md`) | 6 |
+| [Elevation](foundations/elevation.md#open-questions) (`foundations/elevation.md`) | 6 |
+| [Status tones](foundations/status-tones.md#open-questions) (`foundations/status-tones.md`) | 6 |
+| [Touch](foundations/touch.md#open-questions) (`foundations/touch.md`) | 6 |
+| [Type](foundations/type.md#open-questions) (`foundations/type.md`) | 6 |
+| [Closeable tabs](migration/closeable-tabs.md#open-questions) (`migration/closeable-tabs.md`) | 6 |
+| [Label chips](migration/label-chips.md#open-questions) (`migration/label-chips.md`) | 6 |
+| [List rows](migration/list-rows.md#open-questions) (`migration/list-rows.md`) | 6 |
+| [Progress bars](migration/progress-bars.md#open-questions) (`migration/progress-bars.md`) | 6 |
+| [Touch targets](migration/touch-targets.md#open-questions) (`migration/touch-targets.md`) | 6 |
+| [Attachments](patterns/attachments.md#open-questions) (`patterns/attachments.md`) | 6 |
+| [List panel](patterns/list-panel.md#open-questions) (`patterns/list-panel.md`) | 6 |
+| [Compact review panel](patterns/review-panel.md#open-questions) (`patterns/review-panel.md`) | 6 |
+| [Confirmation](components/confirm-delete-dialog.md#open-questions) (`components/confirm-delete-dialog.md`) | 5 |
+| [Context menu](components/context-menu.md#open-questions) (`components/context-menu.md`) | 5 |
+| [Popover](components/popover.md#open-questions) (`components/popover.md`) | 5 |
+| [Composer stack](components/prompt-stack-disclosure.md#open-questions) (`components/prompt-stack-disclosure.md`) | 5 |
+| [Radio group](components/radio-group.md#open-questions) (`components/radio-group.md`) | 5 |
+| [Segmented control](components/segmented-control.md#open-questions) (`components/segmented-control.md`) | 5 |
+| [Select](components/select.md#open-questions) (`components/select.md`) | 5 |
+| [Loading](components/skeleton.md#open-questions) (`components/skeleton.md`) | 5 |
+| [Text field](components/text-field.md#open-questions) (`components/text-field.md`) | 5 |
+| [Toggle group](components/toggle-group.md#open-questions) (`components/toggle-group.md`) | 5 |
+| [Layers](foundations/layers.md#open-questions) (`foundations/layers.md`) | 5 |
+| [Cards](migration/cards.md#open-questions) (`migration/cards.md`) | 5 |
+| [Copy buttons](migration/copy-buttons.md#open-questions) (`migration/copy-buttons.md`) | 5 |
+| [Empty and loading states](migration/empty-loading-states.md#open-questions) (`migration/empty-loading-states.md`) | 5 |
+| [Icons](migration/icons.md#open-questions) (`migration/icons.md`) | 5 |
+| [Materials](migration/materials.md#open-questions) (`migration/materials.md`) | 5 |
+| [Menus and popovers](migration/menus-and-popovers.md#open-questions) (`migration/menus-and-popovers.md`) | 5 |
+| [Notices](migration/notices.md#open-questions) (`migration/notices.md`) | 5 |
+| [Raw colours](migration/raw-colors.md#open-questions) (`migration/raw-colors.md`) | 5 |
+| [Section headers](migration/section-headers.md#open-questions) (`migration/section-headers.md`) | 5 |
+| [Segmented controls](migration/segmented-controls.md#open-questions) (`migration/segmented-controls.md`) | 5 |
+| [Settings sections](migration/settings-sections.md#open-questions) (`migration/settings-sections.md`) | 5 |
+| [Window chrome insets](migration/window-chrome-insets.md#open-questions) (`migration/window-chrome-insets.md`) | 5 |
+| [Chat toolbar](patterns/chat-toolbar.md#open-questions) (`patterns/chat-toolbar.md`) | 5 |
+| [Attachment chip](components/attachment-chip.md#open-questions) (`components/attachment-chip.md`) | 4 |
+| [Avatar](components/avatar.md#open-questions) (`components/avatar.md`) | 4 |
+| [Copy button](components/copy-button.md#open-questions) (`components/copy-button.md`) | 4 |
+| [Empty state](components/empty-state.md#open-questions) (`components/empty-state.md`) | 4 |
+| [Keyboard hint](components/kbd.md#open-questions) (`components/kbd.md`) | 4 |
+| [List row](components/list-row.md#open-questions) (`components/list-row.md`) | 4 |
+| [Load error](components/load-error.md#open-questions) (`components/load-error.md`) | 4 |
+| [Notice](components/notice.md#open-questions) (`components/notice.md`) | 4 |
+| [Progress](components/progress.md#open-questions) (`components/progress.md`) | 4 |
+| [Search field](components/search-field.md#open-questions) (`components/search-field.md`) | 4 |
+| [Switch](components/switch.md#open-questions) (`components/switch.md`) | 4 |
+| [Tabs](components/tabs.md#open-questions) (`components/tabs.md`) | 4 |
+| [Text area](components/textarea.md#open-questions) (`components/textarea.md`) | 4 |
+| [Attachments](migration/attachments.md#open-questions) (`migration/attachments.md`) | 4 |
+| [Avatars](migration/avatars.md#open-questions) (`migration/avatars.md`) | 4 |
+| [Control heights](migration/control-heights.md#open-questions) (`migration/control-heights.md`) | 4 |
+| [Data tables](migration/data-tables.md#open-questions) (`migration/data-tables.md`) | 4 |
+| [Key and value rows](migration/key-value-rows.md#open-questions) (`migration/key-value-rows.md`) | 4 |
+| [Link buttons](migration/link-buttons.md#open-questions) (`migration/link-buttons.md`) | 4 |
+| [Scrims](migration/scrims.md#open-questions) (`migration/scrims.md`) | 4 |
+| [Spacing literals](migration/spacing-literals.md#open-questions) (`migration/spacing-literals.md`) | 4 |
+| [Spinners](migration/spinners.md#open-questions) (`migration/spinners.md`) | 4 |
+| [Step indicators](migration/step-indicators.md#open-questions) (`migration/step-indicators.md`) | 4 |
+| [Superseded modules](migration/superseded-modules.md#open-questions) (`migration/superseded-modules.md`) | 4 |
+| [Tabs](migration/tabs.md#open-questions) (`migration/tabs.md`) | 4 |
+| [Text sizes](migration/text-sizes.md#open-questions) (`migration/text-sizes.md`) | 4 |
+| [Checkbox](components/checkbox.md#open-questions) (`components/checkbox.md`) | 3 |
+| [Icon](components/icon.md#open-questions) (`components/icon.md`) | 3 |
+| [Slider](components/slider.md#open-questions) (`components/slider.md`) | 3 |
+| [Tooltip](components/tooltip.md#open-questions) (`components/tooltip.md`) | 3 |
+| [Dialogs](migration/dialogs.md#open-questions) (`migration/dialogs.md`) | 3 |
+| [Focus rings](migration/focus-rings.md#open-questions) (`migration/focus-rings.md`) | 3 |
+| [Hover reveal](migration/hover-reveal.md#open-questions) (`migration/hover-reveal.md`) | 3 |
+| [Keycaps](migration/keycaps.md#open-questions) (`migration/keycaps.md`) | 3 |
+| [Motion values](migration/motion-values.md#open-questions) (`migration/motion-values.md`) | 3 |
+| [Other native inputs](migration/other-native-inputs.md#open-questions) (`migration/other-native-inputs.md`) | 3 |
+| [Plugin CSS tokens](migration/plugin-css-tokens.md#open-questions) (`migration/plugin-css-tokens.md`) | 3 |
+| [Plugin-local primitives](migration/plugin-local-primitives.md#open-questions) (`migration/plugin-local-primitives.md`) | 3 |
+| [Radii](migration/radii.md#open-questions) (`migration/radii.md`) | 3 |
+| [Search fields](migration/search-fields.md#open-questions) (`migration/search-fields.md`) | 3 |
+| [Shadows](migration/shadows.md#open-questions) (`migration/shadows.md`) | 3 |
+| [Text fields](migration/text-fields.md#open-questions) (`migration/text-fields.md`) | 3 |
+| [Tooltips](migration/tooltips.md#open-questions) (`migration/tooltips.md`) | 3 |
+| [Unused tokens](migration/unused-tokens.md#open-questions) (`migration/unused-tokens.md`) | 3 |
+| [Borders](migration/borders.md#open-questions) (`migration/borders.md`) | 2 |
+| [Checkboxes](migration/checkboxes.md#open-questions) (`migration/checkboxes.md`) | 2 |
+| [Disabled opacity](migration/disabled-opacity.md#open-questions) (`migration/disabled-opacity.md`) | 2 |
+| [Inline renames](migration/inline-renames.md#open-questions) (`migration/inline-renames.md`) | 2 |
+| [Selects](migration/selects.md#open-questions) (`migration/selects.md`) | 2 |
+| [Switches](migration/switches.md#open-questions) (`migration/switches.md`) | 2 |
+| [Text areas](migration/textareas.md#open-questions) (`migration/textareas.md`) | 2 |
+| [Success check](components/success-check.md#open-questions) (`components/success-check.md`) | 1 |
+| [Token fallbacks](migration/token-fallbacks.md#open-questions) (`migration/token-fallbacks.md`) | 1 |
+<!-- open-questions:end -->
+
+## Keeping this current
+
+- When you add or change a shared component, update its page here in the same
+  change. A new catalog entry needs a page, and a new excluded module needs a
+  row in [Modules](modules.md).
+- `node scripts/design-system-inventory.mjs` regenerates the index above, the
+  open-question counts and every migration inventory. `--check` fails when one
+  is out of date, when a catalog entry has no page, when Modules leaves out an
+  excluded module, when no foundation page names a `theme.css` token, when no
+  page names a `packages/shared-ui` export, or when a relative link here is
+  broken.

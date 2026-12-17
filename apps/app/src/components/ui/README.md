@@ -1,6 +1,8 @@
 # App UI Components
 
-`components/ui` is the app's local design-system folder. It has one job:
+`components/ui` is the app's local design-system folder. The parts here that
+are not in shared-ui are listed in
+[`docs/design-system/app-parts.md`](../../../../../docs/design-system/app-parts.md). It has one job:
 generic UI building blocks that can be driven entirely by props.
 
 The folder should not become a dumping ground for app components. Before moving

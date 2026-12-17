@@ -262,6 +262,11 @@ imported as `@omnyo/shared-ui/<name>` in the app and `@/components/ui/<name>`
 in plugins. Separately built plugins copy them from
 `packages/plugin-registry/r/<name>.json`.
 
+[`docs/design-system`](docs/design-system/README.md) is the full reference:
+every component's props, sizes, states and keys, every token, the app-only
+parts, and [the migration plan](docs/design-system/migration/README.md) with
+every place that still builds its own.
+
 The component catalog shows each one with its states, sizes, keys and an example
 to copy, in light and dark, with mouse and touch. Open it with
 `pnpm --filter @omnyo/app storybook` and start at **Start here**.

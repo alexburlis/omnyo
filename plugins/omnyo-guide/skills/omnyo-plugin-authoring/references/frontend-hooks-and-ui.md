@@ -303,7 +303,8 @@ plugin types --check` reports drift). Never list one in `dependencies` —
   `status-row`, a shortcut is `kbd`, a message next to
   what it affects is `notice`, a failed load is `load-error` and an unknown
   amount of work is `progress` with `value={null}`. The Components table in
-  Omnyo's `DESIGN.md` lists the rest. Use `className` to place a shared
+  Omnyo's `DESIGN.md` lists the rest, and `docs/design-system/` in the Omnyo
+  repository has a page per component with every prop, size, state and key. Use `className` to place a shared
   component and fit it into its frame. Color, type size, height and states belong
   to the component. `ICON_NAMES` from `icon` lists the icons; an unknown name
   draws `Zap`.
