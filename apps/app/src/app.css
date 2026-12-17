@@ -774,6 +774,19 @@
   }
 }
 
+/* Reserve room for the editor and toolbar so the sticky footer doesn't cover the latest answer. */
+.thread-composer-placeholder {
+  min-height: 4rem;
+}
+
+@media (width >= 48rem) {
+  @container thread-pane (width > 30rem) and (height > 26rem) {
+    .thread-composer-placeholder {
+      min-height: 8rem;
+    }
+  }
+}
+
 @container promptbox-shell (max-width: 30rem) {
   [data-follow-up-composer] {
     --follow-up-composer-container-compact: true;

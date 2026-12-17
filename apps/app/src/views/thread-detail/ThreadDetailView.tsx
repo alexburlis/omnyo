@@ -335,7 +335,11 @@ import { ThreadCopyLinkCommandHandler } from "./ThreadCopyLinkCommandHandler";
 import { ThreadShelveCommandHandler } from "./ThreadShelveCommandHandler";
 
 const loadingComposer = (
-  <div aria-label="Loading composer" role="status" className="min-h-16" />
+  <div
+    aria-label="Loading composer"
+    role="status"
+    className="thread-composer-placeholder"
+  />
 );
 
 const ThreadDetailPromptArea = defineSplit<ThreadDetailPromptAreaProps>({

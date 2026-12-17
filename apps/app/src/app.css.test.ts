@@ -29,6 +29,16 @@ describe("chat style invalidation", () => {
 });
 
 describe("app.css compact prompt controls", () => {
+  it("reserves the full composer height only in roomy desktop thread panes", () => {
+    const rules = css.replace(/\s+/gu, " ");
+    expect(rules).toContain(
+      ".thread-composer-placeholder { min-height: 4rem; }",
+    );
+    expect(rules).toContain(
+      "@media (width >= 48rem) { @container thread-pane (width > 30rem) and (height > 26rem) { .thread-composer-placeholder { min-height: 8rem; }",
+    );
+  });
+
   it("lets designated controls shrink in both compact containers", () => {
     expect(
       css.match(
