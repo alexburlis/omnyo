@@ -10,6 +10,7 @@ import {
 import { createPortal } from "react-dom";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { ThreadDetailPromptArea } from "@/views/thread-detail/LazyThreadDetailPromptArea";
 import { isForegroundThreadOpenBusy } from "@/lib/foreground-thread-priority";
 import { PluginContext } from "@/components/plugin/plugin-context";
 import { experimental_useAppNavigate } from "@/lib/plugin-sdk-hooks";
@@ -191,6 +192,42 @@ describe("RouteAnchor transition navigation", () => {
       } finally {
         state.mockRestore();
         vi.unstubAllGlobals();
+      }
+    },
+  );
+
+  it.each([
+    ["/threads/thr-new", false, 1],
+    ["/threads/thr-ready", true, 0],
+    ["/threads/pending_new", false, 0],
+    ["/plugins", false, 0],
+  ] as const)(
+    "starts composer loading only on a real chat activation (%s)",
+    (href, loaded, calls) => {
+      const isLoaded = vi
+        .spyOn(ThreadDetailPromptArea, "isLoaded")
+        .mockReturnValue(loaded);
+
+      const preload = vi
+        .spyOn(ThreadDetailPromptArea, "preload")
+        .mockResolvedValue(undefined);
+
+      try {
+        render(
+          <MemoryRouter initialEntries={["/"]}>
+            <RouteNavigationProvider>
+              <RouteAnchor href={href}>Open destination</RouteAnchor>
+            </RouteNavigationProvider>
+          </MemoryRouter>,
+        );
+        const link = screen.getByRole("link", { name: "Open destination" });
+        fireEvent.pointerEnter(link);
+        expect(preload).not.toHaveBeenCalled();
+        fireEvent.click(link);
+        expect(preload).toHaveBeenCalledTimes(calls);
+      } finally {
+        preload.mockRestore();
+        isLoaded.mockRestore();
       }
     },
   );

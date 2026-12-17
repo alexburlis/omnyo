@@ -220,6 +220,38 @@ describe("ThreadInitialLoad", () => {
     );
   });
 
+  it("shows a loaded editor alongside an already revealed chat without waiting for another frame", () => {
+    const preload = vi.fn();
+    render(
+      <ThreadInitialLoad threadId="thr_warm" initiallyReady fallback={null}>
+        <AfterThreadReadPaint
+          readyOnMount
+          preload={preload}
+          fallback={<p>Loading editor</p>}
+        >
+          <p>Mounted editor</p>
+        </AfterThreadReadPaint>
+      </ThreadInitialLoad>,
+    );
+    expect(screen.queryByText("Mounted editor")).toBeTruthy();
+    expect(preload).not.toHaveBeenCalled();
+  });
+
+  it("keeps a loaded editor behind a pending conversation", async () => {
+    const preload = vi.fn();
+    render(
+      <ThreadInitialLoad threadId="thr_pending" fallback={<p>Loading chat</p>}>
+        <Conversation pending />
+        <AfterThreadReadPaint readyOnMount preload={preload} fallback={null}>
+          <p>Mounted editor</p>
+        </AfterThreadReadPaint>
+      </ThreadInitialLoad>,
+    );
+    await frames();
+    expect(screen.queryByText("Mounted editor")).toBeNull();
+    expect(preload).not.toHaveBeenCalled();
+  });
+
   it("gives ready conversation content a frame before mounting the editor", async () => {
     const preload = vi.fn();
 

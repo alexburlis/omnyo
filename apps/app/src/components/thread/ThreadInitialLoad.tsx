@@ -106,20 +106,22 @@ export function useThreadInitialLoadRevealed() {
   );
 }
 
-/** Mount expensive editing controls after the browser can present the conversation. */
+/** Only a warm editor and an already revealed chat can share the first commit. */
 export function AfterThreadReadPaint({
   children,
   fallback,
   preload,
+  readyOnMount = false,
 }: {
   children: ReactNode;
   fallback: ReactNode;
   preload: () => void;
+  readyOnMount?: boolean;
 }) {
   const revealed = useThreadInitialLoadRevealed();
-  const [painted, setPainted] = useState(false);
+  const [mounted, setMounted] = useState(revealed && readyOnMount);
   useEffect(() => {
-    if (!revealed || painted) return;
+    if (!revealed || mounted) return;
 
     preload();
 
@@ -127,22 +129,22 @@ export function AfterThreadReadPaint({
 
     const frame = requestAnimationFrame(() => {
       window.clearTimeout(task);
-      task = window.setTimeout(() => setPainted(true), 0);
+      task = window.setTimeout(() => setMounted(true), 0);
     });
 
     task = window.setTimeout(() => {
       if (document.visibilityState !== "visible") return;
       cancelAnimationFrame(frame);
-      setPainted(true);
+      setMounted(true);
     }, 50);
 
     return () => {
       cancelAnimationFrame(frame);
       window.clearTimeout(task);
     };
-  }, [painted, preload, revealed]);
+  }, [mounted, preload, revealed]);
 
-  return painted ? children : fallback;
+  return mounted ? children : fallback;
 }
 
 export function useThreadInitialLoadPending(
