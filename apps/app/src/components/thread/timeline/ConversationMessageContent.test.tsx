@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import { LazyMarkdownHtml } from "@/components/ui/lazy-markdown-html";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, screen } from "@testing-library/react";
 import type { PromptTextMention, ThreadListEntry } from "@omnyo/domain";
 import { beforeAll, afterEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter } from "react-router-dom";
@@ -13,7 +13,7 @@ import {
 } from "@/components/ui/markdown-message-directives";
 import { ConversationMessageContent } from "./ConversationMessageContent";
 import { USER_MESSAGE_CHAR_CAP } from "@omnyo/client-core";
-import { createQueryClientTestHarness } from "@/test/queryClientTestHarness";
+import { renderWithProviders as render } from "@/test/renderWithProviders";
 import { makeThreadListEntry as makeThreadListEntryFixture } from "@omnyo/test-helpers/domain-fixtures";
 
 beforeAll(() => LazyMarkdownHtml.preload());
@@ -287,8 +287,6 @@ describe("ConversationMessageContent long user messages", () => {
   });
 
   function renderLongUserMessage(text: string) {
-    const { wrapper } = createQueryClientTestHarness();
-
     return render(
       <MemoryRouter>
         <RouteNavigationProvider>
@@ -322,7 +320,6 @@ describe("ConversationMessageContent long user messages", () => {
           </ThreadTitleMentionResourcesProvider>
         </RouteNavigationProvider>
       </MemoryRouter>,
-      { wrapper },
     );
   }
 
@@ -442,7 +439,6 @@ describe("ConversationMessageContent user thread mentions", () => {
       title: "Raw ID mention target",
     });
 
-    const { wrapper } = createQueryClientTestHarness();
     render(
       <MemoryRouter>
         <RouteNavigationProvider>
@@ -476,7 +472,6 @@ describe("ConversationMessageContent user thread mentions", () => {
           </ThreadTitleMentionResourcesProvider>
         </RouteNavigationProvider>
       </MemoryRouter>,
-      { wrapper },
     );
 
     const mentionLink = screen.getByRole("link", {
