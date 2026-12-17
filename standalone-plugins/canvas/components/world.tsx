@@ -1215,6 +1215,7 @@ export function WorldSurface({
   ]);
 
   function capturePointerDown(event: ReactPointerEvent<HTMLDivElement>) {
+    if (event.target instanceof Element && event.target.closest("[data-media-viewer]")) return;
     stopInertia();
 
     if (event.button === 1) {
@@ -1271,7 +1272,7 @@ export function WorldSurface({
       !(
         event.target instanceof Element &&
         event.target.closest(
-          ".cnv-hud, .cnv-minimap, .cnv-node-head, .cnv-island-head, .cnv-resize-handle, button, a, input, textarea, select, [contenteditable='true']",
+          ".cnv-hud, .cnv-minimap, .cnv-node-head, .cnv-island-head, .cnv-resize-handle, button, a, video, input, textarea, select, [contenteditable='true']",
         ) !== null
       );
 

@@ -116,6 +116,15 @@ it("offers responsive lossless sizes while keeping the exact original as the ope
 
   if (link === null) throw new Error("The original-image link is missing");
   expect(link.getAttribute("href")).toBe(original.originalUrl);
+  Object.defineProperty(image, "currentSrc", { value: original.variants[0]?.url });
+  expect(fireEvent.click(image)).toBe(false);
+  const dialog = screen.getByRole("dialog", { name: "Flight capture" });
+  expect(dialog.querySelector("img[aria-hidden]")?.getAttribute("src")).toBe(
+    original.variants[0]?.url,
+  );
+  fireEvent.click(screen.getByTestId("image-zoom-surface"));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(document.activeElement).toBe(link);
   Object.defineProperty(link, "clientWidth", { value: 800 });
   act(() => observed.get(link)?.());
   await waitFor(() => expect(image.getAttribute("sizes")).toBe("400px"));

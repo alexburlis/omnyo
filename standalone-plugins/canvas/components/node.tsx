@@ -1,3 +1,4 @@
+import { VideoPreview } from "@omnyo/shared-ui/video-preview";
 import {
   memo,
   useEffect,
@@ -634,12 +635,14 @@ function MediaContent({
     <>
       {node.kind === "video" ? (
         <BoardVideo
+          key={url}
           url={url}
           title={node.title ?? "Board video"}
           onReady={() => onReady(assetId)}
         />
       ) : (
         <ResponsiveMedia
+          key={assetId}
           assetId={assetId}
           title={node.title ?? "Board image"}
           zoom={zoom}
@@ -669,7 +672,7 @@ function BoardVideo({ url, title, onReady }: { url: string; title: string; onRea
     );
 
   return (
-    <video
+    <VideoPreview
       src={url}
       aria-label={title}
       controls
