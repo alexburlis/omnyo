@@ -14,6 +14,7 @@ import {
   decodeHistory,
   HISTORY_IMAGES,
   HISTORY_IMAGES_PACKED,
+  HISTORY_PACKED,
   historyAck,
   historyEntry,
   HISTORY_ENCODING_HEADER,
@@ -22,6 +23,7 @@ import {
   HISTORY_OFFER,
   HISTORY_ROUTE,
   RESPONSES_ROUTE,
+  unpackHistory,
   type HistoryEntry,
 } from "omnyo-plugin-account-pool/history";
 import { createDarwinAgentSandbox } from "./agent-process-containment.js";
@@ -1098,6 +1100,84 @@ describe("startMachineAuthProxy", () => {
     expect(delta?.body.length).toBeLessThan(256);
     expect(retry?.headers["content-encoding"]).toBe("identity");
     expect(retry?.body).toEqual(Buffer.from(third.bytes));
+  });
+
+  it("keeps negotiating delta patches across interleaved requests and evicts only the missed base", async () => {
+    const cached = new Map<string, HistoryEntry>();
+
+    const proxy = await historyProxyFixture((upload, response) => {
+      if (upload.path === historyPath) {
+        const compressed = upload.headers[HISTORY_HEADER] === HISTORY_PACKED;
+
+        void unpackHistory(
+          (digest) => cached.get(digest),
+          upload.body,
+          compressed,
+        ).then((entry) => {
+          if (entry === null) {
+            response.writeHead(409, { [HISTORY_HEADER]: HISTORY_MISS }).end();
+
+            return;
+          }
+
+          cached.set(entry.digest, entry);
+          response
+            .writeHead(200, {
+              "content-type": "text/event-stream",
+              [HISTORY_HEADER]: historyAck(entry),
+            })
+            .end("data: accepted\n\n");
+        });
+
+        return;
+      }
+
+      const entry = historyEntry(upload.body);
+      cached.set(entry.digest, entry);
+      response
+        .writeHead(200, {
+          "content-type": "text/event-stream",
+          [HISTORY_HEADER]: historyAck(entry),
+        })
+        .end("data: accepted\n\n");
+    });
+
+    const auxEntry = (turn: string) =>
+      historyEntry(
+        Buffer.from(
+          JSON.stringify({
+            model: "codex",
+            input: [
+              { type: "message", content: "auxiliary context ".repeat(5_000) },
+              { type: "message", content: turn },
+            ],
+            stream: true,
+          }),
+        ),
+      );
+
+    const main1 = codexHistory("main-1");
+    const aux1 = auxEntry("aux-1");
+    const main2 = codexHistory("main-2");
+    const main3 = codexHistory("main-3");
+    const aux2 = auxEntry("aux-2");
+
+    expect((await proxy.send(main1)).status).toBe(200);
+    expect((await proxy.send(aux1)).status).toBe(200);
+    expect((await proxy.send(main2)).status).toBe(200);
+
+    cached.delete(main2.digest);
+    expect((await proxy.send(main3)).status).toBe(200);
+    expect((await proxy.send(aux2)).status).toBe(200);
+
+    expect(proxy.uploads.map(({ path }) => path)).toEqual([
+      responsesPath,
+      responsesPath,
+      historyPath,
+      historyPath,
+      responsesPath,
+      historyPath,
+    ]);
   });
 
   it("keeps negotiating after four acknowledged uploads with open response streams", async () => {

@@ -24,9 +24,9 @@ export const HISTORY_IMAGES_PACKED = "images-zstd-v1";
 
 export const HISTORY_MISS = "miss-v1";
 
-export const MAX_HISTORY_BYTES = 32 * 1024 * 1024;
+export const MAX_HISTORY_BYTES = 128 * 1024 * 1024;
 
-export const MAX_HISTORY_PATCH_BYTES = 16 * 1024 * 1024;
+export const MAX_HISTORY_PATCH_BYTES = 32 * 1024 * 1024;
 
 const ZSTD_LIMITS = {
   maxOutputLength: MAX_HISTORY_BYTES,
@@ -38,9 +38,11 @@ const FAST_ZSTD = {
   params: { [constants.ZSTD_c_compressionLevel]: 1 },
 };
 
-const CACHE_BYTES = 64 * 1024 * 1024;
+const CACHE_BYTES = 256 * 1024 * 1024;
 
 const CACHE_ENTRIES = 32;
+
+const MAX_SCOPE_ENTRIES = 4;
 
 const CACHE_TTL_MS = 5 * 60_000;
 
@@ -104,43 +106,42 @@ export function historyAck(entry: HistoryEntry): string {
   return "ack-v2=" + entry.digest;
 }
 
+export interface HistoryCacheOptions {
+  maxBytes?: number;
+  maxEntries?: number;
+  maxScopeEntries?: number;
+}
+
+export type HistoryBaseLookup =
+  | HistoryEntry
+  | undefined
+  | ((digest: string) => HistoryEntry | undefined);
+
 export class HistoryCache {
+  private readonly maxBytes: number;
+  private readonly maxEntries: number;
+  private readonly maxScopeEntries: number;
   private readonly entries = new Map<
     string,
-    { entry: HistoryEntry; timer: NodeJS.Timeout }
+    { scope: string; entry: HistoryEntry; timer: NodeJS.Timeout }
   >();
   private size = 0;
 
   /** Reserve time between insertion, receiving the ACK and the next upload. */
-  constructor(private readonly side: "sender" | "receiver" = "receiver") {}
-
-  get(key: string): HistoryEntry | undefined {
-    return this.entries.get(key)?.entry;
+  constructor(
+    private readonly side: "sender" | "receiver" = "receiver",
+    options?: HistoryCacheOptions,
+  ) {
+    this.maxBytes = options?.maxBytes ?? CACHE_BYTES;
+    this.maxEntries = options?.maxEntries ?? CACHE_ENTRIES;
+    this.maxScopeEntries = options?.maxScopeEntries ?? MAX_SCOPE_ENTRIES;
   }
 
-  set(key: string, entry: HistoryEntry): void {
-    if (!eligibleHistorySize(entry.bytes.byteLength)) return;
-    this.delete(key);
-
-    while (
-      this.entries.size >= CACHE_ENTRIES ||
-      this.size + entry.bytes.byteLength > CACHE_BYTES
-    ) {
-      const oldest = this.entries.keys().next();
-
-      if (oldest.done) break;
-      this.delete(oldest.value);
-    }
-
-    const lifetime =
-      this.side === "sender" ? CACHE_TTL_MS - 20_000 : CACHE_TTL_MS;
-
-    const timer = setTimeout(() => this.delete(key), lifetime).unref();
-    this.entries.set(key, { entry, timer });
-    this.size += entry.bytes.byteLength;
+  private cacheKey(scope: string, digest: string): string {
+    return `${scope}\0${digest}`;
   }
 
-  delete(key: string): void {
+  private deleteKey(key: string): void {
     const existing = this.entries.get(key);
 
     if (!existing) return;
@@ -149,8 +150,106 @@ export class HistoryCache {
     this.entries.delete(key);
   }
 
+  private scopeCount(scope: string): number {
+    let count = 0;
+
+    for (const item of this.entries.values()) {
+      if (item.scope === scope) count++;
+    }
+
+    return count;
+  }
+
+  private oldestScopeKey(scope: string): string | undefined {
+    for (const [key, item] of this.entries) {
+      if (item.scope === scope) return key;
+    }
+
+    return undefined;
+  }
+
+  get(scope: string): HistoryEntry | undefined {
+    let latest: HistoryEntry | undefined;
+
+    for (const item of this.entries.values()) {
+      if (item.scope === scope) latest = item.entry;
+    }
+
+    return latest;
+  }
+
+  getByDigest(scope: string, digest: string): HistoryEntry | undefined {
+    return this.entries.get(this.cacheKey(scope, digest))?.entry;
+  }
+
+  list(scope: string): HistoryEntry[] {
+    const matches: HistoryEntry[] = [];
+
+    for (const item of this.entries.values()) {
+      if (item.scope === scope) matches.push(item.entry);
+    }
+
+    matches.reverse();
+
+    return matches;
+  }
+
+  set(scope: string, entry: HistoryEntry): void {
+    if (
+      !eligibleHistorySize(entry.bytes.byteLength) ||
+      entry.bytes.byteLength > this.maxBytes ||
+      this.maxEntries <= 0 ||
+      this.maxScopeEntries <= 0
+    ) {
+      return;
+    }
+
+    const key = this.cacheKey(scope, entry.digest);
+    this.deleteKey(key);
+
+    while (this.scopeCount(scope) >= this.maxScopeEntries) {
+      const oldest = this.oldestScopeKey(scope);
+
+      if (oldest === undefined) break;
+      this.deleteKey(oldest);
+    }
+
+    while (
+      this.entries.size >= this.maxEntries ||
+      this.size + entry.bytes.byteLength > this.maxBytes
+    ) {
+      const oldest = this.entries.keys().next();
+
+      if (oldest.done) break;
+      this.deleteKey(oldest.value);
+    }
+
+    const lifetime =
+      this.side === "sender" ? CACHE_TTL_MS - 20_000 : CACHE_TTL_MS;
+
+    const timer = setTimeout(() => this.deleteKey(key), lifetime).unref();
+    this.entries.set(key, { scope, entry, timer });
+    this.size += entry.bytes.byteLength;
+  }
+
+  delete(scope: string, digest?: string): void {
+    if (digest !== undefined) {
+      this.deleteKey(this.cacheKey(scope, digest));
+
+      return;
+    }
+
+    const keys: string[] = [];
+
+    for (const [key, item] of this.entries) {
+      if (item.scope === scope) keys.push(key);
+    }
+
+    for (const key of keys) this.deleteKey(key);
+  }
+
   clear(): void {
-    for (const key of this.entries.keys()) this.delete(key);
+    for (const key of [...this.entries.keys()]) this.deleteKey(key);
   }
 }
 
@@ -316,15 +415,30 @@ async function unpack(
   }
 }
 
+function resolveBase(
+  base: HistoryBaseLookup,
+  patch: Uint8Array,
+): HistoryEntry | undefined {
+  if (typeof base !== "function") return base;
+
+  if (patch.byteLength < HEADER_BYTES) return undefined;
+
+  return base(asBuffer(patch).toString("hex", 12, 44));
+}
+
 export async function unpackHistory(
-  base: HistoryEntry | undefined,
+  base: HistoryBaseLookup,
   body: Uint8Array,
   compressed: boolean,
 ): Promise<HistoryEntry | null> {
   if (!base) return null;
   const patch = await unpack(body, compressed);
 
-  return patch ? decodeHistory(base, patch) : null;
+  if (!patch) return null;
+
+  const resolvedBase = resolveBase(base, patch);
+
+  return resolvedBase ? decodeHistory(resolvedBase, patch) : null;
 }
 
 /** Kind, count and the final request SHA-256. Only canonical base64 bytes are removed. */
@@ -422,7 +536,7 @@ export type ResolveImage = (
 ) => Promise<Uint8Array | null>;
 
 export async function unpackImageHistory(
-  base: HistoryEntry | undefined,
+  base: HistoryBaseLookup,
   body: Uint8Array,
   compressed: boolean,
   resolve: ResolveImage,
@@ -439,6 +553,14 @@ export async function unpackImageHistory(
 
   if (data.length < headerBytes) return null;
   const literal = data.subarray(headerBytes);
+
+  const resolvedBase = kind
+    ? literal.length >= HEADER_BYTES
+      ? resolveBase(base, literal)
+      : undefined
+    : undefined;
+
+  if (kind === 1 && !resolvedBase) return null;
   const refs = [];
   let size = literal.length;
   let previousEnd = kind ? HEADER_BYTES : 0;
@@ -488,7 +610,10 @@ export async function unpackImageHistory(
   }
 
   literal.copy(restored, written, read);
-  const result = kind ? decodeHistory(base, restored) : historyEntry(restored);
+
+  const result = kind
+    ? decodeHistory(resolvedBase, restored)
+    : historyEntry(restored);
 
   return result?.digest === data.toString("hex", 2, IMAGE_HEADER)
     ? result

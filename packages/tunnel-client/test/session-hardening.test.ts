@@ -135,9 +135,9 @@ describe("TunnelSession resource and protocol hardening", () => {
   const responses = "/api/v1/plugins/account-pool/http/v1/responses";
 
   it.each([
-    [responses, "POST", undefined, 32],
-    [responses + "/compact", "POST", undefined, 64],
-    [responses + "/history", "POST", undefined, 16],
+    [responses, "POST", undefined, 128],
+    [responses + "/compact", "POST", undefined, 256],
+    [responses + "/history", "POST", undefined, 32],
     [responses + "/other", "POST", undefined, 16],
     [responses, "PUT", undefined, 16],
     [responses, "POST", "8080", 16],
@@ -181,8 +181,9 @@ describe("TunnelSession resource and protocol hardening", () => {
     const chunk = new Uint8Array(1024 * 1024);
 
     for (const [streamId, path, size] of [
-      [1, responses, 18_235_535],
-      [2, responses + "/compact?model=test", 32 * chunk.length + 1],
+      [1, responses, 36 * chunk.length],
+      [2, responses + "/history", 17 * chunk.length],
+      [3, responses + "/compact?model=test", 36 * chunk.length + 1],
     ] as const) {
       tunnel.emitFrame({
         type: "open-http",
