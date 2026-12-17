@@ -178,9 +178,10 @@ function SlipCard({
 }) {
   const urgent = item.priority === "urgent";
 
+  // INVARIANT: a review request waits on the viewer and a repository on the workspace owner; only failing checks wait on the item's owner.
   const waitsOn =
-    fact !== null &&
-    fact.attention !== null &&
+    fact?.attention === "failing" &&
+    currentUserId !== null &&
     item.owner !== null &&
     item.owner.userId !== currentUserId
       ? item.owner
@@ -188,17 +189,35 @@ function SlipCard({
 
   return (
     <>
-      <div className="flex min-w-0 items-start gap-2">
+      <div className="flex min-w-0 items-start gap-2 bg-inherit">
         <SlipDot item={item} />
-        <p
-          className={cn(
-            "min-w-0 flex-1 text-sm font-medium leading-snug text-foreground",
-            compact ? "truncate" : "line-clamp-2",
-            waitsOn === null && "pointer-coarse:pr-9",
-          )}
-        >
-          {item.title}
-        </p>
+        <div className="relative min-w-0 flex-1 bg-inherit text-sm leading-snug">
+          <p
+            title={item.title}
+            className={cn(
+              "font-medium text-foreground",
+              compact ? "truncate" : "line-clamp-2",
+              waitsOn === null &&
+                (item.delegate?.providerId
+                  ? "pointer-coarse:pr-12"
+                  : "pointer-coarse:pr-9"),
+            )}
+          >
+            {item.title}
+          </p>
+          {waitsOn === null ? (
+            // INVARIANT: the peek lies over the title's end on the card's own colour, so a title gets the full width and never rewraps on hover.
+            <span
+              className={cn(
+                PEEK_CLASS,
+                "absolute bottom-0 right-0 h-[1.375em] bg-inherit pl-4 text-sm [mask-image:linear-gradient(to_right,transparent,black_12px)]",
+              )}
+              data-work-slip-peek=""
+            >
+              <WorkOwnerMark item={item} />
+            </span>
+          ) : null}
+        </div>
         {urgent ? (
           <span className="flex h-[1.375em] shrink-0 items-center text-sm">
             <PriorityIcon priority="urgent" variant="outline" />
@@ -210,12 +229,13 @@ function SlipCard({
           <SlipFactLine fact={fact} selected={selected} />
           {waitsOn === null ? null : (
             <span
-              className="flex shrink-0 items-center gap-1.5 text-xs text-foreground"
+              className="flex min-w-0 max-w-1/2 items-center gap-1.5 text-xs text-foreground"
               data-work-slip-owner=""
             >
               <span
                 aria-hidden="true"
-                className="@max-[320px]/work-lane:hidden"
+                title={waitsOn.displayName}
+                className="min-w-0 truncate @max-[320px]/work-lane:hidden"
               >
                 {waitsOn.displayName}
               </span>
@@ -224,20 +244,6 @@ function SlipCard({
           )}
         </div>
       )}
-      {waitsOn === null ? (
-        // INVARIANT: the peek lies over the title's end on the card's own colour, so a title gets the full width and never rewraps on hover.
-        <span
-          className={cn(
-            PEEK_CLASS,
-            "absolute h-[1.375em] bg-inherit pl-4 text-sm [mask-image:linear-gradient(to_right,transparent,black_12px)] pointer-coarse:top-3",
-            compact ? "top-1.5" : "top-[9px]",
-            urgent ? "right-8" : "right-2.5",
-          )}
-          data-work-slip-peek=""
-        >
-          <WorkOwnerMark item={item} />
-        </span>
-      ) : null}
     </>
   );
 }
@@ -274,27 +280,29 @@ function SlipRow({
         <SlipDot item={item} />
       )}
       <div className="min-w-0 flex-1">
-        <p
-          title={item.title}
-          className={cn(
-            "truncate text-sm leading-snug group-hover/slip:text-foreground group-focus-visible/slip:text-foreground",
-            selected ? "text-foreground" : "text-muted-foreground",
-          )}
-        >
-          {item.title}
-        </p>
+        <div className="flex min-w-0 items-start gap-2">
+          <p
+            title={item.title}
+            className={cn(
+              "min-w-0 flex-1 truncate text-sm leading-snug group-hover/slip:text-foreground group-focus-visible/slip:text-foreground",
+              selected ? "text-foreground" : "text-muted-foreground",
+            )}
+          >
+            {item.title}
+          </p>
+          <span className={PEEK_CLASS} data-work-slip-peek="">
+            <span className="tabular-nums">{item.key}</span>
+            {age === "" ? null : (
+              <span className="tabular-nums @max-[280px]/work-lane:hidden">
+                {age}
+              </span>
+            )}
+          </span>
+        </div>
         {fact === null ? null : (
           <SlipFactLine fact={fact} selected={selected} />
         )}
       </div>
-      <span className={PEEK_CLASS} data-work-slip-peek="">
-        <span className="tabular-nums">{item.key}</span>
-        {age === "" ? null : (
-          <span className="tabular-nums @max-[280px]/work-lane:hidden">
-            {age}
-          </span>
-        )}
-      </span>
     </div>
   );
 }
@@ -332,7 +340,7 @@ export interface WorkSlipProps {
   item: WorkItem;
   now: number;
   density: WorkDensity;
-  /** Null until the session loads; a card that waits on someone else names them. */
+  /** Null until the session loads; a card showing someone else's failing checks names its owner. */
   currentUserId: string | null;
   selected: boolean;
   tabbable: boolean;
@@ -413,7 +421,7 @@ export function WorkSlip({
           onActivate(item, event.metaKey || event.ctrlKey);
         }}
         className={cn(
-          "group/slip relative block w-full min-w-0 cursor-default select-none px-2.5 text-left pointer-coarse:min-h-11 pointer-coarse:py-3",
+          "group/slip relative block w-full focus-visible:z-10 min-w-0 cursor-default select-none px-2.5 text-left pointer-coarse:min-h-11 pointer-coarse:py-3",
           settled ? "rounded-lg" : "rounded-[10px]",
           settled || compact ? "py-1.5" : "pb-2.5 pt-[9px]",
           slipSurface(settled, fact?.attention ?? null, selected),

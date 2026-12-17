@@ -243,7 +243,7 @@ export const checksFailedLabel = (
   count: number,
   total: number | null = null,
 ) =>
-  total === null
+  total === null || total <= count
     ? `${count} ${count === 1 ? "check" : "checks"} failed`
     : `${count} of ${total} checks failed`;
 

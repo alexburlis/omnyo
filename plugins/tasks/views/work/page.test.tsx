@@ -10,7 +10,7 @@ import {
 } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, describe, expect, it } from "vitest";
-import type { WorkLedger } from "../../shared/work-contract";
+import type { WorkLedger, WorkSession } from "../../shared/work-contract";
 import type { WorkRoute } from "../../shell/routes";
 import { WORK_FOCUS_SCOPE_CLASS } from "./focus";
 import { EMPTY_FILTERS, type PaneMode } from "./model";
@@ -61,6 +61,7 @@ function Harness({
   now = STORY_NOW,
   search = "",
   display = {},
+  session = WORK_SESSION,
 }: {
   data: WorkLedger | undefined;
   mode: PaneMode;
@@ -68,6 +69,8 @@ function Harness({
   now?: number;
   search?: string;
   display?: Partial<WorkViewPreference>;
+  /** Null while the session has not loaded. */
+  session?: WorkSession | null;
 }) {
   const [route, setRoute] = useState(initialRoute);
   const [newItemOpen, setNewItemOpen] = useState(false);
@@ -82,7 +85,7 @@ function Harness({
       <WorkPage
         route={route}
         onRouteChange={(next) => setRoute(next)}
-        session={WORK_SESSION}
+        session={session ?? undefined}
         display={{
           preference,
           change: setPreference,
@@ -234,6 +237,23 @@ describe("Work page narrow lanes", () => {
     expect(rest).toEqual([]);
   });
 
+  it("keeps a finished row's second line clear of the key that hover adds", () => {
+    render(<Harness data={LEDGER} mode="wide" />);
+    const lane = screen.getByRole("region", { name: "Merged · 7 days" });
+    const facts = lane.querySelectorAll("[data-work-slip-fact]");
+
+    expect(facts.length).toBeGreaterThan(0);
+
+    for (const fact of facts) {
+      const peek = fact
+        .closest("[data-work-slip]")
+        ?.querySelector("[data-work-slip-peek]");
+
+      expect(peek?.previousElementSibling?.tagName).toBe("P");
+      expect(peek?.parentElement?.contains(fact)).toBe(false);
+    }
+  });
+
   it("hides the rail's window note in a narrow cell and keeps it in the cell's name", () => {
     render(<Harness data={LEDGER} mode="wide" />);
 
@@ -279,6 +299,48 @@ describe("Work page narrow lanes", () => {
         well.closest("[data-work-lane]")?.getAttribute("data-work-lane"),
       ),
     ).toEqual(["backlog", "todo", "in_progress", "in_review"]);
+  });
+
+  it("names the owner beside the failing checks only when that is someone else", () => {
+    const [owner, other] = WORK_SESSION.members;
+
+    const failing = WORK_ITEMS.find(
+      (item) => item.pullRequest?.checks.state === "failing",
+    );
+
+    const review = WORK_ITEMS.find((item) => item.needsReview !== null);
+
+    if (!owner || !other || !failing || !review)
+      throw new Error("Missing fixtures");
+
+    const items = [
+      { ...failing, id: "theirs", key: "ATL-901", owner: other },
+      { ...failing, id: "mine", key: "ATL-902", owner },
+      { ...review, id: "review", key: "ATL-903", owner: other },
+    ];
+
+    const named = () =>
+      [...document.querySelectorAll("[data-work-slip-owner]")].map((mark) =>
+        mark
+          .closest("[data-work-item-key]")
+          ?.getAttribute("data-work-item-key"),
+      );
+
+    expect(WORK_SESSION.currentUser.userId).toBe(owner.userId);
+
+    const view = render(
+      <Harness data={{ ...WORK_LEDGER, items }} mode="wide" />,
+    );
+
+    expect(screen.getByRole("button", { name: /^ATL-903, / })).toBeTruthy();
+    expect(named()).toEqual(["ATL-901"]);
+    view.unmount();
+
+    render(
+      <Harness data={{ ...WORK_LEDGER, items }} mode="wide" session={null} />,
+    );
+    expect(screen.getByRole("button", { name: /^ATL-901, / })).toBeTruthy();
+    expect(named()).toEqual([]);
   });
 
   it("fills the rail when one stage is on its own", () => {

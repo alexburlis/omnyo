@@ -62,6 +62,20 @@ export interface WorkDetailProps {
   activity?: ReactNode;
 }
 
+/** A piece of delivery evidence's time as "3d ago", with the exact moment on hover. */
+function EvidenceTime({ at, now }: { at: string; now: number }) {
+  const age = formatRelativeTime(at, now);
+
+  return (
+    <time
+      dateTime={at}
+      title={age === "" ? undefined : new Date(at).toLocaleString()}
+    >
+      {age === "" ? at : age}
+    </time>
+  );
+}
+
 function PrivateChecks({ detail }: { detail: WorkItemDetail }) {
   const rpc = useRpc<typeof publicationContract>();
   const nav = experimental_useAppNavigate();
@@ -355,7 +369,10 @@ export function WorkDetail({
         >
           <p>
             Work · {detail.status.replaceAll("_", " ")} ·{" "}
-            {detail.statusChangedAt ?? detail.updatedAt}
+            <EvidenceTime
+              at={detail.statusChangedAt ?? detail.updatedAt}
+              now={now}
+            />
           </p>
           {detail.pullRequests
             .filter((pr) => pr.access === "approved")
@@ -369,7 +386,11 @@ export function WorkDetail({
                 >
                   {pr.repo} #{pr.number} · Review ·{" "}
                   {pr.reviewDecision ?? "Unknown"} ·{" "}
-                  {pr.fetchedAt ?? "Not checked"}
+                  {pr.fetchedAt === null ? (
+                    "Not checked"
+                  ) : (
+                    <EvidenceTime at={pr.fetchedAt} now={now} />
+                  )}
                 </Button>
                 {pr.reviewSummary && (
                   <p>
@@ -384,7 +405,12 @@ export function WorkDetail({
                 )}
                 {pr.state === "merged" && (
                   <p>
-                    Merge · {pr.mergedAt ?? "Time unknown"}{" "}
+                    Merge ·{" "}
+                    {pr.mergedAt === null ? (
+                      "Time unknown"
+                    ) : (
+                      <EvidenceTime at={pr.mergedAt} now={now} />
+                    )}{" "}
                     {pr.mergeCommitSha && (
                       <Button
                         size="xs"
@@ -438,7 +464,8 @@ export function WorkDetail({
           {detail.deploymentHistory?.map((row, index) => (
             <p key={index}>
               {row.status === "historical" ? "Previous deployment" : "Deployed"}{" "}
-              · {row.environment} · {row.deployedAt} · {row.ancestry} ·{" "}
+              · {row.environment} ·{" "}
+              <EvidenceTime at={row.deployedAt} now={now} /> · {row.ancestry} ·{" "}
               {row.repo} #{row.number}
               <Button
                 size="xs"

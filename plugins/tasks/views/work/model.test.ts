@@ -556,6 +556,18 @@ describe("slip text", () => {
     ).toBe("ATL-3, Focus rings, In review, Checks failed");
   });
 
+  it.each([
+    [1, 1, "1 check failed"],
+    [9, 9, "9 checks failed"],
+    [2, 9, "2 of 9 checks failed"],
+  ])("counts %i failed of %i checks", (failed, total, text) => {
+    const pullRequest = pr({ checks: { state: "failing", failed, total } });
+
+    expect(slipFact(item("ATL-1", { pullRequest }), STORY_NOW)?.text).toBe(
+      text,
+    );
+  });
+
   it("keeps evidence text, drops what the attention line already says and marks hand-set status", () => {
     const failing = item("ATL-1", {
       statusSource: "manual",
