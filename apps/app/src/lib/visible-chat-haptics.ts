@@ -4,7 +4,7 @@ import { shellHaptic } from "@/lib/native-shell/native-shell";
 
 export const visibleChatIdsAtom = atom<readonly string[]>([]);
 
-const TOUCH_TAP_CLICK_HANDOFF_MS = 80;
+const TOUCH_TAP_CLICK_HANDOFF_MS = 500;
 
 const SAME_TICK_TAP_MAX_AGE_MS = 16;
 
@@ -104,6 +104,10 @@ export function playSidebarTapHaptic(): void {
 
   armSameTickTapHaptic();
   shellHaptic("impact-light");
+}
+
+export function clearPendingTouchTapHaptic(): void {
+  pendingTouchTapHaptic = null;
 }
 
 export function resetTapHapticStateForTest(): void {

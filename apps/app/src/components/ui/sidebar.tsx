@@ -28,6 +28,7 @@ import {
 } from "@omnyo/shared-ui/tooltip";
 import { shellHaptic } from "@/lib/native-shell/native-shell";
 import {
+  clearPendingTouchTapHaptic,
   playInstantTouchTapHaptic,
   playSidebarTapHaptic,
 } from "@/lib/visible-chat-haptics";
@@ -2525,6 +2526,7 @@ const SidebarMobilePanel = React.forwardRef<
 
     const beginPanelTouchDrag = (event: React.TouchEvent<HTMLDivElement>) => {
       onTouchStart?.(event);
+      clearPendingTouchTapHaptic();
 
       const panel = panelRef.current;
 

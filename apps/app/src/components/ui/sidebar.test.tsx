@@ -3184,4 +3184,120 @@ describe("mobile sidebar swipe performance and responsiveness", () => {
     fireEvent.click(clickLink);
     expect(shell.messages()).toHaveLength(countBeforeIgnored + 1);
   });
+
+  it("deduplicates delayed iOS WebKit clicks up to 500ms and clears pending handoff on a new touchstart", () => {
+    vi.useFakeTimers();
+    const shell = installNativeShellForTest();
+    const store = createStore();
+    store.set(visibleChatIdsAtom, ["thr_visible"]);
+
+    function DelayedClickTapHarness() {
+      const { closeMobileSidebar } = useSidebarActions();
+      const playChatOpenHaptic = useChatOpenHaptic();
+
+      const openRow = (id: string) => {
+        closeMobileSidebar();
+        playChatOpenHaptic(id);
+      };
+
+      return (
+        <>
+          <Sidebar>
+            <div data-testid="panel-body">
+              <a
+                href="/threads/thr_1"
+                data-sidebar-thread-id="thr_1"
+                onClick={(event) => {
+                  event.preventDefault();
+                  openRow("thr_1");
+                }}
+              >
+                Thread 1
+              </a>
+              <a
+                href="/threads/thr_visible"
+                data-sidebar-thread-id="thr_visible"
+                onClick={(event) => {
+                  event.preventDefault();
+                  openRow("thr_visible");
+                }}
+              >
+                Visible Thread
+              </a>
+              <button type="button">Other Control</button>
+            </div>
+          </Sidebar>
+          <SidebarInset>
+            <SidebarTrigger />
+          </SidebarInset>
+        </>
+      );
+    }
+
+    render(
+      <JotaiProvider store={store}>
+        <CompactViewportOverrideProvider isCompactViewport>
+          <SidebarProvider defaultOpenMobile>
+            <DelayedClickTapHarness />
+          </SidebarProvider>
+        </CompactViewportOverrideProvider>
+      </JotaiProvider>,
+    );
+
+    const threadLink = screen.getByRole("link", { name: "Thread 1" });
+    const visibleLink = screen.getByRole("link", { name: "Visible Thread" });
+    const otherButton = screen.getByRole("button", { name: "Other Control" });
+    const toggleButton = screen.getByRole("button", { name: "Toggle Sidebar" });
+
+    fireTouch(threadLink, "touchstart", createTouch(80, 100, 1));
+    fireTouchEnd(threadLink, createTouch(80, 100, 1));
+    expect(shell.messages()).toEqual([
+      { type: "haptic", kind: "impact-light" },
+    ]);
+
+    vi.advanceTimersByTime(200);
+    fireEvent.click(threadLink);
+    expect(shell.messages()).toEqual([
+      { type: "haptic", kind: "impact-light" },
+    ]);
+    settleMobileToggle();
+
+    fireEvent.click(toggleButton);
+    settleMobileToggle();
+    expect(shell.messages()).toHaveLength(2);
+
+    fireTouch(visibleLink, "touchstart", createTouch(80, 140, 2));
+    fireTouchEnd(visibleLink, createTouch(80, 140, 2));
+    expect(shell.messages()).toHaveLength(3);
+
+    vi.advanceTimersByTime(350);
+    fireEvent.click(visibleLink);
+    expect(shell.messages()).toHaveLength(3);
+    settleMobileToggle();
+
+    fireEvent.click(toggleButton);
+    settleMobileToggle();
+    expect(shell.messages()).toHaveLength(4);
+
+    fireTouch(threadLink, "touchstart", createTouch(80, 100, 3));
+    fireTouchEnd(threadLink, createTouch(80, 100, 3));
+    expect(shell.messages()).toHaveLength(5);
+
+    fireTouch(otherButton, "touchstart", createTouch(200, 100, 4));
+    fireEvent.click(threadLink);
+    expect(shell.messages()).toHaveLength(6);
+    settleMobileToggle();
+
+    fireEvent.click(toggleButton);
+    settleMobileToggle();
+    expect(shell.messages()).toHaveLength(7);
+
+    fireTouch(visibleLink, "touchstart", createTouch(80, 140, 5));
+    fireTouchEnd(visibleLink, createTouch(80, 140, 5));
+    expect(shell.messages()).toHaveLength(8);
+
+    vi.advanceTimersByTime(510);
+    fireEvent.click(visibleLink);
+    expect(shell.messages()).toHaveLength(9);
+  });
 });
