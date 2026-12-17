@@ -186,10 +186,10 @@ function anchorRows(scrollArea: HTMLElement): NodeListOf<HTMLElement> {
 function findFirstVisibleRow(
   rows: ArrayLike<HTMLElement>,
   viewportTop: number,
-): HTMLElement | null {
+): { element: HTMLElement; top: number } | null {
   let low = 0;
   let high = rows.length - 1;
-  let found: HTMLElement | null = null;
+  let found: { element: HTMLElement; top: number } | null = null;
 
   while (low <= high) {
     const index = low + Math.floor((high - low) / 2);
@@ -197,10 +197,12 @@ function findFirstVisibleRow(
 
     if (!row) break;
 
-    if (row.getBoundingClientRect().bottom <= viewportTop + 1) {
+    const rect = row.getBoundingClientRect();
+
+    if (rect.bottom <= viewportTop + 1) {
       low = index + 1;
     } else {
-      found = row;
+      found = { element: row, top: rect.top };
       high = index - 1;
     }
   }
@@ -233,11 +235,13 @@ function contentOffsetOf(
   );
 }
 
-function selectLeafReadingAnchors(row: HTMLElement): HTMLElement[] {
-  const candidates = row.querySelectorAll<HTMLElement>(READING_ANCHOR_SELECTOR);
+function selectLeafReadingAnchors(row: HTMLElement) {
+  const candidates = Array.from(
+    row.querySelectorAll<HTMLElement>(READING_ANCHOR_SELECTOR),
+  );
 
   if (candidates.length <= 1) {
-    return Array.from(candidates);
+    return { candidates, leaves: candidates };
   }
 
   const candidateSet = new Set<HTMLElement>(candidates);
@@ -263,7 +267,7 @@ function selectLeafReadingAnchors(row: HTMLElement): HTMLElement[] {
     }
   }
 
-  return leaves;
+  return { candidates, leaves };
 }
 
 const ANCHOR_CAPTURE_IDLE_MS = 150;
@@ -379,35 +383,25 @@ export function BottomAnchoredScrollBody({
     (scrollArea: HTMLElement): ReadingAnchor | null => {
       const viewportTop = scrollArea.getBoundingClientRect().top;
 
-      const rowElement = findFirstVisibleRow(
-        anchorRows(scrollArea),
-        viewportTop,
-      );
+      const row = findFirstVisibleRow(anchorRows(scrollArea), viewportTop);
 
-      if (!rowElement) return null;
-      const descendants = selectLeafReadingAnchors(rowElement);
+      if (!row) return null;
 
-      const leafElement =
-        descendants.length > 0
-          ? findFirstVisibleRow(descendants, viewportTop)
-          : null;
+      const { candidates, leaves } = selectLeafReadingAnchors(row.element);
+      const leaf = findFirstVisibleRow(leaves, viewportTop);
+      const scrollTop = scrollArea.scrollTop;
+      const rowContentOffset = row.top - viewportTop + scrollTop;
 
-      const rowContentOffset = contentOffsetOf(scrollArea, rowElement, "top");
-
-      const leafContentOffset = leafElement
-        ? contentOffsetOf(scrollArea, leafElement, "top")
+      const leafContentOffset = leaf
+        ? leaf.top - viewportTop + scrollTop
         : null;
 
       return {
-        rowElement,
-        rowId: rowElement.dataset.timelineRowId ?? null,
+        rowElement: row.element,
+        rowId: row.element.dataset.timelineRowId ?? null,
         rowContentOffset,
-        leafElement,
-        leafIndex: leafElement
-          ? Array.from(
-              rowElement.querySelectorAll<HTMLElement>(READING_ANCHOR_SELECTOR),
-            ).indexOf(leafElement)
-          : null,
+        leafElement: leaf?.element ?? null,
+        leafIndex: leaf ? candidates.indexOf(leaf.element) : null,
         leafContentOffset,
         edge: "top",
         fallbackContentOffset: leafContentOffset ?? rowContentOffset,

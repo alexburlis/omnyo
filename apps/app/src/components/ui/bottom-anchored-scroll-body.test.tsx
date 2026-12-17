@@ -635,6 +635,32 @@ describe("BottomAnchoredScrollBody", () => {
     },
   );
 
+  it("takes one geometry snapshot and one descendant list per reading anchor", () => {
+    const timeline = renderTimeline({
+      ids: ["answer"],
+      heights: new Map([["answer", 2_000]]),
+    });
+
+    const row = timeline.viewport.querySelector("[data-timeline-row-id]");
+
+    if (!row) throw new Error("Missing row");
+    const quote = document.createElement("blockquote");
+    const paragraph = document.createElement("p");
+    quote.append(paragraph);
+    row.append(quote);
+    const leaves = vi.spyOn(row, "querySelectorAll");
+    vi.spyOn(paragraph, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(0, -50, 100, 500),
+    );
+    vi.mocked(timeline.viewport.getBoundingClientRect).mockClear();
+
+    timeline.userScrollTo(800);
+    expect(leaves).toHaveBeenCalledOnce();
+    expect(timeline.viewport.getBoundingClientRect).toHaveBeenCalledOnce();
+    expect(paragraph.getBoundingClientRect).toHaveBeenCalledOnce();
+    expect(anchorApi?.isAtBottom).toBe(false);
+  });
+
   it("keeps an interior paragraph still when an earlier paragraph grows", () => {
     const timeline = renderTimeline({
       ids: ["answer"],

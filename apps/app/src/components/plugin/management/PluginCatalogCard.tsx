@@ -1,3 +1,4 @@
+import { LazyPluginDetailPaneView } from "@/views/ToolsViewSplits";
 import { memo, useMemo, useRef, type ReactNode } from "react";
 import {
   RESOURCE_GRID_PAGE_SIZE,
@@ -143,7 +144,11 @@ function CatalogPluginCardFrame({
   ];
 
   return (
-    <div ref={cardRef}>
+    <div
+      ref={cardRef}
+      onFocus={LazyPluginDetailPaneView.intentProps.onFocus}
+      onPointerDown={LazyPluginDetailPaneView.intentProps.onPointerDown}
+    >
       <PluginCard
         leading={<CatalogEntryIconChip entry={entry} compact />}
         title={entry.displayName}

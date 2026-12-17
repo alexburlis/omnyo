@@ -17,12 +17,14 @@ export function ScrollToBottomButton({
     <div className="flex h-0 items-center justify-center">
       <button
         onClick={onClick}
+
+        style={visible ? undefined : { pointerEvents: "none" }}
         className={cn(
           "z-20 -mt-11 flex h-7 cursor-pointer items-center gap-1 rounded-full border border-border bg-background pr-3 pl-2 text-xs font-medium text-foreground shadow-md hover:bg-accent motion-reduce:translate-y-0",
           CONTROL_PRESS_FEEDBACK,
           visible
             ? "transition-[background-color,scale] [transition-duration:var(--motion-duration-fast),var(--motion-duration-base)] [transition-timing-function:var(--motion-ease-standard),var(--motion-ease-snappy)] active:duration-(--motion-duration-fast)"
-            : "pointer-events-none invisible translate-y-1.5 opacity-0 transition-[translate,opacity,visibility] duration-(--motion-duration-fast)",
+            : "invisible translate-y-1.5 opacity-0 transition-[translate,opacity,visibility] duration-(--motion-duration-fast)",
         )}
         aria-label="Jump to latest"
         type="button"

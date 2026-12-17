@@ -1,5 +1,6 @@
 import {
   useToolbarScrollEdge,
+  usesToolbarScrollUnder,
   ToolbarScrollEdgeContext,
 } from "./useToolbarScrollEdge";
 import { useLatestRef } from "@/hooks/useLatestRef";
@@ -598,7 +599,11 @@ export function AppLayout({ children }: AppLayoutProps) {
     isCompactViewport ? "compact" : "framed",
   );
   const location = useLocation();
-  const toolbarScrolled = useToolbarScrollEdge(contentShell, location.pathname);
+
+  const toolbarScrolled = useToolbarScrollEdge(
+    usesToolbarScrollUnder(isCompactViewport) ? contentShell : null,
+    location.pathname,
+  );
 
   const { projectId, threadId, isThreadView, isArchivedView, isRootView } =
     useRouteState();

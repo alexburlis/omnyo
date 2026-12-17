@@ -46,6 +46,23 @@ describe("timeline and shell backdrop materials", () => {
     expect(button.querySelector(".animate-shine-icon")).toBeNull();
   });
 
+  it("keeps the jump button out of the popper :has selector during scroll", () => {
+    const onClick = () => {};
+
+    const view = render(
+      <ScrollToBottomButton visible={false} onClick={onClick} />,
+    );
+
+    const button = view.getByRole("button", { hidden: true });
+
+    expect(button.matches(".pointer-events-none")).toBe(false);
+    expect(getComputedStyle(button).pointerEvents).toBe("none");
+
+    view.rerender(<ScrollToBottomButton visible onClick={onClick} />);
+    expect(getComputedStyle(button).pointerEvents).toBe("auto");
+    expect(view.getByRole("button")).toBe(button);
+  });
+
   it("keeps the shared page-header surface free of blur", () => {
     expect(APP_PAGE_HEADER_SURFACE_CLASS).not.toContain("backdrop-blur");
   });

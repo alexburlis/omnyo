@@ -129,7 +129,10 @@ import { PluginInstallJobsHost } from "./components/plugin/PluginInstallJobsHost
 import { RouteLoadingSkeleton } from "./components/ui/route-loading-skeleton";
 import { defineSplit } from "./lib/define-split";
 import { NATIVE_SHELL_ROUTE_PATH } from "./components/native-shell/native-shell-routes";
-import { LazyPluginsView as PluginsView } from "./views/ToolsViewSplits";
+import {
+  LazyPluginDetailPaneView,
+  LazyPluginsView as PluginsView,
+} from "./views/ToolsViewSplits";
 import {
   preloadSettingsRoute,
   SettingsRoute,
@@ -186,6 +189,8 @@ if (typeof window !== "undefined") {
     if (window.location.search === "") beginInitialCatalogFrame();
     void trackCriticalLoad(preloadPluginsRouteModules());
     void preloadInitialPluginCatalog();
+  } else if (matchPath(PLUGIN_DETAIL_ROUTE_PATH, window.location.pathname)) {
+    void trackCriticalLoad(LazyPluginDetailPaneView.preload());
   }
 
   const settingsLoad = preloadSettingsRoute(window.location);
