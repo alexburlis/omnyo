@@ -1,8 +1,9 @@
 # Omnyo lint policy
 
-`pnpm lint` runs repository-wide Oxlint (`oxlint --config .oxlintrc.json .`)
-followed by per-package `turbo run lint` checks. Before landing repository-wide
-changes, also run `pnpm format:check` from the root.
+`pnpm lint` runs the [overlay checks](../DESIGN.md#windows-popovers-and-clipping),
+repository-wide Oxlint (`oxlint --config .oxlintrc.json .`) and per-package
+`turbo run lint` checks. Use `xvfb-run -a pnpm lint` on headless Linux.
+Before landing repository-wide changes, also run `pnpm format:check` from the root.
 
 Required lint checks enforce Oxlint `correctness` rules, the comment policy,
 React hook ordering and dependencies, unsafe production assertion chains,

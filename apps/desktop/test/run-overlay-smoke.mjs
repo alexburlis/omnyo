@@ -61,6 +61,9 @@ try {
   await server.listen();
   const address = server.httpServer.address();
 
+  const env = { ...process.env };
+  delete env.ELECTRON_RUN_AS_NODE;
+
   const child = spawn(
     electron,
     [
@@ -70,7 +73,7 @@ try {
       join(out, "smoke.cjs"),
       "http://127.0.0.1:" + address.port,
     ],
-    { cwd: out, stdio: "inherit", timeout: 150_000 },
+    { cwd: out, env, stdio: "inherit", timeout: 150_000 },
   );
 
   const [code, signal] = await once(child, "exit");

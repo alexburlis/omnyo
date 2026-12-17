@@ -358,8 +358,10 @@ interactive surface must also own hit testing, focus and dismissal.
   dismissal. Cover a peer already open, a late result and a nested child.
   For native overlaps verify the owning presenter separately. Static checks
   cannot establish geometry, computed stacking, or native hit testing.
-- **Check the rendered window.** Run `pnpm run check:overlays:native` with
-  Electron installed. It uses a hidden window and a disposable profile. Add
+- **Check the rendered window.** Root `pnpm lint` and `pnpm test:scripts`
+  both run `pnpm run check:overlays:native` automatically. This check uses
+  a hidden Electron window and a disposable profile. On headless Linux,
+  wrap the command with `xvfb-run -a`. Add
   scenarios to [the renderer fixtures](apps/app/tests/overlay-smoke.jsx)
   and assert native ownership in [the Electron test](apps/desktop/test/overlay-native.mjs).
   The [geometry check](apps/desktop/test/overlay-geometry.mjs) measures text
