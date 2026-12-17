@@ -1308,6 +1308,7 @@ html[data-window-vibrancy] .ctf-row-mark-spin {
   isolation: isolate;
   cursor: pointer;
   border-radius: 10px;
+  touch-action: manipulation;
 }
 .ctf-row-surface:hover,
 .ctf-row[data-menu-open="true"] > .ctf-row-surface,
@@ -1338,6 +1339,7 @@ html[data-window-vibrancy] .ctf-row-mark-spin {
   border-radius: inherit;
   color: var(--foreground);
   text-decoration: none;
+  touch-action: manipulation;
 }
 .ctf-row-project {
   position: relative;
@@ -2879,6 +2881,7 @@ html[data-window-vibrancy] .ctf-row-mark-spin {
   line-height: 16px;
   color: var(--muted-foreground);
   cursor: pointer;
+  touch-action: manipulation;
 }
 .ct-deck-face {
   flex-shrink: 0;

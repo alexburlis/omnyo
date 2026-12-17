@@ -3300,4 +3300,101 @@ describe("mobile sidebar swipe performance and responsiveness", () => {
     fireEvent.click(visibleLink);
     expect(shell.messages()).toHaveLength(9);
   });
+
+  it("fires instant haptic on opt-in [data-sidebar-thread-tap] buttons, dedupes click, skips disabled ones, and marks inset pan-y", () => {
+    vi.useFakeTimers();
+    const shell = installNativeShellForTest();
+    const store = createStore();
+
+    function ThreadTapButtonHarness() {
+      const { closeMobileSidebar } = useSidebarActions();
+      const playChatOpenHaptic = useChatOpenHaptic();
+
+      const openThreadFromButton = (id: string) => {
+        closeMobileSidebar();
+        playChatOpenHaptic(id);
+      };
+
+      return (
+        <>
+          <Sidebar>
+            <div className="ctf-card-body" data-answer-card="open">
+              <button
+                type="button"
+                data-sidebar-thread-tap=""
+                onClick={() => openThreadFromButton("thr_open")}
+              >
+                Choose in the chat
+              </button>
+              <button type="button" data-sidebar-thread-tap="" disabled>
+                Disabled reply
+              </button>
+              <button type="button">Quick answer</button>
+            </div>
+          </Sidebar>
+          <SidebarInset>
+            <div data-sidebar-swipe-selectable>Inset content</div>
+          </SidebarInset>
+        </>
+      );
+    }
+
+    render(
+      <JotaiProvider store={store}>
+        <CompactViewportOverrideProvider isCompactViewport>
+          <SidebarProvider defaultOpenMobile>
+            <ThreadTapButtonHarness />
+          </SidebarProvider>
+        </CompactViewportOverrideProvider>
+      </JotaiProvider>,
+    );
+
+    const inset = document.querySelector('[data-sidebar="inset"]');
+    expect(inset?.className).toContain("max-md:touch-pan-y");
+
+    const optInBtn = screen.getByRole("button", { name: "Choose in the chat" });
+    const disabledBtn = screen.getByRole("button", { name: "Disabled reply" });
+    const regularBtn = screen.getByRole("button", { name: "Quick answer" });
+
+    fireTouch(disabledBtn, "touchstart", createTouch(80, 140, 1));
+    fireTouchEnd(disabledBtn, createTouch(80, 140, 1));
+    expect(shell.messages()).toEqual([]);
+
+    fireTouch(regularBtn, "touchstart", createTouch(80, 180, 2));
+    fireTouchEnd(regularBtn, createTouch(80, 180, 2));
+    expect(shell.messages()).toEqual([]);
+
+    fireTouch(optInBtn, "touchstart", createTouch(80, 100, 3));
+    fireTouchEnd(optInBtn, createTouch(80, 100, 3));
+    expect(shell.messages()).toEqual([
+      { type: "haptic", kind: "impact-light" },
+    ]);
+
+    fireEvent.click(optInBtn);
+    expect(shell.messages()).toEqual([
+      { type: "haptic", kind: "impact-light" },
+    ]);
+    settleMobileToggle();
+  });
+
+  it("replaces an idle pointerdown swipe session on SidebarInset when touchstart follows without aborting swipe", () => {
+    vi.useFakeTimers();
+
+    renderSelectableSwipeHarness();
+    settleMobileRealization();
+
+    const prose = screen.getByText("Selectable message prose");
+    const panel = getMobilePanel();
+    expect(panel?.dataset.state).toBe("closed");
+
+    firePointer(prose, "pointerdown", 30, 160, 1);
+    fireTouch(prose, "touchstart", createTouch(30, 160, 7));
+    vi.advanceTimersByTime(16);
+    fireTouch(window, "touchmove", createTouch(210, 160, 7));
+    vi.advanceTimersByTime(8);
+    fireTouchEnd(window, createTouch(210, 160, 7));
+    settleMobileToggle();
+
+    expect(panel?.dataset.state).toBe("open");
+  });
 });

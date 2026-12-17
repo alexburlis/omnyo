@@ -94,6 +94,7 @@ interface DeckActionProps {
   icon: string;
   primary?: boolean;
   disabled?: boolean;
+  opensThread?: boolean;
   description: string;
   onClick: () => void;
 }
@@ -103,6 +104,7 @@ export function DeckAction({
   icon,
   primary = false,
   disabled = false,
+  opensThread = false,
   description,
   onClick,
 }: DeckActionProps) {
@@ -111,6 +113,7 @@ export function DeckAction({
       type="button"
       className="ct-deck-button"
       data-primary={primary ? "" : undefined}
+      data-sidebar-thread-tap={opensThread ? "" : undefined}
       aria-label={description}
       disabled={disabled}
       onClick={onClick}

@@ -29,7 +29,13 @@ export function AnswerCard({ model, flight, keys, onAnswer, onOpen }: AnswerCard
       <div className="ctf-card-body ctf-answer" data-answer-card="open">
         <p className="ctf-answer-prompt">{model.prompt}</p>
         <div className="ctf-answer-options">
-          <button type="button" className="ctf-button" data-primary="" onClick={onOpen}>
+          <button
+            type="button"
+            className="ctf-button"
+            data-primary=""
+            data-sidebar-thread-tap=""
+            onClick={onOpen}
+          >
             {model.count > 1 ? `Answer ${model.count} questions` : "Choose in the chat"}
           </button>
         </div>

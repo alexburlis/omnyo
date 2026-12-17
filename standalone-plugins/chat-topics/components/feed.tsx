@@ -3055,6 +3055,7 @@ export function InboxFeed({
               label="Reply"
               icon="MessageSquare"
               primary={!answering}
+              opensThread
               description={`Reply to ${title}`}
               onClick={() => command("reply", deckItem, false)}
             />

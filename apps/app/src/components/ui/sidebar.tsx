@@ -33,7 +33,11 @@ import {
   playSidebarTapHaptic,
 } from "@/lib/visible-chat-haptics";
 import { APP_OVERLAY_LAYER } from "./app-overlay-layers.js";
-import { setCompactSidebarDrawerShowing } from "./sidebar-mobile-drawer-visibility.js";
+import {
+  clearCompactSidebarClosePaintPending,
+  markCompactSidebarClosePaintPending,
+  setCompactSidebarDrawerShowing,
+} from "./sidebar-mobile-drawer-visibility.js";
 import { usePanelShelfState } from "./secondary-panel-shelf-visibility.js";
 import {
   hasTextSelectionWithin,
@@ -70,6 +74,8 @@ const SIDEBAR_MOBILE_TAP_MAX_DURATION_MS = 450;
 
 /** Safety timer cushion when waiting for compositor WAAPI settle promises. */
 const SIDEBAR_MOBILE_SETTLE_FALLBACK_BUFFER_MS = 64;
+
+const SIDEBAR_THREAD_TAP_OPT_IN_SELECTOR = "[data-sidebar-thread-tap]";
 
 const SIDEBAR_THREAD_TAP_TARGET_SELECTOR =
   "[data-sidebar-thread-id], .ctf-row-surface, .ct-deck-head";
@@ -841,6 +847,7 @@ function clearSidebarMobileDragStyles({
   cancelPanelAnimations?: boolean;
 } = {}) {
   cancelSidebarMobileDragFrame();
+  clearCompactSidebarClosePaintPending();
 
   if (cancelPanelAnimations) {
     cancelSidebarMobileSpringAnimations();
@@ -1538,6 +1545,7 @@ const SidebarProvider = React.forwardRef<
       const active = mobileMotionRef.current;
       mobileMotionRef.current = { direction: null, cancel: null };
       pendingCloseSettleMsRef.current = null;
+      clearCompactSidebarClosePaintPending();
       clearMobileSettleTimeout();
       cancelSidebarMobileSpringAnimations();
       active.cancel?.();
@@ -1645,15 +1653,15 @@ const SidebarProvider = React.forwardRef<
         { hapticOnSettle = false }: { hapticOnSettle?: boolean } = {},
       ) => {
         if (settleMs <= 0) {
+          if (hapticOnSettle) {
+            shellHaptic("impact-light");
+          }
+
           registerMobileMotion(null, null);
           pendingClearDragAttributesRef.current = true;
           setSuppressMobileOpenAnimation(false);
           setSuppressMobileCloseAnimation(false);
           setOpenMobile(true);
-
-          if (hapticOnSettle) {
-            shellHaptic("impact-light");
-          }
 
           return;
         }
@@ -1665,6 +1673,10 @@ const SidebarProvider = React.forwardRef<
           cancelMobileSettleRef.current = null;
           registerMobileMotion(null, null);
 
+          if (hapticOnSettle) {
+            shellHaptic("impact-light");
+          }
+
           if (openMobileRef.current) {
             clearSidebarMobileDragStyles({ cancelPanelAnimations: false });
           } else {
@@ -1672,10 +1684,6 @@ const SidebarProvider = React.forwardRef<
             setSuppressMobileOpenAnimation(true);
             setSuppressMobileCloseAnimation(false);
             setOpenMobile(true);
-          }
-
-          if (hapticOnSettle) {
-            shellHaptic("impact-light");
           }
         });
         registerMobileMotion("opening", clearMobileSettleTimeout);
@@ -1751,13 +1759,12 @@ const SidebarProvider = React.forwardRef<
           registerMobileMotion(null, null);
 
           if (openMobileRef.current) {
-            flushSync(() => {
-              setSuppressMobileCloseAnimation(true);
-              setOpenMobile(false);
-            });
+            pendingClearDragAttributesRef.current = true;
+            setSuppressMobileCloseAnimation(true);
+            setOpenMobile(false);
+          } else {
+            clearSidebarMobileDragStyles();
           }
-
-          clearSidebarMobileDragStyles();
         };
 
         if (settleMs <= 0) {
@@ -1799,9 +1806,16 @@ const SidebarProvider = React.forwardRef<
       cancelMobileMotion();
       closeRequestIdRef.current += 1;
       const requestId = closeRequestIdRef.current;
-      pendingCloseSettleMsRef.current = springSidebarMobileProgress(1, 0);
+      const closeSettleMs = springSidebarMobileProgress(1, 0);
+      pendingCloseSettleMsRef.current = closeSettleMs;
+
+      if (closeSettleMs > 0) {
+        markCompactSidebarClosePaintPending();
+      }
+
       registerMobileMotion("closing", () => {
         pendingCloseSettleMsRef.current = null;
+        clearCompactSidebarClosePaintPending();
         clearMobileSettleTimeout();
       });
       setMobileCloseState({ phase: "closing", requestId });
@@ -2214,6 +2228,19 @@ function findSidebarThreadTapTarget(
     return null;
   }
 
+  const explicitTarget = target.closest(SIDEBAR_THREAD_TAP_OPT_IN_SELECTOR);
+
+  if (explicitTarget instanceof HTMLElement && panel.contains(explicitTarget)) {
+    if (
+      explicitTarget.matches(":disabled") ||
+      explicitTarget.getAttribute("aria-disabled") === "true"
+    ) {
+      return null;
+    }
+
+    return explicitTarget;
+  }
+
   const row = target.closest(SIDEBAR_THREAD_TAP_TARGET_SELECTOR);
 
   if (!(row instanceof HTMLElement) || !panel.contains(row)) {
@@ -2476,8 +2503,8 @@ const SidebarMobilePanel = React.forwardRef<
         const finishDismiss = () => {
           cancelCloseDismissSettleRef.current = null;
           registerMobileMotion(null, null);
-          onOpenChange(false);
           shellHaptic("impact-light");
+          onOpenChange(false);
         };
 
         const hasRunningSpringWithFinished = activeSpringAnimations.some(
@@ -3138,7 +3165,7 @@ const SidebarInset = React.forwardRef<
       data-sidebar-shelf={shelfState}
       data-panel-shelf={panelShelfState}
       className={cn(
-        "relative flex h-full min-h-0 min-w-0 flex-1 flex-col bg-background max-md:z-30 group-data-[sidebar-instant]/sidebar-wrapper:transition-none!",
+        "relative flex h-full min-h-0 min-w-0 flex-1 flex-col bg-background max-md:z-30 max-md:touch-pan-y group-data-[sidebar-instant]/sidebar-wrapper:transition-none!",
         SIDEBAR_MOBILE_SHELF_INSET_TRANSITION_CLASS,
         "max-md:motion-safe:data-[sidebar-shelf=open]:scale-96",
         "data-[panel-shelf=full]:-translate-x-full",

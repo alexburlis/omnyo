@@ -42,6 +42,10 @@ import {
   makeThreadTimelineResponse,
 } from "@/test/fixtures/thread-responses";
 import { pluginSdkAppImplementation } from "./plugin-sdk-app-impl";
+import {
+  clearCompactSidebarClosePaintPending,
+  markCompactSidebarClosePaintPending,
+} from "@/components/ui/sidebar-mobile-drawer-visibility";
 import * as ladlePluginSdkApp from "../../.ladle/plugin-sdk-app";
 import { AppNavigationHostProvider } from "./app-navigation-host";
 import { ThreadInspectorProvider } from "@/views/thread-detail/thread-inspector-context";
@@ -498,6 +502,137 @@ describe("plugin SDK navigation components", () => {
     expect(shell.messages()).toEqual([
       { type: "haptic", kind: "impact-light" },
     ]);
+  });
+
+  it("defers navigate.toThread by one frame when compact drawer close paint is pending while firing haptic immediately", async () => {
+    const shell = installNativeShellForTest();
+    onTestFinished(() => {
+      clearCompactSidebarClosePaintPending();
+      removeNativeShellForTest();
+    });
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+
+    const runtimeStatus = vi
+      .spyOn(sdk.server, "runtimeIdentity")
+      .mockResolvedValue({
+        runtimeId: "runtime-defer",
+      } satisfies ServerRuntimeIdentity);
+
+    const thread = {
+      ...makeThreadResponse({
+        id: "thr_defer",
+        projectId: "proj_defer",
+        environmentId: null,
+        title: "Deferred thread",
+        titleFallback: "Deferred thread",
+        latestAttentionAt: 1,
+        createdAt: 1,
+        updatedAt: 1,
+      }),
+      environment: null,
+      host: null,
+    };
+
+    queryClient.setQueryData(threadQueryKey("thr_defer"), thread);
+    queryClient.setQueryData(
+      threadDetailBootstrapQueryKey("thr_defer"),
+      thread,
+    );
+    queryClient.setQueryData(
+      threadTimelineQueryKey("thr_defer"),
+      makeThreadTimelineResponse({ runtimeId: "runtime-defer" }),
+    );
+
+    const getThread = vi.spyOn(sdk.threads, "get").mockResolvedValue(thread);
+
+    const getTimeline = vi
+      .spyOn(sdk.threads, "timeline")
+      .mockResolvedValue(
+        makeThreadTimelineResponse({ runtimeId: "runtime-defer" }),
+      );
+
+    const frameQueue: FrameRequestCallback[] = [];
+
+    const rafSpy = vi
+      .spyOn(window, "requestAnimationFrame")
+      .mockImplementation((cb) => {
+        frameQueue.push(cb);
+
+        return frameQueue.length;
+      });
+
+    const cancelRafSpy = vi
+      .spyOn(window, "cancelAnimationFrame")
+      .mockImplementation(() => {});
+
+    onTestFinished(() => {
+      runtimeStatus.mockRestore();
+      getThread.mockRestore();
+      getTimeline.mockRestore();
+      rafSpy.mockRestore();
+      cancelRafSpy.mockRestore();
+    });
+
+    function Probe() {
+      const navigate = pluginSdkAppImplementation.experimental_useAppNavigate();
+      const { pathname } = useLocation();
+
+      return (
+        <div>
+          <output data-testid="defer-path">{pathname}</output>
+          <button
+            type="button"
+            onClick={() => {
+              markCompactSidebarClosePaintPending();
+              navigate.toThread("thr_defer", {
+                split: false,
+                experimental_userInitiated: true,
+              });
+            }}
+          >
+            Tap deferred thread
+          </button>
+        </div>
+      );
+    }
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <CompactViewportOverrideProvider isCompactViewport>
+          <MemoryRouter>
+            <RouteNavigationProvider>
+              <PluginSlotMount pluginId="demo" slotKind="test" slotId="defer">
+                <Probe />
+              </PluginSlotMount>
+            </RouteNavigationProvider>
+          </MemoryRouter>
+        </CompactViewportOverrideProvider>
+      </QueryClientProvider>,
+    );
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Tap deferred thread" }),
+    );
+
+    expect(shell.messages()).toEqual([
+      { type: "haptic", kind: "impact-light" },
+    ]);
+    expect(screen.getByTestId("defer-path").textContent).toBe("/");
+
+    while (frameQueue.length > 0) {
+      const nextFrame = frameQueue.shift();
+      nextFrame?.(performance.now());
+    }
+
+    await waitFor(() => {
+      expect(screen.getByTestId("defer-path").textContent).toBe(
+        "/projects/proj_defer/threads/thr_defer",
+      );
+    });
+    queryClient.clear();
   });
 
   it.each([

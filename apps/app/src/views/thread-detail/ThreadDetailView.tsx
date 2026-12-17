@@ -1,3 +1,4 @@
+import { isCompactSidebarDrawerShowing } from "@/components/ui/sidebar-mobile-drawer-visibility";
 import { TerminalHandoff } from "@/components/thread/terminal/TerminalHandoff";
 import { MobileNeedsYouProvider } from "@/components/thread/mobile-needs-you";
 import { useDesktopMenuTitle } from "@/components/commands/AppCommandProvider";
@@ -532,6 +533,12 @@ function useThreadViewIntent(currentThreadId: string, isFocused: boolean) {
           ?.getAttribute("data-sidebar-thread-id") ?? null;
 
       if ("pointerType" in event && event.pointerType === "touch") {
+        if (isCompactSidebarDrawerShowing()) {
+          touchOrigin = null;
+
+          return;
+        }
+
         if (
           event.type === "pointerdown" &&
           event.isPrimary &&
@@ -596,6 +603,7 @@ function useThreadViewIntent(currentThreadId: string, isFocused: boolean) {
 
       if (
         event.pointerType !== "touch" ||
+        isCompactSidebarDrawerShowing() ||
         origin === null ||
         !(event.target instanceof Element)
       ) {

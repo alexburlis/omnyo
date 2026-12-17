@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import {
   deckIndex,
@@ -60,5 +61,47 @@ describe("attention deck", () => {
       "t1:p1 t2:p2",
     );
     assert.equal(windowedNav([]), undefined);
+  });
+
+  it("opts thread-opening deck and answer actions into instant touch tap haptics while keeping non-navigation buttons excluded", () => {
+    const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
+
+    const deck = read("components/attention-deck.tsx");
+    assert.match(deck, /opensThread\?:\s*boolean;/u);
+    assert.match(deck, /data-sidebar-thread-tap=\{opensThread \? "" : undefined\}/u);
+    assert.doesNotMatch(
+      deck.slice(deck.indexOf("data-deck-next"), deck.indexOf("Next")),
+      /data-sidebar-thread-tap/u,
+    );
+
+    const answerCard = read("components/answer-card.tsx");
+
+    const openBlock = answerCard.slice(
+      answerCard.indexOf('model.kind === "open"'),
+      answerCard.indexOf("const typed"),
+    );
+
+    assert.match(openBlock, /data-sidebar-thread-tap=""/u);
+    assert.doesNotMatch(
+      answerCard.slice(answerCard.indexOf("const typed")),
+      /data-sidebar-thread-tap/u,
+    );
+
+    const feed = read("components/feed.tsx");
+    const deckReply = feed.slice(feed.indexOf('label="Reply"'), feed.indexOf("onOpen={(event) =>"));
+    assert.match(deckReply, /\bopensThread\b/u);
+
+    const app = read("app.tsx");
+
+    const appDeckAction = app.slice(
+      app.indexOf('label="Reply"'),
+      app.indexOf("onOpen={(event) =>"),
+    );
+
+    assert.match(appDeckAction, /\bopensThread\b/u);
+    assert.match(
+      appDeckAction,
+      /onNavigate\(\);\s*navigate\.toThread\(thread\.id,\s*chatTapOptions\(\)\);/u,
+    );
   });
 });

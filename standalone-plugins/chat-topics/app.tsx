@@ -1243,10 +1243,11 @@ function ChatList(props: PluginThreadListProps) {
               label="Reply"
               icon="MessageSquare"
               primary
+              opensThread
               description={`Reply to ${thread.displayTitle}`}
               onClick={() => {
-                navigate.toThread(thread.id, chatTapOptions());
                 onNavigate();
+                navigate.toThread(thread.id, chatTapOptions());
                 setComposerFor(thread.id);
               }}
             />
