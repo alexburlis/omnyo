@@ -43,13 +43,20 @@ import { useInteractionPause, useRenderReporting } from "./render-reporting";
 import { resizeFlow } from "../lib/resize";
 import { useUndoable } from "./undo";
 
-export function CanvasPanel({ threadId }: PluginThreadPanelProps) {
+export function CanvasPanel({
+  threadId,
+  experimental_navigation: navigation,
+}: PluginThreadPanelProps) {
   const activeComposer = useComposer();
   const scope = activeComposer.scope;
   const composer = scope.kind === "thread" && scope.threadId === threadId ? activeComposer : null;
   const { state, movedTo, refresh, error } = useCanvasState(threadId, composer);
   const compact = useIsCompactViewport();
   const fullScreen = useFullScreenBoard();
+
+  useEffect(() => {
+    if (state !== "loading" && state !== "on") navigation?.complete();
+  }, [navigation, state]);
 
   useEffect(() => {
     if (!compact && fullScreen?.threadId === threadId) closeFullScreen();
@@ -67,6 +74,7 @@ export function CanvasPanel({ threadId }: PluginThreadPanelProps) {
         </div>
         <CanvasFullScreen opener={fullScreen.opener}>
           <BoardView
+            navigation={navigation}
             threadId={threadId}
             composer={fullScreen.composer}
             compact={false}
@@ -79,6 +87,7 @@ export function CanvasPanel({ threadId }: PluginThreadPanelProps) {
   if (state === "on")
     return (
       <BoardView
+        navigation={navigation}
         key={threadId}
         threadId={threadId}
         composer={composer}
@@ -283,6 +292,7 @@ function useWorkspace(threadId: string, onError: (message: string) => void): Nod
 
 export function BoardView({
   threadId,
+  navigation,
   composer,
   compact,
   fullScreen,
@@ -291,6 +301,7 @@ export function BoardView({
   composer: PluginComposerApi | null;
   compact: boolean;
   fullScreen: boolean;
+  navigation?: PluginThreadPanelProps["experimental_navigation"];
 }) {
   const rpc = useRpc<CanvasRpcContract>();
   const { board, error, refresh } = useBoard(threadId);
@@ -525,6 +536,23 @@ export function BoardView({
     },
     [board, compact, ledger.record, selection],
   );
+
+  const handled = useRef<typeof navigation>(undefined);
+
+  const handleNavigation = useCallback(() => {
+    if (!navigation || handled.current === navigation || !board) return;
+    handled.current = navigation;
+    const prefix = "#canvas-node-";
+
+    if (navigation.fragment.startsWith(prefix))
+      jumpToNode(navigation.fragment.slice(prefix.length));
+    navigation.complete();
+  }, [board, jumpToNode, navigation]);
+
+  useEffect(() => {
+    if (error && !board) navigation?.complete();
+    else if (compact) handleNavigation();
+  }, [board, compact, error, handleNavigation, navigation]);
 
   useEffect(() => {
     const root = body.current;
@@ -1006,6 +1034,7 @@ export function BoardView({
               onIslandMove={moveIsland}
               onWidthChange={resize}
               onCommands={setCommands}
+              onViewportReady={navigation ? handleNavigation : undefined}
               onCreatePrompt={createPrompt}
               onInteractingChange={pauseController.setPaused}
               topInset={topInset}

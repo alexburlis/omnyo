@@ -70,7 +70,8 @@ import {
 import { CopyButton } from "./copy-button.js";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { WorkspaceOpenTargetIcon } from "@/components/workspace-open-target/WorkspaceOpenTargetIcon";
-import { RouteAnchor } from "./app-route-anchor.js";
+import { useThreadPanelLink } from "@/components/plugin/plugin-thread-panel-navigation";
+import { classifyOpenIntent, RouteAnchor } from "./app-route-anchor.js";
 import {
   getMarkdownCodeLanguage,
   isMarkdownCodeBlock,
@@ -696,7 +697,13 @@ function MarkdownAnchor({
   rewriteLocalhostLinks,
   ...anchorProps
 }: MarkdownAnchorProps) {
+  const openPanel = useThreadPanelLink(
+    linkRouting?.previewThreadId,
+    anchorProps.download === undefined ? href : undefined,
+  );
+
   if (
+    !openPanel &&
     linkRouting?.previewThreadId !== undefined &&
     parseLoopbackPreviewUrl(href) !== null &&
     href !== undefined
@@ -717,6 +724,7 @@ function MarkdownAnchor({
   return (
     <MarkdownPlainAnchor
       {...anchorProps}
+      openPanel={openPanel}
       href={href}
       linkRouting={linkRouting}
       rewriteLocalhostLinks={rewriteLocalhostLinks}
@@ -727,12 +735,13 @@ function MarkdownAnchor({
 }
 
 function MarkdownPlainAnchor({
+  openPanel,
   children,
   href,
   linkRouting,
   rewriteLocalhostLinks,
   ...anchorProps
-}: MarkdownAnchorProps) {
+}: MarkdownAnchorProps & { openPanel?: (() => boolean) | null }) {
   const localFileRouting = linkRouting?.localFile;
   const onOpenLocalFileLink = localFileRouting?.onOpenLink;
 
@@ -770,6 +779,18 @@ function MarkdownPlainAnchor({
       : openTargets.find((target) => target.id === localFileLink.openTargetId);
 
   const handleAnchorClick = (event: MarkdownAnchorEvent) => {
+    if (openPanel) {
+      if (
+        !event.defaultPrevented &&
+        classifyOpenIntent(event) === "here" &&
+        openPanel()
+      ) {
+        event.preventDefault();
+      }
+
+      return;
+    }
+
     if (localFileLink && onOpenLocalFileLink) {
       if (onOpenLocalFileLink(localFileLink)) {
         event.preventDefault();
