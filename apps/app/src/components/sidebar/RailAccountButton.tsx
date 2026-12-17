@@ -22,26 +22,37 @@ import { useAccountAttention } from "./accountAttention";
 export function RailAccountButton({
   isSettingsActive = false,
   settingsToggleRoutePath = SETTINGS_ROUTE_PATH,
+  hasUpdatesButton = false,
 }: {
   isSettingsActive?: boolean;
   settingsToggleRoutePath?: string;
+  /** Updates have their own button next to this one, so the dot leaves them out. */
+  hasUpdatesButton?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const suppressCloseFocusRef = useRef(false);
   const [confirmingUpdateNow, setConfirmingUpdateNow] = useState(false);
 
-  const { account, appUpdate, hasConnectionLoss, hasAmberAttention } =
-    useAccountAttention();
+  const {
+    account,
+    appUpdate,
+    attentionPlugins,
+    hasConnectionLoss,
+    hasUpdates,
+  } = useAccountAttention();
+
+  const hasNotice =
+    attentionPlugins.length > 0 || (hasUpdates && !hasUpdatesButton);
 
   const dotTone = hasConnectionLoss
     ? "connection-lost"
-    : hasAmberAttention
-      ? "attention"
+    : hasNotice
+      ? "notice"
       : null;
 
   const statusNote = hasConnectionLoss
     ? "Connection lost"
-    : hasAmberAttention
+    : hasNotice
       ? "Needs attention"
       : null;
 
@@ -106,7 +117,7 @@ export function RailAccountButton({
                             "absolute right-0 bottom-0 size-[7px] rounded-full",
                             dotTone === "connection-lost"
                               ? "bg-destructive"
-                              : "bg-attention",
+                              : "bg-(--chrome-foreground)",
                           )}
                         />
                       ) : null}

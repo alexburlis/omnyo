@@ -59,30 +59,6 @@ interface RailToolsLauncherProps {
   arranging?: boolean;
 }
 
-const DOTS = Array.from({ length: 9 }, (_, index) => index);
-
-function ToolsGlyph({ isLarge }: { isLarge: boolean }) {
-  return (
-    <span
-      aria-hidden="true"
-      className={cn(
-        "grid grid-cols-[repeat(3,auto)] place-content-center gap-0.5",
-        isLarge ? "size-5.5" : "size-4",
-      )}
-    >
-      {DOTS.map((dot) => (
-        <span
-          key={dot}
-          className={cn(
-            "rounded-full bg-current",
-            isLarge ? "size-1" : "size-[3px]",
-          )}
-        />
-      ))}
-    </span>
-  );
-}
-
 export function RailToolsLauncher({
   tools,
   pinnedKeys,
@@ -320,7 +296,7 @@ export function RailToolsLauncher({
             <PopoverTrigger asChild>
               <NavAction
                 ref={buttonRef}
-                icon={<ToolsGlyph isLarge={isCompact} />}
+                icon={<Icon name="Toolbox" aria-hidden="true" />}
                 label="Tools"
                 aria-label={badgeLabel ? `Tools, ${badgeLabel}` : "Tools"}
                 tooltip={`Tools${badgeLabel ? ` · ${badgeLabel}` : ""}${shortcut ? ` ${shortcut.label}` : ""}`}
@@ -335,7 +311,7 @@ export function RailToolsLauncher({
         </ContextMenuTrigger>
         <ContextMenuContent size="compact" aria-label="Tools launcher options">
           <ContextMenuItem onSelect={() => changeOpen(true)}>
-            <Icon name="GridView" aria-hidden="true" />
+            <Icon name="Toolbox" aria-hidden="true" />
             Open tools
           </ContextMenuItem>
           <ContextMenuItem onSelect={onOpenPlugins}>

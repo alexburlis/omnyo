@@ -91,9 +91,11 @@ it("caps a badge's count and colors it by tone", () => {
     <>
       <NavBadgeMark badge={{ count: 120 }} />
       <NavBadgeMark badge={{ count: 3, tone: "failed" }} />
+      <NavBadgeMark badge={{ count: 5, tone: "neutral" }} />
     </>,
   );
 
   expect(screen.getByText("99+").className).toContain("bg-attention");
   expect(screen.getByText("3").className).toContain("bg-destructive");
+  expect(screen.getByText("5").className).toContain("bg-(--chrome-foreground)");
 });

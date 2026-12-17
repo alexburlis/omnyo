@@ -246,7 +246,7 @@ export function Overview() {
       </Section>
       <Section
         title="Badges"
-        note="A count is for work waiting on a place. A dot says something is there without a number. Attention is the default tone and failed is for something that went wrong. A count above 99 shows as 99+."
+        note="A count is for work waiting on a place. A dot says something is there without a number. Attention is the default tone, failed is for something that went wrong, and neutral is for a notice that waits on nobody, such as an offline machine. A count above 99 shows as 99+."
       >
         <Stage surface="sidebar" className="flex flex-col gap-6">
           <SpecimenGrid minWidth="9rem">
@@ -257,6 +257,10 @@ export function Overview() {
             />
             <ItemSpecimen label="Dot" badge={{}} />
             <ItemSpecimen label="Failed dot" badge={{ tone: "failed" }} />
+            <ItemSpecimen
+              label="Neutral count"
+              badge={{ count: 1, tone: "neutral" }}
+            />
             <ItemSpecimen label="Over 99" badge={{ count: 120 }} />
             <ItemSpecimen label="Selected" badge={{ count: 3 }} selected />
           </SpecimenGrid>

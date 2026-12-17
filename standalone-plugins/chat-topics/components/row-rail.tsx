@@ -143,12 +143,6 @@ export function SubChatToggle({
           <span className="ct-kids-count">{count - earlier}</span>
         </>
       )}
-      {fresh > 0 ? (
-        <span
-          className="absolute -top-px -right-px size-1.5 rounded-full bg-[var(--attention,var(--foreground))] shadow-[0_0_0_1.5px_var(--sidebar,var(--background))]"
-          aria-hidden
-        />
-      ) : null}
       {hint}
     </button>
   );
@@ -171,7 +165,7 @@ function RowMarkGlyph({ mark }: { mark: RowMark | DotKind }) {
         </svg>
       );
     case "failed":
-      return <Icon name="AlertCircle" className="size-[15px]" aria-hidden />;
+      return <Icon name="CircleX" className="size-[15px]" aria-hidden />;
     default:
       return null;
   }
@@ -188,19 +182,21 @@ export function RowTrailing({ mark, at }: { mark: RowMark | DotKind | null; at: 
 }
 
 interface RowRailProps {
+  lead?: ReactNode;
   meta?: ReactNode;
   kids: ReactNode;
   action?: ReactNode;
   menu: ReactNode;
 }
 
-export function RowRail({ meta = null, kids, action = null, menu }: RowRailProps) {
+export function RowRail({ lead = null, meta = null, kids, action = null, menu }: RowRailProps) {
   return (
     <div
       className="ct-rail"
       data-kids={kids !== null}
       data-action={action !== null ? "true" : undefined}
     >
+      {lead === null ? null : <span className="ct-rail-lead">{lead}</span>}
       {kids === null && meta === null ? null : (
         <span className="ct-rail-kids" data-ct-trailing="">
           {meta}

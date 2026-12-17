@@ -25,6 +25,7 @@ import type { ResolvedReplacement } from "@/lib/plugin-slot-resolvers";
 import type { PluginThreadListSlot } from "@/lib/plugin-slots";
 import type { PluginThreadListProps } from "@omnyo/plugin-sdk";
 import * as pluginFrontend from "@/lib/plugin-frontend-lazy";
+import { ChatListVisibleContext, useIsChatListShown } from "./chatListShown";
 import { PluginThreadList } from "./PluginThreadList";
 import type { ThreadListReplacement } from "./threadListProvider";
 
@@ -47,7 +48,30 @@ function pluginReplacement(
   };
 }
 
-function renderList(replacement: ThreadListReplacement) {
+function bundledReplacement(
+  component: (props: PluginThreadListProps) => React.ReactNode,
+): ResolvedReplacement<PluginThreadListSlot> {
+  return {
+    kind: "plugin",
+    registration: {
+      pluginId: "chat-topics",
+      generation: 1,
+      id: "topics",
+      title: "Chats",
+      component,
+    },
+  };
+}
+
+function ShownProbe() {
+  return <span data-testid="list-shown">{String(useIsChatListShown())}</span>;
+}
+
+function isListShown(): string | null {
+  return screen.getByTestId("list-shown").textContent;
+}
+
+function renderList(replacement: ThreadListReplacement, isVisible = true) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: Infinity } },
   });
@@ -66,7 +90,13 @@ function renderList(replacement: ThreadListReplacement) {
       <QueryClientProvider client={queryClient}>
         <MemoryRouter>
           <SidebarProvider>
-            <PluginThreadList replacement={replacement} onNavigate={() => {}} />
+            <ShownProbe />
+            <ChatListVisibleContext value={isVisible}>
+              <PluginThreadList
+                replacement={replacement}
+                onNavigate={() => {}}
+              />
+            </ChatListVisibleContext>
           </SidebarProvider>
         </MemoryRouter>
       </QueryClientProvider>
@@ -151,6 +181,36 @@ describe("PluginThreadList", () => {
       kind: "project",
       projectId: "proj_web",
     });
+  });
+
+  it("reports Omnyo's own list as shown only while a person can see it", () => {
+    renderList(bundledReplacement(() => null));
+    expect(isListShown()).toBe("true");
+    cleanup();
+
+    renderList(
+      bundledReplacement(() => null),
+      false,
+    );
+    expect(isListShown()).toBe("false");
+    cleanup();
+
+    renderList(pluginReplacement(() => null));
+    expect(isListShown()).toBe("false");
+    cleanup();
+
+    renderList({ kind: "loading" });
+    expect(isListShown()).toBe("false");
+    cleanup();
+
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    renderList(
+      bundledReplacement(() => {
+        throw new Error("boom");
+      }),
+    );
+    expect(isListShown()).toBe("false");
   });
 
   it("replaces a crashed list with the crashed placeholder and remounts on reload", () => {

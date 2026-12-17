@@ -97,6 +97,7 @@ import {
   useSidebarScope,
   useSidebarScopeFollowsLocation,
 } from "./sidebarScope";
+import { ChatListShownMark, ChatListVisibleContext } from "./chatListShown";
 import { SidebarListHeader } from "./SidebarListHeader";
 import { hoveredRailSpaceAtom } from "./rail-hover-outline";
 
@@ -352,6 +353,7 @@ function renderRail(
     hiddenSpaces?: ("team" | "canvas")[];
     isCompactViewport?: boolean;
     isFramed?: boolean;
+    isChatListShown?: boolean;
     useLayout?: boolean;
     includeListHeader?: boolean;
     splitLayout?: SplitLayout;
@@ -406,6 +408,11 @@ function renderRail(
             >
               <TooltipProvider>
                 <SidebarProvider framed={options.isFramed ?? false}>
+                  {options.isChatListShown === undefined ? null : (
+                    <ChatListVisibleContext value={options.isChatListShown}>
+                      <ChatListShownMark />
+                    </ChatListVisibleContext>
+                  )}
                   <RailHarness
                     useLayout={options.useLayout}
                     includeListHeader={options.includeListHeader}
@@ -1581,6 +1588,38 @@ it("scopes the Chats badge to the selected project and turns red when failures e
   }
 });
 
+it("leaves the waiting count to Omnyo's own list while that list shows", () => {
+  const project = CATALOG.projects[0]!;
+  const original = project.threads;
+  project.threads = [
+    makeThreadListEntry({
+      id: "thr_waiting",
+      projectId: project.id,
+      work: makeThreadWorkSummary({
+        primary: {
+          label: "needs-you",
+          reason: { code: "question", text: "Asks a question" },
+        },
+      }),
+    }),
+  ];
+
+  const chatsBadge = () =>
+    railButton("Chats").querySelector("[data-slot=nav-badge]");
+
+  try {
+    renderRail("/", { isChatListShown: true });
+    expect(chatsBadge()).toBeNull();
+    expect(railButton("Chats").getAttribute("aria-label")).toBe("Chats");
+    cleanup();
+
+    renderRail("/", { isChatListShown: false });
+    expect(chatsBadge()?.textContent).toBe("1");
+  } finally {
+    project.threads = original;
+  }
+});
+
 describe("Rail account card and hover outline", () => {
   it("keeps running activity in the chat list", () => {
     renderRail("/");
@@ -1633,9 +1672,7 @@ describe("Rail account card and hover outline", () => {
     renderRail("/");
     expect(railButton("View updates")).toBeDefined();
     const accountBtn = screen.getByTestId("rail-account-button");
-    expect(
-      screen.getByTestId("rail-account-dot").getAttribute("data-tone"),
-    ).toBe("attention");
+    expect(screen.queryByTestId("rail-account-dot")).toBeNull();
     expect(screen.getByTestId("sidebar-footer-bar").textContent).toContain(
       "Usage slot: footer",
     );
@@ -1679,7 +1716,11 @@ describe("Rail account card and hover outline", () => {
       account.compareDocumentPosition(machines) &
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
-    expect(machines.querySelector("[data-slot=nav-badge]")).not.toBeNull();
+    expect(
+      machines
+        .querySelector("[data-slot=nav-badge]")
+        ?.getAttribute("data-tone"),
+    ).toBe("neutral");
 
     fireEvent.click(account);
     const card = await screen.findByTestId("account-card");
@@ -1688,6 +1729,14 @@ describe("Rail account card and hover outline", () => {
     fireEvent.click(machines);
     expect(mocks.acknowledgeMachines).toHaveBeenCalledTimes(1);
     expect(pathname()).toBe("/settings/machines");
+  });
+
+  it("marks the avatar for an update only where no Updates button stands beside it", () => {
+    renderRail("/", { teamRole: "member" });
+    expect(screen.queryByRole("button", { name: "View updates" })).toBeNull();
+    expect(
+      screen.getByTestId("rail-account-dot").getAttribute("data-tone"),
+    ).toBe("notice");
   });
 
   it("shows a red avatar dot and connection error when disconnected", async () => {

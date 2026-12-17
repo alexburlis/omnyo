@@ -108,6 +108,7 @@ import { useRailPluginBadges } from "./useRailPluginBadges";
 import { RailToolsLauncher } from "./RailToolsLauncher";
 import { useRailToolPins } from "./useRailToolPins";
 import { useRailToolFold } from "./useRailToolFold";
+import { useIsChatListShown } from "./chatListShown";
 
 export interface NavRailCustomizeState {
   isOpen: boolean;
@@ -423,6 +424,7 @@ export function AppNavRail({
   const isArranging = customize.isOpen && !isCompactViewport;
 
   const isThreadListShowing = isCompactViewport || isSidebarOpen;
+  const isChatListShown = useIsChatListShown();
   const navigateTo = routeNavigation?.navigate ?? navigate;
 
   const scrollVisibleSidebarToTop = () => {
@@ -844,7 +846,9 @@ export function AppNavRail({
                     }
                     badge={
                       space.id === "agents"
-                        ? railAttentionBadge(scopedCounts)
+                        ? isChatListShown
+                          ? undefined
+                          : railAttentionBadge(scopedCounts)
                         : space.id === "team"
                           ? badges.get("team-chat/chat")
                           : space.id === "bots"

@@ -30,6 +30,7 @@ export function SidebarFooterBar({
       <RailAccountButton
         isSettingsActive={isSettingsActive}
         settingsToggleRoutePath={settingsToggleRoutePath}
+        hasUpdatesButton={!isChatOnlyMember}
       />
       <FooterStatusLine fadePx={12}>
         {isChatOnlyMember ? null : (
@@ -86,7 +87,7 @@ function SettingsButton({
   );
 }
 
-/** Updates show only when one is waiting; Machines turns amber when one needs attention. */
+/** Updates show only when one is waiting; Machines gets a dot when one needs attention. */
 function UpdatesAndMachinesButtons() {
   const navigate = useNavigate();
 
@@ -108,21 +109,14 @@ function UpdatesAndMachinesButtons() {
           icon={<Icon name="Download" aria-hidden="true" />}
           tooltipSide="top"
           label="View updates"
-          className="text-attention-text"
           onClick={() => void navigate(getSettingsRoutePath("updates"))}
         />
       )}
       <NavAction
-        icon={
-          <Icon
-            name="Laptop"
-            aria-hidden="true"
-            className={hasAttention ? "text-attention-text" : undefined}
-          />
-        }
+        icon={<Icon name="Laptop" aria-hidden="true" />}
         tooltipSide="top"
         label={machineAttention.label ?? "Machines"}
-        badge={hasAttention ? { tone: "attention" } : undefined}
+        badge={hasAttention ? { tone: "neutral" } : undefined}
         data-testid="rail-machines-button"
         onClick={() => {
           machineAttention.acknowledge();

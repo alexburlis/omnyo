@@ -77,9 +77,53 @@ const CHAT_STATE_OVERRIDES: Record<
   }),
 };
 
+/**
+ * What the inbox calls each state, and the line the server writes when the
+ * chat has nothing of its own to say. Rows leave out lines that only repeat
+ * their heading.
+ */
+const INBOX_STATE: Record<
+  ChatState,
+  Pick<InboxEntry, "state" | "view"> & { reason: string }
+> = {
+  quiet: {
+    state: "finished",
+    view: "inbox",
+    reason: "Finished, not assessed",
+  },
+  unread: {
+    state: "finished",
+    view: "inbox",
+    reason: "Finished, not assessed",
+  },
+  running: {
+    state: "working",
+    view: "running",
+    reason: "The agent is working.",
+  },
+  queued: { state: "waiting", view: "waiting", reason: "Waiting for its turn" },
+  "needs-you": {
+    state: "needs-you",
+    view: "inbox",
+    reason: "Asks a question",
+  },
+  "failed-read": {
+    state: "failed",
+    view: "inbox",
+    reason: "The last run stopped early",
+  },
+  "failed-unread": {
+    state: "failed",
+    view: "inbox",
+    reason: "The last run stopped early",
+  },
+};
+
 /** The server's reading of each chat, which project scope groups by. */
-function storyWork(id: string, state: ChatState) {
+function storyWork(spec: ChatSpec) {
+  const { id, state } = spec;
   const failed = state === "failed-read" || state === "failed-unread";
+  const text = chatNote(spec);
 
   return projectThreadWork({
     revision: `story-${id}`,
@@ -90,7 +134,7 @@ function storyWork(id: string, state: ChatState) {
             {
               id: `${id}:turn`,
               kind: "turn",
-              label: "Running the checks",
+              label: text,
               phase: "running",
               actor: { kind: "agent", id: null, label: "Agent" },
             },
@@ -101,7 +145,7 @@ function storyWork(id: string, state: ChatState) {
         ? [
             {
               id: `question_${id}`,
-              label: "Asks which of two approaches to take",
+              label: text,
               kind: "question",
             },
           ]
@@ -111,7 +155,7 @@ function storyWork(id: string, state: ChatState) {
       ? [
           {
             code: "run-failed",
-            text: "The last run stopped early",
+            text,
             sourceId: null,
           },
         ]
@@ -131,6 +175,17 @@ interface ChatSpec {
   minutesAgo: number;
   state: ChatState;
   parentThreadId?: string;
+  /**
+   * The chat's own line: what it asks, why it failed, the step it is on, or
+   * what it finished. Without one it gets its state's own line.
+   */
+  note?: string;
+  /** Measured steps for a Working chat. */
+  progress?: { done: number; total: number };
+}
+
+function chatNote(spec: ChatSpec): string {
+  return spec.note ?? INBOX_STATE[spec.state].reason;
 }
 
 function chat(projectId: string, spec: ChatSpec) {
@@ -150,7 +205,7 @@ function chat(projectId: string, spec: ChatSpec) {
     updatedAt: attentionAt,
     ...(spec.state === "quiet" || spec.state === "unread"
       ? {}
-      : { work: storyWork(spec.id, spec.state) }),
+      : { work: storyWork(spec) }),
     ...CHAT_STATE_OVERRIDES[spec.state](attentionAt),
   });
 }
@@ -209,6 +264,7 @@ const SHELL_PROJECT_SPECS: readonly ShellProjectSpec[] = [
         title: "Split the sidebar shell work",
         minutesAgo: 6,
         state: "quiet",
+        note: "Handed the work to 3 sub-chats",
       },
       {
         id: "thr_op_topics_rail",
@@ -223,6 +279,7 @@ const SHELL_PROJECT_SPECS: readonly ShellProjectSpec[] = [
         minutesAgo: 4,
         state: "failed-unread",
         parentThreadId: "thr_op_topics",
+        note: "Typecheck failed in SidebarFooterBar.tsx",
       },
       {
         id: "thr_op_topics_docs",
@@ -236,30 +293,36 @@ const SHELL_PROJECT_SPECS: readonly ShellProjectSpec[] = [
         title: "Fix the flaky sidebar benchmark",
         minutesAgo: 14,
         state: "failed-read",
+        note: "The benchmark timed out after 10 minutes on its second pass",
       },
       {
         id: "thr_op_permission",
         title: "Approve the prediction fork migration",
         minutesAgo: 3,
         state: "needs-you",
+        note: "Wants approval to run the migration on production",
       },
       {
         id: "thr_op_latency",
         title: "Profile composer typing latency",
         minutesAgo: 1,
         state: "running",
+        note: "Editing composer-input.tsx",
+        progress: { done: 4, total: 9 },
       },
       {
         id: "thr_op_receipt",
         title: "Review the web-only delivery receipt",
         minutesAgo: 22,
         state: "unread",
+        note: "The receipt matches the deployed build",
       },
       {
         id: "thr_op_storage",
         title: "Tidy release storage",
         minutesAgo: 180,
         state: "quiet",
+        note: "Freed 14 GB of old build folders",
       },
     ],
   },
@@ -310,12 +373,14 @@ const SHELL_PROJECT_SPECS: readonly ShellProjectSpec[] = [
         title: "Confirm the TestFlight group",
         minutesAgo: 8,
         state: "needs-you",
+        note: "Asks which TestFlight group gets build 412",
       },
       {
         id: "thr_atlas_onboarding",
         title: "Onboarding copy pass",
         minutesAgo: 600,
         state: "quiet",
+        note: "Rewrote the 6 onboarding screens",
       },
     ],
   },
@@ -351,12 +416,14 @@ const SHELL_PROJECT_SPECS: readonly ShellProjectSpec[] = [
         title: "Sync the suppression list",
         minutesAgo: 5,
         state: "running",
+        note: "Waiting for the mail provider to export 18,000 addresses",
       },
       {
         id: "thr_mailer_templates",
         title: "Template preview fixes",
         minutesAgo: 1_440,
         state: "quiet",
+        note: "Opened pull request 218",
       },
     ],
   },
@@ -373,6 +440,7 @@ const SHELL_PROJECT_SPECS: readonly ShellProjectSpec[] = [
         title: "Nightly crawl import",
         minutesAgo: 52,
         state: "failed-unread",
+        note: "Lost the connection to the crawl host",
       },
     ],
   },
@@ -392,6 +460,7 @@ const SHELL_PROJECT_SPECS: readonly ShellProjectSpec[] = [
         title: "VAT export check",
         minutesAgo: 2_880,
         state: "quiet",
+        note: "The export matches the ledger for all 3 months",
       },
       {
         id: "thr_ledger_receipts",
@@ -414,6 +483,7 @@ const SHELL_PROJECT_SPECS: readonly ShellProjectSpec[] = [
         title: "Token audit",
         minutesAgo: 5_760,
         state: "quiet",
+        note: "Found 12 colour tokens nothing uses",
       },
     ],
   },
@@ -433,12 +503,15 @@ const SHELL_PROJECT_SPECS: readonly ShellProjectSpec[] = [
         title: "Draft the weekly guides",
         minutesAgo: 3,
         state: "running",
+        note: "Drafting the third guide",
+        progress: { done: 2, total: 5 },
       },
       {
         id: "thr_games_outreach",
         title: "Pick outreach targets",
         minutesAgo: 12,
         state: "needs-you",
+        note: "Asks you to pick 10 of the 24 outreach targets before it drafts any email",
       },
     ],
   },
@@ -505,6 +578,7 @@ const SHELL_PROJECT_SPECS: readonly ShellProjectSpec[] = [
         title: "Storage guide refresh",
         minutesAgo: 95,
         state: "unread",
+        note: "Updated the guide and its 4 screenshots",
       },
     ],
   },
@@ -557,6 +631,7 @@ const PERSONAL_CHATS: readonly ChatSpec[] = [
     title: "Reading list",
     minutesAgo: 2_000,
     state: "quiet",
+    note: "Added 5 articles on local-first sync",
   },
 ];
 
@@ -607,33 +682,9 @@ export const SHELL_STORY_NAVIGATION: SidebarBootstrapResponse = {
   },
 };
 
-const INBOX_STATE: Record<
-  ChatState,
-  Pick<InboxEntry, "state" | "view"> & { reason: string }
-> = {
-  quiet: { state: "finished", view: "inbox", reason: "Finished the change" },
-  unread: { state: "finished", view: "inbox", reason: "Finished the change" },
-  running: { state: "working", view: "running", reason: "Running the checks" },
-  queued: { state: "waiting", view: "waiting", reason: "Waiting for its turn" },
-  "needs-you": {
-    state: "needs-you",
-    view: "inbox",
-    reason: "Asks which of two approaches to take",
-  },
-  "failed-read": {
-    state: "failed",
-    view: "inbox",
-    reason: "The last run stopped early",
-  },
-  "failed-unread": {
-    state: "failed",
-    view: "inbox",
-    reason: "The last run stopped early",
-  },
-};
-
 function storyInboxEntry(projectId: string, spec: ChatSpec): InboxEntry {
-  const { state, view, reason } = INBOX_STATE[spec.state];
+  const { state, view } = INBOX_STATE[spec.state];
+  const reason = chatNote(spec);
   const since = STORY_NOW - spec.minutesAgo * MINUTE_MS;
   const failed = state === "failed";
 
@@ -707,7 +758,10 @@ function storyInboxEntry(projectId: string, spec: ChatSpec): InboxEntry {
             retry: null,
             questionId: null,
           },
-    running: view === "running" ? { label: reason, progress: null } : null,
+    running:
+      view === "running"
+        ? { label: reason, progress: spec.progress ?? null }
+        : null,
     runs: null,
     incident: null,
     sortAt: since,

@@ -30,7 +30,8 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "./tooltip";
  */
 export type NavStripVariant = "inline" | "captioned";
 
-export type NavBadgeTone = "attention" | "failed";
+/** `neutral` is news; `attention` and `failed` are work for the person. */
+export type NavBadgeTone = "neutral" | "attention" | "failed";
 
 export interface NavBadge {
   /** Leave out for a dot. */
@@ -518,6 +519,7 @@ function BadgedGlyph({
 }
 
 const NAV_BADGE_TONE: Record<NavBadgeTone, string> = {
+  neutral: "bg-(--chrome-foreground) text-background",
   attention:
     "bg-attention text-[color-mix(in_oklch,var(--attention)_20%,var(--ink))] dark:text-[color-mix(in_oklch,var(--attention)_20%,var(--canvas))]",
   failed: "bg-destructive text-destructive-foreground",

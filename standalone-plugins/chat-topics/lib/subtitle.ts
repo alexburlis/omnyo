@@ -1,5 +1,5 @@
 const BOILERPLATE_SUBTITLE =
-  /^(?:working|open|waiting|blocked|needs you|ready to archive|work summary unavailable|turn finished(?:\s*[×x]\s*\d+)?|result|question|problem|nothing next|answer the pending question|work is blocked and needs attention|work needs recovery|work ownership could not be verified|the chat finished|the agent is idle|a question is open in this chat)[.!…]*$/iu;
+  /^(?:working|open|waiting|blocked|needs you|ready to archive|work summary unavailable|turn finished(?:\s*[×x]\s*\d+)?|result|question|problem|nothing next|answer the pending question|work is blocked and needs attention|work needs recovery|work ownership could not be verified|the chat finished|the agent is (?:idle|working)|finished, not assessed|a question is open in this chat)[.!…]*$/iu;
 
 const STATUS_PREFIX =
   /^(?:needs you|blocked|waiting|failed|open decision|question|result)\s*:\s*/iu;

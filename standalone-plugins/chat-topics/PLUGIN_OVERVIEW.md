@@ -13,7 +13,7 @@ change a title.
 Choose **Chats by state** in Settings → Interface → Sidebar. Each project then
 lists its chats in sections:
 
-- **Needs you** first: one card at a time, questions before failed chats
+- **Needs you** first, with the reason each chat waits; questions before failed chats
 - **Working**
 - **Pinned**
 - **Open**, with waiting chats and then finished ones at the end
@@ -38,8 +38,9 @@ to rename or ungroup it.
 Inbox cards show each chat's Question, Result, Returned, Problem, Runs or
 Chain. Waiting lists show what returns on its own.
 
-**Needs you** shows one chat at a time with the reason it waits. Choose **Reply**
-or **Retry**, or **Next** to see the following one. Working rows show the current step and todo progress. Hover a row
+**Needs you** lists every waiting chat with the reason it waits. Hover a row and
+choose **Answer**, **Reply** or **Retry**. With six or more, **Show more** opens
+the rest. Working rows show the current step and todo progress. Hover a row
 or tap its ring for details and actions. Click a card to open its chat.
 
 | Key          | Action                                                 |

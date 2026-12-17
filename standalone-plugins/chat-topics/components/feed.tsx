@@ -36,18 +36,19 @@ import type {
 import { useChatSelected } from "./chat-selection.tsx";
 import { AnswerCard, AnswerSent } from "./answer-card.tsx";
 import { Peek, PeekRing } from "./peek.tsx";
-import { AttentionDeck, DeckAction } from "./attention-deck.tsx";
+import { NeedsYouAction, NeedsYouFoot } from "./needs-you.tsx";
 import { rowLine, runningRows, upcomingLabel } from "../lib/feed.ts";
 import { useGlanceCards } from "../lib/glance.ts";
 import { peekModel, peekable, runningStep } from "../lib/peek.ts";
 import { openIntentFromClick } from "../lib/list-memory.ts";
-import { deckIndex, deckRootKey, nextDeckPlace, type DeckPlace } from "../lib/attention-deck.ts";
+import { foldNeedsYou, needsYouTone, rootRowKey, type NeedsYouTone } from "../lib/needs-you.ts";
 import {
   INBOX_GROUP_LABEL,
   inboxGroupOf,
   inboxGroups,
   type InboxGroupKey,
 } from "../lib/inbox-groups.ts";
+import { cleanNeedsYouSubtitle } from "../lib/subtitle.ts";
 import { answerModel, resolveAnswer, type AnswerModel } from "../lib/questions.ts";
 import { useQuestions } from "../lib/use-questions.ts";
 import { transitionPeek, type AnswerFlights } from "../lib/ui-machines.ts";
@@ -56,6 +57,8 @@ import { useThreadPrefetchHandlers } from "../lib/thread-prefetch.ts";
 import {
   setRunningExpanded,
   setRunningShowAll,
+  toggleNeedsYouShowAll,
+  useNeedsYouShowAll,
   useRunningExpanded,
   useRunningRowsLimit,
 } from "../lib/feed-store.ts";
@@ -123,6 +126,7 @@ import {
   inboxSection,
   readyToArchive,
   rowMark,
+  type RowMark,
   shelvedOnly,
   runningProgress,
   type RunningProgress,
@@ -184,6 +188,8 @@ import { useScrolledPast } from "../lib/scrolled-past.ts";
 import { useSubchatExpansion } from "../lib/subchat-expansion.ts";
 
 const COMPOSER_WAIT_MS = 3000;
+
+const NEEDS_LIST = "inbox";
 
 const MOVE_TOAST_ID = "chat-topics-inbox-move";
 
@@ -309,6 +315,7 @@ interface FeedContext {
   answerOf: (item: Item) => AnswerModel | null;
   answerFlights: AnswerFlights;
   answer: (item: Item, value: string | null, text: string) => void;
+  answerHere: (item: Item) => void;
   peekEnter: (item: Item, anchor: HTMLElement, pointerType: string) => void;
   peekLeave: () => void;
   peekShow: (item: Item, anchor: HTMLElement) => void;
@@ -353,6 +360,24 @@ function itemGroup(item: Item): InboxSectionKey | "on-you" {
   if (section === "waiting" && item.entry.waiting?.group === "on-you") return "on-you";
 
   return section;
+}
+
+function needsYou(item: Item): boolean {
+  return !item.nested && inboxGroupOf(feedItemSection(item)) === "need";
+}
+
+function needsYouLine(item: Item): string | null {
+  const { entry } = item;
+
+  return feedItemSection(item) === "failed"
+    ? (entry.card?.failure?.reason ?? entry.reason.text)
+    : needsYouSubtitle(entry);
+}
+
+function trailingMark(item: Item, dot: DotKind): RowMark | null {
+  const mark = rowMark(dot, item.entry);
+
+  return needsYou(item) && mark !== "failed" ? null : mark;
 }
 
 function plural(count: number, word: string): string {
@@ -526,6 +551,36 @@ function retryRowButton(
   );
 }
 
+function needsYouRowButton(
+  item: Item,
+  title: string,
+  unfolded: boolean,
+  context: FeedContext,
+): ReactNode {
+  if (feedItemSection(item) === "failed") {
+    const targetThreadId = item.entry.card?.failure?.threadId ?? itemThreadId(item);
+
+    return (
+      <NeedsYouAction
+        kind="retry"
+        title={title}
+        disabled={context.pending.has(item.entry.threadId) || context.pending.has(targetThreadId)}
+        onAct={() => context.retry(item, targetThreadId)}
+      />
+    );
+  }
+
+  return !unfolded && context.answerOf(item)?.kind === "quick" ? (
+    <NeedsYouAction kind="answer" title={title} onAct={() => context.answerHere(item)} />
+  ) : (
+    <NeedsYouAction
+      kind="reply"
+      title={title}
+      onAct={() => context.command("reply", item, false)}
+    />
+  );
+}
+
 function peekRowButton(item: Item, title: string, context: FeedContext): ReactNode {
   if (!context.touch || item.nested || !peekable(item.entry, item.section)) return null;
 
@@ -557,9 +612,11 @@ function RowMenu({
   onOpenChange,
   onRename,
   extra = [],
+  lead = null,
   meta = null,
   action = null,
 }: Omit<ThreadMenuProps, "children"> & {
+  lead?: ReactNode;
   meta?: ReactNode;
   action?: ReactNode;
 }) {
@@ -573,6 +630,7 @@ function RowMenu({
 
   return (
     <RowRail
+      lead={lead}
       meta={meta}
       action={action}
       kids={
@@ -991,7 +1049,8 @@ function CardOverlay({
 }
 
 function InboxReason({ entry, context }: { entry: InboxEntry; context: FeedContext }) {
-  if (!finishedNotReady(entry)) return null;
+  if (!finishedNotReady(entry) || cleanNeedsYouSubtitle(entry.reason.text, entry.title) === null)
+    return null;
 
   return (
     <p className="ctf-row-detail" data-inbox-reason={entry.state}>
@@ -1060,9 +1119,10 @@ function FeedCard({ item, context }: { item: Item; context: FeedContext }) {
 
   const openInPane = !active && context.openThreadIds.has(threadId);
 
+  const waitsOnYou = needsYou(item);
   const inNeedSection = inboxSection(entry) === "need";
-  const needSubtitle = inNeedSection ? needsYouSubtitle(entry) : null;
-  const summary = inNeedSection ? needSubtitle : cardSummary(card, context.now);
+  const line = waitsOnYou ? needsYouLine(item) : needsYouSubtitle(entry);
+  const summary = inNeedSection ? line : cardSummary(card, context.now);
   const menuItems = inboxMenuItems(item, card, context);
   const wait = item.section === "waiting" ? waitingLook(entry, context.now) : null;
   const answer = inNeedSection && card.kind === "question" ? context.answerOf(item) : null;
@@ -1071,6 +1131,10 @@ function FeedCard({ item, context }: { item: Item; context: FeedContext }) {
 
   const answerFlight =
     answer?.kind === "quick" ? (context.answerFlights.get(answer.question.id) ?? null) : null;
+
+  const unfolded =
+    answer?.kind === "quick" &&
+    (focused || answerFlight?.kind === "sending" || answerFlight?.kind === "failed");
 
   return (
     <ThreadMenu
@@ -1085,6 +1149,7 @@ function FeedCard({ item, context }: { item: Item; context: FeedContext }) {
         className="ctf-row ctf-card"
         data-feed-row={threadId}
         data-inbox-card={threadId}
+        data-needs-you={waitsOnYou ? "" : undefined}
         data-chat-motion-key={item.key}
         data-kind={card.kind}
         data-state={STATE_DOT[entry.state]}
@@ -1138,7 +1203,7 @@ function FeedCard({ item, context }: { item: Item; context: FeedContext }) {
               <RenameAlert edit={titleEdit} />
               {thread === undefined || titleEdit.isEditing ? null : (
                 <RowTrailing
-                  mark={rowMark(STATE_DOT[entry.state], entry)}
+                  mark={trailingMark(item, STATE_DOT[entry.state])}
                   at={itemActivityAt(item, context.byId, context.tree)}
                 />
               )}
@@ -1151,18 +1216,21 @@ function FeedCard({ item, context }: { item: Item; context: FeedContext }) {
               onOpenChange={setMenuOpen}
               onRename={rename}
               extra={menuItems}
+              lead={waitsOnYou ? needsYouRowButton(item, entry.title, unfolded, context) : null}
               action={
-                entry.state === "failed" ||
-                entry.reason.kind === "failure" ||
-                card.kind === "problem"
-                  ? retryRowButton(item, card.failure?.threadId ?? threadId, entry.title, context)
-                  : peekRowButton(item, entry.title, context)
+                waitsOnYou
+                  ? null
+                  : entry.state === "failed" ||
+                      entry.reason.kind === "failure" ||
+                      card.kind === "problem"
+                    ? retryRowButton(item, card.failure?.threadId ?? threadId, entry.title, context)
+                    : peekRowButton(item, entry.title, context)
               }
             />
           </div>
           {answerSent ? (
             <AnswerSent />
-          ) : answer !== null ? (
+          ) : answer !== null && (unfolded || !waitsOnYou) ? (
             <AnswerCard
               key={answer.kind === "quick" ? answer.question.id : "open"}
               model={answer}
@@ -1171,9 +1239,9 @@ function FeedCard({ item, context }: { item: Item; context: FeedContext }) {
               onAnswer={(value, text) => context.answer(item, value, text)}
               onOpen={() => context.open(item, false)}
             />
-          ) : needSubtitle !== null ? (
+          ) : line !== null ? (
             <p className="ctf-row-detail ctf-card-summary" data-inbox-summary="">
-              {needSubtitle}
+              {line}
             </p>
           ) : null}
           <InboxReason entry={entry} context={context} />
@@ -1324,6 +1392,7 @@ function FeedRow({
   const rename = context.touch ? undefined : titleEdit.start;
   const shelfRoot = !item.nested && item.section === "shelf" && context.shelfRoots.has(threadId);
   const menuItems = reportEventMenuItems(item, context);
+  const waitsOnYou = needsYou(item);
 
   const active =
     context.focusedThreadId !== null
@@ -1345,6 +1414,7 @@ function FeedRow({
         className="ctf-row"
         data-feed-row={threadId}
         data-inbox-row={item.section}
+        data-needs-you={waitsOnYou ? "" : undefined}
         data-state={dot}
         data-chat-motion-key={item.key}
         data-cursor={context.cursorKey === item.key}
@@ -1399,7 +1469,7 @@ function FeedRow({
               <RenameAlert edit={titleEdit} />
               {thread === undefined || titleEdit.isEditing ? null : (
                 <RowTrailing
-                  mark={rowMark(dot, entry)}
+                  mark={trailingMark(item, dot)}
                   at={itemActivityAt(item, context.byId, context.tree)}
                 />
               )}
@@ -1414,12 +1484,20 @@ function FeedRow({
               onRename={rename}
               extra={menuItems}
               meta={item.family === null ? newReplies(entry) : null}
+              lead={waitsOnYou ? needsYouRowButton(item, title, false, context) : null}
               action={
-                entry.state === "failed" ||
-                entry.reason.kind === "failure" ||
-                (node !== undefined && rootAttention(node).state === "failed")
-                  ? retryRowButton(item, entry.card?.failure?.threadId ?? threadId, title, context)
-                  : peekRowButton(item, title, context)
+                waitsOnYou
+                  ? null
+                  : entry.state === "failed" ||
+                      entry.reason.kind === "failure" ||
+                      (node !== undefined && rootAttention(node).state === "failed")
+                    ? retryRowButton(
+                        item,
+                        entry.card?.failure?.threadId ?? threadId,
+                        title,
+                        context,
+                      )
+                    : peekRowButton(item, title, context)
               }
             />
           </div>
@@ -1492,17 +1570,19 @@ function FeedMember({ item, context }: { item: Item; context: FeedContext }) {
               : VIEW_LABEL[item.section === "shelf" ? "resting" : item.section]
       }
       detail={
-        presented || item.section === "shelf"
-          ? null
-          : item.section === "running"
-            ? context.stepOf(item.entry)
-            : item.section === "waiting"
-              ? item.entry.waiting === null
-                ? null
-                : waitingCondition(item.entry.waiting)
-              : finishedNotReady(item.entry)
-                ? (item.entry.running?.label ?? null)
-                : null
+        needsYou(item)
+          ? needsYouLine(item)
+          : presented || item.section === "shelf"
+            ? null
+            : item.section === "running"
+              ? context.stepOf(item.entry)
+              : item.section === "waiting"
+                ? item.entry.waiting === null
+                  ? null
+                  : waitingCondition(item.entry.waiting)
+                : finishedNotReady(item.entry)
+                  ? cleanNeedsYouSubtitle(item.entry.running?.label, item.entry.title)
+                  : null
       }
       action={
         waitId === null ? null : (
@@ -1598,7 +1678,7 @@ function waitingOrder(
 interface GroupHeadingProps {
   groupKey: InboxGroupKey;
   count: number;
-  position: string | null;
+  tone?: NeedsYouTone | null;
   open: boolean;
   drag: ReturnType<ReturnType<typeof useSectionDrag<InboxGroupKey>>["heading"]>;
   actions?: ReactNode;
@@ -1608,7 +1688,7 @@ interface GroupHeadingProps {
 function GroupHeading({
   groupKey,
   count,
-  position,
+  tone = null,
   open,
   drag,
   actions = null,
@@ -1628,12 +1708,14 @@ function GroupHeading({
         className="ctf-shelf-toggle"
         data-feed-running={groupKey === "run" ? "" : undefined}
         aria-expanded={open}
-        aria-label={`${label}, ${plural(count, "chat")}${position === null ? "" : `, showing ${position}`}`}
+        aria-label={`${label}, ${plural(count, "chat")}`}
         onClick={() => onToggle(groupKey)}
       >
         <span className="ctf-heading-label">{label}</span>
         <Icon name="ChevronRight" aria-hidden className="ctf-shelf-chevron" />
-        <span className="ctf-heading-count">{position ?? count}</span>
+        <span className="ctf-heading-count" data-tone={tone ?? undefined}>
+          {count}
+        </span>
       </button>
       {actions}
     </h3>
@@ -1741,7 +1823,7 @@ export function InboxFeed({
   const showEmpty = sections.showEmpty;
   const groupDrag = useSectionDrag<InboxGroupKey>(!touch, moveInboxGroup);
   const [arriving, setArriving] = useState<InboxGroupKey | InboxSectionKey | null>(null);
-  const [deckPlace, setDeckPlace] = useState<DeckPlace | null>(null);
+  const showAllNeeds = useNeedsYouShowAll(NEEDS_LIST);
 
   const glance = useGlanceCards();
   const questions = useQuestions(threads);
@@ -2054,19 +2136,16 @@ export function InboxFeed({
     [items],
   );
 
-  const needKeys = useMemo(() => needItems.map((item) => item.key), [needItems]);
-  const cursorRoot = deckRootKey(items, cursorKey);
-  const [deckCursor, setDeckCursor] = useState<string | null>(null);
+  const openRoots = [
+    rootRowKey(items, cursorKey),
+    rootRowKey(
+      items,
+      items.find((item) => itemThreadId(item) === activeThreadId && item.section !== "shelf")
+        ?.key ?? null,
+    ),
+  ];
 
-  if (cursorRoot !== deckCursor) {
-    setDeckCursor(cursorRoot);
-    const index = cursorRoot === null ? -1 : needKeys.indexOf(cursorRoot);
-
-    if (cursorRoot !== null && index >= 0) setDeckPlace({ key: cursorRoot, index });
-  }
-
-  const deckAt = deckIndex(needKeys, deckPlace);
-  const deckItem = needItems[deckAt];
+  const needs = foldNeedsYou(needItems, showAllNeeds, (item) => openRoots.includes(item.key));
   const itemsRef = useRef(items);
   const cursorRef = useRef(cursor);
 
@@ -2268,9 +2347,11 @@ export function InboxFeed({
 
     if (activeThreadId === null && cursorRef.current?.threadId !== currentId) return true;
 
+    const waitingAt = needItems.findIndex((candidate) => candidate.key === item.key);
+
     const nextWaiting =
-      deckItem?.key === item.key && needItems.length > 1
-        ? needItems[(deckAt + 1) % needItems.length]
+      waitingAt >= 0 && needItems.length > 1
+        ? needItems[(waitingAt + 1) % needItems.length]
         : undefined;
 
     if (nextWaiting !== undefined) {
@@ -2719,6 +2800,18 @@ export function InboxFeed({
       return true;
     }
 
+    if (
+      current !== null &&
+      needsYou(current) &&
+      itemThreadId(current) !== activeThreadId &&
+      answerOf(current)?.kind === "quick"
+    ) {
+      setCursor(null);
+      scheduleFocus(current.key);
+
+      return true;
+    }
+
     const runningShown =
       sectionOrder.includes("run") &&
       (showEmpty || rootItems.some((item) => item.section === "running"));
@@ -2823,6 +2916,19 @@ export function InboxFeed({
     return true;
   };
 
+  const answerHere = (item: Item) => {
+    setCursor({ section: item.section, threadId: itemThreadId(item) });
+    setOverlay(null);
+    cancelAnimationFrame(focusFrame.current);
+    focusFrame.current = requestAnimationFrame(() => {
+      focusFrame.current = 0;
+      elementOf(item.key)
+        ?.closest("[data-inbox-card]")
+        ?.querySelector<HTMLElement>("[data-answer-card] :is(button, input):enabled")
+        ?.focus();
+    });
+  };
+
   const peekItem =
     peek.kind === "closed" || peek.kind === "pending"
       ? null
@@ -2891,6 +2997,7 @@ export function InboxFeed({
     answerOf,
     answerFlights: questions.flights,
     answer: (item, value, text) => void answerItem(item, value, text),
+    answerHere,
     peekEnter,
     peekLeave,
     peekShow,
@@ -3009,66 +3116,21 @@ export function InboxFeed({
   const members = (list: readonly Item[]) =>
     list.map((item) => <FeedMember key={item.key} item={item} context={context} />);
 
-  const showNextWaiting = () => {
-    const next = nextDeckPlace(needKeys, deckAt);
-    const item = next === null ? undefined : needItems[next.index];
-
-    if (next === null || item === undefined) return;
-    setDeckPlace(next);
-    setCursor({ section: item.section, threadId: itemThreadId(item) });
-    setOverlay(null);
-  };
-
-  const deck = (): ReactNode => {
-    if (deckItem === undefined) return null;
-    const { entry } = deckItem;
-    const threadId = itemThreadId(deckItem);
-    const failed = feedItemSection(deckItem) === "failed";
-    const title = deckItem.family?.thread.displayTitle ?? entry.title;
-    const retryId = entry.card?.failure?.threadId ?? threadId;
-    const answering = !failed && answerOf(deckItem) !== null;
-
-    const threadsOf = (list: readonly Item[]) =>
-      list.map((item) => ({ threadId: itemThreadId(item), projectId: item.entry.projectId }));
-
-    return (
-      <AttentionDeck
-        projectId={entry.projectId}
-        projectName={projectNames.get(entry.projectId) ?? null}
-        failed={failed}
-        at={itemActivityAt(deckItem, byId, tree)}
-        before={threadsOf(needItems.slice(0, deckAt))}
-        after={threadsOf(needItems.slice(deckAt + 1))}
-        reason={failed ? (entry.card?.failure?.reason ?? entry.reason.text) : null}
-        action={
-          failed ? (
-            <DeckAction
-              label="Retry"
-              icon="RotateCcw"
-              primary
-              description={`Retry ${title}`}
-              disabled={pending.has(entry.threadId) || pending.has(retryId)}
-              onClick={() => void retry(deckItem, retryId)}
-            />
-          ) : (
-            <DeckAction
-              label="Reply"
-              icon="MessageSquare"
-              primary={!answering}
-              description={`Reply to ${title}`}
-              onClick={() => command("reply", deckItem, false)}
-            />
-          )
-        }
-        onOpen={(event) =>
-          openRowFromClick(event, (_split, openIntent) => context.open(deckItem, openIntent))
-        }
-        onNext={showNextWaiting}
-      >
-        <FeedMember key={deckItem.key} item={deckItem} context={context} />
-      </AttentionDeck>
-    );
-  };
+  const needsList = (failedCount: number): ReactNode => (
+    <div className="ctf-section" data-open data-arrive={arrive("need")}>
+      {members(needs.shown)}
+      <NeedsYouFoot
+        toggle={needs.toggle}
+        hidden={needs.hidden.map((item) => ({
+          threadId: itemThreadId(item),
+          projectId: item.entry.projectId,
+        }))}
+        failed={failedCount}
+        onToggle={() => toggleNeedsYouShowAll(NEEDS_LIST)}
+        onRetryAll={() => void retryAll()}
+      />
+    </div>
+  );
 
   const readyActions =
     activeOverlay?.kind === "bulk" ? (
@@ -3193,15 +3255,11 @@ export function InboxFeed({
         <GroupHeading
           groupKey={key}
           count={count}
-          position={
-            key === "need" && open && needItems.length > 1
-              ? `${deckAt + 1} of ${needItems.length}`
-              : null
-          }
+          tone={key === "need" ? needsYouTone(count, failedCount) : null}
           open={open}
           drag={groupDrag.heading(key, INBOX_GROUP_LABEL[key])}
           actions={
-            failedCount < 2 ? null : (
+            open || failedCount < 2 ? null : (
               <button
                 type="button"
                 className="ctf-row-act ctf-heading-action"
@@ -3216,7 +3274,7 @@ export function InboxFeed({
         {!open ? null : count === 0 ? (
           <p className="ctf-section-empty">{EMPTY_GROUP[key]}</p>
         ) : key === "need" ? (
-          deck()
+          needsList(failedCount)
         ) : (
           filled.map((section, index) => memberSection(section, index === 0))
         )}
