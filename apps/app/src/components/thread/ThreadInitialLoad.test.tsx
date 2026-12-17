@@ -220,10 +220,11 @@ describe("ThreadInitialLoad", () => {
     );
   });
 
-  it("shows a loaded editor alongside an already revealed chat without waiting for another frame", () => {
+  it("commits the answer before a warm editor without waiting for another frame", async () => {
     const preload = vi.fn();
     render(
       <ThreadInitialLoad threadId="thr_warm" initiallyReady fallback={null}>
+        <Conversation pending={false} />
         <AfterThreadReadPaint
           readyOnMount
           preload={preload}
@@ -233,6 +234,13 @@ describe("ThreadInitialLoad", () => {
         </AfterThreadReadPaint>
       </ThreadInitialLoad>,
     );
+    expect(
+      getComputedStyle(screen.getByText("Conversation and notices")).visibility,
+    ).toBe("visible");
+    expect(screen.queryByText("Mounted editor")).toBeNull();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
     expect(screen.queryByText("Mounted editor")).toBeTruthy();
     expect(preload).not.toHaveBeenCalled();
   });

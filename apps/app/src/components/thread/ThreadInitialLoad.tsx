@@ -106,7 +106,7 @@ export function useThreadInitialLoadRevealed() {
   );
 }
 
-/** Only a warm editor and an already revealed chat can share the first commit. */
+/** Commit the conversation first. A warm editor can follow in the next task. */
 export function AfterThreadReadPaint({
   children,
   fallback,
@@ -119,9 +119,21 @@ export function AfterThreadReadPaint({
   readyOnMount?: boolean;
 }) {
   const revealed = useThreadInitialLoadRevealed();
-  const [mounted, setMounted] = useState(revealed && readyOnMount);
+
+  const [phase, setPhase] = useState<"warm" | "cold" | "mounted">(
+    revealed && readyOnMount ? "warm" : "cold",
+  );
+
   useEffect(() => {
-    if (!revealed || mounted) return;
+    if (!revealed || phase === "mounted") return;
+
+    const mount = () => setPhase("mounted");
+
+    if (phase === "warm") {
+      const task = window.setTimeout(mount, 0);
+
+      return () => window.clearTimeout(task);
+    }
 
     preload();
 
@@ -129,22 +141,22 @@ export function AfterThreadReadPaint({
 
     const frame = requestAnimationFrame(() => {
       window.clearTimeout(task);
-      task = window.setTimeout(() => setMounted(true), 0);
+      task = window.setTimeout(mount, 0);
     });
 
     task = window.setTimeout(() => {
       if (document.visibilityState !== "visible") return;
       cancelAnimationFrame(frame);
-      setMounted(true);
+      mount();
     }, 50);
 
     return () => {
       cancelAnimationFrame(frame);
       window.clearTimeout(task);
     };
-  }, [mounted, preload, revealed]);
+  }, [phase, preload, revealed]);
 
-  return mounted ? children : fallback;
+  return phase === "mounted" ? children : fallback;
 }
 
 export function useThreadInitialLoadPending(
