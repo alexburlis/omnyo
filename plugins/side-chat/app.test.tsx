@@ -182,14 +182,21 @@ describe("reply-in-side-chat message action", () => {
       };
 
       const first = app.messageActions[0]!.run(context);
-      const second = app.messageActions[0]!.run(context);
+      const reopened = vi.fn(() => true);
+
+      const second = app.messageActions[0]!.run({
+        ...context,
+        openPanel: reopened,
+      });
+
       expect(fetchMock).toHaveBeenCalledTimes(1);
 
       resolveRpc(undefined);
       await Promise.all([first, second]);
 
       expect(fetchMock).toHaveBeenCalledTimes(1);
-      expect(openPanel).toHaveBeenCalledTimes(1);
+      expect(openPanel).not.toHaveBeenCalled();
+      expect(reopened).toHaveBeenCalledTimes(1);
 
       await app.messageActions[0]!.run(context);
       expect(fetchMock).toHaveBeenCalledTimes(2);

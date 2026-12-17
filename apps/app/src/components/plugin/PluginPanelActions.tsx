@@ -1,3 +1,8 @@
+import {
+  SIDE_CHAT_PLUGIN_ID,
+  SIDE_CHAT_PLUGIN_PANEL_ACTION_ID,
+  type RunSideChat,
+} from "@/lib/side-chat-plugin";
 import { useEffect, useMemo, type ReactNode } from "react";
 import type { PluginPanelActionOpenOptions } from "@omnyo/plugin-sdk";
 import { EmptyStatePanel } from "@omnyo/shared-ui/empty-state";
@@ -76,12 +81,14 @@ export function createPanelActionOpenPanel({
 }
 
 interface RunPluginPanelActionArgs {
+  runSideChat?: RunSideChat;
   action: PluginThreadPanelActionSlot;
   openPluginPanel: OpenPluginPanelHandler;
   threadId: string;
 }
 
 function runPluginPanelAction({
+  runSideChat,
   action,
   openPluginPanel,
   threadId,
@@ -101,6 +108,23 @@ function runPluginPanelAction({
   try {
     if (action.run === undefined) {
       openPanel();
+
+      return;
+    }
+
+    const run = action.run;
+
+    if (
+      action.pluginId === SIDE_CHAT_PLUGIN_ID &&
+      action.id === SIDE_CHAT_PLUGIN_PANEL_ACTION_ID &&
+      runSideChat
+    ) {
+      void runSideChat("new", (isCurrent) =>
+        run({
+          threadId,
+          openPanel: (options) => isCurrent() && openPanel(options),
+        }),
+      ).catch(warn);
 
       return;
     }
@@ -152,10 +176,12 @@ function runPluginNewThreadPanelAction({
 }
 
 export function usePluginPanelActions({
+  runSideChat,
   openPluginPanel,
   threadId,
 }: {
   openPluginPanel: OpenPluginPanelHandler;
+  runSideChat?: RunSideChat;
   threadId: string | null | undefined;
 }): readonly PluginPanelActionEntry[] {
   const { threadPanelActions } = usePluginSlots();
@@ -171,9 +197,14 @@ export function usePluginPanelActions({
       icon: action.icon ?? null,
       title: action.title,
       onSelect: () =>
-        runPluginPanelAction({ action, openPluginPanel, threadId }),
+        runPluginPanelAction({
+          action,
+          runSideChat,
+          openPluginPanel,
+          threadId,
+        }),
     }));
-  }, [openPluginPanel, threadId, threadPanelActions]);
+  }, [runSideChat, openPluginPanel, threadId, threadPanelActions]);
 }
 
 export function usePluginNewThreadPanelActions({

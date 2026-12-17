@@ -16,11 +16,7 @@ import { useSidebarScope } from "@/components/sidebar/sidebarScope";
 import { PluginSlotMount } from "@/components/plugin/PluginSlotMount";
 import type { PluginNavPanelSlot } from "@/lib/plugin-slots";
 import { ThreadActionSurfaceVisibility } from "@/lib/thread-actions/thread-action-registry";
-import {
-  useCloseMobileSidebar,
-  useIsMobileSidebarClosing,
-  useIsSidebarCompactViewport,
-} from "@/components/ui/sidebar.js";
+import { useCloseMobileSidebar } from "@/components/ui/sidebar.js";
 
 export type AppLayoutSidebarMode = "app" | "settings" | "plugins";
 
@@ -109,43 +105,19 @@ export function AppLayoutSidebar({
   isResizing,
   settingsToggleRoutePath,
 }: AppLayoutSidebarProps) {
-  const isCompactViewport = useIsSidebarCompactViewport();
-  const isMobileSidebarClosing = useIsMobileSidebarClosing();
-  const holdCurrentMode = isCompactViewport && isMobileSidebarClosing;
   const sidebarScope = useSidebarScope();
 
   const scopeKey =
     sidebarScope.kind === "inbox" ? "inbox" : sidebarScope.projectId;
 
-  const [lastVisible, setLastVisible] = useState<{
-    mode: AppLayoutSidebarMode;
-    pluginSidebar: ActivePluginPageSidebar | null;
-  }>({ mode, pluginSidebar });
-
-  if (
-    !holdCurrentMode &&
-    (lastVisible.mode !== mode ||
-      lastVisible.pluginSidebar?.panel !== pluginSidebar?.panel ||
-      lastVisible.pluginSidebar?.subPath !== pluginSidebar?.subPath)
-  ) {
-    setLastVisible({ mode, pluginSidebar });
-  }
-
-  const renderedMode = holdCurrentMode ? lastVisible.mode : mode;
-
-  const renderedPluginSidebar = holdCurrentMode
-    ? lastVisible.pluginSidebar
-    : pluginSidebar;
-
   const showingPluginSidebar =
-    renderedMode === "app" &&
-    renderedPluginSidebar?.panel.experimental_sidebar !== undefined;
+    mode === "app" && pluginSidebar?.panel.experimental_sidebar !== undefined;
 
   const activeCacheKey =
-    renderedMode !== "app"
+    mode !== "app"
       ? null
-      : showingPluginSidebar && renderedPluginSidebar
-        ? `${scopeKey}:${pluginSidebarAppKey(renderedPluginSidebar.panel)}`
+      : showingPluginSidebar && pluginSidebar
+        ? `${scopeKey}:${pluginSidebarAppKey(pluginSidebar.panel)}`
         : `${scopeKey}:agents`;
 
   const [listCache, setListCache] = useState<ListCacheState>({
@@ -159,10 +131,9 @@ export function AppLayoutSidebar({
 
     const pluginChanged =
       showingPluginSidebar &&
-      renderedPluginSidebar !== null &&
-      (existingPlugin?.pluginSidebar.panel !== renderedPluginSidebar.panel ||
-        existingPlugin?.pluginSidebar.subPath !==
-          renderedPluginSidebar.subPath);
+      pluginSidebar !== null &&
+      (existingPlugin?.pluginSidebar.panel !== pluginSidebar.panel ||
+        existingPlugin?.pluginSidebar.subPath !== pluginSidebar.subPath);
 
     if (orderChanged || pluginChanged) {
       const nextOrder = touchListMemoryOrder(
@@ -178,10 +149,10 @@ export function AppLayoutSidebar({
         if (retained.has(key)) nextEntries[key] = entry;
       }
 
-      if (showingPluginSidebar && renderedPluginSidebar !== null) {
+      if (showingPluginSidebar && pluginSidebar !== null) {
         nextEntries[activeCacheKey] = {
           key: activeCacheKey,
-          pluginSidebar: renderedPluginSidebar,
+          pluginSidebar: pluginSidebar,
         };
       }
 
@@ -197,7 +168,7 @@ export function AppLayoutSidebar({
         onResizeMouseDown={onResizeMouseDown}
         onResetSidebarWidth={onResetSidebarWidth}
         isResizing={isResizing}
-        isBodyHidden={renderedMode !== "app" || showingPluginSidebar}
+        isBodyHidden={mode !== "app" || showingPluginSidebar}
         renderRail={(customize) => (
           <AppNavRail
             isAppMode={mode === "app"}
@@ -213,16 +184,16 @@ export function AppLayoutSidebar({
           />
         }
         alternateBody={
-          renderedMode === "settings" ? (
+          mode === "settings" ? (
             <SettingsSidebar
               onResizeMouseDown={onResizeMouseDown}
               onResetSidebarWidth={onResetSidebarWidth}
               isResizing={isResizing}
             />
-          ) : renderedMode === "plugins" ? (
+          ) : mode === "plugins" ? (
             <ResourceSidebar
-              key={renderedMode}
-              workspace={renderedMode}
+              key={mode}
+              workspace={mode}
               onResizeMouseDown={onResizeMouseDown}
               onResetSidebarWidth={onResetSidebarWidth}
               isResizing={isResizing}

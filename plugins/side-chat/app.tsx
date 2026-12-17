@@ -120,7 +120,10 @@ interface OpenSideChatArgs {
   }): boolean;
 }
 
-const inFlightOpens = new Map<string, Promise<void>>();
+const inFlightOpens = new Map<
+  string,
+  { target: Pick<OpenSideChatArgs, "openPanel">; run: Promise<void> }
+>();
 
 function openKey({
   sourceThreadId,
@@ -138,11 +141,19 @@ function openSideChat(args: OpenSideChatArgs): Promise<void> {
   const pending = inFlightOpens.get(key);
 
   if (pending !== undefined) {
-    return pending;
+    pending.target.openPanel = args.openPanel;
+
+    return pending.run;
   }
 
-  const run = createAndOpenSideChat(args);
-  inFlightOpens.set(key, run);
+  const target = { openPanel: args.openPanel };
+
+  const run = createAndOpenSideChat({
+    ...args,
+    openPanel: (options) => target.openPanel(options),
+  });
+
+  inFlightOpens.set(key, { target, run });
   run.then(
     () => inFlightOpens.delete(key),
     () => inFlightOpens.delete(key),

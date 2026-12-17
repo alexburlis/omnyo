@@ -1,3 +1,4 @@
+import { SIDE_CHAT_PLUGIN_ID, type RunSideChat } from "./side-chat-plugin";
 import type {
   PluginComposerApi,
   PluginMessageActionContext,
@@ -14,7 +15,9 @@ interface RunPluginMessageActionArgs {
   threadId: string;
   message: ThreadChatMessageReference;
   selectedText?: string;
-  openThreadPanel: MarkdownMessageDirectiveOpenThreadPanel | undefined;
+  openThreadPanel:
+    | (MarkdownMessageDirectiveOpenThreadPanel & { runSideChat?: RunSideChat })
+    | undefined;
   composerHost: PluginComposerHost | null;
 }
 
@@ -69,12 +72,32 @@ export function runPluginMessageAction({
     );
   };
 
+  if (
+    slot.pluginId === SIDE_CHAT_PLUGIN_ID &&
+    slot.id === "reply-in-side-chat" &&
+    openThreadPanel?.runSideChat
+  ) {
+    const key = JSON.stringify([
+      message.sourceSeqEnd,
+      selectedText ?? message.text,
+    ]);
+
+    void openThreadPanel
+      .runSideChat(key, (isCurrent) =>
+        slot.run({
+          ...context,
+          openPanel: (options) => isCurrent() && context.openPanel(options),
+        }),
+      )
+      .catch(warn);
+
+    return;
+  }
+
   try {
     const result = slot.run(context);
 
-    if (result instanceof Promise) {
-      result.catch(warn);
-    }
+    if (result instanceof Promise) result.catch(warn);
   } catch (error) {
     warn(error);
   }

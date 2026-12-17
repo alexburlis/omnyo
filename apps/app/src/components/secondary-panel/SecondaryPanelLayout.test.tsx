@@ -17,8 +17,6 @@ import {
   type SecondaryPanelRenderArgs,
 } from "./SecondaryPanelLayout";
 
-type DrawerShellCallback = (open: boolean) => void;
-
 const jotaiState = vi.hoisted(() => ({
   persistedWidthPercent: 40,
 }));
@@ -26,10 +24,6 @@ const jotaiState = vi.hoisted(() => ({
 const panelGroupState = vi.hoisted(() => ({
   getLayout: vi.fn(() => [60, 40]),
   setLayout: vi.fn(),
-}));
-
-const drawerShellState = vi.hoisted(() => ({
-  onContentAnimationEnd: undefined as DrawerShellCallback | undefined,
 }));
 
 vi.mock("@/lib/browser-view-bounds-sync", () => ({
@@ -99,15 +93,11 @@ vi.mock("./CompactSecondaryPanelShelf", async () => {
 
   const CompactSecondaryPanelShelf = ({
     children,
-    onContentAnimationEnd,
     open,
   }: {
     children?: ReactNode;
-    onContentAnimationEnd?: DrawerShellCallback;
     open: boolean;
   }) => {
-    drawerShellState.onContentAnimationEnd = onContentAnimationEnd;
-
     return React.createElement(
       "div",
       {
@@ -283,25 +273,6 @@ function installAnimationFrameQueue(order?: string[]): QueuedAnimationFrames {
   };
 }
 
-function realizeDrawerPanel(frames: QueuedAnimationFrames) {
-  act(() => {
-    frames.flushAll();
-    frames.flushAll();
-  });
-}
-
-function scheduleCompactDrawerSettleFrame(open = true) {
-  const callback = drawerShellState.onContentAnimationEnd;
-
-  if (callback === undefined) {
-    throw new Error("Drawer shell did not receive its animation callback");
-  }
-
-  act(() => {
-    callback(open);
-  });
-}
-
 function expectNativeBrowserVisibility(visible: boolean) {
   expect(
     screen
@@ -328,7 +299,6 @@ afterEach(() => {
     writable: true,
     value: PRISTINE_CANCEL_ANIMATION_FRAME,
   });
-  drawerShellState.onContentAnimationEnd = undefined;
 });
 
 beforeEach(() => {
@@ -369,37 +339,14 @@ describe("SecondaryPanelLayout", () => {
     });
     const panelGroup = screen.getByTestId("panel-group");
     const mainContent = screen.getByTestId("main-content");
-    expect(panelGroup.hasAttribute("data-panel-collapse-instant")).toBe(false);
-    expect(mainContent.parentElement?.className).toContain(
-      "motion-reduce:transition-none",
+    expect(mainContent.parentElement?.className).not.toContain(
+      "transition-opacity",
     );
-
     view.rerenderWith({ resetKey: "plugin-page-b" });
 
     expect(screen.getByTestId("panel-group")).toBe(panelGroup);
     expect(screen.getByTestId("main-content")).toBe(mainContent);
-    expect(panelGroup.hasAttribute("data-panel-collapse-instant")).toBe(true);
-  });
-
-  it("settles mount-time panel state before enabling layout transitions", () => {
-    const frames = installAnimationFrameQueue();
-
-    const view = renderLayout({
-      isCompactViewport: false,
-      open: true,
-      renderPanel: createPanelRenderer(),
-      resetKey: "plugin-page",
-    });
-
-    const panelGroup = screen.getByTestId("panel-group");
-    expect(panelGroup.hasAttribute("data-panel-collapse-instant")).toBe(true);
-
-    view.rerenderWith({ open: false });
-    act(() => frames.flushAll());
-    expect(panelGroup.hasAttribute("data-panel-collapse-instant")).toBe(true);
-
-    act(() => frames.flushAll());
-    expect(panelGroup.hasAttribute("data-panel-collapse-instant")).toBe(false);
+    expect(frames.size()).toBe(0);
   });
 
   it("switches threads without changing a custom property above the thread content", () => {
@@ -439,13 +386,8 @@ describe("SecondaryPanelLayout", () => {
 
     const settled = inheritedCustomProperties();
 
-    const panelGroup = screen.getByTestId("panel-group");
     view.rerenderWith({ resetKey: "thr_b" });
     const duringSwitch = inheritedCustomProperties();
-
-    const instantDuringSwitch = panelGroup.hasAttribute(
-      "data-panel-collapse-instant",
-    );
 
     act(() => frames.flushAll());
     act(() => frames.flushAll());
@@ -455,8 +397,6 @@ describe("SecondaryPanelLayout", () => {
       settled,
     ]);
     expect(screen.getByTestId("main-content")).toBe(mainContent);
-    expect(instantDuringSwitch).toBe(true);
-    expect(panelGroup.hasAttribute("data-panel-collapse-instant")).toBe(false);
   });
 
   it("waits for a secondary panel before applying a two-panel layout", () => {
@@ -629,14 +569,9 @@ describe("SecondaryPanelLayout", () => {
       resetKey: "thread-1",
     });
 
-    expect(screen.queryByTestId("drawer-secondary-panel")).toBeNull();
-    expect(screen.getByTestId("drawer-fallback")).not.toBeNull();
+    expect(screen.queryByTestId("drawer-fallback")).toBeNull();
     expect(panelGroupState.setLayout).not.toHaveBeenCalled();
-    realizeDrawerPanel(frames);
     expectNativeBrowserVisibility(false);
-
-    order.push("animationEnd:true");
-    scheduleCompactDrawerSettleFrame();
     expect(dispatchBrowserViewBoundsSync).not.toHaveBeenCalled();
 
     act(() => {
@@ -646,9 +581,6 @@ describe("SecondaryPanelLayout", () => {
     expectNativeBrowserVisibility(true);
     expect(order).toEqual([
       "render:false",
-      "requestAnimationFrame",
-      "requestAnimationFrame",
-      "animationEnd:true",
       "requestAnimationFrame",
       "dispatchBrowserViewBoundsSync",
       "render:true",
@@ -660,66 +592,24 @@ describe("SecondaryPanelLayout", () => {
     expect(screen.getByTestId("drawer-secondary-panel")).toBe(mountedPanel);
   });
 
-  it("realizes compact content through the timeout fallback", () => {
-    Object.defineProperty(window, "requestAnimationFrame", {
-      configurable: true,
-      writable: true,
-      value: noop,
-    });
-    Object.defineProperty(window, "cancelAnimationFrame", {
-      configurable: true,
-      writable: true,
-      value: noop,
-    });
-    vi.useFakeTimers();
-    Object.defineProperty(window, "requestAnimationFrame", {
-      configurable: true,
-      writable: true,
-      value: vi.fn(() => 1),
-    });
-    Object.defineProperty(window, "cancelAnimationFrame", {
-      configurable: true,
-      writable: true,
-      value: vi.fn(),
-    });
-
-    try {
-      renderLayout({
-        isCompactViewport: true,
-        open: true,
-        renderPanel: createPanelRenderer(),
-        resetKey: "thread-1",
-      });
-      expect(screen.queryByTestId("drawer-secondary-panel")).toBeNull();
-
-      act(() => {
-        vi.advanceTimersByTime(120);
-      });
-
-      expect(screen.getByTestId("drawer-secondary-panel")).not.toBeNull();
-    } finally {
-      cleanup();
-      vi.useRealTimers();
-    }
-  });
-
-  it("ignores close animation completion and stale callbacks after close", () => {
+  it("shows compact content on the opening commit and keeps it mounted", () => {
     const frames = installAnimationFrameQueue();
 
     const view = renderLayout({
       isCompactViewport: true,
-      open: true,
+      open: false,
       renderPanel: createPanelRenderer(),
       resetKey: "thread-1",
     });
 
-    scheduleCompactDrawerSettleFrame(false);
-    expect(frames.requestAnimationFrame).toHaveBeenCalledTimes(1);
-
+    expect(screen.queryByTestId("drawer-secondary-panel")).toBeNull();
+    view.rerenderWith({ open: true });
+    expectNativeBrowserVisibility(false);
+    expect(screen.queryByTestId("drawer-fallback")).toBeNull();
+    expect(frames.size()).toBe(1);
     view.rerenderWith({ open: false });
-    scheduleCompactDrawerSettleFrame();
     expect(frames.size()).toBe(0);
-    expect(dispatchBrowserViewBoundsSync).not.toHaveBeenCalled();
+    expectNativeBrowserVisibility(false);
   });
 
   it("cancels a pending settle frame when the content identity changes", () => {
@@ -732,14 +622,13 @@ describe("SecondaryPanelLayout", () => {
       resetKey: "thread-1",
     });
 
-    realizeDrawerPanel(frames);
-    scheduleCompactDrawerSettleFrame();
-
     view.rerenderWith({ resetKey: "thread-2" });
 
-    expect(frames.cancelAnimationFrame).toHaveBeenCalledWith(3);
-    expect(frames.size()).toBe(0);
+    expect(frames.cancelAnimationFrame).toHaveBeenCalledWith(1);
+    expect(frames.size()).toBe(1);
     expect(dispatchBrowserViewBoundsSync).not.toHaveBeenCalled();
+    act(() => frames.flushAll());
+    expectNativeBrowserVisibility(true);
   });
 
   it("revokes native readiness when the drawer content identity changes", () => {
@@ -752,8 +641,6 @@ describe("SecondaryPanelLayout", () => {
       resetKey: "thread-1",
     });
 
-    realizeDrawerPanel(frames);
-    scheduleCompactDrawerSettleFrame();
     act(() => {
       frames.flushAll();
     });
@@ -773,12 +660,9 @@ describe("SecondaryPanelLayout", () => {
       resetKey: "thread-1",
     });
 
-    realizeDrawerPanel(frames);
-    scheduleCompactDrawerSettleFrame();
-
     view.rerenderWith({ open: false });
 
-    expect(frames.cancelAnimationFrame).toHaveBeenCalledWith(3);
+    expect(frames.cancelAnimationFrame).toHaveBeenCalledWith(1);
     expect(frames.size()).toBe(0);
     expect(dispatchBrowserViewBoundsSync).not.toHaveBeenCalled();
   });
@@ -794,12 +678,9 @@ describe("SecondaryPanelLayout", () => {
       resetKey: "thread-1",
     });
 
-    realizeDrawerPanel(frames);
-    scheduleCompactDrawerSettleFrame();
-
     view.rerenderWith({ isCompactViewport: false });
 
-    expect(frames.cancelAnimationFrame).toHaveBeenCalledWith(3);
+    expect(frames.cancelAnimationFrame).toHaveBeenCalledWith(1);
     expect(dispatchBrowserViewBoundsSync).not.toHaveBeenCalled();
     expect(renderPanel).toHaveBeenLastCalledWith(
       expect.objectContaining({ canShowNativeBrowserView: true }),
@@ -816,11 +697,9 @@ describe("SecondaryPanelLayout", () => {
       resetKey: "thread-2",
     });
 
-    realizeDrawerPanel(unmountFrames);
-    scheduleCompactDrawerSettleFrame();
     mounted.unmount();
 
-    expect(unmountFrames.cancelAnimationFrame).toHaveBeenCalledWith(3);
+    expect(unmountFrames.cancelAnimationFrame).toHaveBeenCalledWith(1);
     expect(dispatchBrowserViewBoundsSync).not.toHaveBeenCalled();
   });
 });

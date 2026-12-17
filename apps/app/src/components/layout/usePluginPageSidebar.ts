@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect } from "react";
 import { atom, useAtom } from "jotai";
 import { useSidebarContentPathname } from "@/components/sidebar/sidebarScope";
 import { matchPath } from "react-router-dom";
@@ -7,7 +7,6 @@ import { PLUGIN_PANEL_ROUTE_PATH } from "@/lib/route-paths";
 export interface PluginPageSidebarState {
   open: boolean;
   setOpen: (open: boolean) => void;
-  instantTransition: boolean;
 }
 
 /**
@@ -54,25 +53,7 @@ export function usePluginPageSidebarState(
   appOpen: boolean,
   setAppOpen: (open: boolean) => void,
 ): PluginPageSidebarState {
-  const pathname = useSidebarContentPathname();
   const { focused, setFocused } = usePluginPageFocus();
-
-  const [transition, setTransition] = useState<{
-    pathname: string;
-    appOpen: boolean;
-    focused: boolean;
-    source: "route" | "user";
-  }>({ pathname, appOpen, focused, source: "route" });
-
-  const routeChanged = transition.pathname !== pathname;
-
-  if (routeChanged) {
-    setTransition({ pathname, appOpen, focused, source: "route" });
-  } else if (transition.appOpen !== appOpen || transition.focused !== focused) {
-    setTransition({ pathname, appOpen, focused, source: "user" });
-  }
-
-  const instantTransition = routeChanged || transition.source === "route";
 
   const setOpen = useCallback(
     (nextOpen: boolean) => {
@@ -82,5 +63,5 @@ export function usePluginPageSidebarState(
     [focused, setAppOpen, setFocused],
   );
 
-  return { open: appOpen && !focused, setOpen, instantTransition };
+  return { open: appOpen && !focused, setOpen };
 }

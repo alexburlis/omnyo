@@ -18,11 +18,6 @@ import {
   type ExperimentalThreadCompanionSlot,
 } from "@/lib/plugin-slots";
 import {
-  captureCompanionMorphSnapshot,
-  playCompanionMorph,
-  type CompanionMorphSnapshot,
-} from "./morph";
-import {
   asideFitsBesideChat,
   resolveThreadCompanionPlacement,
   THREAD_COMPANION_ASIDE_GEOMETRY,
@@ -147,53 +142,31 @@ function ThreadCompanionInstance({
   });
 
   const [container] = useState(() => document.createElement("div"));
-  const [rendered, setRendered] = useState(placement);
-  const pendingMorph = useRef<CompanionMorphSnapshot | null>(null);
-  const cancelMorph = useRef<() => void>(() => {});
+  const target = placement === null ? null : targets[placement];
 
   useLayoutEffect(() => {
-    if (placement === rendered) return;
-    pendingMorph.current =
-      placement !== null && rendered !== null
-        ? captureCompanionMorphSnapshot(container)
-        : null;
-    setRendered(placement);
-  }, [container, placement, rendered]);
-
-  const target = rendered === null ? null : targets[rendered];
-
-  useLayoutEffect(() => {
-    const snapshot = pendingMorph.current;
-    pendingMorph.current = null;
-
-    if (rendered === null || target === null) {
+    if (placement === null || target === null) {
       container.remove();
 
       return;
     }
 
-    container.className = CONTAINER_CLASS[rendered];
+    container.className = CONTAINER_CLASS[placement];
     container.style.order = String(order);
     container.dataset.threadCompanion = companionKey(slot);
-    container.dataset.placement = rendered;
+    container.dataset.placement = placement;
 
     if (container.parentElement !== target) target.append(container);
-
-    if (snapshot !== null) {
-      cancelMorph.current();
-      cancelMorph.current = playCompanionMorph(snapshot, container);
-    }
-  }, [container, order, rendered, slot, target]);
+  }, [container, order, placement, slot, target]);
 
   useLayoutEffect(
     () => () => {
-      cancelMorph.current();
       container.remove();
     },
     [container],
   );
 
-  if (rendered === null) return null;
+  if (placement === null) return null;
   const Component = slot.component;
 
   return createPortal(
@@ -207,7 +180,7 @@ function ThreadCompanionInstance({
       <Component
         threadId={threadId}
         projectId={projectId}
-        placement={rendered}
+        placement={placement}
       />
     </PluginSlotMount>,
     container,
