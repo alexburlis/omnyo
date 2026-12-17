@@ -50,9 +50,10 @@ function mapPath(
     )
     .sort(([left], [right]) => right.length - left.length);
 
+  // INVARIANT: TypeScript allows one "*" per paths target, so replacing every "*" substitutes exactly that one.
   return match === undefined
     ? null
-    : match[1].replace("*", specifier.slice(match[0].length - 1));
+    : match[1].replaceAll("*", specifier.slice(match[0].length - 1));
 }
 
 /**
