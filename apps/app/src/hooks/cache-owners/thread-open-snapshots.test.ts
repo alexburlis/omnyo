@@ -73,7 +73,7 @@ describe("thread open snapshots", () => {
     ).toBe(true);
   });
 
-  it("marks both unobserved snapshot entries stale without scanning unrelated chats", () => {
+  it("marks unobserved and retained snapshots stale without scanning unrelated chats", () => {
     const queryClient = client();
     const timeline = threadTimelineQueryKey("thread");
     const other = threadTimelineQueryKey("other");
@@ -81,6 +81,13 @@ describe("thread open snapshots", () => {
       queryKeyHashFn: (key) => JSON.stringify(["timeline", key]),
     });
     queryClient.setQueryData(other, record().timeline);
+
+    const retained = new QueryObserver(queryClient, {
+      queryKey: timeline,
+      enabled: false,
+    });
+
+    const release = retained.subscribe(() => {});
     const scan = vi.spyOn(queryClient.getQueryCache(), "findAll");
 
     expect(seedThreadOpenSnapshot(queryClient, "thread", record())).toBe(true);
@@ -100,6 +107,7 @@ describe("thread open snapshots", () => {
     }
 
     expect(queryClient.getQueryState(other)?.isInvalidated).toBe(false);
+    release();
   });
 
   it.each([false, true])(

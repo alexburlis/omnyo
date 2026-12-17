@@ -277,8 +277,8 @@ function invalidateSeededQuery(queryClient: QueryClient, queryKey: QueryKey) {
   const { queryHash } = queryClient.defaultQueryOptions({ queryKey });
   const query = queryClient.getQueryCache().get(queryHash);
 
-  // INVARIANT: Unobserved seeds need only the stale flag. Observers retain the normal refetch policy.
-  if (query?.getObserversCount() === 0) {
+  // INVARIANT: Preloaded chats retain disabled observers. Only active queries need a refetch.
+  if (query?.isActive() === false) {
     query.invalidate();
 
     return;
