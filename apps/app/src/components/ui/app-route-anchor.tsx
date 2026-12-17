@@ -33,8 +33,7 @@ import { useOptionalPaneContext } from "@/views/thread-detail/PaneContext";
 import { usePublishPluginDetailOpener } from "@/components/plugin/plugin-detail-opener";
 import { useChatOpenHaptic } from "@/lib/visible-chat-haptics";
 import { beginForegroundThreadOpen } from "@/lib/foreground-thread-priority";
-import { isPendingChatId } from "@/lib/pending-chat-creations";
-import { ThreadDetailPromptArea } from "@/views/thread-detail/LazyThreadDetailPromptArea";
+import { preloadThreadComposer } from "@/views/thread-detail/LazyThreadDetailPromptArea";
 import { isThreadViewKept } from "@/lib/kept-thread-views";
 import { stripRoutePathSuffix } from "@omnyo/client-core/route-paths";
 
@@ -239,12 +238,7 @@ export function RouteNavigationProvider({
         void prefetchThreadOpen(queryClient, target.threadId);
       }
 
-      if (
-        !kept &&
-        !isPendingChatId(target.threadId) &&
-        !ThreadDetailPromptArea.isLoaded()
-      )
-        void ThreadDetailPromptArea.preload();
+      if (!kept) preloadThreadComposer(target.threadId);
 
       if (ready || isCompact || fromHome) {
         const release = beginForegroundThreadOpen(nextPathname);

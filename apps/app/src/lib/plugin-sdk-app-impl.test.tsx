@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { ThreadDetailPromptArea } from "@/views/thread-detail/LazyThreadDetailPromptArea";
 import { LazyMarkdownHtml } from "@/components/ui/lazy-markdown-html";
 import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 
@@ -452,6 +453,70 @@ describe("plugin SDK navigation components", () => {
       queryClient.clear();
     },
   );
+
+  it("starts the editor download on sidebar activation while thread data is pending, never on a prefetch", () => {
+    const client = new QueryClient();
+
+    const getThread = vi
+      .spyOn(sdk.threads, "get")
+      .mockImplementation(() => new Promise(() => {}));
+
+    const timeline = vi
+      .spyOn(sdk.threads, "timeline")
+      .mockImplementation(() => new Promise(() => {}));
+
+    const isLoaded = vi
+      .spyOn(ThreadDetailPromptArea, "isLoaded")
+      .mockReturnValue(false);
+
+    const preload = vi
+      .spyOn(ThreadDetailPromptArea, "preload")
+      .mockResolvedValue(undefined);
+
+    onTestFinished(() => {
+      client.clear();
+      getThread.mockRestore();
+      timeline.mockRestore();
+      isLoaded.mockRestore();
+      preload.mockRestore();
+    });
+
+    function Probe() {
+      const navigate = pluginSdkAppImplementation.experimental_useAppNavigate();
+
+      return (
+        <button
+          type="button"
+          onFocus={() =>
+            void navigate.experimental_prefetchThreadOpen("thr_sidebar")
+          }
+          onClick={() =>
+            navigate.toThread("thr_sidebar", {
+              split: false,
+              experimental_userInitiated: true,
+            })
+          }
+        >
+          Sidebar chat
+        </button>
+      );
+    }
+
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <PluginSlotMount pluginId="demo" slotKind="test" slotId="probe">
+            <Probe />
+          </PluginSlotMount>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    const link = screen.getByRole("button", { name: "Sidebar chat" });
+    fireEvent.focus(link);
+    expect(preload).not.toHaveBeenCalled();
+    fireEvent.click(link);
+    expect(preload).toHaveBeenCalledOnce();
+  });
 
   it("plays chat tap feedback before loading the chat and leaves programmatic opens quiet", () => {
     const shell = installNativeShellForTest();
