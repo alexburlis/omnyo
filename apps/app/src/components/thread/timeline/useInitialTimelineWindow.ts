@@ -18,6 +18,34 @@ const SCROLL_BUFFER_ROWS = INITIAL_TIMELINE_ROWS * 4;
 export const LOCAL_TIMELINE_HISTORY_READY =
   "omnyo:timeline-local-history-ready";
 
+// INVARIANT: A passive wheel cannot recover distance clipped by the browser. Build real scroll range after paint while still following the bottom.
+function backgroundBatchSize(
+  viewport: HTMLElement | null,
+  list: HTMLElement | null,
+  mounted: number,
+  remaining: number,
+) {
+  if (remaining <= INITIAL_TIMELINE_ROWS * 2) return remaining;
+
+  if (!viewport || !list || mounted >= SCROLL_BUFFER_ROWS)
+    return INITIAL_TIMELINE_ROWS;
+
+  const height = viewport.clientHeight;
+
+  if (height === 0 || viewport.scrollHeight >= height * 2)
+    return INITIAL_TIMELINE_ROWS;
+
+  const listHeight = list.offsetHeight;
+
+  if (listHeight === 0) return INITIAL_TIMELINE_ROWS;
+  const rowsPerPage = Math.ceil((height * mounted) / listHeight);
+
+  return Math.min(
+    SCROLL_BUFFER_ROWS,
+    Math.max(INITIAL_TIMELINE_ROWS, 2 * rowsPerPage),
+  );
+}
+
 /** Mount the latest real bodies first; never guess heights for unseen history. */
 export function useInitialTimelineWindow({
   listRef,
@@ -64,21 +92,20 @@ export function useInitialTimelineWindow({
 
       const following = current && readIsAtBottom(current);
 
-      const viewport =
+      const mounted = total - first;
+
+      const batch =
         reason === "background" && following
-          ? current.getScrollElement()
-          : null;
-
-      const needsBuffer =
-        viewport &&
-        viewport.clientHeight > 0 &&
-        viewport.scrollHeight < viewport.clientHeight * 2 &&
-        total - first < SCROLL_BUFFER_ROWS;
-
-      const batch = needsBuffer ? SCROLL_BUFFER_ROWS : INITIAL_TIMELINE_ROWS;
+          ? backgroundBatchSize(
+              current.getScrollElement(),
+              listRef.current,
+              mounted,
+              first,
+            )
+          : INITIAL_TIMELINE_ROWS;
 
       const target =
-        reason === "all" ? total : Math.min(total, total - first + batch);
+        reason === "all" ? total : Math.min(total, mounted + batch);
 
       const update = () =>
         setWindowState((value) =>
@@ -87,13 +114,19 @@ export function useInitialTimelineWindow({
             : { count: total, retained: target },
         );
 
-      const element = listRef.current?.querySelector<HTMLElement>(
-        "[data-timeline-row-id]",
-      );
+      if (current && !following) {
+        const element = listRef.current?.querySelector<HTMLElement>(
+          "[data-timeline-row-id]",
+        );
 
-      if (element && current && !following)
-        current.holdContentPosition({ edge: "top", element, update });
-      else update();
+        if (element) {
+          current.holdContentPosition({ edge: "top", element, update });
+
+          return;
+        }
+      }
+
+      update();
     },
     [listRef],
   );

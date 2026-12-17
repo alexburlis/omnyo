@@ -119,6 +119,23 @@ it("mounts six real bodies before first paint and exposes all older messages by 
   expect(mounted).toHaveLength(40);
 });
 
+function flushBackground() {
+  act(() => frames.splice(0).forEach((frame) => frame(0)));
+  act(() => frames.splice(0).forEach((frame) => frame(16)));
+  act(() => vi.advanceTimersByTime(16));
+}
+
+it("limits background work for tall messages even when there is less than a page to scroll", () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  Object.defineProperty(viewport, "scrollHeight", { value: 950 });
+  draw({ count: 200 });
+  const list = screen.getByText("Message 199").parentElement;
+  Object.defineProperty(list, "offsetHeight", { value: 850 });
+  flushBackground();
+  expect(mounted.length).toBeGreaterThan(6);
+  expect(mounted.length).toBeLessThanOrEqual(14);
+});
+
 it("builds scroll range for short rows in the first deferred pass without delaying the initial paint", () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   Object.defineProperties(viewport, {
@@ -129,17 +146,41 @@ it("builds scroll range for short rows in the first deferred pass without delayi
   const view = draw({ count: 200, onCommit });
 
   expect(mounted).toHaveLength(12);
+  const list = screen.getByText("Message 199").parentElement;
+  Object.defineProperty(list, "offsetHeight", {
+    get: () => mounted.length * 68 + 48,
+  });
   onCommit.mockClear();
-  act(() => frames.splice(0).forEach((frame) => frame(0)));
-  act(() => frames.splice(0).forEach((frame) => frame(16)));
-  act(() => vi.advanceTimersByTime(16));
+  flushBackground();
 
   expect(viewport.scrollHeight - viewport.clientHeight).toBeGreaterThanOrEqual(
     1_200,
   );
-  expect(mounted.length).toBeLessThan(200);
+  expect(mounted.length).toBeLessThanOrEqual(12 + 24);
   expect(onCommit).toHaveBeenCalledTimes(1);
   view.unmount();
+});
+
+it("finishes a short background tail together without batching extra rows into a reader's wheel event", () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const ready = vi.fn();
+  viewport.addEventListener(LOCAL_TIMELINE_HISTORY_READY, ready);
+  const view = draw({ count: 17 });
+  flushBackground();
+  expect(mounted).toHaveLength(17);
+  expect(ready).toHaveBeenCalledTimes(1);
+  view.unmount();
+
+  mounted = [];
+  anchor.isAtBottom = false;
+  draw({ count: 17 });
+  fireEvent.wheel(viewport, { deltaY: -1200 });
+  expect(mounted).toHaveLength(12);
+  expect(anchor.holdContentPosition).toHaveBeenCalledTimes(1);
+  expect(ready).toHaveBeenCalledTimes(1);
+  flushBackground();
+  expect(mounted).toHaveLength(17);
+  expect(ready).toHaveBeenCalledTimes(2);
 });
 
 it("keeps the normal small batch when a reader has already scrolled away", () => {
@@ -147,9 +188,7 @@ it("keeps the normal small batch when a reader has already scrolled away", () =>
   Object.defineProperty(viewport, "scrollHeight", { value: 550 });
   anchor.isAtBottom = false;
   draw();
-  act(() => frames.splice(0).forEach((frame) => frame(0)));
-  act(() => frames.splice(0).forEach((frame) => frame(16)));
-  act(() => vi.advanceTimersByTime(16));
+  flushBackground();
   expect(mounted).toHaveLength(12);
   expect(anchor.holdContentPosition).toHaveBeenCalledTimes(1);
 });
