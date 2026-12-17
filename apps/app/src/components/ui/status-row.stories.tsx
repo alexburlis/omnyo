@@ -65,9 +65,9 @@ const MACHINES: readonly {
   tone: StatusTone;
   status: string;
 }[] = [
-  { name: "Mac Pro", tone: "active", status: "Online" },
-  { name: "MacBook Pro", tone: "active", status: "Online" },
-  { name: "Fedora tower", tone: "active", status: "Online" },
+  { name: "Mac Pro", tone: "neutral", status: "Online" },
+  { name: "MacBook Pro", tone: "neutral", status: "Online" },
+  { name: "Fedora tower", tone: "neutral", status: "Online" },
   { name: "Windows desktop", tone: "neutral", status: "Offline" },
   { name: "Cloud sandbox 1", tone: "pending", status: "Starting" },
   { name: "Cloud sandbox 2", tone: "neutral", status: "Offline" },
@@ -346,7 +346,17 @@ export function Overview() {
           </StatusList>
           <StatusList label="Machines">
             {MACHINES.map(({ name, tone, status }) => (
-              <StatusRow key={name} tone={tone} title={name} status={status} />
+              <StatusRow
+                key={name}
+                tone={tone}
+                title={name}
+                status={status}
+                leading={
+                  status === "Online" ? (
+                    <span className="size-2 rounded-full bg-success" />
+                  ) : undefined
+                }
+              />
             ))}
           </StatusList>
         </Stage>

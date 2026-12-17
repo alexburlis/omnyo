@@ -2553,7 +2553,7 @@ Before stabilization, audit:
   reload/disable/removal;
 - the name of `PluginComposerThreadRowStatus.tone`. The field is a state the
   plugin reports (`default | running | success | error`), not a tone: the host
-  maps it to both a color and an animation (`running` spins in ink; `success`
+  maps it to both a color and an animation (`running` is the blue working orb; `success`
   is muted and `error` red, both static; omitted is muted). `state` is the
   candidate rename. Nothing under `plugins/*` sets a status today, so the
   rename is free until the prefix drops.

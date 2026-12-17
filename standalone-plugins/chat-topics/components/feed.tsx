@@ -33,6 +33,7 @@ import type {
   PluginSidebarThreadSplit,
   PluginThreadActionsInlineItem,
 } from "@omnyo/plugin-sdk/app";
+import { StatusDot } from "@omnyo/shared-ui/status-dot";
 import { useChatSelected } from "./chat-selection.tsx";
 import { AnswerCard, AnswerSent } from "./answer-card.tsx";
 import { Peek, PeekRing } from "./peek.tsx";
@@ -1716,6 +1717,7 @@ function GroupHeading({
         <span className="ctf-heading-label">{label}</span>
         <Icon name="ChevronRight" aria-hidden className="ctf-shelf-chevron" />
         <span className="ctf-heading-count" data-tone={tone ?? undefined}>
+          {tone === "failed" ? <StatusDot tone="error" /> : null}
           {count}
         </span>
       </button>

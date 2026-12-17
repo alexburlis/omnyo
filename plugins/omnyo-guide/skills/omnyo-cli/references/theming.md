@@ -169,8 +169,8 @@ semantic** tokens; the rest derive.
 | `--destructive-foreground`                              | text/icons on a `--destructive` fill                                                     |
 | `--destructive-text`                                    | text-only destructive (must clear ~4.5:1 on the canvas — give dark mode a lighter value) |
 | `--surface-destructive`, `--surface-destructive-border` | destructive-tinted surfaces/outlines (auto-derive from `--destructive`)                  |
-| `--warning`, `--warning-text`                           | warning fills / warning text                                                             |
-| `--attention`                                           | attention indicator (amber dot)                                                          |
+| `--warning`, `--warning-text`                           | warning fills / warning text outside status marks                                        |
+| `--attention`, `--attention-text`                       | needs-you marks, warning badges and notices; set both (light mode derives neither)       |
 | `--success`                                             | success states: passing checks, open PR                                                  |
 | `--diff-added`, `--diff-removed`                        | added/removed line colors in diffs                                                       |
 | `--pr-merged`                                           | merged-PR purple (the universal merged color)                                            |

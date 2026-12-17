@@ -672,7 +672,7 @@ function GlanceNextSection({
   if (archive !== null && showArchiveAction) {
     return (
       <Notice
-        tone="success"
+        icon="Archive"
         role="group"
         aria-label={readyLabel}
         heading={readyLabel}

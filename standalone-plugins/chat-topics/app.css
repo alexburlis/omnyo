@@ -2805,16 +2805,13 @@ html[data-window-vibrancy] .ctf-row-mark-spin {
   justify-content: flex-end;
   gap: 6px;
 }
-:is(.ctf-heading-count, .ct-count)[data-tone]::before {
+:is(.ctf-heading-count, .ct-count)[data-tone="attention"]::before {
   content: "";
   flex-shrink: 0;
   width: 6px;
   height: 6px;
   border-radius: 50%;
   background: var(--attention-text, var(--attention, currentColor));
-}
-:is(.ctf-heading-count, .ct-count)[data-tone="failed"]::before {
-  background: var(--destructive-text, var(--destructive, currentColor));
 }
 .ctf-row[data-needs-you] {
   margin: 0;
@@ -2931,7 +2928,7 @@ html[data-window-vibrancy] .ctf-row-mark-spin {
   }
 }
 @media (forced-colors: active) {
-  :is(.ctf-heading-count, .ct-count)[data-tone]::before {
+  :is(.ctf-heading-count, .ct-count)[data-tone="attention"]::before {
     background: CanvasText;
   }
 }

@@ -120,6 +120,31 @@ describe("timeline ledger summaries", () => {
 });
 
 describe("timeline ledger rows", () => {
+  it.each([
+    ["finished", { status: "completed" }, "success"],
+    ["stopped", { status: "interrupted" }, "neutral"],
+    [
+      "refused",
+      { status: "completed", approvalStatus: "denied" },
+      "neutral",
+    ],
+    [
+      "waiting for approval",
+      { status: "pending", approvalStatus: "waiting_for_approval" },
+      "warning",
+    ],
+  ] as const)("marks a %s step for what it is", (_, outcome, tone) => {
+    const { container } = renderRows([
+      commandRow({ id: "step", command: "git push", ...outcome }),
+    ]);
+
+    expect(
+      container
+        .querySelector("[data-agy-dot] [data-tone]")
+        ?.getAttribute("data-tone"),
+    ).toBe(tone);
+  });
+
   it("shows a command's duration, plain test result and no chip or activity border", () => {
     const { container } = renderRows([
       commandRow({

@@ -49,7 +49,7 @@ const SIGNAL_TEXT_CLASS: Record<LaneSignalKind, string> = {
   needs_you: "text-attention-text",
   failing: "text-destructive-text",
   unreadable: "text-attention-text",
-  running: "text-success-foreground",
+  running: "text-status-running-text",
   not_released: "text-muted-foreground",
 };
 

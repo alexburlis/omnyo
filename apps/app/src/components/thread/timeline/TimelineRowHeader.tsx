@@ -6,7 +6,7 @@ import {
   CollapsibleHeader,
 } from "../../ui/disclosure.js";
 import { Icon, type IconName } from "@omnyo/shared-ui/icon";
-import { StatusDot } from "@omnyo/shared-ui/status-dot";
+import { StatusDot, type StatusTone } from "@omnyo/shared-ui/status-dot";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import { PluginCompactIconMask } from "../../plugin/PluginIcon.js";
 import {
@@ -100,11 +100,14 @@ export function TimelineRowDotGlyph({
   variant = "solid",
   dotKind,
   state,
+  settledTone = "success",
 }: {
   toneClassName?: string;
   variant?: "solid" | "hollow";
   dotKind?: "thought" | "work";
   state?: TimelineRowGlyphState;
+  /** What an idle step came to; the check is for one that finished. */
+  settledTone?: StatusTone;
 }) {
   return (
     <span
@@ -120,7 +123,7 @@ export function TimelineRowDotGlyph({
       ) : variant === "hollow" ? (
         <span className="size-1.5 rounded-full border border-muted-foreground/75 bg-transparent" />
       ) : toneClassName === undefined ? (
-        <StatusDot tone="success" />
+        <StatusDot tone={settledTone} />
       ) : (
         <span className={cn("size-1.5 rounded-full", toneClassName)} />
       )}
