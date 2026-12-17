@@ -32,6 +32,7 @@ import {
   mentionProvider,
   nodeMentionItem,
   nodeMentionProvider,
+  selectionMentionProvider,
   parseNodeMentionItem,
   rpcContract,
   toolNames,
@@ -869,6 +870,22 @@ export default function plugin(api: PluginApi): void {
     },
   });
 
+  function resolveNodeMention(itemId: string) {
+    const { threadId: key, nodeId } = parseNodeMentionItem(itemId);
+    const board = key.startsWith("sec_") ? `, board ${JSON.stringify({ sectionId: key })}` : "";
+
+    return {
+      context: `The user mentioned Canvas node ${JSON.stringify(nodeId)} on board ${key}. Read it with canvas_inspect (id ${JSON.stringify(nodeId)}${board}) before you answer or edit; that tool checks that this chat may open the canvas.`,
+    };
+  }
+
+  api.ui.registerMentionProvider({
+    id: selectionMentionProvider,
+    label: "Canvas",
+    search: () => [],
+    resolve: resolveNodeMention,
+  });
+
   api.ui.registerMentionProvider({
     id: nodeMentionProvider,
     label: "Board",
@@ -894,14 +911,7 @@ export default function plugin(api: PluginApi): void {
           icon: "GridView",
         }));
     },
-    resolve: (itemId) => {
-      const { threadId: key, nodeId } = parseNodeMentionItem(itemId);
-      const board = key.startsWith("sec_") ? `, board ${JSON.stringify({ sectionId: key })}` : "";
-
-      return {
-        context: `The user mentioned Canvas node ${JSON.stringify(nodeId)} on board ${key}. Read it with canvas_inspect (id ${JSON.stringify(nodeId)}${board}) before you answer or edit; that tool checks that this chat may open the canvas.`,
-      };
-    },
+    resolve: resolveNodeMention,
   });
 
   function carryBoard(context: MessageDispatchHookContext) {
