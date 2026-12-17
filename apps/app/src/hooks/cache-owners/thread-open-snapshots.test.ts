@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
-import { QueryClient } from "@tanstack/react-query";
-import { afterEach, describe, expect, it } from "vitest";
+import { QueryClient, QueryObserver } from "@tanstack/react-query";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   makeThreadResponse,
   makeThreadTimelineResponse,
@@ -72,6 +72,86 @@ describe("thread open snapshots", () => {
         ?.isInvalidated,
     ).toBe(true);
   });
+
+  it("marks both unobserved snapshot entries stale without scanning unrelated chats", () => {
+    const queryClient = client();
+    const timeline = threadTimelineQueryKey("thread");
+    const other = threadTimelineQueryKey("other");
+    queryClient.setQueryDefaults([timeline[0]], {
+      queryKeyHashFn: (key) => JSON.stringify(["timeline", key]),
+    });
+    queryClient.setQueryData(other, record().timeline);
+    const scan = vi.spyOn(queryClient.getQueryCache(), "findAll");
+
+    expect(seedThreadOpenSnapshot(queryClient, "thread", record())).toBe(true);
+
+    for (const queryKey of [
+      threadDetailBootstrapQueryKey("thread"),
+      timeline,
+    ]) {
+      expect(queryClient.getQueryState(queryKey)).toMatchObject({
+        dataUpdatedAt: 1_000,
+        isInvalidated: true,
+        fetchStatus: "idle",
+      });
+      expect(scan).not.toHaveBeenCalledWith(
+        expect.objectContaining({ queryKey }),
+      );
+    }
+
+    expect(queryClient.getQueryState(other)?.isInvalidated).toBe(false);
+  });
+
+  it.each([false, true])(
+    "refreshes an observed snapshot without replacing a live request (in flight=%s)",
+    async (inFlight) => {
+      const queryClient = client();
+      const queryKey = threadTimelineQueryKey("thread");
+
+      const live = makeThreadTimelineResponse({
+        runtimeId: "runtime",
+        maxSeq: 13,
+      });
+
+      let finish!: (value: typeof live) => void;
+
+      const queryFn = vi.fn(
+        () =>
+          new Promise<typeof live>((resolve) => {
+            finish = resolve;
+          }),
+      );
+
+      const observer = new QueryObserver(queryClient, { queryKey, queryFn });
+      const unsubscribe = observer.subscribe(() => {});
+
+      try {
+        expect(queryFn).toHaveBeenCalledTimes(1);
+
+        if (!inFlight)
+          await queryClient.cancelQueries({ queryKey, exact: true });
+
+        expect(seedThreadOpenSnapshot(queryClient, "thread", record())).toBe(
+          true,
+        );
+        expect(queryClient.getQueryData(queryKey)).toMatchObject({
+          maxSeq: 12,
+        });
+        expect(queryFn).toHaveBeenCalledTimes(inFlight ? 1 : 2);
+        finish(live);
+        await vi.waitFor(() => {
+          expect(queryClient.getQueryData(queryKey)).toMatchObject({
+            maxSeq: 13,
+          });
+          expect(queryClient.getQueryState(queryKey)?.isInvalidated).toBe(
+            false,
+          );
+        });
+      } finally {
+        unsubscribe();
+      }
+    },
+  );
 
   it("keeps the snapshot runtime local to its chat until the server identifies itself", () => {
     const queryClient = client();

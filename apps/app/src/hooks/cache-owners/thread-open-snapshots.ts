@@ -1,4 +1,4 @@
-import type { QueryClient } from "@tanstack/react-query";
+import type { QueryClient, QueryKey } from "@tanstack/react-query";
 import type {
   ThreadTimelineResponse,
   ThreadWithIncludesResponse,
@@ -273,6 +273,23 @@ function parseSnapshot(record: SnapshotRecord): ThreadOpenSnapshot | null {
   };
 }
 
+function invalidateSeededQuery(queryClient: QueryClient, queryKey: QueryKey) {
+  const { queryHash } = queryClient.defaultQueryOptions({ queryKey });
+  const query = queryClient.getQueryCache().get(queryHash);
+
+  // INVARIANT: Unobserved seeds need only the stale flag. Observers retain the normal refetch policy.
+  if (query?.getObserversCount() === 0) {
+    query.invalidate();
+
+    return;
+  }
+
+  void queryClient.invalidateQueries(
+    { queryKey, exact: true },
+    { cancelRefetch: false },
+  );
+}
+
 export function seedThreadOpenSnapshot(
   queryClient: QueryClient,
   threadId: string,
@@ -311,14 +328,8 @@ export function seedThreadOpenSnapshot(
       updatedAt: snapshot.savedAt,
     },
   );
-  void queryClient.invalidateQueries(
-    { queryKey: threadDetailBootstrapQueryKey(threadId), exact: true },
-    { cancelRefetch: false },
-  );
-  void queryClient.invalidateQueries(
-    { queryKey: threadTimelineQueryKey(threadId), exact: true },
-    { cancelRefetch: false },
-  );
+  invalidateSeededQuery(queryClient, threadDetailBootstrapQueryKey(threadId));
+  invalidateSeededQuery(queryClient, threadTimelineQueryKey(threadId));
 
   return true;
 }
