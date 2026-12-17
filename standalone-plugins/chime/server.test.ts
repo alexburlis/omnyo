@@ -107,6 +107,12 @@ describe("Chime backend", () => {
         cancelled: "soft-stop",
       },
     });
+    expect(
+      await harness.behavior.callRpc("nativeSound", { kind: "completed", projectId: "project-1" }),
+    ).toEqual({ sound: null });
+    expect(
+      await harness.behavior.callRpc("nativeSound", { kind: "approval", projectId: "project-2" }),
+    ).toEqual({ sound: "gentle-knock" });
     await harness.behavior.emitThreadEvent("thread.active", {
       thread: makeThreadResponse({ id: "thread-1", projectId: "project-1" }),
     });
