@@ -10,7 +10,7 @@ Turn related options on or off, side by side.
 | Plugin import | `import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";` Standalone plugins install [`packages/plugin-registry/r/toggle-group.json`](../../../packages/plugin-registry/r/toggle-group.json) (needs `@radix-ui/react-toggle-group`, `class-variance-authority`, `@omnyo/toggle`, `@omnyo/utils`). Standalone plugins inside this repo list `@omnyo/shared-ui` as a workspace dependency and import `@omnyo/shared-ui/toggle-group` like the app. |
 | Source | [`toggle-group.tsx`](../../../packages/shared-ui/src/components/ui/toggle-group.tsx), built on Radix Toggle Group 1.1.15 (`@radix-ui/react-toggle-group`). The look comes from `toggleVariants` in [`toggle.tsx`](../../../packages/shared-ui/src/components/ui/toggle.tsx). |
 | Catalog | Components → Toggle group (`components--toggle-group--overview`), example [`toggle-group.tsx`](../../../apps/app/.ladle/catalog/examples/toggle-group.tsx), page [`toggle-group.stories.tsx`](../../../apps/app/src/components/ui/toggle-group.stories.tsx). `Toggle` on its own is excluded from the catalog (`CATALOG_EXCLUSIONS.toggle`): "Unused shadcn stock, published so that plugins can install it. Prefer Button with aria-pressed." |
-| Tests | No test of its own. The one consumer is covered by [`ModelReasoningPicker.test.tsx`](../../../apps/app/src/components/pickers/ModelReasoningPicker.test.tsx). Guards: [`catalog-manifest.test.ts`](../../../apps/app/src/components/ui/catalog-manifest.test.ts), [`design-tokens.test.ts`](../../../apps/app/src/components/ui/design-tokens.test.ts). |
+| Tests | No test of its own: nothing checks its roles, keys or the rule that the group's `variant` and `size` win, so test the roles and keys at each site you move onto it. The one consumer is covered by [`ModelReasoningPicker.test.tsx`](../../../apps/app/src/components/pickers/ModelReasoningPicker.test.tsx). Guards: [`catalog-manifest.test.ts`](../../../apps/app/src/components/ui/catalog-manifest.test.ts), [`design-tokens.test.ts`](../../../apps/app/src/components/ui/design-tokens.test.ts). |
 
 ## Use it for
 
@@ -153,7 +153,7 @@ Migration family: [`segmented-controls`](../migration/segmented-controls.md). Re
 | [`standalone-plugins/state-machines/src/ui/log/InstanceLog.tsx:254`](../../../standalone-plugins/state-machines/src/ui/log/InstanceLog.tsx) | "Filter events" group of `.stm-filter-chip` buttons, `aria-pressed={filters.includes(filter.id)}` | `ToggleGroup type="multiple"` with `aria-label="Filter events"` |
 | [`standalone-plugins/canvas/components/panel.tsx:827`](../../../standalone-plugins/canvas/components/panel.tsx) | `.cnv-tool` icon buttons; pressing the active tool sets `null` | `ToggleGroup type="single"` with an `aria-label` on each item |
 
-The one shared `ToggleGroup` in the app, [`ModelReasoningMenu.tsx:94`](../../../apps/app/src/components/pickers/ModelReasoningMenu.tsx), is restyled into a recessed track (`FAVORITE_SEGMENTS_CLASS_NAME`, `CHOICE_ITEM_CLASS_NAME`) and ignores the `""` deselect. It belongs to the [`segmented-controls`](../migration/segmented-controls.md) family.
+The one shared `ToggleGroup` in the app, [`ModelReasoningMenu.tsx:94`](../../../apps/app/src/components/pickers/ModelReasoningMenu.tsx), is restyled into a recessed track (`FAVORITE_SEGMENTS_CLASS_NAME`, `CHOICE_ITEM_CLASS_NAME`) and ignores the `""` deselect. It belongs to the [`segmented-controls`](../migration/segmented-controls.md) family, which moves it to `SegmentedControl size="sm"` (a [Select](select.md) for a section with more than five items). After that the app has no `ToggleGroup`; the plugin sites above move onto it.
 
 ## Example
 
@@ -186,8 +186,5 @@ In a plugin, import from `@/components/ui/toggle-group`.
 
 ## Open questions
 
-- The group's default `justify-center` does not suit most layouts; the catalog example and the stories add `justify-start`. Should the default be `justify-start`?
-- The only shared use restyles it into a segmented control and drops the deselect. Should that call site move to `SegmentedControl`, leaving the toggle group with no app use?
-- There is no unit test for the group's roles, keys or the group-wins-over-item rule.
-- The catalog says hover draws the same fill as On. The tokens differ: `--state-hover` (ink 5.9% over transparent) against `--accent` (ink 8% in canvas). Should On use a stronger fill, such as `--state-active`, so the two can be told apart?
-- Sizes grow only on a phone (`max-md:pointer-coarse`), unlike most controls, which grow on any coarse pointer. A 32 px `sm` item stays 32 px on a tablet.
+- The catalog says hover draws the same fill as On, and the tokens are close: `--state-hover` (ink 5.9% over transparent) against `--accent` (ink 8% in canvas) (`toggle.tsx:9`), so an item under the pointer can look on. **Until decided:** leave the fills, and do not set an On fill of your own with `className`.
+- Sizes grow only on a phone (`max-md:pointer-coarse`, `toggle.tsx:17-20`), unlike most controls, which grow on any coarse pointer, so a 32 px `sm` item stays 32 px on a tablet. **Until decided:** leave it, and add no `pointer-coarse:` heights with `className`.

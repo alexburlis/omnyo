@@ -81,6 +81,8 @@ Add the layers in [Build first](#build-first), then name them.
 | `z-90`, `zIndex: "90"` (drop label) | shortcut overlay, 90 | `z-(--layer-shortcut-overlay)` | `APP_OVERLAY_LAYER.shortcutOverlay` |
 | `z-60` | blocking, 60 | `z-(--layer-blocking)` | `APP_OVERLAY_LAYER.blocking` |
 
+`BlockingOverlay` (`BlockingOverlay.tsx:174`) covers the whole window while the app installs an update (`AppUpdateHost.tsx:170`) or the server moves (`ServerMoveOverlayView.tsx:94`). It must cover any open dialog, so it sits above the shared overlays at 60. Step 5 of Build first adds its row to the catalog.
+
 ```tsx
 // before (apps/app/src/components/commands/AppCommandShortcutOverlay.tsx:571)
 className="pointer-events-none fixed inset-0 z-90"
@@ -114,13 +116,13 @@ The image lightbox and the iframe drag guard sit at 50 because they must cover e
 
 ### C. App surface just under compact chrome
 
-`RootComposeView.tsx:1171` places the pinned right-panel toggle at 40, under the sidebar trigger (44) and the shelf (45). It is the right-panel counterpart of the sidebar trigger. Ask whether it should be `APP_OVERLAY_LAYER.sidebarTrigger` (44) or get its own row; do not pick a number by hand.
+`RootComposeView.tsx:1171` places the pinned right-panel toggle at 40, under the sidebar trigger (44) and the shelf (45). It is the right-panel counterpart of the sidebar trigger. Leave `z-40` until it has a row; see [Open questions](#open-questions). Do not pick a number by hand.
 
 ### D. Plugin surfaces on the app ladder
 
 A plugin does not choose an app layer. In order of preference:
 
-1. **Floating UI becomes a shared overlay.** `.pa-status` and `.pa-error-popover` (`project-actions/app.css` 96, 173) and `.wt-side-popover` (`storage-retention/src/worktrees/style.css:766`) are popovers: use `Popover`, `PopoverTrigger` and `PopoverContent` and delete the `position` and `z-index` rules. Project Actions is a standalone plugin, so it imports `@omnyo/shared-ui/popover`; Storage Retention is a bundled plugin and imports `@/components/ui/popover`. A toast (`.cnv-overlay-toast`, declared twice, at `canvas/app.css:573` and `:609`) becomes `toast()` from `sonner`, which the host stacks at `APP_OVERLAY_LAYER.toast`.
+1. **Floating UI becomes a shared overlay.** `.pa-status` and `.pa-error-popover` (`project-actions/app.css` 96, 173) and `.wt-side-popover` (`storage-retention/src/worktrees/style.css:766`) are popovers: use `Popover`, `PopoverTrigger` and `PopoverContent` and delete the `position` and `z-index` rules. Project Actions is a standalone plugin, so it imports `@omnyo/shared-ui/popover`; Storage Retention is a bundled plugin and imports `@/components/ui/popover`. A toast (`.cnv-overlay-toast`, declared twice with the same rules, at `canvas/app.css:573` and `:609`) becomes `toast()` from `sonner`, which the host stacks at `APP_OVERLAY_LAYER.toast`; delete both copies.
 2. **A full-window plugin view stays inside the plugin.** `.cnv-fullscreen` (51) and `.cnv-project[data-fullscreen="true"]` (100) cover the plugin's own page. Give the plugin root `isolation: isolate` and drop the z-index to `1`, or use `Dialog` if it must cover app chrome.
 3. **A layer inside the plugin uses a small number on an isolated container.** The Tasks drag ghost (`board/index.tsx:1071`, `fixed … z-50`) becomes `z-30` inside the board's `isolate` container, or uses dnd-kit's `DragOverlay`.
 
@@ -141,9 +143,9 @@ A plugin does not choose an app layer. In order of preference:
 }
 ```
 
-`callback-links-dom.ts` (169, 211, `z-index: 41`) draws the "needs you" link edges into the host sidebar, above the page and below compact chrome. That is an app layer; ask for a row on the ladder rather than keeping 41.
+`callback-links-dom.ts` (169, 211, `z-index: 41`) draws the "needs you" link edges into the host sidebar, above the page and below compact chrome. That is an app layer. Leave 41 until it has a row; see [Open questions](#open-questions).
 
-`self-improvement/app.css:14` (`.self-improvement-picker`, 2147483646) is the element picker that must sit above everything, including shared overlays. Ask; if it stays, give it the `top` layer and say why in a comment.
+`self-improvement/app.css:14` (`.self-improvement-picker`, 2147483646) is the element picker that must sit above everything, including shared overlays. Leave it for now; see [Open questions](#open-questions).
 
 ### E. Small arbitrary z
 
@@ -182,6 +184,7 @@ Do not add a number between two layers to fix an ordering bug; open the surface 
 | `plugins/monaco-editor/lib/monaco-loader.ts:96` (`node.style.zIndex = "40"`), `plugins/tasks/editor/tasks-editor.tsx:611` (`zIndex: 40` on a hidden measuring copy) | Monaco's overflow-widget host appended to `body`, kept under compact chrome; a measuring node that never shows. |
 | `theme.css` sidebar sticky tiers (40 to 60) | Compete only inside the sidebar scroll container. |
 | `useSidebarSortable` `zIndex: 100` (`sortable-motion.ts`), `chart.tsx` | Shared-ui owners. |
+| `SIDEBAR_SECTION_DROP_TARGET_CLASS` and `_UNCHANGED_CLASS` (`sidebar-row-classes.ts:86`, `z-[70]`) | Nothing renders them; the two exports are their only use. The first caller gives them a local layer (`z-10` on an `isolate` list), as the Layers rules ask. |
 | `plugins/theme-preview` inline `zIndex` | A mock of the app. |
 
 ## Check your work
@@ -207,6 +210,8 @@ Then try the orderings by hand:
 - Forced colours and light or dark: no z-index changes; check only that no surface lost its outline when its markup changed.
 
 ## Build first
+
+Each token added here follows [Adding or removing a token](README.md#adding-or-removing-a-token).
 
 The ladder above 50 has no names, shared-ui cannot read `APP_OVERLAY_LAYER`, and classes cannot use a TypeScript constant. Add the missing rows and a CSS mirror, derived from every hand-written value above 50.
 
@@ -375,10 +380,7 @@ z-[1] to z-[9]; Tailwind 4 writes them as z-1 to z-9. Variant E.
 
 ## Open questions
 
-- Should the ladder live in shared-ui (a published `OVERLAY_LAYER`) instead of the app with a CSS mirror? (Also on [Layers](../foundations/layers.md#open-questions).)
-- `BlockingOverlay` uses 60. Is that its intended place (above overlays, below context menus), and should it be in the catalog?
-- The split drag drop label (`splitDragSession.ts:368`) uses 90, the shortcut overlay's value, and the drag ghost uses 100, the skip link's. Do they need their own rows?
-- `SIDEBAR_SECTION_DROP_TARGET_CLASS` (`packages/shared-ui/src/components/ui/sidebar-row-classes.ts:86`) uses `z-[70]`, the context-menu value, for a highlight inside the sidebar rows. Is a local `z-10` enough?
-- Where should the "needs you" link edges (`callback-links-dom.ts`, 41) and the pinned right-panel toggle (`RootComposeView.tsx:1171`, 40) sit on the ladder?
-- `standalone-plugins/self-improvement/app.css:14` puts the element picker at 2147483646, above every app layer. Is that the intent?
-- `.cnv-overlay-toast` is declared twice in `standalone-plugins/canvas/app.css` (573 and 609).
+- The ladder lives in the app, and shared-ui writes its layers as literals (`context-menu.tsx:118`). (Also on [Layers](../foundations/layers.md#open-questions).) **Until decided:** follow Build first: keep `APP_OVERLAY_LAYER` in the app and add the `--layer-*` CSS mirror.
+- The split drag drop label (`splitDragSession.ts:368`, 90) and drag ghost (`:321`, 100) borrow the shortcut overlay's and the skip link's numbers. **Until decided:** give them the `shortcutOverlay` and `top` rows from Build first, and add no rows.
+- The pinned right-panel toggle (`RootComposeView.tsx:1171`, 40) and the "needs you" link edges (`callback-links-dom.ts:169`, `:211`, 41) have no row on the ladder. **Until decided:** leave both numbers as they are.
+- `.self-improvement-picker` (`self-improvement/app.css:14`) sits at 2147483646, above every app layer, including the `top` row. **Until decided:** leave it as it is.

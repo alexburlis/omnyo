@@ -7,7 +7,7 @@ Copy text and confirm it in place.
 | Family | Actions |
 | Modules | `copy-button` |
 | App import | `import { CopyActionButton, useCopyFeedback } from "@omnyo/shared-ui/copy-button";` |
-| Plugin import | `import { CopyActionButton, useCopyFeedback } from "@/components/ui/copy-button";` Standalone plugins install [`copy-button.json`](../../../packages/plugin-registry/r/copy-button.json) (pulls in `button` and `utils`) |
+| Plugin import | `import { CopyActionButton, useCopyFeedback } from "@/components/ui/copy-button";` In `connect` and `omnyo-account`, `@/*` points at the plugin's own folder, so import `@omnyo/shared-ui/copy-button` there. Standalone plugins in this repository import `@omnyo/shared-ui/copy-button` like the app. A plugin built outside this repository installs [`copy-button.json`](../../../packages/plugin-registry/r/copy-button.json) (pulls in `button` and `utils`) |
 | Source | [`copy-button.tsx`](../../../packages/shared-ui/src/components/ui/copy-button.tsx). The app also has its own icon-only parts in [`apps/app/src/components/ui/copy-button.tsx`](../../../apps/app/src/components/ui/copy-button.tsx), described below. |
 | Catalog | Components → Copy button (`components--copy-button--overview`), example [`copy-button.tsx`](../../../apps/app/.ladle/catalog/examples/copy-button.tsx), page [`copy-button.stories.tsx`](../../../apps/app/src/components/ui/copy-button.stories.tsx) |
 | Tests | No unit test of its own. Registry: [`vendor-all-items.test.ts`](../../../packages/plugin-registry/src/__tests__/vendor-all-items.test.ts), [`typecheck-outside-repo.test.ts`](../../../packages/plugin-registry/src/__tests__/typecheck-outside-repo.test.ts). Guards: [`catalog-manifest.test.ts`](../../../apps/app/src/components/ui/catalog-manifest.test.ts), [`design-tokens.test.ts`](../../../apps/app/src/components/ui/design-tokens.test.ts) |
@@ -40,7 +40,7 @@ Few files use the shared module yet: `CopyActionButton` in one (`apps/app/src/co
 
 ### App-only parts
 
-`apps/app/src/components/ui/copy-button.tsx` is not in `shared-ui` and is listed in [app parts](../app-parts.md). App code imports it from `@/components/ui/copy-button`; in a plugin that same path resolves to the shared module above.
+`apps/app/src/components/ui/copy-button.tsx` is not in `shared-ui` and is listed in [app parts](../app-parts.md). App code imports it from `@/components/ui/copy-button`. In a bundled plugin whose `tsconfig.json` maps `@/*` onto `packages/shared-ui/src`, the same path resolves to the shared module above. In `connect` and `omnyo-account` it points at the plugin's own folder and does not resolve.
 
 | Export | Kind | Purpose |
 | --- | --- | --- |
@@ -174,7 +174,7 @@ Family [`copy-buttons`](../migration/copy-buttons.md). Recognise them by a `copi
 | `apps/app/src/components/dialogs/AddMachineDialog.tsx:667`, `ProviderCliInstallLogDialog.tsx:108` | `useClipboardCopy` with an icon and label swap inside a Button |
 | `apps/app/src/components/tools/PluginDetail.tsx:145` | `useClipboardCopy` driving a `ResourceActionButton` icon |
 | `apps/app/src/views/thread-detail/ThreadDetailHeader.tsx:587` | Raw 20 px icon button that copies with a toast and no in-place confirmation |
-| `apps/app/src/components/ui/copy-button.tsx:68` | The app's own `CopyButton`, 2000 ms instead of 1500 ms (the `migrations.md` row) |
+| `apps/app/src/components/ui/copy-button.tsx:68` | The app's own `CopyButton`, 2000 ms instead of 1500 ms (listed in the catalog's former migration list) |
 
 Leave alone: `plugins/account-pool/app.tsx:1041`, which already uses `useCopyFeedback` and adds a select-the-text fallback.
 
@@ -215,7 +215,7 @@ const { copied, copy } = useCopyFeedback((text) => experimental_copyToClipboard(
 
 ## Open questions
 
-- Two timings: the shared `useCopyFeedback` resets after 1500 ms, the app's `useClipboardCopy` (behind `CopyButton`) after 2000 ms. Hand-written copies use 1500, 1800 (`CopyDraftButton`, State Machines) and 2000 ms (`surface-card.tsx`).
-- `DESIGN.md` says "Copying text: `CopyButton`", which is the app-only icon button. The shared module exports `CopyActionButton` and `useCopyFeedback`, and plugins cannot use `CopyButton` or `CopyGlyph`. Should `CopyButton` and `CopyGlyph` move to `shared-ui`?
-- The app's `CopyButton` has no touch size (20 px on a phone) and no `FOCUS_RING_CLASS`, so keyboard focus falls back to the app's base `:focus-visible` rule in `apps/app/src/app.css` (2 px solid `--ring` at full strength, 1 px off the edge) instead of the shared ring (80 %, 2 px off).
-- `CopyActionButton` forwards no ref and no other Button props, so it cannot be disabled or used as a Tooltip trigger.
+- There are two timings: the shared `useCopyFeedback` resets after 1500 ms (`copy-button.tsx:7`), the app's `useClipboardCopy` behind `CopyButton` after 2000 ms (`apps/app/src/lib/clipboard.ts:271`), and hand-written copies use 1500, 1800 or 2000 ms. **Until decided:** a site you move onto `CopyActionButton` or `useCopyFeedback` takes the hook's 1500 ms, as [migration/copy-buttons.md](../migration/copy-buttons.md) says; leave the app's `CopyButton` at 2000 ms.
+- DESIGN.md says "Copying text: `CopyButton`", which is the app-only icon button; plugins cannot import `CopyButton` or `CopyGlyph`. **Until decided:** the app uses `CopyButton`; leave existing icon-only copy buttons in plugins until `CopyIconButton` and `CopyGlyph` exist in shared-ui ([Build first](../migration/copy-buttons.md#build-first)), and build a new one from `useCopyFeedback`, a ghost `icon-xs` [Button](button.md) and a status line.
+- The app's `CopyButton` is a raw 20 px `button` with no touch size and no `FOCUS_RING_CLASS` (`apps/app/src/components/ui/copy-button.tsx:96`), so it stays 20 px on a phone and falls back to the app's base `:focus-visible` ring (full-strength `--ring`, 1 px off) instead of the shared one (80 %, 2 px off). **Until decided:** use it as it is; don't add size or focus classes through `className`.
+- `CopyActionButton` takes only its eight props and forwards no ref (`copy-button.tsx:37-55`), so it cannot be disabled or be a Tooltip trigger. **Until decided:** where you need `disabled`, a ref or a Tooltip, build the trigger from `useCopyFeedback`, a `Button` and a `role="status"` line.

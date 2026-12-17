@@ -138,7 +138,7 @@ The row is a bare `button` or a class, and the plugin's stylesheet draws the rad
 
 ### Steps for a Tailwind row
 
-1. Replace the `button` or `a` with `ListRow` (`asChild` for an `a` or a router `Link`).
+1. Replace the `button` or `a` with `ListRow` (`asChild` for an `a` or a router `Link`). When the row is a wrapper component that spreads its props onto its own `button`, keep the wrapper and put it inside `<ListRow asChild>`; drop only its row classes. Team Chat's `ChannelPaneButton` ([`ChannelPaneButton.tsx:16`](../../../plugins/team-chat/app/ChannelPaneButton.tsx)) adds pane drag and a `ResourceContextMenu`, and spreads the rest onto `<button {...props}>` (`:35`), so `ListRow`'s classes, `data-slot` and `aria-current` reach the button.
 2. Map the selected state with the table above and delete the ternary or helper (`conversationRowClass`, `rowClass`). Keep the helper only for text weight on the name span.
 3. Move the glyph to be the first direct child so it gets the 16 px size; give it `aria-hidden="true"`.
 4. Keep everything that is not styling: `ContextMenu` triggers (`ListRow` forwards its ref, so `ContextMenuTrigger asChild` works), prefetch handlers, `openIntentFromClick` and `aria-label`.
@@ -202,14 +202,15 @@ After:
 </ListRow>
 ```
 
-Team Chat rows: put `font-semibold` for unread and `text-subtle-foreground` for a muted channel on the name span. The plain rest colour becomes `text-foreground`, ListRow's rest colour; whether Team Chat keeps `text-muted-foreground` on read rows is an [open question](#open-questions). The disclosure row "Other channels" (`ChatSidebar.tsx:1052`) is a group header and belongs to [`section-headers`](section-headers.md).
+Team Chat rows open a channel route (`handleSelectChannel` calls `openRoute`, `ChatSidebar.tsx:409`), so they take `aria-current={active ? "page" : undefined}` on `ChannelPaneButton`, not `selected`. Put `font-semibold` for unread and `text-subtle-foreground` for a muted channel on the name span. The plain rest colour becomes `text-foreground`, ListRow's rest colour, so read rows are no longer dimmed; unread rows still stand out by weight. Colour belongs to the component (`DESIGN.md`, "Is it only missing a size, state or variant?"), and [List row](../components/list-row.md#hand-written-versions-to-replace) says rest rows are `text-foreground`. The disclosure row "Other channels" (`ChatSidebar.tsx:1052`) is a group header and belongs to [`section-headers`](section-headers.md).
 
 ### Steps for a plugin CSS row
 
 1. Replace the bare `button` with `ListRow`, mapping `aria-pressed` or `aria-current` as above.
-2. Delete the row rules from the stylesheet: the base rule, `:hover`, and the `[aria-current]`, `[aria-pressed="true"]` or `[data-selected="true"]` rule. Keep rules for the children (`.sentry-project-icon`, `.sd-item small`) only while they still style something; prefer Tailwind on the child.
-3. For `.sd-tree-item`, keep `.sd-branch-row` as the wrapper for the disclosure button and drop its fill and the `::before` bar; the `ListRow` inside draws the selection. Keep `data-sd-row` and the plugin's `keyboardRows` handler: `ListRow` has no arrow keys of its own.
-4. For `.sd-item`, which holds a bold title and a description, use `className="items-start"` and put the two lines in a `min-w-0 flex-1` span (`text-xs text-muted-foreground` for the second).
+2. Delete the row rules from the stylesheet: the base rule, `:hover`, and the `[aria-current]`, `[aria-pressed="true"]` or `[data-selected="true"]` rule. Keep rules for the children (`.sentry-project-icon`, `.sd-item small`) only while they still style something; prefer Tailwind on the child. Keep a class that a test finds rows by, such as `.sentry-nav-name` (see [Check your work](#check-your-work)).
+3. Look for element rules that still reach the row. Plugin CSS is not in a cascade layer, so it beats `ListRow`'s Tailwind utilities whatever the specificity ([Buttons](buttons.md), step 4 of the recipe). Sentry's `:where(.sentry-panel) button:where(:not(.sentry-model *))` ([`style.css:88`](../../../standalone-plugins/sentry/src/ui/style.css), `:hover` at `:101`, `:disabled` at `:104`) gives every button in the panel 7 × 11 px padding, a 34 px minimum, a border, a 7 px radius and the `--sentry-soft` fill. Leave the row out of it with `ListRow`'s `data-slot` (`list-row.tsx:36`): `:where(.sentry-panel) button:where(:not(.sentry-model *, [data-slot="list-row"]))`, and the same on the `:hover` and `:disabled` rules.
+4. For `.sd-tree-item`, keep `.sd-branch-row` as the wrapper for the disclosure button and drop its fill and the `::before` bar; the `ListRow` inside draws the selection. Keep `data-sd-row` and the plugin's `keyboardRows` handler: `ListRow` has no arrow keys of its own.
+5. For `.sd-item`, which holds a bold title and a description, use `className="items-start"` and put the two lines in a `min-w-0 flex-1` span (`text-xs text-muted-foreground` for the second).
 
 Before, [`plugins/storage-retention/src/worktrees/app.tsx:2013`](../../../plugins/storage-retention/src/worktrees/app.tsx):
 
@@ -243,7 +244,7 @@ Then delete `.wt-files button` and `.wt-files button[aria-pressed="true"]` from 
 
 | Need | What to do |
 | --- | --- |
-| A muted rest colour (Team Chat, `plugins/tasks/shell/sidebar.tsx`) | Not a variant today. Ask before adding `className="text-muted-foreground"` to the row; see [Open questions](#open-questions). |
+| A muted rest colour (Team Chat, `plugins/tasks/shell/sidebar.tsx:62`) | None. Rest rows are `text-foreground`: drop `text-muted-foreground hover:text-foreground` from the row, as [List row](../components/list-row.md#hand-written-versions-to-replace) says for the Tasks sidebar. |
 | A 44 px row on touch (`pointer-coarse:min-h-11` in Automations) | `ListRow` stops at 40 px. Add a size to `list-row` first if 44 px is wanted; do not keep the override. |
 | Hover actions inside the row | Keep them as siblings of `ListRow` in a `group/row` wrapper, as the Tasks sidebar does. |
 | Arrow keys between rows | Keep the list's own handler (Skill Discovery `keyboardRows`). |
@@ -271,7 +272,15 @@ Then delete `.wt-files button` and `.wt-files button[aria-pressed="true"]` from 
 
 ## Check your work
 
-- Tests, through the build queue: `pnpm test --package omnyo-plugin-tasks -- views/work/sidebar.test.tsx`, `pnpm test --package omnyo-plugin-team-chat -- test/app.test.tsx test/redesign-ui.test.tsx`, `pnpm test --package omnyo-plugin-canvas -- tests/canvas-sidebar.test.tsx`, `pnpm test --package omnyo-plugin-workspace-github -- tests/app.test.tsx`, and Sentry's UI project, which its `test` script skips (it pins `--project contract`): `pnpm run queue:run -- pnpm --filter omnyo-plugin-sentry test:ui`. Tests that query `aria-pressed` on a row must now query `aria-current`.
+- Tests, through the build queue:
+  - `node scripts/build-queue.mjs --label list-rows -- pnpm --filter omnyo-plugin-tasks exec vitest run views/work/sidebar.test.tsx`
+  - `node scripts/build-queue.mjs --label list-rows -- pnpm --filter omnyo-plugin-team-chat exec vitest run test/app.test.tsx test/redesign-ui.test.tsx`
+  - `node scripts/build-queue.mjs --label list-rows -- pnpm --filter omnyo-plugin-canvas exec vitest run tests/canvas-sidebar.test.tsx`
+  - `node scripts/build-queue.mjs --label list-rows -- pnpm --filter omnyo-plugin-workspace-github exec vitest run tests/app.test.tsx`
+  - Sentry's UI project, which its `test` script skips (it pins `--project contract`): `node scripts/build-queue.mjs --label list-rows -- pnpm --filter omnyo-plugin-sentry test:ui`.
+  - Sentry's browser journey finds a project by `.sentry-nav-name` ([`tests/ui-browser-journey.mjs:296`](../../../standalone-plugins/sentry/tests/ui-browser-journey.mjs)). Keep that class on the name span, or change the locator in the same commit, then run `node scripts/build-queue.mjs --label list-rows -- pnpm --filter omnyo-plugin-sentry test:browser` (`package.json:27`).
+
+  Tests that query `aria-pressed` on a row must now query `aria-current`.
 - Catalog: Components → List row (`components--list-row--overview`). Compare a migrated row with the specimen at the same pointer.
 - Light and dark: the selected fill is `--state-active` (ink 11.8 % light, 22.5 % dark), the same as pressed. Rows that used `bg-muted` or a plugin `--sd-selected` get lighter or darker; check the name stays readable on the fill.
 - Coarse pointer: rows grow to 36 px (tablet) and 40 px with 15 px text (phone). Automations rows shrink from 44 px; see Open questions.
@@ -348,9 +357,8 @@ Rows drawn by .sd-item and .sd-tree-item in app.css; delete those rules too.
 
 ## Open questions
 
-- Team Chat (`conversationRowClass`) and the Tasks settings sidebar draw read rows in `text-muted-foreground`; `ListRow` draws them in `text-foreground`. Should `ListRow` get a muted rest tone, or do these rows take the foreground colour?
-- Automations rows are 44 px on any coarse pointer (`pointer-coarse:min-h-11`) and on narrow screens (`max-sm:min-h-11`); `ListRow` is 36 px on a tablet and 40 px on a phone. Which is right?
-- `SectionSidebar.tsx:88` and `PluginSidebarEntry.tsx:116` add `bg-sidebar-accent text-sidebar-foreground` by hand to a `sidebar-row-classes` row instead of `SIDEBAR_ROW_SELECTED_STATE_CLASS`. Is the hand fill deliberate for section links?
-- `MicrophonePreferences.tsx` picks one device from a list that applies at once, with a check mark. Is that a [Select](../components/select.md), a [Radio group](../components/radio-group.md) or a `ListRow selected` list?
-- The table of contents uses `aria-current="location"` with `bg-state-hover`. `ListRow` draws a fill only for `"true"` and `"page"`. Should `location` draw one too?
-- The GitHub repository filter (`workbench.tsx:340`) is a list of rows that toggle with `aria-pressed`, several on at once. Should `ListRow` draw its fill for `aria-pressed="true"` too, or should that list become checkbox rows?
+- Automations rows are 44 px on touch (`bots-sidebar.tsx:195`, `:244`, `pointer-coarse:min-h-11`), while `ListRow` is 36 px on a tablet and 40 px on a phone, the row size [Touch](../foundations/touch.md#touch-targets) lists. **Until decided:** drop the override and take `ListRow`'s heights, as Props to map says.
+- `SectionSidebar.tsx:88` and `PluginSidebarEntry.tsx:116` mark the open section with a hand fill (`bg-sidebar-accent text-sidebar-foreground`, the hover fill) instead of `SIDEBAR_ROW_SELECTED_STATE_CLASS`. **Until decided:** leave both, as Leave alone says.
+- `MicrophonePreferences.tsx:141` picks one device from a list with a check mark and `aria-pressed`, and the choice applies at once, so [Radio group](../components/radio-group.md) (a choice that takes effect on save) does not fit; it could be a [Select](../components/select.md) or a `ListRow selected` list. **Until decided:** leave it, as Leave alone says.
+- `ListRow` draws its fill only for `aria-current="true"` and `"page"` (`list-row.tsx:39`), so the table of contents, which marks the reading position with `aria-current="location"` (`ThreadTableOfContents.tsx:806`), would lose its fill. **Until decided:** leave it, as Leave alone says.
+- The GitHub repository filter (`workbench.tsx:340`) toggles rows with `aria-pressed`, several on at once, and `ListRow` draws no fill for `aria-pressed`. **Until decided:** leave it, as Leave alone says.

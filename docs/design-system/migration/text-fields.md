@@ -76,7 +76,7 @@ Variant E, from `plugins/connect/app.tsx`:
 | `value`, `defaultValue`, `onChange`, `name`, `required`, `min`, `max`, `step`, `maxLength`, `pattern`, `list`, `inputMode`, `placeholder`, `autoFocus`, `ref`, `id`, `aria-*` | Pass through unchanged. `event.target.value` stays a string. |
 | `type="number" \| "date" \| "datetime-local" \| "time" \| "url"` | Pass `type`. |
 | No `autoComplete` | `Input` sets `autoComplete="off"`. Pass `autoComplete="email"`, `"username"` or `"one-time-code"` where the browser should help. |
-| Local `field` string, plugin class (`stm-input`, `ctf-input`, `ct-tags-input`, `cnv-input`) | Delete. Keep only width classes (`w-44`, `flex-1`, `min-w-0`), `font-mono` and `tabular-nums`. |
+| Local `field` string, plugin class (`stm-input`, `ctf-input`, `ct-tags-input`, `cnv-input`) | Delete. Keep only width classes (`w-44`, `flex-1`, `min-w-0`), margin and placement classes (`mt-1` on the Tasks due date, `plugins/tasks/views/detail/rail.tsx:218`; `self-start`, `col-span-2`), `font-mono` and `tabular-nums`. |
 | `min-h-7 pointer-coarse:min-h-11`, `min-h-8`, `h-[27px]`, `text-xs` | Delete. `Input` is 28 px with a mouse and grows on touch by itself. |
 | `focus-visible:outline-*`, `focus:ring-1`, `focus:outline-none` | Delete. `Input` draws the field focus outline. |
 | An invalid modifier (`stm-input--invalid`) or `border-destructive` | `aria-invalid={hasError}` and `aria-describedby` pointing at the message. |
@@ -116,7 +116,7 @@ import { Input } from "@omnyo/shared-ui/input";
 ### C, D: a field styled by plugin CSS
 
 1. Swap the element for `Input` as above and drop the plugin class.
-2. Delete or narrow the plugin rule in the same commit. Plugin CSS is not in a cascade layer, so it beats Tailwind's utility layer: `:where(.sentry-panel) :is(input, select, textarea)` would still give a shared `Input` a 36 px minimum height, 7 px radius and `--sentry-line` border. Narrow a container rule to the elements still left (for example `:is(select, textarea)`) while other families finish.
+2. Delete or narrow the plugin rule in the same commit. Plugin CSS is not in a cascade layer, so it beats Tailwind's utility layer. A container rule styles every field under it, in every file. Sentry's `:where(.sentry-panel)` rules cover `route-editor.tsx`, `project-setup.tsx`, `policy-control.tsx` and `view.tsx`, so move all of a plugin's raw inputs in one pull request, then narrow the rules. Three Sentry rules reach an `Input`: the field look (`style.css:126`: 36 px minimum height, 7 px radius, `--sentry-line` border), the focus outline (`:122`: a 2 px `--sentry-accent` outline 3 px out, a second ring beside the `Input`'s own) and the narrow-screen font size (`:748`, `1rem`). Drop `input` from all three, leaving `:is(select, textarea)` and the like while other families finish.
 3. Keep the wrapper's layout (`.sentry-grid`, `.cnv-field` gap) if the label text needs it; only the field's own look goes.
 
 ```tsx
@@ -193,7 +193,7 @@ Delete the error classes only. The four sites already set `aria-invalid`, and `I
 - Run the tests of the files you touched, through the build queue. Examples:
   - App: `node scripts/build-queue.mjs --label text-fields -- pnpm --filter @omnyo/app exec vitest run src/components/onboarding/OnboardingViews.test.tsx src/components/git-diff/diff-review-drafts.test.tsx`
   - Bundled plugin: `node scripts/build-queue.mjs --label text-fields -- pnpm --filter omnyo-plugin-automations exec vitest run --config vitest.config.ts src/bot-event-rule.test.tsx`
-  - Standalone plugin: `node scripts/build-queue.mjs --label text-fields -- pnpm --filter omnyo-plugin-sentry test:ui`, `pnpm --filter omnyo-plugin-state-machines exec vitest run tests/ui/panel.test.tsx`, `pnpm --filter omnyo-plugin-canvas exec vitest run tests/editor.test.tsx`
+  - Standalone plugins: `node scripts/build-queue.mjs --label text-fields -- pnpm --filter omnyo-plugin-sentry test:ui`, `node scripts/build-queue.mjs --label text-fields -- pnpm --filter omnyo-plugin-state-machines exec vitest run tests/ui/panel.test.tsx`, `node scripts/build-queue.mjs --label text-fields -- pnpm --filter omnyo-plugin-canvas exec vitest run tests/editor.test.tsx`
   - Then the package's `typecheck` through the queue. A bundled plugin's `@/components/ui/input` import must pass the `omnyo/forkable-plugin-imports` lint rule.
 - Tests that type with `fireEvent.change(field, { target: { value } })` keep working: `Input` is a native `input`. Queries by role (`textbox`, `spinbutton` for `type="number"`) and by label keep working when the label stays.
 - Compare with the catalog: `pnpm --filter @omnyo/app storybook`, Components → Text field (`components--text-field--overview`).
@@ -207,7 +207,7 @@ Delete the error classes only. The four sites already set `aria-invalid`, and `I
 
 ## Inventory
 
-Raw fields are written over several lines, with `<input` alone on the first line and `type` on another. A line search cannot tell a text field from a checkbox on the `<input` line, so the rules are narrow: the first finds every raw input in files whose raw inputs are all text fields; the second finds the `type` line of typed text fields in files that also hold checkboxes, radios or search fields. Untyped text fields in those mixed files are listed by hand.
+Raw fields are written over several lines, with `<input` alone on the first line and `type` on another. A line search cannot tell a text field from a checkbox on the `<input` line, so the rules are narrow: the first finds every raw input in files whose raw inputs are all text fields; the second finds the `type` line of typed text fields in files that also hold checkboxes, radios or search fields. Untyped text fields in those mixed files are listed by hand. Both rules search only the `paths` they list, so a raw text field in any other file is not counted: when you find one, add its file to the matching rule's `paths`.
 
 ```inventory
 {
@@ -357,6 +357,5 @@ An `Input` that already sets `aria-invalid` and also paints the error by hand. D
 
 ## Open questions
 
-- Raw `<label>` elements: no file in `apps/app` imports `Label` (only two plugins do), and most raw labels use `text-xs font-medium text-muted-foreground`, which `Label` does not match. Should forms move to `Label` (and should it gain that small muted look), or is a raw label with these classes accepted?
-- `Input` has no small or borderless size. Pickers and toolbars want 24 to 32 px fields with 12 px text, and some inline fields want no border. Which, if any, should `Input` gain?
-- The rules find raw fields only in the files listed in them, because a line search cannot tell a text field from a checkbox on the `<input` line. A raw text field added to another file is not counted until its path is added here.
+- Raw `<label>` elements: no file in `apps/app` imports `Label` (only two plugins do), and most raw labels use `text-xs font-medium text-muted-foreground`, while `Label` is 13 px with `leading-none`. Forms could move to `Label`, `Label` could gain that small muted look (as the planned `Field` in [Plugin-local primitives](plugin-local-primitives.md#build-first) assumes), or raw labels could stay. **Until decided:** keep raw labels with their classes; this page does not count them.
+- `Input` has no small or borderless size, though pickers and toolbars want 24 to 32 px fields with 12 px text and some inline fields want no border (open on [Text field](../components/text-field.md) too). **Until decided:** use the 28 px field, and leave borderless fields alone, as [When `Input` lacks what a site needs](#when-input-lacks-what-a-site-needs) says.

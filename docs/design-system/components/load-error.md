@@ -7,7 +7,7 @@ Say that content could not load, and offer to retry.
 | Family | Loading, empty and error |
 | Modules | `load-error` |
 | App import | `import { LoadError } from "@omnyo/shared-ui/load-error";` |
-| Plugin import | `import { LoadError } from "@/components/ui/load-error";` Standalone plugins install [`packages/plugin-registry/r/load-error.json`](../../../packages/plugin-registry/r/load-error.json) (needs `@omnyo/button`, `@omnyo/icon`, `@omnyo/utils`). |
+| Plugin import | `import { LoadError } from "@/components/ui/load-error";` Standalone plugins in this repository import `@omnyo/shared-ui/load-error` like the app. A plugin built outside this repository installs [`load-error.json`](../../../packages/plugin-registry/r/load-error.json) (needs `@omnyo/button`, `@omnyo/icon`, `@omnyo/utils`). |
 | Source | [`load-error.tsx`](../../../packages/shared-ui/src/components/ui/load-error.tsx); the message format it parses is written by [`plugin-request-error.ts`](../../../apps/app/src/lib/plugin-request-error.ts) |
 | Catalog | Components → Load error (`components--load-error--overview`), example [`load-error.tsx`](../../../apps/app/.ladle/catalog/examples/load-error.tsx), page [`load-error.stories.tsx`](../../../apps/app/src/components/ui/load-error.stories.tsx) |
 | Tests | No unit test of its own. Call-site tests read its `role="alert"` and Error ID: [`PluginPanelView.test.tsx`](../../../apps/app/src/views/PluginPanelView.test.tsx), [`PluginSlotMount.test.tsx`](../../../apps/app/src/components/plugin/PluginSlotMount.test.tsx), [`standalone-plugins/canvas/tests/loading-skeleton.test.tsx`](../../../standalone-plugins/canvas/tests/loading-skeleton.test.tsx). Guards: [`catalog-manifest.test.ts`](../../../apps/app/src/components/ui/catalog-manifest.test.ts), [`design-tokens.test.ts`](../../../apps/app/src/components/ui/design-tokens.test.ts). |
@@ -135,6 +135,8 @@ Family: [Notices](../migration/notices.md), which covers `notice` and `load-erro
 | Plugins (14) | `omnyo-account/app.tsx:740`, `account-pool/NativeClaudeProfiles.tsx:400`, `account-usage/components/speed-allowance.tsx:178`, `connect/app.tsx:1719` and `:1758`, `connect/paired-devices.tsx:52`, `automations/src/bot-access-review.tsx:146`, `automations/src/discovery/panel.tsx:74`, `keep-awake/app.tsx:196` and `inline-vis/app.tsx:822` (both on the retired `Alert`), `docs/app.tsx:2462`, `pdf-preview/app.tsx:80` (the whole panel: goes to `EmptyStateBlock tone="error"`, see [Empty state](empty-state.md)), `storage-retention/src/worktrees/git-retention-panel.tsx:286`, `tasks/views/embed/index.tsx:227` |
 | Standalone plugins (8) | `sentry/src/ui/view.tsx:992`, `workspace-github/components/inspector.tsx:548`, `workspace-github/app.tsx:821` and `:1085`, `chat-topics/components/tag-settings.tsx:296`, `chat-topics/app.tsx:1253` and `:1258`, `state-machines/src/ui/log/InstanceLog.tsx:331` |
 
+Imports: Canvas's 11 files import `@omnyo/shared-ui/load-error`, which is right for a standalone plugin (see [Scope](../README.md#scope)). Team Chat is a bundled plugin and imports every other module as `@/components/ui/<module>`, so its 6 `@omnyo/shared-ui/load-error` imports (`plugins/team-chat/app.tsx` and 5 files under `app/`) become `@/components/ui/load-error` when you touch them.
+
 CSS-class versions: `.wd-error` (Workdesk, `role="alert"` lines with an underlined retry), `.sentry-error` (Sentry), `.pa-inline-error` (Project Actions), `.ct-notice` with `role="alert"` (Chat Topics).
 
 Recipe: the first sentence becomes `title`, the error text becomes `message` (keep the raw server message so an error ID is parsed), the retry button becomes `onRetry` and `retryLabel`, and the wrapper's `role="alert"` and destructive text colour go away.
@@ -170,7 +172,5 @@ export function ChatsLoadError({
 
 ## Open questions
 
-- The icon is `AlertCircle` in `--warning-text` (amber). [Notice](notice.md)'s `error` tone and `EmptyStateBlock tone="error"` use `--destructive-text` (red), and `DESIGN.md` gives Failed a red ring with a cross. Which is right for a failed load?
-- App load errors show the raw error in `ErrorDetail` (`apps/app/src/components/ui/error-detail.tsx`: a copyable, scrolling `<pre>`). `LoadError` has no slot for it, so `ThreadDetailView`, `RootComposeView` and `ThreadTimelineSurface` cannot move without losing it. Add a `detail` prop?
-- The operation line only shows when the message also ends in an error ID.
-- 17 plugin files import `@omnyo/shared-ui/load-error` directly (Canvas ×11, Team Chat ×6) instead of `@/components/ui/load-error`, which `DESIGN.md` names for plugins.
+- The icon is `AlertCircle` in `--warning-text`, amber (`load-error.tsx:50`), while [Notice](notice.md)'s `error` tone and `EmptyStateBlock tone="error"` use `--destructive-text`, red, and DESIGN.md gives Failed a red ring with a cross. **Until decided:** use `LoadError` as it is and don't recolour its icon; keep the catalog's split between it and `EmptyStateBlock tone="error"`.
+- App load errors show the raw error in `ErrorDetail` (`apps/app/src/components/ui/error-detail.tsx`, a copyable, scrolling `<pre>`), and `LoadError` has no slot for it. **Until decided:** leave `ThreadDetailView`, `RootComposeView` and `ThreadTimelineSurface` as they are; move only sites that show no raw detail.

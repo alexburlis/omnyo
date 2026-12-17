@@ -105,9 +105,21 @@ counts its own change.
 
 | Where the code is | Import |
 | --- | --- |
-| `apps/app`, `packages/*`, and `standalone-plugins/*` in this repository (they depend on `@omnyo/shared-ui` directly, for example [`glance/components/page.tsx:21`](../../../standalone-plugins/glance/components/page.tsx)) | `import { FOCUS_RING_CLASS } from "@omnyo/shared-ui/focus-ring";` |
+| `apps/app`, `packages/*`, and `standalone-plugins/*` in this repository (most depend on `@omnyo/shared-ui` directly, for example [`glance/components/page.tsx:21`](../../../standalone-plugins/glance/components/page.tsx)) | `import { FOCUS_RING_CLASS } from "@omnyo/shared-ui/focus-ring";` |
 | `plugins/*` (bundled, forkable) | `import { FOCUS_RING_CLASS } from "@/components/ui/focus-ring";` |
 | A plugin built outside this repository | `npx shadcn add ./vendor/omnyo-ui/focus-ring.json` (item [`focus-ring.json`](../../../packages/plugin-registry/r/focus-ring.json)), then the `@/components/ui/focus-ring` import |
+
+Two sites here need setup first, in its own commit
+([Imports](README.md#when-a-package-cannot-import-shared-ui-yet) in the
+playbook gives the steps):
+
+- `standalone-plugins/local-voice` (`app.tsx:247`) has no `@omnyo/shared-ui`
+  dependency. Add `"@omnyo/shared-ui": "workspace:*"` to its `dependencies`
+  and run `node scripts/build-queue.mjs --label focus-rings -- pnpm install`.
+- `plugins/pdf-preview` (`app.tsx:88`) has no `@/*` path. Add the
+  `tsconfig.json` path, `resolve: { tsconfigPaths: true }` in
+  `vitest.config.ts` and the `@omnyo/shared-ui` dependency, as
+  `plugins/keep-awake` has them.
 
 ### Pick the class
 
@@ -187,7 +199,11 @@ too).
 
 When the visible thing is a wrapper and the focus is inside it (a `label`
 around an `sr-only` input, `ComposerWorkingTab` around its button), the
-shared module has no class yet. Add it first (see
+shared module has no class yet. In `ComposerWorkingTab` the button is
+`sr-only` (`ComposerWorkingTab.tsx:256`) and the whole tab is what people
+click, so the ring stays on the wrapper: its
+`has-focus-visible:ring-1 has-focus-visible:ring-ring` (line 221) becomes
+`CHILD_FOCUS_RING_CLASS`. Add it first (see
 [Missing from `focus-ring`](#missing-from-focus-ring-add-first)), then:
 
 ```tsx
@@ -304,7 +320,11 @@ import { FOCUS_RING_CLASS } from "@omnyo/shared-ui/focus-ring";
 
 When no class can reach the element (a selector on content you do not render,
 such as editor output, a `:has()` that targets one child, injected DOM), the
-CSS stays and waits for the tokens in [Build first](#build-first). Until
+CSS stays and waits for the tokens in [Build first](#build-first). For
+example, `chat-topics/app.css:2117` rings `.ctf-row-surface` through
+`:has(> .ctf-row-main > .ctf-row-link:focus-visible)`, a direct-child match;
+`has-focus-visible:` would match any descendant, including the row's action
+buttons, so that rule stays CSS. Until
 then, at least swap `var(--stm-focus)`, `var(--sentry-accent)` and
 `var(--primary)` for `var(--ring)`, and turn a K halo into an outline: box
 shadows vanish in forced colours.
@@ -354,7 +374,7 @@ regenerated with `pnpm --filter @omnyo/plugin-registry generate`.
 | [`plugins/agent-annotations/page-script.ts`](../../../plugins/agent-annotations/page-script.ts) | Injected into third-party pages, where host classes and tokens do not exist; it carries its own `--omnyo-ring`. |
 | [`plugins/inline-vis/frame.ts:206`](../../../plugins/inline-vis/frame.ts) and [`standalone-plugins/canvas/lib/frame-styles.ts`](../../../standalone-plugins/canvas/lib/frame-styles.ts) | CSS for sandboxed iframe documents; no Tailwind classes reach them. |
 | [`plugins/theme-preview/mock-frame.tsx`](../../../plugins/theme-preview/mock-frame.tsx) and [`plugins/plugin-api-docs/src/wireframes.tsx`](../../../plugins/plugin-api-docs/src/wireframes.tsx) | Mock-ups that imitate app UI. |
-| Selection drawn in the ring colour: [`canvas/app.css:404`](../../../standalone-plugins/canvas/app.css) `.cnv-node[data-selected="true"]` (matched by `css-outline`), `canvas/app.css:1027`, `:1243`, `canvas/editor.css:658`, `canvas/project.css:317`, [`graph.css:638`](../../../standalone-plugins/state-machines/src/styles/graph.css) (dashed connect target), [`self-improvement/app.css:102`](../../../standalone-plugins/self-improvement/app.css) (element highlight) | Selection or highlight marks, not keyboard focus. `graph.css:340` shares one rule between `:focus-visible` and `--selected`; split it when you migrate it. |
+| Selection drawn in the ring colour: [`canvas/app.css:404`](../../../standalone-plugins/canvas/app.css) `.cnv-node[data-selected="true"]` (matched by `css-outline`), `canvas/app.css:1027`, `:1243`, `canvas/editor.css:658`, `canvas/project.css:317`, [`graph.css:638`](../../../standalone-plugins/state-machines/src/styles/graph.css) (dashed connect target), [`self-improvement/app.css:102`](../../../standalone-plugins/self-improvement/app.css) (element highlight) | Selection or highlight marks, not keyboard focus. `graph.css:283` (`.stm-edge-label--selected`) and `graph.css:340` (`.stm-node--selected`) each share one rule between `:focus-visible` and the selected state, and the `css-outline` rule counts both; split each when you migrate it, and move only the `:focus-visible` half. |
 | Menu rows on `MENU_ITEM_BASE_CLASS` (`outline-none`) | The highlight fill is their focus indicator, as in a native menu. |
 | An `outline-none` input inside a frame that draws focus | The frame is the indicator (variant F). |
 | `packages/shared-ui/src/components/ui/*` | The owners. `inline-rename-editor.tsx:124` (`outline-ring/60`) and `SIDEBAR_CONTROL_BUTTON_CLASS` (no ring) are open questions on Focus. |
@@ -369,9 +389,16 @@ cannot tell them apart.
 
 - **Tests.** Run the guard and the tests of every file you touched, through
   the build queue:
-  `node scripts/build-queue.mjs --label focus-rings -- pnpm --filter @omnyo/app test -- src/components/ui/design-tokens.test.ts`.
-  For a plugin, `pnpm --filter <name in its package.json> test -- <file>`
-  (Tasks is `omnyo-plugin-tasks`). Tests that assert the old classes:
+  `node scripts/build-queue.mjs --label focus-rings -- pnpm --filter @omnyo/app test src/components/ui/design-tokens.test.ts`.
+  Put no `--` before the file: pnpm passes it on, and Vitest then ignores
+  the file and runs every test. For a plugin,
+  `node scripts/build-queue.mjs --label focus-rings -- pnpm --filter <name in its package.json> test <file>`
+  (Tasks is `omnyo-plugin-tasks`, PDF Preview `omnyo-plugin-pdf-preview`).
+  `local-voice` has no `test` script: run its `typecheck` and `lint` scripts
+  instead. After you add a `focus-ring` import, also run the package's
+  `typecheck`, and for a forkable plugin its `lint` (the
+  `omnyo/forkable-plugin-imports` rule), both through the queue. Tests that
+  assert the old classes:
   [`plugins/tasks/views/work/page.test.tsx`](../../../plugins/tasks/views/work/page.test.tsx)
   ("Work page focus scope"),
   [`deploy-source-dialog.test.tsx`](../../../plugins/tasks/views/work/deploy-source-dialog.test.tsx).
@@ -401,6 +428,8 @@ When the family is done, widen the guard in
 the catalog examples) to the app and plugins.
 
 ## Build first
+
+Each token added here follows [Adding or removing a token](README.md#adding-or-removing-a-token).
 
 Only for plain CSS that no class can reach (variant J and K leftovers). The
 Tailwind sites do not wait for this.
@@ -766,17 +795,11 @@ Variant J: plain CSS outlines. Move to the class in TSX where the plugin renders
 
 ## Open questions
 
-- `ComposerWorkingTab.tsx:221` already uses `has-focus-visible:ring-1` and
-  `FileDropZone` (`file-drop-zone.tsx:418`) `has-[:focus-visible]:outline-2`,
-  so the proposed `CHILD_FOCUS_RING_CLASS` only names a pattern in use. Is a
-  wrapper ring wanted on the composer tab, or should the focus move to the
-  inner control?
-- `chat-topics/app.css` draws the row ring on `.ctf-row-surface` through
-  `:has(> .ctf-row-main > .ctf-row-link:focus-visible)`, a direct-child
-  match that `has-focus-visible:` cannot express (it matches any descendant,
-  including the row's action buttons). It stays CSS and waits for the tokens.
-- [Build first](#build-first) proposes four `--focus-ring-*` variables in
-  `theme.css` so plain plugin CSS can draw the same ring. No such variables
+- **Owner:** [Build first](#build-first) proposes four `--focus-ring-*`
+  variables in `theme.css` so plain plugin CSS can draw the same ring. None
   exist today, and the 56 CSS outlines each hard-code `2px solid` and an
-  offset. Add them, or ask plugins to move every focusable element to a
-  class?
+  offset. Add them, or require plugins to move every focusable element to a
+  class? **Until decided:** move every element a class can reach onto the
+  shared classes; for CSS no class can reach, keep the outline but use
+  `var(--ring)` and turn a K halo into an outline, as
+  [J, K: plain CSS](#j-k-plain-css) says.

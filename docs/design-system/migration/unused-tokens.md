@@ -18,7 +18,7 @@ How the list was made: every custom property declared in `theme.css` and `app.cs
 | B | `--material-drawer-shadow` | `theme.css` 1075, 1395 | nothing |
 | C. Unreachable app animation | `--animate-glance-text-in`, `--animate-glance-sweep`, `--animate-glance-attention` | `apps/app/src/app.css` 7, 9, 11, with keyframes at 1012–1032 | `app.css.test.ts:158` |
 
-Variant A is the "Unused → Remove" row of the catalog's [migrations page](../../../apps/app/.ladle/catalog/migrations.md) (line 46). Variant B is the unused-token question in [Elevation](../foundations/elevation.md#open-questions), less `--material-drawer-surface`, which [Materials](./materials.md) now uses.
+Variant A is the "Unused → Remove" row of the catalog's former migration list. Variant B is the unused-token question in [Elevation](../foundations/elevation.md#open-questions), less `--material-drawer-surface`, which [Materials](./materials.md) now uses.
 
 Variant A, `apps/app/src/components/ui/theme.css:928`:
 
@@ -96,9 +96,9 @@ One pull request for the whole family. No component changes, so nothing renders 
    | `theme.test.ts:694` | Remove `"material-smoke"` from the alpha loop. |
    | `theme.test.ts:747`–`749` | Remove the `material-smoke` equals `popover` assertion in "keeps today's light look". |
    | `apps/app/src/lib/cn-type-sizes.test.ts:6`, `:14` | Drop `"numeral"` from the loop; use `text-display` in the `cn("text-sm", …)` case. |
-   | `apps/app/src/app.css.test.ts:158` | Remove the `--animate-glance-sweep:` assertion from the scrollbars test. |
+   | `apps/app/src/app.css.test.ts:158` | Remove the `--animate-glance-sweep:` assertion from the scrollbars test. It came in with the tokens (`5b5e06daf1`, a scroll and layout fix), gives no reason, and only checks that the declaration exists; nothing compiles `animate-glance-*`. |
 
-7. **Update the docs that name them.** `plugins/omnyo-guide/skills/omnyo-cli/references/theming.md:136` (the `--material-smoke` row; toasts use `--material-raised`). In this folder: [Elevation](../foundations/elevation.md) (shadow scale row, material rows, open question), [Color](../foundations/color.md) (`--brand-discord` row and open question), [Type](../foundations/type.md) (`--text-numeral` row and open question), [Motion](../foundations/motion.md) (the three glance rows) and [Mobile tokens](../foundations/mobile-tokens.md) (`brand-discord` in the list and open question). Delete the "Unused" row from `apps/app/.ladle/catalog/migrations.md`.
+7. **Update the docs that name them.** `plugins/omnyo-guide/skills/omnyo-cli/references/theming.md:136` (the `--material-smoke` row; toasts use `--material-raised`). In this folder: [Elevation](../foundations/elevation.md) (shadow scale row, material rows, open question), [Color](../foundations/color.md) (`--brand-discord` row and open question), [Type](../foundations/type.md) (`--text-numeral` row and open question), [Motion](../foundations/motion.md) (the three glance rows) and [Mobile tokens](../foundations/mobile-tokens.md) (`brand-discord` in the list and open question).
 
 A theme that sets one of these tokens keeps working: setting a custom property nobody reads does nothing either way. A separately built plugin is different for variant A. The plugin theme it was built with maps `bg-brand-discord`, `text-brand-discord` and `shadow-2xl` onto the host's `var(--brand-discord)` and `var(--shadow-2xl)`, so a plugin that used one of those utilities paints nothing there once the host stops declaring them. No plugin in this repository does. `text-numeral` compiles to its value, so built plugins keep it; a plugin that still writes it fails to compile against the regenerated theme. `DESIGN.md` keeps the retired motion aliases for exactly this case; see [Open questions](#open-questions). Variants B and C were never in the plugin theme.
 
@@ -136,6 +136,8 @@ A theme that sets one of these tokens keeps working: setting a custom property n
 6. Regenerate the inventory; every rule reads "None left".
 
 ## Build first
+
+To delete a token, follow [Adding or removing a token](README.md#adding-or-removing-a-token).
 
 Nothing. Removal needs no new component or token.
 
@@ -235,6 +237,5 @@ The theming reference that tells theme authors about a removed token.
 
 ## Open questions
 
-- **Variants B and C are not on the catalog's removal list.** `--material-smoke`, `--material-drawer-highlight`, `--material-drawer-shadow` and the `--animate-glance-*` tokens have no reader, but only variant A was decided ("Unused → Remove" in `apps/app/.ladle/catalog/migrations.md`). Confirm before deleting B and C. `theming.md` still offers `--material-smoke` to theme authors as "toasts and the running-chats island"; toasts use `--material-raised`.
-- **Separately built plugins and variant A.** The plugin theme in `@omnyo/plugin-build` maps `bg-brand-discord` and `shadow-2xl` onto host variables. `DESIGN.md` keeps the retired motion aliases so such plugins keep resolving; the catalog's "Unused → Remove" row removes these three anyway. Is that the intended trade, or should `--shadow-2xl` and `--brand-discord` stay as retired aliases?
-- **`app.css.test.ts:158` asserts `--animate-glance-sweep:`** inside the scrollbars test, added in the same commit as the tokens (`5b5e06daf1`). The test does not say why; nothing in the app compiles `animate-glance-*`.
+- **Owner:** variants B and C (`--material-smoke`, `--material-drawer-highlight`, `--material-drawer-shadow` and the three `--animate-glance-*` tokens) have no reader, but only variant A was decided ("Unused → Remove" in the catalog's former migration list), and `theming.md:136` still offers `--material-smoke` to theme authors for toasts, which use `--material-raised`. **Until decided:** delete nothing from variants B and C; skip recipe step 5 and their test and doc rows.
+- **Owner:** a separately built plugin's theme maps `bg-brand-discord`, `text-brand-discord` and `shadow-2xl` onto the host's `var(--brand-discord)` and `var(--shadow-2xl)`, and `DESIGN.md` keeps retired motion aliases so such plugins keep resolving; removing these two breaks that. **Until decided:** keep `--shadow-2xl` and `--brand-discord` declared, and remove only `--text-numeral` from variant A.

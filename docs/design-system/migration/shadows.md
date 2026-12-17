@@ -144,7 +144,7 @@ or build on `MENU_CONTENT_BASE_CLASS` ([menus-and-popovers](menus-and-popovers.m
 | `storage-retention/src/worktrees/style.css:777` | `.wt-side-popover` | `var(--material-shadow-raised)` |
 | `chat-topics/task-manager.css:52`, `:53` | `.ct-task-overview` (two layers) | `var(--material-shadow-raised)` |
 | `self-improvement/app.css:32` | `.self-improvement-panel` | `var(--material-shadow-raised)` |
-| `state-machines/src/styles/inspector.css:34` | `.stm-floating-panel`, casts left | No left-casting token: ask. It already uses `--shadow-color`. |
+| `state-machines/src/styles/inspector.css:34` | `.stm-floating-panel`, casts left | No left-casting token: leave it (see [Open questions](#open-questions)). It already uses `--shadow-color`. |
 | `state-machines/src/styles/attention.css:254` | primary button | `var(--shadow-control-primary)` (or the shared `Button`) |
 | `skill-discovery/app.css:1518` | `.sd-modal-dialog` | `var(--material-shadow-float)` without the fallback (or [Dialog](../components/dialog.md)) |
 | `apps/app/src/lib/split-drag/splitDragSession.ts:335` | drag ghost | `"var(--material-shadow-raised)"` |
@@ -205,8 +205,9 @@ are never right on a control.
 
 ## Check your work
 
-- **Tests.** `node scripts/build-queue.mjs --label shadows -- pnpm --filter @omnyo/app test -- <file>`
-  for each changed app file with a test; plugin tests with
+- **Tests.** `node scripts/build-queue.mjs --label shadows -- pnpm --filter @omnyo/app test <file>`
+  for each changed app file with a test (no `--` before the file, or Vitest
+  ignores it and runs every test); plugin tests with
   `pnpm --filter <package name> test` through the queue. `theme.test.ts`
   guards the scale (every step has a blur) and the materials.
 - **Catalog.** `pnpm --filter @omnyo/app storybook`, Foundations → Elevation
@@ -360,13 +361,16 @@ Variant D: `var(--shadow-md)` or larger as a layer in plugin CSS, all on floatin
 
 - `packages/shared-ui` writes literal shadows in `switch.tsx`, `slider.tsx`
   and `drawer.tsx` (the light drawer uses
-  `shadow-[0_-12px_36px_-8px_<ink 18% α>,0_-2px_10px_-2px_<ink 8% α>]`).
-  Should they become role tokens first, so plugin thumbs and drawers have one
-  to copy?
-- No token casts sideways (`state-machines` `.stm-floating-panel`,
-  `-16px 0 32px -28px`); `--material-drawer-shadow` does, but has no users.
-  Use it, or add a side-panel shadow?
+  `shadow-[0_-12px_36px_-8px_<ink 18% α>,0_-2px_10px_-2px_<ink 8% α>]`), so
+  a plugin thumb or drawer has no role token to copy. **Until decided:**
+  leave the shared-ui shadows, and move plugin thumbs and drawers onto the
+  shared `Switch`, `Slider` and `Drawer` instead of copying a shadow.
+- No token casts sideways from a right-hand panel (`.stm-floating-panel`,
+  `inspector.css:34`, `-16px 0 32px -28px`). `--material-drawer-shadow`
+  (`theme.css:1075`) casts the other way, to the right, and is much heavier
+  (`12px 0 36px -8px` ink 18 %), and nothing reads it. **Until decided:**
+  leave the `.stm-floating-panel` shadow as it is.
 - [Elevation](../foundations/elevation.md) leaves open whether every
   `bg-popover` floating panel should become the translucent raised material
-  or some must stay opaque. Variant B follows the Elevation rule (raised
-  material) until that is decided.
+  or some must stay opaque. **Until decided:** move variant B to the raised
+  material, as the Elevation rule says.

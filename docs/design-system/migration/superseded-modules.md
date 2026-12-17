@@ -157,7 +157,7 @@ State Machines' local `Alert` adds nothing `Notice` lacks, so its 8 callers (`Dr
 
 `ErrorAlert` (`primitives.tsx:164`) keeps its name, because 28 lines call it. Redraw its body as `Notice tone="error" role="alert"` with `heading={copy.title}`, `copy.body` as children, the Try again button in `actions` and the issues list (`ul` of `path` and `message`) in `footer`. Then delete the local `Alert` and the `SharedAlert` and `AlertTitle` import.
 
-Once no file imports `alert`, ask before deleting `alert.tsx`, its registry item and its catalog exclusion (see Open questions).
+Once no file imports `alert`, keep `alert.tsx`, its registry item and its catalog exclusion, and update the exclusion's text (see Open questions).
 
 ### Stock modules
 
@@ -168,8 +168,8 @@ Nothing to move. If a new screen needs one, use what [Modules](../modules.md#unu
 | Site | Why |
 | --- | --- |
 | The 28 `<ErrorAlert>` callers in State Machines | They keep calling `ErrorAlert`; only its body changes. The rule counts `<Alert` and `<SharedAlert`, not `<ErrorAlert`. |
-| `carousel` ([`PluginMarketplaceListing.tsx:10`](../../../apps/app/src/components/plugin/management/PluginMarketplaceListing.tsx)) | In use, not superseded. The hand-built carousels (`ShowcaseHeroCarousel.tsx:384`, `BrowseHeroCarousel.tsx:52`) are not this family. |
-| `scroll-area` and `toggle` inside shared-ui | `resource/collection.tsx` and `toggle-group.tsx` depend on them. The guard skips `packages/shared-ui/src/components/ui`. |
+| `carousel` ([`PluginMarketplaceListing.tsx:10`](../../../apps/app/src/components/plugin/management/PluginMarketplaceListing.tsx)) | In use, not superseded. The manifest's note ("One use, in onboarding", `manifest.ts:407`) is out of date: the one use is this marketplace listing, as [Modules](../modules.md) says. The hand-built carousels (`ShowcaseHeroCarousel.tsx:384`, `BrowseHeroCarousel.tsx:52`) are not this family. |
+| `scroll-area` and `toggle` inside shared-ui | Unused outside shared-ui, but `resource/collection.tsx:4` imports `ScrollArea` and `toggle-group.tsx:6` imports `toggleVariants`, so they stay while those do ([Modules](../modules.md) counts them as 0 outside, +1 inside). The guard skips `packages/shared-ui/src/components/ui`. |
 | [`apps/app/src/lib/plugin-frontend.ts`](../../../apps/app/src/lib/plugin-frontend.ts) | Re-exports Radix packages to plugins at run time; not a stock module import. |
 | `@deprecated` APIs in `packages/plugin-sdk` | SDK functions, not UI modules. |
 | `apps/app/.ladle/catalog/manifest.ts` `CATALOG_EXCLUSIONS.alert` | Update its text when the last importer moves; it is not a site. |
@@ -249,7 +249,4 @@ None left.
 
 ## Open questions
 
-- [Notice](../components/notice.md#hand-written-versions-to-replace) and [Modules](../modules.md#alert) name Notices as the family for `alert`. This page takes it as the more specific family. Should those pages link here?
-- When the last importer moves, should `alert.tsx`, `packages/plugin-registry/r/alert.json` and the catalog exclusion be deleted, or kept for plugins built outside the repository that installed `alert`?
-- The catalog manifest says `carousel` has "One use, in onboarding". Its only importer is `PluginMarketplaceListing.tsx`.
-- `scroll-area` and `toggle` are listed as unused stock, but `resource/collection.tsx` and `toggle-group.tsx` depend on them.
+- **Owner:** when the last importer moves, `alert.tsx`, `packages/plugin-registry/r/alert.json` and `CATALOG_EXCLUSIONS.alert` could be deleted, or kept for plugins built outside the repository that installed `alert`. Deleting them removes a published registry item. **Until decided:** keep all three and update only the exclusion's text.

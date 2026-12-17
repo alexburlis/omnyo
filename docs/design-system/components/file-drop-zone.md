@@ -131,7 +131,7 @@ Focus moves on its own so it never falls to the page:
 - In single mode, when a file is chosen from the focused input, focus moves to the new row's Remove (only if focus would otherwise land on `<body>`).
 - After Remove is pressed while focused, focus goes to the next row's Remove, else the previous one, else the zone's input.
 
-Screen readers hear the zone as a file input named by the text of the `<label>` that wraps it: the title, the second line and, because it sits inside the label too, the hint. The hint is also its `aria-describedby`, so some readers say it twice. A full zone's input has `aria-disabled="true"` and stays focusable. Each Remove is named "Remove <file name>". The list is named "Chosen files".
+Screen readers hear the zone as a file input named by the text of the `<label>` that wraps it: the title, the second line and, because it sits inside the label too, the hint. The hint is also its `aria-describedby`, so some readers say it twice. A full zone's input has `aria-disabled="true"` and stays focusable; its `onClick` calls `preventDefault()` so the chooser does not open (`file-drop-zone.tsx:433-437`, whose comment is cut off mid-sentence). Each Remove is named "Remove <file name>". The list is named "Chosen files".
 
 ## Touch and phones
 
@@ -145,7 +145,7 @@ Screen readers hear the zone as a file input named by the text of the `<label>` 
 - Do show what `onFileReject` sends, under the zone, and clear it when a file is chosen or removed.
 - Do store `{ name, size }` as a `ChosenFile`. Keep the `File` elsewhere if you need its bytes.
 - Do write a `hint` that says what is allowed ("PNG or JPEG, up to 5 MB"), with no final period; it is joined after other sentences.
-- Do pass `busy` while you read or upload a chosen file, so the row shows "Checking…" and Remove waits.
+- Do pass `busy` while you read or upload a chosen file, so the row shows "Checking…" and Remove waits. In single mode set `file` to `{ name: file.name, size: file.size }` in `onFileSelect`, before you read it, as `workflow-panel.tsx:478-479` does; with `file={null}` the busy state is only the faded zone (`ProjectIconSettings.tsx:158`).
 - Don't use it for chat or comment attachments; those use the Attachments pattern.
 - Don't draw a second dashed box or drop handler around it.
 
@@ -177,7 +177,7 @@ Migration family: [`other-native-inputs`](../migration/other-native-inputs.md). 
 | [`plugins/team-chat/app/SlackImportView.tsx:1181`](../../../plugins/team-chat/app/SlackImportView.tsx) | Dashed `<div>` (`border-2 border-dashed p-8`) with `onDragOver`/`onDrop` and a hidden input with `accept=".zip,application/zip"` | `FileDropZone` single, `accept=".zip,application/zip"` |
 | [`standalone-plugins/state-machines/src/ui/screens/NewMachine.tsx:915`](../../../standalone-plugins/state-machines/src/ui/screens/NewMachine.tsx) | Visible native file input for one `.json` | `FileDropZone` single, `accept=".json,.state-machine.json"` |
 | [`plugins/automations/src/profile-intake.tsx:672`](../../../plugins/automations/src/profile-intake.tsx) | `<Input type="file" accept=".omnyoprofile,.json,.md">` | `FileDropZone` single |
-| [`standalone-plugins/report-bug/app.tsx:812`](../../../standalone-plugins/report-bug/app.tsx) | Hidden multiple image input, plus a drop handler on the whole dialog at line 713 | `FileDropZone multiple` with `accept="image/png,image/jpeg,image/webp,image/gif"`. It shows thumbnails today, which the zone's rows do not (see open questions). |
+| [`standalone-plugins/report-bug/app.tsx:812`](../../../standalone-plugins/report-bug/app.tsx) | Hidden multiple image input, plus a drop handler on the whole dialog at line 713 | `FileDropZone multiple` with `accept="image/png,image/jpeg,image/webp,image/gif"`. It shows thumbnails today, which the zone's rows do not; leave it for now (see [Open questions](#open-questions)). |
 | [`standalone-plugins/skill-discovery/pack-explorer.tsx:993`](../../../standalone-plugins/skill-discovery/pack-explorer.tsx) | "Drop a Markdown file or skill pack here." text, with a page-level drop in [`library-page.tsx:2346`](../../../standalone-plugins/skill-discovery/library-page.tsx) and a hidden input (`accept=".md,.omnyoskillpack"`) at line 2437 | `FileDropZone` in the empty state |
 
 Leave these alone; they are chat or comment attachments and follow the [Attachments pattern](../patterns/attachments.md): [`plugins/tasks/views/manage/new-task-dialog.tsx:755`](../../../plugins/tasks/views/manage/new-task-dialog.tsx), [`plugins/tasks/views/detail/index.tsx:654`](../../../plugins/tasks/views/detail/index.tsx), [`plugins/tasks/views/activity/task-activity.tsx:569`](../../../plugins/tasks/views/activity/task-activity.tsx), [`plugins/team-chat/app/MessageComposer.tsx:1218`](../../../plugins/team-chat/app/MessageComposer.tsx), [`PromptBoxInternal.tsx:4464`](../../../apps/app/src/components/promptbox/PromptBoxInternal.tsx), [`question-form.tsx:1038`](../../../packages/shared-ui/src/components/ui/question-form.tsx). [`plugins/automations/workflow-setup.tsx:294`](../../../plugins/automations/workflow-setup.tsx) is a "Load from file" button that fills a text box; a Button fits it better. Whole-surface drops also stay: [`chat-file-drop.ts`](../../../apps/app/src/lib/chat-file-drop.ts) (files dropped on a reply box) and [`useRailFolderDrop.ts`](../../../apps/app/src/components/sidebar/useRailFolderDrop.ts) (a folder dropped on the sidebar opens Add project).
@@ -221,9 +221,7 @@ For several files, see [`file-drop-zone-multiple.tsx`](../../../apps/app/.ladle/
 
 ## Open questions
 
-- The comment on the input's `onClick` ([`file-drop-zone.tsx:434`](../../../packages/shared-ui/src/components/ui/file-drop-zone.tsx)) stops mid-sentence: "A full zone keeps its input focusable, because disabling".
-- Busy with no file looks the same as disabled. A caller cannot show that a dropped file is being read before it has a `ChosenFile` to show. `ProjectIconSettings.tsx` passes `file={null}` always, so its busy state is only the faded zone.
-- `report-bug` shows thumbnails of screenshots. The zone's rows show a file icon, name and size. Should the zone gain a thumbnail slot, or should that plugin keep its own list?
-- `disabled` never reaches the chosen-file rows. A single zone with a file and `disabled` shows a live Remove, and a disabled multiple zone keeps every Remove enabled. `workflow-panel.tsx` works around it by passing `busy` along with `disabled`.
-- A full zone ignores a drag (no highlight) but still takes a drop and answers with an `onFileReject` message. Should it refuse the drop outright, as a click is refused?
-- `className` lands on three different elements depending on mode and state. A caller who sets `py-4` on a single zone (as `ProjectIconSettings.tsx` does) also sets it on the chosen-file row.
+- `report-bug` shows thumbnails of its screenshots, while the zone's rows show a file icon, name and size (`file-drop-zone.tsx`). **Until decided:** leave `report-bug`'s screenshot list and input as they are; move other image pickers that need no preview.
+- `disabled` never reaches the chosen-file rows, so a single zone with a file and `disabled` shows a live Remove, and a disabled multiple zone keeps every Remove enabled. **Until decided:** pass `busy` together with `disabled` whenever a file is shown, as `plugins/automations/workflow-panel.tsx:471-472` does.
+- A full zone ignores a drag (no highlight) but still takes a drop and answers through `onFileReject` ("… so 1 was left out. Remove a file to add another."), while a click on it is refused outright. **Until decided:** show that message under the zone like any other refusal; add no drop guard of your own.
+- `className` lands on the zone, on the chosen-file row, or on the multiple-mode wrapper, depending on mode and state, so `py-4` on a single zone (`ProjectIconSettings.tsx`) also pads the row. **Until decided:** pass only width and placement classes (`flex-1`, `w-full`, margins) that fit every element it can land on; no padding.

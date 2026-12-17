@@ -7,7 +7,7 @@ Filter or search what is next to it.
 | Family | Fields |
 | Modules | `search-field` |
 | App import | `import { SearchField } from "@omnyo/shared-ui/search-field";` |
-| Plugin import | `import { SearchField } from "@/components/ui/search-field";` Standalone plugins install [`search-field.json`](../../../packages/plugin-registry/r/search-field.json) (pulls in `button`, `coarse-pointer-sizing`, `icon`, `input`, `utils`) |
+| Plugin import | `import { SearchField } from "@/components/ui/search-field";` Standalone plugins in this repository import `@omnyo/shared-ui/search-field` like the app. A plugin built outside this repository installs [`search-field.json`](../../../packages/plugin-registry/r/search-field.json) (pulls in `button`, `coarse-pointer-sizing`, `icon`, `input`, `utils`) |
 | Source | [`search-field.tsx`](../../../packages/shared-ui/src/components/ui/search-field.tsx) |
 | Catalog | Components → Search field (`components--search-field--overview`), example [`search-field.tsx`](../../../apps/app/.ladle/catalog/examples/search-field.tsx), page [`search-field.stories.tsx`](../../../apps/app/src/components/ui/search-field.stories.tsx) |
 | Tests | [`search-field.test.tsx`](../../../apps/app/src/components/ui/search-field.test.tsx): the clear button empties the field and returns focus; Escape reaches the surface unless `clearOnEscape`, and never while composing; the owner's `onKeyDown` runs first and can stop the clear; combobox props, the ref and `aria-busy` reach the input. Guards: [`catalog-manifest.test.ts`](../../../apps/app/src/components/ui/catalog-manifest.test.ts), [`design-tokens.test.ts`](../../../apps/app/src/components/ui/design-tokens.test.ts) |
@@ -80,6 +80,8 @@ Sizes (the field takes [Text field](text-field.md)'s heights):
 | Clear button | 20 px (`icon-xs`), 4 px from the end | 36 px, at the end | 36 px, at the end |
 | Clear glyph | 14 px X | 14 px X | 14 px X |
 
+The catalog's Sizes facts give 14 px text with a mouse (`apps/app/src/components/ui/search-field.stories.tsx:193`). The field is `text-sm`, which is 13 px at the default text size (`theme.css:184`), so go by 13 px.
+
 The magnifier and spinner are `text-subtle-foreground`; the clear button is a ghost [Button](button.md) in `text-muted-foreground`. A long query is cut with an ellipsis (`text-ellipsis`).
 
 ## States
@@ -133,11 +135,11 @@ Recognise them by an `Icon name="Search"` (or `Filter`) placed `absolute` over a
 
 | Site | What it does |
 | --- | --- |
-| `apps/app/src/components/pickers/ModelReasoningPicker.tsx:2057` | `ModelSearchInput`: a 16 px Icon over an `Input` with `h-7 border-0 bg-transparent pl-8 text-xs`, `role="combobox"` |
+| `apps/app/src/components/pickers/ModelReasoningPicker.tsx:2057` | `ModelSearchInput`: a 16 px Icon over an `Input` with `h-7 border-0 bg-transparent pl-8 text-xs`, `role="combobox"`. Leave it until the popover-header question in Open questions is settled |
 | `apps/app/src/components/secondary-panel/GitDiffToolbar.tsx:165`, `:189` | A Filter icon over an `Input` with `h-8 rounded-lg pl-12 pr-8 text-xs`, a raw `size-6` clear button, its own Escape |
 | `apps/app/src/components/promptbox/dock/NewChatDock.tsx:1213` | Raw `<input type="search">` with `h-7 … bg-surface-recessed px-2 text-xs` |
 | `packages/shared-ui/src/components/ui/resource/toolbar.tsx:220` | Icon over an `Input` with `h-8 pl-8` in the Resource list toolbar |
-| `packages/shared-ui/src/components/ui/branch-picker-primitives.tsx:160` | Icon over a borderless `Input` with `h-8 pl-8 text-xs` |
+| `packages/shared-ui/src/components/ui/branch-picker-primitives.tsx:160` | Icon over a borderless `Input` with `h-8 pl-8 text-xs`. Leave it until the popover-header question in Open questions is settled |
 | `plugins/provider-acp-next/app.tsx:282`, `plugins/docs/app.tsx:1851` | Icon over an `Input` with `pl-8` |
 | `plugins/workflows/src/worker-history.tsx:255`, `plugins/storage-retention/src/worktrees/app.tsx:1091`, `plugins/automations/src/recipe-chooser.tsx:1107` | Raw or plain `type="search"` inputs |
 | `plugins/prompt-library/app.tsx:938` | Raw input beside its own spinner-or-magnifier icon |
@@ -182,7 +184,5 @@ export function ChatFilter({ chats }: { chats: readonly string[] }) {
 
 ## Open questions
 
-- The catalog page says the text is 14 px with a mouse; `text-sm` is 13 px in `theme.css`.
-- A `readOnly` field still shows the clear button, and pressing it calls `onValueChange("")`. Only `disabled` hides it.
-- There is no small (24 px) search field, so pickers and toolbars restyle an `Input` with `h-7`/`h-8` and `text-xs` instead (`ModelReasoningPicker`, `branch-picker-primitives`, the resource toolbar). Should SearchField get a size, or a borderless surface for a popover header?
-- Shared code still hand-builds two search boxes (`resource/toolbar.tsx`, `branch-picker-primitives.tsx`).
+- A `readOnly` field still shows the clear button, and pressing it calls `onValueChange("")`; only `disabled` hides it (`search-field.tsx:119`). **Until decided:** do not pass `readOnly`; use `disabled` for a field that must not change.
+- There is no 24 px size and no borderless surface for a popover header, so `ModelSearchInput` (`ModelReasoningPicker.tsx:2057`) and `BranchPickerSearch` (`branch-picker-primitives.tsx:160`) keep a restyled `Input`. **Until decided:** use the 28 px field everywhere else, leave those two pickers as they are, and never pass `border-0` or a height to `SearchField`.

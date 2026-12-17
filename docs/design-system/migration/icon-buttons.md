@@ -53,7 +53,7 @@ Ownership:
 | 32 px: `size-8`, `min-h-8 w-8` | `icon` | 4 px smaller with a mouse. See Open questions |
 | 36 to 44 px: `size-9 @2xl/guide:size-7` (plugin-api-docs), `size-10`, `size-11` (`MentionMenu`, inline-vis) | `icon` | 28 px with a mouse, 36 px on touch. The 44 px ones are a [touch-targets](touch-targets.md) question first |
 
-A site that also grows on touch by hand (`pointer-coarse:size-9`, `max-md:pointer-coarse:size-8`) loses that class: the size brings its own. `size-6 pointer-coarse:size-9` (tasks top bar, `AppSidebar`) becomes `icon-sm`, which is 32 px on touch, not 36.
+A site that also grows on touch by hand (`pointer-coarse:size-9`, `max-md:pointer-coarse:size-8`) loses that class: the size brings its own. `size-6 pointer-coarse:size-9` (tasks top bar, `AppSidebar`) becomes `icon-sm`, which is 32 px on touch, not 36; that `icon-sm` stops at 32 px is an open question on [control-heights](control-heights.md#open-questions), not something to fix at the call site.
 
 ### Map the rest
 
@@ -61,13 +61,15 @@ A site that also grows on touch by hand (`pointer-coarse:size-9`, `max-md:pointe
 | --- | --- |
 | `hover:bg-state-hover`, no resting fill | `variant="ghost"` |
 | A resting fill (`bg-surface-recessed`, team-chat "Add bookmark") | `variant="soft"` |
-| `text-muted-foreground` or `text-subtle-foreground` at rest | `className="text-muted-foreground"`, the one colour change Button's rules allow. Subtle becomes muted. |
+| `text-muted-foreground` or `text-subtle-foreground` at rest | `className="text-muted-foreground"`, the one colour change [Button's rules](../components/button.md#rules) allow. Subtle becomes muted, one step darker; that is intended. |
 | `hover:text-foreground`, `hover:bg-*`, `aria-pressed:bg-*`, `data-[state=open]:bg-*` | Delete. `ghost` styles hover, `aria-pressed` and `data-state="open"`. |
 | Sidebar colours (`hover:bg-sidebar-accent hover:text-sidebar-foreground`, provider-usage, account-usage) | Delete; `ghost`'s `bg-state-hover` works on the sidebar surface. |
 | `rounded`, `rounded-sm`, `rounded-full` | Delete. Icon sizes are `rounded-md` (6 px). |
 | A hand focus ring (`focus-visible:ring-*`, `outline-none`) | Delete. |
 | `transition-*`, `duration-*`, `cursor-pointer`, `disabled:opacity-*` | Delete. Button has its own. |
 | `<Icon className="size-3.5" />` or `size-4` | Delete the size. The Button sizes the icon. |
+| A raw `<svg>` child (monaco `FileToolbar` `SaveIcon`, `TreeIcon`, `RotateIcon`) | Keep its size class, or swap it for `Icon`. Button sizes only `[data-icon-root]` (`Icon` and the SDK's `experimental_Icon`), not a bare `svg` ([`button.tsx:10`](../../../packages/shared-ui/src/components/ui/button.tsx)). |
+| `FOCUS_RING_CLASS` or `INSET_FOCUS_RING_CLASS` from `focus-ring` (`NotificationCenter.tsx` `ROW_ACTION_CLASS`) | Delete. Button draws `FOCUS_RING_CLASS`, 2 px outside its edge, and `className` may not swap it. Leave at least 4 px between the button and an `overflow-hidden` edge so the ring is not clipped. |
 | `title` | Delete, and wrap the Button in a [Tooltip](../components/tooltip.md) when the label is not obvious. |
 | Hover-reveal (`opacity-0 group-hover:opacity-100`, `HOVER_REVEAL_NO_HOVER_VISIBLE_CLASS`) | Keep; it is placement, and [hover-reveal](hover-reveal.md) owns it. |
 | Placement (`absolute`, `ml-auto`, `shrink-0`, `-mr-1`, `self-start`) | Keep. |
@@ -144,6 +146,10 @@ The `span` stays: it lets the tooltip open over a disabled button. The icon grow
 
 The box grows from 22 to 24 px and the icon from 14 to 16 px. The `title` goes ([tooltips](tooltips.md)).
 
+`NotificationCenter.tsx` `ROW_ACTION_CLASS` (line 54) styles both Dismiss (line 236) and `NotificationCopyButton` (line 94), a [copy-buttons](copy-buttons.md) site that waits for that family's Build first. Move Dismiss now to `<Button type="button" variant="ghost" size="icon-sm" className="text-muted-foreground" aria-label="Dismiss notification" onClick={dismissItem}>`. Keep the constant until copy-buttons replaces the copy button, which deletes it: the `raw-padded` rule keeps listing line 55 until then.
+
+The `raw-padded` rule also matches a shared `Button size="icon"` resized with `size-6 … rounded-full p-0` (`ThreadMetadataContent.tsx:186`, Clear parent thread). Move that one as [variant C](#c-resized-button--pick-the-size): `size="icon-sm"`, keep `shrink-0` and `text-muted-foreground`, and drop the size, radius, padding, hover, `max-md:pointer-coarse:*` and `[&_[data-icon-root]]` classes. The icon grows from 12 to 16 px.
+
 ### C. Resized `Button` → pick the size
 
 ```tsx
@@ -213,7 +219,11 @@ export function IconButton({ icon, label, onClick, disabled = false, tone = "def
 }
 ```
 
-Then delete `.stm-icon-button` and its `:hover`, `:disabled`, `:focus-visible` and `svg` rules in `src/styles/forms.css`, keeping only `.stm-icon-button--danger:hover` until the open question on a destructive icon button is answered. The two context rules (`.stm-argv-row .stm-icon-button`, `.stm-kv-grid .stm-icon-button`) are placement; move them to classes on the row. A disabled button does not open a tooltip; when the reason matters, say it in text. Monaco's `ToolbarButton` does the same, and its `unavailableReason` (shown only in `title` and `aria-description`) becomes visible text or a Tooltip on a wrapper `span`. `OpenInEditorButton` keeps its `forwardRef` and becomes a ghost `icon-xs` Button.
+Then delete `.stm-icon-button` and its `:hover`, `:disabled`, `:focus-visible` and `svg` rules in `src/styles/forms.css`, keeping only `.stm-icon-button--danger:hover` until the open question on a destructive icon button is answered. The two context rules (`.stm-argv-row .stm-icon-button`, `.stm-kv-grid .stm-icon-button`) are placement; move them to classes on the row. A disabled button does not open a tooltip; when the reason matters, say it in text.
+
+Monaco's `ToolbarButton` becomes a ghost `icon-sm` Button inside `<Tooltip><TooltipTrigger asChild><span className="inline-flex shrink-0">…</span></TooltipTrigger><TooltipContent side="bottom">{label}</TooltipContent></Tooltip>`. It keeps `aria-disabled`, `aria-description` and the `onClick` guard for `unavailableReason`. Button does not style `aria-disabled` (see [Button](../components/button.md#open-questions)), so the unavailable Save loses its 50 % dim (`FileToolbar.tsx:232`); do not add `opacity-50` with `className`. Show `unavailableReason` as visible text, as [tooltips](tooltips.md) asks: a tooltip never shows on touch. The conflict notice under the editor (`plugins/monaco-editor/app.tsx`, `conflictNoticeRef`) already says it.
+
+`OpenInEditorButton` keeps its `forwardRef` and becomes a ghost `icon-xs` Button.
 
 ### F. Plugin CSS icon buttons
 
@@ -263,8 +273,8 @@ Do not keep the hand-made box. Add the size or variant to `packages/shared-ui/sr
 ## Check your work
 
 - Search: `node scripts/design-system-inventory.mjs --page icon-buttons.md --preview` lists what is left.
-- App tests, one file at a time through the queue, for example `node scripts/build-queue.mjs --label icon-buttons -- pnpm --filter @omnyo/app exec vitest run --config vitest.config.ts src/components/thread/timeline/MessageActionBar.test.tsx`. Run the test beside each file you touch; `src/components/ui/menu-metrics.test.ts` checks the size ladder.
-- Plugin tests: `node scripts/build-queue.mjs --label icon-buttons -- pnpm --filter <package> test`, for example `omnyo-plugin-team-chat`, `omnyo-plugin-simple-notes` (`plugins/docs`), `omnyo-plugin-tasks`, `omnyo-plugin-monaco-editor`, `omnyo-plugin-workspace-github`, `omnyo-plugin-state-machines`, `omnyo-plugin-canvas`. Tests that find a button by `title` change to its accessible name.
+- App tests, one file at a time through the queue, for example `node scripts/build-queue.mjs --label icon-buttons -- pnpm --filter @omnyo/app exec vitest run --config vitest.config.ts src/components/thread/timeline/MessageActionBar.test.tsx`. Find the tests for a file with `rg -l "<ComponentName>|<aria-label text>" apps/app/src --glob '*.test.tsx'`: some files have none beside them (`NotificationCenter.tsx` is covered by `src/lib/notifications/notification-center.test.tsx` and `src/components/sidebar/AppSidebar.test.tsx`). `src/components/ui/menu-metrics.test.ts` checks the size ladder.
+- Plugin tests: `node scripts/build-queue.mjs --label icon-buttons -- pnpm --filter <package> test`, for example `omnyo-plugin-team-chat`, `omnyo-plugin-simple-notes` (`plugins/docs`), `omnyo-plugin-tasks`, `omnyo-plugin-monaco-editor`, `omnyo-plugin-workspace-github`, `omnyo-plugin-state-machines`, `omnyo-plugin-canvas`. A directory filter (`--filter ./plugins/<dir>` or `./standalone-plugins/<dir>`) saves looking up names such as `omnyo-plugin-omnyo--prompt-library`. Tests that find a button by `title` change to its accessible name. If you wrapped a button in a Tooltip, give the plugin's tests a `TooltipProvider` first ([tooltips](tooltips.md#imports)), or they throw "`Tooltip` must be used within `TooltipProvider`": `plugins/monaco-editor/vitest.config.ts` has no setup file, and `app.test.tsx` renders the toolbar through `renderSlot`.
 - Templates: `node scripts/build-queue.mjs --label icon-buttons -- pnpm --filter @omnyo/templates test` after changing the scaffold.
 - Catalog: `pnpm --filter @omnyo/app storybook`, Components → Button (`components--button--overview`), the icon sizes. Compare hover, pressed and focus with your button.
 - Light and dark: `text-muted-foreground` on the hover fill; a button on the sidebar surface.
@@ -533,11 +543,9 @@ The plugin CSS behind those classes. Delete with the last user. `:focus-visible`
 
 ## Open questions
 
-- There is no 32 px icon size, yet 23 resized Buttons and several raw ones use `size-8` (settings rows, Docs, Workspace GitHub, `ModelSpeedControl`). This page moves them to `icon` (28 px). Should the ladder gain a 32 px step instead?
-- `size-6 pointer-coarse:size-9` (24 / 36 px, tasks top bar, `AppSidebar`) has no exact size: `icon-sm` is 24 / 32 and `icon-xs` 20 / 36.
-- 44 px icon buttons at every pointer (`MentionMenu.tsx`, inline-vis `DOCUMENT_ACTION_CLASS`, the image lightbox) and the composer's 32 / 40 px round buttons have no size. Are they [touch-targets](touch-targets.md) decisions or a new size?
-- Workdesk's `.wd-done` turns green on hover and Chat Topics' `.ctf-answer-send` uses the plugin's `--ctf-select` fill. This page maps them to `outline` and the default variant, which drops both colours. Is that wanted?
-- No quiet destructive icon button: `SharePopover.tsx` and `ThreadCommentsPanel.tsx` dismiss (`text-destructive-text hover:bg-destructive/12`), team-chat's delete (`text-destructive-text hover:bg-surface-destructive`) and `.stm-icon-button--danger`. Button's `destructive` is a filled red. Add a ghost destructive variant?
-- Muted is the only colour `className` may set, so the many `text-subtle-foreground` icon buttons become a step darker. Is that wanted, or should Button offer a subtle ghost?
-- Window chrome buttons (28 and 30 px, 8 px radius) and an icon button over media (black scrim, white icon) have no Button size or variant.
-- Shared code resizes its own icon Buttons: `ResourceActionButton` turns `icon` into `size-6`, the resource toolbar uses `size-8`. They are outside this page's rules; fix them in shared-ui with the Button owner.
+- Button has no 32 px icon size (`button.tsx:28`-`:30`), yet 23 resized Buttons and several raw ones use `size-8` (settings rows, Docs, Workspace GitHub, `ModelSpeedControl`). **Until decided:** move them to `size="icon"` (28 px, 36 px on touch), as the size table says.
+- 44 px icon buttons at every pointer (`MentionMenu.tsx`, inline-vis `DOCUMENT_ACTION_CLASS` at `plugins/inline-vis/app.tsx:137`) and the composer's 32 / 40 px round buttons have no Button size; [touch-targets](touch-targets.md) treats 44 px at every size as the design in inline-vis. **Until decided:** leave these as they are.
+- **Owner:** Workdesk's `.wd-done` turns green on hover and Chat Topics' `.ctf-answer-send` uses the plugin's `--ctf-select` fill; Button's rules forbid either colour through `className`. Is losing both colours wanted? **Until decided:** map them as the plugin CSS table says (`outline` and the default variant); the colours go.
+- **Owner:** No quiet destructive icon button: `SharePopover.tsx` and `ThreadCommentsPanel.tsx` dismiss (`text-destructive-text hover:bg-destructive/12`), team-chat's delete (`text-destructive-text hover:bg-surface-destructive`) and `.stm-icon-button--danger`; Button's `destructive` is a filled red. Add a ghost destructive variant? **Until decided:** move the size and keep the tint classes, as the recipe says; never use the filled `destructive` variant.
+- Window chrome buttons (28 and 30 px, 8 px radius) and icon buttons over media (black scrim, white icon) have no Button size or variant. **Until decided:** leave them as they are (Leave alone).
+- Shared code resizes its own icon Buttons: `ResourceActionButton` turns `icon` into `size-6` (`packages/shared-ui/src/components/ui/resource/row.tsx:212`), and the resource toolbar uses `size-8` (`resource/toolbar.tsx:259`, `:424`). **Until decided:** leave them; they are excluded from this page's rules and change only with the Button owner.

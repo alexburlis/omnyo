@@ -139,6 +139,7 @@ No change of its own. Inside a `Button` it stays 16 px (14 px in `xs` and `icon-
 - Don't import `@hugeicons/*` or another icon set in app or plugin code. Need a new glyph: add it to `CORE_ICON_MAP` in `icon.tsx` (loaded at boot) or to `EXTENDED_ICON_NAMES` in `icon-registry.ts` and `EXTENDED_ICON_MAP` in `icon-extended.tsx` (loaded later); `icon.test.tsx` keeps the two lists equal. A plugin registers its own with `app.experimental_icons.register({ name, component })`.
 - Don't change the stroke width per icon, or draw a glyph `svg` by hand.
 - Don't add `motion-reduce:animate-none` to a spinner.
+- Don't look for `title`, `id` or `data-*` on `Icon`: `IconProps` takes only `name`, `fallback`, `className`, `style`, `aria-hidden` and `aria-label` (`icon.tsx:278-285`). Put an id or data attribute on the element around it, and explain a glyph with `MetaChip`'s `description` or a [Tooltip](tooltip.md) on its control.
 - `className` may change size, colour, margin, `shrink-0`, rotation and `animate-spin`. It may not change stroke width or fill.
 
 ## Tokens it uses
@@ -180,6 +181,5 @@ export function PinButton() {
 
 ## Open questions
 
-- A built-in `svg` with `aria-label` gets no `role="img"`, while registered and asset icons do (`icon.tsx` lines 366 and 421 against 440–448). The catalog says a labelled icon "becomes an image with that name". Should the built-in path set `role="img"` too?
-- `IconProps` accepts no other attribute, so `title`, `id` and `data-*` cannot be set on an icon. Is that intended, or should the props pass through?
-- `icon-root.test.tsx` scans only `apps/app/src`, `apps/web/src` and `packages/shared-ui/src`. The 46 `svg` selector rules in plugin stylesheets are not guarded.
+- A built-in `svg` with `aria-label` gets no `role="img"` (`icon.tsx:440-448`), while registered and asset icons do (`:366`, `:421`); the catalog says a labelled icon "becomes an image with that name". **Until decided:** name the control, not the icon: put `aria-label` on the button or link and `aria-hidden="true"` on the `Icon`; where an icon stands alone with meaning, use `MetaChip` with a `description`.
+- `icon-root.test.tsx` scans only `apps/app/src`, `apps/web/src` and `packages/shared-ui/src` (lines 28-30), so the `svg` selector rules in plugin stylesheets are not guarded. **Until decided:** when you touch a plugin stylesheet, follow [CSS `svg` rule](../migration/icons.md#css-svg-rule) and search it for `svg` yourself before you finish.

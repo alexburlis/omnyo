@@ -10,7 +10,7 @@ Three sites are left, and one of them needs `StepIndicator` to grow first:
 | --- | --- |
 | Account Pool sign-in bars | Yes |
 | Team Chat Slack import steps | Yes |
-| Tasks work lifecycle track | No: needs a small size and an attention tone on `StepIndicator` (see [When the target lacks something](#when-the-target-lacks-something)) |
+| Tasks work lifecycle track | No: needs a small size and an attention tone on `StepIndicator` (see [When the target lacks something](#when-the-target-lacks-something) and [Open questions](#open-questions)) |
 
 Neighbouring families:
 
@@ -124,7 +124,7 @@ const SIGN_IN_STEPS = [
 <StepIndicator steps={SIGN_IN_STEPS} currentIndex={loginDone === null ? 1 : 2} ariaLabel="Sign-in progress" />
 ```
 
-Delete the local `StepIndicator` function. The labels above are a proposal; the code has none (Open questions). `LoginDialog` swaps its body by state without motion; wrap the body in `StepTransition` (`stepKey` "sign-in" or "connected", `direction="forward"`) only if the flow should slide, as the Steps page shows.
+Delete the local `StepIndicator` function. The bars have no names, so the labels come from the dialog: step 1 is choosing "Sign in to Codex" from the Add account menu, step 2 is the dialog titled "Sign in to Codex", and step 3 is headed "Connected {account}" (`LoginDialog`, line 2560). `LoginDialog` swaps its body by state without motion; wrap the body in `StepTransition` (`stepKey` "sign-in" or "connected", `direction="forward"`) only if the flow should slide, as the Steps page shows.
 
 Before and after, the Slack import steps:
 
@@ -240,7 +240,5 @@ Numbered chips that mark reached and current steps by hand (Team Chat Slack impo
 
 ## Open questions
 
-- The Steps page says "Don't use the indicator for status that can fail or need attention. It has no tones", and its own hand-written list sends `WorkLifecycleTrack` here with "add a size and tone to it first, or keep the track". The lifecycle is a work item's status, with an attention state. Add `size="sm"` and `currentTone` as specified, or keep the track?
-- The Steps page suggests three to six steps; the lifecycle has seven.
-- Account Pool's bars have no step names. "Choose", "Sign in" and "Connected" are a proposal from what each step does.
-- At `size="sm"` the markers carry no check or number, so in forced colours complete and upcoming steps look the same. Should `sm` keep a check?
+- The lifecycle is a work item's status, with an attention state and seven steps, while the Steps page says "Don't use the indicator for status that can fail or need attention. It has no tones" and suggests three to six steps ([Steps](../components/step-indicator.md), open questions). **Until decided:** keep `WorkLifecycleTrack` and do not add `size` or `currentTone`; the spec in [When the target lacks something](#when-the-target-lacks-something) applies once `StepIndicator` is chosen.
+- At `size="sm"` the markers carry no check or number, so in forced colours complete and upcoming steps look the same. **Until decided:** nothing changes while the track stays; it has the same gap today, because both `bg-success` and `bg-background` turn to `Canvas` behind a `CanvasText` border.

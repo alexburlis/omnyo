@@ -133,19 +133,23 @@ There is nothing to import: sizes are Tailwind classes and CSS variables.
   (`plugins/team-chat/app/SlackImportView.tsx:1302`) is a second line; Type
   gives `text-xs` for those. Pick by role and say in the pull request which
   one you chose.
+- `text-caption` does not grow on a web phone (`theme.css:166–167` has no
+  phone value), so `text-[11px]` stays 11 px there. Move it anyway, as
+  [Type](../foundations/type.md#open-questions) says: it is the same size on
+  a phone and gains the iOS chrome scale.
 - Use `cn()` when the class is merged with another `text-*`: it knows
   `caption`, `2xs`, `prose`, `lead` and `display` are sizes, not colours
   ([Type → Merging with `cn()`](../foundations/type.md#merging-with-cn)).
 
-### B. No token: ask first
+### B. No token: leave it
 
 | Raw | Where | Proposal in [Type](../foundations/type.md#raw-value--token) |
 | --- | --- | --- |
 | `text-[13.5px]` | Pane and plugin-panel titles: `PluginPanelHeader.tsx:79`, `SplitThreadArea.tsx:2249`, `ThreadDetailHeader.tsx:288` | A `--text-pane-title` token, if 13.5 px stays |
 | `text-[21px]` | Phone drawer title: `SectionSidebar.tsx:229`, `SidebarListHeader.tsx:182` | A `--text-title` token (`DESIGN.md` names "the 21 px title") |
-| `text-[15.5px]` | `SidebarBottomBar.tsx:50`, `:62` | Ask |
-| `text-[10.5px]` | `report-bug/app.tsx:1010`, `:1016`, `workdesk/views.tsx:709`, `:757` | Ask: `text-2xs` or `text-caption` |
-| `text-[11.5px]`, `text-[12.5px]`, `text-[9px]` | `workdesk/views.tsx:1227`, `chat-topics/app.tsx:647`, `branch-tree/app.tsx:365` | Ask |
+| `text-[15.5px]` | `SidebarBottomBar.tsx:50`, `:62` | None; leave it |
+| `text-[10.5px]` | `report-bug/app.tsx:1010`, `:1016`, `workdesk/views.tsx:709`, `:757` | `text-2xs` or `text-caption`, not chosen yet; leave it |
+| `text-[11.5px]`, `text-[12.5px]`, `text-[9px]` | `workdesk/views.tsx:1227`, `chat-topics/app.tsx:647`, `branch-tree/app.tsx:365` | None; leave it |
 | `text-[length:calc(15px*var(--omnyo-read-scale,1))]` | `SettingsRootList.tsx:29` | `text-base`: it already scales with the read scale in the iOS app (16 px on a phone) |
 
 Do not round these to the nearest token on your own: the owner decides, and
@@ -156,7 +160,9 @@ a new token goes in `theme.css`, `cn()`, the iOS block and the catalog
 
 `text-lg`, `text-xl` and `text-2xl` compile but have no Omnyo token. Most are
 page or dialog headings. The nearest step is `text-lead` (17 px) for
-`text-lg`; there is no step between 17 and 34 px. Ask before changing them.
+`text-lg`; there is no step between 17 and 34 px. Leave them, as
+[Type](../foundations/type.md#open-questions) says; new code uses `text-lead`
+or `text-display`.
 `DialogTitle` already sets `text-base font-semibold`
 ([Dialog](../components/dialog.md));
 [`LocalAuthUnlockOverlay.tsx:86`](../../../apps/app/src/components/LocalAuthUnlockOverlay.tsx)
@@ -167,12 +173,12 @@ raises it to `text-lg`. Dropping the class makes that title 15 px.
 | Raw | Replace with |
 | --- | --- |
 | `font-bold` | `font-semibold` |
-| `font-[650]` | No token: ask (`font-semibold` is 600) |
-| `font-light` | No token: ask |
+| `font-[650]` | No token: leave it (`font-semibold` is 600; [Type](../foundations/type.md#open-questions)) |
+| `font-light` | No token: leave it |
 | `leading-[N]` that equals the size's pair (`text-xs leading-[16px]`) | Drop it |
 | Other `leading-[N]` | Keep, or `leading-(--text-<size>--line-height)` to borrow another size's pair (`NewThreadPromptBox.tsx:85` does) |
 | `tracking-[0.05em]` | `tracking-wider` |
-| Other `tracking-[…]` | No token: ask |
+| Other `tracking-[…]` | No token: leave it |
 
 ```tsx
 // Before (plugins/team-chat/app/MessageComposer.tsx:986)
@@ -210,11 +216,16 @@ declares them.
 | `15px`, `0.9375rem` | `var(--text-base)` |
 | `17px` | `var(--text-lead)` |
 | `34px` | `var(--text-display)` |
-| `14px`, `0.875rem` (Tailwind's old `text-sm`), `10.5px`, `11.5px`, `12.5px`, `13.5px`, `9px`, `8px`, `0.8rem`, `0.82rem`, `0.95rem` | No token: ask |
-| Large figures and titles: `18px` … `37px` (`stats/app.css:75` 26 px, `:965` 37 px; `canvas/app.css:500` 32 px; `workdesk/app.css:21` 25 px) | No token: ask. `--text-display` is 34 px. |
+| `14px`, `0.875rem` (Tailwind's old `text-sm`), `10.5px`, `11.5px`, `12.5px`, `13.5px`, `9px`, `8px`, `0.8rem`, `0.82rem`, `0.95rem` | No token: leave it |
+| Large figures and titles: `18px` … `37px` (`stats/app.css:75` 26 px, `:965` 37 px; `canvas/app.css:500` 32 px; `workdesk/app.css:21` 25 px) | No token: leave it (see [Open questions](#open-questions)). `--text-display` is 34 px. |
 
 Set `line-height` from the pair (`var(--text-xs--line-height)`) when the rule
-had none or had the same value; keep a deliberate one.
+had none, had the same value, or had a unitless ratio (`1.4`, as in the example
+above). Keep a px line height that differs from the pair
+(`plugins/storage-retention/src/worktrees/style.css:702` keeps `12px` beside
+`var(--text-2xs)`): treat it as fitted to its row. Say so in the pull request:
+the size grows on phones (`--text-2xs` is 11 px there) and the line height
+does not.
 
 When the element is rendered by the plugin's own TSX, a class is just as good
 (`className="text-xs"`) and the rule can go. Editor document CSS
@@ -225,7 +236,9 @@ When the element is rendered by the plugin's own TSX, a class is just as good
 ### F. CSS weights
 
 `font-weight: 700` and `bold` → `600`. `650`, `630`, `620`, `560`, `550` and
-the rest have no step: ask, and do not pick one per site.
+the rest have no step: leave them, as
+[Type](../foundations/type.md#open-questions) says for weights off the scale,
+and do not pick one per site.
 
 ### G. Inline styles
 
@@ -236,10 +249,10 @@ fontSize: "12px",
 fontSize: "var(--text-xs)",
 ```
 
-`fontSize: "12.5px"` on the drag ghost (`:328`) has no token: ask, or use
+`fontSize: "12.5px"` on the drag ghost (`:328`) has no token: leave it, or use
 `var(--text-xs)` with the ghost's other values on [shadows](shadows.md) and
 [radii](radii.md). In `standalone-plugins/inline-ui/chart.tsx`, `"0.75rem"`
-→ `"var(--text-xs)"` and `"0.875rem"` → ask. The SVG `fontSize="10"`
+→ `"var(--text-xs)"`; leave `"0.875rem"`. The SVG `fontSize="10"`
 attributes (`:237`, `:348`, `:359`) become `style={{ fontSize: "var(--text-2xs)" }}`;
 a presentation attribute cannot read a variable.
 
@@ -259,10 +272,28 @@ a presentation attribute cannot read a variable.
 | `font-size` in `em` (`plugins/docs/app.tsx:458`–`:476`, `tasks-editor.tsx:58`–`:72`, `inline-ui/app.css:25`–`:96`) | Relative to the parent; heading and code steps inside prose. |
 | `packages/shared-ui/src/components/ui/*` | The owners; `leading-[14px]` and `leading-[13px]` there are open questions on Type. |
 
+"Mock-ups" means whole files that draw the app (`plugins/theme-preview`,
+`wireframes.tsx`). A settings preview inside real UI (`ChatWidthMockup`,
+`apps/app/src/components/settings/ChatWidthSetting.tsx:66`, `aria-hidden`)
+migrates like any other text, and the `tw-text-size` rule counts it.
+
 ## Check your work
 
-- **Tests.** `node scripts/build-queue.mjs --label text-sizes -- pnpm --filter @omnyo/app test -- <file>`
-  for each changed file with a test. Tests that assert the old classes:
+- **Tests.** `node scripts/build-queue.mjs --label text-sizes -- pnpm --filter @omnyo/app test <file>`
+  for each changed app file with a test. Put no `--` before the file, or
+  Vitest ignores it and runs every test. Most lines are in plugins: run
+  `node scripts/build-queue.mjs --label text-sizes -- pnpm --filter <package name> test`
+  for each plugin you touched, for example
+  `omnyo-plugin-omnyo--storage-retention`, `omnyo-plugin-inline-ui`,
+  `omnyo-plugin-stats`, `omnyo-plugin-chat-topics`, `omnyo-plugin-canvas`,
+  `omnyo-plugin-team-chat` (the [package table](README.md#packages) has the
+  rest). Inline UI's browser check (`test:e2e` in
+  `standalone-plugins/inline-ui`, through the queue) renders
+  `tests/demo.tsx`, which loads `tests/fixture.css`. That file declares
+  colours but no sizes: add every size you use there (for example
+  `--text-2xs: 0.625rem; --text-xs: 0.75rem; --text-sm: 0.8125rem;`), or the
+  migrated text falls back to the inherited size. Tests that assert the old
+  classes:
   [`ThreadMetadataContent.test.tsx:623`](../../../apps/app/src/components/secondary-panel/ThreadMetadataContent.test.tsx)
   (`text-[12px]`), and, if you change them after the owner decides,
   `PluginPanelHeader.test.tsx:96` and `SplitThreadArea.test.tsx:3608`
@@ -546,13 +577,11 @@ Variant G: a size string in a style object or an SVG `fontSize` attribute. Use `
 
 - `NativeShellPage.tsx` uses iOS's own ramp (34/41 bold, 17/22, 15/20) on
   purpose, per its comment, while [Type](../foundations/type.md#tailwind-classes)
-  maps those values to `text-display`, `text-lead` and `text-base`. `text-base`
-  is 16 px on an iPhone, so the mapping changes the page. Which wins?
-- `text-caption` does not grow on a web phone, while `2xs`, `xs`, `sm` and
-  `base` do (open on Type too). Moving the 40 `text-[11px]` lines (38 matched,
-  2 listed by hand) to it keeps them at 11 px on phones.
-- Tokens for 13.5 px pane titles and the 21 px phone drawer title
-  (`--text-pane-title`, `--text-title` are proposals on Type), for
-  `text-lg`/`xl`/`2xl`, and for the large figures in plugin CSS (18–37 px).
-- `font-[650]` (app) and CSS weights 650 and 550 (50 lines in plugins) are off
-  the three-weight scale. Add a step, or move them to 600 and 500?
+  maps those values to `text-display`, `text-lead` and `text-base`, and
+  `text-base` is 16 px on an iPhone. **Until decided:** leave the file as it
+  is; the rules skip it.
+- No token exists for 13.5 px pane titles, the 21 px phone drawer title
+  (`--text-pane-title` and `--text-title` are proposals on Type), `text-lg`,
+  `xl` and `2xl`, or the large figures in plugin CSS (18–37 px).
+  **Until decided:** leave those sites; new code uses a step on the scale
+  (`text-lead` for a large line, `text-display` for the one page heading).

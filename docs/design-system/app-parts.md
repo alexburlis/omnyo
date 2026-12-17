@@ -85,7 +85,7 @@ What each draws today, from the source:
 
 | Part | Props | Look |
 | --- | --- | --- |
-| `InfoSection` | `label`, `count?`, `accessory?`, `trailing?`, `collapse?` (`{ collapsed, setCollapsed }`), `children` | Title `<h3>` `text-[12px] font-medium leading-5 text-subtle-foreground`; with `collapse` the title is a button with `aria-expanded` and `aria-controls`, and the body is a Radix `Collapsible` |
+| `InfoSection` | `label`, `count?`, `accessory?`, `trailing?`, `collapse?` (`{ collapsed, setCollapsed }`), `children` | Title `<h3>` `text-[12px] font-medium leading-5 text-subtle-foreground` (`text-[12px]` moves to `text-xs`, [Text sizes](migration/text-sizes.md)); with `collapse` the title is a button with `aria-expanded` and `aria-controls`, and the body is a Radix `Collapsible` |
 | `InfoCountPill` | `count` | `rounded-full bg-surface-recessed px-1.5 text-2xs leading-4 font-normal text-muted-foreground tabular-nums`, 6 px left margin. `SECTION_COUNT_CLASS` is `bg-state-hover` and `font-semibold` with a 16 px minimum. |
 | `SettingsBadge` | `children` | See [Settings sections](#settings-sections) |
 | `AppCommandShortcutPill` | `shortcut` (`{ label }`), `ariaHidden` (`true`), `inlineHint` (`false`; adds the app's inline-hint data attribute), `className` | `<kbd>` `rounded-sm bg-state-hover px-1.5 py-1 font-sans text-xs leading-none tabular-nums text-subtle-foreground opacity-60` |
@@ -128,7 +128,7 @@ with their feature.
 | Image lightbox | [`image-lightbox.tsx`](../../apps/app/src/components/ui/image-lightbox.tsx), [`zoomable-image.tsx`](../../apps/app/src/components/ui/zoomable-image.tsx) | `ImageLightbox`, `getWrappedImageIndex`, `getImageLightboxKeyAction`, `IMAGE_TRANSPARENCY_CHECKER_STYLE`; `ZoomableImage` | Full-window image viewer with zoom, previous and next (Esc closes, Left and Right step). Plugins reach it through the SDK's `experimental_ImagePreview` ([`PluginImagePreview.tsx`](../../apps/app/src/components/plugin/PluginImagePreview.tsx)), which takes one same-origin `blob:` PNG, JPEG or WebP. | 9 / 2; 1 / 0 | `tasks` `Lightbox` ([`attachments.tsx:94`](../../plugins/tasks/views/detail/attachments.tsx)), `team-chat` `LightboxImage` ([`LightboxImage.tsx:5`](../../plugins/team-chat/app/LightboxImage.tsx)), `browser-automation` `LightboxBody` ([`app.tsx:414`](../../plugins/browser-automation/app.tsx)) |
 | List loading placeholder | [`ListLoadingPlaceholder.tsx`](../../apps/app/src/components/ui/ListLoadingPlaceholder.tsx) | `ListLoadingPlaceholder` | Three `Skeleton` bars (12 px tall at 75%, 50%, 67% width, 12 px apart) in a `role="status"` box (`px-3 py-4`) with `aria-label={label}` and the same text `sr-only`, for picker and palette lists. Shows at once; it does not wrap `DelayedLoading`. | 4 / 0 | Plugins draw their own `Skeleton` stacks, such as [`keep-awake/app.tsx:202`](../../plugins/keep-awake/app.tsx) |
 | Picker and code loading rows | [`PickerLoadingRows.tsx`](../../apps/app/src/components/pickers/PickerLoadingRows.tsx), [`code-loading-skeletons.tsx`](../../apps/app/src/components/code/code-loading-skeletons.tsx) | `PickerLoadingRows`, `ReasoningLoadingIndicator`; `DiffLoadingSkeleton`, `SourceLoadingSkeleton` | `Skeleton` compositions. `PickerLoadingRows` (`label`, `rowDataAttribute`): a `role="status"` list of four rows padded like picker items, each a 12 px bar (80, 112, 96, 128 px wide, at most 75%) that waits for `DelayedLoading`. `ReasoningLoadingIndicator`: a 12 × 32 px delayed bar labelled "Loading reasoning levels". `DiffLoadingSkeleton`: six 12 px bars, 100% to 84%. `SourceLoadingSkeleton`: six 12 px bars of mixed width, `aria-busy`. | 4 / 0; 10 / 0 | None found |
-| Page updating | [`page-updating-indicator.tsx`](../../apps/app/src/components/ui/page-updating-indicator.tsx) | `PageUpdatingBadge`, `PageUpdatingBar` | "Updating" pill and 2 px indeterminate bar while a page refetches. Reads `useIsPageRefreshing` and shows with the same 120 ms delay and 320 ms minimum as the route indicator. Badge: `label` (`"Updating"`), `className`; `rounded-full border-border-hairline bg-muted/60 px-2 py-0.5`, a 12 px spinning `Spinner`, `role="status"` `aria-live="polite"`; the word shows only once the `page-header` container is 360 px wide. Bar: `label` (`"Updating page data"`), `className`; `role="progressbar"`, at the bottom of its parent, a one-third `bg-muted-foreground/60` segment. The badge uses `text-[11px]`, which has a token (`text-caption`). | 3 / 0 | None found |
+| Page updating | [`page-updating-indicator.tsx`](../../apps/app/src/components/ui/page-updating-indicator.tsx) | `PageUpdatingBadge`, `PageUpdatingBar` | "Updating" pill and 2 px indeterminate bar while a page refetches. Reads `useIsPageRefreshing` and shows with the same 120 ms delay and 320 ms minimum as the route indicator. Badge: `label` (`"Updating"`), `className`; `rounded-full border-border-hairline bg-muted/60 px-2 py-0.5`, a 12 px spinning `Spinner`, `role="status"` `aria-live="polite"`; the word shows only once the `page-header` container is 360 px wide. Bar: `label` (`"Updating page data"`), `className`; `role="progressbar"`, at the bottom of its parent, a one-third `bg-muted-foreground/60` segment. The badge's `text-[11px]` moves to `text-caption` ([Text sizes](migration/text-sizes.md)). | 3 / 0 | None found |
 | Route navigation indicator | [`route-navigation-indicator.tsx`](../../apps/app/src/components/ui/route-navigation-indicator.tsx) | `RouteNavigationIndicator`, `useDelayedBusyIndicator`, `ROUTE_NAVIGATION_INDICATOR_REVEAL_DELAY_MS` (120), `ROUTE_NAVIGATION_INDICATOR_MIN_VISIBLE_MS` (320) | A 2 px bar at the top of the window while a route loads. Shows after 120 ms and stays at least 320 ms. Shared `DelayedLoading` waits 200 ms and has no minimum. | 2 / 2 | None found |
 | Split resize divider | [`SplitResizeDivider.tsx`](../../apps/app/src/components/ui/SplitResizeDivider.tsx) | `SplitResizeDivider`, `SplitResizeCursor` | 1 px `role="separator"` between panes (`bg-border-seam`; `bg-ring/40` while dragging; `bg-ring` with a 2 px `outline-ring` on focus) with a 12 px hit area. Left/Right (or Up/Down when stacked) move 3%, 10% with Shift, clamped to 15%–85%; Home and Enter reset to 50%; Esc cancels a drag. A drag snaps through `split-resize-snap`. `aria-label` defaults to "Resize split panes" or "Resize stacked panes". Required props: `boundaryIndex`, `childCount`, `dir` (`"row"` or `"col"`), `hidden`, `onResize(fraction)`; optional `ariaHidden`, `ariaLabel`, `className`, `hitTargetDataAttr`, `onBeforeDrag`, `onPreviewResize`, `onResizeDragChange`, `requirePointerMoveToCommit`. | 2 / 0 | `monaco-editor` file tree divider ([`FileTreePanel.tsx:293`](../../plugins/monaco-editor/components/FileTreePanel.tsx)) |
 | Sidebar | [`sidebar.tsx`](../../apps/app/src/components/ui/sidebar.tsx) | `Sidebar`, `SidebarContent`, `SidebarInset`, `SidebarMenu`, `SidebarMenuButton`, `SidebarMenuItem`, `SidebarProvider`, `SidebarTrigger`; hooks `useCloseMobileSidebar`, `useIsMobileSidebarClosing`, `useIsMobileSidebarOpen`, `useIsSidebarCompactViewport`, `useIsSidebarFramed`, `useIsSidebarShowing`, `useOptionalIsSidebarShowing`, `useOptionalSidebarActions`, `useSidebarActions`, `useSidebarDesktopOpen`, `useSidebarWidth`; constants `SIDEBAR_MOBILE_REALIZE_TIMEOUT_MS` (250), `SIDEBAR_MOBILE_SPRING` (`response` 0.14, `dampingRatio` 0.92, `durationMs` 100), `SIDEBAR_MOBILE_FLICK_MIN_MS` (50), `SIDEBAR_MOBILE_PANEL_SLIDE_PX` (64) | The window's sidebar column, its phone drawer and the swipe gestures. `SidebarMenuButton` is a 32 px (`h-8`) `text-sm` row with a 10 px radius, `hover:bg-sidebar-accent`, `focus-visible:ring-2 ring-sidebar-ring`, and a right-side tooltip only while the sidebar is collapsed on desktop; `PluginSidebarFooterItems` and `SidebarPluginAttentionGlyph` use it. | 24 / 33 | No (integration) |
@@ -245,8 +245,9 @@ export function SettingsDetailRow(props: { label: string; children: ReactNode })
 
 The body classes equal `Card variant="flat"` (`rounded-2xl border border-border
 bg-card`) plus `px-4 py-3.5`, so the shared version can draw the body with
-[Card](components/card.md). `SettingsBadge` is listed under Label chips as a
-`Badge` duplicate; see [Open questions](#open-questions).
+[Card](components/card.md). `SettingsBadge` is a
+[Label chips](migration/label-chips.md) site that becomes `Badge`; see
+[Open questions](#open-questions).
 
 ### Key and value rows
 
@@ -350,6 +351,9 @@ by `label`, that copies. `children` replaces the shown text.
 The catalog page says: "A copy icon on its own in the app: use the app's
 CopyButton. Plugins cannot import it, so build one with useCopyFeedback."
 ([`copy-button.stories.tsx:79`](../../apps/app/src/components/ui/copy-button.stories.tsx))
+So the "Copying text | `CopyButton`" row of `DESIGN.md` means the app's
+`CopyButton`. A plugin uses `CopyActionButton` for a text button, or
+`useCopyFeedback` under its own trigger.
 
 Hand-written copies, by what they draw:
 
@@ -433,12 +437,11 @@ export function ErrorDetail(props: {
 }): JSX.Element;
 ```
 
-The app keeps a wrapper that supplies `onCopyText`. `text-foreground/85` and
-`border-border/70` are opacity modifiers: `DESIGN.md` rules them out for
-text, and the Borders row of
-[`migrations.md`](../../apps/app/.ladle/catalog/migrations.md) counts
-`border-border/N` as a site to move to `border-border-hairline`; see
-[Open questions](#open-questions).
+The app keeps a wrapper that supplies `onCopyText`. The move also drops the
+two opacity modifiers. `text-foreground/85` becomes `text-foreground`, because
+`DESIGN.md` does not use opacity modifiers on text (line 379).
+`border-border/70` becomes `border-border-hairline`, the line inside a tinted
+box ([Borders](migration/borders.md)).
 
 ### Overflow fade
 
@@ -650,7 +653,7 @@ Two app parts draw a tab with a close button, and put it on opposite sides.
 | Role | `<button aria-pressed>`; no tablist | `role="tablist"` with `role="tab"` and `aria-selected`; roving `tabIndex`; Left, Right, Home and End move between tabs |
 | Height | 28 px; 36 px on a coarse pointer under `md` | 28 px |
 | Radius | 6 px (`rounded-md`) | 8 px (`rounded-lg`) |
-| Type | `text-xs`, `text-sm` on a coarse pointer under `md` | `text-[13px]` |
+| Type | `text-xs`, `text-sm` on a coarse pointer under `md` | `text-[13px]`, which moves to `text-sm` ([Text sizes](migration/text-sizes.md)) |
 | Selected | `bg-state-active` (`CONTEXT_SELECTION_SURFACE_CLASS`), `text-foreground` | `bg-state-selected font-medium` at natural width; `text-foreground`, or `text-muted-foreground` when the pane is not focused |
 | Rest and hover | `text-muted-foreground`, `hover:bg-state-hover` | `text-muted-foreground`, `hover:bg-state-hover hover:text-foreground`; inactive tabs are 100–188 px wide |
 | Leading visual | `leadingVisual`, 16 px box with a 14 px icon (20 px on a coarse pointer under `md`) | The chat's status glyph, or a 14 px icon for new chat, plugin detail and plugin panel |
@@ -801,68 +804,82 @@ lists the stack). 14 lines in 9 app files set a high z-index by hand instead:
 
 ## Hand-written versions to replace
 
-Each row is a family of hand-written copies of a part on this page. Counts are
-production sites on 17 December 2026, without tests and stories.
+Each row is a family of hand-written copies of a part on this page. The
+Family column links the [migration](migration/README.md) page that owns the
+row. Counts are production sites on 17 December 2026, without tests and
+stories.
 
 | Family | Target | How to spot it | Sites | Examples |
 | --- | --- | --- | --- | --- |
-| `copy-buttons` | [Copy button](components/copy-button.md) (`CopyActionButton` now, `CopyIconButton` once added) | `\bcopied \? "(Check\|Copied)` in `.tsx`; an icon button calling `navigator.clipboard.writeText` or `experimental_copyToClipboard` | 8 in 8 files | `plugins/inline-vis/app.tsx:220`, `plugins/docs/app.tsx:1219`, `apps/app/src/components/dialogs/AddMachineDialog.tsx:667`, `standalone-plugins/glance/components/dev-servers.tsx:427` |
-| `settings-sections` | `SettingsSection`, `SettingsWithControl` (proposed `@omnyo/shared-ui/settings-section`) | `function SettingsSection\(` outside the app; `mt-0\.5 text-xs leading-snug text-subtle-foreground` | 9 in 5 files | `plugins/account-pool/app.tsx:497`, `plugins/storage-retention/app.tsx:2198`, `plugins/storage-retention/managed-panel.tsx:310` |
-| `key-value-rows` | `DetailCard`, `DetailRow` (proposed `@omnyo/shared-ui/detail-card`) | `<dl\b` outside `detail-card.tsx`; most have `grid-cols-[<width>_1fr]` | 39 in 34 files | `standalone-plugins/state-machines/src/ui/inspector/fields.tsx:339`, `plugins/tasks/views/detail/rail.tsx:592`, `apps/app/src/components/plugin/management/plugin-ui.tsx:323` |
-| `split-buttons` | `SplitButton` (proposed `@omnyo/shared-ui/split-button`) | `rounded-r-none` on a `Button` beside a `DropdownMenuTrigger` whose `Button` has `rounded-l-none` | 4 | `plugins/git/PullRequestCard.tsx:104`, `plugins/tasks/views/detail/threads.tsx:361`, `packages/shared-ui/src/components/ui/resource/toolbar.tsx:959` |
-| `diff-tallies` | `DiffStatsTally`, `DiffSizeBar` (proposed `@omnyo/shared-ui/diff-stats-tally`) | `<span className="text-(diff-added\|success-foreground)">` followed by `+` (finds the first two; `DiffBar` and the byte tally need a look) | 4 | `plugins/git/DiffTally.tsx:19`, `standalone-plugins/workspace-github/components/glyphs.tsx:120`, `standalone-plugins/workspace-github/components/glyphs.tsx:93` |
-| `start-truncation` | `TruncateStart` (proposed `@omnyo/shared-ui/truncate-start`) | `\[direction:rtl\]\|dir="rtl"\|direction: "rtl"` outside `truncate-start.tsx` | 2 | `plugins/environment-git-worktree/app.tsx:514`, `plugins/monaco-editor/components/FileToolbar.tsx:196` |
-| `overflow-fades` | `OverflowFade` (proposed `@omnyo/shared-ui/overflow-fade`) | `pointer-events-none absolute[^"]*bg-gradient-to-[tblr]` | 11 in 8 files | `plugins/workflows/src/app.tsx:286`, `plugins/inline-vis/app.tsx:335`, `apps/app/src/components/thread/timeline/TimelineDetailScroll.tsx:91` |
-| `error-details` | `ErrorDetail` (proposed `@omnyo/shared-ui/error-detail`) | "Error details" or "Technical details" on a `<details>` or `Collapsible` that holds raw error text | 4 | `plugins/automations/workflow-run-history.tsx:231`, `apps/app/src/components/AppErrorBoundary.tsx:62`, `apps/app/src/components/settings/MachinesSettingsSection.tsx:254`, `apps/app/src/components/plugin/management/UpdatePluginDialog.tsx:112` |
-| `closeable-tabs` | `TabPill` (proposed `@omnyo/shared-ui/tab-pill`) | `group/pane-tab` | 1 | `apps/app/src/views/thread-detail/PaneTabStrip.tsx:536` |
-| `collapsible-sections` | `CollapsibleSection` ([Section](components/section-header.md)) | App-local disclosure sections | 2 | `apps/app/src/components/secondary-panel/info/info-list.tsx:169`, `apps/app/src/components/plugin/management/plugin-ui.tsx:275` |
-| `count-badges` | `SECTION_COUNT_CLASS` ([Section](components/section-header.md)) | `InfoCountPill` | 1 | `apps/app/src/components/secondary-panel/info/info-list.tsx:65` |
-| `label-chips` | `Badge` ([Badge](components/badge.md)) | `SettingsBadge` | 1 definition, 7 importers | `apps/app/src/components/ui/settings-section.tsx:125` |
-| `keycaps` | `Kbd` ([Keyboard hint](components/kbd.md)) | `AppCommandShortcutPill` (a `<kbd>` with `bg-state-hover px-1.5 py-1 opacity-60`, not hidden on phones) | 1 definition, 17 importers through it and `AppCommandShortcutHint` | `apps/app/src/components/commands/AppCommandShortcutHint.tsx:21` |
-| `empty-states` | `EmptyState` ([Empty state](components/empty-state.md)) | `PickerEmptyState` (centred, stacked, with a hint) | 1 definition, 6 importers | `apps/app/src/components/pickers/PickerEmptyState.tsx:15` |
-| `icon-buttons` | `Button size="icon-xs"` ([Button](components/button.md)) | 20 px raw icon buttons with no coarse-pointer size | 2 | `apps/app/src/components/ui/open-in-editor-button.tsx:13`, `apps/app/src/components/ui/copy-button.tsx:68` |
-| `overlay-layers` | `APP_OVERLAY_LAYER`, [Layers](foundations/layers.md) | `\bz-(50\|60\|90\|95\|100)\b\|z-\[(?:[5-9]\d\|100)\]` in `apps/app/src` | 14 in 9 files | `apps/app/src/components/layout/BlockingOverlay.tsx:174`, `apps/app/src/components/commands/AppCommandShortcutOverlay.tsx:571`, `apps/app/src/lib/split-resize-snap.ts:86` |
-| `image-lightboxes` | `ImageLightbox` through the SDK's `experimental_ImagePreview` | A plugin's own full-window image viewer | 3 | `plugins/tasks/views/detail/attachments.tsx:94`, `plugins/team-chat/app/LightboxImage.tsx:5`, `plugins/browser-automation/app.tsx:414` |
+| [`copy-buttons`](migration/copy-buttons.md) | [Copy button](components/copy-button.md) (`CopyActionButton` now, `CopyIconButton` once added) | `\bcopied \? "(Check\|Copied)` in `.tsx`; an icon button calling `navigator.clipboard.writeText` or `experimental_copyToClipboard` | 8 in 8 files | `plugins/inline-vis/app.tsx:220`, `plugins/docs/app.tsx:1219`, `apps/app/src/components/dialogs/AddMachineDialog.tsx:667`, `standalone-plugins/glance/components/dev-servers.tsx:427` |
+| [`settings-sections`](migration/settings-sections.md) | `SettingsSection`, `SettingsWithControl` (proposed `@omnyo/shared-ui/settings-section`) | `function SettingsSection\(` outside the app; `mt-0\.5 text-xs leading-snug text-subtle-foreground` | 9 in 5 files | `plugins/account-pool/app.tsx:497`, `plugins/storage-retention/app.tsx:2198`, `plugins/storage-retention/managed-panel.tsx:310` |
+| [`key-value-rows`](migration/key-value-rows.md) | `DetailCard`, `DetailRow` (proposed `@omnyo/shared-ui/detail-card`) | `<dl\b` outside `detail-card.tsx`; most have `grid-cols-[<width>_1fr]` | 39 in 34 files | `standalone-plugins/state-machines/src/ui/inspector/fields.tsx:339`, `plugins/tasks/views/detail/rail.tsx:592`, `apps/app/src/components/plugin/management/plugin-ui.tsx:323` |
+| [`app-parts-to-share`](migration/app-parts-to-share.md) (split button) | `SplitButton` (proposed `@omnyo/shared-ui/split-button`) | `rounded-r-none` on a `Button` beside a `DropdownMenuTrigger` whose `Button` has `rounded-l-none` | 4 | `plugins/git/PullRequestCard.tsx:104`, `plugins/tasks/views/detail/threads.tsx:361`, `packages/shared-ui/src/components/ui/resource/toolbar.tsx:959` |
+| [`app-parts-to-share`](migration/app-parts-to-share.md) (diff tally) | `DiffStatsTally`, `DiffSizeBar` (proposed `@omnyo/shared-ui/diff-stats-tally`) | `<span className="text-(diff-added\|success-foreground)">` followed by `+` (finds the first two; `DiffBar` and the byte tally need a look) | 4 | `plugins/git/DiffTally.tsx:19`, `standalone-plugins/workspace-github/components/glyphs.tsx:120`, `standalone-plugins/workspace-github/components/glyphs.tsx:93` |
+| [`app-parts-to-share`](migration/app-parts-to-share.md) (start truncation) | `TruncateStart` (proposed `@omnyo/shared-ui/truncate-start`) | `\[direction:rtl\]\|dir="rtl"\|direction: "rtl"` outside `truncate-start.tsx` | 2 | `plugins/environment-git-worktree/app.tsx:514`, `plugins/monaco-editor/components/FileToolbar.tsx:196` |
+| [`app-parts-to-share`](migration/app-parts-to-share.md) (overflow fade) | `OverflowFade` (proposed `@omnyo/shared-ui/overflow-fade`) | `pointer-events-none absolute[^"]*bg-gradient-to-[tblr]` | 11 in 8 files | `plugins/workflows/src/app.tsx:286`, `plugins/inline-vis/app.tsx:335`, `apps/app/src/components/thread/timeline/TimelineDetailScroll.tsx:91` |
+| [`app-parts-to-share`](migration/app-parts-to-share.md) (error detail) | `ErrorDetail` (proposed `@omnyo/shared-ui/error-detail`) | "Error details" or "Technical details" on a `<details>` or `Collapsible` that holds raw error text | 4 | `plugins/automations/workflow-run-history.tsx:231`, `apps/app/src/components/AppErrorBoundary.tsx:62`, `apps/app/src/components/settings/MachinesSettingsSection.tsx:254`, `apps/app/src/components/plugin/management/UpdatePluginDialog.tsx:112` |
+| [`closeable-tabs`](migration/closeable-tabs.md) | `TabPill` (proposed `@omnyo/shared-ui/tab-pill`) | `group/pane-tab` | 1 | `apps/app/src/views/thread-detail/PaneTabStrip.tsx:536` |
+| [`section-headers`](migration/section-headers.md) | `CollapsibleSection` ([Section](components/section-header.md)) | App-local disclosure sections | 2 | `apps/app/src/components/secondary-panel/info/info-list.tsx:169`, `apps/app/src/components/plugin/management/plugin-ui.tsx:275` |
+| [`count-badges`](migration/count-badges.md) | `SECTION_COUNT_CLASS` ([Section](components/section-header.md)) | `InfoCountPill` | 1 | `apps/app/src/components/secondary-panel/info/info-list.tsx:65` |
+| [`label-chips`](migration/label-chips.md) | `Badge` ([Badge](components/badge.md)) | `SettingsBadge` | 1 definition, 7 importers | `apps/app/src/components/ui/settings-section.tsx:125` |
+| [`keycaps`](migration/keycaps.md) | `Kbd` ([Keyboard hint](components/kbd.md)) | `AppCommandShortcutPill` (a `<kbd>` with `bg-state-hover px-1.5 py-1 opacity-60`, not hidden on phones) | 1 definition, 17 importers through it and `AppCommandShortcutHint` | `apps/app/src/components/commands/AppCommandShortcutHint.tsx:21` |
+| [`empty-loading-states`](migration/empty-loading-states.md) | `EmptyState` ([Empty state](components/empty-state.md)) | `PickerEmptyState` (centred, stacked, with a hint) | 1 definition, 6 importers | `apps/app/src/components/pickers/PickerEmptyState.tsx:15` |
+| [`icon-buttons`](migration/icon-buttons.md) | `Button size="icon-xs"` ([Button](components/button.md)) | 20 px raw icon buttons with no coarse-pointer size | 2 | `apps/app/src/components/ui/open-in-editor-button.tsx:13`; `apps/app/src/components/ui/copy-button.tsx:68`, which moves with `copy-buttons` |
+| [`layers`](migration/layers.md) | `APP_OVERLAY_LAYER`, [Layers](foundations/layers.md) | `\bz-(50\|60\|90\|95\|100)\b\|z-\[(?:[5-9]\d\|100)\]` in `apps/app/src` | 14 in 9 files | `apps/app/src/components/layout/BlockingOverlay.tsx:174`, `apps/app/src/components/commands/AppCommandShortcutOverlay.tsx:571`, `apps/app/src/lib/split-resize-snap.ts:86` |
+| [`app-parts-to-share`](migration/app-parts-to-share.md) (image lightbox) | `ImageLightbox` through the SDK's `experimental_ImagePreview` | A plugin's own full-window image viewer | 3 | `plugins/tasks/views/detail/attachments.tsx:94`, `plugins/team-chat/app/LightboxImage.tsx:5`, `plugins/browser-automation/app.tsx:414` |
 
 ## Open questions
 
-- **Which copy button is `CopyButton`?** `DESIGN.md`'s table says "Copying
-  text | `CopyButton`", but shared `copy-button` exports `CopyActionButton`
-  and `useCopyFeedback`. `CopyButton` exists only in the app module, which
-  plugins cannot import.
 - **Copy feedback lasts 2000 ms in the app and 1500 ms in shared-ui**
-  (`useClipboardCopy` in `apps/app/src/lib/clipboard.ts`, `useCopyFeedback`
-  in shared `copy-button.tsx`). One has to win before the icon button moves.
-  The app's icon button also announces nothing to screen readers; the shared
-  one has a `role="status"` span.
-- **Plugin toasts and app toasts look different.** App toasts have a 16 px
-  radius on `--material-raised`, with tone icons and Undo. Plugin toasts are
-  Sonner's styled toast with a 12 px radius on `--popover`. Is that intended?
-- **`ErrorDetail` uses opacity modifiers**: `text-foreground/85` on text,
-  which `DESIGN.md` says is not used for text, and `border-border/70`, which
-  the migration notes count under Borders.
-- **Where does a tab's close button go?** `TabPill` puts it before the label,
-  `PaneTabStrip` after. The shared tab needs one answer.
+  (`apps/app/src/lib/clipboard.ts:271`, `useCopyFeedback` in shared
+  `copy-button.tsx:7`), and the app's `CopyButton` announces nothing, where
+  the shared one has a `role="status"` span. **Until decided:** a site that
+  moves to the shared module takes its 1500 ms and its status line, as
+  [Copy buttons](migration/copy-buttons.md) says; leave `useClipboardCopy` and
+  the app's `CopyButton` at 2000 ms until `CopyIconButton` replaces them.
+- **Plugin toasts and app toasts look different.** App toasts are 16 px
+  (`rounded-2xl`) on `--material-raised`, with tone icons and Undo
+  (`app-toast.tsx:281`); plugin toasts are Sonner's own toast at 12 px
+  (`--radius-xl`) on `--popover` (`app.css:1853`). **Until decided:** plugins
+  keep calling `toast` from `sonner` and the app keeps `appToast`; restyle
+  neither.
+- **Owner:** Where does a tab's close button go? `TabPill` puts it before the
+  label, over the leading visual (`tab-pill.tsx:209`); the pane tab puts it
+  after (`PaneTabStrip.tsx:575`). **Until decided:** do not build the shared
+  tab; leave `TabPill` and the pane tab as they are, as
+  [Closeable tabs](migration/closeable-tabs.md) says.
 - **`SplitResizeDivider` reports a fixed value**: `aria-valuenow` is always 50
-  and `aria-valuemin`/`aria-valuemax` 15 and 85, whatever the split is.
+  and `aria-valuemin`/`aria-valuemax` 15 and 85, whatever the split is
+  (`SplitResizeDivider.tsx:273–275`). **Until decided:** leave the divider as
+  it is; a new resizable separator reports its real value, as the sidebar's
+  does (`SidebarChrome.tsx:149–151`).
 - **`SettingsBadge` → `Badge` changes the look**: `SettingsBadge` is a 4 px
-  radius, `text-2xs` tag on `bg-muted/40`; `Badge` is `rounded-full`
-  `text-xs`. The migration notes list it under Label chips without saying
-  which look wins.
-- **Raw type sizes in app parts**: `InfoSection` titles use `text-[12px]`,
-  `PaneTabStrip` tabs `text-[13px]`, `PageUpdatingBadge` `text-[11px]` (which
-  has the `text-caption` token).
-- **Several `components/ui` files fail the README's own primitive test**: they
-  read app state, routing or queries (`app-route-anchor`, `managed-preview-link`,
+  radius `text-2xs` tag on `bg-muted/40` (`settings-section.tsx:125`), `Badge`
+  is `rounded-full` `text-xs` (`badge.tsx:7`), and `DESIGN.md` line 359 still
+  gives inline badges 4 px. **Until decided:** use
+  `<Badge variant="outline" size="sm">`, as
+  [Label chips](migration/label-chips.md) says, since `DESIGN.md` line 305
+  makes `Badge` the short word next to a name.
+- **Several `components/ui` files fail the README's primitive test** (no
+  queries, atoms, routing or `@omnyo/domain` types): `app-route-anchor`
+  (`app-route-anchor.tsx:15–16`), `managed-preview-link`,
   `GlobalLinkContextMenuHost`, `web-link-context-menu-items`, `app-toast`,
-  `page-updating-indicator`, `disclosure`, `height-transition`, the Markdown
-  group) or take an `@omnyo/domain` type (`split-button`'s `command`). The
-  README says such code belongs outside `components/ui`; nothing enforces it.
-- **The SDK image preview cannot replace the plugin lightboxes as it stands**:
-  `experimental_ImagePreview` takes one same-origin `blob:` image and has no
-  previous and next. `tasks` and `team-chat` show uploaded attachments by URL.
+  `page-updating-indicator`, `disclosure`, `height-transition` and the
+  Markdown group read app state, and `split-button`'s `command` is a
+  `KeyboardCommandId` (`split-button.tsx:2`). Nothing enforces the rule.
+  **Until decided:** leave these files where they are; a part that moves to
+  shared-ui drops its app wiring first, as the split button proposal above
+  drops `command`.
+- **Owner:** The SDK image preview cannot replace the plugin lightboxes as it
+  stands: `experimental_ImagePreview` takes one same-origin `blob:` image and
+  has no previous and next (`packages/plugin-sdk/src/app-contract.ts:4350`,
+  `PluginImagePreview.tsx:16–20`), while `tasks` and `team-chat` show uploads
+  by URL. Widening it changes the public SDK. **Until decided:** keep the three
+  plugin lightboxes as they are, as
+  [App parts to share](migration/app-parts-to-share.md) says.
 - **Which minus sign does a diff tally use?** `DiffStatsTally` draws an ASCII
-  `-`; `plugins/git` `DiffTally` and `workspace-github` `DiffNumbers` draw
-  U+2212 `−`. The shared tally needs one.
-- **Family slugs** in the hand-written table are proposals; match them to the
-  migration family pages when those are written.
+  `-` (`diff-stats-tally.tsx:27`); `plugins/git/DiffTally.tsx:26` and
+  `workspace-github` `glyphs.tsx:121` draw U+2212 `−`. **Until decided:** use
+  `DiffStatsTally` as it is and change the tests that expect `−`
+  (`plugins/git/app.test.tsx:115`, `:121`).

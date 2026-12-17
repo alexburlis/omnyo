@@ -43,7 +43,7 @@ button beside a text box belongs to the Attachments pattern, so copy that."
 | 2c | File input | `<input type="file" multiple hidden>`; `onChange` adds the files and clears `value` |
 | 2d | Attach | `Button data-attach="" variant="ghost" size="icon" aria-label="Attach files"` with `className="text-muted-foreground"` and `Icon name="Plus"` |
 | 2e | Send | `Button size="icon" aria-label="Send"` with `className="rounded-full"`, `Icon name="ArrowUp"`, and `disabled` until some file is ready |
-| 3 | Drop zone | `FileDropZone multiple files={[]} onFilesSelect={add} onRemove={remove} title="Drop logs or screenshots here"` |
+| 3 | Drop zone | `FileDropZone multiple files={[]} onFilesSelect={add} onRemove={remove} title="Drop logs or screenshots here"`. With `multiple` it takes several files (`file-drop-zone.tsx:245`). `files={[]}` is on purpose: the tray's chips list the files, so the zone is only a second way to add and never lists or removes anything itself. |
 
 The chip's `status` comes from the file:
 
@@ -101,7 +101,7 @@ left.
 | --- | --- | --- |
 | Tab | Each file's Retry and Remove, then Attach and Send, then the drop zone | DOM order |
 | Return or Space | Presses the focused button | `Button` |
-| Return or Space on the drop zone | Opens the file chooser | `FileDropZone` (a `label` around an `sr-only` file input) |
+| Return or Space on the drop zone | Opens the file chooser, which takes several files | `FileDropZone` (a `label` around an `sr-only` file input). The catalog page's keyboard table (`attachments.stories.tsx:180`) says the zone takes one file at a time; that is wrong for this example, which passes `multiple`. |
 | After Remove | Focus moves to the next file's Remove, or the previous one after the last file, or Attach when none is left | Example focus effect |
 | After Retry | Focus moves to the same file's Remove, which now cancels the upload | Example focus effect; the chip also focuses itself first |
 | After Send | Focus moves to the first file left, or Attach | Example focus effect with `next = 0` |
@@ -160,7 +160,7 @@ takes focus (`tabIndex` -1) when Retry is pressed.
 
 | Part | Family |
 | --- | --- |
-| Chips and their buttons | [Attachments](../migration/attachments.md) (also in [`migrations.md`](../../../apps/app/.ladle/catalog/migrations.md) as Attachments) |
+| Chips and their buttons | [Attachments](../migration/attachments.md) (also a row in the catalog's former migration list) |
 | File inputs and drop handlers | [File drop zones](../migration/other-native-inputs.md) |
 
 The two sites above that should follow are the main ones: the composer's
@@ -199,21 +199,24 @@ const FOCUS = "[data-slot=attachment-chip] button:last-of-type, [data-attach]";
 
 ## Open questions
 
-- The catalog's keyboard table says "The drop zone takes one file at a time;
-  Attach takes several", but the example passes `multiple` to `FileDropZone`,
-  which takes several.
-- The example passes `files={[]}` to the drop zone, so the zone never lists
-  files and its `onRemove` never runs. Is the zone meant only as a second way
-  to add?
-- `add` uses `crypto.randomUUID()`, which is missing on plain-HTTP origins.
-  `createRandomUuid` from `lib/random-uuid` avoids that, but it has no registry
-  item, so a plugin cannot install it.
-- The focus effect counts on Remove being each chip's last button. A chip
-  without `onRemove` would make Retry the target, and the index would point at
-  the wrong file.
-- While a file uploads, Remove cancels the upload, but its name is still
-  "Remove" and the file name. The composer's `AttachmentPreview.tsx` names the
-  same button "Cancel upload of" and the file name.
-- Report Bug shows screenshots as thumbnails. `AttachmentChip` has a
-  `thumbnailSrc`, but no tile size. Should Report Bug use chips, or should the
-  chip gain a tile?
+- **`crypto.randomUUID()` fails on plain-HTTP origins.** The example's `add`
+  uses it (`examples/attachments.tsx`); `createRandomUuid`
+  (`packages/shared-ui/src/lib/random-uuid.ts`) avoids that but has no
+  registry item. **Until decided:** app code and standalone plugins in this
+  repository import `createRandomUuid` from `@omnyo/shared-ui/lib/random-uuid`
+  (as `chat-topics` and `glance` do), a bundled plugin from
+  `@/lib/random-uuid`; a forkable or outside plugin keeps
+  `crypto.randomUUID()`.
+- **The focus effect assumes Remove is each chip's last button.** A chip
+  without `onRemove` (`attachment-chip.tsx:86`) makes Retry the target, and
+  the index points at the wrong file. **Until decided:** pass `onRemove` to
+  every chip in a tray.
+- **Two names for the remove button while a file uploads.** `AttachmentChip`
+  keeps "Remove" and the file name (`attachment-chip.tsx:91`), though the
+  button cancels the upload; `AttachmentPreview.tsx:195` says "Cancel upload
+  of" and the file name. **Until decided:** use the chip's label as it is;
+  when `AttachmentPreview` moves onto the chip, it takes "Remove".
+- **Report Bug's screenshot tiles.** Report Bug shows 124 × 74 px thumbnails
+  (`report-bug/app.tsx:832`); `AttachmentChip` has `thumbnailSrc` but no tile
+  size. **Until decided:** leave the tiles and their remove buttons as they
+  are; new screens use chips with `thumbnailSrc`.

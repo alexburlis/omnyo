@@ -1,6 +1,6 @@
 # Label chips
 
-Hand-made word pills, tags and tinted state pills move onto the shared tag components. Target: [`Badge`](../components/badge.md) for a word that names something, `StatusBadge` for a state with a colour, and `MetaChip` for a glyph with a tooltip (both in [Status row](../components/status-row.md)).
+Hand-made word pills, tags and tinted state pills move onto the shared tag components. Target: [`Badge`](../components/badge.md) for a word that names something, `StatusBadge` for a state with a colour, and `MetaChip` for a glyph with a tooltip (both in [Status row](../components/status-row.md)). There is no shared `Pill`: the one named in [`apps/app/src/components/ui/README.md:23`](../../../apps/app/src/components/ui/README.md) does not exist, so read it as `Badge` or `StatusBadge`.
 
 [`DESIGN.md`, Components](../../../DESIGN.md) puts it in two lines: "A state with a colour is a `StatusBadge`, never a tinted `Badge`", and "A small glyph or count with meaning → `MetaChip`". The old code instead builds each pill from `rounded-*`, a grey or tinted fill, 4 to 8 px side padding and a 10 to 12 px text size, or styles a `-pill`, `-chip` or `-badge` class in plugin CSS. On 17 December 2026 there are four copies of `SettingsBadge` alone, and the tinted state pills use five fill strengths (`/10`, `/12`, `/14`, `/15`, `/16`).
 
@@ -121,8 +121,8 @@ const HOME_KIND_TONE: Record<HomeRowKind, StatusTone> = {
 <StatusBadge tone={HOME_KIND_TONE[kind]} className="w-26 justify-center">{label}</StatusBadge>
 ```
 
-- `StatusBadge` takes `tone`, `children` and `className` only. It is 20 px high, `rounded-full px-2 text-xs font-medium`, with `data-tone`. The fills per tone are in [`status-row.tsx:12`](../../../packages/shared-ui/src/components/ui/status-row.tsx): `active` is `bg-timeline-accent/12`, `result` `bg-success/12`, `warning` `bg-status-needs-you/16`, `error` `bg-destructive/10`, and the other three `bg-state-hover`.
-- The old pills mix amber `bg-warning/15 text-warning-text` (orange) and needs-you `bg-surface-attention`. Both become `warning`, which draws the needs-you amber. That is a visible change for the orange ones.
+- `StatusBadge` takes `tone`, `children` and `className` only. It is 20 px high, `rounded-full px-2 text-xs font-medium`, with `data-tone`. It sets no `data-type-scale`, and needs none: `text-xs` always uses the chrome scale on iOS ([Type, iOS Dynamic Type](../foundations/type.md#ios-dynamic-type)), so it grows with a `Badge` beside it. The fills per tone are in [`status-row.tsx:12`](../../../packages/shared-ui/src/components/ui/status-row.tsx): `active` is `bg-timeline-accent/12`, `result` `bg-success/12`, `warning` `bg-status-needs-you/16`, `error` `bg-destructive/10`, and the other three `bg-state-hover`.
+- The old pills mix amber `bg-warning/15 text-warning-text` (orange) and needs-you `bg-surface-attention`. Both become `warning`, which draws the needs-you amber. That is a visible change for the orange ones, and it is intended: orange `--warning` is for `Alert variant="warning"` only ([Status tones, Attention or warning](../foundations/status-tones.md#attention-or-warning)).
 - A state pill that also had a dot or icon (`Pill` with `.stm-pill-dot`, `ReviewChip`) puts `StatusDot` inside and adds `gap-1`, which `StatusBadge` does not set: `<StatusBadge tone="warning" className="gap-1"><StatusDot tone="warning" />Needs review</StatusBadge>`, as `workflow-progress.tsx:939` does. Or drop the glyph when the word says it.
 - `TeamSettingsPage.tsx:104` already renders `StatusBadge` but repaints it per role with `ROLE_BADGE_CLASS` (`bg-foreground text-background` for owner, a `border-foreground` outline for admin). A role is not a state: use `Badge` (`default` for owner, `outline` for admin and member).
 
@@ -393,9 +393,6 @@ Plugin CSS for a pill, chip, badge or tag and its tone modifiers. Buttons, code 
 
 ## Open questions
 
-- [`apps/app/src/components/ui/README.md`](../../../apps/app/src/components/ui/README.md) names a `Pill` primitive. No `pill` module exists in `packages/shared-ui`. Should the README point at `Badge` and `StatusBadge`?
-- `MetaChipTone` (`neutral`, `attention`, `success`, `error`) is a fourth tone set beside `StatusTone`, `NavBadgeTone` and `Badge` variants. Should `MetaChip` take `StatusTone`?
-- `Badge` and `MetaChip` set `data-type-scale="chrome"`; `StatusBadge` does not. On iOS a `StatusBadge` beside a `Badge` may scale differently. Intended?
-- `StatusBadge` takes no `title` or other native attributes. Several pills being moved pass `title` (Tasks `ActiveChip`, `cnv-project-badge`). Should it take `ComponentProps<"span">` like `Badge`?
-- Amber state pills come in two colours today: needs-you (`bg-surface-attention`, `bg-status-needs-you/16`) and orange warning (`bg-warning/15 text-warning-text`). `StatusBadge` has only the needs-you `warning`. Is orange warning meant to go?
-- `StatusBadge` sets no gap, yet the pills that carry a mark need one (`workflow-progress.tsx:939` adds `gap-1` through `className`). Should `StatusBadge` set `gap-1` itself, as `MetaChip` does?
+- `MetaChipTone` (`neutral`, `attention`, `success`, `error`, `meta-chip.tsx:7`) is a fourth tone set beside `StatusTone`, `NavBadgeTone` and the `Badge` variants. **Until decided:** use `MetaChipTone` as it is: needs you is `attention`, failed is `error`, a result is `success`, anything else `neutral`.
+- `StatusBadge` passes no `title` or other native attributes (`status-row.tsx:24`), while Tasks `ActiveChip` and `cnv-project-badge` pass `title`. **Until decided:** wrap the `StatusBadge` in a `span` with the `title`, as When the target lacks something says.
+- `StatusBadge` sets no gap (`status-row.tsx:37`), so a pill with a mark needs one from outside. **Until decided:** pass `className="gap-1"`, as `workflow-progress.tsx:939` does.

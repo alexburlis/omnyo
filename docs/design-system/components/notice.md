@@ -7,7 +7,7 @@ Tell someone about a problem or result, next to what it affects.
 | Family | Notices |
 | Modules | `notice` |
 | App import | `import { Notice, type NoticeProps } from "@omnyo/shared-ui/notice";` |
-| Plugin import | `import { Notice, type NoticeProps } from "@/components/ui/notice";` Standalone plugins install [`packages/plugin-registry/r/notice.json`](../../../packages/plugin-registry/r/notice.json) (needs `@omnyo/icon`, `@omnyo/status-dot`, `@omnyo/utils`). |
+| Plugin import | `import { Notice, type NoticeProps } from "@/components/ui/notice";` Standalone plugins in this repository import `@omnyo/shared-ui/notice` like the app. A plugin built outside this repository installs [`notice.json`](../../../packages/plugin-registry/r/notice.json) (needs `@omnyo/icon`, `@omnyo/status-dot`, `@omnyo/utils`). |
 | Source | [`notice.tsx`](../../../packages/shared-ui/src/components/ui/notice.tsx), marks from [`status-dot.tsx`](../../../packages/shared-ui/src/components/ui/status-dot.tsx) |
 | Catalog | Components → Notice (`components--notice--overview`), example [`notice.tsx`](../../../apps/app/.ladle/catalog/examples/notice.tsx), page [`notice.stories.tsx`](../../../apps/app/src/components/ui/notice.stories.tsx) |
 | Tests | No unit test of its own. Call-site tests read its data attributes: [`ThreadSecondaryPanelTabContent.panelGate.test.tsx`](../../../apps/app/src/components/secondary-panel/ThreadSecondaryPanelTabContent.panelGate.test.tsx) (`data-notice-tone`), [`ThreadContinueControl.test.tsx`](../../../apps/app/src/components/thread/ThreadContinueControl.test.tsx) (`[data-notice-actions]`, `[data-notice-meta]`), [`standalone-plugins/glance/tests/ui.test.tsx`](../../../standalone-plugins/glance/tests/ui.test.tsx). Guards: [`catalog-manifest.test.ts`](../../../apps/app/src/components/ui/catalog-manifest.test.ts), [`design-tokens.test.ts`](../../../apps/app/src/components/ui/design-tokens.test.ts). |
@@ -33,7 +33,7 @@ Tell someone about a problem or result, next to what it affects.
 
 | Export | Kind | Purpose |
 | --- | --- | --- |
-| `Notice` | Component | One-row status banner: tone mark, bold heading, message, muted meta, trailing actions and an optional footer line. |
+| `Notice` | Component | One-row status banner: tone mark, medium-weight heading, message, muted meta, trailing actions and an optional footer line. |
 | `NoticeProps` | Type | Its props: `<section>` attributes without `children`, plus the props below. |
 
 `NoticeMark`, `NOTICE_FRAME_CLASS`, `NOTICE_ACCENT_CLASS`, `NOTICE_TITLE_CLASS` and `NOTICE_MARK` are internal.
@@ -63,7 +63,7 @@ Tell someone about a problem or result, next to what it affects.
 | Part | Fine pointer | Coarse pointer, 768 px and wider | Coarse pointer, under 768 px (phone) |
 | --- | --- | --- | --- |
 | Type | 12 px `text-xs`, line height 20 px (`leading-5`) | same | 14 px, line height 20 px |
-| Row (`framed`) | 20 px line + 6 px top and bottom (`py-1.5`) = 32 px inside a 1 px border (34 px outer) | same | same |
+| Row (`framed`) | 20 px line + 6 px top and bottom (`py-1.5`) = 32 px inside a 1 px border (34 px outer). DESIGN.md's "one 32 px row" is this content box, and its "bold heading" is `font-medium` (500) | same | same |
 | Side padding (`framed`) | 10 px (`px-2.5`) | same | same |
 | Radius (`framed`) | 12 px (`rounded-xl`) | same | same |
 | Gap between mark and text | 8 px (`gap-x-2`); 4 px between rows (`gap-y-1`) | same | same |
@@ -164,6 +164,8 @@ Map `Alert variant` to `tone`: `destructive` → `error`, `warning` → `warning
 
 Many tinted banners are dismissible action errors: text plus a raw X button (Team Chat's `panelError` and `sidebarError`). They become `<Notice tone="error" role="alert" actions={<Button variant="ghost" size="icon-xs" aria-label="Dismiss error"><Icon name="X" aria-hidden /></Button>}>`. A tinted banner that says content could not load, with a retry, moves to [Load error](load-error.md) instead.
 
+Imports: nine standalone plugin files import `@omnyo/shared-ui/notice` (Glance ×3, Sentry, Workspace GitHub, Tidy, Leftover processes, Chat Topics, Skill Discovery), which is right for a standalone plugin (see [Scope](../README.md#scope)). `plugins/connect/app.tsx` is a bundled plugin, and DESIGN.md gives bundled plugins `@/components/ui/<name>`; it imports every shared module from `@omnyo/shared-ui`, so switch them together when you touch it.
+
 Leave alone: tinted chips, badges, pills and buttons that match the same colour classes (`CompactBeforeSendChip`, `PromptImageAnchorPill`, `AttachmentPreview` error chip, `plugin-api-docs/src/annotation.tsx`, the `Badge` in `MachineSettingsView.tsx:718`, Tasks' `DUE_CHIP_CLASS` in `views/list/row.tsx:49`, Canvas' `TONE_BADGE_CLASS` in `components/item-share.tsx:78`); the shortcut-conflict drop zone in `AppCommandShortcutOverlay.tsx:1018`; and the Storage Retention cleanup confirmation (`plugins/storage-retention/app.tsx:801`, a `role="region"` with Cancel and a destructive confirm button), which is a confirmation, not a notice.
 
 ## Example
@@ -191,7 +193,5 @@ export function CodexMissingNotice({ onInstall }: { onInstall: () => void }) {
 
 ## Open questions
 
-- `DESIGN.md` calls the notice "one 32 px row". The content box is 32 px; with its 1 px border the framed notice is 34 px tall. It also calls the heading bold; the code draws it at `font-medium` (500).
-- `bg-destructive/8` and `bg-success/8` (the `error`, `success` and `result` fills) are not in the theme's on-fill list, while the other tone fills are. Muted `meta` text in those tones uses the plain tier.
-- The retired `Alert` uses `bg-warning/10` and `bg-success/10`; `Notice` uses `bg-surface-attention` and `bg-success/8`. There is no warning or success surface token yet (migrations.md, Status fills).
-- 10 plugin files import `@omnyo/shared-ui/notice` directly instead of `@/components/ui/notice` (Glance ×3, Sentry, Workspace GitHub, Tidy, Leftover processes, Chat Topics, Skill Discovery, Connect). `DESIGN.md` says plugins use `@/components/ui/<name>`.
+- `bg-destructive/8` and `bg-success/8`, the `error`, `success` and `result` fills (`notice.tsx:7-10`), are not in the theme's on-fill list (`theme.css:1512-1518` lists other `bg-destructive/*` forms), while the other tone fills are, so muted `meta` in those tones stays on the plain tier. **Until decided:** nothing to add in your code; don't recolour `meta` through `className`.
+- The retired `Alert` uses `bg-warning/10` and `bg-success/10`, `Notice` uses `bg-surface-attention` and `bg-success/8`, and there is no warning or success surface token yet. **Until decided:** map `Alert` onto `Notice` as the recipe above says and take `Notice`'s own fills; never write `bg-warning/10` or `bg-success/10` by hand.

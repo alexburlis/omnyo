@@ -44,10 +44,10 @@ A card line also holds a radius, a border colour, a fill and often a shadow. Tho
 
 | Hand-written class | With `Card` |
 | --- | --- |
-| `rounded-lg`, `rounded-xl`, `rounded-2xl`, `rounded-[…]` | Drop. Card is 16 px. |
+| `rounded-lg`, `rounded-xl`, `rounded-2xl`, `rounded-[…]` | Drop. Card is 16 px everywhere, as DESIGN.md gives raised cards, so 8 and 12 px copies such as the Tasks board's `TaskCard` (`plugins/tasks/views/board/index.tsx:411`) grow to 16 px. The Work board's slips and the 12 px ground they stand on (`plugins/tasks/views/work/slip.tsx:469`, `:34`) are their own part in DESIGN.md (Navigation) and do not move. |
 | `border border-border` | Drop; the variant draws it. |
 | `border-border-seam`, `border-border-hairline`, `border-(--material-line)` | Drop. The card border becomes `--border`, a little stronger. If the lighter line matters, add it to Card first (see the [playbook](README.md#when-the-target-is-missing-something)); do not override it in `className`. |
-| `bg-card`, `bg-background`, `bg-card/70`, `bg-background/60` | Drop. `--card` and `--background` are both `--canvas`; the translucent ones lose their translucency. |
+| `bg-card`, `bg-background`, `bg-card/70`, `bg-background/60` | Drop. `--card` and `--background` are both `--canvas`. Card is opaque and its rules forbid changing the fill, so the translucent ones (`AppSidebar.tsx:324`, `plugins/automations/workflow-draft-reader.tsx:299`) become opaque. |
 | `shadow-card`, `shadow-xs`, `shadow-2xs`, `shadow-sm` | `variant="default"` (`shadow-card`). |
 | No shadow | `variant="flat"`. |
 | `hover:bg-state-hover`, `hover:bg-muted/40`, `hover:border-input`, `hover:border-foreground/25`, `hover:shadow-card-hover`, `transition-*`, `duration-*` | `variant="interactive"`. Drop them all: the variant owns hover, press and motion. |
@@ -146,7 +146,7 @@ Move the layout part of the CSS rule (`display`, `gap`, `padding`) into Tailwind
 
 ### `Card` restyled
 
-`MachinesSettingsSection.tsx:645`, `:1508` and `:1554` pass `rounded-xl`. Drop it. If the 12 px radius is wanted, Card needs a 12 px size first (open question on the [Card page](../components/card.md#open-questions)).
+`MachinesSettingsSection.tsx:645`, `:1508` and `:1554` pass `rounded-xl`. Drop it: [Card](../components/card.md#rules) is 16 px everywhere.
 
 ### Shared-ui repeats
 
@@ -441,8 +441,6 @@ Bordered wells on --surface-recessed in plugin CSS. Card variant="recessed"; rec
 
 ## Open questions
 
-- Card has no fill for `bg-surface-raised` (ink 2.5%). The decision view, the question form previews and `PullRequestCard.tsx:175` use it with a border. Should Card get a raised-tint look, or should those become `flat`?
-- Many copies use 8 px (`rounded-lg`) or 12 px (`rounded-xl`) corners, the Work board cards among them (`plugins/tasks/views/board/index.tsx:411`). Moving them to Card makes every one 16 px. The [Card page](../components/card.md#open-questions) asks whether Card needs a 12 px size.
-- Several recessed wells carry a border (`workflow-panel.tsx:317`, `loop.tsx:269`, the preview frames at `browser-automation/app.tsx:319` and `workflows/src/app.tsx:1038`, `.stm-guard-group`, `.stm-patch-list`); `recessed` has none. Drop the border, or add a bordered recessed look?
-- `.stm-triage-card--checkoff` and `--warning` (`standalone-plugins/state-machines/src/styles/overview.css:48`, `:52`) mark a card with a 2 px coloured top border. Card has no tone. Keep the plugin line, or show the state with a [Notice](../components/notice.md) or a status mark inside the card?
-- `bg-card/70` (`apps/app/src/components/sidebar/AppSidebar.tsx:324`) and `bg-background/60` (`plugins/automations/workflow-draft-reader.tsx:299`) are translucent; Card is opaque. Is the translucency intended?
+- **Owner:** Card has no fill for `bg-surface-raised` (ink 2.5%; `card.tsx:11` lists the looks). The decision view panes (`DecisionContextPane.tsx:99`, `DecisionCodeAndDiff.tsx:143`), the question form previews and `plugins/git/PullRequestCard.tsx:175` use it with a border. Give Card a raised-tint look, or make those `flat`? **Until decided:** leave these boxes as they are; the card rules do not count them.
+- `recessed` has no border (`card.tsx:13`), but several wells carry one (`workflow-panel.tsx:317`, `loop.tsx:269`, `browser-automation/app.tsx:319`, `workflows/src/app.tsx:1038`, `.stm-guard-group`, `.stm-patch-list`). **Until decided:** as the [Card page](../components/card.md#open-questions) says, move a well to `variant="recessed"` and drop its border only when it sits inside a surface that draws its own edge; a well that is the only outline of its group stays as it is.
+- `.stm-triage-card--checkoff` and `--warning` (`standalone-plugins/state-machines/src/styles/overview.css:48`, `:52`) mark a card with a 2 px coloured top border, and Card has no tone. **Until decided:** move the card to `Card` and keep that one `border-top` line in the plugin CSS on the card's class.

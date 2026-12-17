@@ -58,13 +58,14 @@ Wait for the part's [Build first](#build-first) step. Then:
 | `bottom-0 … bg-gradient-to-t from-<surface>`, or `bg-gradient-to-b from-transparent to-<surface>` | `placement="below" inset` |
 | A fade outside the box, touching it (`bottom-full`, `-top-*`) | `placement="above"` or `"below"` without `inset` |
 | `h-2` / `h-6` / `h-24` | `size="sm"` / default / `size="lg"` |
-| `h-3`, `h-8`, `h-16`, `h-20` | No step. Pick the nearest (`default` or `lg`), or wait for the sizes in Build first. |
+| `h-16` | `size="md"` once Build first adds it |
+| `h-3`, `h-8`, `h-20` | No step. Leave the fade as it is; see Open questions. |
 | `from-background` / `from-sidebar` / `from-surface-raised-solid` | `tone` default / `"sidebar"` / `"surface-raised"` |
 | `from-popover/90 via-popover/60` | `tone="popover"` (Build first) |
 | `via-background/95` stop (`plugins/docs/app.tsx:1322`) | Drop it. |
 | `pointer-events-none`, `absolute`, `inset-x-0`, `aria-hidden` | Drop them; the part sets them. Keep `relative` on the parent. |
 | `z-10` | Keep in `className` only if content inside the scroller is layered above 0. |
-| A `before:` pseudo-element fade (`plugins/team-chat/app/depth.ts:16`) | Render `<OverflowFade placement="above" />` as the first child of the docked element instead of the class string. |
+| A `before:` pseudo-element fade (`plugins/team-chat/app/depth.ts:16`) | Render `<OverflowFade placement="above" />` as the first child of the docked element instead of the class string. This one is 12 px (`before:h-3`), so it waits with the other off-step fades. |
 
 ### Split button
 
@@ -141,8 +142,8 @@ Wait for the part's [Build first](#build-first) step. Then:
 ```
 
 - `DiffNumbers` becomes `DiffStatsTally`; its colours change from `text-success-foreground` and `text-destructive-text` to the diff tokens.
-- `DiffBar` becomes `DiffSizeBar` next to a `DiffStatsTally`. The look changes from a proportional bar to five squares, and the bar is `aria-hidden`: the tally beside it carries the numbers. Check the workbench rows in the browser before merging.
-- The minus sign becomes the shared one; see Open questions.
+- Keep `DiffBar` for now. Replacing it with `DiffSizeBar` changes the look from a proportional bar to five `aria-hidden` squares; see Open questions.
+- The minus sign becomes the shared ASCII `-`. Update tests that expect `−`, such as `plugins/git/app.test.tsx:115` and `:121`.
 
 ### Start truncation
 
@@ -173,7 +174,7 @@ Drop the `bdi`, `dir`, `[direction:rtl]` and `text-left`; `TruncateStart` isolat
 <ErrorDetail text={formatErrorDetails(error)} className="mt-4" />
 ```
 
-The text is always visible, 160 px tall at most with its own scroll, with a copy button. `MachineErrorDetails` (`MachinesSettingsSection.tsx:230`) and the "Technical details" `DetailsDisclosure` in `UpdatePluginDialog.tsx:110` become the same. For `workflow-run-history.tsx:221`, pass `copyLabel="Copy output"`, since the text is a run's output rather than an error, and see Open questions.
+The text is always visible, 160 px tall at most with its own scroll, with a copy button. `MachineErrorDetails` (`MachinesSettingsSection.tsx:230`) and the "Technical details" `DetailsDisclosure` in `UpdatePluginDialog.tsx:110` become the same. Leave the "Technical details" fold in `workflow-run-history.tsx:221` as it is for now; see Open questions. If it moves, pass `copyLabel="Copy output"`, since the text is a run's output rather than an error.
 
 ### Colour swatch picker
 
@@ -204,6 +205,8 @@ const accentColor = (value: IslandAccent) =>
   options={islandAccents.map((value) => ({ value, label: accentNames[value], color: accentColor(value) }))}
 />
 ```
+
+Keyboard changes with the move: the group takes one Tab stop and the arrow keys move the choice, where each swatch used to be its own stop. Existing tests click a swatch by role and name (`standalone-plugins/canvas/tests/islands-ui.test.tsx:333`, `getByRole("radio", { name: "Teal" })`); Radix `RadioGroupItem` keeps `role="radio"` and the name, so they pass unchanged. No Tasks test touches the swatches.
 
 ### Image lightbox
 
@@ -238,6 +241,8 @@ Each missing size, tone or prop is listed in Build first. For anything else, add
 | Closeable tabs (`TabPill`, `PaneTabStrip`) | Their own family, [Closeable tabs](closeable-tabs.md). |
 | `plugins/automations/workflow-panel.tsx:1475` "Technical details" | An execution digest and the bindings of a workflow copy, not failure text. The `hidden-error-details` rule excludes the file; the `details` is counted under [Section headers](section-headers.md). |
 | `apps/app/src/views/thread-detail/thread-header-menu-items.ts:39` | A `+N −N` string inside a menu item label, not a tally element. |
+| [`standalone-plugins/workspace-github/workbench.css:101`](../../../standalone-plugins/workspace-github/workbench.css) (`.wgh-diff-track`) | The track of `DiffBar` ([`glyphs.tsx:106`](../../../standalone-plugins/workspace-github/components/glyphs.tsx)). It goes with `DiffBar`; while `DiffBar` stays (see [Open questions](#open-questions)), keep it. |
+| [`plugins/monaco-editor/components/FileTreePanel.tsx:291`](../../../plugins/monaco-editor/components/FileTreePanel.tsx) (file tree divider) | Copies `SplitResizeDivider`'s look: a 1 px `role="separator"` (`bg-border`, where the app's uses `bg-border-seam`), `bg-ring/40` on hover and while dragging (`:307`), and a 12 px hit area (`:311`). `SplitResizeDivider` stays in the app ([App parts](../app-parts.md)), so there is nothing to import yet. |
 
 ## Check your work
 
@@ -539,10 +544,9 @@ A hand-made colour swatch radio. Becomes ColorSwatchPicker.
 
 ## Open questions
 
-- Mask fades (17 lines) fade content on any background; `OverflowFade` paints a colour and needs a known surface. Should `OverflowFade` get a mask mode, or should mask fades have their own owner?
-- `OverflowFade` has no 12, 32 or 80 px step. This page proposes adding only 64 px (two copies) and moving the 12, 32 and 80 px copies to the nearest step. Is that acceptable for the Team Chat composer dock (12 px) and the table of contents (32 px)?
-- Which minus sign does a diff tally use? `DiffStatsTally` draws ASCII `-`; both plugin copies draw U+2212 `−`. [App parts](../app-parts.md#open-questions) asks the same.
-- `DiffSizeBar` (five squares) replaces Workspace GitHub's proportional `DiffBar`, whose length grows with the size of the change. Is the five-square look wanted there?
-- `workflow-run-history.tsx:231` hides a run's output, not only errors, behind "Technical details". Should every run show its output, as `ErrorDetail` would, or should that one stay folded?
-- `experimental_ImagePreview` takes one same-origin `blob:` image. Widening it to plugin download URLs, `data:` URLs and a gallery is an SDK decision.
-- Swatch pickers: the new part is built on `RadioGroup`, which changes Tab order (one stop instead of one per swatch). Tasks and Canvas tests that tab through swatches will change.
+- **Owner:** Mask fades (17 lines) fade the content itself, so they work on any surface; `OverflowFade` paints a colour (`overflow-fade.tsx:62`) and needs a known one. Give `OverflowFade` a mask mode, or give mask fades their own owner? **Until decided:** leave every mask fade as it is (Leave alone).
+- **Owner:** `OverflowFade` has no 12, 32 or 80 px step (`overflow-fade.tsx:7`); Build first adds only 64 px. Moving the Team Chat composer dock (12 px, `plugins/team-chat/app/depth.ts:16`), the table of contents (32 px, `ThreadTableOfContents.tsx:860`) and `plugins/docs/app.tsx:1322` (80 px) to the nearest step changes how they look. **Until decided:** migrate only fades of 8, 24 or 96 px (64 px once `md` exists) and leave the 12, 32 and 80 px fades hand-written.
+- A diff tally's minus sign differs: `DiffStatsTally` draws ASCII `-` (`diff-stats-tally.tsx:27`), while `plugins/git/DiffTally.tsx:26` and `standalone-plugins/workspace-github/components/glyphs.tsx:121` draw U+2212 `−`. [App parts](../app-parts.md#open-questions) asks the same. **Until decided:** use `DiffStatsTally` as it is and change the tests that expect `−` (`plugins/git/app.test.tsx:115`, `:121`).
+- **Owner:** `DiffSizeBar` (five squares, `diff-stats-tally.tsx:56`) would replace Workspace GitHub's proportional `DiffBar` (`glyphs.tsx:93`), whose length grows with the change. Is the five-square look wanted there? **Until decided:** move `DiffNumbers` to `DiffStatsTally` and keep `DiffBar`.
+- **Owner:** `workflow-run-history.tsx:221` folds a run's output, not only errors, behind "Technical details". Should every run show its output, as `ErrorDetail` would? **Until decided:** leave that fold as it is and migrate only the other three error-detail sites.
+- **Owner:** `experimental_ImagePreview` takes one same-origin `blob:` image (`packages/plugin-sdk/src/app-contract.ts:4350`). Widening it to plugin download URLs, `data:` URLs and a gallery changes the public SDK. **Until decided:** keep the three plugin lightboxes as they are.

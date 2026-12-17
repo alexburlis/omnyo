@@ -7,7 +7,7 @@ Search a long list and choose with the keyboard.
 | Family | Pickers |
 | Modules | `command`, `option-display` |
 | App import | `import { Command, CommandInput, CommandList, CommandEmpty, CommandGroup, CommandItem } from "@omnyo/shared-ui/command";` and `import { OptionDisplay } from "@omnyo/shared-ui/option-display";` |
-| Plugin import | `import { Command, CommandInput, CommandList, CommandEmpty, CommandGroup, CommandItem } from "@/components/ui/command";` and `import { OptionDisplay } from "@/components/ui/option-display";` Standalone plugins install [`command.json`](../../../packages/plugin-registry/r/command.json) and [`option-display.json`](../../../packages/plugin-registry/r/option-display.json) |
+| Plugin import | `import { Command, CommandInput, CommandList, CommandEmpty, CommandGroup, CommandItem } from "@/components/ui/command";` and `import { OptionDisplay } from "@/components/ui/option-display";` Standalone plugins in this repository import `@omnyo/shared-ui/command` and `@omnyo/shared-ui/option-display` like the app. A plugin built outside this repository installs [`command.json`](../../../packages/plugin-registry/r/command.json) and [`option-display.json`](../../../packages/plugin-registry/r/option-display.json) |
 | Source | [`command.tsx`](../../../packages/shared-ui/src/components/ui/command.tsx), [`option-display.tsx`](../../../packages/shared-ui/src/components/ui/option-display.tsx) |
 | Catalog | Components → Command (`components--command--overview`; the manifest titles it Command list), example [`command.tsx`](../../../apps/app/.ladle/catalog/examples/command.tsx), page [`command.stories.tsx`](../../../apps/app/src/components/ui/command.stories.tsx) |
 | Tests | No unit test of its own. [`detail-view.test.tsx`](../../../plugins/automations/src/detail-view.test.tsx) counts `[data-option-display]` nodes in the Automations prompt footer. Guards: [`catalog-manifest.test.ts`](../../../apps/app/src/components/ui/catalog-manifest.test.ts), [`design-tokens.test.ts`](../../../apps/app/src/components/ui/design-tokens.test.ts) |
@@ -140,7 +140,7 @@ Radix Dialog root props (`DialogProps` from `@radix-ui/react-dialog`): `open`, `
 | `label` | `string` | required | Not drawn. Read first by screen readers (`sr-only` "Label: ") and used in the hover `title`. |
 | `value` | `ReactNode` | required | What is drawn, cut to one line. When it is a string and there is no `tooltip`, the `title` is `"<label>: <value>"`. |
 | `leading` | `ReactNode` | none | A glyph before the value. Size it yourself, `size-3.5 shrink-0`. |
-| `compactValue` | `ReactNode` | none | A shorter value. The prompt box shows it instead of `value` when it is narrow; see Open questions. |
+| `compactValue` | `ReactNode` | none | A shorter value, for the prompt box only. `apps/app/src/app.css:611` hides `[data-promptbox-compact-label]` everywhere, and swaps it in for `value` inside a `[data-promptbox]` container up to 30 rem wide (`:628`) or a `[data-promptbox-shell]` container up to 34 rem (`:665`). Outside the app stylesheet both values would show, so leave it out anywhere else. |
 | `tooltip` | `ReactNode` | none | Replaces the `title` with a [Tooltip](tooltip.md), adds `tabIndex={0}`, a 6 px radius and the focus ring. |
 | `className` | `string` | none | Merged last. |
 
@@ -194,7 +194,7 @@ Type sizes: `text-sm` is 13 px, and 15 px on a phone (`max-md` and a coarse poin
 | Return | Runs the highlighted row's `onSelect` |
 | Esc | Nothing in the list. The [Popover](popover.md) or [Dialog](dialog.md) around it closes |
 
-Keys are ignored during IME composition.
+Keys are ignored during IME composition. These are cmdk 1.1.1's own keys (`packages/shared-ui/node_modules/cmdk/dist/index.mjs`); the catalog's Keyboard table lists only Ctrl+N and Ctrl+P of the `vimBindings` and leaves out Cmd+Up and Cmd+Down.
 
 Roles: the input is a `combobox` pointing at the `listbox` (`CommandList`); rows are `option` with `aria-selected` for the highlight; a group's rows sit in a `group` labelled by its heading (the visible heading itself is `aria-hidden`); `CommandSeparator` is a `separator`; `CommandEmpty` is `presentation`.
 
@@ -239,6 +239,8 @@ Family: [`menus-and-popovers`](../migration/menus-and-popovers.md). Recognise th
 | `apps/app/src/components/plugin/management/PluginBrowseControls.tsx:550` | A multi-select category `listbox` | Not this component: see [Resource list](resource-list.md) |
 
 Pickers that already use `Command` override its sizes: `CommandInput className="h-8 text-xs"` in `MachinePicker.tsx:188`, `ReuseEnvironmentPicker.tsx:277`, `ProjectSelector.tsx:287` and `EnvironmentPicker.tsx:450`, and `CommandItem` with `py-[0.3125rem] text-xs` (`MachinePicker.tsx:215`, `PROJECT_PICKER_ITEM_CLASS_NAME` in `ProjectSelector.tsx:42`). See Open questions.
+
+Not `OptionDisplay` sites: the option cards in `DecisionView` and `MachineSettingsView`, which the catalog's former migration list paired with `option-display`, are question-form option cards. They belong to [Question form](question-form.md).
 
 Callers that give `Command` no `label`, so the search box has no name: `plugins/tasks/views/manage/new-task-dialog.tsx:103` and `plugins/tasks/views/detail/rail.tsx:301`. Add one when you touch them.
 
@@ -298,10 +300,6 @@ Read-only value:
 
 ## Open questions
 
-- Four pickers shrink `CommandInput` to `h-8 text-xs` and rows to `text-xs` with 5 px padding. DESIGN.md says type size and height belong to the component, so a compact size seems to be missing. On touch the input still renders at 16 px because `theme.css` forces it.
-- `CommandDialog` passes no `label` to `Command` and no title to the dialog, so the dialog has no accessible name, and callers cannot set `shouldFilter`. It has no callers; the app palette (`components/commands/PaletteShell.tsx`) is separate. Should `CommandDialog` be removed or become the palette?
-- `CommandDialog` depends on `.omnyo-spotlight` and `.omnyo-spotlight-backdrop`, which live in `apps/app/src/app.css`, not in `shared-ui`. A standalone plugin that installs `command.json` gets no animation.
-- `OptionDisplay`'s `compactValue` is hidden by a global rule in `apps/app/src/app.css` (`[data-promptbox-compact-label] { display: none }`) and swapped in only inside a `[data-promptbox]` container under 30 rem or a `[data-promptbox-shell]` container under 34 rem. Outside the app stylesheet both values would show.
-- The catalog's Keyboard table lists Ctrl+N and Ctrl+P only; cmdk 1.1.1 also handles Ctrl+J, Ctrl+K and Cmd+Up/Down (it does list Alt+Up/Down and Home/End).
-- `migrations.md` pairs `option-display` with "Option cards" (the `DecisionView` and `MachineSettingsView` copies). Those are question-form option cards, not `OptionDisplay`.
-- There is no shared picker trigger. `MachinePicker`, `ProjectSelector`, `EnvironmentPicker`, `ReuseEnvironmentPicker`, `BranchPicker`, `OptionPicker`, `ModelReasoningPicker`, `SessionOptionsMenu` and the `provider-usage`, `environment-project-checkout` and `environment-modal-sandbox` plugins each assemble one from `Button` and the `OPTION_*` class names. `ProjectSelector`, `ReuseEnvironmentPicker`, `EnvironmentPicker`, `OptionPicker` and `ModelReasoningPicker` also copy `OptionDisplay`'s `data-promptbox-full-label` markup.
+- Four pickers shrink `CommandInput` to `h-8 text-xs` and rows to `py-[0.3125rem] text-xs` (`MachinePicker.tsx:188`, `:215`, `ProjectSelector.tsx:42`, `:287`), so a compact size seems to be missing; on touch the input still renders at 16 px. **Until decided:** leave those four as they are, and give new lists the component's own sizes with no height or type override.
+- **Owner:** `CommandDialog` passes no `label` to `Command` and no title to the dialog, so it has no accessible name, and callers cannot set `shouldFilter` (`command.tsx:29-42`). Its spotlight motion lives in `apps/app/src/app.css`, not in shared-ui, and it has no caller; the app palette (`components/commands/PaletteShell.tsx`) is separate. Remove it, or make it the palette? **Until decided:** don't use `CommandDialog`; for a list in a dialog put `Command` with a `label` inside a [Dialog](dialog.md) that has a `DialogTitle`.
+- There is no shared picker trigger: `MachinePicker`, `ProjectSelector`, `EnvironmentPicker`, `ReuseEnvironmentPicker`, `BranchPicker`, `OptionPicker`, `ModelReasoningPicker`, `SessionOptionsMenu` and three plugins each build one from `Button` and the `OPTION_*` class names, and five copy `OptionDisplay`'s `data-promptbox-full-label` markup (`option-display.tsx:58-65`). **Until decided:** build a trigger the same way, `Button variant="ghost"` with `OPTION_BASE_CLASS_NAME`, `OPTION_INTERACTIVE_CLASS_NAME` and an inner `span` with `OPTION_CONTENT_CLASS_NAME`; copy the two label spans only when the trigger sits in the prompt box.

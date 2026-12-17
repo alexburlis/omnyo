@@ -7,7 +7,7 @@ Say why there is nothing here and what to do next.
 | Family | Loading, empty and error |
 | Modules | `empty-state` |
 | App import | `import { EmptyState, EmptyStateBlock, EmptyStatePanel, type EmptyStateProps } from "@omnyo/shared-ui/empty-state";` |
-| Plugin import | `import { EmptyState, EmptyStateBlock, EmptyStatePanel, type EmptyStateProps } from "@/components/ui/empty-state";` Standalone plugins install [`packages/plugin-registry/r/empty-state.json`](../../../packages/plugin-registry/r/empty-state.json) (needs `@omnyo/icon`, `@omnyo/utils`). |
+| Plugin import | `import { EmptyState, EmptyStateBlock, EmptyStatePanel, type EmptyStateProps } from "@/components/ui/empty-state";` Standalone plugins in this repository import `@omnyo/shared-ui/empty-state` like the app. A plugin built outside this repository installs [`empty-state.json`](../../../packages/plugin-registry/r/empty-state.json) (needs `@omnyo/icon`, `@omnyo/utils`). |
 | Source | [`empty-state.tsx`](../../../packages/shared-ui/src/components/ui/empty-state.tsx) |
 | Catalog | Components → Empty state (`components--empty-state--overview`), example [`empty-state.tsx`](../../../apps/app/.ladle/catalog/examples/empty-state.tsx), page [`empty-state.stories.tsx`](../../../apps/app/src/components/ui/empty-state.stories.tsx) |
 | Tests | No unit test of its own. Guards: [`catalog-manifest.test.ts`](../../../apps/app/src/components/ui/catalog-manifest.test.ts), [`design-tokens.test.ts`](../../../apps/app/src/components/ui/design-tokens.test.ts). |
@@ -108,7 +108,7 @@ None of the three is interactive. Their states are the states of what you put in
 | Empty | `EmptyStateBlock` or `EmptyState` with a "No … yet" title. |
 | No match | `icon="Search"` (or `SlidersHorizontal` for filters), a title that names the query, and a Clear button. |
 | Cannot show (error) | `EmptyStateBlock tone="error"` with a retry action. |
-| Busy | Not built in. Callers use `EmptyState icon="Spinner" iconClassName="animate-spin"` for a one-line wait (`RemotePathBrowser`). |
+| Busy | Not built in, and not an empty state: the catalog sends "a wait for content that is on its way" to [Loading](skeleton.md). `RemotePathBrowser.tsx:398` uses `EmptyState icon="Spinner" iconClassName="animate-spin"` for a one-line wait; move it to Loading's spinner and short line, and its `icon="AlertCircle"` failure line at `:375` to [Load error](load-error.md). |
 | Arrival | Appears at once. |
 | Forced colours | The dashed border takes a system colour (`--border` becomes CanvasText). The disc's fill drops, and its ring, a box shadow, is not drawn. |
 
@@ -158,6 +158,8 @@ Family: [Empty and loading states](../migration/empty-loading-states.md). Counte
 | Local block copies | `grid size-11 place-items-center rounded-full` disc, then a `text-base font-semibold` title | 3: `standalone-plugins/workspace-github/components/empty-state.tsx` (a local `EmptyState`), `standalone-plugins/tidy/app.tsx:286`, `plugins/pdf-preview/app.tsx:75` (error tone with a hand-made primary button) | `EmptyStateBlock`; PDF preview with `tone="error"` and a `Button` |
 | CSS empty classes | `.*-empty*` selectors in plugin CSS, plus centred-column classes that do the same job | 21 `-empty` selectors in 10 files: `.ct-empty`, `.ct-empty-new`, `.ctf-empty`, `.ctf-empty-glyph`, `.ctf-empty-hint`, `.ctf-empty-title`, `.ctf-section-empty` (Chat Topics `app.css`), `.ct-task-empty` (Chat Topics `task-manager.css`), `.cnv-project-empty`, `.cnv-project-empty-boards`, `.cnv-project-empty-mark` (Canvas `project.css`), `.sentry-empty`, `.sentry-empty-mark` (Sentry), `.wd-empty` (Workdesk), `.stats-filters-empty` (Stats), `.sd-tree-empty` (Skill Discovery), `.wt-empty`, `.wt-side-empty` (Storage Retention), `.stm-runs-empty` (State Machines `chrome.css`), `.stm-empty-text`, `.stm-guard-empty` (State Machines `inspector.css`). Also Canvas' `.cnv-notice` (`canvas/app.css:927`, a centred `h3` and `p` block used four times in `components/panel.tsx`) | The matching part; delete the CSS |
 
+Standalone plugins in this repository import `@omnyo/shared-ui/empty-state` like the app (see [Scope](../README.md#scope)), as Leftover processes (`components/panel.tsx`) and State Machines (`src/ui/primitives.tsx`) already do; `@/components/ui/empty-state` is for bundled plugins.
+
 Leave alone: an empty value inside a field or key-value row ("No description", "No one assigned", "No answer"), which is a value, not an empty place; the "No preview" placeholder in shared-ui's `question-form.tsx:1249`, which holds an image slot; the Tasks board's empty column drop zone (`plugins/tasks/views/board/index.tsx:514`); drop overlays with dashed borders; Team Chat's dashed skeleton panel in `app/load-state.tsx:163`, which is a loading placeholder.
 
 ## Example
@@ -186,7 +188,5 @@ export function NoWorkflowRuns({ onStart }: { onStart: () => void }) {
 
 ## Open questions
 
-- `EmptyState` and `EmptyStateBlock` take no `role`, `id` or other attributes, so callers wrap them to announce a change. Should they pass attributes through like `EmptyStatePanel`?
-- `EmptyState` is also used for one-line waits (`icon="Spinner"`) and errors (`icon="AlertCircle"`, `RemotePathBrowser`). Is that intended, or should those be the spinner line from [Loading](skeleton.md) and a [Load error](load-error.md)?
-- `EmptyStateBlock tone="error"` and [Load error](load-error.md) both show a failure with a retry. The catalog splits them by whether the page has other content; `LoadError` draws its icon in `--warning-text`, the block in `--destructive-text`.
-- Two plugin files import `@omnyo/shared-ui/empty-state` directly (Leftover processes, State Machines) instead of `@/components/ui/empty-state`, which `DESIGN.md` names for plugins.
+- `EmptyState` and `EmptyStateBlock` take no `role`, `id` or other attributes, while `EmptyStatePanel` passes them through, so callers wrap them to announce a change. **Until decided:** wrap the state in an element with `role="status"`, or `role="alert"` for the error tone, as `define-split.tsx:31` and `ThreadTerminalContent.tsx:30` do.
+- `EmptyStateBlock tone="error"` and [Load error](load-error.md) both show a failure with a retry, in different colours: `LoadError` draws its icon in `--warning-text` (`load-error.tsx:50`), the block its disc in `--destructive-text` (`empty-state.tsx:91`). **Until decided:** pick by the catalog's split (a whole panel that cannot show anything is the block; a failed part of a page that still has other content is `LoadError`) and keep each one's own colour.

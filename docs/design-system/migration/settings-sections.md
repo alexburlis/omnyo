@@ -61,19 +61,19 @@ Wait for [Build first](#build-first). Then:
 | --- | --- |
 | `<section>` and its `space-y-3` | `SettingsSection` (12 px between header and body) |
 | `<h2 className="text-sm font-semibold">` | `title` |
-| A heading that is not `h2` (`h3` inside a plugin slot) | `headingLevel={3}` |
-| The description `p` (`subtle` or `muted`, `leading-snug` or `leading-relaxed`) | `description`. It is `text-subtle-foreground leading-snug` everywhere. |
+| A heading that is not `h2` (`h3` inside a plugin slot) | `headingLevel={3}`, or `{4}` under a slot title; see [Plugin settings slot row](#plugin-settings-slot-row) |
+| The description `p` (`subtle` or `muted`, `leading-snug` or `leading-relaxed`) | `description`. It is `text-subtle-foreground leading-snug` everywhere, as the host draws a plugin section's own description (`PluginSettingsSections.tsx:75`), so plugin descriptions get a little lighter and tighter. The component owns type and colour. |
 | A button beside the title | `action`. It stacks under the title below 36 rem of container width; `actionPlacement="inline"` keeps it beside. |
 | `Pill` or another badge after the title (`SectionHeading`) | `titleBadge` |
 | `id` and `tabIndex={-1}` on the heading, for a link that moves focus to it | `headingId` |
-| `aria-label` on the `section` | Drop it; the section is named by its heading. |
+| `aria-label` on the `section` | Drop it. Today's `SettingsSection` renders a bare `section` with no name (`settings-section.tsx:22`) and an `h2` with no `id` (`:39`), so the section stops being a named region until [Build first](#build-first) adds `aria-labelledby`. No test queries one today. |
 | A bordered body you drew yourself (`rounded-lg border border-border bg-card px-4 py-3`) | Drop it; `SettingsSection` draws the body (a flat [Card](../components/card.md), 16 px radius, 16 × 14 px padding). |
 | A body with only a top rule (`account-pool` `border-t border-border`) | `appearance="plain" bodyClassName="border-t border-border"` |
-| `text-lead` on the heading (`SectionHeading` with `id`) | Drop it; titles are 13 px. This is a visual change. |
+| `text-lead` on the heading (`SectionHeading` with `id`, `storage-retention/app.tsx:1924`) | Drop it; titles are 13 px, because the component owns type size. This is a visual change. |
 
 ### App sites today
 
-`MachineAccessSettings.tsx:183` is a full section copy in the app: replace the `section`, the header `div` and the `rounded-2xl` body (`:190`) with `<SettingsSection title={title} description="Choose how your devices reach this Omnyo server.">` from `@/components/ui/settings-section`, and put the content of the inner `px-4 py-3` `div` straight into it. `SettingsSection` pads its body `px-4 py-3.5` itself, so the inner `div` goes; keep `overflow-hidden` with `bodyClassName="overflow-hidden"`. Drop the section's `aria-label`: `SettingsSection` renders a plain `section` under an `h2`. The description changes from `mt-1` to `mt-0.5 leading-snug`. `KeyboardSettingsSection.tsx:364` is a row copy: use `SettingsWithControl` as in [Setting row copy](#setting-row-copy), keeping its two badges in your own label row.
+`MachineAccessSettings.tsx:183` is a full section copy in the app: replace the `section`, the header `div` and the `rounded-2xl` body (`:190`) with `<SettingsSection title={title} description="Choose how your devices reach this Omnyo server.">` from `@/components/ui/settings-section`, and put the content of the inner `px-4 py-3` `div` straight into it. `SettingsSection` pads its body `px-4 py-3.5` itself, so the inner `div` goes; keep `overflow-hidden` with `bodyClassName="overflow-hidden"`. Drop the section's `aria-label`: today's `SettingsSection` renders a plain `section` under an `h2` with no `id`, so the "Machine access" region loses its name until Build first adds `aria-labelledby`. The description changes from `mt-1` to `mt-0.5 leading-snug`. `KeyboardSettingsSection.tsx:364` is a row copy: use `SettingsWithControl` as in [Setting row copy](#setting-row-copy), keeping its two badges in your own label row.
 
 ### Local `SettingsSection`
 
@@ -102,7 +102,7 @@ Delete `plugins/account-pool/app.tsx:497` and import the shared one with `appear
 | Hand-written | Shared |
 | --- | --- |
 | Label `p` (`text-sm font-normal`, or an `h3 text-sm font-medium` in a plugin slot) | `label`, with a `labelId` from `useId()` |
-| `aria-label` on the control that repeats the label (`aria-label="Keep Awake"`) | `aria-labelledby={labelId}` on the control |
+| `aria-label` on the control | Keep it when its text differs from `label`. Keep Awake's switch is named "Keep Awake" under the label "Prevent idle sleep" (`plugins/keep-awake/app.tsx:231`, `:243`), and `app.test.tsx:76`, `:137` and `:167` find it by that name. Use `aria-labelledby={labelId}` only when the `aria-label` repeats the label word for word. |
 | Description `p` | `description`; extra lines under it (default shortcuts in `KeyboardSettingsSection.tsx:377`) go in the same `description` node |
 | `SettingsBadge` after the label | `labelBadge` (one badge). Two badges, as in the shortcut rows, stay in your own label row; see [Label chips](label-chips.md). |
 | An icon or icon tile before the label (`keep-awake` Coffee tile, the storage suggestion `Clean` icon) | `leading` |
@@ -114,11 +114,17 @@ Delete `plugins/account-pool/app.tsx:497` and import the shared one with `appear
 
 ### Plugin settings slot row
 
-A plugin's settings slot renders under the host's own title and description (`apps/app/src/components/plugin/PluginSettingsSections.tsx:71`) with no body card around it. Draw each setting with `SettingsWithControl` and stack them with `SettingsRowList`. Do not add a `SettingsSection` for the slot as a whole: the host already titles it. Use `SettingsSection headingLevel={3} appearance="plain"` only for a group inside the slot (Keep Awake's "Machines" group, `keep-awake/app.tsx:251`).
+A plugin's settings slot renders under the host's own title and description (`apps/app/src/components/plugin/PluginSettingsSections.tsx:71`) with no body card around it. Draw each setting with `SettingsWithControl` and stack them with `SettingsRowList`. Do not add a `SettingsSection` for the slot as a whole: the host already titles it. Use `SettingsSection appearance="plain"` only for a group inside the slot (Keep Awake's "Machines" group, `keep-awake/app.tsx:251`). Pick the heading level from the slot's registration: the host draws a slot `title` as an `h3` (`PluginSettingsSections.tsx:71`), so use `headingLevel={4}` for a group in a slot that registers a `title` (Chime, `standalone-plugins/chime/app.tsx:525`), and `headingLevel={3}` when it registers none (Keep Awake, `keep-awake/app.tsx:404`).
+
+Keep the group's own rule and space around the `SettingsSection`: `SettingsSection` takes no `className`. Keep Awake draws its Machines group in `<div className="space-y-3 border-t border-border pt-4">` (`app.tsx:249`); keep that `div` with `border-t border-border pt-4` and put the `SettingsSection` inside it.
 
 ### Plugin CSS group
 
-`.chime-card` (`standalone-plugins/chime/app.tsx:323`, `:393`, `:477`): render `SettingsSection headingLevel={3} appearance="plain"` with `SettingsWithControl` rows, then delete `.chime-card`, `.chime-card h3`, `.chime-card p` and `.chime-row` from `app.css`. The `border-bottom` between groups becomes `divide-y divide-border` on the parent.
+`.chime-card` (`standalone-plugins/chime/app.tsx:323`, `:393`, `:477`): render `SettingsSection headingLevel={4} appearance="plain"` (Chime's slot registers the title "Chime settings", which the host draws as an `h3`) with `SettingsWithControl` rows, then delete `.chime-card`, `.chime-card:last-of-type`, `.chime-card h3`, `.chime-card p` and `.chime-row` from `app.css`.
+
+`SettingsSection` takes no `className`, so the line between groups goes on the parent. `.chime-settings` is a grid with a 16 px gap (`app.css:1`), and each card had 16 px of padding above its bottom border. Add `[&>section+section]:border-t [&>section+section]:border-border [&>section+section]:pt-4` to the `chime-settings` `div`, which keeps its gap: the line sits 16 px under one group and 16 px over the next heading, as before.
+
+The rows hold native checkboxes that [Checkboxes](checkboxes.md) moves (`app.tsx:331`, `:373`, `:489`), named today by their wrapping `label.chime-row`. Move them first. If they are still native when this family lands, give each box `aria-labelledby={labelId}` so it keeps its name, and use `controlPlacement="trailing"`: `.chime-row` kept the box beside its text at every width, and `inline` stacks it below 36 rem.
 
 ### When the target lacks something
 
@@ -139,9 +145,9 @@ A plugin's settings slot renders under the host's own title and description (`ap
 ## Check your work
 
 1. Run the tests next to what you changed, through the build queue. For example:
-   - `pnpm run queue:run -- --label settings-sections -- pnpm --filter @omnyo/app exec vitest run src/components/settings/KeyboardSettingsSection.test.tsx src/components/settings/MachineAccessSettings.test.tsx`
-   - `pnpm run queue:run -- --label settings-sections -- pnpm --dir plugins/storage-retention exec vitest run app.test.tsx`
-   - `pnpm run queue:run -- --label settings-sections -- pnpm --dir plugins/keep-awake exec vitest run app.test.tsx`
+   - `node scripts/build-queue.mjs --label settings-sections -- pnpm --filter @omnyo/app exec vitest run src/components/settings/KeyboardSettingsSection.test.tsx src/components/settings/MachineAccessSettings.test.tsx`
+   - `node scripts/build-queue.mjs --label settings-sections -- pnpm --dir plugins/storage-retention exec vitest run app.test.tsx`
+   - `node scripts/build-queue.mjs --label settings-sections -- pnpm --dir plugins/keep-awake exec vitest run app.test.tsx`
    - The same for `plugins/account-pool`, `plugins/concurrency-limit`, `plugins/provider-usage` (`settings.test.tsx`), `plugins/provider-acp-next`, `plugins/connect` and `standalone-plugins/chime`.
 2. Search those tests for queries that change: `rg -n 'getByRole\("heading"|aria-label|getByLabelText' <folder> -g '*.test.*'`. A control named by `aria-label` and now by `aria-labelledby` keeps the same name only if the label text is the same.
 3. Open Settings in the app and the plugin's settings page next to a built-in Settings page; titles, descriptions and row spacing should match.
@@ -150,7 +156,7 @@ A plugin's settings slot renders under the host's own title and description (`ap
 6. Narrow the pane below 36 rem: actions stack under the title, controls under their labels (switches stay beside).
 7. Coarse pointer on a phone: `text-sm` grows to 15 px and `text-xs` to 14 px; check that the control still fits beside a switch label.
 8. Forced colours (DevTools → Rendering → `forced-colors: active`): the body border shows as `CanvasText`.
-9. Rerun `node scripts/design-system-inventory.mjs` and commit the smaller inventory.
+9. Rerun `node scripts/design-system-inventory.mjs --page settings-sections.md` and commit the smaller inventory (step 7 of the [playbook](README.md#how-to-migrate-a-family) then refreshes the status table).
 
 ## Build first
 
@@ -168,7 +174,7 @@ Module: `@omnyo/shared-ui/settings-section`. Registry item: `packages/plugin-reg
 | `SettingsRowList` | component | Moves as it is |
 | `SettingsDetailRow` | component | Moves as it is |
 | `SettingsControlPlacement` | type | Moves as it is |
-| `SettingsBadge` | component | Does not move. `labelBadge` renders a [Badge](../components/badge.md); see [Label chips](label-chips.md) and Open questions. |
+| `SettingsBadge` | component | Does not move. `labelBadge` renders `<Badge variant="outline" size="sm">`, the replacement [Label chips](label-chips.md) gives every `SettingsBadge` copy. |
 
 ### `SettingsSection` props
 
@@ -181,7 +187,7 @@ Module: `@omnyo/shared-ui/settings-section`. Registry item: `packages/plugin-reg
 | `bodyClassName` | `string` | none | Merged last on the body | today |
 | `children` | `ReactNode` | required | The body | today |
 | `appearance` | `"card" \| "plain"` | `"card"` | `card`: `Card variant="flat"` with `px-4 py-3.5`. `plain`: no frame or padding. | Account Pool's ruled body, Chime's groups, plugin slot groups |
-| `headingLevel` | `2 \| 3 \| 4` | `2` | The heading element; the look stays the same | Plugin slot headers drawn as `h3` (Keep Awake, Concurrency Limit, Modal sandbox, ACP, Chime) |
+| `headingLevel` | `2 \| 3 \| 4` | `2` | The heading element; the look stays the same | Plugin slot headers drawn as `h3` (Keep Awake, Concurrency Limit, Modal sandbox, ACP), and `h4` under a host-drawn slot title (Chime) |
 | `titleBadge` | `string` | none | A `Badge` after the title, 6 px away | `SectionHeading`'s `Pill` |
 | `headingId` | `string` | none | `id` and `tabIndex={-1}` on the heading, so a link can move focus there | `SectionHeading`'s `id` |
 
@@ -191,7 +197,7 @@ Module: `@omnyo/shared-ui/settings-section`. Registry item: `packages/plugin-reg
 | --- | --- | --- | --- | --- |
 | `label` | `string` | none | `text-sm text-foreground` in a `p` with `labelId` | today |
 | `labelId` | `string` | none | Put the same id in the control's `aria-labelledby` | today |
-| `labelBadge` | `string` | none | One `Badge` after the label | today (renders `SettingsBadge`) |
+| `labelBadge` | `string` | none | One `Badge variant="outline" size="sm"` after the label | today (renders `SettingsBadge`) |
 | `description` | `ReactNode` | none | Under the label, like the section description | today |
 | `controlPlacement` | `"inline" \| "below" \| "trailing"` | `"inline"` | Where the control goes; see [App parts](../app-parts.md#settings-sections) | today |
 | `children` | `ReactNode` | required | The control | today |
@@ -211,7 +217,7 @@ Module: `@omnyo/shared-ui/settings-section`. Registry item: `packages/plugin-reg
 
 ### Accessibility
 
-- `SettingsSection` renders `section` with a heading at `headingLevel`; the section is named by it.
+- `SettingsSection` renders `section` with `aria-labelledby` pointing at its heading (the `headingId`, or a `useId()` id when none is given), with the heading at `headingLevel`, so the section is a region named by its title. Today's module has neither (`settings-section.tsx:22`, `:39`).
 - The setting label is a `p`, not a `label`. The control must point at it with `aria-labelledby={labelId}`; a switch or input without it has no name.
 - Nothing in the section takes focus except the controls and the heading when `headingId` is set.
 - Forced colours: the body border shows as `CanvasText`.
@@ -322,8 +328,5 @@ A setting or group header drawn inside a plugin settings slot. Becomes SettingsW
 
 ## Open questions
 
-- The host titles a plugin settings section with `<h3 className="text-xs font-medium text-foreground">` and a plain description (`PluginSettingsSections.tsx:71`), while built-in sections use an `h2` in `text-sm font-semibold` over a card body. Should the host draw plugin sections with `SettingsSection` too, so plugin and built-in settings look the same?
-- Plugin settings stories wrap the slot in an 8 px card body (`rounded-lg border border-border bg-card px-4 py-3.5`) that the host does not draw. Should the stories drop it, or should the host add a body?
-- `SettingsBadge` (4 px radius, `bg-muted/40`, `text-2xs`) has no exact `Badge` equivalent. Which `Badge` look should `labelBadge` use? [App parts](../app-parts.md#open-questions) asks the same.
-- Plugin descriptions use `text-muted-foreground` and `leading-relaxed`; the app uses `text-subtle-foreground` and `leading-snug`. Moving them makes plugin descriptions lighter and tighter. Is that the intent?
-- `SectionHeading` in Storage Retention uses `text-lead` for headings with an `id`, a larger title than any built-in settings section.
+- The host titles a plugin settings section with `<h3 className="text-xs font-medium text-foreground">` and a plain description and draws no body (`PluginSettingsSections.tsx:71`), while built-in sections use an `h2` in `text-sm font-semibold` over a card body. The host could draw plugin sections with `SettingsSection` too. **Until decided:** leave the host as it is and draw the slot's rows as [Plugin settings slot row](#plugin-settings-slot-row) says, with no `SettingsSection` around the whole slot.
+- Plugin settings stories (`keep-awake/app.stories.tsx:27`, `memory/app.stories.tsx:29`, `push-notifications/device-settings.stories.tsx:27`) wrap the slot in a card body the host does not draw. **Until decided:** leave the story frames as they are; they are in Leave alone.

@@ -55,7 +55,7 @@ see [Touch, phones and iOS](#touch-phones-and-ios) for the rest.
 | `--text-xs` | `text-xs` | 12 px / 16 px (Tailwind default `0.75rem`, `calc(1 / 0.75)`; `theme.css` only overrides it on phones and in the iOS app) | Second lines, descriptions, notices, badges. |
 | `--text-caption` | `text-caption` | 11 px / 14 px (`0.6875rem` / `0.875rem`) | Tooltips, menu section labels, rail captions. Chrome only. Never pair it with a text tier lighter than `text-subtle-foreground` (comment in `theme.css`). |
 | `--text-2xs` | `text-2xs` | 10 px / 14 px (`0.625rem` / `0.875rem`) | Counts and file sizes on chips. |
-| `--text-numeral` | `text-numeral` | 36 px / 40 px (`2.25rem` / `2.5rem`) | Nothing. No class or `var()` uses it, so Tailwind does not emit it. [`migrations.md`](../../../apps/app/.ladle/catalog/migrations.md) lists it for removal. |
+| `--text-numeral` | `text-numeral` | 36 px / 40 px (`2.25rem` / `2.5rem`) | Nothing. No class or `var()` uses it, so Tailwind does not emit it. The catalog's former migration list marked it "Unused → Remove"; [Unused tokens](../migration/unused-tokens.md) removes it, including `"numeral"` in the `cn()` `text` list. Do not use it. |
 
 Tailwind's own `text-lg` (18 px / 28 px), `text-xl` (20 px / 28 px) and
 `text-2xl` (24 px / 32 px) still compile. They are not in the catalog scale
@@ -235,7 +235,8 @@ fallback.
 | `var(--text-lg, 1.125rem)` 2, `var(--text-xl, 1.25rem)` 1, `var(--text-2xl, 1.5rem)` 1 | 4 | No Omnyo token: ask | `standalone-plugins/sentry/src/ui/style.css:36`, `:44`, `:453`, `:654` |
 | Correct fallbacks: `var(--text-xs, 0.75rem)` 29, `var(--text-xs, 12px)` 7, `var(--text-sm, 0.8125rem)` 4, `var(--text-sm, 13px)` 3, `var(--text-base, 0.9375rem)` 2 | 45 | Keep, or drop the fallback; the host always defines the token | standalone plugin stylesheets |
 | `font-weight: 600` 104, `500` 76, `400` 15 | 195 | Keep (semibold, medium, normal) | plugin stylesheets |
-| `font-weight: 650` 33, `550` 17, `630` 5, `620` 4, `700` 3, `560` 2, `690`, `670`, `640`, `450` 1 each | 68 | No token: ask | `standalone-plugins/chat-topics/app.css` (650 ×12), `standalone-plugins/canvas/app.css` (650 ×5), `standalone-plugins/workdesk/app.css` (550 ×4) |
+| `font-weight: 700` | 3 | `600` (bold is not used for UI text) | `standalone-plugins/chat-topics/app.css:2402`, `standalone-plugins/canvas/app.css:420`, `standalone-plugins/chat-groups/app.css:130` |
+| `font-weight: 650` 33, `550` 17, `630` 5, `620` 4, `560` 2, `690`, `670`, `640`, `450` 1 each | 65 | No token: ask | `standalone-plugins/chat-topics/app.css` (650 ×12), `standalone-plugins/canvas/app.css` (650 ×5), `standalone-plugins/workdesk/app.css` (550 ×4) |
 | `font-family: var(--default-mono-font-family, ui-monospace, monospace)` | 7 | `var(--font-mono)` | `standalone-plugins/stats/app.css:72`, `:519`, `:656`, `standalone-plugins/workdesk/app.css:376`, `:420`, `:441`, `:568` |
 | `font-family: ui-monospace, monospace` | 1 | `var(--font-mono)` | `standalone-plugins/sentry/src/ui/style.css:503` |
 
@@ -269,22 +270,31 @@ fallback.
 
 ## Open questions
 
-- `text-caption` does not grow on a web phone, while `2xs`, `xs`, `sm` and
-  `base` do. `migrations.md` says the `text-[11px]` sites "ignore the larger
-  phone sizes", but moving them to `text-caption` keeps them at 11 px. Should
-  `--text-caption` get a phone value?
-- `MENU_LABEL_BASE_CLASS`, `MENU_COMPACT_LABEL_BASE_CLASS`, `command.tsx:97`
-  and the tooltip (`tooltip.tsx:76`) pair `text-caption` with
-  `leading-[14px]`; `nav-strip.tsx:372` and `:443` pair it with
-  `leading-[13px]`. The fixed line height ignores the iOS chrome scale, so the
-  text can outgrow its line. `menu-metrics.test.ts` asserts the
-  `leading-[14px]` on `MENU_LABEL_BASE_CLASS`.
-- `--text-numeral` is declared and registered in `cn()` but unused, so
-  Tailwind does not emit it. Remove it, as `migrations.md` says?
-- `text-lg`, `text-xl` and `text-2xl` (25 uses) and the 13.5 px and 21 px
-  titles have no token. Which become tokens and which move to an existing step?
-- `font-[650]` (5 in the app) and CSS weights 650 and 550 (50 in plugins)
-  contradict "three weights".
-- `plugins/theme-preview/tokens.ts` mirrors type values by hand
+- **`text-caption` does not grow on a web phone**, while `2xs`, `xs`, `sm`
+  and `base` do (`theme.css:166–167` has no phone value). The catalog's former
+  migration list moves `text-[11px]` to `text-caption` because those sites
+  "ignore the larger phone sizes", yet the move keeps them at 11 px.
+  **Until decided:** move `text-[11px]` to `text-caption` anyway; it is the
+  same size on a phone and gains the iOS chrome scale.
+- **Fixed line heights on `text-caption`.** `menu-styles.ts:38`, `:70`,
+  `command.tsx:97` and `tooltip.tsx:76` add `leading-[14px]`, and
+  `nav-strip.tsx:372`, `:443` add `leading-[13px]`, which pins the line while
+  the iOS chrome scale grows the text (`theme.css:197–198`).
+  `menu-metrics.test.ts` asserts the `leading-[14px]` on
+  `MENU_LABEL_BASE_CLASS`. **Until decided:** leave the shared classes as they
+  are; in new and migrated code write `text-caption` with no `leading-[…]`,
+  since its own line height is 14 px and scales.
+- **Sizes off the scale.** `text-lg`, `text-xl` and `text-2xl` (25 uses) and
+  the 13.5 px pane titles and 21 px drawer titles have no token (see the
+  table above). **Until decided:** leave the existing sites; new code uses a
+  step on the scale (`text-lead` for a large line, `text-display` for the one
+  page heading).
+- **Weights off the scale.** `font-[650]` (5 in the app, for example
+  `SidebarListHeader.tsx:180`) and CSS weights 650 and 550 (50 in plugin
+  stylesheets) contradict the three weights the catalog shows.
+  **Until decided:** leave those sites; new and migrated code uses only
+  `font-normal`, `font-medium` and `font-semibold`.
+- **`plugins/theme-preview/tokens.ts` copies old type values** by hand
   (14 px, 10.5 px, 12.5 px, 11.5 px, weights 650 and 550) that the theme no
-  longer has.
+  longer has. **Until decided:** leave the file as it is, and never copy its
+  values into other code.

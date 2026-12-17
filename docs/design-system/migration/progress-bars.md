@@ -69,7 +69,7 @@ Neighbouring families own the rest:
 | Track height `h-1.5` | Nothing (the default). `h-1` or `h-0.5` through `className` for a thinner bar. |
 | Track `h-2` (Slack import) | Drop to the default 6 px |
 | Track size and margin in plugin CSS | Move them into `className` before you delete the rule: `.ctf-progress` (2 px, `margin: -2px 10px 6px 36px`) → `h-0.5 -mt-0.5 mr-2.5 mb-1.5 ml-9`; `.cnv-progress` (6 px, `margin: 6px 0 4px`) → `mt-1.5 mb-1`; `.omnyo-inline-progress__track` (5 px) → the default; `.stm-meter progress` (4 px) → `h-1`. |
-| Fill colour (`bg-primary`, `bg-timeline-accent`, `--primary`) | Dropped. The fill is always ink. See Open questions. |
+| Fill colour (`bg-primary`, `bg-timeline-accent`, `--primary`) | Dropped. The fill is always ink, and `className` may not recolour it. `--primary` is already near-ink in both modes (`theme.css` 861, 1200), so only the Glance update bar's accent visibly changes. |
 | `transition-all` or a CSS width transition | Delete. The fill slides over 350 ms and snaps under Reduce Motion. |
 
 ### ARIA copy and native bar
@@ -129,13 +129,13 @@ The bar now has a name and a role. Put the bar and its text in one `role="status
 />
 ```
 
-`Progress` renders a `div` root and a `div` fill (Radix `Progress.Root` and `Progress.Indicator`). The Glance bar sits inside the companion pill's `<button>` (`companion.tsx:355`), where HTML allows only phrasing content such as `span`; check the pill with an HTML validator after the move, or leave the bar until `Progress` can render a `span` (see Open questions). `Progress` always has `role="progressbar"`. The route and page indicators drop the role while hidden (`role={visible ? "progressbar" : undefined}`); with `Progress`, `aria-hidden` while hidden does the same job. `BrowserTabContent.tsx:296` pauses its sweep while hidden with `[animation-play-state:paused]`; there is no prop for that, so unmount the bar when the tab is not loading instead. The edge lines are written up in [Progress](../components/progress.md) as candidates, because moving them turns a muted sweep into an ink one; check each in light and dark before you move it.
+`Progress` renders a `div` root and a `div` fill (Radix `Progress.Root` and `Progress.Indicator`). The Glance bar sits inside the companion pill's `<button>` (`companion.tsx:355`), where HTML allows only phrasing content such as `span`. The snippet above is the target once `Progress` can render a `span`; until then leave that bar hand-drawn (see Open questions). `Progress` always has `role="progressbar"`. The route and page indicators drop the role while hidden (`role={visible ? "progressbar" : undefined}`); with `Progress`, `aria-hidden` while hidden does the same job. `BrowserTabContent.tsx:296` pauses its sweep while hidden with `[animation-play-state:paused]`; there is no prop for that, so unmount the bar when the tab is not loading instead. The edge lines are written up in [Progress](../components/progress.md) as candidates, because moving them turns a muted sweep into an ink one; check each in light and dark before you move it.
 
 `.pa-meter` (`standalone-plugins/project-actions/bar-view.tsx:46`) is an edge line too: `className="absolute inset-x-2 bottom-px h-0.5 rounded-none bg-transparent"` (or keep a `bg-state-hover` track by leaving out `bg-transparent`), `value={progress ? (progress.current / progress.total) * 100 : null}`, `aria-hidden` (the status text beside it is the live region). Then delete `.pa-meter`, `.pa-meter-fill`, `.pa-meter-indeterminate`, `@keyframes pa-sweep` and their reduce-motion and popover rules.
 
 ### When `Progress` is not enough
 
-- A bar that must keep a colour (accent, primary, a tone): there is no `tone` prop. Move it with the ink fill, or leave it in place and add it to Open questions; do not override the fill through a descendant selector.
+- A bar that must keep a colour (accent, primary, a tone): there is no `tone` prop. Move it with the ink fill; do not override the fill through a descendant selector.
 - A bar with segments: use [Step indicators](step-indicators.md), or leave it (Chat Topics `PeekProgress`).
 - A level that is not a task: it is a meter. Leave it.
 
@@ -143,7 +143,7 @@ The bar now has a name and a role. Put the bar and its text in one `role="status
 
 | Site | Why |
 | --- | --- |
-| `plugins/provider-usage/usage-ui.tsx:191`, `plugins/provider-usage/settings.tsx:83`, `plugins/account-pool/app.tsx:1008`, `plugins/account-usage/components/usage-footer.tsx:846`, `ThreadContextWindowIndicator.tsx:108`, `ThreadContextWindowDetails.tsx`, `standalone-plugins/stats/components/*` | Meters (quota, context window, usage share), not task progress. [Progress](../components/progress.md) sends them elsewhere; there is no shared meter yet. |
+| `plugins/provider-usage/usage-ui.tsx:191`, `plugins/provider-usage/settings.tsx:83`, `plugins/account-pool/app.tsx:1008`, `plugins/account-usage/components/usage-footer.tsx:846`, `ThreadContextWindowIndicator.tsx:108`, `ThreadContextWindowDetails.tsx`, `standalone-plugins/stats/components/*` | Meters (quota, context window, usage share), not task progress. [Progress](../components/progress.md) sends them elsewhere. There is no shared meter yet, so each keeps its own colours and minimum width (`Math.max(usedPercent, 2)`) until one exists. |
 | `plugins/automations/src/bot-usage.tsx:85` (`<meter>`) | A daily quota meter, native and labelled. |
 | `plugins/account-usage/components/usage-rail.tsx:38` (`TONE_FILL`) and Glance's `PhaseLane` pips (`standalone-plugins/glance/components/shared.tsx:110`) | [Status marks](status-marks.md) sends these here. The rail colours a usage meter by tone; `PhaseLane` draws 10 × 4 px segments (`h-1 w-2.5`) as one `role="img"` ("step 2 of 4"). Neither is a task bar; segments belong with [Step indicators](step-indicators.md) if they move. |
 | `standalone-plugins/chat-topics/components/peek.tsx:54` (`PeekProgress`, `.ctf-peek-progress`) | Segments when there are few steps; a different display. Excluded by file and by `unless`. |
@@ -291,9 +291,6 @@ A plugin's own bar track (for State Machines, the `.stm-meter progress` rule; `.
 
 ## Open questions
 
-- `Progress` has one fill colour (ink). Hand-drawn bars use `bg-primary` (Slack import), `bg-timeline-accent` (Glance update) and `var(--primary, var(--foreground))` (`.pa-meter`). Is losing the colour wanted, or should `Progress` take a tone?
-- The State Machines budget bars (`ActiveWork.tsx:352`) and Pursue's "Checks used" bar show how much of a limit is used. [Progress](../components/progress.md) lists them for `Progress`, but its own rule sends levels that are not tasks to meters. Which are they?
-- The inline UI progress block (`standalone-plugins/inline-ui/blocks.tsx:151`) is drawn from an agent's reply and styled by `inline-ui/app.css`. Does it follow the app's components, or keep a look of its own for chat output?
-- `Progress` always sets `role="progressbar"`. The route and page indicators remove the role while faded out; with `Progress` they can only add `aria-hidden`.
-- There is no shared meter, so every meter in Leave alone is hand-drawn with its own colours and minimum widths (`Math.max(usedPercent, 2)`).
-- `Progress` always renders `div`s. The Glance update bar lives inside a `<button>`, which may only hold phrasing content. Should `Progress` render a `span` root on request, or should that bar stay hand-drawn?
+- The State Machines budget bars (`ActiveWork.tsx:352`) and Pursue's "Checks used" bar (`pursue/app.tsx:220`) show how much of a limit is used. [Progress](../components/progress.md) lists them for `Progress`, but its own rule sends levels that are not tasks to meters. **Until decided:** move both to `Progress` as the recipe shows; Pursue already draws exactly the `Progress` look.
+- The inline UI progress block (`inline-ui/blocks.tsx:151`) draws agent-written chat output. [Plugin-local primitives](plugin-local-primitives.md) and [Plugin CSS tokens](plugin-css-tokens.md) leave those renderers alone as content; Inline UI takes the shared-ui dependency only for its controls ([migration README](README.md#when-a-package-cannot-import-shared-ui-yet)). Whether a progress block is content or a control is open. **Until decided:** leave the block and `.omnyo-inline-progress__track` as they are; they stay in the inventory.
+- `Progress` always renders `div`s (`progress.tsx:15`), and the Glance update bar sits inside the companion pill's `<button>` (`companion.tsx:355`), which may hold only phrasing content. `Progress` could render a `span` root on request. **Until decided:** leave the Glance update bar hand-drawn.

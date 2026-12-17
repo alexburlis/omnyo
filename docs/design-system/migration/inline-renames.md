@@ -93,7 +93,7 @@ const { editor, isEditing, startEditing } = useInlineRename(
 // requestRename and the Rename menu item call startEditing.
 ```
 
-Delete `renameState`, `dispatchRename`, `saveTitle`, and `transitionRename` with `resolveCommittedTitle` once nothing else uses them, and their cases in `tests/branch-fsm.test.ts`. Chat titles in Chat Topics move the same way with `kind: "thread"`; delete `useInlineTitleEdit`, `RenameAlert`, `transitionInlineEdit` and its SM-110 cases in `tests/ui-sm.test.ts` with the last user.
+Delete `renameState`, `dispatchRename`, `saveTitle`, and `transitionRename` with `resolveCommittedTitle` once nothing else uses them, and their cases in `tests/branch-fsm.test.ts`. Chat titles in Chat Topics move the same way with `kind: "thread"`; delete `useInlineTitleEdit`, `RenameAlert`, `transitionInlineEdit` and its SM-110 cases in `tests/ui-sm.test.ts` with the last user. Chat Topics closes the field before a failed save shows, then marks the row with an icon whose message sits only in `title` (`RenameAlert`, `components/title-edit.tsx:143`). That is the "error after the field closed" row of the mapping, so use `optimistic: true` with an `onSaveError` toast, as Branch Tree does, and keep the row compact.
 
 ### C, D, and names that are not a thread
 
@@ -200,5 +200,4 @@ Rename state held by hand next to a raw input or an `Input` with Save and Cancel
 
 ## Open questions
 
-- Chat groups, plugin items, state machines and Tasks folders have no `kind`. Should `kind` take any string (keeping `"section"` for the 409 message), or gain named kinds?
-- Chat Topics shows a failed rename as an icon with the message in `title` after the field closes. The shared editor keeps the field open with a bubble. Should Chat Topics use `optimistic` with a toast to keep the row compact?
+- `kind` allows only `"thread"`, `"project"`, `"section"`, `"environment"` and `"machine"` (`packages/shared-ui/src/components/ui/inline-rename.tsx:11`), so chat groups, plugin items, state machines and Tasks folders have none. Any string (keeping `"section"` for the 409 message), or named kinds? **Until decided:** leave those four renames as they are, as the [Inline rename page](../components/inline-rename.md#open-questions) says, and move only thread renames (Branch Tree, Chat Topics chat titles).

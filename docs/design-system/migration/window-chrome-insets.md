@@ -7,7 +7,7 @@ The app names its top-left reserves in [`apps/app/src/lib/omnyo-desktop.ts`](../
 | Constant | Value | Reserves room for |
 | --- | --- | --- |
 | `MACOS_TRAFFIC_LIGHT_RESERVE_OFFSET_CLASS` | `left-[84px]` | The traffic lights, as an offset |
-| `MACOS_TRAFFIC_LIGHT_RESERVE_PADDING_CLASS` | `pl-[84px]` | The traffic lights, as padding. Nothing imports it today. |
+| `MACOS_TRAFFIC_LIGHT_RESERVE_PADDING_CLASS` | `pl-[84px]` | The traffic lights, as padding. Nothing imports it today: the sites type the same string, and the recipe moves them onto it. |
 | `MACOS_COLLAPSED_TOP_LEFT_RESERVE_CLASS` | `pl-[104px]` | The traffic lights plus the sidebar toggle when the sidebar is collapsed |
 | `BROWSER_COLLAPSED_HEADER_RESERVE_CLASS` | `pl-[32px] max-md:pointer-coarse:pl-[40px]` | The sidebar toggle in a browser |
 | `BROWSER_SIDEBAR_TRIGGER_INSET_CLASS` | `pl-(--omnyo-sidebar-rail-padding)` | The rail padding before the toggle (8 px; 12 px under 48 rem with a coarse pointer) |
@@ -108,6 +108,8 @@ After [Build first](#build-first) (b):
 
 ## Build first
 
+Each token added here follows [Adding or removing a token](README.md#adding-or-removing-a-token).
+
 There is no shared owner for either value. Add both in one commit before moving the sites.
 
 ### (a) `NATIVE_TAB_LEADING_PAIR_RESERVE_CLASS`
@@ -140,7 +142,7 @@ There is no shared owner for either value. Add both in one commit before moving 
 | The definitions in `omnyo-desktop.ts` (`:7`, `:9`, `:11`, `:16`) | They are the tokens. Excluded. |
 | `MACOS_COLLAPSED_TOP_LEFT_RESERVE_CLASS` and `BROWSER_COLLAPSED_HEADER_RESERVE_CLASS` users (`AppPageHeader.tsx:103`, `DecisionView.tsx:333`, `ThreadSecondaryPanel.tsx:197`) | Already on the constants. |
 | Drag-region CSS: `.omnyo-window-drag` rules in [`platform-behavior.css`](../../../apps/app/src/platform-behavior.css) and the theme, Canvas `app-region: drag` and `no-drag` (`app.css:166`, `:182`, `:187`) | They mark where the window can be dragged, not how far content sits from the traffic lights. |
-| `-webkit-app-region: no-drag` on `.self-improvement-panel` ([`standalone-plugins/self-improvement/app.css:34`](../../../standalone-plugins/self-improvement/app.css)) | Same; see Open questions. |
+| `-webkit-app-region: no-drag` on `.self-improvement-panel` ([`standalone-plugins/self-improvement/app.css:34`](../../../standalone-plugins/self-improvement/app.css)) | Same. It does nothing while the floating panel is clear of a drag region and keeps it clickable when it is not (`[data-above="true"]` puts it 44 px from the top; in a short window its `max-height: min(75dvh, 640px)` reaches the title bar), so it stays. |
 | Tests | Excluded by the inventory. No test asserts the `84px` or `88px` class strings at a site. [`omnyo-desktop.test.ts`](../../../apps/app/src/lib/omnyo-desktop.test.ts) checks that `MACOS_TRAFFIC_LIGHT_RESERVE_PADDING_CLASS` equals the offset and that the collapsed reserve clears the trigger; give the new constant a case there. |
 
 ## Check your work
@@ -212,8 +214,6 @@ Plugin or app CSS that guesses the traffic-light reserve. Use `var(--omnyo-windo
 
 ## Open questions
 
-- 88 px is not built from the overlay's parts. On a phone the pair is 12 px rail padding + two 36 px buttons = 84 px, so 88 leaves 4 px (the size of `--omnyo-chrome-control-gap`). On a narrow window with a fine pointer (compact means `max-width: 767px`, any pointer) the pair is 8 + 28 + 28 = 64 px, yet the padding is still 88 px. Should the constant be `calc(var(--omnyo-sidebar-rail-padding) + 2 × button + var(--omnyo-chrome-control-gap))` instead of a fixed 88 px?
-- Should plugins get the reserve as a CSS variable (proposed above) or as an SDK value, for example a window-chrome hook from `@omnyo/plugin-sdk/app`? Only Canvas needs it today.
-- `MACOS_TRAFFIC_LIGHT_RESERVE_PADDING_CLASS` exists but nothing imports it; the two sites type the same string. Was that on purpose?
-- Canvas's project full screen (`.cnv-project[data-fullscreen="true"]`, [`project.css:26`](../../../standalone-plugins/canvas/project.css)) is also `position: fixed; inset: 0` at `z-index: 100`, over the title bar, yet no rule in `project.css` reserves room for the traffic lights or marks a drag region. Should it read `--omnyo-window-top-left-reserve` too once that exists?
-- Is `-webkit-app-region: no-drag` on `.self-improvement-panel` needed? It is a floating panel; whether it ever sits over a drag region was not checked.
+- 88 px is not built from the overlay's parts. On a phone the pair is 12 px rail padding + two 36 px buttons = 84 px, so 88 leaves 4 px (the size of `--omnyo-chrome-control-gap`); on a narrow window with a fine pointer (compact means `max-width: 767px`, any pointer) the pair is 8 + 28 + 28 = 64 px, yet the padding is still 88 px. A `calc()` from `--omnyo-sidebar-rail-padding`, the button size and the gap would fit both. **Until decided:** build `NATIVE_TAB_LEADING_PAIR_RESERVE_CLASS` with the fixed 88 px, as [Build first](#build-first) (a) says, so nothing renders differently.
+- Plugins could get the reserve as a CSS variable (proposed above) or as an SDK value, such as a window-chrome hook from `@omnyo/plugin-sdk/app`; only Canvas needs it today. **Until decided:** build the CSS variable, as [Build first](#build-first) (b) says.
+- Canvas's project full screen (`.cnv-project[data-fullscreen="true"]`, [`project.css:26`](../../../standalone-plugins/canvas/project.css)) is also `position: fixed; inset: 0` at `z-index: 100`, over the title bar, yet no rule in `project.css` reserves room for the traffic lights or marks a drag region. **Until decided:** leave it; this page moves only `.cnv-toolbar`.

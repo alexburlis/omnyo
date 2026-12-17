@@ -157,6 +157,7 @@ Pass the menu's name: the trigger's visible label or its `aria-label` ("Sort", "
 <DropdownMenuCheckboxItem
   key={option.value}
   checked={checked}
+  title={required ? "Keep at least one filter selected" : undefined}
   onSelect={(event) => event.preventDefault()}
   onCheckedChange={() => {
     if (required) return;
@@ -175,7 +176,7 @@ Keep the `required` check in the handler rather than `disabled={required}`: a di
 | `role="menuitemradio"`, `aria-checked` in a list | `DropdownMenuRadioGroup value onValueChange` around `DropdownMenuRadioItem value` |
 | A hand-drawn `Icon name="Check"`: a trailing `ml-auto` slot, or `opacity-0`/`opacity-100` | Delete. In a floating menu the item draws the check in a 14 px slot on the left (`MENU_INDICATOR_SLOT_CLASS`); in the phone sheet it draws it on the right. |
 | `onSelect={(event) => event.preventDefault()}` to keep the menu open | Keep it. |
-| `title` or `aria-label` on the item (lost in the phone sheet) | Put the reason in the row's text or a `DropdownMenuLabel`. |
+| `title` or `aria-label` on the item | Keep it. In a floating menu `DropdownMenuCheckboxItem` passes it to the row (`dropdown-menu.tsx:339`), and [`PaletteThreadViewMenu.test.tsx:85`](../../../apps/app/src/components/commands/PaletteThreadViewMenu.test.tsx) checks it. The phone sheet drops it (`dropdown-menu.tsx:290`), so when the reason must show on a phone, also add a `DropdownMenuLabel`. |
 | An `isCompactViewport` branch that swaps `DropdownMenuRadioItem` for hand-built rows (`PromptBoxActionsMenu.tsx:323`) | Delete the branch. `DropdownMenuRadioGroup` and `DropdownMenuRadioItem` already draw `menuitemradio` buttons in the phone sheet. |
 | A sort row with a direction arrow (`PaletteThreadViewMenu.tsx:126`, `resource/toolbar.tsx:764`, `:794`) | Waits; see "When the target lacks something". |
 | The same rows in a dropdown and a context menu | `ActionMenuCheckboxItem` and `ActionMenuRadioGroup` with `surface` |
@@ -187,7 +188,7 @@ Keep the `required` check in the handler rather than `disabled={required}`: a di
 | `AccountCard.tsx:449`, the Theme disclosure | A `DropdownMenu` whose trigger is the Theme row and whose content is a `DropdownMenuRadioGroup` with System, Light and Dark. Delete the arrow-key and Escape handler. |
 | `PaneTabStrip.tsx:632`, hidden tabs | `DropdownMenu` with one `DropdownMenuItem` per tab. Each row also has its own Close button, which a menu row cannot hold today. |
 | `PaneMaximizeButton.tsx:201`, pane arrangement | Opens on hover (`useHoverPopover`, 400 ms in, 100 ms out) and shows 4 glyphs in a grid. `DropdownMenu` has neither. |
-| `bar-view.tsx:471`, `<details className="pa-menu">` | `DropdownMenu` with a `DropdownMenuTrigger asChild` around the "More" button and one `DropdownMenuItem` per overflow action. Delete `.pa-menu`, `.pa-popover`. |
+| `bar-view.tsx:471`, `<details className="pa-menu">` | A controlled `Popover`, not `DropdownMenu`. Each overflow row is a full action (`renderAction(action, true)`, `bar-view.tsx:485`, built at `:217`): run and stop buttons, an inline Quit confirm, status lines, an inline error with Dismiss, and its own `ResourceContextMenu`. A menu item cannot hold these. Put a `button` holding the summary's glyphs inside `PopoverTrigger asChild` and keep its `aria-label`. Use `PopoverContent align="end" mobileTitle="Project actions"` with a scope class such as `pa-overflow`, and rename the `.pa-popover …` descendant rules (`app.css:384` to `:428`) to it. Point the `.pa-menu summary` rules (`app.css:10`, `:43`, `:49`, `:169`, `:359`) at the new button, and turn the `[open]` rules (`:44`, `:363`) into `[data-state="open"]`. Delete `.pa-menu` (`:355`), the `::-webkit-details-marker` rule (`:366`) and the `.pa-popover` surface (`:369`). Update [`tests/bar-view.test.ts`](../../../standalone-plugins/project-actions/tests/bar-view.test.ts), which finds `details` and `summary` (lines 114, 183, 204). |
 
 ### Hand-built listbox → `Command`
 
@@ -209,7 +210,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 
 <Popover open={emojiPickerOpen} onOpenChange={setEmojiPickerOpen}>
   <PopoverTrigger asChild>{emojiButton}</PopoverTrigger>
-  <PopoverContent side="top" align="start" mobileTitle="Emoji" aria-label="Emoji picker" className="w-60 p-2">
+  <PopoverContent side="top" align="start" mobileTitle="Emoji picker" aria-label="Emoji picker" className="w-60 p-2">
     …
   </PopoverContent>
 </Popover>
@@ -220,6 +221,8 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 3. `className` keeps width, padding and layout (`w-96 p-0 flex flex-col`). Delete the fill, border, radius, shadow and blur classes.
 4. A panel that must stay open on outside clicks sets `dismissOnOutsideInteraction={false}`. A panel that should focus a field on open passes `autoFocusRef`.
 5. Delete the plugin CSS for the panel.
+6. Give the panel one name. `aria-label` names the floating panel; on a phone it lands on a plain `div` inside the sheet, and the sheet is named by `mobileTitle` (`popover.tsx:87`). Use the same text for both, as above.
+7. A picker that inserts into a text field keeps the caret there. When a popover closes, Radix moves focus back to its trigger unless `onCloseAutoFocus` calls `preventDefault()` (`@radix-ui/react-popover` `dist/index.mjs:176`). The composer's `insertAtCaret` focuses the textarea, and the trigger would take focus back. Pass `onCloseAutoFocus={(event) => { event.preventDefault(); textareaRef.current?.focus(); }}` to `PopoverContent`. The phone sheet drops this prop (`stripRadixContentProps`, `responsive-overlay.tsx:268`), so check the caret on a phone by hand.
 
 | Site | Notes |
 | --- | --- |
@@ -247,6 +250,10 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 ### Items written twice → `ActionMenuItem`
 
 Write each row once with `ActionMenuItem` and pass `surface="dropdown"` or `surface="context"`. Follow the [Context menu example](../components/context-menu.md#example). `ActionMenuSeparator`, `ActionMenuCheckboxItem` and `ActionMenuRadioGroup` cover the other row kinds.
+
+### Row menu on phones → `ResponsiveContextMenu`
+
+A list row that shows on phones takes `ResponsiveContextMenu`, not a plain `ContextMenu`. The catalog's Context menu page shows "the same actions as a sheet when a row is held down" on a phone. A plain `ContextMenu` has no sheet: on touch it opens only after Radix's 700 ms hold, as a floating menu. The rows to move are listed on [Context menu](../components/context-menu.md#hand-written-versions-to-replace) (`chat-group-row.tsx:74`, `project-items.tsx:450`, `project-board-row.tsx:29`, `plugins/git/FileRow.tsx:22`, `FileTreePanel.tsx:289`, `:365`, `plugins/docs/app.tsx:2266`, `:2312`); follow its example. They are not in this page's inventory. Menus on desktop-only chrome keep `ContextMenu`.
 
 ### When the target lacks something
 
@@ -289,8 +296,8 @@ Add the missing piece to the shared component and its catalog page first, in its
   | --- | --- |
   | Shared parts | [`dropdown-menu-radio.test.tsx`](../../../apps/app/src/components/ui/dropdown-menu-radio.test.tsx), [`menu-metrics.test.ts`](../../../apps/app/src/components/ui/menu-metrics.test.ts), [`responsive-overlay.test.tsx`](../../../apps/app/src/components/ui/responsive-overlay.test.tsx), [`use-hover-popover.test.tsx`](../../../apps/app/src/components/ui/hooks/use-hover-popover.test.tsx) |
   | App sites | [`PaneTabStrip.test.tsx`](../../../apps/app/src/views/thread-detail/PaneTabStrip.test.tsx), [`PaneMaximizeButton.test.tsx`](../../../apps/app/src/views/thread-detail/PaneMaximizeButton.test.tsx), [`NewTabFileSearch.test.tsx`](../../../apps/app/src/components/secondary-panel/NewTabFileSearch.test.tsx), [`PaletteThreadViewMenu.test.tsx`](../../../apps/app/src/components/commands/PaletteThreadViewMenu.test.tsx), [`PromptBoxActionsMenu.test.tsx`](../../../apps/app/src/components/promptbox/PromptBoxActionsMenu.test.tsx), [`ProjectActionsMenu.test.tsx`](../../../apps/app/src/components/project/ProjectActionsMenu.test.tsx), [`QueuedMessageStartOnMenu.test.tsx`](../../../apps/app/src/components/promptbox/banner/QueuedMessageStartOnMenu.test.tsx), [`ProjectPathDialog.test.tsx`](../../../apps/app/src/components/dialogs/ProjectPathDialog.test.tsx), [`ThreadContextWindowIndicator.test.tsx`](../../../apps/app/src/components/thread/timeline/ThreadContextWindowIndicator.test.tsx), [`MicrophonePreferences.test.tsx`](../../../apps/app/src/components/promptbox/MicrophonePreferences.test.tsx) |
-  | Bundled plugins | `plugins/prompt-library/app.test.tsx` (`omnyo-plugin-omnyo--prompt-library`), `plugins/team-chat/test/app.test.tsx` (`omnyo-plugin-team-chat`), `plugins/storage-retention/app.test.tsx`, `plugins/tasks` |
-  | Standalone plugins | Glance (`omnyo-plugin-glance`, `vitest run`); State Machines `tests/ui`; Chat Topics and Project Actions run `node --test` / `tsx --test` without UI tests, so check them by hand. Skill Discovery has no UI tests. |
+  | Bundled plugins | `plugins/prompt-library/app.test.tsx` (`omnyo-plugin-omnyo--prompt-library`), `plugins/team-chat/test/app.test.tsx` (`omnyo-plugin-team-chat`), [`plugins/team-chat/test/redesign-ui.test.tsx`](../../../plugins/team-chat/test/redesign-ui.test.tsx) (the composer emoji picker: line 650 finds the dialog named "Emoji picker", inserts `:rocket:` and expects the dialog gone), `plugins/storage-retention/app.test.tsx`, `plugins/tasks` |
+  | Standalone plugins | Glance (`omnyo-plugin-glance`, `vitest run`); State Machines `tests/ui`; Chat Topics runs `node --test` without UI tests, so check it by hand. Project Actions runs `tsx --test tests/*.test.ts`; `tests/bar-view.test.ts` renders the bar with `react-test-renderer` (`node scripts/build-queue.mjs --label menus -- pnpm --filter omnyo-plugin-project-actions test`). Skill Discovery has no UI tests. |
 
 - Tests that clicked a hand-built row by `role="menuitem"` keep working; tests that read `aria-checked` on a `DropdownMenuItem` now find it on the checkbox or radio item.
 - Catalog: `pnpm --filter @omnyo/app storybook`, then Components → Dropdown menu (`components--dropdown-menu--overview`), Popover, Command and Context menu. A new size step or row slot gets its own story.
@@ -554,8 +561,7 @@ A one-line `DropdownMenuContent` with no `mobileTitle`, or with a width or scrol
 
 ## Open questions
 
-- `size` stops at `wide` (208 px), yet 13 menus ask for 192 to 288 px (`min-w-48`, `w-56`, `min-w-56`, `w-60`, `min-w-60`, `w-64`, `min-w-64`, `w-72`). Add one or two steps to `MENU_CONTENT_SIZE_CLASSES`, or let these menus take `wide`?
-- Two popovers draw no frame on purpose: `ThreadContextWindowIndicator.tsx:302` and `usage-footer.tsx:1317`. Should `PopoverContent` get a frameless variant, or should these become something else?
-- `NotificationCenter.tsx:346` floats higher than other popovers (`--material-shadow-float`, 16 px radius, opaque fill). [`DESIGN.md`, Motion](../../../DESIGN.md#roles) lists the notification center with the popovers. Is the higher float intended?
-- The resource sort menu (`resource/toolbar.tsx:764`, `:794`) and the palette's thread view menu (`PaletteThreadViewMenu.tsx:126`) put the check or the direction arrow on the right. `DropdownMenuRadioItem` puts its check on the left in a floating menu. Which one wins?
-- [Context menu](../components/context-menu.md#hand-written-versions-to-replace) lists plain `ContextMenu` rows that open on phones only after a 700 ms hold (`chat-group-row.tsx:74`, `project-items.tsx:450`, `project-board-row.tsx:29`, `plugins/git/FileRow.tsx:22`, `FileTreePanel.tsx:289`, `:365`, `plugins/docs/app.tsx:2266`, `:2312`). Should every list row that shows on phones use `ResponsiveContextMenu`? They are not counted here until that is settled.
+- `MENU_CONTENT_SIZE_CLASSES` (`menu-styles.ts:8`) stops at `wide` (208 px), yet 13 menus ask for 192 to 288 px (`min-w-48` to `w-72`). Add a step, or let them take `wide`? **Until decided:** leave their width class, add `mobileTitle`, and list them in "When the target lacks something".
+- `ThreadContextWindowIndicator.tsx:308` (`border-0 bg-transparent p-0 shadow-none`, its card draws the frame) and `usage-footer.tsx:1323` (`bg-sidebar`) restyle the popover surface, which `PopoverContent` has no variant for. **Until decided:** leave both `className`s as they are and add only what the recipe adds elsewhere.
+- `NotificationCenter.tsx:356` draws the toast surface (opaque popover under the raised tint, `rounded-2xl`, `--material-shadow-float`, as `app-toast.tsx:281`), because it opens in the toast corner; every other popover takes the raised material, `rounded-xl` and `--material-shadow-raised` (`popover.tsx:120`). **Until decided:** keep its surface classes and move only its width and layout as the site note says.
+- `resource/toolbar.tsx:764`, `:794` and `PaletteThreadViewMenu.tsx:126` draw the check or the sort-direction arrow in a right-hand slot; `DropdownMenuRadioItem` draws its check on the left in a floating menu. **Until decided:** leave these three rows hand-built; do not move the check to the left.

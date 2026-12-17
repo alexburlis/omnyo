@@ -7,7 +7,7 @@ Switch between an app's top-level places, with badges.
 | Family | Navigation |
 | Modules | `nav-strip` |
 | App import | `import { NavStrip, NavStripItem, NavAction, NavBadgeMark } from "@omnyo/shared-ui/nav-strip";` |
-| Plugin import | `import { NavStrip, NavStripItem, NavAction, NavBadgeMark } from "@/components/ui/nav-strip";` Standalone plugins install [`nav-strip.json`](../../../packages/plugin-registry/r/nav-strip.json) (pulls in `button`, `focus-ring`, `motion`, `tooltip`, `utils`) |
+| Plugin import | `import { NavStrip, NavStripItem, NavAction, NavBadgeMark } from "@/components/ui/nav-strip";` Standalone plugins in this repository import `@omnyo/shared-ui/nav-strip` like the app. A plugin built outside this repository installs [`nav-strip.json`](../../../packages/plugin-registry/r/nav-strip.json) (pulls in `button`, `focus-ring`, `motion`, `tooltip`, `utils`) |
 | Source | [`nav-strip.tsx`](../../../packages/shared-ui/src/components/ui/nav-strip.tsx) |
 | Catalog | Components → Navigation strip (`components--navigation-strip--overview`), example [`navigation-strip.tsx`](../../../apps/app/.ladle/catalog/examples/navigation-strip.tsx), page [`nav-strip.stories.tsx`](../../../apps/app/src/components/ui/nav-strip.stories.tsx) |
 | Tests | [`nav-strip.test.tsx`](../../../apps/app/src/components/ui/nav-strip.test.tsx) (arrow keys move focus without opening; one raised place and one tab stop; reachable with nothing selected; focus stays on a place when it opens; badge caps at 99+ and takes its tone), [`AppNavRail.test.tsx`](../../../apps/app/src/components/sidebar/AppNavRail.test.tsx). Guards: [`catalog-manifest.test.ts`](../../../apps/app/src/components/ui/catalog-manifest.test.ts), [`design-tokens.test.ts`](../../../apps/app/src/components/ui/design-tokens.test.ts) |
@@ -80,6 +80,8 @@ Both render [Button](button.md) (`variant="ghost"`, `size="icon"`, `type="button
 | --- | --- | --- | --- |
 | `selected` | `boolean` | `false` | Raised pill, the name, a filled glyph, `aria-selected="true"` and the one tab stop. |
 | `openElsewhere` | `boolean` | `false` | A 1 px inner outline on a place open in another pane, `inline` only, and not when selected. Sets `data-open-elsewhere` whenever the place is not selected, in `captioned` too. |
+
+A caller's `aria-current="page"` reaches a place too (caller props are spread last) but draws nothing: only `NavAction` styles `aria-current` (`nav-strip.tsx:436`). `RailSpaceTile.tsx:198` sets it from its own `active` beside `selected={isShowing}`; don't add it elsewhere, since `selected` already says which place is chosen.
 
 `NavAction` only:
 
@@ -201,7 +203,7 @@ You must supply: a `label` on the strip ("Apps"); a `label` on every place and a
 
 ## Hand-written versions to replace
 
-Family: [`count-badges`](../migration/count-badges.md) (proposed; `migrations.md` has no family for it). Recognise them by a 6 to 8 px dot, or a small "99+" count, coloured by hand on a navigation glyph or row. Regex: `=== "failed"\s*\?\s*"bg-destructive"|size-\[7px\] rounded-full"|rounded-full bg-destructive px-1 text-\[10px\]|-top-0\.5 -right-0\.5 size-1\.5 rounded-full bg-|data-testid="sidebar-entry-dot"` (6 matches in `apps/app/src`, `plugins` and `standalone-plugins` on 17 December 2026).
+Family: [`count-badges`](../migration/count-badges.md). Recognise them by a 6 to 8 px dot, or a small "99+" count, coloured by hand on a navigation glyph or row. Regex: `=== "failed"\s*\?\s*"bg-destructive"|size-\[7px\] rounded-full"|rounded-full bg-destructive px-1 text-\[10px\]|-top-0\.5 -right-0\.5 size-1\.5 rounded-full bg-|data-testid="sidebar-entry-dot"` (6 matches in `apps/app/src`, `plugins` and `standalone-plugins` on 17 December 2026).
 
 | Site | What it is | Move to |
 | --- | --- | --- |
@@ -211,6 +213,8 @@ Family: [`count-badges`](../migration/count-badges.md) (proposed; `migrations.md
 | `apps/app/src/components/sidebar/SidebarUpdatesBadge.tsx:216` | 6 px `bg-warning` dot for a machine that needs attention; DESIGN.md says an offline machine is `neutral` ink | `NavBadgeMark badge={{ tone: "neutral" }}` |
 | `apps/app/src/components/sidebar/SidebarUpdatesBadge.tsx:66` | 6 px `bg-primary` dot for a waiting update; DESIGN.md says a waiting update is `neutral` ink | `NavBadgeMark badge={{ tone: "neutral" }}` |
 | `apps/app/src/components/commands/CommandPaletteBody.tsx:509` | 16 px red count with "99+" on a plugin-provided palette action (`badgeCount`) | Judge: `NavBadgeMark badge={{ count, tone: "failed" }}`, or the [`count-badges`](../migration/count-badges.md) family |
+
+Fix in place: `apps/app/src/components/sidebar/SidebarFooterBar.tsx:70` passes `aria-pressed={isSettingsActive}` as well as `active` to the Settings `NavAction`, so it reads both "current page" and "pressed". Drop `aria-pressed`; `active` already sets `aria-current="page"`.
 
 Leave alone: unread counts in team chat (`plugins/team-chat/app/ChatSidebar.tsx`, `ThreadsView.tsx`) belong to `count-badges`; section tabs in State Machines (`standalone-plugins/state-machines/src/ui/shell.tsx:115`) and the Tasks stage `tablist` (`plugins/tasks/views/work/rail.tsx:409`) are [Tabs](tabs.md), not places; `PaneTabStrip` is the pane's tab bar.
 
@@ -271,9 +275,5 @@ export function AppPlaces() {
 
 ## Open questions
 
-- The thumb's hairline comes from `.omnyo-rim`, which lives in `apps/app/src/app.css`, not in `shared-ui`. A standalone plugin that installs `nav-strip.json` gets no rim.
-- A caller can set `aria-current="page"` on a `NavStripItem` as well as `aria-selected` (`RailSpaceTile.tsx:198`), because caller props are spread last. Is that intended, and should it be documented?
-- `SidebarFooterBar.tsx:70` passes both `active` and `aria-pressed` to a `NavAction`, so the button says both "current page" and "pressed".
-- The dot sizes differ across the app: `NavBadgeMark` is 7 px, `RailBadgeRowIndicator` and `SidebarUpdatesBadge` 6 px, `PluginSidebarEntry` 8 px. Which is right for a row rather than a glyph?
-- A waiting update shows a `bg-primary` dot and a machine needing attention a `bg-warning` dot, while DESIGN.md says both are `neutral` ink.
-- The tone comment in the source says "`neutral` is news", the catalog says "a notice that waits on nobody". Same meaning, two wordings.
+- The thumb's hairline comes from `.omnyo-rim` in `apps/app/src/app.css:2090`, not from shared-ui, and `r/nav-strip.json` ships no CSS, so outside the app's stylesheet the thumb has no rim. **Until decided:** nothing to add for code that renders inside Omnyo; don't copy the rim CSS into a plugin stylesheet.
+- Badge dots come in three sizes: `NavBadgeMark` 7 px (`nav-strip.tsx:547`), `RailBadgeRowIndicator` and `SidebarUpdatesBadge` 6 px, `PluginSidebarEntry` 8 px, and nothing says whether a dot on a row should differ from one on a glyph. **Until decided:** move them onto `NavBadgeMark` at its 7 px, as the table in [Hand-written versions to replace](#hand-written-versions-to-replace) says.

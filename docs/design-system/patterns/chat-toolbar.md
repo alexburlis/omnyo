@@ -177,15 +177,26 @@ const isSend = (event: KeyboardEvent) =>
 
 ## Open questions
 
-- On a phone the model select is 40 px while Attach and Send are 36 px, so the
-  row does not line up as the catalog page says.
-- `DESIGN.md` says icon-only actions use `size="icon-xs"` or `"icon-sm"`. The
-  example uses `size="icon"` (28 px) for Attach and Send, and Team Chat uses
-  `icon-sm`.
-- The example sets `rounded-full` on Send and `text-muted-foreground` on Attach
-  through `className`. `DESIGN.md` keeps colour and shape in the component.
-  Should `Button` gain a round size or a muted ghost?
-- There is no failed-send state. Team Chat shows one as an error `Notice` with
-  Retry above the text; should the pattern?
-- The pattern has no voice input. The SDK's `experimental_VoiceInputTextarea`
-  is what Team Chat uses; should the pattern show where it goes?
+- **The row does not line up on a phone.** The model `SelectTrigger` takes
+  `COARSE_POINTER_INPUT_HEIGHT_CLASS` (`select.tsx:255`), 40 px on a phone,
+  while Attach and Send stay at 36 px, so the catalog page's "28 px and 36 px"
+  holds only on a tablet. **Until decided:** keep the components' sizes and set
+  no heights; the 4 px step on a phone is accepted.
+- **Icon button size.** `DESIGN.md` (line 297) gives icon-only actions
+  `size="icon-xs"` or `"icon-sm"`; the example uses `size="icon"` (28 px) for
+  Attach and Send, and Team Chat uses `icon-sm` (`MessageComposer.tsx:1226`).
+  **Until decided:** in a chat toolbar follow the example, `size="icon"`, so
+  the buttons match the 28 px model select (rule 2); elsewhere use
+  `icon-xs` or `icon-sm`.
+- **Shape and colour through `className`.** The example sets `rounded-full`
+  on Send and `text-muted-foreground` on Attach through `className`, though
+  shape and colour belong to the component; `Button` has no round size and no
+  muted ghost. **Until decided:** copy those two `className` values exactly,
+  and set no other colour or shape on the row's controls.
+- **No failed-send state.** The example has none. **Until decided:** show a
+  failed send as Team Chat does (`MessageComposer.tsx:1072–1080`): a
+  `Notice role="alert" tone="error"` above the text area with a `soft` `xs`
+  Retry in its `actions`.
+- **No voice input.** **Until decided:** a plugin that needs voice puts the
+  SDK's `experimental_VoiceInputTextarea` where the example has `Textarea`,
+  with the same `className`, as Team Chat does (`MessageComposer.tsx:1133`).

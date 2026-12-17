@@ -35,7 +35,16 @@ replays the CSS in this order, and the last value wins:
 `androidThemes` is `nativeThemes` patched with the differences
 (`deriveAndroidThemes(nativeThemes, androidThemeOverrides)`, both generated
 into `theme.native.ts`). Both are `Record<BuiltInThemeId, { light, dark }>`:
-the six built-in palettes, no custom or plugin themes.
+the six built-in palettes, no custom or plugin themes. `ThemeProvider` takes a
+`BuiltInThemeId` too (`ThemeProvider.tsx:33`), so a custom or plugin palette
+chosen on the desktop never reaches mobile.
+
+A palette's `:root, .light` block applies in both modes, as it does in the
+browser (see [Color](./color.md#palettes)). Nord, Dracula, Solarized and
+Gruvbox set their text tiers and ANSI colours only there, so in dark mode
+Nord's `--muted-foreground` is ink 70% of the dark anchors (`#a1a7b3`) and its
+ANSI colours are the light set (`ansi0` `#3b4252` in both modes). That is by
+design and matches the web.
 
 `android-overrides.css` only sets `--surface-grouped` and
 `--surface-grouped-cell` to `var(--background)` in both modes, plus
@@ -205,6 +214,11 @@ Android's default palette keeps the web values (for example canvas
 `#fdfeff`, ink `#1f2228`, border `#dadbde`, destructive `#a5000f`, attention
 `#dc9e12`).
 
+`--brand-discord` is mapped (`global.css:53`) and generated (`#5865f2` light;
+dark is `--foreground`, `#ffffff` in the default palette), but no web or
+mobile component uses it. The catalog's former migration list marks it
+"Unused → Remove", in `global.css` too: do not use it.
+
 ## Raw value → token
 
 Counts are matches in `apps/mobile/src` and `apps/mobile/app` (`.ts`, `.tsx`;
@@ -258,27 +272,51 @@ tests and the generated `theme.native.ts` excluded), taken on 17 Dec 2026.
 | [`colors.test.ts`](../../../apps/mobile/src/theme/colors.test.ts) | `withAlpha` mishandling a format the generated theme emits |
 | [`scrim.test.ts`](../../../apps/mobile/src/theme/scrim.test.ts) | The scrim not darkening the page and its lifted surfaces in every palette and mode |
 
+No mobile test checks text contrast. The iOS light subtle tier is 3.3:1
+(`mobile-overrides.css:43–47`), below the 4.5:1 floor the web guards for
+`--subtle-foreground`; only the source comment and the rule above limit it to
+hints and chevrons.
+
+## During the web migration
+
+The migration families change `apps/app`, `packages` and the plugins, not
+`apps/mobile` code. `apps/mobile` changes only when a family changes
+`theme.css` or a palette file:
+
+| The family | What to change in `apps/mobile` |
+| --- | --- |
+| Adds a `--color-*: var(--…)` mapping to an `@theme inline` block ([Scrims](../migration/scrims.md#build-first), [Status fills](../migration/status-fills.md#build-first), [Raw colours](../migration/raw-colors.md#build-first), [Plugin CSS tokens](../migration/plugin-css-tokens.md#build-first)) | Add the same line to `global.css`. `theme-vars.test.ts` fails until you do (`theme-vars.test.ts:93–112`). |
+| Adds a token to a `:root`, `.light` or `.dark` block | Regenerate. The generator reads `:root` into both modes (`generate-native-theme.ts:148–163`). A colour becomes a key in every palette of `theme.native.ts`; anything else is listed there as skipped. A token in one mode only stops the generator. |
+| Deletes a token ([Unused tokens](../migration/unused-tokens.md)) | Delete its `global.css` line if it has one, then regenerate. |
+| Changes a token's value | Regenerate, and check the iOS anchors in [iOS values](#ios-values-for-the-default-palette). |
+| Only moves sites onto existing tokens | Nothing. |
+
+Then, in the same commit:
+
+1. `node scripts/build-queue.mjs --label <family> -- pnpm --filter @omnyo/mobile theme:generate`,
+   and commit `apps/mobile/src/theme/theme.native.ts`. Never edit it by hand;
+   `generate-native-theme.test.ts` ("matches the committed theme.native.ts")
+   fails while it is stale.
+2. `node scripts/build-queue.mjs --label <family> -- pnpm --filter @omnyo/mobile exec vitest run --config vitest.config.ts src/theme`,
+   which runs the four tests in [Guards](#guards) and the font and theme
+   preference tests beside them.
+
 ## Open questions
 
 - **No status mixes on mobile.** `status-needs-you`, `status-needs-you-text`
-  and `status-running-text` exist only in the web `@theme inline`, so mobile
-  cannot draw the needs-you or running colours of
-  [Status tones](./status-tones.md) by name.
-- **`--brand-discord`** is mapped in `global.css` and generated
-  (`#5865f2` light, `#ffffff` dark on iOS), but web code never uses it.
-- **Custom and plugin palettes** do not reach mobile; `ThemeProvider` takes a
-  `BuiltInThemeId` only.
-- **iOS subtle text is 3.3:1 in light**, below the 4.5:1 floor the web guards
-  for `--subtle-foreground`. The source comment limits it to hints and
-  chevrons; no test checks that on mobile.
-- **White on coloured settings badges** (`Grouped.tsx`, `icon-map.ts`) has no
-  token.
-- **Palette light values reach dark mode on mobile too.** The generator lets a
-  palette's `:root` block apply to both modes, as the browser does. Nord,
-  Dracula, Solarized and Gruvbox set their text tiers and ANSI colours only
-  under `:root, .light`, so in dark mode Nord's `--muted-foreground` is ink 70%
-  of the dark anchors (`#a1a7b3`) and its dark ANSI colours are the light set
-  (`ansi0` `#3b4252` in both modes). See [Color](./color.md#open-questions).
-- **The iOS ramp re-tunes every palette**, not only the default one. Whether
-  Nord, Dracula, Solarized, Gruvbox and Catppuccin should keep their web
-  borders and fills on iOS, as they do on Android, is not recorded.
+  and `status-running-text` exist only in the web `@theme inline`
+  (`theme.css:65–79`), and `theme-vars.test.ts` fails on extra utilities in
+  `global.css`. **Until decided:** on mobile, draw needs-you with
+  `attention` / `text-attention-text` and running with `text-timeline-accent`,
+  the tokens those mixes start from.
+- **White on coloured settings badges has no token.** `Grouped.tsx:52`
+  (`color="#ffffff"`) and `icon-map.ts:133` (`stroke: "#ffffff"`) write it as a
+  literal; `--primary-foreground` is white only in the default iOS palette.
+  **Until decided:** keep the two literals, and a new badge glyph uses the
+  same `#ffffff`.
+- **The iOS ramp re-tunes every palette**, not only the default one
+  (`mobile-overrides.css` mixes borders and fills from each palette's
+  anchors), while Android keeps the web ramp (Nord dark `--border`: `#636975`
+  on iOS, `#4b525e` on Android). **Until decided:** leave
+  `mobile-overrides.css` as it is; change a value there or in `theme.css`,
+  never in `theme.native.ts`.

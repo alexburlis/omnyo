@@ -119,7 +119,7 @@ Motion: the track colour changes over `--motion-duration-base` (250 ms) on the T
 | `--motion-duration-base` | `duration-(--motion-duration-base)` | 250 ms | 250 ms | Track fade and thumb travel |
 | `--motion-ease-snappy` | `ease-(--motion-ease-snappy)` | SwiftUI `.snappy` spring | same | Thumb travel |
 
-Literals with no token: the thumb's `bg-white` and its shadow. See [Color](../foundations/color.md), [Focus](../foundations/focus.md), [Motion](../foundations/motion.md) and [Touch](../foundations/touch.md).
+Literals with no token: the thumb's `bg-white` and its shadow (`switch.tsx:55`). The Slider thumb repeats both (`slider.tsx:37`), so change them together in one commit. See [Color](../foundations/color.md), [Focus](../foundations/focus.md), [Motion](../foundations/motion.md) and [Touch](../foundations/touch.md).
 
 ## Hand-written versions to replace
 
@@ -133,7 +133,7 @@ Migration family: [`switches`](../migration/switches.md). Recognise one by `role
 
 Leave alone:
 
-- [`plugins/tasks/views/activity/task-activity.tsx:651`](../../../plugins/tasks/views/activity/task-activity.tsx): "Notify agent" is a `Button` pill with `role="switch"`. It does not look like a switch. See [Open questions](#open-questions).
+- [`plugins/tasks/views/activity/task-activity.tsx:651`](../../../plugins/tasks/views/activity/task-activity.tsx): "Notify agent" is a `Button` pill with `role="switch"`. A pill is a pressed button, so it becomes a toggle button: drop `role="switch"` and `aria-checked` and pass `aria-pressed={on}`. Its tests query `getByRole("switch", …)` (`task-activity.test.tsx:222`, `:242`, `:265`, `:279`); change them to `getByRole("button", …)` and check `aria-pressed`.
 - [`standalone-plugins/chat-topics/components/task-manager.tsx:191`](../../../standalone-plugins/chat-topics/components/task-manager.tsx): the Task Manager icon toggle (`.ct-task-toggle`) also opens an overview on hover and long press.
 - The decorative switches in [`plugin-api-docs/src/wireframes.tsx`](../../../plugins/plugin-api-docs/src/wireframes.tsx) already use `Switch`.
 
@@ -161,7 +161,5 @@ In a plugin, import from `@/components/ui/label` and `@/components/ui/switch`.
 
 ## Open questions
 
-- DESIGN.md (Motion, Roles, "Small control state") says the thumb "settles on `smooth`" under Reduce Motion. `switch.tsx` has `motion-reduce:transition-none`, so the thumb jumps instead.
-- The thumb colour (`bg-white`) and its three-layer shadow are literals, repeated in the Slider thumb. No token names them.
-- [`task-activity.tsx:651`](../../../plugins/tasks/views/activity/task-activity.tsx) gives a pill-shaped `Button` `role="switch"` and `aria-checked`. Should it become `aria-pressed` (a toggle button), or a real `Switch` with a label?
-- The `peer-disabled` dimming in `Label` only works when the `Label` comes after the `Switch` as a sibling. The catalog example puts the label before the switch, so a disabled switch there leaves its label at full strength.
+- DESIGN.md (Motion, Roles, "Small control state") says the thumb "settles on `smooth`" under Reduce Motion, but `switch.tsx:55` has `motion-reduce:transition-none`, so the thumb jumps. **Until decided:** leave the switch as it is and add no motion classes of your own.
+- The `peer-disabled` dimming in `Label` (`label.tsx:13`) works only when the `Label` comes after the `Switch` as a sibling, while the catalog example and the Rules put the label first, so a disabled switch leaves its label at full strength. **Until decided:** keep the label before the switch, and say why it is off in the row's description.

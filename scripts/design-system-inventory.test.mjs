@@ -6,6 +6,7 @@ import {
   brokenLinks,
   exportedNames,
   findGaps,
+  packageRoute,
   pageFor,
   pagesFrom,
   renderCatalogIndex,
@@ -204,7 +205,11 @@ test("counts a token as documented by name, wildcard, range or its plain twin", 
     "`--text-*--line-height` pairs each size.",
   ].join("\n");
 
-  assert.deepEqual(undocumentedTokens(css, pages), ["--color-ring", "--orphan", "--ring"]);
+  assert.deepEqual(undocumentedTokens(css, pages), [
+    "--color-ring",
+    "--orphan",
+    "--ring",
+  ]);
 });
 
 test("reports relative links whose target is missing, ignoring code and URLs", () => {
@@ -245,30 +250,42 @@ test("lists declared and re-exported names, then the ones no page names", () => 
   ]);
 
   assert.deepEqual(
-    undocumentedExports(["button.tsx"], () => source, "`Button`, `ButtonProps`, `BUTTON_CLASS`, `Size`"),
+    undocumentedExports(
+      ["button.tsx"],
+      () => source,
+      "`Button`, `ButtonProps`, `BUTTON_CLASS`, `Size`",
+    ),
     ["button.tsx: buttonVariants", "button.tsx: Outer"],
   );
 });
 
 test("points a target's in-page anchor at its own page", () => {
   assert.equal(
-    targetOf("# Spinners\n\nTarget: **Build first**, a new [`Spinner`](#build-first).", "spinners.md"),
+    targetOf(
+      "# Spinners\n\nTarget: **Build first**, a new [`Spinner`](#build-first).",
+      "spinners.md",
+    ),
     "**Build first**, a new [`Spinner`](spinners.md#build-first)",
   );
 });
 
 test("makes GitHub's heading anchors and flags links to a missing one", () => {
-  const target = "# Touch\n\n## Where touch starts\n\n## `coarse-pointer-sizing`\n\n## Rules\n\n## Rules\n";
+  const target =
+    "# Touch\n\n## Where touch starts\n\n## `coarse-pointer-sizing`\n\n## Rules\n\n## Rules\n";
 
-  assert.deepEqual([...anchorsOf(target)], [
-    "touch",
-    "where-touch-starts",
-    "coarse-pointer-sizing",
-    "rules",
-    "rules-1",
-  ]);
+  assert.deepEqual(
+    [...anchorsOf(target)],
+    [
+      "touch",
+      "where-touch-starts",
+      "coarse-pointer-sizing",
+      "rules",
+      "rules-1",
+    ],
+  );
 
-  const page = "[a](touch.md#rules-1) [b](touch.md#gone) [c](#self) [d](touch.md#L12)";
+  const page =
+    "[a](touch.md#rules-1) [b](touch.md#gone) [c](#self) [d](touch.md#L12)";
 
   const broken = brokenLinks(
     ["docs/page.md"],
@@ -279,5 +296,74 @@ test("makes GitHub's heading anchors and flags links to a missing one", () => {
   assert.deepEqual(
     broken.map(({ target }) => target),
     ["touch.md#gone"],
+  );
+});
+
+test("routes each package to the import it can use today", () => {
+  const forkable = ["plugins/tasks"];
+
+  assert.deepEqual(
+    packageRoute(
+      "plugins/tasks",
+      {
+        name: "omnyo-plugin-tasks",
+        scripts: { test: "vitest run", typecheck: "tsc" },
+      },
+      { "@/*": ["../../packages/shared-ui/src/*"] },
+      forkable,
+    ),
+    {
+      dir: "plugins/tasks",
+      name: "omnyo-plugin-tasks",
+      route: "`@/components/ui/<module>`",
+      forkable: true,
+      test: "Vitest",
+      typecheck: true,
+    },
+  );
+
+  assert.equal(
+    packageRoute("plugins/drafts", { name: "d" }, null, forkable).route,
+    "Set up `@/` first",
+  );
+
+  assert.equal(
+    packageRoute(
+      "standalone-plugins/glance",
+      {
+        dependencies: { "@omnyo/shared-ui": "workspace:*" },
+        scripts: { test: "tsx --test" },
+      },
+      null,
+      forkable,
+    ).test,
+    "own runner",
+  );
+
+  assert.equal(
+    packageRoute("standalone-plugins/local-voice", {}, null, forkable).route,
+    "Add `@omnyo/shared-ui` first",
+  );
+
+  assert.equal(
+    packageRoute(
+      "plugins/connect",
+      { dependencies: { "@omnyo/shared-ui": "workspace:*" } },
+      { "@/*": ["./*"] },
+      forkable,
+      { shared: 2, alias: 0 },
+    ).route,
+    "`@omnyo/shared-ui/<module>`",
+  );
+
+  assert.equal(
+    packageRoute(
+      "plugins/team-chat",
+      {},
+      { "@/*": ["../../packages/shared-ui/src/*"] },
+      forkable,
+      { shared: 7, alias: 11 },
+    ).route,
+    "`@/components/ui/<module>` (7 files use `@omnyo/shared-ui/<module>`)",
   );
 });

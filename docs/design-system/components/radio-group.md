@@ -7,7 +7,7 @@ Choose one option when each needs an explanation.
 | Family | Fields |
 | Modules | `radio-group` (with `Label` from `label`) |
 | App import | `import { RadioGroup, RadioGroupItem } from "@omnyo/shared-ui/radio-group";` |
-| Plugin import | `import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";` Standalone plugins install [`radio-group.json`](../../../packages/plugin-registry/r/radio-group.json) (pulls in `focus-ring`, `utils` and `@radix-ui/react-radio-group`) |
+| Plugin import | `import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";` Standalone plugins in this repository import `@omnyo/shared-ui/radio-group` and `@omnyo/shared-ui/label` like the app. A plugin built outside this repository installs [`radio-group.json`](../../../packages/plugin-registry/r/radio-group.json) (pulls in `focus-ring`, `utils` and `@radix-ui/react-radio-group`) |
 | Source | [`radio-group.tsx`](../../../packages/shared-ui/src/components/ui/radio-group.tsx), on Radix Radio Group 1.4.3 (arrow keys from Radix Roving Focus 1.1.15) |
 | Catalog | Components → Radio group (`components--radio-group--overview`), example [`radio-group.tsx`](../../../apps/app/.ladle/catalog/examples/radio-group.tsx), page [`radio-group.stories.tsx`](../../../apps/app/src/components/ui/radio-group.stories.tsx) |
 | Tests | No test of its own. [`segmented-control.test.tsx:112`](../../../apps/app/src/components/ui/segmented-control.test.tsx) checks that the dot uses `bg-(--system-accent-foreground)`. [`SharePopover.test.tsx`](../../../apps/app/src/components/sharing/SharePopover.test.tsx) drives it through the share visibility choice. Guards: [`catalog-manifest.test.ts`](../../../apps/app/src/components/ui/catalog-manifest.test.ts) |
@@ -97,7 +97,7 @@ The catalog example sets each option as a two-column grid, `grid-cols-[auto_1fr]
 | Chosen | Border and fill `--system-accent`, dot in `--system-accent-foreground` | `data-state="checked"` |
 | None chosen | Every circle empty | No `value` or `defaultValue` |
 | Focus | 2 px outline in `ring` at 80 %, 2 px off the circle | `:focus-visible` (`FOCUS_RING_CLASS`) |
-| Disabled | 50 % opacity on the circle. The Label does not dim (see Open questions). | `disabled` on the item or the group |
+| Disabled | 50 % opacity on the circle. The Label does not dim (see [Open questions](#open-questions)). | `disabled` on the item or the group |
 | Invalid | `border-destructive` | `aria-invalid="true"` on the item, or on the group or any ancestor (`in-aria-invalid:`) |
 | Hover, pressed | None | |
 | Read-only, busy | None. Use `disabled` on the group and say why nearby | |
@@ -112,7 +112,7 @@ The dot fades in and grows from 95 % to 100 % over 250 ms (`--motion-duration-ba
 | Up, Left | Moves to the previous option and chooses it. |
 | Down, Right | Moves to the next option and chooses it. Past the last, back to the first while `loop` is on. |
 | Home, Page Up | Moves to the first option without choosing it. |
-| End, Page Down | Moves to the last option without choosing it. |
+| End, Page Down | Moves to the last option without choosing it. The catalog's Keyboard table lists only the arrows, Tab, Space and Return; these four come from Radix. |
 | Space | Chooses the focused option. |
 | Return | Nothing. Radix prevents it, so it does not submit a form. |
 
@@ -155,7 +155,7 @@ Hand-built `role="radiogroup"` code that belongs to other families:
 
 | Site | Family |
 | --- | --- |
-| `apps/app/src/views/MachineSettingsView.tsx:146` `PermissionLimitCards`: `<button role="radio">` with its own 16 px circle and 8 px `bg-foreground` dot, no arrow keys | [`option-cards`](../migration/option-cards.md), per `migrations.md` |
+| `apps/app/src/views/MachineSettingsView.tsx:146` `PermissionLimitCards`: `<button role="radio">` with its own 16 px circle and 8 px `bg-foreground` dot, no arrow keys | This component, by the [`option-cards`](../migration/option-cards.md#radio-rows-to-radiogroup-now) playbook's "Radio rows, to `RadioGroup` now" recipe: one choice among options that each have an explanation |
 | `apps/app/src/components/thread/decision-view/DecisionView.tsx:833`: option cards with their own arrow-key handler | [`option-cards`](../migration/option-cards.md) |
 | `standalone-plugins/canvas/components/editor.tsx:312` (`.cnv-segmented`), `standalone-plugins/skill-discovery/pack-explorer.tsx:775` (`.sd-dest-segment`), `plugins/prompt-library/app.tsx:952` | [`segmented-controls`](../migration/segmented-controls.md) |
 
@@ -210,8 +210,6 @@ export function RunLocation() {
 
 ## Open questions
 
-- `RadioGroupItem` has no `peer` class, so `Label`'s `peer-disabled:` styles never apply and a disabled option's label stays at full strength. The catalog page says "The Label follows each item as its sibling", as if it would dim. `Checkbox` has `peer`.
-- `RadioGroupItem` turns red from an ancestor's `aria-invalid`; `Checkbox` does not. Which is meant?
-- Home, End, Page Up and Page Down move focus without choosing, while the arrow keys choose. The catalog's keyboard table lists only the arrows, Tab, Space and Return.
-- `MachineSettingsView`'s permission cards are one choice among options that each have an explanation, which is this component's stated job, but `migrations.md` files them under option cards. Which target is right?
-- The two colour swatch pickers are `role="radiogroup"` without arrow keys, and every swatch is its own tab stop. There is no shared swatch picker. Build one, or move them onto `RadioGroup` with custom items?
+- `RadioGroupItem` has no `peer` class (`radio-group.tsx:30`), so `Label`'s `peer-disabled:` styles never apply and a disabled option's Label stays at full strength, while `Checkbox` has `peer` and its Label dims to 70 %. **Until decided:** leave the Label as it is; don't dim it or add `peer` through `className`.
+- `RadioGroupItem` turns red from an ancestor's `aria-invalid` (`in-aria-invalid:`, `radio-group.tsx:30`); `Checkbox` only from its own. **Until decided:** on a radio group put `aria-invalid` on the group, as [Keyboard and screen readers](#keyboard-and-screen-readers) says; on checkboxes put it on each box (see [Checkbox](checkbox.md)).
+- The two colour swatch pickers (`plugins/tasks/views/manage/shared.tsx:45`, `standalone-plugins/canvas/components/editor.tsx:294`) are `role="radiogroup"` without arrow keys, every swatch its own tab stop, and there is no shared swatch picker yet. **Until decided:** leave both until `ColorSwatchPicker` lands ([migration/app-parts-to-share.md](../migration/app-parts-to-share.md#colour-swatch-picker)); don't move them onto `RadioGroup` with custom items.

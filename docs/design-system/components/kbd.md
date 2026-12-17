@@ -7,7 +7,7 @@ Show the shortcut for an action.
 | Family | Menus and popovers |
 | Modules | `kbd` |
 | App import | `import { Kbd } from "@omnyo/shared-ui/kbd";` |
-| Plugin import | `import { Kbd } from "@/components/ui/kbd";` Standalone plugins install [`packages/plugin-registry/r/kbd.json`](../../../packages/plugin-registry/r/kbd.json) (needs `@omnyo/utils`). |
+| Plugin import | `import { Kbd } from "@/components/ui/kbd";` Standalone plugins in this repository import `@omnyo/shared-ui/kbd` like the app. A plugin built outside this repository installs [`kbd.json`](../../../packages/plugin-registry/r/kbd.json) (needs `@omnyo/utils`). |
 | Source | [`kbd.tsx`](../../../packages/shared-ui/src/components/ui/kbd.tsx) |
 | Catalog | Components → Keyboard hint (`components--kbd--overview`; the sidebar lists it as Kbd), example [`kbd.tsx`](../../../apps/app/.ladle/catalog/examples/kbd.tsx), page [`kbd.stories.tsx`](../../../apps/app/src/components/ui/kbd.stories.tsx) |
 | Tests | No unit test of its own. [`CommandPalette.test.tsx`](../../../apps/app/src/components/commands/CommandPalette.test.tsx) checks the soft hint in palette rows and that it is gone on compact layouts. Guards: [`catalog-manifest.test.ts`](../../../apps/app/src/components/ui/catalog-manifest.test.ts), [`design-tokens.test.ts`](../../../apps/app/src/components/ui/design-tokens.test.ts). |
@@ -20,7 +20,7 @@ Show the shortcut for an action.
 
 ## Use something else when
 
-- You need to name an icon-only control: [Tooltip](tooltip.md). A shortcut inside tooltip text stays plain text; see [Rules](#rules).
+- You need to name an icon-only control: [Tooltip](tooltip.md). Put its shortcut in the tooltip as `<Kbd variant="soft">` after the label, as the Tooltip catalog's Details story does and its note asks ("Put the shortcut after the name, in Kbd", `apps/app/src/components/ui/tooltip.stories.tsx:53`, `:130`); see [Rules](#rules) and [Tooltips](../migration/tooltips.md).
 - You are filling the shortcut column of a menu: [Dropdown menu](dropdown-menu.md) and [Context menu](context-menu.md) have `DropdownMenuShortcut` and `ContextMenuShortcut`, and [Command list](command.md) has `CommandShortcut` (all use `MENU_SHORTCUT_BASE_CLASS`).
 - A person must read it on a phone: the hint is hidden there. Put the information in the label.
 
@@ -102,7 +102,7 @@ Both fills are in the theme's on-fill list, so inside a Kbd `--subtle-foreground
 - Use `keycap` when the hint stands alone (a hint line, an empty field). Use `soft` at the end of a row or inside a button, after the label.
 - Put the hint after the label, with the row's own gap or `justify-between`.
 - `className` may place or hide it (margins, absolute position, container-query `hidden`). It may not change its height, type size, colour, radius or fill. Need another size? Add a variant to `kbd.tsx` first.
-- The app writes a shortcut inside `TooltipContent` as inline text (`<kbd className="font-sans leading-4 tabular-nums">` in `WindowTopRowControls` and `SidebarHistoryNavigationControls`), not as a `Kbd`. Leave those until the open question below is settled.
+- In a tooltip, put the shortcut after the label as `<Kbd variant="soft">`. For a fixed 8 px gap between them, pass `className="flex items-center gap-2"` to `TooltipContent`, as `composer-terminal.tsx:388` does. Two app tooltips write it as inline text instead (`<kbd className="font-sans leading-4 tabular-nums">` in `WindowTopRowControls.tsx:108` and `SidebarHistoryNavigationControls.tsx:100`). Leave those until the open question below is settled.
 - `Kbd`'s fills and `text-subtle-foreground` are made for canvas and raised surfaces. On a filled `Button variant="default"` they lose contrast, and no shared part covers a hint there yet.
 
 ## Tokens it uses
@@ -124,7 +124,7 @@ Family: [Keycaps](../migration/keycaps.md). Recognise them by a raw `<kbd` in a 
 
 | Kind | Where | Move to |
 | --- | --- | --- |
-| Local keycap copy | `DecisionView.tsx` `KeyHint` (11 px, `px-1.5`, hides on every coarse pointer); `standalone-plugins/workspace-github/components/glyphs.tsx` `Kbd` (16 px, `font-mono`, `text-2xs`) | `<Kbd>`. Note the tablet change: `KeyHint` hides on tablets, `Kbd` shows there. |
+| Local keycap copy | `DecisionView.tsx` `KeyHint` (11 px, `px-1.5`, hides on every coarse pointer); `standalone-plugins/workspace-github/components/glyphs.tsx` `Kbd` (16 px, `font-mono`, `text-2xs`) | `<Kbd>`. Note the tablet change: `KeyHint` hides on every coarse pointer (`pointer-coarse:hidden`), `Kbd` only on phones, so the Decision view's hints start to show on tablets. That is wanted: the catalog keeps hints on tablets, which can have a keyboard. |
 | Soft hint copy | `AppCommandShortcutHint.tsx` `AppCommandShortcutPill` (`bg-state-hover`, `px-1.5 py-1`, `opacity-60`) | `<Kbd variant="soft">`; drop the opacity. |
 | Trailing shortcut text in a row | `AccountCard.tsx` Settings row; `standalone-plugins/chat-groups/app.tsx`, `branch-tree/app.tsx`, `chat-topics/app.tsx` row shortcuts; `plugins/team-chat/app.tsx` search button (⌘F) | `<Kbd variant="soft">` |
 | "/" to focus hints | `standalone-plugins/canvas/components/project-chat.tsx` (`.cnv-project-kbd`), `skill-discovery/library-page.tsx` (`.sd-search kbd`) | `<Kbd>`; delete the CSS rule. |
@@ -153,7 +153,6 @@ export function SearchChatsButton() {
 
 ## Open questions
 
-- `Kbd` hides on phones only (`max-md:pointer-coarse:hidden`), while `DecisionView`'s `KeyHint` hides on every coarse pointer (`pointer-coarse:hidden`). Moving it onto `Kbd` makes its hints appear on tablets. The catalog says tablets keep hints; confirm for the Decision view.
-- `AppCommandShortcutOverlay` needs per-key caps at 18 px and 28 px. Should `Kbd` grow a size, or does the overlay stay its own?
-- Should a shortcut inside a tooltip use `Kbd` (and which variant), or stay inline text as the app does now?
-- A hint on a filled primary button (Report bug's ⌘↵) has no shared look. Add an `on-fill` variant, or drop such hints?
+- `AppCommandShortcutOverlay`'s `Keycaps` need per-key caps at 18 px and 28 px, and `Kbd` has one 20 px size (`kbd.tsx:28`). **Until decided:** leave the overlay's `Keycaps` as they are; it is the only caller.
+- The Tooltip catalog's Details story and its note (`tooltip.stories.tsx:53`, `:130`), the [Tooltip](tooltip.md) rules and the [Tooltips](../migration/tooltips.md) recipe put a tooltip shortcut in `Kbd variant="soft"`, and two app tooltips use `AppCommandShortcutPill`, which this page moves to the same `Kbd` (`composer-terminal.tsx:388`, `ThreadDetailHeader.tsx:665`). `WindowTopRowControls` and `SidebarHistoryNavigationControls` write it as inline text, and nothing says whether those two should change. **Until decided:** use `Kbd variant="soft"` in new tooltips, and leave those two as they are.
+- A hint on a filled primary button (Report bug's ⌘↵, `bg-primary-foreground/15`) has no shared look; `Kbd`'s fills lose contrast there. **Until decided:** leave Report bug's hint as it is, and don't put a `Kbd` on a filled `default` button in new code.

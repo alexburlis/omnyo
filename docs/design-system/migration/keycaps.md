@@ -60,7 +60,7 @@ import { Kbd } from "@omnyo/shared-ui/kbd";
 <Kbd variant="soft">esc</Kbd>     // inside the Back to chat button (458)
 ```
 
-`KeyHint` is used three times. The two option-card hints keep the `keycap` look, which `question-form`'s option cards already use and which [option-cards](option-cards.md) will bring with it. The `esc` hint sits inside a ghost button, so it takes `soft`, as the Kbd rules ask. `KeyHint` hides on every coarse pointer; `Kbd` hides on phones only (`max-md:pointer-coarse:hidden`), so the hint now shows on tablets. Workspace GitHub's own `Kbd` has the same name: delete it from `components/glyphs.tsx` and change the import in `components/workbench.tsx` to `@omnyo/shared-ui/kbd`. Its keys grow from 16 to 20 px and from 10 px mono to 12 px sans.
+`KeyHint` is used three times. The two option-card hints keep the `keycap` look, which `question-form`'s option cards already use and which [option-cards](option-cards.md) will bring with it. The `esc` hint sits inside a ghost button, so it takes `soft`, as the Kbd rules ask. `KeyHint` hides on every coarse pointer; `Kbd` hides on phones only (`max-md:pointer-coarse:hidden`), so the hint now shows on tablets. That is intended: a tablet can have a keyboard, and only a phone has none (`kbd.tsx:14`). Workspace GitHub's own `Kbd` has the same name: delete it from `components/glyphs.tsx` and change the import in `components/workbench.tsx` to `@omnyo/shared-ui/kbd`. Its keys grow from 16 to 20 px and from 10 px mono to 12 px sans.
 
 ### Soft pill → `Kbd variant="soft"`
 
@@ -141,7 +141,7 @@ Drop the `title`: the element is hidden from screen readers and takes no pointer
 </button>
 ```
 
-The hint moves after the label, as the Kbd rules ask. `AnswerCard` (`answer-card.tsx`) is an agent-question option list, which `DESIGN.md` says must use `@omnyo/shared-ui/question-form`; when the [option cards](option-cards.md) family moves it, its digit hint comes from `question-form` (which already renders `Kbd`) and this site disappears. Its recommended option is a filled button (`[data-recommended]`), where the soft fill loses contrast; see Open questions.
+The hint moves after the label, as the Kbd rules ask. `AnswerCard` (`answer-card.tsx`) is an agent-question option list, which `DESIGN.md` says must use `@omnyo/shared-ui/question-form`; when the [option cards](option-cards.md) family moves it, its digit hint comes from `question-form` (which already renders `Kbd`) and this site disappears. Leave its digit hint for that family. Its recommended option is a filled button today (`[data-recommended]`, `answer-card.tsx:64`), where the soft fill loses contrast, but `question-form` marks the recommended option with `RecommendedPill` (`question-form.tsx:836`), not a fill, so the problem goes away with the move.
 
 ### Shortcut in a hint line → `Kbd`
 
@@ -277,6 +277,5 @@ Plugin CSS that styles a keycap (`.cnv-project-kbd`, `.sd-search kbd`, `.stm-kbd
 
 ## Open questions
 
-- A hint on a filled button has no shared look: Report bug's ⌘↵ on its `default` Send button, and chat-topics' digit on the recommended (filled) answer option. Add an `on-fill` variant to `Kbd`, or drop hints on filled buttons?
-- Moving `DecisionView`'s `KeyHint` onto `Kbd` shows its hints on tablets, which `KeyHint` hides (`pointer-coarse:hidden`). The catalog says tablets keep hints; confirm for the Decision view.
-- Should a shortcut inside tooltip text be a `Kbd`, as the Tooltip page's Details story shows (`variant="soft"`), or stay inline text as `WindowTopRowControls` and `SidebarHistoryNavigationControls` do?
+- A hint on a filled primary button has no shared look: `Kbd`'s fills lose contrast on `bg-primary`, and Report bug draws its own (`standalone-plugins/report-bug/app.tsx:1073`, `bg-primary-foreground/15`). **Until decided:** leave Report bug's hint as it is, and do not put a `Kbd` on a filled `default` button in new code.
+- The [Tooltip](../components/tooltip.md) rules (`tooltip.md:128`) and the catalog Details story (`apps/app/src/components/ui/tooltip.stories.tsx:130`) put a tooltip shortcut in `Kbd variant="soft"`, while the [Keyboard hint](../components/kbd.md) page keeps it as inline text. **Until decided:** leave the inline `<kbd>` in `WindowTopRowControls.tsx:108` and `SidebarHistoryNavigationControls.tsx:100`, as Leave alone says.

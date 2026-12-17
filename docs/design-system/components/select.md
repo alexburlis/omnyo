@@ -134,7 +134,7 @@ One look, two trigger sizes. Height on any coarse pointer comes from `pointer-co
 | State | How it looks | What drives it |
 | --- | --- | --- |
 | Placeholder | Text in `--muted-foreground` | Value `""` or `undefined` (`data-placeholder`) |
-| Hover (trigger) | No change. `CONTROL_HOVER_TRANSITION` is set, but no hover colour. | |
+| Hover (trigger) | No change. `CONTROL_HOVER_TRANSITION` is set, but no hover colour, as on [Text field](text-field.md)'s `Input`. Don't add one with `className`. | |
 | Focus (trigger) | Border turns `--ring`, plus a 2 px outline in `--ring` at 35% with no offset, only for keyboard focus | `:focus-visible` (`FIELD_FOCUS_RING_CLASS`) |
 | Open | Radix sets `data-state="open"` and `aria-expanded="true"`. Desktop list fades in and grows from 97% over `--motion-duration-fast`, sliding 4 px from the trigger; it fades out on close. | `open` |
 | Highlighted row (desktop) | Fill `--system-accent`, text `--system-accent-foreground` (the macOS accent when set) | Pointer or keyboard (`data-highlighted`) |
@@ -176,7 +176,7 @@ One look, two trigger sizes. Height on any coarse pointer comes from `pointer-co
 - Do give the trigger a name: `<Label htmlFor>` with a matching `id`, or `aria-label`.
 - Do put options in `SelectGroup` with a `SelectLabel` when the list has natural sections.
 - Do use `size="sm"` for a smaller trigger. Don't set `h-*` or `text-*` on the trigger with `className`; the touch heights stay and the sizes stop matching the rest of the app.
-- Don't give an item `value=""`. Use a word such as `"none"` or `"all"`, and map it in `onValueChange`.
+- Don't give an item `value=""`. Radix 2.3.3 accepts it, but the trigger then shows the placeholder instead of the item's text. Use a word such as `"none"` or `"all"`, and map it in `onValueChange`.
 - Don't put actions, links or toggles in the list.
 - Don't use a native `<select>`.
 
@@ -216,7 +216,7 @@ Local wrappers to delete: `Select` in [`standalone-plugins/workdesk/views.tsx:28
 
 `<option value="">` appears 81 times in 42 files. Each needs a non-empty sentinel when it moves to `SelectItem`.
 
-Shared `SelectTrigger`s resized with `className` (22: 16 with `h-8`, 6 with `h-7`; 10 also set `text-xs`): [`SharePopover.tsx:613`, `644`, `675`, `762`](../../../apps/app/src/components/sharing/SharePopover.tsx) and [`ContinueInOwnChatBar.tsx:335`, `365`](../../../apps/app/src/components/sharing/ContinueInOwnChatBar.tsx) (`h-7 … text-xs`), [`ChatImportPanel.tsx:490`](../../../plugins/chat-importer/src/ui/ChatImportPanel.tsx), [`plugins/tasks/views/manage/manage-panel.tsx:177`, `701`](../../../plugins/tasks/views/manage/manage-panel.tsx), [`omnyo-project-link.tsx:33`](../../../plugins/tasks/views/manage/omnyo-project-link.tsx), [`new-project-dialog.tsx:246`](../../../plugins/tasks/views/manage/new-project-dialog.tsx), [`preset-dialog.tsx:262`, `299`](../../../plugins/tasks/views/manage/preset-dialog.tsx), [`plugins/tasks/views/work/detail.tsx:346`](../../../plugins/tasks/views/work/detail.tsx), [`plugins/storage-retention/app.tsx:2259`, `2827`](../../../plugins/storage-retention/app.tsx), [`plugins/theme-preview/theme-picker.tsx:235`](../../../plugins/theme-preview/theme-picker.tsx), [`standalone-plugins/workspace-github/app.tsx:1035`, `1226`](../../../standalone-plugins/workspace-github/app.tsx), [`bulk-merge.tsx:291`](../../../standalone-plugins/workspace-github/components/bulk-merge.tsx), [`standalone-plugins/canvas/components/share.tsx:101`](../../../standalone-plugins/canvas/components/share.tsx), [`item-share.tsx:455`](../../../standalone-plugins/canvas/components/item-share.tsx). Move each to `size="default"` or `size="sm"`.
+Shared `SelectTrigger`s resized with `className` (22: 16 with `h-8`, 6 with `h-7`; 10 also set `text-xs`): [`SharePopover.tsx:613`, `644`, `675`, `762`](../../../apps/app/src/components/sharing/SharePopover.tsx) and [`ContinueInOwnChatBar.tsx:335`, `365`](../../../apps/app/src/components/sharing/ContinueInOwnChatBar.tsx) (`h-7 … text-xs`), [`ChatImportPanel.tsx:490`](../../../plugins/chat-importer/src/ui/ChatImportPanel.tsx), [`plugins/tasks/views/manage/manage-panel.tsx:177`, `701`](../../../plugins/tasks/views/manage/manage-panel.tsx), [`omnyo-project-link.tsx:33`](../../../plugins/tasks/views/manage/omnyo-project-link.tsx), [`new-project-dialog.tsx:246`](../../../plugins/tasks/views/manage/new-project-dialog.tsx), [`preset-dialog.tsx:262`, `299`](../../../plugins/tasks/views/manage/preset-dialog.tsx), [`plugins/tasks/views/work/detail.tsx:346`](../../../plugins/tasks/views/work/detail.tsx), [`plugins/storage-retention/app.tsx:2259`, `2827`](../../../plugins/storage-retention/app.tsx), [`plugins/theme-preview/theme-picker.tsx:235`](../../../plugins/theme-preview/theme-picker.tsx), [`standalone-plugins/workspace-github/app.tsx:1035`, `1226`](../../../standalone-plugins/workspace-github/app.tsx), [`bulk-merge.tsx:291`](../../../standalone-plugins/workspace-github/components/bulk-merge.tsx), [`standalone-plugins/canvas/components/share.tsx:101`](../../../standalone-plugins/canvas/components/share.tsx), [`item-share.tsx:455`](../../../standalone-plugins/canvas/components/item-share.tsx). Move each to `size="default"` or `size="sm"`: `h-6` and `h-7` become `size="sm"` and lose `text-xs` (`sm` keeps 13 px text); `h-8` becomes the default size. Keep width and placement classes.
 
 ## Example
 
@@ -267,8 +267,4 @@ In a plugin, import from `@/components/ui/select`.
 
 ## Open questions
 
-- 22 call sites resize the trigger with `h-7`, `h-8` or `text-xs`. `h-8` (32 px) is not a size; `h-7 text-xs` is a third size that `sm` (24 px, 13 px text) does not cover. Should `size` gain a 28 px small-text option, or should these move to `sm` or `default`?
-- Radix 2.3.3 accepts `value=""` on an item but then shows the placeholder instead of its text. Should `SelectItem` refuse `""` in development?
-- The phone sheet's group labels and separators reuse the desktop classes (`MENU_LABEL_BASE_CLASS`, `MENU_SEPARATOR_BASE_CLASS`), while `menu-styles.ts` has `MENU_COMPACT_LABEL_BASE_CLASS` and `MENU_COMPACT_SEPARATOR_BASE_CLASS` for phone menus. The phone row also does not use `MENU_COMPACT_CHECKABLE_ITEM_BASE_CLASS`.
-- The migration family is named `selects-in-plugins`, but 8 raw `<select>` elements and 6 resized triggers are in `apps/app/src`.
-- The trigger sets `CONTROL_HOVER_TRANSITION` but has no hover style.
+- The phone sheet's group labels and separators use the desktop `MENU_LABEL_BASE_CLASS` and `MENU_SEPARATOR_BASE_CLASS` (`select.tsx:526`, `:649`), and its rows do not use `MENU_COMPACT_CHECKABLE_ITEM_BASE_CLASS`, while `menu-styles.ts:31-41` has compact classes for phone menus. **Until decided:** leave them, and pass no `className` to `SelectLabel`, `SelectSeparator` or `SelectItem` to imitate a phone menu.

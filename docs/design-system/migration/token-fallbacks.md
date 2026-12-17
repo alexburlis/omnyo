@@ -144,7 +144,7 @@ change what renders today; they are marked.
 
 | Before | Renders today | After |
 | --- | --- | --- |
-| `var(--radius-md)` (`storage-retention/src/worktrees/style.css` 7 lines, `chat-topics/task-manager.css:86`, `:140`) | A square corner: the property is invalid at computed time | `calc(var(--radius) - 2px)` (6 px, what `rounded-md` draws). This **changes** the look from square to 6 px, which is what the author asked for. |
+| `var(--radius-md)` (`storage-retention/src/worktrees/style.css` 7 lines, `chat-topics/task-manager.css:86`, `:140`) | A square corner: the property is invalid at computed time | `calc(var(--radius) - 2px)` (6 px, what `rounded-md` draws). This **changes** the look from square to 6 px, which is what the author asked for: nothing in these files asks for a square corner. |
 | `var(--radius-md, 6px)` (`workdesk/app.css:103`, `:145`, `:673`, `:873`) | 6 px | `calc(var(--radius) - 2px)` |
 | `var(--radius-md, 8px)` (`canvas/app.css:96`, `canvas/project.css:178`), `calc(var(--radius-md, 8px) + 3px)` (`canvas/app.css:73`) | 8 px, 11 px | `var(--radius)` (8 px, what `rounded-lg` draws), `calc(var(--radius) + 3px)` |
 | `var(--radius-md, 10px)` (`canvas/app.css:586`, `:622`) | 10 px | `calc(var(--radius) + 2px)` (the `rounded-row` value) |
@@ -280,6 +280,8 @@ foundation page says where), or, for a Tailwind theme name, declare it on
 - Regenerate the inventory: `node scripts/design-system-inventory.mjs`.
 
 ## Build first
+
+Each token added here follows [Adding or removing a token](README.md#adding-or-removing-a-token).
 
 Only the radius sites wait for this; every other recipe works today.
 
@@ -454,9 +456,3 @@ A fallback after `--radius` or a radius step the host declares. Step 5.
 | [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | `.ct-project-items[data-pinned] .ct-row` | Line 645: var(--omnyo-sidebar-row-height, 28px). The host declares the token on :root (theme.css:1099); drop the fallback. Step 5. |
 
 <!-- inventory:end -->
-
-## Open questions
-
-- **`--radius-md` in plugin CSS.** Nine plugin lines read it with no fallback
-  and render square corners today. Were square corners noticed and accepted,
-  or is this the bug it looks like?

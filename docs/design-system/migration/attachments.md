@@ -77,7 +77,7 @@ Neighbours:
 <AttachmentChip name={attachment.name} detail={fileExtensionLabel(attachment.name) ?? undefined} onRemove={onRemoveAttachment ? () => onRemoveAttachment(attachment) : undefined} />
 ```
 
-Keep the row wrapper (`flex flex-wrap gap-1.5`). The chip has no slot for two things the composer chip does today; leave those parts in place until they are answered (see Open questions):
+Keep the row wrapper (`flex flex-wrap gap-1.5`). The chip has no slot for two things the composer's ready chip does today, so for now move only `FileUploadPreview` and leave ready chips on `FILE_ATTACHMENT_PILL_CLASS` (see Open questions):
 
 - The ready chip's name is a button that opens the file (`FileAttachmentName`, line 209). `name` is a string.
 - Each ready chip sits in `ContextMenuTrigger asChild` (551). `AttachmentChip` spreads other props onto its root `span`, so the trigger's handlers reach it. It is not a `forwardRef` component, and its props type (`ComponentPropsWithoutRef<"span">`) leaves `ref` out; under React 19 a `ref` arrives as a prop and the spread puts it on the `span`, so it may work at runtime. Prove it with a test (right-click opens the menu) before you move these chips.
@@ -98,7 +98,7 @@ They go with the chip or tile: the chip's own upload bar replaces the spinner at
 
 Keep one hidden input per attach button, as the pattern does:
 
-The pattern's snippet draws a `Plus`; every attach button in the app uses `Paperclip`, so this example keeps `Paperclip` (see Open questions).
+The pattern's snippet draws a `Plus`; every attach button in the app uses `Paperclip`, so this example keeps `Paperclip` (see Open questions). Do not change the glyph while you move an input.
 
 ```tsx
 // Pattern — docs/design-system/patterns/attachments.md, Anatomy 2c and 2d
@@ -284,7 +284,7 @@ Hidden file inputs beside chat and comment boxes. Match the Attachments pattern:
 
 ## Open questions
 
-- `AttachmentChip` has no tile layout, but the composer (96 × 64 px) and Report Bug (124, 108 and 104 × 74 px) both show images as tiles. Which size does a tile layout take?
-- The composer's ready chip opens the file when its name is clicked (`FileAttachmentName`) and has a context menu (copy name). `AttachmentChip` takes `name` as a string, so the first needs a change to the chip. The second may already work (props spread onto the root `span`, and React 19 passes `ref` as a prop), but the chip's type leaves `ref` out. Should the chip take a `ref` in its type, and a node or `onOpen` for the name?
-- [Scrims](scrims.md) and [Hover reveal](hover-reveal.md) hand `plugins/tasks/views/detail/attachments.tsx` 216, 336 and 338 to this family, and [Cards](cards.md) hands `ChannelTimeline.tsx:702`, but [Attachment chip](../components/attachment-chip.md) says sent and saved files are not chips. The Tasks lines are curated sites here with the Scrims recipe; `ChannelTimeline.tsx:702` is still counted nowhere. Does a sent or saved file get its own component?
-- The [Attachments pattern](../patterns/attachments.md) draws its attach button with `Icon name="Plus"`; every attach button in the app uses `Paperclip`.
+- **Owner:** `AttachmentChip` has no tile layout (`packages/shared-ui/src/components/ui/attachment-chip.tsx:17`), but the composer (96 × 64 px, `AttachmentPreview.tsx:156`) and Report Bug (124, 108 and 104 × 74 px, `report-bug/app.tsx:832`) both show images as tiles. Which size does a tile take? **Until decided:** leave both kinds of image tile and their spinners, scrims and remove buttons hand-written; move only file chips.
+- The composer's ready chip opens the file when its name is clicked (`FileAttachmentName`, `AttachmentPreview.tsx:209`) and sits in `ContextMenuTrigger asChild` (`:551`), but `AttachmentChip` takes `name` as a string (`attachment-chip.tsx:27`) and its props type leaves `ref` out (`:26`). **Until decided:** move only `FileUploadPreview` (uploading and failed files) onto the chip and leave ready chips on `FILE_ATTACHMENT_PILL_CLASS`.
+- **Owner:** Sent and saved files have no shared component: [Attachment chip](../components/attachment-chip.md) is for files not yet sent, yet [Scrims](scrims.md), [Hover reveal](hover-reveal.md) and [Cards](cards.md) hand `plugins/tasks/views/detail/attachments.tsx` 216, 336, 338 and `plugins/team-chat/app/ChannelTimeline.tsx:702` to this family. Does a sent or saved file get its own component? **Until decided:** apply the [Scrims](scrims.md) control-over-image recipe to the Tasks lines and leave every sent or saved file link as it is (Leave alone).
+- The catalog's Attachments example draws the attach button with `Icon name="Plus"` (`apps/app/.ladle/catalog/examples/attachments.tsx:100`, and the [pattern](../patterns/attachments.md) copies it), while every attach button in the app uses `Paperclip` (`PromptBoxActionsMenu.tsx:234`, `MessageComposer.tsx:1233`, `new-task-dialog.tsx:751`, `plugins/tasks/views/detail/index.tsx:649`). **Until decided:** keep `Paperclip` on every attach button you touch.

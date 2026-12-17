@@ -190,19 +190,21 @@ Class tokens: `CONTEXT_CARD_CLASS` (`chrome-style-tokens`), `INSET_FOCUS_RING_CL
 
 ## Hand-written versions to replace
 
-Family: [`composer-stack`](../migration/composer-stack.md) (proposed). Recognise them by a composer row button with `min-h-8 … px-3 py-1.5 text-xs … hover:bg-background/80`, or a trailing chevron or `+N` pill written next to such a row. Regex over `.tsx` in `apps/app/src`, `plugins` and `standalone-plugins`: `hover:bg-background/80` (4 matches on 17 December 2026; one is the app's own row class).
+Family: [Composer stack](../migration/composer-stack.md). Recognise them by a composer row button with `min-h-8 … px-3 py-1.5 text-xs … hover:bg-background/80`, or a trailing chevron or `+N` pill written next to such a row. Regex over `.tsx` in `apps/app/src`, `plugins` and `standalone-plugins`: `hover:bg-background/80` (4 matches on 17 December 2026; one is the app's own row class).
 
 | Site | What it is | Note |
 | --- | --- | --- |
 | `plugins/workflows/src/app.tsx:99` | `WORKFLOW_HEADER_BUTTON_CLASS` | No focus ring. Add `INSET_FOCUS_RING_CLASS`. |
-| `plugins/workflows/src/app.tsx:1051` | Inline row class on a run's toggle | Same row look written again |
+| `plugins/workflows/src/app.tsx:1051` | Inline row class on a run's toggle | Same row look written again. No focus ring |
 | `plugins/browser-automation/app.tsx:48` | `HEADER_BUTTON_CLASS` | No focus ring |
 | `apps/app/src/components/promptbox/banner/prompt-stack-header.tsx:33` | `PromptStackDisclosureChevron` | Turns 180° instead of being removed; hover colour `text-foreground` |
 | `apps/app/src/components/promptbox/banner/prompt-stack-header.tsx:51` | `PromptStackMoreCount`, "+N more" | 20 px pill in `bg-state-hover`, `font-medium`; differs from `PromptStackCountSlot` |
 | `apps/app/src/components/promptbox/banner/prompt-stack-header.tsx:62` | `PromptStackTrailing` | Own trailing slot (`-mr-1.5 … gap-1.5 pl-1`) |
-| `apps/app/src/components/promptbox/banner/QueuedMessagesList.tsx:2193` | Queued messages toggle | `focus-visible:ring-1` instead of the focus-ring token |
+| `apps/app/src/components/promptbox/banner/QueuedMessagesList.tsx:2198` | Queued messages toggle | `focus-visible:ring-1` instead of the focus-ring token. [Focus rings](../migration/focus-rings.md) counts it. |
 
-`apps/app/src/components/promptbox/banner/PromptStackCard.tsx:13` holds the app's row class (`PROMPT_STACK_CARD_HEADER_BUTTON_CLASS`), `PROMPT_STACK_CARD_ROW_HEIGHT = 32` and the `PromptStackCard` frame. They are app only; plugins copy them. See [app parts](../app-parts.md).
+The three `prompt-stack-header.tsx` parts are used on six app lines (`ThreadPromptContextBanner.tsx` 199, 542, `ThreadBackgroundCommandsCard.tsx` 282, 287, `CollapsibleActiveStackCard.tsx:115`, `ThreadTodoCard.tsx:220`); the family counts them as variants B and C, which wait for the first [open question](#open-questions).
+
+`apps/app/src/components/promptbox/banner/PromptStackCard.tsx:13` holds the app's row class (`PROMPT_STACK_CARD_HEADER_BUTTON_CLASS`), `PROMPT_STACK_CARD_ROW_HEIGHT = 32` and the `PromptStackCard` frame. 16 app files import them; nothing outside the app can, so plugins copy the row class, and all three copies leave out the focus ring. [Composer stack, Build first](../migration/composer-stack.md#build-first) moves the row class and height into this module. Until it lands, a plugin keeps its copy and adds `INSET_FOCUS_RING_CLASS` to it.
 
 ## Example
 
@@ -266,8 +268,7 @@ export function RunningCommands({ commands }: { commands: string[] }) {
 
 ## Open questions
 
-- The app keeps a second set of trailing parts in `prompt-stack-header.tsx` that look different: a chevron that turns 180° instead of disappearing and a 20 px "+N more" pill instead of the 16 px "+N" slot. Which one is the design?
-- The row class, `PROMPT_STACK_CARD_ROW_HEIGHT` and the `PromptStackCard` frame are app only, so plugins copy the row class by hand and two copies have no focus ring. Should the row class move into this module?
-- The collapse row is 24 px high on touch, below the 36 to 44 px touch sizes used elsewhere.
-- The `+N` pill has no screen reader text of its own. It depends on the caller's `aria-label` on the row.
-- `PromptStackCollapseRow` sets `aria-controls`, but the folded row has nothing to point to, because the list is not rendered while folded.
+- **Owner:** The app keeps a second set of trailing parts in `prompt-stack-header.tsx` (`:33`, `:51`, `:62`): a chevron that turns 180° instead of disappearing and a 20 px "+N more" pill instead of the 16 px `+N` slot. Which should the stack do? The same question is on [Composer stack (migration), Open questions](../migration/composer-stack.md#open-questions). **Until decided:** use this module's `PromptStackChevron` and `PromptStackCountSlot`, as the catalog does, in new rows, and leave `prompt-stack-header.tsx` as it is.
+- **Owner:** Stack rows hover to `bg-background/80` (yours, and the app's row class), while the collapse row here and `CONTEXT_CARD_TOGGLE_CLASS` hover to `bg-state-hover`. Should the stack have one hover? **Until decided:** keep `hover:bg-background/80` on rows.
+- The collapse row is at least 24 px high on touch too (`min-h-6`, `prompt-stack-disclosure.tsx:7`), below the 36 to 44 px touch sizes used elsewhere. **Until decided:** use it as it is; don't resize it through a wrapper or `className`.
+- `PromptStackCollapseRow` sets `aria-controls` (`:70`), but the caller's folded row has no list to point to, because the list is not rendered while folded. **Until decided:** give the folded row `aria-expanded` and an `aria-label` and no `aria-controls`; pass the open list's id to `controlsId` as before.

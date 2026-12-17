@@ -145,16 +145,19 @@ There are four roles. A scrim that is not over a picture is not a media scrim: a
 | `plugins/plugin-api-docs/src/wireframes.tsx:938` | A grey-box wireframe of a dialog, not product UI. Excluded. |
 | `apps/app/src/components/ui/theme.css` 1500–1506, 1612–1613 (`[class~="bg-black/N"]`) | The on-fill list that steps text up a tier on these fills. Add the new token classes there; remove the black ones once no site uses them. |
 | Shared modal backdrops: `bg-black/25 dark:bg-black/45` (`dialog.tsx`, `alert-dialog.tsx`, `drawer.tsx`, `sheet.tsx`), `bg-black/40` (`responsive-overlay.tsx`) | The owners; out of scope. Which token they should use is open on [Dialog](../components/dialog.md). |
-| `apps/app/src/app.css:2234`–`2240` (`[data-sidebar-mobile-backdrop]`) | The phone drawer veil; it overrides `--material-drawer-scrim` (see [Open questions](#open-questions)). |
+| `apps/app/src/app.css:2234`–`2240` (`[data-sidebar-mobile-backdrop]`) | The phone drawer veil. `app.css` is unlayered, so its tint (`--sidebar` 14 % light, black 16 % dark) wins over the `bg-(--material-drawer-scrim)` class on the same element (`sidebar.tsx:2379`); that is the light veil over an 18 px blur that `DESIGN.md` (Compact side drawers) describes, and `app.css.test.ts` ("mobile drawer backdrop") guards it. The token's own values (ink 28 %, black 60 %) never paint. Not a media scrim. |
 | `IMAGE_TRANSPARENCY_CHECKER_*` in `image-lightbox.tsx` (lines 21–29) | The checkerboard behind transparent pixels, not a scrim. |
 
 ## Check your work
 
 ```sh
-node scripts/build-queue.mjs --label scrims -- pnpm --filter @omnyo/app test src/components/ui/theme.test.ts src/components/ui/text-tier-guard.test.ts src/components/ui/design-tokens.test.ts
-node scripts/build-queue.mjs --label scrims -- pnpm --filter @omnyo/app test src/components/ui/image-lightbox.test.ts src/components/ui/image-lightbox.interaction.test.tsx
-node scripts/build-queue.mjs --label scrims -- pnpm --filter omnyo-plugin-omnyo--report-bug test tests/app.test.tsx
+node scripts/build-queue.mjs --label scrims -- pnpm --filter @omnyo/app exec vitest run src/components/ui/theme.test.ts src/components/ui/text-tier-guard.test.ts src/components/ui/design-tokens.test.ts
+node scripts/build-queue.mjs --label scrims -- pnpm --filter @omnyo/app exec vitest run src/components/ui/image-lightbox.test.ts src/components/ui/image-lightbox.interaction.test.tsx
+node scripts/build-queue.mjs --label scrims -- pnpm --filter omnyo-plugin-omnyo--report-bug exec vitest run tests/app.test.tsx
+node scripts/build-queue.mjs --label scrims -- pnpm --filter @omnyo/mobile exec vitest run --config vitest.config.ts src/theme
 ```
+
+The last line runs the mobile theme guards after [Build first](#build-first) step 5.
 
 Catalog: Foundations → Color, "Surfaces" (`foundations--color`) once the media specimen from [Build first](#build-first) is added.
 
@@ -167,6 +170,8 @@ Open the lightbox on a white screenshot and on a dark photo:
 - **Reduce Transparency.** No change: a scrim is a fixed alpha, not a material.
 
 ## Build first
+
+Each token added here follows [Adding or removing a token](README.md#adding-or-removing-a-token).
 
 No token covers a scrim over media. Add four colours to [`theme.css`](../../../apps/app/src/components/ui/theme.css), derived from the alphas in use (backdrop 70 %; controls 45, 55, 65 %; hover 60, 70 %; text white).
 
@@ -181,9 +186,10 @@ No token covers a scrim over media. Add four colours to [`theme.css`](../../../a
 2. Add `--color-media-backdrop`, `--color-media-scrim`, `--color-media-scrim-hover` and `--color-media-scrim-foreground` to the first `@theme inline` block of `theme.css`, beside `--color-surface-scrim`.
 3. Add `[class~="bg-media-backdrop"]` and `[class~="bg-media-scrim"]` to the on-fill list (the `:where(…)` block that holds `[class~="bg-black/55"]`), so muted text on them steps up a tier.
 4. Regenerate the plugin theme: `node packages/plugin-build/scripts/generate-plugin-theme.mjs` (writes `packages/plugin-build/src/generated/plugin-theme.generated.ts`), so plugin Tailwind can compile `bg-media-scrim`.
-5. Guard: in `design-tokens.test.ts`, fail on `bg-black/`, `from-black/`, `via-black/` and `text-white` in `apps/app/src` (outside `theme.css`), once this family is done.
-6. Catalog: add a "Media" specimen to the "Surfaces" section of `theme.stories.tsx` (Foundations → Color): a photo tile with a close control, a caption and the backdrop, and the four token names. Add the rows to [Color](../foundations/color.md) and [Elevation](../foundations/elevation.md#media-scrims-38).
-7. Accessibility: `--media-scrim` at 55 % gives white text at least 4.5:1 over a white picture. Forced colours repaint the fills; controls on a scrim add `forced-colors:border forced-colors:border-border`, as `DialogContent` does.
+5. Mobile, in the same commit ([Mobile tokens](../foundations/mobile-tokens.md#during-the-web-migration)). Add the four `--color-media-*` lines from step 2 to the `@theme inline` block of [`apps/mobile/global.css`](../../../apps/mobile/global.css) (`:19`), beside `--color-surface-scrim` (`:67`). Then run `node scripts/build-queue.mjs --label scrims -- pnpm --filter @omnyo/mobile theme:generate` and commit `apps/mobile/src/theme/theme.native.ts`. The generator reads `:root` into both modes (`generate-native-theme.ts:148`), so each token becomes a key in every palette. Without both, `theme-vars.test.ts:93` ("global.css exposes every web --color-* utility and only tokens the provider supplies") and `generate-native-theme.test.ts:77` ("matches the committed theme.native.ts") fail.
+6. Guard: in `design-tokens.test.ts`, fail on `bg-black/`, `from-black/`, `via-black/` and `text-white` in `apps/app/src` (outside `theme.css`), once this family is done.
+7. Catalog: add a "Media" specimen to the "Surfaces" section of `theme.stories.tsx` (Foundations → Color): a photo tile with a close control, a caption and the backdrop, and the four token names. Add the rows to [Color](../foundations/color.md) and [Elevation](../foundations/elevation.md#media-scrims-38).
+8. Accessibility: `--media-scrim` at 55 % gives white text at least 4.5:1 over a white picture. Forced colours repaint the fills; controls on a scrim add `forced-colors:border forced-colors:border-border`, as `DialogContent` does.
 
 ## Inventory
 
@@ -228,7 +234,6 @@ A black scrim with an alpha or white text over media. AttachmentPreview and the 
 
 ## Open questions
 
-- Is 55 % the right single alpha for controls over images? It darkens the lightbox controls from 45 % and lightens the report-bug button from 65 %. 45 % is enough for a 20 px glyph (3:1) but not for text.
-- `--material-drawer-scrim` (ink 28 % light, black 60 % dark) is set by `theme.css`, used by `apps/app/src/components/ui/sidebar.tsx:2379` as `bg-(--material-drawer-scrim)`, and then overridden by the unlayered `app.css:2234`–`2240` (`--sidebar` 14 % light, `hsl(0 0% 0% / 0.16)` dark). Which value is meant?
-- The shared modal backdrops use `bg-black/25 dark:bg-black/45` and the responsive sheet `bg-black/40`. Should a modal backdrop token join the media ones, or reuse `--material-drawer-scrim`? (Also asked on [Dialog](../components/dialog.md).)
-- Should the plugin `Lightbox` in `plugins/tasks` (ink 60 %, which turns white-ish in dark mode because `--ink` flips) be fixed to `bg-media-backdrop` before it moves to `ImageLightbox`?
+- One alpha, 55 %, serves every control and caption over an image: it darkens the lightbox controls from 45 % and lightens the report-bug button from 65 %. White text needs 55 % for 4.5:1 over a white picture; a 20 px glyph alone would pass at 45 % (3:1). **Until decided:** build `--media-scrim` at 55 % as specified.
+- The shared modal backdrops (`bg-black/25 dark:bg-black/45` in `dialog.tsx`, `alert-dialog.tsx`, `drawer.tsx`, `sheet.tsx`; `bg-black/40` in `responsive-overlay.tsx`) have no token, and `--material-drawer-scrim` is no candidate because it never paints (see Leave alone). The same question is open on [Dialog](../components/dialog.md). **Until decided:** leave them; this family does not touch them.
+- The plugin `Lightbox` backdrop (`plugins/tasks/views/detail/attachments.tsx:151`, ink 60 %) turns light grey in dark mode, because `--ink` is near-white there (`theme.css:1190`). **Until decided:** leave it; its move to `ImageLightbox` on [App parts to share](app-parts-to-share.md) replaces the backdrop.

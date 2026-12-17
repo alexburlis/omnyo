@@ -148,9 +148,11 @@ background: var(--material-bar);
 backdrop-filter: var(--material-bar-filter);
 ```
 
+The class string and the CSS rule frost the same header under the same condition: `useToolbarScrollEdge` sets the `data-toolbar-scrolled` attribute and the context value that `AppPageHeader.tsx:144` reads in the same pass. `AppPageHeader.css` is unlayered, so its rule beats the Tailwind utilities and is the copy that paints, and only it has the Reduce Transparency fallback. Swap both so they stay equal. `AppPageHeader.test.tsx:235` checks the class string for `backdrop-blur-[20px]`; change it to `[backdrop-filter:var(--material-bar-filter)]`.
+
 `StickyUserMessage.tsx:347`: `[[data-native-platform="ios"]_&]:bg-(--material-bar) [[data-native-platform="ios"]_&]:[backdrop-filter:var(--material-bar-filter)]`.
 
-`NativeShellPage.tsx:27` (`GLASS_CLASS`, "the 44 pt glass circle and capsule of the iOS 26 navigation bar"): `bg-(--material-bar) [backdrop-filter:var(--material-bar-filter)]`, keep the hairline ring. Its comment names a `--ios-glass` token that does not exist; see [Open questions](#open-questions).
+`NativeShellPage.tsx:27` (`GLASS_CLASS`, "the 44 pt glass circle and capsule of the iOS 26 navigation bar") has its own values: card 70%, 12 px blur, 150% saturation. Its comment names a `--ios-glass` token that exists nowhere in the repository. Leave it for now; see [Open questions](#open-questions).
 
 The border literal `border-b-[0.5px]` belongs to the [borders](borders.md) family; fix it on the same line if you touch it.
 
@@ -168,7 +170,7 @@ background: var(--material-drawer-surface);
 backdrop-filter: var(--material-bar-filter);
 ```
 
-`--material-drawer-surface` is sidebar 74% (light) and 72% (dark), and plain `var(--sidebar)` under Reduce Transparency. `--material-bar-filter` comes from [Build first](#build-first); until it lands, use `var(--material-raised-filter)`. Keep the two `--…-foreground: var(--…-on-fill)` lines in the rule; `text-tier-guard.test.ts` requires them in this sheet.
+`--material-drawer-surface` is sidebar 74% (light) and 72% (dark), and plain `var(--sidebar)` under Reduce Transparency. Nothing reads it yet (only `theme.test.ts`). The toolbar's hand-written 72% becomes 74% in light; take the token and do not keep 72%. `--material-bar-filter` comes from [Build first](#build-first); until it lands, use `var(--material-raised-filter)`. Keep the two `--…-foreground: var(--…-on-fill)` lines in the rule; `text-tier-guard.test.ts` requires them in this sheet.
 
 `skill-discovery/app.css:1503`: the modal moves to `Dialog` on [dialogs](dialogs.md). `DialogOverlay` has no blur; delete the line.
 
@@ -200,6 +202,8 @@ node scripts/build-queue.mjs --label materials -- pnpm --filter omnyo-plugin-pus
 
 `chat-topics` has no test of its stylesheet; `text-tier-guard.test.ts` covers its on-fill lines.
 
+Two tests pin today's class strings. `theme-preview-fixture-anatomy.test.ts:219` requires the exact `new-chat-launcher.ts` string with `backdrop-blur-xl`; update it with variant A. `scroll-to-bottom-button.test.tsx` is covered in [Open questions](#open-questions).
+
 Catalog: Foundations → Elevation, "Materials" (`foundations--elevation`) shows the raised and float surfaces to compare with.
 
 Look at each moved surface:
@@ -213,7 +217,11 @@ Look at each moved surface:
 
 ## Build first
 
+Each token added here follows [Adding or removing a token](README.md#adding-or-removing-a-token).
+
 Variant C has no shared owner. Add a bar material to [`theme.css`](../../../apps/app/src/components/ui/theme.css), beside the other `--material-*` tokens, derived from the three bar sites (`AppPageHeader.css`, `AppPageHeader.tsx:145`, `StickyUserMessage.tsx:347`), which all use the same values.
+
+[Color](../foundations/color.md) offers `bg-surface-scrim` or `bg-(--material-raised)` for the canvas 80% class. Both change the bar: the scrim is canvas 92% with no blur, and the raised material is popover 92% with a 30 px blur. Only these bar tokens keep today's look, so this family uses them.
 
 | Token | Light (`:root, .light`) | Dark (`.dark`) | `prefers-reduced-transparency: reduce` | `prefers-contrast: more` | Use for |
 | --- | --- | --- | --- | --- | --- |
@@ -289,8 +297,5 @@ A literal backdrop-filter in CSS (the -webkit- twin on the line above is not cou
 
 ## Open questions
 
-- `AppPageHeader.tsx:145` and `AppPageHeader.css:24`–`30` both frost the same iOS scroll-under header, one from React state (`scrollUnder && toolbarScrolled`) and one from `[data-toolbar-scrolled]`. The CSS file's Reduce Transparency block also covers the element the class string styles. Is one of the two copies redundant?
-- `NativeShellPage.tsx:24` says the design's `--ios-glass` token "does not exist yet" and uses `bg-card/70 … backdrop-blur-md backdrop-saturate-150` (card 70%, 12 px blur, 150% saturation). Should the glass buttons share `--material-bar` or get their own `--ios-glass` values?
-- [Color](../foundations/color.md) suggests `bg-surface-scrim` (canvas 92%, no filter) or `bg-(--material-raised)` for the two `canvas 80%` bar classes and asks whether 80% matters. This page proposes `--material-bar` instead, because all three bar sites also blur at 20 px. Which one?
-- `chat-topics` `.ct-toolbar` takes 72% sidebar in both modes; `--material-drawer-surface` is 74% in light. Is the 2% difference intended?
-- No test fails on a `backdrop-blur-*` utility outside shared-ui. Once this family is done, `design-tokens.test.ts` could fail on `backdrop-blur` and `backdrop-saturate` in `apps/app/src` and plugin code.
+- **Owner:** the iOS 26 glass buttons (`GLASS_CLASS`, `NativeShellPage.tsx:26`) are card 70% with a 12 px blur, and their comment (line 24) names a `--ios-glass` token that does not exist. Share `--material-bar` (canvas 80%, 20 px), or add `--ios-glass` with today's values? **Until decided:** leave `GLASS_CLASS` as it is and move the other three bar sites.
+- `scroll-to-bottom-button.test.tsx` still asserts the rule from before the raised material: no `backdrop-blur`, `bg-background` and `hover:bg-accent` on the button (lines 26–29), and no `backdrop-(blur|filter)` in a list of shell files (line 92). It fails on today's source: the button has had `backdrop-blur-sm` since 9dd83581f4, `app.css:1320` and `app-toast.tsx:281` read `--material-raised-filter`, and `app.css:2251` is the drawer backdrop blur that `DESIGN.md` specifies. **Until decided:** move the button as the recipe says, change those assertions to `bg-(--material-raised)`, `[backdrop-filter:var(--material-raised-filter)]` and `hover:bg-state-hover`, and let the file check accept the `--material-*-filter` tokens and the drawer backdrop while still failing on any other blur.

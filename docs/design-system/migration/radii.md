@@ -9,7 +9,7 @@ follow.
 
 | Step | Class | CSS | Default value | Use for |
 | --- | --- | --- | --- | --- |
-| `--radius-xs` | `rounded-xs` | `var(--radius-xs)` | `0.125rem`, 2 px (fixed) | Tiny marks |
+| `--radius-xs` | `rounded-xs` | `var(--radius-xs)` | `0.125rem`, 2 px (fixed) | Tiny marks. Tailwind's own step, not declared in `theme.css`, so it does not follow `--radius`; keep it for 2 px rather than rounding up to `rounded-sm` |
 | `--radius-sm` | `rounded-sm` | `var(--radius-sm)` | `calc(var(--radius) - 4px)`, 4 px | Checkboxes, keycaps, inline badges, code spans |
 | `--radius-md` | `rounded-md` | `calc(var(--radius) - 2px)` until token-fallbacks' Build first lands, then `var(--radius-md)` | 6 px | Buttons, fields, tooltips, inline controls |
 | `--radius-lg` | `rounded-lg` | `var(--radius-lg)` | `var(--radius)`, 8 px | Menu items, segmented tracks, title-bar buttons |
@@ -107,7 +107,7 @@ There is nothing to import.
 | `rounded-[10px]` (not a list row) | `rounded-row` | `composer-terminal.tsx:414`, `sidebar.tsx:2968`, `plugins/tasks/views/work/slip.tsx:425`, `:469`, `plugins/team-chat/app/ChatSidebar.tsx:1052` (the "Other channels" disclosure, which [list-rows](list-rows.md) hands to [section-headers](section-headers.md)) |
 | `rounded-[4px]` | `rounded-sm` | `SidebarListHeader.tsx:309`, `plugins/provider-codex/app.tsx:122` |
 | `rounded-[2px]` | `rounded-xs` | `PaneMaximizeButton.tsx:83`, `ThreadContextWindowDetails.tsx:65`, `plugins/tasks/views/work/header.tsx:594` |
-| `rounded-[14px]`, `rounded-[5px]`, `rounded-[3px]` | No token: ask | `SidebarBottomBar.tsx:50`, `:51`, `:62`; `SidebarListHeader.tsx:191`, `PaneMaximizeButton.tsx:79`, `canvas/components/node.tsx:709`; `ThreadContextWindowDetails.tsx:175`, `canvas/components/world.tsx:1853`, `stats-fabric.tsx:76`, `stats-skeleton.tsx:11` |
+| `rounded-[14px]`, `rounded-[5px]`, `rounded-[3px]` | No token: leave as is (see [Open questions](#open-questions)) | `SidebarBottomBar.tsx:50`, `:51`, `:62`; `SidebarListHeader.tsx:191`, `PaneMaximizeButton.tsx:79`, `canvas/components/node.tsx:709`; `ThreadContextWindowDetails.tsx:175`, `canvas/components/world.tsx:1853`, `stats-fabric.tsx:76`, `stats-skeleton.tsx:11` |
 
 ```tsx
 // Before (SidebarListHeader.tsx:63)
@@ -163,7 +163,7 @@ border-radius: var(--radius-md);
 | `10px` | `calc(var(--radius) + 2px)`, later `var(--radius-row)` |
 | `12px` | `var(--radius-xl)` |
 | `16px` | `var(--radius-2xl)` |
-| `7px` (23), `5px` (11), `9px` (9), `3px` (9), `14px` (7), `13px`, `18px`, `20px` (2), `24px` (2) | No token: ask |
+| `7px` (23), `5px` (11), `9px` (9), `3px` (9), `14px` (7), `13px`, `18px`, `20px` (2), `24px` (2) | No token: leave as is (see [Open questions](#open-questions)) |
 | `999px`, `9999px`, `99px`, `50%`, `100%`, `1px`, `0` | Keep; the rule skips them |
 
 No fallback after the variable: the host declares `--radius`, `-xs`, `-sm`,
@@ -183,7 +183,7 @@ borderRadius: "var(--radius-xl)",
 ```
 
 `standalone-plugins/inline-ui/chart.tsx:494` `"0.3rem"` (4.8 px) has no step:
-ask, or `var(--radius-sm)` (4 px).
+leave it with the other off-step values.
 
 ## Leave alone
 
@@ -200,7 +200,8 @@ ask, or `var(--radius-sm)` (4 px).
 
 ## Check your work
 
-- **Tests.** `node scripts/build-queue.mjs --label radii -- pnpm --filter @omnyo/app test -- src/components/layout/WindowTopRowControls.test.tsx`:
+- **Tests.** `node scripts/build-queue.mjs --label radii -- pnpm --filter @omnyo/app test src/components/layout/WindowTopRowControls.test.tsx`
+  (no `--` before the file, or Vitest ignores it and runs every test):
   it asserts `rounded-[8px]` on the window buttons (line 104), so update it
   with `SidebarHistoryNavigationControls.tsx:53`. Run
   `design-tokens.test.ts` too.
@@ -427,11 +428,13 @@ Variant D: a radius string in a style object. Use `var(--radius-*)`.
 
 ## Open questions
 
-- `--radius-md` and `--radius-row` are not in the built host CSS, so plain
-  CSS cannot read them yet. This page depends on
-  [token-fallbacks → Build first](token-fallbacks.md#build-first) to declare
-  them on `:root`.
+- `--radius-md` and `--radius-row` are declared only in `@theme inline`
+  (`theme.css:121`, `:125`), so the built host CSS does not carry them and
+  plain CSS that reads them gets square corners.
+  [token-fallbacks → Build first](token-fallbacks.md#build-first) declares
+  them on `:root`. **Until decided:** write `calc(var(--radius) - 2px)` and
+  `calc(var(--radius) + 2px)` in CSS and inline styles, as the recipe says.
 - Off-step radii have no token: 14 px (sidebar bottom bar), 7 px (23 CSS
-  lines), 5 px, 9 px, 3 px. Add steps, or move each to the nearest one?
-- `rounded-xs` and `--radius-xs` (2 px) are fixed Tailwind values with no
-  catalog role; keep them, or use `rounded-sm`?
+  lines), 5 px, 9 px (the app-tile radius `DESIGN.md` names under Window
+  chrome), 3 px. Add steps, or move each to the nearest one? **Until
+  decided:** leave these values as they are; the rules keep counting them.

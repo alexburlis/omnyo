@@ -7,7 +7,7 @@ Show a person or a plugin.
 | Family | Media |
 | Modules | `avatar`, `plugin-icon` |
 | App import | `import { Avatar, AvatarImage, AvatarFallback } from "@omnyo/shared-ui/avatar";` and `import { PluginBrandIcon, PluginCompactIconMask } from "@omnyo/shared-ui/plugin-icon";` |
-| Plugin import | `import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";` and `import { PluginBrandIcon, PluginCompactIconMask } from "@/components/ui/plugin-icon";` Standalone plugins install [`r/avatar.json`](../../../packages/plugin-registry/r/avatar.json) (adds the `@radix-ui/react-avatar` dependency) and [`r/plugin-icon.json`](../../../packages/plugin-registry/r/plugin-icon.json) (pulls in `icon`). |
+| Plugin import | `import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";` and `import { PluginBrandIcon, PluginCompactIconMask } from "@/components/ui/plugin-icon";` Standalone plugins in this repository import `@omnyo/shared-ui/avatar` and `@omnyo/shared-ui/plugin-icon` like the app. A plugin built outside this repository installs [`avatar.json`](../../../packages/plugin-registry/r/avatar.json) (adds the `@radix-ui/react-avatar` dependency) and [`plugin-icon.json`](../../../packages/plugin-registry/r/plugin-icon.json) (pulls in `icon`). |
 | Source | [`avatar.tsx`](../../../packages/shared-ui/src/components/ui/avatar.tsx), [`plugin-icon.tsx`](../../../packages/shared-ui/src/components/ui/plugin-icon.tsx) |
 | Catalog | Components → Avatar (`components--avatar--overview`), example [`avatar.tsx`](../../../apps/app/.ladle/catalog/examples/avatar.tsx), page [`avatar.stories.tsx`](../../../apps/app/src/components/ui/avatar.stories.tsx) |
 | Tests | No test of its own. [`icon-root.test.tsx`](../../../apps/app/src/components/ui/icon-root.test.tsx) checks that `PluginCompactIconMask` carries one `data-icon-root`. Call sites: [`PluginAuthorAvatar.test.tsx`](../../../apps/app/src/components/plugin/management/PluginAuthorAvatar.test.tsx) (Omnyo mark or GitHub picture), [`AccountContextMenu.test.tsx`](../../../apps/app/src/components/layout/AccountContextMenu.test.tsx) (`AccountAvatar` initials, dot and loaded image). |
@@ -188,6 +188,8 @@ How to recognise one: an `img` with `rounded-full` (or `rounded-md`) and a fixed
 | `plugins/team-chat/app/ChannelTimeline.tsx:89` | `ProfileAvatar` | Square (`rounded-md`, `rounded-lg`), tinted initials from `avatarTintStyle`. Used by `ThreadsView`, `ChatSidebar`, `SearchModal`. |
 | `plugins/team-chat/app.tsx:596` | channel member stack | 16 px squares, image or tinted initial, `-space-x-1` stack. |
 
+Already on `Avatar` but reading the name twice: `SharePopover.tsx:730` and `:890` and `ThreadCommentsPanel.tsx:320` (all in `apps/app/src/components/sharing/`) pass `alt={display.name}` with the name printed beside it. Change them to `alt=""` and add `aria-hidden="true"` on `Avatar`. The owner avatar in `plugins/tasks/views/work/detail.tsx:243` passes no `alt`; give it `alt=""` (its button already has an `aria-label`).
+
 Leave alone: `UpdatesSettingsSection` `ProviderAvatar` (a button that shows a provider glyph, not a person), the account-usage `UsageAvatarRing` (a meter drawn around the avatar), the chat-topics coworker glyph with a presence dot (an `Icon`), and `AccountAvatar` and `RailAccountButton`, which already use `Avatar` (their fallback text is `text-[9.5px] font-[650]` and the rail frame `size-[26px]`, literals with no token; see [Type](../foundations/type.md)).
 
 ## Example
@@ -212,7 +214,6 @@ export function Commenter({ name, avatarUrl }: { name: string; avatarUrl?: strin
 
 ## Open questions
 
-- Team Chat draws square avatars with a tint per person (`avatarTintStyle`). `Avatar` is always round and has no tint. Is the square tinted avatar a variant to add, or should Team Chat move to round?
-- The app has two initials helpers, `authorInitials` (`apps/app/src/lib/initials.ts`) and `personInitials` (`plugins/tasks/views/work/people.ts`), and several call sites take the first letter only. There is no shared helper next to `Avatar`.
-- `ThreadCommentsPanel` and `SharePopover` (both member lists) pass `alt={display.name}` with the name printed beside it, so the name is read twice. The catalog asks for `alt=""` there. The owner avatar in `plugins/tasks/views/work/detail.tsx` passes no `alt` at all.
-- The non-tinted `PluginBrandIcon` image has no `data-icon-root`, so `[&_[data-icon-root]]` size rules in a `Button` do not reach it, while the other two paths are sized.
+- **Owner:** Team Chat draws square avatars with a tint per person (`avatarTintStyle`, `plugins/team-chat/app/depth.ts:31`), while `Avatar` is always round with no tint (`avatar.tsx`). Add a square tinted variant, or move Team Chat to round? **Until decided:** leave `ProfileAvatar`, the channel member stack and the group DM emblem as they are, as [migration/avatars.md](../migration/avatars.md) says.
+- There are two initials helpers, `authorInitials` (`apps/app/src/lib/initials.ts:1`) and `personInitials` (`plugins/tasks/views/work/people.ts:4`), both up to two letters, and no shared one next to `Avatar`; the catalog example takes the first letter only. **Until decided:** keep the initials code the file already uses when you move it onto `Avatar`; in new code use `authorInitials` in the app and the catalog's `name.slice(0, 1).toUpperCase()` in a plugin.
+- The non-tinted `PluginBrandIcon` path draws a bare `img` with no `data-icon-root` (`plugin-icon.tsx:59-65`), so Button's `[&_[data-icon-root]]:size-4` (`button.tsx:10`) does not reach it, while the mask and glyph paths are sized. **Until decided:** always pass a `size-*` class to `PluginBrandIcon`, also inside a `Button`.

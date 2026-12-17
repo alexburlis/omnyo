@@ -110,17 +110,24 @@ export function CommentProviderAvatar({ provider }: { provider: CommentProvider 
 
 The provider avatar has two looks today: an edged `bg-secondary` disc when the provider has a logo or glyph (`PROVIDER_AVATAR_CLASS`), and a filled `bg-primary` disc with a rail cut-out when it does not (`FALLBACK_AVATAR_CLASS`). Keep both. Delete `AVATAR_LAYOUT_CLASS`'s `flex shrink-0 items-center justify-center`, which `Avatar` and `AvatarFallback` already set. `cn` comes from `@/lib/utils`, as in `task-activity.tsx`.
 
-Keep the `title` the GitHub avatar has today only if a hover name is still wanted; `Avatar` passes it to its `span`. The person branch becomes `<AvatarImage src={`https://github.com/${encodeURIComponent(login)}.png?size=40`} alt="" loading="lazy" />` with an empty `AvatarFallback` (the `bg-muted` disc it shows while loading today).
+The GitHub avatar sets both `alt={login}` and `title={login}` (`glyphs.tsx:181`), so where the login is printed beside it a screen reader hears the name twice. Let the renamed `GitHubAvatar` pass other props on to `Avatar`, and set them at each call site:
+
+| Call sites | Name beside it? | Props |
+| --- | --- | --- |
+| `inspector.tsx` 670, 1028, 1337, 1416, 1437; `workbench.tsx:386` (search suggestion, label at 523) | Yes | `aria-hidden="true"` on `Avatar`, no `title` |
+| `inspector.tsx` 860, 947, 1480; `workbench.tsx:1019` | No | `role="img"` and `aria-label={login}` on `Avatar`; keep `title={login}` for the hover name |
+
+`Avatar` passes `title` to its `span`. The person branch becomes `<AvatarImage src={`https://github.com/${encodeURIComponent(login)}.png?size=40`} alt="" loading="lazy" />` with an empty `AvatarFallback` (the `bg-muted` disc it shows while loading today).
 
 ### Square tinted (Team Chat)
 
-`Avatar` is round, and its rules forbid changing the shape through `className`. It has no tint per person. Do not move `ProfileAvatar`, the channel member stack or the group DM emblem until the open question below is answered. If the answer is a square variant: add `shape` (`"round" | "square"`) and a `tint` seed to `Avatar`, with its catalog specimens, first; then `ProfileAvatar` becomes a thin wrapper that passes `shape="square"` and `tint={profile.userId}`. If the answer is round: drop `avatarTintStyle` and use the recipe above.
+`Avatar` is round, and its rules forbid changing the shape through `className`. It has no tint per person. `ProfileAvatar` passes `alt={profile.displayName}` (`ChannelTimeline.tsx:105`) although the timeline prints the name beside it; when it moves, it takes `alt=""` and `aria-hidden="true"` on `Avatar` like every avatar beside a printed name. Do not move `ProfileAvatar`, the channel member stack or the group DM emblem until the open question below is answered. If the answer is a square variant: add `shape` (`"round" | "square"`) and a `tint` seed to `Avatar`, with its catalog specimens, first; then `ProfileAvatar` becomes a thin wrapper that passes `shape="square"` and `tint={profile.userId}`. If the answer is round: drop `avatarTintStyle` and use the recipe above.
 
 ### When `Avatar` is not enough
 
 - A stack of avatars (`-space-x-1` with a `ring-1 ring-background` cut-out): keep the stack wrapper and put one `Avatar` per person in it, each with the ring class.
 - A presence or status dot: wrap the avatar in a `relative` span and place the dot beside it (`AccountAvatar` does this); never inside the frame.
-- A single initials helper: none exists next to `Avatar`; use the one the file already imports and see Open questions.
+- A single initials helper: none exists next to `Avatar`. Keep the site's own first-letter code; see Open questions.
 
 ## Leave alone
 
@@ -206,7 +213,6 @@ A local component named `*Avatar` that draws its own picture or initial. `Avatar
 
 ## Open questions
 
-- Team Chat draws square avatars with a tint per person (`avatarTintStyle` in `plugins/team-chat/app/depth.ts`). `Avatar` is round, has no tint, and its rules forbid a shape change through `className`. Add a square tinted variant, or move Team Chat to round?
-- `ProfileAvatar` passes `alt={profile.displayName}` while the name is printed beside it in the timeline, so the name is read twice. Workspace GitHub's `Avatar` passes `alt={login}` and `title={login}` with no visible name in some places and a name beside it in others.
-- There are two initials helpers (`authorInitials` in `apps/app/src/lib/initials.ts`, `personInitials` in `plugins/tasks/views/work/people.ts`), and every local avatar here takes the first letter only. Which one goes next to `Avatar`?
-- The Tasks activity rail sizes both of its avatars at 22 px (`size-[22px]`), between the 20 and 24 px steps [Avatar](../components/avatar.md) lists.
+- **Owner:** Team Chat draws square avatars with a tint per person (`avatarTintStyle`, `plugins/team-chat/app/depth.ts:31`; `ProfileAvatar`, `ChannelTimeline.tsx:89`), but `Avatar` is round (`packages/shared-ui/src/components/ui/avatar.tsx:13`), has no tint, and its rules forbid a shape change through `className`. Add a square tinted variant, or move Team Chat to round? **Until decided:** leave `ProfileAvatar`, the channel member stack and the group DM emblem as they are.
+- Two initials helpers exist (`authorInitials`, `apps/app/src/lib/initials.ts:1`; `personInitials`, `plugins/tasks/views/work/people.ts:4`), and no shared one sits next to `Avatar`. **Until decided:** keep each site's own initial code (every local avatar here takes the first letter only) and pass its result to `AvatarFallback`.
+- The Tasks activity rail sizes both of its avatars at 22 px (`task-activity.tsx:134`, `provider-logo.tsx:8`), between the 20 and 24 px steps [Avatar](../components/avatar.md) lists. **Until decided:** put `size-[22px]` on `Avatar`, so the rail does not move.

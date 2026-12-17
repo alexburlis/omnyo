@@ -104,6 +104,8 @@ Choose by what the line separates, not by how faint it looked.
 | --- | --- | --- |
 | `border-border/70`, `/60` | `border-border-seam` | Between panes, panels, a header and its body: opaque surfaces |
 | `border-border/70`, `/60` | `border-border-hairline` | Inside a card, list or tinted box; over translucent or coloured surfaces |
+| `border-border/70`, `/60` | `border-border-hairline` | Between stacked sections of one page or panel, and indent guides (`plugins/concurrency-limit/app.tsx:358`, `:376`, `:382`) |
+| `border-border/N` in a `className` passed to a shared control (`Button variant="outline"`, `SelectTrigger`, `Input`; `SETTINGS_DROPDOWN_TRIGGER_BASE` in `apps/app/src/components/settings/settings-dropdown.ts:2`) | Delete it | The component already paints `border-border` and its own hover edge ([`button.tsx:16`](../../../packages/shared-ui/src/components/ui/button.tsx): `border border-border … hover:border-input`) |
 | `border-border/35`, `/50` | `border-border-hairline` | |
 | `border-border/80` | `border-border` | |
 | `divide-border/60` | `divide-border-seam` (or `divide-border-hairline` inside a card) | |
@@ -148,7 +150,7 @@ focus.
 | `hover:border-ring/40`, `/50` on a dashed add tile (`report-bug/app.tsx:898`, `:965`, counted on [attachments](attachments.md)) | `hover:border-input` |
 | `border-primary/60`, `ring-1 ring-inset ring-primary/50` on a drop target while a file is dragged over it (`plugins/docs/app.tsx:2138`, `:2224`) | Match `FileDropZone`'s drag-over edge (`data-[dragging=true]:border-foreground/50`, see B), or ask: a drop target is not a selection |
 | CSS `border-color: color-mix(in oklab, var(--ring) N%, …)`: a selected section (`canvas/project.css:316`), a hovered card or field (`:1036`, `:1145`) | `var(--surface-selected-border)` for selected; `var(--input)` for hover |
-| `border-ring/50` or `ring-ring/50` while a row is being edited (`memory/app.tsx:208`, `docs/app.tsx:1270`) | Ask: no "editing" edge token. If the editor inside draws the field ring, drop the outer edge. |
+| `border-ring/50` or `ring-ring/50` while a row is being edited (`memory/app.tsx:208`, `docs/app.tsx:1270`) | No "editing" edge token. Leave both as they are for now; see Open questions. |
 | `ring-2 ring-ring/70` on the shortcut overlay's emphasised target (`AppCommandShortcutOverlay.tsx:597`) | Ask: a highlight, not a border. |
 
 ### D. Retired seam alias
@@ -213,7 +215,8 @@ border-b-(length:--hairline) border-(--material-line)
 ## Check your work
 
 - **Tests.** Run the tests of each file you touch:
-  `node scripts/build-queue.mjs --label borders -- pnpm --filter @omnyo/app test -- <file>`,
+  `node scripts/build-queue.mjs --label borders -- pnpm --filter @omnyo/app test <file>`
+  (put no `--` before the file, or Vitest ignores it and runs every test),
   and `pnpm --filter <package name> test` for a plugin, through the queue.
   [`AppPageHeader.test.tsx:234`](../../../apps/app/src/components/layout/AppPageHeader.test.tsx)
   asserts `border-b-[0.5px]` on the scrolled header; update it with
@@ -369,9 +372,4 @@ Variant F: a 0.5 px line. Use the `--hairline` width (`border-b-(length:--hairli
 
 ## Open questions
 
-- There is no token for an "editing" edge (`memory/app.tsx:208`,
-  `docs/app.tsx:1270` use the ring colour at 50%). Should editing use the
-  field ring, the selected edge, or nothing?
-- The `border-border/70` and `/60` sites need a choice between seam and
-  hairline per site; [Color](../foundations/color.md) gives both. A rule of
-  thumb "opaque panel edge → seam, everything else → hairline" is used here.
+- **Owner:** No token marks an "editing" edge: `plugins/memory/app.tsx:208` (`border-ring/50`) and `plugins/docs/app.tsx:1270` (`ring-1 ring-inset ring-ring/50`) draw the focus colour around a row while it is edited. Should editing use the field ring, the selected edge, or nothing? **Until decided:** leave both edges as they are.

@@ -123,6 +123,8 @@ Map the text size: `text-2xs` → `size="xs"`, `text-xs` → `"sm"` (default), `
 </Button>
 ```
 
+Every busy state swaps to the spinner glyph. A spun refresh or reload glyph is a second spinner, and [`DESIGN.md`, Motion](../../../DESIGN.md#motion) gives each pattern one owner. That covers the 10 sites that spin `RotateCcw`, `ArrowReloadHorizontal` or another glyph: `plugins/provider-usage/app.tsx:945`, `settings.tsx:407`, `plugins/account-usage/components/usage-footer.tsx:1357`, `plugins/storage-retention/app.tsx:956`, `:1080`, `:2162`, `plugins/provider-acp-next/app.tsx:263`, `VoiceInputSettingsSection.tsx:150`, `standalone-plugins/workspace-github/app.tsx:247`, `plugins/monaco-editor/components/FileToolbar.tsx:94`.
+
 An icon-only button keeps its `aria-label`; do not add `label` to the spinner inside it. Outside a button (the leading glyph of a field, a file row), pass `label` when nothing else says the field is busy, as `SearchField` would: `{busy ? <Spinner label="Searching" /> : <Icon name="Search" … />}`.
 
 ### Tone map and `iconClassName`
@@ -137,7 +139,7 @@ Render the spinner for the `loading` tone instead of choosing a glyph name and a
 {tone === "loading" ? <Spinner size="md" /> : <Icon name={iconForTone(tone)} className="size-4" aria-hidden />}
 ```
 
-For `EmptyState icon="Spinner" iconClassName="animate-spin"` (a one-line wait), use `SpinnerLine` instead of `EmptyState`.
+For `EmptyState icon="Spinner" iconClassName="animate-spin"` (a one-line wait), use `SpinnerLine` instead of `EmptyState`. [Empty state](../components/empty-state.md) sends a one-line wait to Loading, not to `EmptyState`.
 
 ### Plugin CSS loop
 
@@ -222,7 +224,7 @@ No shared owner exists. Add it, its catalog page and its component page in one c
 | `label` | `string` | none | What is working ("Loading chats"). Makes the spinner its own `role="status"` with the label in an `sr-only` span. Leave it out when visible text beside it says the same. |
 | `className` | `string` | none | Colour (`text-muted-foreground`, `text-subtle-foreground`) and placement only. Merged last onto the root. |
 
-Renders `<span data-slot="spinner" class="inline-flex shrink-0">` around `<Icon name="Spinner" aria-hidden="true" class="animate-spin size-*">`. Without `label` the root also gets `aria-hidden="true"`; with it, `role="status"` and `<span class="sr-only">{label}</span>`. No other attributes and no `ref`; add them only when a site needs one.
+Renders `<span data-slot="spinner" class="inline-flex shrink-0">` around `<Icon name="Spinner" aria-hidden="true" class="animate-spin size-*">`. Without `label` the root also gets `aria-hidden="true"`; with it, `role="status"` and `<span class="sr-only">{label}</span>`. The label goes in a span, not on the `Icon`, because a built-in glyph with `aria-label` gets no `role` (`icon.tsx:440-448`; [Icon](../components/icon.md)). No other attributes and no `ref`; add them only when a site needs one.
 
 ### `SpinnerLine` props
 
@@ -240,7 +242,7 @@ Renders `<p role="status" data-slot="spinner-line" class="flex min-w-0 items-cen
 | | Value |
 | --- | --- |
 | Glyph | `Spinner` (`Loading03Icon`, the same artwork as `Loading`), stroke `--icon-stroke-width` 1.3 |
-| Turn | Tailwind `animate-spin`: `spin 1s linear infinite`. Linear, as `DESIGN.md` asks for spinners. One speed everywhere; the plugin loops at 0.85 s, 900 ms and 1.2 s go away. |
+| Turn | Tailwind `animate-spin`: `spin 1s linear infinite`. `DESIGN.md`'s motion table names `animate-spin` as the spinner and gives it no other speed; nothing overrides `--animate-spin`. Linear, as `DESIGN.md` asks for spinners. One speed everywhere; the plugin loops at 0.85 s, 900 ms and 1.2 s go away. |
 | Reduce Motion | Keeps turning. Never `motion-safe:` or `motion-reduce:animate-none`. |
 | Closed phone drawer | Paused by the existing `app.css` rule on `.animate-spin`. |
 | Colour | `currentColor`; line text `--muted-foreground`, line spinner `--subtle-foreground` |
@@ -436,10 +438,3 @@ Plugin CSS spin loops. Delete the class, its `@keyframes` and its reduced-motion
 | [standalone-plugins/chat-topics/components/feed.tsx](../../../standalone-plugins/chat-topics/components/feed.tsx) | `WaitChip (1636)` | Still spinner: `waitingChip` (`lib/inbox.ts:663`) returns `icon: "Spinner"` while a wait condition is being checked, drawn at 11 px by `.ctf-wait-chip-icon`. `Spinner size="xs"` for the checking chip, the `Icon` for the retry chip. |
 
 <!-- inventory:end -->
-
-## Open questions
-
-- `DESIGN.md` lists named loop constants but no spinner speed. Tailwind's 1 s is assumed above; the plugins use 0.85 s to 1.2 s.
-- Is spinning a refresh glyph (`RotateCcw`, `ArrowReloadHorizontal`) allowed, or should every busy state swap to the spinner glyph as the recipe does? 10 sites spin a glyph that is not `Spinner`: `plugins/provider-usage/app.tsx:945`, `settings.tsx:407`, `plugins/account-usage/components/usage-footer.tsx:1357`, `plugins/storage-retention/app.tsx:956`, `:1080`, `:2162`, `plugins/provider-acp-next/app.tsx:263`, `VoiceInputSettingsSection.tsx:150`, `standalone-plugins/workspace-github/app.tsx:247`, `plugins/monaco-editor/components/FileToolbar.tsx:94`.
-- `EmptyState icon="Spinner"` is in use for one-line waits; [Empty state](../components/empty-state.md) asks whether that is intended. This page moves them to `SpinnerLine`.
-- `Icon` with `aria-label` on a built-in glyph sets no `role` ([Icon](../components/icon.md), open questions), which is why `Spinner` puts its label in an `sr-only` span instead.

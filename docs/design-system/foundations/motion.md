@@ -12,13 +12,16 @@ carries it, and the raw values still to move. Literal durations and
 | Source | [`theme.css`](../../../apps/app/src/components/ui/theme.css): `@theme inline` (Tailwind mappings), unlayered `:root` (`--motion-*`), keyframes, `prefers-reduced-motion` block; named classes in [`app.css`](../../../apps/app/src/app.css) |
 | JavaScript | [`motion.ts`](../../../packages/shared-ui/src/components/ui/motion.ts), [`sortable-motion.ts`](../../../packages/shared-ui/src/components/ui/sortable-motion.ts), [`hooks/use-media-query.ts`](../../../packages/shared-ui/src/components/ui/hooks/use-media-query.ts) |
 | App import | `import { MOTION_DURATION_MS } from "@omnyo/shared-ui/motion";` |
-| Plugin import | `import { MOTION_DURATION_MS } from "@/components/ui/motion";` Standalone plugins install [`motion.json`](../../../packages/plugin-registry/r/motion.json) and [`sortable-motion.json`](../../../packages/plugin-registry/r/sortable-motion.json). |
+| Plugin import | Bundled (`plugins/*`): `import { MOTION_DURATION_MS } from "@/components/ui/motion";` Standalone plugins in this repository: `import { MOTION_DURATION_MS } from "@omnyo/shared-ui/motion";` A plugin built outside this repository installs [`motion.json`](../../../packages/plugin-registry/r/motion.json) (and [`sortable-motion.json`](../../../packages/plugin-registry/r/sortable-motion.json) for sortable lists) first. See [Imports](../migration/README.md#imports). |
 | Catalog | Foundations → Motion (`foundations--motion`), page [`theme.stories.tsx`](../../../apps/app/src/components/ui/theme.stories.tsx) (`Motion`). `motion` is excluded from the component catalog as "Constants. See Foundations, Motion." and `sortable-motion` as "Behaviour with nothing of its own to draw." |
 | Guards | [`theme.test.ts`](../../../apps/app/src/components/ui/theme.test.ts), [`motion-literals.test.ts`](../../../apps/app/src/components/ui/motion-literals.test.ts), [`control-press-css.test.ts`](../../../apps/app/src/components/ui/control-press-css.test.ts), [`motion-spring.test.ts`](../../../apps/app/src/components/ui/motion-spring.test.ts), [`motion-stagger.test.ts`](../../../apps/app/src/components/ui/motion-stagger.test.ts) |
 
 The `--motion-*` tokens sit in an unlayered `:root` block so that separately
 built plugin sheets resolve the same values. Light and dark use the same
-values.
+values. Standalone plugins use one `motion.ts` helper today,
+`getDisclosureRevealClass` (`standalone-plugins/report-bug/app.tsx:34`,
+`:998`); the rest of their motion is plain CSS that reads the `--motion-*`
+tokens.
 
 ## Curves
 
@@ -56,6 +59,11 @@ When each is used, in full: [`DESIGN.md`, Durations](../../../DESIGN.md#duration
 | `--motion-duration-sidebar` | `duration-(--motion-duration-sidebar)` | `60ms` | same | `.sidebar` | Desktop left sidebar show and hide. The floor of `getDragSettleMs`. |
 | `--motion-duration-panel` | `duration-(--motion-duration-panel)` | `90ms` | same | `.panel` | Desktop right panel show and hide. |
 | `--motion-duration-stagger` | none | `30ms` | same | `.stagger` | The step between staggered items. |
+
+[`theming.md`](../../../plugins/omnyo-guide/skills/omnyo-cli/references/theming.md)
+(lines 198–199) is out of date: it gives `--motion-duration-sheet` as 400 ms
+and `--motion-duration-drawer` as 267 ms, and omits
+`--motion-duration-stagger`. The values above are read from `theme.css`.
 
 ## Tailwind mappings
 
@@ -183,6 +191,12 @@ standalone plugins, then in shared-ui, tests and stories excluded.
 | `dragSettleTransition(properties, ms)` | function | `"none"` when `ms <= 0`; else `"<property> <ms>ms var(--motion-ease-sheet)"` joined with commas | 3 / 0 / 0; 3 |
 | `resolveMotionEase(name, element = document.documentElement)` | function | The computed value of the token for WAAPI and canvas; `""` when unresolved (skip the animation then) | 4 / 1 / 0; 2 |
 
+The compact sidebar drawer does not use `MOTION_SPRING`. Its spring is
+`SIDEBAR_MOBILE_SPRING` in `apps/app/src/components/ui/sidebar.tsx:72`:
+response 0.14 s, damping 0.92, `durationMs: 100`, and `sidebar.test.tsx`
+reads it. `DESIGN.md` (line 79) still gives response 0.22 s, settled at
+220 ms; the code is current.
+
 ### `sortable-motion.ts`
 
 | Export | Kind | Effect |
@@ -279,6 +293,15 @@ is the full list. The ones a migration touches most:
   `MOTION_EASE`.
 - Name the transitioned properties. Never `transition-all` or a bare
   `transition`.
+- Set `will-change` only while the element is open or being dragged, and
+  clear it after. Examples: `willChange: open && !reducedMotion ? "transform" : undefined`
+  (`packages/shared-ui/src/components/ui/responsive-overlay.tsx:1237`), or
+  save the old value, set it and restore it around the glide
+  (`apps/app/src/components/promptbox/prompt-box-height-glide.ts` 19, 35,
+  45). A standing `will-change` keeps a compositor layer for the element's
+  whole life. [Motion values](../migration/motion-values.md) counts the
+  standing ones (variant H); the commented ones are under
+  [Open questions](#open-questions).
 - Use the owner for each pattern: `CONTROL_*` for controls,
   `LIST_HOVER_TRANSITION` for rows, the `FLOATING_*`, `TOOLTIP_MOTION` and
   `MODAL_*` classes for overlays, `getDisclosureRevealClass` for in-flow
@@ -300,27 +323,42 @@ is the full list. The ones a migration touches most:
 | [`motion-spring.test.ts`](../../../apps/app/src/components/ui/motion-spring.test.ts) | The drawer spring settles, barely overshoots, carries flick velocity; momentum projection | `MOTION_SPRING.drawer` |
 | [`motion-stagger.test.ts`](../../../apps/app/src/components/ui/motion-stagger.test.ts) | Stagger step, last item within `fast`, a single item never delayed | `getStaggerDelayMs` |
 
+CI ([`ci.yml`](../../../.github/workflows/ci.yml)) runs lint, typecheck, the
+core build and `pnpm test:scripts`, not the app's Vitest suites, so these
+guards run only when someone runs the app tests. `motion-literals.test.ts`
+matches five sites on `main` today: `ChatWidthSetting.tsx:70`
+(`duration-150`), `panelTransitionTokens.ts:6` (`duration-0`),
+`MacosAppDragTile.tsx:80` and `MacosSpotlightSection.tsx:174` (bare
+`transition`), and `app.css:1446` (bare `ease-in-out`). Fix them as the
+table above says when you touch those files.
+
 ## Open questions
 
-- `DESIGN.md` gives the compact sidebar drawer `SIDEBAR_MOBILE_SPRING` as
-  response 0.22 s, damping 0.92, settled at 220 ms. The code
-  (`sidebar.tsx:72`) is response 0.14, damping 0.92, `durationMs: 100`, and
-  `sidebar.test.tsx` uses that value.
-- `MOTION_SPRING.drawer` (0.4 / 0.86 / 450 ms) is exported but only a test
-  uses it.
-- [`theming.md`](../../../plugins/omnyo-guide/skills/omnyo-cli/references/theming.md)
-  gives `--motion-duration-sheet` as 400 ms and `--motion-duration-drawer` as
-  267 ms; `theme.css` has 240 ms and 180 ms. It also omits
-  `--motion-duration-stagger`.
-- These sites match `motion-literals.test.ts` patterns but are on `main`:
-  `ChatWidthSetting.tsx:70` (`duration-150`), `panelTransitionTokens.ts:6`
-  (`duration-0`), `MacosAppDragTile.tsx:80` and `MacosSpotlightSection.tsx:174`
-  (bare `transition`), `app.css:1446` (bare `ease-in-out`). Is the guard
-  failing, or not run in CI?
-- The guard does not scan `plugins` or `standalone-plugins`, which hold all
-  109 fallbacks and the literal timings above.
-- `cn()` does not merge `ease-smooth`, `ease-snappy`, `ease-sheet`,
-  `ease-standard` or `ease-panel` with `ease-out`; prefer one spelling?
-- Standalone plugins use one `motion.ts` helper, `getDisclosureRevealClass`
-  in `standalone-plugins/report-bug/app.tsx:998`; the rest of their motion is
-  in plain CSS.
+- **Owner:** keep or remove `MOTION_SPRING.drawer` (0.4 / 0.86 / 450 ms,
+  `motion.ts`). Only tests read it, and it ships in
+  `packages/plugin-registry/r/motion.json`. **Until decided:** leave it in
+  place and do not use it in new code; a sheet uses
+  [Dialog](../components/dialog.md), which is a sheet on phones, and anything
+  hand-built that slides from an edge uses `ease-sheet` with
+  `--motion-duration-sheet`.
+- **Two spellings for the custom curves.** `cn()` does not register
+  `ease-smooth`, `ease-snappy`, `ease-sheet`, `ease-standard` or `ease-panel`
+  with `tailwind-merge`, so `cn("ease-out", "ease-smooth")` keeps both, while
+  `ease-(--motion-ease-smooth)` merges. **Until decided:** write
+  `ease-(--motion-ease-*)` in new and migrated code (it merges, and it is the
+  more common form: 8 in shared-ui and 18 in the app against 2 and 12); leave
+  existing `ease-smooth` classes alone unless a `cn()` call combines them with
+  another curve.
+- **Owner:** `DESIGN.md` says "Apply `will-change` only while open or
+  dragging." Some layers stand on purpose, each with a comment:
+  `.animate-shine` (`theme.css:2047`; the comment at 2034 says why, and
+  `theme.css` 2068 and 2095 release it when hidden or under Reduce Motion),
+  the working sheen (`app.css` 1177, 1494, on an infinite loop) and the phone
+  drawer's `will-change: filter` (`app.css:2180`). The same phone drawer's
+  scrim, veil, panel and shelf stand with no comment (`sidebar.tsx` 2379,
+  2396, 2421, 2907, on compact screens). The other standing layers (the
+  voice controls, Canvas, Chat Topics) are no exception;
+  [Motion values](../migration/motion-values.md) moves them as variant H.
+  Are a looping animation and a drawer that must not repaint exceptions to
+  the rule? **Until decided:** keep the commented layers, leave the four
+  `sidebar.tsx` lines, and add no new standing `will-change`.

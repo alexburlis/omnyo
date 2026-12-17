@@ -139,7 +139,7 @@ Per site:
 | Sentry views | `Tabs value={tab}`. Counts become label text (`Inbox 12`). Wrap each view in `TabsContent`. |
 | Skill Discovery skill views | `Tabs value={tab}`; `disabled` on Overview while editing and on Files while not viewing, as today. Wrap the Files picker and the Overview body in `TabsContent`. |
 | Skill Discovery top tabs | `Tabs value={showingInstalled ? "installed" : "marketplace"}`; `onValueChange` calls `selectSection`. `disabled={packBusy}` on both triggers. The bar keeps its own layout: `.sd-top-tabs` wrapping to its own row under 768 px moves to a `className` on `TabsList`. |
-| Stats views and State Machines sections | Routed sections. `Tabs value={view}` (or `active`), `onValueChange` navigates (`navigate.toPluginPanel(…)`, `go(tab.route)`); render the routed body inside one `<TabsContent value={view}>` so `aria-controls` points at it. |
+| Stats views and State Machines sections | Routed sections. `Tabs value={view}` (or `active`), `onValueChange` navigates (`navigate.toPluginPanel(…)`, `go(tab.route)`); render the routed body inside one `<TabsContent value={view}>` so `aria-controls` points at it. The row then reads as tabs, not links, which is how the app already reads routed rows: `NavStrip` places are `tab`s with `aria-selected`, and [Navigation strip](../components/navigation-strip.md) sends State Machines' sections here. The same holds for the Skill Discovery top tabs. |
 | Provider usage, Tasks stage tabs, Automations day tabs | Need a decision first; see the next table. |
 
 ### When the target lacks something
@@ -147,8 +147,8 @@ Per site:
 | Need | Sites | What to do |
 | --- | --- | --- |
 | A coloured dot on a tab (usage tone, lane signal, review outcome) | `plugins/provider-usage/app.tsx:827`, `plugins/tasks/views/work/rail.tsx:409`, `plugins/automations/workflow-draft-reader.tsx:218` | Tabs has no badge slot and its page says not to draw one. Decide (Open questions) before moving: drop the dot and say the state in the label or `aria-describedby`, or add a mark to `TabsTrigger` first. |
-| Tabs taller than one line (weekday, day number and dot) | `DayTab` | Not supported; triggers are one 24 or 28 px line. Use a one-line label ("Mon 12") or keep the row until a variant exists. |
-| An underline look | Canvas, `.sd-tabs`, `.stats-nav`, `WorkStageTabs` | Tabs has one look, the segmented track. Move them and accept the track, or add a variant first (Open questions). |
+| Tabs taller than one line (weekday, day number and dot) | `DayTab` | Not supported; triggers are one 24 or 28 px line. Keep the row (see Open questions). |
+| An underline look | Canvas, `.sd-tabs`, `.stats-nav`, `WorkStageTabs` | Move them and accept the track: the [Tabs](../components/tabs.md) page gives one look, the segmented track, in two heights. |
 | Tabs in a sidebar header with sidebar tokens | Provider usage | The track uses `--surface-recessed`, not `--sidebar-accent`. Accept it. |
 | A trailing menu after the tabs (`HiddenStagesMenu`) | Tasks stage tabs | Keep it outside `TabsList`, as today. |
 
@@ -220,7 +220,5 @@ A row of aria-pressed or aria-current buttons over sections, styled by plugin CS
 
 ## Open questions
 
-- Three tab rows carry a coloured dot (usage tone, lane signal, draft review). The Tabs page forbids a badge in a trigger and points to Navigation strip, which is for app places. Should `TabsTrigger` take a status mark, or do these rows drop the dot?
-- Four rows (Canvas workbench, `.sd-tabs`, `.stats-nav`, `WorkStageTabs`) use an underline, and the Tabs page offers only the track. Add an underline variant, or move them onto the track?
-- Skill Discovery's Installed and Marketplace, and State Machines' sections, mark the current one with `aria-current="page"` and change the route. This page moves them to `Tabs`, as the [Navigation strip](../components/navigation-strip.md) page asks for State Machines. A routed tab row then reads as tabs, not links: is that wanted?
-- `DayTab` stacks three lines and scrolls with snap. No shared control draws that.
+- Three tab rows carry a coloured dot (usage tone `provider-usage/app.tsx:827`, lane signal `tasks/views/work/rail.tsx:409`, draft review `automations/workflow-draft-reader.tsx:218`), but the Tabs page forbids a badge in a trigger and points to Navigation strip, which is for app places. **Until decided:** leave the three rows as they are.
+- `DayTab` stacks three lines (weekday, day number and dot) and scrolls with snap, and no shared control draws that. **Until decided:** keep the row as it is.

@@ -239,5 +239,5 @@ Plugin CSS that draws a switch. Delete it with the switch it styles.
 
 ## Open questions
 
-- Canvas shows a "pending" switch (on, waiting for the next message) with a lighter track. `Switch` has no such state. Is on plus the caption enough?
-- Sentry draws a 40 × 24 px switch in its own accent. Moving it changes its size to 38 × 22 px and its colour to the system accent. Does Sentry need its accent kept?
+- Canvas shows a "pending" switch (on, waiting for the next message) with a lighter track (`canvas/app.css:845` to `:925`), and `Switch` has no such state. **Until decided:** show it as on and keep the caption text, as [When `Switch` lacks what a site needs](#when-switch-lacks-what-a-site-needs) says.
+- Sentry draws a 40 × 24 px switch in `--sentry-accent` (`sentry/src/ui/style.css:513`); moving it makes it 38 × 22 px in the system accent, and whether Sentry keeps its accent is open on [Plugin CSS tokens](plugin-css-tokens.md#open-questions). **Until decided:** move it to `Switch size="default"` with the system accent; leave the `--sentry-accent` definition itself.

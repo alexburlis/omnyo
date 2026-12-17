@@ -7,7 +7,7 @@ Pick the item that the rest of a panel shows.
 | Family | Rows and lists |
 | Modules | `list-row` |
 | App import | `import { ListRow } from "@omnyo/shared-ui/list-row";` |
-| Plugin import | `import { ListRow } from "@/components/ui/list-row";` Standalone plugins install [`list-row.json`](../../../packages/plugin-registry/r/list-row.json) (pulls in `focus-ring`, `motion`, `utils` and `@radix-ui/react-slot`) |
+| Plugin import | `import { ListRow } from "@/components/ui/list-row";` Standalone plugins in this repository import `@omnyo/shared-ui/list-row` like the app. A plugin built outside this repository installs [`list-row.json`](../../../packages/plugin-registry/r/list-row.json) (pulls in `focus-ring`, `motion`, `utils` and `@radix-ui/react-slot`) |
 | Source | [`list-row.tsx`](../../../packages/shared-ui/src/components/ui/list-row.tsx) |
 | Catalog | Components → List row (`components--list-row--overview`), example [`list-row.tsx`](../../../apps/app/.ladle/catalog/examples/list-row.tsx), page [`list-row.stories.tsx`](../../../apps/app/src/components/ui/list-row.stories.tsx) |
 | Tests | No unit test of its own. Guards: [`catalog-manifest.test.ts`](../../../apps/app/src/components/ui/catalog-manifest.test.ts), [`design-tokens.test.ts`](../../../apps/app/src/components/ui/design-tokens.test.ts) |
@@ -80,7 +80,7 @@ Layout: `flex w-full min-w-0 items-center text-left`. The row fills its containe
 | Busy, error, read-only | None. Put a [Status dot](status-row.md) or spinner glyph in the row | |
 | Forced colours | No selected style: the fill is dropped and `aria-current` has no forced-colours rule | |
 
-On the selected fill, text written in `text-muted-foreground` or `text-subtle-foreground` steps up to the on-fill tiers only when the row uses `aria-current="page"`. See Open questions.
+On the selected fill, text written in `text-muted-foreground` or `text-subtle-foreground` steps up to the on-fill tiers only when the row uses `aria-current="page"`. See [Open questions](#open-questions).
 
 ## Keyboard and screen readers
 
@@ -125,7 +125,7 @@ Family: [`list-rows`](../migration/list-rows.md). Recognise them by a `button` o
 
 Leave alone: the app sidebar's thread, project and section rows (`SectionSidebar.tsx`, `standalone-plugins/chat-topics`, `chat-groups`, `branch-tree`), which use `sidebar-row-classes`; tree rows with disclosure chevrons (`plugins/monaco-editor/components/FileTreePanel.tsx`).
 
-The one adopter, `plugins/tasks/shell/sidebar.tsx:62`, passes `aria-current="page"` on a button and changes the text colour and weight with `className`; see Open questions.
+The one adopter, `plugins/tasks/shell/sidebar.tsx:62`, passes `aria-current="page"` on a button and changes the text colour and weight with `className` (`text-muted-foreground hover:text-foreground` at rest, `font-medium` when current). DESIGN.md gives colour and type to the component, so drop both when you touch it; rest rows are `text-foreground`. The Tasks work sidebar (`plugins/tasks/views/work/sidebar.tsx:69`, above) is still hand-written.
 
 ## Example
 
@@ -174,7 +174,5 @@ As a link:
 
 ## Open questions
 
-- `theme.css` lifts muted and subtle text to the on-fill tiers for `aria-[current=page]:bg-state-active` but has no rule for `aria-[current=true]`. A `selected` button row keeps the lighter tiers on its fill. Should the rule cover `aria-current="true"`?
-- In forced-colours mode a selected `ListRow` has no visible selection: `theme.css` styles `[aria-selected="true"]` and `[data-highlighted]` but not `[aria-current]`.
-- `plugins/tasks/shell/sidebar.tsx` makes rest rows `text-muted-foreground` and the current row `font-medium`. The component draws rest rows in `text-foreground`. Is a muted rest colour wanted as a variant?
-- `migrations.md` lists the Tasks settings sidebar as hand-written; `plugins/tasks/shell/sidebar.tsx` now uses `ListRow`, while the Tasks work sidebar (`plugins/tasks/views/work/sidebar.tsx`) does not.
+- `theme.css` lifts muted and subtle text to the on-fill tiers for `aria-[current=page]:bg-state-active` (`theme.css:1715`) but has no rule for `aria-[current=true]`, so a `selected` button row keeps the lighter tiers on its fill (`list-row.tsx:40`). **Until decided:** on a `selected` row that holds muted or subtle text, add `data-on-fill={selected ? "strong" : undefined}`, the hook [States](../foundations/states.md) gives for a fill the rule does not know.
+- In forced colours a selected `ListRow` shows no selection: `theme.css` repaints `[aria-selected="true"]` and `[data-highlighted]` but not `[aria-current]`. **Until decided:** nothing to add in your code; don't draw a forced-colours style of your own.

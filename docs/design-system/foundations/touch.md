@@ -13,7 +13,7 @@ have no component. Heights per component are on
 | --- | --- |
 | Source | [`coarse-pointer-sizing.ts`](../../../packages/shared-ui/src/components/ui/coarse-pointer-sizing.ts), [`hover-reveal.ts`](../../../packages/shared-ui/src/components/ui/hover-reveal.ts), [`sidebar-hover-actions.ts`](../../../packages/shared-ui/src/components/ui/sidebar-hover-actions.ts), hooks [`use-pointer-coarse.ts`](../../../packages/shared-ui/src/components/ui/hooks/use-pointer-coarse.ts), [`use-compact-viewport.tsx`](../../../packages/shared-ui/src/components/ui/hooks/use-compact-viewport.tsx), [`use-media-query.ts`](../../../packages/shared-ui/src/components/ui/hooks/use-media-query.ts); `@media (pointer: coarse)` and `(hover: none)` blocks in [`theme.css`](../../../apps/app/src/components/ui/theme.css) |
 | App import | `import { COARSE_POINTER_ICON_SIZE_CLASS } from "@omnyo/shared-ui/coarse-pointer-sizing";`, `@omnyo/shared-ui/hover-reveal`, `@omnyo/shared-ui/hooks/use-pointer-coarse`, `@omnyo/shared-ui/hooks/use-compact-viewport` |
-| Plugin import | `@/components/ui/coarse-pointer-sizing`, `@/components/ui/hover-reveal`, `@/components/ui/sidebar-hover-actions`, `@/components/ui/hooks/use-pointer-coarse`. Standalone plugins install [`coarse-pointer-sizing.json`](../../../packages/plugin-registry/r/coarse-pointer-sizing.json), [`hover-reveal.json`](../../../packages/plugin-registry/r/hover-reveal.json), [`sidebar-hover-actions.json`](../../../packages/plugin-registry/r/sidebar-hover-actions.json), [`use-pointer-coarse.json`](../../../packages/plugin-registry/r/use-pointer-coarse.json), [`use-compact-viewport.json`](../../../packages/plugin-registry/r/use-compact-viewport.json), [`use-media-query.json`](../../../packages/plugin-registry/r/use-media-query.json). |
+| Plugin import | Bundled (`plugins/*`): `@/components/ui/coarse-pointer-sizing`, `@/components/ui/hover-reveal`, `@/components/ui/sidebar-hover-actions`, `@/components/ui/hooks/use-pointer-coarse`. Standalone plugins in this repository use the app imports (`@omnyo/shared-ui/...`); `sidebar-hover-actions` has no subpath. A plugin built outside this repository installs [`coarse-pointer-sizing.json`](../../../packages/plugin-registry/r/coarse-pointer-sizing.json), [`hover-reveal.json`](../../../packages/plugin-registry/r/hover-reveal.json), [`sidebar-hover-actions.json`](../../../packages/plugin-registry/r/sidebar-hover-actions.json), [`use-pointer-coarse.json`](../../../packages/plugin-registry/r/use-pointer-coarse.json), [`use-compact-viewport.json`](../../../packages/plugin-registry/r/use-compact-viewport.json), [`use-media-query.json`](../../../packages/plugin-registry/r/use-media-query.json) first. See [Imports](../migration/README.md#imports). |
 | Catalog | Foundations → Size and shape (`foundations--size-and-shape`) shows the fine, touch and phone sizes; Foundations → Type, "Growing on phones". `coarse-pointer-sizing`, `hover-reveal` and `sidebar-hover-actions` are excluded from the component catalog as class names; the three hooks as "Behaviour with nothing of its own to draw." |
 | Guards | [`coarse-pointer-font-size.test.ts`](../../../apps/app/src/components/ui/coarse-pointer-font-size.test.ts), [`menu-metrics.test.ts`](../../../apps/app/src/components/ui/menu-metrics.test.ts), [`control-press-css.test.ts`](../../../apps/app/src/components/ui/control-press-css.test.ts), [`theme.test.ts`](../../../apps/app/src/components/ui/theme.test.ts) (hover actions) |
 
@@ -181,7 +181,7 @@ same class string: about 62 sites.
 | Raw value | Count (a / p / s) | Replace with | Examples |
 | --- | --- | --- | --- |
 | `pointer-coarse:min-h-11` | 75 lines | No token yet. Propose `COARSE_POINTER_TOUCH_TARGET_CLASS = "pointer-coarse:min-h-11"` in `coarse-pointer-sizing`. On a row, use `ListRow`; in a sheet menu, `MENU_COMPACT_ITEM_BASE_CLASS`. | `PluginPanelView.tsx:42`, `ToolsView.tsx:196`, `plugins/memory/bot-memory-receipt.tsx:34` |
-| `max-sm:min-h-11` | 34 lines | Same; it applies on any narrow window, mouse included | `ToolsView.tsx:196`, `plugins/memory/bot-learning-history.tsx:40` |
+| `max-sm:min-h-11` | 34 lines (mostly Automations and Memory) | `pointer-coarse:min-h-11`, or `ListRow` / `MENU_COMPACT_ITEM_BASE_CLASS` as above. `max-sm:` grows the target on any narrow window, mouse included. | `ToolsView.tsx:196`, `plugins/memory/bot-learning-history.tsx:40` |
 | `min-h-11` with no variant | 78 (11 / 57 / 10) | Keep where a 44 px row is the design at every size; otherwise the token above | `HomeOrientation.tsx:356`, `DecisionView.tsx:936`, `plugins/inline-vis/app.tsx:298` |
 | `pointer-coarse:h-11` 7, `pointer-coarse:size-11` 2 | 9 | Same | `standalone-plugins/tidy/ArchiveApproval.tsx:25`, `plugins/tasks/views/list/status-group.tsx:41`, `SidebarBottomBar.tsx:51`, `plugins/account-pool/app.tsx:1096` |
 | `after:absolute after:-inset-…` hit areas | 12 | Keep; this is the pattern | |
@@ -192,7 +192,7 @@ same class string: about 62 sites.
 | --- | --- | --- | --- |
 | `[@media(hover:none)]:opacity-100` | 12 (10 app, 2 plugins) | `HOVER_REVEAL_NO_HOVER_VISIBLE_CLASS` | `tab-pill.tsx:23`, `:143`, `:148`, `QueuedMessagesList.tsx:1045`, `:1245`, `:1386`, `NotificationCenter.tsx:65`, `NewTabActions.tsx:79`, `info-list.tsx:125`, `HomeOrientation.tsx:249`, `plugins/team-chat/app/ChatSidebar.tsx:1130`, `:1145` |
 | Other `[@media(hover:none)]:` utilities (`opacity-0` 4, `pointer-events-auto` 3, `hidden` 2, and 10 single ones) | 19 | No token: keep | `tab-pill.tsx`, `QueuedMessagesList.tsx`, `info-list.tsx` |
-| `omnyo-sidebar-hover-actions-row` as a string | 3 | `SIDEBAR_HOVER_ACTIONS_ROW_CLASS` | `standalone-plugins/chat-topics/app.tsx:415`, `standalone-plugins/branch-tree/app.tsx:291`, `standalone-plugins/chat-groups/app.tsx:407` |
+| `omnyo-sidebar-hover-actions-row` as a string | 3 | `SIDEBAR_HOVER_ACTIONS_ROW_CLASS` where it can be imported (a bundled plugin). These three are standalone plugins, which cannot import it from `@omnyo/shared-ui` yet: keep the string (see [Modules](../modules.md#open-questions)). | `standalone-plugins/chat-topics/app.tsx:415`, `standalone-plugins/branch-tree/app.tsx:291`, `standalone-plugins/chat-groups/app.tsx:407` |
 | `matchMedia("(pointer: coarse)")`, `useMediaQuery("(pointer: coarse)")` | 6 | `usePointerCoarse()`; outside React `getMediaQuerySnapshot(POINTER_COARSE_QUERY)` | `ThreadTerminalView.tsx:1453`, `realtime-cache-effects.ts:61`, `boot-cache-owner.ts:252`, `standalone-plugins/canvas/components/node-measurement.ts:15`, `standalone-plugins/glance/components/card.tsx:1159`, `plugins/inline-vis/frame-runtime.ts:35` (runs in an iframe: keep) |
 | `matchMedia("(max-width: 767px)")` | 2 | `useIsCompactViewport()` / `COMPACT_VIEWPORT_QUERY` | `plugins/plugin-api-docs/src/product-map.tsx:866`, `:919` |
 | `(max-width: 640px)` | 2 | No token: ask (Tailwind's `sm`, not the app's breakpoint) | `OnboardingFlow.tsx:2139`, `standalone-plugins/chat-topics/components/task-manager.tsx:64` |
@@ -229,18 +229,29 @@ No guard finds hand-written fine and touch pairs or missing touch targets.
 
 ## Open questions
 
-- `migrations.md` says touch targets come in 32, 36, 40 and 44 px with no
-  token. Should there be one (for example `COARSE_POINTER_TOUCH_TARGET_CLASS`)
-  and one minimum?
-- `HEADER_ICON_BUTTON_BOX_CLASS` grows on any touch screen
-  (`pointer-coarse:`); `COARSE_POINTER_COMPACT_ICON_BUTTON_CLASS` and
-  `COARSE_POINTER_ROW_ACTION_SIZE_CLASS` only on phones. `Input` reaches
-  40 px on phones; `Button` stays at 36 px.
-- `max-sm:min-h-11` (34 lines, mostly Automations and Memory) grows targets on
-  narrow mouse windows too.
-- `sidebar-hover-actions` is not in shared-ui's `package.json` exports, and
-  the app no longer uses its classes.
-- `COARSE_POINTER_GLYPH_BOX_CLASS`, `COARSE_POINTER_PROMPT_ACTION_BUTTON_CLASS`,
+- **No touch-target token.** Shared components land on 32, 36, 40 and 44 px
+  (table above) with no constant for a hit area, and the catalog's former
+  migration list lists "Touch targets: No token yet". **Until decided:** use
+  the shared component; for a small control with none, draw the transparent
+  `::after` hit area as `Checkbox` does, and keep every target at 36 px or
+  more on touch, as the rules say.
+- **The 28 px / 36 px pair grows at two breakpoints.**
+  `HEADER_ICON_BUTTON_BOX_CLASS` (`coarse-pointer-sizing.ts:28`) grows on any
+  touch screen; `COARSE_POINTER_COMPACT_ICON_BUTTON_CLASS` (`:35`) and
+  `COARSE_POINTER_ROW_ACTION_SIZE_CLASS` (`:65`) only on phones.
+  **Until decided:** as on [Size and shape](./size-and-shape.md#open-questions):
+  use `Button size="icon"` or the constant named for the part, with the
+  breakpoint it has; never write a new pair.
+- **Owner:** keep or remove `COARSE_POINTER_GLYPH_BOX_CLASS`,
+  `COARSE_POINTER_PROMPT_ACTION_BUTTON_CLASS`,
   `COARSE_POINTER_PROMPT_COMBO_BUTTON_CLASS` and
-  `COARSE_POINTER_PROVIDER_TAB_SIZE_CLASS` have no caller.
-- `text-caption` does not grow on phones (see [Type](type.md#open-questions)).
+  `COARSE_POINTER_PROVIDER_TAB_SIZE_CLASS` (`coarse-pointer-sizing.ts:22`,
+  `:44`, `:50`, `:62`). None has a caller, and all ship in
+  `packages/plugin-registry/r/coarse-pointer-sizing.json`. **Until decided:**
+  leave them, and use one only where the table above names it as the
+  replacement (for example `COARSE_POINTER_PROMPT_ACTION_BUTTON_CLASS` for an
+  `h-8 … pointer-coarse:h-10` prompt action).
+- **`text-caption` does not grow on phones** (`theme.css:166–167` has no
+  phone value). **Until decided:** as on
+  [Type](type.md#open-questions): move `text-[11px]` to `text-caption`
+  anyway.

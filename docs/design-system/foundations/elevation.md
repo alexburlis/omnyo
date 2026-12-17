@@ -54,7 +54,7 @@ the shared components that use the step.
 | `--shadow-md` | `shadow-md` | `0px 4px 12px -2px` ink 12% α, `0px 1px 3px` ink 8% α | black 0.45, black 0.3 | The `navigation-menu` indicator arrow (its viewport uses the raised material); hand-made menus and cards in app code | 23 |
 | `--shadow-lg` | `shadow-lg` | `0px 10px 28px -8px` ink 16% α, `0px 2px 6px` ink 8% α | black 0.5, black 0.35 | Floating panels and banners built without a material: `ThreadTableOfContents` popovers, the update and storage banners, `MicrophonePreferencesPopoverContent` | 11 |
 | `--shadow-xl` | `shadow-xl` | `0px 18px 40px -10px` ink 20% α, `0px 3px 10px` ink 10% α | black 0.55, black 0.4 | `chart` tooltip; overlays | 3 |
-| `--shadow-2xl` | `shadow-2xl` | `0px 28px 64px -12px` ink 26% α, `0px 6px 16px` ink 12% α | black 0.6, black 0.45 | Nothing | 0 |
+| `--shadow-2xl` | `shadow-2xl` | `0px 28px 64px -12px` ink 26% α, `0px 6px 16px` ink 12% α | black 0.6, black 0.45 | Nothing. The catalog's former migration list marks it "Unused → Remove": do not use it. | 0 |
 | `--shadow-color` | none (`var(--shadow-color)`) | ink 16% α | `hsl(0 0% 0% / 0.4)` | The colour for a hand-built shadow, `--material-shadow` and the dark role shadows | 7 reads |
 | `--shadow-x`, `--shadow-y`, `--shadow-blur`, `--shadow-spread` | none | `0px`, `4px`, `12px`, `-2px` | same | Legacy components of a single shadow. Only listed in theme-preview's token list. | 0 |
 | `--shadow-opacity` | none | `0.12` | `0.45` | Legacy. As above. | 0 |
@@ -93,7 +93,7 @@ black at higher alpha, because a grey shadow does not show on the dark canvas.
 | --- | --- | --- | --- | --- |
 | `--rail-track` | none (`bg-(--rail-track)`) | ink 6% α | `color-mix(in oklab, black 32%, transparent)` | The sunken track of `NavStrip` and the phone tab bar (`SidebarBottomBar`) |
 | `--rail-thumb` | none (`bg-(--rail-thumb)`) | `var(--canvas)` | ink 14% | The raised pill in that track |
-| `--rail-thumb-shadow` | none | `0 1px 2px 0` ink 8% α, `0 0 0 0.5px` ink 8% α | `0 1px 3px 0` black 45%, `inset 0 0.5px 0 0` ink 14% α, `0 0 0 0.5px` ink 10% α | A thumb drawn in plugin CSS (`chat-topics`); shared code uses `shadow-thumb` |
+| `--rail-thumb-shadow` | none | `0 1px 2px 0` ink 8% α, `0 0 0 0.5px` ink 8% α | `0 1px 3px 0` black 45%, `inset 0 0.5px 0 0` ink 14% α, `0 0 0 0.5px` ink 10% α | A thumb drawn in plain plugin CSS (`chat-topics/app.css:575`, `:1313`). Its 0.5 px ring stands in for the rim, because `.omnyo-rim` lives in `app.css` and is not in the plugin theme (`plugin-theme.generated.ts` maps only `--shadow-thumb`). In TSX use `shadow-thumb` with `omnyo-rim`. |
 | `--rim-light` | none | `linear-gradient(to bottom right, ink 7% α, ink 10% α 38% 62%, ink 18% α)` | `linear-gradient(to bottom right, ink 34% α, ink 9% α 38% 62%, ink 19% α)` | The lit edge drawn by `.omnyo-rim` |
 
 `.omnyo-rim` (`app.css` line 2090) paints `--rim-light` on an `::after` layer
@@ -113,7 +113,7 @@ every material opaque.
 | --- | --- | --- | --- | --- |
 | `--material-chrome` | none (`bg-(--material-chrome)`) | `var(--sidebar)` | `color-mix(in oklab, <ink 2% (oklab)> 68%, transparent)` | The sidebar column (`sidebar.tsx`); title bar and status bar per `theming.md` |
 | `--material-chrome-solid` | none | `var(--sidebar)` | ink 1.4% | Opaque twin of chrome. Feeds `--omnyo-sidebar-shield` under sticky rows. |
-| `--material-smoke` | none | `var(--popover)` | `color-mix(in oklab, var(--canvas) 67%, var(--shadow-color))` | `theming.md` says toasts and the running-chats island. 0 uses. |
+| `--material-smoke` | none | `var(--popover)` | `color-mix(in oklab, var(--canvas) 67%, var(--shadow-color))` | 0 uses. `theming.md:136` says toasts and the running-chats island use it; that is out of date: toasts use `--material-raised` (`app-toast.tsx:281`). |
 | `--material-line` | none (`border-(--material-line)`) | `var(--border)` | ink 10% α | The 0.5 px edge of every material surface; also `kbd`, question form, Decision view panes |
 | `--material-highlight` | none | `transparent` | ink 6% α | The top highlight inside the material shadows |
 | `--material-shadow` | none | `var(--shadow-color)` | same | The shadow colour inside the material shadows |
@@ -214,8 +214,13 @@ taken on 17 Dec 2026.
 - `shadow-lift` is for things anchored to the bottom; it casts upward.
 - Never imitate the macOS window material with `backdrop-filter`; the glass
   filter belongs to floating surfaces only.
-- A raised thumb gets `shadow-thumb` with `omnyo-rim` on a positioned element
-  (`NavStrip`); `SegmentedControl` is the exception (see Open questions).
+- A raised thumb in a track has two recipes, each owned by its component.
+  `NavStrip` draws `bg-(--rail-thumb)` with `shadow-thumb` and `omnyo-rim` on a
+  positioned element in a `bg-(--rail-track)` track (`nav-strip.tsx:358`).
+  `SegmentedControl` draws `bg-surface-thumb` with `shadow-control` and no rim
+  in a `bg-surface-recessed` track (`segmented-control.tsx:16`, `:155`).
+  `DESIGN.md` (line 327) names only the first because it speaks of the
+  navigation strip. Use the component; never hand-build either thumb.
 - Z-order is a separate decision: see [Layers](./layers.md).
 
 ## Guards
@@ -232,27 +237,33 @@ No test fails on a hand-written shadow or a hand-made floating surface.
 
 ## Open questions
 
-- **Unused tokens.** `--shadow-2xl`, `--shadow` (bare), `--material-smoke`,
-  `--material-drawer-surface`, `--material-drawer-highlight`,
-  `--material-drawer-shadow` and the legacy `--shadow-x`, `--shadow-y`,
-  `--shadow-blur`, `--shadow-spread`, `--shadow-opacity` have no reader outside
-  `theme.css` and theme-preview's token list. `theming.md` still describes
-  `--material-smoke` as the toast and running-chats material; toasts use
-  `--material-raised`.
-- **`bg-popover` vs the raised material.** 30 sites paint floating panels with
-  opaque `bg-popover` and a scale shadow. Whether every one should become the
-  translucent material, or some must stay opaque (for example over a moving
-  canvas), is not written down.
-- **Media scrims** have no token. 38 classes use `bg-black/N` and `text-white`
-  at 10 different alphas.
-- **`--rail-thumb-shadow`** is used only by `chat-topics` CSS; shared code
-  uses `shadow-thumb` with `omnyo-rim` for the same thumb.
-- **Two thumb recipes.** `NavStrip` draws its thumb with `bg-(--rail-thumb)`,
-  `shadow-thumb` and `omnyo-rim` in a `--rail-track`; `SegmentedControl`
-  draws `bg-surface-thumb` with `shadow-control` and no rim in a
-  `bg-surface-recessed` track. `DESIGN.md` and the rule above name only the
-  first.
-- **Bottom drawer shadow.** `drawer.tsx` writes its light shadow by hand
-  (`0 -12px 36px -8px` ink 18% α, `0 -2px 10px -2px` ink 8% α), the upward
-  twin of `--material-drawer-shadow`, and uses `--material-shadow-float` only
-  in dark mode. No token covers an upward float shadow.
+- **Owner:** keep or remove the unused tokens bare
+  `--shadow`, `--material-smoke`, `--material-drawer-surface`,
+  `--material-drawer-highlight`, `--material-drawer-shadow` and the legacy
+  `--shadow-x`, `--shadow-y`, `--shadow-blur`, `--shadow-spread`,
+  `--shadow-opacity`. Nothing outside `theme.css`, its tests and
+  theme-preview's token list reads them, but custom themes may set them.
+  **Until decided:** leave them in `theme.css` and do not use them in new
+  code.
+- **`bg-popover` vs the raised material.** 30 hand-made floating panels paint
+  opaque `bg-popover` with a scale shadow (for example
+  `tasks-editor.tsx:612`), while every shared floating surface uses the
+  translucent raised material. **Until decided:** move each one to the shared
+  [Popover](../components/popover.md) or to `bg-(--material-raised)`,
+  `[backdrop-filter:var(--material-raised-filter)]` and
+  `shadow-(--material-shadow-raised)`; keep `bg-popover` only for a sticky
+  header inside a popover, or where the translucent glass makes the panel
+  unreadable, and say why in a comment.
+- **Owner:** media scrims have no token. 38 classes use `bg-black/N` and
+  `text-white` at 10 alphas (for example `AttachmentPreview.tsx:200`,
+  `image-lightbox.tsx:244`). **Until decided:** leave them as they are; a new
+  control over media reuses `bg-black/55`, `bg-black/70` on hover and
+  `text-white`, as `AttachmentPreview` does, and never `text-white/60`.
+- **Bottom drawer shadow.** `drawer.tsx:72` writes its light shadow by hand
+  (the upward twin of `--material-drawer-shadow`) and uses
+  `--material-shadow-float` only in dark mode; no token covers an upward float
+  shadow. `drawer` is unused shadcn stock and not exported
+  ([Modules](../modules.md#unused-shadcn-stock)). **Until decided:** build a
+  bottom sheet with [Dialog](../components/dialog.md), which is a sheet on
+  phones, and never copy the drawer's shadow; anything else anchored to the
+  bottom uses `shadow-lift`.

@@ -76,7 +76,7 @@ Since 8 Dec 2026 nothing renders the stack's attributes.
 
 | Where | Value | Note |
 | --- | --- | --- |
-| `SIDEBAR_SECTION_DROP_TARGET_CLASS` and `_UNCHANGED_CLASS` (`sidebar-row-classes.ts:86`) | `z-[70]` | A drop highlight over rows. Same number as context menus. |
+| `SIDEBAR_SECTION_DROP_TARGET_CLASS` and `_UNCHANGED_CLASS` (`sidebar-row-classes.ts:86`) | `z-[70]` | A drop highlight over rows. Same number as context menus, but both exports have 0 users, so nothing renders at that layer. Do not copy `z-[70]` for a local highlight; use `z-10` inside an `isolate` container. |
 | `useSidebarSortable` (`sortable-motion.ts`) | `zIndex: 100` with `position: relative` | The dragged row over its siblings. |
 | `MACOS_WINDOW_NO_DRAG_CLASS` (`apps/app/src/lib/omnyo-desktop.ts:25`) | `relative z-50` | A control inside a macOS window-drag region. |
 | `isolate` | 12 class uses (7 app, 3 plugins, 2 shared-ui: `segmented-control.tsx`, `nav-strip.tsx`) and 2 CSS rules (`isolation: isolate` in `theme.css` for the sticky tier and `standalone-plugins/chat-topics/app.css:1297`) | Starts a stacking context so the z-indexes inside stay inside. |
@@ -139,8 +139,8 @@ standalone plugins. There is no shared layer token yet; see
 | `z-10` 73 (54 / 17 / 2), `z-20` 31, `z-30` 12, `-z-10` 2 | 118 | Keep, inside an `isolate` container | `AppPageHeader.tsx:164`, `ModelPickerMatrix.tsx:534`, `GitDiffCardHeader.tsx:321` |
 | `z-[1]` 4, `z-[2]` 2, `z-[4]` 2, `z-[5]` 2, `z-[6]` 1 | 11 | `z-1` … `z-6` (Tailwind 4 takes any integer), inside an `isolate` container | `plugins/tasks/views/activity/provider-logo.tsx:8`, `standalone-plugins/chat-groups/app.tsx:881`, `standalone-plugins/canvas/components/project-section.tsx:322` |
 | `z-[60]` in plugin docs wireframes | 3 | Keep (an illustration of the app's layers) | `plugins/plugin-api-docs/src/wireframes.tsx:1951`, `:2001`, `:2052` |
-| CSS `z-index: 2147483646` | 1 | Ask. A plugin stylesheet above every app layer. | `standalone-plugins/self-improvement/app.css:14` |
-| CSS `z-index: 1000` | 2 | Ask; inside the plugin, a small value under `isolation: isolate` | `standalone-plugins/canvas/app.css:578`, `:614` |
+| CSS `z-index: 2147483646` | 1 | Keep. The element picker (`.self-improvement-picker`, `position: fixed; inset: 0`) must cover every app layer. | `standalone-plugins/self-improvement/app.css:14` |
+| CSS `z-index: 1000` | 2 | A value from 1 to 30 under `isolation: isolate` on the plugin's container (plugin roots do not isolate, see Rules); a toast uses `toast` from `sonner`, which the host shims to its toaster (`plugin-sdk/src/app.ts:42–43`) | `standalone-plugins/canvas/app.css:578`, `:614` |
 | CSS `z-index: 100` and `110` | 5 | Same | `standalone-plugins/project-actions/app.css:100`, `:177`, `:373`, `standalone-plugins/canvas/project.css:29`, `plugins/storage-retention/src/worktrees/style.css:768` |
 | CSS `z-index: 50` to `61` | 5 | Same | `standalone-plugins/chat-topics/app.css:936`, `:2162`, `standalone-plugins/skill-discovery/app.css:1498`, `standalone-plugins/canvas/app.css:160` (51), `standalone-plugins/sentry/src/ui/style.css:617` (61) |
 | CSS `z-index: 20` | 1 | Keep, inside the plugin's own stacking context | `standalone-plugins/state-machines/src/styles/graph.css:784` |
@@ -159,7 +159,14 @@ standalone plugins. There is no shared layer token yet; see
 - Inside a component, use `z-10` to `z-30` (or `-z-10`) and give the container
   `isolate`, so the value cannot compete with app chrome.
 - Plugins stay inside their own stacking context. A plugin's floating UI uses
-  the shared overlays, which portal to the app's overlay layer.
+  the shared overlays, which portal to the app's overlay layer. The host does
+  not isolate a plugin: its root is `display: contents`
+  (`PluginSlotMount.tsx:349`, `className="contents"`), so any `z-index` a
+  plugin writes competes with the app's ladder. That is why
+  `self-improvement/app.css:14` (`2147483646`, the element picker that must
+  cover the whole app) and Canvas's `1000` (`canvas/app.css:578`, a fixed
+  toast) rise above dialogs. Put `isolation: isolate` on the plugin's own
+  container before using any `z-index` inside it.
 - A custom portaled surface spreads `usePortalScopeProps()`.
 
 ## Guards
@@ -171,14 +178,16 @@ sidebar sticky tier z-indexes.
 
 ## Open questions
 
-- `APP_OVERLAY_LAYER` lives in the app. Shared-ui writes `z-50` and `z-[70]`
-  as literals, and plugins cannot import the layers at all. Should the ladder
-  move to shared-ui (for example `OVERLAY_LAYER` in a published module)?
-- `BlockingOverlay` (60), the page loading bar (100) and the split drag ghost
-  and label (100, 90) are not in the catalog's "Stacking order".
-- `SIDEBAR_SECTION_DROP_TARGET_CLASS` uses `z-[70]`, the context-menu value,
-  for a local highlight.
-- `standalone-plugins/self-improvement/app.css:14` uses `z-index: 2147483646`
-  and Canvas uses 1000; do plugin roots isolate their stacking context?
-- The sidebar sticky stack z-indexes (40 to 60) have no producer since
-  8 Dec 2026.
+- **The layer ladder lives in the app.** `APP_OVERLAY_LAYER`
+  (`app-overlay-layers.ts`) is app-only, shared-ui writes `z-50` and `z-[70]`
+  as literals (`context-menu.tsx:118`), and plugins cannot import the layers.
+  **Until decided:** app code uses `APP_OVERLAY_LAYER`; shared-ui and plugin
+  code use a shared overlay component, and where none fits, write `z-50` and
+  nothing higher.
+- **The sidebar sticky stack has no producer.** Nothing has rendered
+  `data-sidebar-sticky-stack` or `data-sidebar-sticky-tier` since 8 Dec 2026,
+  yet `theme.css` keeps the tier z-indexes (40 to 60), `theme.test.ts:179–203`
+  guards them, and `ask-user-question/src/sidebar/callback-links-dom.ts:42`
+  still queries the tier attribute.
+  **Until decided:** leave the CSS and its test, and do not render or query
+  these attributes in new code.

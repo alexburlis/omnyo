@@ -72,7 +72,7 @@ A class string often carries other families' classes too: `ThreadInboxReason.tsx
 
 ## Recipe
 
-These are class and property swaps. No import changes: the named utilities compile in the app and in every plugin, because the generated plugin theme maps each `--color-*` the host declares (`packages/plugin-build/scripts/generate-plugin-theme.mjs` reads `theme.css`). Plugin CSS reads the same tokens as `var(--token)`. A plugin built outside this repository gets the same theme from `@omnyo/plugin-build`.
+These are class and property swaps, with no import changes. Every `--color-*` in `theme.css` has a named utility that compiles in the app and in every plugin, because the generated plugin theme maps them (`packages/plugin-build/scripts/generate-plugin-theme.mjs` reads `theme.css`). The three twins declared in `apps/app/src/app.css` (`timeline-meta`, `timeline-figure`, `timeline-rail`, lines 4 to 6) compile in the app only: `plugin-theme.generated.ts` has none of them. In a plugin, keep `text-(--timeline-meta)` and the like until the plugin theme includes them. Plugin CSS reads the same tokens as `var(--token)`. A plugin built outside this repository gets the same theme from `@omnyo/plugin-build`.
 
 ### A. Tailwind palette class
 
@@ -149,8 +149,8 @@ The three lines put text on a solid status fill.
 | Line | Fill | Before | After |
 | --- | --- | --- | --- |
 | 2416 | `--destructive` | `color: #ffffff;` | `color: var(--destructive-foreground);` ([Status tones](../foundations/status-tones.md): text on a `--destructive` fill) |
-| 2408 | `--success` | `color: #ffffff;` | No token for text on a solid success fill: ask (see [Open questions](#open-questions)) |
-| 2412 | `--warning` | `color: #1c1400;` | No token for text on a solid warning fill: ask |
+| 2408 | `--success` | `color: #ffffff;` | No token for text on a solid success fill: leave it (see [Open questions](#open-questions)) |
+| 2412 | `--warning` | `color: #1c1400;` | No token for text on a solid warning fill: leave it |
 
 The `var(--success, #16a34a)` fallbacks on the lines above them belong to [Token fallbacks](./token-fallbacks.md). If [Count badges](./count-badges.md) moves the circle onto a shared count mark first, these lines go with it.
 
@@ -199,7 +199,9 @@ Keep the mix only when no text token is within about 0.02 lightness in both mode
 
 ## Build first
 
-One site, `ThreadInboxReason.tsx:571`, waits on a token. The rest of the family does not.
+Each token added here follows [Adding or removing a token](README.md#adding-or-removing-a-token).
+
+Two sites wait on a token. `ThreadInboxReason.tsx:571` waits on `--attention-foreground` below. `plugins/tasks/views/work/slip.tsx:40` waits on a stepped failed-text token (see [Open questions](#open-questions)); the `mixed-text` rule still counts it, so do not move it. The rest of the family does not wait.
 
 **`--attention-foreground`**, text on an `--attention` fill. [Status tones](../foundations/status-tones.md#open-questions) proposes it; the value is what `NavBadgeMark` already paints.
 
@@ -313,8 +315,8 @@ Variant C: a text colour mixed from a text token. Skips the ghost suggestion tex
 
 ## Open questions
 
-- **Which tier is ink 64%?** `ComposerSuggestion.tsx:22` mixes ink 64% into canvas. The built-in palettes define `--readback-foreground` as exactly that mix, and [Color](../foundations/color.md#hand-mixed-neutrals-and-arbitrary-colour-classes) maps the site to readback. In the default palette the same mix is `--muted-foreground` (0.519 / 0.650 against 0.518 / 0.657), and readback is darker (0.47 / 0.715). This page takes muted, which keeps the default look. It is the same split as "Readback order" in [Color](../foundations/color.md#open-questions).
-- **Chart series have no shared tokens.** `inline-vis/frame.ts` sets `--chart-1` to `--timeline-accent` and five fixed hex pairs; `canvas/lib/frame-document.ts:84` maps `--chart-1` … `--chart-6` onto accent, success, warning, destructive, attention and muted. [Color](../foundations/color.md) says "Ask; propose `--chart-1` … `--chart-N`".
-- **Categorical hues have no token family.** Canvas card accents, Workspace GitHub lanes, Team Chat depth and the project hue each derive their own. Should there be one categorical ramp, or stay per plugin?
-- **Failed text on its own tint.** `plugins/tasks/views/work/slip.tsx:40` mixes `--destructive-text` 80% into foreground so it reads on the failing card's tint. Needs-you and running have stepped text tokens for this (`--color-status-needs-you-text`, `--color-status-running-text`); failed has none, and plain `--destructive-text` drops to about 4.3:1 there in dark mode. Should [Status tones](../foundations/status-tones.md) add a `status-failed-text` mapping on the same pattern?
-- **Success and warning counts on a solid fill.** `.ct-summary-circle` puts white on `--success` and `#1c1400` on `--warning`; there is no text token for either fill (only `--destructive-foreground`). Count badges needs the same answer before it can move that circle.
+- **Which tier is ink 64%?** `ComposerSuggestion.tsx:22` mixes ink 64% into canvas. That equals `--muted-foreground` in the default palette (0.519 / 0.650 against 0.518 / 0.657) and `--readback-foreground` in the built-in palettes, and [Color](../foundations/color.md#hand-mixed-neutrals-and-arbitrary-colour-classes) maps it to readback. **Until decided:** use `text-muted-foreground`, as the recipe says; it keeps the default look.
+- **Chart series have no shared tokens.** `inline-vis/frame.ts` 54–61 sets `--chart-1` to `--timeline-accent` plus five fixed hex pairs, and `canvas/lib/frame-document.ts:84` maps `--chart-1` … `--chart-6` onto accent and status colours. **Until decided:** leave both sets as they are; they are in Leave alone.
+- **Categorical hues have no token family.** Canvas card accents, Workspace GitHub lanes, Team Chat depth, the project hue and `PluginCategoryIcon` each derive their own. **Until decided:** leave them as they are; they are in Leave alone.
+- **Failed text on its own tint.** `plugins/tasks/views/work/slip.tsx:40` mixes `--destructive-text` 80% into foreground because plain `--destructive-text` drops to about 4.3:1 on the failing card's tint in dark mode, and failed has no stepped text token like `--color-status-needs-you-text`. **Until decided:** leave line 40 as it is.
+- **Success and warning counts on a solid fill.** `.ct-summary-circle` puts white on `--success` (`chat-topics/app.css:2408`) and `#1c1400` on `--warning` (`:2412`); only `--destructive` has a text-on-fill token. **Until decided:** move line 2416 to `var(--destructive-foreground)` and leave 2408 and 2412.

@@ -106,13 +106,13 @@ Replace the function with `Icon` and the matching name; keep its size and placem
 | `bar-view.tsx:480` | Menu chevron | `ChevronDown` |
 | `glyphs.tsx:3` `RestingGlyph` | Clock | `Clock` |
 | `glyphs.tsx:22` `CreditGlyph` | Coin stack | No name |
-| `glyphs.tsx:54` `RefreshGlyph` | Refresh | `RotateCcw` (the drawn one turns the other way) |
+| `glyphs.tsx:54` `RefreshGlyph` | Refresh | `RotateCcw`. The drawn one turns the other way, but there is no clockwise name (`icon-registry.ts:113`), and `RotateCcw` is the refresh glyph everywhere else (48 uses in 39 files) |
 | `glyphs.tsx:84` `DisclosureGlyph` | Disclosure | `ChevronRight` |
 | `stats/app.tsx:390` | Refresh | `RotateCcw` |
 | `stats/app.tsx:518` | Funnel | `Filter` |
 | `issue-card.tsx:98` | Disclosure | `ChevronDown` |
-| `inline-ui/blocks.tsx:15` `CalloutGlyph` | Info, warning, success in a circle | `Info`, `AlertCircle`, `CircleCheck` |
-| `inline-ui/records.tsx:98` `FileGlyph` | Link, file, download | `Link`, `FileText`, `Download` |
+| `inline-ui/blocks.tsx:15` `CalloutGlyph` | Info, warning, success in a circle | `Info`, `AlertCircle`, `CircleCheck`, once decided (see Open questions) |
+| `inline-ui/records.tsx:98` `FileGlyph` | Link, file, download | `Link`, `FileText`, `Download`, once decided (see Open questions) |
 
 ```tsx
 // Before — plugins/monaco-editor/components/FileTreePanel.tsx:452
@@ -131,7 +131,7 @@ When `ICON_NAMES` has no glyph for the picture:
 1. If only one plugin needs it, register the artwork once, as Skill Discovery does (`standalone-plugins/skill-discovery/app.tsx:44`): `app.experimental_icons.register({ name: "monaco-save", component: SaveArtwork })`, then `<Icon name="monaco-save" />`. Draw the artwork with `stroke="currentColor"` and let it take `className`. `Icon` renders it inside a `data-icon-root` span, and the `[data-icon-root] :where(path, circle, …)` rule in `theme.css` sets its stroke to `--icon-stroke-width`, so a `strokeWidth` on the artwork has no effect.
 2. If the app or several plugins need it, add a name to `packages/shared-ui/src/components/ui/icon-extended.tsx` first, with its catalog specimen, and migrate afterwards.
 
-Do not keep a raw `HugeiconsIcon` for a missing name.
+Do not keep a raw `HugeiconsIcon` for a missing name. Count the users of each glyph in the table above to choose between 1 and 2; Tasks' six `WorkGlyph` keys with no name (`kanban`, `progress`, `live`, `backlog`, `display`, `milestone`) are one plugin's, so they take 1.
 
 ### CSS `svg` rule
 
@@ -174,6 +174,7 @@ An icon inside a shared `Button` needs no size at all; the button's `[&_[data-ic
   - `node scripts/build-queue.mjs --label icons -- pnpm --filter @omnyo/app exec vitest run src/components/ui/icon-root.test.tsx`
   - Plugins: `node scripts/build-queue.mjs --label icons -- pnpm --filter <package> test` for each one touched: `omnyo-plugin-simple-notes` (`plugins/docs`), `omnyo-plugin-tasks` (`editor/editor.test.tsx`, `views/embed/embed.test.tsx`), `omnyo-plugin-secrets`, `omnyo-plugin-plugin-api-docs` (`test/surface-card.test.ts`, `app.test.tsx`), `omnyo-plugin-theme-preview`, `omnyo-plugin-monaco-editor`, `omnyo-plugin-omnyo--account-usage`, `omnyo-plugin-project-actions` (`tests/bar-view.test.ts`), `omnyo-plugin-stats`, `omnyo-plugin-sentry`, `omnyo-plugin-inline-ui`, `omnyo-plugin-state-machines`, `omnyo-plugin-workdesk`, `omnyo-plugin-omnyo--storage-retention`.
 - Tests that find a glyph by `svg` or by `path` move to `[data-icon="<Name>"]`.
+- No test guards plugins: [`icon-root.test.tsx`](../../../apps/app/src/components/ui/icon-root.test.tsx) scans only `apps/app/src`, `apps/web/src` and `packages/shared-ui/src` (lines 28–30). Check plugins with `node scripts/design-system-inventory.mjs --page icons.md --preview`.
 - Catalog: Components → Icon (`components--icon--overview`). Find each new name in the glyph grid.
 - Light and dark: `currentColor` follows the text colour; check icons that lost a CSS `color` rule.
 - Coarse pointer under 768 px: icons in shared buttons grow with the button; an icon that lost a CSS size keeps its fine size unless you give it a `COARSE_POINTER_*_ICON_SIZE_CLASS`.
@@ -284,8 +285,5 @@ Plugin CSS that sizes or colours an icon through `svg`. Put the size and colour 
 
 ## Open questions
 
-- About a third of the raw and hand-drawn glyphs have no name in `ICON_NAMES` (Save, file tree, braces, coin stack, `HtmlFile01Icon`, `FileAddIcon`, the editor's moon, sun and heading glyphs). Which become shared names and which stay plugin registrations is not settled.
-- Four raw glyphs have only a sibling name (`Folder01Icon` → `Folder`, `ViewOffSlashIcon` → `EyeOff`, `Notification02Icon` → `Bell`, Tasks' `EyeIcon` → `Eye`, which draws `ViewIcon`). Is the small change in artwork acceptable, or should the exact glyphs get names? Tasks' `WorkGlyph` adds six more glyphs with no name (kanban, task, rocket, inbox, preferences, diamond).
-- `account-usage`'s `RefreshGlyph` turns clockwise; `RotateCcw` turns the other way. Is there a clockwise name to use?
-- The inline UI blocks (`inline-ui/blocks.tsx`, `records.tsx`) render agent output with their own stylesheet. Do they follow the app's icon set?
-- [Icon](../components/icon.md) notes that `icon-root.test.tsx` scans only `apps/app/src`, `apps/web/src` and `packages/shared-ui/src`, so none of the plugin `svg` rules or raw Hugeicons here are guarded.
+- Four raw glyphs have only a sibling name (`Folder01Icon` → `Folder`, `ViewOffSlashIcon` → `EyeOff`, `Notification02Icon` → `Bell`, and Tasks' `EyeIcon` → `Eye`, which draws `ViewIcon`), so their artwork changes slightly (`icon-extended.tsx` maps each name to the sibling). **Until decided:** use the nearest name as the Raw Hugeicons table says and check it on screen; do not register the exact glyphs.
+- **Owner:** The inline UI blocks (`standalone-plugins/inline-ui/blocks.tsx:15`, `records.tsx:98`) render agent output under their own stylesheet and import no shared UI today (only `@omnyo/plugin-sdk`); Inline UI takes the shared-ui dependency for its controls ([migration README](README.md#when-a-package-cannot-import-shared-ui-yet)). Should they follow the app's icon set, through the SDK's `experimental_Icon`? **Until decided:** leave `CalloutGlyph` and `FileGlyph` as they are.

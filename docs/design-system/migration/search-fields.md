@@ -63,7 +63,7 @@ Variant D, from `standalone-plugins/workdesk/views.tsx`:
 | Hand-built | `SearchField` |
 | --- | --- |
 | `value={query} onChange={(e) => setQuery(e.target.value)}` | `value={query} onValueChange={setQuery}`. The field is controlled; keep the text in state. |
-| `aria-label` | Required. A visible `<label htmlFor>` or `sr-only` label (`InstanceLog.tsx:273`) becomes `aria-label` with the same words. |
+| `aria-label` | Required. A visible `<label htmlFor>` or `sr-only` label (`InstanceLog.tsx:273`) becomes `aria-label` with the same words. A field with no label takes the placeholder's words without the ellipsis: `aria-label="Filter teammates"` on `ChatSidebar.tsx:1401` and `SlackImportView.tsx:1662`. |
 | `placeholder`, `autoFocus`, `id`, `maxLength`, `disabled`, `ref` | Pass through. `ref` reaches the input. |
 | `type="search"` | Drop. The input gets `role="searchbox"`, `enterKeyHint="search"` and `spellCheck={false}`. |
 | `role="combobox"`, `aria-expanded`, `aria-controls`, `aria-activedescendant`, `aria-autocomplete`, `aria-haspopup` | Pass through; they reach the input. |
@@ -301,6 +301,5 @@ Plugin CSS for a hand-built search box (top-level blocks only; media-query copie
 
 ## Open questions
 
-- Is the browser's find-in-page bar (`BrowserFindBar.tsx:144`) a search field? It needs a match count and previous and next buttons that `SearchField` has no place for.
-- Two pickers in the app and the shared branch picker want a borderless search box in a popover header. Should `SearchField` gain a `surface` for that, or a small size?
-- `plugins/team-chat/app/ChatSidebar.tsx:1401` and `SlackImportView.tsx:1662` have no `aria-label`; the move adds one (`SearchField` requires it). Use the placeholder's words unless the owner wants others.
+- The browser's find-in-page bar (`BrowserFindBar.tsx:144`) needs a match count and previous and next buttons, and `SearchField` has no slot for trailing controls. **Until decided:** leave it; it is in Leave alone.
+- `ModelSearchInput` (`ModelReasoningPicker.tsx:2066`) and the shared branch picker's `BranchPickerSearch` (`branch-picker-primitives.tsx:159`) want a borderless search box in a popover header, which `SearchField` cannot draw. It could gain a `surface` for that, or a small size. **Until decided:** leave these pickers as they are; do not pass `border-0` to `SearchField`.

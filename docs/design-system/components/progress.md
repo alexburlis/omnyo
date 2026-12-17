@@ -7,7 +7,7 @@ Show how far along a task is.
 | Family | Loading, empty and error |
 | Modules | `progress` |
 | App import | `import { Progress } from "@omnyo/shared-ui/progress";` |
-| Plugin import | `import { Progress } from "@/components/ui/progress";` Standalone plugins install [`packages/plugin-registry/r/progress.json`](../../../packages/plugin-registry/r/progress.json) (needs the npm package `@radix-ui/react-progress`, and `@omnyo/motion`, `@omnyo/utils`). |
+| Plugin import | `import { Progress } from "@/components/ui/progress";` Standalone plugins in this repository import `@omnyo/shared-ui/progress` like the app. A plugin built outside this repository installs [`progress.json`](../../../packages/plugin-registry/r/progress.json) (needs the npm package `@radix-ui/react-progress`, and `@omnyo/motion`, `@omnyo/utils`). |
 | Source | [`progress.tsx`](../../../packages/shared-ui/src/components/ui/progress.tsx), fill transition in [`motion.ts`](../../../packages/shared-ui/src/components/ui/motion.ts) (`PROGRESS_FILL_TRANSITION`), sweep in [`theme.css`](../../../apps/app/src/components/ui/theme.css) (`.animate-indeterminate-progress`) |
 | Catalog | Components → Progress (`components--progress--overview`), example [`progress.tsx`](../../../apps/app/.ladle/catalog/examples/progress.tsx), page [`progress.stories.tsx`](../../../apps/app/src/components/ui/progress.stories.tsx) |
 | Tests | No unit test of its own. [`attachment-chip.test.tsx`](../../../apps/app/src/components/ui/attachment-chip.test.tsx) checks the `progressbar` an [Attachment chip](attachment-chip.md) draws: its name, `aria-valuenow` 41.6, and no `aria-valuenow` when the amount is unknown. [`plugins/tasks/views/manage/manage.test.tsx`](../../../plugins/tasks/views/manage/manage.test.tsx) finds the same bar by name. Guards: [`catalog-manifest.test.ts`](../../../apps/app/src/components/ui/catalog-manifest.test.ts), [`design-tokens.test.ts`](../../../apps/app/src/components/ui/design-tokens.test.ts), [`motion-literals.test.ts`](../../../apps/app/src/components/ui/motion-literals.test.ts) (accepts `indeterminate-progress` as a named loop). |
@@ -59,8 +59,8 @@ Radix sets, on the root: `role="progressbar"`, `aria-valuemin="0"`, `aria-valuem
 
 | Value | Fill |
 | --- | --- |
-| A number | `w-full`, moved left by `translateX(-(100 − value)%)` from `origin-left`. When the value changes it slides over `--motion-duration-slow` (350 ms) on `--motion-ease-smooth` (`PROGRESS_FILL_TRANSITION`). Below 0 shows 0; above 100 shows 100. |
-| `null` | A third of the track (`w-1/3`) sweeps from −100% to +300% of its own width, every 1.5 s on `--motion-ease-in-out` (`animate-indeterminate-progress`). |
+| A number | `w-full`, moved left by `translateX(-(100 − value)%)` from `origin-left`; DESIGN.md's "scales along X" (Motion, Progress fill) describes this slide, and there is no `scaleX`. When the value changes it slides over `--motion-duration-slow` (350 ms) on `--motion-ease-smooth` (`PROGRESS_FILL_TRANSITION`). Below 0 shows 0; above 100 shows 100. |
+| `null` | A third of the track (`w-1/3`) sweeps from −100% to +300% of its own width, every 1.5 s on `--motion-ease-in-out` (`animate-indeterminate-progress`, `theme.css:2077-2078`). The 1.5 s is a named loop: `motion-literals.test.ts:15` accepts `indeterminate-progress`, though DESIGN.md's list of named loops leaves it out. |
 
 ## States
 
@@ -110,7 +110,7 @@ See [Motion](../foundations/motion.md) (Progress fill, Spinners and progress) an
 
 ## Hand-written versions to replace
 
-Family: [Progress bars](../migration/progress-bars.md) (a new family; it is not in the 16 December list). Recognise them by `role="progressbar"` on your own element, a native `<progress>`, or a fill sized with `` width: `${…}%` `` or `` transform: `scaleX(${…})` `` inside a rounded track. Counted on 17 December 2026:
+Family: [Progress bars](../migration/progress-bars.md) (a new family; the catalog's former migration list did not have it). Recognise them by `role="progressbar"` on your own element, a native `<progress>`, or a fill sized with `` width: `${…}%` `` or `` transform: `scaleX(${…})` `` inside a rounded track. Counted on 17 December 2026:
 
 | Site | What it is | Move to |
 | --- | --- | --- |
@@ -148,7 +148,5 @@ export function ImportProgress({ done, total }: { done: number; total: number })
 
 ## Open questions
 
-- `max` reaches Radix but not the fill. With `max={5} value={3}` the bar draws 3% while `aria-valuetext` says 60%; with `value` above `max` Radix logs an error and reports it as indeterminate while the bar still fills. Should the wrapper drop `max` from its props, or scale by it?
-- `NaN` (for example `0 / 0 * 100`) makes Radix log an error and report indeterminate, while the fill's `translateX(-NaN%)` is ignored and the bar draws full.
-- `DESIGN.md` says the fill "scales along X"; the code moves a full-width fill with `translateX`.
-- The indeterminate sweep's 1.5 s is not among the named loop constants `DESIGN.md` lists, although `motion-literals.test.ts` accepts `indeterminate-progress` as one.
+- `max` reaches Radix but not the fill (`progress.tsx:12` clamps `value` to 0 to 100). With `max={5} value={3}` the bar draws 3 % while `aria-valuetext` says 60 %; with `value` above `max` Radix logs an error and reports indeterminate while the bar still fills. **Until decided:** never pass `max`; pass `value` as a percent (`done / total * 100`), and `getValueLabel` when the amount reads better as words.
+- `NaN` (for example `0 / 0 * 100`) makes Radix log an error and report indeterminate, while the fill's `translateX(-NaN%)` is ignored and the bar draws full. **Until decided:** guard the division: pass `null` while the total is unknown and `0` when it is 0.

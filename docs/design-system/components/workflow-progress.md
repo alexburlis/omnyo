@@ -7,7 +7,7 @@ Show the phases of a running workflow.
 | Family | Agent questions and progress |
 | Modules | `workflow-progress` |
 | App import | `import { WorkflowProgress, WorkflowPhaseStrip, WorkflowRunSummary, WorkflowStatusPill, countSettledWorkflowAgents, type WorkflowProgressSnapshot, type WorkflowProgressAgent, type WorkflowProgressAgentState, type WorkflowProgressPhase, type WorkflowStatusPillState } from "@omnyo/shared-ui/workflow-progress";` |
-| Plugin import | `import { WorkflowProgress, WorkflowPhaseStrip, WorkflowRunSummary, WorkflowStatusPill, countSettledWorkflowAgents } from "@/components/ui/workflow-progress";` Standalone plugins install [`r/workflow-progress.json`](../../../packages/plugin-registry/r/workflow-progress.json), which pulls in `collapsible`, `focus-ring`, `icon`, `motion`, `status-dot`, `status-row` and `utils`. |
+| Plugin import | `import { WorkflowProgress, WorkflowPhaseStrip, WorkflowRunSummary, WorkflowStatusPill, countSettledWorkflowAgents } from "@/components/ui/workflow-progress";` Standalone plugins in this repository import `@omnyo/shared-ui/workflow-progress` like the app. A plugin built outside this repository installs [`workflow-progress.json`](../../../packages/plugin-registry/r/workflow-progress.json), which pulls in `collapsible`, `focus-ring`, `icon`, `motion`, `status-dot`, `status-row` and `utils`. |
 | Source | [`workflow-progress.tsx`](../../../packages/shared-ui/src/components/ui/workflow-progress.tsx) |
 | Catalog | Components → Workflow progress (`components--workflow-progress--overview`), example [`workflow-progress.tsx`](../../../apps/app/.ladle/catalog/examples/workflow-progress.tsx), page [`workflow-progress.stories.tsx`](../../../apps/app/src/components/ui/workflow-progress.stories.tsx) |
 | Tests | [`workflow-progress.test.tsx`](../../../apps/app/src/components/ui/workflow-progress.test.tsx) (only the failed phase is blamed; a phase whose agents were all skipped is not complete) |
@@ -60,7 +60,7 @@ Show the phases of a running workflow.
 | `durationMs` | `number?` | Shows "41s" or "1m 04s" (rounded to the second, seconds padded to two digits). |
 | `error` | `string?` | Shown under a failed agent. |
 | `actionable` | `boolean?` | With `onAgentActivate`, the line becomes a button. |
-| `lastProgressAt` | `number` | Required by the type; not drawn. |
+| `lastProgressAt` | `number` | Required by the type; not drawn. Pass the time of the agent's last progress in epoch milliseconds, as the app's snapshots do; stories and tests pass `0`. |
 
 ## Props
 
@@ -132,6 +132,8 @@ Text sizes are 12 px (`text-xs`) and 10 px (`text-2xs`) at a fine pointer; on a 
 | Run summary | `gap-2`; current phase `text-xs`, only with 2 or more phases, hidden below 24rem; strip `w-14` (56 px), hidden below 18rem; meta `text-xs`, `gap-2.5`; clock 12 px. The name takes the parent's text size. |
 | Status pill | `StatusBadge`: `h-5` 20 px, `rounded-full`, `px-2`, `gap-1`, `text-xs font-medium`; 12 px icon or a 6 px dot |
 
+The catalog's Long content note says the token and tool call counts hide below 20 rem (`apps/app/src/components/ui/workflow-progress.stories.tsx:311`); the code hides them below 24rem (`workflow-progress.tsx:291`), so go by 24rem.
+
 The widths above are container queries. Only the roots of `WorkflowProgress` and `WorkflowRunSummary` are `@container`, so the descriptor, metrics and meter measure the whole list, not their own line.
 
 ### Status pill
@@ -168,6 +170,8 @@ An actionable line hovers to `bg-state-active` with no transition (`LIST_HOVER_T
 | Failed | `error` dot; count turns `text-destructive-text` | `text-destructive-text` | full, `bg-destructive` | "Has a failure" |
 | Pending | `pending` dot | `text-subtle-foreground` | empty | "Not started" |
 | Stopped | 14 px `Circle` icon | `text-subtle-foreground` | share finished, `bg-subtle-foreground` | "Stopped" |
+
+The active phase's arc stays still while a running agent's arc spins: DESIGN.md spins the arc only where live work is the subject, and in a workflow that is the running agent.
 
 In forced colours every `StatusDot` draws in `CanvasText` (`forced-colors:text-[CanvasText]` in [`status-dot.tsx`](../../../packages/shared-ui/src/components/ui/status-dot.tsx)), so agent and phase marks keep their shapes and lose their colours.
 
@@ -246,7 +250,7 @@ How to recognise one: an agent count built from `countSettledWorkflowAgents` and
 
 | Site | What it rebuilds | Replace with |
 | --- | --- | --- |
-| `plugins/workflows/src/app.tsx:1076` | Run card header: name, "{settled}/{total} agents" and duration in `text-2xs` inside the disclosure button | `WorkflowRunSummary` (it brings the strip, which the card already draws under the header) |
+| `plugins/workflows/src/app.tsx:1076` | Run card header: name, "{settled}/{total} agents" and duration in `text-2xs` inside the disclosure button | `WorkflowRunSummary` (it brings the strip, which the card already draws under the header), once it has a trailing slot (see Open questions) |
 | `plugins/workflows/src/app.tsx:1353` | Run panel meta line (`WorkflowRunPanelLoaded`): "`{settled}/{total} agents · {duration} elapsed`" ("total" once the run ended, "Not started" with no duration) in `text-2xs text-subtle-foreground` | `WorkflowRunSummary`, or a decision to add a meta-only part (see Open questions) |
 
 Leave alone: one-task progress bars such as `standalone-plugins/chat-topics/components/feed.tsx:1622` and `peek.tsx:68` belong to [Progress](progress.md).
@@ -285,12 +289,9 @@ export function RunDetails({
 
 ## Open questions
 
-- The Long content story says the token and tool call counts hide "below 20 rem", but the code hides them below 24rem (`@max-[24rem]:hidden`). Which is right?
-- `WorkflowPhaseStrip` takes no `terminalState`, so in a completed run a phase with no agents reads as stopped and is not counted in "K of M phases complete", while `WorkflowProgress` calls the same phase complete.
-- `WorkflowRunSummary` always reads the run as not settled, so a finished run's current phase still shows as active in its strip.
-- The phase meter and strip fills are plain spans without `data-slot="progress-fill"`, so the forced-colours rule that redraws progress in Highlight does not reach them, and their `bg-*` fills may not show.
-- No part has a coarse-pointer size: actionable agent lines are 24 px and folding headings 28 px on touch.
-- The folding heading has `aria-expanded` but no `aria-controls`; it is a plain `button`, not `CollapsibleTrigger`.
-- A running agent's mark spins, but the active phase's mark is the same arc, still. Intended?
-- `WorkflowRunSummary` sets no text size on the name, and has no slot for a trailing pill or chevron, so the run card header (the disclosure `button` at `plugins/workflows/src/app.tsx:1042`, in `WorkflowPreviewLoaded`) cannot adopt it without one. Add a `trailing` slot, or a meta-only part for the run panel line?
-- `lastProgressAt` is required on `WorkflowProgressAgent` but nothing draws it.
+- `WorkflowPhaseStrip` takes no `terminalState` (`workflow-progress.tsx:988-1001`), so in a completed run a phase with no agents reads as stopped and is not counted in "K of M phases complete", while `WorkflowProgress` calls the same phase complete. **Until decided:** use the strip as it is, and do not work out phase states yourself.
+- `WorkflowRunSummary` always passes `settled={false}` to its strip (`workflow-progress.tsx:1151`), so a finished run's current phase still shows as active. **Until decided:** use it only while the run is going, as both callers do (`apps/app/src/components/promptbox/banner/ThreadWorkflowCard.tsx:33`, `plugins/workflows/src/app.tsx:788`).
+- The phase meter and strip fills are plain spans without `data-slot="progress-fill"` (`workflow-progress.tsx:530-534`, `:1039-1043`, `:1074-1078`), so the forced-colours rule that redraws progress in `Highlight` misses them and their fills may not show. **Until decided:** leave them, and add no forced-colours rule of your own; the strip's `aria-label` and each phase's count still give the state.
+- No part has a coarse-pointer size: actionable agent lines are 24 px and folding headings 28 px on touch. **Until decided:** leave them, and add no `pointer-coarse:` heights with `className`.
+- The folding heading is a plain `button` with `aria-expanded` and no `aria-controls` (`workflow-progress.tsx:750-752`), not a `CollapsibleTrigger`. **Until decided:** nothing to do at the call site; the heading still reads as open or folded.
+- `WorkflowRunSummary` sets no text size on the name and has no slot for a trailing pill or chevron, so the run card header (`plugins/workflows/src/app.tsx:1042`, in `WorkflowPreviewLoaded`) and the run panel meta line (`:1353`) cannot adopt it. **Until decided:** leave both hand-written until a `trailing` slot or a meta-only part exists.

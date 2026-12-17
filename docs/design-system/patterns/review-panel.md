@@ -36,12 +36,12 @@ The first two come from the catalog page's guide.
 
 | # | Part | Component and props in the example |
 | --- | --- | --- |
-| 1 | Frame | A `div` with `flex max-h-96 w-full max-w-90 flex-col overflow-hidden rounded-2xl border border-border bg-background` (at most 384 px tall and 360 px wide) |
+| 1 | Frame | A `div` with `flex max-h-96 w-full max-w-90 flex-col overflow-hidden rounded-2xl border border-border bg-background` (at most 384 px tall and 360 px wide). In real code use `Card variant="flat" className="flex max-h-96 w-full max-w-90 flex-col overflow-hidden"`: it draws the same 16 px corner, border and fill (`card.tsx:9`, `:15`; `--card` equals the canvas in every palette). |
 | 2 | Header | A `header` with `flex shrink-0 items-center gap-1 border-b border-border py-1.5 pr-1.5 pl-3` |
 | 2a | Title | `h2` "Changes" with `min-w-0 flex-1 truncate text-sm font-medium` |
 | 2b | Progress | A `span` "{reviewed} of {total} reviewed" with `text-xs text-muted-foreground tabular-nums` |
 | 2c | Previous and Next | `Button variant="ghost" size="icon-sm"` with `aria-label` "Previous file" and "Next file", and `Icon` `ChevronLeft` and `ChevronRight` |
-| 3 | Notice, only when a file failed | `Notice tone="error"` with `heading` "{n} file did not load." or "{n} files did not load.", `actions` = `Button variant="outline" size="xs"` Retry, body "You can still approve or request changes.", and `className="m-2 mb-0"` |
+| 3 | Notice, only when a file failed | `Notice tone="error"` with `heading` "{n} file did not load." or "{n} files did not load.", `actions` = `Button variant="outline" size="xs"` Retry, body "You can still approve or request changes.", and `className="m-2 mb-0"`. The example sets no `role`; in real code pass `role="status"`, because the failure appears on its own, not after something the person did ([Notice](../components/notice.md#keyboard-and-screen-readers)). |
 | 4 | List | A `div` with `ref` and `min-h-0 flex-1 overflow-y-auto p-1`. Only this part scrolls. |
 | 4a | File row | `ListRow` with `selected={index === current}` and `onClick` that makes it current. Inside: a `span` with `flex min-w-0 flex-1` holding the folder (`truncate text-muted-foreground`) and the file name (`max-w-full shrink-0 truncate`), then a `StatusBadge` when the file has a verdict or failed. |
 | 5 | Footer | A `footer` with `flex shrink-0 justify-end gap-2 border-t border-border p-2`: `Button variant="outline"` "Request changes", then `Button` (default) "Approve" |
@@ -109,8 +109,8 @@ Screen readers hear:
 - The heading "Changes", then the progress as plain text.
 - The current file with `aria-current="true"`, set by `ListRow` from `selected`.
 - Each row's name as the folder, the file name and the badge text.
-- The notice as a section with no role, so the failure is not announced when
-  it appears.
+- The notice as a section with no role in the example, so the failure is not
+  announced when it appears. With `role="status"` (see Anatomy) it is.
 
 ## Touch and phones
 
@@ -190,18 +190,20 @@ Its shape:
 
 ## Open questions
 
-- There is no loading or empty state. With an empty `files`, `show` sets the
-  current index to `NaN` (`% 0`), and `decide` reads `files[0].path` and throws.
-- `decide` only looks forward. A file left undecided before the current one is
-  not reached, so the panel stays on the last file even when earlier files
-  still need review. The catalog says it moves "to the next one that needs
-  review".
-- The frame is a hand-built `div` with `rounded-2xl border border-border
-  bg-background`, not a `Card`. `Card variant="flat"` draws the same edge on
-  `bg-card`.
-- The error `Notice` has no `role`, so a screen reader does not hear that files
-  failed. Team Chat passes `role="alert"` to its error notice.
-- "Changes" uses the `warning` tone. `DESIGN.md` says amber belongs to work
-  waiting on the owner. Is a file with changes requested that, or should it
-  take another tone?
-- Previous and Next are 32 px on touch, below the 36 px of the other controls.
+- **No loading or empty state, and an empty list throws.** With an empty
+  `files`, `show` sets the current index to `NaN` (`% 0`) and `decide` reads
+  `files[0].path` and throws (`examples/review-panel.tsx`). **Until decided:**
+  render the panel only when `files` has at least one file; show
+  `EmptyState` in its place when there are none, and skeletons in
+  `DelayedLoading` while the files load, as [List panel](list-panel.md) does.
+- **`decide` only looks forward.** A file left undecided before the current one
+  is never reached, though the catalog says a decision moves "to the next one
+  that needs review". **Until decided:** search forward from the current file,
+  then wrap to the first, as `show` already wraps; stay put only when every
+  file has a verdict.
+- **"Changes" uses the `warning` tone**, which `DESIGN.md` keeps for work
+  waiting on the owner. **Until decided:** keep `StatusBadge tone="warning"`
+  "Changes", as the example does.
+- **Previous and Next are 32 px on touch** (`icon-sm`), below the 36 px of the
+  footer buttons. **Until decided:** keep `size="icon-sm"` as the example does
+  and set no height.

@@ -40,6 +40,7 @@ The shared parts are `SectionHeader` (a title that never folds), `CollapsibleSec
 | A title that folds, but the header sits inside a context menu, a sticky wrapper or a list you lay out yourself | `CollapsibleSectionHeader` with `controlsId`, and your own body with that `id` |
 | A short "Show more", "Paste JSON instead", "Narrow search" toggle inside a form or a row | `Collapsible`, `CollapsibleTrigger asChild` around a `Button`, `CollapsibleContent` |
 | The group needs a real heading element (`h2`–`h4`) | Your own row with `<h3 className={SECTION_TITLE_CLASS}>` and a `span` in `SECTION_COUNT_CLASS`; `SectionHeader` is not a heading |
+| A title that never folds, with an icon or avatar before it | `SectionHeader` has no `leading` slot. Add one first, in its own commit with its story, matching `CollapsibleSectionHeader`'s (`section-header.tsx:65`, drawn just before the title), as the [playbook](README.md#when-the-target-is-missing-something) says; then migrate |
 
 ### Hand-turned chevron
 
@@ -219,7 +220,8 @@ For a title styled in plugin CSS (`.wd-group`, `.ct-items-heading`, `.stm-micro-
 
 ### What changes for people
 
-- A native `details` opens when find-in-page matches text inside it; `CollapsibleContent` unmounts its children while closed, and `CollapsibleSection` keeps them mounted but `inert`. See Open questions.
+- A native `details` opens when find-in-page matches text inside it; `CollapsibleContent` unmounts its children while closed, and `CollapsibleSection` keeps them mounted but `inert`, so find-in-page no longer reaches folded text. The `details` move anyway: `DESIGN.md` names `CollapsibleSection` for "a titled group that can fold", gives each pattern one owner and says to delete local copies.
+- All-caps tracked titles (ChatSidebar groups, the Team Chat sidebar, Glance, the GitHub workbench, Connect, the shortcut overlay) become 12 px semibold sentence case. That is the catalog's Section look, and `DESIGN.md` keeps type size and case with the component.
 - Folds now animate height (350 ms open, 250 ms close; opacity only under Reduce Motion).
 - The trigger is a `button` with `aria-expanded`, so screen readers announce "collapsed" and "expanded" the same way everywhere.
 
@@ -243,7 +245,7 @@ For a title styled in plugin CSS (`.wd-group`, `.ct-items-heading`, `.stm-micro-
 | `dt` labels in key and value lists | [Key and value rows](key-value-rows.md). |
 | Canvas board labels (`standalone-plugins/canvas/components/board-layer.tsx:423`, `node.tsx:322`) | Labels drawn on the canvas, not page sections. |
 | `plugins/team-chat/app/ChannelTimeline.tsx:1414`, `plugins/team-chat/app/ChatMarkdown.tsx` | A timeline divider and message Markdown. |
-| `standalone-plugins/inline-ui/chart.tsx:395`, `comparison.tsx:125` | Chart data inside chat messages; the plugin draws its own CSS and imports no shared UI. |
+| `standalone-plugins/inline-ui/chart.tsx:395`, `comparison.tsx:125` | Chart data inside agent-written chat blocks, under the plugin's own `data-omnyo-inline-ui` CSS. Content, not controls ([migration README](README.md#when-a-package-cannot-import-shared-ui-yet)). |
 | `plugins/theme-preview` | Specimens of the theme. |
 | `apps/app/src/components/ui/settings-section.tsx` and its copy in `plugins/account-pool/app.tsx:497` | [Settings sections](settings-sections.md). |
 | `plugins/team-chat/app/ChatSidebar.tsx:1059`, the "Other channels" row | A row inside the Channels list that shows more channels, not a group title. The rule skips it with `unless`. |
@@ -502,8 +504,4 @@ An all-caps group title styled in plugin CSS. Give the element SECTION_TITLE_CLA
 
 ## Open questions
 
-- Must every native `<details>` move to `Collapsible`? DESIGN.md says height animates "only through the disclosure owners", and names `CollapsibleSection` for "a titled group that can fold", but no rule bans `details`. A native `details` also opens when find-in-page matches text inside it; `CollapsibleContent` unmounts closed content, and `CollapsibleSection` keeps it `inert`, so neither does. 93 lines depend on the answer.
-- `SectionHeader` and `CollapsibleSectionHeader` render a `div` row, so they cannot sit inside an `h3` and are not headings. Glance, the GitHub workbench and Chat Topics (`GroupHeading`, which also carries drag props on the `h3`) use real headings. Should the parts take a heading level?
-- `SectionHeader` has no `leading` slot; only `CollapsibleSectionHeader` does. The GitHub repository groups and Work groups put an icon or avatar before the title.
-- All-caps tracked titles (ChatSidebar groups, Glance, the GitHub workbench, Connect, the shortcut overlay) become sentence case. Is that the intended look everywhere, including the Team Chat sidebar?
-- The [Section page](../components/section-header.md#hand-written-versions-to-replace) links to `../migration/collapsible-sections.md`, which this family replaced. Its count-pill table points at [Count badges](count-badges.md), which is right.
+- `SectionHeader` and `CollapsibleSectionHeader` render a `div` row (`section-header.tsx:42`, `:87`), so they cannot sit inside an `h3` and are not headings, yet Glance, the GitHub workbench groups (`workbench.tsx:758`) and Chat Topics `GroupHeading` (an `h3` with drag props) are real headings, two of them foldable. The parts could take a heading level. **Until decided:** a title that must stay a heading keeps its element with `SECTION_TITLE_CLASS` and `SECTION_COUNT_CLASS` on your own row; a foldable heading keeps its own toggle and only takes those classes.

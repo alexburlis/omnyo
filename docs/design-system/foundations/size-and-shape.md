@@ -166,7 +166,7 @@ still queries them. The z-index variables are on [Layers](layers.md).
 | Variable | Value | Effect |
 | --- | --- | --- |
 | `--omnyo-sidebar-sticky-stack-padding` | `0.5rem` (8 px) | Padding of the stack; top shield height of the label tier. |
-| `--omnyo-sidebar-sticky-stack-padding-top` | `var(--omnyo-sidebar-sticky-stack-padding)`; `0.5rem` with `[data-sidebar-sticky-density="compact-actions"]` | Top padding; where the label tier pins. |
+| `--omnyo-sidebar-sticky-stack-padding-top` | `var(--omnyo-sidebar-sticky-stack-padding)`; `0.5rem` with `[data-sidebar-sticky-density="compact-actions"]` (`theme.css:587`), the same as the default, so that rule changes nothing | Top padding; where the label tier pins. |
 | `--omnyo-sidebar-sticky-label-height` | `1.5rem` (24 px) | Height of the label tier. |
 | `--omnyo-sidebar-sticky-label-gap` | `0.25rem` (4 px) | Gap below the label tier. |
 | `--omnyo-sidebar-sticky-row-height` | `var(--omnyo-sidebar-row-height)`; phone `var(--omnyo-sidebar-row-height-coarse)` | Height of project and parent tiers. |
@@ -459,36 +459,52 @@ that equal a spacing step:
 
 ## Open questions
 
-- Tailwind emits only the theme variables something references. The built
-  app CSS (`apps/app/dist`) has `--radius-sm`, `--radius-lg`, `--radius-xl`,
-  `--radius-2xl` and `--radius-xs`, but not `--radius-md` or `--radius-row`
-  (the utilities inline their `calc()`). Plain plugin CSS reads
-  `var(--radius-md)` 19 times, 9 of them without a fallback
-  (`plugins/storage-retention/src/worktrees/style.css:89`, `:127`, `:217`,
-  `:436`, `:475`, `:539`, `:621`;
-  `standalone-plugins/chat-topics/task-manager.css:86`, `:140`). Those may resolve to nothing. Should
-  `theme.css` declare the radius steps on `:root` as well?
-- `rounded-2xl` (cards, dialogs, sheets, composer) does not follow a theme's
-  `--radius`, while every smaller step does.
-- Bare `rounded` (about 120 uses) is 4 px from Tailwind's own default, not from
-  `--radius`. No guard catches it.
-- The 28 px / 36 px pair is written several ways:
-  `HEADER_ICON_BUTTON_BOX_CLASS` grows on any touch screen
-  (`pointer-coarse:h-[36px]`), `COARSE_POINTER_COMPACT_ICON_BUTTON_CLASS` and
-  `COARSE_POINTER_ROW_ACTION_SIZE_CLASS` only on phones
-  (`max-md:pointer-coarse:h-9`), `Button` `icon` on any touch screen, and
-  `Input` reaches 40 px on phones while `Button` stays at 36 px.
-- `MENU_COMPACT_SEPARATOR_BASE_CLASS` is `h-px`; `MENU_SEPARATOR_BASE_CLASS`
-  is `h-(--hairline)`.
-- Since 8 Dec 2026 nothing renders `[data-sidebar-sticky-stack]` or
-  `[data-sidebar-sticky-tier]`, and since 10 Dec most `sidebar-row-classes`
-  exports have no caller outside shared-ui. Keep, or remove with their tests?
-- `[data-sidebar-sticky-density="compact-actions"]` sets the stack's top
-  padding to `0.5rem`, which equals the default.
-- `SIDEBAR_CONTROL_BUTTON_CLASS` ends in `outline-none` and has no focus ring.
-  Its one caller, the Clear button at `inline-rename-editor.tsx:151`, adds
-  none, so that button shows no ring for keyboard focus.
-- `SIDEBAR_FOOTER_ACTION_CLASS` joins `COARSE_POINTER_ROW_HEIGHT_CLASS` with
-  `COARSE_POINTER_CHILD_ICON_BUTTON_CLASS`, but `cn()` keeps only the icon
-  button's height and width, so the row height never applies. Is the row
-  height meant to win, or should it be dropped from the constant?
+- **`--radius-md` and `--radius-row` may not exist at runtime.** They are
+  declared only in `@theme inline` (`theme.css:121`, `:125`), and the built
+  app CSS (`apps/app/dist`) defines `--radius-sm`, `-lg`, `-xl`, `-2xl` and
+  `-xs` but not these two. Plain plugin CSS reads `var(--radius-md)` 9 times
+  with no fallback (`plugins/storage-retention/src/worktrees/style.css:89`,
+  `:127`, `:217`, `:436`, `:475`, `:539`, `:621`;
+  `standalone-plugins/chat-topics/task-manager.css:86`, `:140`).
+  **Until decided:** in plain CSS write `var(--radius-md, calc(var(--radius) - 2px))`
+  and `var(--radius-row, calc(var(--radius) + 2px))`; the fallback equals the
+  token, as the rule above allows. Tailwind classes (`rounded-md`,
+  `rounded-row`) are fine.
+- **`rounded-2xl` ignores a theme's `--radius`.** It is Tailwind's fixed
+  16 px; `theme.css:120–125` derives every smaller step from `--radius`.
+  **Until decided:** use `rounded-2xl` for cards, dialogs, sheets and the
+  composer as listed above, and do not write a `calc()` of `--radius` in its
+  place.
+- **The 28 px / 36 px pair grows at two breakpoints.**
+  `HEADER_ICON_BUTTON_BOX_CLASS` (`coarse-pointer-sizing.ts:28`) and `Button`
+  `icon` grow on any touch screen (`pointer-coarse:`), while
+  `COARSE_POINTER_COMPACT_ICON_BUTTON_CLASS` (`:35`) and
+  `COARSE_POINTER_ROW_ACTION_SIZE_CLASS` (`:65`) grow only on phones.
+  **Until decided:** use `Button size="icon"` for an icon button, or the
+  constant named for the part (header, compact, row action) with the
+  breakpoint it has; never write a new 28/36 pair. The catalog's former
+  migration list also names `Input` at 40 px on a phone against `Button` at
+  36 px; `menu-metrics.test.ts` guards both ladders, so leave them.
+- **Two separator heights.** `MENU_COMPACT_SEPARATOR_BASE_CLASS`
+  (`menu-styles.ts:40`, used by the sheet form of `dropdown-menu.tsx:533`) is
+  `h-px`; `MENU_SEPARATOR_BASE_CLASS` (`:77`) is `h-(--hairline)`.
+  **Until decided:** let the menu components pick; a hand-built separator uses
+  `MENU_SEPARATOR_BASE_CLASS`.
+- **Owner:** keep or remove the sidebar sticky stack CSS (nothing renders
+  `[data-sidebar-sticky-stack]` or `[data-sidebar-sticky-tier]` since 8 Dec
+  2026) and the `sidebar-row-classes` exports with no caller outside
+  shared-ui since 10 Dec (marked "none" above), with their tests. The module
+  ships in `packages/plugin-registry/r/sidebar-row-classes.json`. **Until
+  decided:** leave them; do not render the stack attributes, and use an
+  unused export only where its name fits the part exactly.
+- **No ring on `SIDEBAR_CONTROL_BUTTON_CLASS`.** It ends in `outline-none`
+  (`sidebar-row-classes.ts:50`), and its one caller, the Clear button at
+  `inline-rename-editor.tsx:151`, adds none. **Until decided:** add
+  `INSET_FOCUS_RING_CLASS` after it wherever you use it, as
+  [Focus](./focus.md#open-questions) says.
+- **`SIDEBAR_FOOTER_ACTION_CLASS` loses its row height.** It joins
+  `COARSE_POINTER_ROW_HEIGHT_CLASS` with
+  `COARSE_POINTER_CHILD_ICON_BUTTON_CLASS`, and `cn()` keeps only the icon
+  button's `h-8 w-8` (36 px on a phone). **Until decided:** treat it as the
+  32 × 32 icon button it renders today (`PluginSidebarFooterItems.tsx`,
+  `SidebarHeaderActions.tsx`) and do not rely on the row height.

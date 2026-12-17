@@ -184,7 +184,7 @@ import {
 | `.sentry-eyebrow` above the title | Drop it, or put it in the description. `DialogHeader` has no eyebrow slot. |
 | `.sentry-dialog-actions` | `DialogFooter` |
 
-Delete `.sentry-dialog` and its phone override at `style.css:751`. Width `max-w-xl` (576 px) is the nearest step to 560 px. The shared dialog is modal and centred; the Sentry box is docked right and not modal. See [Open questions](#open-questions).
+Delete `.sentry-dialog` and its phone override at `style.css:751`. Width `max-w-xl` (576 px) is the nearest step to 560 px. The shared dialog is modal and centred; the Sentry box is docked right and not modal (`modal={false}`, `project-setup.tsx:393`, `view.tsx:443`). Do not move these two until that is answered; see [Open questions](#open-questions).
 
 ### Restyled `DialogContent` → keep layout, drop surface
 
@@ -213,7 +213,7 @@ Delete `.sentry-dialog` and its phone override at `style.css:751`. Width `max-w-
 
 The State Machines `Dialog` (`primitives.tsx:241`) takes `title`, `children`, `footer` and `wide`. Its title is `text-sm` instead of the shared `text-base`, and its widths are 480 px and 720 px.
 
-1. Confirmations (8 callers) move to `ConfirmDeleteDialog`, as in the next section.
+1. Confirmations (8 callers) move to `ConfirmDeleteDialog`, as in the next section. A confirmation that shows a failure inside it has block content: the Replace draft confirmation renders `ErrorAlert` under its sentence ([`Versions.tsx:493`](../../../standalone-plugins/state-machines/src/ui/screens/Versions.tsx)). Use `ConfirmDeleteDialog nativePresentation={false}` with your own `DialogHeader`, body and `DialogFooter`, as in [When the target lacks something](#when-the-target-lacks-something). In that footer use the shared `Button` from `@omnyo/shared-ui/button`: Cancel first with `variant="outline"`, then the `variant="destructive"` confirm, both `disabled` while the action runs. Do not keep the plugin's `Button` from `../primitives.js` here: its variants are `primary`, `secondary`, `ghost` and `destructive` (`primitives.tsx:77`), with no `outline`.
 2. Forms (3 callers: `PublishDialog.tsx:150`, `InstanceLog.tsx:527`, `StartInstanceDialog.tsx:265`) use the shared parts directly. `wide` becomes `className="max-w-3xl"` (768 px); the narrow form keeps the default `max-w-lg` (512 px). Drop the `DialogTitle` class.
 3. When no caller is left, delete the wrapper. Keep `stm-root` on `DialogContent` only if the body needs the plugin's scoped CSS.
 
@@ -278,6 +278,7 @@ Follow the [Rename dialog example](../components/rename-dialog.md#example).
 | `autoFocus` and `onFocus={(event) => event.currentTarget.select()}` | `ref={inputRef}` from `RenameDialog`'s render prop. It selects the name on a fine pointer and leaves the keyboard closed on a coarse one. |
 | `trim()` and a silent return on empty | `useNameValidation({ emptyMessage, maxLength })`; show `validationMessage` with `role="alert"` and `aria-invalid` |
 | `maxLength={200}` on the input | `maxLength: { limit: 200, message: "…" }` in `useNameValidation` |
+| `disabled={pending \|\| nextName.trim().length === 0}` on the submit button (`MachineRenameDialog.tsx:107`) | `disabled={pending}`. Leave the button on for an empty name, or it never submits one and `useNameValidation` never shows `emptyMessage`. Put `disabled={pending}` on the input too, as [`RenameDialogContent.tsx:80`](../../../apps/app/src/components/dialogs/RenameDialogContent.tsx) and `:96` do. |
 | No Cancel | `DialogClose asChild` around an `outline` Cancel before the submit button |
 
 ### When the target lacks something
@@ -313,14 +314,14 @@ Follow the [Rename dialog example](../components/rename-dialog.md#example).
 
 ## Check your work
 
-- Run the tests next to what you changed through the build queue. App: `node scripts/build-queue.mjs --label dialogs -- pnpm --filter @omnyo/app exec vitest run --config vitest.config.ts <file>`. Plugins: `node scripts/build-queue.mjs --label dialogs -- pnpm --filter <package> test`.
+- Run the tests next to what you changed through the build queue. App: `node scripts/build-queue.mjs --label dialogs -- pnpm --filter @omnyo/app exec vitest run --config vitest.config.ts <file>`. Plugins: `node scripts/build-queue.mjs --label dialogs -- pnpm --filter <package> test`, or one file with `node scripts/build-queue.mjs --label dialogs -- pnpm --filter <package> exec vitest run <path inside the package>`.
 
   | Area | Tests |
   | --- | --- |
   | Shared parts | [`confirm-delete-dialog.test.tsx`](../../../apps/app/src/components/ui/confirm-delete-dialog.test.tsx), [`dialog.browser-dimming.test.tsx`](../../../apps/app/src/components/ui/dialog.browser-dimming.test.tsx), [`responsive-overlay.test.tsx`](../../../apps/app/src/components/ui/responsive-overlay.test.tsx), [`RenameDialog.test.tsx`](../../../apps/app/src/components/dialogs/RenameDialog.test.tsx), [`NativePresentation.test.tsx`](../../../apps/app/src/components/dialogs/NativePresentation.test.tsx) |
-  | App sites | [`ThreadArchiveDialog.test.tsx`](../../../apps/app/src/components/dialogs/ThreadArchiveDialog.test.tsx), [`TerminalLinkOpenDialog.test.tsx`](../../../apps/app/src/components/thread/terminal/TerminalLinkOpenDialog.test.tsx), `markdown-mermaid-diagram.render.test.tsx` |
-  | Bundled plugins | `plugins/account-pool/app.test.tsx` (`omnyo-plugin-account-pool`), `plugins/omnyo-account/app.test.tsx`, `plugins/connect/app.test.tsx`, `plugins/team-chat/test/app.test.tsx` |
-  | Standalone plugins | Sentry `tests/project-setup.test.tsx`, `tests/ui.test.tsx`, `tests/responsive-ui.test.tsx` (`pnpm --filter omnyo-plugin-sentry test:ui`); State Machines `tests/ui/panel.test.tsx`, `tests/ui/run-overview.test.tsx`; Canvas `tests/project-drawer.test.tsx`. Skill Discovery has no UI tests; check it by hand. Tidy runs `node --test` and has no UI test for the archive dialog. |
+  | App sites | [`ThreadArchiveDialog.test.tsx`](../../../apps/app/src/components/dialogs/ThreadArchiveDialog.test.tsx), [`TerminalLinkOpenDialog.test.tsx`](../../../apps/app/src/components/thread/terminal/TerminalLinkOpenDialog.test.tsx), `markdown-mermaid-diagram.render.test.tsx`, [`MachinesSettingsSection.test.tsx`](../../../apps/app/src/components/settings/MachinesSettingsSection.test.tsx) (the machine rename dialog; lines 790, 809 and 873 find the field by its label "Machine name", so keep it) |
+  | Bundled plugins | `plugins/account-pool/app.test.tsx` (`omnyo-plugin-account-pool`), `plugins/omnyo-account/app.test.tsx`, `plugins/connect/app.test.tsx`, `plugins/team-chat/test/app.test.tsx`, [`plugins/automations/src/app-optimistic.test.tsx`](../../../plugins/automations/src/app-optimistic.test.tsx) (`omnyo-plugin-automations`; line 236 clicks the dialog's Delete button, so keep `confirmLabel="Delete"`) |
+  | Standalone plugins | Sentry `tests/project-setup.test.tsx`, `tests/ui.test.tsx`, `tests/responsive-ui.test.tsx` (`node scripts/build-queue.mjs --label dialogs -- pnpm --filter omnyo-plugin-sentry test:ui`); State Machines `tests/ui/panel.test.tsx`, `tests/ui/run-overview.test.tsx`, and [`tests/fsm-ui-regression.test.tsx`](../../../standalone-plugins/state-machines/tests/fsm-ui-regression.test.tsx) (lines 791, 834 and 837 click Replace draft in the Versions confirmation, so keep that label); Canvas `tests/project-drawer.test.tsx`. Skill Discovery has no UI tests; check it by hand. Tidy runs `node --test` and has no UI test for the archive dialog. |
 
 - Tests that found a dialog by `.sd-modal-dialog`, `.sentry-dialog` or a hand-made close button must query `getByRole("dialog")` and the `Close` button instead.
 - Catalog: `pnpm --filter @omnyo/app storybook`, then Components → Dialog (`components--dialog--overview`), Confirmation and Rename dialog. A new prop (close placement, docked placement) gets its own story there.
@@ -472,6 +473,6 @@ Callers of the local State Machines `Dialog` wrapper. Confirmations become `Conf
 
 ## Open questions
 
-- [`DESIGN.md`, Components](../../../DESIGN.md#components) says undoable actions take effect at once and record an `ActionHistory` entry. Archiving a thread and Tidy's "Archive N chats?" can be undone ("can be unarchived at any time"), and so can State Machines `DraftEditor.tsx:520` ("You can undo this."). Should these keep a confirmation at all?
-- The Sentry project editor is a non-modal panel docked right so the list stays usable. Should it become a centred modal `Dialog`, or does `DialogContent` need a docked placement?
-- Inline confirm strips (six sites under Leave alone): keep them, or move them to `ConfirmDeleteDialog`?
+- **Owner:** [`DESIGN.md`, Components](../../../DESIGN.md#components) says undoable actions take effect at once and record an `ActionHistory` entry, yet three undoable actions ask first: archiving a thread (`ThreadArchiveDialog.tsx:102`, "unarchived"), Tidy's "Archive N chats?" (`standalone-plugins/tidy/app.tsx:509`, "can be unarchived at any time") and State Machines' "Delete N states and N transitions?" (`DraftEditor.tsx:520`, "You can undo this." at `:548`). Should they keep a confirmation at all? **Until decided:** keep each confirmation and move it onto the shared parts as the recipe says.
+- **Owner:** The Sentry project editor is a non-modal panel docked right (`style.css:613`, `modal={false}`) so the list stays usable. Make it a centred modal `Dialog`, or give `DialogContent` a docked placement? **Until decided:** leave both Sentry Radix dialogs (`project-setup.tsx:391`, `view.tsx:441`) and `.sentry-dialog` as they are.
+- **Owner:** The six inline confirm strips under Leave alone swap a row to "Delete? Cancel / Delete" in place. Keep them, or move them to `ConfirmDeleteDialog`? **Until decided:** keep them as they are.

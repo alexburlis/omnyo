@@ -122,7 +122,7 @@ The thumb has `transition-colors` on the Tailwind default (`--motion-duration-fa
 | `--primary` | `bg-primary` | `oklch(0.27 0.014 268)` | `oklch(0.82 0.008 267)` | Filled range |
 | `--ring` | `outline-ring/80` | `--primary` | `--primary` | Focus outline. The macOS accent replaces it; forced colours use `Highlight`. |
 
-Literals with no token: the thumb's `bg-white` and its shadow. See [Color](../foundations/color.md), [Focus](../foundations/focus.md) and [Touch](../foundations/touch.md).
+Literals with no token: the thumb's `bg-white` and its shadow (`slider.tsx:37`). The Switch thumb repeats both (`switch.tsx:55`), so change them together in one commit. See [Color](../foundations/color.md), [Focus](../foundations/focus.md) and [Touch](../foundations/touch.md).
 
 ## Hand-written versions to replace
 
@@ -168,6 +168,5 @@ In a plugin, import from `@/components/ui/slider`.
 
 ## Open questions
 
-- The range is `bg-primary`, while the Switch's on track and the focus ring follow `--system-accent` and the macOS accent colour. DESIGN.md says checked controls take the accent. Should the slider range follow it too?
-- In forced colours only the thumb gets an outline. Nothing redraws the track or the filled range, which are background fills.
-- The thumb colour and shadow are literals shared with the Switch thumb.
+- The range is `bg-primary` (`slider.tsx:30`), while the Switch and Checkbox fill with `--system-accent` when checked, and DESIGN.md gives checked controls the macOS accent. **Until decided:** leave the range on `bg-primary`; do not tint it yourself.
+- In forced colours only the thumb gets an outline (`theme.css:1904`); the track and range are background fills, which the system removes. **Until decided:** always show the current value in text beside the slider, as the Rules ask, so the value still reads.

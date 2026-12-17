@@ -68,13 +68,13 @@ After `IconTile` lands (see Build first):
 | `rounded-md`, `rounded-lg`, `rounded-xl` | Nothing (`shape="square"`; the radius follows the size) |
 | `rounded-full` | `shape="round"` |
 | `bg-state-hover text-muted-foreground` (or `bg-muted`) | Nothing (`variant="soft"`) |
-| `bg-surface-recessed` | `variant="recessed"` |
+| `bg-surface-recessed` | `variant="recessed"`. Drop a `border-border-hairline` beside it: the six `OnboardingViews.tsx` tiles that have one lose it, to match the three other recessed tiles. |
 | `border border-border bg-surface-raised` (with or without `shadow-control`), `border border-border bg-card` | `variant="raised"` |
 | `bg-success/12 text-success-foreground` | `tone="success"` |
 | `bg-warning/15 text-warning-text` | `tone="warning"` |
 | `bg-surface-destructive text-destructive-text ring-1 …`, `bg-destructive/10 text-destructive-text` | `tone="error"` |
 | `bg-timeline-accent/10 text-timeline-accent` | `tone="accent"` |
-| `<Icon name="X" className="size-4" />` inside | `icon="X"`; drop the glyph size |
+| `<Icon name="X" className="size-4" />` inside | `icon="X"`; drop the glyph size. The size sets it, so the three 28 px square tiles that hold a 16 px glyph go to 14 px, like the four 28 px round ones. |
 | `ProviderIcon`, `PluginIcon` or another mark inside | Pass it as `children`, sized by its own props |
 | `grid`, `flex`, `place-items-center`, `items-center justify-center`, `aria-hidden` | Delete; the tile sets them |
 | `shrink-0`, `mt-0.5`, `mb-2`, `max-sm:hidden` | Keep in `className` (placement only) |
@@ -91,7 +91,9 @@ After `IconTile` lands (see Build first):
 <IconTile icon="Terminal" />
 
 // Before — plugins/automations/workflow-panel.tsx:150 (local IconTile, used at 379, 417, 459)
-// After: delete the local function and import the shared one
+// After: delete the local function and import the shared one.
+// The local one takes `icon: string`; the shared one takes `IconName`, so the
+// type-checker now checks the three names. Fix any it rejects.
 <IconTile icon="Workflow" size="lg" variant="raised" />
 ```
 
@@ -115,7 +117,7 @@ const tone = notification.tone;
 </IconTile>
 ```
 
-Delete the class map (`TONE_BADGE_CLASS`, line 67) once nothing reads it. A spinning `loading` glyph never goes in the tile's `icon`: pass `<Spinner />` as `children` once [Spinners](spinners.md) lands; until then the `loading` row keeps its hand-made tile. The `error` tone changes fill here, from `bg-destructive/10` to `bg-surface-destructive` with a ring (see Open questions).
+Delete the class map (`TONE_BADGE_CLASS`, line 67) once nothing reads it. A spinning `loading` glyph never goes in the tile's `icon`: pass `<Spinner />` as `children` once [Spinners](spinners.md) lands; until then the `loading` row keeps its hand-made tile. The `error` tone changes fill here, from `bg-destructive/10` with no ring (`TONE_BADGE_CLASS`, line 68) to `bg-surface-destructive` with a ring. The spec follows `ProviderCliInstallLogDialog.tsx:78` and the shared `EmptyStateBlock` error disc, which already agree.
 
 ### Brand mark inside
 
@@ -133,11 +135,11 @@ Delete the class map (`TONE_BADGE_CLASS`, line 67) once nothing reads it. A spin
 
 ### Plugin CSS tile
 
-Replace the element with `IconTile` and delete the class and its `svg` rule: `.stm-header-tile` (`DraftOverview.tsx:53`) becomes `<IconTile variant="recessed" icon=…>`; `.stm-cause-glyph` (`CauseSummary.tsx:75`, 34 px, `--stm-tone` at 14%) becomes `size="md" shape="round"` with the matching `tone`; `.stm-triage-glyph` (`TriageDeck.tsx:380`, 24 px) becomes `size="xs" shape="round"` with `tone="success"` or `tone="warning"`, which grows it to 28 px.
+Replace the element with `IconTile` and delete the class and its `svg` rule: `.stm-header-tile` (`DraftOverview.tsx:53`) becomes `<IconTile variant="recessed" icon=…>`; `.stm-cause-glyph` (`CauseSummary.tsx:75`, 34 px, `--stm-tone` at 14%) becomes `size="md" shape="round"` with the matching `tone`; `.stm-triage-glyph` (`TriageDeck.tsx:380`, 24 px) becomes `size="xs" shape="round"` with `tone="success"` or `tone="warning"`, which grows it to 28 px. Both drop their `--stm-tone` mix (14–16%) for the tone's own tint.
 
 ### When `IconTile` is not enough
 
-- A size outside 28–40 px (the 24 px triage glyph, the 24 px tile in Report Bug's dialog title at `report-bug/app.tsx:768`, the 24 px file tiles in Tasks, the 29 px tiles in `SettingsRootList`): use the nearest size, or leave it and add it to Open questions. Do not add sizes per site.
+- A size outside 28–40 px (the 24 px tile in Report Bug's dialog title at `report-bug/app.tsx:768`, the 24 px file tiles in Tasks, the 29 px tiles in `SettingsRootList`): leave it as it is for now (see Open questions). The 24 px triage glyph is the exception and moves as above. Do not add sizes per site.
 - A tile that shows a state change on hover (`group-data-[dragging=true]` in `file-drop-zone.tsx:441`): keep the hover class in `className` on the tile only if it changes colour, not size.
 - A tile that is pressable: it is an icon button.
 
@@ -360,10 +362,5 @@ Plugin CSS tiles. Delete with their `svg` and tone rules.
 
 ## Open questions
 
-- Two error tiles disagree: `ProviderCliInstallLogDialog.tsx:78` and `EmptyStateBlock` use `bg-surface-destructive` with a ring; `NotificationCenter.tsx:68` uses `bg-destructive/10` with no ring. The spec takes the first.
-- `OnboardingViews.tsx` gives all six of its recessed tiles a `border-border-hairline`; the three other recessed tiles have none. The spec leaves the border out.
-- 28 px square tiles hold 16 px glyphs (3 sites) while 28 px round tiles hold 14 px (4 sites). The spec uses 14 px for both.
-- `.stm-cause-glyph` (34 px) and `.stm-triage-glyph` (24 px) sit outside the scale and mix `--stm-tone` at 14–16% rather than the app's tone tints.
-- State Machines' `KindGlyph` tints each step kind with its own colour (`--stm-kind-*` at 14%). Should `IconTile` take a categorical colour, or does `KindGlyph` stay?
-- Automations' local `IconTile` takes `icon: string`, not `IconName`, so names are not type-checked there today.
-- Four tiles sit off the 28–40 px scale: 24 px in Report Bug's dialog title (`bg-primary/12 text-primary`, a primary tint no tone covers) and the two Tasks file tiles (`rounded-sm bg-secondary`), and 29 px with a 17 px glyph in `SettingsRootList.tsx:41` (an 8% ink tint). Do they move to `xs` (28 px), or does the scale need a 24 px step?
+- **Owner:** State Machines' `KindGlyph` (`standalone-plugins/state-machines/src/ui/kind.tsx`) tints each step kind with its own colour (`--stm-kind-*` at 14%, `styles/base.css:72`), and `IconTile` has no categorical colours. Should `IconTile` take one, or does `KindGlyph` stay? **Until decided:** `KindGlyph` stays (Leave alone).
+- Four tiles sit off the 28–40 px scale: 24 px in Report Bug's dialog title (`report-bug/app.tsx:768`, `bg-primary/12 text-primary`, a primary tint no tone covers), the two Tasks file tiles (24 px, `rounded-sm bg-secondary`), and 29 px with a 17 px glyph in `SettingsRootList.tsx:41` (an 8% ink tint). **Until decided:** leave these four as they are; do not add a 24 px step for them.

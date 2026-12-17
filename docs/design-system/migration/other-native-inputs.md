@@ -163,7 +163,7 @@ Keep the upload progress under the zone. A drop on a whole dialog or page (varia
 | Need | Do |
 | --- | --- |
 | Thumbnails of chosen images (Report Bug) | The zone lists names and sizes only. Add a thumbnail row to `FileDropZone` first, in its own commit with its catalog page, then migrate; until then Report Bug keeps its strip. See Open questions. |
-| A small inline "Choose file" link rather than a zone (`NewMachine.tsx:915` inside a `details`) | No compact zone. Use the zone inside the `details`. |
+| A small inline "Choose file" link rather than a zone (`NewMachine.tsx:915` inside a `details`) | No compact zone, and none is needed: `DESIGN.md` names `FileDropZone` for picking one file in a form. Use the zone inside the `details`. |
 | A slider with marks or two thumbs | No. One thumb, no marks. |
 
 ## Leave alone
@@ -280,6 +280,4 @@ A file input outside the chat attachments. Move it to `FileDropZone`.
 
 ## Open questions
 
-- [Option cards](option-cards.md) still says that this page moves and counts the radio inside each tile (its "Neighbouring families" table, the note on its `radio-tiles` rule and its last open question), and elsewhere that the tile moves whole. This page leaves the three tiles to Option cards and does not count them, as that open question offered, so each tile is counted once. Option cards needs the same wording.
-- Report Bug shows thumbnails of chosen screenshots. `FileDropZone` lists names and sizes only. Should the zone take a row renderer, or does Report Bug keep its strip beside a zone?
-- Is a drop zone right for the small "Or import a state machine JSON file" inside a `details` (`NewMachine.tsx:915`), or should a compact chooser exist?
+- Report Bug shows thumbnails of the chosen screenshots (`report-bug/app.tsx:812`), and `FileDropZone` lists names and sizes only. Should the zone take a row renderer, or should Report Bug keep its strip beside a zone? **Until decided:** leave Report Bug's input and strip as they are.

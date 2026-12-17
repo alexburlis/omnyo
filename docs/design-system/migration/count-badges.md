@@ -111,7 +111,7 @@ The colour of the old mark does not decide the tone. Blue (`bg-primary`) for a w
 ```
 
 - Add only placement classes (`ml-1.5`, `ml-auto`) to `SECTION_COUNT_CLASS`. Do not override its fill, size or text.
-- A count with a word ("3 threads", "12 plugins") drops the word into `sr-only` when the heading already names the thing: `<span className={SECTION_COUNT_CLASS}><span aria-hidden="true">{n}</span><span className="sr-only">{n} threads</span></span>`. `SectionHeader` does this for you with `countLabel`; the inner `SectionCount` is not exported.
+- A count with a word ("3 threads", "12 plugins") drops the word into `sr-only` when the heading already names the thing: `<span className={SECTION_COUNT_CLASS}><span aria-hidden="true">{n}</span><span className="sr-only">{n} threads</span></span>`. `SectionHeader` does this for you with `countLabel`. The inner `SectionCount` (`section-header.tsx:17`) is internal by design: the [Section header page](../components/section-header.md) says to use `count` and `countLabel`, or `SECTION_COUNT_CLASS` on your own `span` as above.
 - A count beside a section title becomes `SectionHeader` or `CollapsibleSectionHeader` with `count` and `countLabel`, if [Section headers](section-headers.md) moves that heading in the same change.
 - `PromptStackMoreCount` ([`prompt-stack-header.tsx:51`](../../../apps/app/src/components/promptbox/banner/prompt-stack-header.tsx)) says `+N more` in a 20 px pill. `PromptStackCountSlot` says `+N` in 16 px. Move it only if the word can go; see [Open questions](#open-questions).
 
@@ -181,7 +181,7 @@ Render `SECTION_COUNT_CLASS` or `NavBadgeMark` and delete the class with its mod
 ### When the target lacks something
 
 - `SECTION_COUNT_CLASS` has no tone. A count that must turn red when an item failed is a `NavBadgeMark` with `failed`, not `SECTION_COUNT_CLASS` with a tint override.
-- `NavBadgeMark` has three tones and no Running or Done tone. A green "running" dot (`composer-terminal.tsx:384`) waits on the answer in [Open questions](#open-questions); do not add a green tone in the call site.
+- `NavBadgeMark` has three tones and no Running or Done tone. Running is a status, not news: [`DESIGN.md`, Status marks](../../../DESIGN.md) gives it `StatusDot tone="active"` and forbids a hand-drawn dot for it. The green "running" dot (`composer-terminal.tsx:384`) waits on the answer in [Open questions](#open-questions); do not add a green tone in the call site.
 - `NavBadgeMark` has no size other than 7 px and 15 px. Add a size to `nav-strip.tsx`, its catalog page and [Navigation strip](../components/navigation-strip.md) first if a site needs one.
 
 ## Leave alone
@@ -369,10 +369,9 @@ Plugin CSS count pills with their own fill and radius. Plain text counts are nam
 
 ## Open questions
 
-- Team Chat paints unread and mention counts solid red ([`ChatSidebar.tsx:870`, `:974`, `:979`, `:1110`, `:1298`](../../../plugins/team-chat/app/ChatSidebar.tsx), [`ThreadsView.tsx:151`](../../../plugins/team-chat/app/ThreadsView.tsx)). `NavBadgeTone` says attention and failed "are work for the person" and that red means an item failed. The recipe moves unread to `attention`; confirm, or say whether unread is `neutral` news.
-- [`CommandPaletteBody.tsx:509`](../../../apps/app/src/components/commands/CommandPaletteBody.tsx) draws a plugin's `badgeCount` as a 16 px red count with "99+". Which tone does a plugin palette count take?
-- `composer-terminal.tsx:384` marks a running terminal with a green corner dot. `NavBadgeMark` has no running tone. Is it `neutral` news, or a [Status mark](status-marks.md) `active` beside the glyph?
-- [`HomeOrientation.tsx:298`](../../../apps/app/src/views/home-orientation/HomeOrientation.tsx) adds `bg-destructive/10 text-destructive-text` to `SECTION_COUNT_CLASS` for an error group. Should `SECTION_COUNT_CLASS` get a failed form, or should those counts be `NavBadgeMark`?
-- `PromptStackMoreCount` (`+N more`, 20 px) and `PromptStackCountSlot` (`+N`, 16 px) differ. May the composer header drop the word "more"?
-- `SectionCount`, which hides the number and reads `countLabel`, is private to `section-header.tsx`. A count outside a section header has to repeat its markup. Export it?
-- Several plugin lists show plain text counts (`.ct-count`, `.cg-section-count` and the others under Leave alone). Should a count beside a heading always be the `SECTION_COUNT_CLASS` pill?
+- **Owner:** Team Chat paints unread and mention counts solid red ([`ChatSidebar.tsx:870`, `:974`, `:979`, `:1110`, `:1298`](../../../plugins/team-chat/app/ChatSidebar.tsx), [`ThreadsView.tsx:151`](../../../plugins/team-chat/app/ThreadsView.tsx)). `NavBadgeTone` says "`neutral` is news; `attention` and `failed` are work for the person" (`nav-strip.tsx:33`). Mentions ask for the person; are unread messages work (`attention`) or news (`neutral`)? **Until decided:** give both unread and mention counts `tone: "attention"`, as the recipe does.
+- [`CommandPaletteBody.tsx:509`](../../../apps/app/src/components/commands/CommandPaletteBody.tsx) draws a plugin's `badgeCount` as a 16 px red count, and the SDK gives `badgeCount` no meaning or tone (`packages/plugin-sdk/src/app-contract.ts:2611`). The only plugin that sets it is Team Chat, for unread messages (`plugins/team-chat/app.tsx:1810`). **Until decided:** draw it with `NavBadgeMark` in the tone Team Chat's unread counts take (`attention` today).
+- `composer-terminal.tsx:384` marks a running terminal with a hand-drawn green corner dot. `DESIGN.md` gives running the `StatusDot` `active` arc, but `StatusDot` is 12 px (`status-dot.tsx:79`) and does not fit the corner of the 16 px glyph, and `NavBadgeMark` has no running tone. **Until decided:** leave the dot as it is.
+- [`HomeOrientation.tsx:298`](../../../apps/app/src/views/home-orientation/HomeOrientation.tsx) tints `SECTION_COUNT_CLASS` with `bg-destructive/10 text-destructive-text` for an error group and `bg-surface-attention` for an attention group, overriding its fill. **Until decided:** leave HomeOrientation as it is (Leave alone); for any other count that must show failure, use `NavBadgeMark` with `failed`, as the recipe says.
+- **Owner:** `PromptStackMoreCount` says `+N more` in a 20 px pill ([`prompt-stack-header.tsx:51`](../../../apps/app/src/components/promptbox/banner/prompt-stack-header.tsx)); `PromptStackCountSlot` says `+N` in 16 px. May the composer header drop the word "more"? **Until decided:** leave `PromptStackMoreCount` as it is.
+- **Owner:** Several plugin lists show plain text counts with no fill (`.ct-count`, `.cg-section-count` and the others under Leave alone). Should a count beside a heading always be the `SECTION_COUNT_CLASS` pill? **Until decided:** leave them as text.

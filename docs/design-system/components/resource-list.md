@@ -7,7 +7,7 @@ Browse, search and filter a collection on a full page.
 | Family | Rows and lists |
 | Modules | `resource-list`, `resource-pagination` |
 | App import | `import { ResourceToolbar, ResourceListPanel, ResourceRow, ResourceListState } from "@omnyo/shared-ui/resource-list";` and `import { ResourcePagination, useResourcePagination } from "@omnyo/shared-ui/resource-pagination";` |
-| Plugin import | `import { ResourceToolbar, ResourceListPanel, ResourceRow, ResourceListState } from "@/components/ui/resource-list";` and `import { ResourcePagination, useResourcePagination } from "@/components/ui/resource-pagination";` Standalone plugins install [`resource-list.json`](../../../packages/plugin-registry/r/resource-list.json) (pulls in `resource-atoms`, `resource-collection`, `resource-detail-controls`, `resource-detail-sections`, `resource-detail-shell`, `resource-route-label`, `resource-row`, `resource-toolbar`) and [`resource-pagination.json`](../../../packages/plugin-registry/r/resource-pagination.json) |
+| Plugin import | `import { ResourceToolbar, ResourceListPanel, ResourceRow, ResourceListState } from "@/components/ui/resource-list";` and `import { ResourcePagination, useResourcePagination } from "@/components/ui/resource-pagination";` Standalone plugins in this repository import `@omnyo/shared-ui/resource-list` and `@omnyo/shared-ui/resource-pagination` like the app. A plugin built outside this repository installs [`resource-list.json`](../../../packages/plugin-registry/r/resource-list.json) (pulls in `resource-atoms`, `resource-collection`, `resource-detail-controls`, `resource-detail-sections`, `resource-detail-shell`, `resource-route-label`, `resource-row`, `resource-toolbar`) and [`resource-pagination.json`](../../../packages/plugin-registry/r/resource-pagination.json) |
 | Source | [`resource-list.tsx`](../../../packages/shared-ui/src/components/ui/resource-list.tsx) re-exports [`resource/atoms.tsx`](../../../packages/shared-ui/src/components/ui/resource/atoms.tsx), [`resource/toolbar.tsx`](../../../packages/shared-ui/src/components/ui/resource/toolbar.tsx), [`resource/row.tsx`](../../../packages/shared-ui/src/components/ui/resource/row.tsx), [`resource/detail-shell.tsx`](../../../packages/shared-ui/src/components/ui/resource/detail-shell.tsx), [`resource/detail-sections.tsx`](../../../packages/shared-ui/src/components/ui/resource/detail-sections.tsx), [`resource/detail-controls.tsx`](../../../packages/shared-ui/src/components/ui/resource/detail-controls.tsx), [`resource/collection.tsx`](../../../packages/shared-ui/src/components/ui/resource/collection.tsx) and [`resource-route-label.ts`](../../../packages/shared-ui/src/components/ui/resource-route-label.ts); [`resource-pagination.tsx`](../../../packages/shared-ui/src/components/ui/resource-pagination.tsx) |
 | Catalog | Components → Resource list (`components--resource-list--overview`), example [`resource-list.tsx`](../../../apps/app/.ladle/catalog/examples/resource-list.tsx), page [`resource-list.stories.tsx`](../../../apps/app/src/components/ui/resource-list.stories.tsx) |
 | Tests | [`resource-row.test.tsx`](../../../apps/app/src/components/ui/resource-row.test.tsx) (title opens; a menu item does not), [`resource-pagination.test.tsx`](../../../apps/app/src/components/ui/resource-pagination.test.tsx) (page rescaling, reset, clamping, infinite items, viewport measuring), [`detail-page-recipes.test.tsx`](../../../apps/app/src/components/tools/detail-page-recipes.test.tsx) (`ResourceDetailPage` header layout). Guards: [`catalog-manifest.test.ts`](../../../apps/app/src/components/ui/catalog-manifest.test.ts), [`design-tokens.test.ts`](../../../apps/app/src/components/ui/design-tokens.test.ts) |
@@ -88,13 +88,15 @@ A kit for one kind of page: a list of things (automations, plugins, machines, sk
 | `ResourceInstallControl` | `resource/detail-controls` | component | Install button with a pending state. No caller today. |
 | `ResourceInstalledControl` | `resource/detail-controls` | component | "Installed" chip. No caller today. |
 
-Not re-exported, so not public: `ResourceFilterGroup`, `ResourceCreateTemplate` (types, toolbar), `ResourceSectionTitle`, `ResourceDetailList`, `ResourceDetailSurface`, `ResourcePromptContextItem` (detail-shell), `ResourceDetailSection`, `ResourceDetailSectionKind`, `ResourceDetailSectionProps` (detail-sections), `ResourceCollectionMode` (collection), `RESOURCE_ROUTE_LABEL_EVENT` (route label; the app shell imports it from `resource-route-label`).
+Not re-exported, so not public: `ResourceFilterGroup`, `ResourceCreateTemplate` (types, toolbar), `ResourceSectionTitle`, `ResourceDetailList`, `ResourceDetailSurface`, `ResourcePromptContextItem` (detail-shell), `ResourceDetailSection`, `ResourceDetailSectionKind`, `ResourceDetailSectionProps` (detail-sections), `ResourceCollectionMode` (collection), `RESOURCE_ROUTE_LABEL_EVENT` (route label; the app shell imports it from `resource-route-label`). To name the two toolbar types, index a public one: `ResourceCreateTemplateGroup["templates"][number]` and `ComponentProps<typeof ResourceFilterMenu>["groups"][number]`.
+
+`ResourceCardStat`, `ResourceDetailOverviewSection`, `ResourceInstallControl`, `ResourceInstalledControl` and `ResourceShelfSeeAllAction` are public but have no product caller; only a story uses `ResourceInstallControl` (`apps/app/src/components/tools/PluginsAndSkillsDetailStates.stories.tsx:931`). Use them where they fit.
 
 ### `resource-pagination`
 
 | Export | Kind | Purpose |
 | --- | --- | --- |
-| `RESOURCE_LIST_PAGE_SIZE` | constant | `10` |
+| `RESOURCE_LIST_PAGE_SIZE` | constant | `10`. The default page size of the hooks below (`resource-pagination.tsx:89`, `:191`, `:251`), so you need not pass it. |
 | `RESOURCE_GRID_PAGE_SIZE` | constant | `12` |
 | `useResourcePagination` | hook | Slices an array into pages and keeps the page across size changes. |
 | `useResourceViewportPageSize` | hook | Measures how many rows fit in a viewport. |
@@ -488,7 +490,7 @@ Family: [`list-rows`](../migration/list-rows.md). Recognise them by a bordered c
 | `apps/app/src/components/plugin/management/PluginBrowseControls.tsx:550` | A hand-built multi-select category `listbox` with its own arrow-key handler | `ResourceMultiSelectMenuItems` or `ResourceFilterMenu` |
 | `plugins/automations/overview-view.tsx` (`AutomationProblemRow` `state`) | Tinted status pill | `StatusBadge`, family `label-chips` |
 
-The toolbar's own search field is an `Input` with an absolutely placed glyph (`resource/toolbar.tsx`), which DESIGN.md forbids; it belongs to the [`search-fields`](../migration/search-fields.md) family (`migrations.md` lists "the shared resource toolbar").
+The toolbar's own search field is an `Input` with an absolutely placed glyph (`resource/toolbar.tsx`), which DESIGN.md forbids; it belongs to the [`search-fields`](../migration/search-fields.md) family, which moves it to `SearchField` inside shared code. Callers of `ResourceToolbar` change nothing.
 
 ## Example
 
@@ -550,12 +552,8 @@ export function PluginList() {
 
 ## Open questions
 
-- `ResourceStatus` draws hand-coloured 6 px dots (`bg-success`, `bg-warning`, `bg-destructive`). DESIGN.md says "Never draw a coloured circle by hand" for these meanings and to use `StatusDot`. It has one caller.
-- The toolbar search is an `Input` with a glyph placed over it, which DESIGN.md forbids ("Never an `Input` with an icon placed over it"). Should it use `SearchField`?
-- `ResourceOverflowMenu` and `ResourceActionButton` resize `Button size="icon"` with `className` (`size-7`, `size-6`), and `ResourceTemplateBrowseCard` resizes its action again (`size-7`). DESIGN.md asks for `icon-xs` or `icon-sm`.
-- `ResourceCollectionPage`'s mode tabs are hand-built buttons with `bg-accent`, no focus-ring class and automatic activation, while [Segmented control](segmented-control.md) and [Tabs](tabs.md) exist.
-- `ResourceInstalledControl` writes a raw colour, `text-[color:color-mix(in_oklab,var(--success)_72%,var(--ink))]`, where `text-success-foreground` exists.
-- `ResourceCreateButton`'s `compactWhenNarrow` only tightens padding and adds a tooltip; the label stays visible.
-- `ResourceCardStat`, `ResourceDetailOverviewSection`, `ResourceInstallControl`, `ResourceInstalledControl`, `ResourceShelfSeeAllAction` and `RESOURCE_LIST_PAGE_SIZE` have no product caller. Only `ResourceInstallControl` appears outside `shared-ui`, in `apps/app/src/components/tools/PluginsAndSkillsDetailStates.stories.tsx`.
-- `ResourceInstalledControl`, its `count` and `ResourceCardStat` put `aria-label` on a plain `span` with no role, which screen readers do not reliably announce. The visible text is read instead.
-- `ResourceFilterGroup` and `ResourceCreateTemplate` are prop types of exported components but are not exported from `resource-list`, so callers cannot name them.
+- `ResourceStatus` draws a hand-coloured 6 px dot (`resource/atoms.tsx:16-25`), where DESIGN.md says to use `StatusDot`. **Until decided:** leave its one caller (`apps/app/src/components/tools/PluginCapabilities.tsx:739`); a new status word on a resource page uses `StatusDot` beside the text.
+- `ResourceOverflowMenu`, `ResourceActionButton` and `ResourceTemplateBrowseCard` resize `Button size="icon"` to `size-7` or `size-6` (`resource/row.tsx:130`, `:212`, `resource/collection.tsx:466`), not `icon-xs` or `icon-sm`. **Until decided:** leave them, as the [`icon-buttons`](../migration/icon-buttons.md) playbook does, and pass no size class to these components.
+- `ResourceCollectionPage`'s mode tabs are hand-built buttons with `bg-accent` and no `FOCUS_RING_CLASS` (`resource/collection.tsx:76-90`), not [Tabs](tabs.md) or [Segmented control](segmented-control.md). **Until decided:** pass `modes` and do not wrap the collection in `Tabs` or `SegmentedControl` of your own.
+- `ResourceInstalledControl` writes a raw colour, `text-[color:color-mix(in_oklab,var(--success)_72%,var(--ink))]` (`resource/detail-controls.tsx:101`), where `text-success-foreground` exists. **Until decided:** leave it; it has no product caller, and it takes no `className` to override.
+- `ResourceInstalledControl`, its `count` and `ResourceCardStat` put `aria-label` on a plain `span` with no role (`resource/detail-controls.tsx:100`, `:108`, `resource/atoms.tsx:95`), so screen readers read the visible text instead. **Until decided:** make the visible text say enough on its own, and treat `accessibleLabel` on these three as unread.

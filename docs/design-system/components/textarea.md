@@ -7,7 +7,7 @@ Take several lines of text.
 | Family | Fields |
 | Modules | `textarea` |
 | App import | `import { Textarea } from "@omnyo/shared-ui/textarea";` (name it with `Label` from `@omnyo/shared-ui/label`, see [Text field](text-field.md)) |
-| Plugin import | `import { Textarea } from "@/components/ui/textarea";` Standalone plugins install [`textarea.json`](../../../packages/plugin-registry/r/textarea.json) (pulls in `coarse-pointer-sizing`, `focus-ring`, `motion`, `utils`) |
+| Plugin import | `import { Textarea } from "@/components/ui/textarea";` Standalone plugins in this repository import `@omnyo/shared-ui/textarea` like the app. A plugin built outside this repository installs [`textarea.json`](../../../packages/plugin-registry/r/textarea.json) (pulls in `coarse-pointer-sizing`, `focus-ring`, `motion`, `utils`) |
 | Source | [`textarea.tsx`](../../../packages/shared-ui/src/components/ui/textarea.tsx) |
 | Catalog | Components → Textarea (`components--textarea--overview`; the manifest title is "Text area"), example [`textarea.tsx`](../../../apps/app/.ladle/catalog/examples/textarea.tsx), page [`textarea.stories.tsx`](../../../apps/app/src/components/ui/textarea.stories.tsx) |
 | Tests | No render test. [`coarse-pointer-font-size.test.ts`](../../../apps/app/src/components/ui/coarse-pointer-font-size.test.ts) pins 16 px field text on touch. Guards: [`catalog-manifest.test.ts`](../../../apps/app/src/components/ui/catalog-manifest.test.ts), [`design-tokens.test.ts`](../../../apps/app/src/components/ui/design-tokens.test.ts) |
@@ -60,6 +60,8 @@ One look.
 | Padding | 12 px sides, 8 px top and bottom | same |
 | Text | 13 px (`text-sm`) | 16 px (`pointer-coarse:text-base`) |
 | Radius | 6 px (`rounded-md`) | same |
+
+The catalog page's Sizes note says the text is 14 px with a mouse (`apps/app/src/components/ui/textarea.stories.tsx:98`). The field is `text-sm`, which is 13 px at the default text size (`theme.css`), so go by 13 px.
 
 Full width, 1 px `border-input`, transparent background, placeholder in `text-muted-foreground`. Tailwind's base styles set `resize: vertical`, so people can drag it taller but not wider. Long text wraps, even a link with no spaces, and the box scrolls when the text is taller than it.
 
@@ -166,7 +168,5 @@ export function CommitMessage() {
 
 ## Open questions
 
-- The catalog page says the text is 14 px with a mouse; `text-sm` is 13 px in `theme.css`.
-- The manifest titles the page "Text area" while the story file titles it "Textarea", so the catalog sidebar reads Textarea.
-- Many call sites set `text-xs` (12 px) for mono or dense text (comments, environment import, automation scripts). Is a small text size for fields wanted, or should these return to 13 px?
-- `Input` has 8 px side padding with a mouse and 12 px on touch; `Textarea` has 12 px on both. With a mouse, the text in a Text field and a Text area stacked in one form does not line up.
+- Many call sites set `text-xs` (12 px) for mono or dense text (the Restyled Textareas above), and there is no small text size. **Until decided:** new code and moved raw text areas use 13 px with no `text-xs`, as the [`textareas`](../migration/textareas.md) playbook says; leave existing restyled `Textarea`s as they are.
+- `Input` has 8 px side padding with a mouse and 12 px on touch, while `Textarea` has 12 px on both (`textarea.tsx:19`), so with a mouse the text of a Text field and a Text area stacked in one form does not line up. **Until decided:** leave both, and do not change either padding with `className`.

@@ -2,6 +2,8 @@
 
 Raw `<textarea>` elements move onto the shared multi-line field. Target: [Text area](../components/textarea.md).
 
+Text areas are their own family, this page. The Text area page names [Text fields](text-fields.md) as its family, but the text-fields rules match only `<input` and `type="…"` lines, so they never count a `<textarea>`.
+
 `Textarea` has the field border, a 60 px minimum height, 12 px side padding, 16 px text on touch, the field focus outline, `aria-invalid` and `readOnly` built in. Every raw text area below draws some of that again.
 
 ## Spot it
@@ -121,7 +123,7 @@ import { Textarea } from "@omnyo/shared-ui/textarea";
 
 ### A prompt for an agent
 
-Several text areas send their text to an agent: the private question in `plugins/side-chat/app.tsx:366` and `plugins/automations/src/private-selection.tsx:202`, the bot question in `plugins/automations/bot-home.tsx:396` and `plugins/team-chat/app/BotPanel.tsx:1029`, the loop prompt in `standalone-plugins/glance/components/loop.tsx:287`, and the change note in `standalone-plugins/self-improvement/app.tsx:521`. Move them to `Textarea` like any other. Dictation is a separate choice: the host's `experimental_VoiceInputTextarea` (from `@omnyo/plugin-sdk/app`, as `plugins/team-chat/app/MessageComposer.tsx` uses it) is unstyled and adds room for its microphone controls, so it fits a composer frame, not a form field. See Open questions.
+Several text areas send their text to an agent: the private question in `plugins/side-chat/app.tsx:366` and `plugins/automations/src/private-selection.tsx:202`, the bot question in `plugins/automations/bot-home.tsx:396` and `plugins/team-chat/app/BotPanel.tsx:1029`, the loop prompt in `standalone-plugins/glance/components/loop.tsx:287`, and the change note in `standalone-plugins/self-improvement/app.tsx:521`. Move them to `Textarea` like any other. Dictation is a separate choice: the host's `experimental_VoiceInputTextarea` (from `@omnyo/plugin-sdk/app`, as `plugins/team-chat/app/MessageComposer.tsx` uses it) is unstyled and adds room for its microphone controls, so it fits a composer frame, not a form field. See [Open questions](#open-questions).
 
 ### When `Textarea` lacks what a site needs
 
@@ -216,5 +218,4 @@ Every raw `<textarea>` outside the composer, the Team Chat message editor and th
 
 ## Open questions
 
-- Should text boxes that send a prompt to an agent (side chat, bot questions, the Glance loop prompt, self-improvement notes) take dictation through `experimental_VoiceInputTextarea`? It is unstyled and made for a composer frame, so a form field that wants it would need a styled wrapper that does not exist yet.
-- The [Text area](../components/textarea.md) page names this family `text-fields`; the family list keeps text areas in their own family, this page.
+- Text boxes that send a prompt to an agent (side chat, bot questions, the Glance loop prompt, self-improvement notes) could take dictation through `experimental_VoiceInputTextarea`, but it is unstyled and made for a composer frame, and the styled wrapper a form field would need does not exist. **Until decided:** move them to plain `Textarea`, with no dictation.

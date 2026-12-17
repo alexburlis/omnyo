@@ -264,7 +264,7 @@ Do not keep a local copy. Add it to `packages/shared-ui/src/components/ui/button
 | Box | No height and no padding: `h-auto p-0`. `gap-1` (4 px) between an icon and text. `rounded-sm` (4 px) for the focus ring. `text-left`, `align-baseline`, `whitespace-normal` so a long label wraps with the text. |
 | Type | Inherits font size, weight and line height from the text around it, overriding the base `text-sm`, `font-normal` and `pointer-coarse:font-medium` (for example `text-[length:inherit] leading-[inherit]` and a weight that inherits). `Button` merges with `cn`; check in the catalog that a link inside `text-xs font-semibold` renders at 12 px semibold. |
 | Hit area | `relative after:absolute after:inset-x-0 after:-inset-y-1 after:content-[''] pointer-coarse:after:-inset-y-2`: 28 px with a mouse and 36 px on touch around a 20 px line, without moving the text. Same technique as `Checkbox` (`after:-inset-1 pointer-coarse:after:-inset-3.5`). |
-| Touch | No `pointer-coarse:` height. |
+| Touch | No `pointer-coarse:` height. The 36 px hit area meets the touch rule: a control smaller than its target draws an `::after` hit area so the layout does not grow ([Touch targets](../foundations/touch.md#touch-targets)). |
 | Icons | Button's `[&_[data-icon-root]]:size-4` stays. |
 | With other variants | Meant for `link` and `link-muted`. Not shown in the catalog with filled variants. |
 
@@ -420,7 +420,6 @@ The plugin CSS behind those classes, and Workdesk's footer list rule. Delete wit
 
 ## Open questions
 
-- Should an inline link be underlined at rest? Of the first 39 sites, 19 underline at rest, 16 only on hover and 4 never (`OnboardingViews` Select all and Select none, `.stm-text-button`). 11 of the 16 muted actions added later (Show less, Clear, Got it, Open chat) never underline either. With the default palette's `--primary` close to the ink, a hover-only link in foreground text cannot be seen at rest. This page keeps each site's current behaviour with `className="underline"` (Button's rules do not list text decoration among what `className` must not change). A compound variant (`link` and `link-muted` at `inline` always underlined) would make it a rule instead.
-- `size="inline"` has no coarse height, only a 36 px hit area. Is that enough under the touch rule "every target is at least 36 px on touch", or should inline links be excluded from it by name?
-- Titles that open their item turn from `text-foreground` to `text-primary`, which is a hue in non-default palettes. Should titles keep the foreground colour (a third variant), or is the primary colour wanted?
-- Should a standalone link action on its own line wrap (`whitespace-normal`, the Automations and Memory pattern) or truncate (Button's rule)? This page leaves those to [control-heights](control-heights.md).
+- Inline links disagree on underlining at rest: of the first 39 sites, 19 underline at rest, 16 only on hover and 4 never, and Button's `link` variant underlines only on hover (`button.tsx:20`). **Until decided:** keep each site's current look: add `className="underline"` where the old site underlined at rest, as the recipe says.
+- **Owner:** A title that opens its item turns from `text-foreground` to `text-primary`, which is a hue in non-default palettes. Keep the primary colour, or add a third variant for titles? **Until decided:** move titles to `variant="link" size="inline"` as the recipe says; in the default palette the colour barely changes.
+- A link action on its own line wraps today (`whitespace-normal`, `plugins/memory/bot-remember.tsx:27`, `plugins/automations/bot-home.tsx:21`), but Button's rules ask a long label to truncate. **Until decided:** leave those Buttons as they are, as Leave alone says.

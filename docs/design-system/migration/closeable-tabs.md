@@ -2,7 +2,7 @@
 
 The app's two closeable tabs, `TabPill` and the tab drawn inside `PaneTabStrip`, become one shared tab in `@omnyo/shared-ui/tab-pill`. Target: Build first, see [Build first](#build-first).
 
-[App parts](../app-parts.md#closeable-tabs) compares the two and sets the status: "move to `@omnyo/shared-ui/tab-pill` once the close side is decided, give it a `role="tab"` mode for strips with a tablist, and have `PaneTabStrip` draw its tabs with it." The catalog's [`migrations.md`](../../../apps/app/.ladle/catalog/migrations.md) says the same: "`PaneTabStrip` and `TabPill` put the close button on opposite sides." No plugin builds a closeable tab.
+[App parts](../app-parts.md#closeable-tabs) compares the two and sets the status: "move to `@omnyo/shared-ui/tab-pill` once the close side is decided, give it a `role="tab"` mode for strips with a tablist, and have `PaneTabStrip` draw its tabs with it." `PaneTabStrip` and `TabPill` put the close button on opposite sides. No plugin builds a closeable tab.
 
 Neighbouring families:
 
@@ -72,7 +72,7 @@ Callers:
     )}>
 ```
 
-`bg-state-selected` is not defined anywhere: `theme.css` declares only `--color-state-hover` and `--color-state-active`. The selected pane tab draws no fill today.
+`bg-state-selected` (`PaneTabStrip.tsx:541`, `:542`) is not defined anywhere: `theme.css` declares only `--color-state-hover` and `--color-state-active`. The selected pane tab draws no fill today. The class name shows a fill was meant, so the shared tab gives it `--state-active`, as `TabPill` has.
 
 ### The two side by side
 
@@ -100,7 +100,7 @@ There is nothing to migrate until the shared tab exists. Then:
 | Where the code is | Import |
 | --- | --- |
 | `apps/app` | `import { TabPill, TabPillList } from "@omnyo/shared-ui/tab-pill";` |
-| `plugins/*`, `standalone-plugins/*`, plugins outside this repository | Not published to plugins; no plugin builds a closeable tab. Add `"tab-pill"` to `uiItems` in `packages/plugin-registry/registry.json` when one needs it. |
+| `plugins/*`, `standalone-plugins/*`, plugins outside this repository | Not published to plugins: no plugin builds a closeable tab, so there is nothing to publish. Add `"tab-pill"` to `uiItems` in `packages/plugin-registry/registry.json` in the same change as the first plugin that needs it. |
 
 1. Land the shared module (see [Build first](#build-first)) and move `tab-pill.test.tsx` with it.
 2. Point the four importers at `@omnyo/shared-ui/tab-pill` and delete `apps/app/src/components/ui/tab-pill.tsx`.
@@ -277,9 +277,7 @@ A caller restyling TabPill from outside. Delete once the shared tab draws it.
 
 ## Open questions
 
-- Which side does the close button go on? `TabPill` puts it before the label, over the leading visual; `PaneTabStrip` after the label. [App parts](../app-parts.md#closeable-tabs) asks the same. The shared tab needs one answer before it is built.
-- Which radius? `TabPill` is 6 px, the pane tab 8 px. The `DESIGN.md` radii line names "the docked working tab 12 px" and "segmented tracks 8 px" but not these tabs.
-- `bg-state-selected` on the pane tab is not a defined token, so the selected pane tab has no fill, while [App parts](../app-parts.md#closeable-tabs) lists it as the selected style. Was a fill intended? The spec uses `--state-active`, like `TabPill`.
-- Should the secondary panel's tabs and the phone pager become a `TabPillList` (tabs with arrow keys) like the pane strip, or stay pressed buttons? They switch what the panel shows, which is what tabs do.
-- `PaletteModeChip` uses `TabPill` as a removable chip that is always pressed and selects nothing. Give it its own chip (no shared removable chip exists), or keep it on `TabPill` outside a list?
-- Should the shared tab be published to plugins? No plugin builds one today.
+- **Owner:** Which side does the close button go on? `TabPill` puts it before the label, over the leading visual (`tab-pill.tsx:209`); the pane tab puts it after (`PaneTabStrip.tsx:575`). [App parts](../app-parts.md#closeable-tabs) asks the same. **Until decided:** do not build the shared tab; leave `TabPill` and the pane tab as they are.
+- **Owner:** Which radius? `TabPill` is 6 px (`rounded-md`), the pane tab 8 px (`rounded-lg`, `PaneTabStrip.tsx:538`). The `DESIGN.md` radii line names "segmented tracks 8 px" and "buttons, inputs, and inline controls 6 px" but not these tabs. **Until decided:** as above, nothing moves; each tab keeps its radius.
+- The secondary panel's tabs and the phone pager switch what the panel shows, which is what tabs do, yet they are `<button aria-pressed>` (`SecondaryPanelTabStrip.tsx:1110`, `MobilePanelTabPager.tsx:188`) while the pane strip is a `role="tablist"`. **Until decided:** when the shared tab lands, keep them on `TabPill` outside a `TabPillList`, so they stay pressed buttons and their tests (`MobilePanelTabPager.test.tsx:97`) still pass.
+- `PaletteModeChip` (`apps/app/src/components/commands/PaletteModeChip.tsx:29`) uses `TabPill` as a removable chip that is always pressed and selects nothing; no shared removable chip exists. **Until decided:** keep it on `TabPill` outside a `TabPillList`, as the recipe says.

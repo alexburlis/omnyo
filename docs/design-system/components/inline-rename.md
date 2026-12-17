@@ -151,7 +151,7 @@ On any coarse pointer the theme sets every text input to at least 16 px (`font-s
 
 - Return and Esc are ignored while an input method is composing text.
 - The editor stops key, click, double-click, pointer, context-menu and drag events from reaching the row around it, so row shortcuts and row clicks do not fire while typing.
-- Focus goes back to the element with `data-sidebar-rename-anchor` inside the closest `data-sidebar-rename-row`, else to the element that had focus when the editor opened. Keep the opener mounted (hide it with `invisible`, as the example does) so it can take focus back.
+- Focus goes back to the element with `data-sidebar-rename-anchor` inside the closest `data-sidebar-rename-row`, else to the element that had focus when the editor opened. No component sets either attribute today (the theme and `sidebar-row-classes.ts:78` only style them), so in practice focus always goes back to the opener. Keep the opener mounted (hide it with `invisible`, as the example does) so it can take focus back.
 - The field is a text box named by `label`. It has `autoCapitalize="sentences"`, `autoCorrect="off"` and `spellCheck={false}`.
 
 ## Touch and phones
@@ -168,7 +168,7 @@ On any coarse pointer the theme sets every text input to at least 16 px (`font-s
 - Do open it from a Rename button or menu item. A double-click on the name can be a second way in.
 - Do use `optimistic` with `onSaveError` when the list updates at once and a failure can be shown as a toast.
 - Don't render your own `<input>` and Save and Cancel buttons for a name on screen.
-- Don't use it for kinds outside its `kind` union without asking first (see open questions).
+- Don't use it for kinds outside its `kind` union, and don't borrow another kind (see [Open questions](#open-questions)).
 
 ## Tokens it uses
 
@@ -250,10 +250,7 @@ In a plugin, import from `@/components/ui/inline-rename` and `@/components/ui/in
 
 ## Open questions
 
-- `kind` allows only thread, project, section, environment and machine. Plugins rename folders, chat groups and state machines. Should `kind` take any string, with `"section"` kept for the 409 message?
-- The field draws its own focus outline (`outline-ring/60`, no offset) instead of `FOCUS_RING_CLASS` or `FIELD_FOCUS_RING_CLASS`.
-- The clear button uses `SIDEBAR_CONTROL_BUTTON_CLASS`, which has `outline-none` and no focus-visible style, so keyboard focus on it is not drawn.
-- `maxLength` is checked only on save. The `<input>` has no `maxLength` attribute, so typing past it is allowed until Return.
-- The editor looks for `[data-sidebar-rename-row]` and `[data-sidebar-rename-anchor]` to give focus back, and the theme styles rows that have them, but no component in `apps/app/src` sets either attribute today. Focus always falls back to the opener.
-- On a coarse pointer the theme makes the field's text at least 16 px, which can be larger than the title it replaces.
-- After a 404, 401 or 403 the field is read-only and a blur does not close it (`save` returns `false` while `cannotRetry`), so the editor stays open, unfocused, until Esc. Should a blur close it?
+- `kind` allows only thread, project, section, environment and machine (`inline-rename.tsx:11`), but plugins rename folders, chat groups and state machines. **Until decided:** leave those renames as they are and don't borrow another kind; [migration/inline-renames.md](../migration/inline-renames.md) widens `kind` first, in its own commit.
+- The field draws its own focus outline (`outline-ring/60`, no offset; `inline-rename-editor.tsx:124`) instead of `FOCUS_RING_CLASS` or `FIELD_FOCUS_RING_CLASS`. **Until decided:** use the editor as it is; don't restyle its ring through `className`.
+- The clear button uses `SIDEBAR_CONTROL_BUTTON_CLASS` (`inline-rename-editor.tsx:151`), which has `outline-none` and no focus-visible style, so keyboard focus on it is not drawn. **Until decided:** nothing to change in your code; don't add a ring to it from outside.
+- After a 404, 410, 401 or 403 the field is read-only and a blur does not close it (`save` returns `false` while `cannotRetry`), so the editor stays open, unfocused, until Esc. **Until decided:** leave it; don't close the editor yourself on blur.

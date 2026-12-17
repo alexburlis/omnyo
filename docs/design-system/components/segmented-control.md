@@ -94,7 +94,7 @@ Every segment gets the same width (`auto-cols-fr`), so the widest label sets the
 | Forced colours | The indicator is `Highlight` and the selected label `HighlightText` | `forced-colors: active` |
 | Long labels | Labels never wrap. One long label widens every segment. In a space that is too narrow the columns shrink (`minmax(0, 1fr)`, `min-w-0`): a string label is cut with an ellipsis, while an icon (`shrink-0`) or a non-string label can spill into the next segment. | |
 
-There is no disabled state for the whole control, and no error or busy state.
+There is no disabled state for the whole control, and no error or busy state. To disable the control, set `disabled` on every option.
 
 ## Keyboard and screen readers
 
@@ -122,7 +122,7 @@ There is no disabled state for the whole control, and no error or busy state.
 - Do pick `size="sm"` in toolbars and side panels and `default` in settings and headers.
 - Do use `fullWidth` at the top of a narrow panel so the segments share the width.
 - Don't put counts or badges in labels; use [Navigation strip](navigation-strip.md).
-- Don't use it for a choice that saves later or that can be empty.
+- Don't use it for a choice that saves later or that can be empty. Always pass a `value` that is in `options`; any other value shows the first segment as selected (`segmented-control.tsx:83-86`).
 - Don't build the track yourself from `SEGMENTED_TRACK_CLASS`; use `SegmentedControl`, or `Tabs` when there are panels.
 
 ## Tokens it uses
@@ -201,8 +201,6 @@ In a plugin, import from `@/components/ui/segmented-control`.
 
 ## Open questions
 
-- `SEGMENTED_INDICATOR_BASE_CLASS`, `SEGMENTED_SEGMENT_CLASS` and `segmentedIndicatorClass` are exported but used nowhere. The first uses `bg-state-active`, while the real indicator uses `bg-surface-thumb` with `shadow-control`. Remove them, or fix the first to match?
-- Seven call sites raise the touch height to 40 px with `className`. Should the component's coarse-pointer height be 40 px on a phone, as the Select trigger is?
-- A click on the selected segment calls `onValueChange` with the same value. Callers that save on change save again.
-- A `value` that is not in `options` shows the first segment as selected instead of none.
-- The whole control cannot be disabled; each option must set `disabled`.
+- **Owner:** `SEGMENTED_INDICATOR_BASE_CLASS`, `SEGMENTED_SEGMENT_CLASS` and `segmentedIndicatorClass` are exported but used nowhere, and the first draws `bg-state-active` while the real indicator is `bg-surface-thumb` with `shadow-control` (`segmented-control.tsx:21-43`, `:155`). Remove the three, or fix the first to match? **Until decided:** do not use them; use `SegmentedControl`, or `Tabs` when there are panels.
+- Seven call sites raise the touch height to 40 px with `className` (`plugins/tasks/views/work/header.tsx:99`, used six times; `apps/app/src/components/secondary-panel/FilePreview.tsx:917`), while the component stops at 32 px. **Until decided:** leave those seven, and pass no height in new code.
+- A click on the selected segment calls `onValueChange` with the same value (`segmented-control.tsx:174`), so a caller that saves on change saves again. **Until decided:** when `onValueChange` saves, return early if the value equals the current one.

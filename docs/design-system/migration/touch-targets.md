@@ -70,6 +70,7 @@ The more specific family owns a site. Where it does, the rule skips the line.
 | Touch heights from 28 to 40 px written by hand | [control-heights](control-heights.md) |
 | `min-h-11` with no variant (78 lines: 44 px at every size) | Not counted. Keep where 44 px is the design with a mouse too; the resized `Input`s in `plugins/automations` are [control-heights](control-heights.md). |
 | Hit areas drawn with `after:absolute after:-inset-…` | Not counted: that is the pattern ([Touch](../foundations/touch.md#touch-targets)). |
+| The other plugin `@media (max-width: 767px)` blocks: `canvas/project.css:1387`, State Machines `chrome.css:1096`, `forms.css:482`, `inspector.css:1370`, `workdesk/app.css:833` | Layout, not touch targets. A touch size written under a width query moves to `(pointer: coarse)`, as [Touch](../foundations/touch.md#rules) says for `max-sm:`; variant F does that for the one 44 px rule. The canvas block's 48 px `.cnv-project-chat-field` goes with its chat line, which follows the [Chat toolbar](../patterns/chat-toolbar.md) pattern. |
 
 Lines this page shares with other families, each fixing a different class: [focus-rings](focus-rings.md) (`DiffReview.tsx:69`, `ThreadGoalCard.tsx:125`, `TimelineSelectionMenu.tsx:22`, 5 in Automations and Tasks), [radii](radii.md) and [text-sizes](text-sizes.md) (`SidebarBottomBar.tsx` 50, 51, 62).
 
@@ -86,7 +87,7 @@ Add the class in [Build first](#build-first), then:
 | C | `ACTION_CLASS = "w-full @min-[24rem]:w-auto pointer-coarse:h-11"` (`ArchiveApproval.tsx:25`) | `` `w-full @min-[24rem]:w-auto ${COARSE_POINTER_TOUCH_TARGET_CLASS}` `` | A long label can wrap instead of clipping |
 | C | `<Button variant="outline" size="sm" className="h-7 px-2.5 max-sm:h-11">` (`ThreadGoalCard.tsx:212`) | `<Button variant="outline" className={COARSE_POINTER_TOUCH_TARGET_CLASS}>` (`default` is the `h-7` the class asked for) | Padding 10 → 12 px; narrow mouse window 44 → 28 px; tablet 28 → 44 px |
 | C | `h-7 … max-sm:h-11 max-sm:px-3` on the goal pill (`ThreadGoalCard.tsx:125`) | `h-7 … pointer-coarse:px-3 ${COARSE_POINTER_TOUCH_TARGET_CLASS}` | Same as above |
-| D | `h-11 … pointer-coarse:h-11`, `size-11 … pointer-coarse:size-11` | `h-11`, `size-11` | none |
+| D | `h-11 … pointer-coarse:h-11`, `size-11 … pointer-coarse:size-11` | `h-11`, `size-11` | none: the variant repeats the base, and 44 px is already the largest touch size [Touch](../foundations/touch.md#touch-targets) names |
 | E | `[&_button]:min-h-7 pointer-coarse:[&_button]:min-h-11 [&_button]:max-sm:min-h-11 …` | `[&_button]:min-h-7 ${COARSE_POINTER_TOUCH_TARGET_DESCENDANTS_CLASS}` | A narrow window with a mouse keeps the fine size; checkboxes and select triggers inside stop stretching |
 | E | `[&_input]:min-h-11 md:[&_input]:min-h-7 …` (`bot-schedule-panel.tsx:334`) | `[&_button]:min-h-7 [&_summary]:min-h-7 ${COARSE_POINTER_TOUCH_TARGET_DESCENDANTS_CLASS}`; drop the `[&_input]` and `[&_select]` parts when those fields move to `Input` and `Select` | Same |
 | F | `min-height: 44px` in `@media (pointer: coarse)` | `min-height: var(--touch-target-min)` | none |
@@ -118,7 +119,7 @@ const control = `min-h-7 ${COARSE_POINTER_TOUCH_TARGET_CLASS} h-auto max-w-full 
 
 `chat-topics/task-manager.css:274` and `skill-discovery/app.css:1302` already sit in `@media (pointer: coarse)`.
 
-The class sets a minimum, so a fixed fine height (`h-7`, `h-9`) can stay beside it and the touch height still wins. A default `Button` is already 36 px on touch; the class lifts it to 44 px, which every site on this page asked for. Before you add it to a new place, check [Touch](../foundations/touch.md#rules): rows go to `ListRow`, sheet menu items to `MENU_COMPACT_ITEM_BASE_CLASS`.
+The class sets a minimum, so a fixed fine height (`h-7`, `h-9`) can stay beside it and the touch height still wins. A default `Button` is already 36 px on touch; the class lifts it to 44 px, which every site on this page asked for. [Touch](../foundations/touch.md#rules) sets 36 px as the floor and 44 px for rows, sheet menu items and small controls, so this page keeps the 44 px a site asked for and adds it nowhere new. It drops `max-sm:` and `max-md:` alone (variant B and the `md:` steps in variant E) for the same rules: a narrow desktop window has a mouse. Before you add it to a new place, check [Touch](../foundations/touch.md#rules): rows go to `ListRow`, sheet menu items to `MENU_COMPACT_ITEM_BASE_CLASS`.
 
 ### Imports
 
@@ -281,9 +282,5 @@ A 44 px height or size added for touch or for a narrow window, on a control or o
 
 ## Open questions
 
-- Should every touch target be 44 px, or is 36 px (the `Button` touch size) the floor and 44 px only for rows and sheet items? [Touch](../foundations/touch.md#rules) says both: "at least 36 px on touch; rows, sheet menu items and small controls reach 44 px through their hit area".
-- `max-sm:min-h-11` (26 lines, mostly Automations, Memory and Workspace GitHub) and the mobile-first `[&_input]:min-h-11 md:[&_input]:min-h-7` in `bot-schedule-panel.tsx:334` grow targets on narrow mouse windows. Was that meant for the docked narrow panel? The recipe drops it, following [Touch](../foundations/touch.md#rules).
-- `SidebarBottomBar.tsx` 50, 51, 62 write `h-11 … pointer-coarse:h-11` and `size-11 … pointer-coarse:size-11`; the touch variant repeats the base. Is a different touch size missing, or is the variant left over?
-- `ThreadGoalCard.tsx` 125 and 212 grow to 44 px under `max-sm:` only, so a tablet gets 28 px. The recipe gives them 44 px on any touch screen. Is 44 px wanted there, or the shared 36 px `Button` touch size?
-- Work rows (`plugins/tasks/views/work/list.tsx:132`, `slip.tsx:424`) are 44 px on any touch screen; `ListRow` is 36 px on a tablet and 40 px on a phone. [list-rows](list-rows.md) leaves them alone, and asks the same question for Automations rows.
-- No family owns plugin CSS that sizes for touch under `@media (max-width: 767px)` instead of `(pointer: coarse)`. This page moves the one 44 px rule (`state-machines/src/styles/attention.css:379`); other `(max-width: 767px)` blocks (`canvas/project.css:1387`, `state-machines` `chrome.css:1096`, `forms.css:482`, `inspector.css:1370`, `workdesk/app.css:833`) are mostly layout; the canvas block also gives `.cnv-project-chat-field` a 48 px minimum height on any narrow window. Should a touch-sizing rule under a width query always move to `(pointer: coarse)`?
+- `ThreadGoalCard.tsx` 125 and 212 grow to 44 px under `max-sm:` only, so a tablet gets 28 px; they could take 44 px on any touch screen or the shared 36 px `Button` touch size. **Until decided:** give them `COARSE_POINTER_TOUCH_TARGET_CLASS`, as the recipe shows.
+- Work rows (`plugins/tasks/views/work/list.tsx:132`, `slip.tsx:424`) are 44 px on any touch screen, while `ListRow` is 36 px on a tablet and 40 px on a phone; [List rows](list-rows.md) leaves them alone. **Until decided:** move them to `COARSE_POINTER_TOUCH_TARGET_CLASS` as variant C shows, so they stay 44 px.

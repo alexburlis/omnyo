@@ -130,8 +130,9 @@ ctx.font = this.labelFont;
 
 ## Check your work
 
-- **Tests.** `node scripts/build-queue.mjs --label font-families -- pnpm --filter @omnyo/app test -- src/components/ui/markdown-mermaid-diagram`
-  for the Mermaid change (`markdown-mermaid-diagram.test.ts` and
+- **Tests.** `node scripts/build-queue.mjs --label font-families -- pnpm --filter @omnyo/app test src/components/ui/markdown-mermaid-diagram`
+  for the Mermaid change (no `--` before the filter, or Vitest ignores it and
+  runs every test) (`markdown-mermaid-diagram.test.ts` and
   `.render.test.tsx`). For the plugins, run the plugin's own tests with
   `pnpm --filter <package name> test` through the build queue.
 - **Catalog.** `pnpm --filter @omnyo/app storybook`, Foundations → Type

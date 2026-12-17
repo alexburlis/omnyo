@@ -7,10 +7,10 @@ Turn on any number of options, applied on save.
 | Family | Fields |
 | Modules | `checkbox` (with `Label` from `label`) |
 | App import | `import { Checkbox } from "@omnyo/shared-ui/checkbox";` |
-| Plugin import | `import { Checkbox } from "@/components/ui/checkbox";` Standalone plugins install [`checkbox.json`](../../../packages/plugin-registry/r/checkbox.json) (pulls in `focus-ring`, `icon`, `utils` and `@radix-ui/react-checkbox`) |
+| Plugin import | `import { Checkbox } from "@/components/ui/checkbox";` Standalone plugins in this repository import `@omnyo/shared-ui/checkbox` and `@omnyo/shared-ui/label` like the app. A plugin built outside this repository installs [`checkbox.json`](../../../packages/plugin-registry/r/checkbox.json) (pulls in `focus-ring`, `icon`, `utils` and `@radix-ui/react-checkbox`) |
 | Source | [`checkbox.tsx`](../../../packages/shared-ui/src/components/ui/checkbox.tsx), on Radix Checkbox 1.3.7 |
 | Catalog | Components → Checkbox (`components--checkbox--overview`), example [`checkbox.tsx`](../../../apps/app/.ladle/catalog/examples/checkbox.tsx), page [`checkbox.stories.tsx`](../../../apps/app/src/components/ui/checkbox.stories.tsx) |
-| Tests | No test of its own. [`segmented-control.test.tsx:112`](../../../apps/app/src/components/ui/segmented-control.test.tsx) checks that `checked="indeterminate"` gives `aria-checked="mixed"` and the system accent classes. Screens test it through their own flows: [`OnboardingSpotlightStep.test.tsx`](../../../apps/app/src/components/onboarding/OnboardingSpotlightStep.test.tsx), [`InstallCliSkillsDialog.test.tsx`](../../../apps/app/src/components/settings/InstallCliSkillsDialog.test.tsx). Guards: [`catalog-manifest.test.ts`](../../../apps/app/src/components/ui/catalog-manifest.test.ts) |
+| Tests | No test of its own; Space and Return, the indeterminate-to-checked step and the hit area rely on Radix and the catalog. [`segmented-control.test.tsx:112`](../../../apps/app/src/components/ui/segmented-control.test.tsx) checks that `checked="indeterminate"` gives `aria-checked="mixed"` and the system accent classes. Screens test it through their own flows: [`OnboardingSpotlightStep.test.tsx`](../../../apps/app/src/components/onboarding/OnboardingSpotlightStep.test.tsx), [`InstallCliSkillsDialog.test.tsx`](../../../apps/app/src/components/settings/InstallCliSkillsDialog.test.tsx). Guards: [`catalog-manifest.test.ts`](../../../apps/app/src/components/ui/catalog-manifest.test.ts) |
 
 A 16 px square box with a 4 px radius. Checked and indeterminate fill it with the system accent and draw a check or a dash. Its hit area is 24 px with a mouse and 44 px on touch. It has no visible label of its own: put a [Label](text-field.md) after it. On 17 December 2026, 15 files import it: 5 in `apps/app/src`, 2 in `packages/shared-ui` (`mcp-elicitation-field`, `sidebar-visibility-customize`) and 8 in `plugins`, plus the plugin scaffold template in `packages/templates`.
 
@@ -189,6 +189,5 @@ export function ExportOptions() {
 
 ## Open questions
 
-- Checkbox reacts only to `aria-invalid` on itself. `RadioGroupItem` also turns red when an ancestor has `aria-invalid` (`in-aria-invalid:`). Should a `role="group"` of checkboxes work the same way?
-- Checkbox has no test of its own: the Space and Return behaviour, the indeterminate-to-checked step and the hit area are covered only by Radix and the catalog.
-- The disabled box is 50 % and its `Label` 70 %. Is the mismatch intended?
+- Checkbox turns red only on its own `aria-invalid` (`checkbox.tsx:15`), while `RadioGroupItem` also turns red inside an ancestor with `aria-invalid` (`in-aria-invalid:`, `radio-group.tsx:30`). **Until decided:** in an invalid `role="group"` of checkboxes, put `aria-invalid` and `aria-describedby` on each `Checkbox`, not only on the group.
+- The disabled box dims to 50 % (`checkbox.tsx:15`) and the `Label` after it to 70 % (`label.tsx:13`). **Until decided:** keep both as they are; don't override either opacity with `className`.

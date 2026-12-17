@@ -151,7 +151,7 @@ App only, in [`apps/app/src/components/ui/question-form.tsx`](../../../apps/app/
 
 ## Variants and sizes
 
-Two layouts share one controller.
+Two layouts share one controller. `size` changes only the prompt and the note: both branches of `OptionMark` (`question-form.tsx:541`) and `QuestionOptionCard` (`:821-822`, `:832`, `:846`) are the same, and `QuestionFormActions` ignores it (`size: _size`, `buttonSize = "default"`, `:1112`, `:1123`).
 
 | | Compact | Comfortable |
 | --- | --- | --- |
@@ -178,7 +178,7 @@ Two layouts share one controller.
 | Return hint | `text-xs`, only with a host `submitHint`: the hint on the last question, "↩" before it; hidden when the actions are narrower than 16rem | hidden |
 | Compare grid | One column; two at 520 px container width and up; 14 px gap; cards `rounded-xl`, `px-2.5 pt-2.5 pb-3` | same |
 | Inline preview | `rounded-lg`, `bg-surface-raised`, `px-2.5 py-2`; plain text in `font-mono text-xs` up to 220 px high, rich content up to 320 px (`max-h-80`), then scrolls | same |
-| Context | `text-sm` on 19 px leading, two lines (38 px) until More | 15 px text on a phone |
+| Context | `text-sm` on 19 px leading, two lines (38 px) until More. More shows under every context, even one that fits in two lines (`question-form.tsx:1360-1368`) | 15 px text on a phone |
 
 Colours: an unchosen card is `bg-surface-raised` with a `--material-line` edge; a chosen card is `bg-surface-selected` with a `border-surface-selected-border` edge and a 0.5 px inset line. Marks are `border-input` at rest and `border-primary` when chosen, with a `bg-primary` dot or a `text-primary` check. The current step is `bg-muted text-foreground` (pills add `shadow-control` and a `bg-foreground text-background` disc); an answered pill's disc is `bg-success/12 text-success-foreground`, an unanswered one `bg-surface-recessed text-muted-foreground`. In a compare grid, an option with no `preview` shows a dashed `--material-line` box, 16:10, reading "No preview"; a compare card's description stops at two lines.
 
@@ -229,7 +229,7 @@ You provide `prompt`, `shortLabel` and every option `label`; all names come from
 
 ## Touch and phones
 
-Buttons grow from 28 to 36 px and the image button from 24 to 32 px. Number hints and the Return hint hide. The note's text grows to 15 px (16 px on a phone). Option cards, steps and the compare grid keep their size.
+Buttons grow from 28 to 36 px and the image button from 24 to 32 px. Number hints and the Return hint hide. The note's text grows to 15 px (16 px on a phone). Option cards (38 px), step tabs (28 px) and the compare grid keep their size; the catalog's Sizes table lists only the buttons.
 
 ## Rules
 
@@ -262,7 +262,7 @@ Buttons grow from 28 to 36 px and the image button from 24 to 32 px. Number hint
 
 ## Hand-written versions to replace
 
-Family: `option-cards` (in [migrations.md](../../../apps/app/.ladle/catalog/migrations.md) as Option cards). Playbook: [migration/option-cards.md](../migration/option-cards.md).
+Family: `option-cards`. The catalog's former migration list paired it with `option-display`, which draws a picker trigger's label and value, not an option card; the target is this module. Playbook: [migration/option-cards.md](../migration/option-cards.md).
 
 How to recognise one: a `button role="radio"` with `grid-cols-[auto_minmax(0,1fr)_auto] … rounded-xl border` and `border-surface-selected-border bg-surface-selected` when checked, a 16 px `rounded-full border-[1.5px]` mark, or a "Recommended" pill with `bg-timeline-accent/14`.
 
@@ -316,13 +316,6 @@ export function BranchQuestion({ requestId, send, skip }: {
 
 ## Open questions
 
-- `size` changes nothing on the cards or the actions: both branches of `OptionMark` (line 541) and `QuestionOptionCard` (lines 821–822, 832, 846) are identical, and `QuestionFormActions` ignores `size` (`size: _size`, `buttonSize = "default"`). Only the prompt and the note differ by size.
-- `QuestionOptionCard` and `RecommendedPill` are not exported, so `DecisionView`'s approval cards, which are not a `Question`, cannot reuse them. Export an option card, or model approvals as a single-choice `Question`?
-- In forced colours, the `theme.css` rule that redraws a checked radio matches `[role="radio"][data-state="checked"]`, but option cards set `aria-checked`, and the single-choice dot is a `bg-primary` fill. The chosen state may not show there for single-choice questions. A chosen multiple-choice compare card does match `[role="checkbox"]:not([aria-checked="false"])` and fills with Highlight, so the two kinds behave differently.
-- The frame is a `div` with `aria-label` and no role, so the name may not be announced.
-- "More" shows under every context, even one that fits in two lines.
-- Below 20rem the actions set `[&_button]:px-4`, which widens the fine-pointer padding from 12 to 16 px before it narrows to 10 px below 13rem. Intended?
-- Option cards stay 38 px on touch, and step tabs 28 px. The catalog's Sizes table lists only the buttons.
-- [migrations.md](../../../apps/app/.ladle/catalog/migrations.md) names `option-display` for Option cards, but `option-display` draws a picker trigger's label and value, not an option card.
-- `ADVANCE_DELAY_MS` (180 ms) is a literal timing outside the motion tokens.
-- The image button's Icon asks for `size-3.5`, but the `Button` rule `[&_[data-icon-root]]:size-4` is more specific, so the glyph draws at 16 px. Is 14 px intended?
+- `QuestionOptionCard` and `RecommendedPill` are not exported, so `DecisionView`'s approval cards (`DecisionView.tsx:833`, `:1127`), which are not a `Question`, cannot reuse them. **Until decided:** leave the Decision view's approval and quick-action cards as they are; build every agent question with the exported parts.
+- In forced colours the rule that redraws a checked radio matches `[role="radio"][data-state="checked"]` (`theme.css:1877`), but option cards set `aria-checked`, and the single-choice dot is a `bg-primary` fill, so a chosen single-choice card may not show; a chosen multiple-choice compare card does match `[role="checkbox"]:not([aria-checked="false"])`. **Until decided:** nothing to add in your code; don't restyle the cards for forced colours yourself.
+- The frame is a `div` with `aria-label` and no role (`question-form.tsx:495`), so its name may not be announced. **Until decided:** nothing to add; the option group's `aria-label` (the prompt) still names the choices.

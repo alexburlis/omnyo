@@ -232,7 +232,7 @@ Focus:
 | --- | --- |
 | It opens on desktop | The first control inside. A dialog with no control takes focus itself. |
 | It opens as a phone sheet | The sheet panel (`tabIndex={-1}`). No field is focused, so the keyboard stays down. |
-| It closes on desktop | The `DialogTrigger`. With no `DialogTrigger`, Radix has nothing to return to; use `onCloseAutoFocus` or `onAfterCloseAutoFocus`. |
+| It closes on desktop | The `DialogTrigger`. With no `DialogTrigger` (opened from a menu item or a shortcut), Radix has nothing to return to and focus is lost; use `onAfterCloseAutoFocus`. The catalog's story says focus returns to the control that had it before; that holds only with a `DialogTrigger` on desktop, and always on a phone. |
 | It closes as a sheet | The element that had focus before it opened, if it is still on the page (retried on the next frame). |
 
 - Desktop: Radix gives the box `role="dialog"`, `aria-labelledby` (title) and `aria-describedby` (description), hides the rest of the page from screen readers and locks page scroll. Radix warns in development when `DialogTitle` is missing.
@@ -256,6 +256,7 @@ Do:
 
 - Give every dialog a `DialogTitle`, and a `DialogDescription` when one line helps.
 - Open it with a `DialogTrigger` (`asChild` around a [Button](button.md)) so focus comes back to it; otherwise return focus yourself with `onAfterCloseAutoFocus`.
+- Do focus work that must also happen on phones in `onAfterCloseAutoFocus`. The sheet ignores `modal`, `onOpenAutoFocus` and `onCloseAutoFocus` (`stripRadixContentProps`, `responsive-overlay.tsx:267`); they work on desktop only.
 - Put Cancel in `DialogClose asChild` with `Button variant="outline"` and the primary action last in `DialogFooter`.
 - Set width with `sm:max-w-md` (small form), `max-w-xl` or similar. The default is 512 px.
 - Keep a `form` inside `DialogContent` and submit with a `type="submit"` button so Return works.
@@ -296,7 +297,7 @@ Family: [`dialogs`](../migration/dialogs.md). Recognise them by `role="dialog"` 
 | --- | --- | --- |
 | Hand-made modal | `aria-modal=` | 9 (2 to move; 7 to leave, one of them a selector string in `apps/app/src/components/commands/AppCommandProvider.tsx:111`) |
 | Raw Radix dialog | `from "@radix-ui/react-dialog"` | 3 (2 to move, 1 to leave) |
-| Entrance speed override | `<DialogContent[^>]*duration-\(` | 7 |
+| Entrance speed override | `<DialogContent[^>]*duration-\(` | 7. DESIGN.md (Motion, Durations) gives dialog entrances `base`, also when a shortcut opens them, so Team Chat's `duration-(--motion-duration-fast)` goes |
 
 | Site | What it is | Becomes |
 | --- | --- | --- |
@@ -374,13 +375,9 @@ export function NewBranchDialog({ onCreate }: { onCreate: (name: string) => Prom
 
 ## Open questions
 
-- `defaultOpen` on `Dialog` is accepted by its type but ignored: `useResponsiveRoot` is called without it, and Radix receives a defined `open`.
-- The backdrops use raw colours (`bg-black/25`, `dark:bg-black/45` on desktop, `bg-black/40` for the sheet) although `theme.css` defines `--material-drawer-scrim` (light ink 28%, dark black 60%). Which token should they use?
-- The dialog, its backdrop and the sheet are `z-50`, while app overlays use 60 to 100 (`APP_OVERLAY_LAYER` is app only). A dialog opened from an app overlay can sit under it.
-- On phones `max-w-none` is added after `className`, so an unprefixed `max-w-*` is dropped, but a `sm:max-w-*` still applies between 640 and 767 px and can make the sheet body narrower than the sheet.
-- On phones `forceMount` is not stripped and reaches the body `div` as an unknown attribute. On desktop it does nothing either, because the `Dialog.Portal` inside `DialogContent` gets no `forceMount` and unmounts on close. Should `DialogContent` drop the prop or forward it to the portal?
-- The sheet panel carries `mt-24`, which has no effect on a `fixed bottom-0` panel; only `max-h` 92dvh limits its height. Was a 96 px top gap intended?
-- The phone sheet ignores `modal`, `onOpenAutoFocus` and `onCloseAutoFocus`.
-- On desktop, a dialog opened without a `DialogTrigger` (from a menu item or a shortcut) returns focus to nothing, because Radix focuses only its trigger. The story says focus returns to the control that had it before.
-- `useReturnFocus` (used by `ConfirmDeleteDialog`) is in the plugin registry but not exported from the `@omnyo/shared-ui` package.
-- Team Chat shortens every entrance to 150 ms. Should dialogs opened from a keyboard shortcut be faster, or should the override go?
+- `defaultOpen` on `Dialog` is accepted by its type but ignored: `useResponsiveRoot` is called without it (`dialog.tsx:51`), and Radix receives a defined `open`. **Until decided:** pass `open` and `onOpenChange` from your own state; never `defaultOpen`.
+- The backdrops use raw colours (`bg-black/25 dark:bg-black/45` at `dialog.tsx:177`, `bg-black/40` for the sheet at `responsive-overlay.tsx:1201`) although `theme.css` defines `--material-drawer-scrim` (light ink 28 %, dark black 60 %). **Until decided:** leave the owners' values, and never draw a backdrop of your own; `DialogContent` brings it.
+- The dialog, its backdrop and the sheet are `z-50`, while app overlays use 60 to 100 ([Layers](../foundations/layers.md)), so a dialog opened from one of those can sit under it. **Until decided:** close the app overlay (`BlockingOverlay`, the shortcut overlay) before you open a dialog from it; don't raise the dialog's layer through `className`.
+- On phones `max-w-none` is added after `className` (`dialog.tsx:304`), which drops an unprefixed `max-w-*` but not a `sm:max-w-*`, so between 640 and 767 px the catalog's `sm:max-w-md` makes the sheet body narrower than the sheet. **Until decided:** write widths as the catalog does (`sm:max-w-md`) and add no workaround.
+- `forceMount` does nothing useful: `DialogContent` does not pass it to its `Dialog.Portal`, and on phones it lands on the body `div` as an unknown attribute. **Until decided:** don't pass it; remove it when you move a raw Radix dialog onto `Dialog`.
+- `useReturnFocus` (`hooks/use-return-focus.ts`, used by `ConfirmDeleteDialog` and `RenameDialog`) is in the plugin registry (`r/use-return-focus.json`) but has no `@omnyo/shared-ui` package export, so app code cannot import it. **Until decided:** in the app, save the opener when the dialog opens and focus it in `onAfterCloseAutoFocus`; don't deep-import shared-ui source.

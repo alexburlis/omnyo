@@ -40,7 +40,7 @@ In this order, top to bottom, inside one column:
 | # | Part | Component and props in the example |
 | --- | --- | --- |
 | 1 | Frame | A `div` with `flex max-h-80 w-full max-w-90 flex-col gap-1` (at most 320 px tall and 360 px wide, 4 px between parts) |
-| 2 | Search | `SearchField` with `ref`, `aria-label="Search chats"`, `placeholder="Search chats"`, `value`, `onValueChange`, `busy={load === "loading"}` and `clearOnEscape` |
+| 2 | Search | `SearchField` with `ref`, `aria-label="Search chats"`, `placeholder="Search chats"`, `value`, `onValueChange`, `busy={load === "loading"}` and `clearOnEscape`. No `surface`, so it is `plain`, right for a panel on the page or in a popover. In a sidebar pass `surface="recessed"`; on a grouped or tinted background, `surface="raised"` (`search-field.tsx:14–22`). |
 | 3 | Header | `SectionHeader` with `title="Chats"`, `count` (only when `load === "ready"`) and `actions` |
 | 3a | Filter, in the header's `actions` | `SegmentedControl` with `ariaLabel="Show"`, `size="sm"`, `value`, `onValueChange` and two `options`: All and Running |
 | 4 | Scroll region | A `div` with `min-h-0 flex-1 overflow-y-auto`. Only this part scrolls. |
@@ -81,7 +81,7 @@ The catalog page lists the first three rows. Tablet forces the touch rules
 | State | When | What shows |
 | --- | --- | --- |
 | Ready | `load="ready"` and at least one row matches | The rows. The count shows the number of matching rows. |
-| Loading | `load="loading"` | The search field shows a spinner in place of the magnifier and sets `aria-busy`. The count is hidden. The body is a `div` with `role="status"` and `aria-label="Loading chats"` holding four 28 px rows, each a `Skeleton` dot (`size-2 rounded-full`) and a 12 px bar (`h-3`) at `w-40`, `w-28`, `w-36` and `w-24`. |
+| Loading | `load="loading"` | The search field shows a spinner in place of the magnifier and sets `aria-busy`. The count is hidden. The body is a `div` with `role="status"` and `aria-label="Loading chats"` holding four 28 px rows, each a `Skeleton` dot (`size-2 rounded-full`) and a 12 px bar (`h-3`) at `w-40`, `w-28`, `w-36` and `w-24`. The example shows them at once; in real code wrap that body in `DelayedLoading` (200 ms, `delayed-loading.tsx:10`), as `plugins/tasks/shell/sidebar.tsx:247` does. `DESIGN.md` ("Loading reveal") says skeletons appear only after the reveal delay, and the catalog's former migration list moves loading onto `delayed-loading`. |
 | Error | `load="error"` | `LoadError` with `title="Could not load chats"` and `message="Mac Studio did not answer. Check that it is online, then retry."`, and Retry when `onRetry` is set. The count is hidden. The catalog's Load error specimen goes to loading on Retry, then to ready after 1200 ms. |
 | Empty | `chats` is empty | `EmptyState` with `icon="MessageSquare"`, `message="No chats yet. Chats you start here show up in this list."` and `className="px-2 py-3"`. The count shows 0. |
 | No results | Chats exist but none match | `EmptyState` with `icon="Search"` and "No chats match.", then `Button variant="outline" size="sm"` "Clear filters", in a column with `gap-2 px-2 py-3`. The catalog specimen opens with the query "release notes". |
@@ -105,7 +105,10 @@ Screen readers hear:
 - The search field as a search box (`role="searchbox"`) named "Search chats",
   busy while loading.
 - "Chats" and the count as plain text: `SectionHeader` draws its title in a
-  `span`, not a heading.
+  `span`, not a heading. The example passes no `countLabel`, so the count is a
+  bare number. Pass one (for example `countLabel="12 chats"`): `SectionCount`
+  then hides the number from screen readers and reads the label
+  (`section-header.tsx:17–24`).
 - The filter as a radio group named "Show".
 - The selected row with `aria-current="true"`, which `ListRow` sets from
   `selected`.
@@ -129,7 +132,7 @@ Screen readers hear:
 2. Give the panel a maximum height and let only the body scroll
    (`min-h-0 flex-1 overflow-y-auto`).
 3. Show the count only when the list is loaded. A count of 0 is fine for an
-   empty list.
+   empty list. Give it a `countLabel` that names the items.
 4. Tell empty and no results apart. Empty says how items arrive. No results
    offers Clear filters.
 5. Before a control goes away, move focus to one that stays: Retry and Clear
@@ -139,6 +142,8 @@ Screen readers hear:
    selected fill.
 7. Say what failed and what to do next in the error, as the example's message
    does.
+8. Wrap the loading skeletons in `DelayedLoading`, so they appear only after
+   200 ms.
 
 ## Tokens
 
@@ -194,15 +199,15 @@ Its shape:
 
 ## Open questions
 
-- The skeletons show at once. `DESIGN.md` says loading reveals appear only after
-  the reveal delay, which `DelayedLoading` (200 ms) does, and
-  `plugins/tasks/shell/sidebar.tsx` uses it. Should the example wrap them?
-- Skeleton rows are a fixed 28 px (`h-7`), while rows are 36 px or 40 px on
-  touch, so the list jumps on phones when it loads.
-- The count has no `countLabel`, so a screen reader hears a bare number after
-  "Chats".
-- Every row is a tab stop. With 40 chats that is 40 Tab presses; the keyboard
-  table names no Up, Down, Home or End for rows.
-- The example passes no `surface` to `SearchField`, while `DESIGN.md` says to
-  pass "the `surface` it sits on". Which surface does a side panel use?
-- The filter is 28 px on touch, below the 36 px of the other controls.
+- **Skeleton rows do not match row heights on touch.** The example's skeleton
+  rows are a fixed 28 px (`h-7`, `examples/list-panel.tsx`), while `ListRow`
+  grows to 36 px on touch and 40 px on a phone, so the list jumps when it
+  loads. **Until decided:** copy the example's 28 px skeleton rows and do not
+  write a fine and touch height pair for them.
+- **Every row is a tab stop.** With 40 chats that is 40 Tab presses; neither
+  `ListRow` nor the example handles Up, Down, Home or End. **Until decided:**
+  keep one tab stop per row, as the example does, and add no roving focus of
+  your own.
+- **The filter is 28 px on touch**, below the 36 px of the other controls,
+  because `SegmentedControl` `sm` stops there. **Until decided:** use
+  `size="sm"` as the example does and set no height.

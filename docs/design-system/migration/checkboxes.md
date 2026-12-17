@@ -59,6 +59,7 @@ Variant B, from `plugins/automations/workflow-panel.tsx`:
 | `name`, `defaultChecked`, `value` inside a `<form>` | Pass through. Inside a form Radix adds a hidden checkbox input with the same `name` and `value` (default `"on"`), so `FormData.get`, `getAll` and `has` read the same values. |
 | `className="size-4 accent-foreground"`, `size-3.5 accent-current`, a hand-made focus outline | Delete. Keep only placement, such as `mt-0.5`. |
 | The wrapping `<label>` with the text | Put a `Label` after the `Checkbox` as its sibling, joined by `id` and `htmlFor` (`useId`). A wrapping `<label>` also works and keeps the text clickable, but `Label`'s `peer-disabled` dimming only works for a sibling. |
+| Label text that was `text-xs` or normal weight (it inherited its size, as in `AddMachineDialog.tsx:559`, inside the `text-xs` panel at `:558`) | `Label` is 13 px, medium, `leading-none` (`packages/shared-ui/src/components/ui/label.tsx:13`), so the text grows and gets bolder. **Owner:** keep the old small look here? **Until decided:** use `Label` as it is and call out the change in the pull request. |
 | A label with a title and a description | Wrap both in `<span className="min-w-0 flex-1">` after the box, give the box `className="mt-0.5"`, as `MoveServerDialog.tsx` does. Or join the description with `aria-describedby`. |
 | A group of boxes under a heading or `legend` | Keep the `fieldset` and `legend`, or use `role="group"` with `aria-labelledby`. |
 
@@ -133,7 +134,7 @@ Replace the body of `CheckboxField` in `plugins/tasks/views/manage/shared.tsx` w
 
 | Site | Why |
 | --- | --- |
-| `standalone-plugins/workspace-github/components/investigation-entry.tsx:135` | Re-runs the review on every change. Make it a `Switch` unless the owner prefers a checkbox here. |
+| `standalone-plugins/workspace-github/components/investigation-entry.tsx:135` | Its `onChange` calls `run({ kind: "review" }, …)` (line 139), so each flip re-runs the review at once. Make it a `Switch`. |
 | `standalone-plugins/chat-topics/components/task-overview.tsx:300` | A native box drawn as a switch with `.ct-task-preference input` CSS. [Switches](switches.md) owns and counts it. |
 
 Lists of things to show or hide that apply at once stay checkboxes, as the shared `sidebar-visibility-customize` does: Chat Topics `inbox-settings.tsx:88` and `:116` move to `Checkbox`. Chime's boxes (`app.tsx:331` to `:489`) apply on Save settings, so they stay checkboxes too.
@@ -142,7 +143,7 @@ Lists of things to show or hide that apply at once stay checkboxes, as the share
 
 | Need | Do |
 | --- | --- |
-| A 14 px box in a dense row (`bulk-merge.tsx:355`, `CheckboxField`) | There is no size. Use the 16 px box. |
+| A 14 px box in a dense row (`bulk-merge.tsx:355`, `CheckboxField`) | There is no size. Use the 16 px box. The bulk-merge row's first grid column is already 16 px (`grid-cols-[1rem_1rem_…]`, `bulk-merge.tsx:353`), so the row does not move. |
 | A box in `currentColor` (`accent-current`) | No. The fill is the system accent. |
 | A read-only box | No. Use `disabled` and say why nearby, or show the value as text. |
 
@@ -169,7 +170,7 @@ Lists of things to show or hide that apply at once stay checkboxes, as the share
   - `node scripts/build-queue.mjs --label checkboxes -- pnpm --filter omnyo-plugin-state-machines exec vitest run tests/ui/panel.test.tsx`
   - `node scripts/build-queue.mjs --label checkboxes -- pnpm --filter omnyo-plugin-workspace-github exec vitest run tests/app.test.tsx`
   - Then the package's `typecheck` through the queue.
-- Tests that use `getByRole("checkbox", { name })`, `fireEvent.click` or `user.click` keep working. Tests that read the DOM property `.checked` (`AddMachineDialog.test.tsx:340`, `standalone-plugins/chime/app.test.tsx:106`, `toHaveProperty("checked", …)` in `standalone-plugins/workspace-github/tests/app.test.tsx:615`) must switch to `toBeChecked()` or `aria-checked`: the box is a button. `fireEvent.change` on a box no longer toggles it.
+- Tests that use `getByRole("checkbox", { name })`, `fireEvent.click` or `user.click` keep working. Tests that read the DOM property `.checked` (`AddMachineDialog.test.tsx:340`, `standalone-plugins/chime/app.test.tsx:106`, `toHaveProperty("checked", …)` in `standalone-plugins/workspace-github/tests/app.test.tsx:615`) must read `aria-checked` instead, for example `expect(box.getAttribute("aria-checked")).toBe("true")`: the box is a button. No package registers `@testing-library/jest-dom`, so `toBeChecked()` is not available. `fireEvent.change` on a box no longer toggles it.
 - Compare with the catalog: Components → Checkbox (`components--checkbox--overview`).
 - Look at each moved box: checked, unchecked and disabled in light and dark; the label text toggles it; Space toggles and Return does not submit; a coarse pointer (44 px hit area, check that neighbouring rows do not steal taps); forced colours (`Highlight` fill when checked). In a plugin, check that no plugin rule on `input`, `button` or `:focus-visible` inside the container still restyles the box.
 
@@ -262,8 +263,3 @@ A button drawn as a checkbox. Replace it with `Checkbox`.
 | [plugins/tasks/views/manage/shared.tsx](../../../plugins/tasks/views/manage/shared.tsx) | 91 |
 
 <!-- inventory:end -->
-
-## Open questions
-
-- `standalone-plugins/workspace-github/components/investigation-entry.tsx:135` re-runs the review each time it changes. Is it a setting (a switch) or an option of the next run (a checkbox)?
-- Rows that select items (`bulk-merge.tsx:355`, `CheckboxField`) drew a 14 px box. `Checkbox` has one 16 px size. Is that acceptable in the bulk-merge table?

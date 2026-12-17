@@ -7,7 +7,7 @@ Confirm an action that cannot be undone.
 | Family | Dialogs and sheets |
 | Modules | `confirm-delete-dialog` |
 | App import | `import { ConfirmDeleteDialog, ConfirmDeleteDialogContent } from "@omnyo/shared-ui/confirm-delete-dialog";` |
-| Plugin import | `import { ConfirmDeleteDialog, ConfirmDeleteDialogContent } from "@/components/ui/confirm-delete-dialog";` Standalone plugins install [`confirm-delete-dialog.json`](../../../packages/plugin-registry/r/confirm-delete-dialog.json) (pulls in `button`, `dialog`, `icon`, `native-presentation-context` and `use-return-focus`) |
+| Plugin import | `import { ConfirmDeleteDialog, ConfirmDeleteDialogContent } from "@/components/ui/confirm-delete-dialog";` Standalone plugins in this repository import `@omnyo/shared-ui/confirm-delete-dialog` like the app. A plugin built outside this repository installs [`confirm-delete-dialog.json`](../../../packages/plugin-registry/r/confirm-delete-dialog.json) (pulls in `button`, `dialog`, `icon`, `native-presentation-context` and `use-return-focus`) |
 | Source | [`confirm-delete-dialog.tsx`](../../../packages/shared-ui/src/components/ui/confirm-delete-dialog.tsx), built on [`dialog.tsx`](../../../packages/shared-ui/src/components/ui/dialog.tsx) |
 | Catalog | Components → Confirmation (`components--confirm-delete-dialog--overview`; the Ladle sidebar calls the stories file "Confirm delete dialog"), example [`confirm-delete-dialog.tsx`](../../../apps/app/.ladle/catalog/examples/confirm-delete-dialog.tsx), page [`confirm-delete-dialog.stories.tsx`](../../../apps/app/src/components/ui/confirm-delete-dialog.stories.tsx) |
 | Tests | [`confirm-delete-dialog.test.tsx`](../../../apps/app/src/components/ui/confirm-delete-dialog.test.tsx) (focus returns to the opener, busy state, deliberate default, omitted intent is consequence, consequence has no default, an outside click does not dismiss), [`NativePresentation.test.tsx`](../../../apps/app/src/components/dialogs/NativePresentation.test.tsx) (iOS system alert, retry after a failure, unknown action, custom machine bodies). Guards: [`catalog-manifest.test.ts`](../../../apps/app/src/components/ui/catalog-manifest.test.ts), [`design-tokens.test.ts`](../../../apps/app/src/components/ui/design-tokens.test.ts) |
@@ -101,7 +101,7 @@ Hover, pressed and focus come from [Button](button.md). With reduced motion the 
 | --- | --- |
 | Tab, Shift+Tab | Moves between Cancel and the confirm button. Focus stays in the dialog. |
 | Return or Space | Presses the focused button. With `consequence` nothing is focused at first, so Return does nothing. |
-| Esc | Closes without confirming. It also works while `pending` is true. |
+| Esc | Closes without confirming. It also works while `pending` is true, on purpose (the catalog's Pending note); the work keeps running after the dialog is gone. |
 | ⌘ and . (full stop) | Closes without confirming (`onDialogKeyDown` in `dialog.tsx`: Meta plus "." and no other modifier). |
 
 - The frame is a Radix `role="dialog"` named by the title and described by the description. The phone sheet is `role="dialog"` with `aria-modal` and the same names.
@@ -111,7 +111,7 @@ Hover, pressed and focus come from [Button](button.md). With reduced motion the 
 ## Touch and phones
 
 - Below 768 px wide the dialog is a bottom sheet (`ResponsiveDrawerShell`). A tap on the backdrop does not close it, because the shell's `onPointerDownOutside` veto reaches the sheet. Dragging the handle down a quarter of the sheet's height, or faster than 450 px/s, closes it.
-- On a phone the sheet strips `onOpenAutoFocus`, so the deliberate button does not take focus there; the sheet panel takes it.
+- On a phone the sheet strips `onOpenAutoFocus` (`responsive-overlay.tsx:267`), so the deliberate button does not take focus there and the shell's `captureFocus` does not run; the sheet panel takes focus and the sheet returns it on close itself. The catalog's Deliberate note does not say this.
 - In the iOS app (`NativePresentationProvider` with the `confirm-prompt` capability) a body with a string `description`, `pending` false and `confirmDisabled` false shows a system alert with Cancel and the confirm label (destructive style for `consequence`). Anything else draws this dialog.
 - Buttons grow to 36 px on touch.
 - The mobile app (`apps/mobile`) cannot use it.
@@ -121,6 +121,7 @@ Hover, pressed and focus come from [Button](button.md). With reduced motion the 
 - Do name the action on the button and say what will be lost in the description.
 - Do keep Cancel first and the confirm verb last. The component orders them; do not build your own footer.
 - Do keep the dialog open while the work runs: set `pending`, then close it when the work ends. Show a failure in the description or a [Notice](notice.md), not by closing.
+- Do write `onConfirm` so it also works when the dialog is already closed. Esc and ⌘. close it while `pending`, and the iOS system alert closes itself before it calls `onConfirm` (`confirm-delete-dialog.tsx:221-224`). When the dialog is gone by the time the work fails, report the failure with a toast, as `usePluginRemoval.tsx:58` does.
 - Do mount the shell outside the component that triggers it, with the target in state: `open={target !== null}` (`ProjectDeleteDialog.tsx`). `useDialogState<T>()` from `@omnyo/shared-ui/use-dialog-state` holds `target`, `isOpen`, `onOpen`, `onClose`, `onOpenChange` and `setTarget`.
 - Do pass `nativePresentation={false}` when the shell holds anything but one `ConfirmDeleteDialogContent`.
 - Don't use `intent="deliberate"` for loss of data.
@@ -200,8 +201,5 @@ export function RemoveProjectDialog(props: {
 
 ## Open questions
 
-- Esc and ⌘. close the dialog while `pending` is true (the catalog says so on purpose), but the work keeps running and its result arrives after the dialog is gone. Should a pending confirmation block Esc?
-- On a phone the sheet strips `onOpenAutoFocus`, so `intent="deliberate"` does not focus its button and the shell's own `captureFocus` does not run; the sheet returns focus itself. The catalog's Deliberate note does not mention this.
-- `onConfirm` closes the iOS alert before it runs, but leaves the web dialog open. Callers that close inside `onConfirm` behave the same on both; callers that wait for `pending` do not.
-- Should inline confirm strips (6 sites) become this dialog, or is an in-place confirm an accepted pattern for row deletes?
-- Some confirmations guard undoable actions ("Archive thread?", "You can undo this." in `DraftEditor.tsx:520`). DESIGN.md says undoable actions take effect at once. Should these lose the confirmation?
+- There are two ways to confirm a row delete: this dialog and six inline strips that swap the row to "Delete? Cancel / Delete" in place (listed under [Hand-written versions to replace](#hand-written-versions-to-replace)). **Until decided:** leave the six strips as they are, as [migration/dialogs.md](../migration/dialogs.md) does, and use this dialog for every new confirmation.
+- Some confirmations guard actions that can be undone: `ThreadArchiveDialog.tsx:94` ("Archive thread?"), Tidy's "Archive N chats?" (`standalone-plugins/tidy/app.tsx:507`) and State Machines `DraftEditor.tsx:520` ("You can undo this."), while DESIGN.md says undoable actions take effect at once. **Until decided:** keep those confirmations as they are and don't move them onto this dialog; give new undoable actions no confirmation.

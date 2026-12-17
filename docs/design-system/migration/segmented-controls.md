@@ -159,7 +159,7 @@ The same shape, inside a form that saves later: [`plugins/storage-retention/mana
 | `h-7`, `px-3`, `text-sm` (page header, settings) | `size="default"` |
 | `h-6`, `px-2`, `text-xs`, 24 px CSS segments (toolbars, side panels) | `size="sm"` |
 | `flex-1` segments filling a panel, `max-width: 280px` | `fullWidth`; keep a max width on the parent |
-| `pointer-coarse:min-h-11`, `size-10` on touch | Drop. See the open question on 40 px. |
+| `pointer-coarse:min-h-11`, `size-10` on touch | Drop. The track takes its own touch height, 32 px (`default`) or 28 px (`sm`) (`segmented-control.tsx` 60, 61); the [rules](../README.md#rules-for-every-component) say to use the component's sizes and never set a height by hand. `NewTabContentSearch` and the product map shrink from 40 to 44 px. |
 | Track and segment CSS (`.ct-toggle`, `.cg-view-button`, `.cnv-project-segmented`, `.wd-segmented`, `.cnv-segmented`, `.sd-dest-segment`) | Delete the rules once nothing uses them. |
 
 Before, `ViewToggle` in [`standalone-plugins/chat-topics/app.tsx:597`](../../../standalone-plugins/chat-topics/app.tsx):
@@ -209,7 +209,7 @@ Per site:
 | Table of contents panel | `SegmentedControl size="sm" fullWidth ariaLabel="Messages"`, values `"agent"` and `"user"`, `onValueChange={onSelectTab}`. Delete `TocPanelTab` and `TocPanelTabIndicator`. With no agent messages there is one option: render no control (or a plain label), not a one-segment track. |
 | Slack import and export | `SegmentedControl size="sm" ariaLabel="Import or export"`, values `"import"` and `"export"`, `onValueChange={setActiveTab}`. Keep "Import another export" beside it. |
 | Product map preview layout | Icon options `Smartphone` and `Laptop` with `ariaLabel`; `disabled` and `title` on Desktop while `desktopLocked`. |
-| Prompt Library search scope | Applies at once, so `SegmentedControl size="sm"`. The site keeps focus in the search box with `onMouseDown={preventDefault}`; `SegmentedControl` takes no event props and moves focus to the segment. Add that first or accept the focus move (Open questions). |
+| Prompt Library search scope | Applies at once, so `SegmentedControl size="sm"`. The site keeps focus in the search box with `onMouseDown={preventDefault}`; `SegmentedControl` takes no event props and moves focus to the segment. Leave it until that is decided (Open questions). |
 | `ModelReasoningMenu` | `SegmentedControl size="sm"` with `options` from `section.items` (`label`, `title: item.description`), when a section has at most five items. Drop `FAVORITE_SEGMENTS_CLASS_NAME` and `CHOICE_ITEM_CLASS_NAME` here. A section with more items needs a [Select](../components/select.md). |
 
 ### To `ToggleGroup`
@@ -306,7 +306,7 @@ The same goes for the Team Chat channel kind (put "Anyone in the workspace can v
 | A count in a segment (`TypeSegments`, Needs-you filters) | Not supported; the segmented-control page says not to put counts in labels. Leave those sites until it is decided (Open questions). |
 | No segment selected | `SegmentedControl` shows the first. Use `ToggleGroup type="single"` if none is a real state; otherwise pass a real value. |
 | More than five options, or long labels | [Select](../components/select.md). |
-| Keep focus in another field on click | Add the prop to `segmented-control` first, in its own commit with a test. |
+| Keep focus in another field on click | Leave the site until that is decided (Open questions); the fix would be a prop on `segmented-control`, added in its own commit with a test. |
 | A whole-group `disabled` | Set `disabled` on every option. |
 
 ## Leave alone
@@ -415,8 +415,7 @@ Hand-drawn two-option tracks with no group role: the table of contents' message 
 
 ## Open questions
 
-- Several filters show a count in every option (`NeedsYouPage`, `TypeSegments`, repository inclusion filters, worktree status filters). The segmented-control page says to put counts in a Navigation strip, which is for an app's places. Should `SegmentedControl` take a count, should these become `ToggleGroup`s, or do they stay as `Button`s with `aria-pressed`?
-- Workdesk's period track shows no period while the Important filter is on. `SegmentedControl` always shows one. Show the period that comes back (`restore`), or keep the hand-written track?
-- `SegmentedControl` passes no event props, so Prompt Library cannot keep focus in its search box when a scope is clicked. Add a prop, or let focus move?
-- Sites that were 40 to 44 px on touch (`NewTabContentSearch` `pointer-coarse:min-h-11`, product map `size-10`) shrink to 32 or 28 px. The segmented-control page already asks whether the coarse height should be 40 px on a phone.
-- `SegmentedControl` options take a `ReactNode` label but only a shared `IconName` as `icon`. Theme Preview needs a sun and a moon the shared icon set lacks. Add them to the icon set, or keep the Hugeicons glyph as the label?
+- Filters that show a count in every option (`NeedsYouPage.tsx:292`, `TypeSegments` at `workbench.tsx:537`, `repository-settings.tsx:191`, `worktrees/app.tsx:1053`) have no shared owner: `SegmentedControl` takes no count, and the segmented-control page sends counts to a Navigation strip, which is for an app's places. **Until decided:** leave the four filters as they are; they are in Leave alone.
+- Workdesk's period track (`workdesk/views.tsx:1188`) shows no period while the Important filter is on, and `SegmentedControl` always shows one. **Until decided:** leave the Workdesk track as it is.
+- `SegmentedControl` passes no event props, so Prompt Library (`prompt-library/app.tsx:952`) cannot keep focus in its search box when a scope is clicked. **Until decided:** leave the Prompt Library scope row as it is; do not let focus leave the search box.
+- `SegmentedControl` options take only a shared `IconName` as `icon`, and the shared set has no sun or moon for Theme Preview (`theme-picker.tsx:105`). **Until decided:** pass today's Hugeicons glyph as the option's `label`, as the recipe says.

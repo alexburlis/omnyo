@@ -218,6 +218,8 @@ The long-press sheet is the [Dropdown menu](dropdown-menu.md) phone sheet: 44 px
 
 The bridge validates against `packages/desktop-contract/src/context-menu.ts`: 1 to 120 characters per label (an icon-only item with no `textValue` has an empty label and fails), ids up to 64, unique ids, at most 200 items per level and 200 in the whole menu. A failed check rejects the request: errors throw in development and are logged in production, and no menu opens. Pass dynamic text through `truncateMenuLabel` from `menu-styles` (110 characters). No code passes `nativeMenu={false}` today.
 
+`native-context-menu-coverage.test.ts` only counts roots per file; it never reads what is inside them. HTML-only content is caught at run time on the Mac, where the bridge throws in development and logs in production. So open every new or changed menu once in the Mac app in development.
+
 ## Rules
 
 - Do use `ResponsiveContextMenu` with `ActionMenu*` items for rows, and give the row a visible button that opens the same list (`surface="dropdown"`).
@@ -318,8 +320,7 @@ export function ThreadRow(props: { title: string; onRename: () => void; onDelete
 
 ## Open questions
 
-- `ResponsiveContextMenu` ignores `shouldOpen`, `nativeMenu`, `modal`, `contentClassName`, `onCloseAutoFocus` and `onContentClick` on a phone, and passes no `shouldStartPress`, so a container that filters links on desktop does not filter them on a phone.
-- `CompactLongPressMenu` with `presentation="responsive"` on a wide window opens a `DropdownMenu` that has no trigger. Where does it anchor?
-- The HTML `ContextMenuCheckboxItem` shows `Check` for `"indeterminate"`; the dropdown shows `Minus` and the native menu shows nothing.
-- Native labels are not truncated for you; a label over 120 characters fails validation and no menu opens. Should the native item call `truncateMenuLabel`?
-- No call site passes `nativeMenu={false}`, so every HTML-only content would fail on the Mac. Is the coverage test the only check?
+- On a phone `ResponsiveContextMenu` passes only `label`, `disabled`, `dragging`, `onOpenChange` and the items to `CompactLongPressMenu` (`responsive-context-menu.tsx:50-84`). It drops `shouldOpen`, `nativeMenu`, `modal`, `contentClassName`, `onCloseAutoFocus` and `onContentClick` and passes no `shouldStartPress`, so a container that lets links through on desktop starts a press on them on a phone. **Until decided:** keep `ResponsiveContextMenu` on rows whose links or fields are not pressed and held on phones; for a container of links or fields, use `ContextMenu` with `shouldOpen` on wide windows and `CompactLongPressMenu` with `shouldStartPress` below 768 px.
+- `CompactLongPressMenu` with `presentation="responsive"` on a wide window opens a `DropdownMenu` that has no trigger to anchor to (`compact-long-press-menu.tsx:313-345`). **Until decided:** render it only on a compact viewport, as `ComposerSendMenu.tsx:113` does, or pass `presentation="sheet"` (`message-actions.tsx:382`); on a wide window use `ResponsiveContextMenu` or `ContextMenu`.
+- The HTML `ContextMenuCheckboxItem` shows `Check` for `"indeterminate"` (`context-menu.tsx:487-489`), the dropdown shows `Minus` (`dropdown-menu.tsx:320`) and the native menu shows it unchecked. **Until decided:** don't pass `"indeterminate"` to a context-menu checkbox item; show a mixed state only in a [Dropdown menu](dropdown-menu.md).
+- The native item does not truncate its label, and a label over 120 characters fails validation (`packages/desktop-contract/src/context-menu.ts:5`), so no menu opens. **Until decided:** pass every label built from data through `truncateMenuLabel` (`menu-styles.ts:89`), as [Mac app](#mac-app) says.

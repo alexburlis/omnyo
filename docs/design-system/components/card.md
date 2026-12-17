@@ -120,7 +120,7 @@ Only `interactive` has states.
 | Return or Space | Presses a card that is a `button`. |
 | Return | Follows a card that is a link. |
 
-- A card has no role. `CardTitle` is a `div`. When the title must be a heading, put the heading inside it: `<CardTitle><h3>Preview server</h3></CardTitle>`. Tailwind's base styles make the `h3` inherit the title's size and weight.
+- A card has no role. `CardTitle` is a `div` with no `asChild` or `as` prop, so a title is never in the heading outline by itself. When the title must be a heading, put the heading inside it: `<CardTitle><h3>Preview server</h3></CardTitle>`. Tailwind's base styles make the `h3` inherit the title's size and weight.
 - An interactive card's accessible name is all of its text. Keep it short, or set `aria-label` on the button or link.
 - Never put a button inside an interactive card: that is a button inside a button.
 
@@ -144,7 +144,7 @@ Don't:
 - Don't add `shadow-sm`, `shadow-md` or other shadows. The variant owns the shadow.
 - Don't use a card for an error or warning. Use [Notice](notice.md).
 
-`className` may set width, padding on a bare `Card`, `overflow-hidden`, `divide-y`, grid placement and text size of its content. It should not change the fill, border colour, shadow or radius; `MachinesSettingsSection` overrides the radius to `rounded-xl` (see Open questions).
+`className` may set width, padding on a bare `Card`, `overflow-hidden`, `divide-y`, grid placement and text size of its content. It should not change the fill, border colour, shadow or radius. Card is 16 px everywhere, as DESIGN.md gives raised cards, so drop `rounded-xl` from `MachinesSettingsSection.tsx:648`, `:1510` and `:1557`. The Work board's 12 px cards are a part of their own in DESIGN.md (Navigation) and do not use `Card`.
 
 ## Tokens it uses
 
@@ -192,7 +192,7 @@ The most matches are in Team Chat (25), onboarding (17), Storage Retention (13),
 
 Sunken wells with `bg-surface-recessed`, a large radius and padding are candidates for `variant="recessed"` (9 matches), for example `standalone-plugins/glance/components/loop.tsx:269` and `apps/app/src/components/settings/TeamSettingsPage.tsx:761`. Message bubbles such as `UserMessageBubble.tsx:7` match too; leave them.
 
-Shared-ui itself repeats the card classes instead of calling `cardVariants`: `status-row.tsx:167`, `resource/row.tsx:422`, `resource/collection.tsx:350`, `resource/detail-shell.tsx:51`. `apps/app/src/components/ui/settings-section.tsx:53` is the app-only settings card.
+Shared-ui itself repeats the card classes instead of calling `cardVariants`: `status-row.tsx:167`, `resource/row.tsx:422`, `resource/collection.tsx:350`, `resource/detail-shell.tsx:51`. A change to Card does not reach them, so change them in the same commit when you change Card's classes. `apps/app/src/components/ui/settings-section.tsx:53` is the app-only settings card.
 
 ## Example
 
@@ -237,9 +237,6 @@ export function PreviewServerCard({ onOpen }: { onOpen: () => void }) {
 
 ## Open questions
 
-- Card has one radius, 16 px. DESIGN.md gives Work board cards 12 px, and `MachinesSettingsSection.tsx` overrides three of its four cards to `rounded-xl` (12 px; lines 645, 1508 and 1554). Should Card get a 12 px size, or should those sites drop the override?
-- `CardTitle` is a `div`, so card titles never appear in the heading outline. Should it take `asChild` or an `as` prop?
-- `interactive` has no disabled look. A `disabled` button child keeps the hover lift.
-- `recessed` has no border, so it disappears in forced colours.
-- Shared-ui's own Status row and Resource list parts repeat the card classes instead of using `cardVariants`, so a change to Card does not reach them.
-- The hover lift lives in `apps/app/src/app.css`. Outside the app's stylesheet, `omnyo-card-lift` does nothing.
+- `interactive` has no disabled look (`card.tsx:14`; the lift in `app.css:2120-2126` keys on `:hover` alone), so a `disabled` button child keeps the hover border and lift. **Until decided:** don't render a card that cannot be pressed as `interactive`; switch it to `variant="default"` and say why in its text while it is unavailable.
+- `recessed` has no border (`card.tsx:13`), so with fills repainted it disappears in forced colours. **Until decided:** use `recessed` only inside a surface that draws its own edge (a `default` card or a panel), never as the only outline of a group.
+- The hover lift is `.omnyo-card-lift` in `apps/app/src/app.css:2103-2157`, and `packages/plugin-registry/r/card.json` ships only `card.tsx`, so outside the app's stylesheet `interactive` gets its border and focus ring but no lift. **Until decided:** nothing to add for code that renders inside Omnyo; don't copy the lift CSS into a plugin stylesheet.

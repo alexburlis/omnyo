@@ -8,7 +8,7 @@ This family owns a status tint on a **surface**: a card, panel, frame, row or ba
 
 | Site | Family |
 | --- | --- |
-| A tinted pill with a word (`StatusBadge` tier, 10 to 16 %) | [Label chips](label-chips.md). The rules below skip any line that also sets a status text colour or `rounded-full`. |
+| A tinted pill with a word (`StatusBadge` tier, 10 to 16 %) | [Label chips](label-chips.md). Pills keep that stronger tint inside `StatusBadge`, `MetaChip` and the chips, so this page adds no token for it. The rules below skip any line that also sets a status text colour or `rounded-full`. |
 | A tinted box with an icon and a sentence | [Notices](notices.md) (`Notice` owns its frame) |
 | A glyph in a tinted square or circle | [Icon tiles](icon-tiles.md) |
 | A status dot's halo | [Status marks](status-marks.md) |
@@ -78,7 +78,7 @@ Wait for the [tokens](#build-first) to land and for `Notice` to use them. Then m
 | `bg-attention/…`, `bg-status-needs-you/…`, CSS `var(--attention) 6–18%`, and `bg-warning/10` when it means the person must act | Needs you | `bg-surface-attention` (exists) |
 | `border-attention/30`, `/50`, `border-status-needs-you/40`, `border-warning/30` to `/60` when it means needs you, CSS `var(--attention) 28–32%` | Its edge | `border-surface-attention-border` (new) |
 | `bg-warning/10`, `border-warning/30`, CSS `var(--warning) 6%` for an orange warning that is not needs you | Warning | No token yet. Do not change it or invent a value; the lines stay in the inventory until [Open questions](#open-questions) is answered (`overview.css:350`, `:351`). |
-| `hover:bg-<tone>/N` on a control | Status-tinted hover | No token yet ([States](../foundations/states.md) says ask). The lines stay in the inventory until [Open questions](#open-questions) is answered (`workbench.tsx:806`, `companion.tsx:367`). |
+| `hover:bg-<tone>/N` on a control | Status-tinted hover | No token. Leave the line; it stays in the inventory (`workbench.tsx:806`, `companion.tsx:367`). [States](../foundations/states.md#open-questions) holds the question; a new control on a status tint hovers with `bg-state-hover`. |
 
 Strengths change slightly: a `/10` success surface becomes 8 %, an 18 % attention slip becomes 14 % (light) or 12 % (dark). That is the point of the tokens; check the screen still reads.
 
@@ -136,7 +136,7 @@ Plugin CSS already reads host surface tokens this way, for example `background: 
 
 ### Imports
 
-Tokens need no import. App, `packages/*`, plugins and standalone plugins in this repository use the utilities (`bg-surface-success`) or the variables (`var(--surface-success)`). A plugin built outside this repository gets the variables from the host page; see [Open questions](#open-questions).
+Tokens need no import. App, `packages/*`, plugins and standalone plugins in this repository use the utilities (`bg-surface-success`) or the variables (`var(--surface-success)`). A plugin built outside this repository gets the variables from the host page, but not the utilities; see [Open questions](#open-questions).
 
 ## Leave alone
 
@@ -159,6 +159,7 @@ Tokens need no import. App, `packages/*`, plugins and standalone plugins in this
 ## Check your work
 
 - Before migrating, the tokens commit must pass `node scripts/build-queue.mjs --label status-fills -- pnpm --filter @omnyo/app test src/components/ui/theme.test.ts src/components/ui/text-tier-guard.test.ts src/components/ui/design-tokens.test.ts`.
+- `text-tier-guard.test.ts` ("keeps each committed shared tint utility represented in the guard", line 69) fails today. Neither on-fill `:where(…)` list in `theme.css` has `bg-destructive/8`, `/12`, `/[0.04]`, `bg-success/8` or `bg-attention/10`, which `notice.tsx` 7 to 10, `ThreadContinueControl.tsx:427`, `ThreadCommentsPanel.tsx` 244 and 252, `SharePopover.tsx` 506 and 514 and `tasks/views/work/detail.tsx:494` use. CI runs only lint, typecheck, the build and `pnpm test:scripts`, so nothing flags it. The tokens commit clears `notice.tsx`; the rest clear as they move here or to [Notices](notices.md) (`ThreadCommentsPanel`, `SharePopover`). Until then, the test may list only those sites; a new line in its failure is yours to fix.
 - After each migration, run the tests next to the files you touched through the build queue: [`ThreadContinueControl.test.tsx`](../../../apps/app/src/components/thread/ThreadContinueControl.test.tsx), [`ThreadInboxReason.test.tsx`](../../../apps/app/src/components/thread/ThreadInboxReason.test.tsx), [`AddMachineDialog.test.tsx`](../../../apps/app/src/components/dialogs/AddMachineDialog.test.tsx) with `pnpm --filter @omnyo/app test <path>`, and `pnpm --filter omnyo-plugin-state-machines test`, `pnpm --filter omnyo-plugin-tasks test`, `pnpm --filter omnyo-plugin-automations test`, each through `node scripts/build-queue.mjs --label status-fills -- …`. Re-run `text-tier-guard.test.ts` whenever a file gains a `bg-surface-*` utility.
 - Catalog: Foundations → Color (`foundations--color`) shows each status set's tint (`STATUS_SETS` in [`theme.stories.tsx:672`](../../../apps/app/src/components/ui/theme.stories.tsx)); Components → Notice (`components--notice--overview`) shows every framed tone.
 - Light and dark: `--surface-destructive` is 6 % in light and 8 % in dark, the others are the same in both. Check text on each tint stays at `text-foreground` or the on-fill tiers, not the plain muted tiers.
@@ -167,6 +168,8 @@ Tokens need no import. App, `packages/*`, plugins and standalone plugins in this
 - Palettes: Catppuccin swaps the hues of `--attention` and `--warning` ([Status tones](../foundations/status-tones.md#open-questions)); check one non-default palette from Settings → Appearance.
 
 ## Build first
+
+Each token added here follows [Adding or removing a token](README.md#adding-or-removing-a-token).
 
 No shared owner exists for success and running surfaces, or for the attention edge. Add the tokens, move `Notice` onto them, and update the catalog and docs in one commit; migrate afterwards.
 
@@ -180,7 +183,7 @@ Add to `:root` (light, near `--surface-destructive`, [`theme.css:993`](../../../
 | `--surface-success-border` | `color-mix(in oklab, var(--success) 25%, transparent)` | same | `Notice` `border-success/25` |
 | `--surface-running` | `color-mix(in oklab, var(--timeline-accent) 7%, transparent)` | same | `Notice` `bg-timeline-accent/7` |
 | `--surface-running-border` | `color-mix(in oklab, var(--timeline-accent) 28%, transparent)` | same | `Notice` `border-timeline-accent/28` |
-| `--surface-attention-border` | `color-mix(in oklab, color-mix(in oklch, var(--attention) 32%, var(--attention-text)) 40%, transparent)` | same formula | `Notice` `border-status-needs-you/40`, with `--color-status-needs-you` written out because it has no custom property |
+| `--surface-attention-border` | `color-mix(in oklab, color-mix(in oklch, var(--attention) 32%, var(--attention-text)) 40%, transparent)` | same formula | `Notice` `border-status-needs-you/40`, with `--color-status-needs-you` written out: it lives only in `@theme inline` (`theme.css:65`), which Tailwind does not emit as a variable, and [Status tones](../foundations/status-tones.md) says to copy its formula exactly |
 
 Register them in the `@theme inline` block beside [`theme.css:104`](../../../apps/app/src/components/ui/theme.css):
 
@@ -192,7 +195,7 @@ Register them in the `@theme inline` block beside [`theme.css:104`](../../../app
 --color-surface-attention-border: var(--surface-attention-border);
 ```
 
-This gives `bg-surface-success`, `border-surface-success-border`, `bg-surface-running`, `border-surface-running-border` and `border-surface-attention-border`. Add the same five `--color-*` lines to [`apps/mobile/global.css`](../../../apps/mobile/global.css) beside lines 68 to 70.
+This gives `bg-surface-success`, `border-surface-success-border`, `bg-surface-running`, `border-surface-running-border` and `border-surface-attention-border`. The running name follows the existing `--color-status-running-text` (`theme.css:75`) and [Status tones](../foundations/status-tones.md); `StatusTone` calls the same meaning `active`. Add the same five `--color-*` lines to [`apps/mobile/global.css`](../../../apps/mobile/global.css) beside lines 68 to 70.
 
 Plugins compile Tailwind against a copy of these `@theme` blocks in [`plugin-theme.generated.ts`](../../../packages/plugin-build/src/generated/plugin-theme.generated.ts) (lines 88 to 92 hold the existing surface pairs). Regenerate it in the same commit with `node packages/plugin-build/scripts/generate-plugin-theme.mjs` (also run by `pnpm --filter @omnyo/plugin-build generate`); without it a plugin's `bg-surface-success` compiles to nothing.
 
@@ -337,10 +340,5 @@ A status colour mixed by hand into a surface, in plugin CSS or an arbitrary Tail
 
 ## Open questions
 
-- **Orange warning surfaces.** `StatusTone` `warning` is needs-you amber. `Alert variant="warning"` and sites such as `bg-warning/10` in [`plugins/monaco-editor/app.tsx:648`](../../../plugins/monaco-editor/app.tsx) use orange `--warning`. Should orange surfaces become `--surface-attention`, or get a `--surface-warning`? This page adds no `--surface-warning` and leaves them.
-- **Badge-tier tints.** `StatusBadge`, `MetaChip` and the chips use 10 to 16 % (`bg-success/12`, `bg-destructive/10`, `bg-status-needs-you/16`, `bg-timeline-accent/12`), stronger than the 6 to 8 % surface tier. Should they get their own tokens too, or stay inside their owners?
-- **Status-tinted hovers** (`hover:bg-success/10` in `workbench.tsx:806`, `hover:bg-status-needs-you/24` in `companion.tsx:367`) have no token. [States](../foundations/states.md) says "ask".
-- **Name.** [Status tones](../foundations/status-tones.md) proposes `--surface-running`; `StatusTone` calls the meaning `active`. This page uses `--surface-running` to match the foundation page.
-- **`--color-status-needs-you` has no custom property**, so `--surface-attention-border` repeats its formula. Should `theme.css` define `--status-needs-you` once and map `--color-status-needs-you` to it?
-- **On-fill list.** `notice.tsx` uses `bg-destructive/8` and `bg-success/8`, and neither is in either on-fill `:where(…)` list in `theme.css` (the `subtle` list from line 1480 or the `muted` list). Replaying the check in `text-tier-guard.test.ts` ("keeps each committed shared tint utility represented in the guard", line 69) with `node` on 17 December 2026 also lists `ThreadContinueControl.tsx` `bg-destructive/[0.04]`, `ThreadCommentsPanel.tsx` and `SharePopover.tsx` `bg-destructive/8` and `/12`, and `tasks/views/work/detail.tsx` `bg-attention/10`, so the test should be failing on this branch. Moving those sites onto `bg-surface-destructive`, `bg-surface-attention` and the new tokens (which go on the list in the Build first commit) clears them; the `ThreadCommentsPanel` and `SharePopover` boxes move with [Notices](notices.md). Until then, is the test meant to be red?
-- **Plugins built outside this repository** read host variables at run time, and their Tailwind theme comes from `@omnyo/plugin-build`, which is `private` (version 0.0.1). How does a plugin built outside this repository get a regenerated theme, and with it `bg-surface-success`?
+- **Orange warning surfaces.** `StatusTone` `warning` is needs-you amber, while `Alert variant="warning"` (`alert.tsx:18`) and sites such as `bg-warning/10` in `plugins/monaco-editor/app.tsx:648` use orange `--warning`; they could become `--surface-attention` or get a `--surface-warning`. **Until decided:** leave orange warning surfaces as they are; they stay in the inventory.
+- **Plugins built outside this repository** read host variables at run time, but their Tailwind theme comes from `@omnyo/plugin-build`, which is `private` (`packages/plugin-build/package.json:3`), so they cannot get the new utilities. **Until decided:** in such a plugin, write `var(--surface-success)` in CSS or `bg-(--surface-success)` in a class, not `bg-surface-success`.

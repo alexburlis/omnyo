@@ -2,7 +2,7 @@
 
 Hand-made choice cards and radio tiles move onto one shared option card, `RadioGroup` or the question form. Target: Build first, see [Build first](#build-first).
 
-`question-form` already draws the card, but its `QuestionOptionCard`, `OptionMark` and `RecommendedPill` are private, so `DecisionView` copies them. The card has to be shared before most sites can move. Two variants can move today:
+`question-form` already draws the card, but its `QuestionOptionCard`, `OptionMark` and `RecommendedPill` are private, so `DecisionView` copies them. (The catalog's former migration list named `option-display` as the target; that module draws a picker trigger's label and value, not a card.) The card has to be shared before most sites can move. Two variants can move today:
 
 | The choice | Target | Can move now |
 | --- | --- | --- |
@@ -16,7 +16,7 @@ Neighbouring families:
 | --- | --- |
 | Rows of two to five `role="radio"` segments (`plugins/prompt-library/app.tsx:952`, `standalone-plugins/skill-discovery/pack-explorer.tsx:775`, Canvas "Island surface" at `standalone-plugins/canvas/components/editor.tsx:312`) | [`segmented-controls`](segmented-controls.md) |
 | Colour swatch pickers (`plugins/tasks/views/manage/shared.tsx:54`, Canvas "Island accent" at `standalone-plugins/canvas/components/editor.tsx:294`) | [`app-parts-to-share`](app-parts-to-share.md) |
-| The native `<input type="radio">` inside a tile, and the plain radio list `RadioField` (`standalone-plugins/state-machines/src/ui/inspector/fields.tsx:184`) | [`other-native-inputs`](other-native-inputs.md). It moves the input to `RadioGroupItem` and leaves the tile around it to this page. |
+| The plain radio list `RadioField` (`standalone-plugins/state-machines/src/ui/inspector/fields.tsx:184`) | [`other-native-inputs`](other-native-inputs.md). A native radio inside a tile is not: the tile and its radio move here whole, and `other-native-inputs` excludes those three files, so each tile is counted once. |
 | The tile surface of `.sd-source-card` and `.stm-choice-card` | Counted here only; [`cards`](cards.md) skips them. |
 | `DecisionView`'s `KeyHint` keycap, and the digit `<kbd>` in Chat Topics' answer options | Counted in [`keycaps`](keycaps.md). Both go away when their cards move here. |
 | `title` on Chat Topics' answer options | Counted in [`tooltips`](tooltips.md). The question form's description replaces it. |
@@ -83,7 +83,7 @@ A `<label>` tile around a native radio or a `RadioGroupItem`, with a border and 
 </fieldset>
 ```
 
-`BrowserImportDialog`, `SharePopover`, Keep Awake and `SetupOptionCard` are what the three native-radio tiles look like after [`other-native-inputs`](other-native-inputs.md) moves their radios: a shared `RadioGroupItem` in a hand-made tile. Search for a `RadioGroupItem` whose parent `label` or `div` sets `border` and a selected fill to find more.
+`BrowserImportDialog`, `SharePopover`, Keep Awake and `SetupOptionCard` already hold a shared `RadioGroupItem` in a hand-made tile; the three native-radio tiles are the same shape with a native radio. Search for a `RadioGroupItem` whose parent `label` or `div` sets `border` and a selected fill to find more.
 
 ### Radio rows built by hand
 
@@ -155,7 +155,7 @@ import { OptionCard, OptionCardGroup } from "@omnyo/shared-ui/option-card";
 
 Then delete `radioRefs`, `handleRadioGroupKeyDown` and, if nothing else uses it, `KeyHint`. Home and End still choose the first and last card.
 
-Radio tiles: a tile with a `RadioGroupItem` inside it, or a native radio, becomes one `OptionCard`, and the `RadioGroup` or `fieldset` around them becomes `OptionCardGroup`. Moving a tile here also removes its native radio, so the [`other-native-inputs`](other-native-inputs.md) count drops with it.
+Radio tiles: a tile with a `RadioGroupItem` inside it, or a native radio, becomes one `OptionCard`, and the `RadioGroup` or `fieldset` around them becomes `OptionCardGroup`. The tile's native radio goes with it; [`other-native-inputs`](other-native-inputs.md) does not count it.
 
 | Site | Notes |
 | --- | --- |
@@ -165,7 +165,7 @@ Radio tiles: a tile with a `RadioGroupItem` inside it, or a native radio, become
 | Skill Discovery source | `label={scopeLabel(candidate.scope)}`; `description` holds the plugin or provider and the `<code>` path. `disabled` while not viewing. Delete the `.sd-source-card` rules. |
 | State Machines "Start from" | `layout="grid"`, `label={option.title}`, `description={option.body}`. The card shows a mark where today there is none. The submit reads `template` from state, not from the form, so no hidden input is needed. Delete `.stm-choice-cards` and `.stm-choice-card*` from `forms.css`. |
 | Keep Awake machines | `OptionCardGroup layout="grid" aria-label="Machines to keep awake"` (the group has no name today); `label` "All machines" and "Specific machines" with their descriptions; `disabled={!hasHosts}` on the second card. `onSelect` calls `onSelectMode`. The machine list stays below the group. |
-| Share popover visibility | "Private" and "Specific people" become `OptionCard`s in `OptionCardGroup aria-label="Chat visibility"`, with `text-sm` titles in place of `text-xs`. The "Everyone in …" tile holds a `Select`, which cannot sit inside a card `<button>`: put the `Select` directly after the group, shown while that card is chosen, or wait for the decision in Open questions. |
+| Share popover visibility | "Private" and "Specific people" become `OptionCard`s in `OptionCardGroup aria-label="Chat visibility"`, with `text-sm` titles in place of `text-xs`. The "Everyone in …" tile holds a `Select`, which cannot sit inside a card `<button>`: put the `Select` directly after the group, shown while that card is chosen (see Open questions). |
 | Project setup method | `OptionCardGroup aria-label="Setup method"` with "Clone from the project remote" (`description` is the remote URL) and "Use an existing folder". The clone destination field (`children` today) moves out of the card to sit after the group while Clone is chosen, as the folder browser already does. Delete `SetupOptionCard`. |
 
 ### Radio rows, to `RadioGroup` now
@@ -231,7 +231,7 @@ const groupId = useId();
 | --- | --- |
 | A card with an icon or picture | Not in the spec. Add a `leading` slot to `option-card` first, with a story, or keep the plain card. |
 | A tile with no mark (`.stm-choice-card`) | The card always shows its mark. Accept the mark. |
-| A control inside the tile (`SharePopover`'s permission `Select`, `SetupOptionCard`'s clone destination) | `OptionCard` is a `<button>` and cannot hold another control. Move the control after the group, or decide a slot first (Open questions). |
+| A control inside the tile (`SharePopover`'s permission `Select`, `SetupOptionCard`'s clone destination) | `OptionCard` is a `<button>` and cannot hold another control. Move the control after the group, shown while that card is chosen (see Open questions). |
 | One-click answers (Chat Topics) | Not in the question form. Decide first; do not keep a local option list. |
 | Several choices at once in cards | `OptionCardGroup selection="multiple"`; the cards become toggle buttons with square marks. |
 
@@ -239,7 +239,7 @@ const groupId = useId();
 
 | Site | Why |
 | --- | --- |
-| `apps/app/src/components/onboarding/OnboardingViews.tsx:1121` `OnboardingPluginTile` | Each tile turns one plugin on or off with the shared `Switch`, at once. That is a switch row, not a choice among options. [`cards`](cards.md) sends it here; see Open questions. |
+| `apps/app/src/components/onboarding/OnboardingViews.tsx:1121` `OnboardingPluginTile` | Each tile turns one plugin on or off with the shared `Switch`, at once. That is a switch row, not a choice among options. [`cards`](cards.md) sends it here as a card around a checkbox or radio, but it holds a `Switch`; its tile surface (`rounded-xl border border-border bg-card … shadow-xs`, line 1131) is a plain card for the cards family. |
 | `standalone-plugins/chat-topics/components/feed.tsx:904` `CardChoices` (`.ctf-choices`: Wait, Your call, Stop and archive) | Digit-keyed actions that run at once, not answers to an agent's question. |
 | `packages/shared-ui/src/components/ui/question-form.tsx` `QuestionOptionCard` | The source of the shared card. It moves into `option-card` as part of the build, not as a migration. |
 | `QuestionOptionCompare` in `question-form.tsx` | Compare cards with previews, a different layout. |
@@ -251,7 +251,7 @@ const groupId = useId();
 - Catalog: Components → Option card (`components--option-card--overview`) once built; Radio group (`components--radio-group--overview`); Question form (`components--question-form--overview`).
 - Keyboard: in a single-choice group, Tab lands on the chosen card (or the first when none is chosen); arrows choose as they move and wrap; Home and End go to the ends. Digit keys in `DecisionView` still choose, and Cmd or Ctrl + Return still sends.
 - Light and dark: rest cards sit on `--surface-raised` with a `--material-line` edge; the chosen card on `--surface-selected` with its border. Tiles that used `--sd-line`, `--card` or `shadow-control` change fill.
-- Coarse pointer: cards keep their size; the `Kbd` hint hides on a phone (`KeyHint` hid on every coarse pointer). `RadioGroupItem` has a 44 px hit area on touch.
+- Coarse pointer: cards keep their size; the `Kbd` hint hides on a phone only, so tablets now show it (`KeyHint` hid on every coarse pointer). That is intended: `DESIGN.md` says `Kbd` hides itself on a phone, and the catalog keeps hints on tablets. `RadioGroupItem` has a 44 px hit area on touch.
 - Forced colours: the chosen card must show an outline and a filled mark (see the spec).
 
 ## Build first
@@ -316,7 +316,7 @@ Catalog page: `apps/app/src/components/ui/option-card.stories.tsx` (`Overview`),
 ```inventory
 { "rules": [
   { "id": "hand-radio-cards", "pattern": "role=\"radiogroup\"", "paths": ["apps/app/src", "packages", "plugins", "standalone-plugins"], "exclude": ["packages/shared-ui/src/components/ui", "packages/plugin-registry", "plugins/prompt-library/app.tsx", "standalone-plugins/skill-discovery/pack-explorer.tsx", "standalone-plugins/canvas/components/editor.tsx", "plugins/tasks/views/manage/shared.tsx"], "fileTypes": ["tsx"], "note": "A hand-written radio group of cards or rows. Segment rows are segmented-controls; swatches are app-parts-to-share." },
-  { "id": "radio-tiles", "pattern": "className=(?:\"sd-source-card\"|\\{`stm-choice-card)|cursor-pointer items-center gap-2\\.5 rounded-lg border px-3 py-2\\.5|items-center gap-2\\.5 rounded-md border px-3 py-2 text-left text-sm", "paths": ["apps/app/src", "plugins", "standalone-plugins"], "fileTypes": ["tsx"], "note": "A label tile around a radio. Its radio is counted in other-native-inputs; the tile is counted here." },
+  { "id": "radio-tiles", "pattern": "className=(?:\"sd-source-card\"|\\{`stm-choice-card)|cursor-pointer items-center gap-2\\.5 rounded-lg border px-3 py-2\\.5|items-center gap-2\\.5 rounded-md border px-3 py-2 text-left text-sm", "paths": ["apps/app/src", "plugins", "standalone-plugins"], "fileTypes": ["tsx"], "note": "A label tile around a radio. The tile and its radio move here whole; other-native-inputs does not count them." },
   { "id": "radio-group-item-tiles", "pattern": "items-start gap-2\\.5 rounded-lg border px-2\\.5 py-2\"|items-start gap-3 rounded-lg border px-3 py-2\\.5 transition-colors|\"flex items-start gap-3 rounded-md border p-3\"", "paths": ["apps/app/src", "plugins", "standalone-plugins"], "fileTypes": ["tsx"], "note": "A bordered tile around a shared RadioGroupItem: SharePopover visibility, Keep Awake machines, project setup method." }
 ],
   "sites": [
@@ -342,7 +342,7 @@ A hand-written radio group of cards or rows. Segment rows are segmented-controls
 
 ### `radio-tiles` — 4 lines in 4 files
 
-A label tile around a radio. Its radio is counted in other-native-inputs; the tile is counted here.
+A label tile around a radio. The tile and its radio move here whole; other-native-inputs does not count them.
 
 | File | Lines |
 | --- | --- |
@@ -372,11 +372,6 @@ A bordered tile around a shared RadioGroupItem: SharePopover visibility, Keep Aw
 
 ## Open questions
 
-- Should `DecisionView`'s approvals use a new exported `OptionCard`, or become a single-choice `Question` in `QuestionForm`? The [Question form](../components/question-form.md) page asks the same. This page specifies `OptionCard` because the radio tiles need it too.
-- [`migrations.md`](../../../apps/app/.ladle/catalog/migrations.md) files `MachineSettingsView`'s permission cards under option cards; the [Radio group](../components/radio-group.md) and Question form pages say Radio group. This page follows Radio group: a settings choice whose options each need a sentence.
-- `migrations.md` names `option-display` as the target for option cards. `option-display` draws a picker trigger's label and value, not a card.
-- Chat Topics answers on one click. The question form chooses on click and sends on Submit. Keep one-click answers (and add that mode to the question form), or accept the extra step?
-- [`cards`](cards.md) sends `OnboardingPluginTile` here as a card that wraps a checkbox or radio, but it wraps a `Switch` that applies at once. This page leaves it alone; its tile surface may belong back in `cards`.
-- The radio tiles are counted twice over two families: the radio on [`other-native-inputs`](other-native-inputs.md), the tile here. Both pages say so. If the lead wants one count per site, `other-native-inputs` should exclude `workflow-panel.tsx`, `skill-inspector.tsx` and `NewMachine.tsx`, which move here whole.
-- `KeyHint` hides on every coarse pointer; `Kbd` hides only on a phone. The [`keycaps`](keycaps.md) page asks the same for the Decision view.
-- Two tiles hold a second control once chosen: `SharePopover`'s "Everyone in …" permission `Select` and `SetupOptionCard`'s clone destination. A card `<button>` cannot contain them. Move the control after the group (this page's recipe), or give `OptionCardGroup` a slot that renders content after the chosen card?
+- `DecisionView`'s approvals (`DecisionView.tsx:833`) could take the new `OptionCard` or become a single-choice `Question` in `QuestionForm`; the [Question form](../components/question-form.md) page asks the same. **Until decided:** leave the approvals as they are and build `option-card` as specified, since the radio tiles need it either way.
+- **Owner:** Chat Topics answers on one click (`answer-card.tsx:57`); the question form chooses on click and sends on Submit or Return. Add a one-click mode to the question form, or accept the extra step? **Until decided:** leave `AnswerCard` as it is.
+- `SharePopover`'s "Everyone in …" tile holds a permission `Select` and `SetupOptionCard` holds the clone destination, and a card `<button>` cannot contain a control. `OptionCardGroup` could get a slot after the chosen card. **Until decided:** put the control directly after the group, shown while that card is chosen, as the recipe says.

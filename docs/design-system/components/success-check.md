@@ -7,7 +7,7 @@ Confirm that a longer task finished.
 | Family | Loading, empty and error |
 | Modules | `success-check` |
 | App import | `import { CheckMark, SuccessCheck } from "@omnyo/shared-ui/success-check";` |
-| Plugin import | `import { CheckMark, SuccessCheck } from "@/components/ui/success-check";` Standalone plugins install [`packages/plugin-registry/r/success-check.json`](../../../packages/plugin-registry/r/success-check.json) (needs `@omnyo/motion`, `@omnyo/utils`). |
+| Plugin import | `import { CheckMark, SuccessCheck } from "@/components/ui/success-check";` Standalone plugins in this repository import `@omnyo/shared-ui/success-check` like the app. A plugin built outside this repository installs [`success-check.json`](../../../packages/plugin-registry/r/success-check.json) (needs `@omnyo/motion`, `@omnyo/utils`). |
 | Source | [`success-check.tsx`](../../../packages/shared-ui/src/components/ui/success-check.tsx); class names in [`motion.ts`](../../../packages/shared-ui/src/components/ui/motion.ts) (`SUCCESS_CHECK_DRAW_CLASS`, `SUCCESS_CHECK_BADGE_CLASS`); keyframes in [`apps/app/src/app.css`](../../../apps/app/src/app.css) (`omnyo-check-draw`, `omnyo-check-badge-in`) |
 | Catalog | Components → Success check (`components--success-check--overview`), example [`success-check.tsx`](../../../apps/app/.ladle/catalog/examples/success-check.tsx), page [`success-check.stories.tsx`](../../../apps/app/src/components/ui/success-check.stories.tsx) |
 | Tests | No unit test of its own. Guards: [`catalog-manifest.test.ts`](../../../apps/app/src/components/ui/catalog-manifest.test.ts), [`design-tokens.test.ts`](../../../apps/app/src/components/ui/design-tokens.test.ts), [`theme.test.ts`](../../../apps/app/src/components/ui/theme.test.ts) (the `snappy` curve's overshoot limit). |
@@ -103,6 +103,7 @@ No change. Size it to the text beside it; the text may grow on phones while the 
 ## Rules
 
 - Show it only once the work is done, and next to the words that say what finished.
+- A routine save gets the green `SuccessCheck`: DESIGN.md's Success confirmation role names "a saved form". The grey `success` mark from [Status row](status-row.md) is for a state shown in a list, not for confirming what someone just did.
 - Re-key it to play again (`key={saveCount}`), as the catalog example does.
 - `className` places it. It may not recolour the badge or change its size outside `size`.
 - Never draw a green check by hand for a finished save; use `SuccessCheck`. Never use it for a selected option.
@@ -121,7 +122,7 @@ See [Motion](../foundations/motion.md) (Success confirmation) and [Color](../fou
 
 ## Hand-written versions to replace
 
-Family: [Success checks](../migration/status-marks.md) (a new family; it is not in the 16 December list). Recognise them by a `Check`, `CircleCheck` or `CheckCircle` icon coloured `text-success` or `text-success-foreground` next to words that say something finished, often in a `role="status"` line. Counted on 17 December 2026:
+Family: [Success checks](../migration/status-marks.md). Recognise them by a `Check`, `CircleCheck` or `CheckCircle` icon coloured `text-success` or `text-success-foreground` next to words that say something finished, often in a `role="status"` line. Counted on 17 December 2026:
 
 | Site | What it is | Move to |
 | --- | --- | --- |
@@ -150,7 +151,3 @@ export function SavedLine({ saveCount }: { saveCount: number }) {
   );
 }
 ```
-
-## Open questions
-
-- `DESIGN.md` keeps green for "a result worth seeing" and draws `success` in a status row as a grey check, while `SuccessCheck` draws every finished save green. Is a routine save a result worth seeing?

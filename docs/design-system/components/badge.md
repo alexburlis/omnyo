@@ -7,7 +7,7 @@ Label something with a word.
 | Family | Rows and lists |
 | Modules | `badge` |
 | App import | `import { Badge } from "@omnyo/shared-ui/badge";` |
-| Plugin import | `import { Badge } from "@/components/ui/badge";` Standalone plugins install [`badge.json`](../../../packages/plugin-registry/r/badge.json) (needs `class-variance-authority`) |
+| Plugin import | `import { Badge } from "@/components/ui/badge";` Standalone plugins in this repository import `@omnyo/shared-ui/badge` like the app. A plugin built outside this repository installs [`badge.json`](../../../packages/plugin-registry/r/badge.json) (needs `class-variance-authority`) |
 | Source | [`badge.tsx`](../../../packages/shared-ui/src/components/ui/badge.tsx) |
 | Catalog | Components → Badge (`components--badge--overview`), example [`badge.tsx`](../../../apps/app/.ladle/catalog/examples/badge.tsx), page [`badge.stories.tsx`](../../../apps/app/src/components/ui/badge.stories.tsx) |
 | Tests | None of its own. Guards: [`catalog-manifest.test.ts`](../../../apps/app/src/components/ui/catalog-manifest.test.ts), [`design-tokens.test.ts`](../../../apps/app/src/components/ui/design-tokens.test.ts) |
@@ -110,7 +110,7 @@ A `Badge` is plain text. It is not in the tab order, has no role, and is read as
 
 ## Hand-written versions to replace
 
-Family: [`label-chips`](../migration/label-chips.md) (`migrations.md` lists `SettingsBadge`, `TurnGitPill`, the new-chat chips and the State Machines `Pill` and `Chip`). Two shapes recur.
+Family: [`label-chips`](../migration/label-chips.md) (`SettingsBadge`, `TurnGitPill`, the new-chat chips and the State Machines `Pill` and `Chip`). `TurnGitPill` already uses `Badge` (`TurnGitPill.tsx:285`, `:290`); only its `className` overrides move, see below. Two shapes recur.
 
 **`SettingsBadge` clones.** Regex: `rounded-sm border border-border bg-muted/40 px-1\.5 py-0\.5 text-2xs` (4 matches in `apps/app/src`, `plugins` and `standalone-plugins` on 17 December 2026).
 
@@ -147,7 +147,7 @@ Family: [`label-chips`](../migration/label-chips.md) (`migrations.md` lists `Set
 
 **Tinted `Badge` calls** that show a state and move to `StatusBadge`: `apps/app/src/views/MachineSettingsView.tsx:715` ("N to fix", attention tint), `standalone-plugins/canvas/components/item-share.tsx:612` (`TONE_BADGE_CLASS`, five tints).
 
-**`Badge` calls that restyle type or colour** with `className` (leave the component, drop the override): `MarketplacesSettingsSection.tsx:275`, `PluginOfficialBadge.tsx:5`, `ThreadDetailHeader.tsx:480` (`text-2xs`); `PluginSlotMount.tsx:101`, `TurnGitPill.tsx:290`, `ModelPickerMatrix.tsx:596` (muted or subtle text); `TurnGitPill.tsx:285` (`text-warning-text`, a state).
+**`Badge` calls that restyle type or colour** with `className` (leave the component, drop the override; DESIGN.md gives type size and colour to the component, so use `size="sm"` where the badge sits beside small text instead of `text-2xs`): `MarketplacesSettingsSection.tsx:275`, `PluginOfficialBadge.tsx:5`, `ThreadDetailHeader.tsx:480` (`text-2xs`); `PluginSlotMount.tsx:101`, `TurnGitPill.tsx:290`, `ModelPickerMatrix.tsx:596` (muted or subtle text); `TurnGitPill.tsx:285` (`text-warning-text`, a state).
 
 ## Example
 
@@ -179,11 +179,10 @@ export function ThreadTitle() {
 }
 ```
 
+The catalog's example leaves `title` off the cut branch name (`examples/badge.tsx:16`). This one passes it, as the catalog's Long content section asks.
+
 ## Open questions
 
-- The default `variant` is `default`, the loudest one (inverse ink), while the catalog says to use `outline` unless you have a reason and `default` at most once on a screen. Should the default be `outline`?
-- Seven callers shrink the type to `text-2xs` or mute the text with `className`. Is a smaller or quieter size missing, or should those overrides go?
-- `destructive` is a red fill that names a problem ("Path not found"). DESIGN.md says "A state with a colour is a `StatusBadge`". Is `destructive` still allowed, and for what?
-- The catalog example cuts the branch name at `max-w-40` but does not pass `title`, which the catalog's own "Long content" section asks for.
-- `migrations.md` lists `TurnGitPill` as hand-written, but it already uses `Badge`; only its `className` overrides are off.
-- There is no forced-colours rule for `Badge`. Forced colours drop the fills, and every variant keeps a 1 px border (transparent in `default`, `secondary` and `destructive`) that the browser repaints in a system colour, so the shape stays visible but the four variants look the same.
+- The default `variant` is `default`, the loudest one (`badge.tsx:23`), while the catalog says to use `outline` unless you have a reason and `default` at most once on a screen. **Until decided:** always pass `variant`; pass `outline` for an ordinary tag and never rely on the default.
+- `destructive` is a red fill that names a problem ("Path not found", its one caller at `ProjectDetailSettingsView.tsx:138`, and the catalog's Variants section), while DESIGN.md says "A state with a colour is a `StatusBadge`". **Until decided:** keep `destructive` only for a lasting fault in the item itself, such as a missing path; anything that has a [status tone](../foundations/status-tones.md) (Running, Failed, Offline, needs setup) is a `StatusBadge`.
+- `Badge` has no `data-slot` and no forced-colours rule in `theme.css:1848-1908`, so with fills dropped the four variants look the same and `default` no longer stands out. **Until decided:** make the word carry the meaning on its own ("Path not found", "New"), never the variant's colour.

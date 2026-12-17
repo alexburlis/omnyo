@@ -121,7 +121,7 @@ Pick the host token by role first (border, hover, selected, resting fill, quiet 
 
 The `var(--attention, var(--foreground))` fallbacks on those lines belong to [Token fallbacks](./token-fallbacks.md); drop them in the same edit. The dark `--tone` for `blk` at line 1143 is a separate question (see [Open questions](#open-questions)); leave it.
 
-`--sentry-accent` (line 2, violet `#8c78d8`) has no host twin. [Color](../foundations/color.md#hex-rgb-hsl-and-oklch-literals-outside-palettes) says "accent: ask". Leave it until answered.
+`--sentry-accent` (line 2, violet `#8c78d8`) has no host twin. [Color](../foundations/color.md#hex-rgb-hsl-and-oklch-literals-outside-palettes) says "accent: ask". Leave it until answered (see [Open questions](#open-questions)).
 
 ### C. Copy of the plugin's own token
 
@@ -142,10 +142,11 @@ Keep the mix and write a comment above it that says why no host step works, as S
 | --- | --- | --- |
 | On-fill text remaps | `--muted-foreground: var(--muted-foreground-on-fill)` and the `--subtle-foreground` twin, 240 lines in chat-topics, canvas, workdesk, chat-groups and storage-retention | Correct by [States](../foundations/states.md): a CSS-owned fill re-declares the text tiers. `text-tier-guard.test.ts` ("keeps explicit on-fill roles in every CSS-owned plugin surface family") requires them in seven stylesheets. |
 | Aliases of a host token | `--stm-canvas: var(--card)`, `--wt-amber: var(--warning-text)`, `--stats-accent: var(--success-foreground)` and 128 more | The pattern [Color](../foundations/color.md#fallbacks-and-plugin-local-tokens) asks for. |
-| State Machines graph palette | `standalone-plugins/state-machines/src/styles/base.css` (grid dot, edges, node fill and border, status rings, dark-mode text nudges) and `graph.css` 8–21 | Drawn for a graph: opaque edges so bundled paths do not darken where they overlap (`base.css:17`), and dark-mode separation between card and popover (`base.css:58`). The status rings and tints have no host token: success, warning and running have no surface token ([Status tones](../foundations/status-tones.md#open-questions)). |
+| State Machines graph palette | `standalone-plugins/state-machines/src/styles/base.css` (grid dot, edges, node fill and border, status rings, dark-mode text nudges) and `graph.css` 8–21 | Drawn for a graph: opaque edges so bundled paths do not darken where they overlap (`base.css:17`), and dark-mode separation between card and popover (`base.css:58`). The status rings and tints have no host token. [Status fills → Build first](status-fills.md#build-first) adds `--surface-success` and `--surface-running`, but no warning surface and no ring token, so the rings stay. |
 | Categorical hues | `--cnv-accent-*` (`canvas/app.css` 961–974), `--cnv-island-fill` (`canvas/app.css:999`, tinted by the card's accent), `--wgh-lane` (`workspace-github/workbench.css` 2–38), `--cg-group-color` | A hue per item, not a role. See [Raw colours](./raw-colors.md#open-questions). |
 | Chart grid | `--stats-grid` (`stats/app.css:5`, foreground 4% α) | Grid lines under a chart, fainter than any border step. |
-| Inline UI tone aliases | `standalone-plugins/inline-ui/*.css` | Aliases of host tokens in a plugin with no shared-ui dependency. |
+| Inline UI tone aliases | `standalone-plugins/inline-ui/*.css` | Aliases of host tokens scoped to the agent-written blocks under `data-omnyo-inline-ui`; the blocks are content and keep their own CSS ([migration README](README.md#when-a-package-cannot-import-shared-ui-yet)). |
+| Inline UI test fixture | [`standalone-plugins/inline-ui/tests/fixture.css`](../../../standalone-plugins/inline-ui/tests/fixture.css) | Stand-in host tokens in hex (`--background: #ffffff`, `--primary: #1768bf` and more, from line 4) for [`tests/demo.tsx`](../../../standalone-plugins/inline-ui/tests/demo.tsx), which imports it at line 13 and renders the blocks outside Omnyo. The inventory skips `tests/` folders (`TEST_FILE`, `scripts/design-system-inventory.mjs:74`). |
 | Theme Preview | `plugins/theme-preview/` | It shows the palette being edited. |
 
 ## Check your work
@@ -169,6 +170,8 @@ Keep the mix and write a comment above it that says why no host step works, as S
 7. Regenerate the inventory.
 
 ## Build first
+
+Each token added here follows [Adding or removing a token](README.md#adding-or-removing-a-token).
 
 Variant B's two Chat Topics sites wait on one change: a plain custom property for each `@theme inline` status mix, so plugin CSS can read it.
 
@@ -231,6 +234,5 @@ A plugin custom property defined as a new colour step. Skips fallbacks (token-fa
 
 ## Open questions
 
-- **Sentry's accent.** `--sentry-accent` is violet `#8c78d8` mixed with 28% ink, used for selection, active borders and the focus outline. There is no violet host token. Should it become `--timeline-accent` or `--primary`?
-- **Chat Topics' dark "blocked" tone.** `chat-topics/app.css:1143` sets `--tone` to `--warning` in light but to `--attention` shifted 0.08 lighter and 10° warmer in dark. Is the host's dark `--warning` wrong for this, or should the plugin use it?
-- **Success, warning and running have no surface or ring token.** State Machines mixes `--success` 8% into popover for the current node and 22–30% rings for live, attention, failed and paused states. [Status tones](../foundations/status-tones.md#open-questions) lists the missing success, warning and running surfaces; rings are not mentioned there.
+- **Owner:** `--sentry-accent` (`sentry/src/ui/style.css:2`) is violet `#8c78d8` mixed with 28 % ink and colours Sentry's selection, active borders and focus outline; the host has no violet token. Should it become `--timeline-accent` or `--primary`? **Until decided:** leave the line as it is; the inventory rule skips it.
+- `chat-topics/app.css:1143` sets the `blk` tone to `--warning` in light but to `--attention` shifted 0.08 lighter and 10° warmer in dark, so dark blocked chats do not use the host's dark `--warning`. **Until decided:** leave line 1143 as it is and still give `blk` its `--ctf-tone-text: var(--warning-text)` as the recipe says.

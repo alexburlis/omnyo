@@ -33,7 +33,14 @@ Ownership with other families:
 | `standalone-plugins/*` | `import { Tooltip, TooltipContent, TooltipTrigger } from "@omnyo/shared-ui/tooltip";` with `"@omnyo/shared-ui": "workspace:*"` in `package.json` (all plugins in the hand list have it) |
 | A plugin built outside this repository | `npx shadcn add ./vendor/omnyo-ui/tooltip.json` (pulls in `@radix-ui/react-tooltip`, `motion`, `overlay-trigger`, `portal-scope`, `utils`), then `@/components/ui/tooltip` |
 
-Do not add a `TooltipProvider` in app or plugin code: the app mounts one in `apps/app/src/App.tsx` and hands its Radix tooltip module to plugins (`apps/app/src/lib/plugin-frontend.ts`). Plugin tests do need one: copy the `render` wrapper from `plugins/tasks/vitest.setup.ts` into the plugin's `vitest.setup.ts`.
+Do not add a `TooltipProvider` in app or plugin code: the app mounts one in `apps/app/src/App.tsx` and hands its Radix tooltip module to plugins (`apps/app/src/lib/plugin-frontend.ts:315`). The plugin build, `omnyo plugin build` for standalone plugins too, maps `@radix-ui/react-tooltip` to that module (`packages/plugin-build/src/runtime-shims.mjs:35`), so a plugin's Tooltip finds the app's provider, as the Tasks `Hint` does today. No standalone plugin uses Tooltip yet, so check the first one in the app by hand.
+
+Plugin tests do need a provider: without one Radix throws "`Tooltip` must be used within `TooltipProvider`" in every test that renders the migrated control. Do one of two things:
+
+- Wrap the render in each test file in `<TooltipProvider>`, as `plugins/docs/app.test.tsx` and `plugins/storage-retention/app.test.tsx` do.
+- Or copy the `vi.mock("@testing-library/react", …)` block from `plugins/tasks/vitest.setup.ts` into the plugin's `vitest.setup.ts`, and add `setupFiles: ["./vitest.setup.ts"]` to its `vitest.config.ts`, as `plugins/tasks/vitest.config.ts:30` does. Most plugins have neither the file nor the setting yet (`prompt-library`, `monaco-editor`).
+
+In a standalone plugin, import `TooltipProvider` from `@omnyo/shared-ui/tooltip`: the Tasks block imports `@/components/ui/tooltip`, which a standalone plugin cannot resolve. In State Machines, the UI tests are their own Vitest project: add the setup file to the `ui` project in `vitest.config.ts`, because `tests/ui/graph-canvas.test.tsx` renders `Canvas` with plain `render`.
 
 ### Control with `aria-label` and `title` → Tooltip
 
@@ -57,7 +64,7 @@ Do not add a `TooltipProvider` in app or plugin code: the app mounts one in `app
 1. Delete `title`.
 2. Keep `aria-label` as the name and use the same words in `TooltipContent`. When `title` held more than the label ("Open the board beside this chat" next to `aria-label="Open Canvas"`), keep the short name in `aria-label` and put the longer words in the tooltip.
 3. Wrap with `TooltipTrigger asChild`. The child must forward its ref and props: shared `Button` does; a local function component that renders `<button {...props}>` without `forwardRef` does not (React 19 passes `ref` as a prop, so check the component spreads it).
-4. The default side is `top`. Use `side="bottom"` under a top toolbar, as the canvas and state-machines toolbars sit.
+4. The default side is `top`. Use `side="bottom"` under a toolbar at the top of its panel, such as Canvas' board toolbar (`.cnv-toolbar`, `canvas/app.css:13`, with a bottom border). State Machines' graph toolbar floats at the bottom-left of the canvas (`.stm-toolbar`, `state-machines/src/styles/graph.css:685`, `bottom: 12px`), so keep `top` there.
 5. A raw `<button>` that is a row or a card (state-machines `EdgeLabel`, pursue `RunRow`) can take the same `TooltipTrigger asChild`; it does not have to become a `Button` first.
 
 ### Shortcut in `title` → `Kbd` in the tooltip and `aria-keyshortcuts`
@@ -75,14 +82,14 @@ Do not add a `TooltipProvider` in app or plugin code: the app mounts one in `app
       <Icon name="ArrowTurnBackward" aria-hidden="true" />
     </Button>
   </TooltipTrigger>
-  <TooltipContent side="bottom" className="flex items-center gap-2">
+  <TooltipContent className="flex items-center gap-2">
     Undo
     <Kbd variant="soft">⌘Z</Kbd>
   </TooltipContent>
 </Tooltip>
 ```
 
-`className="flex items-center gap-2"` only lays out the content; it is what `composer-terminal.tsx` and `ThreadDetailHeader.tsx` pass. Map the symbols: ⌘ `Meta`, ⇧ `Shift`, ⌥ `Alt`, ⌃ `Control`, ↵ `Enter`, Esc `Escape`; a bare letter or `?` stays as it is.
+`className="flex items-center gap-2"` only lays out the content; it is what `composer-terminal.tsx` and `ThreadDetailHeader.tsx` pass. Map the symbols: ⌘ `Meta`, ⇧ `Shift`, ⌥ `Alt`, ⌃ `Control`, ↵ `Enter`, Esc `Escape`; a bare letter or `?` stays as it is. `−` in a title (U+2212, State Machines' "Zoom out (−)", `Canvas.tsx:1669`) is the `-` key: write `aria-keyshortcuts="-"` and keep `−` in the `Kbd`. `+` joins keys in `aria-keyshortcuts`, so it cannot name the plus key. For Zoom in, whose handler accepts `+` and `=` (`Canvas.tsx:1030`), write `aria-keyshortcuts="="` and show `+` in the `Kbd`.
 
 ### `title` on a disabled control → text beside it
 
@@ -130,6 +137,12 @@ The delay goes from 350 ms to the app's 700 ms and the bubble from a filled `--p
 <TooltipContent>
 ```
 
+In the app nothing depends on the inner provider. `WindowTopRowControls` renders only in `AppPageHeader`, `DecisionView` and the sidebar's `WindowLeftColumnTopRow`, all under the app's provider in the one React root (`App.tsx:843`). Removing it restores the one skip window `DESIGN.md` asks for ("One app provider owns both delays").
+
+Two tests relied on it, because they render the top row without a provider of their own: `WindowTopRowControls.test.tsx` ("applies disabled hover and active suppression…", line 172) and `AppPageHeader.test.tsx` (`renderHeaderReserve`, line 47, sidebar closed, so the header draws the top row). They throw once the provider goes. Wrap those renders in `<TooltipProvider>` in the same change. The harness at `WindowTopRowControls.test.tsx:49` already has one.
+
+Keep the inline `<kbd className="font-sans leading-4 tabular-nums">` inside these two `TooltipContent`s: [Keyboard hint](../components/kbd.md#rules) and [keycaps](keycaps.md) leave it until their open question is settled.
+
 `className` on `TooltipContent` may set `max-w-*`, `whitespace-nowrap`, `break-all` or lay out its children (`flex items-center gap-*`). It must not set padding, type size, radius, fill or shadow.
 
 ### When Tooltip lacks something
@@ -158,7 +171,7 @@ Add it to `packages/shared-ui/src/components/ui/tooltip.tsx`, its catalog page `
 - Light and dark: the raised material and its shadow on the panel behind it.
 - Coarse pointer: nothing opens. Every hint that matters must also be visible or in an `aria-label`.
 - Forced colours: a 1 px `CanvasText` outline around the tooltip.
-- Guard: when the plugin entries are gone, extend the `apps/app/src/**/*.{ts,tsx}` override in `.oxlintrc.json` that turns on `omnyo/no-native-title-with-aria-label` and `omnyo/no-native-title-on-button` to `plugins/**` and `standalone-plugins/**`, keeping tests and stories off as for the app.
+- Guard: turn the lint rules on for plugins only after the migration, not before. When the plugin entries are gone, extend the `apps/app/src/**/*.{ts,tsx}` override in `.oxlintrc.json` that turns on `omnyo/no-native-title-with-aria-label` and `omnyo/no-native-title-on-button` to `plugins/**` and `standalone-plugins/**`, keeping tests and stories off as for the app.
 
 ## Inventory
 
@@ -379,9 +392,3 @@ A second provider under the app's. Delete it; tests wrap their own (tests are no
 | [apps/app/src/components/ui/markdown-preview.tsx](../../../apps/app/src/components/ui/markdown-preview.tsx) | `anchor fallback title (799)` | The fallback `Open in <target>` → Tooltip or drop it. Keep a `title` the Markdown author wrote (`anchorProps.title`). |
 
 <!-- inventory:end -->
-
-## Open questions
-
-- The lint rules that ban `title` with `aria-label` and on `Button` run only in `apps/app/src`, where no such site is left; every one in the hand list is in a plugin. Turn them on for `plugins/**` and `standalone-plugins/**` now (errors until migrated) or after?
-- `WindowTopRowControls.tsx` mounts a second `TooltipProvider`, splitting the skip window between the top row and the rest of the app, against `DESIGN.md` ("One app provider owns both delays"). This page treats it as a site; confirm nothing depends on it.
-- No standalone plugin uses Tooltip yet. That a standalone plugin's Tooltip finds the app's provider through the shared Radix module (`plugin-frontend.ts`) is inferred from the code, not tested.

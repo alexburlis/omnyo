@@ -202,7 +202,7 @@ A padding, margin, gap or offset class in whole pixels or sixteenths of a rem. E
 
 ## Open questions
 
-- Plugin CSS writes spacing in pixels: 1,519 `padding`, `margin`, `gap` and offset declarations in 27 files, and none reads `var(--spacing)`. Should plain plugin CSS move to `calc(var(--spacing) * N)`, or is the scale a Tailwind-only rule? This page does not count them.
-- The 13 px inset (variant B, 8 lines) lines the prompt box, queued messages and message actions up with the chat bubble. Should it be a named constant beside `BUBBLE_ALIGN_INSET_CLASS` instead of a step repeated in five files?
-- The pickers (variant A) pad their rows 5 px with `text-xs`, while shared menu items are `py-1 text-sm leading-4` (`menu-metrics.test.ts` checks that menu items no longer use `py-[0.3125rem]`). Should picker rows keep their own padding, or take the menu item's?
-- Arbitrary widths (`max-w-[640px]`, `max-w-[760px]`, `w-[…]`) have quarter steps too (`max-w-160`, `max-w-190`), but no family counts them. Should they join this page?
+- Plugin CSS writes spacing in pixels: 1,519 `padding`, `margin`, `gap` and offset declarations in 27 files, and none reads `var(--spacing)`. Plain plugin CSS could move to `calc(var(--spacing) * N)`, or the scale could stay a Tailwind rule. **Until decided:** leave plugin CSS pixels as they are; this page does not count them.
+- The 13 px inset (variant B, 8 lines in five files) lines the prompt box, queued messages and message actions up with the chat bubble, and could be one named constant beside `BUBBLE_ALIGN_INSET_CLASS` (`MessageActionBar.tsx:142`). **Until decided:** write the steps (`pr-3.25`, `pointer-coarse:pr-2.75`) in place, as the recipe shows.
+- The pickers (variant A) pad their rows 5 px with `text-xs`, while shared menu items are `py-1 text-sm leading-4`, and `menu-metrics.test.ts` checks that menu items no longer use `py-[0.3125rem]`. **Until decided:** keep the pickers' 5 px as `py-1.25`.
+- Arbitrary widths (`max-w-[640px]`, `max-w-[760px]`, `w-[…]`) have quarter steps too (`max-w-160`, `max-w-190`), but no family counts them. **Until decided:** leave them; this page changes spacing only.

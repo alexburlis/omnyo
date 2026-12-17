@@ -7,7 +7,7 @@ Hold the place of content that is still loading.
 | Family | Loading, empty and error |
 | Modules | `skeleton`, `delayed-loading` |
 | App import | `import { Skeleton } from "@omnyo/shared-ui/skeleton";` and `import { DelayedLoading } from "@omnyo/shared-ui/delayed-loading";` |
-| Plugin import | `import { Skeleton } from "@/components/ui/skeleton";` and `import { DelayedLoading } from "@/components/ui/delayed-loading";` Standalone plugins install [`packages/plugin-registry/r/skeleton.json`](../../../packages/plugin-registry/r/skeleton.json) (needs `@omnyo/utils`) and [`packages/plugin-registry/r/delayed-loading.json`](../../../packages/plugin-registry/r/delayed-loading.json) (needs the npm package `@radix-ui/react-slot`). |
+| Plugin import | `import { Skeleton } from "@/components/ui/skeleton";` and `import { DelayedLoading } from "@/components/ui/delayed-loading";` Standalone plugins in this repository import `@omnyo/shared-ui/skeleton` and `@omnyo/shared-ui/delayed-loading` like the app. A plugin built outside this repository installs [`skeleton.json`](../../../packages/plugin-registry/r/skeleton.json) (needs `@omnyo/utils`) and [`delayed-loading.json`](../../../packages/plugin-registry/r/delayed-loading.json) (needs the npm package `@radix-ui/react-slot`). |
 | Source | [`skeleton.tsx`](../../../packages/shared-ui/src/components/ui/skeleton.tsx), [`delayed-loading.tsx`](../../../packages/shared-ui/src/components/ui/delayed-loading.tsx) |
 | Catalog | Components → Loading (`components--skeleton--overview`; the sidebar lists it as Skeleton), example [`skeleton.tsx`](../../../apps/app/.ladle/catalog/examples/skeleton.tsx), page [`skeleton.stories.tsx`](../../../apps/app/src/components/ui/skeleton.stories.tsx) |
 | Tests | No unit test of its own. Call-site tests count `.animate-pulse` blocks: [`CodeHosts.cold-load.test.tsx`](../../../apps/app/src/components/code/CodeHosts.cold-load.test.tsx), [`ThreadDetailSecondaryContent.test.tsx`](../../../apps/app/src/views/thread-detail/ThreadDetailSecondaryContent.test.tsx), [`plugins/automations/src/detail-view.test.tsx`](../../../plugins/automations/src/detail-view.test.tsx), [`standalone-plugins/canvas/tests/loading-skeleton.test.tsx`](../../../standalone-plugins/canvas/tests/loading-skeleton.test.tsx). [`route-loading-skeleton.test.tsx`](../../../apps/app/src/components/ui/route-loading-skeleton.test.tsx) checks the app's route placeholder built from `Skeleton`. Guards: [`catalog-manifest.test.ts`](../../../apps/app/src/components/ui/catalog-manifest.test.ts), [`design-tokens.test.ts`](../../../apps/app/src/components/ui/design-tokens.test.ts), [`motion-literals.test.ts`](../../../apps/app/src/components/ui/motion-literals.test.ts). |
@@ -41,7 +41,7 @@ Choose by the wait and what you know:
 | `Skeleton` | `skeleton` | Component | A plain pulsing block. You give it its size. |
 | `DelayedLoading` | `delayed-loading` | Component | Renders nothing for 200 ms after it mounts, then its children, fading a single element child in. |
 
-`LOADING_REVEAL_DELAY_MS` (200) and `LOADING_REVEAL_MOTION_CLASS` are internal to `delayed-loading.tsx`.
+`LOADING_REVEAL_DELAY_MS` (200) and `LOADING_REVEAL_MOTION_CLASS` are internal to `delayed-loading.tsx`. The 200 ms is a timer before the content mounts (`delayed-loading.tsx:10`), not a CSS duration, so it has no `--motion-*` token; it is the "reveal delay" DESIGN.md names. Never write your own reveal timer; use `DelayedLoading`.
 
 ## Props
 
@@ -106,9 +106,10 @@ Nothing changes by itself. If the real content grows on phones (12 px text becom
 ## Rules
 
 - Always wrap a skeleton or loading line in `DelayedLoading`, unless it is already behind one (a route-level loader, for example).
+- Give `DelayedLoading` one element child so it fades in; wrap bare text in a `span`. `standalone-plugins/workspace-github/app.tsx:230` passes a bare `label`, which appears after 200 ms with no fade.
 - Match the shape and size of the content. Vary text widths so rows read as text.
 - `className` sets size, radius and placement. It may not change the fill colour or the pulse.
-- Never add your own `animate-pulse` block or shimmer; use `Skeleton`.
+- Never add your own `animate-pulse` block or shimmer; use `Skeleton`. Its 2 s pulse is a named loop in DESIGN.md; the 1.1 s and 1.2 s shimmers in Report Bug and Skill Discovery are not, so they go.
 - Never animate the swap from skeleton to content.
 
 ## Tokens it uses
@@ -136,6 +137,8 @@ Local compositions that only arrange shared `Skeleton` blocks (`ThreadTimelineLo
 
 Spinners with no status text are a separate family with no shared owner yet: [Spinners](../migration/spinners.md).
 
+Imports: Canvas, Workspace GitHub and State Machines import `@omnyo/shared-ui/skeleton` and `@omnyo/shared-ui/delayed-loading`, which is right for a standalone plugin (see [Scope](../README.md#scope)). Team Chat is a bundled plugin and imports other modules as `@/components/ui/<module>`, so its one `@omnyo/shared-ui/skeleton` import (`plugins/team-chat/app/load-state.tsx:1`) becomes `@/components/ui/skeleton` when you touch it.
+
 ## Example
 
 ```tsx
@@ -159,8 +162,4 @@ export function ChatRowsLoading() {
 
 ## Open questions
 
-- `Skeleton` does not set `aria-hidden` itself. The catalog asks for it on every block, and only 12 of the 270 lines with `<Skeleton` outside tests and stories set it on the same line (some of those 270 are State Machines' own `Skeleton`). Should the component set it?
-- `DelayedLoading` fades only a single element child. `standalone-plugins/workspace-github/app.tsx:230` passes a string, so its label appears after 200 ms with no fade.
-- The 200 ms reveal delay is a literal in `delayed-loading.tsx`, not a `--motion-*` token or a `motion.ts` export. `DESIGN.md` only says "after the reveal delay".
-- `.animate-pulse` uses `--motion-ease-in-out` at 2 s, which `DESIGN.md` lists; the hand-written shimmers (1.1 s, 1.2 s) are not in its list of named loops.
-- Plugins import these modules from `@omnyo/shared-ui/<module>` directly instead of `@/components/ui/<module>`, which `DESIGN.md` names for plugins: `skeleton` in 6 files (Canvas ×2, Workspace GitHub ×2, Team Chat, State Machines) and `delayed-loading` in 3 (Workspace GitHub ×2, State Machines).
+- `Skeleton` does not set `aria-hidden` itself (`skeleton.tsx:9-15`), and few callers set it, although the catalog asks for it on every block. **Until decided:** set `aria-hidden` on each `Skeleton` you write or touch, and name the wait on the `role="status"` wrapper.

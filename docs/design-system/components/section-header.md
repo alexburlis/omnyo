@@ -53,7 +53,14 @@ A small muted title over a group of rows, with an optional count pill, a descrip
 | `CollapsibleTrigger` | `collapsible` | component, Radix `Collapsible.Trigger` re-exported unchanged | The button that toggles. Unstyled. |
 | `CollapsibleContent` | `collapsible` | component (`forwardRef`) | Radix `Collapsible.Content` with the height animation (`COLLAPSIBLE_CONTENT_MOTION`). |
 
-The count pill itself (`SectionCount`) is internal; use `count` and `countLabel`, or `SECTION_COUNT_CLASS` on your own `span`.
+The count pill itself (`SectionCount`) is internal; use `count` and `countLabel`, or `SECTION_COUNT_CLASS` on your own `span`. In your own row, repeat its markup so the label is read (`section-header.tsx:17-23`):
+
+```tsx
+<span className={SECTION_COUNT_CLASS}>
+  <span aria-hidden>{count}</span>
+  <span className="sr-only">{countLabel}</span>
+</span>
+```
 
 ## Props
 
@@ -173,8 +180,8 @@ Motion:
 - `CollapsibleSection` renders `<section aria-label={title}>`, so each one is a region landmark.
 - Folded content is `aria-hidden` and `inert`, so screen readers and Tab skip it.
 - `SectionHeader` is not a heading. Wrap it or put a heading inside a custom row when the page needs one.
-- You supply: `countLabel` whenever you pass `count`; `controlsId` on `CollapsibleSectionHeader`.
-- `CollapsibleTrigger` gets `aria-expanded` and, while open, `aria-controls`. Give it a visible label or `aria-label`.
+- You supply: `countLabel` whenever you pass `count`; `controlsId` on `CollapsibleSectionHeader`. The header always sets `aria-controls` from it (`section-header.tsx:91`), so keep the element with that `id` mounted while folded, as `CollapsibleSection` does with `inert` and `aria-hidden`. If your body unmounts when folded, pass `controlsId` only while open.
+- `CollapsibleTrigger` gets `aria-expanded` and, while open, `aria-controls`, because `CollapsibleContent` unmounts when closed. Give it a visible label or `aria-label`.
 
 ## Touch and phones
 
@@ -192,6 +199,8 @@ Do:
 - Use ghost `xs` buttons for actions. They sit outside the toggle, so clicking one never folds the section.
 - Give long content `contentClassName="max-h-48 overflow-y-auto"`.
 - Use `SECTION_COUNT_CLASS` and `SECTION_TITLE_CLASS` when you need the look inside your own row.
+- For a trigger of your own, use `Collapsible` with `CollapsibleTrigger asChild` around a `Button`. `CollapsibleContent` unmounts closed content, while `CollapsibleSection` keeps it mounted and `inert`, so keep state that must survive a fold outside `CollapsibleContent`.
+- Use `SectionHeader` for a group that cannot fold. The toggle has no `disabled` prop.
 
 Don't:
 
@@ -319,10 +328,5 @@ export function ReadyToArchive() {
 
 ## Open questions
 
-- Two folding owners with different behaviour: `CollapsibleSection` keeps its content mounted and animates grid rows, while `CollapsibleContent` unmounts closed content and animates height. Which should new code prefer for a custom trigger?
-- `SectionHeader` and the toggle are not headings, so section titles never reach the heading outline. Several hand-written copies wrap the title in `h2` or `h3`.
-- Every `CollapsibleSection` is a `section` with `aria-label`, so a page with many of them has many region landmarks.
-- The toggle has no `disabled` prop.
-- `SectionCount` is not exported, so a row that draws its own count must repeat the `countLabel` markup by hand.
-- Radix `CollapsibleTrigger` sets `aria-controls` only while open, while `CollapsibleSectionHeader` always sets it when given `controlsId`.
-- The count pill is 16 px high on every pointer while its text grows to 11 px on a phone.
+- `SectionHeader` and `CollapsibleSectionHeader` render a `div` row (`section-header.tsx:42`, `:87`), so section titles never reach the heading outline, while several hand-written copies are `h2` or `h3`. **Until decided:** a title that must stay a heading keeps its element with `SECTION_TITLE_CLASS` and `SECTION_COUNT_CLASS` on your own row, as the [`section-headers`](../migration/section-headers.md) playbook says.
+- Every `CollapsibleSection` is a `section` with `aria-label` (`section-header.tsx:156`), so a page with many of them has many region landmarks. **Until decided:** use it anyway, and give each a short title that differs from its neighbours, since the title names the landmark.

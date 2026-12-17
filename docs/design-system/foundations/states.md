@@ -199,6 +199,13 @@ What the row state classes do in CSS:
 | `.omnyo-sidebar-accent-row` on a sticky tier, while hovered, open, renaming, customizing or a valid nest target | `--sidebar-accent` image over `--omnyo-sidebar-shield` |
 | `.omnyo-sidebar-interactive-row` on macOS | No hover fill (`platform-behavior.css`) |
 
+`theme.css:629` also paints a sticky selected row
+(`[data-sidebar-sticky-tier].omnyo-sidebar-selected-row`) with
+`--state-active` over `--omnyo-sidebar-shield`. It matches nothing today,
+because nothing has rendered `data-sidebar-sticky-tier` since 8 Dec 2026; and
+the more specific `app.css:384` rule above would win for any row that is not
+touch-armed. The `app.css` rule is the one that paints a selected row.
+
 Only the interactive class reaches the app, through
 `PROJECT_LIST_ACTION_BUTTON_CLASS` in `PluginSidebarEntry` and
 `SectionSidebar`. No app component applies the selected, accent or
@@ -207,7 +214,10 @@ open-in-split classes. Outside stories they appear only as strings:
 [`theme-preview/mock-frame.tsx:147–148`](../../../plugins/theme-preview/mock-frame.tsx)
 writes the selected and open-in-split classes, and `ask-user-question` reads
 `.omnyo-sidebar-selected-row` and `.omnyo-sidebar-hover-actions-row` as
-selectors (`src/sidebar/highlight-css.ts`).
+selectors (`src/sidebar/highlight-css.ts`). So these classes, their CSS and
+their tests are the API for plugin rows that look like sidebar rows: keep
+them, and in a plugin write the constant, not the string (see the table
+below).
 
 ## Class tokens: `hover-reveal` and `sidebar-hover-actions`
 
@@ -217,9 +227,10 @@ selectors (`src/sidebar/highlight-css.ts`).
 [`sidebar-hover-actions.ts`](../../../packages/shared-ui/src/components/ui/sidebar-hover-actions.ts)
 (imported only by `sidebar-row-classes.ts`; `packages/shared-ui/package.json`
 has no `./sidebar-hover-actions` export, so app code cannot import it by
-subpath; plugins can import it as `@/components/ui/sidebar-hover-actions`). Standalone plugins install
+subpath; bundled plugins can import it as `@/components/ui/sidebar-hover-actions`). Standalone plugins in this repository import
+`@omnyo/shared-ui/hover-reveal`. A plugin built outside this repository installs
 [`hover-reveal.json`](../../../packages/plugin-registry/r/hover-reveal.json) and
-[`sidebar-hover-actions.json`](../../../packages/plugin-registry/r/sidebar-hover-actions.json).
+[`sidebar-hover-actions.json`](../../../packages/plugin-registry/r/sidebar-hover-actions.json) first.
 
 | Export | Value | Effect |
 | --- | --- | --- |
@@ -296,7 +307,7 @@ taken on 17 Dec 2026.
 | `[@media(hover:none)]:opacity-100` written out | 12 in 7 files (for example [`ChatSidebar.tsx:1130`](../../../plugins/team-chat/app/ChatSidebar.tsx), [`HomeOrientation.tsx:249`](../../../apps/app/src/views/home-orientation/HomeOrientation.tsx), [`NotificationCenter.tsx:65`](../../../apps/app/src/components/notifications/NotificationCenter.tsx)) | `HOVER_REVEAL_NO_HOVER_VISIBLE_CLASS` |
 | `group-hover(/name):opacity-100` with no touch fallback on the same line | 27 of 40 lines | Add `HOVER_REVEAL_NO_HOVER_VISIBLE_CLASS`, or confirm `cn()` adds it on another line |
 | `pointer-coarse:opacity-100` | 8 | `HOVER_REVEAL_NO_HOVER_VISIBLE_CLASS` (it asks the right question: can the device hover?) |
-| `omnyo-sidebar-hover-actions-row` written as a string | 3 ([`chat-groups/app.tsx:407`](../../../standalone-plugins/chat-groups/app.tsx), [`branch-tree/app.tsx:291`](../../../standalone-plugins/branch-tree/app.tsx), [`chat-topics/app.tsx:415`](../../../standalone-plugins/chat-topics/app.tsx)) | `SIDEBAR_HOVER_ACTIONS_ROW_CLASS` |
+| `omnyo-sidebar-hover-actions-row` written as a string | 3 ([`chat-groups/app.tsx:407`](../../../standalone-plugins/chat-groups/app.tsx), [`branch-tree/app.tsx:291`](../../../standalone-plugins/branch-tree/app.tsx), [`chat-topics/app.tsx:415`](../../../standalone-plugins/chat-topics/app.tsx)) | `SIDEBAR_HOVER_ACTIONS_ROW_CLASS` where it can be imported (a bundled plugin). These are standalone plugins, which cannot import it from `@omnyo/shared-ui` yet: keep the string (see [Modules](../modules.md#open-questions)). |
 | `omnyo-sidebar-selected-row` written as a string | 2 (`chat-topics/app.tsx:415`, `theme-preview/mock-frame.tsx:147`) | `SIDEBAR_ROW_SELECTED_STATE_CLASS` |
 | `omnyo-sidebar-open-in-split-row` written as a string | 1 (`theme-preview/mock-frame.tsx:148`) | `SIDEBAR_ROW_OPEN_IN_SPLIT_STATE_CLASS` |
 
@@ -314,9 +325,12 @@ taken on 17 Dec 2026.
 - Buttons and controls press with `CONTROL_PRESS_FEEDBACK`; rows and menu items
   with `active:bg-state-active`. Rows change instantly (`LIST_HOVER_TRANSITION`);
   controls fade colour over 150 ms (`CONTROL_HOVER_TRANSITION`).
-- A selected row in a list is neutral (`ListRow selected`). Accent selection
+- A selected row in a list is neutral (`ListRow selected`; `DESIGN.md`
+  line 309: never a button with its own selected fill). Accent selection
   (`bg-surface-selected` with its border) is for tiles and chips that show a
-  choice. A pressed toggle uses the shared control: `Toggle` (`bg-accent` when
+  choice. Plugin rows that paint `bg-surface-selected` today, such as
+  `plugins/tasks/views/work/list.tsx:133` and
+  `plugins/team-chat/app/SearchModal.tsx:292–341`, move to `ListRow selected`. A pressed toggle uses the shared control: `Toggle` (`bg-accent` when
   on) or a ghost `Button` with `aria-pressed` (`bg-state-active`).
 - Menu highlight is `--system-accent`; never `bg-state-hover` in a desktop
   menu. Compact phone menus use `focus:bg-state-hover active:bg-state-active`.
@@ -348,44 +362,39 @@ action without a touch fallback.
 
 ## Open questions
 
-- **Two rules for the sticky selected row.** `theme.css` paints a sticky
-  selected row with `--state-active` over `--omnyo-sidebar-shield` (guarded in
-  `theme.test.ts`). `app.css` paints every selected row, sticky ones included,
-  with `--sidebar-selected` only (guarded in `app.css.test.ts`). The `app.css`
-  selector is more specific, so it wins whenever the row is not
-  `[data-sidebar-touch-armed="true"]`; the `theme.css` rule then applies only to
-  touch-armed rows.
-- **Most sidebar row state classes have no app user.** The selected, accent
-  and open-in-split classes, and the hover-actions overlay, inset and fade
-  classes, are applied only by stories, standalone plugins and
-  `theme-preview`, while `app.css`, `theme.css` and `platform-behavior.css`
-  keep rules and tests for them. Only the interactive class reaches the app,
-  through `PROJECT_LIST_ACTION_BUTTON_CLASS`.
-- **`ListRow`'s `aria-current="true"` selection has no on-fill entry.**
-  `ListRow` paints both `aria-[current=page]:bg-state-active` and
-  `aria-[current=true]:bg-state-active`, but only the `page` form is in the
-  on-fill lists, so text on a `true` row keeps its resting tiers. The
-  `text-tier-guard.test.ts` state-variant check scans `packages/shared-ui/src`
-  and would list this utility as missing (read, not run).
+- **`ListRow selected` gets no on-fill text.** `selected` sets
+  `aria-current="true"` (`list-row.tsx:24`), but the on-fill lists in
+  `theme.css:1639` and `:1715` match only `aria-current="page"`, so secondary
+  text on a selected row keeps its resting tiers; `text-tier-guard.test.ts`
+  would list the utility as missing (read, not run). **Until decided:** use
+  `selected` as it is, and do not add text colours of your own to compensate.
 - **A guarded plugin stylesheet has no on-fill roles.**
-  `text-tier-guard.test.ts` requires `--muted-foreground-on-fill` in
-  `standalone-plugins/state-machines/app.css`, but that file only imports seven
-  stylesheets and no file under `standalone-plugins/state-machines` contains
-  it, so the test fails as written (read, not run).
+  `text-tier-guard.test.ts:182–195` requires `--muted-foreground-on-fill` in
+  `standalone-plugins/state-machines/app.css`, which only imports seven
+  stylesheets, and no file under `standalone-plugins/state-machines` has it,
+  so the test fails as written (read, not run). **Until decided:** when you
+  touch a filled surface in State Machines, set the on-fill pair on its rule in
+  `src/styles/*.css`, as `chat-topics/app.css` does; leave the guard as it is.
 - **Shared components that break the state rules.** `Toggle` turns on with
   `bg-accent`; `Table` rows hover with `hover:bg-muted/50` and select with
-  `data-[state=selected]:bg-muted`; `Calendar` selects a day with
-  `bg-primary`; `Button variant="secondary"` hovers with `bg-muted`. The rules
-  above say not to use `muted` or `accent` for states.
-- **`sidebar-hover-actions` has no package export.** App code cannot import
-  `@omnyo/shared-ui/sidebar-hover-actions`, though the registry ships it.
-- **Plugins use `bg-surface-selected` for selected list rows** (`tasks` work
-  list and slip, `team-chat` search), where the rule above asks for a neutral
-  `ListRow` selection.
+  `data-[state=selected]:bg-muted` (`table.tsx:66`); `Calendar` selects a day
+  with `bg-primary` (`calendar.tsx:188`); `Button variant="secondary"` hovers
+  with `bg-muted` (`button.tsx:17`). **Until decided:** use `Toggle group`
+  and `Button variant="secondary"` as they are; `Table` and `Calendar` are
+  unused shadcn stock the app cannot import
+  ([Modules](../modules.md#unused-shadcn-stock)), so do not use them. Never
+  copy any of these fills into a hand-built state.
 - **Disabled opacity.** Shared controls use 50%, but
-  `PROJECT_LIST_ACTION_BUTTON_CLASS` uses `disabled:opacity-70`, and 38 app and
-  plugin sites use other values.
-- **`Skeleton` paints `bg-surface-selected`**, an accent tint, not a neutral
-  fill.
-- **Status-tinted hovers** (`hover:bg-warning/10`, `hover:bg-success/10`,
-  `aria-pressed:bg-warning/5`) have no token.
+  `PROJECT_LIST_ACTION_BUTTON_CLASS` uses `disabled:opacity-70`
+  (`sidebar-row-classes.ts:98`). **Until decided:** leave that class; every
+  site you migrate uses `disabled:opacity-50` or the shared control, as the
+  table above says.
+- **`Skeleton` paints `bg-surface-selected`** (`skeleton.tsx:11`), an accent
+  tint, not a neutral fill. **Until decided:** use `Skeleton` as it is for
+  every placeholder, and never hand-build one with another fill.
+- **Status-tinted hovers have no token.** `CompactBeforeSendChip.tsx:29`
+  (`hover:bg-warning/10`, `aria-pressed:bg-warning/5`) and
+  `workspace-github/components/item-actions.tsx:247` (`hover:bg-success/10`)
+  tint the hover. **Until decided:** leave those sites; a new control on a
+  status tint hovers with `bg-state-hover` and presses with `bg-state-active`,
+  since a neutral state never gets a colour.

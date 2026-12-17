@@ -128,11 +128,11 @@ Wait for [Build first](#build-first). Then:
 
 ### Plugin CSS table
 
-Render `Table` and its parts, then delete `.stats-data-table` (`standalone-plugins/stats/app.css:766` to `:795`, plus the `.stats-speed-frame` overrides at `:897`) or `.cnv-module-table` (`standalone-plugins/canvas/editor.css:270` to `:297`). Keep plugin CSS for cell content (`.stats-group-cell`, `.cnv-module-state`).
+Render `Table` and its parts, then delete `.stats-data-table` (once its size is settled, see Open questions) (`standalone-plugins/stats/app.css:766` to `:795`, plus the `.stats-speed-frame` overrides at `:897`) or `.cnv-module-table` (`standalone-plugins/canvas/editor.css:270` to `:297`). Keep plugin CSS for cell content (`.stats-group-cell`, `.cnv-module-state`).
 
 ### Framed table
 
-`PluginCapabilities.tsx:697`: `Card variant="flat" className="overflow-hidden"` around `Table inset`, keeping the `colgroup` and `PLUGIN_DETAIL_PRIMARY_COLUMN_CLASS`. `plugin-detail-table.tsx:22` turns each row into a grid and stacks name over detail below 28 rem; `Table` does not stack. See Open questions before moving it.
+`PluginCapabilities.tsx:697`: `Card variant="flat" className="overflow-hidden"` around `Table inset`, keeping the `colgroup`, `PLUGIN_DETAIL_PRIMARY_COLUMN_CLASS` and, for now, `PLUGIN_DETAIL_HEADER_CELL_CLASS` on its `TableHead`s (see Open questions). `plugin-detail-table.tsx:22` turns each row into a grid and stacks name over detail below 28 rem; `Table` does not stack, so leave it (see Open questions).
 
 ### When the target lacks something
 
@@ -144,7 +144,7 @@ Render `Table` and its parts, then delete `.stats-data-table` (`standalone-plugi
 | --- | --- |
 | `apps/app/src/components/ui/markdown-preview.tsx:1315` | Tables inside rendered Markdown, styled by the Markdown renderer. |
 | `apps/app/src/components/secondary-panel/FilePreview.tsx:1166` | The CSV preview: a document's own rows, in a scroller with its own cell styles. |
-| `standalone-plugins/inline-ui` (`chart.tsx:403`, `comparison.tsx:127`, `records.tsx:42`) | Blocks inside chat messages, drawn with their own CSS and no shared UI imports. |
+| `standalone-plugins/inline-ui` (`chart.tsx:403`, `comparison.tsx:127`, `records.tsx:42`) | Agent-written content blocks inside chat messages, under the plugin's own `data-omnyo-inline-ui` CSS. They are content, not controls; only Inline UI's controls move ([migration README](README.md#when-a-package-cannot-import-shared-ui-yet)). |
 | `apps/app/src/components/pickers/ModelPickerMatrix.tsx:331`, `apps/app/src/components/sidebar/RailToolsLauncher.tsx:365` | `role="grid"` widgets with arrow-key navigation, not data tables. |
 | `apps/app/.ladle/catalog/catalog-page.tsx:424`, `apps/web` | The catalog's own page and the marketing site, outside the product. |
 | The frame around a table (`PluginCapabilities.tsx:696`, `plugin-detail-table.tsx:21`, `plugins/storage-retention/app.tsx:2364`) | Counted under [Cards](cards.md). |
@@ -309,7 +309,7 @@ A list of things to open, drawn as a table. Becomes ResourceListPanel with Resou
 
 ## Open questions
 
-- The catalog excludes `table` with "Prefer Resource list". Resource list has no columns, so Storage Retention, Stats and the speed allowance cannot use it. Should the stock table be published and styled as this page proposes?
-- `plugin-detail-table.tsx` stacks each row's name over its detail below 28 rem of container width. Should the shared `Table` stack, or should that table become a [key and value list](key-value-rows.md) with `orientation="responsive"`?
-- `.stats-data-table` uses 11 px cells and 10 px headers to fit 1100 px of columns. Moving it to 12 px widens every column. Is that acceptable, or does Stats need a smaller size?
-- Should header cells ever be shaded (`bg-surface-recessed/55` in Plugin capabilities)? No other copy shades them.
+- **Owner:** The catalog excludes `table` with "Unused shadcn stock, published so that plugins can install it. Prefer Resource list." (`apps/app/.ladle/catalog/manifest.ts:452`), but Resource list has no columns, so Storage Retention, Stats and the speed allowance cannot use it. Publish and style the stock table as Build first proposes? **Until decided:** move lists of things to open (State Machines `MachineList.tsx:98`, `Versions.tsx:74`) to Resource list now, and leave every numeric table as it is.
+- `plugin-detail-table.tsx:16` stacks each row's name over its detail below 28 rem of container width, which the proposed `Table` cannot do, and a [key and value list](key-value-rows.md) does not exist yet either. **Until decided:** leave `PluginDetailTable` as it is.
+- **Owner:** `.stats-data-table` uses 11 px cells and 10 px headers to fit 1100 px of columns (`standalone-plugins/stats/app.css:766`); the smallest proposed `textSize` is 12 px, which widens every column. Is that acceptable, or does Stats need a smaller size? **Until decided:** leave `.stats-data-table` and `stats-speed.tsx:109` on their plugin CSS.
+- **Owner:** Should header cells ever be shaded? Only Plugin capabilities does (`PLUGIN_DETAIL_HEADER_CELL_CLASS`, `bg-surface-recessed/55`, `plugin-detail-table.tsx:14`). **Until decided:** build the shared `TableHead` with no fill, and keep `PLUGIN_DETAIL_HEADER_CELL_CLASS` on Plugin capabilities' header cells when it moves.

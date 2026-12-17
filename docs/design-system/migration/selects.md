@@ -56,14 +56,15 @@ Variant C, from `standalone-plugins/state-machines/src/ui/screens/NewMachine.tsx
 | `name`, `defaultValue`, `required`, `form` in a `<form>` | On `Select`. Radix renders a hidden native select with the same `name`, so `FormData` reads the same value (`bot-schedule-panel.tsx:631`, `route-editor.tsx:146`, `DiffReview.tsx:760`). |
 | `disabled` | On `Select` |
 | `id` with a `label htmlFor` or `Field htmlFor` | `id` on `SelectTrigger`, `Label htmlFor` |
-| A wrapping `<label>` with text | Keep it or use `Label htmlFor`; the trigger is a `button`, so the label names it and opens it |
+| A wrapping `<label>` with text | Keep it or use `Label htmlFor`. The trigger is a `button`, so the label names it, and a click on the label focuses it. That click opens the list only until the first mouse press on the trigger: Radix Select 2.3.3 opens from a click only when the last pointer on the trigger was not a mouse. |
 | `aria-label` on `select` | `aria-label` on `SelectTrigger` |
 | `<option value={v}>Text</option>` | `<SelectItem value={v}>Text</SelectItem>` in `SelectContent` |
 | `<option value="">Choose a project</option>` used as a prompt | Delete it. `<SelectValue placeholder="Choose a project" />` shows while the value is `""`. |
 | `<option value="">None</option>` (or "Any", "No folder") that a person can pick | A non-empty sentinel: `<SelectItem value="none">None</SelectItem>`, mapped back in `onValueChange` (`next === "none" ? "" : next`). There are 81 `<option value="">` in 42 files; decide which kind each is. |
 | `<option disabled>` | `<SelectItem disabled>` |
 | `<optgroup label="…">` | `<SelectGroup>` with `<SelectLabel>` (Chime's sound list, `app.tsx:454`) |
-| Classes for border, height, padding, chevron, `appearance-none` | Delete. Width stays on `SelectTrigger` (`w-44`, `w-full`, `flex-1`). |
+| Classes for border, height, padding, chevron, `appearance-none` | Delete. Width stays on `SelectTrigger` (`w-44`, `w-full`, `flex-1`). `SelectTrigger` is `w-full` by default (`select.tsx:252`), so a select that sat inline (a filter row, beside a heading, inside an inline `label`) needs `className="w-auto"`, plus `min-w-*` for any old minimum width (`.wd-filters .wd-select select { min-width: 168px }` becomes `w-auto min-w-42`), as `plugins/tasks/views/work/detail.tsx:348` does with `w-auto min-w-0 max-w-full`. |
+| A select sized by plugin CSS (`padding`, `min-height`, `font-size`) | Delete the rule. Use `size="sm"` when the old select was 26 px or less with a mouse (11 to 12 px text with 4 to 5 px vertical padding, such as Workdesk's `.wd-controls .wd-select select`, `workdesk/app.css:629`); otherwise the default size. |
 | A smaller trigger (`h-6`, `h-7` with `text-xs`) | `size="sm"` (24 px) |
 | `h-8`, `h-9`, `min-h-9`, `min-h-11` | Delete; `size="default"` (28 px, 36 px on touch, 40 px on a phone) |
 | `multiple` | Not supported; none in the code today |
@@ -94,11 +95,13 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 </Field>
 ```
 
-Delete the CSS that styled the old select in the same commit, with its last user: `select.stm-input` (`forms.css:95`), `.sd-page select` and `.sd-modal-backdrop select` (`app.css:711`), `.sd-marketplace select` (`:1355`), `.wd-select select` and `.wd-select-quiet select` (`workdesk/app.css:142` to `:165`, `:629`, `:844`), `.chime-select select` (`chime/app.css:21`), `.wt-select select` (`worktrees/style.css:121`, `:133`, `:668`), `.stats-* select` (`stats/app.css:34`, `:295`, `:663`, `:1060` to `:1124`), `.ct-task-overview-title select` (`chat-topics/task-manager.css:71`), `.cnv-project-chat-recipient select` (`canvas/project.css:234`, `:1005`). Narrow shared rules that list `select` beside other elements (`sentry/src/ui/style.css:126`, `canvas/editor.css:100`) once no select is left under them.
+Delete the CSS that styled the old select in the same commit, with its last user: `select.stm-input` (`forms.css:95`), `.sd-page select` and `.sd-modal-backdrop select` (`app.css:711`), `.sd-marketplace select` (`:1355`), `.wd-select`, `.wd-select svg`, `.wd-select select` and `.wd-select-quiet select` (`workdesk/app.css:131` to `:166`, `:629`, `:844`), `.wd-select-quiet select` inside the hover rule at `:71`, and `.wd-page select:focus-visible` (`:868`), `.chime-select select` (`chime/app.css:21`), `.wt-select select` (`worktrees/style.css:121`, `:133`, `:668`), `.stats-* select` (`stats/app.css:34`, `:295`, `:663`, `:1060` to `:1124`), `.ct-task-overview-title select` (`chat-topics/task-manager.css:71`), `.cnv-project-chat-recipient select` (`canvas/project.css:234`, `:1005`). Narrow shared rules that list `select` beside other elements (`sentry/src/ui/style.css:126`, `canvas/editor.css:100`) once no select is left under them.
 
-Plugin CSS sits outside cascade layers and beats the trigger's own classes. Two rules reach the trigger because it is a `button`:
+Plugin CSS sits outside cascade layers and beats the trigger's own classes. These rules reach the trigger because it is a `button`. Narrow each in the same commit with `:not([role="combobox"])`:
 
 - Sentry styles every panel button (`style.css:88`, `:101`, `:104`: padding, a 34 px minimum height, a border and a fill). Exclude the trigger, for example `button:where(:not(.sentry-model *, [role="combobox"]))`.
+- Focus rings on every button: Workdesk `.wd-page button:focus-visible` (`workdesk/app.css:866`), Stats `.stats-page button:focus-visible` (`stats/app.css:16`, 3 px out), Canvas `.cnv-workbench :where(button, …):focus-visible` (`canvas/editor.css:127`). They draw a second outline 2 to 3 px outside the trigger's own.
+- Chat Topics `.ct-task-overview-title button` (`chat-topics/task-manager.css:79`) sizes every button in the task title to 28 × 28 px; the Machine select (`components/task-overview.tsx:204`) sits in that title.
 - Tailwind containers that size descendant buttons (`[&_button]:h-auto [&_button]:min-h-7`, `min-h-11` on touch, and `[&_select]:…`): `plugins/automations/bot-editor.tsx:57`, `src/bot-schedule-panel.tsx:334`, `src/recipe-chooser.tsx:1073`, `src/profile-intake.tsx:564`, `plugins/team-chat/app/BotPanel.tsx:34`, `plugins/tasks/views/work/publication.tsx:538` and `:1007`. They are more specific than the trigger's classes. Narrow them (`[&_button:not([role=combobox])]`) and drop the `[&_select]` parts when the last raw select goes.
 
 ### D: a local wrapper
@@ -121,13 +124,13 @@ Replace each use, then delete the wrapper and its CSS:
 <SelectTrigger size="sm" aria-label={`Permission for ${display.name}`} className="w-27">
 ```
 
-Use `size="sm"` for `h-6` and `h-7`; drop `h-8` to the default size. Keep width and placement classes. A trigger that sets both `size="sm"` and `h-7` (`plugins/tasks/views/work/detail.tsx:346`) keeps only `size="sm"`. This family owns these sites; [Control heights](control-heights.md) leaves resized triggers to it.
+Use `size="sm"` for `h-6` and `h-7`; drop `h-8` to the default size. Keep width and placement classes. Drop text colour classes such as `text-muted-foreground` (`plugins/tasks/views/manage/manage-panel.tsx:703`): the trigger draws its placeholder in `--muted-foreground`, so a muted value reads as no value. A trigger that sets both `size="sm"` and `h-7` (`plugins/tasks/views/work/detail.tsx:346`) keeps only `size="sm"`. This family owns these sites; [Control heights](control-heights.md) leaves resized triggers to it.
 
 ### When `Select` lacks what a site needs
 
 | Need | Do |
 | --- | --- |
-| A borderless, quiet trigger (`plugins/docs/app.tsx:2350`, Workdesk's `quiet` select) | No such variant. Add one to `Select` first, in its own commit with its catalog page, then migrate these two. Until then use the default trigger. |
+| A borderless, quiet trigger (`plugins/docs/app.tsx:2350`, Workdesk's `quiet` select) | No such variant. Leave these two until it is decided (Open questions); then add it to `Select` first, in its own commit with its catalog page, and migrate them. |
 | 12 px text in the trigger | No. `size="sm"` keeps 13 px. |
 | A trigger that stays at full strength while disabled (`theme-picker.tsx:235`, `disabled:opacity-100`) | No. Show "Loading…" as the value and let it dim. |
 | Several values (`multiple`) | Not supported. Use checkboxes in a list or a command list. |
@@ -151,6 +154,7 @@ Use `size="sm"` for `h-6` and `h-7`; drop `h-8` to the default size. Keep width 
   - `node scripts/build-queue.mjs --label selects -- pnpm --filter omnyo-plugin-state-machines exec vitest run tests/ui/panel.test.tsx tests/ui/sentry-auto-solve-ui.test.tsx tests/fsm-ui-regression.test.tsx`
   - `node scripts/build-queue.mjs --label selects -- pnpm --filter omnyo-plugin-automations exec vitest run --config vitest.config.ts src/bot-access.test.tsx src/profile-intake.test.tsx src/workflow-setup.test.tsx`
   - `node scripts/build-queue.mjs --label selects -- pnpm --filter omnyo-plugin-tasks exec vitest run --config vitest.config.ts views/work/detail.test.tsx views/manage/manage.test.tsx`
+  - `node scripts/build-queue.mjs --label selects -- pnpm --filter omnyo-plugin-workdesk test` (Node's test runner through `tsx --test`, not Vitest). `tests/ui.test.ts` changes the Workdesk selects with `fireEvent.change` at `:64`, `:79`, `:104`, `:155` and `:205`: open the trigger and click the option instead. Add the `Element.prototype.scrollIntoView` stub to `tests/dom-setup.ts`, which builds its own JSDOM without one.
   - Then the package's `typecheck` through the queue.
 - Tests that call `user.selectOptions(...)` or `fireEvent.change(select, …)` on a native select must open the trigger and click the option, as `plugins/tasks/views/work/detail.test.tsx:293` does: `getByRole("combobox", { name })`, `fireEvent.click`, then `findByRole("option", { name })`. Assert the shown text with `textContent`, not `.value`. A plugin whose test setup lacks an `Element.prototype.scrollIntoView` stub needs one (`plugins/tasks/vitest.setup.ts:44`, `apps/app/src/test/setup.ts:48`).
 - Compare with the catalog: Components → Select (`components--select--overview`).
@@ -334,5 +338,5 @@ A shared trigger with its height or text size changed by `className`. Use `size`
 
 ## Open questions
 
-- Two sites want a borderless trigger (the Docs vault picker, Workdesk's Action status). Should `Select` gain a quiet variant?
-- Many forms read a `required` native select with an empty first option to block submit. With `Select` the hidden native select keeps `required`, but the browser's message points at a hidden element. Should these forms check the value themselves and show an error next to the trigger?
+- Two sites want a borderless trigger: the Docs vault picker (`plugins/docs/app.tsx:2350`, `border-transparent px-2 shadow-none`) and Workdesk's Action status (`workdesk/views.tsx:1164`, the `quiet` look). `Select` has no quiet variant. **Until decided:** leave both as they are.
+- Forms that block submit with a `required` native select and an empty first option keep `required` on `Select`'s hidden native select, but the browser's message then points at a hidden element. `DESIGN.md` gives a field error `aria-invalid` and `aria-describedby`. **Until decided:** pass `required` to `Select`, as the prop mapping says; it still blocks submit.

@@ -28,6 +28,8 @@ Ownership with other families:
 | "Couldn't load" line | JSX text "Couldn't", "Could not", "Failed to" or "Unable to" + load, read, open, show, display, reach or fetch, often in `role="alert"` with a retry | [`ProjectsSettingsSection.tsx:339`](../../../apps/app/src/components/settings/ProjectsSettingsSection.tsx), [`plugins/connect/paired-devices.tsx:52`](../../../plugins/connect/paired-devices.tsx) |
 | Local notice component | A plugin or app function named `*Notice`, `*Banner` or `*Alert` that draws its own row | [`plugins/tasks/views/work/page.tsx:159`](../../../plugins/tasks/views/work/page.tsx), [`plugin-detail-banner.tsx:15`](../../../apps/app/src/components/tools/plugin-detail-banner.tsx) |
 | Plain neutral box | `rounded-2xl border border-border bg-surface-recessed` with a sentence | [`GitHubAppSettingsSection.tsx:430`](../../../apps/app/src/components/settings/GitHubAppSettingsSection.tsx), [`TeamSettingsPage.tsx:761`](../../../apps/app/src/components/settings/TeamSettingsPage.tsx) |
+| Neutral icon box | `rounded-lg bg-state-hover` or `rounded-md bg-surface-recessed`, with an `AlertCircle` or `Info` icon and a sentence, no status colour. No rule finds these; they are listed by hand. | [`plugins/provider-pi/app.tsx:45`](../../../plugins/provider-pi/app.tsx), [`standalone-plugins/glance/components/dev-servers.tsx:987`](../../../standalone-plugins/glance/components/dev-servers.tsx), [`standalone-plugins/leftover-processes/components/panel.tsx:574`](../../../standalone-plugins/leftover-processes/components/panel.tsx) |
+| Verdict box | A box tinted 9 % in the tone's colour with a 3 px bar on its left edge (`box-shadow: inset 3px 0 0`), an icon, a title and a detail line | Workspace GitHub `.wgh-verdict` ([`workbench.css:109`](../../../standalone-plugins/workspace-github/workbench.css)), used by `Verdict` ([`components/inspector.tsx:200`](../../../standalone-plugins/workspace-github/components/inspector.tsx)) and the load error at `:546` |
 
 ```tsx
 // Tinted box with a dismiss button — plugins/team-chat/app/ChatSidebar.tsx:819
@@ -125,6 +127,7 @@ import { Notice } from "@/components/ui/notice";
 | `border-warning/N bg-warning/N`, `border-attention/N bg-attention/N`, `bg-surface-attention` | `warning` |
 | `border-success/N bg-success/N` | `success` |
 | `border-border bg-surface-recessed` or `bg-surface-raised` | `neutral` |
+| `bg-state-hover` or `bg-surface-recessed` with no status colour (Neutral icon box) | `neutral`. Keep a leading `AlertCircle` as `icon="AlertCircle"`; drop a leading `Info`, which is the neutral notice's own mark (`notice.tsx:74`). |
 
 | Hand-built piece | `Notice` prop |
 | --- | --- |
@@ -139,7 +142,7 @@ import { Notice } from "@/components/ui/notice";
 
 ### Tinted strip → `Notice variant="bare"` in the strip
 
-`Notice` has no strip variant. Keep the bar's wrapper and its `border-b` as layout, and put a bare notice inside it, as `Notice` allows inside a surface that already has an edge.
+`Notice` has no strip variant, and none is needed. Keep the bar's wrapper and its `border-b` as layout, and put a bare notice inside it: `DESIGN.md` gives `variant="bare"` to a notice inside a surface that already has its own edge. All 8 full-width bars move this way: the Tasks Work notice, `PluginBannerBar`, `ViewOnlyBanner`, `BrowserControlBanner`, `UsageCountNotice`, Monaco `NoticeRow`, `MacosPermissionsCatcherBanner` and Connect's card strip (`app.tsx:1490`).
 
 ```tsx
 // Before — plugins/tasks/views/work/page.tsx:159
@@ -166,6 +169,8 @@ import { Notice } from "@/components/ui/notice";
 4. When no element uses the class any more, delete it and its descendants from the plugin CSS (the table in Spot it).
 
 `.wd-error`, `.wt-error`, `.ct-notice` and `.cnv-project-chat-error` are red or muted lines with no box. Inside a panel that already has an edge, use `variant="bare"`.
+
+Workspace GitHub's `Verdict` (`inspector.tsx:200`) is a `section` with `aria-label="Merge status"` and `data-tone`. `.wgh-verdict` (`workbench.css:109` to `:131`) tints it 9 % in the tone's colour with a 3 px inset bar. Its tones map to `Notice` as ready → `success`, blocked → `error`, attention → `warning`, none → `neutral`; `merged` has no `Notice` tone (see [Open questions](#open-questions)). `title` → `heading`, `detail` → `children`, `code` → `meta`, and the `ChecksList` it wraps → `footer`. Keep `aria-label="Merge status"` (it passes through to the `section`). Delete the `.wgh-verdict` rules once the load error at `:546` has moved too.
 
 ### "Couldn't load" line → `LoadError`
 
@@ -239,7 +244,7 @@ Keep the function and its props when it has many callers; replace its body with 
   | Shared parts (read through call sites) | [`ThreadContinueControl.test.tsx`](../../../apps/app/src/components/thread/ThreadContinueControl.test.tsx) (`[data-notice-actions]`), [`ThreadSecondaryPanelTabContent.panelGate.test.tsx`](../../../apps/app/src/components/secondary-panel/ThreadSecondaryPanelTabContent.panelGate.test.tsx) (`data-notice-tone`), [`PluginPanelView.test.tsx`](../../../apps/app/src/views/PluginPanelView.test.tsx), [`PluginSlotMount.test.tsx`](../../../apps/app/src/components/plugin/PluginSlotMount.test.tsx) (`LoadError`) |
   | App sites | [`PluginUpdatesCard.test.tsx`](../../../apps/app/src/components/plugin/management/PluginUpdatesCard.test.tsx) and the test next to each file you touch |
   | Bundled plugins | `plugins/team-chat/test/app.test.tsx`, `plugins/connect/app.test.tsx`, `plugins/omnyo-account/app.test.tsx`, `plugins/tasks/views/work/page.test.tsx`, `plugins/monaco-editor` and `plugins/provider-usage` suites |
-  | Standalone plugins | Canvas `tests/view-only.test.tsx`, `tests/loading-skeleton.test.tsx`; Glance `tests/ui.test.tsx`; State Machines `tests/ui`; Sentry `pnpm --filter omnyo-plugin-sentry test:ui`. Skill Discovery, Chat Topics, Workdesk and Project Actions have no UI tests; check them by hand. |
+  | Standalone plugins | Canvas `tests/view-only.test.tsx`, `tests/loading-skeleton.test.tsx`; Glance `tests/ui.test.tsx`; State Machines `tests/ui`; Sentry `node scripts/build-queue.mjs --label notices -- pnpm --filter omnyo-plugin-sentry test:ui`; Leftover Processes [`tests/panel.test.tsx:855`](../../../standalone-plugins/leftover-processes/tests/panel.test.tsx) finds "Auto-stop is off." by its exact text, so keep the full stop in `heading`; Glance [`tests/dev-servers-ui.test.tsx`](../../../standalone-plugins/glance/tests/dev-servers-ui.test.tsx) reads the dev server error text and clicks its Retry. Skill Discovery, Chat Topics, Workdesk and Project Actions have no UI tests; check them by hand. |
 
 - Tests that matched the old copy ("Could not load paired devices.") must match the new `title` ("Couldn’t load paired devices") and `getByRole("alert")`.
 - Catalog: `pnpm --filter @omnyo/app storybook`, then Components → Notice (`components--notice--overview`) and Load error (`components--load-error--overview`).
@@ -315,6 +320,10 @@ Keep the function and its props when it has many callers; replace its body with 
     { "file": "standalone-plugins/state-machines/src/ui/inspector/StateInspector.tsx", "symbol": "AuthorityBanner (123)", "note": "`.stm-authority` tinted box: attention fill when the step needs authority, a green `--covered` variant with `SecurityCheck` when it is covered. `Notice tone=\"warning\"` and `Notice tone=\"success\"`; delete `.stm-authority` from `styles/inspector.css`." },
     { "file": "standalone-plugins/branch-tree/app.tsx", "symbol": "chat list status (709)", "note": "One `<p>` swaps \"Loading chats…\" and \"Could not load chats. Reload Omnyo to try again.\" (`:715`), so the copy rule misses it. `LoadError` for the error; the loading line stays." },
     { "file": "standalone-plugins/chat-groups/app.tsx", "symbol": "chat list status (867)", "note": "Same `<p>` with \"Could not load chats. Refresh Omnyo to try again.\" (`:873`). `LoadError` for the error." },
+    { "file": "plugins/provider-pi/app.tsx", "symbol": "request could not be displayed (45)", "note": "`rounded-lg bg-state-hover` box with `AlertCircle`. `Notice icon=\"AlertCircle\"`." },
+    { "file": "standalone-plugins/glance/components/dev-servers.tsx", "symbol": "dev server error (987)", "note": "`bg-surface-recessed` row with `AlertCircle`, `role=\"status\"` and a soft `xs` Retry. The message is not always a failed load (an expired status at `:626`, a failed restart at `:917`), so `Notice icon=\"AlertCircle\" role=\"status\"` with Retry in `actions`, not `LoadError`." },
+    { "file": "standalone-plugins/leftover-processes/components/panel.tsx", "symbol": "Auto-stop is off (574)", "note": "`border border-border bg-state-hover` box with `Info`. `Notice` (neutral, its default `Info` mark) with \"Auto-stop is off.\" as `heading`." },
+    { "file": "standalone-plugins/workspace-github/components/inspector.tsx", "symbol": "Verdict (200)", "note": "`.wgh-verdict` box (`workbench.css` 109 to 131): tone tint at 9 % with a 3 px inset bar, icon, title, detail and code. `Notice` with ready → `success`, blocked → `error`, attention → `warning`, none → `neutral`; `merged` waits (Open questions). Delete the `.wgh-verdict` rules once `:546` has moved too." },
     { "file": "standalone-plugins/workspace-github/components/repository-settings.tsx", "symbol": "repository catalog (241)", "note": "\"Could not load repositories.\" in a ternary with the loading text (`:242`). `LoadError` with `onRetry` for the error." }
   ]
 }
@@ -324,7 +333,7 @@ Keep the function and its props when it has many callers; replace its body with 
 
 _Generated by `node scripts/design-system-inventory.mjs` from the block above. Do not edit by hand; rerun it after a change._
 
-**106 matching lines in 70 files** (app 27 · shared-ui 1 · plugins 27 · standalone plugins 51), plus 18 listed by hand.
+**106 matching lines in 70 files** (app 27 · shared-ui 1 · plugins 27 · standalone plugins 51), plus 22 listed by hand.
 
 ### `tinted-box` — 31 lines in 28 files
 
@@ -439,14 +448,17 @@ Hand-written "couldn't load" copy. Becomes `LoadError`. Files whose load errors 
 | [standalone-plugins/state-machines/src/ui/inspector/StateInspector.tsx](../../../standalone-plugins/state-machines/src/ui/inspector/StateInspector.tsx) | `AuthorityBanner (123)` | `.stm-authority` tinted box: attention fill when the step needs authority, a green `--covered` variant with `SecurityCheck` when it is covered. `Notice tone="warning"` and `Notice tone="success"`; delete `.stm-authority` from `styles/inspector.css`. |
 | [standalone-plugins/branch-tree/app.tsx](../../../standalone-plugins/branch-tree/app.tsx) | `chat list status (709)` | One `<p>` swaps "Loading chats…" and "Could not load chats. Reload Omnyo to try again." (`:715`), so the copy rule misses it. `LoadError` for the error; the loading line stays. |
 | [standalone-plugins/chat-groups/app.tsx](../../../standalone-plugins/chat-groups/app.tsx) | `chat list status (867)` | Same `<p>` with "Could not load chats. Refresh Omnyo to try again." (`:873`). `LoadError` for the error. |
+| [plugins/provider-pi/app.tsx](../../../plugins/provider-pi/app.tsx) | `request could not be displayed (45)` | `rounded-lg bg-state-hover` box with `AlertCircle`. `Notice icon="AlertCircle"`. |
+| [standalone-plugins/glance/components/dev-servers.tsx](../../../standalone-plugins/glance/components/dev-servers.tsx) | `dev server error (987)` | `bg-surface-recessed` row with `AlertCircle`, `role="status"` and a soft `xs` Retry. The message is not always a failed load (an expired status at `:626`, a failed restart at `:917`), so `Notice icon="AlertCircle" role="status"` with Retry in `actions`, not `LoadError`. |
+| [standalone-plugins/leftover-processes/components/panel.tsx](../../../standalone-plugins/leftover-processes/components/panel.tsx) | `Auto-stop is off (574)` | `border border-border bg-state-hover` box with `Info`. `Notice` (neutral, its default `Info` mark) with "Auto-stop is off." as `heading`. |
+| [standalone-plugins/workspace-github/components/inspector.tsx](../../../standalone-plugins/workspace-github/components/inspector.tsx) | `Verdict (200)` | `.wgh-verdict` box (`workbench.css` 109 to 131): tone tint at 9 % with a 3 px inset bar, icon, title, detail and code. `Notice` with ready → `success`, blocked → `error`, attention → `warning`, none → `neutral`; `merged` waits (Open questions). Delete the `.wgh-verdict` rules once `:546` has moved too. |
 | [standalone-plugins/workspace-github/components/repository-settings.tsx](../../../standalone-plugins/workspace-github/components/repository-settings.tsx) | `repository catalog (241)` | "Could not load repositories." in a ternary with the loading text (`:242`). `LoadError` with `onRetry` for the error. |
 
 <!-- inventory:end -->
 
 ## Open questions
 
-- [Notice](../components/notice.md#hand-written-versions-to-replace) counts the retired `alert` module as a Notices kind; this page leaves it to [Superseded modules](superseded-modules.md), which owns the `alert` module. Should the Notice page link there?
-- `Notice` has no strip variant, so 8 full-width bars become a bare notice inside a `border-b` wrapper: the Tasks Work notice, `PluginBannerBar`, `ViewOnlyBanner`, `BrowserControlBanner`, `UsageCountNotice`, Monaco `NoticeRow`, `MacosPermissionsCatcherBanner` and Connect's card strip (`app.tsx:1490`). Is that the intended pattern, or should `Notice` get a `strip` variant (as `PluginBannerBar` draws)?
-- `LoadError` draws an amber icon; a failed load in `Notice tone="error"` is red ([Load error](../components/load-error.md#open-questions)). The copy migration does not depend on it, but the colour changes on every moved site.
-- `ThreadListProblem` (`ThreadListPlaceholder.tsx:83`) shows a problem in place of the list. Empty state or notice?
-- 83 one-line `<p role="alert" className="… text-destructive-text">` elements report a failed action as a plain red line with no mark. [`DESIGN.md`, Components](../../../DESIGN.md#components) names `Notice` for "a status banner or notice" and `aria-describedby` for a field error, but says nothing about an action error under a form or a row. This page counts the CSS-class red lines (`.wd-error`, `.wt-error`, `.cnv-project-chat-error`) and two local components that draw one, not the Tailwind ones. Should every action error become `Notice tone="error" variant="bare"` (and then join this family), or should the CSS-class lines stay too?
+- `LoadError` draws its mark in amber (`text-warning-text`, `load-error.tsx:50`), while `DESIGN.md` gives Failed a red ring with a cross and `Notice tone="error"` is red. **Until decided:** move "couldn't load" lines to `LoadError` as the recipe says and accept the amber mark; do not recolour the icon through `className`.
+- `ThreadListProblem` (`ThreadListPlaceholder.tsx:83`) replaces the whole sidebar list, which [Empty state](../components/empty-state.md) gives to `EmptyStateBlock tone="error"`, yet the sidebar around it keeps its other content, which that page gives to `LoadError`, and its crashed state shows `ErrorDetail`, which neither has. **Until decided:** leave it as it is; no family counts it.
+- Workspace GitHub's `Verdict` (`inspector.tsx:200`) has a `merged` tone drawn in `--pr-merged` (`workbench.css:128`) with a `GitMerge` icon, used for a closed issue (`:1353`), and `Notice` has no such tone (`StatusTone`, `status-dot.tsx:4`). **Until decided:** move the other tones, and keep only `.wgh-verdict[data-tone="merged"]` and the base rule for it.
+- **Owner:** 83 one-line `<p role="alert" className="… text-destructive-text">` elements (such as `MoveServerDialog.tsx:297`) report a failed action as a red line with no mark, and `DESIGN.md` names no component for an action error under a form or a row. Should they become `Notice tone="error" variant="bare"` and join this family? **Until decided:** leave the Tailwind lines as they are, and move the counted CSS-class lines and `ErrorBanner` and `CardAlert` to `Notice` as the recipe says.

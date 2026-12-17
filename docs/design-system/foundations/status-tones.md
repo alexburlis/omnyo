@@ -59,8 +59,9 @@ From `DESIGN.md`, Status marks, and `STATUS_DOT_CLASS` in `status-dot.tsx`:
 | `--color-status-running-text` (mapping only) | `text-status-running-text` | `color-mix(in oklab, var(--timeline-accent) 60%, var(--foreground))` | same formula | Running text on its own tint. |
 
 The three `--color-status-*` values exist only in `@theme inline`; there is no
-`--status-needs-you` custom property to read in CSS. Mix them the same way, or
-use the utilities.
+`--status-needs-you` custom property to read in CSS. In plain plugin CSS, copy
+the formula from the table above (`theme.css:65–79`) exactly; in TSX, use the
+utilities.
 
 ### Attention or warning
 
@@ -144,7 +145,9 @@ Palette values (light / dark):
 | `catppuccin` | `#d20f39` / `#f38ba8` | `#d20f39` / `#f38ba8` | `#df8e1d` / `#f9e2af` | `#b8730a` / `#f9e2af` | `#fe640b` / `#fab387` | `#b84300` / `#fab387` | `#40a02b` / `#a6e3a1` |
 
 In Catppuccin `--attention` is orange (`#fe640b`) and `--warning` is yellow
-(`#df8e1d`), the reverse of the default palette's hues.
+(`#df8e1d`), the reverse of the default palette's hues. So pick the family by
+meaning (needs you is attention, a warning outside a mark is warning), never
+by the hue you see.
 
 ## Raw value → token
 
@@ -213,7 +216,7 @@ taken on 17 Dec 2026.
 | `bg-surface-destructive`, `border-surface-destructive-border` | 27, 19 | Correct |
 | `bg-surface-attention` | 8 | Correct |
 | `text-destructive-text` | 362 | Correct |
-| `text-warning-text` | 105 | Correct outside status marks; a needs-you state is `text-status-needs-you-text` |
+| `text-warning-text` | 105 | Correct outside status marks. Nothing records which of the 105 are needs-you states, so read each site: if the text says something waits for the person, it is `text-status-needs-you-text` (or `StatusBadge tone="warning"`); otherwise keep it. |
 | `text-success-foreground` | 55 | Correct |
 | `text-attention-text` | 17 | Correct; on a needs-you tint use `text-status-needs-you-text` |
 | `text-status-needs-you-text`, `text-status-running-text` | 4, 1 | Correct |
@@ -258,22 +261,25 @@ components.
 
 ## Open questions
 
-- **Warning against attention.** `StatusTone` `warning` means needs you and
-  uses the attention family (hue 80), while `Alert variant="warning"` and 105
-  `text-warning-text` sites use `--warning` (hue 50). Which of those 105 are
-  needs-you states is not recorded.
 - **Inconsistent tints in shared components.** Error: `StatusBadge` and
-  `MetaChip` `bg-destructive/10`, `Notice` `/8`, `activity-row-styles` `/5`,
+  `MetaChip` `bg-destructive/10` (`status-row.tsx:18`, `meta-chip.tsx:13`),
+  `Notice` `/8` (`notice.tsx:7`), `activity-row-styles` `/5` (`:15`),
   `--surface-destructive` 6% / 8%. Success: `StatusBadge` and `MetaChip`
-  `/12`, `Notice` `/8`, `Alert` `/10`. Edges: `Notice` `border-success/25`,
-  `Alert` `border-success/30`.
+  `/12`, `Notice` `/8`, `Alert` `/10`; edges `Notice` `border-success/25`,
+  `Alert` `border-success/30` (`alert.tsx:18`). **Until decided:** use the
+  shared component; when you must write a tint by hand, copy the step of the
+  component you are replacing (a badge `/12` or `/10`, a banner `/8`), never a
+  new one.
 - **No surface tokens for success, warning, running or diffs.** Destructive and
   attention have `--surface-*` tokens; success, warning, running and diff
-  tints are written as opacity modifiers in 61 of the 95 places above.
-- **`NavBadgeMark` attention text** is an inline `color-mix` with a `dark:`
-  twin; there is no `--attention-foreground`. `ThreadInboxReason.tsx:571`
-  solves the same need with `text-neutral-950`.
-- **`--color-status-*` have no custom property**, so plugin CSS cannot read
-  them and re-mixes them by hand.
-- **Catppuccin swaps the hues** of `--attention` (orange) and `--warning`
-  (yellow).
+  tints are opacity modifiers in 61 of the 95 places above, and the catalog's
+  former migration list records "Status fills: No token yet". **Until
+  decided:** use `StatusBadge`, `Notice` or `MetaChip`; where none fits, use
+  the step the matching component uses (`bg-success/8` with
+  `border-success/25` for a panel, as `Notice` does).
+- **No `--attention-foreground`.** `NavBadgeMark` writes text on
+  `bg-attention` as an inline `color-mix` with a `dark:` twin
+  (`nav-strip.tsx:524`); `ThreadInboxReason.tsx:571` writes
+  `text-neutral-950` for the same need. **Until decided:** a count on amber is
+  `NavBadgeMark`; other text on `bg-attention` copies the `nav-strip.tsx:524`
+  mix, never a palette colour.

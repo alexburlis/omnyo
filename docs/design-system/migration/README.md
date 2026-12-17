@@ -11,9 +11,13 @@ work, and every place left, by file and line.
 1. **Pick a family** from [the status table](#status). Take the
    [order](#order) below unless a screen you are already changing needs
    another one.
-2. **Refresh the inventory.** Run `node scripts/design-system-inventory.mjs`.
-   Line numbers move as code changes, so do this before you start, not from
-   memory.
+2. **Refresh the inventory.** Run
+   `node scripts/design-system-inventory.mjs --page <family>.md`, which
+   rewrites only that page. Line numbers move as code changes, so do this
+   before you start, not from memory. To look without writing, add
+   `--preview` (prints the generated section) or `--json` (prints each
+   rule's matches). A run without `--page` rewrites every migration page, the
+   status table and the index; keep that for step 7.
 3. **Read two pages:** the family page and the page of its target component or
    token. Between them they hold every prop, size, state, key and token you
    need.
@@ -26,22 +30,154 @@ work, and every place left, by file and line.
    variant first (see below).
 6. **Check your work** with the family page's list: the focused tests, the
    catalog page, light and dark, a coarse pointer and forced colours.
-7. **Regenerate and commit** the inventory in the same pull request. The
-   family's count goes down; `--check` passes.
+7. **Regenerate and commit** in the same pull request: run
+   `node scripts/design-system-inventory.mjs` with no flags, which also
+   refreshes the status table below, then
+   `node scripts/design-system-inventory.mjs --check`. The family's count goes
+   down. Other families' counts can change too when you touched their lines;
+   commit those as well.
 
 ## Imports
 
 | Where the code is | Import |
 | --- | --- |
-| `apps/app`, `packages/*` | `import { Button } from "@omnyo/shared-ui/button";` |
-| `plugins/*` (bundled) | `import { Button } from "@/components/ui/button";` The plugin's tsconfig maps `@/` onto shared-ui source. For a forkable plugin (`scripts/forkable-plugins.json`), the `omnyo/forkable-plugin-imports` lint rule rejects an `@/` import that no registry item provides. |
-| `standalone-plugins/*` in this repository | `import { Button } from "@omnyo/shared-ui/button";` Each has `"@omnyo/shared-ui": "workspace:*"` in its `package.json`; none uses `@/components/ui`. |
-| A plugin built outside this repository | Copy the component first: `npx shadcn add ./vendor/omnyo-ui/button.json`, then import it the same way. |
+| `apps/app` and `packages/*` | `import { Button } from "@omnyo/shared-ui/button";` A package needs `"@omnyo/shared-ui": "workspace:*"` in its `package.json`. |
+| `plugins/*` (bundled), forkable (listed in `scripts/forkable-plugins.json`; "yes" in the [package table](#packages)) | `import { Button } from "@/components/ui/button";` The plugin's `tsconfig.json` maps `@/*` onto `../../packages/shared-ui/src/*`. The `omnyo/forkable-plugin-imports` lint rule rejects `@omnyo/shared-ui` imports and any `@/` import that no registry item provides. |
+| `plugins/*` (bundled), not forkable | Use the route in the [package table](#packages)'s "Import from" column, which follows the imports each plugin already has. `account-usage`, `connect`, `composer-predictions`, `omnyo-account`, `environment-git-worktree` and `environment-project-checkout` import `@omnyo/shared-ui/<module>`; `git`, `chat-importer`, `team-chat` and `storage-retention` mostly import `@/components/ui/<module>`. `connect` and `omnyo-account` map `@/*` onto their own folders, so `@/components/ui/…` does not reach shared-ui there. |
+| `standalone-plugins/*` in this repository | `import { Button } from "@omnyo/shared-ui/button";` through a `"@omnyo/shared-ui": "workspace:*"` dependency. None uses `@/components/ui`. `inline-ui` and `local-voice` lack the dependency ("Add `@omnyo/shared-ui` first" in the package table); add it as [below](#when-a-package-cannot-import-shared-ui-yet). |
+| A plugin built outside this repository | Copy the component first: `npx shadcn add ./vendor/omnyo-ui/button.json`, then import it from `@/components/ui/button`. |
 
-A component page says when a module is not published to plugins. Such a module
-cannot be used from a plugin until it gets a registry item
+Component pages also give the registry item (`packages/plugin-registry/r/<module>.json`)
+and what it pulls in. Inside this repository that matters only for forkable
+plugins: a fork copies those items. A page says when a module has no registry
+item. Such a module cannot be used from a plugin until it gets one
 (`packages/plugin-registry/registry.json`, regenerated with
 `pnpm --filter @omnyo/plugin-registry generate`).
+
+### When a package cannot import shared-ui yet
+
+The [package table](#packages) says "Set up `@/` first" or "Add
+`@omnyo/shared-ui` first" for these. Do the setup in its own commit before the
+first migrated site.
+
+- **Bundled plugin without `@/`.** Copy the `paths` block from a plugin that
+  has one, such as [`plugins/tasks/tsconfig.json`](../../../plugins/tasks/tsconfig.json):
+  `"@/*": ["../../packages/shared-ui/src/*"]`, plus
+  `"@/components/ui/icon": ["../../packages/plugin-registry/flavors/components/ui/icon.tsx"]`
+  when the plugin draws icons (30 of the plugins that have `@/` map it; the
+  flavor is the plugin build of [Icon](../components/icon.md)). If the plugin
+  has a `vitest.config.ts`, add `resolve: { tsconfigPaths: true }` so tests
+  resolve `@/`. A forkable plugin also needs every npm package the registry
+  item lists in its own `package.json`; [forkable plugins](../../forkable-plugins.md)
+  explains the rules and `pnpm check:plugin-forks plugins/<name>` proves the
+  copy still builds.
+- **Standalone plugin or package without the dependency.** Add
+  `"@omnyo/shared-ui": "workspace:*"` to `dependencies` in its `package.json`,
+  then run `pnpm install` through the build queue
+  (`node scripts/build-queue.mjs --label <family> -- pnpm install`).
+- **Inline UI takes the dependency too.** Its blocks draw inside chat
+  messages, where bundled plugins already draw shared components (the
+  Workflows and Browser automation preview cards). `omnyo plugin build`
+  bundles each shared-ui module a plugin imports and compiles the Tailwind
+  classes in it (`packages/plugin-build/src/build-plugin-app.ts:517-538`).
+  Its own CSS stays under its `data-omnyo-inline-ui` root
+  (`standalone-plugins/inline-ui/AGENTS.md`). Its agent-written blocks
+  (charts, comparisons, callouts) are content: each family page says whether
+  they move.
+
+### Running checks
+
+Every test, typecheck, install and build goes through the build queue
+([AGENTS.md](../../../AGENTS.md#singular-build-queue)). Use the package name from
+the [package table](#packages).
+
+| What | Command |
+| --- | --- |
+| One test file, Vitest package | `node scripts/build-queue.mjs --label <family> -- pnpm --filter <package> exec vitest run <path inside the package>` |
+| A package with its own runner (Tests column "own runner") | `node scripts/build-queue.mjs --label <family> -- pnpm --filter <package> test` |
+| Typecheck one package | `node scripts/build-queue.mjs --label <family> -- pnpm --filter <package> typecheck` |
+| A package with no tests (Tests column "none") | Typecheck it as above, then check the changed screen in the app |
+| Lint changed files | `pnpm exec oxlint --config .oxlintrc.json <files>`; for a forkable plugin also `pnpm --filter <package> lint`, which runs `omnyo/forkable-plugin-imports` |
+| Design-token guards | `node scripts/build-queue.mjs --label <family> -- pnpm --filter @omnyo/app exec vitest run src/components/ui/design-tokens.test.ts src/components/ui/catalog-manifest.test.ts` |
+
+Do not put `--` between `vitest run` and the file, and do not call
+`pnpm --filter <package> test -- <file>`: both make Vitest ignore the file and
+run the whole suite. Tests in this repository use Vitest's own matchers; no
+package registers `@testing-library/jest-dom`, so `toBeChecked()` and similar
+do not exist. Assert on the element (`expect(box.getAttribute("aria-checked")).toBe("true")`).
+
+### Packages
+
+<!-- packages:start -->
+_Generated by `node scripts/design-system-inventory.mjs` from each package's `package.json`, `tsconfig.json` and `scripts/forkable-plugins.json`._
+
+| Directory | Package | Import from | Forkable | Tests | Typecheck |
+| --- | --- | --- | --- | --- | --- |
+| `apps/app` | `@omnyo/app` | `@omnyo/shared-ui/<module>` | no | Vitest | yes |
+| `packages/plugin-registry` | `@omnyo/plugin-registry` | `@omnyo/shared-ui/<module>` | no | Vitest | yes |
+| `packages/shared-ui` | `@omnyo/shared-ui` | Relative imports | no | none | yes |
+| `plugins/account-pool` | `omnyo-plugin-account-pool` | `@/components/ui/<module>` | yes | Vitest | yes |
+| `plugins/account-usage` | `omnyo-plugin-omnyo--account-usage` | `@omnyo/shared-ui/<module>` | no | Vitest | yes |
+| `plugins/agent-annotations` | `omnyo-plugin-agent-annotations` | `@/components/ui/<module>` | yes | Vitest | yes |
+| `plugins/ask-user-question` | `omnyo-plugin-ask-user-question` | `@/components/ui/<module>` | yes | Vitest | yes |
+| `plugins/automations` | `omnyo-plugin-automations` | `@/components/ui/<module>` | yes | Vitest | yes |
+| `plugins/browser-automation` | `omnyo-plugin-browser-automation` | `@/components/ui/<module>` | yes | Vitest | yes |
+| `plugins/chat-importer` | `omnyo-plugin-omnyo--chat-importer` | `@/components/ui/<module>` | no | Vitest | yes |
+| `plugins/composer-predictions` | `omnyo-plugin-omnyo--composer-predictions` | `@omnyo/shared-ui/<module>` | no | Vitest | yes |
+| `plugins/concurrency-limit` | `omnyo-plugin-concurrency-limit` | `@/components/ui/<module>` | yes | Vitest | yes |
+| `plugins/connect` | `omnyo-plugin-connect` | `@omnyo/shared-ui/<module>` | no | Vitest | yes |
+| `plugins/docs` | `omnyo-plugin-simple-notes` | `@/components/ui/<module>` | yes | Vitest | yes |
+| `plugins/drafts` | `omnyo-plugin-drafts` | Set up `@/` first | yes | Vitest | yes |
+| `plugins/environment-git-worktree` | `omnyo-plugin-environment-git-worktree` | `@omnyo/shared-ui/<module>` | no | Vitest | yes |
+| `plugins/environment-modal-sandbox` | `omnyo-plugin-environment-modal-sandbox` | `@/components/ui/<module>` | yes | Vitest | yes |
+| `plugins/environment-project-checkout` | `omnyo-plugin-environment-project-checkout` | `@omnyo/shared-ui/<module>` | no | Vitest | yes |
+| `plugins/git` | `omnyo-plugin-omnyo--git` | `@/components/ui/<module>` | no | Vitest | yes |
+| `plugins/inline-vis` | `omnyo-plugin-inline-vis` | `@/components/ui/<module>` | yes | Vitest | yes |
+| `plugins/keep-awake` | `omnyo-plugin-keep-awake` | `@/components/ui/<module>` | yes | Vitest | yes |
+| `plugins/memory` | `omnyo-plugin-memory` | `@/components/ui/<module>` | yes | Vitest | yes |
+| `plugins/monaco-editor` | `omnyo-plugin-monaco-editor` | `@/components/ui/<module>` | yes | Vitest | yes |
+| `plugins/omnyo-account` | `omnyo-plugin-omnyo-account` | `@omnyo/shared-ui/<module>` | no | Vitest | yes |
+| `plugins/pdf-preview` | `omnyo-plugin-pdf-preview` | Set up `@/` first | yes | Vitest | yes |
+| `plugins/plugin-api-docs` | `omnyo-plugin-plugin-api-docs` | `@/components/ui/<module>` | yes | Vitest | yes |
+| `plugins/prompt-library` | `omnyo-plugin-omnyo--prompt-library` | `@/components/ui/<module>` | yes | Vitest | yes |
+| `plugins/provider-acp-next` | `omnyo-plugin-omnyo--provider-acp-next` | `@/components/ui/<module>` | yes | Vitest | yes |
+| `plugins/provider-claude-code` | `omnyo-plugin-provider-claude-code` | `@/components/ui/<module>` | yes | Vitest | yes |
+| `plugins/provider-codex` | `omnyo-plugin-provider-codex` | `@/components/ui/<module>` | yes | Vitest | yes |
+| `plugins/provider-pi` | `omnyo-plugin-provider-pi` | `@/components/ui/<module>` | yes | Vitest | yes |
+| `plugins/provider-usage` | `omnyo-plugin-omnyo--provider-usage` | `@/components/ui/<module>` | yes | Vitest | yes |
+| `plugins/push-notifications` | `omnyo-plugin-push-notifications` | `@/components/ui/<module>` | yes | Vitest | yes |
+| `plugins/scheduled-send` | `omnyo-plugin-scheduled-send` | `@/components/ui/<module>` | yes | Vitest | yes |
+| `plugins/secrets` | `omnyo-plugin-secrets` | `@/components/ui/<module>` | yes | Vitest | yes |
+| `plugins/side-chat` | `omnyo-plugin-side-chat` | `@/components/ui/<module>` | yes | Vitest | yes |
+| `plugins/storage-retention` | `omnyo-plugin-omnyo--storage-retention` | `@/components/ui/<module>` (2 files use `@omnyo/shared-ui/<module>`) | no | Vitest | yes |
+| `plugins/tasks` | `omnyo-plugin-tasks` | `@/components/ui/<module>` | yes | Vitest | yes |
+| `plugins/team-chat` | `omnyo-plugin-team-chat` | `@/components/ui/<module>` (7 files use `@omnyo/shared-ui/<module>`) | no | Vitest | yes |
+| `plugins/theme-preview` | `omnyo-plugin-theme-preview` | `@/components/ui/<module>` | yes | Vitest | yes |
+| `plugins/voice-mode` | `omnyo-plugin-voice-mode` | `@/components/ui/<module>` | no | Vitest | yes |
+| `plugins/workflows` | `omnyo-plugin-workflows` | `@/components/ui/<module>` | yes | Vitest | yes |
+| `standalone-plugins/branch-tree` | `omnyo-plugin-branch-tree` | `@omnyo/shared-ui/<module>` | no | none | yes |
+| `standalone-plugins/canvas` | `omnyo-plugin-canvas` | `@omnyo/shared-ui/<module>` | no | Vitest | yes |
+| `standalone-plugins/chat-groups` | `omnyo-plugin-chat-groups` | `@omnyo/shared-ui/<module>` | no | none | yes |
+| `standalone-plugins/chat-topics` | `omnyo-plugin-chat-topics` | `@omnyo/shared-ui/<module>` | no | own runner | yes |
+| `standalone-plugins/chime` | `omnyo-plugin-chime-local` | `@omnyo/shared-ui/<module>` | no | Vitest | yes |
+| `standalone-plugins/decisions` | `omnyo-plugin-decisions` | `@omnyo/shared-ui/<module>` | no | own runner | yes |
+| `standalone-plugins/glance` | `omnyo-plugin-glance` | `@omnyo/shared-ui/<module>` | no | Vitest | yes |
+| `standalone-plugins/inline-ui` | `omnyo-plugin-inline-ui` | Add `@omnyo/shared-ui` first | no | Vitest | yes |
+| `standalone-plugins/leftover-processes` | `omnyo-plugin-leftover-processes` | `@omnyo/shared-ui/<module>` | no | Vitest | yes |
+| `standalone-plugins/local-voice` | `omnyo-plugin-local-voice` | Add `@omnyo/shared-ui` first | no | none | yes |
+| `standalone-plugins/project-actions` | `omnyo-plugin-project-actions` | `@omnyo/shared-ui/<module>` | no | own runner | yes |
+| `standalone-plugins/pursue` | `omnyo-plugin-pursue` | `@omnyo/shared-ui/<module>` | no | own runner | yes |
+| `standalone-plugins/report-bug` | `omnyo-plugin-omnyo--report-bug` | `@omnyo/shared-ui/<module>` | no | Vitest | yes |
+| `standalone-plugins/self-improvement` | `omnyo-plugin-self-improvement` | `@omnyo/shared-ui/<module>` | no | own runner | yes |
+| `standalone-plugins/sentry` | `omnyo-plugin-sentry` | `@omnyo/shared-ui/<module>` | no | Vitest | yes |
+| `standalone-plugins/skill-discovery` | `omnyo-plugin-skill-discovery` | `@omnyo/shared-ui/<module>` | no | none | yes |
+| `standalone-plugins/smart-queues` | `omnyo-plugin-smart-queues` | `@omnyo/shared-ui/<module>` | no | own runner | yes |
+| `standalone-plugins/state-machines` | `omnyo-plugin-state-machines` | `@omnyo/shared-ui/<module>` | no | Vitest | yes |
+| `standalone-plugins/stats` | `omnyo-plugin-stats` | `@omnyo/shared-ui/<module>` | no | own runner | yes |
+| `standalone-plugins/tidy` | `omnyo-plugin-tidy` | `@omnyo/shared-ui/<module>` | no | own runner | yes |
+| `standalone-plugins/workdesk` | `omnyo-plugin-workdesk` | `@omnyo/shared-ui/<module>` | no | own runner | yes |
+| `standalone-plugins/workspace-github` | `omnyo-plugin-workspace-github` | `@omnyo/shared-ui/<module>` | no | Vitest | yes |
+<!-- packages:end -->
 
 ## When the target is missing something
 
@@ -50,6 +186,51 @@ keep the hand-written copy. Add it to the shared component first, in its own
 commit, with its catalog page and its page here, then migrate. A family marked
 **Build first** has no shared owner yet: its page specifies the component or
 token to add, and the family waits until that lands.
+
+### Adding or removing a token
+
+Do every step in one commit, before any site moves. Line numbers are for
+[`theme.css`](../../../apps/app/src/components/ui/theme.css) today.
+
+1. **Value.** Declare the token in the `:root, .light` block (line 842), and
+   again in `.dark` (line 1187) when the dark value differs. Build it from
+   other tokens with `var()` or `color-mix()`; it then follows each palette
+   that overrides them (comment at line 1470).
+2. **Class.** For a colour that classes use, add
+   `--color-<name>: var(--<name>);` to the first `@theme inline` block
+   (line 30).
+3. **Contrast and system settings.** Check the blocks that override tokens:
+   `prefers-contrast: more` (lines 1766 and 1798) for borders and text,
+   `prefers-reduced-transparency: reduce` (line 1777) for a translucent
+   value, and `forced-colors: active` (line 1848) for borders and rings.
+4. **Text on a fill.** A new fill behind muted text goes in a `:where(…)` list:
+   line 1482 for fills (it holds `[class~="bg-black/55"]`), line 1656 for
+   strong fills such as `bg-state-active`.
+5. **Plugins.** Nothing to do. `@omnyo/plugin-build#generate` reads
+   `theme.css` again before each plugin build (`turbo.json:540`), and its
+   output is not committed (`.gitignore:41`).
+6. **Mobile.** Follow
+   [During the web migration](../foundations/mobile-tokens.md#during-the-web-migration):
+   a `--color-*` line in `apps/mobile/global.css`, then regenerate and
+   commit `theme.native.ts`.
+7. **Docs and catalog.** Name the token, with its light and dark value, on
+   its foundation page. Add a specimen to
+   [`theme.stories.tsx`](../../../apps/app/src/components/ui/theme.stories.tsx)
+   for a colour. When the token replaces a literal in shared code, add the
+   literal to `LITERALS` in `design-tokens.test.ts` (line 17).
+8. **Check.** Run the design-token guards from [Running checks](#running-checks),
+   then
+   `node scripts/build-queue.mjs --label <family> -- pnpm --filter @omnyo/app exec vitest run src/components/ui/theme.test.ts`,
+   then `node scripts/design-system-inventory.mjs --check`, which fails with
+   "no foundation page names --<name>" until step 7 is done.
+
+To remove a token, first make sure nothing reads it. Then delete it from
+every block above, its `--color-` line, any palette in
+`apps/app/src/lib/themes/` that sets it, its `global.css` line and its
+foundation page row, and regenerate the mobile theme. The mobile generator
+stops on a palette token that `theme.css` lacks
+(`apps/mobile/scripts/generate-native-theme.ts:806`).
+[Unused tokens](unused-tokens.md) lists the tokens nothing reads.
 
 ## Done
 
@@ -60,7 +241,88 @@ turn the family's search rule into a guard where one exists:
 
 ## Order
 
-Filled in below once every family has a page.
+Four waves. Inside a wave the order does not matter: take the family that
+touches the screen you are already changing. A family with more than about 40
+sites splits into one pull request per area (app, plugins, standalone plugins).
+
+1. **Build the missing owners.** Each lands in its own commit with its catalog
+   story and its page here, before any site moves.
+   - Every site waits: [Spinners](spinners.md),
+     [Touch targets](touch-targets.md), [Status fills](status-fills.md),
+     [Scrims](scrims.md), [Settings sections](settings-sections.md),
+     [Key and value rows](key-value-rows.md),
+     [Closeable tabs](closeable-tabs.md), [Option cards](option-cards.md),
+     [Icon tiles](icon-tiles.md), [Data tables](data-tables.md),
+     [App parts to share](app-parts-to-share.md),
+     [Window chrome insets](window-chrome-insets.md) and the `--layer-*`
+     tokens in [Layers](layers.md#build-first).
+   - Only some variants wait; the rest can move now:
+     [Copy buttons](copy-buttons.md#build-first) (`CopyIconButton`),
+     [Composer stack](composer-stack.md#build-first) (the shared row class),
+     [Code blocks](code-blocks.md#build-first) (`CODE_BLOCK_CLASS`),
+     [Link buttons](link-buttons.md#build-first) (`size="inline"`),
+     [Materials](materials.md#build-first) (the bar material),
+     [Plugin-local primitives](plugin-local-primitives.md#build-first)
+     (`Field`), [Plugin CSS tokens](plugin-css-tokens.md#build-first) (status
+     mixes as plain properties), [Raw colours](raw-colors.md#build-first)
+     (`--attention-foreground`, and a stepped failed-text token for
+     `slip.tsx:40`), [Token fallbacks](token-fallbacks.md#build-first) (radius
+     steps on `:root`) and Focus rings: `CHILD_FOCUS_RING_CLASS` and
+     `FIELD_FRAME_FOCUS_RING_CLASS` for variants E and F
+     ([add first](focus-rings.md#missing-from-focus-ring-add-first)), and the
+     CSS focus tokens for plain stylesheets
+     ([Build first](focus-rings.md#build-first)).
+2. **Remove what nothing needs.** No visible change and few sites:
+   [Unused tokens](unused-tokens.md),
+   [Superseded modules](superseded-modules.md),
+   [Token fallbacks](token-fallbacks.md),
+   [Font families](font-families.md) and
+   [Disabled opacity](disabled-opacity.md).
+3. **Replace hand-built parts with components, small ones first.** Each
+   replacement deletes hand-written classes that the token families in wave 4
+   would otherwise have to fix.
+   - Small parts: [Icons](icons.md), [Keycaps](keycaps.md),
+     [Tooltips](tooltips.md), [Avatars](avatars.md), [Buttons](buttons.md),
+     [Icon buttons](icon-buttons.md), [Link buttons](link-buttons.md),
+     [Copy buttons](copy-buttons.md), [Checkboxes](checkboxes.md),
+     [Switches](switches.md), [Text fields](text-fields.md),
+     [Text areas](textareas.md), [Search fields](search-fields.md),
+     [Selects](selects.md), [Other native inputs](other-native-inputs.md),
+     [Inline renames](inline-renames.md), [Spinners](spinners.md),
+     [Progress bars](progress-bars.md), [Status marks](status-marks.md),
+     [Count badges](count-badges.md), [Label chips](label-chips.md),
+     [Success toasts](success-toasts.md) and [Icon tiles](icon-tiles.md).
+   - Then the parts built from them: [List rows](list-rows.md),
+     [Segmented controls](segmented-controls.md), [Tabs](tabs.md),
+     [Closeable tabs](closeable-tabs.md),
+     [Step indicators](step-indicators.md), [Option cards](option-cards.md),
+     [Cards](cards.md), [Section headers](section-headers.md),
+     [Key and value rows](key-value-rows.md),
+     [Settings sections](settings-sections.md),
+     [Data tables](data-tables.md), [Notices](notices.md),
+     [Empty and loading states](empty-loading-states.md),
+     [Attachments](attachments.md), [Composer stack](composer-stack.md),
+     [Code blocks](code-blocks.md), [Dialogs](dialogs.md),
+     [Menus and popovers](menus-and-popovers.md),
+     [Window chrome insets](window-chrome-insets.md) and
+     [App parts to share](app-parts-to-share.md).
+   - Last, [Plugin-local primitives](plugin-local-primitives.md): delete each
+     plugin's own copy once its callers have moved.
+4. **Sweep the tokens in what is left.** By now these inventories have shrunk
+   to code that stays hand-written: [Focus rings](focus-rings.md),
+   [Text sizes](text-sizes.md), [Radii](radii.md), [Borders](borders.md),
+   [Shadows](shadows.md), [Spacing literals](spacing-literals.md),
+   [Surface fills](surface-fills.md), [Status fills](status-fills.md),
+   [Raw colours](raw-colors.md), [Plugin CSS tokens](plugin-css-tokens.md),
+   [Materials](materials.md), [Scrims](scrims.md),
+   [Motion values](motion-values.md), [Layers](layers.md),
+   [Control heights](control-heights.md), [Touch targets](touch-targets.md)
+   and [Hover reveal](hover-reveal.md). A plugin that no component family
+   touches can take its token sweep earlier.
+
+Before starting a family, settle the questions on its page that start with
+**Owner:**, or follow their **Until decided:** line. The
+[open-question index](../README.md#open-questions) counts them per page.
 
 ## Status
 
@@ -81,6 +343,8 @@ _Generated by `node scripts/design-system-inventory.mjs`._
 | [Cards](cards.md) | [Card](../components/card.md) | 122 | 67 | 10 |
 | [Checkboxes](checkboxes.md) | [Checkbox](../components/checkbox.md) | 64 | 36 | 0 |
 | [Closeable tabs](closeable-tabs.md) | Build first, see [Build first](closeable-tabs.md#build-first) | 9 | 6 | 2 |
+| [Code blocks](code-blocks.md) | `experimental_Diff` and `experimental_SourceCode` from `@omnyo/plugin-sdk/app` for patches and files ([Modules, Plugin SDK host components](../modules.md#plugin-sdk-host-components)); **Build first** a shared class for commands and logs ([Build first](code-blocks.md#build-first)) | 30 | 22 | 0 |
+| [Composer stack](composer-stack.md) | [Composer stack](../components/prompt-stack-disclosure.md) | 9 | 6 | 0 |
 | [Control heights](control-heights.md) | [`Button` sizes and `coarse-pointer-sizing`](../foundations/touch.md#coarse-pointer-sizing) | 43 | 26 | 50 |
 | [Copy buttons](copy-buttons.md) | [Copy button](../components/copy-button.md) | 13 | 11 | 16 |
 | [Count badges](count-badges.md) | [`SECTION_COUNT_CLASS`](../components/section-header.md) for a quiet count beside a title, and [`NavBadgeMark`](../components/navigation-strip.md) for a dot or count that says work or news is waiting | 39 | 27 | 7 |
@@ -90,7 +354,7 @@ _Generated by `node scripts/design-system-inventory.mjs`._
 | [Empty and loading states](empty-loading-states.md) | [Empty state](../components/empty-state.md) and [Loading](../components/skeleton.md) | 220 | 136 | 27 |
 | [Focus rings](focus-rings.md) | [Focus](../foundations/focus.md) (`FOCUS_RING_CLASS`, `INSET_FOCUS_RING_CLASS`, `FIELD_FOCUS_RING_CLASS`) | 359 | 175 | 8 |
 | [Font families](font-families.md) | [Type → Families](../foundations/type.md#families) (`font-sans`, `font-mono`, `font-serif`, or `var(--font-*)` in CSS) | 3 | 3 | 0 |
-| [Hover reveal](hover-reveal.md) | [`HOVER_REVEAL_NO_HOVER_VISIBLE_CLASS`](../foundations/touch.md#hover-reveal) | 15 | 10 | 3 |
+| [Hover reveal](hover-reveal.md) | [`HOVER_REVEAL_NO_HOVER_VISIBLE_CLASS`](../foundations/touch.md#hover-reveal) | 15 | 10 | 4 |
 | [Icon buttons](icon-buttons.md) | [Button](../components/button.md) at an icon size | 191 | 73 | 42 |
 | [Icon tiles](icon-tiles.md) | **Build first**, a new [`IconTile`](icon-tiles.md#build-first) in `packages/shared-ui` | 42 | 29 | 4 |
 | [Icons](icons.md) | [Icon](../components/icon.md) | 73 | 23 | 1 |
@@ -103,8 +367,8 @@ _Generated by `node scripts/design-system-inventory.mjs`._
 | [List rows](list-rows.md) | [List row](../components/list-row.md) | 20 | 5 | 4 |
 | [Materials](materials.md) | [`--material-raised-filter`](../foundations/elevation.md#materials) | 22 | 14 | 0 |
 | [Menus and popovers](menus-and-popovers.md) | [Dropdown menu](../components/dropdown-menu.md), [Popover](../components/popover.md), [Command](../components/command.md) and [Context menu](../components/context-menu.md) | 35 | 30 | 32 |
-| [Motion values](motion-values.md) | [Motion](../foundations/motion.md) | 45 | 14 | 5 |
-| [Notices](notices.md) | [Notice](../components/notice.md) and [Load error](../components/load-error.md) | 106 | 70 | 18 |
+| [Motion values](motion-values.md) | [Motion](../foundations/motion.md) | 55 | 16 | 5 |
+| [Notices](notices.md) | [Notice](../components/notice.md) and [Load error](../components/load-error.md) | 106 | 70 | 22 |
 | [Option cards](option-cards.md) | Build first, see [Build first](option-cards.md#build-first) | 12 | 9 | 2 |
 | [Other native inputs](other-native-inputs.md) | [Radio group](../components/radio-group.md), [Slider](../components/slider.md) and [File drop zone](../components/file-drop-zone.md) | 7 | 7 | 0 |
 | [Plugin CSS tokens](plugin-css-tokens.md) | host tokens read as `var(--token)` from [Color](../foundations/color.md), [States](../foundations/states.md) and [Status tones](../foundations/status-tones.md) | 21 | 5 | 0 |
@@ -122,8 +386,9 @@ _Generated by `node scripts/design-system-inventory.mjs`._
 | [Spacing literals](spacing-literals.md) | [Spacing scale](../foundations/size-and-shape.md#spacing) | 51 | 34 | 0 |
 | [Spinners](spinners.md) | **Build first**, a new [`Spinner`](spinners.md#build-first) in `packages/shared-ui` | 129 | 80 | 8 |
 | [Status fills](status-fills.md) | **Build first**: [`--surface-success`, `--surface-running` and their borders, plus `--surface-attention-border`](status-fills.md#build-first), beside the existing `--surface-destructive` and `--surface-attention` on [Status tones](../foundations/status-tones.md) | 28 | 13 | 7 |
-| [Status marks](status-marks.md) | [`StatusDot`](../components/status-row.md) with a `StatusTone`, inside `StatusBadge` or `StatusRow` where the site already shows a word or a row | 121 | 43 | 13 |
+| [Status marks](status-marks.md) | [`StatusDot`](../components/status-row.md) with a `StatusTone`, inside `StatusBadge` or `StatusRow` where the site already shows a word or a row | 121 | 43 | 14 |
 | [Step indicators](step-indicators.md) | [Steps](../components/step-indicator.md) | 3 | 3 | 0 |
+| [Success toasts](success-toasts.md) | [Success check](../components/success-check.md) | 30 | 19 | 0 |
 | [Superseded modules](superseded-modules.md) | [Notice](../components/notice.md) | 20 | 9 | 0 |
 | [Surface fills](surface-fills.md) | the neutral surface and state tokens on [Color](../foundations/color.md#surfaces) and [States](../foundations/states.md#state-tokens): `bg-surface-raised`, `bg-surface-recessed`, `bg-state-hover`, `bg-state-active`, `bg-surface-selected` and `bg-sidebar-accent` | 91 | 62 | 8 |
 | [Switches](switches.md) | [Switch](../components/switch.md) | 5 | 5 | 1 |

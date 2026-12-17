@@ -114,12 +114,12 @@ The same recipe fits these sites, with what each passes:
 | Site | Props |
 | --- | --- |
 | `ProviderCliInstallLogDialog.tsx` | `icon`, `variant="soft"`, `size="xs"`, `idleLabel="Copy log"`, `label="Copy log"`. Drop `successMessage` (the toast) |
-| `plugins/automations/workflow-draft-reader.tsx` `CopyDraftButton` | `icon`, `idleLabel="Copy draft"`, `label="Copy draft"`. Keep the reset on `draft.name` by passing `key={draft.name}` |
+| `plugins/automations/workflow-draft-reader.tsx` `CopyDraftButton` | Wait: it shows "Copy failed" in the button, which `CopyActionButton` cannot (see Open questions). Then: `icon`, `idleLabel="Copy draft"`, `label="Copy draft"`. Keep the reset on `draft.name` by passing `key={draft.name}` |
 | `plugins/connect/app.tsx` `UrlHero` | `icon`, `variant="outline"`, `idleLabel="Copy"`, `label="Copy URL"`. Keep the manual fallback inside `onCopyText`: on `false`, call `selectUrl()` and show "Press ⌘C" in a status line next to the field |
 | `standalone-plugins/state-machines/.../RunOverviewScreen.tsx` | `icon`, `label="Copy replication command"`. Return the write's result instead of ignoring it |
 | `apps/app/src/components/onboarding/OnboardingViews.tsx` "Copy link" | `icon`, `idleLabel="Copy link"`, `label="Copy link"`. Make `onCopy` return the boolean from `copyToClipboard` instead of `copyToClipboardWithToast` |
 | `apps/app/src/components/secondary-panel/BrowserTabDeck.tsx` `BrowserTabElsewhere` | `icon`, `idleLabel="Copy link"`, `label="Copy link"`. Drop "Link copied" |
-| `plugins/plugin-api-docs/src/surface-card.tsx` `SurfaceCard` | `icon`, `size="sm"`, `idleLabel="Copy for agent"`. On mobile it hides the label (`sr-only`); use `CopyIconButton` there instead. Its "Copying…" step and `AlertCircle` failure icon go (see Open questions) |
+| `plugins/plugin-api-docs/src/surface-card.tsx` `SurfaceCard` | `icon`, `size="sm"`, `idleLabel="Copy for agent"`. Wait: it shows "Copying…" and an `AlertCircle` on failure, which `CopyActionButton` cannot (see Open questions). Then: on mobile it hides the label (`sr-only`); use `CopyIconButton` there instead |
 
 ### Icon-only copy → `CopyIconButton` (after Build first)
 
@@ -175,7 +175,7 @@ Per site:
 | `apps/app/src/views/thread-detail/ThreadDetailHeader.tsx` `ThreadComposerDetails` | `size="icon-xs"`, `label={checkout.copyLabel ?? "Copy"}`. Write with `copyToClipboardWithToast(value, { successMessage: null, errorMessage: checkout.copyErrorMessage ?? "Failed to copy value" })`; `copySuccessMessage` is no longer shown |
 | `apps/app/src/components/settings/MobileAppSection.tsx` `MemberMobilePairingSection`, `OnboardingViews.tsx` `AgentSignInGuide` code and `CopyableLine` | `size="icon-sm"` for the icon-only `size="sm"` Buttons (24 px high, 32 px on touch, as before). Return the write's result instead of toasting |
 | `apps/app/src/components/tools/PluginDetail.tsx` `PluginLocalSource` | `size="icon-sm"` in a Tooltip reading "Copy path", `label={`Copy plugin path: ${path}`}`, writer `copyToClipboardWithToast(value, { successMessage: null, errorMessage: "Failed to copy path." })` |
-| `apps/app/src/components/settings/UpdatesSettingsSection.tsx` `OmnyoAppUpdateRows` | `RowStateControl` takes one `actionIcon`. Drive it from `useCopyFeedback`: `actionIcon={copied ? "Check" : "Copy"}`, add the status line, and drop `successMessage` |
+| `apps/app/src/components/settings/UpdatesSettingsSection.tsx` `OmnyoAppUpdateRows` | `RowStateControl` takes one `actionIcon`. Call the hook at the top of `OmnyoAppUpdateRows` (line 474; the function returns early in several branches, so not inside the `updateAvailable` branch at line 714): `const { copied, copy } = useCopyFeedback((text: string) => copyToClipboardWithToast(text, { successMessage: null, errorMessage: "Couldn't copy upgrade command" }))`. Pass `actionIcon={copied ? "Check" : "Copy"}` and `onClick={() => void copy(systemVersion.upgradeCommand)}`. Render `<span role="status" className="sr-only">{copied ? "Copied" : null}</span>` beside the `RowStateControl`, in a fragment as the same `row(…)` indicator. `UpdatesSettingsSection.test.tsx:1271` finds the button by name and keeps passing |
 
 ### A path that copies itself → `useCopyFeedback`
 
@@ -249,7 +249,7 @@ export const CopyButton = forwardRef<HTMLButtonElement, CopyButtonProps>(
 | `markdown-mermaid-diagram.tsx` `MermaidDiagramDialog` | `className="size-7 rounded-md hover:bg-state-hover hover:text-foreground"`, `iconClassName="size-4"` | `size="icon"`, no `className`, no `iconClassName` |
 | `FilePreview.tsx` `FilePreviewHeader` | `cn(FILE_PREVIEW_HEADER_ICON_BUTTON_CLASS, "shrink-0 rounded-md hover:bg-state-hover hover:text-foreground")` | `size="icon-xs"`, `className="shrink-0"`. `FILE_PREVIEW_HEADER_ICON_BUTTON_CLASS` is shared with the header's other buttons; it goes with [icon-buttons](icon-buttons.md) |
 | `GitDiffCardHeader.tsx` | `className="rounded-md hover:bg-state-hover"` | No `className` |
-| `NotificationCenter.tsx` `NotificationCopyButton` | `cn(ROW_ACTION_CLASS, "size-auto")`, `iconClassName="size-3.5"` | `size="icon-sm"`, no `iconClassName`. `ROW_ACTION_CLASS` stays for the row's other actions ([icon-buttons](icon-buttons.md)) |
+| `NotificationCenter.tsx` `NotificationCopyButton` | `cn(ROW_ACTION_CLASS, "size-auto")`, `iconClassName="size-3.5"` | `size="icon-sm"`, no `className`, no `iconClassName`. Once [icon-buttons](icon-buttons.md) has moved Dismiss (line 236), this is the last user of `ROW_ACTION_CLASS`: delete the constant (line 54) in the same change |
 | `TimelineCodeBlock.tsx` `TimelineDetailHeader` | `className="ml-auto rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"` | `className="ml-auto"` |
 | `error-detail.tsx` | `className="absolute right-1 top-1 rounded"` | `className="absolute right-1 top-1"` |
 | `AppUpdateHost.tsx` `AppUpdateResultDialog` | `className="absolute right-2 top-2 z-10 opacity-70 transition-opacity hover:opacity-100 focus-visible:opacity-100"`, `iconClassName="size-3"`, `successMessage="Update log copied"` | Keep the placement and opacity classes; drop `iconClassName` and `successMessage` |
@@ -258,7 +258,7 @@ export const CopyButton = forwardRef<HTMLButtonElement, CopyButtonProps>(
 
 ### When the target lacks what a site needs
 
-Do not keep a local copy. Add it to `packages/shared-ui/src/components/ui/copy-button.tsx`, its catalog page `apps/app/src/components/ui/copy-button.stories.tsx` and [Copy button](../components/copy-button.md) in one commit, regenerate the registry item, then migrate. Open now: a failed label in the button (automations, plugin-api-docs), and a busy "Copying…" step (plugin-api-docs).
+Do not keep a local copy. Add it to `packages/shared-ui/src/components/ui/copy-button.tsx`, its catalog page `apps/app/src/components/ui/copy-button.stories.tsx` and [Copy button](../components/copy-button.md) in one commit, regenerate the registry item, then migrate. Not yet decided: a failed label in the button (automations, plugin-api-docs), and a busy "Copying…" step (plugin-api-docs); see Open questions.
 
 ## Leave alone
 
@@ -305,7 +305,7 @@ The icon-only and icon-plus-label sites wait for these additions to the existing
 | --- | --- | --- | --- |
 | `text` | `string` | required | The text to copy. |
 | `onCopyText` | `(text: string) => Promise<boolean> \| boolean` | required | Writes the text and says whether it worked, as for `CopyActionButton`. Report failures inside it; never throw. |
-| `label` | `string` | `"Copy to clipboard"` | `aria-label`. Name what is copied. |
+| `label` | `string` | required | `aria-label`. Name what is copied. Required, as on `CopyActionButton`; every app `CopyButton` caller already passes one, and the app wrapper keeps its own `"Copy to clipboard"` default. |
 | `copiedLabel` | `string` | `"Copied"` | What the status line says for 1500 ms (team-chat: "Copied link"). |
 | `size` | `"icon-xs" \| "icon-sm" \| "icon"` | `"icon-xs"` | 20, 24 or 28 px; 36, 32 or 36 px on a coarse pointer. |
 | `variant` | `ButtonProps["variant"]` | `"ghost"` | As for `CopyActionButton`. |
@@ -314,7 +314,7 @@ The icon-only and icon-plus-label sites wait for these additions to the existing
 | other `<button>` attributes | | | Pass through to the `Button` except `type`, `onClick`, `title` and `children`: `disabled`, `aria-*`, `data-*` and the props a Radix `asChild` trigger adds, so it can sit inside `TooltipTrigger asChild` as `MessageActionBar` and `FilePreview` need. |
 | `ref` | `Ref<HTMLButtonElement>` | | Forwarded to the button. |
 
-Behaviour: `useCopyFeedback(onCopyText)` (1500 ms). Renders `<Button type="button" variant size aria-label={label} className={cn("text-muted-foreground", className)} {...rest} onClick={() => void copy(text)}>` around `<CopyGlyph copied={copied} iconClassName={iconClassName} />`, then `<span role="status" className="sr-only">{copied ? copiedLabel : null}</span>`. Focus ring (`FOCUS_RING_CLASS`), press feedback, hover fill and touch sizes come from `Button`.
+Behaviour: `useCopyFeedback(onCopyText)` (1500 ms). A press while the check shows copies again and restarts the timer, as `useCopyFeedback` does (`copy-button.tsx:19`); the app's `useClipboardCopy` ignored such presses (`apps/app/src/lib/clipboard.ts:277`), so `CopyButton` callers change to this. Renders `<Button type="button" variant size aria-label={label} className={cn("text-muted-foreground", className)} {...rest} onClick={() => void copy(text)}>` around `<CopyGlyph copied={copied} iconClassName={iconClassName} />`, then `<span role="status" className="sr-only">{copied ? copiedLabel : null}</span>`. Focus ring (`FOCUS_RING_CLASS`), press feedback, hover fill and touch sizes come from `Button`.
 
 ### `CopyActionButton` additions
 
@@ -434,8 +434,6 @@ The app's `useClipboardCopy` driving a Button's icon and label (2000 ms). Replac
 
 ## Open questions
 
-- One timing: the shared `useCopyFeedback` resets after 1500 ms, the app's `useClipboardCopy` after 2000 ms, and hand-written copies use 1800 ms (automations, state-machines) and 2000 ms (plugin-api-docs). This page moves everything to 1500 ms. Confirm, or give the shared hook a different default first.
-- `useClipboardCopy` ignores presses while the check shows; `useCopyFeedback` copies again and restarts the timer. Which should `CopyIconButton` do?
-- Should `CopyActionButton` show a failed state ("Copy failed" in automations, an `AlertCircle` in plugin-api-docs) or a busy state ("Copying…" in plugin-api-docs)? Today a failure leaves the button unchanged and the caller reports it.
-- `CopyIconButton`'s `label` default ("Copy to clipboard") follows the app's `CopyButton` and the app-parts proposal; `CopyActionButton` requires `label`. Should both require it?
-- `FilePreviewChrome.tsx` and monaco-editor's `CopyablePath` are start-truncated paths that copy themselves. `CopyableInlineLabel` is app-only and truncates at the end. Should it move to shared-ui with start truncation, as the app-parts "Start truncation" section suggests?
+- Three timings: the shared `useCopyFeedback` resets after 1500 ms (`packages/shared-ui/src/components/ui/copy-button.tsx:7`), the app's `useClipboardCopy` after 2000 ms (`apps/app/src/lib/clipboard.ts:271`), and hand-written copies after 1800 ms (automations, state-machines) or 2000 ms (plugin-api-docs). **Until decided:** every site you move takes the hook's 1500 ms, as the [Copy button page](../components/copy-button.md#open-questions) says; do not pass another `resetMs`.
+- **Owner:** Should `CopyActionButton` show a failed state ("Copy failed" in `workflow-draft-reader.tsx:125`, an `AlertCircle` in `surface-card.tsx:298`) or a busy state ("Copying…", `surface-card.tsx:307`)? Today it shows nothing on `false`, and `experimental_copyToClipboard` leaves failure feedback to the caller (`packages/plugin-sdk/src/app-contract.ts:5052`), so moving these two would silence a failed copy. **Until decided:** leave `CopyDraftButton` and `SurfaceCard` as they are.
+- `CopyableInlineLabel` is app-only and truncates at the end, while `FilePreviewChrome.tsx` and monaco-editor's `CopyablePath` are start-truncated paths that copy themselves. **Until decided:** leave `FilePreviewChrome` as it is, and in `CopyablePath` keep the button and swap only its state to `useCopyFeedback`, as the recipe shows.

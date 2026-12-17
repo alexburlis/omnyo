@@ -120,6 +120,12 @@ Order, guarded in both modes: fills (`secondary`, `accent`, `muted`) sit below
 Line thickness, `--hairline` (1 px, 0.5 px on 2x screens), is on
 [Size and shape](./size-and-shape.md).
 
+[`theming.md`](../../../plugins/omnyo-guide/skills/omnyo-cli/references/theming.md)
+is out of date on three points: it gives `--input` as about ink 30% (code:
+46% light, 50% dark), `--border-hairline` as about ink 15% (code: 12% α light,
+20% α dark), and calls the `--pill-*` tokens fixed literals (only
+`--pill-shadow` is). The values on this page are read from `theme.css`.
+
 ## Accent and selection
 
 | Token | Tailwind utility | Light | Dark | Use for |
@@ -140,6 +146,8 @@ On macOS the desktop app sets two attributes on `<html>`
 
 `data-window-focused="false"` comes later in the file, so it wins over
 `data-system-accent`. An inactive window swaps tokens and never uses opacity.
+`DESIGN.md` (line 360) says the inactive accent is ink 55%; `theme.css:1759`
+sets ink 60%. Never write either value: the attribute swaps the token for you.
 
 ## Chromatic tints
 
@@ -150,7 +158,7 @@ On macOS the desktop app sets two attributes on `<html>`
 | `--diff-added` | `text-diff-added`, `bg-diff-added` | `oklch(0.4 0.13 163)` | `oklch(0.77 0.17 163)` | Added lines and `+N` counts. |
 | `--diff-removed` | `text-diff-removed`, `bg-diff-removed` | `oklch(0.4 0.17 28)` | `oklch(0.72 0.19 22)` | Removed lines and `-N` counts. |
 | `--pr-merged` | `text-pr-merged`, `bg-pr-merged` | `oklch(0.53 0.2 295)` | `oklch(0.68 0.18 295)` | The merged pull-request dot, the one chromatic PR state. |
-| `--brand-discord` | `text-brand-discord` | `oklch(0.5774 0.2091 273.85)` | `var(--foreground)` | Discord mark. 0 uses in web code. |
+| `--brand-discord` | `text-brand-discord` | `oklch(0.5774 0.2091 273.85)` | `var(--foreground)` | Discord mark. 0 uses in web or mobile components; `apps/mobile/global.css:53` maps it. The catalog's former migration list marks it "Unused → Remove" (with the mobile mapping): do not use it. |
 | `--sidebar-search-match` | none (`bg-(--sidebar-search-match)`) | `color-mix(in oklab, oklch(0.8 0.13 88), var(--canvas) 76%)` | same with canvas 80% | The manilla highlight on a search match. 1 use: `ThreadTitleMentions.tsx:1038`. |
 
 Status colours (`--destructive`, `--warning`, `--attention`, `--success` and
@@ -186,7 +194,7 @@ dark `--system-accent-foreground: #ffffff` (and the same `#ffffff` in the
 `--ansi-0…15` and `--ansi-bg-fg-0…15`. Catppuccin sets them in both blocks;
 Nord, Dracula, Solarized and Gruvbox set them only in `:root, .light`, and
 because that block also matches in dark mode, the same ANSI set applies in
-both modes (see Open questions).
+both modes. That is by design (see [Palettes](#palettes)).
 
 ## Colour tokens outside `theme.css`
 
@@ -198,11 +206,42 @@ not invent a duplicate.
 | `--timeline-meta` (`text-timeline-meta`) | [`app.css`](../../../apps/app/src/app.css) lines 3–20 | ink 62% | same | Timeline meta text. |
 | `--timeline-figure` (`text-timeline-figure`) | `app.css` | ink 58% | same | Timeline figures. |
 | `--timeline-rail` (`bg-timeline-rail`) | `app.css` | ink 15% | same | The timeline step rail. |
-| `--scrollbar-thumb`, `-container`, `-hover`, `-active` | `app.css` lines 162–201 | foreground 12%, 24%, 40%, 52% α | 14%, 28%, 44%, 56% α | Custom desktop scrollbars. |
+| `--scrollbar-thumb`, `-container`, `-hover`, `-active` | `app.css` lines 162–201 | foreground 12%, 24%, 40%, 52% α | 14%, 28%, 44%, 56% α | Custom desktop scrollbars; see [Scrollbars](#scrollbars). |
 | `--sh-keyword`, `--sh-string`, `--sh-class`, `--sh-property`, `--sh-entity`, `--sh-jsxliterals` | [`markdown-code-highlight.css`](../../../apps/app/src/components/ui/markdown-code-highlight.css), scoped to `.omnyo-code-highlight` | oklch literals (for example keyword `oklch(0.5 0.16 18)`) | lighter oklch literals (keyword `oklch(0.74 0.14 18)`) | Syntax hues in Markdown code blocks. They do not follow palettes. |
 | `--sh-identifier`, `--sh-sign`, `--sh-comment`, `--sh-space` | same file | `var(--foreground)`, `var(--muted-foreground)`, `var(--subtle-foreground)`, `inherit` | same | The neutral syntax roles; they follow palettes. Added and removed diff lines set identifier and sign to `--diff-added` / `--diff-removed`. |
 | `--omnyo-brand` | [`onboarding-brand.css`](../../../apps/app/src/components/onboarding/onboarding-brand.css) | `oklch(0.67 0.22 35.9)` | `oklch(0.704 0.192 37.1)` | Onboarding brand orange only. |
 | `UNREAD_BADGE_FILL` and favicon colours | [`favicon-color-preference.ts`](../../../apps/app/src/lib/favicon-color-preference.ts) | `#e00000` and 8 hex values | n/a | Canvas-drawn favicons; CSS variables cannot reach them. |
+
+### Scrollbars
+
+[`app.css`](../../../apps/app/src/app.css) 162 to 210 sets the scrollbar
+variables, and 253 to 369 draws them on every screen that can hover with a
+fine pointer, except the iOS and Android apps (`data-native-platform`). macOS
+is not excluded.
+
+| Part | Value | Source |
+| --- | --- | --- |
+| Width | 10 px, thumb inset by a 3 px transparent border (2 px on hover). 8 px with a 2 px border in `textarea`, `[contenteditable]`, the composer editor (`[data-promptbox-editor-scroll]`) and Glance (`[data-omnyo-glance-scroll]`). | `app.css` 162–166, 204–210 |
+| Thumb, light | foreground 12 % at rest, 24 % while the pointer is over its container, 40 % on hover, 52 % while dragged | `app.css` 167–183 |
+| Thumb, dark | 14 %, 28 %, 44 %, 56 % | `app.css` 186–201 |
+| Track, corner | Transparent; the track is inset 4 px; no arrow buttons | `app.css` 275–277, 334, 343 |
+| Browsers without `::-webkit-scrollbar` | `scrollbar-width: thin` with the 24 % container thumb | `app.css` 359–368 |
+| `.thread-scrollbar`, `[data-sidebar="content"]` | `scrollbar-gutter: stable`, so content does not shift when the bar appears | `app.css` 348–355 |
+| `.persistent-scrollbar` | Always-visible 10 px bar with the 24 % thumb, for two-axis data such as the CSV preview | `app.css` 985–1009 |
+
+To hide a scrollbar, use `.no-scrollbar` (`app.css:964`; one use,
+`SecondaryPanelTabStrip.tsx:865`). The global
+rule also skips any class containing `scrollbar-width:none`, and `app.css:970`
+hides the WebKit bar for it, so the six lines that write
+`[scrollbar-width:none]` need nothing else: `RemotePathBrowser.tsx:553`,
+`FooterStatusLine.tsx:87`, `ComposerRailExtras.tsx:64`,
+`PromptBoxInternal.tsx:4482`, `packages/shared-ui/src/components/ui/tabs.tsx:25`
+and `plugins/plugin-api-docs/src/scroll-edges.ts:4` (the first and last also
+add a redundant `[&::-webkit-scrollbar]:hidden`). Plugin CSS writes
+`scrollbar-width: none` and `::-webkit-scrollbar { display: none }`
+(`standalone-plugins/chat-topics/app.css` 16, 20).
+`plugins/inline-vis/frame.ts:204` hides the bar inside a sandboxed frame that
+cannot load `app.css`; keep it.
 
 ## Palettes
 
@@ -235,7 +274,13 @@ re-derives from the new anchors and primary. Nord, Dracula, Solarized and
 Gruvbox set the tiers as ink 70% (muted), ink 58% (subtle) and ink 64%
 (readback); Catppuccin sets hex values. A palette's `:root, .light` block
 also matches in dark mode, so its tier mixes and ANSI colours apply there too
-unless its `.dark` block sets them again (see Open questions). No palette sets
+unless its `.dark` block sets them again. That is by design:
+[`theming.md`](../../../plugins/omnyo-guide/skills/omnyo-cli/references/theming.md)
+(lines 59–63) tells authors to put mode-independent values (the tier mixes,
+the ANSI set, fonts) only in `:root, .light`. So in dark mode Nord, Dracula,
+Solarized and Gruvbox show ink 70/58/64% mixes of their dark anchors, not
+`theme.css`'s dark tiers, and the ANSI set from their `:root, .light` block.
+The mobile theme generator replays the same cascade. No palette sets
 `--success-foreground`; it re-derives from `--success`.
 
 Other palette sources:
@@ -367,7 +412,7 @@ Counts are matches in `apps/app/src`, `plugins` and `standalone-plugins`
 | Hex in `plugins/theme-preview/server.ts` | 40 | No token: keep. It renders palette swatches. |
 | Hex in `standalone-plugins/chat-topics/app.css` | 34 | `#000` in masks: keep. Literal fallbacks (`#22c55e`, `#f59e0b`, `#ef4444`, `#d97706`, `#dc2626`, `#16a34a`, `#eab308`, `#ffffff`, `#1c1400`): drop the fallback, use `var(--success)`, `var(--warning)`, `var(--destructive)` and friends. |
 | Hex in `report-bug/redacted-screenshot.ts` | 10 | No token: keep. Canvas drawing of a redaction. |
-| Hex in `inline-vis/frame.ts` | 10 | No token yet: chart series. Ask; propose `--chart-1` … `--chart-N`. |
+| Hex in `inline-vis/frame.ts` | 10 | Keep. Chart series 2–6 per mode (`frame.ts:59–62`); series 1 is `--timeline-accent` (`frame.ts:54`). See Open questions. |
 | Favicon hex in `favicon-color-preference.ts` | 9 | No token: keep (canvas-drawn) |
 | Provider `iconTint` hex (`acp-next` 8, `provider-pi` 2, `claude-code` 2) | 12 | No token: keep (brand marks) |
 | `#22c55e` fallbacks in `report-bug/app.css` | 6 | Drop the fallback: `var(--success)`, `var(--success-foreground)` |
@@ -375,14 +420,14 @@ Counts are matches in `apps/app/src`, `plugins` and `standalone-plugins`
 | `#000` mask in `FooterStatusLine.tsx` | 4 | Keep (mask, not paint) |
 | `sentry/src/ui/style.css` (`#8c78d8`, `#de697a`, `#58aa89` mixed 28% with ink) | 3 | Error: `--destructive-text`; success: `--success-foreground`; accent: ask |
 | `theme-preview/mock-frame.tsx` | 3 | Keep (preview of a palette) |
-| `#71717a` in `canvas/edges-canvas.ts`, `#888888` in `grid-canvas.ts` | 2 | No token: canvas 2D drawing cannot read CSS variables without `getComputedStyle`. Ask; read `--border` / `--muted-foreground` at draw time. |
+| `#71717a` in `canvas/edges-canvas.ts`, `#888888` in `grid-canvas.ts` | 2 | Keep. They are first-frame defaults: `resolveColors` (`edges-canvas.ts:99–115`) and `resolveColor` (`grid-canvas.ts:50–64`) read `--foreground` and `--muted-foreground` with `getComputedStyle` at draw time and re-read when the root theme key changes. |
 | `#ff4f17` in onboarding | 2 | `--omnyo-brand`: keep (brand) |
 | `oklch` `--cnv-accent-*` in `canvas/app.css` | 13 (with `rgb(0 0 0 / 0.5)` shadows) | Accent hues: keep as plugin tokens. Shadows: [Elevation](./elevation.md). |
 | `oklch` in `markdown-code-highlight.css` | 12 | `--sh-*`: keep (syntax palette) |
 | `oklch` gradient in `app.css` lines 524–546 | 8 | No token: keep (the ultracode gradient) |
 | Hue-based `oklch` in `team-chat/app/depth.ts` | 3 | No token: keep (computed hues) |
 | `oklch(0.62 0.12 var(--omnyo-project-hue))` in `ProjectFace.tsx:24` | 1 | No token: keep (project colour) |
-| `rgba(128,128,128,0.35)` in `canvas/edges-canvas.ts:53` | 1 | As the other canvas literals: ask |
+| `rgba(128,128,128,0.35)` in `canvas/edges-canvas.ts:53` | 1 | Keep: first-frame default, replaced by `--foreground` at 35% on the first draw |
 
 ### Hand-mixed neutrals and arbitrary colour classes
 
@@ -435,6 +480,11 @@ Counts are matches in `apps/app/src`, `plugins` and `standalone-plugins`
   `--border-seam`.
 - Two equal values are still two roles. `--secondary` and `--accent` are the
   same step; use the one that names your slot.
+- A canvas 2D drawing reads tokens at draw time: `getComputedStyle(canvas)`
+  and `getPropertyValue("--token")`, cached until the root theme changes, as
+  `resolveColors` in `standalone-plugins/canvas/components/edges-canvas.ts:99–115`
+  does. A literal is allowed only as the first-frame default. There is no
+  shared helper; copy that pattern.
 
 ## Guards
 
@@ -455,33 +505,27 @@ checks radius, text size and focus literals only, and only in
 
 ## Open questions
 
-- **Palette tiers in dark mode.** A palette's `:root, .light` block also
-  matches `<html class="dark">` (same specificity, later source than
-  `theme.css`'s `.dark`). Nord, Dracula, Solarized and Gruvbox set
-  `--muted-foreground`, `--subtle-foreground` and `--readback-foreground` only
-  there, so dark mode gets ink-70/58/64% mixes of the dark anchors instead of
-  `theme.css`'s dark tiers. The same four palettes set `--ansi-*` and
-  `--ansi-bg-fg-*` only there too, so their dark mode shows the light block's
-  ANSI colours, not `theme.css`'s dark ANSI set. The mobile generator replays
-  the same cascade, so mobile matches. It may be intended; it is not written
-  down.
-- **`.light` is never set.** `:root, .light` works because `:root` always
-  matches. Nothing toggles a `light` class.
-- **`theming.md` disagrees with the code.** It says `--input` is about ink 30%
-  (code: 46% light, 50% dark), `--border-hairline` about ink 15% (code: 12% α
-  light, 20% α dark), and that the `--pill-*` tokens are fixed literals (code:
-  only `--pill-shadow` is a literal).
-- **Inactive accent.** `DESIGN.md` says an inactive window greys accent fills
-  to ink 55%; `theme.css` uses ink 60%.
-- **Readback order.** In the default palette `--readback-foreground` has
-  more contrast than `--muted-foreground` in both modes (light 0.47 vs 0.518,
-  dark 0.715 vs 0.657). The `@theme` comment in `theme.css` and `theming.md`
-  call it a tier between muted and subtle, which is what the built-in palettes
-  set (readback ink 64%, between muted 70% and subtle 58%).
-- **`--brand-discord`** has no web use; only `apps/mobile/global.css` maps it.
-- **`SIDEBAR_DISCLOSURE_ACTION_CLASS` and `CONTEXT_CARD_CHEVRON_CLASS`** have
-  no users.
-- **Canvas 2D literals** (`edges-canvas.ts`, `grid-canvas.ts`,
-  `redacted-screenshot.ts`, `inline-vis/frame.ts`) cannot use CSS variables
-  directly. There is no shared helper to read a token at draw time.
-- **Chart series** have no tokens; `inline-vis` hard-codes 10 hex values.
+- **Readback order.** In the default palette `--readback-foreground` has more
+  contrast than `--muted-foreground` (`theme.css:896` light 0.47 vs 0.518,
+  `:1233` dark 0.715 vs 0.657), but the `@theme` comment (`theme.css:44`),
+  `theming.md:162` and the four hue palettes (ink 64%) put it between muted
+  and subtle. **Until decided:** use `text-readback-foreground` only for its
+  role, settled timeline machinery, and never as a contrast step between
+  foreground and muted; everywhere else pick foreground, muted or subtle.
+- **Owner:** keep or remove `SIDEBAR_DISCLOSURE_ACTION_CLASS` and
+  `CONTEXT_CARD_CHEVRON_CLASS` (`chrome-style-tokens.ts:6` and `:22`). Both
+  have 0 users but ship in `packages/plugin-registry/r/chrome-style-tokens.json`.
+  **Until decided:** leave both exports in place and do not add new uses;
+  nothing needs to move onto them.
+- **Owner:** chart series have no tokens. `inline-vis` maps series 1 to
+  `--timeline-accent` (`frame.ts:54`) and hard-codes series 2–6 as 10 hex
+  values (`frame.ts:59–62`). **Until decided:** leave `frame.ts` as it is; a
+  chart outside `inline-vis` uses `--timeline-accent` for a single series and
+  status tones for meaning, and does not copy the hex values.
+- **Owner: who draws the scrollbar on macOS.** `DESIGN.md` (Platform
+  behavior) says macOS scrollbars follow System Settings and Windows and
+  Linux use "a thin ink-20% thumb". `app.css` draws its own thumb on macOS too
+  (the selector excludes only the iOS and Android apps), at 12 % when the
+  pointer is not over its container and 24 % when it is. Which is right?
+  **Until decided:** leave `app.css` as it is. In new code hide a scrollbar
+  only with `.no-scrollbar`, and add no other scrollbar style.

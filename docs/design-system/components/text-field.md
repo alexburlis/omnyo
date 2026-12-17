@@ -7,7 +7,7 @@ Take one line of text.
 | Family | Fields |
 | Modules | `input`, `label` |
 | App import | `import { Input } from "@omnyo/shared-ui/input";` and `import { Label } from "@omnyo/shared-ui/label";` |
-| Plugin import | `import { Input } from "@/components/ui/input";` and `import { Label } from "@/components/ui/label";` Standalone plugins install [`input.json`](../../../packages/plugin-registry/r/input.json) (pulls in `coarse-pointer-sizing`, `focus-ring`, `motion`, `utils`) and [`label.json`](../../../packages/plugin-registry/r/label.json) (pulls in `utils` and `@radix-ui/react-label`) |
+| Plugin import | `import { Input } from "@/components/ui/input";` and `import { Label } from "@/components/ui/label";` Standalone plugins in this repository import `@omnyo/shared-ui/input` and `@omnyo/shared-ui/label` like the app. A plugin built outside this repository installs [`input.json`](../../../packages/plugin-registry/r/input.json) (pulls in `coarse-pointer-sizing`, `focus-ring`, `motion`, `utils`) and [`label.json`](../../../packages/plugin-registry/r/label.json) (pulls in `utils` and `@radix-ui/react-label`) |
 | Source | [`input.tsx`](../../../packages/shared-ui/src/components/ui/input.tsx), [`label.tsx`](../../../packages/shared-ui/src/components/ui/label.tsx) |
 | Catalog | Components → Text field (`components--text-field--overview`), example [`text-field.tsx`](../../../apps/app/.ladle/catalog/examples/text-field.tsx), page [`text-field.stories.tsx`](../../../apps/app/src/components/ui/text-field.stories.tsx) |
 | Tests | No render test. [`menu-metrics.test.ts`](../../../apps/app/src/components/ui/menu-metrics.test.ts) pins `COARSE_POINTER_INPUT_HEIGHT_CLASS`; [`coarse-pointer-font-size.test.ts`](../../../apps/app/src/components/ui/coarse-pointer-font-size.test.ts) pins 16 px field text on touch. Guards: [`catalog-manifest.test.ts`](../../../apps/app/src/components/ui/catalog-manifest.test.ts), [`design-tokens.test.ts`](../../../apps/app/src/components/ui/design-tokens.test.ts) |
@@ -81,6 +81,8 @@ One look. Sizes follow the pointer and the width (`COARSE_POINTER_INPUT_HEIGHT_C
 | Top and bottom padding | 4 px | 4 px | 4 px |
 | Text | 13 px (`text-sm`) | 16 px (`pointer-coarse:text-base`) | 16 px |
 | Label text | 13 px, weight 500, line height 1 | 13 px | 15 px |
+
+The catalog's Sizes facts give 14 px text with a mouse (`apps/app/src/components/ui/text-field.stories.tsx:156`). The field is `text-sm`, which is 13 px at the default text size (`--text-sm: 0.8125rem` in `theme.css`), so go by 13 px.
 
 Shared: full width (`w-full`), 1 px `border-input`, transparent background, radius 6 px (`rounded-md`), placeholder in `text-muted-foreground`. On every touch screen `theme.css` also holds field text at 16 px or more, so iOS does not zoom into the field.
 
@@ -196,8 +198,6 @@ export function BranchField() {
 
 ## Open questions
 
-- The catalog page says the field text is 14 px with a mouse, but `text-sm` is 13 px (`--text-sm: 0.8125rem` in `theme.css`).
-- `DESIGN.md` says "Fields and segmented tracks are 28 px or 24 px small". `Input` has no small size; only `SelectTrigger` has `size="sm"` (24 px). The 32 px `h-8` that 24 `Input` call sites set (9 in the app, 2 in shared-ui, 13 in plugins) is on no ladder.
-- `Label` dims with `peer-disabled:` only when it follows an element with the `peer` class. Only `Checkbox` has it, so a `Label` above a disabled `Input` stays at full strength.
-- The app writes raw `<label>` elements everywhere and imports `Label` in no file. Should app code move to `Label`, or is a raw label with the same classes accepted?
-- Input sets `autoComplete="off"` for every field, including email and username fields where the browser could help.
+- `DESIGN.md` says "Fields and segmented tracks are 28 px or 24 px small", but `Input` has no small size, and 24 `Input` call sites set a 32 px `h-8` that is on no ladder. **Until decided:** use the 28 px field and drop `h-7`, `h-8` and `text-xs`, as recipe E in [Control heights](../migration/control-heights.md) says.
+- `Label` dims with `peer-disabled:` (`label.tsx:13`) only when it follows an element with the `peer` class, and `Input` has none, so a `Label` above a disabled `Input` stays at full strength. **Until decided:** leave it, and say why the field is off in its help text.
+- The app writes raw `<label>` elements and imports `Label` in no file. **Until decided:** keep raw labels with their classes in existing code, as the [`text-fields`](../migration/text-fields.md) playbook says; new fields use `Label` or `aria-label`, as the Rules ask.

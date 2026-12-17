@@ -108,11 +108,19 @@ The plugin path is `@/components/ui/<module>` for every row except these:
 `hooks/<name>` installs to `@/components/ui/hooks/<name>`,
 `hooks/use-browser-dimming-modal` installs to `@/hooks/useBrowserDimmingModal`,
 `lib/utils` to `@/lib/utils` and `lib/portal-scope` to `@/lib/portal-scope`.
+For `hooks/use-browser-dimming-modal`, write `@/hooks/useBrowserDimmingModal`
+in every plugin: the registry installs it there, and a bundled plugin's `@/`
+maps onto `packages/shared-ui/src`, where the file is `hooks/useBrowserDimmingModal.ts`.
+`importsFor` in `manifest.ts:476–481` would turn it into
+`@/components/ui/hooks/use-browser-dimming-modal`, a path with no file; no
+example uses it yet.
 
 ## Unused shadcn stock
 
 None of these is exported from `packages/shared-ui/package.json`, so the app
-cannot import them. A bundled plugin could, because its tsconfig maps `@/` onto
+cannot import them. `scroll-area` and `toggle` are not dead code: shared-ui's
+`resource/collection.tsx` and `toggle-group.tsx` use them, so they stay while
+those do. Do not import either directly. A bundled plugin could, because its tsconfig maps `@/` onto
 shared-ui source and each has a registry item, but none does. They are not a
 migration family. The manifest's reason for each is "Unused shadcn stock,
 published so that plugins can install it. Prefer …", and the last column is
@@ -174,6 +182,36 @@ Every fill changes:
 | Error | `border-surface-destructive-border bg-surface-destructive text-destructive-text` | `border-destructive/25 bg-destructive/8`, heading `text-destructive-text` |
 | Warning | `border-warning/30 bg-warning/10`, icon `text-warning-text` | `border-status-needs-you/40 bg-surface-attention`, heading `text-status-needs-you-text` |
 | Success | `border-success/30 bg-success/10`, icon `text-success-foreground` | `border-success/25 bg-success/8`, heading `text-success-foreground` |
+
+## Plugin SDK host components
+
+A plugin can draw some of Omnyo's own controls through
+`@omnyo/plugin-sdk/app`. Use them instead of a copy; the host keeps them in
+step with the app. All are experimental. Props and comments are in
+[`app-contract.ts`](../../packages/plugin-sdk/src/app-contract.ts) (line
+numbers below). `plugins/plugin-api-docs/src/surfaces.ts` lists them all for
+the API docs; it is not counted as a use.
+
+| Export | What the host draws | Use instead of | Used in |
+| --- | --- | --- | --- |
+| `experimental_SourceCode` (`content`, `path`, `overflow`, `highlightedLines`, `className`; :474, :5181) | Omnyo's source viewer with syntax highlighting, gutters and the live code theme | A file's text in a `<pre>` | Not used yet |
+| `experimental_Diff` (`patch`, `path`, `view`, `overflow`, `showLineNumbers`, `experimental_fullFileContents`, `className`; :498, :5190) | Omnyo's diff viewer, one file per patch, unified or split | A patch in a `<pre>`, or `+` and `-` rows coloured by hand | `standalone-plugins/workspace-github/components/inspector.tsx:624`, `:692`; `plugins/storage-retention/src/worktrees/app.tsx:2027` |
+| `experimental_ProjectIcon` (:4729) | A project's icon as the sidebar project rail draws it: icon file, else monogram, else the personal glyph | A hand-drawn project tile or monogram | `standalone-plugins/chat-topics/components/feed.tsx`, `peek.tsx` |
+| `experimental_BranchPicker` (:5135) | The New chat composer's "Branch from" picker, with its own branch loading | A `Select` of branches | Not used yet |
+| `experimental_ThreadMergeBasePicker` (:5170) | The picker for what the hosting thread's changes compare with; nothing outside a thread | A `Select` of base branches | `plugins/git/GitChangesTray.tsx:152` |
+| `experimental_PermissionModePicker` (:5128) | Omnyo's permission-mode picker, limited by the provider and the machine | A `Select` of modes | `plugins/automations/detail-view.tsx:642`, `plugins/tasks/views/manage/preset-dialog.tsx:236`, `standalone-plugins/state-machines/src/ui/inspector/ModelField.tsx:144` |
+| `experimental_ThreadActionsMenu` (:4897) | Omnyo's thread menu behind a trigger: the same items, order, choice submenus and compact drawer as the thread header's menu | A plugin's own menu of chat actions | `standalone-plugins/chat-topics/components/chat-actions.tsx` |
+| `experimental_ThreadActionsContextMenu` (:4903) | The same menu on right-click or long-press | A plugin's own context menu of chat actions | `chat-topics/components/chat-actions.tsx`, `glance/components/page.tsx`, `branch-tree/app.tsx`, `chat-groups/app.tsx` (all in `standalone-plugins`) |
+| `experimental_ThreadAttention` (`threadId`; :4982) | The native questions and callback panel the composer uses | A plugin's own question card | `plugins/push-notifications/chat-notices.tsx:542`, `standalone-plugins/decisions/app.tsx:133` |
+| `experimental_usePageBreadcrumbs` (:4783) | Breadcrumbs in the header Omnyo draws above a nav panel page, in place of the panel title | A breadcrumb row inside the panel | `standalone-plugins/state-machines/src/ui/shell.tsx:228` |
+| `experimental_useActionHistory` (:4787) | Omnyo's single undo history | A local undo stack | `plugins/tasks/views/detail/index.tsx`, `standalone-plugins/canvas/components/undo.ts`, `project-history.tsx`, `panel.tsx` |
+| `experimental_matchesShortcutKey` (:5067) | A key match the way Omnyo matches its own shortcuts, by physical key on non-Latin layouts | `event.key === "k"` checks | `plugins/tasks` (6 files), `plugins/prompt-library/app.tsx` |
+| `experimental_useCodeTheme` (:5044) | The active code theme as a VS Code theme file, for a plugin's own code engine | Hard-coded syntax colours | `plugins/monaco-editor/app.tsx` |
+
+`experimental_ThreadStatusGlyph` is covered in
+[Status marks](migration/status-marks.md), `experimental_ImagePreview` in
+[App parts to share](migration/app-parts-to-share.md), and
+`experimental_copyToClipboard` in [Copy buttons](migration/copy-buttons.md).
 
 ## Class tokens
 
@@ -298,6 +336,10 @@ Shows an action that appears on hover when the device cannot hover.
 | `HOVER_REVEAL_NO_HOVER_VISIBLE_CLASS` | `[@media(hover:none)]:opacity-100` |
 
 Add it next to the `opacity-0 group-hover:opacity-100` classes of the action.
+It is the rule for showing a hover-revealed action: eight sites use
+`pointer-coarse:opacity-100` for the same job instead, which differs on a fine
+pointer that cannot hover and on a touch screen that can. Move them to this
+class (see [Hand-written copies](#hand-written-copies)).
 Importers (10): `apps/app/src/components/notifications/NotificationCenter.tsx`,
 `apps/app/src/components/secondary-panel/info/info-list.tsx`,
 `apps/app/src/components/thread/toc/ThreadTableOfContents.tsx`,
@@ -412,7 +454,7 @@ for one hook, `packages/shared-ui/src/hooks`.
 | `hooks/use-pointer-coarse` ([source](../../packages/shared-ui/src/components/ui/hooks/use-pointer-coarse.ts)) | `POINTER_COARSE_QUERY` (`"(pointer: coarse)"`), `usePointerCoarse(): boolean` | True when the main pointer is a finger. For sizes, prefer the `pointer-coarse:` variant in CSS. | 24: such as `apps/app/src/components/dialogs/ProjectPathDialog.tsx`, `apps/app/src/components/git-diff/GitDiffCardBody.tsx`, `apps/app/src/components/promptbox/PromptBoxInternal.tsx`, `plugins/tasks/editor/tasks-editor.tsx`, `plugins/tasks/views/work/board.tsx` |
 | `hooks/use-media-query` ([source](../../packages/shared-ui/src/components/ui/hooks/use-media-query.ts)) | `DARK_COLOR_SCHEME_QUERY`, `REDUCED_MOTION_QUERY`, `subscribeMediaQuery(query, notify)`, `getMediaQuerySnapshot(query)`, `useMediaQuery(query): boolean`, `usePrefersReducedMotion()` | Subscribes to a media query with one shared `MediaQueryList` per query. `false` on the server and where `matchMedia` is missing. `getMediaQuerySnapshot` is the one-off read for code outside React. | 12: such as `apps/app/src/hooks/useTheme.ts`, `apps/app/src/components/onboarding/OnboardingFlow.tsx`, `apps/app/src/lib/kept-thread-views.ts`, `plugins/plugin-api-docs/src/surface-card.tsx`, `plugins/plugin-api-docs/src/used-by.tsx` |
 | `hooks/use-document-visibility` ([source](../../packages/shared-ui/src/components/ui/hooks/use-document-visibility.ts)) | `useDocumentVisibility(): boolean` | True unless `document.visibilityState` is `"hidden"`; `true` on the server. Listens to `visibilitychange` only. | 2: `plugins/browser-automation/app.tsx`, `plugins/workflows/src/app.tsx` |
-| `hooks/use-minute-now` ([source](../../packages/shared-ui/src/components/ui/hooks/use-minute-now.ts)) | `useMinuteNow(): number` | `Date.now()` from one shared timer that ticks every 30 000 ms, stops while the document is hidden and ticks at once when it comes back. Use it for "5 min ago" labels. | 8: `apps/app/src/components/thread/decision-view/DecisionContextPane.tsx`, `ThreadWaitingStatus.tsx` (same folder), `apps/app/src/components/thread/timeline/GeneratedConversationMessage.tsx`, `MessageActionBar.tsx`, `TimelineTurnActivityLine.tsx` (same folder), `apps/app/src/components/thread/user-questions/NativeThreadAttention.tsx`, `apps/app/src/views/home-orientation/HomeOrientation.tsx`, `standalone-plugins/glance/components/chat-card.ts` |
+| `hooks/use-minute-now` ([source](../../packages/shared-ui/src/components/ui/hooks/use-minute-now.ts)) | `useMinuteNow(): number` | `Date.now()` from one shared timer that ticks every 30 000 ms (not every minute, despite the name), stops while the document is hidden and ticks at once when it comes back. Use it for "5 min ago" labels. | 8: `apps/app/src/components/thread/decision-view/DecisionContextPane.tsx`, `ThreadWaitingStatus.tsx` (same folder), `apps/app/src/components/thread/timeline/GeneratedConversationMessage.tsx`, `MessageActionBar.tsx`, `TimelineTurnActivityLine.tsx` (same folder), `apps/app/src/components/thread/user-questions/NativeThreadAttention.tsx`, `apps/app/src/views/home-orientation/HomeOrientation.tsx`, `standalone-plugins/glance/components/chat-card.ts` |
 | `hooks/use-browser-dimming-modal` ([source](../../packages/shared-ui/src/hooks/useBrowserDimmingModal.ts)) | `useBrowserDimmingModal(active)`, `useIsBrowserDimmingModalOpen(): boolean` | Counts open modals on `window` (key `Symbol.for("omnyo.browser-dimming-modal-count.v1")`, event `omnyo:browser-dimming-modal-change`). `Dialog` calls it while open. The app's browser tab reads the second hook and treats its native view as hidden while it is true. | 1: `apps/app/src/hooks/useBrowserDimmingModal.ts`, which re-exports `useBrowserDimmingModal` as `useBrowserDimmingOverlay` (used by `image-lightbox.tsx` and `PaneMaximizeButton.tsx`) and `useIsBrowserDimmingModalOpen` (used by `BrowserTabContent.tsx`). In shared-ui: `dialog.tsx`. |
 
 ### Lib
@@ -516,37 +558,43 @@ listed as a family.
 
 ## Open questions
 
-- **How standalone plugins import shared-ui.** Every standalone plugin in this
-  repository with UI imports `@omnyo/shared-ui/<module>` through a
-  `"@omnyo/shared-ui": "workspace:*"` dependency (20 `package.json` files), not
-  `@/components/ui/<module>` and not a registry copy. Plugins built outside the
-  repository use the registry. Which one should new standalone code use?
-- **The plugin path for `hooks/use-browser-dimming-modal`.** `importsFor` in
-  `manifest.ts` turns `@omnyo/shared-ui/hooks/use-browser-dimming-modal` into
-  `@/components/ui/hooks/use-browser-dimming-modal`, but the registry installs
-  it at `@/hooks/useBrowserDimmingModal`. No example uses it yet.
-- **`sidebar-hover-actions`** is a registry `uiItem` but not a package export,
-  so the app and standalone plugins cannot import it, and three standalone
-  plugins write `omnyo-sidebar-hover-actions-row` by hand. Export it?
-- **`lib/random-uuid`** has no registry item, so forkable plugins and the
-  Attachments example call `crypto.randomUUID()`, which the module exists to
-  avoid on plain-HTTP origins. Publish it?
-- **`carousel`**: the manifest says its one use is in onboarding; the only
-  importer is `PluginMarketplaceListing.tsx`.
-- **`context-selection`** is listed as behaviour but exports two class strings.
-- **`scroll-area` and `toggle`** are called unused, but `resource/collection.tsx`
-  and `toggle-group.tsx` depend on them, so they cannot be removed while those
-  stand.
-- **`use-minute-now`** ticks every 30 s, not every minute.
+- **How standalone plugins import shared-ui.** All 20 standalone plugins in
+  this repository with UI import `@omnyo/shared-ui/<module>` through a
+  `"@omnyo/shared-ui": "workspace:*"` dependency, while the component pages
+  say standalone plugins install the registry item. **Until decided:** a
+  standalone plugin in this repository imports `@omnyo/shared-ui/<module>`, as
+  the 20 do; a forkable plugin (`scripts/forkable-plugins.json`) or one built
+  outside the repository installs the registry item and imports
+  `@/components/ui/<module>`.
+- **`sidebar-hover-actions` has no package export.** It is a registry item
+  but not in `packages/shared-ui/package.json`, so the app and in-repo
+  standalone plugins cannot import it, and `chat-groups/app.tsx:407`,
+  `branch-tree/app.tsx:291` and `chat-topics/app.tsx:415` write
+  `omnyo-sidebar-hover-actions-row` by hand. **Until decided:** a bundled
+  plugin imports `@/components/ui/sidebar-hover-actions`; a standalone plugin
+  in this repository keeps the class string; app code uses
+  `sidebar-row-classes`.
+- **`lib/random-uuid` has no registry item**, so forkable plugins and the
+  Attachments example call `crypto.randomUUID()`, which fails on plain-HTTP
+  origins. **Until decided:** app code and in-repo standalone plugins import
+  `@omnyo/shared-ui/lib/random-uuid` (as `chat-topics` and `glance` do), a
+  bundled plugin `@/lib/random-uuid`; a forkable or outside plugin keeps
+  `crypto.randomUUID()`.
 - **Two `usePortalScopeProps`.** The app's `apps/app/src/lib/portal-scope.ts`
-  reads `PluginContext` and sets no retention scope; shared-ui's reads the
-  retention context. `TimelineSelectionMenu.tsx` uses the app's,
-  `image-lightbox.tsx` uses shared-ui's.
+  reads `PluginContext` and sets no retention scope; shared-ui's
+  (`lib/portal-scope.ts`) reads the retention context, and every shared
+  overlay uses it. `TimelineSelectionMenu.tsx:13` uses the app's,
+  `image-lightbox.tsx:15` shared-ui's. **Until decided:** new code uses
+  shared-ui's; leave `TimelineSelectionMenu` as it is.
 - **Two document visibility modules.** `apps/app/src/lib/document-visibility.ts`
-  also listens to `pageshow` and `focus`; `useDocumentVisibility` listens only to
-  `visibilitychange`.
-- **Touch reveal.** `hover-reveal` uses `@media (hover: none)`; eight sites use
-  `pointer-coarse:` for the same job. They differ on devices with a fine pointer
-  that cannot hover and on touch screens that can. Which one is the rule?
-- **`VoiceInputTextarea` without a host** renders a bare `textarea` with none of
-  the `Textarea` classes.
+  also listens to `pageshow` and `focus` (7 app importers);
+  `useDocumentVisibility` listens only to `visibilitychange`. **Until
+  decided:** app code keeps `@/lib/document-visibility`; plugin code uses
+  `useDocumentVisibility`, as the hand-written copies table says.
+- **`VoiceInputTextarea` without a host** renders a bare `textarea` with only
+  the caller's props (`voice-input-textarea.tsx:39–44`), none of the
+  `Textarea` classes. **Until decided:** pass the field's full classes in
+  `className`, as `QuestionForm` does, and use it only where a host provides
+  dictation (the app's `ThreadQuestionFormHost`, or the SDK's
+  `experimental_VoiceInputTextarea` in a plugin); use `Textarea` everywhere
+  else.

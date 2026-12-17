@@ -11,7 +11,7 @@ your own ring. The ring colour, `--ring`, is on [Color](color.md).
 | --- | --- |
 | Source | [`focus-ring.ts`](../../../packages/shared-ui/src/components/ui/focus-ring.ts); the default ring in [`app.css`](../../../apps/app/src/app.css) (`@layer base`, `:focus-visible`); forced colours in [`theme.css`](../../../apps/app/src/components/ui/theme.css) |
 | App import | `import { FOCUS_RING_CLASS } from "@omnyo/shared-ui/focus-ring";` |
-| Plugin import | `import { FOCUS_RING_CLASS } from "@/components/ui/focus-ring";` Standalone plugins install [`focus-ring.json`](../../../packages/plugin-registry/r/focus-ring.json). |
+| Plugin import | Bundled (`plugins/*`): `import { FOCUS_RING_CLASS } from "@/components/ui/focus-ring";` Standalone plugins in this repository: `import { FOCUS_RING_CLASS } from "@omnyo/shared-ui/focus-ring";` A plugin built outside this repository installs [`focus-ring.json`](../../../packages/plugin-registry/r/focus-ring.json) first. See [Imports](../migration/README.md#imports). |
 | Catalog | Foundations → States, "Focus" and "Invalid" (`foundations--states`), page [`theme.stories.tsx`](../../../apps/app/src/components/ui/theme.stories.tsx). `focus-ring` is excluded from the component catalog as class names. |
 | Guards | [`design-tokens.test.ts`](../../../apps/app/src/components/ui/design-tokens.test.ts) |
 
@@ -149,7 +149,7 @@ Files with the most: `standalone-plugins/workspace-github/components/workbench.t
 | `focus-visible:outline-3 … outline-ring/15` | 1 | `FIELD_FOCUS_RING_CLASS` | `standalone-plugins/self-improvement/app.tsx:389` |
 | `focus-within:outline-2 outline-solid outline-offset-0 outline-ring/35 border-ring` | 1 | A field ring for a framed find bar; ask for a `focus-within` form of `FIELD_FOCUS_RING_CLASS` | `BrowserFindBar.tsx:142` |
 | A local `FOCUS_RING_CLASS` | 1 | Import the shared one (the local copy has no `outline-none` and no `/80`) | `plugins/plugin-api-docs/src/annotation.tsx:27` |
-| `WORK_FOCUS_RING_CLASS`, `WORK_INSET_FOCUS_RING_CLASS`, `WORK_OUTLINE_SOLID_CLASS`, `WORK_FOCUS_SCOPE_CLASS`, `WORK_DIALOG_FOCUS_SCOPE_CLASS` | 5 exports | `FOCUS_RING_CLASS` and `INSET_FOCUS_RING_CLASS`; the shared classes have had `outline-solid` since `cc71a10183` (9 Dec 2026) | `plugins/tasks/views/work/focus.ts` |
+| `WORK_FOCUS_RING_CLASS`, `WORK_INSET_FOCUS_RING_CLASS`, `WORK_OUTLINE_SOLID_CLASS`, `WORK_FOCUS_SCOPE_CLASS`, `WORK_DIALOG_FOCUS_SCOPE_CLASS` | 5 exports | A workaround for shared rings that lacked `outline-solid`. The shared classes have had it since `cc71a10183` (9 Dec 2026) (`focus-ring.ts`), so the workaround is dead: use `FOCUS_RING_CLASS` and `INSET_FOCUS_RING_CLASS`, and drop the two scope classes (shared segments, checkboxes and the dialog close button now draw their own solid ring) | `plugins/tasks/views/work/focus.ts` |
 
 ### Removed outlines
 
@@ -195,19 +195,20 @@ Plugin stylesheets have 118 `:focus-visible` selectors.
 
 ## Open questions
 
-- `migrations.md` counted 126 hand-written `ring-*` lines in the app; there are
-  129 now, plus 76 in plugins. No guard covers app or plugin code.
-- `plugins/tasks/views/work/focus.ts` works around shared rings that lacked
-  `outline-solid`. They have it since 9 Dec 2026; remove the workaround?
-- `SIDEBAR_CONTROL_BUTTON_CLASS` is `outline-none` with no ring, so the Clear
-  button in `inline-rename-editor.tsx:151` shows no keyboard focus.
-- `inline-rename-editor.tsx:124` uses `focus-visible:outline-ring/60`, a
-  fourth ring strength next to 80%, 35% and the default 100%.
-- The default ring (`app.css`) is 1 px out at full `--ring`;
-  `FOCUS_RING_CLASS` is 2 px out at 80%. Should the default match?
-- The toast ring is a box shadow (`app.css:1861`), so it vanishes in forced
-  colours.
-- Plugin stylesheets draw focus with box shadows in three places
-  (`state-machines` `forms.css:87`, `attention.css:284`, `chat-topics`
-  `app.css:1753`) after `outline: none`, so those fields lose their focus
-  indicator in forced colours.
+- **No ring on sidebar control buttons.** `SIDEBAR_CONTROL_BUTTON_CLASS` and
+  `SIDEBAR_CONTROL_PRIMARY_BUTTON_CLASS` end in `outline-none` with no ring
+  (`sidebar-row-classes.ts:50`), so the Clear button in
+  `inline-rename-editor.tsx:151` shows no keyboard focus. **Until decided:**
+  wherever you use either class, add `INSET_FOCUS_RING_CLASS` after it.
+- **A fourth ring strength.** The rename field in `inline-rename-editor.tsx:124`
+  draws `focus-visible:outline-ring/60`, next to 80%, 35% and the default
+  100%. **Until decided:** leave the shared editor as it is and do not copy
+  `/60`; app and plugin sites move to the classes as the table above says.
+- **Default ring differs from the class.** The `app.css` default
+  (`app.css:215`) is 1 px out at full `--ring`; `FOCUS_RING_CLASS` is 2 px out
+  at 80%. **Until decided:** leave `app.css` as it is, and give every element
+  you migrate one of the three classes instead of relying on the default.
+- **Toast ring vanishes in forced colours.** It is a box shadow
+  (`app.css:1861`), and no forced-colours rule targets toasts. **Until
+  decided:** leave the toast rule as it is and never copy a box-shadow ring;
+  everything else uses the outline classes.

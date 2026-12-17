@@ -228,7 +228,7 @@ The control inside is the [Text fields](./text-fields.md), [Selects](./selects.m
 | What | Why |
 | --- | --- |
 | Thin wrappers that already render a shared component and add only plugin meaning: State Machines `EmptyState`, `Skeleton`, `ErrorAlert`; Automations `ErrorNote`, `SetupProgress`; Tasks `EmptyState` | The shared component draws everything; the wrapper maps plugin data onto its props. The owning families keep them too. |
-| `standalone-plugins/inline-ui/*` directive renderers | They draw agent-written blocks with their own CSS and no shared-ui dependency. |
+| `standalone-plugins/inline-ui/*` directive renderers | They draw agent-written content blocks with their own CSS under `data-omnyo-inline-ui`. Content, not controls ([migration README](README.md#when-a-package-cannot-import-shared-ui-yet)). |
 | `packages/plugin-registry/flavors/components/ui/*` | SDK bridges that give plugins the host's icon, context menu, presentation context, question form host and voice input. |
 | `packages/plugin-sdk/src/testing/app.tsx` | Test doubles of the host. |
 | `experimental_ResponsiveDrawerShell`, `experimental_Icon` | They wrap shared parts with plugin context (`apps/app/src/components/plugin/PluginResponsiveDrawerShell.tsx`). |
@@ -369,6 +369,5 @@ Variant C: a plugin's own label, hint and error wrapper. Waits on the shared Fie
 
 ## Open questions
 
-- **Relative time has no shared formatter.** State Machines (`formatRelative`, `TimeAgo`), Workspace GitHub (`Age`, `compactAge`) and about 20 other files format "5m ago" their own way; the app has `apps/app/src/lib/relative-time.ts`, which plugins cannot import. Should it move to shared-ui (with [App parts to share](./app-parts-to-share.md) or as a [Modules](../modules.md) candidate)?
-- **The `Field` label look** depends on the raw-label question in [Text fields](./text-fields.md#open-questions): `Label` today is 13 px with `leading-none`, while both wrappers use `text-xs font-medium text-muted-foreground`.
-- **Tasks' `useNowTick` pause.** It skips a tick while a `contentEditable` element has focus (`views/activity/time.ts:80`), with no comment saying why. If the Tasks title loses its caret on a re-render, should `useMinuteNow` gain the same pause for every caller, or should Tasks keep its hook?
+- **Relative time has no shared formatter.** State Machines (`formatRelative`, `TimeAgo`, `primitives.tsx` 307–336), Workspace GitHub (`Age`, `compactAge`) and about 20 other files format "5m ago" their own way, and the app's `apps/app/src/lib/relative-time.ts` is not importable from plugins. It could move to shared-ui through [App parts to share](./app-parts-to-share.md). **Until decided:** leave the plugin formatters as they are; they stay in Leave alone.
+- **Tasks' `useNowTick` pause.** It skips a tick while a `contentEditable` element has focus (`views/activity/time.ts:80`), with no comment saying why, and `useMinuteNow` has no such pause. **Until decided:** move the other three Tasks callers; move `task-activity.tsx` only if the caret check in the recipe passes, otherwise keep `useNowTick` for that file alone.

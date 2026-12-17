@@ -7,7 +7,7 @@ Show a thing, its state, details and actions on one line.
 | Family | Rows and lists |
 | Modules | `status-row`, `status-dot`, `meta-chip` |
 | App import | `import { StatusList, StatusRow, StatusBadge, StatusDot, type StatusTone } from "@omnyo/shared-ui/status-row";` and `import { MetaChip } from "@omnyo/shared-ui/meta-chip";` A part that only draws the mark imports `StatusDot` from `"@omnyo/shared-ui/status-dot"`. |
-| Plugin import | `import { StatusList, StatusRow, StatusBadge, StatusDot, type StatusTone } from "@/components/ui/status-row";`, `import { StatusDot } from "@/components/ui/status-dot";`, `import { MetaChip } from "@/components/ui/meta-chip";` Standalone plugins install [`status-row.json`](../../../packages/plugin-registry/r/status-row.json) (it pulls in `resource-row`, with its menus), [`status-dot.json`](../../../packages/plugin-registry/r/status-dot.json) (only `utils`) and [`meta-chip.json`](../../../packages/plugin-registry/r/meta-chip.json) |
+| Plugin import | `import { StatusList, StatusRow, StatusBadge, StatusDot, type StatusTone } from "@/components/ui/status-row";`, `import { StatusDot } from "@/components/ui/status-dot";`, `import { MetaChip } from "@/components/ui/meta-chip";` Standalone plugins in this repository import `@omnyo/shared-ui/status-row`, `@omnyo/shared-ui/status-dot` and `@omnyo/shared-ui/meta-chip` like the app. A plugin built outside this repository installs [`status-row.json`](../../../packages/plugin-registry/r/status-row.json) (it pulls in `resource-row`, with its menus), [`status-dot.json`](../../../packages/plugin-registry/r/status-dot.json) (only `utils`) and [`meta-chip.json`](../../../packages/plugin-registry/r/meta-chip.json) |
 | Source | [`status-row.tsx`](../../../packages/shared-ui/src/components/ui/status-row.tsx), [`status-dot.tsx`](../../../packages/shared-ui/src/components/ui/status-dot.tsx), [`meta-chip.tsx`](../../../packages/shared-ui/src/components/ui/meta-chip.tsx) |
 | Catalog | Components → Status row (`components--status-row--overview`), example [`status-row.tsx`](../../../apps/app/.ladle/catalog/examples/status-row.tsx), page [`status-row.stories.tsx`](../../../apps/app/src/components/ui/status-row.stories.tsx) |
 | Tests | No unit test of its own. Guards: [`catalog-manifest.test.ts`](../../../apps/app/src/components/ui/catalog-manifest.test.ts), [`design-tokens.test.ts`](../../../apps/app/src/components/ui/design-tokens.test.ts) |
@@ -144,7 +144,7 @@ It renders a focusable `span` (`tabIndex={0}`, `role="img"`) inside a [Tooltip](
 | `MetaChip` hit area | 28 px tall (`before:-inset-1`) | 36 px (`pointer-coarse:before:-inset-2`) | | |
 | Action `Button size="xs"` | 20 px | 36 px | | 6 px |
 
-In the iOS app `text-xs` follows the chrome scale everywhere (at most 1.35 times the base size), so `StatusBadge`, `MetaChip` and the row's meta, detail and error lines all grow that far with the system text size. The title (`text-sm`) follows the reading scale, up to 2 times. `MetaChip` also sets `data-type-scale="chrome"`, which holds any `text-sm` inside it to the chrome scale; `StatusBadge` does not set it.
+In the iOS app `text-xs` follows the chrome scale everywhere (at most 1.35 times the base size), so `StatusBadge`, `MetaChip` and the row's meta, detail and error lines all grow that far with the system text size. The title (`text-sm`) follows the reading scale, up to 2 times. `MetaChip` also sets `data-type-scale="chrome"`, which holds any `text-sm` inside it to the chrome scale; `StatusBadge` does not set it. Put only the plain status word in `StatusBadge`, so the missing attribute changes nothing.
 
 ## States
 
@@ -203,7 +203,7 @@ Family: [`status-marks`](../migration/status-marks.md). A `size-1.5` or `size-2`
 | Site | Meaning | Move to |
 | --- | --- | --- |
 | `apps/app/src/views/thread-detail/PaneTabStrip.tsx:268` | `failed`, `needs`, `running` on a pane tab | `StatusDot` `error`, `warning`, `active` |
-| `plugins/tasks/views/work/rail.tsx:58` | `needs_you`, `failing`, `unreadable` | `StatusDot` `warning`, `error`, `warning` |
+| `plugins/tasks/views/work/rail.tsx:57` (`SIGNAL_DOT_CLASS`) | `needs_you`, `failing`, `unreadable` | Not a status mark: a nav item's corner dot. It moves to `NavBadgeMark` in [Count badges](../migration/count-badges.md). |
 | `apps/app/src/components/settings/VersionOverview.tsx:8` | checking, current, updating, blocked, update available | `StatusDot` |
 | `apps/app/src/components/settings/BrowserSettingsSection.tsx:47` | ready, attention | `StatusDot` |
 | `apps/app/src/components/thread/timeline/PreviewActivityRow.tsx:59` | online, starting, conflict, error, stopped | `StatusDot`, or a `StatusRow` |
@@ -281,9 +281,6 @@ A chip in a dense row:
 
 ## Open questions
 
-- `MetaChipTone` says `attention` where `StatusTone` says `warning`, and has no `active`, `pending`, `result` or `neutral`. Should the chip take a `StatusTone`?
-- `StatusBadge` has no `data-type-scale="chrome"` while `Badge` and `MetaChip` do. With `text-xs` this changes nothing today (on iOS `text-xs` follows the chrome scale everywhere), but the three disagree. Should they match?
-- Many callers pass `Button variant="default"` or `"outline"` in `actions` (`MacosPermissionsSection.tsx:259`, `:289`). DESIGN.md asks for `size="xs" variant="soft"` in a row.
-- `status-row.json` depends on `resource-row` only for `ResourceContextMenu`, so a standalone plugin that installs it also installs everything `resource-row.json` needs: `action-menu-items`, `button`, `delayed-loading`, `dropdown-menu`, `empty-state`, `focus-ring`, `hover-reveal`, `responsive-context-menu`, `skeleton` and `tooltip`.
-- Each caller spins the arc itself with `className="animate-spin"`. DESIGN.md (Motion, Spinners and progress) keeps spinners spinning under reduced motion, so no guard is missing, but the component has no prop for it. Should `StatusDot` own the spin?
-- `ResourceStatus` in `resource-list` draws hand-coloured 6 px dots with `bg-success`, `bg-warning`, `bg-destructive`, which DESIGN.md forbids for these meanings.
+- `MetaChipTone` names differ from `StatusTone`, and the same name looks different: `MetaChip` `success` is green like `StatusBadge` `result`, while `StatusBadge` `success` is grey (`meta-chip.tsx:9-14`, `status-row.tsx:12-20`). **Until decided:** map by look: `warning` becomes `attention`, `result` becomes `success`, `error` stays `error`, and `active`, `success`, `pending` and `neutral` become `neutral`.
+- Some callers pass `Button variant="default"` or `"outline"` in `actions` (`MacosPermissionsSection.tsx:262`, `:292`), where DESIGN.md asks for `size="xs" variant="soft"` in a row. **Until decided:** new rows use `size="xs" variant="soft"`; leave the existing callers as they are.
+- `status-row.json` depends on `resource-row` only for `ResourceContextMenu` (`status-row.tsx:134`), so a plugin built outside the repo that installs it also installs `resource-row.json`'s ten dependencies. **Until decided:** install it as it is; a plugin that needs only the mark installs `status-dot.json`.

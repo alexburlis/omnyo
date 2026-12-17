@@ -1,6 +1,6 @@
 # Motion values
 
-Literal durations, bare easing keywords and hand-written curves in plugin stylesheets and scripts move onto the motion tokens and helpers. Target: [Motion](../foundations/motion.md).
+Literal durations, bare easing keywords and hand-written curves in plugin stylesheets and scripts move onto the motion tokens and helpers, and a `will-change` that never switches off moves onto the open or moving state. Target: [Motion](../foundations/motion.md).
 
 The host page declares every `--motion-*` token on `:root`, so plugin CSS, CSS strings in scripts and Tailwind classes all read the same values. [`motion-literals.test.ts`](../../../apps/app/src/components/ui/motion-literals.test.ts) enforces the rules in `apps/app/src` and `packages/shared-ui/src`; it does not scan `plugins` or `standalone-plugins`, where nearly all the sites are.
 
@@ -28,6 +28,7 @@ The full list (sheet, drawer, sidebar, panel, stagger) and the JavaScript mirror
 | E. Numeric or literal Tailwind timing | `duration-150`, `duration-0`, `[animation-delay:200ms]` | `apps/app/src/components/settings/ChatWidthSetting.tsx:70`, `apps/app/src/components/secondary-panel/panelTransitionTokens.ts:6`, `plugins/monaco-editor/components/FileToolbar.tsx:143` |
 | F. Inline Reduce Motion query | `window.matchMedia("(prefers-reduced-motion: reduce)").matches` | `apps/app/src/components/onboarding/OnboardingIntro.tsx:24`, `standalone-plugins/canvas/components/panel.tsx:494`, `project.tsx:1096`, `world.tsx:1529`, `standalone-plugins/chime/client-audio.ts:104` |
 | G. Hand sites the rules do not find | A bare `transition` class, a keyword in a style string or a WAAPI option | See [Inventory](#inventory) `sites` |
+| H. Standing `will-change` | `will-change: transform;` in a CSS rule that always applies, or `will-change-[…]` on an element that stays mounted | `apps/app/src/components/ui/sidebar.tsx` 2379, 2396, 2421, 2907; `apps/app/src/components/promptbox/PromptBoxInternal.tsx:4703`; `standalone-plugins/canvas/app.css` 314, 351, 1208; `standalone-plugins/canvas/components/world.tsx:1853`; `standalone-plugins/chat-topics/app.css:49` |
 
 Variant A, `standalone-plugins/chat-topics/app.css:45`:
 
@@ -146,7 +147,7 @@ transition: transform var(--motion-duration-fast) var(--motion-ease-smooth);
 
 ### The report-bug success badge
 
-`standalone-plugins/report-bug/app.css` 110–160 draw a success badge by hand: a halo, a ring pop, a check draw, sparkles and rising text, each with its own curve and delay. Replace the markup with [`SuccessCheck`](../components/success-check.md), which draws the check on `--motion-duration-base` and `snappy` and turns off under Reduce Motion, and delete the five classes and their keyframes. If the sparkles must stay, ask first.
+`standalone-plugins/report-bug/app.css` 110–160 draw a success badge by hand: a halo, a ring pop, a check draw, sparkles and rising text, each with its own curve and delay. Replace the markup with [`SuccessCheck`](../components/success-check.md), which draws the check on `--motion-duration-base` and `snappy` and turns off under Reduce Motion, and delete the five classes and their keyframes. The sparkles go too: `DESIGN.md` gives success confirmation one owner (`CheckMark`, `SuccessCheck`) and says to delete local copies. Its two curves (`cubic-bezier(0.16, 1, 0.3, 1)`, `cubic-bezier(0.22, 1, 0.36, 1)`) are steep ease-outs with no token; they do not overshoot.
 
 `.report-bug-auto-close-fill` (line 178, `report-bug-auto-close-bar 1250ms linear`) is a countdown bar coupled to the auto-close timer. Keep `linear`. Set the duration from the same constant as the timer, as a custom property (`style={{ "--report-bug-auto-close": \`${THANK_YOU_AUTOCLOSE_MS}ms\` }}`, `app.tsx:77`), so the two cannot drift.
 
@@ -206,13 +207,27 @@ const easing = resolveMotionEase("standard");
 
 An inline `style.transition` can use the `var()` string directly. `apps/app/src/components/ui/sidebar.tsx:825` ends in a bare `ease-out`; it becomes `opacity ${Math.min(75, settle.durationMs)}ms ${MOTION_EASE.out}` (the file already imports from `@omnyo/shared-ui/motion`).
 
+### Standing `will-change`
+
+[`DESIGN.md`](../../../DESIGN.md#implementation-rules) (Compositor first): "Apply `will-change` only while open or dragging." A rule or class that is always on keeps a compositor layer for the element's whole life ([Motion, Rules](../foundations/motion.md#rules)). Move it onto the state that animates:
+
+| Site | What moves it | After |
+| --- | --- | --- |
+| `PromptBoxInternal.tsx:4703` (voice controls) | A transition when `isVoiceActionVisible` flips | Move `will-change-[opacity,transform]` from the base string into the visible branch (`:4705`), as `responsive-overlay.tsx:1237` sets `willChange` only while `open`. |
+| `canvas/app.css:1208` (`.cnv-island-label`) | Opacity when the labels show | Move the declaration into `.cnv-island-labels[data-visible="true"] .cnv-island-label` (`:1214`). |
+| `chat-topics/app.css:49` (`.ct-scrollbar-thumb`) | `transform`, set on every scroll (`components/overlay-scrollbar.tsx:62`) | Move it into `.ct-scrollbar:not([data-phase="hidden"]) .ct-scrollbar-thumb` (`:51`), so the layer lasts while the thumb shows. |
+| `canvas/app.css` 314 (`.cnv-grid`), 351 (`.cnv-world`), `canvas/components/world.tsx:1853` (the minimap's viewport box) | `transform`, set on every pan and zoom | Set it while a pan or zoom runs and clear it after, as `prompt-box-height-glide.ts` saves, sets and restores `style.willChange` (19, 35, 45). The board already marks a drag with `data-dragging="true"` (`world.tsx:321`, `app.css:298`); a wheel zoom needs the same mark. |
+| `sidebar.tsx` 2379, 2396, 2421, 2907 (the phone drawer's scrim, veil, panel and shelf) | The drawer on compact screens | Wait: [Motion, Open questions](../foundations/motion.md#open-questions) asks whether a drawer that must not repaint is an exception. **Until decided:** leave them. |
+
+Delete a `will-change` that names a property nothing animates. Add no new standing one.
+
 ### Imports
 
 | Where | `prefersReducedMotion`, `usePrefersReducedMotion`, `MOTION_EASE`, `MOTION_DURATION_MS`, `resolveMotionEase`, `CONTROL_PRESS_TRANSITION` |
 | --- | --- |
 | App | `@omnyo/shared-ui/motion` |
 | Bundled plugin (`plugins/*`) | `@/components/ui/motion` |
-| Standalone plugin in this repo (`standalone-plugins/*`) | `@omnyo/shared-ui/motion` (each has `"@omnyo/shared-ui": "workspace:*"`) |
+| Standalone plugin in this repo (`standalone-plugins/*`) | `@omnyo/shared-ui/motion` (needs `"@omnyo/shared-ui": "workspace:*"` in `package.json`; `inline-ui` and `local-voice` lack it, see the [playbook](README.md#when-a-package-cannot-import-shared-ui-yet)) |
 | Plugin built outside the repo | `npx shadcn add ./vendor/omnyo-ui/motion.json` ([`motion.json`](../../../packages/plugin-registry/r/motion.json)), then `@/components/ui/motion` |
 
 Plain CSS needs no import; the tokens are on the host page.
@@ -235,11 +250,22 @@ Plain CSS needs no import; the tokens are on the host page.
 Plugin CSS has no unit test of its motion. Run the tests of the scripts you change:
 
 ```sh
-node scripts/build-queue.mjs --label motion-values -- pnpm --filter @omnyo/app test src/components/ui/motion-literals.test.ts
-node scripts/build-queue.mjs --label motion-values -- pnpm --filter omnyo-plugin-ask-user-question test
-node scripts/build-queue.mjs --label motion-values -- pnpm --filter omnyo-plugin-canvas test
-node scripts/build-queue.mjs --label motion-values -- pnpm --filter omnyo-plugin-omnyo--report-bug test tests/app.test.tsx
+node scripts/build-queue.mjs --label motion-values -- pnpm --filter @omnyo/app exec vitest run src/components/ui/motion-literals.test.ts src/components/onboarding/OnboardingIntro.test.tsx
+node scripts/build-queue.mjs --label motion-values -- pnpm --filter @omnyo/app exec vitest run src/components/ui/sidebar.test.tsx src/components/promptbox/PromptBoxInternal.test.tsx
+node scripts/build-queue.mjs --label motion-values -- pnpm --filter omnyo-plugin-ask-user-question exec vitest run src/sidebar/overlay.test.tsx
+node scripts/build-queue.mjs --label motion-values -- pnpm --filter omnyo-plugin-canvas exec vitest run tests/ui.test.tsx
+node scripts/build-queue.mjs --label motion-values -- pnpm --filter omnyo-plugin-omnyo--report-bug exec vitest run tests/app.test.tsx
+node scripts/build-queue.mjs --label motion-values -- pnpm --filter omnyo-plugin-chime-local exec vitest run client-audio.test.ts
+node scripts/build-queue.mjs --label motion-values -- pnpm --filter omnyo-plugin-chat-topics test
 ```
+
+`overlay.test.tsx` covers `callback-links-dom.ts` through `overlay.tsx`. Chat Topics has its own runner, so it runs whole.
+
+When a file gains a `motion` import, run its package's `typecheck` the same way (`pnpm --filter <package> typecheck`).
+
+`motion-literals.test.ts` fails today on sites in this family: `ChatWidthSetting.tsx:70` (`duration-150`), `panelTransitionTokens.ts:6` (`duration-0`), the bare `transition` on the two drag tiles and the bare `ease-in-out` at `app.css:1449`. CI does not run the app's tests (`.github/workflows/ci.yml` runs lint, typecheck, the build and `pnpm test:scripts`), so nothing stopped them landing. It passes once those sites move.
+
+When the family is done, the [playbook](README.md#done) turns its rules into a guard: extend `motion-literals.test.ts` to `plugins` and `standalone-plugins`, and add the plugin loop keyframes that stay (spinners, pulses) to `NAMED_LOOP_PATTERN`.
 
 Catalog: Foundations → Motion (`foundations--motion`), "Durations", "Curves" and "Try them" play each token so you can compare.
 
@@ -284,6 +310,13 @@ Then look:
       "note": "Numeric or literal Tailwind timing and transition-all. Variant E. The progress fills in SlackImportView and the repository-settings switch belong to other families."
     },
     {
+      "id": "standing-will-change",
+      "pattern": "will-change:\\s*(?!auto)|(?<![\\w-])will-change-(?!auto)",
+      "fileTypes": ["ts", "tsx", "css"],
+      "exclude": ["apps/app/src/components/ui/theme.css", "apps/app/src/app.css", "packages/plugin-registry"],
+      "note": "A compositor layer kept for the element's whole life. Variant H. The commented layers in theme.css and app.css are the open question on Motion."
+    },
+    {
       "id": "inline-reduced-motion-query",
       "pattern": "matchMedia\\(\\s*[\"'`]\\(prefers-reduced-motion",
       "fileTypes": ["ts", "tsx"],
@@ -305,7 +338,7 @@ Then look:
 
 _Generated by `node scripts/design-system-inventory.mjs` from the block above. Do not edit by hand; rerun it after a change._
 
-**45 matching lines in 14 files** (standalone plugins 37 · plugins 5 · app 3), plus 5 listed by hand.
+**55 matching lines in 16 files** (standalone plugins 42 · plugins 5 · app 8), plus 5 listed by hand.
 
 ### `plugin-css-literal-motion` — 33 lines in 5 files
 
@@ -337,6 +370,18 @@ Numeric or literal Tailwind timing and transition-all. Variant E. The progress f
 | [apps/app/src/components/settings/ChatWidthSetting.tsx](../../../apps/app/src/components/settings/ChatWidthSetting.tsx) | 70 |
 | [plugins/monaco-editor/components/FileToolbar.tsx](../../../plugins/monaco-editor/components/FileToolbar.tsx) | 143 |
 
+### `standing-will-change` — 10 lines in 5 files
+
+A compositor layer kept for the element's whole life. Variant H. The commented layers in theme.css and app.css are the open question on Motion.
+
+| File | Lines |
+| --- | --- |
+| [apps/app/src/components/promptbox/PromptBoxInternal.tsx](../../../apps/app/src/components/promptbox/PromptBoxInternal.tsx) | 4703 |
+| [apps/app/src/components/ui/sidebar.tsx](../../../apps/app/src/components/ui/sidebar.tsx) | 2379, 2396, 2421, 2907 |
+| [standalone-plugins/canvas/app.css](../../../standalone-plugins/canvas/app.css) | 314, 351, 1208 |
+| [standalone-plugins/canvas/components/world.tsx](../../../standalone-plugins/canvas/components/world.tsx) | 1853 |
+| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 49 |
+
 ### `inline-reduced-motion-query` — 5 lines in 5 files
 
 Reads Reduce Motion with its own query string. Variant F.
@@ -360,9 +405,3 @@ Reads Reduce Motion with its own query string. Variant F.
 | [standalone-plugins/chime/client-audio.ts](../../../standalone-plugins/chime/client-audio.ts) | `highlightChat easing (118)` | WAAPI `easing: "ease"`. `resolveMotionEase("standard")`, skip on "". |
 
 <!-- inventory:end -->
-
-## Open questions
-
-- `ChatWidthSetting.tsx:70` (`duration-150`), `panelTransitionTokens.ts:6` (`duration-0`), the two drag tiles (bare `transition`) and `app.css:1449` (bare `ease-in-out`) match `motion-literals.test.ts` patterns but are on `main`. Is the guard failing, or not run in CI? (Also asked on Motion.)
-- Should `motion-literals.test.ts` scan `plugins` and `standalone-plugins` once this family is done? Plugin CSS has its own spinner and named-loop keyframes that would need an allow list.
-- `report-bug`'s success badge uses two overshooting curves (`cubic-bezier(0.16, 1, 0.3, 1)`, `cubic-bezier(0.22, 1, 0.36, 1)`) that no token has. Should it become `SuccessCheck`, or keep its sparkles with token timings?

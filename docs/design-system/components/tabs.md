@@ -134,7 +134,7 @@ Width: the list is `w-fit max-w-full`. Each column is `minmax(max-content, 1fr)`
 | Increased contrast | The selected tab gets a 1 px `--input` outline, inset 1 px, while it is not focused | `@media (prefers-contrast: more)` in `theme.css` |
 | Forced colours | The selected tab fills with `Highlight` and its text is `HighlightText`. The focus ring is `Highlight`. | `[aria-selected="true"]` and `--ring` rules in `theme.css` |
 
-There is no busy, error, read-only or open state. Colour, fill and shadow change over `--motion-duration-fast` (150 ms) on `--motion-ease-standard` (`transition-[color,background-color,box-shadow]` with the Tailwind defaults). Panels swap in the same frame.
+There is no busy, error, read-only or open state. Colour, fill and shadow change over `--motion-duration-fast` (150 ms) on `--motion-ease-standard` (`transition-[color,background-color,box-shadow]` with the Tailwind defaults). Panels swap in the same frame. DESIGN.md's "segments never animate their own fill" describes `SegmentedControl`'s sliding indicator; Tabs has no indicator, so each tab fades its own fill.
 
 ## Keyboard and screen readers
 
@@ -163,13 +163,14 @@ Disabled tabs are skipped. An arrow, Home, End, Page Up or Page Down with Shift,
 
 Do:
 
-- Name every `TabsList` with `aria-label`.
+- Name every `TabsList` with `aria-label`. `plugins/tasks/views/manage/manage-panel.tsx:959` has none; add one when you touch it.
 - Give each trigger a `TabsContent` with the same `value`, or render the content yourself from `value`.
 - Use `w-full` on `TabsList` for a full-width row, and `size="sm"` in a dense panel.
 
 Don't:
 
 - Don't use Tabs for an app's places or to set a value.
+- Don't pass `orientation="vertical"`. It changes only the arrow keys; the track stays a horizontal grid (`SEGMENTED_TRACK_CLASS`, `grid-flow-col`).
 - Don't add `flex-1` to triggers (`plugins/tasks/views/work/detail.tsx:514` does). The grid already shares the width.
 - Don't draw a coloured badge inside a trigger. Tabs has no badge slot; that is what [Navigation strip](navigation-strip.md) is for.
 - Don't hand-write a `role="tablist"` row with your own arrow-key handler.
@@ -244,7 +245,4 @@ In a plugin, import from `@/components/ui/tabs`.
 
 ## Open questions
 
-- `TabsList size="sm"` lowers only the track. Triggers keep `px-3 text-sm`, while `SegmentedControl size="sm"` uses `px-2.5 text-xs`. Is that intended?
-- The selected tab transitions its own fill and shadow. DESIGN.md says segments never animate their own fill, but that rule is written for `SegmentedControl`, which slides one indicator. Should Tabs follow it?
-- `orientation="vertical"` changes the arrow keys only; the track is always a horizontal grid.
-- `plugins/tasks/views/manage/manage-panel.tsx:959` renders `TabsList` without an `aria-label`.
+- `TabsList size="sm"` lowers only the track; triggers keep `px-3 text-sm` (`tabs.tsx:42`), while `SegmentedControl size="sm"` uses `px-2.5 text-xs`. **Until decided:** use `size="sm"` as it is, and do not shrink the triggers with `className`.

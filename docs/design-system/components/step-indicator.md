@@ -140,7 +140,7 @@ Don't:
 
 - Don't make the markers clickable or wrap the indicator in buttons. It takes no clicks.
 - Don't use the indicator for status that can fail or need attention. It has no tones.
-- Don't start work on mount inside the step body. The exiting copy mounts the old body again for 200 ms (see Open questions).
+- Don't start work on mount inside the step body, and don't keep state there that must survive a step change. The exiting copy moves from key `step-<key>` to `exit-<key>` (`step-transition.tsx:82`, `:92`), so React mounts the old body again for its 200 ms exit: its local state resets and its mount effects run a second time. Keep step state in the parent.
 - Don't key `StepTransition` by something that changes on every render.
 
 `className` on `StepIndicator` may set width, margins and alignment. It may not recolour markers or labels. `className` on `StepTransition` may add padding and a minimum height.
@@ -167,7 +167,7 @@ Family: [`step-indicators`](../migration/step-indicators.md). Recognise them by 
 | Site | What it is | Note |
 | --- | --- | --- |
 | `plugins/account-pool/app.tsx:977` | Local `StepIndicator({ step })`: three 4 px bars in `bg-primary` and `bg-muted`, rendered at `:2606` | `aria-label` on a plain `div` is not read. Replace with `StepIndicator` and named steps. |
-| `plugins/tasks/views/work/lifecycle-track.tsx:19` | `WorkLifecycleTrack`, used at `plugins/tasks/views/work/detail.tsx:486` | Copies `stepState` and `STEP_STATE_LABEL`, but draws 11 px dots, `text-2xs` labels under them, a `bg-success` line and an attention tone. `StepIndicator` has none of these; add a size and tone to it first, or keep the track. |
+| `plugins/tasks/views/work/lifecycle-track.tsx:19` | `WorkLifecycleTrack`, used at `plugins/tasks/views/work/detail.tsx:486` | Copies `stepState` and `STEP_STATE_LABEL`, but draws 11 px dots, `text-2xs` labels under them, a `bg-success` line and an attention tone. `StepIndicator` has none of these. Keep the track for now (see Open questions). |
 
 Leave alone: `apps/app/src/components/onboarding/OnboardingViews.tsx:157` (brand onboarding with clickable steps), `standalone-plugins/state-machines/src/ui/outline/Outline.tsx:216` and `standalone-plugins/state-machines/src/ui/graph/Canvas.tsx:1445` (the current state of a machine in a tree and a graph).
 
@@ -219,9 +219,6 @@ export function Setup() {
 
 ## Open questions
 
-- The manifest need says "move between its steps", but `StepIndicator` takes no clicks and no focus; the story says to move with your own Back and Continue buttons. Should the need read "show progress through a flow"?
-- The step and check animations are defined in `apps/app/src/app.css`, not in shared-ui or `theme.css`. They run wherever the app's stylesheet is loaded (the app and the plugins it hosts). `step-indicator.json` and `step-transition.json` carry only the class names, so the parts do not animate anywhere else. Should the keyframes move next to the theme?
-- `StepTransition` moves the old body from key `step-<key>` to key `exit-<key>`, so React mounts it again for the 200 ms exit. Its local state resets and its mount effects run a second time. Intended?
-- Neither part announces a step change, and `StepTransition` does not move focus. Should it, or should every caller?
-- In forced colours the filled connector and the current ring do not show. Should the fill get a `data-slot` and a `Highlight` rule like `progress-fill`?
-- `WorkLifecycleTrack` in Tasks needs a small size, a success line and an attention tone. Should `StepIndicator` grow `size` and `tone`, or is the track a separate component?
+- The step and check animations live in `apps/app/src/app.css:1996-2078`, not in shared-ui or `theme.css`, and `step-indicator.json` and `step-transition.json` carry only the class names. **Until decided:** use the parts inside the app or a plugin it hosts, where they animate; anywhere else the steps change with no motion, which is acceptable.
+- In forced colours the filled connector and the current ring do not show (`step-indicator.tsx:22`, `:123`), so the current step differs from the next ones only by its medium label. **Until decided:** keep a visible label on every step and add no forced-colours rule of your own; the spoken state ("Current step") still marks it.
+- `WorkLifecycleTrack` in Tasks (`plugins/tasks/views/work/lifecycle-track.tsx:19`) needs a small size, a success line and an attention tone that `StepIndicator` lacks. **Until decided:** keep the track, and do not add `size` or a tone to `StepIndicator`, as the [`step-indicators`](../migration/step-indicators.md) playbook says.

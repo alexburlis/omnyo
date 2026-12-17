@@ -175,7 +175,7 @@ Drop the height and `text-xs`; pick the size:
 | --- | --- |
 | `className="h-7 text-xs"` | No class. `Input` is 28 px; its text is 13 px, 16 px on touch so iOS does not zoom. |
 | `className="h-8"`, `"h-8 text-xs"` | No class (28 px). Ask if 32 px was meant to line up with a 32 px button beside it. |
-| `className="min-h-11"` (Automations forms) | No class. `Input` is 36 px on a tablet and 40 px on a phone. If the forms need 44 px on touch, use `pointer-coarse:min-h-11` ([touch-targets](touch-targets.md)), not a 44 px field with a mouse. |
+| `className="min-h-11"` (Automations forms) | No class. [Text field](../components/text-field.md#rules) forbids `min-h-*` through `className`, and `Input` is already 36 px on a tablet and 40 px on a phone. The same plugin's buttons take 44 px only on touch (`min-h-7 … pointer-coarse:min-h-11`, `bot-access-review.tsx:85`), so a 44 px field with a mouse matches nothing else there. |
 
 ### Imports
 
@@ -416,7 +416,6 @@ An icon that grows to 20 px on touch by hand. Variant C. Lines the first rule al
 
 ## Open questions
 
-- `Button size="xs"` grows to 36 px on touch, but `size="sm"` and `icon-sm` stop at 32 px, under the 36 px minimum on [Touch](../foundations/touch.md#rules). `plugins/tasks/views/work/header.tsx:93` works around it with local constants. Should `sm` grow to 36?
-- `Button size="sm"` with `h-7 text-xs` (28 px, 12 px text) appears 21 times, and with `h-7` alone 15 more times. Is a 28 px button with 12 px text a step the ladder should have, or should these become `default`?
-- The sidebar header buttons (`SidebarListHeader.tsx` 63, 183, 378) are 30 px; no step is 30 px.
-- The Automations forms use `min-h-11` on `Input` with a mouse too (44 px fields). Intended?
+- `Button size="sm"` and `icon-sm` stop at 32 px on touch (`button.tsx:26`, `:29`), under the 36 px minimum on [Touch](../foundations/touch.md#rules); `plugins/tasks/views/work/header.tsx:94` works around it with local constants. **Until decided:** use `sm` and `icon-sm` as they are; where a target must reach 36 px on touch, use `size="xs"`, `default` or `icon` as [recipe B](#b-local-copies-of-the-constants) does for the Tasks header, and never add a `pointer-coarse:` height by hand.
+- `Button size="sm"` with `h-7 text-xs` (28 px, 12 px text) appears 21 times and with `h-7` alone 15 more; the ladder has no 28 px button with 12 px text (`button.tsx:22`). **Until decided:** make them `size="default"` as recipe D says, the same default the [Button page](../components/button.md#open-questions) gives.
+- The sidebar header buttons (`apps/app/src/components/sidebar/SidebarListHeader.tsx` 63, 183, 378) are 30 px with a mouse (`size-[30px]`, `h-[30px]`) and 36 px on touch; no step is 30 px. **Until decided:** leave the three as they are; do not move them to a 28 px step.
