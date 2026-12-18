@@ -39,11 +39,13 @@ export function useTimelineKeyboardDismiss(readOnly: boolean) {
 
   function onTouchMoveCapture(event: TouchEvent<HTMLDivElement>) {
     const start = gesture.current;
-    const touch = event.touches[0];
 
     if (start === null) return;
 
-    if (event.touches.length !== 1 || touch?.identifier !== start.touchId) {
+    const touches = event.touches;
+    const touch = touches?.[0];
+
+    if (touches?.length !== 1 || touch?.identifier !== start.touchId) {
       gesture.current = null;
 
       return;

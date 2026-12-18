@@ -30,6 +30,7 @@ export const providerErrorInfoSchema = z.object({
   category: providerErrorCategorySchema,
   providerCode: z.string().nullable(),
   httpStatusCode: z.number().nullable(),
+  approvalDenialCount: z.number().int().min(1).max(1_000).optional(),
 });
 
 export type ProviderErrorInfo = z.infer<typeof providerErrorInfoSchema>;

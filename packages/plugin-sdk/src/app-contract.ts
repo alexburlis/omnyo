@@ -135,6 +135,8 @@ export interface PluginNavPanelProps {
  */
 export interface PluginThreadPanelProps {
   threadId: string;
+  /** A one-shot link into the default tab. Complete it after handling, including unavailable targets. */
+  experimental_navigation?: { fragment: string; complete(): void };
   /**
    * The JSON value the action's `openPanel` call passed (round-tripped
    * through persistence, so the tab restores across reloads); null when the

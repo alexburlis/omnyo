@@ -1,7 +1,11 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, waitFor, within } from "@testing-library/react";
-import { createFakePluginHost } from "@omnyo/plugin-sdk/testing";
+import {
+  createFakePluginHost,
+  makeThreadResponse,
+  makeTurnFailedEvent,
+} from "@omnyo/plugin-sdk/testing";
 import { renderSlot } from "@omnyo/plugin-sdk/testing/app";
 import type { RenderedSlot } from "@omnyo/plugin-sdk/testing/app";
 import plugin from "../server.ts";
@@ -175,6 +179,199 @@ describe("account problems", () => {
 });
 
 describe("repairing an account from the usage details", () => {
+  it.each([
+    "expired",
+    "unavailable",
+    "blocked",
+    "cancel",
+    "linux",
+    "wrong-account",
+  ])("repairs only the selected native profile when %s", async (failure) => {
+    const target = { hostId: "mac", profileId: ACCOUNT_ID };
+
+    const profile = {
+      id: ACCOUNT_ID,
+      label: "Work",
+      status: "ready" as const,
+      loginExpiresAt: null,
+    };
+
+    const { api, harness } = createFakePluginHost({
+      pluginId: "omnyo--account-usage",
+    });
+
+    harness.sdk.stub("system.config", () => ({
+      primaryHostId: "mac",
+      primaryHostPlatform: "darwin",
+    }));
+    harness.sdk.stub("hosts.list", () => []);
+    harness.sdk.stub("experimental_inbox.snapshot", () => ({ inbox: [] }));
+    harness.sdk.stub("providers.claudeProfiles.list", () => ({
+      action: "list",
+      supported: true,
+      profiles: [profile],
+    }));
+    let signedIn = false;
+    harness.sdk.stub("providers.claudeProfiles.usage", () => {
+      if (!signedIn && failure === "unavailable")
+        throw new Error("private diagnostic");
+
+      if (!signedIn && failure === "expired")
+        return { action: "usage", usage: { status: "expired" } };
+
+      return {
+        action: "usage",
+        usage: {
+          status: "ok",
+          accountEmail: null,
+          planLabel: "Max",
+          windows: [{ label: "7D", usedPercent: 48, resetsAt: null }],
+        },
+      };
+    });
+    harness.sdk.stub("plugins.callRpc", ({ method }) =>
+      method === "status.get"
+        ? {
+            accepting: true,
+            inFlight: 0,
+            enabledAccountCount: 0,
+            routing: { claude: true, codex: true },
+            accounts: [],
+          }
+        : { switchThreshold: 0.98 },
+    );
+    plugin(api);
+
+    if (failure === "blocked") {
+      harness.sdk.stub("threads.get", () =>
+        makeThreadResponse({
+          providerId: "claude-code",
+          claudeProfileBinding: target,
+        }),
+      );
+      await harness.behavior.emitThreadEvent(
+        "turn.failed",
+        makeTurnFailedEvent({
+          errorInfo: {
+            category: "policy",
+            providerCode: "oauth_not_allowed_for_organization",
+            httpStatusCode: 403,
+          },
+        }),
+      );
+    }
+
+    const loginStart = vi.fn(async () => ({
+      action: "loginStart" as const,
+      profile,
+      ...(failure === "linux"
+        ? {
+            localSignInCommand: "test-claude auth login",
+            loginState: "idle" as const,
+          }
+        : { loginState: "running" as const }),
+    }));
+
+    const loginCancel = vi.fn(async () => ({
+      action: "loginCancel" as const,
+      profile,
+      loginState: "idle" as const,
+    }));
+
+    const status = vi.fn(async () => ({ action: "status" as const, profile }));
+
+    const loginGet = vi.fn(async () => {
+      signedIn = true;
+
+      return {
+        action: "loginGet" as const,
+        profile:
+          failure === "wrong-account"
+            ? { ...profile, status: "wrong-account" as const }
+            : profile,
+        loginState: "finished" as const,
+      };
+    });
+
+    const mounted = renderSlot(
+      { component: UsagePanel },
+      { layout: "footer" },
+      {
+        sdk: {
+          providers: {
+            claudeProfiles: { loginStart, loginGet, loginCancel, status },
+          },
+        },
+        rpc: {
+          refreshClaude: () => harness.callRpc("refreshClaude", null),
+          snapshot: () => harness.callRpc("snapshot", null),
+          refresh: () => harness.callRpc("refresh", null),
+        },
+      },
+    );
+
+    mounts.push(mounted);
+    fireEvent.click(
+      await mounted.findByRole("button", { name: /show usage details/i }),
+    );
+
+    const details = within(
+      await mounted.findByRole("dialog", { name: /account usage details/i }),
+    );
+
+    expect(details.queryByText(/private diagnostic/)).toBeNull();
+
+    if (failure === "expired")
+      expect(
+        await details.findByText("Signed out", { ignore: ".sr-only" }),
+      ).toBeDefined();
+
+    if (failure === "blocked")
+      expect(await details.findByText("Subscription blocked")).toBeDefined();
+    fireEvent.click(
+      await details.findByRole("button", { name: /^Sign in again/ }),
+    );
+
+    if (failure === "linux") {
+      await details.findByText("test-claude auth login");
+      fireEvent.click(details.getByRole("button", { name: "Check sign-in" }));
+      await waitFor(() => expect(status).toHaveBeenCalledWith(target));
+      await details.findByRole("button", { name: /Sign in again to Work/ });
+      expect(loginGet).not.toHaveBeenCalled();
+      await harness.lifecycle.dispose();
+
+      return;
+    }
+
+    await details.findByText(/Finish signing in/);
+
+    if (failure === "cancel") {
+      fireEvent.click(details.getByRole("button", { name: "Cancel" }));
+      expect(loginCancel).toHaveBeenCalledWith(target);
+      expect(loginGet).not.toHaveBeenCalled();
+      await harness.lifecycle.dispose();
+
+      return;
+    }
+
+    expect(loginStart).toHaveBeenCalledWith(target);
+    await waitFor(() => expect(loginGet).toHaveBeenCalledWith(target), {
+      timeout: 2500,
+    });
+    await waitFor(() =>
+      expect(details.queryByText(/Finish signing in/)).toBeNull(),
+    );
+
+    if (failure === "blocked")
+      expect(await details.findByText("Subscription blocked")).toBeDefined();
+    else if (failure === "wrong-account")
+      expect((await details.findByRole("alert")).textContent).toContain(
+        "original Claude account",
+      );
+    else await details.findByText("52%");
+    await harness.lifecycle.dispose();
+  });
+
   it("does not offer or forward subscription sign-in for a legacy Claude account", async () => {
     const { details, harness, poolCalls } = await mountPanel(
       account(

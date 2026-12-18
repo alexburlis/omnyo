@@ -207,7 +207,7 @@ test("keeps the full route when the patch exceeds its tunnel budget or saves no 
   const base = historyEntry(Buffer.alloc(4 * 1024 * 1024, 1));
 
   const current = historyEntry(
-    Buffer.concat([base.bytes, Buffer.alloc(16 * 1024 * 1024, 2)]),
+    Buffer.concat([base.bytes, Buffer.alloc(MAX_HISTORY_PATCH_BYTES, 2)]),
   );
 
   expect(eligibleHistorySize(current.bytes.length)).toBe(true);
@@ -223,8 +223,9 @@ test("sends unrelated, tiny and oversized bodies in full", () => {
     encodeHistory(first, historyEntry(randomBytes(128 * 1024))),
   ).toBeNull();
   expect(eligibleHistorySize(64 * 1024 - 1)).toBe(false);
-  expect(eligibleHistorySize(32 * 1024 * 1024)).toBe(true);
-  expect(eligibleHistorySize(32 * 1024 * 1024 + 1)).toBe(false);
+  expect(eligibleHistorySize(36 * 1024 * 1024)).toBe(true);
+  expect(eligibleHistorySize(MAX_HISTORY_BYTES)).toBe(true);
+  expect(eligibleHistorySize(MAX_HISTORY_BYTES + 1)).toBe(false);
 });
 
 test("separates credentials and encodings, replaces and expires cached bytes", () => {
@@ -256,13 +257,106 @@ test("separates credentials and encodings, replaces and expires cached bytes", (
 });
 
 test("evicts oldest bodies by byte budget before reaching the session limit", () => {
-  const cache = new HistoryCache();
+  const cache = new HistoryCache("receiver", { maxBytes: 64 * 1024 * 1024 });
   const entry = historyEntry(Buffer.alloc(16 * 1024 * 1024));
 
   for (let i = 0; i < 5; i++) cache.set(String(i), entry);
   expect(cache.get("0")).toBeUndefined();
   expect(cache.get("1")).toBe(entry);
   cache.clear();
+
+  const defaultCache = new HistoryCache();
+
+  for (let i = 0; i < 5; i++) defaultCache.set(String(i), entry);
+  expect(defaultCache.get("0")).toBe(entry);
+  expect(defaultCache.get("4")).toBe(entry);
+  defaultCache.clear();
+});
+
+test("retains multiple bases per scope and resolves digests across interleaved requests", async () => {
+  const cache = new HistoryCache();
+
+  const entries = Array.from({ length: 5 }, (_, i) =>
+    historyEntry(Buffer.from(history + `entry-${i}`)),
+  );
+
+  for (const entry of entries) cache.set("shared", entry);
+  expect(cache.list("shared")).toEqual([
+    entries[4],
+    entries[3],
+    entries[2],
+    entries[1],
+  ]);
+  expect(cache.get("shared")).toBe(entries[4]);
+  expect(cache.getByDigest("shared", entries[0]!.digest)).toBeUndefined();
+  expect(cache.getByDigest("shared", entries[2]!.digest)).toBe(entries[2]);
+
+  const current = historyEntry(Buffer.from(history + "entry-2-next"));
+  const patch = encodeHistory(entries[2]!, current)!;
+  const packed = await packHistory(patch);
+
+  const restored = await unpackHistory(
+    (digest) => cache.getByDigest("shared", digest),
+    packed.body,
+    packed.compressed,
+  );
+
+  expect(restored?.digest).toBe(current.digest);
+
+  const raw = randomBytes(99_001);
+  const offer = imageOffer("a".repeat(32), raw);
+
+  const withImage = historyEntry(
+    Buffer.from(
+      history +
+        "entry-1" +
+        '"data:image/png;base64,' +
+        raw.toString("base64") +
+        '"',
+    ),
+  );
+
+  const imgPatch = encodeHistory(entries[1]!, withImage)!;
+
+  const packedImg = await packImageHistory(
+    withImage,
+    imgPatch,
+    [offer],
+    withImage.bytes.length,
+  );
+
+  const restoredImg = await unpackImageHistory(
+    (digest) => cache.getByDigest("shared", digest),
+    packedImg!.body,
+    packedImg!.compressed,
+    async () => raw,
+  );
+
+  expect(restoredImg?.digest).toBe(withImage.digest);
+
+  cache.delete("shared", entries[2]!.digest);
+  expect(cache.getByDigest("shared", entries[2]!.digest)).toBeUndefined();
+  expect(cache.getByDigest("shared", entries[1]!.digest)).toBe(entries[1]);
+  cache.delete("shared");
+  expect(cache.list("shared")).toEqual([]);
+  cache.clear();
+});
+
+test("patches bodies larger than 32 MiB cleanly", async () => {
+  const shared = randomBytes(27 * 1024 * 1024).toString("base64");
+  const base = historyEntry(Buffer.from(JSON.stringify({ input: [shared] })));
+
+  const current = historyEntry(
+    Buffer.from(JSON.stringify({ input: [shared, "follow-up"] })),
+  );
+
+  expect(current.bytes.byteLength).toBeGreaterThan(36 * 1024 * 1024);
+  expect(eligibleHistorySize(current.bytes.byteLength)).toBe(true);
+  const patch = encodeHistory(base, current)!;
+  const packed = await packHistory(patch);
+  expect(packed.body.length).toBeLessThan(1024);
+  const restored = await unpackHistory(base, packed.body, packed.compressed);
+  expect(restored?.digest).toBe(current.digest);
 });
 
 test("packs new base64 and text losslessly and refuses oversized or invalid compressed patches", async () => {

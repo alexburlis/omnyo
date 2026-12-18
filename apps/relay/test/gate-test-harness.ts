@@ -306,9 +306,24 @@ export function sqliteAuthService(
     },
     findUser,
     renewSession(sessionId, now) {
+      const existing = db
+        .select()
+        .from(session)
+        .where(
+          and(eq(session.id, sessionId), gt(session.expiresAt, new Date(now))),
+        )
+        .get();
+
+      if (existing === undefined) return null;
+
+      const nextExpiresAt = Math.max(
+        existing.expiresAt.getTime(),
+        now + WEEK_MS,
+      );
+
       const row = db
         .update(session)
-        .set({ expiresAt: new Date(now + WEEK_MS), updatedAt: new Date(now) })
+        .set({ expiresAt: new Date(nextExpiresAt), updatedAt: new Date(now) })
         .where(
           and(eq(session.id, sessionId), gt(session.expiresAt, new Date(now))),
         )

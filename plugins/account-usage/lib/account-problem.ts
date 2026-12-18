@@ -1,5 +1,10 @@
+export const SUBSCRIPTION_BLOCKED =
+  "Claude blocked subscription access. Check billing or organization access.";
+
+export const SIGN_IN_REQUIRED = "Sign in again to Claude.";
+
 export interface AccountProblem {
-  kind: "signed-out" | "failed";
+  kind: "signed-out" | "blocked" | "failed";
   title: string;
   detail: string;
   raw: string;
@@ -37,6 +42,22 @@ export function accountProblem(
   canSignInAgain: boolean,
 ): AccountProblem {
   const raw = error.trim();
+
+  if (raw === SUBSCRIPTION_BLOCKED)
+    return {
+      kind: "blocked",
+      title: "Subscription blocked",
+      detail: "Check billing or organization access",
+      raw,
+    };
+
+  if (raw === SIGN_IN_REQUIRED)
+    return {
+      kind: "signed-out",
+      title: "Signed out",
+      detail: "Claude needs a new login",
+      raw,
+    };
   const refreshFailure = OAUTH_REFRESH_FAILURE.exec(raw);
 
   if (canSignInAgain && (refreshFailure !== null || SIGNED_OUT.test(raw))) {

@@ -1,6 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createServer } from "node:http";
-import { createFakePluginHost } from "@omnyo/plugin-sdk/testing";
+import {
+  createFakePluginHost,
+  makeThreadResponse,
+  makeTurnFailedEvent,
+} from "@omnyo/plugin-sdk/testing";
 import plugin from "./server.ts";
 import { snapshotSchema, USAGE_CHANGED_CHANNEL } from "./contract.ts";
 import {
@@ -17,6 +21,7 @@ function createHost(options: Parameters<typeof createFakePluginHost>[0]) {
     primaryHostPlatform: null,
   }));
   host.harness.sdk.stub("hosts.list", () => []);
+  host.harness.sdk.stub("experimental_inbox.snapshot", () => ({ inbox: [] }));
   hosts.push(host);
 
   return host;
@@ -64,6 +69,120 @@ const status = {
 };
 
 describe("native Claude profile usage", () => {
+  it.each(["live", "existing"])(
+    "keeps a %s subscription denial separate from quota and other machines",
+    async (source) => {
+      const { api, harness } = createHost({
+        pluginId: "omnyo--account-usage",
+        sdk: {
+          plugins: {
+            callRpc: ({ method }) =>
+              method === "status.get" ? status : { switchThreshold: 0.98 },
+          },
+        },
+      });
+
+      const binding = { hostId: "mac", profileId: account.id };
+
+      const thread = makeThreadResponse({
+        providerId: "claude-code",
+        claudeProfileBinding: binding,
+      });
+
+      harness.sdk.stub("threads.get", () => thread);
+      harness.sdk.stub("system.config", () => ({
+        primaryHostId: "mac",
+        primaryHostPlatform: "darwin",
+      }));
+      harness.sdk.stub("hosts.list", () => [
+        { id: "mac", name: "Mac" },
+        { id: "linux", name: "Linux" },
+      ]);
+      harness.sdk.stub("providers.claudeProfiles.list", () => ({
+        action: "list",
+        supported: true,
+        profiles: [{ id: account.id, label: "Same", status: "ready" }],
+      }));
+      harness.sdk.stub("providers.claudeProfiles.usage", () => ({
+        action: "usage",
+        usage: {
+          status: "ok",
+          accountEmail: null,
+          planLabel: "Max",
+          windows: [{ label: "7D", usedPercent: 48, resetsAt: null }],
+        },
+      }));
+
+      const errorInfo = {
+        category: "policy" as const,
+        providerCode: "oauth_not_allowed_for_organization",
+        httpStatusCode: 403,
+      };
+
+      if (source === "existing") {
+        harness.sdk.stub("experimental_inbox.snapshot", () => ({
+          inbox: [{ reason: { kind: "failure", threadId: thread.id } }],
+        }));
+        harness.sdk.stub("threads.list", () => [
+          { ...thread, status: "error" },
+        ]);
+        const scope = { kind: "turn", turnId: "turn_1" };
+        harness.sdk.stub("threads.events.list", () => [
+          { type: "turn/completed", data: { status: "failed" }, scope },
+          {
+            type: "provider/error",
+            createdAt: Date.now() - 1,
+            data: { errorInfo },
+            scope,
+          },
+        ]);
+      }
+
+      plugin(api);
+
+      const read = async () =>
+        snapshotSchema.parse(await harness.callRpc("refresh", null)).groups[0]!;
+
+      if (source === "live") {
+        expect((await read()).readyCount).toBe(2);
+        await harness.behavior.emitThreadEvent(
+          "turn.failed",
+          makeTurnFailedEvent({ threadId: thread.id, errorInfo }),
+        );
+      }
+
+      const blocked = await read();
+      expect(blocked.readyCount).toBe(1);
+      expect(
+        blocked.accounts.find((row) => row.id === "mac:" + account.id),
+      ).toMatchObject({
+        status: "error",
+        error: expect.stringMatching(/subscription/i),
+        canSignInAgain: true,
+      });
+      expect(
+        blocked.weeklyBars.find((row) => row.accountId === "mac:" + account.id)
+          ?.remainingPercent,
+      ).toBe(52);
+      expect(
+        blocked.accounts.find((row) => row.id === "linux:" + account.id)
+          ?.status,
+      ).toBe("ready");
+      harness.sdk.stub("threads.events.list", () => [
+        {
+          type: "turn/completed",
+          createdAt: Date.now() + 1,
+          data: { status: "completed" },
+        },
+      ]);
+      await harness.behavior.emitThreadEvent("thread.idle", {
+        thread,
+        lastAssistantText: "OK",
+      });
+      expect((await read()).readyCount).toBe(2);
+    },
+  );
+
   it("keeps identically named profiles separate when one worker goes offline", async () => {
     const { api, harness } = createHost({
       pluginId: "omnyo--account-usage",

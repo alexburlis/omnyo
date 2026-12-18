@@ -696,9 +696,10 @@ Beta App Review and another build of the same version usually does not.
 
 - Server profiles: `expo-secure-store`, one key per profile
   (`omnyo.profile.<id>`) plus `omnyo.profiles.index`. A fresh install has no
-  profile and opens on "Connect to an Omnyo server". No variant seeds a default
-  server, including the private iOS build. Saved profiles stay as they are,
-  including an "Omnyo" profile that an earlier private build seeded.
+  profile and opens on `/welcome` (`WelcomeScreen`) with "Sign in with Omnyo
+  account" primary and LAN URL / pairing code secondary. No variant seeds a
+  default server, including the private iOS build. Saved profiles stay as they
+  are, including an "Omnyo" profile that an earlier private build seeded.
 - Connect sessions: `expo-secure-store`, one key per profile
   (`omnyo.connectSession.<profileId>`) holding the last minted desktop-session
   cookie and its server URL.

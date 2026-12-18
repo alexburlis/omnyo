@@ -21,6 +21,9 @@ import {
   type WeeklyBar,
 } from "../contract.ts";
 
+import { providerTotal } from "./usage-footer.tsx";
+import { avatarWeeklyUsageSummary } from "./usage-avatar-ring.tsx";
+
 const app = await loadPluginApp(() => import("../app.tsx"));
 
 const mounts: RenderedSlot[] = [];
@@ -73,6 +76,23 @@ function group(provider: "claude" | "codex", remaining = 75): Group {
 function snapshot(groups = [group("claude"), group("codex", 40)]): Snapshot {
   return { fetchedAt: Date.now(), error: null, poolUnavailable: false, groups };
 }
+
+it("keeps denied quota out of both sidebar totals", () => {
+  const denied = group("claude", 52);
+  denied.accounts[0]!.status = "error";
+  denied.weeklyBars[0]!.status = "error";
+  expect(providerTotal(denied, "Claude", Date.now())).toMatchObject({
+    percent: null,
+    usable: 0,
+  });
+  expect(
+    avatarWeeklyUsageSummary(
+      snapshot([denied, group("codex", 40)]),
+      Date.now(),
+      (id) => ({ id }),
+    )?.percent,
+  ).toBe(40);
+});
 
 function mount(
   read: () => Snapshot | Promise<Snapshot>,

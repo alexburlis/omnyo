@@ -142,7 +142,6 @@ interface ScrollbackEntry {
 }
 
 interface ExitedTerminalSession {
-  observedExit?: TerminalOpenMessage["writer"];
   expiryTimeout: ReturnType<typeof setTimeout> | null;
   nextSeq: number;
   scrollback: ScrollbackEntry[];
@@ -176,7 +175,6 @@ type ShellStartup =
     };
 
 interface TerminalSession {
-  writer?: TerminalOpenMessage["writer"];
   startup: ShellStartup | null;
   closeReason: TerminalSessionCloseReason | null;
   closeTimeout: ReturnType<typeof setTimeout> | null;
@@ -243,15 +241,12 @@ interface ResolvedTerminalOpenTarget {
 }
 
 interface FinishTerminalSessionArgs {
-  observedExit?: TerminalOpenMessage["writer"];
   closeReason: TerminalSessionCloseReason;
   exitCode: number | null;
   session: TerminalSession;
 }
 
 interface SendTerminalReplayArgs {
-  observedExit?: TerminalOpenMessage["writer"];
-  liveWriter?: TerminalOpenMessage["writer"];
   message: TerminalAttachMessage;
   nextSeq: number;
   scrollback: readonly ScrollbackEntry[];
@@ -769,9 +764,7 @@ export class TerminalManager {
         error.code !== "workspace_identity_busy"
       )
         throw error;
-      this.options.sendMessage({
-        type: "terminal.error",
-        ...(message.writer ? { launchRejected: message.writer } : {}),
+      this.sendTerminalError({
         code: error.code,
         message: "Workspace setup is in progress. Try again shortly.",
         requestId: message.requestId,
@@ -795,30 +788,13 @@ export class TerminalManager {
     }
 
     this.openingTerminalIds.add(message.terminalId);
-    let spawned = false;
 
     try {
       const target = await this.resolveTerminalOpenTarget(message);
-
-      const direct =
-        message.writer && message.start.mode === "argv"
-          ? message.start.argv
-          : null;
-
-      if (
-        message.writer &&
-        (!direct ||
-          message.target.kind !== "workspace" ||
-          target.cwd !== message.target.workspaceContext.workspacePath ||
-          message.contributedEnv.length)
-      )
-        throw new Error("Unverified continuation target");
-      const shell = direct ? direct[0]! : await this.resolveShell();
+      const shell = await this.resolveShell();
 
       const pty = this.ptyAdapter.spawn({
-        args: direct
-          ? direct.slice(1)
-          : terminalShellArgs({ shell, start: message.start }),
+        args: terminalShellArgs({ shell, start: message.start }),
         cols: message.cols,
         cwd: target.cwd,
         env: operationEnvironment(
@@ -833,10 +809,7 @@ export class TerminalManager {
         rows: message.rows,
       });
 
-      spawned = true;
-
       const session: TerminalSession = {
-        writer: message.writer,
         startup:
           message.start.mode === "shell"
             ? {
@@ -880,8 +853,6 @@ export class TerminalManager {
               this.finishTerminalSession({
                 closeReason: session.closeReason ?? "process-exit",
                 exitCode: event.exitCode,
-                observedExit:
-                  event.exitCode !== null ? message.writer : undefined,
                 session,
               }),
             terminalId: session.terminalId,
@@ -901,9 +872,7 @@ export class TerminalManager {
         requestId: message.requestId,
         terminalId: message.terminalId,
         shell,
-        title: message.writer
-          ? "Native session"
-          : terminalTitleForStart(message, shell),
+        title: terminalTitleForStart(message, shell),
         initialCwd: target.cwd,
         cols: message.cols,
         rows: message.rows,
@@ -914,19 +883,6 @@ export class TerminalManager {
         error.code === "workspace_type_mismatch"
           ? error.code
           : "terminal_open_failed";
-
-      if (message.writer) {
-        this.options.sendMessage({
-          type: "terminal.error",
-          code,
-          terminalId: message.terminalId,
-          requestId: message.requestId,
-          message: "Could not start the continuation.",
-          ...(!spawned ? { launchRejected: message.writer } : {}),
-        });
-
-        return;
-      }
 
       this.sendTerminalError({
         code,
@@ -971,7 +927,6 @@ export class TerminalManager {
       this.flushTerminalOutput(session);
       this.sendTerminalReplay({
         message,
-        liveWriter: session.writer,
         nextSeq: session.nextSeq,
         scrollback: session.scrollback,
       });
@@ -984,7 +939,6 @@ export class TerminalManager {
     if (exited) {
       this.sendTerminalReplay({
         message,
-        observedExit: exited.observedExit,
         nextSeq: exited.nextSeq,
         scrollback: exited.scrollback,
       });
@@ -1021,8 +975,6 @@ export class TerminalManager {
     const chunks = replayEntries.map((entry) => entry.chunk);
     this.options.sendMessage({
       type: "terminal.replay",
-      ...(args.liveWriter ? { liveWriter: args.liveWriter } : {}),
-      ...(args.observedExit ? { observedExit: args.observedExit } : {}),
       requestId: args.message.requestId,
       terminalId: args.message.terminalId,
       chunks,
@@ -1037,8 +989,6 @@ export class TerminalManager {
     if (!session || session.closeReason !== null) return { state: "idle" };
 
     if (session.startup?.kind === "buffering") return { state: "unknown" };
-
-    if (session.writer) return { state: "busy", command: null };
 
     return session.pty.foreground();
   }
@@ -1506,7 +1456,7 @@ export class TerminalManager {
     }
 
     this.sessions.delete(args.session.terminalId);
-    this.retainExitedSession(args.session, args.observedExit);
+    this.retainExitedSession(args.session);
 
     if (args.session.environmentId !== null) {
       this.options.runtimeManager.markTerminalInactive(
@@ -1533,17 +1483,13 @@ export class TerminalManager {
 
     this.options.sendMessage({
       type: "terminal.exited",
-      ...(args.observedExit ? { observedExit: args.observedExit } : {}),
       terminalId: args.session.terminalId,
       exitCode: args.exitCode,
       closeReason: args.closeReason,
     });
   }
 
-  private retainExitedSession(
-    session: TerminalSession,
-    observedExit?: TerminalOpenMessage["writer"],
-  ): void {
+  private retainExitedSession(session: TerminalSession): void {
     if (this.maxExitedTerminals < 1 || this.exitedRetentionMs <= 0) {
       return;
     }
@@ -1551,7 +1497,6 @@ export class TerminalManager {
     this.forgetExitedSession(session.terminalId);
 
     const exited: ExitedTerminalSession = {
-      observedExit,
       expiryTimeout: null,
       nextSeq: session.nextSeq,
       scrollback: session.scrollback,

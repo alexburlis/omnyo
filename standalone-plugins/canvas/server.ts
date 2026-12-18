@@ -32,6 +32,7 @@ import {
   mentionProvider,
   nodeMentionItem,
   nodeMentionProvider,
+  selectionMentionProvider,
   parseNodeMentionItem,
   rpcContract,
   toolNames,
@@ -65,7 +66,7 @@ const guidelines = `- Show actual artifacts, charts and measured results on the 
 - Resume with canvas_show. Use stable node IDs and sections. Archive superseded nodes.
 - Inspect before changing existing modules: canvas_inspect returns authored content, field versions, sources and render evidence. Apply only intended fields with canvas_edit and expectedVersions, then canvas_verify. Missing/stale reports are unverified; open Canvas for current measurements. Human edits are protected. Legacy canvas_update is for agent-owned fields. Use canvas_history, canvas_undo and canvas_redo for attributed, conflict-safe changes.
 - For dashboards, use canvas_compose by default after adding independent nodes. Open with one lead takeaway, then group modules into islands: groups with an id and island {title, question, accent}, one reader question each, 3–8 modules, a distinct accent per neighbouring area. Inside an island use flow "bento" (2–4 columns): span the main chart 2, stack short notes beside it, fill every row. Put sources in a quiet footer island with surface "none". Act on the notes compose returns, check each island with canvas_verify({island}), and rearrange one island with canvas_compose({island}). Honor explicit layout requests.
-- Design for spatial reading: keep primary evidence and useful comparisons visible. Use pan and zoom to explore. HTML views can show overview, evidence and sources at different zoom levels.
+- At each zoom level keep primary evidence and useful comparisons visible. Use overview, evidence and source views.
 ${interactiveAuthoring}
 - Use canvas_sources/source/refresh/data for connected, read-only sources and typed module bindings. Keep dates, units, cohorts, provenance and freshness visible. Dataset refreshes preserve authored claims; recheck interpretations when evidence revisions change. Credentials stay in server settings through approved references only. Read the Canvas skill for source and history commands.
 - Read the canvas-style skill before composing or polishing a board. Accents identify areas; tone carries status. Module titles state the finding while the island question frames it. Use theme accents and show provenance once per island. Compare experiments side by side and finish with a Result section containing proof/deliverables.`;
@@ -869,6 +870,22 @@ export default function plugin(api: PluginApi): void {
     },
   });
 
+  function resolveNodeMention(itemId: string) {
+    const { threadId: key, nodeId } = parseNodeMentionItem(itemId);
+    const board = key.startsWith("sec_") ? `, board ${JSON.stringify({ sectionId: key })}` : "";
+
+    return {
+      context: `The user mentioned Canvas node ${JSON.stringify(nodeId)} on board ${key}. Read it with canvas_inspect (id ${JSON.stringify(nodeId)}${board}) before you answer or edit; that tool checks that this chat may open the canvas.`,
+    };
+  }
+
+  api.ui.registerMentionProvider({
+    id: selectionMentionProvider,
+    label: "Canvas",
+    search: () => [],
+    resolve: resolveNodeMention,
+  });
+
   api.ui.registerMentionProvider({
     id: nodeMentionProvider,
     label: "Board",
@@ -894,14 +911,7 @@ export default function plugin(api: PluginApi): void {
           icon: "GridView",
         }));
     },
-    resolve: (itemId) => {
-      const { threadId: key, nodeId } = parseNodeMentionItem(itemId);
-      const board = key.startsWith("sec_") ? `, board ${JSON.stringify({ sectionId: key })}` : "";
-
-      return {
-        context: `The user mentioned Canvas node ${JSON.stringify(nodeId)} on board ${key}. Read it with canvas_inspect (id ${JSON.stringify(nodeId)}${board}) before you answer or edit; that tool checks that this chat may open the canvas.`,
-      };
-    },
+    resolve: resolveNodeMention,
   });
 
   function carryBoard(context: MessageDispatchHookContext) {

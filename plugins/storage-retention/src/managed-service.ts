@@ -12,6 +12,7 @@ import {
   budgetScopeFields,
   managedPolicySchema,
   managedHoldSchema,
+  managedFailureSchema,
   type ManagedAllocation,
   type ManagedPolicy,
   type ManagedPolicyDraft,
@@ -118,11 +119,50 @@ const observationsSchema = z
           .strict(),
       )
       .max(1000),
-    failures: z
-      .array(z.object({ hostId: z.string(), message: z.string() }).strict())
-      .max(100),
+    failures: z.array(managedFailureSchema).max(1000),
   })
   .strict();
+
+function packObservations(
+  holds: z.infer<typeof observationsSchema>["holds"],
+  failures: ManagedState["failures"],
+) {
+  const receipt: z.infer<typeof observationsSchema> = {
+    holds: [],
+    failures: [],
+  };
+
+  let remaining = 256 * 1024 - Buffer.byteLength(JSON.stringify(receipt));
+
+  function retain<T>(entries: T[], target: T[]) {
+    for (let i = entries.length - 1; i >= 0 && target.length < 1000; i--) {
+      const row = entries[i]!;
+
+      const size =
+        Buffer.byteLength(JSON.stringify(row)) + (target.length ? 1 : 0);
+
+      if (size > remaining) continue;
+      remaining -= size;
+      target.push(row);
+    }
+
+    target.reverse();
+  }
+
+  retain(
+    failures.map((failure) => ({
+      ...failure,
+      message: failure.message.slice(0, 1000),
+    })),
+    receipt.failures,
+  );
+  retain(
+    holds.sort((a, b) => a.hold.at - b.hold.at),
+    receipt.holds,
+  );
+
+  return receipt;
+}
 
 type Thread = Awaited<ReturnType<PluginApi["sdk"]["threads"]["get"]>>;
 
@@ -285,6 +325,135 @@ function workHold(thread: Thread, work: Work | null) {
   return null;
 }
 
+class ParticipantChanged extends Error {
+  constructor() {
+    super(
+      "Managed cleanup was cancelled because a participating chat changed.",
+    );
+  }
+}
+
+class OwnerDecisionFailure extends Error {
+  constructor(
+    readonly operation: "owner-ended" | "owner-unarchived",
+    cause: unknown,
+  ) {
+    super("The host could not confirm the owner decision.", { cause });
+  }
+}
+
+function failureCode(error: unknown) {
+  if (error instanceof z.ZodError) return "invalid-record";
+
+  if (error instanceof Error) {
+    if (
+      error.message.includes(
+        "The complete allocation list exceeded its metadata bound",
+      )
+    )
+      return "inventory-metadata-bound";
+
+    if (
+      error.message.includes(
+        "The complete allocation list exceeded its response bound",
+      )
+    )
+      return "inventory-response-bound";
+  }
+
+  if (error instanceof Error && error.name === "AbortError") return "cancelled";
+
+  if (error instanceof Error && error.name === "TimeoutError") return "timeout";
+
+  if (
+    error &&
+    typeof error === "object" &&
+    "code" in error &&
+    typeof error.code === "string" &&
+    [
+      "ENOENT",
+      "EIO",
+      "EACCES",
+      "EPERM",
+      "ENOSPC",
+      "ETIMEDOUT",
+      "ECONNRESET",
+      "EBUSY",
+      "SQLITE_BUSY",
+    ].includes(error.code)
+  )
+    return error.code;
+
+  return "unknown";
+}
+
+function allocationKey(item: Pick<ManagedAllocation, "hostId" | "id">) {
+  return `${item.hostId}/${item.id}`;
+}
+
+function reservedBytes(item: ManagedAllocation) {
+  switch (item.phase) {
+    case "quarantined":
+    case "quarantine-intent":
+    case "restore-intent":
+    case "purge-intent":
+      return item.snapshot?.logicalBytes ?? 0;
+    default:
+      return 0;
+  }
+}
+
+function quarantineCapacity(
+  policy: ManagedPolicy,
+  inventory: ManagedAllocation[],
+) {
+  const used = new Map<string, number>();
+
+  const scope = (item: ManagedAllocation) =>
+    policy.budgetScope === "machine" ? item.hostId : "shared";
+
+  function account(item: ManagedAllocation, previous?: ManagedAllocation) {
+    const key = scope(item);
+    used.set(
+      key,
+      (used.get(key) ?? 0) +
+        reservedBytes(item) -
+        (previous ? reservedBytes(previous) : 0),
+    );
+  }
+
+  for (const entry of inventory) account(entry);
+
+  function available(item: ManagedAllocation) {
+    return policy.quarantineBudgetBytes - (used.get(scope(item)) ?? 0);
+  }
+
+  function fits(item: ManagedAllocation) {
+    return (
+      item.snapshot !== null && item.snapshot.logicalBytes <= available(item)
+    );
+  }
+
+  function block(item: ManagedAllocation) {
+    if (!item.snapshot)
+      return held(item, "Quarantine requires a verified allocation snapshot.");
+    const remaining = Math.max(0, available(item));
+    const needed = item.snapshot.logicalBytes;
+
+    const reason =
+      needed > policy.quarantineBudgetBytes
+        ? "This allocation exceeds the entire limit. Review the quarantine budget."
+        : "Admission will retry after capacity becomes available.";
+
+    return held(
+      item,
+      `The managed quarantine budget is full. This allocation needs ${needed} bytes with ${remaining} bytes available. ${reason} The seven-day recovery period is unchanged.`,
+    );
+  }
+
+  return { account, fits, block };
+}
+
 function held(item: ManagedAllocation, message: string): ManagedAllocation {
   return {
     ...item,
@@ -349,11 +518,7 @@ export function createManagedService(
           : transition.id === allocationId &&
             transition.ownerThreadId === threadId
       )
-        transition.controller.abort(
-          new Error(
-            "Managed cleanup was cancelled because a participating chat changed.",
-          ),
-        );
+        transition.controller.abort(new ParticipantChanged());
   }
 
   function forgetFreshNative(ownerThreadId: string, id?: string) {
@@ -482,15 +647,18 @@ export function createManagedService(
         });
     }
 
-    await api.storage.kv.set(OBSERVATIONS_KEY, {
-      holds: [...holds.values()].slice(-1000),
-      failures: (replaceFailures ? state.failures : previous.failures)
-        .slice(-100)
-        .map((failure) => ({
-          hostId: failure.hostId,
-          message: failure.message.slice(0, 1000),
-        })),
-    });
+    const failures = replaceFailures ? state.failures : previous.failures;
+    const receipt = packObservations([...holds.values()], failures);
+
+    if (
+      receipt.holds.length < holds.size ||
+      receipt.failures.length < failures.length
+    )
+      api.log.warn(
+        `Managed observation limit omitted ${holds.size - receipt.holds.length} holds and ${failures.length - receipt.failures.length} failure details. Cleanup permissions are unchanged.`,
+      );
+
+    await api.storage.kv.set(OBSERVATIONS_KEY, receipt);
 
     return state;
   }
@@ -647,7 +815,12 @@ export function createManagedService(
               throw new Error("The allocation inventory identity changed.");
 
             return { hostId, items, error: null };
-          } catch {
+          } catch (error) {
+            active(signal);
+            api.log.warn(
+              `Managed inventory ${hostId} failed (${failureCode(error)})`,
+            );
+
             return {
               hostId,
               items: [],
@@ -670,6 +843,16 @@ export function createManagedService(
       previous.holds.map((item) => [`${item.hostId}/${item.id}`, item]),
     );
 
+    const visible = allocations.map((item) => {
+      const saved = overlay.get(allocationKey(item));
+
+      return item.hold === null &&
+        saved?.revision === item.revision &&
+        saved.snapshotDigest === (item.snapshot?.digest ?? null)
+        ? { ...item, hold: saved.hold }
+        : item;
+    });
+
     const mergedFailures = [
       ...failures,
       ...(includePreviousFailures
@@ -680,17 +863,24 @@ export function createManagedService(
         : []),
     ];
 
+    if (includePreviousFailures) {
+      for (const { id, hostId, hold } of visible) {
+        if (
+          hold?.code === "coordinator-hold" &&
+          hold.message ===
+            `Managed reconciliation on ${hostId} failed (host-operation-failed). The allocation remains held.`
+        )
+          mergedFailures.push({
+            hostId,
+            allocationId: id,
+            message: `${id}: host-operation-failed`,
+          });
+      }
+    }
+
     return {
       policy: current,
-      allocations: allocations.map((item) => {
-        const saved = overlay.get(`${item.hostId}/${item.id}`);
-
-        return item.hold === null &&
-          saved?.revision === item.revision &&
-          saved.snapshotDigest === (item.snapshot?.digest ?? null)
-          ? { ...item, hold: saved.hold }
-          : item;
-      }),
+      allocations: visible,
       failures: [
         ...new Map(
           mergedFailures.map((failure) => [
@@ -698,7 +888,7 @@ export function createManagedService(
             failure,
           ]),
         ).values(),
-      ].slice(-100),
+      ],
       preview: null,
     };
   }
@@ -777,15 +967,19 @@ export function createManagedService(
     active(signal);
     freshNativeGrants.delete(item.id);
 
-    return worker.call(
-      "managedOwnerDecision",
-      {
-        ...exact(item),
-        actorThreadId: item.ownerThreadId,
-        decision: { action: "owner-unarchived" },
-      },
-      { hostId: item.hostId, signal },
-    );
+    return worker
+      .call(
+        "managedOwnerDecision",
+        {
+          ...exact(item),
+          actorThreadId: item.ownerThreadId,
+          decision: { action: "owner-unarchived" },
+        },
+        { hostId: item.hostId, signal },
+      )
+      .catch((error: unknown) => {
+        throw new OwnerDecisionFailure("owner-unarchived", error);
+      });
   }
 
   async function recoverOwnerEnd(
@@ -843,15 +1037,19 @@ export function createManagedService(
     )
       return held(item, "The native owner is revising its cleanup decision.");
 
-    const granted = await worker.call(
-      "managedOwnerDecision",
-      {
-        ...exact(item),
-        actorThreadId: item.ownerThreadId,
-        decision: { action: "owner-ended" },
-      },
-      { hostId: item.hostId, signal },
-    );
+    const granted = await worker
+      .call(
+        "managedOwnerDecision",
+        {
+          ...exact(item),
+          actorThreadId: item.ownerThreadId,
+          decision: { action: "owner-ended" },
+        },
+        { hostId: item.hostId, signal },
+      )
+      .catch((error: unknown) => {
+        throw new OwnerDecisionFailure("owner-ended", error);
+      });
 
     if (!ownerEndApplied(granted, intent))
       throw new Error("The host did not confirm the exact owner-end decision.");
@@ -1119,43 +1317,34 @@ export function createManagedService(
         wakeOnIdle.add(item.ownerThreadId);
     }
 
-    let unproven = false;
-
-    if (item.grant !== null) {
-      if ((await acknowledgedSequence(item.id)) !== sequence) {
-        freshNativeGrants.delete(item.id);
-        item = await worker.call(
-          "managedOwnerDecision",
-          {
-            ...exact(item),
-            actorThreadId: item.ownerThreadId,
-            decision: { action: "owner-unarchived" },
-          },
-          { hostId: item.hostId, signal },
-        );
-      }
-    }
-
     if (
+      item.grant !== null &&
+      (await acknowledgedSequence(item.id)) !== sequence
+    )
+      item = await revokeGrant(item, signal);
+
+    const completedArchive =
+      item.grant?.kind === "owner-ended" &&
+      item.disposition === "disposable-when-owner-ends" &&
+      item.storage !== null &&
+      item.snapshot !== null &&
+      item.phase === "quarantined" &&
+      item.reviewedAt !== null &&
+      owner.message === null &&
+      (owner.thread === null || sameOwner) &&
+      consumed?.kind === "archived" &&
+      token?.kind === "deleted" &&
+      token.unarchiveSequence === consumed.unarchiveSequence &&
+      token.at >= consumed.at;
+
+    const unproven =
       item.grant !== null &&
       !item.grant.producer &&
       !freshlyAccepted(item) &&
-      !(token !== null && consumed !== null && sameEnd(token, consumed))
-    ) {
-      freshNativeGrants.delete(item.id);
+      !completedArchive &&
+      !(token !== null && consumed !== null && sameEnd(token, consumed));
 
-      item = await worker.call(
-        "managedOwnerDecision",
-        {
-          ...exact(item),
-          actorThreadId: item.ownerThreadId,
-          decision: { action: "owner-unarchived" },
-        },
-        { hostId: item.hostId, signal },
-      );
-
-      unproven = true;
-    }
+    if (unproven) item = await revokeGrant(item, signal);
 
     if (
       consumed === null &&
@@ -1213,7 +1402,10 @@ export function createManagedService(
       item.grant === null &&
       item.disposition === "disposable-when-owner-ends"
     ) {
-      if (consumed !== null && !newerEnd(token, consumed))
+      if (
+        consumed !== null &&
+        token.unarchiveSequence <= consumed.unarchiveSequence
+      )
         return held(
           item,
           "This owner end has already consumed its advance cleanup permission. A fresh native release or a new authoritative owner end is required.",
@@ -1290,7 +1482,7 @@ export function createManagedService(
 
   async function perform(
     item: ManagedAllocation,
-    action: "quarantine" | "restore" | "purge",
+    action: "quarantine" | "restore" | "purge" | "expire",
     current: ManagedPolicy,
     signal?: AbortSignal,
   ) {
@@ -1314,11 +1506,7 @@ export function createManagedService(
       event: "thread:changed",
       callback: (event) => {
         if (event.id !== undefined && transition.threadIds.has(event.id))
-          controller.abort(
-            new Error(
-              "Managed cleanup was cancelled because a participating chat changed.",
-            ),
-          );
+          controller.abort(new ParticipantChanged());
       },
     });
 
@@ -1373,28 +1561,9 @@ export function createManagedService(
           inventory = state.allocations;
         }
 
-        const used = inventory
-          .filter((entry) =>
-            [
-              "quarantine-intent",
-              "quarantined",
-              "purge-intent",
-              "restore-intent",
-            ].includes(entry.phase),
-          )
-          .reduce(
-            (total, entry) => total + (entry.snapshot?.logicalBytes ?? 0),
-            0,
-          );
+        const capacity = quarantineCapacity(current, inventory);
 
-        if (
-          used + (item.snapshot?.logicalBytes ?? 0) >
-          current.quarantineBudgetBytes
-        )
-          return held(
-            item,
-            "The managed quarantine budget is full. Existing allocations were preserved.",
-          );
+        if (!capacity.fits(item)) return capacity.block(item);
       }
 
       active(signal);
@@ -1403,7 +1572,7 @@ export function createManagedService(
         "managedTransition",
         {
           ...exact(item),
-          action,
+          action: action === "expire" ? "purge" : action,
           expiryEnabledAt: action === "purge" ? null : current.expiryEnabledAt,
           settledConsumerThreadIds: item.consumers
             .filter((consumer) => consumer.releasedAt === null)
@@ -1415,6 +1584,10 @@ export function createManagedService(
       if (result.grant === null) freshNativeGrants.delete(item.id);
 
       return result;
+    } catch (error) {
+      if (signal.aborted && signal.reason instanceof ParticipantChanged)
+        throw signal.reason;
+      throw error;
     } finally {
       transitions.delete(transition);
       unsubscribe();
@@ -1962,6 +2135,8 @@ export function createManagedService(
         MANAGED_HOLDING_MS <=
         passAt;
 
+    const capacity = quarantineCapacity(state.policy, state.allocations);
+
     const expiryPriority = rotation
       .filter((item) => item.hold === null && dueForExpiry(item))
       .slice(0, 8);
@@ -1970,7 +2145,8 @@ export function createManagedService(
       rotation
         .slice(1)
         .filter((item) => {
-          if (item.grant === null || dueForExpiry(item)) return false;
+          if (item.grant === null || dueForExpiry(item) || !capacity.fits(item))
+            return false;
 
           if (
             item.phase === "approved" &&
@@ -2013,7 +2189,7 @@ export function createManagedService(
       }
 
       if (lastKey !== null && performance.now() >= startUntil) break;
-      const key = `${initial.hostId}/${initial.id}`;
+      const key = allocationKey(initial);
 
       if (!priority.has(initial)) lastRotationKey = key;
       lastKey = lastRotationKey ?? key;
@@ -2023,6 +2199,8 @@ export function createManagedService(
           ? { ...initial, hold: null }
           : initial;
 
+      let operation = "advance";
+
       try {
         item = await advance(item, boundedSignal);
 
@@ -2031,6 +2209,8 @@ export function createManagedService(
             item.phase,
           )
         ) {
+          operation = "recover-transition";
+
           const recovered = await worker.call(
             "managedReconcile",
             { id: item.id },
@@ -2040,18 +2220,20 @@ export function createManagedService(
           item = recovered.find((entry) => entry.id === item.id) ?? item;
         }
 
+        operation = "admission";
+
         const message =
           item.phase === "removed"
             ? null
             : await admission(item, boundedSignal);
 
         if (message !== null) {
-          results.set(item.id, held(item, message));
+          results.set(key, held(item, message));
           continue;
         }
 
         if (item.hold?.code === "coordinator-hold") {
-          results.set(item.id, item);
+          results.set(key, item);
           continue;
         }
 
@@ -2061,49 +2243,86 @@ export function createManagedService(
           item.grant !== null &&
           state.policy.mode === "owner-approved"
         ) {
+          operation = "review";
           item = await worker.call("managedReview", exact(item), {
             hostId: item.hostId,
             signal: boundedSignal,
           });
 
           if (item.hold !== null) {
-            results.set(item.id, item);
+            results.set(key, item);
             continue;
           }
         }
 
         if (item.phase === "approved" && item.hold?.code === "path-missing") {
+          operation = "inspect";
           item = await read(item.hostId, item.id, boundedSignal);
 
           if (item.hold !== null) {
-            results.set(item.id, item);
+            results.set(key, item);
             continue;
           }
         }
 
-        if (item.phase === "approved")
-          item =
+        if (item.phase === "approved") {
+          operation = "quarantine";
+
+          if (
             state.policy.budgetScope !== "machine" &&
             inventoryFailures.length > 0
-              ? inventoryHold(item, inventoryFailures)
-              : await perform(item, "quarantine", state.policy, boundedSignal);
+          )
+            item = inventoryHold(item, inventoryFailures);
+          else if (!capacity.fits(item))
+            item = item.hold === null ? capacity.block(item) : item;
+          else
+            item = await perform(
+              item,
+              "quarantine",
+              state.policy,
+              boundedSignal,
+            );
+        }
 
-        if (dueForExpiry(item))
-          item = await perform(item, "purge", state.policy, boundedSignal);
-        results.set(item.id, item);
-      } catch {
+        if (dueForExpiry(item)) {
+          operation = "purge";
+          item = await perform(item, "expire", state.policy, boundedSignal);
+        }
+
+        capacity.account(item, initial);
+        results.set(key, item);
+      } catch (error) {
         active(callerSignal);
+
+        if (error instanceof ParticipantChanged) {
+          results.set(key, held(item, error.message));
+          continue;
+        }
+
+        const reason = deadline.aborted
+          ? "reconciliation-deadline"
+          : "host-operation-failed";
+
+        if (error instanceof OwnerDecisionFailure) operation = error.operation;
+
+        const code = failureCode(
+          error instanceof OwnerDecisionFailure ? error.cause : error,
+        );
+
+        const detail = `${reason} during ${operation} (${code}, ${item.phase}, revision ${item.revision})`;
+        api.log.warn(
+          `Managed reconciliation ${initial.hostId}/${initial.id} ${detail}`,
+        );
         state.failures.push({
           hostId: initial.hostId,
-          message: `${initial.id}: ${deadline.aborted ? "reconciliation-deadline" : "host-operation-failed"}`,
+          allocationId: initial.id,
+          message: `${initial.id}: ${detail}`,
         });
         results.set(
-          initial.id,
+          key,
           held(
             item,
-            deadline.aborted
-              ? `Managed reconciliation on ${initial.hostId} reached its 20-second bound (reconciliation-deadline). The allocation remains held.`
-              : `Managed reconciliation on ${initial.hostId} failed (host-operation-failed). The allocation remains held.`,
+            `Managed reconciliation on ${initial.hostId} failed (${reason}). Operation ${operation} (${code}). The allocation remains held.`,
           ),
         );
 
@@ -2114,11 +2333,25 @@ export function createManagedService(
     if (idleOwner === undefined && lastKey !== null)
       await api.storage.kv.set(CURSOR_KEY, lastKey);
 
+    const previous = await observations();
+
+    const resolved = new Set(results.keys());
+
+    for (const item of state.allocations)
+      if (item.phase === "removed") resolved.add(allocationKey(item));
+
+    const pending = previous.failures.filter(
+      ({ hostId, allocationId }) =>
+        allocationId !== undefined &&
+        !resolved.has(allocationKey({ hostId, id: allocationId })),
+    );
+
     return {
       ...state,
       allocations: state.allocations.map(
-        (item) => results.get(item.id) ?? item,
+        (item) => results.get(allocationKey(item)) ?? item,
       ),
+      failures: [...pending, ...state.failures],
     };
   }
 
@@ -2220,9 +2453,13 @@ export function createManagedService(
               { hostId: item.hostId, signal: disposal.signal },
             );
           } catch (error) {
+            active(disposal.signal);
+            const message = `${item.id}: host-operation-failed during owner-unarchived (${failureCode(error)}, ${item.phase}, revision ${item.revision})`;
+            api.log.warn(`Managed reconciliation ${item.hostId}/${message}`);
             failures.push({
               hostId: item.hostId,
-              message: `${item.id}: ${error instanceof Error ? error.message : String(error)}`,
+              allocationId: item.id,
+              message,
             });
           }
         }

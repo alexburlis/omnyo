@@ -18,6 +18,7 @@ export interface CookieStoreLike {
     cookie: SessionCookieSpec,
     useWebKit: boolean,
   ): Promise<unknown>;
+  clearGateCookie?(serverUrl: string): Promise<void>;
 }
 
 function cookieDomainMatches(domain: string, host: string): boolean {
@@ -54,11 +55,15 @@ export async function installSessionCookie(
   cookieStore: CookieStoreLike,
   serverUrl: string,
   session: DesktopSession,
+  options?: { clearGateCookie?: boolean },
 ): Promise<void> {
   const spec = sessionCookieSpec(session, serverUrl);
   await Promise.all([
     cookieStore.set(serverUrl, spec, false),
     cookieStore.set(serverUrl, spec, true),
+    options?.clearGateCookie
+      ? cookieStore.clearGateCookie?.(serverUrl)
+      : undefined,
   ]);
 }
 

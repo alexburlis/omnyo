@@ -1,4 +1,3 @@
-import { reserveChatWriter } from "../terminals/native-writer.js";
 import { submitWorkCommand } from "../threads/work-assignments.js";
 import { assertSharedCommandAdmission } from "../threads/thread-host-admission.js";
 import {
@@ -475,7 +474,6 @@ function requestHostOnlineRpcResponse(
 
   function prepare(tx: DbQueryConnection) {
     assertSharedCommandAdmission(tx, deps.hub, args.hostId, args.command);
-    reserveChatWriter(tx, args.hostId, args.command);
   }
 
   const send = () =>

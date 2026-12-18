@@ -701,8 +701,6 @@ export {
   settleNativeCleanupHolds,
 } from "./native-cleanup.js";
 
-export * from "./native-thread-writers.js";
-
 export * from "./thread-work.js";
 
 export { listRecentCompletedCommandHeaders } from "./command-proofs.js";

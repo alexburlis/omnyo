@@ -32,6 +32,7 @@ import { closeFullScreen, openFullScreen, useFullScreenBoard } from "./fullscree
 import { CanvasFullScreen } from "./fullscreen";
 import { readCachedWorkspace } from "./shared-rpc";
 import { addModeMention } from "./mode-mention";
+import { draftNode, setDraftNode } from "./selection-mention";
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { projectPath } from "./project-route";
 import type { NodeActions, NodeWorkspace } from "./node";
@@ -43,13 +44,20 @@ import { useInteractionPause, useRenderReporting } from "./render-reporting";
 import { resizeFlow } from "../lib/resize";
 import { useUndoable } from "./undo";
 
-export function CanvasPanel({ threadId }: PluginThreadPanelProps) {
+export function CanvasPanel({
+  threadId,
+  experimental_navigation: navigation,
+}: PluginThreadPanelProps) {
   const activeComposer = useComposer();
   const scope = activeComposer.scope;
   const composer = scope.kind === "thread" && scope.threadId === threadId ? activeComposer : null;
   const { state, movedTo, refresh, error } = useCanvasState(threadId, composer);
   const compact = useIsCompactViewport();
   const fullScreen = useFullScreenBoard();
+
+  useEffect(() => {
+    if (state !== "loading" && state !== "on") navigation?.complete();
+  }, [navigation, state]);
 
   useEffect(() => {
     if (!compact && fullScreen?.threadId === threadId) closeFullScreen();
@@ -67,6 +75,7 @@ export function CanvasPanel({ threadId }: PluginThreadPanelProps) {
         </div>
         <CanvasFullScreen opener={fullScreen.opener}>
           <BoardView
+            navigation={navigation}
             threadId={threadId}
             composer={fullScreen.composer}
             compact={false}
@@ -79,6 +88,7 @@ export function CanvasPanel({ threadId }: PluginThreadPanelProps) {
   if (state === "on")
     return (
       <BoardView
+        navigation={navigation}
         key={threadId}
         threadId={threadId}
         composer={composer}
@@ -104,7 +114,7 @@ type MovedNoticeState =
   | { kind: "error"; chat: string; message: string };
 
 type BoardSelection =
-  | { kind: "none" }
+  | { kind: "draft" }
   | { kind: "node"; id: string }
   | { kind: "island"; id: string };
 
@@ -283,6 +293,7 @@ function useWorkspace(threadId: string, onError: (message: string) => void): Nod
 
 export function BoardView({
   threadId,
+  navigation,
   composer,
   compact,
   fullScreen,
@@ -291,6 +302,7 @@ export function BoardView({
   composer: PluginComposerApi | null;
   compact: boolean;
   fullScreen: boolean;
+  navigation?: PluginThreadPanelProps["experimental_navigation"];
 }) {
   const rpc = useRpc<CanvasRpcContract>();
   const { board, error, refresh } = useBoard(threadId);
@@ -299,8 +311,14 @@ export function BoardView({
   const commands = useRef<BoardCommands | null>(null);
   const pendingPrompt = useRef<string | null>(null);
   const [baseline, setBaseline] = useState<number | null>(null);
-  const [selection, setSelection] = useState<BoardSelection>({ kind: "none" });
-  const selected = selection.kind === "node" ? selection.id : null;
+  const pluginId = experimental_usePluginId();
+  const boardId = board?.threadId ?? threadId;
+  const pendingNode = composer && draftNode(composer.draft.mentions, pluginId, boardId);
+  const [selection, setSelection] = useState<BoardSelection>({ kind: "draft" });
+
+  const selected =
+    selection.kind === "draft" ? pendingNode : selection.kind === "node" ? selection.id : null;
+
   const selectedIsland = selection.kind === "island" ? selection.id : null;
   const [workbench, setWorkbench] = useState<WorkbenchMode | null>(null);
   const body = useRef<HTMLDivElement>(null);
@@ -354,14 +372,18 @@ export function BoardView({
   useEffect(refreshProjectLink, [refreshProjectLink, board?.revision]);
   useRealtime("canvas.project.changed", refreshProjectLink);
 
-  const select = useCallback((id: string | null) => {
-    setSelection(id === null ? { kind: "none" } : { kind: "node", id });
+  const select = useCallback(
+    (id: string | null) => {
+      if (id === null && composer) setDraftNode(composer, pluginId, boardId, null);
+      setSelection(id === null || id === pendingNode ? { kind: "draft" } : { kind: "node", id });
 
-    if (id !== null) setWorkbench((current) => (current === null ? null : "inspect"));
-  }, []);
+      if (id !== null) setWorkbench((current) => (current === null ? null : "inspect"));
+    },
+    [composer, pluginId, boardId, pendingNode],
+  );
 
   const selectIsland = useCallback((id: string | null) => {
-    setSelection(id === null ? { kind: "none" } : { kind: "island", id });
+    setSelection(id === null ? { kind: "draft" } : { kind: "island", id });
 
     if (id !== null) setWorkbench("inspect");
   }, []);
@@ -385,6 +407,14 @@ export function BoardView({
 
   const actions = useMemo<NodeActions>(
     () => ({
+      reference(id) {
+        const node = board?.nodes.find((entry) => entry.id === id);
+
+        if (!composer || !node || node.conversation) return;
+        setDraftNode(composer, pluginId, boardId, node);
+        setSelection({ kind: "draft" });
+        setWorkbench((current) => (current === null ? null : "inspect"));
+      },
       async choose(_node, option) {
         if (composer === null) throw new Error("The composer is not available");
 
@@ -399,7 +429,7 @@ export function BoardView({
         }
       },
     }),
-    [composer],
+    [board, boardId, composer, pluginId],
   );
 
   const selectedNode: CanvasNode | null = board?.nodes.find((node) => node.id === selected) ?? null;
@@ -434,20 +464,23 @@ export function BoardView({
   const reference = useCallback(
     (node: CanvasNode) => {
       if (composer === null) return;
-      composer.insert(
-        [
-          {
-            provider: nodeMentionProvider,
-            id: nodeMentionItem(threadId, node.id),
-            label: node.title ?? node.id,
-          },
-          " ",
-        ],
-        { at: "end" },
-      );
+
+      if (draftNode(composer.draft.mentions, pluginId, boardId) !== node.id)
+        composer.insert(
+          [
+            /\S$/u.test(composer.text) ? " " : "",
+            {
+              provider: nodeMentionProvider,
+              id: nodeMentionItem(boardId, node.id),
+              label: node.title ?? node.id,
+            },
+            " ",
+          ],
+          { at: "end" },
+        );
       composer.focus();
     },
-    [composer, threadId],
+    [composer, pluginId, boardId],
   );
 
   const reportRender = useCallback(
@@ -525,6 +558,23 @@ export function BoardView({
     },
     [board, compact, ledger.record, selection],
   );
+
+  const handled = useRef<typeof navigation>(undefined);
+
+  const handleNavigation = useCallback(() => {
+    if (!navigation || handled.current === navigation || !board) return;
+    handled.current = navigation;
+    const prefix = "#canvas-node-";
+
+    if (navigation.fragment.startsWith(prefix))
+      jumpToNode(navigation.fragment.slice(prefix.length));
+    navigation.complete();
+  }, [board, jumpToNode, navigation]);
+
+  useEffect(() => {
+    if (error && !board) navigation?.complete();
+    else if (compact) handleNavigation();
+  }, [board, compact, error, handleNavigation, navigation]);
 
   useEffect(() => {
     const root = body.current;
@@ -1006,6 +1056,7 @@ export function BoardView({
               onIslandMove={moveIsland}
               onWidthChange={resize}
               onCommands={setCommands}
+              onViewportReady={navigation ? handleNavigation : undefined}
               onCreatePrompt={createPrompt}
               onInteractingChange={pauseController.setPaused}
               topInset={topInset}

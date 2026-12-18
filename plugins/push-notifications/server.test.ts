@@ -187,6 +187,7 @@ function nativeQuestion(
 }
 
 interface SetupOptions {
+  nativeSound?: (kind: string) => string | null;
   appUrl?: string | null;
   assessmentWaitMs?: number;
   expo?: FakeExpo;
@@ -240,6 +241,21 @@ async function setup(options: SetupOptions = {}) {
 
         return () => changedListeners.delete(args.callback);
       }) as never,
+      plugins: {
+        list: async () =>
+          ({
+            plugins: options.nativeSound
+              ? [{ id: "chime-local", enabled: true }]
+              : [],
+          }) as never,
+        callRpc: async ({ pluginId, method, input }) => {
+          expect(pluginId).toBe("chime-local");
+          expect(method).toBe("nativeSound");
+          const { kind } = input as { kind: string };
+
+          return { sound: options.nativeSound?.(kind) } as never;
+        },
+      },
       experimental_attention: { history: attentionHistory },
       threads: {
         get: async ({ threadId }) => {
@@ -1010,6 +1026,38 @@ describe("push sender", () => {
     expect(host.harness.realtimeSignals).toHaveLength(1);
   });
 
+  it.each(["wood-resolve", null])(
+    "uses the same selected Chime cue on Mac and iPhone (%s)",
+    async (sound) => {
+      const nativeSound = vi.fn(() => sound);
+      const host = await setup({ nativeSound });
+      await host.addSubscription();
+      await host.harness.behavior.callRpc("pushSubscriptions.add", {
+        expoPushToken: "ExponentPushToken[android]",
+        platform: "android",
+        deviceLabel: "Android",
+      });
+      await host.emitIdle(host.setThread(), "Done");
+      await vi.waitFor(() => expect(host.expo.requests).toHaveLength(1));
+      expect(nativeSound).toHaveBeenCalledExactlyOnceWith("completed");
+      const file = sound === null ? null : sound + ".wav";
+      expect(host.expo.requests[0]).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            to: "ExponentPushToken[phone]",
+            sound: file,
+          }),
+          expect.objectContaining({
+            to: "ExponentPushToken[android]",
+            sound: "default",
+          }),
+        ]),
+      );
+      expect(host.clientSignals()).toHaveLength(1);
+      expect(host.clientSignals()[0]?.payload).toMatchObject({ sound: file });
+    },
+  );
+
   it("sends a root idle preview to each device and reads the relay setting at flush", async () => {
     const host = await setup();
     await host.addSubscription();
@@ -1215,7 +1263,7 @@ describe("push sender", () => {
   });
 
   it("notifies once when a running chat opens an Omnyo question", async () => {
-    const host = await setup();
+    const host = await setup({ nativeSound: (kind) => "omnyo-" + kind });
     await host.addSubscription();
     const thread = host.setThread({ status: "active", title: "Release" });
 
@@ -1229,6 +1277,7 @@ describe("push sender", () => {
     expect(host.expo.requests[0]).toEqual([
       expect.objectContaining({
         title: "Release",
+        sound: "omnyo-question.wav",
         body: "Which cleanup should the plan include?",
         data: expect.objectContaining({ kind: "pending-interaction" }),
       }),
@@ -1269,6 +1318,35 @@ describe("push sender", () => {
 
     await vi.waitFor(() => expect(host.expo.requests).toHaveLength(1));
     expect(host.expo.requests[0]?.[0]?.body).toBe("The new optional question");
+  });
+
+  it("distinguishes an approval from a question before selecting the sound", async () => {
+    const host = await setup({ nativeSound: (kind) => "omnyo-" + kind });
+    await host.addSubscription();
+    const thread = host.setThread({ status: "active" });
+
+    const interaction = makePendingInteraction({
+      threadId: thread.id,
+      payload: {
+        kind: "approval",
+        reason: null,
+        availableDecisions: ["allow_once", "deny"],
+        subject: {
+          kind: "file_change",
+          itemId: "change",
+          writeScope: null,
+          sessionGrant: null,
+        },
+      },
+    });
+
+    host.interactions.set(thread.id, [interaction]);
+    await host.harness.behavior.emitThreadEvent("interaction.pending", {
+      thread,
+      interaction,
+    });
+    await vi.waitFor(() => expect(host.expo.requests).toHaveLength(1));
+    expect(host.expo.requests[0]?.[0]?.sound).toBe("omnyo-approval.wav");
   });
 
   it("drops a resolved interaction even while an older question stays open", async () => {

@@ -22,15 +22,20 @@ env:
   CODE: "STUB-PAIR"
 ---
 - runFlow: ../subflows/launch-app.yaml
-# First run: Add server offers Omnyo connect above the direct URL form.
+# First run: Welcome screen highlights Omnyo account sign-in with LAN URL and pairing code secondary.
 - extendedWaitUntil:
-    visible: "Connect to an Omnyo server"
+    visible:
+      id: "welcome-screen"
     timeout: 30000
 - assertVisible:
-    id: "add-server-connect"
-- takeScreenshot: p5-connect-add-server
+    id: "welcome-sign-in"
+- assertVisible:
+    id: "welcome-lan-url"
+- assertVisible:
+    id: "welcome-pair-code"
+- takeScreenshot: p5-connect-welcome
 - tapOn:
-    id: "add-server-connect"
+    id: "welcome-pair-code"
 - extendedWaitUntil:
     visible: "Connect to Omnyo"
     timeout: 15000

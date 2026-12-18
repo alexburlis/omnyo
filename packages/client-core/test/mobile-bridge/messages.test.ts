@@ -55,6 +55,11 @@ describe("parsePageToShellMessage", () => {
       },
       {
         type: "request",
+        id: "r1-3b",
+        request: { kind: "connect-sign-in", payload: {} },
+      },
+      {
+        type: "request",
         id: "r1-4",
         request: {
           kind: "share-file",

@@ -13,6 +13,7 @@ import {
   fileOpenerIdFromActionId,
   parseFileOpenerParams,
 } from "./file-opener-tabs";
+import { useThreadPanelNavigation } from "./plugin-thread-panel-navigation";
 import { PluginSlotMount } from "./PluginSlotMount";
 import { PluginReplacementSlot } from "./PluginReplacementSlot";
 import { resolveReplacement } from "@/lib/plugin-slot-resolvers";
@@ -298,6 +299,7 @@ function ThreadActionTabContent({
     ) ?? null;
 
   const params = usePersistedActionParams(tab);
+  const navigation = useThreadPanelNavigation(threadId, tab.pluginId, tab.actionId);
 
   if (action === null) return <UnavailableActionTab />;
 
@@ -312,7 +314,11 @@ function ThreadActionTabContent({
         slotKind="threadPanelAction"
         slotId={action.id}
       >
-        <action.component threadId={threadId} params={params} />
+        <action.component
+          threadId={threadId}
+          params={params}
+          experimental_navigation={tab.paramsJson === null ? navigation : undefined}
+        />
       </PluginSlotMount>
     </PanelActionTabFrame>
   );

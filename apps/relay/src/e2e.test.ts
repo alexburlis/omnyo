@@ -10,7 +10,15 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import { WebSocket, WebSocketServer } from "ws";
 import { SERVER_CREDENTIAL_HEADER } from "./connect-db/index.js";
 import { TunnelSession, type StreamOriginResult } from "@omnyo/tunnel-client";
@@ -436,6 +444,10 @@ beforeAll(async () => {
     certificates: createFileCertificateStore,
     log,
   });
+});
+
+beforeEach(() => {
+  vi.stubGlobal("fetch", github.fetch);
 });
 
 afterAll(async () => {

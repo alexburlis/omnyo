@@ -3,10 +3,10 @@ import {
   useRef,
   useState,
   type CSSProperties,
+  type ReactNode,
   type PointerEvent,
 } from "react";
-import { Button } from "@omnyo/shared-ui/button";
-import { cn } from "@omnyo/shared-ui/lib/utils";
+import { Button } from "./button";
 
 type Point = { x: number; y: number };
 
@@ -19,50 +19,32 @@ type Gesture =
 
 const initialView: View = { scale: 1, x: 0, y: 0 };
 
-export function ZoomableImage({
-  src,
-  fullResolutionSrc,
-  placeholderSrc,
-  alt,
+export function fittedStyle(ratio: number, view: View): CSSProperties {
+  return {
+    width: ratio ? `min(100vw, ${100 * ratio}dvh)` : undefined,
+    height: "auto",
+    maxHeight: "100dvh",
+    flexShrink: 0,
+    transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})`,
+    WebkitTouchCallout: "none",
+  };
+}
+
+export function MediaSurface({
+  active = true,
+  kind,
   onClose,
-  checkerStyle,
-  className,
+  onDetail,
+  children,
 }: {
-  checkerStyle: CSSProperties;
-  className?: string;
-  fullResolutionSrc?: string | null;
-  placeholderSrc?: string | null;
-  src: string;
-  alt: string;
-  onClose: () => void;
+  active?: boolean;
+  kind: "image" | "video";
+  onClose(): void;
+  onDetail?(): void;
+  children(view: View): ReactNode;
 }) {
-  const image = useRef<HTMLImageElement>(null);
-  const surface = useRef<HTMLDivElement>(null);
+  const surface = useRef<HTMLSpanElement>(null);
   const [view, setView] = useState(initialView);
-  const [isZoomAnimating, setIsZoomAnimating] = useState(false);
-  const [loadedSrc, setLoadedSrc] = useState<string | null>(null);
-  const [upgradedForSrc, setUpgradedForSrc] = useState<string | null>(null);
-
-  const canUpgradeFullResolution =
-    Boolean(fullResolutionSrc) && fullResolutionSrc !== src;
-
-  const upgradeActive = canUpgradeFullResolution && upgradedForSrc === src;
-  const displaySrc = upgradeActive && fullResolutionSrc ? fullResolutionSrc : src;
-  const activePlaceholder = upgradeActive ? src : placeholderSrc;
-
-  useLayoutEffect(() => {
-    const element = image.current;
-
-    if (element?.complete && element.naturalWidth > 0) {
-      setLoadedSrc(displaySrc);
-    }
-  }, [displaySrc]);
-
-  const showPlaceholder =
-    Boolean(activePlaceholder) &&
-    activePlaceholder !== displaySrc &&
-    loadedSrc !== displaySrc;
-
   const current = useRef(initialView);
   const pointers = useRef(new Map<number, Point>());
   const gesture = useRef<Gesture>({ kind: "idle" });
@@ -72,23 +54,17 @@ export function ZoomableImage({
   const lastTap = useRef<{ time: number; point: Point } | null>(null);
 
   function apply(next: View) {
-    const element = image.current;
     const area = surface.current;
     const scale = Math.min(8, Math.max(1, next.scale));
 
-    if (scale >= 2 && canUpgradeFullResolution) {
-      setUpgradedForSrc(src);
-    }
+    if (scale >= 2) onDetail?.();
 
-    const maxX = Math.max(
-      0,
-      ((element?.clientWidth ?? 0) * scale - (area?.clientWidth ?? 0)) / 2,
-    );
+    const element =
+      area?.querySelector<HTMLElement>("video, img:not(.opacity-0)") ??
+      area?.querySelector("img");
 
-    const maxY = Math.max(
-      0,
-      ((element?.clientHeight ?? 0) * scale - (area?.clientHeight ?? 0)) / 2,
-    );
+    const maxX = ((element?.clientWidth ?? 0) * (scale - 1)) / 2;
+    const maxY = ((element?.clientHeight ?? 0) * (scale - 1)) / 2;
 
     current.current = {
       scale,
@@ -107,21 +83,78 @@ export function ZoomableImage({
     };
   }
 
-  function animateTo(next: View) {
-    setIsZoomAnimating(true);
-    apply(next);
-  }
-
   function zoom(scale: number, focal: Point = { x: 0, y: 0 }) {
     const previous = current.current;
     const nextScale = Math.min(8, Math.max(1, scale));
     const ratio = nextScale / previous.scale;
-    animateTo({
+    apply({
       scale: nextScale,
       x: focal.x - (focal.x - previous.x) * ratio,
       y: focal.y - (focal.y - previous.y) * ratio,
     });
   }
+
+  useLayoutEffect(() => {
+    if (active) return;
+    current.current = initialView;
+    setView(initialView);
+    pointers.current.clear();
+    gesture.current = { kind: "idle" };
+    lastTap.current = null;
+  }, [active]);
+
+  useLayoutEffect(() => {
+    const panel = surface.current?.closest<HTMLElement>("[data-media-viewer]");
+
+    if (!active || !panel) return;
+
+    function wheel(event: WheelEvent) {
+      event.preventDefault();
+      event.stopPropagation();
+
+      const unit =
+        event.deltaMode === 1
+          ? 16
+          : event.deltaMode === 2
+            ? window.innerHeight
+            : 1;
+
+      const delta = event.deltaY * unit * (event.ctrlKey ? 0.01 : 0.0025);
+      zoom(current.current.scale * Math.exp(-delta), point(event));
+    }
+
+    function key(event: KeyboardEvent) {
+      if (
+        event.altKey ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.defaultPrevented
+      )
+        return;
+
+      if (event.key === "+" || event.key === "=")
+        zoom(current.current.scale * 1.5);
+      else if (event.key === "-") zoom(current.current.scale / 1.5);
+      else if (event.key === "0") apply(initialView);
+      else return;
+      event.preventDefault();
+      event.stopPropagation();
+    }
+
+    function resize() {
+      apply(current.current);
+    }
+
+    panel.addEventListener("wheel", wheel, { passive: false });
+    panel.addEventListener("keydown", key);
+    window.addEventListener("resize", resize);
+
+    return () => {
+      panel.removeEventListener("wheel", wheel);
+      panel.removeEventListener("keydown", key);
+      window.removeEventListener("resize", resize);
+    };
+  });
 
   function begin() {
     const [first, second] = [...pointers.current.values()];
@@ -140,13 +173,11 @@ export function ZoomableImage({
     else gesture.current = { kind: "idle" };
   }
 
-  function move(event: PointerEvent<HTMLDivElement>) {
+  function move(event: PointerEvent<HTMLSpanElement>) {
     if (!pointers.current.has(event.pointerId)) return;
     const location = point(event);
     pointers.current.set(event.pointerId, location);
     const active = gesture.current;
-
-    if (active.kind !== "idle") setIsZoomAnimating(false);
 
     if (active.kind === "pan") {
       const x = location.x - active.start.x;
@@ -182,7 +213,7 @@ export function ZoomableImage({
     }
   }
 
-  function end(event: PointerEvent<HTMLDivElement>) {
+  function end(event: PointerEvent<HTMLSpanElement>) {
     if (!pointers.current.has(event.pointerId)) return;
 
     if (
@@ -213,13 +244,26 @@ export function ZoomableImage({
 
   return (
     <>
-      <div
+      <span
         ref={surface}
-        data-testid="image-zoom-surface"
-        className="absolute inset-0 flex touch-none select-none items-center justify-center overflow-hidden p-4"
-        style={{ cursor: view.scale > 1 ? "grab" : "zoom-in" }}
+        data-testid={active ? kind + "-zoom-surface" : undefined}
+        className={
+          active
+            ? "absolute inset-0 flex touch-none select-none items-center justify-center overflow-hidden"
+            : "contents"
+        }
+        style={
+          active ? { cursor: view.scale > 1 ? "grab" : "zoom-in" } : undefined
+        }
         onPointerDown={(event) => {
-          if (event.button !== 0 || pointers.current.size >= 2) return;
+          if (
+            event.target instanceof Element &&
+            event.target.closest("button,input")
+          )
+            return;
+
+          if (!active || event.button !== 0 || pointers.current.size >= 2)
+            return;
           lastPointerType.current = event.pointerType;
 
           if (pointers.current.size === 0) {
@@ -228,7 +272,13 @@ export function ZoomableImage({
           }
 
           pointers.current.set(event.pointerId, point(event));
-          event.currentTarget.setPointerCapture?.(event.pointerId);
+
+          if (
+            kind !== "video" ||
+            current.current.scale > 1 ||
+            event.target === event.currentTarget
+          )
+            event.currentTarget.setPointerCapture?.(event.pointerId);
           begin();
         }}
         onPointerMove={move}
@@ -236,6 +286,7 @@ export function ZoomableImage({
         onPointerCancel={end}
         onLostPointerCapture={end}
         onClick={(event) => {
+          if (!active) return;
           event.stopPropagation();
 
           if (
@@ -246,80 +297,44 @@ export function ZoomableImage({
             onClose();
         }}
         onDoubleClick={(event) => {
+          if (!active) return;
           event.preventDefault();
 
           if (lastPointerType.current === "touch") return;
           zoom(current.current.scale > 1 ? 1 : 3, point(event));
         }}
       >
-        {showPlaceholder && activePlaceholder ? (
-          <img
-            aria-hidden="true"
-            src={activePlaceholder}
-            alt=""
-            draggable={false}
-            onDragStart={(event) => event.preventDefault()}
-            data-zoom-animating={isZoomAnimating ? "true" : undefined}
-            className={cn(
-              "pointer-events-none absolute max-h-[82dvh] max-w-full object-contain motion-safe:data-[zoom-animating=true]:transition-transform motion-safe:data-[zoom-animating=true]:duration-(--motion-duration-base) motion-safe:data-[zoom-animating=true]:ease-(--motion-ease-smooth)",
-              className,
-            )}
-            style={{
-              ...checkerStyle,
-              transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})`,
-              WebkitTouchCallout: "none",
-            }}
-          />
-        ) : null}
-        <img
-          ref={image}
-          src={displaySrc}
-          alt={alt}
-          decoding="async"
-          draggable={false}
-          onLoad={() => setLoadedSrc(displaySrc)}
-          onError={() => setLoadedSrc(displaySrc)}
-          onDragStart={(event) => event.preventDefault()}
-          data-zoom-animating={isZoomAnimating ? "true" : undefined}
-          className={cn(
-            "max-h-[82dvh] max-w-full object-contain motion-safe:data-[zoom-animating=true]:transition-transform motion-safe:data-[zoom-animating=true]:duration-(--motion-duration-base) motion-safe:data-[zoom-animating=true]:ease-(--motion-ease-smooth)",
-            showPlaceholder && "opacity-0",
-            className,
-          )}
-          style={{
-            ...checkerStyle,
-            transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})`,
-            WebkitTouchCallout: "none",
-          }}
-        />
-      </div>
-      <div className="absolute left-[max(0.5rem,env(safe-area-inset-left))] top-[max(0.5rem,env(safe-area-inset-top))] flex gap-1 rounded-full bg-black/45 text-white">
-        <Button
-          variant="ghost"
-          size="icon"
-          aria-label="Zoom out"
-          disabled={view.scale === 1}
-          onClick={() => zoom(current.current.scale / 1.5)}
-        >
-          −
-        </Button>
-        <Button
-          variant="ghost"
-          aria-label="Reset image zoom"
-          onClick={() => animateTo(initialView)}
-        >
-          {Math.round(view.scale * 100)}%
-        </Button>
-        <Button
-          variant="ghost"
-          size="icon"
-          aria-label="Zoom in"
-          disabled={view.scale === 8}
-          onClick={() => zoom(current.current.scale * 1.5)}
-        >
-          +
-        </Button>
-      </div>
+        {children(view)}
+      </span>
+      {active && (
+        <span className="absolute left-[max(0.5rem,env(safe-area-inset-left))] top-[max(0.5rem,env(safe-area-inset-top))] flex gap-1 rounded-full bg-black/45 text-white">
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label="Zoom out"
+            disabled={view.scale === 1}
+            onClick={() => zoom(current.current.scale / 1.5)}
+          >
+            −
+          </Button>
+          <Button
+            variant="ghost"
+            aria-label={`Reset ${kind} zoom`}
+            onClick={() => apply(initialView)}
+          >
+            {Math.round(view.scale * 100)}%
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label="Zoom in"
+            disabled={view.scale === 8}
+            onClick={() => zoom(current.current.scale * 1.5)}
+          >
+            +
+          </Button>
+        </span>
+      )}
     </>
   );
 }

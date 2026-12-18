@@ -137,6 +137,8 @@ import {
 import { createDesktopRealtimeSocketFactory } from "./desktop-realtime-socket.js";
 import {
   desktopNotificationGroupId,
+  isThreadUrl,
+  macNotificationAudio,
   startDesktopNotifications,
   type DesktopPresence,
 } from "./desktop-notifications.js";
@@ -1783,8 +1785,22 @@ function startSystemNotifications(serverUrl: string): void {
       }),
     readPresence: () => readDesktopPresence(),
     isSupported: () => !quitting && Notification.isSupported(),
-    createNotification: ({ title, body, threadId }) =>
+    isViewingThread(threadId) {
+      if (process.platform !== "darwin") return false;
+      const focused = BrowserWindow.getFocusedWindow();
+
+      return (
+        focused !== null &&
+        !focused.isDestroyed() &&
+        applicationWindowWebContentsIds.has(focused.webContents.id) &&
+        focused.isVisible() &&
+        !focused.isMinimized() &&
+        isThreadUrl(focused.webContents.getURL(), threadId)
+      );
+    },
+    createNotification: ({ title, body, threadId, sound }) =>
       new Notification({
+        ...(process.platform === "darwin" ? macNotificationAudio(sound) : {}),
         title,
         body,
         ...(threadId === null

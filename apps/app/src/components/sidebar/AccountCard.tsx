@@ -26,6 +26,7 @@ import {
   type ThemePreference,
 } from "@/hooks/useTheme";
 import { pluginAttentionLabel } from "@/hooks/usePluginAttention";
+import { nativeShellServerSummary } from "@/lib/native-shell";
 import { getOmnyoDesktopInfo } from "@/lib/omnyo-desktop";
 import {
   usePluginSlots,
@@ -134,6 +135,11 @@ export function AccountCard({
     onClose();
   };
 
+  const canOpenDirectUpdate =
+    updateNowState === "offer" &&
+    onOpenServerUpdate !== undefined &&
+    nativeShellServerSummary()?.mode !== "connect";
+
   return (
     <div className="flex flex-col divide-y divide-border-hairline text-xs">
       {}
@@ -234,7 +240,7 @@ export function AccountCard({
                 type="button"
                 className={CARD_ROW_CLASS}
                 onClick={() => {
-                  if (updateNowState === "offer" && onOpenServerUpdate) {
+                  if (canOpenDirectUpdate) {
                     onOpenServerUpdate();
                   } else {
                     void navigate("/settings/updates");
@@ -251,9 +257,7 @@ export function AccountCard({
                   Server update available
                 </span>
                 <span className="shrink-0 font-semibold text-foreground">
-                  {updateNowState === "offer" && onOpenServerUpdate
-                    ? "Update"
-                    : "View"}
+                  {canOpenDirectUpdate ? "Update" : "View"}
                 </span>
               </button>
             )

@@ -47,6 +47,7 @@ vi.mock("react", async (importOriginal) => {
 });
 
 vi.mock("react-native", () => ({
+  Platform: { OS: "ios" },
   AppState: { addEventListener: vi.fn(() => ({ remove: vi.fn() })) },
 }));
 
@@ -103,6 +104,7 @@ vi.mock("./push-controller", () => ({
   }),
 }));
 
+import { registerVisibleChat } from "./visible-chat";
 import { PushNotificationsHost } from "./PushNotificationsHost";
 
 describe("PushNotificationsHost", () => {
@@ -111,15 +113,66 @@ describe("PushNotificationsHost", () => {
     PushNotificationsHost();
   });
 
-  it("keeps foreground pushes silent while retaining them in the notification list", async () => {
+  it("keeps non-chat foreground pushes silent while retaining them in the notification list", async () => {
     const handler = mocks.setNotificationHandler.mock.calls[0]?.[0];
 
     expect(handler).toBeDefined();
-    await expect(handler.handleNotification()).resolves.toEqual({
+    await expect(
+      handler.handleNotification({ request: { content: { data: {} } } }),
+    ).resolves.toEqual({
       shouldShowBanner: false,
       shouldShowList: true,
       shouldPlaySound: false,
       shouldSetBadge: false,
+    });
+  });
+
+  it("lets iOS present one alert except for the visible thread on the same server", async () => {
+    const handler = mocks.setNotificationHandler.mock.calls[0]?.[0];
+    const serverUrl = "https://omnyo.example.test";
+
+    const show = (
+      threadId: string,
+      server = serverUrl,
+      sound: string | null = "custom",
+    ) =>
+      handler.handleNotification({
+        request: { content: { data: { threadId, serverUrl: server }, sound } },
+      });
+
+    const old = registerVisibleChat(serverUrl, "/threads/other");
+
+    const leave = registerVisibleChat(
+      serverUrl,
+      "/projects/p/threads/here?tab=diff",
+    );
+
+    old?.();
+
+    try {
+      await expect(show("here")).resolves.toMatchObject({
+        shouldShowBanner: false,
+        shouldShowList: false,
+        shouldPlaySound: false,
+      });
+      await expect(show("other")).resolves.toMatchObject({
+        shouldShowBanner: true,
+        shouldPlaySound: true,
+      });
+      await expect(
+        show("here", "https://elsewhere.test"),
+      ).resolves.toMatchObject({ shouldShowBanner: true });
+      await expect(show("other", serverUrl, null)).resolves.toMatchObject({
+        shouldShowBanner: true,
+        shouldPlaySound: false,
+      });
+    } finally {
+      leave?.();
+    }
+
+    await expect(show("here")).resolves.toMatchObject({
+      shouldShowBanner: true,
+      shouldPlaySound: true,
     });
   });
 

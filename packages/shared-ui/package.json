@@ -144,6 +144,11 @@
       "types": "./src/components/ui/icon-registry.ts",
       "default": "./src/components/ui/icon-registry.ts"
     },
+    "./image-lightbox": {
+      "source": "./src/components/ui/image-lightbox.tsx",
+      "types": "./src/components/ui/image-lightbox.tsx",
+      "default": "./src/components/ui/image-lightbox.tsx"
+    },
     "./input": {
       "source": "./src/components/ui/input.tsx",
       "types": "./src/components/ui/input.tsx",
@@ -383,6 +388,11 @@
       "source": "./src/components/ui/question-form-host.tsx",
       "types": "./src/components/ui/question-form-host.tsx",
       "default": "./src/components/ui/question-form-host.tsx"
+    },
+    "./video-preview": {
+      "source": "./src/components/ui/video-preview.tsx",
+      "types": "./src/components/ui/video-preview.tsx",
+      "default": "./src/components/ui/video-preview.tsx"
     },
     "./voice-input-textarea": {
       "source": "./src/components/ui/voice-input-textarea.tsx",

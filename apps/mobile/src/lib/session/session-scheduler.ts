@@ -1,7 +1,11 @@
 import {
+  ConnectListError,
+  deriveConnectBaseUrl,
   fetchDesktopSession,
+  fetchDesktopSessionWithAccountSession,
   type ConnectCredential,
   type DesktopSession,
+  type MobileAccountSession,
 } from "@omnyo/connect-client";
 import { describeError } from "../describe-error";
 import type { ConnectServerProfile } from "../profiles/profile";
@@ -18,7 +22,12 @@ const SESSION_RETRY_DELAY_MS = 30 * 1000;
 export type SessionState =
   | { status: "idle" }
   | { status: "authenticating" }
-  | { status: "authenticated"; expiresAt: number; restored: boolean }
+  | {
+      status: "authenticated";
+      expiresAt: number;
+      restored: boolean;
+      authKind: "session" | "machine";
+    }
   | { status: "auth-required"; detail: string }
   | { status: "error"; detail: string; retryAt: number };
 
@@ -26,6 +35,12 @@ export interface SessionSchedulerDeps {
   cookieStore: CookieStoreLike;
   sessionCache: SessionCacheLike;
   fetchSession?: (credential: ConnectCredential) => Promise<DesktopSession>;
+  fetchAccountSession?: (args: {
+    serverUrl: string;
+    sessionToken: string;
+  }) => Promise<DesktopSession>;
+  getAccountSession?: (apexUrl: string) => MobileAccountSession | null;
+  onAccountSessionInvalid?: (apexUrl: string) => Promise<void> | void;
 }
 
 export interface SessionScheduler {
@@ -38,10 +53,18 @@ export interface SessionScheduler {
   onStateChange(listener: (state: SessionState) => void): () => void;
 }
 
+type ExpectedAuth =
+  | { kind: "session"; authKey: string; accountSession: MobileAccountSession }
+  | { kind: "machine"; authKey: string; credential: string };
+
 export function createSessionScheduler(
   deps: SessionSchedulerDeps,
 ): SessionScheduler {
   const fetchSession = deps.fetchSession ?? fetchDesktopSession;
+
+  const fetchAccountSession =
+    deps.fetchAccountSession ?? fetchDesktopSessionWithAccountSession;
+
   const listeners = new Set<(state: SessionState) => void>();
 
   let generation = 0;
@@ -79,6 +102,55 @@ export function createSessionScheduler(
     );
   }
 
+  function resolveExpectedAuth(
+    target: ConnectServerProfile,
+  ): ExpectedAuth | null {
+    const apexUrl = deriveConnectBaseUrl(target.serverUrl);
+    const accountSession = deps.getAccountSession?.(apexUrl) ?? null;
+
+    if (accountSession !== null) {
+      return {
+        kind: "session",
+        authKey: `session:${accountSession.sessionId}`,
+        accountSession,
+      };
+    }
+
+    if (target.credential !== undefined) {
+      return {
+        kind: "machine",
+        authKey: `machine:${target.credential}`,
+        credential: target.credential,
+      };
+    }
+
+    return null;
+  }
+
+  async function failAuthRequired(
+    targetId: string,
+    detail: string,
+  ): Promise<SessionState> {
+    void deps.sessionCache.clear(targetId).catch(() => undefined);
+    clearTimer();
+    setState({ status: "auth-required", detail });
+
+    return state;
+  }
+
+  function handleRetryableError(
+    error: unknown,
+    mode: "renew" | "verify",
+    startedGeneration: number,
+  ): SessionState {
+    if (mode === "verify") return state;
+    const retryAt = Date.now() + SESSION_RETRY_DELAY_MS;
+    setState({ status: "error", detail: describeError(error), retryAt });
+    scheduleAt(retryAt, startedGeneration);
+
+    return state;
+  }
+
   async function runRenewal(
     target: ConnectServerProfile,
     startedGeneration: number,
@@ -92,6 +164,74 @@ export function createSessionScheduler(
       state.status !== "authenticating"
     ) {
       setState({ status: "authenticating" });
+    }
+
+    const apexUrl = deriveConnectBaseUrl(target.serverUrl);
+    const accountSession = deps.getAccountSession?.(apexUrl) ?? null;
+
+    if (accountSession !== null) {
+      try {
+        const session = await fetchAccountSession({
+          serverUrl: target.serverUrl,
+          sessionToken: accountSession.sessionToken,
+        });
+
+        if (!isCurrent()) return state;
+        await installSessionCookie(
+          deps.cookieStore,
+          target.serverUrl,
+          session,
+          { clearGateCookie: true },
+        );
+
+        if (!isCurrent()) return state;
+        const expiresAt = session.cookie.expiresAt;
+        void deps.sessionCache
+          .write(target.id, {
+            serverUrl: target.serverUrl,
+            ...(target.credential === undefined
+              ? {}
+              : { credential: target.credential }),
+            authKind: "session",
+            authKey: `session:${accountSession.sessionId}`,
+            session,
+          })
+          .catch(() => undefined);
+        authenticate(expiresAt, false, "session", startedGeneration);
+
+        return state;
+      } catch (error) {
+        if (!isCurrent()) return state;
+
+        if (mapAuthError(error) !== "auth-required") {
+          return handleRetryableError(error, mode, startedGeneration);
+        }
+
+        const status =
+          error instanceof ConnectListError ? error.status : undefined;
+
+        if (status === 401) {
+          await deps.onAccountSessionInvalid?.(apexUrl);
+
+          if (!isCurrent()) return state;
+        }
+
+        if (target.credential === undefined) {
+          return failAuthRequired(
+            target.id,
+            status === 403
+              ? "Your signed-in Omnyo account does not have access to this server."
+              : describeError(error),
+          );
+        }
+      }
+    }
+
+    if (target.credential === undefined) {
+      return failAuthRequired(
+        target.id,
+        "Sign in to your Omnyo account to reconnect.",
+      );
     }
 
     try {
@@ -110,38 +250,32 @@ export function createSessionScheduler(
         .write(target.id, {
           serverUrl: target.serverUrl,
           credential: target.credential,
+          authKind: "machine",
+          authKey: `machine:${target.credential}`,
           session,
         })
         .catch(() => undefined);
-      authenticate(expiresAt, false, startedGeneration);
+      authenticate(expiresAt, false, "machine", startedGeneration);
 
       return state;
     } catch (error) {
       if (!isCurrent()) return state;
 
       if (mapAuthError(error) === "auth-required") {
-        void deps.sessionCache.clear(target.id).catch(() => undefined);
-        clearTimer();
-        setState({ status: "auth-required", detail: describeError(error) });
-
-        return state;
+        return failAuthRequired(target.id, describeError(error));
       }
 
-      if (mode === "verify") return state;
-      const retryAt = Date.now() + SESSION_RETRY_DELAY_MS;
-      setState({ status: "error", detail: describeError(error), retryAt });
-      scheduleAt(retryAt, startedGeneration);
-
-      return state;
+      return handleRetryableError(error, mode, startedGeneration);
     }
   }
 
   function authenticate(
     expiresAt: number,
     restored: boolean,
+    authKind: "session" | "machine",
     startedGeneration: number,
   ): void {
-    setState({ status: "authenticated", expiresAt, restored });
+    setState({ status: "authenticated", expiresAt, restored, authKind });
     scheduleAt(
       Math.max(
         Date.now() + SESSION_MIN_RENEWAL_DELAY_MS,
@@ -159,11 +293,24 @@ export function createSessionScheduler(
     const stored = await deps.sessionCache.read(target.id).catch(() => null);
 
     if (!isCurrent()) return state;
+    const expected = resolveExpectedAuth(target);
+
+    const storedAuthKind =
+      stored?.authKind ??
+      (stored?.credential !== undefined ? "machine" : undefined);
+
+    const storedAuthKey =
+      stored?.authKey ??
+      (stored?.credential !== undefined
+        ? `machine:${stored.credential}`
+        : undefined);
 
     if (
+      expected === null ||
       stored === null ||
       stored.serverUrl !== target.serverUrl ||
-      stored.credential !== target.credential ||
+      storedAuthKind !== expected.kind ||
+      storedAuthKey !== expected.authKey ||
       stored.session.cookie.expiresAt - Date.now() <= SESSION_RENEWAL_LEAD_MS
     ) {
       return runRenewal(target, startedGeneration, "renew");
@@ -174,6 +321,7 @@ export function createSessionScheduler(
         deps.cookieStore,
         target.serverUrl,
         stored.session,
+        { clearGateCookie: expected.kind === "session" },
       );
     } catch {
       return isCurrent()
@@ -182,7 +330,12 @@ export function createSessionScheduler(
     }
 
     if (!isCurrent()) return state;
-    authenticate(stored.session.cookie.expiresAt, true, startedGeneration);
+    authenticate(
+      stored.session.cookie.expiresAt,
+      true,
+      expected.kind,
+      startedGeneration,
+    );
 
     return state;
   }

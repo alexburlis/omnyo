@@ -50,6 +50,7 @@ const RELAY_LOCAL_TAGS = [
   "0010_relay_membership_identity",
   "0011_relay_github_app",
   "0012_relay_github_stream",
+  "0013_relay_mobile_auth",
 ];
 
 const RELAY_TABLES = [
@@ -64,6 +65,8 @@ const RELAY_TABLES = [
   "relay_email_challenge",
   "relay_egress_month",
   "relay_machine_server",
+  "relay_mobile_auth_code",
+  "relay_mobile_session",
   "relay_retired_label",
   "relay_suspension",
   "relay_workflow_share",

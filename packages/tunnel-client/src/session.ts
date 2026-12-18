@@ -54,9 +54,13 @@ const SEND_BUFFER_POLL_MS = 10;
 
 export const MAX_HTTP_STREAM_BODY_BYTES = 16 * 1024 * 1024;
 
+export const CODEX_RESPONSES_BODY_LIMIT_BYTES = 128 * 1024 * 1024;
+
+export const CODEX_HISTORY_PATCH_BODY_LIMIT_BYTES = 32 * 1024 * 1024;
+
 export const MAX_WS_STREAM_BUFFERED_BYTES = 8 * 1024 * 1024;
 
-export const MAX_TOTAL_BUFFERED_BYTES = 64 * 1024 * 1024;
+export const MAX_TOTAL_BUFFERED_BYTES = 256 * 1024 * 1024;
 
 export const MAX_CONCURRENT_STREAMS = 256;
 
@@ -250,7 +254,9 @@ export function httpBodyLimit(frame: OpenHttpFrame): number {
   if (frame.target === undefined && frame.method === "POST") {
     switch (frame.path.split("?", 1)[0]) {
       case "/api/v1/plugins/account-pool/http/v1/responses":
-        return 32 * 1024 * 1024;
+        return CODEX_RESPONSES_BODY_LIMIT_BYTES;
+      case "/api/v1/plugins/account-pool/http/v1/responses/history":
+        return CODEX_HISTORY_PATCH_BODY_LIMIT_BYTES;
       case "/api/v1/plugins/account-pool/http/v1/responses/compact":
         return MAX_TOTAL_BUFFERED_BYTES;
     }

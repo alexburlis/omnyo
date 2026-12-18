@@ -30,6 +30,8 @@ export const INACTIVE_USER_RETENTION_MS = 30 * DAY_MS;
 export interface PruneResult {
   verifications: number;
   connectCodes: number;
+  mobileAuthCodes: number;
+  mobileSessions: number;
   auditRows: number;
   sessions: number;
   revokedMachines: number;
@@ -79,6 +81,14 @@ export function pruneExpiredRows(db: RelayDb, now: number): PruneResult {
       .delete(session)
       .where(lte(session.expiresAt, new Date(now)))
       .run().changes;
+
+    const mobileAuthCodes = tx.run(
+      sql`DELETE FROM relay_mobile_auth_code WHERE expires_at <= ${now}`,
+    ).changes;
+
+    const mobileSessions = tx.run(
+      sql`DELETE FROM relay_mobile_session WHERE expires_at <= ${now} OR revoked_at IS NOT NULL`,
+    ).changes;
 
     const workflowShares = tx.run(
       sql`DELETE FROM relay_workflow_share WHERE expires_at <= ${now}`,
@@ -134,6 +144,8 @@ export function pruneExpiredRows(db: RelayDb, now: number): PruneResult {
     return {
       verifications,
       connectCodes,
+      mobileAuthCodes,
+      mobileSessions,
       auditRows,
       sessions,
       revokedMachines,

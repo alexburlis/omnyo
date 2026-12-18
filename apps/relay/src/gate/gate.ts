@@ -1343,6 +1343,10 @@ export function createGate(options: GateOptions): Gate {
         }
 
         if (verified.needsRefresh || candidate.isLegacy) {
+          if (verified.grant.kind === "session" && verified.needsRefresh) {
+            auth.renewSession(verified.grant.sessionId, now);
+          }
+
           const renewed = issueDesktopSessionCookie(
             {
               userId: verified.userId,

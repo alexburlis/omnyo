@@ -9,8 +9,10 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { buildBridgeEventScript } from "@omnyo/client-core/mobile-bridge";
 import { appSettingsSchema, type Host } from "@omnyo/domain";
 import { makeHost as makeHostFixture } from "@omnyo/test-helpers/domain-fixtures";
+import { NativePresentationProvider } from "@omnyo/shared-ui/native-presentation-context";
 import type {
   OmnyoDesktopApi,
   OmnyoDesktopInfo,
@@ -910,6 +912,7 @@ describe("UpdatesSettingsSection", () => {
     expect(startInstallMock).toHaveBeenCalledTimes(1);
     expect(startInstallMock).toHaveBeenCalledWith({
       hostId: "host_1",
+      hostName: "workstation",
       issue: codexIssue,
       confirmInterruptingThreads: false,
     });
@@ -1014,6 +1017,7 @@ describe("UpdatesSettingsSection", () => {
     fireEvent.click(btn("Update workstation"));
     expect(startInstallMock).toHaveBeenCalledWith({
       hostId: "host_1",
+      hostName: "workstation",
       issue: cursorIssue,
       confirmInterruptingThreads: false,
     });
@@ -1240,6 +1244,7 @@ describe("UpdatesSettingsSection", () => {
     fireEvent.click(btn("Failed · Retry failed updates on workstation"));
     expect(startInstallMock).toHaveBeenCalledWith({
       hostId: "host_1",
+      hostName: "workstation",
       issue,
       confirmInterruptingThreads: false,
     });
@@ -1445,11 +1450,13 @@ describe("UpdatesSettingsSection", () => {
     expect(startInstallMock).toHaveBeenCalledTimes(2);
     expect(startInstallMock).toHaveBeenNthCalledWith(1, {
       hostId: "host_1",
+      hostName: "laptop",
       issue: laptopIssue,
       confirmInterruptingThreads: false,
     });
     expect(startInstallMock).toHaveBeenNthCalledWith(2, {
       hostId: "host_2",
+      hostName: "homelab",
       issue: homelabIssue,
       confirmInterruptingThreads: false,
     });
@@ -1627,6 +1634,7 @@ describe("UpdatesSettingsSection", () => {
         }),
       );
       expect(await screen.findByText(code)).toBeDefined();
+      expect(screen.getByRole("button", { name: "Copy code" })).toBeDefined();
       fireEvent.click(screen.getByRole("button", { name: "Open sign-in" }));
       expect(shell.messages()).toContainEqual({
         type: "open-external",
@@ -1693,6 +1701,108 @@ describe("UpdatesSettingsSection", () => {
       expect(
         shell.messages().some((message) => message.type === "open-external"),
       ).toBe(false);
+    } finally {
+      removeNativeShellForTest();
+    }
+  });
+
+  it("confirms Server Force update via native confirm inside iOS NativePresentationProvider", async () => {
+    installNativeShellForTest();
+    const confirm = vi.fn().mockResolvedValue({ actionId: "confirm" });
+
+    try {
+      vi.mocked(sdk.system.mobileUpdateLogin).mockResolvedValue({
+        signedIn: true,
+      });
+
+      const status = makePrivateUpdateStatus({
+        activity: waitingForThreads,
+        installsWhenIdle: true,
+        newTurnsPausedForUpdate: true,
+        runningThreadCount: 3,
+      });
+
+      vi.mocked(sdk.system.appUpdate).mockResolvedValue(status);
+      vi.mocked(sdk.system.applyAppUpdate).mockResolvedValue(status);
+      renderWithProviders(
+        <NativePresentationProvider value={{ haptic: vi.fn(), confirm }}>
+          <UpdatesSettingsSection />
+        </NativePresentationProvider>,
+        { router: true, tooltip: true },
+      );
+      fireEvent.click(
+        await screen.findByRole("button", {
+          name: /Pause chats, update Server now/,
+        }),
+      );
+      await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+      expect(confirm).toHaveBeenCalledWith({
+        title: "Force update Server?",
+        message: "3 chats pause now and resume automatically after restart.",
+        actions: [
+          { id: "cancel", label: "Cancel", style: "cancel" },
+          { id: "confirm", label: "Force update", style: "destructive" },
+        ],
+      });
+      expect(screen.queryByRole("dialog")).toBeNull();
+      await waitFor(() =>
+        expect(sdk.system.applyAppUpdate).toHaveBeenCalledExactlyOnceWith({
+          confirmInterruptingThreads: true,
+        }),
+      );
+    } finally {
+      removeNativeShellForTest();
+    }
+  });
+
+  it("offers native Omnyo account sign-in with browser-code fallback when connect-sign-in is supported", async () => {
+    const shell = installNativeShellForTest({
+      capabilities: ["connect-sign-in"],
+    });
+
+    try {
+      vi.mocked(sdk.system.mobileUpdateLogin)
+        .mockResolvedValueOnce({ signedIn: false })
+        .mockResolvedValue({ signedIn: true });
+      mockAppUpdate();
+      renderSection();
+
+      const accountButton = await screen.findByRole("button", {
+        name: "Sign in with Omnyo account",
+      });
+
+      expect(
+        screen.getByRole("button", { name: "Sign in with browser code" }),
+      ).toBeDefined();
+
+      fireEvent.click(accountButton);
+
+      const request = await waitFor(() => {
+        const msg = shell.messages().find((entry) => entry.type === "request");
+
+        if (msg?.type !== "request") throw new Error("waiting for request");
+
+        return msg;
+      });
+
+      expect(request.request).toEqual({ kind: "connect-sign-in", payload: {} });
+
+      act(() => {
+        new Function(
+          "window",
+          buildBridgeEventScript({
+            type: "response",
+            id: request.id,
+            response: { ok: true, result: { signedIn: true } },
+          }),
+        )(window);
+      });
+
+      expect(
+        await screen.findByRole("button", {
+          name: "Update available · Download the update and restart Omnyo",
+        }),
+      ).toBeDefined();
     } finally {
       removeNativeShellForTest();
     }
@@ -2283,7 +2393,7 @@ describe("UpdatesSettingsSection", () => {
     expect(installUpdate).toHaveBeenLastCalledWith({ force: true });
   });
 
-  it("prompts for Force update when Provider CLI reports active chats", async () => {
+  it("passes hostName to startInstall and delegates provider CLI force confirmation globally", async () => {
     const codexIssue = makeUpdateIssue({ provider: "codex" });
     setMachines([
       machineRow("host_1", "workstation", { issues: [codexIssue] }),
@@ -2292,26 +2402,21 @@ describe("UpdatesSettingsSection", () => {
       ...createInstallRunner(),
       pendingForceConfirmation: {
         hostId: "host_1",
+        hostName: "workstation",
         issue: codexIssue,
         runningThreadCount: 2,
       },
     });
     renderSection();
 
-    const dialog = await screen.findByRole("dialog");
-    expect(
-      within(dialog).getByText("Pause chats to update Codex?"),
-    ).toBeDefined();
-    expect(
-      within(dialog).getByText(/2 chats are running on workstation/),
-    ).toBeDefined();
-    fireEvent.click(
-      within(dialog).getByRole("button", { name: "Force update" }),
-    );
+    expect(screen.queryByRole("dialog")).toBeNull();
+    fireEvent.click(btn("workstation"));
+    fireEvent.click(btn("Update workstation"));
     expect(startInstallMock).toHaveBeenCalledWith({
       hostId: "host_1",
+      hostName: "workstation",
       issue: codexIssue,
-      confirmInterruptingThreads: true,
+      confirmInterruptingThreads: false,
     });
   });
 
@@ -2363,6 +2468,64 @@ describe("UpdatesSettingsSection", () => {
           "Worker activity prevents a runtime update: previews 1. Use Force update to restart immediately.",
         ),
       ).toBeDefined(),
+    );
+  });
+
+  it("wraps waiting update actions on a separate layout element inside the row container", async () => {
+    mockAppUpdate({
+      support: { kind: "supported", mode: "public" },
+      available: {
+        channel: "public",
+        commit: null,
+        commitCount: null,
+        subjects: [],
+        version: "0.46.20",
+      },
+      activity: {
+        code: null,
+        output: [],
+        phase: "preparing",
+        startedAt: "2026-11-28T03:13:50.140Z",
+        step: "Waiting for idle",
+        targetVersion: "0.46.20",
+      },
+      installsWhenIdle: true,
+      runningThreadCount: 1,
+      newTurnsPausedForUpdate: false,
+    });
+    renderSection();
+
+    await screen.findByText("Waiting for 1 running chat");
+
+    const omnyoCard = q('[data-updates-domain="omnyo"]');
+
+    if (omnyoCard === null) throw new Error("expected the Omnyo card");
+
+    const rowContainer = omnyoCard.querySelector(
+      '[class*="@container/update-row"]',
+    );
+
+    expect(rowContainer).not.toBeNull();
+    expect(rowContainer?.className).not.toContain("grid");
+
+    const layoutRow = rowContainer?.firstElementChild;
+
+    expect(layoutRow?.className).toContain("flex-wrap");
+    expect(layoutRow?.className).toContain(
+      "@min-[34rem]/update-row:grid-cols-[minmax(0,1fr)_auto]",
+    );
+
+    const forceButton = within(omnyoCard).getByRole("button", {
+      name: /Pause chats, update Server now and resume them/,
+    });
+
+    const actionsWrapper = forceButton.parentElement?.parentElement;
+
+    expect(actionsWrapper?.className).toContain("flex-wrap");
+    expect(actionsWrapper?.className).toContain("min-h-5");
+    expect(actionsWrapper?.className).toContain("@min-[34rem]/update-row:h-5");
+    expect(actionsWrapper?.className).toContain(
+      "@min-[34rem]/update-row:flex-nowrap",
     );
   });
 });
