@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 
-const DOT_KINDS = ["need", "blk", "run", "que", "done", "idle", "ext"];
+const DOT_KINDS = ["need", "failed", "blk", "run", "stop", "que", "done", "idle", "ext"];
 
 export async function assertNotificationMarkers(page, list) {
   const snapshot = () =>
@@ -28,7 +28,7 @@ export async function assertNotificationMarkers(page, list) {
         )
         .map((row) => {
           const link = row.querySelector(".ct-row-link");
-          const dot = link.firstElementChild;
+          const dot = link.querySelector(":scope > .ct-dot");
           const style = getComputedStyle(row);
           const titleStyle = getComputedStyle(row.querySelector(".ct-row-title"));
           const unread = row.dataset.unread === "true";
@@ -39,6 +39,7 @@ export async function assertNotificationMarkers(page, list) {
           return {
             id: link.dataset.sidebarThreadId,
             state: row.dataset.state,
+            scoped: row.closest("[data-chat-scope]") !== null,
             opacity: style.opacity,
             active: row.dataset.active === "true",
             asking: row.dataset.asking === "true",
@@ -48,7 +49,7 @@ export async function assertNotificationMarkers(page, list) {
             height: row.getBoundingClientRect().height,
             meta: row.querySelector(".ct-row-meta, .ct-row-meta-text") !== null,
             dot:
-              dot !== null && dot.classList.contains("ct-dot")
+              dot !== null
                 ? {
                     kind: dot.dataset.dot ?? null,
                     role: dot.getAttribute("role"),
@@ -66,17 +67,26 @@ export async function assertNotificationMarkers(page, list) {
 
   const assertRows = (rows) => {
     for (const row of rows) {
-      assert.equal(row.opacity, "1", `${row.id}: rows stay opaque, so the running dot stays crisp`);
-      assert.ok(row.dot !== null, `${row.id}: the row link leads with a state dot`);
-      assert.ok(DOT_KINDS.includes(row.dot.kind), `${row.id}: the dot names a known state`);
-      assert.ok(
-        row.state === "shelf" ||
-          row.dot.kind === row.state ||
-          (row.state === "que" && row.dot.kind === "run"),
-        `${row.id}: the dot shows the row state`,
+      assert.equal(
+        row.opacity,
+        row.dot?.kind === "run" ? "0.6" : "1",
+        `${row.id}: only working chats are dimmed`,
       );
-      assert.equal(row.dot.role, "img", `${row.id}: the dot is an image`);
-      assert.ok((row.dot.label ?? "").length > 0, `${row.id}: the dot has a label`);
+
+      if (!row.scoped || row.state === "run" || row.dot !== null) {
+        assert.ok(row.dot !== null, `${row.id}: the row link includes a state dot`);
+        assert.ok(DOT_KINDS.includes(row.dot.kind), `${row.id}: the dot names a known state`);
+        assert.ok(
+          row.state === "shelf" ||
+            row.dot.kind === row.state ||
+            (row.state === "run" && row.dot.kind === "stop") ||
+            (row.state === "que" && row.dot.kind === "run"),
+          `${row.id}: the dot shows the row state`,
+        );
+        assert.equal(row.dot.role, "img", `${row.id}: the dot is an image`);
+        assert.ok((row.dot.label ?? "").length > 0, `${row.id}: the dot has a label`);
+      }
+
       assert.equal(row.meta, false, `${row.id}: the row has no description line`);
       assert.ok(row.height <= 34, `${row.id}: one line per chat`);
       assert.equal(row.unread, row.linkUnread, `${row.id}: row and link agree on unread`);
@@ -106,8 +116,8 @@ export async function assertNotificationMarkers(page, list) {
           assert.equal(row.title, row.foreground, `${row.id}: an unread title uses the foreground`);
       }
 
-      if (row.state === "run" && !row.active)
-        assert.notEqual(row.title, row.foreground, `${row.id}: a running title is muted`);
+      if (row.state === "run")
+        assert.equal(row.title, row.foreground, `${row.id}: the row dims the title once`);
     }
   };
 

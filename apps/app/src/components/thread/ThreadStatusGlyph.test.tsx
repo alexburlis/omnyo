@@ -30,7 +30,7 @@ describe("ThreadStatusGlyph", () => {
       expect(glyph.getAttribute("data-icon")).toBe(icon);
 
       if (icon === null) {
-        expect(glyph.querySelector(".omnyo-working-orb-ring")).not.toBeNull();
+        expect(glyph.querySelector(".omnyo-spinner")).not.toBeNull();
         expect(glyph.classList.contains("size-4")).toBe(true);
       }
     },
@@ -71,7 +71,7 @@ describe("ThreadStatusGlyph", () => {
       tone === "running" ? null : "AiContentGenerator01",
     );
     expect(Array.from(status.classList)).toContain(className);
-    expect(status.querySelector(".omnyo-working-orb") !== null).toBe(
+    expect(status.querySelector(".omnyo-spinner") !== null).toBe(
       tone === "running",
     );
     expect(screen.queryByLabelText("Thread has unsubmitted draft")).toBeNull();
@@ -94,7 +94,7 @@ describe("ThreadStatusGlyph", () => {
       const glyph = screen.getByRole("img", { name: label });
       expect(glyph.textContent).toBe(String(count));
       expect(glyph.classList.contains("text-timeline-accent")).toBe(true);
-      expect(glyph.querySelector(".animate-spin")).not.toBeNull();
+      expect(glyph.querySelector(".omnyo-spinner")).not.toBeNull();
       expect(screen.queryByLabelText("Working")).toBeNull();
     },
   );

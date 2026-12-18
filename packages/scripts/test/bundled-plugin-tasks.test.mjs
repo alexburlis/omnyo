@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { BUNDLED_PLUGINS } from "../../../apps/server/src/services/plugins/builtin-registry.ts";
@@ -108,6 +108,52 @@ describe("bundled plugin task graph", () => {
     for (const [taskKey, task] of Object.entries(turbo.tasks)) {
       if (taskKey.endsWith("#test")) {
         expect(task.outputs, taskKey).toContain(".vitest-report/**");
+      }
+    }
+  });
+
+  it("declares @omnyo/plugin-sdk#build:types before typechecks that omit source conditions", () => {
+    const webTypecheck = turbo.tasks["@omnyo/web#typecheck"];
+    expect(webTypecheck).toBeDefined();
+    expect(webTypecheck.dependsOn).toContain("@omnyo/plugin-sdk#build:types");
+    expect(webTypecheck.dependsOn).toContain("topo");
+    expect(webTypecheck.inputs).toContain(
+      "$TURBO_ROOT$/standalone-plugins/skill-discovery/marketplace-contract.ts",
+    );
+
+    for (const group of ["apps", "packages", "tests"]) {
+      const groupDir = resolve(root, group);
+
+      if (!existsSync(groupDir)) continue;
+
+      for (const entry of readdirSync(groupDir, { withFileTypes: true })) {
+        if (!entry.isDirectory()) continue;
+
+        const dir = resolve(groupDir, entry.name);
+        const manifestPath = resolve(dir, "package.json");
+        const tsconfigPath = resolve(dir, "tsconfig.json");
+
+        if (!existsSync(manifestPath) || !existsSync(tsconfigPath)) continue;
+
+        const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+
+        if (!manifest.scripts?.typecheck) continue;
+
+        const tsconfigText = readFileSync(tsconfigPath, "utf8");
+
+        if (
+          tsconfigText.includes("typecheck-overrides") ||
+          tsconfigText.includes('"source"')
+        ) {
+          continue;
+        }
+
+        const task = turbo.tasks[`${manifest.name}#typecheck`];
+        expect(task, `${manifest.name}#typecheck`).toBeDefined();
+        expect(task.dependsOn, `${manifest.name}#typecheck`).toContain(
+          "@omnyo/plugin-sdk#build:types",
+        );
+        expect(task.dependsOn, `${manifest.name}#typecheck`).toContain("topo");
       }
     }
   });

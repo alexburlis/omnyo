@@ -7,7 +7,6 @@ import {
   type ReactNode,
 } from "react";
 import { SidebarListHeader } from "./SidebarListHeader";
-import { WindowLeftColumnTopRow } from "@/components/layout/WindowTopRowControls";
 import { PluginSidebarFooterCards } from "@/components/plugin/PluginSidebarFooterCards";
 import { PluginSidebarEntry } from "@/components/plugin/PluginSidebarEntry";
 import { cn } from "@omnyo/shared-ui/lib/utils";
@@ -422,9 +421,11 @@ export function AppSidebar({
           <div
             onDragOver={folderDrop.onDragOver}
             onDrop={folderDrop.onDrop}
-            className="flex min-h-0 min-w-0 flex-1 flex-col group-data-[framed]/sidebar-wrapper:pt-(--omnyo-window-frame-lip)"
+            className={cn(
+              "flex min-h-0 min-w-0 flex-1 flex-col group-data-[framed]/sidebar-wrapper:pt-(--omnyo-window-frame-lip)",
+              !isCompactViewport && "omnyo-lit-sidebar",
+            )}
           >
-            <WindowLeftColumnTopRow />
             {isCompactViewport ? null : appStrip}
             <div className="flex min-h-0 flex-1">
               <div

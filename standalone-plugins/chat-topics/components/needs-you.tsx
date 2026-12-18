@@ -1,3 +1,6 @@
+import type { ReactNode } from "react";
+import { experimental_ProjectIcon as ProjectIcon } from "@omnyo/plugin-sdk/app";
+import { RowAge } from "./row-rail.tsx";
 import { Button } from "@omnyo/shared-ui/button";
 import { Icon, type BuiltinIconName } from "@omnyo/shared-ui/icon";
 import { windowedNav } from "../lib/needs-you.ts";
@@ -66,13 +69,9 @@ interface NeedsYouFootProps {
 }
 
 export function NeedsYouFoot({ toggle, hidden, failed, onToggle, onRetryAll }: NeedsYouFootProps) {
-  const encoded = windowedNav(hidden);
-
   return (
     <>
-      {encoded === undefined ? null : (
-        <div aria-hidden="true" data-sidebar-windowed-nav={encoded} />
-      )}
+      <HiddenChats threads={hidden} />
       {toggle === null && failed < 2 ? null : (
         <div className="ct-need-foot">
           {toggle === null ? null : (
@@ -103,5 +102,66 @@ export function NeedsYouFoot({ toggle, hidden, failed, onToggle, onRetryAll }: N
         </div>
       )}
     </>
+  );
+}
+
+function HiddenChats({ threads }: { threads: readonly HiddenThread[] }) {
+  const encoded = windowedNav(threads);
+
+  return encoded === undefined ? null : (
+    <div aria-hidden="true" data-sidebar-windowed-nav={encoded} />
+  );
+}
+
+interface NeedsYouStackProps {
+  threads: readonly HiddenThread[];
+  index: number;
+  projectName: string | undefined;
+  failed: boolean;
+  at: number;
+  action: ReactNode;
+  children: ReactNode;
+  onOpen: () => void;
+  onNext: () => void;
+}
+
+export function NeedsYouStack({
+  threads,
+  index,
+  projectName,
+  failed,
+  at,
+  action,
+  children,
+  onOpen,
+  onNext,
+}: NeedsYouStackProps) {
+  const thread = threads[index];
+
+  return (
+    <div className="ct-stack" data-behind={Math.min(threads.length - 1, 2)}>
+      <HiddenChats threads={threads.slice(0, index)} />
+      <div className="ct-stack-card" data-failed={failed ? "" : undefined}>
+        <button type="button" className="ct-stack-head" onClick={onOpen} tabIndex={-1}>
+          <ProjectIcon className="ct-stack-icon" projectId={thread.projectId} />
+          <span className="ct-stack-project">{projectName}</span>
+          {failed ? (
+            <span className="ct-stack-failed">Failed</span>
+          ) : (
+            <RowAge at={at} verb="Last activity" />
+          )}
+        </button>
+        {children}
+        <div className="ct-stack-actions">
+          {action}
+          {threads.length > 1 ? (
+            <Button type="button" variant="soft" size="xs" data-deck-next="" onClick={onNext}>
+              Next <Icon name="ChevronRight" aria-hidden />
+            </Button>
+          ) : null}
+        </div>
+      </div>
+      <HiddenChats threads={threads.slice(index + 1)} />
+    </div>
   );
 }

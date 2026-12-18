@@ -50,6 +50,24 @@ const attemptPayloadSchema = z
   })
   .passthrough();
 
+// Git can take minutes to unlink a full dependency tree. Allow time for both
+// inspections and removal, while keeping lease cancellation live throughout.
+const cleanupTimeoutMs = 300_000;
+
+// Status, binding, archive, pin and shelf changes can acquire a lease. Treat
+// unrecognized notifications as potential lease changes, too.
+const nonLeaseThreadChanges = new Set([
+  "events-appended",
+  "history-rewritten",
+  "history-compacted",
+  "interactions-changed",
+  "title-changed",
+  "work-changed",
+  "read-state-changed",
+  "tabs-changed",
+  "terminals-changed",
+]);
+
 const cleanupRowSchema = z.object({
   id: z.string(),
   project_id: z.string(),
@@ -1205,7 +1223,7 @@ export class SentryAutoSolve {
       }
     }
 
-    return [...paths];
+    return paths;
   }
 
   private recordTeardown(id: string, teardown: z.infer<typeof teardownSchema>) {
@@ -1266,28 +1284,56 @@ export class SentryAutoSolve {
         target = { hostId: route.hostId, sourcePath: route.repositoryPath };
       }
 
+      const { hostId } = target;
       const controller = new AbortController();
-      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(20_000)]);
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(cleanupTimeoutMs)]);
+      let protectedPaths: ReadonlySet<string> | undefined;
 
       const stopCleanup = () =>
         controller.abort(new Error("Workspace leases changed during cleanup"));
 
       const unsubscribe = this.api.sdk.subscribe({
         event: "environment:changed",
-        callback: stopCleanup,
+        callback: ({ changes }) => {
+          // Environment notifications have no path. Only ignore changes that
+          // cannot bind a new workspace or change its identity.
+          if (
+            !changes.length ||
+            changes.some(
+              (kind) => kind !== "work-status-changed" && kind !== "thread-storage-changed",
+            )
+          )
+            stopCleanup();
+        },
       });
 
-      const unsubscribeThreads = this.api.sdk.subscribe({
-        event: "thread:changed",
-        callback: stopCleanup,
-      });
+      let unsubscribeThreads: (() => void) | undefined;
 
       try {
-        const protectedPaths = await this.workspaceLeasePaths(
-          target.hostId,
-          payload.branch,
-          signal,
-        );
+        unsubscribeThreads = this.api.sdk.subscribe({
+          event: "thread:changed",
+          callback: ({ changes, metadata }) => {
+            if (changes.length && changes.every((kind) => nonLeaseThreadChanges.has(kind))) return;
+
+            // The host checks these exact paths, including aliases and descendants.
+            // A new or unknown binding must invalidate the in-flight check.
+            const entry = metadata?.listEntry;
+
+            if (entry?.environmentHostId && entry.environmentHostId !== hostId) return;
+
+            if (
+              entry?.environmentHostId === hostId &&
+              entry.environmentBranchName !== payload.branch &&
+              entry.environmentPath &&
+              protectedPaths?.has(entry.environmentPath)
+            )
+              return;
+            stopCleanup();
+          },
+        });
+
+        protectedPaths = await this.workspaceLeasePaths(hostId, payload.branch, signal);
+        signal.throwIfAborted();
 
         const removed = await this.runner.host.call(
           "autoSolveCleanupWorktree",
@@ -1297,9 +1343,9 @@ export class SentryAutoSolve {
             branch: payload.branch,
             baseSha: payload.baseSha,
             runId: row.id,
-            protectedPaths,
+            protectedPaths: [...protectedPaths],
           },
-          { hostId: target.hostId, timeoutMs: 20_000, signal },
+          { hostId, timeoutMs: cleanupTimeoutMs, signal },
         );
 
         if (!removed.preservedSha) throw new Error("The host did not verify branch preservation");
@@ -1308,7 +1354,7 @@ export class SentryAutoSolve {
 
         return null;
       } finally {
-        unsubscribeThreads();
+        unsubscribeThreads?.();
         unsubscribe();
       }
     } catch (error) {

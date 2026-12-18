@@ -47,7 +47,7 @@ import { useSidebarNavigation } from "./SidebarNavigationModel";
 import type { SidebarNavigationItem } from "./sidebarNavigationItems";
 import { sidebarSpaceForPath, type SidebarSpace } from "./sidebarScope";
 
-function spaceIconName(id: SidebarSpace) {
+export function spaceIconName(id: SidebarSpace) {
   switch (id) {
     case "agents":
       return "Sparkles";
@@ -177,7 +177,12 @@ export function RailSpaceTile({
         <span role="none">
           <NavStripItem
             icon={<Icon name={spaceIconName(id)} aria-hidden="true" />}
-            label={label}
+            label={isCompactViewport ? label : ""}
+            className={
+              isCompactViewport
+                ? undefined
+                : "size-8.5 min-w-6 shrink gap-0 px-0 pointer-coarse:size-8.5 [&>[data-slot=nav-badge]]:absolute [&>[data-slot=nav-badge]]:top-px [&>[data-slot=nav-badge]]:-right-px"
+            }
             aria-label={accessibleName}
             selected={isShowing}
             openElsewhere={openInPaneNumbers.length > 0}

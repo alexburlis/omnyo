@@ -1,7 +1,17 @@
 import { execFileSync, spawn } from "node:child_process";
-import { access, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import {
+  access,
+  lstat,
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { createFakePluginHost } from "@omnyo/plugin-sdk/testing";
 import { experimental_createHostEntryHarness } from "@omnyo/plugin-sdk/testing/host";
@@ -22,7 +32,7 @@ function git(cwd: string, ...args: string[]) {
   return execFileSync("git", args, { cwd, encoding: "utf8", stdio: "pipe" }).trim();
 }
 
-async function fixture() {
+async function fixture(ignored = "ignored.txt\n", tracked: string[] = []) {
   const root = await mkdtemp(join(tmpdir(), "sentry-teardown-test-"));
   cleanup.push(() => rm(root, { recursive: true, force: true }));
   const source = join(root, "source");
@@ -33,8 +43,15 @@ async function fixture() {
   git(source, "config", "user.name", "Sentry Test");
   git(source, "config", "user.email", "test@example.invalid");
   await writeFile(join(source, "source.txt"), "base\n");
-  await writeFile(join(source, ".gitignore"), "ignored.txt\n");
-  git(source, "add", "source.txt", ".gitignore");
+  await writeFile(join(source, ".gitignore"), ignored);
+
+  for (const file of tracked) {
+    const path = join(source, file);
+    await mkdir(dirname(path), { recursive: true });
+    await writeFile(path, "export {};\n");
+  }
+
+  git(source, "add", "source.txt", ".gitignore", ...tracked);
   git(source, "commit", "-m", "baseline");
   const baseSha = git(source, "rev-parse", "HEAD");
   const branch = "sentry/teardown-fixture";
@@ -116,6 +133,43 @@ async function fixture() {
     persisted,
     host,
   };
+}
+
+async function generatedOutputsFixture() {
+  const f = await fixture(
+    [
+      "/apps/server/src/generated/",
+      "/packages/plugin-build/src/generated/",
+      "/packages/templates/src/generated/",
+      "/packages/other/src/generated/",
+      "/.tmp/",
+    ].join("\n") + "\n",
+    // Tracked siblings keep Git from collapsing the entire apps/ and packages/ trees.
+    [
+      "apps/server/src/index.ts",
+      "packages/plugin-build/src/index.ts",
+      "packages/templates/src/index.ts",
+    ],
+  );
+
+  const files = [
+    "apps/server/src/generated/omnyo-official-marketplace/marketplace.json",
+    "packages/plugin-build/src/generated/plugin-theme.generated.ts",
+    "packages/plugin-build/src/generated/runtime-export-manifest.generated.ts",
+    "packages/templates/src/generated/plugin-starter-files.generated.ts",
+    "packages/templates/src/generated/templates.generated.ts",
+  ];
+
+  for (const file of files) {
+    const path = join(f.path, file);
+    await mkdir(dirname(path), { recursive: true });
+    await writeFile(path, file.endsWith(".json") ? "{}\n" : "export {};\n");
+  }
+
+  const retire = () =>
+    new GitHost().autoSolveCleanupWorktree(f.source, f.path, f.branch, f.baseSha);
+
+  return { ...f, retire };
 }
 
 describe("owned worktree teardown preserves source independently of verification", () => {
@@ -295,6 +349,70 @@ describe("owned worktree teardown preserves source independently of verification
     expect(git(f.source, "rev-parse", "refs/heads/" + f.branch)).toBe(updatedHead);
   });
 
+  it("retires a checkout with the Omnyo generated outputs and preserves its branch", async () => {
+    const f = await generatedOutputsFixture();
+    expect(
+      git(f.path, "status", "--porcelain", "--untracked-files=normal", "--ignored=traditional"),
+    ).toBe(
+      [
+        "!! apps/server/src/generated/",
+        "!! packages/plugin-build/src/generated/",
+        "!! packages/templates/src/generated/",
+      ].join("\n"),
+    );
+
+    await expect(f.retire()).resolves.toEqual({ removed: true, preservedSha: f.head });
+    await expect(access(f.path)).rejects.toThrow();
+    expect(git(f.source, "rev-parse", "refs/heads/" + f.branch)).toBe(f.head);
+  });
+
+  it.each([
+    "apps/server/src/generated/omnyo-official-marketplace/keeper.json",
+    "packages/plugin-build/src/generated/.cache/keeper.ts",
+    "packages/other/src/generated/plugin-theme.generated.ts",
+    ".tmp/keeper.txt",
+  ])("holds unknown ignored output at %s alongside the Omnyo outputs", async (file) => {
+    const f = await generatedOutputsFixture();
+    const keeper = join(f.path, file);
+    await mkdir(dirname(keeper), { recursive: true });
+    await writeFile(keeper, "unpreserved keeper\n");
+
+    await expect(f.retire()).rejects.toThrow("uncommitted, untracked or ignored content");
+    expect(await readFile(keeper, "utf8")).toBe("unpreserved keeper\n");
+  });
+
+  it("holds an unknown empty directory inside a recognized generated directory", async () => {
+    const f = await generatedOutputsFixture();
+    const keeper = join(f.path, "packages/templates/src/generated/unknown-empty");
+    await mkdir(keeper);
+
+    await expect(f.retire()).rejects.toThrow("uncommitted, untracked or ignored content");
+    expect((await lstat(keeper)).isDirectory()).toBe(true);
+  });
+
+  it("holds a symlink with the name of a recognized generated file", async () => {
+    const f = await generatedOutputsFixture();
+    const output = join(f.path, "packages/templates/src/generated/templates.generated.ts");
+    await rm(output);
+    await symlink(join(f.path, "source.txt"), output);
+
+    await expect(f.retire()).rejects.toThrow("uncommitted, untracked or ignored content");
+    expect((await lstat(output)).isSymbolicLink()).toBe(true);
+  });
+
+  it("holds a symlink with the name of a recognized generated directory", async () => {
+    const f = await generatedOutputsFixture();
+    const output = join(f.path, "apps/server/src/generated/omnyo-official-marketplace");
+    const external = join(f.root, "marketplace");
+    await mkdir(external);
+    await writeFile(join(external, "marketplace.json"), "{}\n");
+    await rm(output, { recursive: true });
+    await symlink(external, output, "dir");
+
+    await expect(f.retire()).rejects.toThrow("uncommitted, untracked or ignored content");
+    expect((await lstat(output)).isSymbolicLink()).toBe(true);
+  });
+
   it("holds a checkout when regenerable ignored outputs sit alongside a non-regenerable ignored file", async () => {
     const f = await fixture();
     await writeFile(join(f.path, ".gitignore"), "node_modules/\nignored.txt\n");
@@ -312,6 +430,21 @@ describe("owned worktree teardown preserves source independently of verification
     ).rejects.toThrow("uncommitted, untracked or ignored content");
     expect(await readFile(keeper, "utf8")).toBe("private local config\n");
     expect(git(f.source, "rev-parse", "refs/heads/" + f.branch)).toBe(branchHead);
+  });
+
+  it("holds generated outputs when an environment leases a descendant or its alias", async () => {
+    const f = await generatedOutputsFixture();
+    const host = new GitHost();
+    const descendant = join(await realpath(f.path), "packages/templates/src/generated");
+    const alias = join(f.root, "workspace-alias");
+    await symlink(descendant, alias, "dir");
+
+    for (const workspace of [descendant, alias]) {
+      await expect(
+        host.autoSolveCleanupWorktree(f.source, f.path, f.branch, f.baseSha, [workspace]),
+      ).rejects.toThrow("still uses this checkout");
+      expect(git(f.path, "rev-parse", "HEAD")).toBe(f.head);
+    }
   });
 
   it("holds an absent checkout with a stale registration", async () => {

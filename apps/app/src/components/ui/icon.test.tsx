@@ -40,6 +40,27 @@ afterEach(() => {
 });
 
 describe("Icon core/extended split", () => {
+  it.each(["Loading", "Spinner"])(
+    "animates only busy %s icons",
+    async (name) => {
+      const { icon } = await freshIconModules();
+      const view = render(<icon.Icon name={name} className="size-4" />);
+      expect(view.container.querySelector("svg")).not.toBeNull();
+      view.rerender(
+        <icon.Icon
+          name={name}
+          aria-label="Working"
+          className="size-4 animate-spin"
+        />,
+      );
+      const mark = view.getByRole("img", { name: "Working" });
+      expect(mark.getAttribute("data-icon")).toBe(name);
+      expect(mark.matches(".omnyo-spinner.size-4[data-icon-root]")).toBe(true);
+      view.rerender(<icon.Icon name="ChevronRight" className="animate-spin" />);
+      expect(view.container.querySelector(".omnyo-spinner")).toBeNull();
+    },
+  );
+
   it("renders a core glyph synchronously before the extended registry loads", async () => {
     const { icon, registry } = await freshIconModules();
     expect(registry.getExtendedIcons()).toBeNull();
