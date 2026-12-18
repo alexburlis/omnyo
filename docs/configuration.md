@@ -965,6 +965,20 @@ newline and the submit button sends.
 iPadOS WebKit additionally preserves the Enter and Command+Enter shortcuts
 above for a connected Magic Keyboard.
 
+## Interface detail
+
+Choose **Minimalist** or **Detailed** during setup or in **Settings →
+Appearance → Interface**. The desktop **View** menu names the mode you can
+switch to. The choice applies to windows sharing the same browser profile
+and server origin.
+
+Minimalist starts with a compact follow-up box. Focus it for more controls
+or open a work summary to inspect the steps. A different machine and context
+usage from 75% appear even when the box is idle. Click your account for usage.
+Detailed keeps steps, times, workspace information and token counts in view
+when available. First-time setup starts with Minimalist. Existing installations
+start with Detailed. Replaying setup keeps your choice.
+
 ## Themes
 
 `omnyo theme` controls CSS-variable overrides for the app palette and typography.

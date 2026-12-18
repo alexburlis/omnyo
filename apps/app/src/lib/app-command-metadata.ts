@@ -161,6 +161,11 @@ export const APP_COMMAND_GROUPS: readonly AppCommandGroup[] = [
         "Open settings to add or manage Omnyo servers.",
       ),
       command(
+        "interfaceDetail.toggle",
+        "Toggle interface detail",
+        "Switch between Minimalist and Detailed UI on this device.",
+      ),
+      command(
         "sidebar.toggle",
         "Toggle sidebar",
         "Show or hide the app sidebar.",

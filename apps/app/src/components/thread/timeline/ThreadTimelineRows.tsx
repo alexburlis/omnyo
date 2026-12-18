@@ -42,6 +42,7 @@ import {
   groupUnattendedTurns,
   splitTurnGroupRows,
 } from "./timeline-turn-groups";
+import { useMinimalist } from "@/lib/interface-detail";
 import { collectLiveTimelineExpansionRowIds } from "./timeline-live-expansion";
 import {
   isFailedTimelineWork,
@@ -2214,6 +2215,32 @@ function renderLedgerRowGlyph(
   );
 }
 
+function needsLiveDetail(row: ThreadTimelineViewRow): boolean {
+  if (row.kind === "system") return row.systemKind === "error";
+
+  if (row.kind === "conversation") return false;
+
+  if (row.kind === "turn" && row.status === "pending") return true;
+
+  if (row.status === "error" || row.status === "interrupted") return true;
+
+  switch (row.kind) {
+    case "turn":
+    case "bundle-summary":
+    case "step-summary":
+      return row.children?.some(needsLiveDetail) ?? false;
+    case "work":
+      return (
+        row.workKind === "approval" ||
+        row.workKind === "form" ||
+        row.workKind === "question" ||
+        timelineWorkResult(row) !== null ||
+        (row.workKind === "delegation" &&
+          !!row.childRows?.some(needsLiveDetail))
+      );
+  }
+}
+
 function holdsFailedExpansion(row: ThreadTimelineViewRow): boolean {
   if (row.kind === "system" && row.systemKind === "error") {
     return true;
@@ -2617,6 +2644,7 @@ function TimelineExpandableRowView({
   const leadingIconStyle = leadingIconStyleForRow(row);
 
   const foldedTurn = isFoldedTurnRow(row) ? row : null;
+  const minimalist = useMinimalist();
   const ledgerRow = isTimelineLedgerRow(row);
 
   const isSummary =
@@ -2761,7 +2789,10 @@ function TimelineExpandableRowView({
           : undefined
       }
       autoExpanded={
-        liveAutoExpandedRowIds.has(row.id) ||
+        (minimalist
+          ? (isSummary || liveAutoExpandedRowIds.has(row.id)) &&
+            needsLiveDetail(row)
+          : liveAutoExpandedRowIds.has(row.id)) ||
         initialAutoExpandedRowIds.has(row.id) ||
         holdsFailedExpansion(row)
       }
@@ -2885,21 +2916,26 @@ function applyMiddleFoldToItems(
   items: readonly TimelineRowsListItem[],
   expandedFoldKeys: ReadonlySet<string>,
   searchExpandedRowIds: ReadonlySet<string>,
+  minimalist: boolean,
 ): TimelineRowsListItem[] {
   const result: TimelineRowsListItem[] = [];
   let run: TimelineRowListItem[] = [];
 
   const flushRun = () => {
-    if (run.length < MIDDLE_FOLD_MIN_RUN) {
+    if (run.length < (minimalist ? 2 : MIDDLE_FOLD_MIN_RUN)) {
       result.push(...run);
       run = [];
 
       return;
     }
 
-    const head = run.slice(0, MIDDLE_FOLD_HEAD_COUNT);
-    const hidden = run.slice(MIDDLE_FOLD_HEAD_COUNT, -MIDDLE_FOLD_TAIL_COUNT);
-    const tail = run.slice(-MIDDLE_FOLD_TAIL_COUNT);
+    const head = minimalist ? [] : run.slice(0, MIDDLE_FOLD_HEAD_COUNT);
+
+    const hidden = minimalist
+      ? run
+      : run.slice(MIDDLE_FOLD_HEAD_COUNT, -MIDDLE_FOLD_TAIL_COUNT);
+
+    const tail = minimalist ? [] : run.slice(-MIDDLE_FOLD_TAIL_COUNT);
     const first = run[0]!;
     const firstHidden = hidden[0]!;
     const foldKey = `middle-fold:${first.row.id}:${firstHidden.row.id}`;
@@ -2918,7 +2954,9 @@ function applyMiddleFoldToItems(
       {
         kind: "middle-fold",
         id: foldKey,
-        label: summary.label,
+        label: minimalist
+          ? summary.breakdown || `${summary.count} actions`
+          : summary.label,
         count: summary.count,
         rhythm: firstHidden.rhythm,
       },
@@ -2930,7 +2968,12 @@ function applyMiddleFoldToItems(
   for (const item of items) {
     if (
       item.kind === "row" &&
-      isMiddleFoldableLedgerRow(item.row, searchExpandedRowIds)
+      isMiddleFoldableLedgerRow(item.row, searchExpandedRowIds) &&
+      (!minimalist ||
+        ("status" in item.row &&
+          item.row.status === "completed" &&
+          item.row.kind !== "system" &&
+          !needsLiveDetail(item.row)))
     ) {
       run.push(item);
       continue;
@@ -3232,6 +3275,8 @@ function TimelineRowsList({
     scopeActive,
   );
 
+  const minimalist = useMinimalist();
+
   const [expandedFoldKeys, setExpandedFoldKeys] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
@@ -3265,8 +3310,10 @@ function TimelineRowsList({
           base,
           expandedFoldKeys,
           stableSearchExpandedRowIds,
+          minimalist,
         );
   }, [
+    minimalist,
     displayRows,
     expandedFoldKeys,
     isTopLevelList,

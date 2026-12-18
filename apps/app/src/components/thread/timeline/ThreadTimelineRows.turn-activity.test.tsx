@@ -10,6 +10,7 @@ import {
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 import { focusWithKeyboard } from "@/test/keyboard-focus";
+import { Provider } from "jotai";
 import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { TimelineRow } from "@omnyo/server-contract";
@@ -159,10 +160,46 @@ function rowWrapper(container: HTMLElement, rowId: string): HTMLElement {
 }
 
 describe("one quiet activity line per turn", () => {
+  it("keeps Minimalist results compact with commands one disclosure away", async () => {
+    localStorage.setItem("omnyo.interfaceDetail", "minimalist");
+    render(<Provider>{timeline([finishedTurn(), answer(2_000)])}</Provider>);
+    localStorage.removeItem("omnyo.interfaceDetail");
+    const summary = screen.getByRole("button", { name: /^2 files/u });
+    expect(summary.textContent).not.toContain("21m");
+    expect(summary.querySelector("time")).toBeNull();
+    fireEvent.click(summary);
+    expect(summary.getAttribute("aria-expanded")).toBe("true");
+    expect(await screen.findByText(/echo inner/u)).toBeTruthy();
+  });
+
+  it("summarizes the final test result in Minimalist when its output is available", () => {
+    localStorage.setItem("omnyo.interfaceDetail", "minimalist");
+    render(
+      <Provider>
+        {timeline([
+          finishedTurn({
+            children: [
+              commandRow({
+                id: "test",
+                command: "pnpm test",
+                status: "completed",
+                exitCode: 0,
+                output: " Tests  6 passed (6)",
+              }),
+            ],
+          }),
+          answer(2_000),
+        ])}
+      </Provider>,
+    );
+    localStorage.removeItem("omnyo.interfaceDetail");
+    expect(screen.getByRole("button", { name: /^6 passed/u })).toBeTruthy();
+  });
+
   it("folds a finished turn into one line above its answer", () => {
     renderRows([finishedTurn(), answer(2_000)]);
 
-    expect(foldLine().textContent).toBe("Worked for 21m");
+    expect(foldLine().textContent).toContain("Worked for 21m");
     expect(foldLine().textContent).not.toContain("command");
     expect(screen.getByText("ANSWER")).toBeTruthy();
     expect(foldLine().getAttribute("aria-expanded")).toBe("false");
@@ -171,10 +208,10 @@ describe("one quiet activity line per turn", () => {
   it("works without counts from an older server", () => {
     renderRows([finishedTurn({}, null), answer(2_000)]);
 
-    expect(foldLine().textContent).toBe("Worked for 21m");
+    expect(foldLine().textContent).toContain("Worked for 21m");
   });
 
-  it("keeps seconds on the row and moves loaded diff totals into its keyboard tooltip", async () => {
+  it("shows timing and loaded diff totals inline and in the keyboard tooltip", async () => {
     renderRows([
       finishedTurn({
         durationMs: 100_000,
@@ -186,7 +223,10 @@ describe("one quiet activity line per turn", () => {
       answer(2_000),
     ]);
 
-    expect(foldLine().textContent).toBe("Worked for 1m 40s");
+    expect(foldLine().textContent).toContain("Worked for 1m 40s");
+    expect(foldLine().textContent).toContain("+14");
+    expect(foldLine().textContent).toContain("-3");
+    expect(foldLine().querySelector("time")).not.toBeNull();
     expect(foldLine().className).toContain("h-7");
     expect(foldLine().className).toContain("hover:bg-transparent");
     expect(foldLine().querySelector("button")).toBeNull();
@@ -536,7 +576,7 @@ describe("one quiet activity line per turn", () => {
 });
 
 describe("one receipt per turn", () => {
-  it("moves the answer time into the folded turn tooltip", async () => {
+  it("shows one answer time on the Detailed fold and retains its tooltip", async () => {
     const { container } = renderRows([
       finishedTurn({
         createdAt: Date.now() - 2 * 3_600_000 - 1_286_000,
@@ -545,8 +585,8 @@ describe("one receipt per turn", () => {
       answer(2_000),
     ]);
 
-    expect(foldLine().textContent).toBe("Worked for 21m");
-    expect(foldLine().querySelector("time")).toBeNull();
+    expect(foldLine().textContent).toContain("Worked for 21m");
+    expect(foldLine().querySelector("time")?.textContent).toBe("2h ago");
     focusWithKeyboard(foldLine());
     expect((await screen.findByRole("tooltip")).textContent).toContain(
       "2h ago",
@@ -666,7 +706,7 @@ describe("the turn receipt swap", () => {
     expect(
       view.container.querySelector("[data-turn-receipt-digit]"),
     ).toBeNull();
-    expect(foldLine().textContent).toBe("Worked for 21m");
+    expect(foldLine().textContent).toContain("Worked for 21m");
   });
 
   it("renders history without any receipt motion", () => {

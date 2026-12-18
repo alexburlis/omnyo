@@ -57,6 +57,7 @@ interface RailToolsLauncherProps {
   onCustomize: () => void;
   buttonRef?: React.Ref<HTMLButtonElement>;
   arranging?: boolean;
+  onReveal?: () => void;
 }
 
 export function RailToolsLauncher({
@@ -71,6 +72,7 @@ export function RailToolsLauncher({
   onCustomize,
   buttonRef,
   arranging = false,
+  onReveal,
 }: RailToolsLauncherProps) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -94,6 +96,7 @@ export function RailToolsLauncher({
   };
 
   useAppCommandHandler("tools.open", () => {
+    onReveal?.();
     changeOpen(true);
 
     return true;

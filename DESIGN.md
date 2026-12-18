@@ -15,6 +15,16 @@ which is the source of truth for every token named here;
 [`design-explorations/_brand.md`](design-explorations/_brand.md) summarises
 those visual tokens for explorations.
 
+## Interface detail
+
+Minimalist keeps the active conversation, controls and decisions in view.
+Reveal routine activity on demand, expand the composer on focus and show
+a non-default machine or context pressure even when the composer is idle.
+Detailed surfaces workspace, progress and usage information where it belongs.
+Both modes keep approvals, failures, queues, Stop and manual disclosures
+available. Neither changes permissions or which work runs. Bundled plugins
+can use the document's `data-interface-detail` value to match the host.
+
 ## Motion
 
 Motion explains what happened. It shows where something came from, where it

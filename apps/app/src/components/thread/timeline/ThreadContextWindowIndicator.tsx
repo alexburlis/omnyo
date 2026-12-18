@@ -1,3 +1,4 @@
+import { useMinimalist } from "@/lib/interface-detail";
 import { useId, useState } from "react";
 import { Button } from "@omnyo/shared-ui/button";
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
@@ -16,6 +17,8 @@ import {
 } from "@omnyo/shared-ui/motion";
 import {
   calculateContextWindowUsagePercent,
+  contextUsageTone,
+  CONTEXT_WARNING_PERCENT,
   formatCompactTokenCount,
   formatUsageCost,
 } from "./thread-context-window-usage.js";
@@ -55,12 +58,7 @@ export function ThreadContextWindowCard({
   const leftPercent = Math.max(0, 100 - usedPercent);
   const visualPercent = Math.min(Math.max(usedPercent, 0), 100);
 
-  const toneClass =
-    usedPercent >= 90
-      ? "text-destructive-text"
-      : usedPercent >= 75
-        ? "text-warning-text"
-        : "text-muted-foreground";
+  const toneClass = contextUsageTone(usedPercent);
 
   const usedTokensLabel = formatCompactTokenCount(usage.usedTokens);
   const windowTokensLabel = formatCompactTokenCount(usage.modelContextWindow);
@@ -236,20 +234,18 @@ export function ThreadContextWindowIndicator({
   });
 
   const open = defaultOpen || hoverOpen;
+  const minimalist = useMinimalist();
+  const detailed = !minimalist && !isCompactViewport;
 
   const usedPercent = calculateContextWindowUsagePercent(usage);
   const visualPercent = Math.min(Math.max(usedPercent, 0), 100);
 
   const radius = 6.5;
   const circumference = 2 * Math.PI * radius;
+  const warning = usedPercent >= CONTEXT_WARNING_PERCENT;
   const dashOffset = circumference * (1 - visualPercent / 100);
 
-  const toneClass =
-    usedPercent >= 90
-      ? "text-destructive-text"
-      : usedPercent >= 75
-        ? "text-warning-text"
-        : "text-muted-foreground";
+  const toneClass = contextUsageTone(usedPercent);
 
   const titleLabel = usage.estimated ? "Estimated context" : "Context window";
 
@@ -261,12 +257,28 @@ export function ThreadContextWindowIndicator({
           variant="ghost"
           size="icon"
           {...triggerHoverProps}
-          className={COARSE_POINTER_PROMPT_ICON_ACTION_BUTTON_CLASS}
+          className={cn(
+            COARSE_POINTER_PROMPT_ICON_ACTION_BUTTON_CLASS,
+            (detailed || warning) && "w-auto min-w-7 gap-1 px-1",
+          )}
           aria-label={`Context window ${usedPercent}% used`}
         >
-          {!isCompactViewport ? (
-            <span className={cn("text-xs tabular-nums", toneClass)}>
+          {!isCompactViewport || warning ? (
+            <span
+              className={cn(
+                "text-xs tabular-nums whitespace-nowrap",
+                toneClass,
+              )}
+            >
+              {warning ? <span>Context </span> : null}
               {usedPercent}%
+              {detailed && !warning ? (
+                <span className="ml-1">
+                  {usage.estimated ? "≈" : ""}
+                  {formatCompactTokenCount(usage.usedTokens)}/
+                  {formatCompactTokenCount(usage.modelContextWindow)}
+                </span>
+              ) : null}
             </span>
           ) : (
             <svg

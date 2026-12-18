@@ -69,6 +69,7 @@ import { useTeamMe } from "@/lib/team";
 
 import { CHROME_SUBTLE_ICON_BUTTON_FOREGROUND_CLASS } from "@omnyo/shared-ui/chrome-style-tokens";
 import { COARSE_POINTER_ICON_SIZE_CLASS } from "@omnyo/shared-ui/coarse-pointer-sizing";
+import { useMinimalist } from "@/lib/interface-detail";
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { usePointerCoarse } from "@omnyo/shared-ui/hooks/use-pointer-coarse";
 import { CONTEXT_INACTIVE_TEXT_CLASS } from "@omnyo/shared-ui/context-selection";
@@ -189,7 +190,12 @@ export function ThreadDetailHeader({
     NARROW_HEADER_MAX_WIDTH,
   );
 
-  const usesResponsiveActionOverflow = isCompactViewport || isNarrowHeader;
+  const minimalist = useMinimalist();
+
+  const usesResponsiveActionOverflow =
+    isCompactViewport ||
+    isNarrowHeader ||
+    (minimalist && !hasMultipleTabs && actionsMenu !== null);
 
   const handleTitlePointerDown = (event: ReactPointerEvent) => {
     if (isEditing || !beginPaneDrag || event.button !== 0) {
@@ -544,6 +550,7 @@ export function ThreadComposerDetails({
     { key: "checkout", label: checkout?.rowLabel, value: checkout?.label },
     { key: "provider", label: "Agent", value: providerName },
     { key: "environment", label: "Environment", value: environmentName },
+    { key: "path", label: "Folder", value: environment?.path },
     { key: "created", label: "Created", value: created },
   ].filter((row) => Boolean(row.value));
 
@@ -582,7 +589,15 @@ export function ThreadComposerDetails({
             <Fragment key={row.key}>
               <dt className="px-1.5 py-1 text-muted-foreground">{row.label}</dt>
               <dd className="flex min-w-0 items-center justify-end gap-1 px-1.5 py-1 font-medium text-foreground">
-                <span className="truncate">{row.value}</span>
+                <span
+                  className={
+                    row.key === "path"
+                      ? "break-all text-right font-mono"
+                      : "truncate"
+                  }
+                >
+                  {row.value}
+                </span>
                 {row.key === "checkout" && checkout && copyValue !== null ? (
                   <button
                     type="button"

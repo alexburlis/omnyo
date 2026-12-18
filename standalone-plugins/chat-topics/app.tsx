@@ -38,7 +38,7 @@ import { toggleNeedsYouShowAll, useNeedsYouShowAll } from "./lib/feed-store.ts";
 import { cleanNeedsYouSubtitle } from "./lib/subtitle.ts";
 import { ListMotion } from "./components/list-motion.tsx";
 import { placeHint, type HintPlacement } from "./lib/hint-placement.ts";
-import { RowRail, RowTrailing, SubChatToggle } from "./components/row-rail.tsx";
+import { RowRail, RowTrailing, RunContext, SubChatToggle } from "./components/row-rail.tsx";
 import { OnYouChip } from "./components/on-you-chip.tsx";
 import { DOT_LABEL, StateDot, nodeDot, rootDot, type DotKind } from "./components/state-dot.tsx";
 import { InboxSectionSettings } from "./components/inbox-settings.tsx";
@@ -501,6 +501,7 @@ const ChatRow = memo(function ChatRow({
             {!isRenaming && summary !== null ? (
               <span className="ct-row-summary text-xs">{summary}</span>
             ) : null}
+            {!isRenaming && node.state === "run" && !asking ? <RunContext thread={thread} /> : null}
             <ThreadUsage usage={usage} threadId={thread.id} status={thread.status} />
           </span>
           {isRenaming ? null : (

@@ -1,6 +1,10 @@
 import { useSyncExternalStore } from "react";
 import type { ReactNode } from "react";
-import { experimental_Icon as Icon } from "@omnyo/plugin-sdk/app";
+import {
+  experimental_Icon as Icon,
+  experimental_useProviders,
+  type PluginSidebarThread,
+} from "@omnyo/plugin-sdk/app";
 import { age, createdLabel } from "../lib/feed.ts";
 import { replacesAge, type RowMark } from "../lib/inbox.ts";
 import { subchatAriaLabel, subchatHint } from "../lib/subchat-label.ts";
@@ -40,6 +44,24 @@ function subscribe(listener: () => void) {
 
 function useMinute() {
   return useSyncExternalStore(subscribe, () => now);
+}
+
+export function RunContext({ thread }: { thread: PluginSidebarThread }) {
+  const { providers } = experimental_useProviders();
+
+  const agent =
+    providers.find((provider) => provider.id === thread.providerId)?.displayName ??
+    thread.providerId;
+
+  const label = [agent, thread.host?.name, thread.environment?.branchName]
+    .filter(Boolean)
+    .join(" · ");
+
+  return (
+    <span className="ct-run-context text-2xs" title={label}>
+      {label}
+    </span>
+  );
 }
 
 export function RowAge({ at, verb }: { at: number; verb: string }) {

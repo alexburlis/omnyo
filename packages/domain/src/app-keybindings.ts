@@ -99,6 +99,7 @@ export const APP_COMMAND_IDS = [
   "settings.open",
   "settings.openServers",
   "sidebar.toggle",
+  "interfaceDetail.toggle",
   "panel.previousTab",
   "panel.nextTab",
   "panel.previousNewTabItem",

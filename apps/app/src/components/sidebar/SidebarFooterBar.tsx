@@ -1,3 +1,4 @@
+import { useMinimalist } from "@/lib/interface-detail";
 import { useNavigate } from "react-router-dom";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { NavAction } from "@omnyo/shared-ui/nav-strip";
@@ -21,6 +22,7 @@ export function SidebarFooterBar({
   settingsToggleRoutePath: string;
 }) {
   const isChatOnlyMember = useIsChatOnlyMember();
+  const minimalist = useMinimalist();
 
   return (
     <div
@@ -33,14 +35,16 @@ export function SidebarFooterBar({
         hasUpdatesButton={!isChatOnlyMember}
       />
       <FooterStatusLine fadePx={12}>
-        {isChatOnlyMember ? null : (
+        {isChatOnlyMember || minimalist ? null : (
           <PluginSidebarFooterCards placement="usage" />
         )}
       </FooterStatusLine>
       {isChatOnlyMember ? null : (
         <>
-          <PluginSidebarFooterCards placement="feedback" />
-          <UpdatesAndMachinesButtons />
+          {minimalist ? null : (
+            <PluginSidebarFooterCards placement="feedback" />
+          )}
+          <UpdatesAndMachinesButtons minimalist={minimalist} />
         </>
       )}
       <SettingsButton
@@ -88,7 +92,7 @@ function SettingsButton({
 }
 
 /** Updates show only when one is waiting; Machines gets a dot when one needs attention. */
-function UpdatesAndMachinesButtons() {
+function UpdatesAndMachinesButtons({ minimalist }: { minimalist: boolean }) {
   const navigate = useNavigate();
 
   const {
@@ -112,19 +116,21 @@ function UpdatesAndMachinesButtons() {
           onClick={() => void navigate(getSettingsRoutePath("updates"))}
         />
       )}
-      <NavAction
-        icon={<Icon name="Laptop" aria-hidden="true" />}
-        tooltipSide="top"
-        label={machineAttention.label ?? "Machines"}
-        badge={hasAttention ? { tone: "neutral" } : undefined}
-        data-testid="rail-machines-button"
-        onClick={() => {
-          machineAttention.acknowledge();
-          void navigate(
-            machineAttention.targetPath ?? getSettingsRoutePath("machines"),
-          );
-        }}
-      />
+      {!minimalist || hasAttention ? (
+        <NavAction
+          icon={<Icon name="Laptop" aria-hidden="true" />}
+          tooltipSide="top"
+          label={machineAttention.label ?? "Machines"}
+          badge={hasAttention ? { tone: "neutral" } : undefined}
+          data-testid="rail-machines-button"
+          onClick={() => {
+            machineAttention.acknowledge();
+            void navigate(
+              machineAttention.targetPath ?? getSettingsRoutePath("machines"),
+            );
+          }}
+        />
+      ) : null}
     </>
   );
 }

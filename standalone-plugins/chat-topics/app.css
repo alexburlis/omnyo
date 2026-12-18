@@ -128,6 +128,28 @@
   font-weight: 550;
   letter-spacing: 0.035em;
 }
+.ct-run-context {
+  display: none;
+  overflow: hidden;
+  color: var(--muted-foreground);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+[data-interface-detail="detailed"] .ct-run-context {
+  display: block;
+}
+[data-interface-detail="minimalist"]
+  :is(.ct-row, .ctf-row, .ctf-kid-row):is([data-state="idle"], [data-state="done"]):not(
+    [data-needs-you]
+  )
+  .ct-age-slot,
+[data-interface-detail="minimalist"]
+  .ctf-row[data-state="run"]:not([data-needs-you])
+  > .ctf-row-surface
+  > .ctf-row-detail[data-run-step]:not([data-wait-condition]):not(:has(button, a)) {
+  display: none;
+}
+.ctf-row-surface > .ct-run-context,
 .ctf-row-surface > .ct-thread-usage {
   margin-top: -3px;
   padding: 0 10px 6px 36px;

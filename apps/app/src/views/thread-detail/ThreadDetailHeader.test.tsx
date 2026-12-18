@@ -211,7 +211,11 @@ describe("ThreadDetailHeader", () => {
       );
       queryHarness.queryClient.setQueryData(
         environmentQueryKey("env_meta"),
-        makeEnvironment({ id: "env_meta", hostId: "host_meta" }),
+        makeEnvironment({
+          id: "env_meta",
+          hostId: "host_meta",
+          path: "/workspace/omnyo",
+        }),
       );
       queryHarness.queryClient.setQueryData(hostsQueryKey(), [
         makeHost({ id: "host_meta", name: "Mac Studio" }),
@@ -266,7 +270,8 @@ describe("ThreadDetailHeader", () => {
         ["Environment", "Worktree"],
       ]);
       expect(rows.at(-1)?.[0]).toBe("Created");
-      expect(rows).toHaveLength(4);
+      expect(rows[3]).toEqual(["Folder", "/workspace/omnyo"]);
+      expect(rows).toHaveLength(5);
     });
 
     it("names the machine in the bar when there is no checkout", () => {
@@ -279,6 +284,7 @@ describe("ThreadDetailHeader", () => {
       expect(openDetails().map(([label]) => label)).toEqual([
         "Agent",
         "Environment",
+        "Folder",
         "Created",
       ]);
     });
