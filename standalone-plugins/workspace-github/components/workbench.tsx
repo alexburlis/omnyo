@@ -1078,7 +1078,11 @@ function WorkRow({
               aria-label={`${agentLabel} ${item.repo}#${item.number} with agent`}
               onClick={() => spawn(item.kind, item.repo, item.number)}
             >
-              <Icon name={busy ? "Spinner" : "Sparkles"} aria-hidden="true" className="size-3.5" />
+              <Icon
+                name={busy ? "Spinner" : "Sparkles"}
+                aria-hidden="true"
+                className={cn("size-3.5", busy && "animate-spin")}
+              />
             </Button>
           ) : null}
           {triage.group === "ready" ? (

@@ -1528,7 +1528,7 @@ export function SlackImportView({
           <div className="space-y-3 rounded-xl border border-border bg-card p-5">
             <div className="flex items-center justify-between gap-3">
               <div className="flex items-center gap-2">
-                <Icon name="Spinner" className="size-4 text-primary" />
+                <Icon name="Spinner" className="size-4 animate-spin text-primary" />
                 <span className="text-sm font-semibold text-foreground">
                   {liveProgress?.phase ?? "Importing workspace…"}
                 </span>

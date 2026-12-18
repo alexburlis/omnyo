@@ -1,4 +1,4 @@
-import { OmnyoHttpError, createBrowserOmnyoSdk } from "@omnyo/sdk/browser";
+import { OmnyoHttpError, createMobileBrowserSdk } from "@omnyo/sdk/mobile";
 import { z } from "zod";
 import {
   pushSubscriptionsAddOutputSchema,
@@ -103,14 +103,14 @@ export interface PushSubscriptionsApi {
 export function createPushSubscriptionsApi(
   fetchImpl: typeof fetch,
 ): PushSubscriptionsApi {
-  const clients = new Map<string, ReturnType<typeof createBrowserOmnyoSdk>>();
+  const clients = new Map<string, ReturnType<typeof createMobileBrowserSdk>>();
 
   function sdkFor(serverUrl: string) {
     const key = serverUrl.replace(/\/+$/u, "");
     let sdk = clients.get(key);
 
     if (!sdk) {
-      sdk = createBrowserOmnyoSdk({ baseUrl: key, fetch: fetchImpl });
+      sdk = createMobileBrowserSdk({ baseUrl: key, fetch: fetchImpl });
       clients.set(key, sdk);
     }
 

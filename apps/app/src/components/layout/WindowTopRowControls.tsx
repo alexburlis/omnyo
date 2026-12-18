@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { useInRouterContext } from "react-router-dom";
 import { Button } from "@omnyo/shared-ui/button";
 import { Icon } from "@omnyo/shared-ui/icon";
@@ -150,7 +150,7 @@ export function WindowTopRowControls({
   );
 }
 
-export function WindowLeftColumnTopRow() {
+export function WindowLeftColumnTopRow({ title }: { title?: ReactNode }) {
   const isSidebarShowing = useOptionalIsSidebarShowing() ?? false;
   const isCompactViewport = useIsCompactViewport();
   const [desktopInfo] = useState(getOmnyoDesktopInfo);
@@ -162,12 +162,17 @@ export function WindowLeftColumnTopRow() {
     <div
       data-testid="window-left-top-row"
       className={cn(
-        "flex shrink-0 items-center justify-end pr-2.5",
+        "flex shrink-0 items-center justify-end pr-2.5 pl-[84px]",
         usesDesktopChrome
-          ? cn(CHROME_ROW_HEIGHT_CLASS, MACOS_WINDOW_DRAG_CLASS, "pl-[84px]")
-          : "h-10 pl-2.5",
+          ? cn(CHROME_ROW_HEIGHT_CLASS, MACOS_WINDOW_DRAG_CLASS)
+          : "h-10",
       )}
     >
+      {isSidebarShowing && title ? (
+        <div className="flex min-w-0 flex-1 justify-center text-sm font-semibold text-foreground">
+          {title}
+        </div>
+      ) : null}
       {isSidebarShowing ? <WindowTopRowControls placement="sidebar" /> : null}
     </div>
   );

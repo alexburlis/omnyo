@@ -170,12 +170,6 @@ export function RowAgeSlot({ at, verb }: { at: number; verb: string }) {
 
 function RowMarkGlyph({ mark }: { mark: RowMark | DotKind }) {
   switch (mark) {
-    case "run":
-      return (
-        <svg className="ctf-row-mark-spin" viewBox="0 0 10 10" aria-hidden>
-          <path d="M5 1.2A3.8 3.8 0 1 1 1.2 5" />
-        </svg>
-      );
     case "need":
       return <StatusDot tone="warning" />;
     case "failed":
@@ -189,6 +183,8 @@ function RowMarkGlyph({ mark }: { mark: RowMark | DotKind }) {
 }
 
 export function RowTrailing({ mark, at }: { mark: RowMark | DotKind | null; at: number }) {
+  if (mark === "run") return null;
+
   if (!replacesAge(mark)) return <RowAgeSlot at={at} verb="Last activity" />;
 
   return (

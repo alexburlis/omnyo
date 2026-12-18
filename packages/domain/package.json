@@ -134,6 +134,36 @@
       "source": "./src/core-ui/index.ts",
       "types": "./src/core-ui/index.ts",
       "default": "./src/core-ui/index.ts"
+    },
+    "./app-theme": {
+      "source": "./src/app-theme.ts",
+      "types": "./src/app-theme.ts",
+      "default": "./src/app-theme.ts"
+    },
+    "./debounced-callback-scheduler": {
+      "source": "./src/debounced-callback-scheduler.ts",
+      "types": "./src/debounced-callback-scheduler.ts",
+      "default": "./src/debounced-callback-scheduler.ts"
+    },
+    "./realtime-target-retention": {
+      "source": "./src/realtime-target-retention.ts",
+      "types": "./src/realtime-target-retention.ts",
+      "default": "./src/realtime-target-retention.ts"
+    },
+    "./change-kinds": {
+      "source": "./src/change-kinds.ts",
+      "types": "./src/change-kinds.ts",
+      "default": "./src/change-kinds.ts"
+    },
+    "./json-value": {
+      "source": "./src/json-value.ts",
+      "types": "./src/json-value.ts",
+      "default": "./src/json-value.ts"
+    },
+    "./unknown-helpers": {
+      "source": "./src/core-ui/unknown-helpers.ts",
+      "types": "./src/core-ui/unknown-helpers.ts",
+      "default": "./src/core-ui/unknown-helpers.ts"
     }
   },
   "types": "./src/index.ts",

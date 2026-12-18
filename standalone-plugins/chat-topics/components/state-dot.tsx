@@ -1,3 +1,5 @@
+import type { PluginSidebarThread } from "@omnyo/plugin-sdk/app";
+import { ChatSpinner } from "./chat-spinner.tsx";
 import { StatusDot, type StatusTone } from "@omnyo/shared-ui/status-dot";
 import { familyStopping, rootAttention, type ChatNode, type ChatState } from "../lib/grouping.ts";
 
@@ -45,9 +47,10 @@ interface StateDotProps {
   kind: DotKind;
   label: string | null;
   agents?: number;
+  thread?: PluginSidebarThread;
 }
 
-export function StateDot({ kind, label, agents = 0 }: StateDotProps) {
+export function StateDot({ kind, label, agents = 0, thread }: StateDotProps) {
   const counted = kind === "run" && agents > 0;
   const shared = SHARED_MARK[kind];
 
@@ -66,7 +69,9 @@ export function StateDot({ kind, label, agents = 0 }: StateDotProps) {
       aria-label={named ?? undefined}
       title={named ?? undefined}
     >
-      {shared === undefined ? (
+      {kind === "run" ? (
+        <ChatSpinner thread={thread} />
+      ) : shared === undefined ? (
         <svg className="ct-dot-ring" viewBox="0 0 10 10" aria-hidden>
           <circle
             className="stroke-[color-mix(in_oklab,var(--foreground)_18%,transparent)]"

@@ -14,7 +14,7 @@ import {
   ContextMenuSeparator,
   ContextMenuTrigger,
 } from "@omnyo/shared-ui/context-menu";
-import { Icon } from "@omnyo/shared-ui/icon";
+import { Icon, type BuiltinIconName } from "@omnyo/shared-ui/icon";
 import { truncateMenuLabel } from "@omnyo/shared-ui/menu-styles";
 import { Input } from "@omnyo/shared-ui/input";
 import { cn } from "@omnyo/shared-ui/lib/utils";
@@ -30,6 +30,7 @@ import {
   useAppCommandShortcut,
 } from "@/components/commands/AppCommandProvider";
 import { AppCommandShortcutPill } from "@/components/commands/AppCommandShortcutHint";
+import { MACOS_APP_REGION_NO_DRAG_CLASS } from "@/lib/omnyo-desktop";
 import { appCommandTarget } from "@/lib/app-command-targets";
 import { RailBadgeRowIndicator } from "./RailBadgeRowIndicator";
 import { railBadgeLabel, railToolBadge } from "./rail-badge-data";
@@ -41,7 +42,16 @@ import {
 } from "@/lib/route-intent-preload";
 import { useOpenBesideLabel } from "./usePaneContentSplitDrag";
 
+interface LauncherApp {
+  id: string;
+  label: string;
+  icon: BuiltinIconName;
+  disabled: boolean;
+  open: () => void;
+}
+
 interface RailToolsLauncherProps {
+  switcher?: { title: string; apps: readonly LauncherApp[] };
   tools: readonly SidebarNavigationItem[];
   pinnedKeys: readonly string[];
   badges?: ReadonlyMap<string, ExperimentalPluginNavPanelBadge>;
@@ -65,6 +75,7 @@ export function RailToolsLauncher({
   pinnedKeys,
   badges,
   triggerBadge,
+  switcher,
   scopeLabel,
   onTogglePin,
   onOpenTool,
@@ -95,27 +106,49 @@ export function RailToolsLauncher({
     }
   };
 
-  useAppCommandHandler("tools.open", () => {
-    onReveal?.();
-    changeOpen(true);
+  useAppCommandHandler(
+    "tools.open",
+    () => {
+      onReveal?.();
+      changeOpen(true);
 
-    return true;
-  });
+      return true;
+    },
+    0,
+    !switcher,
+  );
 
   const search = query.trim().toLocaleLowerCase();
+  const heading = switcher ? "All apps" : "Tools";
+  const prompt = switcher ? "Find an app" : "Find a tool";
 
-  const matchingTools = tools.filter((tool) =>
-    tool.label.toLocaleLowerCase().includes(search),
-  );
+  const apps =
+    open && switcher
+      ? switcher.apps.filter((app) =>
+          app.label.toLocaleLowerCase().includes(search),
+        )
+      : [];
+
+  const openApp = (app: LauncherApp) => {
+    changeOpen(false);
+    app.open();
+  };
+
+  const matchingTools = open
+    ? tools.filter((tool) => tool.label.toLocaleLowerCase().includes(search))
+    : [];
 
   const byId = new Map(matchingTools.map((tool) => [tool.id, tool]));
   const pinned = new Set(pinnedKeys);
   const railTools = pinnedKeys.flatMap((id) => byId.get(id) ?? []);
   const moreTools = matchingTools.filter((tool) => !pinned.has(tool.id));
 
-  const selectable = [...railTools, ...moreTools].filter(
-    (tool) => !tool.isDisabled && !tool.isLoading,
-  );
+  const selectable = [
+    ...apps.filter((app) => !app.disabled),
+    ...[...railTools, ...moreTools].filter(
+      (tool) => !tool.isDisabled && !tool.isLoading,
+    ),
+  ];
 
   const selected =
     selectable.find((tool) => tool.id === highlightedId) ?? selectable[0];
@@ -172,7 +205,8 @@ export function RailToolsLauncher({
       event.preventDefault();
       event.stopPropagation();
 
-      if (event.altKey) togglePin(selected);
+      if ("open" in selected) openApp(selected);
+      else if (event.altKey) togglePin(selected);
       else openTool(selected, event.metaKey || event.ctrlKey);
     }
   };
@@ -293,69 +327,98 @@ export function RailToolsLauncher({
 
   return (
     <Popover open={open} onOpenChange={changeOpen}>
-      <ContextMenu>
-        <ContextMenuTrigger asChild>
-          <span className="flex min-w-0">
-            <PopoverTrigger asChild>
-              <NavAction
-                ref={buttonRef}
-                icon={<Icon name="Toolbox" aria-hidden="true" />}
-                label="Tools"
-                aria-label={badgeLabel ? `Tools, ${badgeLabel}` : "Tools"}
-                tooltip={`Tools${badgeLabel ? ` · ${badgeLabel}` : ""}${shortcut ? ` ${shortcut.label}` : ""}`}
-                badge={railToolBadge(triggerBadge)}
-                data-nav-rail-tools=""
-                aria-keyshortcuts={shortcut?.ariaKeyshortcuts}
-                className={arranging ? "omnyo-rail-wiggle" : undefined}
-                {...appCommandTarget("tools.open")}
-              />
-            </PopoverTrigger>
-          </span>
-        </ContextMenuTrigger>
-        <ContextMenuContent size="compact" aria-label="Tools launcher options">
-          <ContextMenuItem onSelect={() => changeOpen(true)}>
-            <Icon name="Toolbox" aria-hidden="true" />
-            Open tools
-          </ContextMenuItem>
-          <ContextMenuItem onSelect={onOpenPlugins}>
-            <Icon name="Puzzle" aria-hidden="true" />
-            Plugins…
-          </ContextMenuItem>
-          <ContextMenuSeparator />
-          <ContextMenuItem onSelect={onCustomize}>
-            <Icon name="SlidersHorizontal" aria-hidden="true" />
-            Customize apps
-          </ContextMenuItem>
-        </ContextMenuContent>
-      </ContextMenu>
+      {switcher ? (
+        <PopoverTrigger asChild>
+          <button
+            type="button"
+            className={cn(
+              MACOS_APP_REGION_NO_DRAG_CLASS,
+              "flex h-7 min-w-0 items-center gap-0.5 rounded-lg px-0.5 hover:bg-state-hover data-[state=open]:bg-state-active",
+            )}
+            aria-label={`${switcher.title} · All apps`}
+          >
+            <span className="truncate" title={switcher.title}>
+              {switcher.title}
+            </span>
+            <Icon
+              name="ChevronDown"
+              className="size-3 shrink-0 text-muted-foreground"
+              aria-hidden
+            />
+          </button>
+        </PopoverTrigger>
+      ) : (
+        <ContextMenu>
+          <ContextMenuTrigger asChild>
+            <span className="flex min-w-0">
+              <PopoverTrigger asChild>
+                <NavAction
+                  ref={buttonRef}
+                  icon={<Icon name="Toolbox" aria-hidden="true" />}
+                  label="Tools"
+                  aria-label={badgeLabel ? `Tools, ${badgeLabel}` : "Tools"}
+                  tooltip={`Tools${badgeLabel ? ` · ${badgeLabel}` : ""}${shortcut ? ` ${shortcut.label}` : ""}`}
+                  badge={railToolBadge(triggerBadge)}
+                  data-nav-rail-tools=""
+                  aria-keyshortcuts={shortcut?.ariaKeyshortcuts}
+                  className={arranging ? "omnyo-rail-wiggle" : undefined}
+                  {...appCommandTarget("tools.open")}
+                />
+              </PopoverTrigger>
+            </span>
+          </ContextMenuTrigger>
+          <ContextMenuContent
+            size="compact"
+            aria-label="Tools launcher options"
+          >
+            <ContextMenuItem onSelect={() => changeOpen(true)}>
+              <Icon name="Toolbox" aria-hidden="true" />
+              Open tools
+            </ContextMenuItem>
+            <ContextMenuItem onSelect={onOpenPlugins}>
+              <Icon name="Puzzle" aria-hidden="true" />
+              Plugins…
+            </ContextMenuItem>
+            <ContextMenuSeparator />
+            <ContextMenuItem onSelect={onCustomize}>
+              <Icon name="SlidersHorizontal" aria-hidden="true" />
+              Customize apps
+            </ContextMenuItem>
+          </ContextMenuContent>
+        </ContextMenu>
+      )}
       <PopoverContent
         side="bottom"
-        align="end"
+        align={switcher ? "center" : "end"}
         sideOffset={8}
         autoFocusRef={inputRef}
-        aria-label="Tools"
-        mobileTitle="Tools"
-        data-testid="nav-rail-tools-launcher"
+        aria-label={heading}
+        mobileTitle={heading}
+        data-testid={
+          switcher ? "nav-rail-app-switcher" : "nav-rail-tools-launcher"
+        }
         className="flex max-h-(--radix-popover-content-available-height) min-w-0 flex-col gap-2 p-2 md:w-80"
       >
         <div className="flex items-center gap-2 px-1 pt-1">
-          <h2 className="text-sm font-semibold">Tools</h2>
+          <h2 className="text-sm font-semibold">{heading}</h2>
           <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
             {scopeLabel}
           </span>
-          {shortcut ? <AppCommandShortcutPill shortcut={shortcut} /> : null}
+          {!switcher && shortcut ? (
+            <AppCommandShortcutPill shortcut={shortcut} />
+          ) : null}
         </div>
         <Input
           ref={inputRef}
           role="combobox"
-          aria-label="Find a tool"
+          aria-label={prompt}
           aria-expanded={open}
           aria-haspopup="grid"
           aria-controls={resultsId}
           aria-activedescendant={
             selected === undefined ? undefined : rowId(selected.id)
           }
-          placeholder="Find a tool…"
+          placeholder={`${prompt}…`}
           value={query}
           onKeyDown={handleSearchKeyDown}
           onChange={(event) => {
@@ -366,14 +429,45 @@ export function RailToolsLauncher({
         <div
           id={resultsId}
           role="grid"
-          aria-label="Tools"
+          aria-label={heading}
           className="min-h-0 max-h-72 overflow-y-auto overscroll-contain"
         >
+          {apps.length ? (
+            <div role="rowgroup" aria-label="Apps">
+              {apps.map((app) => (
+                <div
+                  key={app.id}
+                  id={rowId(app.id)}
+                  role="row"
+                  aria-selected={app.id === selected?.id}
+                  onPointerMove={() => {
+                    if (!app.disabled) setHighlightedId(app.id);
+                  }}
+                  className="rounded-md hover:bg-state-hover aria-selected:bg-state-active"
+                >
+                  <div role="gridcell">
+                    <button
+                      type="button"
+                      tabIndex={-1}
+                      disabled={app.disabled}
+                      onClick={() => openApp(app)}
+                      className="flex h-8 w-full items-center gap-2 px-2 text-sm disabled:opacity-50"
+                    >
+                      <Icon name={app.icon} className="size-4" aria-hidden />
+                      {app.label}
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : null}
           {renderGroup("Pinned", railTools)}
           {renderGroup("More tools", moreTools)}
         </div>
-        {matchingTools.length === 0 ? (
-          <p className="px-2 text-sm text-muted-foreground">No tools found</p>
+        {apps.length === 0 && matchingTools.length === 0 ? (
+          <p className="px-2 text-sm text-muted-foreground">
+            {switcher ? "No apps found" : "No tools found"}
+          </p>
         ) : null}
         <div className="flex items-center gap-1 border-t border-hairline pt-1">
           <Button
@@ -401,11 +495,13 @@ export function RailToolsLauncher({
           </Button>
         </div>
         <p className="px-2 text-xs text-subtle-foreground pointer-coarse:hidden">
-          {isMacKeyboardPlatform(
-            typeof navigator === "undefined" ? "" : navigator.platform,
-          )
-            ? "↑ ↓ Move · ↩ Open · ⌘↩ Open beside · ⌥↩ Pin"
-            : "↑ ↓ Move · ↩ Open · Ctrl+↩ Open beside · Alt+↩ Pin"}
+          {selected && "open" in selected
+            ? "↑ ↓ Move · ↩ Open"
+            : isMacKeyboardPlatform(
+                  typeof navigator === "undefined" ? "" : navigator.platform,
+                )
+              ? "↑ ↓ Move · ↩ Open · ⌘↩ Open beside · ⌥↩ Pin"
+              : "↑ ↓ Move · ↩ Open · Ctrl+↩ Open beside · Alt+↩ Pin"}
         </p>
         <span className="sr-only" role="status">
           {announcement}

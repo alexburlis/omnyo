@@ -1,0 +1,101 @@
+/* Desktop only. The strip, footer and open chat share one raised surface. */
+.omnyo-lit-sidebar {
+  --lit-shade: var(--shadow-color);
+  --lit-light: var(--canvas);
+
+  --rail-track: color-mix(in oklab, var(--ink) 6.5%, transparent);
+  --lit-track-paint:
+    inset 0 1px 2px 0 color-mix(in oklab, var(--lit-shade) 75%, transparent),
+    inset 0 0 0 0.5px color-mix(in oklab, var(--ink) 8%, transparent),
+    0 1px 0 0 color-mix(in oklab, var(--lit-light) 100%, transparent);
+
+  --rail-thumb: var(--canvas);
+  --rail-thumb-shadow:
+    inset 0 -1px 0 0 color-mix(in oklab, var(--ink) 4%, transparent),
+    0 0 0 0.5px color-mix(in oklab, var(--ink) 11%, transparent),
+    0 1px 1px 0 color-mix(in oklab, var(--lit-shade) 45%, transparent),
+    0 3px 8px -2px color-mix(in oklab, var(--lit-shade) 85%, transparent);
+  --rim-light: linear-gradient(
+    to bottom right,
+    color-mix(in oklab, var(--ink) 4%, transparent),
+    color-mix(in oklab, var(--ink) 7%, transparent) 40% 60%,
+    color-mix(in oklab, var(--ink) 14%, transparent)
+  );
+}
+
+.dark .omnyo-lit-sidebar {
+  --lit-light: var(--ink);
+
+  --rail-track: color-mix(in oklab, var(--lit-shade) 80%, transparent);
+  --lit-track-paint:
+    inset 0 1px 2px 0 color-mix(in oklab, var(--lit-shade) 100%, transparent),
+    inset 0 0 0 0.5px color-mix(in oklab, var(--lit-shade) 70%, transparent),
+    0 0.5px 0 0 color-mix(in oklab, var(--lit-light) 10%, transparent);
+
+  --rail-thumb: color-mix(in oklch, var(--ink) 15%, var(--canvas));
+  --rail-thumb-shadow:
+    inset 0 0.5px 0 0 color-mix(in oklab, var(--lit-light) 22%, transparent),
+    inset 0 -0.5px 0 0 color-mix(in oklab, var(--lit-shade) 50%, transparent),
+    0 0 0 0.5px color-mix(in oklab, var(--lit-shade) 70%, transparent),
+    0 1px 2px 0 color-mix(in oklab, var(--lit-shade) 90%, transparent),
+    0 4px 10px -3px color-mix(in oklab, var(--lit-shade) 100%, transparent);
+  --rim-light: linear-gradient(
+    to bottom right,
+    color-mix(in oklab, var(--ink) 30%, transparent),
+    color-mix(in oklab, var(--ink) 8%, transparent) 40% 60%,
+    color-mix(in oklab, var(--ink) 14%, transparent)
+  );
+}
+
+.omnyo-lit-sidebar [data-slot="nav-strip"][data-variant="inline"],
+.omnyo-lit-sidebar .sidebar-tray {
+  background-color: var(--rail-track);
+  box-shadow: var(--lit-track-paint);
+}
+
+.omnyo-lit-sidebar [data-slot="nav-strip-thumb"],
+.omnyo-lit-sidebar [data-slot="nav-action"][aria-current="page"],
+.omnyo-lit-sidebar .rail-avatar {
+  background-color: var(--rail-thumb);
+  box-shadow: var(--rail-thumb-shadow);
+}
+
+.omnyo-lit-sidebar .rail-avatar {
+  border-color: transparent;
+}
+.omnyo-lit-sidebar .rail-avatar-fallback {
+  background: transparent;
+}
+
+.omnyo-lit-sidebar .sidebar-tray {
+  position: relative;
+  margin: 9px 8px 8px;
+  padding-inline: 2px 5px;
+  height: 40px;
+  border-radius: var(--radius-xl);
+}
+.omnyo-lit-sidebar .sidebar-tray::before {
+  content: "";
+  position: absolute;
+  inset: -9px 6px auto;
+  height: 1px;
+  background-color: color-mix(in oklab, var(--ink) 9%, transparent);
+  mask-image: linear-gradient(
+    to right,
+    transparent,
+    black 24% 76%,
+    transparent
+  );
+  pointer-events: none;
+}
+.omnyo-lit-sidebar .sidebar-tray [data-slot="nav-action"] {
+  height: 30px;
+  border-radius: calc(var(--radius-xl) - 5px);
+}
+
+@media (forced-colors: active) {
+  .omnyo-lit-sidebar [data-slot="nav-action"][aria-current="page"] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+}

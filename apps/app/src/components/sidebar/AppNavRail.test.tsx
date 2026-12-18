@@ -1007,6 +1007,42 @@ describe("App strip", () => {
     expect(pathname()).toBe(THREAD_PATH);
   });
 
+  it("names the active app or tool above the desktop strip", () => {
+    registerSpacePanels();
+    renderRail(THREAD_PATH);
+    const title = screen.getByTestId("window-left-top-row");
+    expect(title.textContent).toBe("Chats");
+    fireEvent.click(railButton("Work"));
+    expect(title.textContent).toBe("Work");
+    fireEvent.click(railButton("Docs"));
+    expect(title.textContent).toBe("Docs");
+    fireEvent.click(railButton("Chats"));
+    expect(title.textContent).toBe("Chats");
+  });
+
+  it("opens the app switcher from the title and searches apps and tools", async () => {
+    registerSpacePanels();
+    renderRail(THREAD_PATH);
+    const title = screen.getByTestId("window-left-top-row");
+
+    const open = async () => {
+      fireEvent.click(within(title).getByRole("button", { name: /All apps/ }));
+
+      return screen.findByRole("combobox", { name: "Find an app" });
+    };
+
+    const search = await open();
+    fireEvent.change(search, { target: { value: "Wor" } });
+    fireEvent.keyDown(search, { key: "Enter" });
+    expect(title.textContent).toBe("Work");
+    const tools = await open();
+    fireEvent.change(tools, { target: { value: "Doc" } });
+    fireEvent.keyDown(tools, { key: "Enter" });
+    expect(title.textContent).toBe("Docs");
+    expect(railButton("Docs").getAttribute("aria-current")).toBe("page");
+    expect(railButton("Work").getAttribute("aria-selected")).not.toBe("true");
+  });
+
   it("puts the five apps first, then pinned tools, with Tools last", () => {
     registerSpacePanels();
     renderRail("/");
@@ -1038,7 +1074,7 @@ describe("App strip", () => {
   });
 
   it.each([false, true])(
-    "names every app on phones and only the open one on desktop (compact=%s)",
+    "keeps captions on phones and uses the title row on desktop (compact=%s)",
     (isCompactViewport) => {
       registerSpacePanels();
       renderRail(THREAD_PATH, { isCompactViewport });
@@ -1056,9 +1092,7 @@ describe("App strip", () => {
           (app) => app.textContent?.replace(/\d+$/, "") ?? "",
         ).filter((name) => name !== ""),
       ).toEqual(
-        isCompactViewport
-          ? ["Chats", "Bots", "Team", "Work", "Canvas"]
-          : ["Chats"],
+        isCompactViewport ? ["Chats", "Bots", "Team", "Work", "Canvas"] : [],
       );
     },
   );
@@ -1132,7 +1166,8 @@ describe("App strip", () => {
     expect(document.activeElement).toBe(railButton("Bots"));
 
     fireEvent.click(railButton("Team"));
-    expect(railButton("Team").textContent).toBe("Team");
+    expect(railButton("Team").textContent).toBe("");
+    expect(screen.getByTestId("window-left-top-row").textContent).toBe("Team");
     expect(railButton("Chats").textContent).toBe("");
   });
 
@@ -1526,16 +1561,12 @@ describe("Rail plugin lifecycle and folding", () => {
 
     if (strip === null) throw new Error("Expected the app strip");
 
-    for (const [element, width] of [
-      [railButton("Chats"), 80],
-      [railButton("Tools"), 28],
-    ] as const)
-      Object.defineProperty(element, "offsetWidth", {
-        configurable: true,
-        value: width,
-      });
+    Object.defineProperty(railButton("Tools"), "offsetWidth", {
+      configurable: true,
+      value: 34,
+    });
 
-    resizeStrip(strip, 120);
+    resizeStrip(strip, 100);
     expect(railLabels()).not.toContain("Docs");
     expect(railLabels()).not.toContain("Skills");
 

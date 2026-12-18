@@ -1,5 +1,5 @@
 import { ConnectListError } from "@omnyo/connect-client";
-import { OmnyoHttpError } from "@omnyo/sdk/browser";
+import { OmnyoHttpError } from "@omnyo/sdk/mobile";
 import { describe, expect, it } from "vitest";
 import { mapAuthError } from "./auth-error";
 

@@ -93,9 +93,10 @@ function PrivacyRoute() {
           can continue sending their earlier data until they update.
         </li>
         <li>
-          Omnyo connect is optional. If you use it, we keep your GitHub account
-          basics, your servers and devices, and security records. Traffic passes
-          through the relay without being recorded.
+          Omnyo connect is optional. If you use it, we keep your account
+          details, your servers and devices, and security records. We count
+          successful app connections. We do not record the contents of traffic
+          passing through the relay.
         </li>
         <li>
           This website asks first. Analytics and error reports run only if you
@@ -353,18 +354,23 @@ function PrivacyRoute() {
       <p>When you sign in to Omnyo connect, we store:</p>
       <ul>
         <li>
-          Your GitHub account details: name, GitHub login, GitHub user ID, and
-          avatar URL. As your email address we store GitHub’s no-reply address
-          for your account, not your own address, together with whether GitHub
-          reports your email address as verified. GitHub shows us your own
-          address during sign-in, and we do not store it. An account created
-          before this change keeps the address GitHub reported until its next
-          sign-in.
+          If you use GitHub, your account details include your name, GitHub
+          login, GitHub user ID, and avatar URL. As your email address we store
+          GitHub’s no-reply address for your account, not your own address,
+          together with whether GitHub reports your email address as verified.
+          GitHub shows us your own address during sign-in, and we do not store
+          it. An account created before this change keeps the address GitHub
+          reported until its next sign-in.
         </li>
         <li>
           The GitHub access token from your sign-in, encrypted. We do not use it
           after sign-in. It stays valid at GitHub until you revoke Omnyo in your
           GitHub settings under Applications.
+        </li>
+        <li>
+          If you verify an email address by code or through Google, we store the
+          address, verification method and date with your account. We use it for
+          sign-in and team invitations.
         </li>
         <li>
           Your Omnyo connect sign-in sessions. A session record holds the IP
@@ -734,9 +740,13 @@ function PrivacyRoute() {
           still send there. Our servers also send grouped statistics to PostHog
           EU for up to seven years. These cover daily website actions by
           category, daily registrations, total accounts, accounts with a linked
-          server and weekly counts of active installations. These reports
-          contain no visitor, installation or account identifiers. The browser
-          and current app do not contact PostHog directly.
+          server and weekly counts of active installations. We also send daily
+          counts of successful Connect app connections, including reconnects.
+          For people who allow extended analytics, we report daily uses of a
+          feature and the number of contributing installations only when at
+          least ten contribute to that feature that day. These reports contain
+          no visitor, installation or account identifiers. The browser and
+          current app do not contact PostHog directly.
         </li>
         <li>
           <strong>Sentry</strong> (Functional Software, Inc.) receives crash

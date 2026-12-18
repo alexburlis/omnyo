@@ -144,10 +144,12 @@ try {
       await checkNoOverlap("Busiest project scope");
       assert.equal(
         await list
-          .locator(".ct-row-link .ct-dot, .ct-row-link .ct-unread-dot, .ctf-row-project-icon")
+          .locator(
+            '.ct-row-link .ct-dot:not([data-dot="run"]), .ct-row-link .ct-unread-dot, .ctf-row-project-icon',
+          )
           .count(),
         0,
-        "Scoped chat rows leave state to their section and omit project tiles",
+        "Scoped chat rows keep the working spinner and omit leading glyphs",
       );
       checks.push("Scoped rows omit project tiles and leading state glyphs");
       const markedRows = await assertNotificationMarkers(page, list);

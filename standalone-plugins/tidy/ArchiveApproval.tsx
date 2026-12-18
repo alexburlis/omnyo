@@ -87,7 +87,11 @@ function Status({
 }) {
   return (
     <div role={role} className="flex min-w-0 items-center gap-2 text-muted-foreground">
-      <Icon name={icon} className="size-4 shrink-0" aria-hidden />
+      <Icon
+        name={icon}
+        className={`size-4 shrink-0 ${icon === "Spinner" ? "animate-spin" : ""}`}
+        aria-hidden
+      />
       <span>{children}</span>
     </div>
   );
@@ -338,7 +342,7 @@ function ArchiveApproval({
                 >
                   {busy ? (
                     <>
-                      <Icon name="Spinner" aria-hidden />
+                      <Icon name="Spinner" className="animate-spin" aria-hidden />
                       Archiving…
                     </>
                   ) : (

@@ -2,19 +2,45 @@ import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { RELEASES_REPOSITORY } from "../packages/config/src/public-mac-release.mjs";
+import { needsNativeOverlayForMerge } from "./lib/overlay-inputs.mjs";
 
 const execute = promisify(execFile);
 
+const repoRoot = fileURLToPath(new URL("../", import.meta.url));
+
 async function run(command, args) {
   const { stdout, stderr } = await execute(command, args, {
-    cwd: fileURLToPath(new URL("../", import.meta.url)),
+    cwd: repoRoot,
     timeout: command === "pnpm" ? 300_000 : 60_000,
-    maxBuffer: 8 * 1024 * 1024,
+    maxBuffer: 32 * 1024 * 1024,
   });
 
   if (stderr) process.stderr.write(stderr);
 
   return stdout.trim();
+}
+
+async function readDiffFiles(invoke, base, head) {
+  const raw = await invoke("git", [
+    "diff",
+    "--no-ext-diff",
+    "--no-renames",
+    "--name-only",
+    "-z",
+    base,
+    head,
+    "--",
+  ]);
+
+  return raw ? raw.split("\0").filter(Boolean) : [];
+}
+
+async function readCommittedFile(invoke, revision, file) {
+  try {
+    return await invoke("git", ["show", `${revision}:${file}`]);
+  } catch {
+    return null;
+  }
 }
 
 export async function checkMerge(args, invoke = run) {
@@ -56,11 +82,49 @@ export async function checkMerge(args, invoke = run) {
   }
 
   const before = await snapshot();
+  const changedFiles = await readDiffFiles(invoke, before.base, before.head);
+  const blobCache = new Map();
 
-  for (const script of ["check:overlays", "check:overlays:native"]) {
-    const output = await invoke("pnpm", ["run", script]);
+  for (const revision of [before.base, before.head]) {
+    for (const file of changedFiles) {
+      const cacheKey = `${revision}:${file}`;
 
-    if (output) console.log(output);
+      if (
+        !blobCache.has(cacheKey) &&
+        (/^(?:apps\/desktop|packages\/omnyo-app)\/package\.json$/u.test(file) ||
+          /\.[cm]?[jt]s$/u.test(file))
+      ) {
+        blobCache.set(
+          cacheKey,
+          await readCommittedFile(invoke, revision, file),
+        );
+      }
+    }
+  }
+
+  const nativeOverlayChecked = needsNativeOverlayForMerge({
+    files: changedFiles,
+    base: before.base,
+    head: before.head,
+    readFileAtCommit: (revision, file) => {
+      const key = `${revision}:${file}`;
+
+      return blobCache.has(key) ? blobCache.get(key) : null;
+    },
+  });
+
+  const staticOutput = await invoke("pnpm", ["run", "check:overlays"]);
+
+  if (staticOutput) console.log(staticOutput);
+
+  if (nativeOverlayChecked) {
+    const nativeOutput = await invoke("pnpm", ["run", "check:overlays:native"]);
+
+    if (nativeOutput) console.log(nativeOutput);
+  } else {
+    console.log(
+      "Skipping check:overlays:native (no UI, desktop, overlay, or dependency inputs changed).",
+    );
   }
 
   const after = await snapshot();
@@ -68,7 +132,7 @@ export async function checkMerge(args, invoke = run) {
   if (before.head !== after.head || before.base !== after.base)
     throw new Error("The pull request changed during overlay verification.");
 
-  return { pr: number, ...before };
+  return { pr: number, ...before, nativeOverlayChecked };
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

@@ -328,20 +328,9 @@
   fill: currentColor;
   stroke-width: 1;
 }
-.pa-glyph-running {
-  animation: pa-spin 1s linear infinite;
-}
-@keyframes pa-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
 @media (prefers-reduced-motion: reduce) {
-  .pa-glyph-running,
   .pa-meter-indeterminate .pa-meter-fill {
     animation: none;
-  }
-  .pa-meter-indeterminate .pa-meter-fill {
     width: 100%;
     opacity: 0.5;
   }

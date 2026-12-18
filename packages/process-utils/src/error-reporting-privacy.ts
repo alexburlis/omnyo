@@ -393,6 +393,7 @@ interface GeneralErrorDiagnosticContext {
   retryable?: boolean;
   attempt?: number;
   approvalDenialCount?: number;
+  inputAccepted?: boolean;
   durationMs?: number;
   status?: number;
   transportCode?: (typeof transportCodes)[number];
@@ -671,6 +672,8 @@ export function readErrorDiagnosticContext(
   const deadlineSite: unknown = Reflect.get(value, "deadlineSite");
   const failureCode = readAllowedFailureCode(Reflect.get(value, "failureCode"));
 
+  const inputAccepted: unknown = Reflect.get(value, "inputAccepted");
+
   const approvalDenialCount: unknown = Reflect.get(
     value,
     "approvalDenialCount",
@@ -685,6 +688,14 @@ export function readErrorDiagnosticContext(
         ? operationId
         : undefined,
     attempt: readBoundedField(value, "attempt", 1_000),
+    inputAccepted:
+      operation === "provider-request" &&
+      outcome === "terminal" &&
+      failureClass === "unknown" &&
+      failureCode === "provider_error" &&
+      typeof inputAccepted === "boolean"
+        ? inputAccepted
+        : undefined,
     approvalDenialCount:
       operation === "thread-interrupted" &&
       failureCode === "codex_approval_limit" &&
