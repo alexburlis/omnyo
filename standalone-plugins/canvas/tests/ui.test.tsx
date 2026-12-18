@@ -398,6 +398,128 @@ describe("side panel", () => {
     expect(view.container.querySelector(".cnv-board")).toBeNull();
   });
 
+  it("references just the last clicked item, then clears its highlight on send", async () => {
+    const threadId = "thr_one_shot";
+    const submitted: Array<readonly ComposerMention[]> = [];
+
+    function ChatAndBoard() {
+      const composer = useComposer();
+
+      return (
+        <>
+          <button
+            type="button"
+            onClick={() => {
+              submitted.push(composer.draft.mentions);
+              void composer.submit({ experimental_data: null });
+            }}
+          >
+            Send
+          </button>
+          <CanvasPanel threadId={threadId} params={null} />
+        </>
+      );
+    }
+
+    const view = renderSlot(
+      { component: ChatAndBoard },
+      {},
+      { pluginId: "canvas", composer: threadComposer(threadId, "Look here"), rpc: rpc(() => on) },
+    );
+
+    const goal = await screen.findByRole("article", { name: /Thread list under/u });
+    const tests = screen.getByRole("article", { name: /Server tests/u });
+    const send = screen.getByRole("button", { name: "Send" });
+
+    fireEvent.pointerDown(goal, { button: 0 });
+    fireEvent.focus(goal);
+    fireEvent.click(goal);
+    fireEvent.click(goal);
+    expect(view.composer.draft.mentions).toHaveLength(1);
+    expect(view.composer.draft.mentions[0]).toMatchObject({ id: "thr_one_shot.goal" });
+    expect(goal.dataset.selected).toBe("true");
+    expect(view.composer.focusCount).toBe(0);
+    fireEvent.click(within(tests).getByText("Server tests"));
+    expect(goal.dataset.selected).toBe("false");
+    expect(tests.dataset.selected).toBe("true");
+    expect(view.composer.text).toBe("@Server tests Look here");
+    await view.setComposerText(view.composer.text + " please");
+    expect(tests.dataset.selected).toBe("true");
+
+    fireEvent.click(send);
+    await waitFor(() => expect(tests.dataset.selected).toBe("false"));
+    expect(submitted[0]).toEqual([
+      expect.objectContaining({
+        kind: "plugin",
+        pluginId: "canvas",
+        id: "thr_one_shot.tests",
+        provider: "selection",
+        label: "Server tests",
+      }),
+    ]);
+    await view.setComposerText("Another message");
+    fireEvent.click(send);
+    await waitFor(() => expect(view.composer.submits).toHaveLength(2));
+    expect(submitted[1]).toEqual([]);
+
+    fireEvent.click(tests);
+    expect(view.composer.text).toBe("@Server tests ");
+    expect(tests.dataset.selected).toBe("true");
+    await view.setComposerText("");
+    expect(tests.dataset.selected).toBe("false");
+    expect(view.composer.draft.mentions).toEqual([]);
+  });
+
+  it("keeps manual mentions, attachments and text when switching or dismissing a board reference", async () => {
+    const threadId = "thr_switch";
+    const text = "@Goal details";
+
+    const mention: ComposerMention = {
+      kind: "plugin",
+      pluginId: "canvas",
+      provider: "node",
+      id: "sec_board.goal",
+      label: "Goal",
+      from: 0,
+      to: 5,
+    };
+
+    const attachments = [{ type: "localFile" as const, path: "notes.txt", name: "notes.txt" }];
+    const board = boardFor("sec_board");
+    board.nodes[1] = node("tests", {
+      title: "Reports with many more words than fit in the chat composer",
+    });
+
+    const handlers: PluginRpcTestHandlers<CanvasRpcContract> = {
+      ...rpc(() => on),
+      "board.get": () => ({ board }),
+    };
+
+    const view = renderSlot(
+      { component: CanvasPanel },
+      { threadId, params: null },
+      {
+        pluginId: "canvas",
+        rpc: handlers,
+        composer: { ...threadComposer(threadId, text), mentions: [mention], attachments },
+      },
+    );
+
+    const card = await screen.findByRole("article", { name: /Reports with/u });
+    fireEvent.focus(card);
+    expect(view.composer.text).toBe(text);
+    fireEvent.click(card);
+    const [automatic, manual] = view.composer.draft.mentions;
+    expect(automatic).toMatchObject({ id: "sec_board.tests", from: 0 });
+    expect(automatic?.label).toMatch(/^Reports with.*…$/u);
+    expect(automatic?.label.length).toBeLessThanOrEqual(24);
+    expect(view.composer.text.slice(manual?.from, manual?.to)).toBe("@Goal");
+    fireEvent.click(screen.getByRole("article", { name: /How should we fix it/u }));
+    expect(view.composer.draft.mentions).toHaveLength(2);
+    fireEvent.pointerDown(screen.getByRole("region", { name: /^Canvas board/u }), { button: 0 });
+    expect(view.composer.draft).toEqual({ text, mentions: [mention], attachments });
+  });
+
   it("shows the board, its changes and links for a Canvas chat", async () => {
     renderPanel("thr_board");
 
@@ -553,6 +675,32 @@ describe("side panel", () => {
     expect(await screen.findByRole("region", { name: "Decide" })).toBeTruthy();
     expect(screen.queryByRole("region", { name: /^Canvas board/u })).toBeNull();
     expect(screen.getByRole("button", { name: "Full screen" })).toBeTruthy();
+  });
+
+  it("distinguishes a header click from a drag, cancellation or a decision control", async () => {
+    const view = renderPanel("thr_header_click");
+    const card = await screen.findByRole("article", { name: /Server tests/u });
+    const surface = screen.getByRole("region", { name: /^Canvas board/u });
+    const head = card.querySelector(".cnv-node-head");
+
+    if (!head) throw new Error("Missing header");
+    const pointer = { button: 0, pointerId: 1, clientX: 100, clientY: 100 };
+    fireEvent.pointerDown(head, pointer);
+    fireEvent.pointerMove(surface, { ...pointer, clientX: 200 });
+    fireEvent.pointerUp(surface, { ...pointer, clientX: 200 });
+    fireEvent.pointerDown(head, pointer);
+    fireEvent.pointerCancel(surface, pointer);
+    expect(view.composer.text).toBe("");
+    fireEvent.pointerDown(head, pointer);
+    fireEvent.pointerUp(surface, pointer);
+    expect(view.composer.text).toBe("@Server tests ");
+    const option = screen.getByRole("button", { name: /Batch query/u });
+    fireEvent.pointerDown(option, pointer);
+    fireEvent.focus(option);
+    fireEvent.click(option);
+    await waitFor(() => expect(view.composer.submits).toHaveLength(1));
+    expect(view.composer.text).toBe("@Server tests ");
+    expect(card.dataset.selected).toBe("true");
   });
 
   it("sends a decision through the thread composer and restores the draft", async () => {
@@ -1116,7 +1264,7 @@ describe("composer + menu", () => {
 });
 
 describe("visual frames", () => {
-  it("keeps a legacy visual titled and sandboxed without requiring an embedded heading", async () => {
+  it("keeps a legacy visual titled and sandboxed and references only clicks from its focused frame", async () => {
     const handlers: PluginRpcTestHandlers<CanvasRpcContract> = {
       ...rpc(() => on),
       "board.get": () => ({
@@ -1134,7 +1282,7 @@ describe("visual frames", () => {
       }),
     };
 
-    renderSlot(
+    const view = renderSlot(
       { component: CanvasPanel },
       { threadId: "legacy-visual", params: null },
       { pluginId: "canvas", composer: threadComposer("legacy-visual"), rpc: handlers },
@@ -1147,6 +1295,18 @@ describe("visual frames", () => {
     expect(article.getAttribute("data-kind")).toBe("html");
     expect(frame.getAttribute("sandbox")).toBe("allow-scripts");
     expect(frame.getAttribute("srcdoc")).toContain("<p>Retained content</p>");
+
+    if (!(frame instanceof HTMLIFrameElement)) throw new Error("Missing visual frame");
+    const source = frame.contentWindow;
+    const data = { canvasFrameClick: true };
+    fireEvent(window, new MessageEvent("message", { source, data }));
+    frame.focus();
+    fireEvent(window, new MessageEvent("message", { source: window, data }));
+    fireEvent(window, new MessageEvent("message", { source, data: { canvasFrameEngaged: true } }));
+    expect(view.composer.text).toBe("");
+    fireEvent(window, new MessageEvent("message", { source, data }));
+    expect(view.composer.text).toBe("@Legacy chart ");
+    expect(article.dataset.selected).toBe("true");
   });
 
   it("resizes only from its own valid content height, including growth above 900px and shrinkage", async () => {

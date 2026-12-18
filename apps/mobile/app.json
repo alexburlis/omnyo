@@ -75,6 +75,7 @@
       "./plugins/with-android-network-security-config",
       "./plugins/with-selection-accent",
       "./plugins/with-push-consent",
+      "./plugins/with-ios-chime-sounds",
       "expo-router",
       "expo-secure-store",
       "expo-image",

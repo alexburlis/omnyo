@@ -3,7 +3,11 @@ import type { PluginApi, PluginThreadEventPayloads } from "@omnyo/plugin-sdk";
 import { EnvHttpProxyAgent, fetch as undiciFetch } from "undici";
 import type { Dispatcher } from "undici";
 import { z } from "zod";
-import type { ClientNotification, PushSubscription } from "./contract.js";
+import {
+  notificationSoundSchema,
+  type ClientNotification,
+  type PushSubscription,
+} from "./contract.js";
 import { openNativeQuestion } from "./native-question.js";
 import { notificationPreviewText, truncate } from "./notification-text.js";
 import { DEFAULT_PRESENCE_STALE_MS, type Presence } from "./presence.js";
@@ -185,7 +189,7 @@ export interface ExpoPushMessage {
   title: string;
   body: string;
   data: PushNotificationData;
-  sound: "default";
+  sound: string | null;
   channelId: "threads";
   priority: "high";
 }
@@ -236,6 +240,7 @@ interface PendingThreadPush extends ThreadPush {
 }
 
 interface PreparedPush {
+  approval: boolean;
   body: string;
   kind: PushNotificationKind;
   thread: ThreadResponse;
@@ -824,12 +829,17 @@ export function createPushSender(args: CreatePushSenderArgs): PushSender {
     entry: ThreadPush,
     allowedKinds: ReadonlySet<PushNotificationKind>,
     options: { allowActiveSignature?: boolean } = {},
-  ): Promise<{ kind: PushNotificationKind; body: string } | null> {
+  ): Promise<{
+    kind: PushNotificationKind;
+    body: string;
+    approval?: boolean;
+  } | null> {
     const kinds = new Set(
       [...entry.kinds].filter((kind) => allowedKinds.has(kind)),
     );
 
     if (kinds.size === 0) return null;
+    let approval = false;
     let waitingFor: string | null = null;
 
     if (kinds.has("pending-interaction")) {
@@ -862,7 +872,10 @@ export function createPushSender(args: CreatePushSenderArgs): PushSender {
       if (options.allowActiveSignature) {
         const interaction = pendingList[0] ?? null;
 
-        if (interaction) waitingFor = describePendingInteraction(interaction);
+        if (interaction) {
+          waitingFor = describePendingInteraction(interaction);
+          approval = interaction.payload.kind === "approval";
+        }
       } else {
         const freshCandidates: Array<{
           interaction: PendingInteraction;
@@ -885,6 +898,7 @@ export function createPushSender(args: CreatePushSenderArgs): PushSender {
 
         if (chosen) {
           waitingFor = describePendingInteraction(chosen.interaction);
+          approval = chosen.interaction.payload.kind === "approval";
           const map = activeForThread ?? new Map<string, Set<string>>();
 
           if (!activeForThread) {
@@ -933,7 +947,8 @@ export function createPushSender(args: CreatePushSenderArgs): PushSender {
 
     if (kind === null) return null;
 
-    if (kind === "pending-interaction") return { kind, body: waitingFor ?? "" };
+    if (kind === "pending-interaction")
+      return { kind, body: waitingFor ?? "", approval };
 
     if (kind === "turn-finished" && !(await isWorkFinished(thread)))
       return null;
@@ -947,6 +962,49 @@ export function createPushSender(args: CreatePushSenderArgs): PushSender {
     try {
       return threadDisplayTitle(await api.sdk.threads.get({ threadId }));
     } catch {
+      return null;
+    }
+  }
+
+  async function nativeSound(
+    projectId: string,
+    kind: PushNotificationKind,
+    approval: boolean,
+  ) {
+    const event =
+      kind === "turn-finished"
+        ? "completed"
+        : kind === "thread-error"
+          ? "failed"
+          : approval
+            ? "approval"
+            : "question";
+
+    try {
+      const signal = AbortSignal.timeout(2000);
+      const { plugins } = await api.sdk.plugins.list({ signal });
+      const chime = plugins.find((plugin) => plugin.id === "chime-local");
+
+      if (!chime) return undefined;
+
+      if (!chime.enabled) return null;
+
+      const { sound } = await api.sdk.plugins.callRpc({
+        pluginId: chime.id,
+        method: "nativeSound",
+        input: { projectId, kind: event },
+        outputSchema: z.object({ sound: z.string().nullable() }),
+        signal,
+      });
+
+      return notificationSoundSchema.parse(
+        sound === null ? null : sound + ".wav",
+      );
+    } catch {
+      api.log.warn(
+        "Could not resolve Chime preferences. Delivering a silent notification.",
+      );
+
       return null;
     }
   }
@@ -1005,7 +1063,13 @@ export function createPushSender(args: CreatePushSenderArgs): PushSender {
       PUSH_BODY_MAX_LENGTH,
     );
 
-    return { body, kind: resolved.kind, thread, title };
+    return {
+      body,
+      kind: resolved.kind,
+      thread,
+      title,
+      approval: resolved.approval === true,
+    };
   }
 
   function clearHeldTimer(): void {
@@ -1176,6 +1240,10 @@ export function createPushSender(args: CreatePushSenderArgs): PushSender {
 
     if (config.desktopEnabled) channels.push("desktop");
 
+    const sound = config.desktopEnabled
+      ? await nativeSound(thread.projectId, kind, prepared.approval)
+      : undefined;
+
     if (channels.length > 0) {
       await args.queueClientNotification(
         {
@@ -1185,6 +1253,7 @@ export function createPushSender(args: CreatePushSenderArgs): PushSender {
           threadId: thread.id,
           kind,
           channels,
+          ...(sound === undefined ? {} : { sound }),
         },
         ownerUserId,
       );
@@ -1206,7 +1275,7 @@ export function createPushSender(args: CreatePushSenderArgs): PushSender {
     const earlier = held.get(threadId);
 
     if (earlier === undefined) {
-      await sendMobile(prepared);
+      await sendMobile(prepared, sound);
 
       return;
     }
@@ -1240,17 +1309,20 @@ export function createPushSender(args: CreatePushSenderArgs): PushSender {
     return batches;
   }
 
-  async function sendMobile({
-    body,
-    kind,
-    thread,
-    title,
-  }: PreparedPush): Promise<void> {
+  async function sendMobile(
+    { body, kind, thread, title, approval }: PreparedPush,
+    selectedSound?: string | null,
+  ): Promise<void> {
     const ownerUserId = resolveThreadOwner(thread.id);
     const rows = await subscriptions.list([ownerUserId]);
 
     if (rows.length === 0) return;
     const serverUrl = api.server.experimental_appUrl;
+
+    const sound =
+      selectedSound !== undefined || !rows.some((row) => row.platform === "ios")
+        ? selectedSound
+        : await nativeSound(thread.projectId, kind, approval);
 
     const deliveries: Delivery[] = rows.map((subscription) => ({
       subscription,
@@ -1264,7 +1336,10 @@ export function createPushSender(args: CreatePushSenderArgs): PushSender {
           ...(serverUrl === null ? {} : { serverUrl }),
           threadId: thread.id,
         },
-        sound: "default",
+        sound:
+          subscription.platform === "ios" && sound !== undefined
+            ? sound
+            : "default",
         channelId: "threads",
         priority: "high",
       },

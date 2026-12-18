@@ -469,6 +469,19 @@ export function buildAccountRow(
     resetAt = upcoming.length === 0 ? null : Math.min(...upcoming);
   }
 
+  const claudeTarget =
+    account.kind === NATIVE_CLAUDE_KIND &&
+    account.provider === "claude" &&
+    account.enabled &&
+    !account.nativeOffline &&
+    account.nativeHostId &&
+    account.id.startsWith(account.nativeHostId + ":")
+      ? {
+          hostId: account.nativeHostId,
+          profileId: account.id.slice(account.nativeHostId.length + 1),
+        }
+      : undefined;
+
   return {
     id: account.id,
     name: displayName(account),
@@ -479,7 +492,10 @@ export function buildAccountRow(
       account.enabled &&
       account.provider === "codex" &&
       account.kind === "oauth",
-    canSignInAgain: account.provider === "codex" && account.kind === "oauth",
+    canSignInAgain:
+      claudeTarget !== undefined ||
+      (account.provider === "codex" && account.kind === "oauth"),
+    ...(claudeTarget ? { claudeTarget } : {}),
     ...(account.kind === NATIVE_CLAUDE_KIND ? { nativeProfile: true } : {}),
     status: account.status,
     statusLabel: statusLabel(account),

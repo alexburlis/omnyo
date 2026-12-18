@@ -2,7 +2,9 @@ Notify when a chat finishes, needs input (even mid-turn) or errors. Choose deliv
 
 ## Delivery
 
-Mobile gets Expo push with the app closed; failures reach `status` and Sentry. Focused windows show input/error cards without OS permission. Cards stay beside the sidebar until opened, resolved or deferred with **Later**. In narrow windows one card overlays content for 8 s, paused on hover/focus. Questions with 2–4 choices answer in one tap. Finished chats light their row and, unless open, notify the system, never the bell. Finished-turn notices wait up to 30 s for the reply suggestion (5 s for it to start).
+Mobile gets Expo push with the app closed; failures reach `status` and Sentry. On iPhone and Mac, the system shows one notification per chat event and plays the sound selected in Chime. The chat open in the focused window stays quiet. Silent Mode and Focus settings apply.
+
+Focused browser, Windows and Linux windows show input/error cards without OS permission. Cards stay beside the sidebar until opened, resolved or deferred with **Later**. In narrow windows one card overlays content for 8 s, paused on hover/focus. Questions with 2–4 choices answer in one tap. Finished chats light their row and, unless open, notify the system, never the bell. Finished-turn notices wait up to 30 s for the reply suggestion (5 s for it to start).
 
 Hover, focus or touch for **Open chat**/**Later**; questions and **Continue** act in place.
 

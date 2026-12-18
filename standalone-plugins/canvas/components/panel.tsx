@@ -32,6 +32,7 @@ import { closeFullScreen, openFullScreen, useFullScreenBoard } from "./fullscree
 import { CanvasFullScreen } from "./fullscreen";
 import { readCachedWorkspace } from "./shared-rpc";
 import { addModeMention } from "./mode-mention";
+import { draftNode, setDraftNode } from "./selection-mention";
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { projectPath } from "./project-route";
 import type { NodeActions, NodeWorkspace } from "./node";
@@ -113,7 +114,7 @@ type MovedNoticeState =
   | { kind: "error"; chat: string; message: string };
 
 type BoardSelection =
-  | { kind: "none" }
+  | { kind: "draft" }
   | { kind: "node"; id: string }
   | { kind: "island"; id: string };
 
@@ -310,8 +311,14 @@ export function BoardView({
   const commands = useRef<BoardCommands | null>(null);
   const pendingPrompt = useRef<string | null>(null);
   const [baseline, setBaseline] = useState<number | null>(null);
-  const [selection, setSelection] = useState<BoardSelection>({ kind: "none" });
-  const selected = selection.kind === "node" ? selection.id : null;
+  const pluginId = experimental_usePluginId();
+  const boardId = board?.threadId ?? threadId;
+  const pendingNode = composer && draftNode(composer.draft.mentions, pluginId, boardId);
+  const [selection, setSelection] = useState<BoardSelection>({ kind: "draft" });
+
+  const selected =
+    selection.kind === "draft" ? pendingNode : selection.kind === "node" ? selection.id : null;
+
   const selectedIsland = selection.kind === "island" ? selection.id : null;
   const [workbench, setWorkbench] = useState<WorkbenchMode | null>(null);
   const body = useRef<HTMLDivElement>(null);
@@ -365,14 +372,18 @@ export function BoardView({
   useEffect(refreshProjectLink, [refreshProjectLink, board?.revision]);
   useRealtime("canvas.project.changed", refreshProjectLink);
 
-  const select = useCallback((id: string | null) => {
-    setSelection(id === null ? { kind: "none" } : { kind: "node", id });
+  const select = useCallback(
+    (id: string | null) => {
+      if (id === null && composer) setDraftNode(composer, pluginId, boardId, null);
+      setSelection(id === null || id === pendingNode ? { kind: "draft" } : { kind: "node", id });
 
-    if (id !== null) setWorkbench((current) => (current === null ? null : "inspect"));
-  }, []);
+      if (id !== null) setWorkbench((current) => (current === null ? null : "inspect"));
+    },
+    [composer, pluginId, boardId, pendingNode],
+  );
 
   const selectIsland = useCallback((id: string | null) => {
-    setSelection(id === null ? { kind: "none" } : { kind: "island", id });
+    setSelection(id === null ? { kind: "draft" } : { kind: "island", id });
 
     if (id !== null) setWorkbench("inspect");
   }, []);
@@ -396,6 +407,14 @@ export function BoardView({
 
   const actions = useMemo<NodeActions>(
     () => ({
+      reference(id) {
+        const node = board?.nodes.find((entry) => entry.id === id);
+
+        if (!composer || !node || node.conversation) return;
+        setDraftNode(composer, pluginId, boardId, node);
+        setSelection({ kind: "draft" });
+        setWorkbench((current) => (current === null ? null : "inspect"));
+      },
       async choose(_node, option) {
         if (composer === null) throw new Error("The composer is not available");
 
@@ -410,7 +429,7 @@ export function BoardView({
         }
       },
     }),
-    [composer],
+    [board, boardId, composer, pluginId],
   );
 
   const selectedNode: CanvasNode | null = board?.nodes.find((node) => node.id === selected) ?? null;
@@ -445,20 +464,23 @@ export function BoardView({
   const reference = useCallback(
     (node: CanvasNode) => {
       if (composer === null) return;
-      composer.insert(
-        [
-          {
-            provider: nodeMentionProvider,
-            id: nodeMentionItem(threadId, node.id),
-            label: node.title ?? node.id,
-          },
-          " ",
-        ],
-        { at: "end" },
-      );
+
+      if (draftNode(composer.draft.mentions, pluginId, boardId) !== node.id)
+        composer.insert(
+          [
+            /\S$/u.test(composer.text) ? " " : "",
+            {
+              provider: nodeMentionProvider,
+              id: nodeMentionItem(boardId, node.id),
+              label: node.title ?? node.id,
+            },
+            " ",
+          ],
+          { at: "end" },
+        );
       composer.focus();
     },
-    [composer, threadId],
+    [composer, pluginId, boardId],
   );
 
   const reportRender = useCallback(

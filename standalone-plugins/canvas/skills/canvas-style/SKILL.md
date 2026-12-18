@@ -57,6 +57,16 @@ A typical island combines two patterns: a headline strip, then a trend and readi
 
 Arrange islands with a `row` (weights by importance) or a `column` of rows. Let a narrower island sit beside a stack of two smaller islands rather than leaving open sea under it. Uneven island heights are fine; they give the map its silhouette.
 
+## Check the whole map
+
+For several islands, default to two or three columns across the board.
+Pair the decision with its inputs and put alternative scenarios beside one
+another. Stack smaller evidence and source islands beside tall comparisons.
+As the board grows, recheck the minimap. If the content forms a single long
+strip or leaves large empty rectangles, adjust the outer groups and width
+before tuning individual cards. Keep an explicit linear layout when requested
+or when following a sequence matters. Preserve the mobile reading order.
+
 ## Size and spacing
 
 - Match the composition width to the map: about 3200 pixels for three islands per row, 2000–2400 for two per row and about 1200 for a single column. Wide maps fit wide screens; when zoomed out, readers see every island as a labelled region.
