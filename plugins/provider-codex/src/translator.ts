@@ -626,10 +626,6 @@ export function createCodexEventTranslator(
       providerThreadId: paramsResult.data.threadId,
     });
 
-    clearCodexEventTranslationThreadState(
-      eventTranslationState,
-      paramsResult.data.threadId,
-    );
     clearGitWritableRootsByProviderThreadId({
       providerThreadId: paramsResult.data.threadId,
     });
@@ -644,6 +640,10 @@ export function createCodexEventTranslator(
   }): ThreadDelta[] {
     rawCommandOutputStateByProviderThreadId.delete(providerThreadId);
     responseHandledTurnsByThreadId.delete(providerThreadId);
+    clearCodexEventTranslationThreadState(
+      eventTranslationState,
+      providerThreadId,
+    );
 
     return clearCodexDelegationParentState(providerThreadId);
   }
