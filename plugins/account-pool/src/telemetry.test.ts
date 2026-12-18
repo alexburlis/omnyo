@@ -175,6 +175,64 @@ describe("pool telemetry", () => {
     expect(stored).not.toContain("private output");
     db.close();
   });
+  it("skips ordinary deltas and accepts nullable token details on completion", async () => {
+    const { db, telemetry } = setup();
+    const observer = telemetry.start("account", request, new Headers())!;
+    const event = JSON.parse(terminal);
+    event.response.usage.input_tokens_details = null;
+    event.response.usage.output_tokens_details = null;
+
+    const delta =
+      'data: {"type":"response.output_text.delta","delta":"sample"}\n\n';
+
+    const text =
+      delta.repeat(100) + "data: " + JSON.stringify(event) + "\n\n" + delta;
+
+    const parse = vi.spyOn(JSON, "parse");
+
+    try {
+      expect(
+        await observer
+          .wrap(
+            new Response(text, {
+              headers: { "content-type": "text/event-stream" },
+            }),
+          )
+          .text(),
+      ).toBe(text);
+      expect(parse).toHaveBeenCalledTimes(1);
+    } finally {
+      parse.mockRestore();
+    }
+
+    expect(telemetry.report(null).rows[0]).toMatchObject({
+      completed: 1,
+      outputTokens: 20,
+    });
+    db.close();
+  });
+  it("does not mistake terminal-looking deltas for a result and accepts escaped types", async () => {
+    const { db, telemetry } = setup();
+
+    const text =
+      'data: {"type":"response.output_text.delta","delta":"response.done"}\r\n\r\n' +
+      "data: " +
+      terminal.replace("completed", "comple\\u0074ed") +
+      "\r\n\r\n";
+
+    const response = telemetry.start("account", request, new Headers())!.wrap(
+      new Response(text, {
+        headers: { "content-type": "text/event-stream" },
+      }),
+    );
+
+    expect(await response.text()).toBe(text);
+    expect(telemetry.report(null).rows[0]).toMatchObject({
+      completed: 1,
+      outputTokens: 20,
+    });
+    db.close();
+  });
   it("reports missing terminal usage and canceled streams without success", async () => {
     const { db, telemetry } = setup();
     await telemetry

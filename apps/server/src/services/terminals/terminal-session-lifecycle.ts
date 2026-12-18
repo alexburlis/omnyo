@@ -62,6 +62,7 @@ import {
   PendingRpcRegistry,
 } from "./pending-rpc-registry.js";
 import { TerminalOutputFlowControl } from "./terminal-output-flow-control.js";
+import { afterCommit } from "../lib/after-commit.js";
 
 const DEFAULT_TERMINAL_OPEN_TIMEOUT_MS = 10_000;
 
@@ -618,6 +619,19 @@ export class TerminalSessionLifecycle {
     boolean
   >();
   private readonly outputFlow: TerminalOutputFlowControl;
+  private commandExitListener?: (terminal: TerminalSessionRow) => void;
+
+  setCommandExitListener(
+    listener: (terminal: TerminalSessionRow) => void,
+  ): void {
+    this.commandExitListener = listener;
+  }
+
+  private notifyCommandExit(terminal: TerminalSessionRow): void {
+    if (terminal.singleCommand && terminal.threadId !== null) {
+      afterCommit(() => this.commandExitListener?.(terminal));
+    }
+  }
 
   constructor(private readonly options: TerminalSessionLifecycleOptions) {
     this.outputFlow = new TerminalOutputFlowControl({
@@ -886,6 +900,7 @@ export class TerminalSessionLifecycle {
       hostId: launchTarget.hostId,
       initialCwd: launchTarget.initialCwd,
       rows: args.payload.rows,
+      singleCommand: start.mode !== "shell",
       status: "starting",
       threadId: args.threadId,
       title: args.title,
@@ -942,6 +957,7 @@ export class TerminalSessionLifecycle {
 
       if (exited) {
         this.notifyTerminalSessionChanged(exited);
+        this.notifyCommandExit(exited);
       }
 
       throw new ApiError(
@@ -973,6 +989,7 @@ export class TerminalSessionLifecycle {
 
           if (exited) {
             this.notifyTerminalSessionChanged(exited);
+            this.notifyCommandExit(exited);
           }
         }
 
@@ -990,6 +1007,7 @@ export class TerminalSessionLifecycle {
 
         if (exited) {
           this.notifyTerminalSessionChanged(exited);
+          this.notifyCommandExit(exited);
         }
       }
 
@@ -1893,6 +1911,7 @@ export class TerminalSessionLifecycle {
         const exited = updateTerminalSession(this.options.db, {
           scope: {
             daemonSessionId: args.sessionId,
+            hostId: args.hostId,
             kind: "daemon",
             terminalId: args.message.terminalId,
           },
@@ -1904,20 +1923,12 @@ export class TerminalSessionLifecycle {
         });
 
         if (exited) {
-          this.forwardedNextSeqByTerminalId.delete(exited.id);
-          this.outputFlow.forgetTerminal(exited.id);
           this.pendingCloses.settle(
             terminalRpcKey(args.sessionId, exited.id, exited.id),
             exited,
           );
-          this.notifyTerminalSessionChanged(exited);
-          const session = toTerminalSession(exited);
-          this.options.hub.sendTerminalClientMessage(exited.id, {
-            type: "exited",
-            session,
-          });
-          this.rejectPendingReadersForTerminal({
-            terminalId: exited.id,
+          this.notifyExitedTerminalSession({
+            session: exited,
             code: "terminal_exited",
             message: "Terminal session exited",
           });
@@ -2116,6 +2127,7 @@ export class TerminalSessionLifecycle {
     this.forwardedNextSeqByTerminalId.delete(args.session.id);
     this.outputFlow.forgetTerminal(args.session.id);
     this.notifyTerminalSessionChanged(args.session);
+    this.notifyCommandExit(args.session);
     this.options.hub.sendTerminalClientMessage(args.session.id, {
       type: "exited",
       session: toTerminalSession(args.session),

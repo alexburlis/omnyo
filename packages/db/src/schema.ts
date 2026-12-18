@@ -1508,6 +1508,10 @@ export const terminalSessions = sqliteTable(
     createdAt: integer("created_at").notNull(),
     updatedAt: integer("updated_at").notNull(),
     lastUserInputAt: integer("last_user_input_at"),
+    singleCommand: integer("single_command", { mode: "boolean" })
+      .notNull()
+      .default(false),
+    exitedAt: integer("exited_at"),
   },
   (table) => [
     index("terminal_sessions_thread_status_updated_idx").on(

@@ -2023,7 +2023,10 @@ export function nextCheckInterval(previousMs: number, firstMs: number): number {
   return Math.min(base, INBOX_CHECK_MAX_INTERVAL_MS);
 }
 
+export const INBOX_TERMINAL_EXIT_EVENT_PREFIX = "terminal-exit:";
+
 export const INBOX_CORE_EVENT_FAMILIES = [
+  "terminal-exit",
   "host-reconnect",
   "coordinator-version",
   "automation-run",

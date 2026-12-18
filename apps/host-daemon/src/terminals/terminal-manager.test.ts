@@ -1609,6 +1609,35 @@ describe("TerminalManager", () => {
     });
   });
 
+  it("honors the replay cursor, including an empty suffix and an oversized final chunk", async () => {
+    const harness = createHarness();
+    const pty = await openTerminal(harness);
+    pty.emitData("a".repeat(64 * 1024) + "tail");
+
+    for (const [sinceSeq, tailBytes, expected] of [
+      [1, 100000, ["tail"]],
+      [0, 1, ["tail"]],
+      [2, 1, []],
+    ] as const) {
+      await harness.manager.handleMessage({
+        type: "terminal.attach",
+        requestId: "read",
+        terminalId: "term-1",
+        sinceSeq,
+        tailBytes,
+      });
+      expect(harness.messages.at(-1)).toMatchObject({
+        type: "terminal.replay",
+        nextSeq: 2,
+        replayStartSeq: 2 - expected.length,
+        chunks: expected.map((text) => ({
+          seq: 1,
+          dataBase64: Buffer.from(text).toString("base64"),
+        })),
+      });
+    }
+  });
+
   it("delivers an early command once, in order, at the first shell output", async () => {
     const harness = createHarness();
     const pty = await openTerminal(harness);

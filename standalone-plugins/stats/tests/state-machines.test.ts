@@ -630,6 +630,38 @@ function testFoldTaintedTurnBehavior() {
   if (state.turn?.kind === "measuring") {
     assert.equal(state.turn.intervals.length, 1);
     assert.equal(Object.keys(state.turn.open).length, 1);
+
+    const concurrent = decodeStateV2(encodeStateV2(state));
+    const concurrentParts = new Map<string, CommitPart>();
+
+    const counters = {
+      inputTokens: 10,
+      outputTokens: 4,
+      cachedInputTokens: 0,
+      reasoningOutputTokens: 0,
+      totalTokens: 14,
+    };
+
+    fold(
+      concurrent,
+      {
+        id: "parallel",
+        threadId: "c1",
+        seq: 7,
+        createdAt: 1275,
+        scope: { kind: "turn", turnId: "t1" },
+        type: "thread/tokenUsage/updated",
+        data: {
+          providerThreadId: "s1",
+          tokenUsage: { total: counters, last: counters, modelContextWindow: null },
+        },
+      },
+      concurrentParts,
+      ledger,
+    );
+    assert.equal(concurrent.turn?.kind, "tainted");
+    assert.equal(concurrent.turn?.output, 4);
+    assert.equal([...concurrentParts.values()][0].observations[0].counters.output, 4);
   }
 
   fold(

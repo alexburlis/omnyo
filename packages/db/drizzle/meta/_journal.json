@@ -1338,6 +1338,13 @@
       "when": 1797358965390,
       "tag": "0190_thread_handoffs",
       "breakpoints": true
+    },
+    {
+      "idx": 191,
+      "version": "6",
+      "when": 1797585944903,
+      "tag": "0191_terminal_exit_waits",
+      "breakpoints": true
     }
   ]
 }

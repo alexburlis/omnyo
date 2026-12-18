@@ -167,6 +167,13 @@ describe("turn trace", () => {
             commandType: "turn.submit",
             outcome: "output",
             daemon: daemonTrace,
+            turnPhasesMs: {
+              beforeDispatch: spanOffset,
+              runtimeConfig: spanOffset,
+              dispatchToOutput: spanOffset,
+              commitOutput: spanOffset,
+              notifyOutput: spanOffset,
+            },
             spans: {
               "send.received": 0,
               "dispatch.checkpoint.done": spanOffset,

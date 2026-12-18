@@ -8,11 +8,13 @@ import {
   mayReceiveThreadCallback,
   isPrivateBotThread,
   getLatestThreadSequence,
+  getTerminalSession,
   listActiveBackgroundTaskCountsByThreadIds,
   threadWaitConditions,
   threadWaits,
   type DbConnection,
   type DbQueryConnection,
+  type TerminalSessionRow,
 } from "@omnyo/db";
 import {
   INBOX_AGENT_WAIT_CAP_MS,
@@ -20,6 +22,7 @@ import {
   INBOX_FOR_TEXT_MAX,
   INBOX_REMINDER_MS,
   INBOX_STALL_GRACE_MS,
+  INBOX_TERMINAL_EXIT_EVENT_PREFIX,
   INBOX_WAIT_MARKER_PATTERN,
   chatsWaitingPhrase,
   nextCheckInterval,
@@ -79,6 +82,10 @@ import type { InboxActor } from "./actor.js";
 import { isCommitContainedInHead } from "./commit-ancestry.js";
 import { lastOwnerTouchAt } from "./touch.js";
 import {
+  isServerMoveFrozen,
+  isServerMoveSnapshotFenced,
+} from "../server-move/freeze-state.js";
+import {
   retireObsoleteQuestionsByEventKey,
   retireObsoleteQuestionsMatching,
 } from "../interactions/question-obsolescence.js";
@@ -95,9 +102,102 @@ export interface RegisterWaitArgs {
   by: number | null;
   resume: string | null;
   after: string | null;
+  assertTerminalHostAllowed?: (hostId: string) => void;
 }
 
 const HOST_RECONNECT_PREFIX = "host-reconnect:";
+
+function commandTerminalForWait(
+  db: DbQueryConnection,
+  threadId: string,
+  key: string,
+): TerminalSessionRow | null {
+  const terminal = getTerminalSession(db, {
+    kind: "terminal",
+    terminalId: key.slice(INBOX_TERMINAL_EXIT_EVENT_PREFIX.length),
+  });
+
+  return terminal?.threadId === threadId && terminal.singleCommand
+    ? terminal
+    : null;
+}
+
+function reconcileCommandTerminalExit(
+  db: DbQueryConnection,
+  wait: WaitRow,
+  now: number,
+): void {
+  if (
+    wait.kind !== "event" ||
+    wait.status !== "live" ||
+    !wait.key.startsWith(INBOX_TERMINAL_EXIT_EVENT_PREFIX)
+  )
+    return;
+
+  const key = `event:${wait.key}`;
+
+  const condition = listConditions(db, [wait.id]).find(
+    (item) => item.conditionKey === key && item.state === "pending",
+  );
+
+  if (condition === undefined) return;
+
+  const terminal = commandTerminalForWait(db, wait.threadId, wait.key);
+
+  if (
+    terminal?.status !== "exited" ||
+    terminal.exitedAt === null ||
+    (wait.deadline !== null && terminal.exitedAt > wait.deadline)
+  )
+    return;
+
+  const exitCode =
+    terminal.exitCode === null
+      ? "The process exit code is unavailable."
+      : `Exit code ${terminal.exitCode}.`;
+
+  const result =
+    terminal.closeReason === "process-exit"
+      ? exitCode
+      : terminal.closeReason === "user"
+        ? `The terminal closed after cancellation was requested. ${exitCode}`
+        : `The terminal closed (${terminal.closeReason ?? "unknown reason"}). ${exitCode}`;
+
+  setCondition(db, { waitId: wait.id, key, state: "met", result, now });
+}
+
+export async function onCommandTerminalExited(
+  deps: LoggedPendingInteractionWorkSessionDeps,
+  terminal: TerminalSessionRow,
+  now: number,
+): Promise<void> {
+  if (
+    terminal.threadId === null ||
+    isServerMoveFrozen(deps.db) ||
+    isServerMoveSnapshotFenced(deps.db)
+  )
+    return;
+  const threadId = terminal.threadId;
+
+  const waitId = deps.db.transaction(
+    (tx) => {
+      const [wait] = findWaitsByKey(tx, {
+        threadId,
+        key: `${INBOX_TERMINAL_EXIT_EVENT_PREFIX}${terminal.id}`,
+      });
+
+      if (wait?.status !== "live") return null;
+
+      reconcileCommandTerminalExit(tx, wait, now);
+
+      return readinessMet(tx, wait) ? wait.id : null;
+    },
+    { behavior: "immediate" },
+  );
+
+  if (waitId !== null)
+    await dispatchWake(deps, { waitId, phase: "resume", now });
+}
 
 const COORDINATOR_VERSION_PREFIX = "coordinator-version:";
 
@@ -180,7 +280,11 @@ export function listPendingEventKeys(
         )
         .all()
         .flatMap(({ target }) =>
-          target !== null && target.startsWith(prefix) ? [target] : [],
+          target !== null &&
+          target.startsWith(prefix) &&
+          !target.startsWith(INBOX_TERMINAL_EXIT_EVENT_PREFIX)
+            ? [target]
+            : [],
         ),
     ),
   ].sort();
@@ -203,6 +307,8 @@ export async function reportEvent(
   deps: LoggedPendingInteractionWorkSessionDeps,
   args: { key: string; result: string; now: number },
 ): Promise<number> {
+  if (args.key.startsWith(INBOX_TERMINAL_EXIT_EVENT_PREFIX)) return 0;
+
   const ready = await dispatchEventConditionWakes(deps, {
     matches: (target) => target === args.key,
     result: args.result,
@@ -532,7 +638,7 @@ function sameContent(
   ].sort();
 
   return (
-    wait.forText === args.forText &&
+    wait.forText === args.forText.trim() &&
     wait.readiness === args.readiness &&
     keys.join("|") === wanted.join("|")
   );
@@ -570,8 +676,38 @@ export function registerWait(
 
   const kind = waitKindFor(args);
 
+  const terminalEvent = args.events.find((event) =>
+    event.startsWith(INBOX_TERMINAL_EXIT_EVENT_PREFIX),
+  );
+
+  if (
+    terminalEvent !== undefined ||
+    args.key.startsWith(INBOX_TERMINAL_EXIT_EVENT_PREFIX)
+  ) {
+    if (kind !== "event" || args.key !== terminalEvent)
+      invalid(
+        "Use one terminal exit event and the same value for --event and --key.",
+      );
+
+    if (actor.kind !== "thread" && actor.kind !== "owner")
+      invalid("Register a command exit wait from the originating chat.");
+  }
+
   return db.transaction(
     (tx) => {
+      if (terminalEvent !== undefined) {
+        const terminal = commandTerminalForWait(
+          tx,
+          args.threadId,
+          terminalEvent,
+        );
+
+        if (terminal === null)
+          invalid("The terminal must be a command terminal in this chat.");
+
+        args.assertTerminalHostAllowed?.(terminal.hostId);
+      }
+
       for (const sourceId of args.chats) {
         if (!mayReceiveThreadCallback(tx, sourceId, args.threadId))
           invalid(`Unknown chat: ${sourceId}`);
@@ -584,11 +720,25 @@ export function registerWait(
 
       const latest = previous[0] ?? null;
 
-      if (latest !== null && latest.status !== "closed") {
+      if (
+        latest !== null &&
+        (latest.status !== "closed" || terminalEvent !== undefined)
+      ) {
         const conditions = listConditions(tx, [latest.id]);
 
-        if (sameContent(latest, conditions, args))
+        if (sameContent(latest, conditions, args)) {
+          if (terminalEvent !== undefined && latest.status === "live") {
+            reconcileCommandTerminalExit(tx, latest, now);
+
+            return {
+              wait: latest,
+              existing: true,
+              readyNow: readinessMet(tx, latest),
+            };
+          }
+
           return { wait: latest, existing: true, readyNow: false };
+        }
 
         conflict(
           `Wait key ${args.key} is already registered with different content.`,
@@ -726,6 +876,7 @@ export function registerWait(
         if (mark !== null) updateTurnMark(tx, mark, { afterWaitId: wait.id });
       }
 
+      reconcileCommandTerminalExit(tx, wait, now);
       const readyNow = reconcileStoredResults(tx, wait, now);
 
       if (proposed) {
@@ -1040,7 +1191,13 @@ export async function dispatchWake(
 
   if (initial === null || initial.status !== "live") return false;
 
+  const commandExitWait = initial.key.startsWith(
+    INBOX_TERMINAL_EXIT_EVENT_PREFIX,
+  );
+
   const mayWake = (tx: DbQueryConnection) =>
+    (!commandExitWait ||
+      (!isServerMoveFrozen(deps.db) && !isServerMoveSnapshotFenced(deps.db))) &&
     !isPrivateBotThread(tx, initial.threadId) &&
     listConditions(tx, [initial.id]).every(
       (c) =>
@@ -1049,17 +1206,22 @@ export async function dispatchWake(
           mayReceiveThreadCallback(tx, c.target, initial.threadId)),
     );
 
-  if (!mayWake(deps.db)) return false;
-  const thread = getInboxThread(deps.db, initial.threadId);
+  const wakeTarget = (tx: DbQueryConnection) => {
+    const thread = getInboxThread(tx, initial.threadId);
 
-  if (
-    thread === null ||
-    thread.archivedAt !== null ||
-    thread.deletedAt !== null ||
-    deps.providerRegistry.isInteractiveOnly(thread.providerId) ||
-    hasPausedQueue(deps.db, thread.id)
-  )
-    return false;
+    return thread === null ||
+      thread.archivedAt !== null ||
+      thread.deletedAt !== null ||
+      deps.providerRegistry.isInteractiveOnly(thread.providerId) ||
+      hasPausedQueue(tx, thread.id)
+      ? null
+      : thread;
+  };
+
+  if (!mayWake(deps.db)) return false;
+  const thread = wakeTarget(deps.db);
+
+  if (thread === null) return false;
 
   const execution = await buildExecutionOptions(
     deps,
@@ -1069,7 +1231,11 @@ export async function dispatchWake(
 
   const dispatched = deps.db.transaction(
     (tx) => {
-      if (!mayWake(tx)) return false;
+      if (
+        !mayWake(tx) ||
+        (commandExitWait && wakeTarget(tx)?.providerId !== thread.providerId)
+      )
+        return false;
 
       const claimed = claimWaitStatus(tx, {
         id: initial.id,
@@ -1267,6 +1433,7 @@ export function applyDueDeadlines(
           continue;
         }
 
+        reconcileCommandTerminalExit(tx, wait, now);
         const met = readinessMet(tx, wait);
 
         if (met) {

@@ -71,6 +71,24 @@ created or accepted becomes a proposal instead. Wait commands default to
 `OMNYO_THREAD_ID` inside a chat. `omnyo thread wait` is a different command: it
 blocks until a thread reaches a status.
 
+### Resume when a command terminal exits
+
+For an existing build or other single-command terminal in this chat, use its
+terminal ID to register one continuation, then end the turn.
+
+```sh
+omnyo wait --self --event terminal-exit:<terminal-id> \
+  --for "Build finishes" --resume "Read the build output and report the result"
+```
+
+The terminal event supplies the stable wait key. It reports the stored exit
+outcome even if the command completed before registration. A retry reuses the
+same wait. A live wait resumes only for an exit recorded by its deadline.
+
+Use the producer's existing completion route if it already has one. For a build
+inside a persistent shell, use the build's own result or a bounded wait for its
+output. Closing the shell cannot identify which build finished.
+
 ## The owner's Inbox
 
 `omnyo inbox` prints the owner's Inbox: Question cards first, then the other cards
@@ -361,6 +379,12 @@ For review or fix pipelines, get the environment ID from
 
 - Use `omnyo file read|write|list|paths|mkdir|move|remove` for SDK-equivalent host
   file access. `--host` targets another machine; `--root` confines mutations.
+- For long UTF-8 files, `omnyo file read <path> --lines 20:40` prints those
+  lines, counting from one and including both endpoints. It reports omitted
+  line counts and the full file's SHA-256 on stderr. Use `--json` for structured
+  output. To skip content you already have, pass `--if-changed <sha256>` for
+  that file on the same host. The CLI still reads the file with current access
+  checks. Omit both flags to retrieve the entire file.
 - File write requires exactly one of `--content` and `--stdin`. File paths lists
   files and directories when neither selector is present. File list and file
   paths include dot-prefixed entries; `--no-hidden` skips them. Both skip
@@ -436,6 +460,10 @@ For review or fix pipelines, get the environment ID from
   scrollback is intentional. When the terminal exits before the text appears,
   wait stops at once with exit code 124, the terminal's exit code, and its last
   output.
+- For plain output, `omnyo terminal output <terminal-id> --cursor` prints
+  the next `--since-seq` value on stderr. If it reports a gap, check retained
+  scrollback with the earlier cursor and a larger byte limit before relying on
+  the excerpt. The original process may have dropped older output.
 - Use `omnyo terminal output <terminal-id> --json` to read bounded output, then
   continue with `--since-seq <nextSeq>` when polling. The response carries
   `status`, `exitCode`, and `closeReason`. Output stays readable for 30 minutes

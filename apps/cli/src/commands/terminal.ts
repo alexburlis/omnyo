@@ -13,10 +13,7 @@ import {
   type TerminalSession,
 } from "@omnyo/server-contract";
 import { action, CliExitError, CliUsageError } from "../action.js";
-import {
-  createCliOmnyoSdk,
-  resolveCliServerAuthHeaders,
-} from "../client.js";
+import { createCliOmnyoSdk, resolveCliServerAuthHeaders } from "../client.js";
 import { terminalScopeHint } from "../context-hints.js";
 import { durationHelp, parseDurationMs } from "../duration.js";
 import { columnWidths, printBorderlessTable } from "../table.js";
@@ -65,6 +62,7 @@ interface TerminalResizeOptions extends TerminalJsonOptions {
 }
 
 interface TerminalOutputOptions extends TerminalJsonOptions {
+  cursor?: boolean;
   limitChunks?: string;
   sinceSeq?: string;
   tailBytes?: string;
@@ -269,6 +267,7 @@ export function registerTerminalCommands(
     .alias("read")
     .description("Print terminal output from daemon scrollback")
     .option("--since-seq <n>", "Only output chunks from this sequence")
+    .option("--cursor", "Report truncation and the next --since-seq on stderr")
     .option("--tail-bytes <n>", "Bound output to the latest N bytes")
     .option("--limit-chunks <n>", "Bound output to the latest N chunks")
     .option("--json", "Print machine-readable JSON output")
@@ -283,6 +282,14 @@ export function registerTerminalCommands(
 
         if (outputJson(opts, output)) return;
         writeOutputChunks(output.chunks);
+
+        if (opts.cursor) {
+          if (output.truncated)
+            console.error(
+              "Earlier output omitted. Inspect retained scrollback before continuing.",
+            );
+          console.error("Next output: --since-seq " + output.nextSeq);
+        }
 
         if (output.status === "exited") {
           console.error(describeTerminalExit(terminalId, output.exitCode));

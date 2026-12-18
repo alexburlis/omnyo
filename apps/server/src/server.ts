@@ -1,3 +1,4 @@
+import { onCommandTerminalExited } from "./services/inbox/waits.js";
 import { isPrivateBotThread } from "@omnyo/db";
 import {
   createBotOwnerDialog,
@@ -2243,6 +2244,15 @@ export function createApp(
     },
     watchBuiltinPluginSources:
       process.env.OMNYO_MANAGED_DEV_BUILTIN_PLUGIN_HOT_RELOAD === "1",
+  });
+
+  deps.terminalSessions.setCommandExitListener((terminal) => {
+    void onCommandTerminalExited(deps, terminal, Date.now()).catch((error) => {
+      deps.logger.warn(
+        { err: error, terminalId: terminal.id },
+        "Inbox terminal completion wake failed",
+      );
+    });
   });
 
   deps.pendingInteractions.setThreadInteractionSettledListener((threadId) => {

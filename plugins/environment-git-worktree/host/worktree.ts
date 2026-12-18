@@ -140,26 +140,53 @@ function classifyConcurrentRemoteRefUpdateError(
 }
 
 async function ensureExistingWorkspaceMatches(
+  sourcePath: string,
   targetPath: string,
   branchName: string,
   signal: AbortSignal | undefined,
-): Promise<boolean> {
-  try {
-    await fs.access(targetPath);
-  } catch {
-    return false;
+): Promise<boolean | null> {
+  const target = await fs.lstat(targetPath).catch((error: unknown) => {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT")
+      return null;
+    throw error;
+  });
+
+  if (target === null) return null;
+
+  const mismatch = () =>
+    new WorkspaceError(
+      "worktree_identity",
+      `Cannot reuse ${targetPath}: it is not an unlocked worktree of the selected repository.`,
+    );
+
+  if (!target.isDirectory()) throw mismatch();
+  const options = signalOptions(signal);
+
+  const [entries, physicalTarget, sourceGitDir, targetGitDir] =
+    await Promise.all([
+      listGitWorktrees({ sourcePath, ...options }),
+      fs.realpath(targetPath),
+      getGitCommonDir(sourcePath, options).then((dir) => fs.realpath(dir)),
+      getGitCommonDir(targetPath, options)
+        .then((dir) => fs.realpath(dir))
+        .catch(() => null),
+    ]);
+
+  const entry = findWorktreeEntry(entries, physicalTarget);
+  throwIfProvisionAborted(signal);
+
+  if (
+    !entry ||
+    entry.isMain ||
+    entry.locked ||
+    entry.prunable ||
+    targetGitDir === null ||
+    sourceGitDir !== targetGitDir
+  ) {
+    throw mismatch();
   }
 
-  try {
-    const currentBranch = await getCurrentBranch(targetPath);
-    throwIfProvisionAborted(signal);
-
-    return currentBranch === branchName;
-  } catch (error) {
-    if (signal?.aborted) throw error;
-
-    return false;
-  }
+  return (await getCurrentBranch(targetPath, options)) === branchName;
 }
 
 async function realpathOrResolved(target: string): Promise<string> {
@@ -207,6 +234,12 @@ async function removeAbandonedAttemptWorktree(args: {
       `Branch ${args.branchName} is still checked out at ${holder} by an earlier attempt, and that worktree has uncommitted changes, so it was left alone. Remove it to retry.`,
     );
   }
+
+  if ((await readCompletedBranch(`${holder}.completed`)) !== args.branchName)
+    throw new WorkspaceError(
+      "worktree_identity",
+      `Branch ${args.branchName} is already checked out at ${holder}. Its provisioning ownership could not be verified.`,
+    );
 
   const startedAt = Date.now();
   emitStep({
@@ -262,7 +295,7 @@ async function resolveRemoteBaseBranch(
   baseBranch: string,
   signal: AbortSignal | undefined,
 ): Promise<{ remote: string; branch: string } | null> {
-  if (!baseBranch.includes("/")) {
+  if (baseBranch.startsWith("refs/") || !baseBranch.includes("/")) {
     return null;
   }
 
@@ -304,13 +337,13 @@ function isFetchFailureWithFallback(error: unknown): boolean {
   );
 }
 
-async function readShortCommit(
+async function readCommit(
   sourcePath: string,
   ref: string,
   signal: AbortSignal | undefined,
 ): Promise<string | null> {
   const result = await runGit(
-    ["rev-parse", "--verify", "--quiet", "--short", `${ref}^{commit}`],
+    ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`],
     { cwd: sourcePath, ...signalOptions(signal), allowFailure: true },
   );
 
@@ -319,13 +352,14 @@ async function readShortCommit(
   return result.exitCode === 0 && commit !== "" ? commit : null;
 }
 
-export async function fetchRemoteBaseBranch(args: {
+async function fetchRemoteBaseBranch(args: {
   sourcePath: string;
   baseBranch: string;
   fetchFailureFallback: boolean;
+  requiresRemoteFetch?: true;
   onProgress: ProgressCallback | undefined;
   signal: AbortSignal | undefined;
-}): Promise<void> {
+}): Promise<string | null> {
   const remoteBase = await resolveRemoteBaseBranch(
     args.sourcePath,
     args.baseBranch,
@@ -333,7 +367,13 @@ export async function fetchRemoteBaseBranch(args: {
   );
 
   if (!remoteBase) {
-    return;
+    if (args.requiresRemoteFetch)
+      throw new WorkspaceError(
+        "worktree_remote_missing",
+        `The remote for ${args.baseBranch} is not configured in the project checkout.`,
+      );
+
+    return null;
   }
 
   const startedAt = Date.now();
@@ -346,24 +386,50 @@ export async function fetchRemoteBaseBranch(args: {
   });
 
   const remoteRef = `refs/remotes/${remoteBase.remote}/${remoteBase.branch}`;
-  const refspec = `+refs/heads/${remoteBase.branch}:${remoteRef}`;
+  const sourceRef = `refs/heads/${remoteBase.branch}`;
+  const refspec = `+${sourceRef}:${remoteRef}`;
   const gitProcessOptions = signalOptions(args.signal);
 
   try {
     throwIfProvisionAborted(args.signal);
-    const commonDir = await getGitCommonDir(args.sourcePath, gitProcessOptions);
 
-    const fetchBaseBranch = async (): Promise<void> => {
+    const [, commonDir] = await Promise.all([
+      runGit(["check-ref-format", sourceRef], {
+        cwd: args.sourcePath,
+        ...gitProcessOptions,
+      }),
+      getGitCommonDir(args.sourcePath, gitProcessOptions),
+    ]);
+
+    const fetchBaseBranch = async (): Promise<string> => {
       try {
-        await withGitRefMutationLock(
+        return await withGitRefMutationLock(
           commonDir,
-          () =>
-            runGit(["fetch", "--quiet", remoteBase.remote, refspec], {
-              cwd: args.sourcePath,
-              ...gitProcessOptions,
-              env: { GIT_TERMINAL_PROMPT: "0", LC_ALL: "C" },
-              timeoutMs: REMOTE_BASE_FETCH_TIMEOUT_MS,
-            }),
+          async () => {
+            await runGit(
+              ["fetch", "--quiet", "--", remoteBase.remote, refspec],
+              {
+                cwd: args.sourcePath,
+                ...gitProcessOptions,
+                env: { GIT_TERMINAL_PROMPT: "0", LC_ALL: "C" },
+                timeoutMs: REMOTE_BASE_FETCH_TIMEOUT_MS,
+              },
+            );
+
+            const commit = await readCommit(
+              args.sourcePath,
+              remoteRef,
+              args.signal,
+            );
+
+            if (commit === null)
+              throw new WorkspaceError(
+                "worktree_base_unresolved",
+                `The fetched base ${args.baseBranch} did not resolve to a commit.`,
+              );
+
+            return commit;
+          },
           args.signal !== undefined ? { signal: args.signal } : {},
         );
       } catch (error) {
@@ -388,8 +454,17 @@ export async function fetchRemoteBaseBranch(args: {
 
     while (true) {
       try {
-        await fetchBaseBranch();
-        break;
+        const commit = await fetchBaseBranch();
+        emitStep({
+          onProgress: args.onProgress,
+          key: "git-fetch-completed",
+          text: `Fetched ${args.baseBranch}`,
+          status: "completed",
+          startedAt,
+          metadata: { durationMs: Date.now() - startedAt },
+        });
+
+        return commit;
       } catch (error) {
         const errorKind = classifyConcurrentRemoteRefUpdateError(
           error,
@@ -424,15 +499,6 @@ export async function fetchRemoteBaseBranch(args: {
         );
       }
     }
-
-    emitStep({
-      onProgress: args.onProgress,
-      key: "git-fetch-completed",
-      text: `Fetched ${args.baseBranch}`,
-      status: "completed",
-      startedAt,
-      metadata: { durationMs: Date.now() - startedAt },
-    });
   } catch (error) {
     emitStep({
       onProgress: args.onProgress,
@@ -451,7 +517,7 @@ export async function fetchRemoteBaseBranch(args: {
       throw error;
     }
 
-    const fallbackCommit = await readShortCommit(
+    const fallbackCommit = await readCommit(
       args.sourcePath,
       remoteRef,
       args.signal,
@@ -469,9 +535,11 @@ export async function fetchRemoteBaseBranch(args: {
     emitStep({
       onProgress: args.onProgress,
       key: "git-fetch-fallback",
-      text: `Using the last fetched ${args.baseBranch} (${fallbackCommit}); it may be out of date`,
+      text: `Using the last fetched ${args.baseBranch} (${fallbackCommit.slice(0, 7)}); it may be out of date`,
       status: "completed",
     });
+
+    return fallbackCommit;
   }
 }
 
@@ -555,13 +623,21 @@ async function copyIncludedFiles(args: {
   });
 }
 
-async function readCompletedBranch(
+export async function readCompletedBranch(
   completionPath: string,
 ): Promise<string | null> {
   try {
+    if (!(await fs.lstat(completionPath)).isFile())
+      throw new WorkspaceError(
+        "worktree_identity",
+        `The worktree completion marker ${completionPath} is not a regular file.`,
+      );
+
     return (await fs.readFile(completionPath, "utf8")).trim() || null;
-  } catch {
-    return null;
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT")
+      return null;
+    throw error;
   }
 }
 
@@ -577,7 +653,9 @@ async function finishWorktreeSetup(args: CreateWorktreeArgs): Promise<void> {
     onProgress: args.onProgress,
     signal: args.signal,
   });
-  await fs.writeFile(args.completionPath, `${args.branchName}\n`, "utf8");
+  await fs.writeFile(args.completionPath, `${args.branchName}\n`, {
+    flag: "wx",
+  });
 }
 
 async function removeCreateTarget(args: CreateWorktreeArgs): Promise<void> {
@@ -595,10 +673,21 @@ export async function createWorktree(
   throwIfProvisionAborted(args.signal);
 
   const existingWorkspaceMatches = await ensureExistingWorkspaceMatches(
+    args.sourcePath,
     args.targetPath,
     args.branchName,
     args.signal,
   );
+
+  if (
+    existingWorkspaceMatches === false &&
+    (await readCompletedBranch(args.completionPath)) !== args.branchName
+  ) {
+    throw new WorkspaceError(
+      "worktree_identity",
+      `Cannot replace ${args.targetPath}: its provisioning ownership could not be verified.`,
+    );
+  }
 
   if (existingWorkspaceMatches) {
     if ((await readCompletedBranch(args.completionPath)) === args.branchName) {
@@ -688,13 +777,16 @@ export async function createWorktree(
     );
 
     throwIfProvisionAborted(args.signal);
-    await fetchRemoteBaseBranch({
+
+    const fetchedCommit = await fetchRemoteBaseBranch({
       sourcePath: args.sourcePath,
       baseBranch: safeBaseRef,
       fetchFailureFallback: baseBranch.fetchFailureFallback,
+      ...(baseBranch.requiresRemoteFetch ? { requiresRemoteFetch: true } : {}),
       onProgress: args.onProgress,
       signal: args.signal,
     });
+
     gitArgs = [
       "worktree",
       "add",
@@ -703,7 +795,7 @@ export async function createWorktree(
       safeBranchName,
       "--",
       args.targetPath,
-      safeBaseRef,
+      fetchedCommit ?? safeBaseRef,
     ];
   }
 

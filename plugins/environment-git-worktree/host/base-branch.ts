@@ -9,6 +9,7 @@ import type { WorktreeBaseBranch } from "../contract.js";
 export interface ResolvedWorktreeBaseBranch {
   ref: string;
   fetchFailureFallback: boolean;
+  requiresRemoteFetch?: true;
 }
 
 function resolvedBaseBranch(
@@ -24,12 +25,14 @@ async function resolveNamedBaseBranch(
   sourcePath: string,
   name: string,
 ): Promise<ResolvedWorktreeBaseBranch | null> {
-  if (
-    name.startsWith("refs/") ||
-    (await hasRef(sourcePath, `refs/remotes/${name}`))
-  ) {
-    return resolvedBaseBranch(name, null);
-  }
+  if (name.startsWith("refs/")) return resolvedBaseBranch(name, null);
+
+  if (await hasRef(sourcePath, `refs/remotes/${name}`))
+    return {
+      ref: name,
+      fetchFailureFallback: false,
+      requiresRemoteFetch: true,
+    };
 
   const [hasLocalBranch, hasRemoteBranch] = await Promise.all([
     hasRef(sourcePath, `refs/heads/${name}`),

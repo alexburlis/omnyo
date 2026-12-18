@@ -6,7 +6,11 @@ import {
   toThreadQuestion,
   type DbQueryConnection,
 } from "@omnyo/db";
-import { splitEventKey, type ThreadQuestion } from "@omnyo/domain";
+import {
+  INBOX_TERMINAL_EXIT_EVENT_PREFIX,
+  splitEventKey,
+  type ThreadQuestion,
+} from "@omnyo/domain";
 import { and, eq } from "drizzle-orm";
 import semverCoerce from "semver/functions/coerce.js";
 import semverGte from "semver/functions/gte.js";
@@ -54,6 +58,14 @@ export function assertValidObsoleteWhenKeys(
 
   for (const key of keys) {
     validateEventKey(db, key);
+
+    if (key.startsWith(INBOX_TERMINAL_EXIT_EVENT_PREFIX)) {
+      throw new ApiError(
+        400,
+        "invalid_request",
+        "Terminal exits are scoped to command waits on the originating chat.",
+      );
+    }
 
     if (eventKeyNeedsApproval(key)) {
       throw new ApiError(
