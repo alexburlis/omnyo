@@ -625,6 +625,22 @@ Gatekeeper, ticket validation, host signature verification and feed generation
 together. All must pass before it saves the feed and prepared receipt. Keep the
 output directory private.
 
+### CodeQL for release candidates
+
+The advanced workflow in `.github/workflows/codeql.yml` runs on `main` daily
+at 04:00 Europe/Berlin and on dispatch. It has no push or pull request trigger.
+Keep GitHub default setup off while this workflow is active. Preparation needs
+GitHub Actions write access to dispatch a missing run.
+
+`pnpm release:prepare` and `pnpm release:hot --prepare` reuse an active or
+successful scan of the same commit, or start one while building. For a release
+without either preparation step, dispatch once on the final main commit with
+`gh workflow run codeql.yml --ref main --repo alexburlis/omnyo` if no run
+exists for that commit. Check the actual run SHA. Before distribution verify
+all four analyses from the same successful run. If a scan fails, inspect it
+before rerunning. For a pending scan, wait for that run and repeat readiness
+without rebuilding. Publication never dispatches a scan.
+
 Readiness and publication check the exact main commit, GitHub statuses and
 CodeQL results, local checks, notarization, file hashes, release assets and
 the existing feed. Resolve pending or failed checks before promotion. The

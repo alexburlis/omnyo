@@ -8,8 +8,8 @@ import {
   parsePipeline,
   releaseTiming,
   runPipeline,
-  verifyCheckRuns,
 } from "./prepared-release.mjs";
+import { verifyCheckRuns } from "./lib/release-codeql.mjs";
 import { basename, join } from "node:path";
 import test from "node:test";
 import {
@@ -1116,6 +1116,12 @@ const pipelineFixture = () => {
     verifyLocally: async () => {
       effects.calls.push(["verify-locally"]);
     },
+    ensureReleaseScan: async (sha) => {
+      assert.equal(sha, commit);
+      effects.calls.push(["scan", sha]);
+
+      return { status: "queued", html_url: "https://example.org/run" };
+    },
     checkGithub: async (sha) => {
       assert.equal(sha, commit);
       effects.calls.push(["check-github"]);
@@ -1162,6 +1168,7 @@ test("a prepared release overlaps checks with the Apple wait and measures the en
   effects.verifyLocally = () => assert.fail("should reuse the local checks");
   await runMode("prepare", ios);
   const ready = await runMode("ready", ios);
+  assert.equal(effects.calls.filter(([kind]) => kind === "scan").length, 1);
   assert.equal(ready.archive.sha256, digest(archive));
   assert.equal(ready.iosBuild, 123);
   assert.ok(!effects.calls.some(([kind]) => kind === "exec"));
@@ -1404,6 +1411,7 @@ test("only exact-commit green analysis coverage qualifies; additional failures s
   const runs = ["actions", "c-cpp", "javascript-typescript", "python"].map(
     (lang) => ({
       name: "Analyze (" + lang + ")",
+      check_suite: { id: 42 },
       head_sha: commit,
       app: { slug: "github-actions" },
       status: "completed",
@@ -1411,7 +1419,8 @@ test("only exact-commit green analysis coverage qualifies; additional failures s
     }),
   );
 
-  verifyCheckRuns(runs, commit);
+  verifyCheckRuns(runs, commit, 42);
+  assert.throws(() => verifyCheckRuns(runs, commit, 43), /check/u);
 
   for (const actual of [
     runs.slice(1),
@@ -1419,7 +1428,7 @@ test("only exact-commit green analysis coverage qualifies; additional failures s
     [...runs, { ...runs[0], name: "CI", conclusion: "failure" }],
     [...runs, { ...runs[0], name: "test", status: "queued", conclusion: null }],
   ])
-    assert.throws(() => verifyCheckRuns(actual, commit), /check/u);
+    assert.throws(() => verifyCheckRuns(actual, commit, 42), /check/u);
 });
 
 test("after-merge preparation follows one reviewed tree only in a clean linked checkout", async () => {

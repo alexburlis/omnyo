@@ -1,0 +1,128 @@
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { RELEASES_REPOSITORY } from "../../packages/config/src/public-mac-release.mjs";
+
+const execute = promisify(execFile);
+
+const repo = "repos/" + RELEASES_REPOSITORY;
+
+const workflow = repo + "/actions/workflows/codeql.yml";
+
+const codeql = ["actions", "c-cpp", "javascript-typescript", "python"].map(
+  (language) => "Analyze (" + language + ")",
+);
+
+export async function github(root, args) {
+  const { stdout } = await execute("gh", args, {
+    cwd: root,
+    timeout: 30_000,
+    maxBuffer: 16 * 1024 * 1024,
+  });
+
+  return JSON.parse(stdout);
+}
+
+function requireCandidate(run, commit) {
+  if (
+    run.head_sha !== commit ||
+    run.head_branch !== "main" ||
+    run.path !== ".github/workflows/codeql.yml" ||
+    !["workflow_dispatch", "schedule"].includes(run.event) ||
+    !Number.isSafeInteger(run.check_suite_id)
+  )
+    throw new Error("CodeQL run does not match the release commit on main");
+
+  if (run.status === "completed" && run.conclusion !== "success")
+    throw new Error(
+      "Inspect and rerun the failed CodeQL scan: " + run.html_url,
+    );
+
+  return run;
+}
+
+async function latestScan(root, commit, invoke) {
+  if (!/^[0-9a-f]{40}$/u.test(commit))
+    throw new Error("Expected a full release SHA");
+
+  const { workflow_runs: runs } = await invoke(root, [
+    "api",
+    workflow + "/runs?branch=main&head_sha=" + commit + "&per_page=1",
+  ]);
+
+  if (!Array.isArray(runs)) throw new Error("Invalid CodeQL workflow response");
+
+  return runs.length ? requireCandidate(runs[0], commit) : null;
+}
+
+export async function ensureReleaseScan(root, commit, invoke = github) {
+  const existing = await latestScan(root, commit, invoke);
+
+  if (existing) return existing;
+
+  const { workflow_run_id: id } = await invoke(root, [
+    "api",
+    "-H",
+    "X-GitHub-Api-Version: 2026-03-10",
+    workflow + "/dispatches",
+    "-f",
+    "ref=main",
+  ]);
+
+  if (!Number.isSafeInteger(id)) throw new Error("Missing CodeQL dispatch ID");
+
+  const run = await invoke(root, ["api", repo + "/actions/runs/" + id]);
+
+  return requireCandidate(run, commit);
+}
+
+export function verifyCheckRuns(runs, commit, suite) {
+  for (const name of codeql)
+    if (
+      !runs.some(
+        (run) =>
+          run.name === name &&
+          run.app?.slug === "github-actions" &&
+          run.check_suite?.id === suite &&
+          run.head_sha === commit &&
+          run.conclusion === "success",
+      )
+    )
+      throw new Error("Missing green check for release commit: " + name);
+
+  for (const run of runs)
+    if (
+      run.head_sha !== commit ||
+      run.status !== "completed" ||
+      !["success", "neutral", "skipped"].includes(run.conclusion)
+    )
+      throw new Error("Pending or failed check on release commit: " + run.name);
+}
+
+export async function checkGithub(root, commit, invoke = github) {
+  const prefix = repo + "/commits/" + commit;
+
+  const [scan, pages, legacy] = await Promise.all([
+    latestScan(root, commit, invoke),
+    invoke(root, [
+      "api",
+      "--paginate",
+      "--slurp",
+      prefix + "/check-runs?filter=latest&per_page=100",
+    ]),
+    invoke(root, ["api", prefix + "/status"]),
+  ]);
+
+  if (!scan || scan.status !== "completed" || scan.conclusion !== "success")
+    throw new Error("CodeQL scan missing or pending for " + commit);
+
+  if (
+    legacy.sha !== commit ||
+    (legacy.total_count !== 0 && legacy.state !== "success")
+  )
+    throw new Error("Commit status is pending or failed");
+  verifyCheckRuns(
+    pages.flatMap((page) => page.check_runs),
+    commit,
+    scan.check_suite_id,
+  );
+}
