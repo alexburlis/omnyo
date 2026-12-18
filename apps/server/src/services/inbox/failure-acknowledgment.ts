@@ -2,17 +2,19 @@ import {
   applyThreadLifecycleEventInTransaction,
   getActiveStoredTurnId,
   getLastStoredTurnRequestEvent,
+  getLatestStoredThreadEventOfTypes,
   getStoredTurnRequestEventForTurn,
   listPendingInteractionsByThread,
   queuedThreadMessages,
   threadQuestions,
   type DbQueryConnection,
 } from "@omnyo/db";
-import type {
-  InboxFailureAcknowledgeRequest,
-  InboxFailureAcknowledgeResponse,
-  InboxFailureView,
-  Thread,
+import {
+  FAILURE_ERROR_CODES,
+  type InboxFailureAcknowledgeRequest,
+  type InboxFailureAcknowledgeResponse,
+  type InboxFailureView,
+  type Thread,
 } from "@omnyo/domain";
 import { and, eq } from "drizzle-orm";
 import { ApiError } from "../../errors.js";
@@ -23,6 +25,7 @@ import {
   hasLiveThreadStartInFlight,
   hasLiveThreadStopInFlight,
 } from "../threads/thread-lifecycle.js";
+import { parseStoredSystemError } from "../threads/turn-failed.js";
 import type { InboxActor } from "./actor.js";
 import { getInboxThread, inboxRootOf } from "./family.js";
 import {
@@ -133,6 +136,56 @@ function requireInactiveTarget(db: DbQueryConnection, threadId: string) {
   return thread;
 }
 
+function verifyFailureHistory(
+  db: DbQueryConnection,
+  failure: FailureRow,
+): string {
+  const threadId = failure.threadId;
+  const latest = getLastStoredTurnRequestEvent(db, threadId);
+
+  if (failure.turnId === null) {
+    const setup = getLatestStoredThreadEventOfTypes(db, {
+      threadId,
+      types: ["system/error"],
+      afterSequence: latest?.sequence ?? 0,
+    });
+
+    if (
+      failure.errorCode !== FAILURE_ERROR_CODES.threadProvisioningFailed ||
+      failure.requestId !== null ||
+      setup === null ||
+      setup.turnId !== null ||
+      parseStoredSystemError(setup)?.code !== failure.errorCode ||
+      getLatestStoredThreadEventOfTypes(db, {
+        threadId,
+        types: ["turn/started"],
+        afterSequence: 0,
+      }) !== null
+    )
+      refuse("The failure is not an initial workspace setup failure.");
+
+    return `workspace setup before the first turn (event ${setup.sequence})`;
+  }
+
+  const stored = getStoredTurnRequestEventForTurn(db, {
+    threadId,
+    turnId: failure.turnId,
+  });
+
+  if (stored === null)
+    refuse("The failure's stored turn request could not be identified.");
+
+  const request = parseStoredTurnRequestEvent(stored);
+
+  if (
+    (failure.requestId !== null && failure.requestId !== request.requestId) ||
+    latest?.sequence !== stored.sequence
+  )
+    refuse("The failure's stored request has changed.");
+
+  return `turn ${failure.turnId}, request ${request.requestId}`;
+}
+
 export function acknowledgeFailure(
   deps: Pick<AppDeps, "db" | "hub">,
   args: InboxFailureAcknowledgeRequest & {
@@ -157,23 +210,7 @@ export function acknowledgeFailure(
       )
         refuse("The failure or its stored turn has changed.");
 
-      const stored = getStoredTurnRequestEventForTurn(tx, {
-        threadId: args.threadId,
-        turnId: args.turnId,
-      });
-
-      if (stored === null)
-        refuse("The failure's stored turn request could not be identified.");
-
-      const request = parseStoredTurnRequestEvent(stored);
-      const latest = getLastStoredTurnRequestEvent(tx, args.threadId);
-
-      if (
-        (failure.requestId !== null &&
-          failure.requestId !== request.requestId) ||
-        latest?.sequence !== stored.sequence
-      )
-        refuse("The failure's stored request has changed.");
+      const identity = verifyFailureHistory(tx, failure);
 
       if (failure.state === "resolved") {
         if (failure.resolvedBy !== "acknowledged")
@@ -205,7 +242,7 @@ export function acknowledgeFailure(
         threadId: args.threadId,
         rootThreadId: root.id,
         cause: "result",
-        summary: `Acknowledged failure ${failure.id} for turn ${args.turnId}, request ${request.requestId}, by ${actorLabel}: ${args.reason}`,
+        summary: `Acknowledged failure ${failure.id} for ${identity}, by ${actorLabel}: ${args.reason}`,
         outcomeRef: failure.id,
         waitId: null,
         coveredInputIds: [],

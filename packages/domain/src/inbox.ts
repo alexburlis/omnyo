@@ -247,7 +247,7 @@ export type InboxFailureListResponse = z.infer<
 >;
 
 export const inboxFailureAcknowledgeRequestSchema = z.object({
-  turnId: z.string().trim().min(1).max(256),
+  turnId: z.string().trim().min(1).max(256).nullable(),
   reason: z.string().trim().min(1).max(1000),
 });
 

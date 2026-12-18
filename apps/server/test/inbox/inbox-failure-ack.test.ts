@@ -2,6 +2,7 @@ import {
   events,
   getThread,
   getStoredTurnRequestEventForTurn,
+  insertEvents,
   pendingInteractions,
   queuedThreadMessages,
   threadFailures,
@@ -29,6 +30,9 @@ import {
 } from "../../src/services/inbox/store.js";
 import { startProducer } from "../../src/services/inbox/engine.js";
 import { describe, expect, it } from "vitest";
+import { failThreadProvisioning } from "../../src/services/threads/thread-provisioning-environment.js";
+import { buildTurnHeaderEvents } from "../helpers/timeline-scenario.js";
+import { seedThread } from "../helpers/seed.js";
 import { runInboxSweep } from "../../src/services/inbox/sweep.js";
 import { withTestHarness, type TestAppHarness } from "../helpers/test-app.js";
 import {
@@ -196,6 +200,104 @@ describe("Stop while a turn is starting", () => {
 });
 
 describe("exact failure acknowledgment on the real server", () => {
+  it("lets a parent retire an exact pre-turn setup failure without replaying or completing the work", async () => {
+    await withTestHarness(async (harness) => {
+      const world = seedInboxWorld(harness, "host-setup-failure");
+      const parent = seedChat(world);
+
+      const child = seedThread(harness.deps, {
+        projectId: world.projectId,
+        environmentId: world.environmentId,
+        parentThreadId: parent.id,
+        status: "starting",
+      });
+
+      const recordRequest = (turn: number, sequence: number) => {
+        const [request] = buildTurnHeaderEvents({
+          turn,
+          turnId: `turn_${turn}`,
+        });
+
+        if (!request) throw new Error("Missing request");
+        insertEvents(harness.db, harness.deps.hub, [
+          { ...request, threadId: child.id, sequence },
+        ]);
+      };
+
+      recordRequest(1, 1);
+      failThreadProvisioning(harness.deps, {
+        thread: child,
+        environmentId: world.environmentId,
+        detail: "Workspace setup failed",
+      });
+      const [failure] = rows(harness).failures;
+
+      if (!failure) throw new Error("Missing setup failure");
+      expect(failure).toMatchObject({
+        turnId: null,
+        requestId: null,
+        state: "deciding",
+        errorCode: "thread_provisioning_failed",
+      });
+
+      const retire = (actor = parent.id) =>
+        agentRequest(
+          world,
+          actor,
+          `/threads/${child.id}/failures/${failure.id}/acknowledge`,
+          { turnId: null, reason: "Parent retained the unfinished task." },
+        );
+
+      expect((await retire()).status).toBe(409);
+      await runInboxSweep(harness.deps, Date.now() + 31_000);
+      const before = rows(harness);
+      expect(before.failures[0]?.state).toBe("actionable");
+
+      const readParent = async () =>
+        threadWorkSummarySchema.parse(
+          await (
+            await harness.app.request(`/api/v1/threads/${parent.id}/work`)
+          ).json(),
+        );
+
+      expect((await readParent()).failures).toContainEqual(
+        expect.objectContaining({
+          code: "child-failed",
+          failureId: failure.id,
+        }),
+      );
+
+      expect((await retire(child.id)).status).toBe(403);
+      expect((await retire()).status).toBe(200);
+      const after = rows(harness);
+      expect(after.history).toEqual(before.history);
+      expect(after.inputs).toEqual(before.inputs);
+      expect(after.failures[0]).toMatchObject({
+        state: "resolved",
+        resolvedBy: "acknowledged",
+      });
+      expect(after.receipts.at(-1)).toMatchObject({
+        outcomeRef: failure.id,
+        handledAt: expect.any(Number),
+        summary: expect.stringContaining(
+          "Parent retained the unfinished task.",
+        ),
+      });
+      expect(getThread(harness.db, child.id)?.status).toBe("idle");
+      expect((await readParent()).failures).toEqual([]);
+      expect(entryOf(await snapshot(world), parent.id)?.state).not.toBe(
+        "failed",
+      );
+      expect(pendingSubmitCount(world, child.id)).toBe(0);
+      expect(await (await retire()).json()).toMatchObject({
+        acknowledged: false,
+      });
+      expect(rows(harness)).toEqual(after);
+      recordRequest(2, 100);
+      expect((await retire()).status).toBe(409);
+    });
+  });
+
   it("acknowledges an idle child's obsolete interruption without replay or lost history", async () => {
     await withTestHarness(async (harness) => {
       const fixture = await seedFailure(harness);
@@ -475,6 +577,15 @@ describe("exact failure acknowledgment on the real server", () => {
     await withTestHarness(async (harness) => {
       const fixture = await seedFailure(harness);
       let before = rows(harness);
+
+      const noTurn = await agentRequest(
+        fixture.world,
+        fixture.parentId,
+        `/threads/${fixture.childId}/failures/${fixture.failureId}/acknowledge`,
+        { turnId: null, reason: "Wrong identity." },
+      );
+
+      expect(noTurn.status).toBe(409);
       expect(
         (await acknowledge(fixture, fixture.parentId, "turn-other")).status,
       ).toBe(409);
