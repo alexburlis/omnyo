@@ -1,4 +1,3 @@
-import { reserveChatWriter } from "../terminals/native-writer.js";
 import { submitWorkCommand } from "../threads/work-assignments.js";
 import { assertSharedCommandAdmission } from "../threads/thread-host-admission.js";
 import {
@@ -39,7 +38,7 @@ import { inactiveHostUnavailableDetails } from "../lib/lifecycle-api-errors.js";
 import { isHostDisconnectHidden } from "./host-disconnect-display.js";
 import { LEASE_TIMEOUT_MS } from "../../constants.js";
 import { observeHostRpcErrorForMacosPermissions } from "./macos-permission-catcher.js";
-import { traceTurnRpc } from "../system/turn-trace.js";
+import { traceTurnRpc, turnTransportObserver } from "../system/turn-trace.js";
 
 const HOST_DAEMON_REGISTRATION_WAIT_MS = 1_000;
 
@@ -475,13 +474,13 @@ function requestHostOnlineRpcResponse(
 
   function prepare(tx: DbQueryConnection) {
     assertSharedCommandAdmission(tx, deps.hub, args.hostId, args.command);
-    reserveChatWriter(tx, args.hostId, args.command);
   }
 
   const send = () =>
     traceTurnRpc(args.command.type, () =>
       deps.hub.requestHostOnlineRpc({
         hostId: args.hostId,
+        onTransport: turnTransportObserver(args.command),
         ...(args.expectedSessionId === undefined
           ? {}
           : { expectedSessionId: args.expectedSessionId }),

@@ -1,4 +1,5 @@
 import { cn } from "@omnyo/shared-ui/lib/utils";
+import { StatusDot, type StatusTone } from "@omnyo/shared-ui/status-dot";
 import type { ThreadTimelinePendingTodos } from "@omnyo/domain";
 import { ExpandableTimelineRow } from "./ExpandableTimelineRow.js";
 import { TimelineReasoningDetail } from "./TimelineReasoningDetail.js";
@@ -29,43 +30,24 @@ function formatElapsedCompact(seconds: number): string {
     : `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
 }
 
-function WorkingTodoStepMarker({
-  status,
-}: {
-  status: ThreadTimelinePendingTodos["items"][number]["status"];
-}) {
-  const statusLabel =
-    status === "completed"
-      ? "Completed: "
-      : status === "in_progress"
-        ? "In progress: "
-        : "Pending: ";
+type WorkingStepStatus = ThreadTimelinePendingTodos["items"][number]["status"];
+
+const WORKING_STEP_MARK: Record<
+  WorkingStepStatus,
+  { tone: StatusTone; label: string }
+> = {
+  completed: { tone: "success", label: "Completed: " },
+  in_progress: { tone: "active", label: "In progress: " },
+  pending: { tone: "pending", label: "Pending: " },
+};
+
+function WorkingTodoStepMarker({ status }: { status: WorkingStepStatus }) {
+  const { tone, label } = WORKING_STEP_MARK[status];
 
   return (
     <>
-      <span className="sr-only">{statusLabel}</span>
-      {status === "completed" ? (
-        <span
-          aria-hidden="true"
-          className="w-3 shrink-0 text-center font-semibold text-success-foreground"
-        >
-          ✓
-        </span>
-      ) : status === "in_progress" ? (
-        <span
-          aria-hidden="true"
-          className="flex w-3 shrink-0 items-center justify-center"
-        >
-          <span className="size-1.5 rounded-full bg-amber-500 dark:bg-amber-400" />
-        </span>
-      ) : (
-        <span
-          aria-hidden="true"
-          className="flex w-3 shrink-0 items-center justify-center"
-        >
-          <span className="size-1.5 rounded-full border border-muted-foreground/75 bg-transparent" />
-        </span>
-      )}
+      <span className="sr-only">{label}</span>
+      <StatusDot tone={tone} />
     </>
   );
 }
@@ -176,7 +158,7 @@ export function TimelineWorkingIndicator({
                 className={cn(
                   "min-w-0 truncate",
                   item.status === "in_progress"
-                    ? "font-medium text-amber-600 dark:text-amber-300"
+                    ? "font-medium text-foreground"
                     : item.status === "completed"
                       ? "text-subtle-foreground"
                       : "text-muted-foreground",

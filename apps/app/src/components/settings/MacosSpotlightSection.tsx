@@ -329,6 +329,11 @@ export function MacosSpotlightControl({
             ) : undefined
           }
         >
+          {actionState.openError ? (
+            <p role="alert" className="text-destructive-text">
+              {actionState.openError}
+            </p>
+          ) : null}
           {actionState.result.indexingEnabled
             ? canDragSpotlightFolders
               ? "Spotlight indexing is enabled and a config snapshot was backed up. Open Spotlight Privacy, then drag the tile below onto the list to add every folder at once."

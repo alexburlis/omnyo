@@ -173,7 +173,7 @@ export function BranchPickerSearch({
             if (enterSelection) onEnterSelection(enterSelection);
           }}
           placeholder={placeholder}
-          className="h-8 border-0 bg-transparent pl-8 pr-2 text-xs shadow-none focus-visible:ring-0"
+          className="h-8 border-0 bg-transparent pl-8 pr-2 text-xs shadow-none"
         />
       </div>
     </div>

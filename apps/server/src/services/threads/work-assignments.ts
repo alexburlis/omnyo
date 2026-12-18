@@ -8,7 +8,6 @@ import {
   pendingInteractions,
   getThread,
   isPrivateBotThread,
-  nativeTerminalHeld,
   type DbConnection,
   type DbQueryConnection,
 } from "@omnyo/db";
@@ -318,7 +317,6 @@ export function workAssignmentCore(
         (fence?.generation ?? 0) !== generation ||
         !!fence?.transfer ||
         protectedRuns.some((run) => run.state.phase === "starting") ||
-        nativeTerminalHeld(db, ids) ||
         uncertainHandoff(db, db, taskId) ||
         threads.some((t) => !t || t.deletedAt !== null),
       attempts: [...new Set(rows.map((r) => r.attemptId))],
@@ -524,10 +522,6 @@ export function workAssignmentCore(
               return;
             }
 
-            if (nativeTerminalHeld(tx, [binding.threadId]))
-              conflict(
-                "Return the native terminal to chat before assigning this attempt.",
-              );
             tx.insert(workAttemptThreads).values(binding).run();
           },
           { behavior: "immediate" },

@@ -27,7 +27,7 @@ import {
   turnRequestEventDataSchema,
   WORKSPACE_PROVISIONING_STEP_KEYS,
 } from "@omnyo/domain";
-import { randomBytes } from "node:crypto";
+import { randomInt } from "node:crypto";
 import { audienceForThread } from "../../ws/audience.js";
 import type {
   ClientTurnRequestId,
@@ -263,11 +263,9 @@ interface BuildAppendThreadEventNotificationMetadataArgs {
 }
 
 export function createClientTurnRequestId(): ClientTurnRequestId {
-  const bytes = randomBytes(CLIENT_TURN_REQUEST_ID_SUFFIX_LENGTH);
-
   return encodeClientTurnRequestIdAlphabetIndexes({
-    indexes: [...bytes].map(
-      (byte) => byte % CLIENT_TURN_REQUEST_ID_ALPHABET.length,
+    indexes: Array.from({ length: CLIENT_TURN_REQUEST_ID_SUFFIX_LENGTH }, () =>
+      randomInt(CLIENT_TURN_REQUEST_ID_ALPHABET.length),
     ),
   });
 }

@@ -6,6 +6,7 @@ import {
   CollapsibleHeader,
 } from "../../ui/disclosure.js";
 import { Icon, type IconName } from "@omnyo/shared-ui/icon";
+import { StatusDot, type StatusTone } from "@omnyo/shared-ui/status-dot";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import { PluginCompactIconMask } from "../../plugin/PluginIcon.js";
 import {
@@ -37,10 +38,12 @@ interface TimelineLeadingIconProps {
 
 export type TimelineLeadingIconTone = "default" | "danger" | "warning";
 
-const LEADING_ICON_TONE_CLASS: Record<TimelineLeadingIconTone, string> = {
+const LEADING_ICON_TONE_CLASS: Record<
+  Exclude<TimelineLeadingIconTone, "warning">,
+  string
+> = {
   default: "text-muted-foreground",
   danger: "text-destructive-text",
-  warning: "text-warning-text",
 };
 
 export function TimelineLeadingIcon({
@@ -57,6 +60,14 @@ export function TimelineLeadingIcon({
         className="size-3.5 text-muted-foreground"
         style={style}
       />
+    );
+  }
+
+  if (tone === "warning") {
+    return (
+      <span className="flex size-3.5 shrink-0 items-center justify-center">
+        <StatusDot tone="warning" />
+      </span>
     );
   }
 
@@ -89,11 +100,14 @@ export function TimelineRowDotGlyph({
   variant = "solid",
   dotKind,
   state,
+  settledTone = "success",
 }: {
   toneClassName?: string;
   variant?: "solid" | "hollow";
   dotKind?: "thought" | "work";
   state?: TimelineRowGlyphState;
+  /** What an idle step came to; the check is for one that finished. */
+  settledTone?: StatusTone;
 }) {
   return (
     <span
@@ -103,24 +117,15 @@ export function TimelineRowDotGlyph({
       className={TIMELINE_ROW_GLYPH_CLASS_NAME}
     >
       {state === "running" ? (
-        <Icon
-          name="Spinner"
-          className="size-3.5 shrink-0 animate-spin text-subtle-foreground"
-        />
-      ) : variant === "hollow" && state !== "failed" ? (
-        <span
-          className={cn(
-            "size-1.5 rounded-full border border-muted-foreground/75 bg-transparent",
-            toneClassName,
-          )}
-        />
+        <StatusDot tone="active" className="animate-spin" />
+      ) : state === "failed" ? (
+        <StatusDot tone="error" />
+      ) : variant === "hollow" ? (
+        <span className="size-1.5 rounded-full border border-muted-foreground/75 bg-transparent" />
+      ) : toneClassName === undefined ? (
+        <StatusDot tone={settledTone} />
       ) : (
-        <span
-          className={cn(
-            "size-1.5 rounded-full",
-            state === "failed" ? "bg-destructive-text" : toneClassName,
-          )}
-        />
+        <span className={cn("size-1.5 rounded-full", toneClassName)} />
       )}
     </span>
   );
@@ -143,10 +148,7 @@ export function TimelineRowGlyph({
       className={TIMELINE_ROW_GLYPH_CLASS_NAME}
     >
       {state === "running" ? (
-        <Icon
-          name="Spinner"
-          className="size-3.5 shrink-0 animate-spin text-subtle-foreground"
-        />
+        <StatusDot tone="active" className="animate-spin" />
       ) : iconUrl !== undefined ? (
         <PluginCompactIconMask
           url={iconUrl}

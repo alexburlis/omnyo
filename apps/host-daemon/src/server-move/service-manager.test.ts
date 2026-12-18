@@ -1,9 +1,5 @@
-import { execFile } from "node:child_process";
-import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { delimiter, join } from "node:path";
-import { promisify } from "node:util";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { runInNewContext } from "node:vm";
+import { describe, expect, it, vi } from "vitest";
 import type { ServiceDefinition } from "./service-definition.js";
 import {
   LAUNCHD_RESTART_SCRIPT,
@@ -11,16 +7,6 @@ import {
   type DetachedSpawnRequest,
   type ServerMoveCommandRunner,
 } from "./service-manager.js";
-
-const execFileAsync = promisify(execFile);
-
-const roots: string[] = [];
-
-afterEach(async () => {
-  await Promise.all(
-    roots.splice(0).map((root) => rm(root, { recursive: true, force: true })),
-  );
-});
 
 function definition(
   manager: ServiceDefinition["manager"],
@@ -56,7 +42,6 @@ describe("restartService", () => {
         runCommand,
         spawnDetached,
         uid: 1000,
-        env: {},
         logPath: "/data/logs/server-move.log",
       });
 
@@ -88,7 +73,6 @@ describe("restartService", () => {
         runCommand,
         spawnDetached: vi.fn(async () => 1),
         uid: 1000,
-        env: {},
         logPath: "/data/logs/server-move.log",
       }),
     ).rejects.toThrow("Failed to connect to bus");
@@ -111,56 +95,50 @@ describe("restartService", () => {
         return 4242;
       },
       uid: 501,
-      env: { HOME: "/Users/me" },
       logPath: "/data/logs/server-move.log",
     });
 
     expect(runCommand).not.toHaveBeenCalled();
     expect(requests).toEqual([
       {
-        command: "/bin/sh",
+        command: process.execPath,
         args: [
-          "-c",
+          "-e",
           LAUNCHD_RESTART_SCRIPT,
-          "omnyo-server-move-restart",
+          "--",
           "gui/501",
           "/Users/me/Library/LaunchAgents/app.omnyo.host-daemon.old-me.plist",
         ],
-        env: { HOME: "/Users/me" },
+        env: process.versions.electron ? { ELECTRON_RUN_AS_NODE: "1" } : {},
         logPath: "/data/logs/server-move.log",
       },
     ]);
   });
 
-  it.skipIf(process.platform === "win32")(
-    "runs launchctl bootout before bootstrap in the helper script",
-    async () => {
-      const root = await mkdtemp(join(tmpdir(), "omnyo-launchd-helper-test-"));
-      roots.push(root);
-      const callsPath = join(root, "calls.log");
-      const launchctlPath = join(root, "launchctl");
-      await writeFile(
-        launchctlPath,
-        `#!/bin/sh\nprintf '%s\\n' "$*" >> "${callsPath}"\n`,
-      );
-      await chmod(launchctlPath, 0o755);
+  it("boots out before retrying bootstrap with the same plist argument", async () => {
+    const plist = "/Users/me a/Library/LaunchAgents/app's service.plist";
 
-      await execFileAsync(
-        "/bin/sh",
-        [
-          "-c",
-          LAUNCHD_RESTART_SCRIPT,
-          "omnyo-server-move-restart",
-          "gui/501",
-          "/Users/me/Library/LaunchAgents/app.plist",
-        ],
-        { env: { PATH: `${root}${delimiter}${process.env.PATH ?? ""}` } },
-      );
+    const spawnSync = vi
+      .fn()
+      .mockReturnValueOnce({ status: 1 })
+      .mockReturnValueOnce({ status: 1 })
+      .mockReturnValueOnce({ status: 0 });
 
-      expect((await readFile(callsPath, "utf8")).trim().split("\n")).toEqual([
-        "bootout gui/501 /Users/me/Library/LaunchAgents/app.plist",
-        "bootstrap gui/501 /Users/me/Library/LaunchAgents/app.plist",
-      ]);
-    },
-  );
+    const sleep = vi.fn(async () => {});
+    const process = { argv: ["node", "gui/501", plist] };
+
+    await runInNewContext(LAUNCHD_RESTART_SCRIPT, {
+      process,
+      require: (name: string) =>
+        name === "node:child_process" ? { spawnSync } : { setTimeout: sleep },
+    });
+
+    expect(spawnSync.mock.calls).toEqual([
+      ["/bin/launchctl", ["bootout", "gui/501", plist], { stdio: "ignore" }],
+      ["/bin/launchctl", ["bootstrap", "gui/501", plist], { stdio: "inherit" }],
+      ["/bin/launchctl", ["bootstrap", "gui/501", plist], { stdio: "inherit" }],
+    ]);
+    expect(sleep.mock.calls).toEqual([[1000], [1000]]);
+    expect(process).not.toHaveProperty("exitCode");
+  });
 });

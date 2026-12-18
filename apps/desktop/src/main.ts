@@ -137,6 +137,8 @@ import {
 import { createDesktopRealtimeSocketFactory } from "./desktop-realtime-socket.js";
 import {
   desktopNotificationGroupId,
+  isThreadUrl,
+  macNotificationAudio,
   startDesktopNotifications,
   type DesktopPresence,
 } from "./desktop-notifications.js";
@@ -291,6 +293,8 @@ import {
   OMNYO_DESKTOP_APP_COMMAND_CHANNEL,
   OMNYO_DESKTOP_SHORTCUT_HINT_INTERRUPTED_CHANNEL,
   OMNYO_DESKTOP_OPEN_WINDOW_FIND_CHANNEL,
+  WINDOW_FIND_BOUNDS_CHANNEL,
+  WINDOW_FIND_OCCLUSION_CHANNEL,
   OMNYO_DESKTOP_RELOAD_WINDOW_CHANNEL,
   OMNYO_DESKTOP_SET_SPLIT_NAVIGATION_ENABLED_CHANNEL,
   OMNYO_DESKTOP_CLOSE_WINDOW_REQUEST_CHANNEL,
@@ -1783,8 +1787,22 @@ function startSystemNotifications(serverUrl: string): void {
       }),
     readPresence: () => readDesktopPresence(),
     isSupported: () => !quitting && Notification.isSupported(),
-    createNotification: ({ title, body, threadId }) =>
+    isViewingThread(threadId) {
+      if (process.platform !== "darwin") return false;
+      const focused = BrowserWindow.getFocusedWindow();
+
+      return (
+        focused !== null &&
+        !focused.isDestroyed() &&
+        applicationWindowWebContentsIds.has(focused.webContents.id) &&
+        focused.isVisible() &&
+        !focused.isMinimized() &&
+        isThreadUrl(focused.webContents.getURL(), threadId)
+      );
+    },
+    createNotification: ({ title, body, threadId, sound }) =>
       new Notification({
+        ...(process.platform === "darwin" ? macNotificationAudio(sound) : {}),
         title,
         body,
         ...(threadId === null
@@ -4415,6 +4433,21 @@ async function runDesktopApp(): Promise<void> {
       }),
     forceDevUpdateConfig:
       !app.isPackaged && process.env.OMNYO_DESKTOP_AUTO_UPDATE === "1",
+    inspectArtifact(candidate) {
+      const inspect =
+        desktopPlatform === "windows"
+          ? inspectDownloadedPrivateWindowsUpdate
+          : desktopPlatform === "linux"
+            ? inspectDownloadedPrivateLinuxUpdate
+            : inspectDownloadedPrivateUpdate;
+
+      return inspect({
+        ...candidate,
+        currentVersion: updaterCurrentVersion,
+        expectedAppId,
+        expectedProtocolVersion: HOST_DAEMON_PROTOCOL_VERSION,
+      });
+    },
     isInstalling: () => privateUpdateInstaller?.isInstalling() ?? false,
     logger: desktopLogger,
     platform: desktopPlatform,
@@ -4451,25 +4484,9 @@ async function runDesktopApp(): Promise<void> {
         if (desktopAutoUpdateService === null)
           throw new Error("Private update is unavailable");
 
-        installCandidate = desktopAutoUpdateService.getDownloadedCandidate();
+        installCandidate = await desktopAutoUpdateService.getInstallCandidate();
 
-        const inspect =
-          desktopPlatform === "windows"
-            ? inspectDownloadedPrivateWindowsUpdate
-            : desktopPlatform === "linux"
-              ? inspectDownloadedPrivateLinuxUpdate
-              : inspectDownloadedPrivateUpdate;
-
-        const artifact = await inspect({
-          ...installCandidate,
-          currentVersion: updaterCurrentVersion,
-          expectedAppId,
-          expectedProtocolVersion: HOST_DAEMON_PROTOCOL_VERSION,
-        });
-
-        assertInstallCandidate();
-
-        return artifact;
+        return installCandidate.artifact;
       },
       inspectInstalledArtifact,
       stageNativeUpdate: () =>
@@ -4549,7 +4566,24 @@ async function runDesktopApp(): Promise<void> {
   registerDesktopUpdateIpc();
   desktopFindViewManager = createDesktopFindViewManager({
     preloadPath: findBarPreloadPath,
+    onBounds(hostId, bounds) {
+      const host = electronWebContents.fromId(hostId);
+
+      if (host && !host.isDestroyed())
+        host.send(WINDOW_FIND_BOUNDS_CHANNEL, bounds);
+    },
   });
+  trustedApplicationIpc.on(
+    WINDOW_FIND_OCCLUSION_CHANNEL,
+    (event, occluded: unknown) => {
+      if (
+        typeof occluded === "boolean" &&
+        resolveApplicationWindow(event.sender)
+      ) {
+        desktopFindViewManager?.setOccluded(event.sender.id, occluded);
+      }
+    },
+  );
   trustedApplicationIpc.on(
     OMNYO_DESKTOP_OPEN_WINDOW_FIND_CHANNEL,
     (event, payload: unknown) => {
@@ -4572,6 +4606,7 @@ async function runDesktopApp(): Promise<void> {
   });
   desktopBrowserViewManager = createDesktopBrowserViewManager({
     pagePreloadPath: browserPagePreloadPath,
+    onViewAttached: (hostId) => desktopFindViewManager?.raise(hostId),
     openExternalUrl: openDesktopExternalUrl,
     openImportLink: ({ hostWebContentsId, url }) =>
       acceptImportLink(url, hostWebContentsId),

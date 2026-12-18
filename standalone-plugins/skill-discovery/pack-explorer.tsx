@@ -7,6 +7,7 @@ import {
   useSdk,
   type experimental_PluginBrowserSdk,
 } from "@omnyo/plugin-sdk/app";
+import { Title as DialogTitle } from "@radix-ui/react-dialog";
 import { ResourceContextMenu } from "@omnyo/shared-ui/resource-list";
 import type { z } from "zod";
 import type { Collection, Workspace } from "./library-contract";
@@ -275,7 +276,6 @@ export function PackExplorer({
   source,
   invalidLink,
   presentation = "page",
-  headingId,
   onCancel,
   onChooseFile,
   state,
@@ -285,7 +285,6 @@ export function PackExplorer({
   source: PackInput | null;
   invalidLink: boolean;
   presentation?: "page" | "modal";
-  headingId?: string;
   onCancel(): void;
   onChooseFile(): void;
   state: SkillWorkspaceState;
@@ -609,19 +608,21 @@ export function PackExplorer({
         ? previousReview.workspacePath
         : "~/.omnyo/skills";
 
+  const Heading = presentation === "modal" ? DialogTitle : "h2";
+
   const headerContent = (
     <header className="sd-pack-header">
       <p className="sd-kind">
         <Icon name="Archive" aria-hidden="true" />{" "}
         {source?.kind === "local" || source?.kind === "published" ? "Skill pack" : "Skill import"}
       </p>
-      <h2 id={headingId} className="sd-title" data-sd-heading tabIndex={-1}>
+      <Heading className="sd-title" data-sd-heading tabIndex={-1}>
         {receipt
           ? `${receipt.pack.title} installed`
           : displayReview
             ? displayReview.pack.title
             : initialPackTitle(source)}
-      </h2>
+      </Heading>
       {loadingInitial && !receipt && (
         <p className="sd-summary sd-muted">Loading package details…</p>
       )}

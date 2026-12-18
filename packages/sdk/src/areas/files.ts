@@ -1,6 +1,12 @@
+import {
+  fileLineRangeSchema,
+  locateFileLineRange,
+  type FileLineRange,
+} from "@omnyo/domain";
 import type {
   CreateFilePreviewResponse,
   HostFileListResponse,
+  HostFileReadContextResponse,
   HostFileReadResponse,
   HostFileWriteResponse,
   HostMkdirResponse,
@@ -15,6 +21,11 @@ export interface FileReadArgs {
   path: string;
   rootPath?: string;
   signal?: AbortSignal;
+}
+
+export interface FileReadContextArgs extends FileReadArgs {
+  ifChanged?: string;
+  lineRange?: FileLineRange;
 }
 
 export interface FileWriteArgs {
@@ -74,6 +85,8 @@ export interface FilePreviewArgs {
 
 export type FileReadResult = HostFileReadResponse;
 
+export type FileReadContextResult = HostFileReadContextResponse;
+
 export type FileWriteResult = HostFileWriteResponse;
 
 export type FileListResult = HostFileListResponse;
@@ -90,6 +103,7 @@ export type FilePreviewResult = CreateFilePreviewResponse;
 
 export interface FilesArea {
   read(args: FileReadArgs): Promise<FileReadResult>;
+  readContext(args: FileReadContextArgs): Promise<FileReadContextResult>;
   write(args: FileWriteArgs): Promise<FileWriteResult>;
   list(args: FileListArgs): Promise<FileListResult>;
   listPaths(args: PathListArgs): Promise<PathListResult>;
@@ -102,20 +116,70 @@ export interface FilesArea {
 export function createFilesArea(args: CreateSdkAreaArgs): FilesArea {
   const { transport } = args;
 
+  const requestRead = (input: FileReadContextArgs) => {
+    const { hostId, path, rootPath, signal, lineRange, ifChanged } = input;
+
+    return transport.readJson(
+      transport.api.v1.files.read.$post(
+        {
+          json: { hostId, path, rootPath },
+          ...(lineRange === undefined && ifChanged === undefined
+            ? {}
+            : {
+                query: {
+                  ...(lineRange === undefined
+                    ? {}
+                    : { lines: `${lineRange.start}:${lineRange.end}` }),
+                  ...(ifChanged === undefined ? {} : { ifChanged }),
+                },
+              }),
+        },
+        ...signalRequestArgs(signal),
+      ),
+    );
+  };
+
   return {
     async read(input) {
-      return transport.readJson(
-        transport.api.v1.files.read.$post(
-          {
-            json: {
-              hostId: input.hostId,
-              path: input.path,
-              rootPath: input.rootPath,
-            },
-          },
-          ...signalRequestArgs(input.signal),
-        ),
+      const { hostId, path, rootPath, signal } = input;
+      const result = await requestRead({ hostId, path, rootPath, signal });
+
+      if ("unchanged" in result) {
+        throw new Error("Unconditional file read returned unchanged");
+      }
+
+      return result;
+    },
+    async readContext(input) {
+      const { ifChanged, lineRange } = input;
+
+      if (lineRange !== undefined) fileLineRangeSchema.parse(lineRange);
+
+      if (ifChanged !== undefined && !/^[a-f0-9]{64}$/iu.test(ifChanged))
+        throw new Error("ifChanged requires a SHA-256 digest");
+      const result = await requestRead(input);
+
+      if ("unchanged" in result) return result;
+
+      if (ifChanged?.toLowerCase() === result.sha256) {
+        const { path, sha256, sizeBytes } = result;
+
+        return { path, sha256, sizeBytes, unchanged: true };
+      }
+
+      if (lineRange === undefined || result.linePage !== undefined)
+        return result;
+
+      if (result.contentEncoding !== "utf8") {
+        throw new Error("--lines requires a UTF-8 file");
+      }
+
+      const { start, end, linePage } = locateFileLineRange(
+        result.content,
+        lineRange,
       );
+
+      return { ...result, content: result.content.slice(start, end), linePage };
     },
     async write(input) {
       return transport.readJson(

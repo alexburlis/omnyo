@@ -11,6 +11,8 @@ import {
   UNSAFE_LocationContext as RouterLocationContext,
   UNSAFE_NavigationContext as RouterNavigationContext,
 } from "react-router-dom";
+import { useSetAtom } from "jotai";
+import { interfaceDetailPreferenceAtom } from "@/lib/interface-detail";
 import { useUpdateGeneralSettings } from "@/hooks/mutations/settings-mutations";
 import { usePluginList } from "@/hooks/queries/plugin-settings-queries";
 import { useSystemConfig } from "@/hooks/queries/system-queries";
@@ -117,6 +119,16 @@ export function OnboardingGate({ children }: { children: ReactNode }) {
 
   const settings = configQuery.data?.generalSettings;
   const completedAt = settings?.onboardingCompletedAt;
+  const setInterfaceDetail = useSetAtom(interfaceDetailPreferenceAtom);
+
+  const firstSetup = isMember
+    ? memberNeedsFirstRun
+    : !(teamMe === undefined && teamMeQuery.isFetching) && completedAt === null;
+
+  useEffect(() => {
+    if (firstSetup && !seenBefore)
+      setInterfaceDetail((saved) => saved ?? "minimalist");
+  }, [firstSetup, seenBefore, setInterfaceDetail]);
   useEffect(() => {
     if (typeof completedAt === "string") rememberOnboardingSeen();
   }, [completedAt]);

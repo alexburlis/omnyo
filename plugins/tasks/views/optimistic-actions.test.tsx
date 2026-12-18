@@ -126,6 +126,60 @@ function baseDetailRpc(overrides: Record<string, unknown> = {}) {
 }
 
 describe("Tasks optimistic actions", () => {
+  it("shows a proposed destination in both project pickers until a task move fails", async () => {
+    const target = {
+      ...project,
+      id: "01HZZZZZZZZZZZZZZZZZZZZZP2",
+      name: "Website",
+      prefix: "WEB",
+    };
+
+    let reject!: (reason: Error) => void;
+
+    const moveTaskToProject = vi.fn(
+      () =>
+        new Promise((_resolve, refuse) => {
+          reject = refuse;
+        }),
+    );
+
+    renderSlot(
+      withTasksTooltipProvider(app.navPanels[0]!),
+      { subPath: "task/TSK-1" },
+      {
+        rpc: baseDetailRpc({
+          listProjects: () => ({ projects: [project, target] }),
+          moveTaskToProject,
+        }),
+      },
+    );
+
+    const menus = () =>
+      screen.getAllByRole("button", { name: "Move to project" });
+
+    await screen.findByText("Ship optimistic actions");
+    fireEvent.click(menus()[0]!);
+    fireEvent.click(await screen.findByRole("option", { name: /Website/ }));
+    expect(menus()).toHaveLength(2);
+
+    for (const button of menus()) {
+      expect(button.textContent).toContain("Website");
+      expect(button.getAttribute("aria-busy")).toBe("true");
+      expect(button.hasAttribute("disabled")).toBe(true);
+    }
+
+    expect(moveTaskToProject).toHaveBeenCalledOnce();
+    reject(new Error("Cannot move this task"));
+    await waitFor(() =>
+      expect(toastSpies.error).toHaveBeenCalledWith("Cannot move this task"),
+    );
+
+    for (const button of menus()) {
+      expect(button.textContent).toContain("Tasks Plugin");
+      expect(button.hasAttribute("disabled")).toBe(false);
+    }
+  });
+
   it("optimistically creates a subtask, removes an attachment, detaches a thread, and posts a comment, rolling back on failure", async () => {
     let rejectSubtask: ((reason?: unknown) => void) | undefined;
     let rejectAttachment: ((reason?: unknown) => void) | undefined;

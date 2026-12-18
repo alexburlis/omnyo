@@ -1,18 +1,8 @@
-import {
-  nativeTerminalReadable,
-  observeTerminalExit,
-  writerBusy,
-} from "./native-writer.js";
 import { emitPluginTerminalInput } from "../plugins/plugin-thread-events.js";
 import { audienceForThread } from "../../ws/audience.js";
 import { resolveHostEnvironment } from "../hosts/host-environment.js";
 import { randomUUID } from "node:crypto";
 import {
-  activeNativeWriters,
-  compareNativeWriter,
-  releaseNativeWriter,
-  sameWriterOperation,
-  type NativeWriter,
   createTerminalSession,
   getHost,
   getSessionById,
@@ -64,6 +54,7 @@ import {
 } from "../lib/lifecycle-api-errors.js";
 import { requireWorkspaceCommandTarget } from "../environments/workspace-command-target.js";
 import {
+  isMaintenanceFrozen,
   isServerMoveSnapshotFenced,
   serverMovingError,
 } from "../server-move/freeze-state.js";
@@ -72,6 +63,12 @@ import {
   PendingRpcRegistry,
 } from "./pending-rpc-registry.js";
 import { TerminalOutputFlowControl } from "./terminal-output-flow-control.js";
+import {
+  recordMaintenanceTerminalExit,
+  replayMaintenanceTerminalExits,
+  type MaintenanceTerminalExit,
+} from "./maintenance-exit-receipts.js";
+import { afterCommit } from "../lib/after-commit.js";
 
 const DEFAULT_TERMINAL_OPEN_TIMEOUT_MS = 10_000;
 
@@ -308,13 +305,7 @@ interface ListTerminalsArgs {
   query: TerminalListQuery;
 }
 
-type ReserveWriter = (args: {
-  terminalId: string;
-  daemonSessionId: string;
-}) => Extract<NativeWriter, { terminalId: string }>;
-
 interface CreateTerminalArgs {
-  reserveWriter?: ReserveWriter;
   ownerUserId?: string;
   payload: CreateTerminalRequest;
 }
@@ -332,7 +323,6 @@ interface TerminalCreatePayload {
 }
 
 interface CreateTerminalForTargetArgs {
-  reserveWriter?: ReserveWriter;
   ownerUserId?: string;
   payload: TerminalCreatePayload;
   target: TerminalLaunchTarget;
@@ -384,6 +374,13 @@ interface HandleDaemonTerminalMessageArgs {
   message: HostDaemonDaemonWsMessage;
   sessionId: string;
 }
+
+type DaemonTerminalExitArgs = Omit<
+  HandleDaemonTerminalMessageArgs,
+  "message"
+> & {
+  message: Extract<HostDaemonDaemonWsMessage, { type: "terminal.exited" }>;
+};
 
 interface RefuseDaemonTerminalOpenArgs {
   message: TerminalOpenedMessage;
@@ -464,43 +461,29 @@ function applyTerminalOutputBounds(args: {
 }): BoundedTerminalOutput {
   const { chunks, query, replayNextSeq, requestedSinceSeq } = args;
 
-  const limitedByChunks =
-    query.limitChunks === undefined ? chunks : chunks.slice(-query.limitChunks);
+  let start = Math.max(0, chunks.length - (query.limitChunks ?? chunks.length));
 
-  let truncated =
-    limitedByChunks.length < chunks.length ||
-    (chunks[0]?.seq ?? replayNextSeq) > requestedSinceSeq;
+  if (query.tailBytes !== undefined) {
+    let bytes = 0;
 
-  if (query.tailBytes === undefined) {
-    return { chunks: [...limitedByChunks], truncated };
-  }
+    for (let index = chunks.length - 1; index >= start; index--) {
+      bytes += Buffer.byteLength(chunks[index].dataBase64, "base64");
 
-  const bounded: TerminalOutputChunk[] = [];
-  let byteLength = 0;
-
-  for (let index = limitedByChunks.length - 1; index >= 0; index -= 1) {
-    const chunk = limitedByChunks[index];
-    const chunkByteLength = Buffer.byteLength(chunk.dataBase64, "base64");
-
-    if (bounded.length > 0 && byteLength + chunkByteLength > query.tailBytes) {
-      truncated = true;
-      break;
-    }
-
-    bounded.unshift(chunk);
-    byteLength += chunkByteLength;
-
-    if (byteLength >= query.tailBytes) {
-      truncated = truncated || index > 0;
-      break;
+      if (bytes >= query.tailBytes) {
+        start =
+          bytes > query.tailBytes && index < chunks.length - 1
+            ? index + 1
+            : index;
+        break;
+      }
     }
   }
 
-  if (bounded.length < limitedByChunks.length) {
-    truncated = true;
-  }
-
-  return { chunks: bounded, truncated };
+  return {
+    chunks: chunks.slice(start),
+    truncated:
+      start > 0 || (chunks[0]?.seq ?? replayNextSeq) > requestedSinceSeq,
+  };
 }
 
 function retainedTerminalOutputError(error: unknown): ApiError | null {
@@ -635,6 +618,20 @@ export class TerminalSessionLifecycle {
     boolean
   >();
   private readonly outputFlow: TerminalOutputFlowControl;
+  private commandExitListener?: (terminal: TerminalSessionRow) => void;
+  private hasPendingMaintenanceExits = true;
+
+  setCommandExitListener(
+    listener: (terminal: TerminalSessionRow) => void,
+  ): void {
+    this.commandExitListener = listener;
+  }
+
+  private notifyCommandExit(terminal: TerminalSessionRow): void {
+    if (terminal.singleCommand && terminal.threadId !== null) {
+      afterCommit(() => this.commandExitListener?.(terminal));
+    }
+  }
 
   constructor(private readonly options: TerminalSessionLifecycleOptions) {
     this.outputFlow = new TerminalOutputFlowControl({
@@ -716,11 +713,7 @@ export class TerminalSessionLifecycle {
       return listTerminalSessions(this.options.db, {
         scope: { kind: "thread", threadId: query.threadId },
         visible: true,
-      })
-        .filter((s) =>
-          nativeTerminalReadable(this.options.db, s.id, ownerUserId),
-        )
-        .map(toTerminalSession);
+      }).map(toTerminalSession);
     }
 
     if (query.environmentId !== undefined) {
@@ -772,7 +765,6 @@ export class TerminalSessionLifecycle {
 
     if (
       !session ||
-      !nativeTerminalReadable(this.options.db, terminalId, ownerUserId) ||
       (ownerUserId !== undefined &&
         getHost(this.options.db, session.hostId)?.ownerUserId !== ownerUserId)
     ) {
@@ -814,7 +806,6 @@ export class TerminalSessionLifecycle {
       target: launchTarget,
       threadId: target.kind === "thread" ? target.threadId : null,
       title: initialTitleForTerminal(args.payload, existingSessionCount),
-      reserveWriter: args.reserveWriter,
     });
   }
 
@@ -909,6 +900,7 @@ export class TerminalSessionLifecycle {
       hostId: launchTarget.hostId,
       initialCwd: launchTarget.initialCwd,
       rows: args.payload.rows,
+      singleCommand: start.mode !== "shell",
       status: "starting",
       threadId: args.threadId,
       title: args.title,
@@ -918,19 +910,15 @@ export class TerminalSessionLifecycle {
 
     const openMessage: HostDaemonServerWsMessage = {
       type: "terminal.open",
-      contributedEnv: args.reserveWriter
-        ? []
-        : await resolveHostEnvironment(this.options, {
-            hostId: launchTarget.hostId,
-            run: { actorUserId: args.ownerUserId ?? "" },
-            projectId:
-              launchTarget.environmentId === null
-                ? null
-                : requireEnvironment(
-                    this.options.db,
-                    launchTarget.environmentId,
-                  ).projectId,
-          }),
+      contributedEnv: await resolveHostEnvironment(this.options, {
+        hostId: launchTarget.hostId,
+        run: { actorUserId: args.ownerUserId ?? "" },
+        projectId:
+          launchTarget.environmentId === null
+            ? null
+            : requireEnvironment(this.options.db, launchTarget.environmentId)
+                .projectId,
+      }),
       requestId,
       terminalId: startingSession.id,
       ...(args.threadId !== null ? { threadId: args.threadId } : {}),
@@ -939,28 +927,6 @@ export class TerminalSessionLifecycle {
       rows: args.payload.rows,
       start,
     };
-
-    let writer: Extract<NativeWriter, { terminalId: string }> | undefined;
-
-    if (args.reserveWriter) {
-      try {
-        writer = args.reserveWriter({
-          terminalId: startingSession.id,
-          daemonSessionId: daemonSession.id,
-        });
-        openMessage.writer = {
-          operationId: writer.operationId,
-          generation: writer.generation,
-        };
-      } catch (error) {
-        updateTerminalById(this.options.db, startingSession.id, {
-          kind: "exit",
-          closeReason: "open-timeout",
-          exitCode: null,
-        });
-        throw error;
-      }
-    }
 
     const pendingOpenKey = terminalRpcKey(
       daemonSession.id,
@@ -983,8 +949,6 @@ export class TerminalSessionLifecycle {
     if (!sent) {
       this.pendingOpens.cancel(pendingOpenKey);
 
-      if (writer) releaseNativeWriter(this.options.db, writer);
-
       const exited = updateTerminalById(this.options.db, startingSession.id, {
         closeReason: "daemon-disconnect",
         exitCode: null,
@@ -993,6 +957,7 @@ export class TerminalSessionLifecycle {
 
       if (exited) {
         this.notifyTerminalSessionChanged(exited);
+        this.notifyCommandExit(exited);
       }
 
       throw new ApiError(
@@ -1024,6 +989,7 @@ export class TerminalSessionLifecycle {
 
           if (exited) {
             this.notifyTerminalSessionChanged(exited);
+            this.notifyCommandExit(exited);
           }
         }
 
@@ -1041,6 +1007,7 @@ export class TerminalSessionLifecycle {
 
         if (exited) {
           this.notifyTerminalSessionChanged(exited);
+          this.notifyCommandExit(exited);
         }
       }
 
@@ -1187,12 +1154,6 @@ export class TerminalSessionLifecycle {
 
   async restartTerminal(args: RestartTerminalArgs): Promise<TerminalSession> {
     this.requireOwnedTerminalSession(args.terminalId, args.ownerUserId);
-
-    if (
-      activeNativeWriters(this.options.db, { terminalId: args.terminalId })
-        .length
-    )
-      writerBusy();
     const pending = this.pendingRestarts.claim({ rpcKey: args.terminalId });
 
     if (pending.created) {
@@ -1361,15 +1322,6 @@ export class TerminalSessionLifecycle {
     return toTerminalSession(session);
   }
 
-  private writerIsAttached(id: string, daemonSessionId: string): boolean {
-    const [writer] = activeNativeWriters(this.options.db, { terminalId: id });
-
-    return (
-      writer === undefined ||
-      (writer.phase === "terminal" &&
-        writer.daemonSessionId === daemonSessionId)
-    );
-  }
   sendTerminalInput(args: SendTerminalInputArgs): TerminalSession {
     const current = this.requireOwnedTerminalSession(
       args.terminalId,
@@ -1383,9 +1335,6 @@ export class TerminalSessionLifecycle {
         "Terminal session is not running",
       );
     }
-
-    if (!this.writerIsAttached(current.id, current.daemonSessionId))
-      writerBusy();
 
     const markedInput = updateTerminalById(this.options.db, current.id, {
       kind: "user-input",
@@ -1586,6 +1535,9 @@ export class TerminalSessionLifecycle {
         requestId,
         terminalId: args.session.id,
         sinceSeq: args.query.sinceSeq ?? 0,
+        ...(args.query.limitChunks === undefined
+          ? {}
+          : { limitChunks: args.query.limitChunks }),
         tailBytes:
           args.query.tailBytes ?? HOST_DAEMON_TERMINAL_SCROLLBACK_MAX_BYTES,
       },
@@ -1663,6 +1615,8 @@ export class TerminalSessionLifecycle {
   reconcileDisconnectedHostTerminals(
     args: ReconcileDisconnectedHostTerminalsArgs,
   ): void {
+    this.replayPendingMaintenanceExits();
+
     const openedInstanceId =
       getSessionById(this.options.db, { sessionId: args.daemonSessionId })
         ?.instanceId ?? null;
@@ -1909,7 +1863,9 @@ export class TerminalSessionLifecycle {
     );
   }
 
-  handleDaemonTerminalMessage(args: HandleDaemonTerminalMessageArgs): void {
+  handleDaemonTerminalMessage(
+    args: HandleDaemonTerminalMessageArgs,
+  ): "exit-ack" | undefined {
     switch (args.message.type) {
       case "heartbeat":
         return;
@@ -1921,34 +1877,6 @@ export class TerminalSessionLifecycle {
 
         return;
       case "terminal.error":
-        if (args.message.launchRejected) {
-          const [writer] = activeNativeWriters(this.options.db, {
-            terminalId: args.message.terminalId,
-          });
-
-          const target = getTerminalById(
-            this.options.db,
-            args.message.terminalId,
-          );
-
-          const daemon = getSessionById(this.options.db, {
-            sessionId: args.sessionId,
-          });
-
-          if (
-            writer?.phase === "terminal" &&
-            writer.hostId === args.hostId &&
-            (target?.status === "starting" ||
-              target?.closeReason === "open-timeout") &&
-            daemon?.status === "active" &&
-            daemon.protocolVersion >= 273 &&
-            daemon.hostId === args.hostId &&
-            writer.daemonSessionId === args.sessionId &&
-            sameWriterOperation(writer, args.message.launchRejected)
-          )
-            releaseNativeWriter(this.options.db, writer);
-        }
-
         const rpcKey = terminalResponseRpcKey(args.sessionId, args.message);
 
         const admissionHeld =
@@ -1986,62 +1914,40 @@ export class TerminalSessionLifecycle {
         );
 
         return;
-      case "terminal.exited":
-        if (args.message.observedExit && args.message.exitCode !== null) {
-          const session = getSessionById(this.options.db, {
-            sessionId: args.sessionId,
-          });
+      case "terminal.exited": {
+        this.replayPendingMaintenanceExits();
 
-          if (
-            session?.status === "active" &&
-            session.protocolVersion >= 273 &&
-            session.hostId === args.hostId &&
-            session.leaseExpiresAt > Date.now() &&
-            this.options.hub.getDaemonSessionIdForHost(session.hostId) ===
-              args.sessionId
+        const terminal = getTerminalById(
+          this.options.db,
+          args.message.terminalId,
+        );
+
+        if (terminal === null) return "exit-ack";
+
+        if (terminal.hostId !== args.hostId) return;
+
+        if (terminal.status === "exited") return "exit-ack";
+
+        if (
+          !this.ownsReportedTerminal(
+            { ...args, message: args.message },
+            terminal,
           )
-            observeTerminalExit(
-              this.options.db,
-              session.hostId,
-              args.message.terminalId,
-              args.message.observedExit,
-            );
-        }
+        )
+          return;
 
-        const exited = updateTerminalSession(this.options.db, {
-          scope: {
-            daemonSessionId: args.sessionId,
-            kind: "daemon",
-            terminalId: args.message.terminalId,
-          },
-          update: {
-            closeReason: args.message.closeReason,
-            exitCode: args.message.exitCode,
-            kind: "exit",
-          },
-        });
-
-        if (exited) {
-          this.forwardedNextSeqByTerminalId.delete(exited.id);
-          this.outputFlow.forgetTerminal(exited.id);
-          this.pendingCloses.settle(
-            terminalRpcKey(args.sessionId, exited.id, exited.id),
-            exited,
-          );
-          this.notifyTerminalSessionChanged(exited);
-          const session = toTerminalSession(exited);
-          this.options.hub.sendTerminalClientMessage(exited.id, {
-            type: "exited",
-            session,
-          });
-          this.rejectPendingReadersForTerminal({
-            terminalId: exited.id,
-            code: "terminal_exited",
-            message: "Terminal session exited",
-          });
-        }
+        if (
+          this.persistDaemonTerminalExit(
+            terminal,
+            this.toTerminalExitReceipt(terminal, args.message),
+            args.sessionId,
+          )
+        )
+          return "exit-ack";
 
         return;
+      }
+
       case "terminal.output": {
         this.outputFlow.recordOutput(
           args.message.terminalId,
@@ -2081,11 +1987,7 @@ export class TerminalSessionLifecycle {
         if (!registry || !key) return;
         const message = args.message;
 
-        const recordReceipt = () =>
-          this.reconcileWriterReceipt(args.sessionId, message);
-
         if (!message.more && key.partialReplay === undefined) {
-          recordReceipt();
           registry.settle(rpcKey, message);
 
           return;
@@ -2131,109 +2033,134 @@ export class TerminalSessionLifecycle {
         partial.bytes = bytes;
 
         if (message.more) key.partialReplay = partial;
-        else {
-          recordReceipt();
-          registry.settle(rpcKey, { ...message, chunks: partial.chunks });
-        }
+        else registry.settle(rpcKey, { ...message, chunks: partial.chunks });
 
         return;
       }
     }
   }
 
-  private reconcileWriterReceipt(
-    daemonSessionId: string,
-    message: TerminalReplayMessage,
-  ) {
-    if (!message.observedExit && !message.liveWriter) return;
+  deferMaintenanceTerminalExit(args: DaemonTerminalExitArgs): void {
+    const terminal = getTerminalById(this.options.db, args.message.terminalId);
 
-    const daemon = getSessionById(this.options.db, {
-      sessionId: daemonSessionId,
-    });
+    if (terminal === null || !this.ownsReportedTerminal(args, terminal)) return;
 
-    const [writer] = activeNativeWriters(this.options.db, {
-      terminalId: message.terminalId,
-    });
+    recordMaintenanceTerminalExit(
+      this.options.config.dataDir,
+      this.toTerminalExitReceipt(terminal, args.message),
+    );
+    this.hasPendingMaintenanceExits = true;
+  }
+
+  replayPendingMaintenanceExits(): void {
+    const { db, config } = this.options;
 
     if (
-      !writer ||
-      writer.phase !== "terminal" ||
-      daemon?.status !== "active" ||
-      daemon.hostId !== writer.hostId ||
-      daemon.protocolVersion < 273 ||
-      daemon.leaseExpiresAt <= Date.now() ||
-      this.options.hub.getDaemonSessionIdForHost(daemon.hostId) !==
-        daemonSessionId
+      !this.hasPendingMaintenanceExits ||
+      isMaintenanceFrozen(db) ||
+      isServerMoveSnapshotFenced(db) ||
+      db.$client.inTransaction
     )
       return;
 
-    if (message.observedExit) {
-      if (!message.liveWriter)
-        observeTerminalExit(
-          this.options.db,
-          daemon.hostId,
-          message.terminalId,
-          message.observedExit,
-        );
+    replayMaintenanceTerminalExits(config.dataDir, (receipt) => {
+      const terminal = getTerminalById(this.options.db, receipt.terminalId);
 
-      return;
+      if (terminal?.hostId !== receipt.hostId || terminal.status === "exited")
+        return;
+
+      this.persistDaemonTerminalExit(
+        terminal,
+        receipt,
+        terminal.daemonSessionId,
+      );
+    });
+    this.hasPendingMaintenanceExits = false;
+  }
+
+  private ownsReportedTerminal(
+    args: DaemonTerminalExitArgs,
+    terminal: TerminalSessionRow,
+  ): boolean {
+    if (terminal.hostId !== args.hostId || terminal.daemonSessionId === null)
+      return false;
+
+    if (terminal.daemonSessionId === args.sessionId) return true;
+
+    if (args.message.exitedAt === undefined) return false;
+
+    const owner = getSessionById(this.options.db, {
+      sessionId: terminal.daemonSessionId,
+    });
+
+    const reporter = getSessionById(this.options.db, {
+      sessionId: args.sessionId,
+    });
+
+    return (
+      owner?.hostId === args.hostId &&
+      owner.status === "closed" &&
+      reporter?.hostId === args.hostId &&
+      reporter.status === "active" &&
+      reporter.instanceId === owner.instanceId
+    );
+  }
+
+  private toTerminalExitReceipt(
+    terminal: TerminalSessionRow,
+    message: DaemonTerminalExitArgs["message"],
+  ): MaintenanceTerminalExit {
+    const now = Date.now();
+
+    return {
+      terminalId: terminal.id,
+      hostId: terminal.hostId,
+      closeReason: message.closeReason,
+      exitCode: message.exitCode,
+      exitedAt: Math.max(
+        terminal.createdAt,
+        Math.min(message.exitedAt ?? now, now),
+      ),
+    };
+  }
+
+  private persistDaemonTerminalExit(
+    terminal: TerminalSessionRow,
+    receipt: MaintenanceTerminalExit,
+    reporterSessionId: string | null,
+  ): boolean {
+    const exited = updateTerminalSession(this.options.db, {
+      scope: {
+        kind: "terminal",
+        terminalId: terminal.id,
+        statuses: NON_TERMINAL_SESSION_STATUSES,
+      },
+      update: {
+        closeReason: receipt.closeReason,
+        exitCode: receipt.exitCode,
+        exitedAt: receipt.exitedAt,
+        kind: "exit",
+      },
+    });
+
+    if (exited === null) return false;
+
+    if (reporterSessionId !== null) {
+      this.pendingCloses.settle(
+        terminalRpcKey(reporterSessionId, exited.id, exited.id),
+        exited,
+      );
     }
 
-    if (!message.liveWriter || !sameWriterOperation(writer, message.liveWriter))
-      return;
-    const row = getTerminalById(this.options.db, writer.terminalId);
-
-    if (
-      !row ||
-      row.hostId !== writer.hostId ||
-      row.threadId !== writer.threadId ||
-      row.environmentId !== writer.environmentId
-    )
-      return;
-
-    if (
-      !compareNativeWriter(this.options.db, writer, {
-        ...writer,
-        daemonSessionId,
-      })
-    )
-      return;
-
-    if (row.status === "running" && row.daemonSessionId === daemonSessionId)
-      return;
-
-    const attached = updateTerminalById(this.options.db, row.id, {
-      kind: "running",
-      daemonSessionId,
-      title: row.title,
-      cols: row.cols,
-      rows: row.rows,
-      initialCwd: row.initialCwd,
+    this.notifyExitedTerminalSession({
+      session: exited,
+      code: "terminal_exited",
+      message: "Terminal session exited",
     });
 
-    if (attached) this.notifyTerminalSessionChanged(attached);
+    return true;
   }
-  async verifyNativeWriter(args: {
-    terminalId: string;
-    ownerUserId: string;
-    daemonSessionId: string;
-  }): Promise<void> {
-    const session = this.requireOwnedTerminalSession(
-      args.terminalId,
-      args.ownerUserId,
-    );
 
-    if (
-      this.options.hub.getDaemonSessionIdForHost(session.hostId) !==
-      args.daemonSessionId
-    )
-      writerBusy();
-    await this.requestTerminalOutputReplay({
-      daemonSessionId: args.daemonSessionId,
-      query: { tailBytes: 1, limitChunks: 1 },
-      session,
-    });
-  }
   handleDaemonSessionClosed(args: HandleDaemonSessionClosedArgs): void {
     this.disconnectDaemonSessionTerminals({ daemonSessionId: args.sessionId });
   }
@@ -2334,6 +2261,7 @@ export class TerminalSessionLifecycle {
     this.forwardedNextSeqByTerminalId.delete(args.session.id);
     this.outputFlow.forgetTerminal(args.session.id);
     this.notifyTerminalSessionChanged(args.session);
+    this.notifyCommandExit(args.session);
     this.options.hub.sendTerminalClientMessage(args.session.id, {
       type: "exited",
       session: toTerminalSession(args.session),
@@ -2353,19 +2281,6 @@ export class TerminalSessionLifecycle {
     }
 
     const current = this.getRunningBrowserTerminal(args);
-
-    if (
-      current &&
-      !this.writerIsAttached(current.id, current.daemonSessionId)
-    ) {
-      this.sendTerminalSocketError({
-        socket: args.socket,
-        code: "terminal_not_running",
-        message: "Reattach the verified terminal before entering input.",
-      });
-
-      return;
-    }
 
     if (!current) {
       return;
@@ -2492,7 +2407,7 @@ export class TerminalSessionLifecycle {
   ): TerminalSessionRow | null {
     const current = getTerminalById(this.options.db, args.terminalId);
 
-    if (!current || !nativeTerminalReadable(this.options.db, current.id)) {
+    if (!current) {
       if (args.reportMissing !== false) {
         this.sendTerminalSocketError({
           socket: args.socket,

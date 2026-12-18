@@ -51,6 +51,7 @@ import {
   isBuiltInThemeId,
   PERSONAL_PROJECT_ID,
   resolveCodeTheme,
+  stripTrailingSlashes,
   type AppKeybindingOverrides,
   type AppTheme,
 } from "@omnyo/domain";
@@ -159,7 +160,9 @@ function resolveSystemServerUrl(
     "appUrl" | "devAppPort" | "isDevelopment" | "serverPort"
   >,
 ): string {
-  if (config.appUrl !== undefined) return config.appUrl.replace(/\/+$/u, "");
+  if (config.appUrl !== undefined) {
+    return stripTrailingSlashes(config.appUrl);
+  }
 
   const requestUrl = new URL(request.url);
   const forwardedHost = firstForwardedValue(request.header("x-forwarded-host"));

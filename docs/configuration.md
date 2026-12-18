@@ -965,6 +965,20 @@ newline and the submit button sends.
 iPadOS WebKit additionally preserves the Enter and Command+Enter shortcuts
 above for a connected Magic Keyboard.
 
+## Interface detail
+
+Choose **Minimalist** or **Detailed** during setup or in **Settings →
+Appearance → Interface**. The desktop **View** menu names the mode you can
+switch to. The choice applies to windows sharing the same browser profile
+and server origin.
+
+Minimalist starts with a compact follow-up box. Focus it for more controls
+or open a work summary to inspect the steps. A different machine and context
+usage from 75% appear even when the box is idle. Click your account for usage.
+Detailed keeps steps, times, workspace information and token counts in view
+when available. First-time setup starts with Minimalist. Existing installations
+start with Detailed. Replaying setup keeps your choice.
+
 ## Themes
 
 `omnyo theme` controls CSS-variable overrides for the app palette and typography.
@@ -1001,7 +1015,7 @@ bindings in the browser and desktop app; browsers may still reserve some chords
 before Omnyo receives them.
 
 `Mod` means Command on macOS and Control on Windows/Linux. `rail.jump.1…9`
-switch the left project rail in displayed order: Inbox first, then visible
+switch the project list in displayed order: Inbox first, then visible
 projects, including Personal. Hidden projects are skipped unless the selected
 hidden project's tile is temporarily shown. Reordering the rail changes the
 numbered destinations immediately. Desktop uses `Mod+1…9`; web uses
@@ -1659,11 +1673,11 @@ client wrote first, so a stale window cannot silently clobber a newer value.
 | `sidebar.sectionOrder`               | Legacy import source: section id list for **By project**                                                         |
 | `sidebar.manualSectionOrder`         | Legacy import source: section id list for **Custom**                                                             |
 | `sidebar.machineSectionOrder`        | Legacy import source: section id list for **By machine**                                                         |
-| `sidebar.hiddenGroups`               | Projects hidden in the project rail (`project:<id>`); also a legacy import source for the Thread list plugin     |
+| `sidebar.hiddenGroups`               | Projects hidden in the project list (`project:<id>`); also a legacy import source for the Thread list plugin     |
 | `sidebar.footerOrder`                | Footer action order                                                                                              |
 | `sidebar.hiddenFooterItems`          | Footer actions moved into More, plus `pinned:<key>` built-in actions added to the footer                         |
-| `sidebar.pluginPanelOrder`           | Rail destination order                                                                                           |
-| `sidebar.visiblePluginPanels`        | Rail destinations shown, or `null` for every destination                                                         |
+| `sidebar.pluginPanelOrder`           | Pinned tool order                                                                                                |
+| `sidebar.visiblePluginPanels`        | Destinations shown, or `null` for every destination                                                              |
 | `sidebar.threadListProvider`         | Plugin key or `__automatic__` (default)                                                                          |
 | `infoPanel.collapsedSections`        | Collapsed thread Info panel sections (`commits`, `uncommittedChanges`, `childThreads`, `forks`, `threadStorage`) |
 | `modelPicker.favorites`              | Ordered favorite provider, model, reasoning, and tier objects ([Model picker](#model-picker))                    |
@@ -1673,7 +1687,7 @@ client wrote first, so a stale window cannot silently clobber a newer value.
 The sidebar thread list belongs to the bundled Chat Topics plugin
 (`chat-topics/topics`), which stores its Inbox section layout and topic tags
 through its own RPCs. `sidebar.hiddenGroups` only hides projects in the project
-rail; legacy `sidebar.*` layout keys remain accepted in the schema for
+list; legacy `sidebar.*` layout keys remain accepted in the schema for
 backward compatibility.
 
 The sidebar thread list defaults to `__automatic__`: the first installed thread list
@@ -1685,25 +1699,28 @@ Use `omnyo settings ui reset sidebar.threadListProvider` to restore Automatic, o
 `omnyo settings ui set sidebar.threadListProvider <plugin-id>/<slot-id>` to select
 another plugin. The SDK exposes the same setting through `uiPreferences`.
 
-A vertical rail of destinations sits on the left edge of the sidebar on every
-screen size. Home is at the top and returns to the last thread; the visible
-destinations (Plugins, Skills, and plugin panels) follow; More holds hidden
-destinations and Customize rail; Settings is at the bottom. Customize rail
-makes the destination icons wiggle: drag them (or press Alt+Up/Down) to reorder,
-and switch destinations on or off in the popover beside them. New chat sits in
-the sidebar header and cannot be hidden. The list beside the rail swaps between the thread list,
-Plugins, Skills, and Settings, and collapsing the sidebar hides that list and
-leaves the rail. `sidebar.pluginPanelOrder` and `sidebar.visiblePluginPanels`
-order and show or hide rail destinations.
+The sidebar is one column. On desktop it starts with the window controls, then
+the app strip: Chats, Bots, Team, Work and Canvas, your pinned tools, and Tools,
+which lists every other destination. The open app shows its name; the others show
+an icon and a tooltip. When space runs out, pinned tools fold into Tools. Below
+the strip, the project row switches projects and holds Search and New chat. The
+list for the open app fills the middle, and the footer holds your account,
+usage, updates, machines and Settings. Hiding the sidebar hides the whole column.
 
-In the macOS desktop app, wide windows add a title bar holding the window
-controls, Back and Forward, and the sidebar toggle. It shares the rail's
-background, and the sidebar and page sit in a card below it. On narrow windows
-and phones the rail sits inside the drawer: Home, Plugins, Skills, and Settings
-swap the list beside it and leave the drawer open, and a plugin page closes it.
+Right-click the strip and choose Customize apps to show or hide Team and Canvas
+and to pin tools. While it is open, pinned tools wiggle: drag them, or press
+Alt+Left/Right, to reorder. New chat cannot be hidden.
+`sidebar.pluginPanelOrder` and `sidebar.visiblePluginPanels` seed the pinned
+tools and their order.
+
+On narrow windows and phones the sidebar is a drawer. The project name is its
+title, beside updates, the ⋯ menu and your account, which holds Settings, usage
+and resources. Search and New chat sit at the bottom, above a tab bar that names
+every app and ends with Tools. Switching apps keeps the drawer open.
 
 The bundled Chat Topics sidebar organizes Inbox cards by status (`Needs you`,
-`Failed`, `Finished`, `Ready to archive`, `Running`, `Waiting`, `Shelf`) and
+`Working`, `Open`, `Shelf`; Failed joins Needs you, and Finished, Waiting and
+Ready to archive join Open) and
 groups project threads by topic/status with active/archived toggles and search.
 Plugin sidebar replacements own their rendering.
 
@@ -2131,10 +2148,14 @@ raising `OMNYO_LOG_LEVEL`.
 
 ## Plugins
 
-Builtin plugins ship with Omnyo and install on fresh installations. Chief and
-Chat Topics start disabled when the distribution includes them. Both are
-available in Omnyo Official, and an explicit enable or disable choice persists
-across updates. Core builtins, including connect, can be disabled but not
+Builtin plugins ship with Omnyo and install on fresh installations. Chat Topics starts
+enabled and provides the Inbox next to Chats. Inbox shows one decision at a
+time across projects. Choose Queue to jump to a chat, or use the arrows to
+browse without acting. Review answers before sending. If the chat changes,
+check the updated questions. When delivery is uncertain, open the chat to
+check what happened. Inbox offers Resume only when the chat supports it.
+Explicit plugin enable and disable choices persist across updates.
+Core builtins, including connect, can be disabled but not
 removed. The included plugins from Omnyo's plugin collection
 (`origin: "omnyo-plugins"` in `apps/server/src/services/plugins/builtin-registry.ts`)
 can be removed in Settings or with `omnyo plugin remove <id>`, which deletes
@@ -2620,24 +2641,25 @@ shows **Check access**, click it after enabling access.
 For [existing command-line installations](../apps/macos-worker/README.md),
 keep the current pairing. Macs that use the desktop app retain their own setup.
 
-### Reduce Spotlight indexing on a Mac
+### Keep Spotlight fast on a Mac
 
-Spotlight review is optional and separate from Full Disk Access. Desktop
-offers **Review folders** during onboarding. Paired Macs offer the same
-choice during **Finish setup**, including in Worker only mode. A newly
-installed standalone server offers it after the local worker connects. If
-nobody is signed in, the server waits for a local session. Set
-`OMNYO_MACOS_SETUP=cli` to suppress the setup dialogs.
+Spotlight setup is optional and separate from Full Disk Access. Desktop opens
+grouped exclusions (**Omnyo**, **Coding agents**, **Package & build caches**)
+directly during onboarding (`Keep Spotlight fast`). Paired and standalone Macs
+with Desktop installed open a native two-step Spotlight panel that jumps
+directly to **System Settings → Spotlight → Search Privacy** after you confirm
+folders, pairing it with a multi-folder drag tile (falling back to Finder on
+Worker-only Macs). Set `OMNYO_MACOS_SETUP=cli` to suppress setup dialogs.
 
-Only standard Omnyo folders are preselected. Check the list before continuing.
-Everything inside an excluded folder disappears from Spotlight search, including
-any worktrees or files you keep there. Agent folders and package caches are
-optional. You can skip the review without changing Spotlight.
+Only standard Omnyo folders are preselected; expand any group to pick or uncheck
+individual paths. Everything inside an excluded folder disappears from Spotlight
+search, including any worktrees or files you keep there. Agent folders and
+package caches stay unchecked unless you opt in.
 
-Open **System Settings → Spotlight → Search Privacy**. Drag the selected
-folders from Desktop or Finder into the list and click **Done**. Omnyo checks
-the result when macOS allows it to read the list. Otherwise, check the list
-yourself. To include a folder in search again, remove it from Search Privacy.
+Drop the drag tile into **Search Privacy** and click **Done**. Omnyo verifies
+live exclusions automatically when macOS allows reading the list, or lets you
+run a one-time **Check list** check without delaying setup. To include a folder
+in search again, remove it from **Search Privacy**.
 
 On macOS, Omnyo gives new thumbnail cache directories, plugin and installer
 artifact caches, and temporary skill staging directories a `.noindex` suffix.
@@ -2831,12 +2853,10 @@ diagnostics → Crash reports or with `omnyo settings general crashReportsEnable
 The coordinator keeps remote reporting off until it reads the persisted choice
 from its database, so failures before that point remain in local diagnostics.
 The effective policy also requires a configured recipient and an eligible
-production build. A public beta build cannot enable automatic reports, including
-on a separately enrolled production-capable daemon, by changing the saved switch.
-The beta bundler removes the production Sentry default from executable bytes and
-source maps. Its compiled collection cap also forces `OMNYO_TELEMETRY=false`,
-even when the launch environment supplies `true` and a collector URL. Older distributed packages keep their original code until upgraded;
-source changes do not modify those existing archives.
+production build. Public beta builds include the default reporting destinations
+unless built with `OMNYO_DISABLE_PUBLIC_COLLECTION=true`. That build flag removes
+the defaults and prevents runtime settings from enabling automatic reports or
+usage telemetry.
 
 A host daemon starts with remote reporting off and waits for the current
 coordinator's policy on its authenticated WebSocket. The session-open HTTP
@@ -2861,6 +2881,14 @@ Turning crash reports off retires queued voice diagnostics, aborts pending
 uploads, and makes the coordinator discard incoming voice diagnostics.
 Re-enabling reporting never replays retired records. Local voice recording,
 transcription, Retry and Download remain available when diagnostics are off.
+
+The coordinator reports an unexpected interruption once the failure needs
+attention, even if the chat is already idle. The report uses a fixed reason code.
+For Codex approval limits it also includes the number of denials in the review
+window. Approval text, tool arguments and chat content stay out of the report.
+The coordinator sets the user IP field to the fixed value `0.0.0.0` so Sentry
+doesn't infer a location from the connection.
+Manual stops, pauses for updates and failures held for a retry do not trigger it.
 
 Sentry keeps unexpected terminal failures and genuine process failures. Explicit
 validated recovered, cancelled and deferred outcomes are discarded before

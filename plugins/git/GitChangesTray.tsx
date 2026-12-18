@@ -20,6 +20,7 @@ import {
   formatCount,
   pluralize,
   toGitHeaderModel,
+  toPullRequest,
   type GitChangeGroup,
   type GitFileRow,
   type GitSync,
@@ -205,9 +206,11 @@ function openPullRequest(git: ReadyThreadGit) {
     : null;
 }
 
+const detailedOnly = { display: "var(--omnyo-detailed-inline, none)" } as const;
+
 function ReadyGitChip({ git }: { git: ReadyThreadGit }) {
   const { workingTree } = git;
-  const pullRequest = openPullRequest(git);
+  const pullRequest = toPullRequest(openPullRequest(git));
 
   return (
     <ChangesPopover
@@ -234,9 +237,29 @@ function ReadyGitChip({ git }: { git: ReadyThreadGit }) {
                 }}
               />
             </>
-          ) : (
-            <span className="truncate">PR #{pullRequest?.number}</span>
-          )}
+          ) : null}
+          {pullRequest ? (
+            <span
+              className={
+                pullRequest.tone === "danger"
+                  ? "truncate text-destructive-text"
+                  : "truncate"
+              }
+              style={
+                workingTree.fileCount > 0 && pullRequest.tone !== "danger"
+                  ? detailedOnly
+                  : undefined
+              }
+            >
+              PR #{pullRequest.number}
+              <span
+                style={pullRequest.tone !== "danger" ? detailedOnly : undefined}
+              >
+                {" "}
+                · {pullRequest.statusLabel}
+              </span>
+            </span>
+          ) : null}
         </Button>
       }
     />

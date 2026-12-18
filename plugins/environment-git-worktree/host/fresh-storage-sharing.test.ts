@@ -1,10 +1,25 @@
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  cp,
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rename,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
+import { createDeferred } from "@omnyo/plugin-sdk/testing";
+import { experimental_createHostEntryHarness } from "@omnyo/plugin-sdk/testing/host";
+import { withWorktreeMetadataLock } from "omnyo-environment-provider-host/locks";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { createWorktreeHostEntry } from "../host.js";
 import { createWorktree } from "./worktree.js";
 
 const exec = promisify(execFile);
@@ -33,7 +48,7 @@ async function fixture() {
     "initial",
   );
   await writeFile(join(sourcePath, "local.txt"), "included\n");
-  const targetPath = join(ownWorktreesRoot, "target");
+  const targetPath = join(ownWorktreesRoot, "attempt", "source");
 
   return {
     sourcePath,
@@ -44,6 +59,14 @@ async function fixture() {
     baseBranch: null,
     branchMode: "reset" as const,
   };
+}
+
+function createFixtureHost(args: { ownWorktreesRoot: string }) {
+  const dataDir = dirname(args.ownWorktreesRoot);
+
+  return experimental_createHostEntryHarness(createWorktreeHostEntry(), {
+    experimental_paths: { dataDir, tempDir: join(dataDir, "tmp") },
+  });
 }
 
 afterEach(async () => {
@@ -75,6 +98,172 @@ describe("fresh worktree storage sharing boundary", () => {
     await createWorktree({ ...args, shareStorage });
     expect(shareStorage).toHaveBeenCalledTimes(1);
   });
+
+  it("repairs an empty completion marker without replacing the checkout", async () => {
+    const args = await fixture();
+    await rm(join(args.sourcePath, "local.txt"));
+    await createWorktree(args);
+    const { ino } = await stat(args.targetPath);
+    await writeFile(args.completionPath, "");
+    await rm(`${args.completionPath}.owned`);
+
+    await expect(createWorktree(args)).resolves.toEqual({
+      path: args.targetPath,
+    });
+    expect((await stat(args.targetPath)).ino).toBe(ino);
+    expect(await readFile(args.completionPath, "utf8")).toBe("feature\n");
+    expect(await readFile(join(args.targetPath, "tracked.txt"), "utf8")).toBe(
+      "tracked\n",
+    );
+  });
+
+  it("preserves a dirty checkout when provisioning is cancelled during storage sharing", async () => {
+    const args = await fixture();
+    const controller = new AbortController();
+    const localPath = join(args.targetPath, "local.txt");
+
+    await expect(
+      createWorktree({
+        ...args,
+        signal: controller.signal,
+        shareStorage: async () => {
+          await writeFile(localPath, "local changes\n");
+          controller.abort();
+        },
+      }),
+    ).rejects.toThrow("Workspace provisioning was cancelled");
+
+    expect(existsSync(args.completionPath)).toBe(false);
+    expect(await readFile(localPath, "utf8")).toBe("local changes\n");
+  });
+
+  it("retries path-key removal after cancellation cleanup times out waiting for the Git lock", async () => {
+    const args = await fixture();
+    const commonDir = await realpath(join(args.sourcePath, ".git"));
+    const controller = new AbortController();
+    const sharing = createDeferred();
+    const finishSharing = createDeferred();
+    const locked = createDeferred();
+    const release = createDeferred();
+    const events: string[] = [];
+
+    const creating = createWorktree({
+      ...args,
+      signal: controller.signal,
+      shareStorage: async () => {
+        sharing.resolve();
+        await finishSharing.promise;
+        controller.abort();
+      },
+      onProgress: (event) => {
+        if (event.key === "worktree-cleanup") events.push(event.text);
+      },
+    }).catch((error: unknown) => error);
+
+    await Promise.race([
+      sharing.promise,
+      creating.then(() => {
+        throw new Error("create finished before starting storage sharing");
+      }),
+    ]);
+
+    const holding = withWorktreeMetadataLock(commonDir, async () => {
+      locked.resolve();
+      await release.promise;
+    });
+
+    try {
+      await locked.promise;
+      finishSharing.resolve();
+
+      const outcome = await Promise.race([
+        creating,
+        delay(6_000, "cleanup waited past its deadline", { ref: false }),
+      ]);
+
+      expect(outcome).toMatchObject({ code: "provision_cancelled" });
+      expect(events).toEqual([expect.stringMatching(/timeout/i)]);
+      expect(existsSync(args.targetPath)).toBe(true);
+      expect(existsSync(args.completionPath)).toBe(false);
+    } finally {
+      release.resolve();
+      await holding;
+      await creating;
+    }
+
+    const harness = createFixtureHost(args);
+
+    try {
+      await expect(
+        harness.experimental_call("remove", {
+          operationId: "retry-cancelled-cleanup",
+          pathKey: "attempt",
+          path: null,
+        }),
+      ).resolves.toEqual({ status: "removed" });
+      expect(existsSync(args.targetPath)).toBe(false);
+      expect(existsSync(`${args.completionPath}.owned`)).toBe(false);
+
+      await expect(createWorktree(args)).resolves.toEqual({
+        path: args.targetPath,
+      });
+    } finally {
+      await harness.experimental_dispose();
+    }
+  });
+
+  it.each(["new commit", "replacement directory"] as const)(
+    "preserves an unfinished checkout whose ownership no longer matches: %s",
+    async (change) => {
+      const args = await fixture();
+      await rm(join(args.sourcePath, "local.txt"));
+      await createWorktree(args);
+      await rm(args.completionPath);
+
+      if (change === "new commit") {
+        await exec(
+          "git",
+          [
+            "-c",
+            "user.name=Omnyo Test",
+            "-c",
+            "user.email=test@example.com",
+            "commit",
+            "--allow-empty",
+            "-m",
+            "preserve a new checkout commit",
+          ],
+          { cwd: args.targetPath },
+        );
+      } else {
+        const original = join(dirname(args.ownWorktreesRoot), "original");
+        await rename(args.targetPath, original);
+        await cp(original, args.targetPath, { recursive: true });
+      }
+
+      const harness = createFixtureHost(args);
+
+      try {
+        await expect(
+          harness.experimental_call("remove", {
+            operationId: "preserve-changed-checkout",
+            pathKey: "attempt",
+            path: null,
+          }),
+        ).resolves.toMatchObject({
+          status: "failed",
+          message: expect.stringContaining("provisioning ownership"),
+        });
+        expect(existsSync(args.targetPath)).toBe(true);
+        expect(existsSync(`${args.completionPath}.owned`)).toBe(true);
+        expect(
+          await readFile(join(args.targetPath, "tracked.txt"), "utf8"),
+        ).toBe("tracked\n");
+      } finally {
+        await harness.experimental_dispose();
+      }
+    },
+  );
 
   it("preserves the checkout and reports an optional sharing failure", async () => {
     const args = await fixture();

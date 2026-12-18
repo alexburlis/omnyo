@@ -66,7 +66,7 @@ describe("chat group folders", () => {
 
     assert.deepEqual(layout(tree, [release]), {
       sections: [
-        ["Running", 1, [["Release", ["run"]]]],
+        ["Working", 1, [["Release", ["run"]]]],
         ["Pinned", 1, ["pinned"]],
       ],
       shelf: ["shelved"],

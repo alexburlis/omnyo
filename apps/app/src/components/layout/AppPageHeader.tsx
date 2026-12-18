@@ -10,7 +10,6 @@ import { useComposedRefs } from "@radix-ui/react-compose-refs";
 import {
   useIsSidebarFramed,
   useIsSidebarShowing,
-  useSidebarKeepsCollapsedRail,
 } from "@/components/ui/sidebar.js";
 import {
   COARSE_POINTER_HEADER_ICON_BUTTON_CLASS,
@@ -70,7 +69,6 @@ export function AppPageHeader({
 }: AppPageHeaderProps) {
   const isSidebarShowing = useIsSidebarShowing();
   const sharesWindowTitleRow = !useIsSidebarFramed();
-  const sidebarKeepsCollapsedRail = useSidebarKeepsCollapsedRail();
   const isCompactViewport = useIsCompactViewport();
   const paneContext = useOptionalPaneContext();
   const isWorkspacePaneHeader = paneContext !== null && !isCompactViewport;
@@ -100,10 +98,9 @@ export function AppPageHeader({
 
   const windowTopLeftReserveClassName =
     ownsWindowTopLeft && (isCompactViewport || !isSidebarShowing)
-      ? !sidebarKeepsCollapsedRail &&
-        (reserveMacosTrafficLights
-          ? MACOS_COLLAPSED_TOP_LEFT_RESERVE_CLASS
-          : isCompactViewport && BROWSER_COLLAPSED_HEADER_RESERVE_CLASS)
+      ? reserveMacosTrafficLights
+        ? MACOS_COLLAPSED_TOP_LEFT_RESERVE_CLASS
+        : isCompactViewport && BROWSER_COLLAPSED_HEADER_RESERVE_CLASS
       : false;
 
   return (

@@ -110,6 +110,7 @@ import {
   getSettingsProjectRoutePath,
   isWorkspaceRoutePath,
 } from "./lib/route-paths";
+import { InterfaceDetailCommand } from "./components/commands/InterfaceDetailCommand";
 import { AppCommandProvider } from "./components/commands/AppCommandProvider";
 import { AppCommandShortcutOverlay } from "./components/commands/AppCommandShortcutOverlay";
 import { LocalAuthUnlockOverlay } from "./components/LocalAuthUnlockOverlay";
@@ -849,6 +850,7 @@ export function App() {
       <QuickCreateProjectProvider>
         <TooltipProvider>
           <AppCommandProvider>
+            <InterfaceDetailCommand />
             <RouteNavigationProvider>
               <NativeDesktopContextMenuProvider>
                 <RouteNavigationIndicator />

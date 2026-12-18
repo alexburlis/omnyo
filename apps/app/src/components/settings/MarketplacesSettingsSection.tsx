@@ -1,5 +1,9 @@
 import { useState } from "react";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import {
+  useMutation,
+  useMutationState,
+  useQueryClient,
+} from "@tanstack/react-query";
 import type { PluginMarketplace } from "@omnyo/server-contract";
 import { Badge } from "@omnyo/shared-ui/badge";
 import { Button } from "@omnyo/shared-ui/button";
@@ -37,6 +41,8 @@ import {
 const SOURCE_PLACEHOLDER = "https://example.com/marketplace.json";
 
 const SUBDIRECTORY_PLACEHOLDER = "Subdirectory (optional)";
+
+const refreshKey = ["refresh-plugin-marketplace"] as const;
 
 function formatRefreshedAt(marketplace: PluginMarketplace): string {
   if (marketplace.lastError !== null) {
@@ -109,7 +115,13 @@ export function MarketplacesSettingsSection() {
     },
   });
 
+  const refreshing = useMutationState({
+    filters: { mutationKey: refreshKey, status: "pending" },
+    select: (mutation) => mutation.state.variables,
+  });
+
   const refresh = useMutation({
+    mutationKey: refreshKey,
     meta: { showErrorToast: false },
     mutationFn: (name: string) => refreshPluginMarketplaces(fetch, name),
     onMutate: (name) =>
@@ -136,6 +148,17 @@ export function MarketplacesSettingsSection() {
       });
     },
   });
+
+  const refreshOne = (name: string) => {
+    if (
+      queryClient.isMutating({
+        mutationKey: refreshKey,
+        predicate: (mutation) => mutation.state.variables === name,
+      })
+    )
+      return;
+    refresh.mutate(name);
+  };
 
   const remove = useMutation({
     meta: { showErrorToast: false },
@@ -223,11 +246,16 @@ export function MarketplacesSettingsSection() {
 
       <ul className="space-y-2 pt-3">
         {marketplaces.map((marketplace) => {
+          const adding = marketplace.name.startsWith("optimistic:");
+          const isRefreshing = refreshing.includes(marketplace.name);
+          const busy = adding || isRefreshing;
+
           const items: ResourceOverflowMenuItem[] = [
             {
               label: "Refresh",
               icon: "RefreshCw",
-              onSelect: () => refresh.mutate(marketplace.name),
+              disabled: busy,
+              onSelect: () => refreshOne(marketplace.name),
             },
             {
               label: "Copy source",
@@ -240,6 +268,7 @@ export function MarketplacesSettingsSection() {
             {
               label: "Copy name",
               icon: "Copy",
+              disabled: adding,
               onSelect: () =>
                 void copyToClipboardWithToast(marketplace.name, {
                   successMessage: "Copied name",
@@ -253,6 +282,7 @@ export function MarketplacesSettingsSection() {
                     label: "Remove",
                     icon: "Trash2" as const,
                     tone: "destructive" as const,
+                    disabled: busy,
                     onSelect: () => setRemoving(marketplace),
                   },
                 ]),
@@ -268,11 +298,13 @@ export function MarketplacesSettingsSection() {
                 <div className="min-w-0 flex-1 space-y-1">
                   <div className="flex items-center gap-2 text-sm text-foreground">
                     {marketplace.displayName}
-                    <span className="font-mono text-2xs text-subtle-foreground">
-                      {marketplace.name}
-                    </span>
+                    {!adding ? (
+                      <span className="font-mono text-2xs text-subtle-foreground">
+                        {marketplace.name}
+                      </span>
+                    ) : null}
                     {marketplace.official ? (
-                      <Badge variant="outline" className="text-2xs font-normal">
+                      <Badge variant="outline" className="text-2xs">
                         Official
                       </Badge>
                     ) : null}
@@ -283,9 +315,13 @@ export function MarketplacesSettingsSection() {
                       ? null
                       : ` · subdirectory ${marketplace.subdirectory}`}
                   </p>
-                  <p className="text-2xs text-subtle-foreground">
-                    {marketplace.entryCount} plugins ·{" "}
-                    {formatRefreshedAt(marketplace)}
+                  <p
+                    className="text-2xs text-subtle-foreground"
+                    role={adding ? "status" : undefined}
+                  >
+                    {adding
+                      ? "Checking catalog…"
+                      : `${marketplace.entryCount} plugins · ${formatRefreshedAt(marketplace)}`}
                   </p>
                 </div>
                 <div className="flex shrink-0 gap-1.5">
@@ -294,9 +330,11 @@ export function MarketplacesSettingsSection() {
                     variant="outline"
                     size="sm"
                     aria-label={`Refresh ${marketplace.displayName}`}
-                    onClick={() => refresh.mutate(marketplace.name)}
+                    aria-busy={isRefreshing}
+                    disabled={busy}
+                    onClick={() => refreshOne(marketplace.name)}
                   >
-                    Refresh
+                    {isRefreshing ? "Refreshing…" : "Refresh"}
                   </Button>
                   {marketplace.official ? null : (
                     <Button
@@ -304,6 +342,7 @@ export function MarketplacesSettingsSection() {
                       variant="outline"
                       size="sm"
                       aria-label={`Remove ${marketplace.displayName}`}
+                      disabled={busy}
                       onClick={() => setRemoving(marketplace)}
                     >
                       Remove

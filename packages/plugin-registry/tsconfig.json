@@ -6,7 +6,9 @@
   "compilerOptions": {
     "rootDir": ".",
     "jsx": "react-jsx",
-    "types": ["node"]
+    "types": ["node"],
+    // Flavors import React types, which only shared-ui installs.
+    "paths": { "react": ["../shared-ui/node_modules/@types/react/index.d.ts"] }
   },
   "include": ["src", "flavors", "items"]
 }

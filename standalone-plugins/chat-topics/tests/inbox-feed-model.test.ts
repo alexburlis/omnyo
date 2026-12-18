@@ -202,7 +202,7 @@ describe("inbox-feed-model", () => {
     );
   });
 
-  it("counts shelved blocked entries only in shelf and matches root count to PulseCounts sum", () => {
+  it("counts shelved blocked entries only in shelf and matches root count to the section sum", () => {
     const workingAsk = entry("thr_work_ask", {
       state: "working",
       view: "inbox",

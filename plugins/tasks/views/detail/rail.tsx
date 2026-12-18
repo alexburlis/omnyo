@@ -66,6 +66,7 @@ interface TaskPropertiesProps {
   projects: Project[] | undefined;
   labels: Label[] | undefined;
   threads: TaskThread[];
+  movingTo?: string | null;
   onUpdate: (update: TaskPropertyUpdate) => void;
   onMoveToProject: (projectId: string) => void;
   onCreateLabel?: (name: string, color: string) => void | Promise<void>;
@@ -377,16 +378,23 @@ function ProjectMenu({
   task,
   project,
   projects,
+  movingTo,
   onMoveToProject,
   triggerClassName,
 }: {
   task: Task;
   project: Project | undefined;
   projects: Project[] | undefined;
+  movingTo: string | null;
   onMoveToProject: (projectId: string) => void;
   triggerClassName: string;
 }) {
   const [open, setOpen] = useState(false);
+
+  const shown =
+    movingTo === null
+      ? project
+      : projects?.find((entry) => entry.id === movingTo);
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -394,10 +402,16 @@ function ProjectMenu({
         <button
           type="button"
           aria-label="Move to project"
+          aria-busy={movingTo !== null}
+          disabled={movingTo !== null}
           className={triggerClassName}
         >
-          <ProjectSwatch project={project} />
-          <span className="truncate">{project?.name ?? "…"}</span>
+          {movingTo !== null ? (
+            <Icon name="Loading" className="size-3 animate-spin" aria-hidden />
+          ) : (
+            <ProjectSwatch project={project} />
+          )}
+          <span className="truncate">{shown?.name ?? "…"}</span>
         </button>
       </PopoverTrigger>
       <PopoverContent className="w-56 p-0" align="start">
@@ -550,6 +564,7 @@ export function PropertiesRail({
   task,
   project,
   projects,
+  movingTo = null,
   labels,
   threads,
   presets,
@@ -616,6 +631,7 @@ export function PropertiesRail({
             task={task}
             project={project}
             projects={projects}
+            movingTo={movingTo}
             onMoveToProject={onMoveToProject}
             triggerClassName={RAIL_ROW_CLASS}
           />
@@ -742,6 +758,7 @@ export function InlineProperties({
   task,
   project,
   projects,
+  movingTo = null,
   labels,
   presets,
   onUpdate,
@@ -764,6 +781,7 @@ export function InlineProperties({
         task={task}
         project={project}
         projects={projects}
+        movingTo={movingTo}
         onMoveToProject={onMoveToProject}
         triggerClassName={CHIP_CLASS}
       />

@@ -24,6 +24,7 @@ import {
 } from "@omnyo/shared-ui/motion";
 import { Notice } from "@omnyo/shared-ui/notice";
 import { SectionHeader } from "@omnyo/shared-ui/section-header";
+import { StatusDot } from "@omnyo/shared-ui/status-dot";
 import {
   StatusList,
   StatusRow,
@@ -530,10 +531,7 @@ function NeedsYouLip({
         layout === "standalone" && "rounded-xl border border-attention/30",
       )}
     >
-      <span
-        aria-hidden="true"
-        className="size-2 shrink-0 rounded-full bg-attention"
-      />
+      <StatusDot tone="warning" />
       <button
         type="button"
         title={needsYou.text}

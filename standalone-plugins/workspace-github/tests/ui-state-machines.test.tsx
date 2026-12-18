@@ -539,14 +539,18 @@ it("keeps BulkMergeDialog active session intact across pulls prop churn and prev
 it("follows one readable investigation and removes the link when access changes", async () => {
   const head = "a".repeat(40);
   let readable = true;
+  const pending = deferred<void>();
+  let checks = 0;
 
   const slot = renderSlot(
     { component: () => <LaunchStatus repo="acme/app" number={41} head={head} /> },
     {},
     {
       rpc: {
-        githubLaunchStatus: () =>
-          readable
+        githubLaunchStatus: async () => {
+          if (++checks > 1) await pending.promise;
+
+          return readable
             ? {
                 kind: "follow",
                 source: "auto",
@@ -555,7 +559,8 @@ it("follows one readable investigation and removes the link when access changes"
                 threadId: "private-home",
                 state: "active",
               }
-            : { kind: "busy" },
+            : { kind: "busy" };
+        },
       },
     },
   );
@@ -565,6 +570,10 @@ it("follows one readable investigation and removes the link when access changes"
     expect(slot.getByText(/Investigation only/)).toBeTruthy();
     fireEvent.click(follow);
     fireEvent.click(follow);
+    expect(follow.getAttribute("aria-busy")).toBe("true");
+    expect(follow.hasAttribute("disabled")).toBe(true);
+    await act(async () => pending.resolve());
+    expect(checks).toBe(2);
     await waitFor(() =>
       expect(slot.inspection.navigateCalls).toEqual([
         { method: "toThread", threadId: "private-home" },

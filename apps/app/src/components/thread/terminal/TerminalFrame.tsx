@@ -15,6 +15,7 @@ import { AppCommandShortcutPill } from "@/components/commands/AppCommandShortcut
 import { useComposerShortcutCapture } from "@/components/commands/composer-shortcut-capture";
 import { appCommandTarget } from "@/lib/app-command-targets";
 import { browserPlatform, formatAppShortcut } from "@/lib/app-keybindings";
+import { useTerminalClosePending } from "./terminal-close-guard";
 
 export const helpDismissedAtom = atomWithStorage(
   "omnyo.terminalHintsDismissed",
@@ -46,6 +47,7 @@ export function TerminalFrame({
   onShowChat?: () => void;
 }) {
   const composer = onShowChat !== undefined;
+  const ending = useTerminalClosePending(session?.id);
 
   const shortcut = useAppCommandShortcut(
     composer ? "composer.terminal.toggle" : "panel.toggle",
@@ -88,7 +90,7 @@ export function TerminalFrame({
           event.preventDefault();
           event.stopPropagation();
 
-          if (!event.repeat && session) onEnd();
+          if (!event.repeat && session && !ending) onEnd();
 
           return;
         }
@@ -105,7 +107,7 @@ export function TerminalFrame({
         <Icon name="Terminal" className="size-3.5 shrink-0" aria-hidden />
         <span className="min-w-0 truncate font-mono">
           {session
-            ? composer || session.title.startsWith("Native session · ")
+            ? composer
               ? session.title
               : session.initialCwd
             : "Starting terminal…"}
@@ -166,12 +168,17 @@ export function TerminalFrame({
                 size="icon"
                 variant="ghost"
                 onClick={onEnd}
-                disabled={session === null}
+                disabled={session === null || ending}
+                aria-busy={ending}
                 aria-keyshortcuts="Control+Shift+Backspace"
                 aria-label="End terminal session"
                 className="size-7 rounded-full text-subtle-foreground hover:text-destructive-text"
               >
-                <Icon name="Trash2" className="size-3.5" aria-hidden />
+                <Icon
+                  name={ending ? "Spinner" : "Trash2"}
+                  className={cn("size-3.5", ending && "animate-spin")}
+                  aria-hidden
+                />
               </Button>
             </TooltipTrigger>
             <TooltipContent>End session · {endShortcut}</TooltipContent>

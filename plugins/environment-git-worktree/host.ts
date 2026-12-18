@@ -1,10 +1,13 @@
 import { experimental_defineHostEntry } from "@omnyo/plugin-sdk/host";
-import { readdir, realpath } from "node:fs/promises";
-import { isAbsolute, relative, sep } from "node:path";
+import { lstat, readdir, realpath } from "node:fs/promises";
+import { basename, dirname, isAbsolute, relative, sep } from "node:path";
 import { createHostProgress } from "omnyo-environment-provider-host/progress";
 import { worktreeHostContract, worktreeHostSignals } from "./contract.js";
 import type { StorageSharingResult, StorageWorktree } from "./contract.js";
-import { tryWithCheckoutMutationLock } from "omnyo-environment-provider-host/locks";
+import {
+  tryWithCheckoutMutationLock,
+  withCheckoutMutationAdmission,
+} from "omnyo-environment-provider-host/locks";
 import {
   shareFreshWorktree,
   reclaimWorktreeStorage,
@@ -25,6 +28,7 @@ import {
   repositoryOperation,
   createWorktree,
   listAdoptableWorktrees,
+  assertWorktreeProvisioningOwnership,
   removeWorktree,
   resolveAdoptableWorktree,
 } from "./host/worktree.js";
@@ -41,6 +45,63 @@ function signalOptions(
   signal: AbortSignal,
 ): GitProcessOptions & { signal: AbortSignal } {
   return { signal };
+}
+
+async function checkManagedDirectory(path: string): Promise<boolean> {
+  const entry = await lstat(path).catch((error: unknown) => {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT")
+      return null;
+    throw error;
+  });
+
+  if (entry !== null && !entry.isDirectory()) {
+    throw new Error(
+      `The managed worktree path ${path} must be a physical directory.`,
+    );
+  }
+
+  return entry !== null;
+}
+
+async function physicalWorktreeDataDir(
+  dataDir: string,
+  pathKey: string,
+): Promise<string> {
+  const physicalDataDir = await realpath(dataDir);
+  await checkManagedDirectory(resolveWorktreesRoot(physicalDataDir));
+  await checkManagedDirectory(
+    resolveWorktreeAttemptRoot({ dataDir: physicalDataDir, pathKey }),
+  );
+
+  return physicalDataDir;
+}
+
+function resolveManagedRemovalPath(args: {
+  dataDir: string;
+  physicalDataDir: string;
+  pathKey: string;
+  path: string;
+}): string {
+  const attemptRoot = resolveWorktreeAttemptRoot(args);
+
+  const physicalAttemptRoot = resolveWorktreeAttemptRoot({
+    dataDir: args.physicalDataDir,
+    pathKey: args.pathKey,
+  });
+
+  const parent = dirname(args.path);
+
+  if (
+    relative(parent, attemptRoot) !== "" &&
+    relative(parent, physicalAttemptRoot) !== ""
+  )
+    throw new Error("The folder is outside this managed worktree attempt.");
+
+  return resolveWorktreeChildPath({
+    dataDir: args.physicalDataDir,
+    pathKey: args.pathKey,
+    childName: basename(args.path),
+  });
 }
 
 async function worktreePathsForPathKey(args: {
@@ -260,18 +321,32 @@ export function createWorktreeHostEntry() {
           operation.finish();
         }
       },
-      inspectMissingRegistration: (input, context) => {
+      async inspectMissingRegistration(input, context) {
+        const dataDir = context.experimental_paths.dataDir;
+
+        const physicalDataDir = await physicalWorktreeDataDir(
+          dataDir,
+          input.pathKey,
+        );
+
+        const path = resolveManagedRemovalPath({
+          ...input,
+          dataDir,
+          physicalDataDir,
+        });
+
         if (
-          input.path !==
+          path !==
           resolveWorktreeTargetPath({
-            dataDir: context.experimental_paths.dataDir,
+            dataDir: physicalDataDir,
             pathKey: input.pathKey,
             sourcePath: input.sourcePath,
           })
         )
           throw new Error("The folder is not the provider-owned worktree.");
+        await checkManagedDirectory(path);
 
-        return inspectMissingRegistration(input, context.signal);
+        return inspectMissingRegistration({ ...input, path }, context.signal);
       },
       async defaultBaseBranch(input) {
         const refs = await readDefaultBranchRefs(input.sourcePath);
@@ -307,12 +382,6 @@ export function createWorktreeHostEntry() {
         });
       },
       async create(input, context) {
-        const targetPath = resolveWorktreeTargetPath({
-          dataDir: context.experimental_paths.dataDir,
-          pathKey: input.pathKey,
-          sourcePath: input.sourcePath,
-        });
-
         const sharingOperation = input.shareWorktreeStorage
           ? beginSharing(input.operationId, context.signal)
           : null;
@@ -332,18 +401,26 @@ export function createWorktreeHostEntry() {
           });
 
         try {
-          const baseBranch = await resolveWorktreeBaseBranch(
-            input.sourcePath,
-            input.baseBranch,
-          );
+          const [dataDir, baseBranch] = await Promise.all([
+            physicalWorktreeDataDir(
+              context.experimental_paths.dataDir,
+              input.pathKey,
+            ),
+            resolveWorktreeBaseBranch(
+              input.sourcePath,
+              input.baseBranch,
+              context.signal,
+            ),
+          ]);
+
+          const targetPath = resolveWorktreeTargetPath({ dataDir, ...input });
+          await checkManagedDirectory(targetPath);
 
           const created = await createWorktree({
             sourcePath: input.sourcePath,
             targetPath,
             completionPath: completionPathForWorktree(targetPath),
-            ownWorktreesRoot: resolveWorktreesRoot(
-              context.experimental_paths.dataDir,
-            ),
+            ownWorktreesRoot: resolveWorktreesRoot(dataDir),
             branchName: input.branchName,
             baseBranch,
             branchMode: input.branchMode,
@@ -404,9 +481,16 @@ export function createWorktreeHostEntry() {
               text: "Storage sharing is switched off",
             });
 
+          const path = await realpath(created.path);
+
+          if (relative(targetPath, path) !== "")
+            throw new Error(
+              "The managed worktree path changed during provisioning.",
+            );
+
           return {
             status: "created",
-            path: created.path,
+            path,
             baseBranch: baseBranch?.ref ?? null,
           } as const;
         } catch (error) {
@@ -423,43 +507,91 @@ export function createWorktreeHostEntry() {
 
       async remove(input, context) {
         try {
+          const dataDir = context.experimental_paths.dataDir;
+
+          const physicalDataDir = await physicalWorktreeDataDir(
+            dataDir,
+            input.pathKey,
+          );
+
           const paths =
             input.path === null
               ? await worktreePathsForPathKey({
-                  dataDir: context.experimental_paths.dataDir,
+                  dataDir: physicalDataDir,
                   pathKey: input.pathKey,
                 })
-              : [input.path];
+              : [
+                  resolveManagedRemovalPath({
+                    dataDir,
+                    physicalDataDir,
+                    pathKey: input.pathKey,
+                    path: input.path,
+                  }),
+                ];
 
-          for (const path of paths) {
-            if (input.recovery) {
-              const expectedPath = resolveWorktreeTargetPath({
-                dataDir: context.experimental_paths.dataDir,
-                pathKey: input.pathKey,
-                sourcePath: input.recovery.sourcePath,
+          async function checkProvisioningOwnership(
+            path: string,
+          ): Promise<void> {
+            if (await checkManagedDirectory(path))
+              await assertWorktreeProvisioningOwnership({
+                path,
+                completionPath: completionPathForWorktree(path),
+                signal: context.signal,
               });
+          }
 
-              if (path !== expectedPath || path !== input.path)
-                throw new Error(
-                  "The approved folder is not the provider-owned worktree.",
-                );
-              await removeMissingRegistration(
-                { ...input.recovery, path },
-                input.recovery.proof,
+          if (input.path === null) {
+            for (const path of paths) {
+              await withCheckoutMutationAdmission(
+                path,
+                () => checkProvisioningOwnership(path),
                 context.signal,
               );
             }
+          }
 
-            await removeWorktree({
+          for (const path of paths) {
+            await withCheckoutMutationAdmission(
               path,
-              completionPath: completionPathForWorktree(path),
-              onProgress: createHostProgress({
-                operationId: input.operationId,
-                emit: (payload) =>
-                  context.experimental_emitSignal("progress", payload),
-              }),
-              signal: context.signal,
-            });
+              async () => {
+                if (input.recovery) {
+                  const expectedPath = resolveWorktreeTargetPath({
+                    dataDir: physicalDataDir,
+                    pathKey: input.pathKey,
+                    sourcePath: input.recovery.sourcePath,
+                  });
+
+                  if (path !== expectedPath || input.path === null)
+                    throw new Error(
+                      "The approved folder is not the provider-owned worktree.",
+                    );
+                  await checkManagedDirectory(path);
+                  await removeMissingRegistration(
+                    { ...input.recovery, path },
+                    input.recovery.proof,
+                    context.signal,
+                  );
+                }
+
+                await removeWorktree({
+                  path,
+                  completionPath: completionPathForWorktree(path),
+                  ...(input.path === null
+                    ? {
+                        verifyIdentity: checkProvisioningOwnership,
+                        stopWorkspaceProcesses: false,
+                      }
+                    : {}),
+                  onProgress: createHostProgress({
+                    operationId: input.operationId,
+                    emit: (payload) =>
+                      context.experimental_emitSignal("progress", payload),
+                  }),
+                  signal: context.signal,
+                });
+              },
+              context.signal,
+            );
           }
 
           return { status: "removed" } as const;

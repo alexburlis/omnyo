@@ -1,9 +1,8 @@
-import { execFile } from "node:child_process";
+import { execAbsoluteFileWithQos } from "./lib/exec-absolute-file.js";
 import { createHash } from "node:crypto";
 import { lstat, mkdir, readFile, realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { promisify } from "node:util";
 import { HOST_DAEMON_PROTOCOL_VERSION } from "@omnyo/host-daemon-contract";
 import {
   readRuntimeIdentity,
@@ -29,8 +28,6 @@ import {
 } from "./macos-worker-app.js";
 import { parseLaunchdPlist } from "./server-move/service-definition.js";
 import { defaultDetachedProcessSpawner } from "./server-move/service-manager.js";
-
-const run = promisify(execFile);
 
 export interface WorkerProfile {
   dataDir: string;
@@ -209,7 +206,9 @@ export async function inspectWorkerService(
 
   const [identity, service, signedSupervisor] = await Promise.all([
     verifyWorkerRuntimeIdentity(root, await readRuntimeIdentity(root)),
-    run("/bin/launchctl", ["print", target], { timeout: 5000 }),
+    execAbsoluteFileWithQos("/bin/launchctl", ["print", target], {
+      timeout: 5000,
+    }),
     verifyWorkerApp(bundleForMode(mode)),
   ]);
 
@@ -218,7 +217,9 @@ export async function inspectWorkerService(
 
   if (signedSupervisor.kind === "native") {
     if (plan.source !== executableForMode("desktop"))
-      await run(executable, ["status", profile.hostId], { timeout: 30_000 });
+      await execAbsoluteFileWithQos(executable, ["status", profile.hostId], {
+        timeout: 30_000,
+      });
   } else if (
     !identity.files.some(
       (f) =>
@@ -232,10 +233,14 @@ export async function inspectWorkerService(
   if (!pid || !service.stdout.includes("path = " + path + "\n"))
     throw new Error("No running worker login item");
 
-  const table = await run("/bin/ps", ["-axo", "pid=,ppid=,comm="], {
-    timeout: 5000,
-    maxBuffer: 4 * 1024 * 1024,
-  });
+  const table = await execAbsoluteFileWithQos(
+    "/bin/ps",
+    ["-axo", "pid=,ppid=,comm="],
+    {
+      timeout: 5000,
+      maxBuffer: 4 * 1024 * 1024,
+    },
+  );
 
   const parents = new Map<string, { parent: string; executable: string }>();
 
@@ -322,7 +327,10 @@ export async function startWorkerSwitch(
     writeAtomicFile(join(dir, "original"), plan.before, { sync: true }),
     writeAtomicFile(join(dir, "next"), plan.after, { sync: true }),
   ]);
-  await run("/usr/bin/plutil", ["-lint", join(dir, "next")]);
+  await execAbsoluteFileWithQos("/usr/bin/plutil", [
+    "-lint",
+    join(dir, "next"),
+  ]);
   await defaultDetachedProcessSpawner({
     command: "/bin/sh",
     args: [

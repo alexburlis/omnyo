@@ -18,7 +18,6 @@ import {
   MENU_SEPARATOR_BASE_CLASS,
   MENU_SHORTCUT_BASE_CLASS,
 } from "@omnyo/shared-ui/menu-styles";
-import { useAppCommandShortcut } from "@/components/commands/AppCommandProvider";
 import { HEADER_PANE_ACTION_ICON_BUTTON_CLASS } from "@/components/layout/AppPageHeader";
 import { CHROME_SUBTLE_ICON_BUTTON_FOREGROUND_CLASS } from "@omnyo/shared-ui/chrome-style-tokens";
 import { useHoverPopover } from "@/components/ui/hooks/use-hover-popover";
@@ -32,7 +31,6 @@ import { useRef } from "react";
 import type { SplitSide } from "@/lib/split-layout";
 import { INSET_FOCUS_RING_CLASS } from "@omnyo/shared-ui/focus-ring";
 import { cn } from "@omnyo/shared-ui/lib/utils";
-import { usePaneContext } from "./PaneContext";
 
 const ARRANGEMENT_ACTIONS: ReadonlyArray<{
   label: string;
@@ -85,24 +83,6 @@ function ArrangementGlyph({ side }: { side: SplitSide }) {
         )}
       />
     </span>
-  );
-}
-
-export function PaneMaximizeButton({ className }: { className?: string }) {
-  const { isMaximized, onToggleMaximize, onMoveToSide } = usePaneContext();
-  const shortcut = useAppCommandShortcut("pane.maximize.toggle");
-
-  if (!onToggleMaximize) return null;
-
-  return (
-    <PaneArrangementButton
-      className={className}
-      command="pane.maximize.toggle"
-      isFullScreen={Boolean(isMaximized)}
-      onMoveToSide={onMoveToSide ?? undefined}
-      onToggleFullScreen={onToggleMaximize}
-      shortcut={shortcut ?? undefined}
-    />
   );
 }
 

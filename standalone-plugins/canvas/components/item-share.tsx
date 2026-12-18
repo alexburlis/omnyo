@@ -578,7 +578,9 @@ export function ItemShareButton({
       </PopoverTrigger>
       <PopoverContent
         align="end"
-        className="w-80 space-y-3 p-4"
+        collisionPadding={8}
+        hideWhenDetached
+        className="w-80 max-h-(--radix-popover-content-available-height) max-w-(--radix-popover-content-available-width) space-y-3 overflow-y-auto p-4"
         mobileTitle="Share item"
         onPointerDown={(event) => event.stopPropagation()}
         onClick={(event) => event.stopPropagation()}

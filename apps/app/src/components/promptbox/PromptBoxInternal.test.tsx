@@ -4,6 +4,8 @@ const nativeHost = vi.hoisted(() => ({ localHostId: "host-local" }));
 // oxlint-disable-next-line anti-slop/no-module-mocking
 vi.mock("@/hooks/useHostDaemon", () => ({ useHostDaemon: () => nativeHost }));
 
+import { PluginImageComposer } from "@/components/plugin/PluginImageComposer";
+import type { ExperimentalImageComposerDraft } from "@omnyo/plugin-sdk";
 import { buildMessageClipboardHtml } from "../../lib/message-clipboard";
 
 import { MOTION_DURATION_MS, MOTION_EASE } from "@omnyo/shared-ui/motion";
@@ -1000,11 +1002,10 @@ describe("PromptBoxInternal composer popups", () => {
         name: "Saved prompts",
       });
 
-      expect(
-        popup.classList.contains(
-          placement === "top" ? "bottom-full" : "top-full",
-        ),
-      ).toBe(true);
+      expect(popup.closest("[data-omnyo-portaled-overlay]")).toBe(popup);
+      expect(getPromptEditorElement().closest("form")?.contains(popup)).toBe(
+        false,
+      );
       await waitFor(() =>
         expect(document.activeElement).toBe(within(popup).getByRole("textbox")),
       );
@@ -2974,9 +2975,13 @@ describe("PromptBoxInternal plugin composer actions", () => {
     warnSpy.mockRestore();
   });
 
-  it.each([false, true])(
-    "keeps one details control beside thread status (compact=%s)",
-    (compact) => {
+  it.each([
+    { compact: false, phone: false },
+    { compact: true, phone: true },
+    { compact: true, phone: false },
+  ])(
+    "keeps file changes visible and reveals workspace details on desktop expansion (compact=$compact, phone=$phone)",
+    ({ compact, phone }) => {
       setPluginSlotRegistrations(
         "changes",
         pluginRegistrationSet([
@@ -3000,21 +3005,40 @@ describe("PromptBoxInternal plugin composer actions", () => {
       );
 
       render(
-        <CompactViewportOverrideProvider isCompactViewport={compact}>
+        <CompactViewportOverrideProvider isCompactViewport={phone}>
           <PluginComposerHostProvider value={host}>
             <ComposerThreadDetailsContext.Provider
               value={<button type="button">Chat details</button>}
             >
               <PromptBoxInternal
-                {...createPromptBoxProps({ compact: { isCompact: compact } })}
+                {...createPromptBoxProps({
+                  compact: {
+                    isCompact: compact,
+                    showDesktopControls: compact && !phone,
+                  },
+                  attachments: { items: [], onAttachFiles: vi.fn() },
+                })}
               />
             </ComposerThreadDetailsContext.Provider>
           </PluginComposerHostProvider>
         </CompactViewportOverrideProvider>,
         { router: true },
       );
-      const details = screen.getByRole("button", { name: "Chat details" });
       const changes = screen.getByRole("button", { name: "3 files" });
+
+      if (compact && !phone) {
+        expect(
+          screen.queryByRole("button", { name: "Chat details" }),
+        ).toBeNull();
+        expect(
+          screen.getByRole("button", { name: "Prompt actions" }),
+        ).toBeTruthy();
+        expect(changes.closest("[data-composer-thread-status]")).not.toBeNull();
+
+        return;
+      }
+
+      const details = screen.getByRole("button", { name: "Chat details" });
       expect(details.parentElement?.contains(changes)).toBe(true);
       expect(details.closest("[data-promptbox]")).not.toBeNull();
 
@@ -3359,6 +3383,18 @@ describe("PromptBoxInternal compact layout", () => {
 
     expect(form.style.transition).toBe("");
     expect(form.style.height).toBe("");
+  });
+
+  it("keeps prompt actions and execution controls reachable on a compact desktop", () => {
+    renderBox({
+      compact: { isCompact: true, showDesktopControls: true },
+      promptActions,
+      submitAccessory: <button type="button">Model selector</button>,
+    });
+
+    expect(screen.getByRole("button", { name: "Prompt actions" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Model selector" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Submit (Enter)" })).toBeTruthy();
   });
 
   it("keeps the one-line editor, voice input, and submit action", () => {
@@ -5660,6 +5696,83 @@ describe("PromptBoxInternal prompt actions", () => {
     } finally {
       coordsAtPosSpy.mockRestore();
       scrollRectSpy.mockRestore();
+    }
+  });
+
+  it("keeps local images inline in the reduced plugin composer through paste, undo and the file picker", async () => {
+    const onSubmit = vi.fn();
+    const changes: ExperimentalImageComposerDraft[] = [];
+
+    function ControlledEditor() {
+      const [value, setValue] = useState<ExperimentalImageComposerDraft>({
+        text: "Look",
+        mentions: [],
+        images: [],
+      });
+
+      useEffect(() => {
+        changes.push(value);
+      }, [value]);
+
+      return (
+        <PluginImageComposer
+          value={value}
+          onChange={setValue}
+          onSubmit={onSubmit}
+          submitTitle="Send changes"
+          placeholder="What should change?"
+          controls={<button type="button">Model</button>}
+        />
+      );
+    }
+
+    const original = URL.createObjectURL;
+    const revoke = URL.revokeObjectURL;
+    URL.createObjectURL = vi.fn(() => "blob:local-test");
+    URL.revokeObjectURL = vi.fn();
+
+    try {
+      const ui = render(
+        <MemoryRouter>
+          <ControlledEditor />
+        </MemoryRouter>,
+      );
+
+      await waitForPromptFocus();
+      const image = new File(["image"], "photo.png", { type: "image/png" });
+      pasteClipboard({ files: [image] });
+      await waitFor(() => expect(changes.at(-1)?.text).toBe("Look [Img1]"));
+      expect(changes.at(-1)?.images[0]?.source).toBe(image);
+      expect(changes.at(-1)?.mentions[0]?.resource).toMatchObject({
+        kind: "attachment",
+        label: "Img1",
+        path: changes.at(-1)?.images[0]?.path,
+      });
+      expect(
+        screen.queryByRole("button", { name: "Start voice input" }),
+      ).toBeNull();
+      pressUndo();
+      await waitFor(() => expect(changes.at(-1)?.images).toHaveLength(0));
+      pressUndo({ redo: true });
+      await waitFor(() =>
+        expect(changes.at(-1)?.images[0]?.source).toBe(image),
+      );
+      const input = screen.getByLabelText("Attach files");
+      const open = vi.spyOn(input, "click");
+      fireEvent.click(screen.getByRole("button", { name: "Add screenshots" }));
+      expect(open).toHaveBeenCalledOnce();
+      fireEvent.change(input, { target: { files: [image] } });
+      await waitFor(() => expect(changes.at(-1)?.images).toHaveLength(2));
+      fireEvent.click(screen.getByRole("button", { name: "Remove Img1" }));
+      await waitFor(() => expect(changes.at(-1)?.images).toHaveLength(1));
+      expect(changes.at(-1)?.text).not.toContain("[Img1]");
+      fireEvent.click(screen.getByRole("button", { name: "Send changes" }));
+      expect(onSubmit).toHaveBeenCalledOnce();
+      ui.unmount();
+      expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:local-test");
+    } finally {
+      URL.createObjectURL = original;
+      URL.revokeObjectURL = revoke;
     }
   });
 

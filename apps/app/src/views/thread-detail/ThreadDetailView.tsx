@@ -1,4 +1,5 @@
-import { TerminalHandoff } from "@/components/thread/terminal/TerminalHandoff";
+import { isCompactSidebarDrawerShowing } from "@/components/ui/sidebar-mobile-drawer-visibility";
+import { pendingSideChatTab, usePendingSideChat } from "./usePendingSideChat";
 import { MobileNeedsYouProvider } from "@/components/thread/mobile-needs-you";
 import { useDesktopMenuTitle } from "@/components/commands/AppCommandProvider";
 import { usePublishVisiblePanel } from "@/lib/visible-app-context";
@@ -519,6 +520,12 @@ function useThreadViewIntent(currentThreadId: string, isFocused: boolean) {
           ?.getAttribute("data-sidebar-thread-id") ?? null;
 
       if ("pointerType" in event && event.pointerType === "touch") {
+        if (isCompactSidebarDrawerShowing()) {
+          touchOrigin = null;
+
+          return;
+        }
+
         if (
           event.type === "pointerdown" &&
           event.isPrimary &&
@@ -583,6 +590,7 @@ function useThreadViewIntent(currentThreadId: string, isFocused: boolean) {
 
       if (
         event.pointerType !== "touch" ||
+        isCompactSidebarDrawerShowing() ||
         origin === null ||
         !(event.target instanceof Element)
       ) {
@@ -965,8 +973,16 @@ function ThreadDetailViewContent(
     ? secondaryPanelDrawerVisibility.isDrawerVisible
     : isPersistedSecondaryPanelOpen;
 
+  const {
+    pending: sideChatPending,
+    runSideChat,
+    dismiss: dismissSideChat,
+  } = usePendingSideChat(threadId, activeFixedSecondaryTabId);
+
   const isSecondaryPanelOpen =
-    isWorkspacePanelOpen || pluginDetails.activePluginId !== null;
+    sideChatPending ||
+    isWorkspacePanelOpen ||
+    pluginDetails.activePluginId !== null;
 
   const inspectorTab =
     activeFixedSecondaryTab?.kind === "thread-info" ||
@@ -1127,6 +1143,7 @@ function ThreadDetailViewContent(
   const openBrowserUrl = panelBrowser.openUrl;
 
   const pluginPanelActions = usePluginPanelActions({
+    runSideChat,
     openPluginPanel,
     threadId,
   });
@@ -1334,6 +1351,7 @@ function ThreadDetailViewContent(
   );
 
   const forkThreadFromMessage = useForkThreadFromMessage({
+    isFocused,
     navigateInPane,
     sourceThread: thread ?? null,
   });
@@ -1685,14 +1703,21 @@ function ThreadDetailViewContent(
   const dismissPluginDetails = pluginDetails.dismiss;
 
   const closeSecondaryPanel = useCallback(() => {
+    dismissSideChat();
     dismissPluginDetails();
     closeWorkspacePanel();
-  }, [dismissPluginDetails, closeWorkspacePanel]);
+  }, [dismissPluginDetails, dismissSideChat, closeWorkspacePanel]);
 
   const toggleSecondaryPanel = useCallback(() => {
-    if (pluginDetails.activePluginId !== null) closeSecondaryPanel();
+    if (sideChatPending || pluginDetails.activePluginId !== null)
+      closeSecondaryPanel();
     else toggleWorkspacePanel();
-  }, [pluginDetails.activePluginId, closeSecondaryPanel, toggleWorkspacePanel]);
+  }, [
+    sideChatPending,
+    pluginDetails.activePluginId,
+    closeSecondaryPanel,
+    toggleWorkspacePanel,
+  ]);
 
   const fixedTabDestinations = useMemo(
     () => [
@@ -1801,13 +1826,23 @@ function ThreadDetailViewContent(
     [openFixedTab],
   );
 
-  const handleOpenTimelinePluginPanel = usePanelPluginPanels({
+  const openTimelinePanel = usePanelPluginPanels({
     actions: pluginThreadPanelActions,
     isFocused,
     openPluginPanel,
     reveal: openCompactDrawer,
     slot: "threadPanelAction",
   });
+
+  const handleOpenTimelinePluginPanel = useMemo(
+    () =>
+      Object.assign(
+        (...args: Parameters<typeof openTimelinePanel>) =>
+          openTimelinePanel(...args),
+        { runSideChat },
+      ),
+    [runSideChat, openTimelinePanel],
+  );
 
   const acceptsThreadTerminal = useCallback(
     (session: TerminalSession) => session.threadId === threadId,
@@ -1844,13 +1879,13 @@ function ThreadDetailViewContent(
   } = useSecondaryPanelCommands({
     isFocused,
     isPanelOpen: isSecondaryPanelOpen,
-    activeTab: activeFixedSecondaryTab,
+    activeTab: sideChatPending ? pendingSideChatTab : activeFixedSecondaryTab,
     pluginDetails,
     terminals,
     openTab,
     openNewTab,
     reopenClosedTab,
-    closeTab,
+    closeTab: sideChatPending ? dismissSideChat : closeTab,
     closePanel: closeSecondaryPanel,
     activateTab,
     selectFileSearchResult,
@@ -1926,10 +1961,11 @@ function ThreadDetailViewContent(
 
   const handleSecondaryPanelChange = useCallback<SecondaryPanelChangeHandler>(
     (panel) => {
+      dismissSideChat();
       clearActiveFileTabs();
       openSecondaryPanel(panel);
     },
-    [clearActiveFileTabs, openSecondaryPanel],
+    [clearActiveFileTabs, dismissSideChat, openSecondaryPanel],
   );
 
   const secondaryPanelFixedTabs = useMemo<readonly SecondaryPanelFixedTab[]>(
@@ -3343,21 +3379,6 @@ function ThreadDetailViewContent(
       preload={ThreadDetailPromptArea.preload}
       isEditorLoaded={ThreadDetailPromptArea.isLoaded}
     >
-      {(thread.providerId === "codex" || thread.providerId === "claude-code") &&
-      thread.archivedAt === null &&
-      thread.environmentId ? (
-        <TerminalHandoff
-          key={thread.id}
-          threadId={thread.id}
-          online={canCreateTerminal}
-          active={terminalSessions.some(
-            (s) =>
-              s.threadId === thread.id &&
-              s.title.startsWith("Native session · "),
-          )}
-          onOpen={terminals.open}
-        />
-      ) : null}
       <ComposerThreadDetailsContext.Provider
         value={hasComposer ? chatDetails : null}
       >
@@ -3538,10 +3559,34 @@ function ThreadDetailViewContent(
     pluginActions: pluginThreadPanelActions,
     terminalsById,
     terminals,
-    onActivateTab: handleActivateFileTab,
+    onActivateTab: (id) => {
+      dismissSideChat();
+      handleActivateFileTab(id);
+    },
     onCloseTab: closeTab,
     renderTabContent: (tab) => renderSecondaryTabContent(tab),
   });
+
+  if (sideChatPending) {
+    panelTabs.push({
+      tab: pendingSideChatTab,
+      transient: true,
+      label: pendingSideChatTab.title,
+      leadingVisual: <Icon name="SideChat" />,
+      statusLabel: null,
+      onSelect: () => {},
+      onClose: dismissSideChat,
+      renderContent: () => (
+        <div
+          role="status"
+          aria-busy="true"
+          className="p-4 text-sm text-muted-foreground"
+        >
+          {pendingSideChatTab.title}…
+        </div>
+      ),
+    });
+  }
 
   const threadDetailContent = (
     <MarkdownLocalFileContextMenuContext.Provider
@@ -3623,7 +3668,9 @@ function ThreadDetailViewContent(
               }}
               secondaryPanel={{
                 canNavigateTabs: isFocused,
-                activeTab: activeFixedSecondaryTab,
+                activeTab: sideChatPending
+                  ? pendingSideChatTab
+                  : activeFixedSecondaryTab,
                 canUseGitUi,
                 gitDiffTabStatus,
                 environmentId: thread.environmentId ?? undefined,
@@ -3639,7 +3686,10 @@ function ThreadDetailViewContent(
                 onClearPendingGitDiffIntent: clearPendingGitDiffIntent,
                 onOpenFileInEditor: handleOpenFileInEditor,
                 onTabReorder: reorderTab,
-                onOpenNewTab: handleOpenNewTab,
+                onOpenNewTab: () => {
+                  dismissSideChat();
+                  handleOpenNewTab();
+                },
                 onRetryGitDiffEligibility: () => {
                   void environmentQuery.refetch();
                 },
@@ -3732,6 +3782,8 @@ function ThreadDetailViewContent(
       <ThreadCopyLinkCommandHandler thread={threadActionTarget} />
       <ThreadProviderContext.Provider value={threadProviderContextValue}>
         <PluginThreadPanelNavigationProvider
+          projectId={projectId}
+          threadId={threadId}
           openThreadPanel={handleOpenTimelinePluginPanel}
         >
           <PluginDetailPanelContext.Provider value={pluginDetails}>

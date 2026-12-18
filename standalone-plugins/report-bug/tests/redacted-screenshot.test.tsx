@@ -12,7 +12,13 @@ describe("redacted viewport screenshot capture", () => {
       <div data-testid="app-layout-root">
         <aside data-sidebar="sidebar">
           <div data-testid="sidebar-project-title">Secret Project</div>
-          <div data-testid="nav-rail-projects">Private Repo Alpha</div>
+          <div data-attention-deck="">
+            <span>Private Repo Alpha</span>
+            <p>Asks about the secret acquisition</p>
+          </div>
+          <div data-feed-row="thr_2">
+            <p>Recapped the secret roadmap</p>
+          </div>
           <a data-sidebar-thread-id="thr_1" title="Fix production auth secret">
             <span>Fix production auth secret</span>
           </a>
@@ -59,6 +65,8 @@ describe("redacted viewport screenshot capture", () => {
 
     const forbiddenSecrets = [
       "Private Repo Alpha",
+      "secret acquisition",
+      "secret roadmap",
       "Fix production auth secret",
       "Refactor secret billing flow",
       "Secret Project",

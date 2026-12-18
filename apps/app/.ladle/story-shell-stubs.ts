@@ -51,6 +51,27 @@ export function installStoryPluginRpc(
   };
 }
 
+/** Answers whole API paths, for the reads a story cannot seed in the cache. */
+export function installStoryApiResponses(
+  responses: Readonly<Record<string, unknown>>,
+): () => void {
+  const originalFetch = globalThis.fetch;
+
+  globalThis.fetch = async (input, init) => {
+    const { pathname } = requestUrl(input);
+
+    if (!Object.hasOwn(responses, pathname)) return originalFetch(input, init);
+
+    return new Response(JSON.stringify(responses[pathname]), {
+      headers: { "content-type": "application/json" },
+    });
+  };
+
+  return () => {
+    globalThis.fetch = originalFetch;
+  };
+}
+
 function fileName(path: string): string {
   return path.split("/").at(-1) ?? path;
 }

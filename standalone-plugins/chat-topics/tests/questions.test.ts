@@ -7,6 +7,7 @@ import {
   attentionSignature,
   openQuestions,
   resolveAnswer,
+  skipCommands,
   type AnswerModel,
   type ThreadQuestion,
 } from "../lib/questions.ts";
@@ -106,17 +107,30 @@ describe("answer cards", () => {
       ],
     );
     assert.equal(answerModel({ questionIds: [] }, "t9", [one]), null);
-    assert.deepEqual(answerModel({ questionIds: [] }, "t1", [one, ask("q2", "t1")]), {
+    const two = ask("q2", "t1");
+    assert.deepEqual(answerModel({ questionIds: [] }, "t1", [one, two]), {
       kind: "open",
       prompt: "Prompt q1",
-      count: 2,
+      questions: [one, two],
     });
-    assert.deepEqual(
-      answerModel({ questionIds: ["q5"] }, "t1", [
-        ask("q5", "t1", { multiSelect: true, options: OPTIONS }),
-      ]),
-      { kind: "open", prompt: "Prompt q5", count: 1 },
-    );
+    const multi = ask("q5", "t1", { multiSelect: true, options: OPTIONS });
+    assert.deepEqual(answerModel({ questionIds: ["q5"] }, "t1", [multi]), {
+      kind: "open",
+      prompt: "Prompt q5",
+      questions: [multi],
+    });
+  });
+
+  it("skips every open question in the chat that asked it, without an answer", () => {
+    const skipped = (id: string) => ({ id, revision: 3, answer: null });
+    assert.deepEqual(skipCommands(quick(ask("q1", "t1", { options: OPTIONS }))), [
+      { threadId: "t1", answers: [skipped("q1")] },
+    ]);
+    const questions = [ask("q1", "t1"), ask("q2", "t2"), ask("q3", "t1")];
+    assert.deepEqual(skipCommands({ kind: "open", prompt: "", questions }), [
+      { threadId: "t1", answers: [skipped("q1"), skipped("q3")] },
+      { threadId: "t2", answers: [skipped("q2")] },
+    ]);
   });
 
   it("trims and caps reply text", () => {

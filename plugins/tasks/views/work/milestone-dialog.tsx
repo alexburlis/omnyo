@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from "react";
+import { useId, useLayoutEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
   ConfirmDeleteDialog,
@@ -36,13 +36,18 @@ export type MilestoneDialogTarget =
   | { kind: "create"; projectId: string; projectName: string }
   | { kind: "edit"; milestoneId: string; fields: MilestoneFields };
 
+export type MilestoneDialogState =
+  | MilestoneDialogTarget
+  | { kind: "loading" }
+  | { kind: "failed"; message: string };
+
 /** One dialog creates and edits a milestone; a refused save stays open with the server's message. */
 export function MilestoneDialog({
   target,
   onOpenChange,
   onSubmit,
 }: {
-  target: MilestoneDialogTarget | null;
+  target: MilestoneDialogState | null;
   onOpenChange: (open: boolean) => void;
   onSubmit: (
     target: MilestoneDialogTarget,
@@ -56,7 +61,7 @@ export function MilestoneDialog({
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (target === null) return;
     const fields = target.kind === "edit" ? target.fields : null;
     setName(fields?.name ?? "");
@@ -67,7 +72,14 @@ export function MilestoneDialog({
   }, [target]);
 
   const save = async () => {
-    if (target === null || saving || name.trim() === "") return;
+    if (
+      !target ||
+      target.kind === "loading" ||
+      target.kind === "failed" ||
+      saving ||
+      name.trim() === ""
+    )
+      return;
     setSaving(true);
     setError(null);
 
@@ -86,9 +98,9 @@ export function MilestoneDialog({
   };
 
   const title =
-    target?.kind === "edit"
-      ? MILESTONE_COPY.editMilestone
-      : MILESTONE_COPY.newMilestone;
+    target?.kind === "create"
+      ? MILESTONE_COPY.newMilestone
+      : MILESTONE_COPY.editMilestone;
 
   return (
     <Dialog
@@ -108,83 +120,105 @@ export function MilestoneDialog({
               : title}
           </DialogDescription>
         </DialogHeader>
-        <form
-          className="space-y-4"
-          onSubmit={(event) => {
-            event.preventDefault();
-            void save();
-          }}
-        >
-          <label className="block space-y-1.5 text-sm" htmlFor={`${id}-name`}>
-            <span>{MILESTONE_COPY.name}</span>
-            <Input
-              id={`${id}-name`}
-              value={name}
-              required
-              autoFocus
-              disabled={saving}
-              onChange={(event) => setName(event.target.value)}
-            />
-          </label>
-          <label className="block space-y-1.5 text-sm" htmlFor={`${id}-date`}>
-            <span>
-              {MILESTONE_COPY.targetDate}{" "}
-              <span className="text-muted-foreground">
-                {MILESTONE_COPY.optional}
-              </span>
-            </span>
-            <Input
-              id={`${id}-date`}
-              type="date"
-              value={targetDate}
-              disabled={saving}
-              onChange={(event) => setTargetDate(event.target.value)}
-            />
-          </label>
-          <label
-            className="block space-y-1.5 text-sm"
-            htmlFor={`${id}-description`}
+        {target?.kind === "loading" || target?.kind === "failed" ? (
+          <>
+            {target.kind === "loading" ? (
+              <p role="status" className="text-sm text-muted-foreground">
+                Loading milestone…
+              </p>
+            ) : (
+              <p role="alert" className="text-sm text-destructive-text">
+                {target.message}
+              </p>
+            )}
+            <DialogFooter>
+              <Button variant="ghost" onClick={() => onOpenChange(false)}>
+                {MILESTONE_COPY.cancel}
+              </Button>
+            </DialogFooter>
+          </>
+        ) : (
+          <form
+            className="space-y-4"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void save();
+            }}
           >
-            <span>
-              {MILESTONE_COPY.description}{" "}
-              <span className="text-muted-foreground">
-                {MILESTONE_COPY.optional}
+            <label className="block space-y-1.5 text-sm" htmlFor={`${id}-name`}>
+              <span>{MILESTONE_COPY.name}</span>
+              <Input
+                id={`${id}-name`}
+                value={name}
+                required
+                autoFocus
+                disabled={saving}
+                onChange={(event) => setName(event.target.value)}
+              />
+            </label>
+            <label className="block space-y-1.5 text-sm" htmlFor={`${id}-date`}>
+              <span>
+                {MILESTONE_COPY.targetDate}{" "}
+                <span className="text-muted-foreground">
+                  {MILESTONE_COPY.optional}
+                </span>
               </span>
-            </span>
-            <Textarea
-              id={`${id}-description`}
-              value={description}
-              rows={3}
-              disabled={saving}
-              onChange={(event) => setDescription(event.target.value)}
-            />
-          </label>
-          {error ? (
-            <p role="alert" className="text-xs text-destructive-text">
-              {error}
-            </p>
-          ) : null}
-          <DialogFooter>
-            <Button
-              type="button"
-              variant="ghost"
-              disabled={saving}
-              onClick={() => onOpenChange(false)}
-              className={WORK_OUTLINE_SOLID_CLASS}
+              <Input
+                id={`${id}-date`}
+                type="date"
+                value={targetDate}
+                disabled={saving}
+                onChange={(event) => setTargetDate(event.target.value)}
+              />
+            </label>
+            <label
+              className="block space-y-1.5 text-sm"
+              htmlFor={`${id}-description`}
             >
-              {MILESTONE_COPY.cancel}
-            </Button>
-            <Button
-              type="submit"
-              disabled={saving || name.trim() === ""}
-              className={WORK_OUTLINE_SOLID_CLASS}
-            >
-              {target?.kind === "edit"
-                ? MILESTONE_COPY.save
-                : MILESTONE_COPY.create}
-            </Button>
-          </DialogFooter>
-        </form>
+              <span>
+                {MILESTONE_COPY.description}{" "}
+                <span className="text-muted-foreground">
+                  {MILESTONE_COPY.optional}
+                </span>
+              </span>
+              <Textarea
+                id={`${id}-description`}
+                value={description}
+                rows={3}
+                disabled={saving}
+                onChange={(event) => setDescription(event.target.value)}
+              />
+            </label>
+            {error ? (
+              <p role="alert" className="text-xs text-destructive-text">
+                {error}
+              </p>
+            ) : null}
+            <DialogFooter>
+              <Button
+                type="button"
+                variant="ghost"
+                disabled={saving}
+                onClick={() => onOpenChange(false)}
+                className={WORK_OUTLINE_SOLID_CLASS}
+              >
+                {MILESTONE_COPY.cancel}
+              </Button>
+              <Button
+                type="submit"
+                aria-busy={saving}
+                disabled={saving || name.trim() === ""}
+                className={WORK_OUTLINE_SOLID_CLASS}
+              >
+                {saving
+                  ? "Saving…"
+                  : target?.kind === "edit"
+                    ? MILESTONE_COPY.save
+                    : MILESTONE_COPY.create}
+              </Button>
+            </DialogFooter>
+          </form>
+        )}
       </DialogContent>
     </Dialog>
   );

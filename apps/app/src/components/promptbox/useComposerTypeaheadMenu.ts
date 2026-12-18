@@ -1,7 +1,6 @@
 import {
   useCallback,
   useEffect,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -36,7 +35,6 @@ import {
   typeaheadSuggestionKey,
   type TypeaheadSuggestion,
 } from "./mentions/MentionMenu";
-import { useTypeaheadMenuMaxHeight } from "./useTypeaheadMenuMaxHeight";
 import type { PromptMentionLinkResolver } from "./editor/prompt-mention-link";
 
 export const FIND_SKILLS_SUGGESTION_KEY = "find-curated-skills";
@@ -109,11 +107,6 @@ interface UseComposerTypeaheadMenuArgs {
   attachments: readonly PromptDraftAttachment[];
   composerScopeKind: ComposerView["scope"]["kind"];
   showVoiceActionGroup: boolean;
-  mentionMenuPlacement: "top" | "bottom" | undefined;
-  typeaheadMenuRef: RefObject<HTMLDivElement | null>;
-  reportQueuedEditorTypeaheadLayout:
-    | ((layout: { height: number; isOpen: boolean }) => void)
-    | null;
 }
 
 export function useComposerTypeaheadMenu({
@@ -122,9 +115,6 @@ export function useComposerTypeaheadMenu({
   attachments,
   composerScopeKind,
   showVoiceActionGroup,
-  mentionMenuPlacement,
-  typeaheadMenuRef,
-  reportQueuedEditorTypeaheadLayout,
 }: UseComposerTypeaheadMenuArgs) {
   const {
     triggers: mentionTriggerChars = DEFAULT_TYPEAHEAD_MENTION_TRIGGERS,
@@ -520,11 +510,6 @@ export function useComposerTypeaheadMenu({
     !isHiddenUntilMatch &&
     !isBareNonDefaultMentionTrigger;
 
-  useTypeaheadMenuMaxHeight(
-    typeaheadMenuRef,
-    showTypeaheadMenu && mentionMenuPlacement === "top",
-  );
-
   const popupContribution =
     composerMenu?.kind === "plugin"
       ? (popups.find((popup) => popup.key === composerMenu.key) ?? null)
@@ -541,38 +526,6 @@ export function useComposerTypeaheadMenu({
     activeTriggerKind === "command"
       ? { trigger: "command", state: commandMenuState }
       : { trigger: "mention", state: mentionMenuState };
-
-  useLayoutEffect(() => {
-    if (reportQueuedEditorTypeaheadLayout === null) return;
-    const menu = typeaheadMenuRef.current;
-
-    if (!composerMenuOpen || menu === null) {
-      reportQueuedEditorTypeaheadLayout({ height: 0, isOpen: false });
-
-      return;
-    }
-
-    const reportOpenLayout = () => {
-      reportQueuedEditorTypeaheadLayout({
-        height: menu.getBoundingClientRect().height,
-        isOpen: true,
-      });
-    };
-
-    reportOpenLayout();
-
-    const resizeObserver =
-      typeof ResizeObserver === "undefined"
-        ? null
-        : new ResizeObserver(reportOpenLayout);
-
-    resizeObserver?.observe(menu);
-
-    return () => {
-      resizeObserver?.disconnect();
-      reportQueuedEditorTypeaheadLayout({ height: 0, isOpen: false });
-    };
-  }, [reportQueuedEditorTypeaheadLayout, composerMenuOpen, typeaheadMenuRef]);
 
   useEffect(() => {
     if (

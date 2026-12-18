@@ -1,4 +1,5 @@
 import { Command } from "commander";
+import { INBOX_TERMINAL_EXIT_EVENT_PREFIX } from "@omnyo/domain";
 import type {
   InboxEventCheckResponse,
   InboxEventSourceView,
@@ -11,6 +12,7 @@ import { action, CliUsageError } from "../action.js";
 import { createCliOmnyoSdk } from "../client.js";
 import { resolveContextThreadId } from "../context-env.js";
 import { missingThreadIdHint } from "../context-hints.js";
+import { durationUnitMs, matchDuration } from "../duration.js";
 import {
   collectOption,
   outputJson,
@@ -143,9 +145,41 @@ function waitRegistration(opts: WaitRegisterOptions): InboxWaitRegisterRequest {
       message: "--check and --at go together.",
     });
 
+  const [event] = opts.event;
+
+  const commandExitKey =
+    opts.event.length === 1 &&
+    event?.startsWith(INBOX_TERMINAL_EXIT_EVENT_PREFIX)
+      ? event
+      : undefined;
+
+  let by: InboxWaitRegisterRequest["by"] = null;
+
+  if (opts.by !== undefined) {
+    const duration =
+      commandExitKey === undefined ? null : matchDuration(opts.by);
+
+    if (duration?.unit) {
+      const durationMs = Math.round(
+        duration.amount * durationUnitMs(duration.unit),
+      );
+
+      if (!Number.isSafeInteger(durationMs) || durationMs <= 0)
+        throw new CliUsageError({
+          code: "invalid_value",
+          hint: null,
+          message: "--by requires a positive duration in whole milliseconds.",
+        });
+
+      by = { durationMs };
+    } else {
+      by = parseFutureTime(opts.by, "--by");
+    }
+  }
+
   return {
     key: requireFlag(
-      opts.key,
+      opts.key ?? commandExitKey,
       "--key",
       "Pass a stable --key that names this wait, such as --key review-pr-42.",
     ),
@@ -162,7 +196,7 @@ function waitRegistration(opts: WaitRegisterOptions): InboxWaitRegisterRequest {
         : { what: opts.check, at: parseFutureTime(opts.at, "--at") },
     report: opts.report ?? null,
     readiness: opts.any ? "any" : "all",
-    by: opts.by === undefined ? null : parseFutureTime(opts.by, "--by"),
+    by,
     resume: opts.resume ?? null,
     after: opts.after ?? null,
   };
@@ -394,7 +428,7 @@ export function registerWaitCommands(
     )
     .option(
       "--event <key>",
-      "An event key wakes the chat, such as host-reconnect:<hostId>; omnyo wait sources lists installed formats (repeatable)",
+      "An event key wakes the chat (repeatable). Use terminal-exit:<terminalId> alone for an existing command terminal in this chat. omnyo wait sources lists the formats.",
       collectOption,
       [],
     )

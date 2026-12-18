@@ -3,6 +3,7 @@ import {
   FILE_LIST_EXCLUDE_NAME_MAX_LENGTH,
   FILE_LIST_EXCLUDE_NAMES_MAX,
   FILE_LIST_LIMIT_MAX,
+  parseFileLineRange,
 } from "@omnyo/domain";
 import type { HostDaemonOnlineRpcResultByType } from "@omnyo/host-daemon-contract";
 
@@ -15,6 +16,33 @@ export const hostFileReadRequestSchema = z
   .strict();
 
 export type HostFileReadRequest = z.infer<typeof hostFileReadRequestSchema>;
+
+export const hostFileReadContextQuerySchema = z.object({
+  lines: z
+    .string()
+    .transform((value, context) => {
+      const range = parseFileLineRange(value);
+
+      if (range !== undefined) return range;
+
+      context.addIssue({
+        code: "custom",
+        message: "lines requires a positive inclusive range such as 10:25",
+      });
+
+      return z.NEVER;
+    })
+    .optional(),
+  ifChanged: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/iu)
+    .transform((digest) => digest.toLowerCase())
+    .optional(),
+});
+
+export type HostFileReadContextQuery = z.input<
+  typeof hostFileReadContextQuerySchema
+>;
 
 export const hostFileWriteRequestSchema = z
   .object({
@@ -119,6 +147,12 @@ export type HostFileReadResponse = Exclude<
   HostDaemonOnlineRpcResultByType["host.read_file"],
   { notModified: true }
 >;
+
+export type HostFileReadContextResponse =
+  | HostFileReadResponse
+  | (Pick<HostFileReadResponse, "path" | "sha256" | "sizeBytes"> & {
+      unchanged: true;
+    });
 
 export type HostFileWriteResponse =
   HostDaemonOnlineRpcResultByType["host.write_file"];

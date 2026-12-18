@@ -14,6 +14,7 @@ import { isMacKeyboardPlatform } from "@omnyo/domain";
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { Button } from "@omnyo/shared-ui/button";
 import { Icon } from "@omnyo/shared-ui/icon";
+import { Kbd } from "@omnyo/shared-ui/kbd";
 import {
   Tooltip,
   TooltipContent,
@@ -78,11 +79,7 @@ import {
   THREAD_SEARCH_INPUT,
   threadSearchModeChip,
 } from "./ThreadSearchPalettePlaceholder";
-import {
-  PALETTE_SECTION_LABEL_CLASS,
-  PaletteShell,
-  PaletteShortcut,
-} from "./PaletteShell";
+import { PALETTE_SECTION_LABEL_CLASS, PaletteShell } from "./PaletteShell";
 
 const GROUP_LIMIT = 6;
 
@@ -619,7 +616,7 @@ export function ThreadSearchPaletteMode({
                         onClick={() => selectOption(option, index, true)}
                       >
                         <span className="mr-1">Open in split</span>
-                        <PaletteShortcut>{`${splitModifier} ↵`}</PaletteShortcut>
+                        <Kbd variant="soft">{`${splitModifier} ↵`}</Kbd>
                       </button>
                     ) : null}
                   </div>

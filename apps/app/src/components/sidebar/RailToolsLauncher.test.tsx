@@ -73,12 +73,12 @@ afterEach(cleanup);
 describe("Tools launcher", () => {
   it("puts pinned tools first and describes available counts in the results", () => {
     openTools();
-    const pinned = screen.getByRole("rowgroup", { name: "On the rail" });
+    const pinned = screen.getByRole("rowgroup", { name: "Pinned" });
     const more = screen.getByRole("rowgroup", { name: "More tools" });
     expect(within(pinned).getByRole("button", { name: "GitHub" })).toBeTruthy();
     expect(
       within(pinned)
-        .getByRole("button", { name: "Pin GitHub to rail" })
+        .getByRole("button", { name: "Pin GitHub" })
         .getAttribute("aria-pressed"),
     ).toBe("true");
     expect(within(more).getByText("8")).toBeTruthy();
@@ -126,11 +126,21 @@ describe("Tools launcher", () => {
   });
 });
 
-describe("rail tool folding", () => {
-  it("folds from the end and needs a full row of clearance to restore a tool", () => {
-    expect(visibleRailToolCount(3, 3, -1)).toBe(2);
-    expect(visibleRailToolCount(2, 3, 31)).toBe(2);
-    expect(visibleRailToolCount(2, 3, 32)).toBe(3);
-    expect(visibleRailToolCount(3, 3, -64)).toBe(1);
+describe("pinned tool folding", () => {
+  const fit = (stripWidth: number) =>
+    visibleRailToolCount({
+      stripWidth,
+      appsWidth: 200,
+      toolWidth: 28,
+      totalPinned: 3,
+    });
+
+  it("keeps room for the launcher and shows only tools that fit whole", () => {
+    expect(fit(180)).toBe(0);
+    expect(fit(230)).toBe(0);
+    expect(fit(259)).toBe(0);
+    expect(fit(260)).toBe(1);
+    expect(fit(320)).toBe(3);
+    expect(fit(900)).toBe(3);
   });
 });

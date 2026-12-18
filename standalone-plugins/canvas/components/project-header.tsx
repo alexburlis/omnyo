@@ -14,6 +14,7 @@ import { readCachedProjectInfo } from "./shared-rpc";
 
 const headerAction = z.object({
   projectId: z.string(),
+  opener: z.custom<HTMLElement>((value) => value instanceof HTMLElement).optional(),
   action: z.enum(["save", "contents", "jump", "changes", "sources", "fit", "fullscreen", "share"]),
 });
 
@@ -67,7 +68,7 @@ function subscribeHeader(listener: () => void) {
 export function useProjectHeader(
   projectId: string,
   state: HeaderState,
-  onAction: (action: z.infer<typeof headerAction>["action"]) => void,
+  onAction: (action: z.infer<typeof headerAction>["action"], opener?: HTMLElement) => void,
 ) {
   useEffect(
     () => publishHeader(projectId, state),
@@ -89,7 +90,8 @@ export function useProjectHeader(
       if (!(event instanceof CustomEvent)) return;
       const value = headerAction.safeParse(event.detail);
 
-      if (value.success && value.data.projectId === projectId) actionRef.current(value.data.action);
+      if (value.success && value.data.projectId === projectId)
+        actionRef.current(value.data.action, value.data.opener);
     };
 
     window.addEventListener("canvas-project-action", receive);
@@ -98,8 +100,14 @@ export function useProjectHeader(
   }, [projectId]);
 }
 
-function headerCommand(projectId: string, action: z.infer<typeof headerAction>["action"]) {
-  window.dispatchEvent(new CustomEvent("canvas-project-action", { detail: { projectId, action } }));
+function headerCommand(
+  projectId: string,
+  action: z.infer<typeof headerAction>["action"],
+  opener?: HTMLElement,
+) {
+  window.dispatchEvent(
+    new CustomEvent("canvas-project-action", { detail: { projectId, action, opener } }),
+  );
 }
 
 export function ProjectCanvasHeader({ subPath }: PluginNavPanelProps) {
@@ -278,7 +286,7 @@ function ProjectTools({ subPath }: Pick<PluginNavPanelProps, "subPath">) {
                   aria-label={tool.label}
                   title={tool.title}
                   disabled={projectId === "" || tool.disabled}
-                  onClick={() => headerCommand(projectId, tool.action)}
+                  onClick={(event) => headerCommand(projectId, tool.action, event.currentTarget)}
                 >
                   <Icon name={tool.icon} className="cnv-project-icon" aria-hidden />
                 </button>

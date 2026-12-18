@@ -1,10 +1,15 @@
 import { sessionHash } from "./exclusions.js";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { experimental_createHostEntryHarness } from "@omnyo/plugin-sdk/testing/host";
+import type { ExperimentalHostWatchListener } from "@omnyo/plugin-sdk";
+import {
+  experimental_createHostEntryHarness,
+  type ExperimentalCreateHostEntryHarnessOptions,
+} from "@omnyo/plugin-sdk/testing/host";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HISTORY_LIMITS, readChatOutputSchema } from "./host-contract.js";
 import { createChatImporterHostEntry } from "./host.js";
+import { LIVE_WATCH_IDLE_MS } from "./live-watch.js";
 import {
   claudeAssistant,
   claudeSessionPath,
@@ -38,13 +43,17 @@ afterEach(async () => {
 
 const RECENT = NOW_MS - 2 * HOUR_MS;
 
-function harness(env: Readonly<Record<string, string>> = {}) {
+function harness(
+  env: Readonly<Record<string, string>> = {},
+  options?: ExperimentalCreateHostEntryHarnessOptions,
+) {
   return experimental_createHostEntryHarness(
     createChatImporterHostEntry({
       homeDir: home.homeDir,
       env,
       platform: "darwin",
     }),
+    options,
   );
 }
 
@@ -423,5 +432,303 @@ describe("chat importer host entry", () => {
     ).toBeLessThanOrEqual(HISTORY_LIMITS.agentTextChars);
     expect(readChatOutputSchema.safeParse(read).success).toBe(true);
     await host.experimental_dispose();
+  });
+});
+
+const LIVE_RECENT = NOW_MS - HOUR_MS / 2;
+
+function watchHarness() {
+  const listeners = new Map<string, ExperimentalHostWatchListener>();
+  const dispose = vi.fn<(rootPath: string) => void>();
+
+  const watch = vi.fn<
+    NonNullable<ExperimentalCreateHostEntryHarnessOptions["experimental_watch"]>
+  >(({ rootPath }, listener) => {
+    listeners.set(rootPath, listener);
+
+    return {
+      dispose: async () => {
+        listeners.delete(rootPath);
+        dispose(rootPath);
+      },
+    };
+  });
+
+  const host = harness({}, { experimental_watch: watch });
+
+  return { host, listeners, watch, dispose };
+}
+
+function liveCodex(
+  id: string,
+  lastAt = LIVE_RECENT,
+  meta?: Parameters<typeof writeSimpleCodexChat>[1]["meta"],
+) {
+  return writeSimpleCodexChat(home.codexHome, {
+    id,
+    cwd: home.workDir,
+    startAt: LIVE_RECENT,
+    lastAt,
+    prompt: "Check recent CLI work",
+    meta,
+  });
+}
+
+function liveScanInput(exclusions: string[] = []) {
+  return { days: 1 as const, nowMs: NOW_MS, exclusions, resolvePaths: [] };
+}
+
+describe("live CLI discovery", () => {
+  it("returns only recent interactive CLI chats from the enrolled stores", async () => {
+    const root = path.join(home.codexHome, "sessions");
+    const claudeRoot = path.join(home.claudeDir, "projects");
+    const { host, watch } = watchHarness();
+
+    try {
+      await Promise.all([
+        liveCodex("live"),
+        liveCodex("ide", LIVE_RECENT, { originator: "codex_vscode" }),
+        liveCodex("scripted", LIVE_RECENT, { originator: "script" }),
+        liveCodex("managed", LIVE_RECENT, { originator: "omnyo" }),
+        liveCodex("adopted-fork", LIVE_RECENT, { forkedFromId: "adopted" }),
+        writeSimpleCodexChat(home.codexHome, {
+          id: "old",
+          cwd: home.workDir,
+          startAt: RECENT,
+          lastAt: RECENT,
+          prompt: "Old",
+        }),
+        writeJsonl(
+          claudeSessionPath(
+            home.claudeDir,
+            claudeSlug(home.workDir),
+            "claude-live",
+          ),
+          [
+            claudeUser(
+              { sessionId: "claude-live", cwd: home.workDir },
+              LIVE_RECENT,
+              "Recent prompt",
+            ),
+          ],
+          LIVE_RECENT,
+        ),
+        writeJsonl(
+          claudeSessionPath(
+            home.claudeDir,
+            claudeSlug(home.workDir),
+            "claude-desktop",
+          ),
+          [
+            claudeUser(
+              {
+                sessionId: "claude-desktop",
+                cwd: home.workDir,
+                entrypoint: "claude-desktop",
+              },
+              LIVE_RECENT,
+              "Desktop prompt",
+            ),
+          ],
+          LIVE_RECENT,
+        ),
+      ]);
+
+      const scan = await host.experimental_call(
+        "liveScan",
+        liveScanInput([sessionHash("codex", "adopted")]),
+      );
+
+      expect(
+        new Set(scan.chats.map((chat) => chat.sourceProviderThreadId)),
+      ).toEqual(new Set(["live", "claude-live"]));
+      expect(
+        watch.mock.calls.map(([options]) => options.rootPath).sort(),
+      ).toEqual([root, claudeRoot].sort());
+      expect(scan.dropped).toEqual([
+        { providerId: "codex", reason: "omnyo-session", count: 1 },
+        { providerId: "codex", reason: "scripted-session", count: 1 },
+      ]);
+    } finally {
+      await host.experimental_dispose();
+    }
+  });
+
+  it("reconciles file updates and deletes without traversing unrelated history", async () => {
+    const first = await liveCodex("first");
+    const untouched = await liveCodex("untouched");
+    const root = path.join(home.codexHome, "sessions");
+    const { host, listeners, watch } = watchHarness();
+    const readdir = vi.spyOn(fs, "readdir");
+    const realpath = vi.spyOn(fs, "realpath");
+
+    try {
+      await host.experimental_call("liveScan", liveScanInput());
+      await liveCodex("first", LIVE_RECENT + 1000);
+      const created = await liveCodex("created");
+      await listeners.get(root)!({
+        kind: "changed",
+        changes: [{ path: first, type: "update" }],
+      });
+      await listeners.get(root)!({
+        kind: "changed",
+        changes: [{ path: created, type: "create" }],
+      });
+      expect(host.experimental_getSignals()).toEqual([
+        { signal: "changed", payload: null },
+      ]);
+      readdir.mockClear();
+      realpath.mockClear();
+
+      const updated = await host.experimental_call("liveScan", liveScanInput());
+      expect(updated.chats[0]).toMatchObject({
+        sourcePath: first,
+        lastMessageAt: LIVE_RECENT + 1000,
+      });
+      expect(updated.chats.map((chat) => chat.sourcePath)).toContain(created);
+      expect(readdir).not.toHaveBeenCalled();
+      expect(realpath.mock.calls.map(([file]) => file)).not.toContain(
+        untouched,
+      );
+      expect(watch).toHaveBeenCalledTimes(1);
+
+      await fs.unlink(first);
+      await listeners.get(root)!({
+        kind: "changed",
+        changes: [{ path: first, type: "delete" }],
+      });
+
+      const denied = await host.experimental_call(
+        "liveScan",
+        liveScanInput([sessionHash("codex", "created")]),
+      );
+
+      expect(denied.chats.map((chat) => chat.sourcePath)).toEqual([untouched]);
+      expect(host.experimental_getSignals()).toHaveLength(2);
+    } finally {
+      readdir.mockRestore();
+      realpath.mockRestore();
+      await host.experimental_dispose();
+    }
+  });
+
+  it("ignores out-of-store, protected and adopted watcher paths", async () => {
+    const adopted = await liveCodex("adopted");
+
+    const managed = await liveCodex("managed", LIVE_RECENT, {
+      originator: "omnyo",
+    });
+
+    const root = path.join(home.codexHome, "sessions");
+    const { host, listeners } = watchHarness();
+
+    try {
+      await host.experimental_call(
+        "liveScan",
+        liveScanInput([sessionHash("codex", "adopted")]),
+      );
+      await listeners.get(root)!({
+        kind: "changed",
+        changes: [
+          { path: adopted, type: "update" },
+          { path: managed, type: "update" },
+          {
+            path: path.join(
+              root,
+              ".OMNYO-PROTECTED",
+              "rollout-protected.jsonl",
+            ),
+            type: "create",
+          },
+          {
+            path: path.join(home.homeDir, "rollout-outside.jsonl"),
+            type: "create",
+          },
+        ],
+      });
+      expect(host.experimental_getSignals()).toEqual([]);
+    } finally {
+      await host.experimental_dispose();
+    }
+  });
+
+  it("reconciles after dropped events and reports watch failures before reattaching", async () => {
+    await liveCodex("initial");
+    const root = path.join(home.codexHome, "sessions");
+    const { host, listeners, watch, dispose } = watchHarness();
+
+    try {
+      await host.experimental_call("liveScan", liveScanInput());
+      const missed = await liveCodex("missed");
+      await listeners.get(root)!({ kind: "rescan-required" });
+
+      const reconciled = await host.experimental_call(
+        "liveScan",
+        liveScanInput(),
+      );
+
+      expect(reconciled.chats.map((chat) => chat.sourcePath)).toContain(missed);
+      expect(watch).toHaveBeenCalledTimes(1);
+
+      await listeners.get(root)!({
+        kind: "watch-error",
+        message: "fixture failure",
+      });
+      expect(dispose).toHaveBeenCalledTimes(1);
+      expect(dispose).toHaveBeenCalledWith(root);
+      await expect(
+        host.experimental_call("liveScan", liveScanInput()),
+      ).rejects.toThrow("watching is unavailable");
+      await host.experimental_call("liveScan", liveScanInput());
+      expect(watch).toHaveBeenCalledTimes(2);
+    } finally {
+      await host.experimental_dispose();
+    }
+  });
+
+  it("treats a failed subscription as unavailable and retries on refresh", async () => {
+    await liveCodex("initial");
+    const { host, watch } = watchHarness();
+    watch.mockRejectedValueOnce(new Error("watch unavailable"));
+
+    try {
+      await expect(
+        host.experimental_call("liveScan", liveScanInput()),
+      ).rejects.toThrow("watching is unavailable");
+      const retried = await host.experimental_call("liveScan", liveScanInput());
+      expect(retried.chats).toHaveLength(1);
+      expect(watch).toHaveBeenCalledTimes(2);
+    } finally {
+      await host.experimental_dispose();
+    }
+  });
+
+  it("supports stop, idle expiry and worker disposal", async () => {
+    await liveCodex("initial");
+    const root = path.join(home.codexHome, "sessions");
+    const { host, listeners, watch, dispose } = watchHarness();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+
+    try {
+      await host.experimental_call("liveScan", liveScanInput());
+      const stoppedListener = listeners.get(root)!;
+      expect(await host.experimental_call("stopLive", {})).toBeNull();
+      await stoppedListener({ kind: "rescan-required" });
+      expect(host.experimental_getSignals()).toEqual([]);
+      expect(dispose).toHaveBeenCalledTimes(1);
+
+      await host.experimental_call("liveScan", liveScanInput());
+      await vi.advanceTimersByTimeAsync(LIVE_WATCH_IDLE_MS);
+      expect(dispose).toHaveBeenCalledTimes(2);
+      expect(listeners.size).toBe(0);
+      await host.experimental_call("liveScan", liveScanInput());
+      expect(watch).toHaveBeenCalledTimes(3);
+    } finally {
+      await host.experimental_dispose();
+      vi.useRealTimers();
+    }
+
+    expect(listeners.size).toBe(0);
+    expect(dispose).toHaveBeenCalledTimes(3);
   });
 });

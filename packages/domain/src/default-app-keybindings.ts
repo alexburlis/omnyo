@@ -443,6 +443,7 @@ export const DEFAULT_APP_KEYBINDINGS: AppDefaultKeybindings = [
     },
   ),
   binding("panel.toggle", "j", { mod: true, shift: true }, mainWithoutModal),
+  unassignedBinding("interfaceDetail.toggle", { none: ["modalOpen"] }),
   unassignedBinding("panel.fullScreen.toggle", mainWithoutModal),
   binding("file.quickOpen", "p", { mod: true }, mainWithoutModal),
   binding(

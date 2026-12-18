@@ -7,6 +7,13 @@ editingNotes: Keep flags accurate against the CLI implementation. Theme details 
 ---
 Customization commands
 
+Interface detail
+
+Choose Minimalist or Detailed in Settings → Appearance → Interface or switch
+from the desktop View menu. Minimalist expands the follow-up box on focus and
+keeps routine steps behind summaries. Detailed shows more workspace, timing
+and usage information. Windows on the same origin share this local preference.
+
 Theming — the app-wide palette and typography
 
 `omnyo theme` controls a set of CSS-variable overrides for the app palette and

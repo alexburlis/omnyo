@@ -24,6 +24,10 @@ const control = vi.hoisted(() => {
 });
 
 vi.mock("@/lib/native", () => ({
+  getAccountSessionStore: () => ({
+    getForApex: () => null,
+    clear: async () => {},
+  }),
   nativeAppState: {
     currentState: "active",
     addEventListener: () => ({ remove: () => {} }),

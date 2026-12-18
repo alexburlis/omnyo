@@ -24,7 +24,6 @@ import {
 } from "drizzle-orm";
 import {
   type DbConnection,
-  nativeWriterHeld,
   getLatestCompletedThreadContextClearSequence,
   getLatestThreadSequence,
   createQueuedThreadMessageInTransaction,
@@ -1594,7 +1593,6 @@ function settleStoppedThreadUpdateWork(
 function storageDeletionHeld(db: DbQueryConnection, threadId: string) {
   return (
     isPrivateBotThread(db, threadId) ||
-    nativeWriterHeld(db, [threadId]) ||
     Boolean(
       db.get(sql`
       SELECT 1 FROM native_cleanup_holds h

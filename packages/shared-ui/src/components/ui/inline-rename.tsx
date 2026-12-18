@@ -6,8 +6,6 @@ import {
   useState,
   type ComponentType,
 } from "react";
-import { useIsCompactViewport } from "./hooks/use-compact-viewport";
-import { usePointerCoarse } from "./hooks/use-pointer-coarse";
 
 export interface InlineRenameArgs {
   kind: "thread" | "project" | "section" | "environment" | "machine";
@@ -21,11 +19,8 @@ export interface InlineRenameArgs {
   ownerKey?: string;
 }
 
-type RenamePresentation = "inline" | "dialog";
-
 export interface RenameSession extends InlineRenameArgs {
   ownerKey: string;
-  presentation: RenamePresentation;
   draft: string;
   pending: Promise<boolean> | null;
   error: string | null;
@@ -188,12 +183,7 @@ export function useRenameController(options?: UseRenameControllerOptions) {
   );
 
   const start = useCallback(
-    async (
-      args: InlineRenameArgs & {
-        ownerKey: string;
-        presentation: RenamePresentation;
-      },
-    ) => {
+    async (args: InlineRenameArgs & { ownerKey: string }) => {
       const request = ++startRequestRef.current;
       const current = sessionRef.current;
 
@@ -253,13 +243,14 @@ interface InlineRenameOptions {
   fitEditorToContent?: boolean;
 }
 
+/**
+ * Renames in place, with a mouse or on touch. A narrow phone header can open a
+ * rename dialog instead of calling `startEditing`.
+ */
 export function useInlineRename(
   args: InlineRenameArgs,
   { controller, Editor, fitEditorToContent = false }: InlineRenameOptions,
 ) {
-  const compact = useIsCompactViewport();
-  const coarse = usePointerCoarse();
-  const pendingMenuRename = useRef<(() => void) | null>(null);
   const generatedOwnerKey = useId();
   const ownerKey = args.ownerKey ?? generatedOwnerKey;
   const { session, start, cancel } = controller;
@@ -267,24 +258,11 @@ export function useInlineRename(
   const isEditing =
     session?.ownerKey === ownerKey &&
     session.kind === args.kind &&
-    session.id === args.id &&
-    session.presentation === "inline";
+    session.id === args.id;
 
   const startEditing = useCallback(() => {
-    void start({
-      ...args,
-      ownerKey,
-      presentation: coarse ? "dialog" : "inline",
-    });
-  }, [args, start, ownerKey, coarse]);
-
-  const startEditingFromDoubleClick = useCallback(() => {
-    void start({
-      ...args,
-      ownerKey,
-      presentation: compact || coarse ? "dialog" : "inline",
-    });
-  }, [args, coarse, compact, ownerKey, start]);
+    void start({ ...args, ownerKey });
+  }, [args, start, ownerKey]);
 
   useEffect(() => {
     if (
@@ -306,22 +284,5 @@ export function useInlineRename(
     ) : null,
     isEditing,
     startEditing,
-    startEditingFromDoubleClick,
-    startEditingFromMenu: () => {
-      if (compact || coarse) {
-        void start({ ...args, ownerKey, presentation: "dialog" });
-      } else {
-        pendingMenuRename.current = startEditing;
-      }
-    },
-    onCloseAutoFocus: (event: Event) => {
-      const begin = pendingMenuRename.current;
-
-      if (begin) {
-        pendingMenuRename.current = null;
-        event.preventDefault();
-        begin();
-      }
-    },
   };
 }

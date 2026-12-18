@@ -1,6 +1,6 @@
 import { fork, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdirSync, readdirSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync } from "node:fs";
 import {
   copyFile,
   mkdir,
@@ -13,7 +13,7 @@ import {
 import { createRequire } from "node:module";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
-import { basename, dirname, extname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createManagedProcessStop } from "./managed-process.mjs";
 
@@ -137,39 +137,15 @@ function waitForProcessExit(childProcess) {
   });
 }
 
+const npmDirectory = dirname(
+  createRequire(import.meta.url).resolve("npm/package.json"),
+);
+
 function resolveLaunch(command, args) {
-  if (
-    process.platform === "win32" &&
-    (command === "npm" || command === "npx")
-  ) {
+  if (command === "npm" || command === "npx") {
     return {
       command: process.execPath,
-      args: [
-        join(
-          dirname(process.execPath),
-          "node_modules",
-          "npm",
-          "bin",
-          `${command}-cli.js`,
-        ),
-        ...args,
-      ],
-    };
-  }
-
-  if (
-    process.platform === "win32" &&
-    basename(dirname(command)) === ".bin" &&
-    extname(command) === ""
-  ) {
-    const commandLine = [`${command}.cmd`, ...args]
-      .map((part) => `"${part}"`)
-      .join(" ");
-
-    return {
-      command: process.env.ComSpec ?? "cmd.exe",
-      args: ["/d", "/s", "/c", `"${commandLine}"`],
-      windowsVerbatimArguments: true,
+      args: [join(npmDirectory, "bin", command + "-cli.js"), ...args],
     };
   }
 
@@ -180,7 +156,6 @@ async function runCommand({ args, command, cwd = tempRoot, env = {}, label }) {
   const launch = resolveLaunch(command, args);
 
   const childProcess = spawn(launch.command, launch.args, {
-    windowsVerbatimArguments: launch.windowsVerbatimArguments === true,
     cwd,
     env: {
       ...process.env,
@@ -207,7 +182,6 @@ function spawnManagedProcess({ args, command, env = {}, label }) {
   const launch = resolveLaunch(command, args);
 
   const childProcess = spawn(launch.command, launch.args, {
-    windowsVerbatimArguments: launch.windowsVerbatimArguments === true,
     cwd: tempRoot,
     detached,
     env: {
@@ -461,9 +435,13 @@ async function waitForHostPluginWorker({ dataDir, pluginId, processRef }) {
 }
 
 function createInstalledBinInvocation(binDir, bin, args) {
+  const shim = join(binDir, process.platform === "win32" ? bin + ".cmd" : bin);
+
+  if (!existsSync(shim)) throw new Error("Missing installed npm shim " + shim);
+
   return {
-    args,
-    command: join(binDir, bin),
+    command: process.execPath,
+    args: [join(binDir, "..", "omnyo-app", "dist", bin + ".js"), ...args],
   };
 }
 
@@ -985,7 +963,7 @@ async function smokeSdkPackage(tarballPath) {
       "-e",
       'import { OmnyoSdk } from "omnyo-app"; if (typeof OmnyoSdk !== "function" || typeof new OmnyoSdk().experimental_desktopBrowsers?.listInstances !== "function") process.exit(1);',
     ],
-    command: "node",
+    command: process.execPath,
     cwd: sdkDir,
     label: "omnyo-app SDK JavaScript import",
   });
@@ -1438,7 +1416,7 @@ async function smokeFullStackAttempt(binDir, sdkDir, attempt) {
           "await sdk.status.get();",
         ].join("\n"),
       ],
-      command: "node",
+      command: process.execPath,
       cwd: sdkDir,
       env: {
         OMNYO_DATA_DIR: dataDir,

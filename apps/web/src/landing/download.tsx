@@ -1,6 +1,6 @@
 import "./download.css";
 
-import { sendSiteUsage } from "../analytics/usage";
+import { recordDownload } from "../analytics/usage";
 
 import { usePublicMacDownload } from "./mac-download-context";
 import {
@@ -120,7 +120,7 @@ export function DownloadButton({
                 : PLATFORMS.find((platform) => platform.id === entry.id)?.title
             }
             data-version={isMac && resolved ? resolved.version : undefined}
-            onClick={href ? () => recordDownload(entry.id) : undefined}
+            onClick={href ? () => recordDownload(entry.id, href) : undefined}
           >
             {body}
           </a>
@@ -153,10 +153,6 @@ export function DownloadNote({ macDownload }: DownloadProps) {
   );
 }
 
-function recordDownload(id: PlatformId): void {
-  if (id !== "linux") sendSiteUsage({ name: "download_click", os: id });
-}
-
 export function PlatformRail({ macDownload }: DownloadProps) {
   const resolved = usePublicMacDownload(macDownload);
 
@@ -165,6 +161,7 @@ export function PlatformRail({ macDownload }: DownloadProps) {
       {PLATFORMS.map((platform) => {
         const download = platform.id === "mac" ? resolved : null;
         const href = download?.url ?? platform.href;
+        const secondary = platform.secondary;
 
         const body = (
           <>
@@ -194,18 +191,18 @@ export function PlatformRail({ macDownload }: DownloadProps) {
                   ? `Download Omnyo ${download.version} for Mac`
                   : platform.title
               }
-              onClick={() => recordDownload(platform.id)}
+              onClick={() => recordDownload(platform.id, href)}
             >
               {body}
             </a>
-            {platform.secondary ? (
+            {secondary ? (
               <a
                 className="get-rail-alt"
-                href={platform.secondary.href}
-                title={platform.secondary.title}
-                onClick={() => recordDownload(platform.id)}
+                href={secondary.href}
+                title={secondary.title}
+                onClick={() => recordDownload(platform.id, secondary.href)}
               >
-                {platform.secondary.label}
+                {secondary.label}
               </a>
             ) : null}
           </li>

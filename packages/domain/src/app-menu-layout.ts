@@ -123,6 +123,8 @@ export const APP_MENU_LAYOUT: readonly {
       command("pane.maximize.toggle", "Maximize Pane"),
       command("palette.open", "Command Palette…"),
       separator,
+      command("interfaceDetail.toggle", "Switch to Minimalist UI"),
+      separator,
       special("zoom"),
       separator,
       role("togglefullscreen"),

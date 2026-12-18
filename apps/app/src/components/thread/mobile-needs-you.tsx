@@ -12,6 +12,7 @@ import {
 } from "react";
 import { Button } from "@omnyo/shared-ui/button";
 import { Icon } from "@omnyo/shared-ui/icon";
+import { StatusDot } from "@omnyo/shared-ui/status-dot";
 
 type Presentation = "row" | "chat" | "reply";
 
@@ -165,7 +166,7 @@ export function MobileNeedsYouRow({
       data-mobile-needs-you-row=""
       className="flex min-w-0 items-center gap-2 px-3 py-1"
     >
-      <span aria-hidden className="size-2 shrink-0 rounded-full bg-attention" />
+      <StatusDot tone="warning" />
       <span className="min-w-0 flex-1 truncate text-sm" title={text}>
         <span className="font-medium">Needs you</span>
         {" · "}

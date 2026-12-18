@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { MarketplaceIndex } from "../explore/MarketplaceIndex";
 import { marketplaceItems } from "../explore/marketplace.server";
 import {
+  HOME_DOWNLOAD_PATH,
   ANALYTICS_CONSENT_COOKIE,
   DIAGNOSTICS_CONSENT_COOKIE,
   LEGACY_ANALYTICS_CONSENT_COOKIE,
@@ -15,6 +16,7 @@ import {
   savePurposeChoices,
 } from "./consent";
 import {
+  recordDownload,
   resultCountBucket,
   sendSiteUsage,
   siteRoute,
@@ -102,7 +104,9 @@ describe("first-party semantic usage", () => {
     );
     expect(calls[0]).toMatchObject({
       credentials: "same-origin",
-      referrerPolicy: "no-referrer",
+      referrer: "",
+      referrerPolicy: "origin",
+      mode: "same-origin",
       keepalive: false,
       redirect: "error",
     });
@@ -187,5 +191,61 @@ describe("first-party semantic usage", () => {
       '{"event":{"name":"marketplace_results","count":"0"}}',
       '{"event":{"name":"route_view","route":"listing"}}',
     ]);
+  });
+});
+
+describe("homepage installer alerts", () => {
+  it("reports only the file for a consented home click and cancels on withdrawal", () => {
+    const { window, calls } = browser({ pathname: "/" });
+    recordDownload(
+      "linux",
+      "https://github.com/example/Omnyo-Linux-arm64.AppImage",
+    );
+    expect(calls).toHaveLength(2);
+    expect(calls[0]?.body).toBe(
+      JSON.stringify({ event: { name: "download_click", os: "linux" } }),
+    );
+    expect(window.fetch).toHaveBeenCalledWith(
+      HOME_DOWNLOAD_PATH,
+      expect.objectContaining({
+        body: JSON.stringify({ fileName: "Omnyo-Linux-arm64.AppImage" }),
+        keepalive: true,
+        referrer: "",
+        referrerPolicy: "origin",
+        mode: "same-origin",
+      }),
+    );
+    stopSiteUsage();
+    expect(calls[0]?.signal?.aborted).toBe(true);
+  });
+
+  it.each([
+    { pathname: "/features" },
+    { analytics: false },
+    { gpc: true },
+    { dnt: "1" },
+  ])("excludes %j", (options) => {
+    const { window } = browser({ pathname: "/", ...options });
+    recordDownload("mac", "https://github.com/example/Omnyo-macOS.zip");
+    expect(
+      window.fetch.mock.calls.some(([url]) => url === HOME_DOWNLOAD_PATH),
+    ).toBe(false);
+  });
+
+  it("preserves aggregate counts for an older grant without adding mail", () => {
+    const { cookies, calls } = browser({ pathname: "/" });
+    cookies.delete(ANALYTICS_CONSENT_COOKIE);
+    cookies.set("omnyo_analytics_consent_v2", "accepted:" + Date.now());
+    recordDownload("mac", "https://github.com/example/Omnyo-macOS.zip");
+    expect(calls.map((call) => call.body)).toEqual([
+      JSON.stringify({ event: { name: "download_click", os: "mac" } }),
+    ]);
+  });
+  it("does not mistake a TestFlight invitation for a download", () => {
+    const { window } = browser({ pathname: "/" });
+    recordDownload("ios", "https://testflight.apple.com/join/example");
+    expect(
+      window.fetch.mock.calls.some(([url]) => url === HOME_DOWNLOAD_PATH),
+    ).toBe(false);
   });
 });

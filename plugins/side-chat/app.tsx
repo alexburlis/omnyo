@@ -120,7 +120,10 @@ interface OpenSideChatArgs {
   }): boolean;
 }
 
-const inFlightOpens = new Map<string, Promise<void>>();
+const inFlightOpens = new Map<
+  string,
+  { target: Pick<OpenSideChatArgs, "openPanel">; run: Promise<void> }
+>();
 
 function openKey({
   sourceThreadId,
@@ -138,11 +141,19 @@ function openSideChat(args: OpenSideChatArgs): Promise<void> {
   const pending = inFlightOpens.get(key);
 
   if (pending !== undefined) {
-    return pending;
+    pending.target.openPanel = args.openPanel;
+
+    return pending.run;
   }
 
-  const run = createAndOpenSideChat(args);
-  inFlightOpens.set(key, run);
+  const target = { openPanel: args.openPanel };
+
+  const run = createAndOpenSideChat({
+    ...args,
+    openPanel: (options) => target.openPanel(options),
+  });
+
+  inFlightOpens.set(key, { target, run });
   run.then(
     () => inFlightOpens.delete(key),
     () => inFlightOpens.delete(key),
@@ -157,7 +168,7 @@ async function createAndOpenSideChat({
   sourceSeqEnd,
   openPanel,
 }: OpenSideChatArgs): Promise<void> {
-  let threadId: string;
+  const progressId = toast.loading("Opening side chat…");
 
   try {
     const result = await callBackendRpc("createSideChat", {
@@ -172,15 +183,27 @@ async function createAndOpenSideChat({
       "selectionKey" in result &&
       typeof result.selectionKey === "string"
     ) {
-      openPanel({
+      const opened = openPanel({
         title: "Ask about selection",
         params: { selectionKey: result.selectionKey },
       });
 
+      if (!opened) throw new Error("The selection panel is unavailable.");
+
       return;
     }
 
-    threadId = createdThreadId(result);
+    const opened = openPanel({
+      title: PANEL_TAB_TITLE,
+      params: {
+        threadId: createdThreadId(result),
+        sourceThreadId,
+        sourceMessageText: anchorText,
+        sourceSeqEnd,
+      },
+    });
+
+    if (!opened) throw new Error("The side panel is unavailable.");
   } catch (error) {
     toast.error(
       `Failed to start side chat: ${
@@ -188,17 +211,9 @@ async function createAndOpenSideChat({
       }`,
     );
     throw error;
+  } finally {
+    toast.dismiss(progressId);
   }
-
-  openPanel({
-    title: PANEL_TAB_TITLE,
-    params: {
-      threadId,
-      sourceThreadId,
-      sourceMessageText: anchorText,
-      sourceSeqEnd,
-    },
-  });
 }
 
 function ReplyingTo({ anchorText }: { anchorText: string }) {
@@ -348,8 +363,10 @@ function SelectionPanel({ operationKey }: { operationKey: string }) {
         Ask about selection
       </h2>
       <p role="status">
-        {note ||
-          (data?.status === "pending" ? "Waiting for a verified reply." : "")}
+        {busy
+          ? "Checking selection…"
+          : note ||
+            (data?.status === "pending" ? "Waiting for a verified reply." : "")}
       </p>
       {data && (
         <>

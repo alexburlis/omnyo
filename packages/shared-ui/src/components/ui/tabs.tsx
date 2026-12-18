@@ -6,7 +6,7 @@ import * as React from "react";
 import * as TabsPrimitive from "@radix-ui/react-tabs";
 
 import { cn } from "../../lib/utils";
-import { FOCUS_RING_CLASS } from "./focus-ring.js";
+import { FOCUS_RING_CLASS, INSET_FOCUS_RING_CLASS } from "./focus-ring.js";
 
 const Tabs = TabsPrimitive.Root;
 
@@ -22,7 +22,7 @@ const TabsList = React.forwardRef<
     className={cn(
       SEGMENTED_TRACK_CLASS,
       size === "sm" ? "h-6 pointer-coarse:h-7" : "h-7 pointer-coarse:h-8",
-      "w-fit text-muted-foreground",
+      "w-fit max-w-full auto-cols-[minmax(max-content,1fr)] overflow-x-auto text-muted-foreground [scrollbar-width:none]",
       className,
     )}
     {...props}
@@ -39,8 +39,8 @@ const TabsTrigger = React.forwardRef<
     ref={ref}
     className={cn(
       SEGMENTED_SEGMENT_BASE_CLASS,
-      "px-3 text-sm transition-[color,background-color,box-shadow] disabled:pointer-events-none data-[state=active]:bg-surface-thumb data-[state=active]:text-foreground data-[state=active]:shadow-control",
-      FOCUS_RING_CLASS,
+      "px-3 text-sm transition-[color,background-color,box-shadow] hover:text-foreground disabled:pointer-events-none data-[state=active]:bg-surface-thumb data-[state=active]:text-foreground data-[state=active]:shadow-control",
+      INSET_FOCUS_RING_CLASS,
       className,
     )}
     {...props}

@@ -1,7 +1,3 @@
-import {
-  acceptChatWriter,
-  completeChatWriter,
-} from "../services/terminals/native-writer.js";
 import { performance } from "node:perf_hooks";
 import { Buffer } from "node:buffer";
 import { and, desc, eq, gt, inArray, lt, sql } from "drizzle-orm";
@@ -679,12 +675,6 @@ function applyEventEffects(
       const turnId = getThreadEventScopeTurnId(event.scope);
 
       if (turnId !== undefined) {
-        acceptChatWriter(
-          deps.db,
-          entry.threadId,
-          event.clientRequestId,
-          turnId,
-        );
         deps.db.transaction(
           (tx) =>
             onTurnInputAccepted(tx, {
@@ -769,8 +759,6 @@ function applyEventEffects(
       if (!thread || !isRootTurnCompletion) {
         continue;
       }
-
-      completeChatWriter(deps.db, entry.threadId, turnId);
 
       const idleFollowUp: QueuedMessageDispatchFollowUp | null =
         event.status === "completed"

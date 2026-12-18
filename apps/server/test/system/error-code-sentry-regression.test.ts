@@ -1,6 +1,7 @@
+import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { getAppSettings, setAppSettings } from "@omnyo/db";
+import { getAppSettings, setAppSettings, threadFailures } from "@omnyo/db";
 import { inboxSnapshotSchema, threadScope, turnScope } from "@omnyo/domain";
 import {
   closeProcessErrorReporting,
@@ -30,6 +31,19 @@ import {
   seedTurnStarted,
 } from "../helpers/seed.js";
 import { withTestHarness } from "../helpers/test-app.js";
+import {
+  reportQueuedCommandSuccess,
+  waitForQueuedCommand,
+} from "../helpers/commands.js";
+import {
+  endTurn,
+  ownerSend,
+  postDaemonEvents,
+  seedChat,
+  seedInboxWorld,
+  startSubmittedTurn,
+} from "../inbox/inbox-driver.js";
+import { runInboxSweep } from "../../src/services/inbox/sweep.js";
 
 interface CapturedEnvelopeRequest {
   url: string | undefined;
@@ -74,38 +88,51 @@ function asRecord(value: unknown): Record<string, unknown> | undefined {
     : undefined;
 }
 
-describe("error code rendering and Sentry privacy regression", () => {
-  it("projects error codes in inbox + timeline and enforces strict zero-PII Sentry envelopes", async () => {
-    const captured: CapturedEnvelopeRequest[] = [];
+async function startReceiver() {
+  const captured: CapturedEnvelopeRequest[] = [];
 
-    const receiver = createServer(async (req, res) => {
-      let raw = "";
+  const receiver = createServer(async (req, res) => {
+    let raw = "";
 
-      for await (const chunk of req) raw += String(chunk);
+    for await (const chunk of req) raw += String(chunk);
 
-      const events = req.url?.startsWith("/api/42/envelope")
-        ? parseEnvelopeEvents(raw)
-        : [];
+    const events = req.url?.startsWith("/api/42/envelope")
+      ? parseEnvelopeEvents(raw)
+      : [];
 
-      captured.push({
-        url: req.url,
-        headers: req.headers,
-        raw,
-        events,
-      });
-
-      const firstId =
-        typeof events[0]?.event_id === "string" ? events[0].event_id : "ok";
-
-      res.writeHead(200, { "content-type": "application/json" });
-      res.end(JSON.stringify({ id: firstId }));
+    captured.push({
+      url: req.url,
+      headers: req.headers,
+      raw,
+      events,
     });
 
-    await new Promise<void>((resolve) =>
-      receiver.listen(0, "127.0.0.1", resolve),
-    );
-    const { port } = receiver.address() as AddressInfo;
-    const dsn = `http://public@127.0.0.1:${port}/42`;
+    const firstId =
+      typeof events[0]?.event_id === "string" ? events[0].event_id : "ok";
+
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ id: firstId }));
+  });
+
+  await new Promise<void>((resolve) =>
+    receiver.listen(0, "127.0.0.1", resolve),
+  );
+  const { port } = receiver.address() as AddressInfo;
+  const dsn = `http://public@127.0.0.1:${port}/42`;
+
+  return {
+    captured,
+    dsn,
+    close: () =>
+      new Promise<void>((resolve, reject) =>
+        receiver.close((error) => (error ? reject(error) : resolve())),
+      ),
+  };
+}
+
+describe("error code rendering and Sentry privacy regression", () => {
+  it("projects error codes in inbox + timeline and enforces strict zero-PII Sentry envelopes", async () => {
+    const { captured, dsn, close } = await startReceiver();
 
     try {
       await closeProcessErrorReporting();
@@ -717,7 +744,6 @@ describe("error code rendering and Sentry privacy regression", () => {
 
           const forbiddenFields = [
             "request",
-            "user",
             "breadcrumbs",
             "extra",
             "server_name",
@@ -756,6 +782,10 @@ describe("error code rendering and Sentry privacy regression", () => {
           ];
 
           for (const event of allEvents) {
+            if (event === interruptedEvent)
+              expect(event.user).toStrictEqual({ ip_address: "0.0.0.0" });
+            else expect(event).not.toHaveProperty("user");
+
             for (const field of forbiddenFields) {
               expect(event).not.toHaveProperty(field);
             }
@@ -789,9 +819,205 @@ describe("error code rendering and Sentry privacy regression", () => {
         }
       });
     } finally {
-      await new Promise<void>((resolve, reject) =>
-        receiver.close((error) => (error ? reject(error) : resolve())),
-      );
+      await close();
     }
   });
+});
+
+it("sends one content-free Sentry event per unexpected interruption, excluding owner stops and opt-outs", async () => {
+  const { captured, dsn, close } = await startReceiver();
+
+  try {
+    await closeProcessErrorReporting();
+    await withTestHarness(async (harness) => {
+      const { db } = harness;
+
+      const enable = (crashReportsEnabled: boolean) => {
+        setAppSettings(db, { ...getAppSettings(db), crashReportsEnabled });
+        setProcessErrorReportingEnabled(crashReportsEnabled);
+      };
+
+      enable(true);
+      expect(
+        initProcessErrorReporting({
+          dsn,
+          nodeEnv: "production",
+          release: "1.0.99",
+          service: "coordinator",
+          homeDir: "/Users/PRIVATE-HOME",
+        }),
+      ).toEqual({ enabled: true });
+
+      const world = seedInboxWorld(harness, "host-PRIVATE-INTERRUPT");
+
+      const privateValues = [
+        "PRIVATE-",
+        "private.invalid",
+        "192.0.2.123",
+        "/Users/",
+        world.projectId,
+        world.environmentId,
+        world.sessionId,
+      ];
+
+      async function start() {
+        const { id } = seedChat(world);
+        await ownerSend(
+          world,
+          id,
+          "PRIVATE-PROMPT https://private.invalid/?key=PRIVATE-KEY",
+        );
+        const turn = await startSubmittedTurn(world, id);
+        privateValues.push(id, turn.turnId, world.providerThreadIds.get(id)!);
+
+        return turn;
+      }
+
+      async function settle() {
+        await runInboxSweep(harness.deps, Date.now() + 31_000);
+        captureDueProviderFailures(db);
+        await flushProcessErrorReports();
+      }
+
+      const stopped = await start();
+
+      const response = Promise.resolve(
+        harness.app.request(`/api/v1/threads/${stopped.threadId}/stop`, {
+          method: "POST",
+        }),
+      );
+
+      const stop = await waitForQueuedCommand(
+        harness,
+        ({ command }) =>
+          command.type === "thread.stop" &&
+          command.threadId === stopped.threadId,
+      );
+
+      await endTurn(world, stopped, "interrupted");
+      await reportQueuedCommandSuccess(harness, stop, {
+        providerCheckpointId: null,
+      });
+      expect((await response).status).toBe(200);
+      await settle();
+      expect(db.select().from(threadFailures).all()).toHaveLength(0);
+      expect(captured).toHaveLength(0);
+
+      enable(false);
+      await endTurn(world, await start(), "interrupted");
+      await settle();
+      enable(true);
+      await settle();
+      expect(captured).toHaveLength(0);
+
+      const unknown = await start();
+      await postDaemonEvents(world, [
+        {
+          threadId: unknown.threadId,
+          event: {
+            type: "turn/completed",
+            threadId: unknown.threadId,
+            providerThreadId: world.providerThreadIds.get(unknown.threadId)!,
+            scope: turnScope(unknown.turnId),
+            status: "interrupted",
+            error: {
+              message:
+                "PRIVATE-NESTED-ERROR 192.0.2.123 /Users/PRIVATE-CUSTOMER",
+            },
+          },
+        },
+      ]);
+      const review = await start();
+      const { threadId, turnId } = review;
+
+      const reason =
+        "Codex stopped this turn after 3 automatic approval denials.";
+
+      await postDaemonEvents(world, [
+        {
+          threadId,
+          event: {
+            type: "provider/error",
+            threadId,
+            providerThreadId: world.providerThreadIds.get(threadId)!,
+            scope: turnScope(turnId),
+            message: reason,
+            willRetry: false,
+            errorInfo: {
+              category: "policy",
+              providerCode: "codex_approval_limit",
+              httpStatusCode: null,
+              approvalDenialCount: 3,
+            },
+          },
+        },
+      ]);
+      await endTurn(world, review, "interrupted");
+      await settle();
+      const events = captured.flatMap((req) => req.events);
+      const failures = db.select().from(threadFailures).all();
+      const reviewFailure = failures.find((f) => f.threadId === threadId);
+      expect(reviewFailure).toMatchObject({
+        reason,
+        errorCode: "codex_approval_limit",
+        state: "actionable",
+      });
+      expect(events).toHaveLength(2);
+
+      for (const [turn, code, failureClass] of [
+        [unknown, "turn_interrupted_unknown", "unknown"],
+        [review, "codex_approval_limit", "sdk-rejected"],
+      ] as const) {
+        const failure = failures.find((f) => f.threadId === turn.threadId)!;
+        privateValues.push(failure.id, failure.requestId!);
+
+        const id = createHash("sha256")
+          .update(failure.id)
+          .digest("hex")
+          .slice(0, 32);
+
+        const event = events.find((e) => e.event_id === id);
+        expect(event).toMatchObject({
+          level: "error",
+          release: "1.0.99",
+          tags: {
+            service: "coordinator",
+            failure_code: code,
+            provider: "codex",
+          },
+          contexts: {
+            diagnostic: {
+              operation: "thread-interrupted",
+              failureClass,
+              failureCode: code,
+              dependency: "provider",
+              outcome: "terminal",
+              retryable: false,
+              ...(turn === review ? { approvalDenialCount: 3 } : {}),
+            },
+          },
+        });
+
+        expect(event?.user).toStrictEqual({ ip_address: "0.0.0.0" });
+
+        for (const field of [
+          "request",
+          "extra",
+          "breadcrumbs",
+          "server_name",
+        ]) {
+          expect(event).not.toHaveProperty(field);
+        }
+      }
+
+      const wire = JSON.stringify(captured);
+
+      for (const value of [...privateValues, reason, "providerCode"]) {
+        expect(wire).not.toContain(value);
+      }
+    });
+  } finally {
+    await closeProcessErrorReporting();
+    await close();
+  }
 });

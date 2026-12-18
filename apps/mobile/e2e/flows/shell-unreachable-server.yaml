@@ -17,8 +17,14 @@ env:
 ---
 - runFlow: ../subflows/launch-app.yaml
 - extendedWaitUntil:
-    visible: "Connect to an Omnyo server"
+    visible:
+      id: "welcome-screen"
     timeout: 30000
+- tapOn:
+    id: "welcome-lan-url"
+- extendedWaitUntil:
+    visible: "Connect to an Omnyo server"
+    timeout: 15000
 - tapOn:
     id: "server-url-input"
 - inputText: "${DEAD_SERVER_URL}"

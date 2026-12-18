@@ -56,7 +56,7 @@ export const APP_COMMAND_GROUPS: readonly AppCommandGroup[] = [
       command(
         "tools.open",
         "Tools…",
-        "Find installed tools and pin them to the rail.",
+        "Find installed tools and pin them beside the apps.",
       ),
     ],
   },
@@ -159,6 +159,11 @@ export const APP_COMMAND_GROUPS: readonly AppCommandGroup[] = [
         "settings.openServers",
         "Open server settings",
         "Open settings to add or manage Omnyo servers.",
+      ),
+      command(
+        "interfaceDetail.toggle",
+        "Toggle interface detail",
+        "Switch between Minimalist and Detailed UI on this device.",
       ),
       command(
         "sidebar.toggle",

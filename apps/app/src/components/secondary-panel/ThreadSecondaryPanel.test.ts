@@ -1,23 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
   getSecondaryPanelChromeStackClassName,
-  isSecondaryPanelLayoutTransition,
   resolveCollapsedPanelTrafficLightReserveClassName,
 } from "./ThreadSecondaryPanel";
 import {
   CHROME_ROW_HEIGHT_CLASS,
   MACOS_COLLAPSED_TOP_LEFT_RESERVE_CLASS,
 } from "@/lib/omnyo-desktop";
-
-describe("secondary panel native browser bounds settling", () => {
-  it("recognizes the transitions that move the panel to its settled position", () => {
-    expect(isSecondaryPanelLayoutTransition("translate")).toBe(true);
-    expect(isSecondaryPanelLayoutTransition("flex-grow")).toBe(false);
-    expect(isSecondaryPanelLayoutTransition("flex-basis")).toBe(false);
-    expect(isSecondaryPanelLayoutTransition("opacity")).toBe(false);
-    expect(isSecondaryPanelLayoutTransition("visibility")).toBe(false);
-  });
-});
 
 describe("getSecondaryPanelChromeStackClassName", () => {
   it("reserves the combined navigation and active Diff toolbar height", () => {
@@ -35,7 +24,6 @@ describe("resolveCollapsedPanelTrafficLightReserveClassName", () => {
     isConversationCollapsed: true,
     renderAsDrawer: false,
     isSidebarShowing: false as boolean | null,
-    sidebarKeepsCollapsedRail: false,
     reserveMacosTrafficLights: true,
   };
 
@@ -43,15 +31,6 @@ describe("resolveCollapsedPanelTrafficLightReserveClassName", () => {
     expect(resolveCollapsedPanelTrafficLightReserveClassName(base)).toBe(
       MACOS_COLLAPSED_TOP_LEFT_RESERVE_CLASS,
     );
-  });
-
-  it("does not reserve beside a collapsed nav rail, where the title bar hosts the lights", () => {
-    expect(
-      resolveCollapsedPanelTrafficLightReserveClassName({
-        ...base,
-        sidebarKeepsCollapsedRail: true,
-      }),
-    ).toBe(false);
   });
 
   it("does not reserve when the main sidebar is showing (it hosts the lights)", () => {

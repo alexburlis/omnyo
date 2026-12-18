@@ -1,7 +1,9 @@
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import type { Hono } from "hono";
+import { locateFileLineRange } from "@omnyo/domain";
 import {
+  hostFileReadContextQuerySchema,
   publicApiRoutes,
   typedRoutes,
   type FileThumbnailQuery,
@@ -308,6 +310,20 @@ export function registerFileRoutes(app: Hono, deps: AppDeps): void {
       getRequestPrincipal(context).userId,
       "read files",
       async (hostId) => {
+        const selection = hostFileReadContextQuerySchema.safeParse(
+          context.req.query(),
+        );
+
+        if (!selection.success) {
+          throw new ApiError(
+            400,
+            "invalid_request",
+            selection.error.issues[0]?.message ?? "Invalid file read options",
+          );
+        }
+
+        const { ifChanged, lines } = selection.data;
+
         const result = await callHostRetryableOnlineRpc(deps, {
           hostId,
           timeoutMs: COMMAND_TIMEOUT_MS,
@@ -317,10 +333,48 @@ export function registerFileRoutes(app: Hono, deps: AppDeps): void {
             ...(payload.rootPath !== undefined
               ? { rootPath: payload.rootPath }
               : {}),
+            ...(ifChanged === undefined
+              ? {}
+              : { ifNoneMatch: { kind: "sha256", values: [ifChanged] } }),
+            ...(lines === undefined ? {} : { lineRange: lines }),
           },
         });
 
-        return context.json(requireDaemonFileContentResult(result));
+        if (ifChanged === result.sha256) {
+          const { path, sha256, sizeBytes } = result;
+
+          return context.json({
+            path,
+            sha256,
+            sizeBytes,
+            unchanged: true as const,
+          });
+        }
+
+        const file = requireDaemonFileContentResult(result);
+
+        if (lines === undefined || file.linePage !== undefined)
+          return context.json(file);
+
+        if (file.contentEncoding !== "utf8") {
+          throw new ApiError(
+            400,
+            "file_not_utf8",
+            "--lines requires a UTF-8 file",
+            false,
+          );
+        }
+
+        const { start, end, linePage } = locateFileLineRange(
+          file.content,
+          lines,
+        );
+
+        return context.json({
+          ...file,
+          content: file.content.slice(start, end),
+          linePage,
+        });
       },
     ),
   );

@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { registerHostRpcResponder } from "../helpers/host-rpc.js";
 import { readJson } from "../helpers/json.js";
 import { seedHostSession, seedPrimaryHost } from "../helpers/seed.js";
-import { withTestHarness } from "../helpers/test-app.js";
+import { createTestSdk, withTestHarness } from "../helpers/test-app.js";
 import { DEFAULT_PATH_LIST_EXCLUDE_NAMES } from "../../src/routes/route-helpers.js";
 
 const DEFAULT_EXCLUDE_NAMES = [...DEFAULT_PATH_LIST_EXCLUDE_NAMES];
@@ -390,6 +390,169 @@ describe("host file routes", () => {
       expect(commands[0]).toMatchObject({
         expectedSha256: null,
         createParents: true,
+      });
+    });
+  });
+
+  it("forwards context read controls and bounds the HTTP response", async () => {
+    await withTestHarness(async (harness) => {
+      const { host, session } = seedHostSession(harness.deps);
+      const extra = "other data\n".repeat(20_000);
+
+      const file = {
+        ...READ_RESULT,
+        content: extra + "diagnostic\n",
+        sizeBytes: Buffer.byteLength(extra + "diagnostic\n"),
+      };
+
+      const { content, ...metadata } = file;
+
+      const target = {
+        hostId: host.id,
+        rootPath: "/home/me/notes",
+        path: file.path,
+      };
+
+      const { requests } = registerHostRpcResponder(harness, {
+        hostId: host.id,
+        sessionId: session.id,
+        handle: ({ command }) => {
+          if (command.type !== "host.read_file")
+            throw new Error("Unexpected command");
+
+          if (command.path !== file.path) {
+            return {
+              ok: false,
+              errorCode: "ENOENT",
+              errorMessage: "Path does not exist",
+            };
+          }
+
+          if (
+            command.ifNoneMatch?.kind === "sha256" &&
+            command.ifNoneMatch.values.includes(file.sha256)
+          ) {
+            return { ok: true, result: { ...metadata, notModified: true } };
+          }
+
+          if (command.lineRange !== undefined) {
+            return {
+              ok: true,
+              result: {
+                ...metadata,
+                content: "diagnostic\n",
+                linePage: {
+                  omittedBefore: 20_000,
+                  omittedAfter: 0,
+                  totalLines: 20_001,
+                },
+              },
+            };
+          }
+
+          return { ok: true, result: { ...metadata, content } };
+        },
+      });
+
+      const endpoint = "/api/v1/files/read";
+      const full = await harness.app.request(...postJson(endpoint, target));
+      const fullBody = await full.text();
+
+      const page = await harness.app.request(
+        ...postJson(endpoint + "?lines=20001%3A20001", target),
+      );
+
+      const pageBody = await page.text();
+
+      const unchanged = await harness.app.request(
+        ...postJson(
+          endpoint +
+            "?lines=20001%3A20001&ifChanged=" +
+            file.sha256.toUpperCase(),
+          target,
+        ),
+      );
+
+      const unchangedBody = await unchanged.text();
+
+      expect(full.status).toBe(200);
+      expect(JSON.parse(fullBody)).toEqual(file);
+      expect(page.status).toBe(200);
+      expect(JSON.parse(pageBody)).toEqual({
+        ...metadata,
+        content: "diagnostic\n",
+        linePage: {
+          omittedBefore: 20_000,
+          omittedAfter: 0,
+          totalLines: 20_001,
+        },
+      });
+      expect(unchanged.status).toBe(200);
+      expect(JSON.parse(unchangedBody)).toEqual({
+        path: file.path,
+        sizeBytes: file.sizeBytes,
+        sha256: file.sha256,
+        unchanged: true,
+      });
+      expect(Buffer.byteLength(pageBody) * 100).toBeLessThan(
+        Buffer.byteLength(fullBody),
+      );
+      expect(Buffer.byteLength(unchangedBody) * 100).toBeLessThan(
+        Buffer.byteLength(fullBody),
+      );
+      expect(requests.map(({ command }) => command)).toEqual([
+        { type: "host.read_file", path: file.path, rootPath: target.rootPath },
+        {
+          type: "host.read_file",
+          path: file.path,
+          rootPath: target.rootPath,
+          lineRange: { start: 20_001, end: 20_001 },
+        },
+        {
+          type: "host.read_file",
+          path: file.path,
+          rootPath: target.rootPath,
+          lineRange: { start: 20_001, end: 20_001 },
+          ifNoneMatch: { kind: "sha256", values: [file.sha256] },
+        },
+      ]);
+
+      const missing = await harness.app.request(
+        ...postJson(endpoint + "?ifChanged=" + file.sha256, {
+          ...target,
+          path: file.path + ".missing",
+        }),
+      );
+
+      expect(missing.status).toBe(404);
+
+      const malformed = await harness.app.request(
+        ...postJson(endpoint + "?lines=4%3A2", target),
+      );
+
+      expect(malformed.status).toBe(400);
+      expect(requests).toHaveLength(4);
+    });
+  });
+
+  it("applies range selection when a daemon sends a legacy full result", async () => {
+    await withTestHarness(async (harness) => {
+      const { host, session } = seedHostSession(harness.deps);
+      registerHostRpcResponder(harness, {
+        hostId: host.id,
+        sessionId: session.id,
+        handle: () => ({ ok: true, result: READ_RESULT }),
+      });
+      const sdk = createTestSdk(harness);
+      const target = { hostId: host.id, path: READ_RESULT.path };
+
+      await expect(sdk.files.read(target)).resolves.toEqual(READ_RESULT);
+      await expect(
+        sdk.files.readContext({ ...target, lineRange: { start: 2, end: 3 } }),
+      ).resolves.toEqual({
+        ...READ_RESULT,
+        content: "",
+        linePage: { omittedBefore: 1, omittedAfter: 0, totalLines: 1 },
       });
     });
   });

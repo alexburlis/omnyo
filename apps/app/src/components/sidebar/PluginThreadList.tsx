@@ -15,6 +15,11 @@ import { appToast } from "@/components/ui/app-toast";
 import { formatErrorForDisplay } from "@/lib/http-error";
 import { usePluginFrontendsSettled } from "@/lib/plugin-frontend-boot-state";
 import { schedulePluginFrontendReconcile } from "@/lib/plugin-frontend-lazy";
+import {
+  BUNDLED_THREAD_LIST_PROVIDER,
+  replacementProviderKey,
+} from "@/lib/plugin-replacement-preference";
+import { ChatListShownMark } from "./chatListShown";
 import { ThreadListPlaceholder } from "./ThreadListPlaceholder";
 import { useLocationProject, useSidebarScope } from "./sidebarScope";
 import type { ThreadListReplacement } from "./threadListProvider";
@@ -152,6 +157,10 @@ export function PluginThreadList({
         onCrash={handleCrash}
         pendingFallback={<ThreadListPlaceholder state={{ kind: "loading" }} />}
       >
+        {replacementProviderKey(registration) ===
+        BUNDLED_THREAD_LIST_PROVIDER ? (
+          <ChatListShownMark />
+        ) : null}
         <List
           activeThreadId={effectiveActiveThreadId}
           activeProjectId={effectiveActiveProjectId}

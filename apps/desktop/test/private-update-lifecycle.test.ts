@@ -1,3 +1,4 @@
+import { inspectFixtureArtifact } from "./fixtures/desktop-update-artifact.js";
 import { deferred } from "./fixtures/deferred.js";
 import { EventEmitter } from "node:events";
 import { describe, expect, it } from "vitest";
@@ -95,6 +96,7 @@ function createService(
     enabled: true,
     feedConfig: configuredFeed,
     forceDevUpdateConfig: false,
+    inspectArtifact: inspectFixtureArtifact,
     ...(isInstalling === undefined ? {} : { isInstalling }),
     logger,
     platform: "macos",

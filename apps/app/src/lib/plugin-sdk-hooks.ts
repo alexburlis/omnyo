@@ -15,6 +15,7 @@ import {
 import { appSurfaceRequestInit } from "./app-surface";
 import { subscribeComposerSubmitted } from "./composer-submissions";
 import {
+  startTransition,
   useCallback,
   useContext,
   useEffect,
@@ -114,6 +115,7 @@ import { getThreadConversationCollapsedAtom } from "@/components/secondary-panel
 import { lookupCachedThread } from "@/lib/thread-cache-resolution";
 import { useVisibleAppContext } from "./visible-app-context";
 import { useChatOpenHaptic } from "./visible-chat-haptics";
+import { isCompactSidebarClosePaintPending } from "@/components/ui/sidebar-mobile-drawer-visibility";
 import { useSetRootComposeProjectId } from "@/lib/root-compose-selection";
 import { openThreadInSplit } from "@/lib/split-layout/openThreadInSplit";
 import {
@@ -638,9 +640,19 @@ function useExperimentalAppNavigate(): experimental_AppNavigate {
 
   const playChatOpenHaptic = useChatOpenHaptic();
   const foregroundReleaseRef = useRef<(() => void) | null>(null);
+  const pendingCompactRouteFrameRef = useRef<number | null>(null);
 
   useEffect(
     () => () => {
+      if (
+        pendingCompactRouteFrameRef.current !== null &&
+        typeof window !== "undefined" &&
+        typeof window.cancelAnimationFrame === "function"
+      ) {
+        window.cancelAnimationFrame(pendingCompactRouteFrameRef.current);
+      }
+
+      pendingCompactRouteFrameRef.current = null;
       foregroundReleaseRef.current?.();
       foregroundReleaseRef.current = null;
     },
@@ -649,10 +661,18 @@ function useExperimentalAppNavigate(): experimental_AppNavigate {
 
   const navigateThreadRoute = useCallback(
     (routePath: string) => {
+      if (
+        pendingCompactRouteFrameRef.current !== null &&
+        typeof window !== "undefined" &&
+        typeof window.cancelAnimationFrame === "function"
+      ) {
+        window.cancelAnimationFrame(pendingCompactRouteFrameRef.current);
+        pendingCompactRouteFrameRef.current = null;
+      }
+
       foregroundReleaseRef.current?.();
       const release = beginForegroundThreadOpen(routePath);
       foregroundReleaseRef.current = release;
-      navigateImmediately(routePath);
 
       const releaseAfterPaint = () => {
         if (foregroundReleaseRef.current === release) {
@@ -662,16 +682,40 @@ function useExperimentalAppNavigate(): experimental_AppNavigate {
         release();
       };
 
+      const scheduleReleaseAfterPaint = () => {
+        if (
+          typeof window !== "undefined" &&
+          typeof window.requestAnimationFrame === "function"
+        ) {
+          window.requestAnimationFrame(releaseAfterPaint);
+        } else {
+          setTimeout(releaseAfterPaint, 0);
+        }
+      };
+
       if (
+        isCompact &&
+        isCompactSidebarClosePaintPending() &&
         typeof window !== "undefined" &&
         typeof window.requestAnimationFrame === "function"
       ) {
-        window.requestAnimationFrame(releaseAfterPaint);
-      } else {
-        setTimeout(releaseAfterPaint, 0);
+        pendingCompactRouteFrameRef.current = window.requestAnimationFrame(
+          () => {
+            pendingCompactRouteFrameRef.current = null;
+            startTransition(() => {
+              navigateImmediately(routePath);
+            });
+            scheduleReleaseAfterPaint();
+          },
+        );
+
+        return;
       }
+
+      navigateImmediately(routePath);
+      scheduleReleaseAfterPaint();
     },
-    [navigateImmediately],
+    [isCompact, navigateImmediately],
   );
 
   const toThread = useCallback<experimental_AppNavigate["toThread"]>(

@@ -59,7 +59,7 @@ export function SidebarNavigationCustomize({
       <span className="flex-1">{space.label}</span>
       <Switch
         checked={!hiddenSpaces.includes(space.id)}
-        aria-label={`Show ${space.label} in rail`}
+        aria-label={`Show ${space.label}`}
         onCheckedChange={() => onToggleSpace(space.id as "team" | "canvas")}
       />
     </label>
@@ -87,7 +87,7 @@ export function SidebarNavigationCustomize({
     >
       {spaceToggles}
       <SidebarVisibilityCustomize
-        title="Customize rail"
+        title="Customize apps"
         listLabel="Sidebar navigation"
         variant="compact"
         items={items}
@@ -125,15 +125,15 @@ function RailVisibilityToggles({
     <SidebarCustomizePanel
       onDone={onDone}
       testIdPrefix="sidebar-navigation"
-      title="Customize rail"
+      title="Customize apps"
       variant="compact"
     >
       <p className="px-2 pb-1.5 text-xs text-muted-foreground">
-        Drag icons in the rail to reorder.
+        Drag icons in the app strip to reorder.
       </p>
       <div
         role="list"
-        aria-label="Rail destinations"
+        aria-label="Tools"
         className="space-y-0.5"
         data-testid="plugin-nav-sidebar-items"
       >
@@ -169,7 +169,7 @@ function RailVisibilityToggles({
               </span>
               <Switch
                 checked={checked}
-                aria-label={`Pin ${item.title} to rail`}
+                aria-label={`Pin ${item.title}`}
                 onCheckedChange={(next) => onVisibleChange(item.id, next)}
               />
             </label>

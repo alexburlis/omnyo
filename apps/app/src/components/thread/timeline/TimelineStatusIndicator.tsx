@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { cn } from "@omnyo/shared-ui/lib/utils";
+import { StatusDot } from "@omnyo/shared-ui/status-dot";
 
 export const TIMELINE_INDICATOR_ROW_CLASS = "min-h-7 items-center";
 
@@ -21,12 +22,8 @@ export function TimelineStatusIndicator({
 
 export function TimelineWorkingDot() {
   return (
-    <span
-      aria-hidden="true"
-      className="relative flex size-3.5 shrink-0 items-center justify-center"
-    >
-      <span className="omnyo-working-ping absolute size-1.5 rounded-full bg-timeline-accent" />
-      <span className="omnyo-working-breathe relative size-1.5 rounded-full bg-timeline-accent" />
+    <span className="flex size-3.5 shrink-0 items-center justify-center">
+      <StatusDot tone="active" className="animate-spin" />
     </span>
   );
 }

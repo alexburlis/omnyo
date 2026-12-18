@@ -43,10 +43,10 @@ const ENTRY_SCRIPT_RE =
   /<script\b[^>]*\btype=["']module["'][^>]*\bsrc=["']\/assets\/([^"'?#]+\.js)["'][^>]*>/u;
 
 const IMPORTMAP_RE =
-  /<script\b[^>]*\btype=["']importmap["'][^>]*>([\s\S]*?)<\/script>/iu;
+  /<script\b[^>]*\btype=["']importmap["'][^>]*>([\s\S]*?)<\/script>/giu;
 
 const PREFETCH_MANIFEST_RE =
-  /<script\b[^>]*\bid=["']omnyo-prefetch-manifest["'][^>]*>([\s\S]*?)<\/script>/iu;
+  /<script\b[^>]*\bid=["']omnyo-prefetch-manifest["'][^>]*>([\s\S]*?)<\/script>/giu;
 
 const TAG_ATTR_ASSET_RE =
   /\b(?:src|href)=["']\/assets\/([^"'?#]+)["']/giu;
@@ -275,9 +275,12 @@ function extractVerifiedAssetTargets(html: string): {
 
   const requiredFiles: string[] = [entryAsset];
 
-  const importmapMatch = IMPORTMAP_RE.exec(html);
+  const [importmapMatch, extraMap] = html.matchAll(IMPORTMAP_RE);
+  const [prefetchMatch, extraPrefetch] = html.matchAll(PREFETCH_MANIFEST_RE);
 
-  if (importmapMatch !== null && importmapMatch[1] !== undefined) {
+  if (extraMap || extraPrefetch) return null;
+
+  if (importmapMatch !== undefined && importmapMatch[1] !== undefined) {
     try {
       const importmapJson: unknown = JSON.parse(importmapMatch[1]);
 
@@ -303,9 +306,7 @@ function extractVerifiedAssetTargets(html: string): {
     }
   }
 
-  const prefetchMatch = PREFETCH_MANIFEST_RE.exec(html);
-
-  if (prefetchMatch !== null && prefetchMatch[1] !== undefined) {
+  if (prefetchMatch !== undefined && prefetchMatch[1] !== undefined) {
     try {
       const prefetchJson: unknown = JSON.parse(prefetchMatch[1]);
 
@@ -317,11 +318,20 @@ function extractVerifiedAssetTargets(html: string): {
     }
   }
 
-  const htmlWithoutInlineScripts = html
-    .replace(IMPORTMAP_RE, "")
-    .replace(PREFETCH_MANIFEST_RE, "");
+  function inside(index: number, script: RegExpExecArray | undefined) {
+    return (
+      script !== undefined &&
+      index >= script.index &&
+      index < script.index + script[0].length
+    );
+  }
 
-  for (const match of htmlWithoutInlineScripts.matchAll(TAG_ATTR_ASSET_RE)) {
+  for (const match of html.matchAll(TAG_ATTR_ASSET_RE)) {
+    if (
+      inside(match.index, importmapMatch) ||
+      inside(match.index, prefetchMatch)
+    ) continue;
+
     const file = match[1];
 
     if (file === undefined || !isValidAssetFilename(file)) return null;
@@ -329,9 +339,9 @@ function extractVerifiedAssetTargets(html: string): {
     requiredFiles.push(file);
   }
 
-  const htmlWithoutImportmap = html.replace(IMPORTMAP_RE, "");
+  for (const match of html.matchAll(QUOTED_ASSET_REF_RE)) {
+    if (inside(match.index, importmapMatch)) continue;
 
-  for (const match of htmlWithoutImportmap.matchAll(QUOTED_ASSET_REF_RE)) {
     const ref = match[2];
 
     if (ref === undefined) continue;

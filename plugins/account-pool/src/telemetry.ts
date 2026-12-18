@@ -10,6 +10,7 @@ import { z } from "zod";
 import type { AccountQuota } from "./contracts.js";
 import {
   codexMeasurementSchema as requestSchema,
+  MAX_DECODED_CODEX_BODY_BYTES,
   type CodexMeasurement,
 } from "./request-body.js";
 
@@ -24,13 +25,15 @@ export const telemetryRpcContract = defineRpcContract({
   },
 });
 
+const terminalTypes = z.enum([
+  "response.completed",
+  "response.done",
+  "response.failed",
+  "response.incomplete",
+]);
+
 const terminalSchema = z.object({
-  type: z.enum([
-    "response.completed",
-    "response.done",
-    "response.failed",
-    "response.incomplete",
-  ]),
+  type: terminalTypes,
   response: z.object({
     model: z.string().max(200).optional(),
     service_tier: z.string().max(80).nullish(),
@@ -39,11 +42,11 @@ const terminalSchema = z.object({
         input_tokens: z.number().nonnegative(),
         output_tokens: z.number().nonnegative(),
         input_tokens_details: z
-          .object({ cached_tokens: z.number().nonnegative().optional() })
-          .optional(),
+          .object({ cached_tokens: z.number().nonnegative().nullish() })
+          .nullish(),
         output_tokens_details: z
-          .object({ reasoning_tokens: z.number().nonnegative().optional() })
-          .optional(),
+          .object({ reasoning_tokens: z.number().nonnegative().nullish() })
+          .nullish(),
       })
       .nullish(),
   }),
@@ -167,7 +170,7 @@ export class PoolTelemetry {
               new TextDecoder().decode(
                 encoding === "zstd"
                   ? zstdDecompressSync(body, {
-                      maxOutputLength: 64 * 1024 * 1024,
+                      maxOutputLength: MAX_DECODED_CODEX_BODY_BYTES,
                     })
                   : body,
               ),
@@ -217,6 +220,11 @@ export class PoolTelemetry {
         this.prune();
       });
     };
+
+    // INVARIANT: Terminal types occur literally or contain a JSON Unicode escape.
+    const mayBeTerminal = (block: string) =>
+      block.includes("\\u") ||
+      terminalTypes.options.some((type) => block.includes(type));
 
     const parse = (data: string) => {
       if (data.length > 2 * 1024 * 1024) {
@@ -274,13 +282,16 @@ export class PoolTelemetry {
 
                 first ??= this.now() - started;
 
-                if (!oversized) {
+                if (!done && !oversized) {
                   buffer += decoder.decode(chunk.value, { stream: true });
 
                   if (sse) {
                     let match;
 
-                    while ((match = /\r?\n\r?\n/u.exec(buffer)) !== null) {
+                    while (
+                      !done &&
+                      (match = /\r?\n\r?\n/u.exec(buffer)) !== null
+                    ) {
                       const block = buffer.slice(0, match.index);
                       buffer = buffer.slice(match.index + match[0].length);
 
@@ -289,6 +300,7 @@ export class PoolTelemetry {
                         continue;
                       }
 
+                      if (!mayBeTerminal(block)) continue;
                       parse(
                         block
                           .split(/\r?\n/u)

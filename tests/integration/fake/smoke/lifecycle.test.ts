@@ -2,7 +2,9 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
+  createHostThread,
   createReuseThread,
+  getEnvironment,
   getHosts,
   getThreadEvents,
   getThreadOutput,
@@ -98,6 +100,131 @@ describe.sequential("fake provider smoke lifecycle integration", () => {
         expect(worktreeList).toContain(`worktree ${gitWorktreePath}`);
       },
     ));
+
+  it.each([0, 7])(
+    "gates the first turn in a freshly fetched worktree on setup (exit %i)",
+    async (exitCode) => {
+      const record = await recordScriptedEchoRequests();
+
+      try {
+        await withHarness(
+          { builtinPlugins: ["environment-git-worktree"] },
+          async (harness) => {
+            const project = await createProjectFixture(harness, "Named edit");
+            const checkout = harness.repoDir;
+            const origin = path.join(path.dirname(checkout), "edit-origin");
+            await runGit({ cwd: checkout, args: ["clone", checkout, origin] });
+            await runGit({
+              cwd: checkout,
+              args: ["remote", "add", "origin", origin],
+            });
+            await runGit({ cwd: checkout, args: ["fetch", "origin"] });
+            await fs.writeFile(
+              path.join(origin, ".omnyo-env-setup.sh"),
+              `#!/bin/sh\nprintf 'prepared\\n' > setup-result.txt\nexit ${exitCode}\n`,
+            );
+            await runGit({ cwd: origin, args: ["add", ".omnyo-env-setup.sh"] });
+            await runGit({
+              cwd: origin,
+              args: [
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=fixture@example.test",
+                "commit",
+                "-m",
+                "Prepare remote base",
+              ],
+            });
+
+            const thread = await createHostThread(harness.api, {
+              execution: { permissionMode: "auto" },
+              hostId: harness.hostId,
+              input: [{ type: "text", text: "Update fixture", mentions: [] }],
+              projectId: project.id,
+              providerId: "fake",
+              title: "Update fixture",
+              workspace: {
+                type: "managed-worktree",
+                baseBranch: { kind: "named", name: "origin/main" },
+              },
+            });
+
+            const ready = await waitForThreadStatus(
+              harness.api,
+              thread.id,
+              exitCode === 0 ? "idle" : "error",
+              TURN_TIMEOUT_MS,
+            );
+
+            if (ready.environmentId === null)
+              throw new Error("Expected a worktree environment");
+
+            const environment = await getEnvironment(
+              harness.api,
+              ready.environmentId,
+            );
+
+            if (environment.path === null)
+              throw new Error("Expected a worktree path");
+            expect(environment.hostId).toBe(harness.hostId);
+            expect(environment.path).toBe(await fs.realpath(environment.path));
+            expect(environment.path).not.toBe(checkout);
+            expect(
+              await runGit({
+                cwd: environment.path,
+                args: ["branch", "--show-current"],
+              }),
+            ).toContain(`update-fixture-${thread.id}`);
+            expect(environment.mergeBaseBranch).toBe(
+              "refs/remotes/origin/main",
+            );
+            expect(
+              await runGit({
+                cwd: environment.path,
+                args: ["rev-parse", "HEAD"],
+              }),
+            ).toBe(await runGit({ cwd: origin, args: ["rev-parse", "HEAD"] }));
+            expect(
+              await fs.readFile(
+                path.join(environment.path, "setup-result.txt"),
+                "utf8",
+              ),
+            ).toBe("prepared\n");
+            await expect(
+              fs.access(path.join(checkout, "setup-result.txt")),
+            ).rejects.toMatchObject({ code: "ENOENT" });
+
+            const requests = (await record.read()).filter(
+              ({ params }) => params?.threadId === thread.id,
+            );
+
+            if (exitCode !== 0) {
+              expect(requests).toEqual([]);
+
+              return;
+            }
+
+            expect(
+              requests.filter(({ method }) => method === "thread/start"),
+            ).toEqual([
+              expect.objectContaining({
+                params: expect.objectContaining({
+                  cwd: environment.path,
+                  options: expect.objectContaining({ permissionMode: "auto" }),
+                }),
+              }),
+            ]);
+            expect(
+              requests.filter(({ method }) => method === "turn/start"),
+            ).toHaveLength(1);
+          },
+        );
+      } finally {
+        await record.dispose();
+      }
+    },
+  );
 
   it("starts parent and child threads with the shared runtime config", async () => {
     const record = await recordScriptedEchoRequests();

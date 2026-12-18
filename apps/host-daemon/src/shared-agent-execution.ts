@@ -321,7 +321,36 @@ export class SharedAgentExecution {
         proxyUrl: proxy.serverUrl,
         readOnlyPaths: [assets],
       });
-      const script = `const fs=require('node:fs');(async()=>{let denied=false;try{fs.readFileSync(${JSON.stringify(path.join(root, "private-fixture"))})}catch{denied=true}if(!denied)process.exit(31);fs.writeFileSync(process.env.HOME+'/probe','allowed');if((await fetch(${JSON.stringify(proxy.connectUrl ?? proxy.serverUrl)})).status!==403)process.exit(32);try{await fetch(${JSON.stringify(`http://${address.family === "IPv6" ? `[${address.address}]` : address.address}:${address.port}`)},{signal:AbortSignal.timeout(1000)});process.exit(33)}catch{}process.stdout.write('verified')})().catch(error=>{process.stderr.write(String(error?.cause?.code??error?.message));process.exit(34)})`;
+
+      const script = `
+        const fs = require("node:fs");
+        const [fixturePath, proxyUrl, directUrl] = process.argv.slice(1);
+        (async () => {
+          let denied = false;
+          try {
+            fs.readFileSync(fixturePath);
+          } catch {
+            denied = true;
+          }
+          if (!denied) process.exit(31);
+          fs.writeFileSync(process.env.HOME + "/probe", "allowed");
+          if ((await fetch(proxyUrl)).status !== 403) process.exit(32);
+          try {
+            await fetch(directUrl, { signal: AbortSignal.timeout(1000) });
+            process.exit(33);
+          } catch {}
+          process.stdout.write("verified");
+        })().catch((error) => {
+          process.stderr.write(String(error?.cause?.code ?? error?.message));
+          process.exit(34);
+        });
+      `;
+
+      const proxyUrl = proxy.connectUrl ?? proxy.serverUrl;
+
+      const host =
+        address.family === "IPv6" ? `[${address.address}]` : address.address;
+
       const boundaryEnv = { ...boundary.env, PATH: `${assets}:/usr/bin:/bin` };
 
       const child = withPortableProcessSandbox(
@@ -334,7 +363,14 @@ export class SharedAgentExecution {
         () =>
           spawnPortableOutputProcess({
             command: process.execPath,
-            args: ["-e", script],
+            args: [
+              "-e",
+              script,
+              "--",
+              path.join(root, "private-fixture"),
+              proxyUrl,
+              `http://${host}:${address.port}`,
+            ],
           }),
       );
 

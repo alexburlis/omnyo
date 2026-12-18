@@ -903,7 +903,7 @@ describe("Automation detail recipe", () => {
 
   it.each([
     ["failed", "Failed", "CircleX", "text-destructive-text"],
-    ["succeeded", "Succeeded", "CircleCheck", "text-success-foreground"],
+    ["succeeded", "Succeeded", "CircleCheck", "text-muted-foreground"],
     ["running", "Running", "Loading", "text-muted-foreground"],
     ["skipped", "Skipped", "ArrowTurnForward", "text-subtle-foreground"],
     ["recovered", "Recovered", "RotateCcw", "text-subtle-foreground"],

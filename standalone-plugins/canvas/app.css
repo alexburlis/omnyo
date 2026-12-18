@@ -155,25 +155,17 @@
 }
 
 .cnv-fullscreen {
-  position: fixed;
-  inset: 0;
-  z-index: 51;
   padding-top: env(safe-area-inset-top);
   padding-bottom: env(safe-area-inset-bottom);
-  display: flex;
-  flex-direction: column;
-  background: var(--background);
-  app-region: no-drag;
-  -webkit-app-region: no-drag;
-  animation: cnv-fullscreen-in var(--motion-duration-base, 250ms)
-    var(--motion-ease-out, cubic-bezier(0, 0, 0.58, 1));
 }
-
-@keyframes cnv-fullscreen-in {
-  from {
-    opacity: 0;
-    transform: scale(0.985);
-  }
+.cnv-fullscreen-sheet > [data-persistent-drawer-handle] {
+  display: none;
+}
+.cnv-fullscreen-sheet > .cnv-fullscreen {
+  flex: 1;
+  height: auto;
+  min-height: 0;
+  padding-bottom: 0;
 }
 
 .cnv-toolbar[data-full-screen="true"] {
@@ -568,42 +560,6 @@
 
 .cnv-state[data-state="waiting"] {
   color: var(--foreground);
-}
-
-.cnv-overlay-toast {
-  position: fixed;
-  bottom: max(16px, env(safe-area-inset-bottom));
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 1000;
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  max-width: min(480px, calc(100vw - 24px));
-  padding: 8px 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md, 10px);
-  background: var(--material-raised, var(--popover, var(--card)));
-  color: var(--foreground);
-  font-size: var(--text-sm);
-  line-height: var(--text-sm--line-height);
-  box-shadow: var(--material-shadow-raised, var(--shadow-lg));
-}
-
-.cnv-overlay-toast[data-state="failed"] {
-  border-color: color-mix(in oklab, var(--destructive-text) 35%, var(--border));
-}
-
-.cnv-overlay-toast-text {
-  min-width: 0;
-}
-
-.cnv-overlay-toast-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  margin-left: auto;
 }
 
 .cnv-overlay-toast {

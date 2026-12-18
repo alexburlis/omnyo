@@ -5,7 +5,7 @@ function assertNever(value: never): never {
 export type InlineEditState =
   | { kind: "idle"; attempt: number }
   | { kind: "editing"; attempt: number; original: string; value: string; error: string | null }
-  | { kind: "saving"; attempt: number }
+  | { kind: "saving"; attempt: number; value: string }
   | { kind: "failed"; attempt: number; error: string | null };
 
 export type InlineEditEvent =
@@ -47,7 +47,7 @@ export function transitionInlineEdit(
 
       if (trimmed === state.original.trim()) return { kind: "idle", attempt: state.attempt };
 
-      return { kind: "saving", attempt: state.attempt + 1 };
+      return { kind: "saving", attempt: state.attempt + 1, value: trimmed };
     }
 
     case "COMMIT_OK":
@@ -88,31 +88,6 @@ export function transitionSaveState(state: SaveState, event: SaveEvent): SaveSta
       return { kind: "error", message: event.message };
     case "VALIDATION_ERROR":
       return state.kind === "saving" ? state : { kind: "error", message: event.message };
-    default:
-      return assertNever(event);
-  }
-}
-
-export type HintState = "closed" | "pending" | "open";
-
-export type HintEvent =
-  | { type: "POINTER_ENTER" }
-  | { type: "FOCUS"; focusVisible: boolean }
-  | { type: "TIMER_FIRED" }
-  | { type: "HIDE" };
-
-export function transitionHint(state: HintState, event: HintEvent): HintState {
-  switch (event.type) {
-    case "POINTER_ENTER":
-      return state === "open" ? "open" : "pending";
-    case "FOCUS":
-      if (event.focusVisible) return "open";
-
-      return state === "pending" ? "closed" : state;
-    case "TIMER_FIRED":
-      return state === "pending" ? "open" : state;
-    case "HIDE":
-      return "closed";
     default:
       return assertNever(event);
   }
@@ -168,15 +143,17 @@ export function transitionPeek(state: PeekState, event: PeekEvent): PeekState {
   }
 }
 
+export type AnswerOutcome = "answered" | "skipped";
+
 export type AnswerFlight =
-  | { kind: "sending" }
-  | { kind: "sent" }
+  | { kind: "sending"; outcome: AnswerOutcome }
+  | { kind: "sent"; outcome: AnswerOutcome }
   | { kind: "failed"; message: string };
 
 export type AnswerFlights = ReadonlyMap<string, AnswerFlight>;
 
 export type AnswerEvent =
-  | { type: "SEND"; id: string }
+  | { type: "SEND"; id: string; outcome: AnswerOutcome }
   | { type: "SENT"; id: string }
   | { type: "FAILED"; id: string; message: string }
   | { type: "REOPENED"; ids: readonly string[] };
@@ -187,16 +164,18 @@ export function transitionAnswers(state: AnswerFlights, event: AnswerEvent): Ans
       if (state.get(event.id)?.kind === "sending") return state;
       const next = new Map(state);
 
-      next.set(event.id, { kind: "sending" });
+      next.set(event.id, { kind: "sending", outcome: event.outcome });
 
       return next;
     }
 
     case "SENT": {
-      if (state.get(event.id)?.kind !== "sending") return state;
+      const flight = state.get(event.id);
+
+      if (flight?.kind !== "sending") return state;
       const next = new Map(state);
 
-      next.set(event.id, { kind: "sent" });
+      next.set(event.id, { kind: "sent", outcome: flight.outcome });
 
       return next;
     }

@@ -298,7 +298,7 @@ function TrustedDevices({ state, busy, send }: AccessControls) {
         {sessions.map((item) => (
           <StatusRow
             key={item.id}
-            tone="active"
+            tone="neutral"
             className="@max-[26rem]/settings:grid @max-[26rem]/settings:grid-cols-[auto_minmax(0,1fr)] @max-[26rem]/settings:[&>*:last-child]:col-start-2"
             title={<bdi>{item.device}</bdi>}
             status={item.id === state.current?.id ? "This device" : undefined}

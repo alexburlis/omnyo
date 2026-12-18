@@ -252,6 +252,7 @@ interface DispatchDesktopBrowserAppCommandArgs {
 }
 
 export interface CreateDesktopBrowserViewManagerArgs {
+  onViewAttached?: (hostWebContentsId: number) => void;
   dispatchAppCommand: (args: DispatchDesktopBrowserAppCommandArgs) => void;
   focusHostWebContents: (hostWebContentsId: number) => void;
   openExternalUrl?: (url: string) => void;
@@ -375,12 +376,20 @@ const guestPageMessageSchema = omnyoDesktopBrowserPageMessageSchema.omit({
   tabId: true,
 });
 
+function pageScriptString(value: string): string {
+  const codeUnits = value
+    .split("")
+    .map((unit) => "\\u" + unit.charCodeAt(0).toString(16).padStart(4, "0"));
+
+  return '"' + codeUnits.join("") + '"';
+}
+
 export function browserPageEvaluationSource(
   request: OmnyoDesktopBrowserEvaluateRequest,
 ): string {
   const bridge =
     request.world === "isolated"
-      ? `{ postMessage: (data) => globalThis[${JSON.stringify(OMNYO_DESKTOP_BROWSER_PAGE_BRIDGE_KEY)}].postMessage(${JSON.stringify(request.channel)}, data) }`
+      ? `{ postMessage: (data) => globalThis[${pageScriptString(OMNYO_DESKTOP_BROWSER_PAGE_BRIDGE_KEY)}].postMessage(${pageScriptString(request.channel)}, data) }`
       : "null";
 
   return [
@@ -468,6 +477,7 @@ function isAllowedBrowserPermission(permission: string): boolean {
 export function createDesktopBrowserViewManager(
   args: CreateDesktopBrowserViewManagerArgs,
 ): DesktopBrowserViewManager {
+  const { onViewAttached } = args;
   const partition = args.partition ?? BROWSER_PARTITION;
   const pagePreloadPath = args.pagePreloadPath;
   const entries = new Map<string, BrowserViewEntry>();
@@ -1147,6 +1157,7 @@ export function createDesktopBrowserViewManager(
 
     wireWebContents(args.hostWindow, args.tabId, entry);
     args.hostWindow.contentView.addChildView(view);
+    onViewAttached?.(args.hostWindow.webContents.id);
     entries.set(browserViewKey(args.hostWindow, args.tabId), entry);
 
     return entry;

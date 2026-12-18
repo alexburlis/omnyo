@@ -1,0 +1,15 @@
+{
+  "$schema": "https://ui.shadcn.com/schema/registry-item.json",
+  "name": "use-return-focus",
+  "type": "registry:hook",
+  "title": "use-return-focus",
+  "description": "Omnyo hook \"use-return-focus\" — vendored from the Omnyo app's own source (version-matched to this Omnyo release).",
+  "files": [
+    {
+      "path": "registry/components/ui/hooks/use-return-focus.ts",
+      "content": "import { useCallback, useRef } from \"react\";\n\n/**\n * Sends focus back to whatever had it before a surface opened. Use it for a\n * dialog that has no trigger of its own, because its library then has nothing\n * to return focus to.\n */\nexport function useReturnFocus() {\n  const captured = useRef<{ element: HTMLElement | null } | null>(null);\n\n  const captureFocus = useCallback(() => {\n    if (captured.current !== null) return;\n    const active = document.activeElement;\n\n    captured.current = {\n      element:\n        active instanceof HTMLElement && active !== document.body\n          ? active\n          : null,\n    };\n  }, []);\n\n  const returnFocus = useCallback(() => {\n    const element = captured.current?.element;\n    captured.current = null;\n\n    if (\n      element?.isConnected &&\n      element.closest('[aria-hidden=\"true\"], [inert]') === null\n    ) {\n      element.focus({ preventScroll: true });\n    }\n  }, []);\n\n  return { captureFocus, returnFocus };\n}\n",
+      "type": "registry:hook",
+      "target": "components/ui/hooks/use-return-focus.ts"
+    }
+  ]
+}

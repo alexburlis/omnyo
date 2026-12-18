@@ -93,7 +93,7 @@ Slot props contracts (versioned, additive-only):
   only that overlay. Use a content script instead for DOM enhancement that does
   not need React context. Experimental: see `docs/api_to_audit.md`.
 - `navPanel` → `{ subPath: string }` — owns the whole route at
-  `/plugins/<pluginId>/<path>/*` and gets its own navigation rail destination. `subPath`
+  `/plugins/<pluginId>/<path>/*` and gets its own destination in the app strip (Tools lists it until it is pinned). `subPath`
   is the route remainder after the panel root (`""` at the root), so deep
   links like `/plugins/notes/notes/work/ideas.md` land with
   `subPath: "work/ideas.md"`. Navigate within the panel via
@@ -193,7 +193,11 @@ target? })`. Inside the fixed-tab component,
   `{ id, title, icon?, component, layout?, run? }`. Activating it calls
   `run({ threadId, openPanel })` — do anything there (rpc, toast), and/or
   call `openPanel({ title?, params? })` to open a closable panel tab
-  rendering `component` with `{ threadId: string, params: JsonValue | null }`.
+  rendering `component` with
+  `{ threadId: string, params: JsonValue | null, experimental_navigation?: { fragment: string; complete(): void } }`.
+  When an assistant link targets the default thread panel tab,
+  `experimental_navigation` supplies the one-shot `fragment`; call `complete()`
+  after handling it (including when the target is unavailable).
   `openPanel` returns `boolean` — true when the host accepted the open, false
   when it declined (non-JSON `params`, unavailable action, or a surface with
   no side panel). A decline is a return value, never a throw, and matches
@@ -244,9 +248,9 @@ target? })`. Inside the fixed-tab component,
   returns nothing. Omnyo keeps only one disclosure open across all plugins.
   The component owns everything inside, including tabs and navigation.
   Experimental: see `docs/api_to_audit.md`.
-- `experimental_sidebarFooterCard` → an additive React card in the footer. On
-  desktop it sits at the start of the app-wide footer; on compact viewports it
-  sits in the rail or above the drawer's footer action row.
+- `experimental_sidebarFooterCard` → an additive React card at the foot of the
+  sidebar. Most cards sit above the desktop footer row, or at the end of the
+  drawer's list on phones.
   `ExperimentalSidebarFooterCardRegistration` takes `{ id, component }`; the
   component receives `{ experimental_placement?: "rail" | "sidebar" | "footer" }`
   so it can render a one-line form in the 30 px footer, and keeps the normal

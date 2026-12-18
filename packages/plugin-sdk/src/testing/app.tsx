@@ -1794,6 +1794,38 @@ const testPluginSdkApp = {
   ),
   UrlLink: TestUrlLink,
   experimental_NewThreadComposer: TestNewThreadComposer,
+  experimental_ImageComposer: ({
+    value,
+    onChange,
+    onSubmit,
+    placeholder,
+    controls,
+    submitTitle,
+    busy,
+    submitDisabled,
+  }) => (
+    <form
+      onSubmit={(event) => {
+        event.preventDefault();
+
+        if (!busy && !submitDisabled) onSubmit();
+      }}
+    >
+      <textarea
+        aria-label={placeholder}
+        value={value.text}
+        disabled={busy}
+        onChange={(event) => {
+          const text = event.currentTarget.value;
+          onChange((draft) => ({ ...draft, text, mentions: [] }));
+        }}
+      />
+      {controls}
+      <button disabled={busy || submitDisabled} type="submit">
+        {submitTitle}
+      </button>
+    </form>
+  ),
   experimental_VoiceInputTextarea: TestVoiceInputTextarea,
   experimental_ProviderModelPicker: TestProviderModelPicker,
   experimental_PermissionModePicker: TestPermissionModePicker,

@@ -153,7 +153,10 @@ function seedDaemonChanges(harness: TestAppHarness, hostId: string) {
     title: "zsh",
   });
 
-  const socket = { close: vi.fn(), send: vi.fn() };
+  const socket = connectCapturingDaemon(harness, {
+    hostId: host.id,
+    sessionId: session.id,
+  });
 
   const plugins = {
     handleHostSignal: vi.fn(),
@@ -239,6 +242,10 @@ function seedDaemonChanges(harness: TestAppHarness, hostId: string) {
         status: "running",
         closeReason: null,
       });
+      expect(socket.messages).not.toContainEqual({
+        type: "terminal.exit-ack",
+        terminalId: terminal.id,
+      });
       expect(socket.close).not.toHaveBeenCalled();
     },
     expectApplied() {
@@ -252,6 +259,10 @@ function seedDaemonChanges(harness: TestAppHarness, hostId: string) {
       expect(readTerminal()).toMatchObject({
         status: "exited",
         closeReason: "process-exit",
+      });
+      expect(socket.messages).toContainEqual({
+        type: "terminal.exit-ack",
+        terminalId: terminal.id,
       });
       expect(socket.close).not.toHaveBeenCalled();
     },
@@ -566,9 +577,11 @@ describe("writes while a server move is frozen", () => {
         expect(socket.send).toHaveBeenCalledWith(
           JSON.stringify({ type: "heartbeat-ack" }),
         );
-        expect(notifyEnvironment).toHaveBeenCalledWith(environment.id, [
-          "thread-storage-changed",
-        ]);
+        expect(notifyEnvironment).toHaveBeenCalledWith(
+          environment.id,
+          ["thread-storage-changed"],
+          { kind: "resource", resourceKind: "host", resourceId: host.id },
+        );
         expect(serverMove.handleProgress).toHaveBeenCalledWith(
           host.id,
           expect.objectContaining({ step: "transfer" }),

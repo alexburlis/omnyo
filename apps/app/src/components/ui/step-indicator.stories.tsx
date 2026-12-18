@@ -1,15 +1,17 @@
-import { useState } from "react";
-import { Button } from "@omnyo/shared-ui/button";
-import { Card } from "@omnyo/shared-ui/card";
 import { StepIndicator } from "@omnyo/shared-ui/step-indicator";
 import {
-  StepTransition,
-  type StepDirection,
-} from "@omnyo/shared-ui/step-transition";
-import { StoryCard, StoryRow } from "../../../.ladle/story-card";
+  CatalogPage,
+  Example,
+  Guide,
+  Section,
+  Specimen,
+  Stage,
+} from "../../../.ladle/catalog/catalog-page";
+import { StepIndicatorExample } from "../../../.ladle/catalog/examples/step-indicator";
+import stepIndicatorSource from "../../../.ladle/catalog/examples/step-indicator.tsx?raw";
 
 export default {
-  title: "ui/Step Indicator",
+  title: "components/Step indicator",
 };
 
 const STEPS = [
@@ -19,79 +21,73 @@ const STEPS = [
   { id: "run", label: "Run" },
 ] as const;
 
-const STEP_BODY = [
-  "Choose a workflow and review what it can do.",
-  "Tell the workflow about your startup and audience.",
-  "Check the first week before anything is scheduled.",
-  "Turn on the schedule when the preview looks right.",
-] as const;
-
 export function Overview() {
   return (
-    <StoryCard>
-      {STEPS.map((step, index) => (
-        <StoryRow key={step.id} label={`step ${index + 1}`}>
-          <StepIndicator steps={STEPS} currentIndex={index} />
-        </StoryRow>
-      ))}
-      <StoryRow label="all done">
-        <StepIndicator steps={STEPS} currentIndex={STEPS.length} />
-      </StoryRow>
-      <StoryRow label="narrow" hint="only the current label stays visible">
-        <div className="w-72">
-          <StepIndicator steps={STEPS} currentIndex={1} />
-        </div>
-      </StoryRow>
-    </StoryCard>
-  );
-}
-
-export function Interactive() {
-  const [index, setIndex] = useState(0);
-  const [direction, setDirection] = useState<StepDirection>("forward");
-
-  const go = (next: number) => {
-    setDirection(next > index ? "forward" : "back");
-    setIndex(next);
-  };
-
-  const current = STEPS[Math.min(index, STEPS.length - 1)];
-
-  return (
-    <div className="m-6 flex max-w-xl flex-col gap-5">
-      <StepIndicator steps={STEPS} currentIndex={index} />
-      <Card className="overflow-hidden p-5">
-        <StepTransition stepKey={String(index)} direction={direction}>
-          <div className="flex flex-col gap-1.5">
-            <h3 className="text-base font-semibold text-foreground">
-              {index >= STEPS.length ? "All set" : current?.label}
-            </h3>
-            <p className="text-sm text-muted-foreground">
-              {index >= STEPS.length
-                ? "Every step is complete."
-                : STEP_BODY[index]}
-            </p>
-          </div>
-        </StepTransition>
-      </Card>
-      <div className="flex items-center gap-2">
-        <Button
-          variant="ghost"
-          disabled={index === 0}
-          onClick={() => go(index - 1)}
-          data-testid="step-back"
-        >
-          Back
-        </Button>
-        <Button
-          className="ml-auto"
-          disabled={index >= STEPS.length}
-          onClick={() => go(index + 1)}
-          data-testid="step-next"
-        >
-          {index === STEPS.length - 1 ? "Finish" : "Continue"}
-        </Button>
-      </div>
-    </div>
+    <CatalogPage id="step-indicator">
+      <Guide
+        use={[
+          "A short flow that someone moves through in order, such as setting up a workflow.",
+          "Showing where they are and what is done, above the content of the current step.",
+        ]}
+        avoid={[
+          "Switching between sections in any order: use Tabs.",
+          "Progress of one running task: use Progress.",
+          "Progress of a running workflow: use Workflow progress.",
+        ]}
+      />
+      <Example
+        source={stepIndicatorSource}
+        note="StepIndicator only shows the position. It takes no clicks and no focus, so move with your own Back and Continue buttons. StepTransition slides the content of the old step out and the new one in, in the direction you pass."
+      >
+        <StepIndicatorExample />
+      </Example>
+      <Section
+        title="States"
+        note="A step is complete, current or not started. The line between two steps fills once the step before it is complete."
+      >
+        <Stage className="flex flex-col gap-6">
+          {STEPS.map((step, index) => (
+            <Specimen key={step.id} label={`Step ${index + 1} is current`}>
+              <StepIndicator
+                steps={STEPS}
+                currentIndex={index}
+                className="max-w-lg"
+              />
+            </Specimen>
+          ))}
+          <Specimen label="Every step complete">
+            <StepIndicator
+              steps={STEPS}
+              currentIndex={STEPS.length}
+              className="max-w-lg"
+            />
+          </Specimen>
+        </Stage>
+      </Section>
+      <Section
+        title="Narrow width"
+        note="Below 30 rem (480 px) of width, only the current label stays visible. The other steps keep their number and a screen-reader label."
+      >
+        <Stage className="flex flex-col gap-6">
+          <Specimen label="Narrow, 288 px">
+            <div className="w-72 max-w-full">
+              <StepIndicator steps={STEPS} currentIndex={1} />
+            </div>
+          </Specimen>
+          <Specimen label="Long name, 288 px">
+            <div className="w-72 max-w-full">
+              <StepIndicator
+                steps={[
+                  { id: "import", label: "Import" },
+                  { id: "brief", label: "Describe the product and audience" },
+                  { id: "run", label: "Run" },
+                ]}
+                currentIndex={1}
+              />
+            </div>
+          </Specimen>
+        </Stage>
+      </Section>
+    </CatalogPage>
   );
 }

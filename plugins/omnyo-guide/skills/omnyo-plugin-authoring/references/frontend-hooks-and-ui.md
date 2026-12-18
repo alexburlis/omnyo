@@ -296,6 +296,18 @@ plugin types --check` reports drift). Never list one in `dependencies` —
   after adding components (`omnyo plugin new` runs the first one; `shadcn add`
   installs each item's declared deps). Users of your prebuilt artifact need no
   npm. Managed source installs do.
+- Pick a component by what you are building, and reach for these before writing
+  your own: a filter or search box is `search-field`, a file being added is
+  `attachment-chip`, a switcher between top-level places is `nav-strip`, a
+  row that picks what a panel shows is `list-row`, a row with a status is
+  `status-row`, a shortcut is `kbd`, a message next to
+  what it affects is `notice`, a failed load is `load-error` and an unknown
+  amount of work is `progress` with `value={null}`. The Components table in
+  Omnyo's `DESIGN.md` lists the rest, and `docs/design-system/` in the Omnyo
+  repository has a page per component with every prop, size, state and key. Use `className` to place a shared
+  component and fit it into its frame. Color, type size, height and states belong
+  to the component. `ICON_NAMES` from `icon` lists the icons; an unknown name
+  draws `Zap`.
 - `EmptyState` ships as `npx shadcn add ./vendor/omnyo-ui/empty-state.json`. The other old Omnyo
   extras (`PageBody`, `Spinner`) are gone — write your own (each is a few
   lines; see `plugins/github/components/` for reference implementations).

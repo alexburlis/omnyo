@@ -3,7 +3,7 @@ import { StoryCard, StoryRow } from "../../../.ladle/story-card";
 import { OverflowFade, type OverflowFadeTone } from "./overflow-fade";
 
 export default {
-  title: "ui/Overflow fade",
+  title: "components/Overflow fade",
 };
 
 const TONE_SURFACE_CLASS: Record<OverflowFadeTone, string> = {

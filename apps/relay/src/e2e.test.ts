@@ -10,7 +10,15 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import { WebSocket, WebSocketServer } from "ws";
 import { SERVER_CREDENTIAL_HEADER } from "./connect-db/index.js";
 import { TunnelSession, type StreamOriginResult } from "@omnyo/tunnel-client";
@@ -20,6 +28,7 @@ import {
 } from "@omnyo/tunnel-client/contract";
 import { createFileCertificateStore } from "./acme.js";
 import {
+  GITHUB_ALLOWED_HOSTS,
   type GitHubOAuthStub,
   createGitHubOAuthStub,
   parseSetCookie,
@@ -438,6 +447,10 @@ beforeAll(async () => {
   });
 });
 
+beforeEach(() => {
+  vi.stubGlobal("fetch", github.fetch);
+});
+
 afterAll(async () => {
   for (const socket of tunnels) socket.terminate();
   await relay?.shutdown();
@@ -653,7 +666,7 @@ describe("relay end to end", () => {
     expect(code).toBe(RELAY_RESTART_CLOSE_CODE);
     expect(relay.state()).toBe("stopping");
     expect(
-      github.requests.every((url) => url.hostname.endsWith("github.com")),
+      github.requests.every((url) => GITHUB_ALLOWED_HOSTS.has(url.hostname)),
     ).toBe(true);
   });
 });

@@ -19,7 +19,8 @@ export function derivePluginId(packageName: string): string {
   const id = canonicalBase
     .toLowerCase()
     .replace(/[^a-z0-9-]/g, "-")
-    .replace(/^-+|-+$/g, "");
+    .replace(/^-+/u, "")
+    .replace(/(?<!-)-+$/u, "");
 
   if (id.length === 0) {
     throw new Error(

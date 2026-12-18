@@ -16,7 +16,7 @@ import {
   CONTROL_PRESS_FEEDBACK,
   CONTROL_PRESS_TRANSITION,
 } from "@omnyo/shared-ui/motion";
-import { Pill } from "@omnyo/shared-ui/pill";
+import { Badge } from "@omnyo/shared-ui/badge";
 import {
   Popover,
   PopoverContent,
@@ -282,18 +282,18 @@ function TurnGitPushRow({ activity, push }: TurnGitPushRowProps) {
               </span>
             )}
             {push.forced ? (
-              <Pill variant="outline" size="sm" className="text-warning-text">
+              <Badge variant="outline" size="sm" className="text-warning-text">
                 forced
-              </Pill>
+              </Badge>
             ) : null}
             {push.oldSha === null ? (
-              <Pill
+              <Badge
                 variant="outline"
                 size="sm"
                 className="text-muted-foreground"
               >
                 new branch
-              </Pill>
+              </Badge>
             ) : null}
           </div>
           <span className="pl-4.5 font-mono text-2xs text-muted-foreground">

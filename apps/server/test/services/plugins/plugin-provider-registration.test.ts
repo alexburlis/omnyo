@@ -237,9 +237,11 @@ describe("api.providers.register (server)", () => {
         const rootDir = await writePlugin(workDir, {
           name: "omnyo-plugin-legacy-environments",
           withBridge: false,
-          serverSource: `export default function(api) {
+          serverSource: `import { readFileSync } from "node:fs";
+        export default function(api) {
+          const icon = JSON.parse(readFileSync(new URL("./fixture-icon.json", import.meta.url), "utf8"));
           api.experimental_machines.register({
-            id: "legacy-machine", displayName: "Legacy machine", description: "Create a test machine.", icon: ${JSON.stringify(icon)},
+            id: "legacy-machine", displayName: "Legacy machine", description: "Create a test machine.", icon,
             create: async () => ({ status: "failed", message: "unused" }),
             reconcileCleanup: async () => ({ status: "removed" }), remove: async () => ({ status: "removed" })
           });
@@ -253,6 +255,11 @@ describe("api.providers.register (server)", () => {
           });
         }`,
         });
+
+        await writeFile(
+          join(rootDir, "fixture-icon.json"),
+          JSON.stringify(icon),
+        );
 
         const svg =
           '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><path d="M0 0h4v4z"/></svg>';
@@ -300,8 +307,20 @@ describe("api.providers.register (server)", () => {
           name: "omnyo-plugin-marked-environment",
           withBridge: false,
           icons: { mark: "./icons/agent.svg" },
-          serverSource: `export default function plugin(api) { api.experimental_environments.register({ id: "marked-environment", displayName: "Marked", description: "Prepare a marked workspace.", icon: ${JSON.stringify(icon)}, create: async () => ({ status: "failed", message: "waiting" }), remove: async () => ({ status: "removed" }) }); }`,
+          serverSource: `import { readFileSync } from "node:fs";
+        export default function plugin(api) {
+          const icon = JSON.parse(readFileSync(new URL("./fixture-icon.json", import.meta.url), "utf8"));
+          api.experimental_environments.register({
+            id: "marked-environment", displayName: "Marked", description: "Prepare a marked workspace.", icon,
+            create: async () => ({ status: "failed", message: "waiting" }), remove: async () => ({ status: "removed" })
+          });
+        }`,
         });
+
+        await writeFile(
+          join(rootDir, "fixture-icon.json"),
+          JSON.stringify(icon),
+        );
 
         const svg =
           '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><path d="M0 0h4v4z"/></svg>';

@@ -15,6 +15,7 @@ import {
   Markdown,
   type PluginSidebarThread,
 } from "@omnyo/plugin-sdk/app";
+import { StatusDot } from "@omnyo/shared-ui/status-dot";
 import { Button, buttonVariants } from "@omnyo/shared-ui/button";
 import { isContainerContextMenuTarget } from "@omnyo/shared-ui/context-menu";
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
@@ -671,7 +672,7 @@ function GlanceNextSection({
   if (archive !== null && showArchiveAction) {
     return (
       <Notice
-        tone="success"
+        icon="Archive"
         role="group"
         aria-label={readyLabel}
         heading={readyLabel}
@@ -753,13 +754,7 @@ function ProgressHeaderContent({
               display.kind !== "failed" ? (
                 <span className="sr-only">{display.statusWord}</span>
               ) : null}
-              {display.complete ? (
-                <Icon
-                  name="CircleCheck"
-                  className="size-3.5 shrink-0 text-success"
-                  aria-hidden="true"
-                />
-              ) : null}
+              {display.complete ? <StatusDot tone="success" /> : null}
               <span className="font-semibold text-foreground">
                 {display.complete ? "Done" : display.phaseLabel}
               </span>

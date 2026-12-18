@@ -73,6 +73,27 @@ describe("TimelineSelectionMenu", () => {
     ).not.toBeNull();
   });
 
+  it("keeps actions open while their own toolbar scrolls", () => {
+    const onDismiss = vi.fn();
+
+    render(
+      <div>
+        <div data-testid="outside-scroll" />
+        <TimelineSelectionMenu
+          selection={makeSelection()}
+          onAddToChat={vi.fn()}
+          onDismiss={onDismiss}
+        />
+      </div>,
+    );
+
+    fireEvent.scroll(screen.getByRole("group", { name: "Selection actions" }));
+    expect(onDismiss).not.toHaveBeenCalled();
+
+    fireEvent.scroll(screen.getByTestId("outside-scroll"));
+    expect(onDismiss).toHaveBeenCalledOnce();
+  });
+
   it("quotes the source of a rendered thread mention", () => {
     const onAddToChat = vi.fn();
     const text = "@thread:thr_build_notes";

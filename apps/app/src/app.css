@@ -19,6 +19,10 @@
   --timeline-rail: color-mix(in oklch, var(--ink) 15%, var(--canvas));
 }
 
+[data-interface-detail="detailed"] {
+  --omnyo-detailed-inline: inline;
+}
+
 @layer base {
   /*
    * Keep the real app shell from becoming a second scroll container. These
@@ -54,16 +58,11 @@
     --omnyo-window-frame-lip: 0px;
     --omnyo-ios-bottom-trim: 0px;
     --omnyo-sidebar-rail-padding: 8px;
-    --omnyo-sidebar-control-size: 28px;
-    --omnyo-sidebar-control-icon-size: 16px;
-    --omnyo-nav-rail-width: 4.5rem;
   }
 
   @media (width < 48rem) and (pointer: coarse) {
     :root {
       --omnyo-sidebar-rail-padding: 12px;
-      --omnyo-sidebar-control-size: 36px;
-      --omnyo-sidebar-control-icon-size: 20px;
     }
   }
 
@@ -1095,9 +1094,9 @@
 }
 
 /*
- * The working dot breathes while a soft ring drifts outward and fades. Both
- * animate only `transform` and `opacity`, which run on the compositor, so a
- * live chat costs the main thread nothing per frame.
+ * The core of the working orb breathes. It animates only `transform` and
+ * `opacity`, which run on the compositor, so a live chat costs the main thread
+ * nothing per frame.
  */
 @keyframes omnyo-working-breathe {
   0%,
@@ -1108,37 +1107,6 @@
   50% {
     opacity: 1;
     transform: scale(1);
-  }
-}
-
-@keyframes omnyo-working-ping {
-  0% {
-    opacity: 0.45;
-    transform: scale(1);
-  }
-  70%,
-  100% {
-    opacity: 0;
-    transform: scale(2.8);
-  }
-}
-
-.omnyo-working-breathe {
-  animation: omnyo-working-breathe 2s var(--motion-ease-in-out) infinite;
-}
-
-.omnyo-working-ping {
-  animation: omnyo-working-ping 2s var(--motion-ease-out) infinite;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .omnyo-working-breathe {
-    animation: none;
-  }
-
-  .omnyo-working-ping {
-    animation: none;
-    opacity: 0;
   }
 }
 
@@ -2169,6 +2137,21 @@ html[data-window-vibrancy]
       var(--motion-ease-snappy) both;
   }
 
+  /* Paints --rim-light on the edge only. The mask leaves a hairline ring, so
+   * the fill underneath keeps its own colour. Needs a positioned element. */
+  .omnyo-rim::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    padding: var(--hairline);
+    border-radius: inherit;
+    background: var(--rim-light);
+    mask:
+      linear-gradient(black 0 0) content-box exclude,
+      linear-gradient(black 0 0);
+    pointer-events: none;
+  }
+
   .omnyo-card-lift {
     position: relative;
     transition: translate var(--motion-duration-base) var(--motion-ease-smooth);
@@ -2238,8 +2221,58 @@ html[data-window-vibrancy]
   contain: layout style paint;
 }
 
+/* The closed drawer stays painted under the page, so its spinners rest. */
+[data-sidebar="panel"][data-vaul-drawer-direction][data-state="closed"]
+  :is(.animate-spin, .animate-pulse) {
+  animation-play-state: paused;
+}
+
 [data-sidebar="inset"][data-sidebar-shelf] {
   contain: style;
+}
+
+@layer base {
+  [data-sidebar="inset"][data-sidebar-shelf],
+  [data-sidebar="inset"][data-sidebar-shelf] :where(*) {
+    touch-action: pan-y;
+  }
+
+  [data-sidebar="inset"][data-sidebar-shelf]
+    :is(
+      pre,
+      table,
+      [data-horizontal-scroll],
+      [data-detail-scroll-area],
+      [data-no-sidebar-swipe]
+    ),
+  [data-sidebar="inset"][data-sidebar-shelf]
+    :is(
+      pre,
+      table,
+      [data-horizontal-scroll],
+      [data-detail-scroll-area],
+      [data-no-sidebar-swipe]
+    )
+    :where(*) {
+    touch-action: pan-x pan-y;
+  }
+}
+
+[data-sidebar="panel"][data-vaul-drawer-direction]
+  :is(
+    [data-sidebar="content"],
+    .ct-list,
+    .ctf-scroll,
+    [data-sidebar-thread-id],
+    .ctf-row-surface,
+    .ctf-row-main,
+    .ctf-row-link,
+    .ctf-row-detail,
+    .ctf-title,
+    .ct-deck-head,
+    [data-sidebar-thread-tap]
+  ) {
+  touch-action: pan-y;
 }
 
 [data-sidebar="panel"][data-vaul-drawer-direction]
@@ -2247,41 +2280,35 @@ html[data-window-vibrancy]
   display: none;
 }
 
-[data-sidebar="panel"][data-vaul-drawer-direction]
-  [data-testid="app-nav-rail"] {
-  --omnyo-rail-surface: transparent;
-  box-shadow: inset -0.5px 0 0
-    color-mix(in oklab, var(--material-drawer-border) 55%, transparent);
-}
-
+/* The drawer has no right edge: its hairline dissolves before the panel ends. */
 [data-sidebar="panel"][data-vaul-drawer-direction]
   [data-testid="sidebar-bottom-rail"] {
-  background-color: transparent;
   border-top-color: transparent;
+  background: linear-gradient(
+      to right,
+      transparent,
+      var(--material-drawer-border) 12% 60%,
+      transparent
+    )
+    top / 100% 1px no-repeat border-box;
 }
 
 @media (max-width: 767px) and (pointer: coarse) {
-  [data-testid="sidebar-bottom-rail"] .ct-task-toggle {
+  [data-sidebar-header-actions] .ct-task-toggle,
+  [data-sidebar-header-actions] [data-sidebar="menu-button"] {
     width: 32px;
     height: 36px;
   }
 
-  [data-testid="sidebar-bottom-rail"] .ct-task-toggle [data-icon-root] {
+  [data-sidebar-header-actions] .ct-task-toggle [data-icon-root] {
     width: 20px;
     height: 20px;
   }
 
-  [data-testid="sidebar-bottom-rail"]
+  [data-sidebar-header-actions]
     .ct-task-toggle:not([aria-checked="true"])
     [data-icon-root] {
     opacity: 0.8;
-  }
-
-  [data-testid="sidebar-bottom-rail"]
-    [data-mobile-rail-actions]
-    [data-sidebar="menu-button"] {
-    width: 32px;
-    height: 36px;
   }
 }
 
@@ -2290,11 +2317,11 @@ html[data-window-vibrancy]
    WebKit ever drops backdrop-filter during GPU-composited drags or settles. */
 [data-sidebar-mobile-backdrop] {
   contain: strict;
-  background-color: color-mix(in oklab, var(--sidebar) 14%, transparent);
+  background-color: color-mix(in oklab, var(--sidebar) 18%, transparent);
 }
 
 .dark [data-sidebar-mobile-backdrop] {
-  background-color: hsl(0 0% 0% / 0.16);
+  background-color: hsl(0 0% 0% / 0.22);
 }
 
 /* Drags and the trigger drive this layer's opacity (marked by
@@ -2305,34 +2332,30 @@ html[data-window-vibrancy]
   [data-state="open"],
   [data-vaul-animate="false"]
 ) {
-  -webkit-backdrop-filter: blur(18px) saturate(160%);
-  backdrop-filter: blur(18px) saturate(160%);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
 }
 
-/* Sweeping feathered tint veil: 8vw left bleed absorbs spring overshoot,
-   100vw solid region covers the entire viewport uniformly when open (no gray
-   slab, no seam, no hard edge), and a 52vw feathered right tail dissolves
-   smoothly to transparent while swiping or animating. Uses a pure linear
-   gradient with no mask-image or backdrop-filter so it stays 100% GPU-bound. */
+/* Sweeping feathered tint veil: 100vw body covers the entire viewport
+   uniformly when open (no seam, no hard edge), and a 42vw feathered right tail
+   dissolves smoothly to transparent while swiping or animating. Uses a pure
+   linear gradient with no mask-image or backdrop-filter so it stays 100%
+   GPU-bound. */
 [data-sidebar-mobile-veil] {
   contain: strict;
-  --omnyo-drawer-backdrop-left-bleed: 8vw;
-  --omnyo-drawer-backdrop-feather: 52vw;
-  left: calc(-1 * var(--omnyo-drawer-backdrop-left-bleed));
+  --omnyo-drawer-backdrop-feather: 42vw;
+  left: 0;
   right: auto;
-  width: calc(
-    100vw + var(--omnyo-drawer-backdrop-left-bleed) +
-      var(--omnyo-drawer-backdrop-feather)
-  );
+  width: calc(100vw + var(--omnyo-drawer-backdrop-feather));
   background-image: linear-gradient(
     to right,
     color-mix(in oklab, var(--sidebar) 86%, transparent) 0%,
-    color-mix(in oklab, var(--sidebar) 82%, transparent) 52%,
-    color-mix(in oklab, var(--sidebar) 68%, transparent) 67.5%,
-    color-mix(in oklab, var(--sidebar) 56%, transparent) 73%,
-    color-mix(in oklab, var(--sidebar) 38%, transparent) 79%,
-    color-mix(in oklab, var(--sidebar) 18%, transparent) 86%,
-    color-mix(in oklab, var(--sidebar) 5%, transparent) 93%,
+    color-mix(in oklab, var(--sidebar) 82%, transparent) 53%,
+    color-mix(in oklab, var(--sidebar) 68%, transparent) 70.4%,
+    color-mix(in oklab, var(--sidebar) 56%, transparent) 76%,
+    color-mix(in oklab, var(--sidebar) 38%, transparent) 82%,
+    color-mix(in oklab, var(--sidebar) 18%, transparent) 88%,
+    color-mix(in oklab, var(--sidebar) 5%, transparent) 94%,
     transparent 100%
   );
 }
@@ -2351,37 +2374,37 @@ html[data-window-vibrancy]
         color-mix(in oklab, var(--sidebar) 32%, black) 78%,
         transparent
       )
-      52%,
+      53%,
     color-mix(
         in oklab,
         color-mix(in oklab, var(--sidebar) 22%, black) 64%,
         transparent
       )
-      67.5%,
+      70.4%,
     color-mix(
         in oklab,
         color-mix(in oklab, var(--sidebar) 22%, black) 52%,
         transparent
       )
-      73%,
+      76%,
     color-mix(
         in oklab,
         color-mix(in oklab, var(--sidebar) 22%, black) 34%,
         transparent
       )
-      79%,
+      82%,
     color-mix(
         in oklab,
         color-mix(in oklab, var(--sidebar) 22%, black) 15%,
         transparent
       )
-      86%,
+      88%,
     color-mix(
         in oklab,
         color-mix(in oklab, var(--sidebar) 22%, black) 4%,
         transparent
       )
-      93%,
+      94%,
     transparent 100%
   );
 }
@@ -2389,7 +2412,7 @@ html[data-window-vibrancy]
 [data-sidebar-mobile-veil][data-state="closed"]:not(
     [data-vaul-animate="false"]
   ) {
-  translate: -152vw 0;
+  translate: -142vw 0;
 }
 
 @media (prefers-reduced-transparency: reduce) {

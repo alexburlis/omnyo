@@ -11,12 +11,15 @@ import {
   CONSENT_DEFAULT_PATH,
   CONSENT_MAX_AGE_SECONDS,
   DEV_ANALYTICS_HOST,
+  HOME_DOWNLOAD_PATH,
+  PREVIOUS_ANALYTICS_CONSENT_COOKIE,
   SITE_USAGE_PATH,
 } from "./config";
 
 export interface AnalyticsRouteOptions {
   fetch: typeof fetch;
   collectorOrigin: string | undefined;
+  downloadAlert?: (body: unknown) => Promise<number>;
 }
 
 const MAX_BODY_BYTES = 1024;
@@ -52,9 +55,15 @@ function allowedRequest(request: Request, url: URL): boolean {
 
   const cookies = request.headers.get("cookie") ?? "";
 
+  const cookie =
+    url.pathname === SITE_USAGE_PATH &&
+    readConsentValue(ANALYTICS_CONSENT_COOKIE, cookies) === undefined
+      ? PREVIOUS_ANALYTICS_CONSENT_COOKIE
+      : ANALYTICS_CONSENT_COOKIE;
+
   const choices = cookies
     .split(";")
-    .filter((part) => part.trim().startsWith(`${ANALYTICS_CONSENT_COOKIE}=`));
+    .filter((part) => part.trim().startsWith(`${cookie}=`));
 
   return (
     expectedOrigin !== null &&
@@ -62,7 +71,7 @@ function allowedRequest(request: Request, url: URL): boolean {
     !requestObjects(request.headers) &&
     choices.length === 1 &&
     parsePurposeConsent(
-      readConsentValue(ANALYTICS_CONSENT_COOKIE, cookies),
+      readConsentValue(cookie, cookies),
       CONSENT_MAX_AGE_SECONDS,
     ) === "accepted"
   );
@@ -131,7 +140,8 @@ export async function handleAnalyticsRoute(
   if (url.pathname === "/ox" || url.pathname.startsWith("/ox/"))
     return emptyResponse(410);
 
-  if (url.pathname !== SITE_USAGE_PATH) return null;
+  if (url.pathname !== SITE_USAGE_PATH && url.pathname !== HOME_DOWNLOAD_PATH)
+    return null;
 
   if (request.method !== "POST") return emptyResponse(405, { allow: "POST" });
 
@@ -146,9 +156,18 @@ export async function handleAnalyticsRoute(
   )
     return emptyResponse(415);
 
-  const parsed = siteUsageRequestSchema.safeParse(
-    await readBoundedBody(request),
-  );
+  const body = await readBoundedBody(request);
+
+  if (url.pathname === HOME_DOWNLOAD_PATH) {
+    if (request.signal.aborted) return emptyResponse(499);
+
+    if (url.hostname !== ANALYTICS_HOST || !options.downloadAlert)
+      return emptyResponse(503);
+
+    return emptyResponse(await options.downloadAlert(body));
+  }
+
+  const parsed = siteUsageRequestSchema.safeParse(body);
 
   if (!parsed.success) return emptyResponse(400);
 

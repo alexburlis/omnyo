@@ -1,103 +1,63 @@
-import { useCallback, useEffect, useLayoutEffect, useReducer, useRef } from "react";
-import type { FocusEvent, ReactNode } from "react";
-import { transitionHint } from "../lib/ui-machines.ts";
+import { useEffect, useRef, useState, type ReactElement } from "react";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@omnyo/shared-ui/tooltip";
 
-const OPEN_DELAY_MS = 350;
+const overlaySelector =
+  ':is([aria-modal="true"], [data-omnyo-portaled-overlay]:is([role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"])):not([data-state="closed"], [data-omnyo-retention-hidden], [hidden], [inert])';
 
-const EDGE = 8;
-
-const GAP = 6;
-
-export interface HintTrigger {
-  onPointerEnter: () => void;
-  onPointerLeave: () => void;
-  onPointerDown: () => void;
-  onFocus: (event: FocusEvent<HTMLElement>) => void;
-  onBlur: () => void;
+export function hasOverlayPeer(anchor: HTMLElement, ownPanel?: HTMLElement | null) {
+  return Array.from(anchor.ownerDocument.querySelectorAll(overlaySelector)).some(
+    (surface) =>
+      surface !== ownPanel &&
+      !surface.contains(anchor) &&
+      surface.closest("[data-omnyo-retention-hidden], [inert], [hidden]") === null,
+  );
 }
 
-export interface Hint<T extends HTMLElement> {
-  ref: (element: T | null) => void;
-  trigger: HintTrigger;
-  hint: ReactNode;
+export function observeOverlayPeer(check: () => void) {
+  const observer = new MutationObserver(check);
+  observer.observe(document.body, {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    attributeFilter: ["data-state", "data-omnyo-retention-hidden", "aria-modal", "hidden", "inert"],
+  });
+  check();
+
+  return () => observer.disconnect();
 }
 
-export function useHint<T extends HTMLElement>(text: string): Hint<T> {
-  const [state, dispatch] = useReducer(transitionHint, "closed");
-  const open = state === "open";
-  const anchor = useRef<T | null>(null);
-  const bubble = useRef<HTMLSpanElement>(null);
-
-  const hide = useCallback(() => dispatch({ type: "HIDE" }), []);
-
-  useEffect(() => {
-    if (state !== "pending") return;
-    const timer = setTimeout(() => dispatch({ type: "TIMER_FIRED" }), OPEN_DELAY_MS);
-
-    return () => clearTimeout(timer);
-  }, [state]);
+export function ChipHint({ text, children }: { text: string; children: ReactElement }) {
+  const [open, setOpen] = useState(false);
+  const anchor = useRef<HTMLElement>(null);
 
   useEffect(() => {
     if (!open) return;
 
-    const close = (event: KeyboardEvent) => {
-      if (event.key === "Escape") hide();
-    };
+    return observeOverlayPeer(() => {
+      if (!anchor.current || hasOverlayPeer(anchor.current)) setOpen(false);
+    });
+  }, [open]);
 
-    window.addEventListener("keydown", close, true);
-    window.addEventListener("scroll", hide, true);
-
-    return () => {
-      window.removeEventListener("keydown", close, true);
-      window.removeEventListener("scroll", hide, true);
-    };
-  }, [open, hide]);
-
-  useLayoutEffect(() => {
-    const element = bubble.current;
-    const target = anchor.current;
-
-    if (element === null || target === null || !open) return;
-
-    if (!element.matches(":popover-open")) element.showPopover();
-    const rect = target.getBoundingClientRect();
-    const width = element.offsetWidth;
-    const height = element.offsetHeight;
-    const above = rect.top - GAP - height;
-    const top = above >= EDGE ? above : rect.bottom + GAP;
-
-    const left = Math.min(
-      Math.max(EDGE, rect.left + rect.width / 2 - width / 2),
-      window.innerWidth - width - EDGE,
-    );
-
-    element.style.top = `${top}px`;
-    element.style.left = `${left}px`;
-    element.dataset.side = above >= EDGE ? "top" : "bottom";
-
-    return () => {
-      if (element.matches(":popover-open")) element.hidePopover();
-    };
-  }, [open, text]);
-
-  const ref = useCallback((element: T | null) => {
-    anchor.current = element;
-  }, []);
-
-  return {
-    ref,
-    trigger: {
-      onPointerEnter: () => dispatch({ type: "POINTER_ENTER" }),
-      onPointerLeave: hide,
-      onPointerDown: hide,
-      onFocus: (event) =>
-        dispatch({ type: "FOCUS", focusVisible: event.currentTarget.matches(":focus-visible") }),
-      onBlur: hide,
-    },
-    hint: open ? (
-      <span ref={bubble} popover="manual" className="ct-tip" aria-hidden>
-        {text}
-      </span>
-    ) : null,
-  };
+  return (
+    <TooltipProvider delayDuration={350} disableHoverableContent>
+      <Tooltip
+        open={open}
+        onOpenChange={(next) =>
+          setOpen(next && !!anchor.current && !hasOverlayPeer(anchor.current))
+        }
+      >
+        <TooltipTrigger
+          asChild
+          ref={(element) => {
+            anchor.current = element;
+          }}
+        >
+          {children}
+        </TooltipTrigger>
+        <TooltipContent className="ct-tip pointer-events-none" aria-hidden>
+          {text}
+        </TooltipContent>
+      </Tooltip>
+    </TooltipProvider>
+  );
 }

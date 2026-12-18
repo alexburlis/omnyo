@@ -262,6 +262,8 @@ const failureCodes = [
   "turn_failed",
   "turn_interrupted",
   "turn_interrupted_unknown",
+  "codex_approval_limit",
+  "provider_turn_idle",
   "host_daemon_restarted",
   "host_connection_lost",
   "host_shutdown",
@@ -390,6 +392,7 @@ interface GeneralErrorDiagnosticContext {
   outcome: (typeof outcomes)[number];
   retryable?: boolean;
   attempt?: number;
+  approvalDenialCount?: number;
   durationMs?: number;
   status?: number;
   transportCode?: (typeof transportCodes)[number];
@@ -667,6 +670,12 @@ export function readErrorDiagnosticContext(
   const operationId: unknown = Reflect.get(value, "operationId");
   const deadlineSite: unknown = Reflect.get(value, "deadlineSite");
   const failureCode = readAllowedFailureCode(Reflect.get(value, "failureCode"));
+
+  const approvalDenialCount: unknown = Reflect.get(
+    value,
+    "approvalDenialCount",
+  );
+
   const dependency = allowed(Reflect.get(value, "dependency"), dependencies);
 
   return assignDefined(context, {
@@ -676,6 +685,13 @@ export function readErrorDiagnosticContext(
         ? operationId
         : undefined,
     attempt: readBoundedField(value, "attempt", 1_000),
+    approvalDenialCount:
+      operation === "thread-interrupted" &&
+      failureCode === "codex_approval_limit" &&
+      Reflect.get(value, "providerId") === "codex" &&
+      Number.isInteger(approvalDenialCount)
+        ? boundedNumber(approvalDenialCount, 1_000, 1)
+        : undefined,
     durationMs: readBoundedField(value, "durationMs", 86_400_000),
     status: readBoundedField(value, "status", 599, 100),
     transportCode: readAllowedTransportCode(
@@ -1060,6 +1076,12 @@ export function scrubDiagnosticErrorEvent(
 
   if (diagnostic !== undefined) {
     result.contexts = { ...result.contexts, diagnostic: { ...diagnostic } };
+
+    if (
+      identity?.service === "coordinator" &&
+      diagnostic.operation === "thread-interrupted"
+    )
+      result.user = { ip_address: "0.0.0.0" };
 
     const extraFingerprint: string[] = [];
 

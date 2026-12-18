@@ -6,6 +6,10 @@ Read the installed declarations for exact current signatures.
 
 ## `@omnyo/plugin-sdk/provider-bridge`
 
+The Codex bridge uses `experimental_PROVIDER_TOOL_IMAGE_READY_METHOD` to
+report when a tool image is ready. The notification carries `threadId` and
+`readyAtMs` for timing diagnostics.
+
 Use `experimental_createMcpUrlElicitationCoordinator` to coordinate concurrent
 URL prompts. `McpUrlElicitationCoordinator` accepts
 `McpUrlElicitationDispatchArgs` with a scope key, server, URL and callbacks.
@@ -125,6 +129,8 @@ Context breakdowns are optional snapshots on `contextWindow` deltas:
 - `experimental_COMPACTION_PRESENTATION`
 - `experimental_LEGACY_BRIDGE_MCP_SERVER_V1` — the recorded V1 Claude bridge
   namespace, for reading old transcripts only
+- `experimental_PROVIDER_TOOL_IMAGE_READY_METHOD` — JSON-RPC notification method
+  sent when a tool-produced image is ready for a running thread
 - `experimental_REASONING_PRESENTATION`
 - `experimental_buildBridgeToolCallContent`
 - `experimental_clampPercent`

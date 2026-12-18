@@ -76,7 +76,6 @@ const hostCommandWakePolicy = {
   "host.macos_spotlight.apply": "never",
   "host.macos_spotlight.restore": "never",
   "host.macos_spotlight.open_settings": "never",
-  "host.native_transcript_v1": "never",
   "host.capabilities_v1": "never",
   "host.detect_provider_clis": "never",
   "host.agent_processes.terminate": "never",

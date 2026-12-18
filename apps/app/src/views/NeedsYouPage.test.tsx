@@ -12,6 +12,9 @@ import { useEffect, useMemo, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { InboxEntry, InboxSnapshot } from "@omnyo/domain";
 import type { ExperimentalNeedsYouItem } from "@omnyo/plugin-sdk";
+import { createDeferredPromise } from "@omnyo/test-helpers";
+import { INBOX_SNAPSHOT_QUERY_KEY } from "@/hooks/cache-owners/inbox-snapshot-cache-owner";
+import { createQueryClientTestHarness } from "@/test/queryClientTestHarness";
 import { useLocation } from "react-router-dom";
 import { NeedsYouHost } from "@/components/notifications/NeedsYouHost";
 import { SidebarProvider } from "@/components/ui/sidebar";
@@ -55,18 +58,14 @@ vi.mock("@/lib/split-drag", async (importOriginal) => ({
   beginSplitDrag: dragMocks.begin,
 }));
 
-const inbox = vi.hoisted(() => ({
-  snapshot: null as InboxSnapshot | null,
-  refresh: vi.fn(),
-}));
+const inbox: { snapshot: InboxSnapshot | null } = { snapshot: null };
 
-vi.mock("@/hooks/queries/use-inbox-snapshot", () => ({
-  useInboxSnapshot: () => ({
-    snapshot: inbox.snapshot,
-    refresh: inbox.refresh,
-    status: "ready",
-  }),
-}));
+function inboxClient() {
+  const { queryClient } = createQueryClientTestHarness();
+  queryClient.setQueryData(INBOX_SNAPSHOT_QUERY_KEY, inbox.snapshot);
+
+  return queryClient;
+}
 
 function entry(
   id: string,
@@ -115,7 +114,11 @@ function renderPage(path = "/needs-you") {
         <LocationProbe />
       </NeedsYouHost>
     </SidebarProvider>,
-    { router: { initialEntries: [path] }, tooltip: true },
+    {
+      queryClient: inboxClient(),
+      router: { initialEntries: [path] },
+      tooltip: true,
+    },
   );
 }
 
@@ -141,7 +144,12 @@ function renderPageInMain({
         <LocationProbe />
       </NeedsYouHost>
     </SidebarProvider>,
-    { store, router: { initialEntries: [path] }, tooltip: true },
+    {
+      store,
+      queryClient: inboxClient(),
+      router: { initialEntries: [path] },
+      tooltip: true,
+    },
   );
 
   return { store };
@@ -173,6 +181,10 @@ function twoPaneLayout(focusedPaneId = "pane-2"): SplitLayout {
 
 beforeEach(() => {
   dragMocks.begin.mockClear();
+  /** Hold the refresh so these assertions can only pass on a local prediction. */
+  vi.spyOn(sdk.experimental_inbox, "snapshot").mockReturnValue(
+    createDeferredPromise<InboxSnapshot>().promise,
+  );
   inbox.snapshot = {
     revision: "rev1",
     generatedAt: Date.now(),
@@ -673,6 +685,109 @@ describe("Needs you", () => {
     expect(team[0]?.open).toHaveBeenCalledOnce();
   });
 
+  it.each(["failed", "changed"])(
+    "removes a waiting row and its count immediately, then restores it on %s archive",
+    async (outcome) => {
+      const request =
+        createDeferredPromise<
+          Awaited<ReturnType<typeof sdk.experimental_inbox.act>>
+        >();
+
+      vi.spyOn(sdk.experimental_inbox, "act").mockReturnValue(request.promise);
+      const error = vi.spyOn(appToast, "error").mockReturnValue("failure");
+      renderPage();
+
+      const section = screen.getByRole("region", { name: "Agents waiting" });
+      fireEvent.click(within(section).getByRole("button", { name: "Archive" }));
+      expect(screen.queryByText("Approve the outline")).toBeNull();
+      expect(screen.getByRole("button", { name: "All, 1" })).toBeTruthy();
+      await act(async () => {
+        if (outcome === "failed") request.reject(new Error("offline"));
+        else request.resolve({ entry: null, moveId: null });
+      });
+      expect(error).toHaveBeenCalledOnce();
+      expect(screen.getByText("Approve the outline")).toBeTruthy();
+      expect(screen.getByRole("button", { name: "All, 2" })).toBeTruthy();
+    },
+  );
+
+  it("hides plugin items while archiving and restores just the failed item", async () => {
+    const dismiss = createDeferredPromise<() => void>();
+
+    const team = ["Engineering", "Support"].map(
+      (title) =>
+        ({
+          id: title,
+          space: "team",
+          kind: "mention",
+          title,
+          open: vi.fn(),
+          dismiss: () => dismiss.promise,
+        }) as const,
+    );
+
+    setPluginSlotRegistrations(
+      "team-chat",
+      makePluginRegistrationSet({
+        needsYouSources: [{ id: "mentions", useItems: () => team }],
+      }),
+    );
+    vi.spyOn(appToast, "error").mockReturnValue("failure");
+    renderPage();
+    const row = (await screen.findByText("Engineering")).closest("li");
+
+    if (!row) throw new Error("Missing mention row");
+    fireEvent.click(within(row).getByRole("button", { name: "Archive" }));
+    expect(screen.queryByText("Engineering")).toBeNull();
+    expect(screen.getByText("Support")).toBeTruthy();
+    await act(async () => dismiss.reject(new Error("offline")));
+    expect(screen.getByText("Engineering")).toBeTruthy();
+  });
+
+  it("restores plugin items during Undo without hiding a newer mention if Undo fails", async () => {
+    const undo = createDeferredPromise<void>();
+    const message = vi.spyOn(appToast, "message").mockReturnValue("archived");
+    const error = vi.spyOn(appToast, "error").mockReturnValue("failure");
+
+    const publish = (since: number) => {
+      const items: readonly ExperimentalNeedsYouItem[] = [
+        {
+          id: "engineering",
+          space: "team",
+          kind: "mention",
+          since,
+          title: `Mention ${since}`,
+          open: vi.fn(),
+          dismiss: async () => () => undo.promise,
+        },
+      ];
+
+      setPluginSlotRegistrations(
+        "team-chat",
+        makePluginRegistrationSet({
+          needsYouSources: [{ id: "mentions", useItems: () => items }],
+        }),
+      );
+    };
+
+    publish(1);
+    renderPage();
+    const row = (await screen.findByText("Mention 1")).closest("li");
+
+    if (!row) throw new Error("Missing mention row");
+    fireEvent.click(within(row).getByRole("button", { name: "Archive" }));
+    await waitFor(() => expect(message).toHaveBeenCalledOnce());
+    expect(screen.queryByText("Mention 1")).toBeNull();
+    act(() => message.mock.calls[0]?.[1]?.undo?.());
+    expect(screen.getByText("Mention 1")).toBeTruthy();
+    act(() => publish(2));
+    await screen.findByText("Mention 2");
+    await act(async () => undo.reject(new Error("offline")));
+    expect(error).toHaveBeenCalledOnce();
+    expect(screen.getByText("Mention 2")).toBeTruthy();
+    expect(screen.queryByText("Mention 1")).toBeNull();
+  });
+
   it("archives through the exact inbox action and restores it with Undo", async () => {
     const act = vi.spyOn(sdk.experimental_inbox, "act").mockResolvedValue({
       moveId: "move_1",
@@ -702,6 +817,7 @@ describe("Needs you", () => {
       },
     });
 
+    await waitFor(() => expect(message).toHaveBeenCalledOnce());
     message.mock.calls[0]?.[1]?.undo?.();
     await screen.findByText("Approve the outline");
     expect(undo).toHaveBeenCalledWith({ moveId: "move_1" });
@@ -715,7 +831,6 @@ describe("Needs you", () => {
       createdAt: Date.now(),
       actions: [],
       persistent: false,
-      badge: false,
       toastId: null,
     });
 
@@ -744,7 +859,6 @@ describe("Needs you", () => {
       createdAt: Date.now(),
       actions: [],
       persistent: false,
-      badge: false,
       toastId: null,
     });
     renderPage();

@@ -144,6 +144,10 @@ data and action hooks. Hooks whose contract requires a particular surface,
 including `useComposer`, remain limited to that surface.
 The plugin owns the overlay's chrome, positioning, visibility, focus, and
 responsive behavior; a crashing overlay is hidden without affecting siblings.
+Keep controls inside the slot's layout budget. Open hints, menus, error
+actions and other floating content through shared portalled components.
+Preserve plugin scope, keep the active child above its owner and bound the
+content to available space. See [Windows, popovers and clipping](https://github.com/alexburlis/omnyo/blob/main/DESIGN.md#windows-popovers-and-clipping).
 Use a content script for app-wide DOM behavior that does not need React context.
 
 See the

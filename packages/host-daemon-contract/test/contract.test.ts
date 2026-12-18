@@ -490,7 +490,6 @@ const ONLINE_RPC_RESPONSE_RESULT_FIXTURES: OnlineRpcResponseResultFixtures = {
   "host.macos_spotlight.open_settings": {
     opened: true,
   },
-  "host.native_transcript_v1": { status: "unavailable" },
   "host.capabilities_v1": {
     providers: [],
     acp: [],
@@ -1350,6 +1349,8 @@ const INTENTIONAL_OPTIONAL_HOST_DAEMON_FIELDS: Record<string, string> = {
     "host.read_file omits ifNoneMatch for unconditional reads; when present the daemon may omit unchanged file content.",
   "hostDaemonOnlineRpcCommandSchema.ifNoneMatchRevision":
     "host.read_image_thumbnail omits ifNoneMatchRevision when no cached revision is known; when present the daemon may return not_modified without reading or encoding.",
+  "hostDaemonOnlineRpcCommandSchema.lineRange":
+    "host.read_file returns the full file by default. A range selects inclusive UTF-8 lines and preserves the full digest.",
   "hostDaemonOnlineRpcCommandSchema.mode":
     "host.write_file may omit mode to preserve existing permissions; when present it only controls newly created files.",
   "hostDaemonOnlineRpcCommandSchema.mergeBaseBranch":
@@ -1744,7 +1745,7 @@ describe("host-daemon command schemas", () => {
   });
 
   it("uses the current host-daemon protocol version", () => {
-    expect(HOST_DAEMON_PROTOCOL_VERSION).toBe(273);
+    expect(HOST_DAEMON_PROTOCOL_VERSION).toBe(274);
     expect(HOST_ARTIFACT_MAX_BYTES).toBe(256 * 1024 * 1024);
   });
 

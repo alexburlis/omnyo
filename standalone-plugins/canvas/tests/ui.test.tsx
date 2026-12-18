@@ -345,6 +345,181 @@ function renderPanel(
 }
 
 describe("side panel", () => {
+  it("waits for the chat board and its first layout before focusing a transcript jump", async () => {
+    const complete = vi.fn();
+
+    const view = renderSlot(
+      { component: CanvasPanel },
+      {
+        threadId: "thr_jump",
+        params: null,
+        experimental_navigation: { fragment: "#canvas-node-fix", complete },
+      },
+      { pluginId: "canvas", rpc: rpc(() => on) },
+    );
+
+    await view.findByText("Thread list under 1 s");
+    const surface = view.container.querySelector<HTMLElement>(".cnv-board");
+
+    if (!surface) throw new Error("Missing board");
+
+    expect(complete).not.toHaveBeenCalled();
+    Object.defineProperties(surface, { clientWidth: { value: 800 }, clientHeight: { value: 600 } });
+    act(() => StubResizeObserver.observed.get(surface)?.resize(surface, 600));
+    await waitFor(() => expect(complete).toHaveBeenCalledOnce());
+    expect(
+      view.container.querySelector('[data-node-id="fix"]')?.getAttribute("data-selected"),
+    ).toBe("true");
+    expect(document.activeElement).toBe(view.container.querySelector(".cnv-body"));
+    expect(view.experimental_actionHistory.undoLabels).toHaveLength(1);
+    await act(async () => {
+      await view.experimental_actionHistory.undo();
+    });
+    expect(
+      view.container.querySelector('[data-node-id="fix"]')?.getAttribute("data-selected"),
+    ).toBe("false");
+  });
+
+  it("does not turn on a disabled board or fetch its nodes for a transcript link", async () => {
+    const complete = vi.fn();
+
+    const view = renderSlot(
+      { component: CanvasPanel },
+      {
+        threadId: "thr_jump_off",
+        params: null,
+        experimental_navigation: { fragment: "#canvas-node-fix", complete },
+      },
+      { pluginId: "canvas", rpc: rpc(() => off) },
+    );
+
+    await waitFor(() => expect(complete).toHaveBeenCalledOnce());
+    expect(view.rpcCalls.map((call) => call.method)).not.toContain("board.get");
+    expect(view.container.querySelector(".cnv-board")).toBeNull();
+  });
+
+  it("references just the last clicked item, then clears its highlight on send", async () => {
+    const threadId = "thr_one_shot";
+    const submitted: Array<readonly ComposerMention[]> = [];
+
+    function ChatAndBoard() {
+      const composer = useComposer();
+
+      return (
+        <>
+          <button
+            type="button"
+            onClick={() => {
+              submitted.push(composer.draft.mentions);
+              void composer.submit({ experimental_data: null });
+            }}
+          >
+            Send
+          </button>
+          <CanvasPanel threadId={threadId} params={null} />
+        </>
+      );
+    }
+
+    const view = renderSlot(
+      { component: ChatAndBoard },
+      {},
+      { pluginId: "canvas", composer: threadComposer(threadId, "Look here"), rpc: rpc(() => on) },
+    );
+
+    const goal = await screen.findByRole("article", { name: /Thread list under/u });
+    const tests = screen.getByRole("article", { name: /Server tests/u });
+    const send = screen.getByRole("button", { name: "Send" });
+
+    fireEvent.pointerDown(goal, { button: 0 });
+    fireEvent.focus(goal);
+    fireEvent.click(goal);
+    fireEvent.click(goal);
+    expect(view.composer.draft.mentions).toHaveLength(1);
+    expect(view.composer.draft.mentions[0]).toMatchObject({ id: "thr_one_shot.goal" });
+    expect(goal.dataset.selected).toBe("true");
+    expect(view.composer.focusCount).toBe(0);
+    fireEvent.click(within(tests).getByText("Server tests"));
+    expect(goal.dataset.selected).toBe("false");
+    expect(tests.dataset.selected).toBe("true");
+    expect(view.composer.text).toBe("@Server tests Look here");
+    await view.setComposerText(view.composer.text + " please");
+    expect(tests.dataset.selected).toBe("true");
+
+    fireEvent.click(send);
+    await waitFor(() => expect(tests.dataset.selected).toBe("false"));
+    expect(submitted[0]).toEqual([
+      expect.objectContaining({
+        kind: "plugin",
+        pluginId: "canvas",
+        id: "thr_one_shot.tests",
+        provider: "selection",
+        label: "Server tests",
+      }),
+    ]);
+    await view.setComposerText("Another message");
+    fireEvent.click(send);
+    await waitFor(() => expect(view.composer.submits).toHaveLength(2));
+    expect(submitted[1]).toEqual([]);
+
+    fireEvent.click(tests);
+    expect(view.composer.text).toBe("@Server tests ");
+    expect(tests.dataset.selected).toBe("true");
+    await view.setComposerText("");
+    expect(tests.dataset.selected).toBe("false");
+    expect(view.composer.draft.mentions).toEqual([]);
+  });
+
+  it("keeps manual mentions, attachments and text when switching or dismissing a board reference", async () => {
+    const threadId = "thr_switch";
+    const text = "@Goal details";
+
+    const mention: ComposerMention = {
+      kind: "plugin",
+      pluginId: "canvas",
+      provider: "node",
+      id: "sec_board.goal",
+      label: "Goal",
+      from: 0,
+      to: 5,
+    };
+
+    const attachments = [{ type: "localFile" as const, path: "notes.txt", name: "notes.txt" }];
+    const board = boardFor("sec_board");
+    board.nodes[1] = node("tests", {
+      title: "Reports with many more words than fit in the chat composer",
+    });
+
+    const handlers: PluginRpcTestHandlers<CanvasRpcContract> = {
+      ...rpc(() => on),
+      "board.get": () => ({ board }),
+    };
+
+    const view = renderSlot(
+      { component: CanvasPanel },
+      { threadId, params: null },
+      {
+        pluginId: "canvas",
+        rpc: handlers,
+        composer: { ...threadComposer(threadId, text), mentions: [mention], attachments },
+      },
+    );
+
+    const card = await screen.findByRole("article", { name: /Reports with/u });
+    fireEvent.focus(card);
+    expect(view.composer.text).toBe(text);
+    fireEvent.click(card);
+    const [automatic, manual] = view.composer.draft.mentions;
+    expect(automatic).toMatchObject({ id: "sec_board.tests", from: 0 });
+    expect(automatic?.label).toMatch(/^Reports with.*…$/u);
+    expect(automatic?.label.length).toBeLessThanOrEqual(24);
+    expect(view.composer.text.slice(manual?.from, manual?.to)).toBe("@Goal");
+    fireEvent.click(screen.getByRole("article", { name: /How should we fix it/u }));
+    expect(view.composer.draft.mentions).toHaveLength(2);
+    fireEvent.pointerDown(screen.getByRole("region", { name: /^Canvas board/u }), { button: 0 });
+    expect(view.composer.draft).toEqual({ text, mentions: [mention], attachments });
+  });
+
   it("shows the board, its changes and links for a Canvas chat", async () => {
     renderPanel("thr_board");
 
@@ -481,7 +656,7 @@ describe("side panel", () => {
     expect(screen.queryByRole("button", { name: /full screen/iu })).toBeNull();
   });
 
-  it("opens the zoomable board from a compact outline and returns to the outline", async () => {
+  it("dismisses Share before compact fullscreen and restores both openers", async () => {
     compact = true;
 
     renderPanel("thr_mobile_full");
@@ -494,12 +669,51 @@ describe("side panel", () => {
     expect(await within(dialog).findByRole("region", { name: /^Canvas board/u })).toBeTruthy();
     expect(within(dialog).getByRole("button", { name: "Zoom in" })).toBeTruthy();
     expect(within(dialog).getByRole("button", { name: "Zoom out" })).toBeTruthy();
-    fireEvent.click(within(dialog).getByRole("button", { name: "Exit full screen" }));
+    const item = within(dialog).getByRole("article", { name: "Note: Thread list under 1 s" });
+    act(() => item.focus());
+    const share = within(item).getByRole("button", { name: "Share item" });
+    act(() => share.focus());
+    fireEvent.click(share);
+    const child = await screen.findByRole("dialog", { name: "Share item" });
+    expect(child.hasAttribute("data-omnyo-portaled-overlay")).toBe(true);
+    fireEvent.keyDown(child, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Share item" })).toBeNull());
+    expect(screen.getByRole("dialog", { name: "Canvas" })).toBe(dialog);
+    expect(document.activeElement).toBe(share);
+    fireEvent.keyDown(share, { key: "Escape" });
 
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Canvas" })).toBeNull());
     expect(await screen.findByRole("region", { name: "Decide" })).toBeTruthy();
     expect(screen.queryByRole("region", { name: /^Canvas board/u })).toBeNull();
-    expect(screen.getByRole("button", { name: "Full screen" })).toBeTruthy();
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Full screen" })),
+    );
+  });
+
+  it("distinguishes a header click from a drag, cancellation or a decision control", async () => {
+    const view = renderPanel("thr_header_click");
+    const card = await screen.findByRole("article", { name: /Server tests/u });
+    const surface = screen.getByRole("region", { name: /^Canvas board/u });
+    const head = card.querySelector(".cnv-node-head");
+
+    if (!head) throw new Error("Missing header");
+    const pointer = { button: 0, pointerId: 1, clientX: 100, clientY: 100 };
+    fireEvent.pointerDown(head, pointer);
+    fireEvent.pointerMove(surface, { ...pointer, clientX: 200 });
+    fireEvent.pointerUp(surface, { ...pointer, clientX: 200 });
+    fireEvent.pointerDown(head, pointer);
+    fireEvent.pointerCancel(surface, pointer);
+    expect(view.composer.text).toBe("");
+    fireEvent.pointerDown(head, pointer);
+    fireEvent.pointerUp(surface, pointer);
+    expect(view.composer.text).toBe("@Server tests ");
+    const option = screen.getByRole("button", { name: /Batch query/u });
+    fireEvent.pointerDown(option, pointer);
+    fireEvent.focus(option);
+    fireEvent.click(option);
+    await waitFor(() => expect(view.composer.submits).toHaveLength(1));
+    expect(view.composer.text).toBe("@Server tests ");
+    expect(card.dataset.selected).toBe("true");
   });
 
   it("sends a decision through the thread composer and restores the draft", async () => {
@@ -1063,7 +1277,7 @@ describe("composer + menu", () => {
 });
 
 describe("visual frames", () => {
-  it("keeps a legacy visual titled and sandboxed without requiring an embedded heading", async () => {
+  it("keeps a legacy visual titled and sandboxed and references only clicks from its focused frame", async () => {
     const handlers: PluginRpcTestHandlers<CanvasRpcContract> = {
       ...rpc(() => on),
       "board.get": () => ({
@@ -1081,7 +1295,7 @@ describe("visual frames", () => {
       }),
     };
 
-    renderSlot(
+    const view = renderSlot(
       { component: CanvasPanel },
       { threadId: "legacy-visual", params: null },
       { pluginId: "canvas", composer: threadComposer("legacy-visual"), rpc: handlers },
@@ -1094,6 +1308,18 @@ describe("visual frames", () => {
     expect(article.getAttribute("data-kind")).toBe("html");
     expect(frame.getAttribute("sandbox")).toBe("allow-scripts");
     expect(frame.getAttribute("srcdoc")).toContain("<p>Retained content</p>");
+
+    if (!(frame instanceof HTMLIFrameElement)) throw new Error("Missing visual frame");
+    const source = frame.contentWindow;
+    const data = { canvasFrameClick: true };
+    fireEvent(window, new MessageEvent("message", { source, data }));
+    frame.focus();
+    fireEvent(window, new MessageEvent("message", { source: window, data }));
+    fireEvent(window, new MessageEvent("message", { source, data: { canvasFrameEngaged: true } }));
+    expect(view.composer.text).toBe("");
+    fireEvent(window, new MessageEvent("message", { source, data }));
+    expect(view.composer.text).toBe("@Legacy chart ");
+    expect(article.dataset.selected).toBe("true");
   });
 
   it("resizes only from its own valid content height, including growth above 900px and shrinkage", async () => {

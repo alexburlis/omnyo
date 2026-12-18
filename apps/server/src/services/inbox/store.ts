@@ -16,6 +16,7 @@ import {
   sql,
 } from "drizzle-orm";
 import {
+  queuedThreadMessages,
   threadFailures,
   threadMoves,
   threadOwnerInputs,
@@ -172,6 +173,8 @@ export interface NewWait {
   resumeText: string | null;
   marker: string;
   deadline: number | null;
+  requestedDeadline?: number | null;
+  requestedDeadlineDurationMs?: number | null;
   chainStartAt: number;
   nextCheckAt: number | null;
   checkIntervalMs: number | null;
@@ -202,6 +205,8 @@ export function insertWait(db: DbQueryConnection, wait: NewWait): WaitRow {
       resumeText: wait.resumeText,
       marker: wait.marker,
       deadline: wait.deadline,
+      requestedDeadline: wait.requestedDeadline ?? null,
+      requestedDeadlineDurationMs: wait.requestedDeadlineDurationMs ?? null,
       chainStartAt: wait.chainStartAt,
       nextCheckAt: wait.nextCheckAt,
       checkIntervalMs: wait.checkIntervalMs,
@@ -224,6 +229,24 @@ export function insertWait(db: DbQueryConnection, wait: NewWait): WaitRow {
     })
     .returning()
     .get();
+}
+
+export function deleteWakeRows(
+  db: DbQueryConnection,
+  waits: readonly WaitRow[],
+): boolean {
+  const ids = waits
+    .map((wait) => wait.dispatchQueuedMessageId)
+    .filter((id): id is string => id !== null);
+
+  if (ids.length === 0) return false;
+
+  return (
+    db
+      .delete(queuedThreadMessages)
+      .where(inArray(queuedThreadMessages.id, ids))
+      .run().changes > 0
+  );
 }
 
 export function getWait(db: DbQueryConnection, id: string): WaitRow | null {

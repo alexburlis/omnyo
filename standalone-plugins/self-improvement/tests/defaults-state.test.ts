@@ -63,7 +63,7 @@ test("DefaultsState transitions from idle to loading to loaded and resets to idl
   assert.deepEqual(state, { kind: "idle" });
 });
 
-test("DefaultsState reload failure enters failed without retaining stale loaded data", async () => {
+test("A failed defaults read leaves ready folders available for an explicit choice", async () => {
   let state: DefaultsState = initialDefaultsState(true);
   assert.deepEqual(state, { kind: "loading" });
 
@@ -89,9 +89,21 @@ test("DefaultsState reload failure enters failed without retaining stale loaded 
   );
 
   assert.deepEqual(state, {
-    kind: "failed",
-    error: "Could not load chat defaults. Try again.",
+    kind: "loaded",
+    config: null,
+    targets: sampleTargets,
+    warning: "Saved defaults unavailable.",
   });
+
+  await loadDefaults(
+    async () => configA,
+    async () => {
+      throw new Error("offline");
+    },
+    () => true,
+    dispatch,
+  );
+  assert.deepEqual(state, { kind: "failed", error: "Couldn’t load chat folders." });
 });
 
 test("DefaultsState ignores stale completions after deactivation cleanup", async () => {

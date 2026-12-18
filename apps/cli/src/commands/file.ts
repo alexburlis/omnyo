@@ -1,4 +1,6 @@
 import { Command } from "commander";
+import { parseFileLineRange } from "@omnyo/domain";
+import { OmnyoHttpError } from "@omnyo/sdk";
 import { action } from "../action.js";
 import { createCliOmnyoSdk } from "../client.js";
 import { confirmDestructiveAction, outputJson } from "./helpers.js";
@@ -7,6 +9,11 @@ interface FileTargetOptions {
   host?: string;
   json?: boolean;
   root?: string;
+}
+
+interface FileReadOptions extends FileTargetOptions {
+  lines?: string;
+  ifChanged?: string;
 }
 
 interface FileListOptions extends FileTargetOptions {
@@ -80,17 +87,81 @@ export function registerFileCommands(
   file
     .command("read <path>")
     .description("Read a file")
+    .option(
+      "--lines <start:end>",
+      "Print only this inclusive UTF-8 line range and report omissions",
+    )
+    .option(
+      "--if-changed <sha256>",
+      "Omit content if the authorized file still has this SHA-256",
+    )
     .option("--host <id>", "Machine ID")
     .option("--root <path>", "Confining root path")
     .option("--json", "Print machine-readable JSON output")
     .action(
-      action(async (path: string, opts: FileTargetOptions) => {
-        const result = await createCliOmnyoSdk(getUrl()).files.read({
-          path,
-          ...commonTarget(opts),
-        });
+      action(async (path: string, opts: FileReadOptions) => {
+        const lineRange =
+          opts.lines === undefined ? undefined : parseFileLineRange(opts.lines);
 
-        if (outputJson(opts, result)) return;
+        if (opts.lines !== undefined && lineRange === undefined) {
+          throw new Error(
+            "--lines requires a positive inclusive range such as 10:25",
+          );
+        }
+
+        if (
+          opts.ifChanged !== undefined &&
+          !/^[a-f0-9]{64}$/iu.test(opts.ifChanged)
+        )
+          throw new Error("--if-changed requires a SHA-256 digest");
+
+        const result = await createCliOmnyoSdk(getUrl())
+          .files.readContext({
+            path,
+            ...commonTarget(opts),
+            lineRange,
+            ifChanged: opts.ifChanged,
+          })
+          .catch((error: unknown) => {
+            if (
+              error instanceof OmnyoHttpError &&
+              error.code === "file_not_utf8"
+            ) {
+              throw new Error("--lines requires a UTF-8 file");
+            }
+
+            throw error;
+          });
+
+        if ("unchanged" in result) {
+          if (!outputJson(opts, result)) {
+            console.error("Unchanged (SHA-256 " + result.sha256 + ")");
+          }
+
+          return;
+        }
+
+        const { linePage, ...file } = result;
+
+        if (linePage !== undefined) {
+          if (!outputJson(opts, { ...file, ...linePage })) {
+            process.stdout.write(file.content);
+            console.error(
+              "Omitted " +
+                linePage.omittedBefore +
+                " earlier and " +
+                linePage.omittedAfter +
+                " later lines of " +
+                linePage.totalLines +
+                ". SHA-256 " +
+                result.sha256,
+            );
+          }
+
+          return;
+        }
+
+        if (outputJson(opts, file)) return;
 
         if (result.contentEncoding === "utf8")
           process.stdout.write(result.content);

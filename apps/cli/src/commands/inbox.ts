@@ -28,7 +28,8 @@ import {
 
 interface InboxFailureAcknowledgeOptions extends JsonOutputOptions {
   failure: string;
-  turn: string;
+  turn?: string;
+  beforeTurn?: boolean;
   reason: string;
 }
 
@@ -717,10 +718,11 @@ export function registerInboxCommands(
       "Acknowledge one obsolete failure without replaying work or declaring completion",
     )
     .requiredOption("--failure <id>", "Exact failure ID from inbox failures")
-    .requiredOption(
+    .option(
       "--turn <stored-turn-id>",
       "Exact stored turn ID from inbox failures",
     )
+    .option("--before-turn", "Workspace setup failed before any turn started")
     .requiredOption(
       "--reason <text>",
       "Audit reason why this failure is obsolete (1–1,000 characters)",
@@ -728,9 +730,21 @@ export function registerInboxCommands(
     .option("--json", JSON_HELP)
     .action(
       action(async (threadId: string, opts: InboxFailureAcknowledgeOptions) => {
+        if (opts.beforeTurn && opts.turn !== undefined)
+          throw new CliUsageError({
+            code: "conflicting_flags",
+            message: "Use either --turn or --before-turn.",
+            hint: "Check the failure with omnyo inbox failures.",
+          });
+
+        if (!opts.beforeTurn && !opts.turn?.trim())
+          missingFlag(
+            "--turn",
+            "Use --before-turn only for failures during initial workspace setup.",
+          );
+
         for (const [flag, value] of Object.entries({
           "--failure": opts.failure,
-          "--turn": opts.turn,
           "--reason": opts.reason,
         }))
           if (value.trim() === "")
@@ -741,7 +755,7 @@ export function registerInboxCommands(
         ).experimental_inbox.acknowledgeFailure({
           threadId: requireThreadId(threadId),
           failureId: opts.failure,
-          turnId: opts.turn,
+          turnId: opts.turn ?? null,
           reason: opts.reason,
         });
 

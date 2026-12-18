@@ -7,9 +7,15 @@
   "files": [
     {
       "path": "registry/components/ui/native-presentation-context.tsx",
-      "content": "export * from \"@omnyo/shared-ui/native-presentation-context\";\n",
+      "content": "/// <reference path=\"./native-presentation-context.runtime.d.ts\" />\nexport * from \"@omnyo/shared-ui/native-presentation-context\";\n",
       "type": "registry:ui",
       "target": "components/ui/native-presentation-context.tsx"
+    },
+    {
+      "path": "registry/components/ui/native-presentation-context.runtime.d.ts",
+      "content": "// Types of a module the Omnyo app gives plugins at runtime, generated from its source by packages/plugin-registry/scripts/build-registry.mjs.\ndeclare module \"@omnyo/shared-ui/native-presentation-context\" {\n    export type NativeHapticKind = \"selection\" | \"impact-light\" | \"impact-medium\" | \"impact-heavy\" | \"success\" | \"warning\" | \"error\";\n    export interface NativeConfirmPayload {\n        title: string;\n        message?: string;\n        actions: {\n            id: string;\n            label: string;\n            style: \"default\" | \"destructive\" | \"cancel\";\n        }[];\n    }\n    export interface NativePromptPayload {\n        title: string;\n        message?: string;\n        defaultValue: string;\n        actionLabel: string;\n    }\n    export interface NativePresentation {\n        haptic(kind: NativeHapticKind): void;\n        confirm?: (payload: NativeConfirmPayload) => Promise<{\n            actionId: string;\n        }>;\n        prompt?: (payload: NativePromptPayload) => Promise<{\n            value: string;\n        } | {\n            cancelled: true;\n        }>;\n    }\n    export const NativePresentationProvider: import(\"react\").Provider<NativePresentation>;\n    export function useNativePresentation(): NativePresentation;\n    export function useNativePresentationRequest<T>({ enabled, request, onResult, }: {\n        enabled: boolean;\n        request: () => Promise<T>;\n        onResult: (value: T) => void;\n    }): {\n        error: unknown;\n        retry: () => void;\n    };\n}\n",
+      "type": "registry:ui",
+      "target": "components/ui/native-presentation-context.runtime.d.ts"
     }
   ]
 }

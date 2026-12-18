@@ -45,7 +45,7 @@ function mount(jobs: PluginUpdateJob[]) {
   return { ...view, ...harness };
 }
 
-it("records an update first seen after completion once in the bell panel", () => {
+it("records an update first seen after completion once in notification history", () => {
   const completed: PluginUpdateJob = {
     ...base,
     state: "completed",
@@ -62,7 +62,6 @@ it("records an update first seen after completion once in the bell panel", () =>
     expect.objectContaining({
       title: "Plugin updated",
       description: "Notes — 1.1.0",
-      badge: true,
     }),
   ]);
   first.unmount();

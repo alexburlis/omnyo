@@ -99,7 +99,7 @@ export function MacosPermissionsCatcherBannerView({
   const [bannerElement, setBannerElement] = useState<HTMLElement | null>(null);
 
   usePublishTopBannerHeight(bannerElement);
-  const { host, permissions, issue } = alert;
+  const { host, permissions } = alert;
   const attribution = permissions.launchAgentAttribution;
 
   const {
@@ -107,7 +107,7 @@ export function MacosPermissionsCatcherBannerView({
     canRepairLaunchAgent,
     canOpenSettingsForPermission,
     dismissCaughtIssue,
-    dismissing,
+    isIssueDismissed,
     missingApp,
     openPrivacySettings,
     repairLaunchAgent,
@@ -123,6 +123,17 @@ export function MacosPermissionsCatcherBannerView({
     onRecheck,
     hostsApi,
   });
+
+  const issue = isIssueDismissed(alert.issue)
+    ? permissions.caughtIssues.find(
+        (candidate) =>
+          alert.issue.threadId !== null &&
+          candidate.threadId === alert.issue.threadId &&
+          !isIssueDismissed(candidate),
+      )
+    : alert.issue;
+
+  if (!issue) return null;
 
   const needsSetup =
     permissions.workerSetup &&
@@ -235,8 +246,7 @@ export function MacosPermissionsCatcherBannerView({
           type="button"
           size="xs"
           variant="ghost"
-          disabled={dismissing}
-          onClick={() => void dismissCaughtIssue(issue.permission)}
+          onClick={() => void dismissCaughtIssue(issue)}
         >
           Dismiss
         </Button>

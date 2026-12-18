@@ -1,6 +1,6 @@
 {
   "name": "omnyo-app",
-  "version": "1.0.368",
+  "version": "1.0.371",
   "private": true,
   "description": "Private Omnyo app launcher",
   "keywords": [
@@ -93,7 +93,7 @@
     "rimraf": "^6.1.0",
     "rollup": "^4.62.2",
     "rollup-plugin-dts": "^6.4.1",
-    "semver": "^7.7.0",
+    "semver": "^7.8.6",
     "typescript": "npm:@typescript/typescript6@^6.0.2",
     "typescript-7": "npm:typescript@^7.0.2",
     "vitest": "4.1.11"

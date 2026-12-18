@@ -1,9 +1,12 @@
-import { Activity, useState, type MouseEvent as ReactMouseEvent } from "react";
 import {
-  AppNavRail,
-  NavRailSettingsButton,
-} from "@/components/sidebar/AppNavRail";
+  Activity,
+  memo,
+  useState,
+  type MouseEvent as ReactMouseEvent,
+} from "react";
+import { AppNavRail } from "@/components/sidebar/AppNavRail";
 import { AppSidebar } from "@/components/sidebar/AppSidebar";
+import { SidebarHeaderActionsProvider } from "@/components/sidebar/SidebarHeaderActions";
 import { SidebarFooterStateProvider } from "@/components/sidebar/SidebarFooterState";
 import { SettingsSidebar } from "@/components/settings/SettingsSidebar";
 import { ResourceSidebar } from "@/components/tools/ResourceSidebar";
@@ -16,11 +19,7 @@ import { useSidebarScope } from "@/components/sidebar/sidebarScope";
 import { PluginSlotMount } from "@/components/plugin/PluginSlotMount";
 import type { PluginNavPanelSlot } from "@/lib/plugin-slots";
 import { ThreadActionSurfaceVisibility } from "@/lib/thread-actions/thread-action-registry";
-import {
-  useCloseMobileSidebar,
-  useIsMobileSidebarClosing,
-  useIsSidebarCompactViewport,
-} from "@/components/ui/sidebar.js";
+import { useCloseMobileSidebar } from "@/components/ui/sidebar.js";
 
 export type AppLayoutSidebarMode = "app" | "settings" | "plugins";
 
@@ -101,7 +100,11 @@ function PluginPageSidebarBody({
   );
 }
 
-export function AppLayoutSidebar({
+/**
+ * Caches recently visited plugin sidebars and keeps the navigation rail mounted
+ * while switching between app, settings, and plugin modes.
+ */
+export const AppLayoutSidebar = memo(function AppLayoutSidebar({
   mode,
   pluginSidebar = null,
   onResizeMouseDown,
@@ -109,43 +112,19 @@ export function AppLayoutSidebar({
   isResizing,
   settingsToggleRoutePath,
 }: AppLayoutSidebarProps) {
-  const isCompactViewport = useIsSidebarCompactViewport();
-  const isMobileSidebarClosing = useIsMobileSidebarClosing();
-  const holdCurrentMode = isCompactViewport && isMobileSidebarClosing;
   const sidebarScope = useSidebarScope();
 
   const scopeKey =
     sidebarScope.kind === "inbox" ? "inbox" : sidebarScope.projectId;
 
-  const [lastVisible, setLastVisible] = useState<{
-    mode: AppLayoutSidebarMode;
-    pluginSidebar: ActivePluginPageSidebar | null;
-  }>({ mode, pluginSidebar });
-
-  if (
-    !holdCurrentMode &&
-    (lastVisible.mode !== mode ||
-      lastVisible.pluginSidebar?.panel !== pluginSidebar?.panel ||
-      lastVisible.pluginSidebar?.subPath !== pluginSidebar?.subPath)
-  ) {
-    setLastVisible({ mode, pluginSidebar });
-  }
-
-  const renderedMode = holdCurrentMode ? lastVisible.mode : mode;
-
-  const renderedPluginSidebar = holdCurrentMode
-    ? lastVisible.pluginSidebar
-    : pluginSidebar;
-
   const showingPluginSidebar =
-    renderedMode === "app" &&
-    renderedPluginSidebar?.panel.experimental_sidebar !== undefined;
+    mode === "app" && pluginSidebar?.panel.experimental_sidebar !== undefined;
 
   const activeCacheKey =
-    renderedMode !== "app"
+    mode !== "app"
       ? null
-      : showingPluginSidebar && renderedPluginSidebar
-        ? `${scopeKey}:${pluginSidebarAppKey(renderedPluginSidebar.panel)}`
+      : showingPluginSidebar && pluginSidebar
+        ? `${scopeKey}:${pluginSidebarAppKey(pluginSidebar.panel)}`
         : `${scopeKey}:agents`;
 
   const [listCache, setListCache] = useState<ListCacheState>({
@@ -159,10 +138,9 @@ export function AppLayoutSidebar({
 
     const pluginChanged =
       showingPluginSidebar &&
-      renderedPluginSidebar !== null &&
-      (existingPlugin?.pluginSidebar.panel !== renderedPluginSidebar.panel ||
-        existingPlugin?.pluginSidebar.subPath !==
-          renderedPluginSidebar.subPath);
+      pluginSidebar !== null &&
+      (existingPlugin?.pluginSidebar.panel !== pluginSidebar.panel ||
+        existingPlugin?.pluginSidebar.subPath !== pluginSidebar.subPath);
 
     if (orderChanged || pluginChanged) {
       const nextOrder = touchListMemoryOrder(
@@ -178,10 +156,10 @@ export function AppLayoutSidebar({
         if (retained.has(key)) nextEntries[key] = entry;
       }
 
-      if (showingPluginSidebar && renderedPluginSidebar !== null) {
+      if (showingPluginSidebar && pluginSidebar !== null) {
         nextEntries[activeCacheKey] = {
           key: activeCacheKey,
-          pluginSidebar: renderedPluginSidebar,
+          pluginSidebar: pluginSidebar,
         };
       }
 
@@ -197,32 +175,24 @@ export function AppLayoutSidebar({
         onResizeMouseDown={onResizeMouseDown}
         onResetSidebarWidth={onResetSidebarWidth}
         isResizing={isResizing}
-        isBodyHidden={renderedMode !== "app" || showingPluginSidebar}
+        isBodyHidden={mode !== "app" || showingPluginSidebar}
         renderRail={(customize) => (
-          <AppNavRail
-            isAppMode={mode === "app"}
-            customize={customize}
-            isSettingsActive={mode === "settings"}
-            settingsToggleRoutePath={settingsToggleRoutePath}
-          />
+          <AppNavRail isAppMode={mode === "app"} customize={customize} />
         )}
-        railFooter={
-          <NavRailSettingsButton
-            isSettingsActive={mode === "settings"}
-            settingsToggleRoutePath={settingsToggleRoutePath}
-          />
-        }
+        isAppMode={mode === "app"}
+        isSettingsActive={mode === "settings"}
+        settingsToggleRoutePath={settingsToggleRoutePath}
         alternateBody={
-          renderedMode === "settings" ? (
+          mode === "settings" ? (
             <SettingsSidebar
               onResizeMouseDown={onResizeMouseDown}
               onResetSidebarWidth={onResetSidebarWidth}
               isResizing={isResizing}
             />
-          ) : renderedMode === "plugins" ? (
+          ) : mode === "plugins" ? (
             <ResourceSidebar
-              key={renderedMode}
-              workspace={renderedMode}
+              key={mode}
+              workspace={mode}
               onResizeMouseDown={onResizeMouseDown}
               onResetSidebarWidth={onResetSidebarWidth}
               isResizing={isResizing}
@@ -262,7 +232,9 @@ export function AppLayoutSidebar({
                     data-cached-list-key={entry.key}
                     style={{ display: "none" }}
                   >
-                    {body}
+                    <SidebarHeaderActionsProvider value={null}>
+                      {body}
+                    </SidebarHeaderActionsProvider>
                   </div>
                 );
               })}
@@ -272,4 +244,4 @@ export function AppLayoutSidebar({
       />
     </SidebarFooterStateProvider>
   );
-}
+});

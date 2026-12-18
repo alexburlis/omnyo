@@ -71,7 +71,7 @@ function rowState(row: WorkloadRow): RowState {
       return { tone: "neutral", text: "Kept running", hint: null };
 
     case "stop":
-      return { tone: "warning", text: "Stopping now", hint: null };
+      return { tone: "active", text: "Stopping now", hint: null };
 
     case "waiting":
       if (disposition.reason === "busy")

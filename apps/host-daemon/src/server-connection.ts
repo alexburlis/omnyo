@@ -237,6 +237,17 @@ export class ServerConnection {
 
   private sendParsedMessage(parsed: HostDaemonDaemonWsMessage): boolean {
     const recoverableKey = recoverableMessageKey(parsed);
+
+    if (parsed.type === "terminal.exited" && recoverableKey !== null) {
+      const firstExit = this.pendingRecoverableMessages.get(recoverableKey);
+
+      parsed = firstExit ?? {
+        ...parsed,
+        exitedAt: parsed.exitedAt ?? Date.now(),
+      };
+      this.pendingRecoverableMessages.set(recoverableKey, parsed);
+    }
+
     const websocket = this.websocket;
 
     if (!websocket || websocket.readyState !== OPEN_READY_STATE) {
@@ -341,7 +352,10 @@ export class ServerConnection {
       return false;
     }
 
-    if (pending.recoverableKey !== null)
+    if (
+      pending.recoverableKey !== null &&
+      pending.message.type !== "terminal.exited"
+    )
       this.pendingRecoverableMessages.delete(pending.recoverableKey);
 
     return true;
@@ -692,10 +706,17 @@ export class ServerConnection {
     });
   }
 
-  private flushPendingRecoverableMessages(): void {
+  private flushPendingRecoverableMessages(onlyTerminalExits = false): void {
     for (const message of Array.from(
       this.pendingRecoverableMessages.values(),
     )) {
+      if (onlyTerminalExits && message.type !== "terminal.exited") continue;
+
+      const stream = sessionSendStreamKey(message);
+
+      if (stream !== null && this.pendingSocketPayloads.hasStream(stream))
+        continue;
+
       if (!this.sendMessage(message)) {
         return;
       }
@@ -813,6 +834,14 @@ export class ServerConnection {
         this.machineEnvironmentRevision = message.data.environment.revision;
         this.options.onMachineEnvironment?.(message.data.environment);
       }
+
+      return;
+    }
+
+    if (message.data.type === "terminal.exit-ack") {
+      this.pendingRecoverableMessages.delete(
+        `terminal.exited\u0000${message.data.terminalId}`,
+      );
 
       return;
     }
@@ -1047,6 +1076,7 @@ export class ServerConnection {
         }
 
         this.sendMessage({ type: "heartbeat" });
+        this.flushPendingRecoverableMessages(true);
       }, this.session.heartbeatIntervalMs),
       lastAcknowledgedAt: startedAt,
       lastTickAt: startedAt,

@@ -1,19 +1,11 @@
 // @vitest-environment jsdom
 
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-} from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { useEffect, useState, type ReactNode } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { MOTION_SPRING } from "@omnyo/shared-ui/motion";
 import { CompactViewportOverrideProvider } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import {
-  SIDEBAR_MOBILE_PANEL_SLIDE_PX,
   SidebarProvider,
   SidebarTrigger,
   useCloseMobileSidebar,
@@ -43,7 +35,7 @@ vi.mock("@/components/sidebar/AppSidebar", async () => {
       isBodyHidden,
       renderRail,
       alternateBody,
-      railFooter,
+      isSettingsActive,
     }: {
       isBodyHidden: boolean;
       renderRail: (customize: {
@@ -51,7 +43,7 @@ vi.mock("@/components/sidebar/AppSidebar", async () => {
         onOpenChange: (isOpen: boolean) => void;
       }) => ReactNode;
       alternateBody: ReactNode;
-      railFooter: ReactNode;
+      isSettingsActive: boolean;
     }) => {
       const footer = useSidebarFooterState();
 
@@ -66,7 +58,10 @@ vi.mock("@/components/sidebar/AppSidebar", async () => {
             App sidebar
           </div>
           {alternateBody}
-          {railFooter}
+          <button
+            data-testid="settings-footer"
+            data-settings-active={isSettingsActive}
+          />
         </Sidebar>
       );
     },
@@ -74,16 +69,6 @@ vi.mock("@/components/sidebar/AppSidebar", async () => {
 });
 
 vi.mock("@/components/sidebar/AppNavRail", () => ({
-  NavRailSettingsButton: ({
-    isSettingsActive,
-  }: {
-    isSettingsActive: boolean;
-  }) => (
-    <button
-      data-testid="settings-footer"
-      data-settings-active={isSettingsActive}
-    />
-  ),
   AppNavRail: ({ isAppMode }: { isAppMode: boolean }) => (
     <div data-testid="app-nav-rail" data-app-mode={isAppMode} />
   ),
@@ -142,14 +127,6 @@ vi.mock(
   },
 );
 
-const MOBILE_TOGGLE_SETTLE_MS = MOTION_SPRING.drawer.durationMs;
-
-function settleMobileToggle() {
-  act(() => {
-    vi.advanceTimersByTime(MOBILE_TOGGLE_SETTLE_MS);
-  });
-}
-
 function getMobilePanel(): HTMLElement {
   const panel = document.querySelector('[data-sidebar="panel"]');
 
@@ -158,10 +135,6 @@ function getMobilePanel(): HTMLElement {
   }
 
   return panel;
-}
-
-function getDrawerPanelTranslate(): string {
-  return getMobilePanel().style.translate;
 }
 
 function getAppSidebarBody(): HTMLElement {
@@ -214,7 +187,7 @@ function getRail(): HTMLElement {
 }
 
 describe("AppLayoutSidebar", () => {
-  it("holds the body of a closing compact drawer until it has settled, keeping one panel, the rail, and the app sidebar mounted", () => {
+  it("switches the compact drawer body immediately while retaining the rail and app sidebar", () => {
     vi.useFakeTimers();
     render(
       <CompactViewportOverrideProvider isCompactViewport>
@@ -225,7 +198,6 @@ describe("AppLayoutSidebar", () => {
     );
 
     fireEvent.click(screen.getByRole("button", { name: "Toggle Sidebar" }));
-    settleMobileToggle();
 
     const panel = getMobilePanel();
     const rail = getRail();
@@ -242,18 +214,6 @@ describe("AppLayoutSidebar", () => {
 
     expect(getMobilePanel()).toBe(panel);
     expect(rail.dataset.appMode).toBe("false");
-    expect(screen.getByTestId("settings-footer").dataset.settingsActive).toBe(
-      "true",
-    );
-    expect(getAppSidebarBody().hidden).toBe(false);
-    expect(screen.queryByTestId("settings-sidebar-body")).toBeNull();
-    expect(getDrawerPanelTranslate()).toBe(
-      `-${SIDEBAR_MOBILE_PANEL_SLIDE_PX}px`,
-    );
-
-    settleMobileToggle();
-
-    expect(getMobilePanel()).toBe(panel);
     expect(panel.dataset.state).toBe("closed");
     expect(getRail()).toBe(rail);
     expect(screen.getByTestId("settings-footer").dataset.settingsActive).toBe(
@@ -265,32 +225,22 @@ describe("AppLayoutSidebar", () => {
     );
 
     fireEvent.click(screen.getByRole("button", { name: "Toggle Sidebar" }));
-    settleMobileToggle();
     expect(getMobilePanel().dataset.state).toBe("open");
 
     fireEvent.click(
       screen.getByRole("button", { name: "Navigate to plugins" }),
     );
-    settleMobileToggle();
     expect(screen.queryByTestId("settings-sidebar-body")).toBeNull();
     expect(screen.getByTestId("plugins-sidebar-body")).toBeTruthy();
     expect(screen.queryByTestId("skills-sidebar-body")).toBeNull();
     expect(getAppSidebarBody().hidden).toBe(true);
 
     fireEvent.click(screen.getByRole("button", { name: "Toggle Sidebar" }));
-    settleMobileToggle();
     fireEvent.click(
       screen.getByRole("button", { name: "Navigate back to app" }),
     );
 
-    expect(screen.getByTestId("plugins-sidebar-body")).toBeTruthy();
-    expect(getAppSidebarBody().hidden).toBe(true);
-    expect(getDrawerPanelTranslate()).toBe(
-      `-${SIDEBAR_MOBILE_PANEL_SLIDE_PX}px`,
-    );
-
-    settleMobileToggle();
-
+    expect(panel.dataset.state).toBe("closed");
     expect(getMobilePanel()).toBe(panel);
     expect(getRail()).toBe(rail);
     expect(screen.queryByTestId("plugins-sidebar-body")).toBeNull();
@@ -309,7 +259,6 @@ describe("AppLayoutSidebar", () => {
     );
 
     fireEvent.click(screen.getByRole("button", { name: "Toggle Sidebar" }));
-    settleMobileToggle();
 
     const panel = getMobilePanel();
     const rail = getRail();

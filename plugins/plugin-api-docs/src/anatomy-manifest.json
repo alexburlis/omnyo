@@ -221,17 +221,19 @@
         },
         {
           "path": "apps/app/src/components/sidebar/AppSidebar.tsx",
-          "anchors": [
-            "<PluginSidebarFooterItems",
-            "<PluginSidebarFooterDisclosure"
-          ]
+          "anchors": ["<PluginSidebarFooterDisclosure"]
         },
         {
-          "path": "apps/app/src/components/sidebar/MobileBottomRail.tsx",
-          "anchors": [
-            "<PluginSidebarFooterCards placement=\"status\" />",
-            "<PluginFooterSidebarCards />"
-          ]
+          "path": "apps/app/src/components/sidebar/SidebarHeaderActions.tsx",
+          "anchors": ["<PluginSidebarFooterItems"]
+        },
+        {
+          "path": "apps/app/src/components/sidebar/AccountCard.tsx",
+          "anchors": ["<PluginSidebarFooterCards placement=\"status\" />"]
+        },
+        {
+          "path": "apps/app/src/components/sidebar/SidebarListHeader.tsx",
+          "anchors": ["<PluginFooterSidebarCards />"]
         }
       ]
     },

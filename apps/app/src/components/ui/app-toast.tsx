@@ -12,7 +12,6 @@ import { cn } from "@omnyo/shared-ui/lib/utils";
 import {
   dismissNotification,
   dismissPersistentNotification,
-  getNotifications,
   openNotificationCenter,
   recordNotification,
   type AppNotificationAction,
@@ -45,7 +44,6 @@ export interface AppToastOptions extends Pick<
   AppToastForwardedOptionKey
 > {
   action?: Action;
-  badge?: boolean;
   onCloseClick?: () => void;
   cancel?: Action;
   description?: ReactNode;
@@ -351,7 +349,6 @@ function showAppToast({
 }: ShowAppToastParams): string | number {
   const {
     action,
-    badge = tone !== "success",
     onCloseClick,
     cancel,
     className,
@@ -392,7 +389,6 @@ function showAppToast({
           title,
           description: description ?? null,
           actions,
-          badge,
           persistent,
           createdAt: Date.now(),
         });
@@ -460,23 +456,8 @@ function dismissAppToast(id?: number | string): void {
   withSonnerToast((sonnerToast) => sonnerToast.dismiss(id));
 }
 
-function dismissTransientToasts(): void {
-  withSonnerToast((sonnerToast) => {
-    const persistentIds = new Set(
-      getNotifications()
-        .filter((item) => item.persistent)
-        .map((item) => item.toastId),
-    );
-
-    for (const entry of sonnerToast.getToasts()) {
-      if (!persistentIds.has(entry.id)) sonnerToast.dismiss(entry.id);
-    }
-  });
-}
-
 export const appToast = {
   dismiss: dismissAppToast,
-  dismissTransient: dismissTransientToasts,
   error: showErrorToast,
   loading: showLoadingToast,
   message: showMessageToast,

@@ -14,6 +14,8 @@ import {
 import { defaultAppSettings, type AppSettings } from "@omnyo/domain";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { Provider } from "jotai";
+import { InterfaceDetailSetting } from "../settings/InterfaceDetailSetting";
 import { OnboardingGate } from "./OnboardingGate";
 
 const mocks = vi.hoisted(() => ({
@@ -105,6 +107,35 @@ describe("OnboardingGate", () => {
     expect(await screen.findByText("Setup guide at agent")).toBeTruthy();
     expect(screen.queryByRole("status")).toBeNull();
   });
+
+  it.each([
+    [null, null, "Minimalist"],
+    [null, "detailed", "Detailed"],
+    [COMPLETED_AT, null, "Detailed"],
+    [COMPLETED_AT, "minimalist", "Minimalist"],
+  ] as const)(
+    "initializes detail for completion %s and preference %s",
+    async (onboardingCompletedAt, saved, choice) => {
+      if (saved) localStorage.setItem("omnyo.interfaceDetail", saved);
+      configWith({ onboardingCompletedAt });
+      render(
+        <Provider>
+          <TooltipProvider>
+            <InterfaceDetailSetting />
+            <OnboardingGate>App shell</OnboardingGate>
+          </TooltipProvider>
+        </Provider>,
+      );
+      expect(
+        await screen.findByText(
+          onboardingCompletedAt ? "App shell" : "Setup guide at agent",
+        ),
+      ).toBeTruthy();
+      expect(
+        screen.getByRole<HTMLInputElement>("radio", { name: choice }).checked,
+      ).toBe(true);
+    },
+  );
 
   it("shows the setup guide instead of the app on a server that has never been set up", async () => {
     configWith({ onboardingCompletedAt: null });

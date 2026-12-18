@@ -250,6 +250,9 @@ interface DaemonSessionCloseWaiter {
 export const OUTSTANDING_HOST_RPC_GRACE_MS = 10 * 60_000;
 
 interface HostOnlineRpcWaiter {
+  onTransport?:
+    | ((span: "rpc.encode" | "rpc.encoded" | "rpc.sent" | "rpc.reply") => void)
+    | undefined;
   reject: (reason?: unknown) => void;
   removeAbortListener: () => void;
   resolve: (message: HostDaemonOnlineRpcResponseMessage) => void;
@@ -1320,6 +1323,7 @@ export class NotificationHub implements DbNotifier {
 
   requestHostOnlineRpc(args: {
     hostId: string;
+    onTransport?: HostOnlineRpcWaiter["onTransport"];
     expectedSessionId?: string;
     message: HostDaemonOnlineRpcRequestMessage;
     signal?: AbortSignal;
@@ -1350,6 +1354,7 @@ export class NotificationHub implements DbNotifier {
         };
 
         const waiter: HostOnlineRpcWaiter = {
+          onTransport: args.onTransport,
           reject,
           removeAbortListener: () =>
             args.signal?.removeEventListener("abort", onAbort),
@@ -1374,7 +1379,11 @@ export class NotificationHub implements DbNotifier {
         });
 
         try {
-          session.socket.send(JSON.stringify(args.message));
+          args.onTransport?.("rpc.encode");
+          const payload = JSON.stringify(args.message);
+          args.onTransport?.("rpc.encoded");
+          session.socket.send(payload);
+          args.onTransport?.("rpc.sent");
         } catch (error) {
           this.deleteHostOnlineRpcWaiter(args.message.requestId, waiter);
           this.outstandingHostRpcs.delete(args.message.requestId);
@@ -1416,6 +1425,7 @@ export class NotificationHub implements DbNotifier {
     else if (waiter === undefined) return { handled: false, reason: "stale" };
 
     if (waiter !== undefined) {
+      waiter.onTransport?.("rpc.reply");
       this.deleteHostOnlineRpcWaiter(args.message.requestId, waiter);
 
       if (args.deliverAfter === undefined) {

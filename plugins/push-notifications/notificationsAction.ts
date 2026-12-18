@@ -29,6 +29,7 @@ import {
 
 export interface ThreadNotificationsData {
   levels: ReadonlyMap<string, ThreadNotificationInputs>;
+  saving: ReadonlyMap<string, OwnNotificationLevel>;
   defaults: NotificationDefaults | null;
   setLevel(threadId: string, level: OwnNotificationLevel): Promise<void>;
 }
@@ -104,6 +105,12 @@ function useThreadNotificationsData({
   const [levels, setLevels] = useState<
     ReadonlyMap<string, ThreadNotificationInputs>
   >(() => new Map());
+
+  const [saving, setSaving] = useState<
+    ReadonlyMap<string, OwnNotificationLevel>
+  >(() => new Map());
+
+  const active = useRef(saving);
 
   const fetchLevels = useCallback(
     (ids: readonly string[]) => {
@@ -183,13 +190,26 @@ function useThreadNotificationsData({
 
   const setLevel = useCallback(
     async (threadId: string, level: OwnNotificationLevel) => {
-      const stored = await rpc.call("threadNotifications.set", {
-        threadId,
-        level,
-      });
+      if (active.current.has(threadId)) return;
+      const version = changes.current.get(threadId);
+      active.current = new Map(active.current).set(threadId, level);
+      setSaving(active.current);
 
-      bump(changes.current, [threadId]);
-      setLevels((current) => withLevels(current, [[threadId, stored]]));
+      try {
+        const stored = await rpc.call("threadNotifications.set", {
+          threadId,
+          level,
+        });
+
+        if (changes.current.get(threadId) !== version) return;
+        bump(changes.current, [threadId]);
+        setLevels((current) => withLevels(current, [[threadId, stored]]));
+      } finally {
+        const next = new Map(active.current);
+        next.delete(threadId);
+        active.current = next;
+        setSaving(next);
+      }
     },
     [rpc],
   );
@@ -202,8 +222,8 @@ function useThreadNotificationsData({
   );
 
   return useMemo(
-    () => ({ levels, defaults, setLevel }),
-    [defaults, levels, setLevel],
+    () => ({ levels, saving, defaults, setLevel }),
+    [defaults, levels, saving, setLevel],
   );
 }
 
@@ -230,7 +250,12 @@ export const notificationsThreadAction: PluginThreadActionRegistration<ThreadNot
     useData: useThreadNotificationsData,
     item: ({ thread, data }) => {
       if (thread.archivedAt !== null) return null;
-      const stored = data.levels.get(thread.id) ?? UNSET_THREAD_NOTIFICATIONS;
+
+      const confirmed =
+        data.levels.get(thread.id) ?? UNSET_THREAD_NOTIFICATIONS;
+
+      const own = data.saving.get(thread.id);
+      const stored = own === undefined ? confirmed : { ...confirmed, own };
 
       const resolved =
         data.defaults === null
@@ -252,6 +277,7 @@ export const notificationsThreadAction: PluginThreadActionRegistration<ThreadNot
 
       return {
         label: "Notifications",
+        disabled: own !== undefined,
         ...(resolved === null
           ? {}
           : { detail: NOTIFICATION_LEVEL_LABELS[resolved.row.effective] }),

@@ -189,6 +189,31 @@ describe("application menu", () => {
     expect(dispatchCommand).toHaveBeenCalledWith("pane.tab.close");
   });
 
+  it.each(["Minimalist", "Detailed"])(
+    "shows the target %s UI in View and dispatches its command",
+    (target) => {
+      const dispatchCommand = vi.fn();
+      const title = `Switch to ${target} UI`;
+
+      const menu = buildApplicationMenuTemplate(
+        menuArgs(vi.fn(), {
+          dispatchCommand,
+          menuState: {
+            commands: { "interfaceDetail.toggle": { title, enabled: true } },
+          },
+        }),
+      );
+
+      const items = menu.find((item) => item.label === "View")
+        ?.submenu as MenuItemConstructorOptions[];
+
+      const toggle = items.find((item) => item.label === title);
+      expect(toggle?.enabled).toBe(true);
+      toggle?.click?.({} as never, undefined, {} as never);
+      expect(dispatchCommand).toHaveBeenCalledWith("interfaceDetail.toggle");
+    },
+  );
+
   it("routes zoom shortcuts to the focused page's clamped zoom", () => {
     const zoomFocusedPage = vi.fn();
 

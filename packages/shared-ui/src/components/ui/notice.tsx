@@ -1,22 +1,24 @@
 import type { ComponentPropsWithoutRef, ReactNode } from "react";
 import { cn } from "../../lib/utils";
 import { Icon, type IconName } from "./icon";
-import type { StatusTone } from "./status-row";
+import { StatusDot, type StatusTone } from "./status-dot";
 
 const NOTICE_FRAME_CLASS: Record<StatusTone, string> = {
   error: "border-destructive/25 bg-destructive/8",
-  warning: "border-warning/30 bg-warning/10",
+  warning: "border-status-needs-you/40 bg-surface-attention",
   success: "border-success/25 bg-success/8",
-  active: "border-success/25 bg-success/8",
+  result: "border-success/25 bg-success/8",
+  active: "border-timeline-accent/28 bg-timeline-accent/7",
   pending: "border-border bg-surface-raised-solid",
   neutral: "border-border bg-surface-raised-solid",
 };
 
 const NOTICE_ACCENT_CLASS: Record<StatusTone, string> = {
   error: "text-destructive-text",
-  warning: "text-warning-text",
+  warning: "text-status-needs-you-text",
   success: "text-success-foreground",
-  active: "text-success-foreground",
+  result: "text-success-foreground",
+  active: "text-status-running-text",
   pending: "text-muted-foreground",
   neutral: "text-muted-foreground",
 };
@@ -27,13 +29,14 @@ const NOTICE_TITLE_CLASS: Record<StatusTone, string> = {
   neutral: "text-foreground",
 };
 
-const NOTICE_DEFAULT_ICON: Record<StatusTone, IconName> = {
-  error: "AlertCircle",
-  warning: "AlertTriangle",
-  success: "CircleCheck",
-  active: "CircleCheck",
-  pending: "Info",
-  neutral: "Info",
+/** A notice speaks up about a success, so it draws the green check. */
+const NOTICE_MARK: Record<Exclude<StatusTone, "neutral">, StatusTone> = {
+  error: "error",
+  warning: "warning",
+  success: "result",
+  result: "result",
+  active: "active",
+  pending: "pending",
 };
 
 export type NoticeProps = Omit<
@@ -50,7 +53,33 @@ export type NoticeProps = Omit<
   footer?: ReactNode;
 };
 
-/** One-row status banner: tone icon, bold heading and message on one line, actions on the right. Actions float after the text, so they share its last line when it has room and drop to their own right-aligned row only when it does not. On touch, action buttons draw at 28 px with a 36 px hit area so they stay centered on the text line. `bare` drops the frame for a notice inside a surface that already has chrome. */
+function NoticeMark({
+  tone,
+  icon,
+}: {
+  tone: StatusTone;
+  icon: IconName | null | undefined;
+}) {
+  if (icon === null) return null;
+
+  if (icon === undefined && tone !== "neutral") {
+    return (
+      <span className="flex h-5 w-3.5 shrink-0 items-center justify-center">
+        <StatusDot tone={NOTICE_MARK[tone]} />
+      </span>
+    );
+  }
+
+  return (
+    <Icon
+      name={icon ?? "Info"}
+      className={cn("mt-[3px] size-3.5 shrink-0", NOTICE_ACCENT_CLASS[tone])}
+      aria-hidden="true"
+    />
+  );
+}
+
+/** One-row status banner: tone mark, bold heading and message on one line, actions on the right. Actions float after the text, so they share its last line when it has room and drop to their own right-aligned row only when it does not. On touch, action buttons draw at 28 px with a 36 px hit area so they stay centered on the text line. `bare` drops the frame for a notice inside a surface that already has chrome. */
 export function Notice({
   tone = "neutral",
   variant = "framed",
@@ -63,8 +92,6 @@ export function Notice({
   className,
   ...props
 }: NoticeProps) {
-  const iconName = icon === undefined ? NOTICE_DEFAULT_ICON[tone] : icon;
-
   return (
     <section
       data-notice-tone={tone}
@@ -77,16 +104,7 @@ export function Notice({
       )}
       {...props}
     >
-      {iconName === null ? null : (
-        <Icon
-          name={iconName}
-          className={cn(
-            "mt-[3px] size-3.5 shrink-0",
-            NOTICE_ACCENT_CLASS[tone],
-          )}
-          aria-hidden="true"
-        />
-      )}
+      <NoticeMark tone={tone} icon={icon} />
       <div
         className={cn(
           "flow-root min-w-0 flex-1",

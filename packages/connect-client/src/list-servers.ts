@@ -10,7 +10,7 @@ const accountServerSchema = z.object({
   role: z.enum(["owner", "admin", "member"]).optional(),
 });
 
-const accountServersResponseSchema = z.object({
+export const accountServersResponseSchema = z.object({
   servers: z.array(accountServerSchema),
 });
 

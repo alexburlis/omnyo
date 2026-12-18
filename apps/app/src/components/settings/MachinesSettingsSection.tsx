@@ -56,6 +56,7 @@ import { machineLifecycleAction } from "@/components/machines/MachineLifecycleAc
 import { MachineReconnectDialog } from "@/components/machines/MachineReconnectDialog";
 import { MachineRemoveDialog } from "@/components/machines/MachineRemoveDialog";
 import { MachineStatusDot } from "@/components/machines/MachineStatusDot";
+import { StatusDot } from "@omnyo/shared-ui/status-dot";
 import { MoveServerDialog } from "@/components/machines/MoveServerDialog";
 import {
   machineActions,
@@ -493,10 +494,7 @@ function MachineSecondaryLine({
           key="running"
           className="inline-flex items-center gap-1 text-foreground tabular-nums"
         >
-          <span
-            aria-hidden="true"
-            className="size-1.5 shrink-0 rounded-full bg-success"
-          />
+          <StatusDot tone="active" />
           {runningThreadCount} running
         </span>,
       );

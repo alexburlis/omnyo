@@ -5,7 +5,7 @@ import { ResourceContextMenu } from "@omnyo/shared-ui/resource-list";
 import { inboxPageSize, type InboxQuery, type Route } from "../../contract";
 import type { InboxClient } from "./client";
 import { ModelDefaultsBar, modelLabel, type ModelPickerComponent } from "./models";
-import { ProjectSetup } from "./project-setup";
+import { ProjectSetup, SentryEditorSurface } from "./project-setup";
 import { RouteEditor } from "./route-editor";
 import { IssueCard } from "./issue-card";
 import { Investigations } from "./investigations";
@@ -445,7 +445,7 @@ export function SentryView({
             if (!open) closeEditor();
           }}
         >
-          <Dialog.Content
+          <SentryEditorSurface
             className="sentry-dialog"
             aria-describedby={undefined}
             onInteractOutside={() => {
@@ -463,7 +463,7 @@ export function SentryView({
               onSave={client.saveRoute}
               onClose={closeEditor}
             />
-          </Dialog.Content>
+          </SentryEditorSurface>
         </Dialog.Root>
       )}
       <div className="sentry-workspace">

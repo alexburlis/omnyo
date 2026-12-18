@@ -517,7 +517,10 @@
         "scripts/build-registry.mjs",
         "registry.json",
         "flavors/**",
-        "$TURBO_ROOT$/packages/shared-ui/src/**"
+        "$TURBO_ROOT$/packages/shared-ui/src/**",
+        "$TURBO_ROOT$/packages/shared-ui/package.json",
+        "$TURBO_ROOT$/packages/shared-ui/tsconfig.json",
+        "$TURBO_ROOT$/packages/tsconfig/*.json"
       ],
       "outputs": ["r/**"]
     },
@@ -903,6 +906,7 @@
     },
     "@omnyo/integration-tests#test": {
       "dependsOn": [
+        "@omnyo/sdk#build",
         "//#ensure-native-modules",
         "@omnyo/agent-runtime#generate:test-bridges",
         "@omnyo/plugin-sdk#build",

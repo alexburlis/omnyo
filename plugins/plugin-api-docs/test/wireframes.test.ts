@@ -310,16 +310,18 @@ describe("guide fixture boundaries", () => {
     expect(markup.match(/data-guide-badge="app-overlay"/g)).toHaveLength(1);
   });
 
-  it("shows plugin panels as icon-only destinations in the navigation rail", () => {
+  it("shows plugin panels as icon-only destinations in the app strip", () => {
     const markup = renderWireframe(createElement(AppShellWireframe));
-    const railStart = markup.indexOf('data-guide-fixture="sidebar-rail"');
-    const railEnd = markup.indexOf('data-guide-fixture="sidebar-top-reserve"');
-    const rail = markup.slice(railStart, railEnd);
+    const stripStart = markup.indexOf('data-guide-fixture="app-strip"');
+    const stripEnd = markup.indexOf('data-guide-region="sidebar-entry"');
+    const strip = markup.slice(stripStart, stripEnd);
 
-    expect(railStart).toBeGreaterThan(-1);
-    expect(railEnd).toBeGreaterThan(railStart);
-    expect(rail).toContain('data-guide-region="nav-panel"');
-    expect(rail).toContain('class="sr-only">Your panel');
+    expect(stripStart).toBeGreaterThan(
+      markup.indexOf('data-guide-fixture="sidebar-top-reserve"'),
+    );
+    expect(stripEnd).toBeGreaterThan(stripStart);
+    expect(strip).toContain('data-guide-region="nav-panel"');
+    expect(strip).toContain('class="sr-only">Your panel');
     expect(markup).not.toContain("sidebar-navigation");
   });
 

@@ -5,6 +5,7 @@
   "ignorePatterns": [
     "node_modules/",
     "standalone-plugins/",
+    "docs/design-system/",
     "dist/",
     "build/",
     "coverage/",

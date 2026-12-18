@@ -9,6 +9,14 @@ const cliEntry = fileURLToPath(new URL("../index.ts", import.meta.url));
 
 const output = "record\n".repeat(100_000);
 
+const writeFailureSource = `
+  const code = process.env.OMNYO_TEST_WRITE_ERROR;
+  process.stdout._write = (_chunk, _encoding, callback) =>
+    callback(Object.assign(new Error(code), { code }));
+`;
+
+const writeFailurePreload = `data:text/javascript,${encodeURIComponent(writeFailureSource)}`;
+
 function shellQuote(value: string): string {
   return `'${value.replace(/'/gu, "'\\''")}'`;
 }
@@ -84,10 +92,12 @@ describe.skipIf(process.platform === "win32")(
           ])
             delete env[key];
 
+          if (writeError !== null) env.OMNYO_TEST_WRITE_ERROR = writeError;
+
           const injection =
             writeError === null
               ? ""
-              : ` --import ${shellQuote(`data:text/javascript,${encodeURIComponent(`process.stdout._write = (_chunk, _encoding, callback) => callback(Object.assign(new Error(${JSON.stringify(writeError)}), { code: ${JSON.stringify(writeError)} }));`)}`)}`;
+              : ` --import ${shellQuote(writeFailurePreload)}`;
 
           const pipeline = `${shellQuote(process.execPath)} --conditions=source --import tsx${injection} ${shellQuote(cliEntry)} ${command} list${channel === "stderr" ? " 2>&1" : ""} | ${earlyClose ? "head -n 1" : "wc -c"}`;
 

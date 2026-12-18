@@ -1,3 +1,4 @@
+import { useMinimalist } from "@/lib/interface-detail";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { ActiveThinking, ThreadTimelinePendingTodos } from "@omnyo/domain";
 import { summarizeLiveActivity } from "@/components/thread/timeline/live-activity";
@@ -198,6 +199,7 @@ function ComposerWorkingTab({
     measurementKey: label,
   });
 
+  const minimalist = useMinimalist();
   const expandable = expanded || overflowing || detail !== label;
 
   const toggle = () => setExpandedDetail(expanded ? null : detail);
@@ -241,7 +243,7 @@ function ComposerWorkingTab({
         >
           {expanded ? detail : label}
         </span>
-        {state.startedAt === null ? null : (
+        {state.startedAt === null || (minimalist && !expanded) ? null : (
           <span
             aria-hidden="true"
             data-composer-working-elapsed=""

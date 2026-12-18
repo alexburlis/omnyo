@@ -1,7 +1,6 @@
-import { and, eq, gt, inArray, isNotNull } from "drizzle-orm";
+import { and, eq, gt, isNotNull } from "drizzle-orm";
 import {
   advanceThreadUnarchiveRevision,
-  queuedThreadMessages,
   shelveThreadFamily,
   threadQuestions,
   threadOwnerInputs,
@@ -44,6 +43,7 @@ import {
 } from "./family.js";
 import {
   consumeResults,
+  deleteWakeRows,
   getLatestMove,
   getReceipts,
   getWait,
@@ -247,20 +247,6 @@ function closeWaitRows(
       { status: "closed", closedReason: reason, closedAt: now },
       now,
     );
-}
-
-function deleteWakeRows(
-  db: DbQueryConnection,
-  waits: readonly WaitRow[],
-): void {
-  const ids = waits
-    .map((wait) => wait.dispatchQueuedMessageId)
-    .filter((id): id is string => id !== null);
-
-  if (ids.length > 0)
-    db.delete(queuedThreadMessages)
-      .where(inArray(queuedThreadMessages.id, ids))
-      .run();
 }
 
 function archiveWriteSet(

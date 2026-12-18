@@ -3,8 +3,8 @@ import {
   type SiteUsageEvent,
 } from "@omnyo/domain/site-usage-client";
 
-import { SITE_USAGE_PATH } from "./config";
-import { analyticsAllowedNow } from "./consent";
+import { HOME_DOWNLOAD_PATH, SITE_USAGE_PATH } from "./config";
+import { analyticsAllowedNow, currentAnalyticsChoice } from "./consent";
 
 const requests = new Set<AbortController>();
 
@@ -22,6 +22,35 @@ export function sendSiteUsage(event: SiteUsageEvent): void {
   const parsed = parseSiteUsageEvent(event);
 
   if (!parsed) return;
+  postUsage(
+    SITE_USAGE_PATH,
+    { event: parsed },
+    parsed.name === "download_click",
+  );
+}
+
+export function recordDownload(
+  os: Extract<SiteUsageEvent, { name: "download_click" }>["os"],
+  href: string,
+): void {
+  sendSiteUsage({ name: "download_click", os });
+
+  if (
+    typeof window === "undefined" ||
+    window.location.pathname !== "/" ||
+    os === "ios" ||
+    !analyticsAllowedNow() ||
+    currentAnalyticsChoice() !== "accepted"
+  )
+    return;
+  postUsage(HOME_DOWNLOAD_PATH, { fileName: href.split("/").pop() });
+}
+
+function postUsage(
+  path: string,
+  body: object,
+  keepalive = path === HOME_DOWNLOAD_PATH,
+): void {
   const permission = generation;
   const controller = new AbortController();
   requests.add(controller);
@@ -33,15 +62,17 @@ export function sendSiteUsage(event: SiteUsageEvent): void {
   }
 
   void window
-    .fetch(SITE_USAGE_PATH, {
+    .fetch(path, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ event: parsed }),
+      body: JSON.stringify(body),
       credentials: "same-origin",
       mode: "same-origin",
-      referrerPolicy: "no-referrer",
+
+      referrer: "",
+      referrerPolicy: "origin",
       redirect: "error",
-      keepalive: false,
+      keepalive,
       signal: AbortSignal.any([controller.signal, AbortSignal.timeout(5000)]),
     })
     .catch(() => undefined)

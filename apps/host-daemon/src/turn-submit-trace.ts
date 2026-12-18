@@ -18,7 +18,7 @@ export function runWithTurnSubmitTrace<T>(
   command: HostDaemonRpcCommand,
   work: () => Promise<T>,
 ): Promise<T> {
-  if (command.type !== "turn.submit") {
+  if (command.type !== "turn.submit" && command.type !== "thread.start") {
     return work();
   }
 

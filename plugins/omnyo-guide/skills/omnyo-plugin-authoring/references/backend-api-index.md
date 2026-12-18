@@ -105,6 +105,8 @@ Read the installed declarations for exact current signatures.
   frontend API index
 - `ExperimentalThreadBootstrapData` — the shared conversation plugin-read
   result union; see the frontend API index for freshness semantics
+- `ExperimentalImageComposerDraft`
+- `ExperimentalImageComposerProps`
 - `ExperimentalVoiceInputTextareaProps`
 - `JsonValue`
 - `ReadonlyJsonValue` — deep-readonly JSON, e.g. `context.pluginMetadata` values

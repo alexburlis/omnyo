@@ -13,6 +13,8 @@ const fields = [
   "swapHeadroomBytes",
 ];
 
+export const NON_BUILD_QUEUE_MAX_BYTES = 256 * 1024 * 1024;
+
 async function readPolicy(file, keys) {
   let raw;
 
@@ -243,10 +245,15 @@ export async function reserveStorage(home, job, directory, storage) {
 
   const floor = Math.max(storage.minimumFreeBytes, config.minimumFreeBytes);
 
+  const defaultBudgetBytes =
+    storage.build === false
+      ? Math.min(config.buildExpectedBytes, NON_BUILD_QUEUE_MAX_BYTES)
+      : config.buildExpectedBytes;
+
   const claims = [
     {
       directory: realpathSync(directory),
-      bytes: storage.budgetBytes ?? config.buildExpectedBytes,
+      bytes: storage.budgetBytes ?? defaultBudgetBytes,
       floor,
     },
   ];
@@ -258,17 +265,38 @@ export async function reserveStorage(home, job, directory, storage) {
       floor,
     });
 
-  if (config.swapHeadroomBytes)
-    claims.push({
-      directory: realpathSync(home),
-      bytes: config.swapHeadroomBytes,
-      floor,
-    });
+  const resolvedHome = realpathSync(home);
+
+  const capacityRequests =
+    config.swapHeadroomBytes > 0
+      ? [
+          ...claims,
+          {
+            directory: resolvedHome,
+            bytes: 0,
+            floor: floor + config.swapHeadroomBytes,
+          },
+        ]
+      : claims;
 
   const token = randomUUID();
 
   const previous = await transaction(home, (db) => {
     recoverExited(db);
+
+    if (config.swapHeadroomBytes > 0) {
+      db.prepare(
+        `DELETE FROM claims
+         WHERE directory = ?
+           AND bytes = ?
+           AND EXISTS (
+             SELECT 1 FROM claims AS other
+             WHERE other.job = claims.job
+               AND other.token = claims.token
+               AND other.directory <> claims.directory
+           )`,
+      ).run(resolvedHome, config.swapHeadroomBytes);
+    }
 
     if (storage.transient)
       db.prepare("INSERT OR IGNORE INTO runners(job,pid) VALUES (?,?)").run(
@@ -277,7 +305,7 @@ export async function reserveStorage(home, job, directory, storage) {
       );
     const prior = db.prepare("SELECT * FROM claims WHERE job=?").all(job);
     const active = db.prepare("SELECT * FROM claims WHERE job<>?").all(job);
-    checkCapacity(active, claims, measure);
+    checkCapacity(active, capacityRequests, measure);
     db.prepare("DELETE FROM claims WHERE job=?").run(job);
     const add = db.prepare("INSERT INTO claims VALUES(?,?,?,?,?)");
 
@@ -304,9 +332,10 @@ export async function reserveStorage(home, job, directory, storage) {
     });
 }
 
-export function reserveBuild(cwd, vmInstall, job) {
+export function reserveBuild(cwd, vmInstall, job, options = {}) {
   return reserveStorage(homedir(), job, cwd, {
     role: vmInstall ? "vm-install" : "build",
+    build: vmInstall ? true : options.build !== false,
     minimumFreeBytes: 0,
     transient: true,
   });
@@ -317,8 +346,9 @@ export async function withBuildReservation(
   vmInstall,
   run,
   job = randomUUID(),
+  options = {},
 ) {
-  const release = await reserveBuild(cwd, vmInstall, job);
+  const release = await reserveBuild(cwd, vmInstall, job, options);
 
   try {
     const trackChild = release

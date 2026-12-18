@@ -109,7 +109,6 @@ export interface ChatNode {
   own: ChatState;
   state: ChatState;
   attentionAt: number;
-  newChildren: number;
   descendants: number;
 }
 
@@ -344,7 +343,6 @@ export function buildTree(threads: readonly GroupThread[]): ChatTree {
       own,
       state: own,
       attentionAt: thread.latestAttentionAt,
-      newChildren: 0,
       descendants: 0,
     });
   }
@@ -393,8 +391,6 @@ export function buildTree(threads: readonly GroupThread[]): ChatTree {
     for (const child of node.children) {
       settle(child);
       node.descendants += 1 + child.descendants;
-
-      if (child.thread.isUnread || child.newChildren > 0) node.newChildren += 1;
     }
 
     node.family = [
@@ -443,17 +439,7 @@ export interface RootEntry {
   node: ChatNode;
 }
 
-export type ProjectSectionKey =
-  | "pinned"
-  | "need"
-  | "failed"
-  | "blk"
-  | "run"
-  | "que"
-  | "read"
-  | "ext"
-  | "done"
-  | "shelf";
+export type ProjectSectionKey = "need" | "run" | "pinned" | "open" | "shelf";
 
 interface SectionDefinition {
   key: ProjectSectionKey;
@@ -463,28 +449,42 @@ interface SectionDefinition {
 
 export const PROJECT_SECTIONS: readonly SectionDefinition[] = [
   { key: "need", label: "Needs you", folded: false },
-  { key: "run", label: "Running", folded: false },
+  { key: "run", label: "Working", folded: false },
   { key: "pinned", label: "Pinned", folded: false },
-  { key: "failed", label: "Failed", folded: false },
-  { key: "blk", label: "Blocked", folded: false },
-  { key: "que", label: "Waiting", folded: false },
-  { key: "read", label: "Open", folded: false },
-  { key: "ext", label: "External", folded: false },
-  { key: "done", label: "Ready to archive", folded: false },
+  { key: "open", label: "Open", folded: false },
 ];
 
 export const SHELF_SECTION: SectionDefinition = { key: "shelf", label: "Shelf", folded: false };
 
 const PLACEMENT_SECTION: Readonly<Record<ChatState, ProjectSectionKey>> = {
   need: "need",
-  failed: "failed",
-  blk: "blk",
+  failed: "need",
+  blk: "need",
   run: "run",
-  que: "que",
-  ext: "ext",
-  done: "done",
-  idle: "read",
+  que: "open",
+  ext: "open",
+  done: "open",
+  idle: "open",
 };
+
+const STATE_RANK: Readonly<Record<ChatState, number>> = {
+  need: 0,
+  failed: 1,
+  blk: 2,
+  run: 0,
+  idle: 0,
+  ext: 0,
+  que: 1,
+  done: 2,
+};
+
+function bySectionOrder(key: ProjectSectionKey) {
+  return (a: RootEntry, b: RootEntry) =>
+    (key === "pinned"
+      ? 0
+      : STATE_RANK[rootAttention(a.node).state] - STATE_RANK[rootAttention(b.node).state]) ||
+    newestFirst(a.node, b.node);
+}
 
 export function projectSectionOf(entry: RootEntry): ProjectSectionKey {
   return entry.node.thread.isPinned ? "pinned" : PLACEMENT_SECTION[rootAttention(entry.node).state];
@@ -510,7 +510,7 @@ export function sectionProject(roots: readonly ChatNode[]): ProjectSection[] {
     const entries = bySection.get(section.key);
 
     if (entries === undefined) return [];
-    entries.sort((a, b) => newestFirst(a.node, b.node));
+    entries.sort(bySectionOrder(section.key));
 
     return [{ ...section, entries }];
   });

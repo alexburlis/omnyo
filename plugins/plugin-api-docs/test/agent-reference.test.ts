@@ -8,9 +8,21 @@ import {
   pluginSurfaceAgentClipboardContent,
   pluginSurfaceAgentContext,
 } from "../src/agent-reference";
+import { plainSurfaceCopy } from "../src/surface-copy";
 import { SURFACES_BY_ID } from "../src/surfaces";
 
 describe("Plugin Guide agent references", () => {
+  it("preserves bracketed prose and extracts matching surface link labels", () => {
+    expect(
+      plainSurfaceCopy(
+        "Use [Inline actions](composer-actions) with `api` {experimental}",
+      ),
+    ).toBe("Use Inline actions with api");
+    expect(plainSurfaceCopy("A [draft note] with brackets")).toBe(
+      "A [draft note] with brackets",
+    );
+  });
+
   it("derives the complete reference from canonical surface data", () => {
     const surface = SURFACES_BY_ID.get("code-renderers");
 

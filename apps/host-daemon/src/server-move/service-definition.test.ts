@@ -174,7 +174,7 @@ describe("findServiceDefinition", () => {
     await writeFile(
       join(agentsDir, "app.omnyo.host-daemon.old-server-me.plist"),
       launchdPlist({
-        dataDir: dataDir.replace("&", "&amp;"),
+        dataDir: dataDir.replaceAll("&", "&amp;"),
         serverUrl: "https://old.example.test/?a=1&amp;b=2",
       }),
     );
@@ -282,7 +282,7 @@ describe("service definition rewrites", () => {
     await writeFile(
       unitPath,
       systemdUnit({
-        dataDir: dataDir.replace("%", "%%"),
+        dataDir: dataDir.replaceAll("%", "%%"),
         serverUrl: "http://old:38886",
       }),
       { mode: 0o644 },
@@ -312,7 +312,7 @@ describe("service definition rewrites", () => {
       'ExecStart="/opt/node 22/bin/node" "/home/me/.omnyo-machines/npm/bin/omnyo-app" "host-daemon" "--auto-update" "--host-daemon-port" "38887" "--server-url" "https://new.example.test"',
     );
     expect(content).toContain(
-      `Environment="OMNYO_DATA_DIR=${dataDir.replace("%", "%%").replaceAll("\\", "\\\\")}"`,
+      `Environment="OMNYO_DATA_DIR=${dataDir.replaceAll("%", "%%").replaceAll("\\", "\\\\")}"`,
     );
     expect(content).toContain("Restart=always");
     expect(content).toContain("WantedBy=default.target");

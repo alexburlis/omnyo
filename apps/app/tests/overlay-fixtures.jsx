@@ -1,0 +1,436 @@
+import { createRoot } from "react-dom/client";
+import { useEffect, useRef, useState } from "react";
+import {
+  HoverCard,
+  HoverCardContent,
+  HoverCardTrigger,
+} from "@omnyo/shared-ui/hover-card";
+import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
+import { InlineRenameEditor } from "@omnyo/shared-ui/inline-rename-editor";
+import { useRenameController } from "@omnyo/shared-ui/inline-rename";
+import { ComposerPopupHost } from "../src/components/promptbox/ComposerPopupHost";
+import { TimelineSelectionMenu } from "../src/components/thread/timeline/TimelineSelectionMenu";
+import { installPluginRuntime } from "../src/lib/plugin-frontend";
+import { ToolbarCardView } from "../../../standalone-plugins/glance/components/companion";
+import { ProjectActionsBarView } from "../../../standalone-plugins/project-actions/bar-view";
+import "../../../standalone-plugins/project-actions/app.css";
+import { OptionPicker } from "../src/components/pickers/OptionPicker";
+import {
+  assertReachable,
+  escapeAndRestore,
+  nextFrame,
+  settle,
+} from "./overlay-interactions.mjs";
+
+import { measureServerOverlay } from "./overlay-dev-servers.jsx";
+
+export async function DevServerChips() {
+  return [
+    await measureServerOverlay(ProjectHeader, { compact: false, count: 3 }),
+    await measureServerOverlay(ProjectHeader, { compact: false, count: 1 }),
+  ];
+}
+
+export async function DevServerHeader() {
+  return [
+    await measureServerOverlay(ProjectHeader, { compact: true, count: 3 }),
+  ];
+}
+
+function ProjectHeader({ failed, onRetry, peer, children }) {
+  const [open, setOpen] = useState(false);
+  const [showError, setShowError] = useState(false);
+  useEffect(() => {
+    if (failed) setShowError(true);
+  }, [failed]);
+
+  const action = {
+    id: "launch",
+    label: "Launch Mac",
+    kind: "command",
+    argv: [],
+  };
+
+  const headline = "Action-item editing is ready";
+
+  const run = failed
+    ? {
+        id: action.id,
+        status: "failed",
+        detail: "Build failed. Check project settings.",
+      }
+    : {
+        id: action.id,
+        status: "running",
+        startedAt: 7000,
+        activity: {
+          text: "Launching example",
+          progress: { current: 4, total: 4 },
+        },
+      };
+
+  return (
+    <div
+      style={{
+        position: "fixed",
+        display: "flex",
+        left: 28,
+        top: 10,
+        width: peer || children ? 300 : 168,
+        height: children ? 32 : 28,
+        overflow: "clip",
+        transform: "translateZ(0)",
+      }}
+    >
+      <TooltipProvider delayDuration={0}>
+        <ProjectActionsBarView
+          compact={false}
+          now={10000}
+          snapshot={{ revision: 1, states: [], actions: [action], runs: [run] }}
+          starting={new Map()}
+          actionErrors={new Map()}
+          dismissedRunFailures={new Map()}
+          flashing={new Set()}
+          openErrorActionId={showError ? action.id : null}
+          onOpenError={() => setShowError(true)}
+          onCloseError={() => setShowError(false)}
+          onExecute={onRetry}
+        />
+        {children}
+        {peer && (
+          <ToolbarCardView
+            threadId="fixture"
+            open={open}
+            setOpen={setOpen}
+            card={{
+              kind: "card",
+              line: headline,
+              readiness: "absent",
+              work: null,
+              stale: false,
+              view: {
+                card: {
+                  status: "done",
+                  phase: "done",
+                  goal: "Make action-item editing work",
+                  headline,
+                },
+                proofs: [],
+              },
+              presentation: {
+                status: "done",
+                headline,
+                blocker: null,
+                next: null,
+                lastReported: null,
+              },
+            }}
+            source={{ current: true, loading: false, diff: null, error: null }}
+            loop={{ loop: null, refresh: async () => {} }}
+            seenError={false}
+          />
+        )}
+      </TooltipProvider>
+    </div>
+  );
+}
+
+export async function HeaderInteraction() {
+  installPluginRuntime();
+  const node = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(node);
+  let retried = false;
+
+  const render = (failed) =>
+    root.render(
+      <ProjectHeader
+        peer
+        failed={failed}
+        onRetry={() => {
+          retried = true;
+        }}
+      />,
+    );
+
+  const status = () => document.querySelector(".pa-status");
+  const failure = () => document.querySelector(".pa-error-popover");
+  const card = () => document.querySelector("[data-glance-companion=popover]");
+
+  try {
+    render(false);
+    await settle();
+    node.querySelector(".pa-running").dispatchEvent(
+      new PointerEvent("pointermove", {
+        bubbles: true,
+        pointerType: "mouse",
+      }),
+    );
+
+    for (let i = 0; i < 80 && !status(); i++) await nextFrame();
+    await settle();
+
+    if (!status()?.textContent.includes("Step 4 of 4"))
+      throw new Error("Missing progress hint");
+    const trigger = node.querySelector("[data-glance-companion=toolbar]");
+    assertReachable(trigger);
+    trigger.click();
+    await settle();
+
+    if (!card()?.textContent.includes("4 of 4"))
+      throw new Error("Missing completed Glance card");
+
+    // INVARIANT: Radix can retain the closed tooltip through its exit animation.
+    for (let i = 0; i < 80 && status()?.dataset.state === "closed"; i++)
+      await nextFrame();
+
+    if (status())
+      throw new Error(
+        "Project Actions hint covered Glance, state " + status().dataset.state,
+      );
+
+    const close = card().querySelector('[aria-label="Close chat card"]');
+    assertReachable(close);
+    close.focus();
+    render(true);
+    await settle();
+
+    if (failure() || !card() || document.activeElement !== close)
+      throw new Error("A late failure displaced the active Glance card");
+    const glance = window.inspectGeometry(card());
+    assertReachable(close);
+    close.click();
+    const dismissed = () => !card() && document.activeElement === trigger;
+
+    for (let i = 0; i < 80 && !dismissed(); i++) await nextFrame();
+    await settle();
+
+    if (card())
+      throw new Error(
+        "Glance remained mounted after Close, state " + card().dataset.state,
+      );
+
+    if (!trigger.isConnected || document.activeElement !== trigger)
+      throw new Error(
+        "Glance did not restore focus, opener connected " +
+          trigger.isConnected +
+          ", focused " +
+          document.activeElement?.localName +
+          " " +
+          document.activeElement?.getAttribute("aria-label"),
+      );
+    const failed = node.querySelector(".pa-failed .pa-button");
+    assertReachable(failed);
+    failed.click();
+    await settle();
+
+    if (!failure() || node.contains(failure()) || status())
+      throw new Error("Missing portaled failure");
+    const error = window.inspectGeometry(failure());
+    const retry = failure().querySelector(".pa-error-retry");
+    assertReachable(retry);
+    retry.click();
+
+    if (!retried) throw new Error("Retry was not activated");
+
+    return [glance, error];
+  } finally {
+    root.unmount();
+    node.remove();
+  }
+}
+
+const strip = {
+  position: "fixed",
+  right: 12,
+  bottom: 8,
+  width: 144,
+  height: 32,
+  overflow: "clip",
+  transform: "translateZ(0)",
+};
+
+export function Header() {
+  return <ProjectHeader />;
+}
+
+export function Picker() {
+  return (
+    <div style={strip}>
+      <OptionPicker
+        label="Test options"
+        value="first"
+        options={[
+          { value: "first", label: "First" },
+          { value: "second", label: "Second option" },
+        ]}
+        onChange={() => {}}
+        contentClassName="fixture-picker"
+      />
+    </div>
+  );
+}
+
+export function Rename() {
+  const controller = useRenameController();
+
+  return (
+    <div style={strip}>
+      <InlineRenameEditor
+        controller={controller}
+        session={{
+          kind: "thread",
+          id: "fixture",
+          label: "Rename",
+          draft: "",
+          name: "Old",
+          error: "Name cannot be empty. Enter a name to continue.",
+        }}
+      />
+    </div>
+  );
+}
+
+export function Hover() {
+  return (
+    <div style={strip}>
+      <HoverCard open>
+        <HoverCardTrigger asChild>
+          <button type="button">Preview</button>
+        </HoverCardTrigger>
+        <HoverCardContent data-test-hover="">
+          Image preview at the composer boundary
+        </HoverCardContent>
+      </HoverCard>
+    </div>
+  );
+}
+
+const pane = {
+  position: "fixed",
+  left: 16,
+  top: 16,
+  bottom: 24,
+  width: 288,
+  overflow: "clip",
+};
+
+export function Selection({ activate }) {
+  const [dismissed, setDismissed] = useState(false);
+
+  return (
+    <div data-thread-window="" style={pane}>
+      <TimelineSelectionMenu
+        selection={
+          dismissed
+            ? null
+            : {
+                text: "Selected",
+                rect: new DOMRect(20, 72, 100, 20),
+                sourceSeqEnd: 12,
+              }
+        }
+        onAddToChat={() => {}}
+        onDraftNote={() => {}}
+        onDismiss={() => setDismissed(true)}
+        pluginActions={Array.from({ length: 10 }, (_, index) => ({
+          key: String(index),
+          label: "ActionWithAnUnbrokenLabelLongerThanTheAvailableWidth" + index,
+          icon: null,
+          pluginId: null,
+          onSelect: () => activate(index),
+        }))}
+      />
+    </div>
+  );
+}
+
+export function Composer({ placement, activate }) {
+  const composerRef = useRef(null);
+  const popupRef = useRef(null);
+
+  return (
+    <div data-thread-window="" style={pane}>
+      <div style={{ position: "absolute", inset: 12, overflow: "hidden" }}>
+        <form
+          ref={composerRef}
+          style={{
+            position: "absolute",
+            left: 4,
+            right: 4,
+            [placement === "top" ? "bottom" : "top"]: 4,
+            height: 48,
+          }}
+        >
+          Composer
+          <ComposerPopupHost
+            composerRef={composerRef}
+            popupRef={popupRef}
+            open
+            interactive={false}
+            placement={placement}
+            onClose={() => {}}
+            label="Suggestions"
+            reportLayout={null}
+            popupKey={null}
+          >
+            <div
+              style={{
+                overflowY: "auto",
+                maxHeight: "var(--promptbox-typeahead-max-height)",
+              }}
+            >
+              {Array.from({ length: 10 }, (_, index) => (
+                <button
+                  key={index}
+                  type="button"
+                  style={{ display: "block", height: 36 }}
+                  onClick={() => activate(index)}
+                >
+                  Suggestion {index}
+                </button>
+              ))}
+            </div>
+          </ComposerPopupHost>
+        </form>
+      </div>
+    </div>
+  );
+}
+
+export async function Canvas() {
+  const opener = document.querySelector("#open-canvas");
+  opener.focus();
+  opener.click();
+
+  for (let i = 0; i < 80 && !document.querySelector("#share-item"); i++)
+    await nextFrame();
+  await settle();
+  const trigger = document.querySelector("#share-item");
+  assertReachable(trigger);
+  const parent = window.inspectGeometry();
+  trigger.focus();
+  trigger.click();
+
+  for (let i = 0; i < 80 && !document.querySelector("#share-target"); i++)
+    await nextFrame();
+  const button = document.querySelector("#share-target");
+  await settle();
+  assertReachable(button);
+
+  // INVARIANT: A modal drawer deliberately covers its parent until dismissal.
+  const active =
+    button.closest("[data-persistent-drawer-content]") ?? document.body;
+
+  const samples = Array.from({ length: 21 }, () =>
+    window.inspectGeometry(active),
+  );
+
+  const times = samples.map((sample) => sample.ms).sort((a, b) => a - b);
+
+  await escapeAndRestore(button, trigger);
+  assertReachable(trigger);
+  await escapeAndRestore(trigger, opener);
+  assertReachable(opener);
+
+  return [parent, { ...samples[0], medianMs: times[10], p95Ms: times[19] }];
+}

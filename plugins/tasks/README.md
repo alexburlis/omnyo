@@ -52,6 +52,11 @@ time. At least one stage always stays on. A menu at the end of the stage rail
 lists hidden stages so you can show one again. **Reset to defaults** restores
 the view's own settings.
 
+Whatever the order, items that wait on a person come first: review requests,
+then failing checks, then repositories the owner has to connect. The board
+shows work in hand as cards and finished work as plain lines. Point at a card
+to see its owner, or at a finished item to see its key and age.
+
 Filters, the layout, and the open item live in the page address, so a link or
 the browser's Back button returns to the same board. Work also restores where
 you had scrolled when you come back to a view.

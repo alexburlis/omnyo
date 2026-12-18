@@ -17,16 +17,12 @@ import {
   type ImperativePanelGroupHandle,
 } from "react-resizable-panels";
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
-import { useResponsiveDrawerRealization } from "@omnyo/shared-ui/responsive-overlay";
+
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import { CompactSecondaryPanelShelf } from "./CompactSecondaryPanelShelf";
 import { dispatchBrowserViewBoundsSync } from "@/lib/browser-view-bounds-sync";
 import { useLatestRef } from "@/hooks/useLatestRef";
 import { useOptionalPaneContext } from "@/views/thread-detail/PaneContext";
-import {
-  PANEL_COLLAPSE_TRANSITION_CLASS,
-  usePanelCollapseTransitionsReady,
-} from "./panelTransitionTokens";
 import { secondaryPanelWidthPercentAtom } from "./threadSecondaryPanelAtoms";
 import {
   isCompactSidebarDrawerShowing,
@@ -148,11 +144,6 @@ export function SecondaryPanelLayout({
     onClose();
   }, [onClose, open, renderAsDrawer, sidebarDrawerShowing]);
 
-  const transitionsReady = usePanelCollapseTransitionsReady(
-    resetKey,
-    !renderAsDrawer,
-  );
-
   const persistedSecondaryWidthPercent = useAtomValue(
     secondaryPanelWidthPercentAtom,
   );
@@ -239,110 +230,29 @@ export function SecondaryPanelLayout({
     }
   }, [isMainCollapsed, minimumSize, open, renderAsDrawer]);
 
-  const [isCompactDrawerContentSettled, setIsCompactDrawerContentSettled] =
-    useState(false);
+  const [drawerMounted, setDrawerMounted] = useState(false);
 
-  const { isContentRealized: isPanelRealized, realizeContent: realizePanel } =
-    useResponsiveDrawerRealization({
-      open,
-      enabled: renderAsDrawer,
+  if (renderAsDrawer && open && !drawerMounted) setDrawerMounted(true);
+
+  const [measuredDrawer, setMeasuredDrawer] = useState<Key | null>(null);
+  useLayoutEffect(() => {
+    if (!renderAsDrawer || !open) return;
+
+    const frame = window.requestAnimationFrame(() => {
+      dispatchBrowserViewBoundsSync();
+      setMeasuredDrawer(resetKey);
     });
 
-  const compactDrawerContentSettleFrameRef = useRef<number | null>(null);
-  const compactDrawerContentSettleGenerationRef = useRef(0);
-
-  const compactDrawerContentSettleStateRef = useRef({
-    open,
-    renderAsDrawer,
-    resetKey,
-  });
-
-  useLayoutEffect(() => {
-    compactDrawerContentSettleStateRef.current = {
-      open,
-      renderAsDrawer,
-      resetKey,
+    return () => {
+      window.cancelAnimationFrame(frame);
+      setMeasuredDrawer(null);
     };
   }, [open, renderAsDrawer, resetKey]);
-
-  const cancelCompactDrawerContentSettleFrame = useCallback(() => {
-    compactDrawerContentSettleGenerationRef.current += 1;
-
-    if (compactDrawerContentSettleFrameRef.current === null) {
-      return;
-    }
-
-    window.cancelAnimationFrame(compactDrawerContentSettleFrameRef.current);
-    compactDrawerContentSettleFrameRef.current = null;
-  }, []);
-
-  useLayoutEffect(() => {
-    cancelCompactDrawerContentSettleFrame();
-    // oxlint-disable-next-line react/set-state-in-effect
-    setIsCompactDrawerContentSettled(false);
-  }, [cancelCompactDrawerContentSettleFrame, open, renderAsDrawer, resetKey]);
-
-  useLayoutEffect(
-    () => () => {
-      cancelCompactDrawerContentSettleFrame();
-    },
-    [cancelCompactDrawerContentSettleFrame],
-  );
-
-  const handleDrawerContentAnimationEnd = useCallback(
-    (animationEndedOpen: boolean) => {
-      if (!animationEndedOpen) {
-        return;
-      }
-
-      const currentState = compactDrawerContentSettleStateRef.current;
-
-      if (!currentState.open || !currentState.renderAsDrawer) {
-        return;
-      }
-
-      cancelCompactDrawerContentSettleFrame();
-      const requestGeneration = compactDrawerContentSettleGenerationRef.current;
-      const requestResetKey = currentState.resetKey;
-      compactDrawerContentSettleFrameRef.current = window.requestAnimationFrame(
-        () => {
-          compactDrawerContentSettleFrameRef.current = null;
-          const latestState = compactDrawerContentSettleStateRef.current;
-
-          if (
-            compactDrawerContentSettleGenerationRef.current !==
-              requestGeneration ||
-            latestState.resetKey !== requestResetKey ||
-            !latestState.open ||
-            !latestState.renderAsDrawer
-          ) {
-            return;
-          }
-
-          dispatchBrowserViewBoundsSync();
-
-          const stateAfterSync = compactDrawerContentSettleStateRef.current;
-
-          if (
-            compactDrawerContentSettleGenerationRef.current ===
-              requestGeneration &&
-            stateAfterSync.resetKey === requestResetKey &&
-            stateAfterSync.open &&
-            stateAfterSync.renderAsDrawer
-          ) {
-            setIsCompactDrawerContentSettled(true);
-            realizePanel();
-          }
-        },
-      );
-    },
-    [cancelCompactDrawerContentSettleFrame, realizePanel],
-  );
 
   const splitPaneId = paneContext?.isSplitPane ? paneContext.paneId : null;
 
   const canShowNativeBrowserView = renderAsDrawer
-    ? open && isCompactDrawerContentSettled
+    ? open && measuredDrawer === resetKey
     : open && (splitPaneId === null || paneContext?.isFocused === true);
 
   const resizablePanelId =
@@ -388,8 +298,7 @@ export function SecondaryPanelLayout({
     <div
       inert={isMainCollapsed}
       className={cn(
-        "relative flex h-full min-h-0 min-w-0 flex-1 flex-col transition-opacity",
-        PANEL_COLLAPSE_TRANSITION_CLASS,
+        "relative flex h-full min-h-0 min-w-0 flex-1 flex-col",
         isMainCollapsed && "opacity-0",
       )}
     >
@@ -414,7 +323,6 @@ export function SecondaryPanelLayout({
           direction="horizontal"
           className="@container min-h-0 min-w-0 flex-1"
           style={{ overflow: "clip" }}
-          data-panel-collapse-instant={transitionsReady ? undefined : ""}
         >
           <Panel
             id={
@@ -457,9 +365,8 @@ export function SecondaryPanelLayout({
           open={open}
           onClose={onClose}
           srLabel={drawerLabel}
-          onContentAnimationEnd={handleDrawerContentAnimationEnd}
         >
-          {isPanelRealized ? drawerPanel : drawerFallback}
+          {drawerMounted ? drawerPanel : drawerFallback}
         </CompactSecondaryPanelShelf>
       ) : null}
     </>

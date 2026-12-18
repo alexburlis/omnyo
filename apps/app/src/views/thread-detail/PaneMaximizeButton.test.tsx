@@ -14,18 +14,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createOmnyoDesktopApi } from "@/test/omnyo-desktop-test-utils";
 import { focusWithKeyboard } from "@/test/keyboard-focus";
 import { useIsBrowserDimmingModalOpen } from "@/hooks/useBrowserDimmingModal";
-import { PaneContext, type PaneContextValue } from "./PaneContext";
+import type { SplitSide } from "@/lib/split-layout";
 import {
-  PaneMaximizeButton,
+  PaneArrangementButton,
   resolvePaneArrangementLabel,
 } from "./PaneMaximizeButton";
-
-vi.mock("@/components/commands/AppCommandProvider", () => ({
-  useAppCommandShortcut: () => ({
-    ariaKeyshortcuts: "Meta+Shift+E",
-    label: "⌘⇧E",
-  }),
-}));
 
 const noop = () => {};
 
@@ -38,30 +31,20 @@ function BrowserOverlayProbe() {
 }
 
 function renderButton(
-  isMaximized: boolean,
-  onToggleMaximize: () => void = noop,
-  onMoveToSide: PaneContextValue["onMoveToSide"] = noop,
+  isFullScreen: boolean,
+  onToggleFullScreen: () => void = noop,
+  onMoveToSide?: (side: SplitSide) => void,
 ) {
-  const value: PaneContextValue = {
-    paneId: "pane-1",
-    isFocused: true,
-    isSplitPane: true,
-    onRequestClose: noop,
-    isMaximized,
-    onToggleMaximize,
-    onMoveToSide,
-    isBoundedPane: true,
-    isTopRow: true,
-    ownsWindowTopLeft: true,
-    navigateInPane: noop,
-  };
-
   return render(
     <TooltipProvider delayDuration={0}>
-      <PaneContext.Provider value={value}>
-        <PaneMaximizeButton />
-        <BrowserOverlayProbe />
-      </PaneContext.Provider>
+      <PaneArrangementButton
+        command="panel.fullScreen.toggle"
+        isFullScreen={isFullScreen}
+        onToggleFullScreen={onToggleFullScreen}
+        onMoveToSide={onMoveToSide}
+        shortcut={{ ariaKeyshortcuts: "Meta+Shift+E", label: "⌘⇧E" }}
+      />
+      <BrowserOverlayProbe />
     </TooltipProvider>,
   );
 }
@@ -72,7 +55,7 @@ afterEach(() => {
   delete window.omnyoDesktop;
 });
 
-describe("PaneMaximizeButton", () => {
+describe("PaneArrangementButton", () => {
   it("renders a keyboard-focusable native button that maximizes a web pane", () => {
     const onToggle = vi.fn();
     renderButton(false, onToggle);
@@ -265,28 +248,6 @@ describe("PaneMaximizeButton", () => {
     expect(screen.getByTestId("browser-overlay-state").textContent).toBe(
       "visible",
     );
-  });
-
-  it("does not render outside a multi-pane workspace", () => {
-    const value: PaneContextValue = {
-      paneId: "main",
-      isFocused: true,
-      isSplitPane: false,
-      onRequestClose: null,
-      isMaximized: false,
-      onToggleMaximize: null,
-      isBoundedPane: false,
-      isTopRow: true,
-      ownsWindowTopLeft: true,
-      navigateInPane: noop,
-    };
-
-    render(
-      <PaneContext.Provider value={value}>
-        <PaneMaximizeButton />
-      </PaneContext.Provider>,
-    );
-    expect(screen.queryByRole("button")).toBeNull();
   });
 });
 

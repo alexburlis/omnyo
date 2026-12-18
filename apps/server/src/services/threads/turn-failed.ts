@@ -164,6 +164,55 @@ export function loadFailedTurn(
   }
 }
 
+function latestInterruption(
+  db: DbQueryConnection,
+  threadId: string,
+  afterSequence: number,
+) {
+  const row = getLatestStoredThreadEventOfTypes(db, {
+    threadId,
+    types: ["system/thread/interrupted"],
+    afterSequence,
+  });
+
+  if (row === null) return null;
+
+  return {
+    sequence: row.sequence,
+    data: systemThreadInterruptedEventDataSchema.safeParse(parseRowData(row))
+      .data,
+  };
+}
+
+export function isUnexpectedTurnInterruption(
+  db: DbQueryConnection,
+  threadId: string,
+  turnId: string | null,
+  afterSequence: number,
+): boolean {
+  if (turnId === null) return false;
+
+  const terminal = getLatestStoredThreadEventOfTypes(db, {
+    threadId,
+    types: ["turn/completed"],
+    afterSequence,
+  });
+
+  if (
+    terminal?.turnId !== turnId ||
+    terminalFailureDataSchema.safeParse(parseRowData(terminal)).data?.status !==
+      "interrupted"
+  )
+    return false;
+
+  const marker = latestInterruption(db, threadId, afterSequence);
+
+  if (marker === null) return true;
+  const reason = marker.data?.reason;
+
+  return reason === "host-daemon-restarted" || reason === "provider-turn-idle";
+}
+
 export function loadFailedTurnErrorMessage(
   db: DbQueryConnection,
   threadId: string,
@@ -403,6 +452,10 @@ export function loadFailedTurnSystemError(
 ) {
   const row = loadFailedTurnSystemErrorRow(db, args);
 
+  return parseStoredSystemError(row);
+}
+
+export function parseStoredSystemError(row: StoredThreadEventDataRow | null) {
   return row === null
     ? undefined
     : systemErrorEventDataSchema.safeParse(parseRowData(row)).data;
@@ -441,28 +494,16 @@ export function resolveFailedTurnDetails(
       afterSequence,
     });
 
-  const interruptionRow = getLatestStoredThreadEventOfTypes(db, {
-    threadId,
-    types: ["system/thread/interrupted"],
-    afterSequence,
-  });
+  const interruptionRow = latestInterruption(db, threadId, afterSequence);
 
-  const systemError =
-    systemErrorRow === null
-      ? undefined
-      : systemErrorEventDataSchema.safeParse(parseRowData(systemErrorRow)).data;
+  const systemError = parseStoredSystemError(systemErrorRow);
 
   const providerData =
     providerError === null
       ? undefined
       : providerErrorDataSchema.safeParse(parseRowData(providerError)).data;
 
-  const interruption =
-    interruptionRow === null
-      ? undefined
-      : systemThreadInterruptedEventDataSchema.safeParse(
-          parseRowData(interruptionRow),
-        ).data;
+  const interruption = interruptionRow?.data;
 
   const terminalFailure =
     terminal?.type === "turn/completed"
@@ -639,17 +680,11 @@ function hostInterruptionErrorInfo(
   db: DbQueryConnection,
   args: { threadId: string; failed: FailedTurnRecord },
 ): ProviderErrorInfo | null {
-  const row = getLatestStoredThreadEventOfTypes(db, {
-    threadId: args.threadId,
-    types: ["system/thread/interrupted"],
-    afterSequence: args.failed.requestSequence,
-  });
-
-  if (row === null) return null;
-
-  const interruption = systemThreadInterruptedEventDataSchema.safeParse(
-    parseRowData(row),
-  ).data;
+  const interruption = latestInterruption(
+    db,
+    args.threadId,
+    args.failed.requestSequence,
+  )?.data;
 
   if (interruption?.reason !== "host-daemon-restarted") return null;
 

@@ -6,7 +6,11 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import type { SystemAppUpdateResult } from "@omnyo/server-contract";
+import { useQueryClient } from "@tanstack/react-query";
+import type {
+  SystemAppUpdateResult,
+  SystemAppUpdateStatus,
+} from "@omnyo/server-contract";
 import { Button } from "@omnyo/shared-ui/button";
 import {
   Dialog,
@@ -22,8 +26,10 @@ import { appToast } from "@/components/ui/app-toast";
 import { CopyButton } from "@/components/ui/copy-button";
 import { useAcknowledgeAppUpdate } from "@/hooks/mutations/app-update-mutations";
 import { useAppUpdateStatus } from "@/hooks/queries/app-update-queries";
+import { systemAppUpdateQueryKey } from "@/hooks/queries/query-keys";
 import {
   closeAppUpdateResultDetails,
+  dismissAppUpdateResultDetails,
   getAppUpdateResultDetailsSnapshot,
   openAppUpdateResultDetails,
   subscribeAppUpdateResultDetails,
@@ -51,6 +57,7 @@ export function AppUpdateHost({
   restartPatienceMs?: number;
 } = {}) {
   const status = useAppUpdateStatus();
+  const queryClient = useQueryClient();
   const acknowledge = useAcknowledgeAppUpdate();
   const announcedResultIds = useRef(new Set<string>());
   const loadedRevision = useRef<string | null>(null);
@@ -102,7 +109,7 @@ export function AppUpdateHost({
     const presentation = describeAppUpdateResult(pendingResult);
 
     if (presentation.tone !== "error") {
-      appToast[presentation.tone](presentation.title, { badge: true });
+      appToast[presentation.tone](presentation.title);
       acknowledgeResult({ id: pendingResult.id });
 
       return;
@@ -133,21 +140,28 @@ export function AppUpdateHost({
       />
       <AppUpdateResultDialog
         result={detailsResult}
-        dismissPending={acknowledge.isPending}
+        dismissPending={
+          acknowledge.isPending &&
+          acknowledge.variables?.id === detailsResult?.id
+        }
         onClose={closeAppUpdateResultDetails}
         onDismiss={(result) => {
-          acknowledgeResult(
-            { id: result.id },
-            {
-              onError: (error) => {
-                appToast.error("Couldn't dismiss the update result", {
-                  description:
-                    error instanceof Error ? error.message : String(error),
-                });
-              },
-              onSuccess: closeAppUpdateResultDetails,
-            },
-          );
+          const restore = dismissAppUpdateResultDetails(result);
+
+          if (!restore) return;
+          void acknowledge
+            .mutateAsync({ id: result.id })
+            .catch((error: unknown) => {
+              const latest = queryClient.getQueryData<SystemAppUpdateStatus>(
+                systemAppUpdateQueryKey(),
+              )?.lastResult;
+
+              if (latest?.id === result.id && !latest.acknowledged) restore();
+              appToast.error("Couldn't dismiss the update result", {
+                description:
+                  error instanceof Error ? error.message : String(error),
+              });
+            });
         }}
       />
     </>

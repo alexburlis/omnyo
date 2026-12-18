@@ -842,6 +842,12 @@ describe("public terminal routes", () => {
     acknowledgeTerminalOpen(fixture, openMessage);
     const response = await responsePromise;
     expect(response.status).toBe(201);
+    expect(
+      getTerminalSession(fixture.harness.db, {
+        kind: "terminal",
+        terminalId: openMessage.terminalId,
+      }),
+    ).toMatchObject({ singleCommand: true, exitedAt: null });
   });
 
   it("sends input to a running terminal over the daemon session", async () => {
@@ -945,6 +951,7 @@ describe("public terminal routes", () => {
       expect(attachMessage).toMatchObject({
         terminalId: session.id,
         sinceSeq: 2,
+        limitChunks: 1,
         tailBytes: 3,
       });
 

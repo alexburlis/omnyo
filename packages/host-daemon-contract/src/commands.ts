@@ -1,8 +1,4 @@
 import {
-  nativeBoundarySchema,
-  nativeTranscriptResultSchema,
-} from "./native-transcript.js";
-import {
   inventoryProvider,
   inventoryResultSchema,
 } from "./capability-inventory.js";
@@ -72,6 +68,7 @@ import {
   FILE_LIST_EXCLUDE_NAMES_MAX,
   FILE_LIST_LIMIT_MAX,
   FILE_LIST_QUERY_MAX_LENGTH,
+  fileLineRangeSchema,
   flattenPromptInputGroups,
 } from "@omnyo/domain";
 import { z } from "zod";
@@ -571,6 +568,7 @@ const hostReadFileCommandSchema = z
     rootPath: z.string().min(1).optional(),
     ref: z.string().min(1).optional(),
     ifNoneMatch: hostReadFileIfNoneMatchSchema.optional(),
+    lineRange: fileLineRangeSchema.optional(),
   })
   .superRefine((command, context) => {
     if (command.ref !== undefined && command.rootPath === undefined) {
@@ -1392,7 +1390,16 @@ const fileReadNotModifiedResultSchema = fileReadResultSchema
   .extend({ notModified: z.literal(true) });
 
 const hostReadFileResultSchema = z.union([
-  fileReadResultSchema,
+  fileReadResultSchema.extend({
+    linePage: z
+      .object({
+        omittedBefore: z.number().int().nonnegative(),
+        omittedAfter: z.number().int().nonnegative(),
+        totalLines: z.number().int().nonnegative(),
+      })
+      .strict()
+      .optional(),
+  }),
   fileReadNotModifiedResultSchema,
 ]);
 
@@ -1638,10 +1645,6 @@ const providerListModelsResultSchema = z.object({
   selectedOnlyModels: z.array(availableModelSchema),
 });
 
-const threadStartResultSchema = z.object({
-  providerThreadId: z.string().min(1),
-});
-
 export const COMPETING_TURN_ERROR_CODE = "competing_turn" as const;
 
 export const STALE_TURN_ERROR_CODE = "stale_turn" as const;
@@ -1665,7 +1668,11 @@ const turnSubmitTraceSpanNameSchema = z.enum([
   "skills.staged",
   "runtime.ready",
   "input.staged",
+  "bridge.encode",
+  "bridge.sent",
+  "bridge.reply",
   "bridge.turnStarted",
+  "handler.finished",
   "events.flushed",
 ]);
 
@@ -1687,6 +1694,11 @@ const turnSubmitTraceSchema = z
   .strict();
 
 export type TurnSubmitTrace = z.infer<typeof turnSubmitTraceSchema>;
+
+const threadStartResultSchema = z.object({
+  providerThreadId: z.string().min(1),
+  trace: turnSubmitTraceSchema.optional(),
+});
 
 const turnSubmitResultSchema = z.object({ trace: turnSubmitTraceSchema });
 
@@ -2204,22 +2216,6 @@ export const hostDaemonCommandRegistry = {
       .object({ type: z.literal("host.macos_spotlight.open_settings") })
       .strict(),
     macosOpenSpotlightSettingsResultSchema,
-    false,
-  ),
-  "host.native_transcript_v1": onlineRpc(
-    "host.native_transcript_v1",
-    z
-      .object({
-        type: z.literal("host.native_transcript_v1"),
-        workspaceContext: workspaceContextSchema,
-        provider: inventoryProvider,
-        bridgeLaunch: hostDaemonBridgeLaunchSchema,
-        nativeId: z.uuid(),
-        sourceId: z.uuid(),
-        from: nativeBoundarySchema.nullable(),
-      })
-      .strict(),
-    nativeTranscriptResultSchema,
     false,
   ),
   "host.capabilities_v1": onlineRpc(

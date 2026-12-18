@@ -1,8 +1,10 @@
+import { useMinimalist } from "@/lib/interface-detail";
 import { Fragment } from "react";
 import { Icon, type IconName } from "@omnyo/shared-ui/icon";
 import { useMinuteNow } from "@omnyo/shared-ui/hooks/use-minute-now";
 import { assertNever, type TimelineViewTurnRow } from "@omnyo/thread-view";
 import { DiffStatsTally } from "@/components/ui/diff-stats-tally.js";
+import { timelineWorkResult } from "./timeline-work-result";
 import { formatShortMessageTime } from "./MessageActionBar";
 import {
   buildTurnActivityLine,
@@ -45,7 +47,7 @@ const OUTCOME_GLYPH: Record<
 > = {
   clean: {
     icon: "CircleCheck",
-    className: "text-success-foreground",
+    className: "text-muted-foreground",
   },
   recovered: {
     icon: "AlertCircle",
@@ -88,22 +90,58 @@ function outcomeNote(
   }
 }
 
+function activitySummary(row: TimelineViewTurnRow) {
+  if (row.turnGroup) return `${row.turnGroup.turnCount} turns`;
+  const last = row.children?.at(-1);
+
+  const step =
+    last?.kind === "bundle-summary" || last?.kind === "step-summary"
+      ? last.children.at(-1)
+      : last;
+
+  if (
+    step?.kind === "work" &&
+    step.workKind === "command" &&
+    step.exitCode === 0
+  ) {
+    const result = timelineWorkResult(step);
+
+    if (result?.tone === "positive") return result.label;
+  }
+
+  const files = row.activity?.files ?? 0;
+
+  if (files > 0) return `${files} ${files === 1 ? "file" : "files"}`;
+  const commands = row.activity?.commands ?? 0;
+
+  return commands > 0
+    ? `${commands} ${commands === 1 ? "command" : "commands"}`
+    : "Activity";
+}
+
 export function TimelineTurnActivityLine({
   row,
 }: {
   row: TimelineViewTurnRow;
 }) {
-  const { duration, failureCount, outcome, warningCount } =
+  const minimalist = useMinimalist();
+
+  const { duration, failureCount, outcome, warningCount, diffStats } =
     buildTurnActivityLine(row);
 
   const glyph = OUTCOME_GLYPH[outcome];
   const note = outcomeNote(outcome, failureCount);
 
+  const summary =
+    minimalist && outcome === "clean" && warningCount === 0
+      ? activitySummary(row)
+      : "Activity";
+
   const parts = [
     <span key="verb" className="shrink-0 text-subtle-foreground">
-      {duration === null ? "Worked" : "Worked for"}
+      {minimalist ? summary : duration === null ? "Worked" : "Worked for"}
     </span>,
-    duration === null ? null : (
+    minimalist || duration === null ? null : (
       <span
         key="duration"
         className="shrink-0 tabular-nums text-subtle-foreground"
@@ -148,6 +186,9 @@ export function TimelineTurnActivityLine({
           {part}
         </Fragment>
       ))}
+      {!minimalist && outcome === "clean" && warningCount === 0 ? (
+        <TurnMetadata diffStats={diffStats} completedAt={row.completedAt} />
+      ) : null}
     </span>
   );
 }
@@ -159,8 +200,18 @@ export function TimelineTurnActivityTooltip({
 }) {
   const { diffStats } = buildTurnActivityLine(row);
 
+  return <TurnMetadata diffStats={diffStats} completedAt={row.completedAt} />;
+}
+
+function TurnMetadata({
+  diffStats,
+  completedAt,
+}: {
+  diffStats: ReturnType<typeof buildTurnActivityLine>["diffStats"];
+  completedAt: number | null;
+}) {
   return (
-    <div className="flex items-center gap-2">
+    <span className="inline-flex min-w-0 items-center gap-2">
       {diffStats === null ? null : (
         <DiffStatsTally
           insertions={diffStats.added}
@@ -169,9 +220,7 @@ export function TimelineTurnActivityTooltip({
           className="text-xs tabular-nums"
         />
       )}
-      {row.completedAt === null ? null : (
-        <ReceiptTime completedAt={row.completedAt} />
-      )}
-    </div>
+      {completedAt === null ? null : <ReceiptTime completedAt={completedAt} />}
+    </span>
   );
 }

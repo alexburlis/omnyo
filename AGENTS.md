@@ -8,6 +8,13 @@
 - **Never run destructive Git (`reset --hard`, `checkout --`, `clean`, `stash`) in the shared checkout** without explicit user approval.
 - **Retire your worktree at closeout** once clean (`git worktree remove <path>`, never `--force`); keep commits on a named branch.
 
+# Window and overlay changes
+
+- Follow [Windows, popovers and clipping](DESIGN.md#windows-popovers-and-clipping) across the app, shared UI, plugins and native hosts. Preserve layout clips, portal escaping content, and verify stacking, reachable controls and topmost dismissal together.
+- Register every new overlay in [the test registry](apps/app/tests/overlay-registry.mjs). Run `pnpm run check:overlays` to get its exact source key. Follow the `Picker` example in [the renderer fixtures](apps/app/tests/overlay-fixtures.jsx) or add a [native fixture](apps/desktop/test/overlay-native-fixtures.mjs). Never add legacy exemptions. Extend discovery and add a failing example for a new overlay API.
+- Run the affected behavior tests and both overlay checks through the build queue. Root `pnpm lint` and `pnpm test:scripts` each run both checks automatically. When working on overlays alone, run `pnpm run check:overlays` and `pnpm run check:overlays:native`. Review changes to `scripts/lib/overlay-layers.mjs` and `scripts/overlay-layers.test.mjs` against the ownership and collision rules in `DESIGN.md`.
+- **Before any authorized merge**, run `pnpm check:merge <PR number>` in a clean checkout of the published PR head. Stop if it fails. Match the reported head and main commits to GitHub immediately before merging. Repeat the check if either changes. This read-only check neither grants merge permission nor enforces GitHub branch protection.
+
 # Singular Build Queue
 
 - **Never run concurrent Omnyo builds, installs, typechecks, or test suites** across worktrees on this Mac. All heavy Omnyo commands (`pnpm install`, `turbo`, `xcodebuild`, `pod install`, `electron-builder`, benchmarks, tests) MUST run through `node scripts/build-queue.mjs --label <task> -- <cmd>` (or the wrapped `pnpm build`, `pnpm test`, `pnpm typecheck`, `pnpm run test:integration`, and `pnpm run queue:run -- <cmd>` scripts).

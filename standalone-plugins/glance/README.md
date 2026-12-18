@@ -50,9 +50,9 @@ place and animates each move:
 - **In the title bar.** Otherwise a compact pill shows the status dot and a
   short status label such as Working, Waiting or Needs you; an idle chat shows
   the dot alone. The result, current reason or Toward line is the pill's tooltip
-  and screen-reader text. The dot is blue (the composer's working accent) while
-  the chat works or waits, green when done, red when blocked or failed and amber
-  when it needs you. Only a chat that needs you tints the pill. Clicking it
+  and screen-reader text. The mark is a blue arc while the chat works, a
+  dashed grey ring while it waits, a grey check when done, a red ring with a
+  cross when blocked or failed and an amber dot when it needs you. Only a chat that needs you tints the pill. Clicking it
   opens the same summary below the title bar; Escape or a click outside closes
   it.
 - **Loops.** While Pursue runs a loop on the chat, the pill adds a repeat icon

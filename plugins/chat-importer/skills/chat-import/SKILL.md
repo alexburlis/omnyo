@@ -10,8 +10,22 @@ CLI and Claude Code chats on a machine and turns each one into an idle Omnyo
 chat. The Omnyo chat shows the earlier conversation and continues it with the
 agent's full native context.
 
-Surfaces: Settings → Plugins → Chat import, the **Chats** step of first-run
-onboarding, and the CLI below.
+Use Settings → Plugins → Chat import, the **Chats** step of first-run
+onboarding, or the CLI below.
+
+## Live CLI chats
+
+For live discovery, turn on **Show live CLI chats** in Chat import settings
+for each machine. It starts off. **External CLI chats** in the sidebar and
+**CLI chats** in Tools show eligible, unimported Codex CLI and Claude Code
+sessions active in the last hour. Existing projects also show **CLI** rows.
+Activity comes from transcript writes and does not establish process liveness.
+An open preview follows the latest 50 turns within the history size limit.
+**Import and open** saves a snapshot and stops following the original.
+Only an explicit import can create a project or chat. Manual scans and the CLI
+commands work independently of live discovery.
+
+## CLI commands
 
 ```sh
 omnyo chat-import scan

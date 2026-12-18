@@ -1,5 +1,11 @@
-import { useEffect, useRef, useState } from "react";
-import { Editor, isNodeSelection, type ChainedCommands } from "@tiptap/core";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import {
+  Editor,
+  isNodeSelection,
+  posToDOMRect,
+  type ChainedCommands,
+} from "@tiptap/core";
 import { BubbleMenuPlugin } from "@tiptap/extension-bubble-menu";
 import type { IconSvgElement } from "@hugeicons/react";
 import { HugeiconsIcon } from "@hugeicons/react";
@@ -12,12 +18,19 @@ import LeftToRightListBulletIcon from "@hugeicons/core-free-icons/LeftToRightLis
 import SourceCodeIcon from "@hugeicons/core-free-icons/SourceCodeIcon";
 import TextBoldIcon from "@hugeicons/core-free-icons/TextBoldIcon";
 import TextItalicIcon from "@hugeicons/core-free-icons/TextItalicIcon";
-import type { SuggestionProps } from "@tiptap/suggestion";
+import { exitSuggestion, type SuggestionProps } from "@tiptap/suggestion";
 import { Button } from "@/components/ui/button";
+import {
+  Popover,
+  PopoverAnchor,
+  PopoverContent,
+} from "@/components/ui/popover";
+import { usePortalScopeProps } from "@/lib/portal-scope";
 import { usePointerCoarse } from "@/components/ui/hooks/use-pointer-coarse";
 import { cn } from "@/lib/utils";
 import {
   createEditorExtensions,
+  taskMentionSuggestionKey,
   type MentionItem,
   type MentionSuggestionHandle,
 } from "./extensions.js";
@@ -231,6 +244,9 @@ export function TasksEditor({
   const rootRef = useRef<HTMLDivElement>(null);
   const wrapperRef = useRef<HTMLDivElement>(null);
   const bubbleRef = useRef<HTMLDivElement>(null);
+  const bubbleHostRef = useRef<HTMLDivElement>(null);
+  const bubbleScopeProps = usePortalScopeProps();
+  const mentionListId = useId();
   const editorRef = useRef<Editor | null>(null);
   const lastMarkdownRef = useRef(value);
   const changeRef = useRef(onChange);
@@ -465,19 +481,68 @@ export function TasksEditor({
       }
     }
 
-    if (variant === "doc" && !readOnly && bubbleRef.current) {
+    const bubble = bubbleRef.current;
+    const bubbleHost = bubbleHostRef.current;
+    let bubbleFrame: number | undefined;
+
+    const updateBubblePosition = () => {
+      if (!bubble?.isConnected || bubbleFrame !== undefined) return;
+      bubbleFrame = requestAnimationFrame(() => {
+        bubbleFrame = undefined;
+
+        if (bubble.isConnected && !editor.isDestroyed) {
+          editor.view.dispatch(
+            editor.state.tr.setMeta("tasksBubbleMenu", "updatePosition"),
+          );
+        }
+      });
+    };
+
+    if (variant === "doc" && !readOnly && bubble && bubbleHost) {
+      bubble.ownerDocument.addEventListener(
+        "scroll",
+        updateBubblePosition,
+        true,
+      );
+      window.visualViewport?.addEventListener("resize", updateBubblePosition);
       editor.registerPlugin(
         BubbleMenuPlugin({
           pluginKey: "tasksBubbleMenu",
           editor,
-          element: bubbleRef.current,
+          element: bubble,
           updateDelay: 150,
-          options: { placement: "top" },
-          appendTo: () => rootRef.current?.parentElement ?? document.body,
+          options: {
+            strategy: "fixed",
+            placement: "top",
+            flip: { padding: 8 },
+            shift: { padding: 8 },
+            hide: true,
+            size: {
+              padding: 8,
+              apply: ({ availableWidth, availableHeight }) => {
+                bubble.style.maxWidth = `${Math.max(0, availableWidth)}px`;
+                bubble.style.maxHeight = `${Math.max(0, availableHeight)}px`;
+              },
+            },
+          },
+          appendTo: bubbleHost,
+          getReferencedVirtualElement: () => ({
+            contextElement: editor.view.dom,
+            getBoundingClientRect: () => {
+              const { from, to } = editor.state.selection;
+
+              return posToDOMRect(editor.view, from, to);
+            },
+          }),
           shouldShow: ({ editor: bubbleEditor, state, from, to }) => {
             const { selection } = state;
 
-            if (!bubbleEditor.isEditable || selection.empty) return false;
+            if (
+              !bubbleEditor.isEditable ||
+              selection.empty ||
+              mentionRef.current
+            )
+              return false;
 
             if (isNodeSelection(selection)) return false;
 
@@ -513,6 +578,17 @@ export function TasksEditor({
       root.removeEventListener("click", onClick);
       editorRef.current = null;
       setMentionRef.current(null);
+      bubble?.ownerDocument.removeEventListener(
+        "scroll",
+        updateBubblePosition,
+        true,
+      );
+      window.visualViewport?.removeEventListener(
+        "resize",
+        updateBubblePosition,
+      );
+
+      if (bubbleFrame !== undefined) cancelAnimationFrame(bubbleFrame);
       editor.destroy();
     };
   }, [readOnly, variant]);
@@ -539,7 +615,26 @@ export function TasksEditor({
   }, [editorEnterKeyHint]);
 
   const editor = editorRef.current;
-  const mentionRect = mention?.clientRect?.() ?? null;
+  const mentionClientRect = mention?.clientRect;
+  const mentionHasAnchor = mentionClientRect?.() != null;
+
+  const mentionAnchor = useMemo(
+    () => ({
+      current: {
+        contextElement: editor?.view.dom,
+        getBoundingClientRect: () => mentionClientRect?.() ?? new DOMRect(),
+      },
+    }),
+    [editor, mentionClientRect],
+  );
+
+  useEffect(() => {
+    if (mention && mentionHasAnchor) {
+      document
+        .getElementById(`${mentionListId}-${mention.selectedIndex}`)
+        ?.scrollIntoView?.({ block: "nearest" });
+    }
+  }, [mention, mentionListId, mentionHasAnchor]);
 
   const taskItems = (mention?.items ?? [])
     .map((item, index) => ({ item, index }))
@@ -558,7 +653,9 @@ export function TasksEditor({
   }) => (
     <button
       key={item.id}
+      id={`${mentionListId}-${index}`}
       type="button"
+      tabIndex={-1}
       role="option"
       aria-selected={index === mention?.selectedIndex}
       className={cn(
@@ -603,52 +700,70 @@ export function TasksEditor({
       data-variant={variant}
       onMouseDown={variant === "doc" ? focusOnEmptyMouseDown : undefined}
     >
-      {variant === "doc" && !readOnly ? (
-        <div
-          ref={bubbleRef}
-          role="toolbar"
-          aria-label="Formatting"
-          style={{ visibility: "hidden", maxWidth: "none", zIndex: 40 }}
-          className="flex items-center gap-0.5 rounded-lg border border-border bg-popover p-0.5 text-popover-foreground shadow-md origin-bottom animate-in fade-in-0 zoom-in-97 slide-in-from-bottom-1 duration-(--motion-duration-fast)"
-        >
-          {BUBBLE_ACTIONS.map((action) => (
-            <Button
-              key={action.id}
-              type="button"
-              size="icon"
-              variant="ghost"
-              aria-label={action.label}
-              aria-pressed={editor ? action.isActive(editor) : false}
-              className={cn(
-                "size-7 text-muted-foreground",
-                editor && action.isActive(editor)
-                  ? "bg-accent text-accent-foreground"
-                  : undefined,
-              )}
-              onMouseDown={(event) => event.preventDefault()}
-              onClick={() => {
-                const current = editorRef.current;
+      {variant === "doc" && !readOnly && typeof document !== "undefined"
+        ? createPortal(
+            <div ref={bubbleHostRef}>
+              <div
+                ref={bubbleRef}
+                {...bubbleScopeProps}
+                role="toolbar"
+                aria-label="Formatting"
+                style={{ visibility: "hidden" }}
+                className="z-50 flex flex-wrap items-center overflow-y-auto gap-0.5 rounded-lg border border-border bg-popover p-0.5 text-popover-foreground shadow-md origin-bottom animate-in fade-in-0 zoom-in-97 slide-in-from-bottom-1 duration-(--motion-duration-fast)"
+              >
+                {BUBBLE_ACTIONS.map((action) => (
+                  <Button
+                    key={action.id}
+                    type="button"
+                    size="icon"
+                    variant="ghost"
+                    aria-label={action.label}
+                    aria-pressed={editor ? action.isActive(editor) : false}
+                    className={cn(
+                      "size-7 text-muted-foreground",
+                      editor && action.isActive(editor)
+                        ? "bg-accent text-accent-foreground"
+                        : undefined,
+                    )}
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => {
+                      const current = editorRef.current;
 
-                if (!current) return;
-                action.run(current.chain().focus()).run();
-              }}
-            >
-              <HugeiconsIcon icon={action.icon} className="size-4" />
-            </Button>
-          ))}
-        </div>
-      ) : null}
+                      if (!current) return;
+                      action.run(current.chain().focus()).run();
+                    }}
+                  >
+                    <HugeiconsIcon icon={action.icon} className="size-4" />
+                  </Button>
+                ))}
+              </div>
+            </div>,
+            document.body,
+          )
+        : null}
       <div ref={rootRef} className="omnyo-tasks-editor-surface min-w-0" />
-      {mention && mention.items.length > 0 ? (
-        <div
+      <Popover
+        open={mentionHasAnchor && (mention?.items.length ?? 0) > 0}
+        onOpenChange={(open) => {
+          const current = editorRef.current;
+
+          if (!open && current && !current.isDestroyed)
+            exitSuggestion(current.view, taskMentionSuggestionKey);
+        }}
+        presentation="floating"
+      >
+        <PopoverAnchor virtualRef={mentionAnchor} />
+        <PopoverContent
+          id={mentionListId}
           role="listbox"
           aria-label="Mention a task or thread"
-          className="fixed z-50 max-h-64 w-72 origin-top-left animate-in overflow-y-auto rounded-md border border-border bg-popover p-1 text-popover-foreground shadow-md duration-(--motion-duration-fast) fade-in-0 zoom-in-97 slide-in-from-top-1"
-          style={
-            mentionRect
-              ? { top: mentionRect.bottom + 4, left: mentionRect.left }
-              : undefined
-          }
+          align="start"
+          collisionPadding={8}
+          hideWhenDetached
+          updatePositionStrategy="always"
+          onOpenAutoFocus={(event) => event.preventDefault()}
+          onCloseAutoFocus={(event) => event.preventDefault()}
+          className="max-h-[min(16rem,var(--radix-popover-content-available-height))] w-72 max-w-(--radix-popover-content-available-width) overflow-y-auto overscroll-contain rounded-md border border-border bg-popover p-1 text-popover-foreground shadow-md"
         >
           {taskItems.length > 0 ? (
             <div className="px-2 pb-0.5 pt-1 text-2xs font-semibold text-muted-foreground">
@@ -662,8 +777,8 @@ export function TasksEditor({
             </div>
           ) : null}
           {threadItems.map(mentionRow)}
-        </div>
-      ) : null}
+        </PopoverContent>
+      </Popover>
     </div>
   );
 }

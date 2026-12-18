@@ -19,6 +19,7 @@ export interface CreateTerminalSessionInput {
   initialCwd: string;
   now?: number;
   rows: number;
+  singleCommand?: boolean;
   status: TerminalSessionStatus;
   threadId: string | null;
   title: string;
@@ -31,7 +32,12 @@ interface TerminalStatusScope {
 export type TerminalSessionScope = TerminalStatusScope &
   (
     | { kind: "all" }
-    | { daemonSessionId: string; kind: "daemon"; terminalId?: string }
+    | {
+        daemonSessionId: string;
+        hostId?: string;
+        kind: "daemon";
+        terminalId?: string;
+      }
     | { environmentId: string; kind: "environment" }
     | { hostId: string; kind: "host" }
     | { cwd: string | null; hostId: string; kind: "host-path" }
@@ -42,7 +48,12 @@ export type TerminalSessionScope = TerminalStatusScope &
 
 export type TerminalSessionSingleScope = TerminalStatusScope &
   (
-    | { daemonSessionId: string; kind: "daemon"; terminalId: string }
+    | {
+        daemonSessionId: string;
+        hostId?: string;
+        kind: "daemon";
+        terminalId: string;
+      }
     | { kind: "terminal"; terminalId: string }
   );
 
@@ -52,6 +63,7 @@ export type TerminalSessionMutation =
   | {
       closeReason: TerminalSessionCloseReason;
       exitCode?: number | null;
+      exitedAt?: number;
       kind: "exit";
     }
   | {
@@ -100,6 +112,9 @@ function terminalScope(
     case "daemon":
       scoped = and(
         eq(terminalSessions.daemonSessionId, scope.daemonSessionId),
+        scope.hostId === undefined
+          ? undefined
+          : eq(terminalSessions.hostId, scope.hostId),
         scope.terminalId
           ? eq(terminalSessions.id, scope.terminalId)
           : undefined,
@@ -165,6 +180,7 @@ function mutationValues(
       return {
         closeReason: update.closeReason,
         daemonSessionId: null,
+        exitedAt: update.exitedAt ?? now,
         ...(update.exitCode === undefined ? {} : { exitCode: update.exitCode }),
         status: "exited",
         updatedAt: now,
@@ -191,6 +207,9 @@ function mutationValues(
 }
 
 function mutationWhere(update: TerminalSessionMutation): SQL | undefined {
+  if (update.kind === "exit")
+    return inArray(terminalSessions.status, NON_TERMINAL_SESSION_STATUSES);
+
   return update.kind === "user-input"
     ? isNull(terminalSessions.lastUserInputAt)
     : undefined;
@@ -215,6 +234,7 @@ export function createTerminalSession(
       cols: input.cols,
       rows: input.rows,
       status: input.status,
+      singleCommand: input.singleCommand ?? false,
       exitCode: null,
       closeReason: null,
       createdAt: now,

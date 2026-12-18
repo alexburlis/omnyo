@@ -79,9 +79,15 @@ export function StepIndicator({
             <li
               key={step.id}
               aria-current={state === "current" ? "step" : undefined}
-              className={cn("flex min-w-0 items-center", !isLast && "flex-1")}
+              className={cn(
+                "flex min-w-0 items-center",
+                !isLast && "flex-1",
+                state === "current"
+                  ? "@max-[30rem]:grow-[3]"
+                  : "@max-[30rem]:min-w-max",
+              )}
             >
-              <span className="flex shrink-0 items-center gap-2">
+              <span className="flex min-w-6 items-center gap-2">
                 <span
                   aria-hidden="true"
                   className={cn(
@@ -96,8 +102,9 @@ export function StepIndicator({
                   )}
                 </span>
                 <span
+                  title={step.label}
                   className={cn(
-                    "whitespace-nowrap text-sm",
+                    "min-w-0 truncate text-sm",
                     STEP_LABEL_CLASS[state],
                     state !== "current" && "@max-[30rem]:sr-only",
                   )}

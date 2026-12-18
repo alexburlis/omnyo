@@ -1,13 +1,13 @@
-import { useId, type KeyboardEvent, type ReactNode, type Ref } from "react";
+import { useId, type ReactNode, type Ref } from "react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Icon } from "@/components/ui/icon";
-import { Input } from "@/components/ui/input";
 import {
   Popover,
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
+import { SearchField } from "@/components/ui/search-field";
 import {
   SECTION_COUNT_CLASS,
   SECTION_TITLE_CLASS,
@@ -476,7 +476,7 @@ export function DisplayPopover({
   );
 }
 
-function SearchField({
+function WorkSearchField({
   value,
   onChange,
   onEscapeToBoard,
@@ -491,41 +491,25 @@ function SearchField({
   wide: boolean;
   autoFocus?: boolean;
 }) {
-  const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (event.key !== "Escape") return;
-    event.preventDefault();
-    event.stopPropagation();
-
-    if (value !== "") onChange("");
-    else onEscapeToBoard();
-  };
-
   return (
-    <div
-      className={cn(
-        "relative shrink-0",
-        wide ? "w-full" : "w-36 @[1040px]:w-48",
-      )}
-    >
-      <Icon
-        name="Search"
-        aria-hidden="true"
-        className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground"
-      />
-      <Input
-        ref={inputRef}
-        type="search"
-        value={value}
-        aria-label={WORK_COPY.searchLabel}
-        aria-keyshortcuts="/"
-        maxLength={WORK_SEARCH_LIMIT}
-        autoFocus={autoFocus}
-        placeholder={WORK_COPY.search}
-        onChange={(event) => onChange(event.target.value)}
-        onKeyDown={onKeyDown}
-        className="text-ellipsis pl-7 pr-2 pointer-coarse:pl-8 pointer-coarse:pr-3 text-xs [&::-webkit-search-cancel-button]:hidden"
-      />
-    </div>
+    <SearchField
+      ref={inputRef}
+      value={value}
+      onValueChange={onChange}
+      clearOnEscape
+      onKeyDown={(event) => {
+        if (event.key !== "Escape" || value !== "") return;
+        event.preventDefault();
+        event.stopPropagation();
+        onEscapeToBoard();
+      }}
+      aria-label={WORK_COPY.searchLabel}
+      aria-keyshortcuts="/"
+      maxLength={WORK_SEARCH_LIMIT}
+      autoFocus={autoFocus}
+      placeholder={WORK_COPY.search}
+      className={cn("shrink-0", wide ? "w-full" : "w-36 @[1040px]:w-48")}
+    />
   );
 }
 
@@ -644,7 +628,7 @@ export function WorkHeader({
               <Icon name="Search" aria-hidden="true" />
             </Button>
           ) : (
-            <SearchField
+            <WorkSearchField
               value={search}
               onChange={onSearchChange}
               onEscapeToBoard={onSearchEscapeToBoard}
@@ -689,9 +673,12 @@ export function WorkHeader({
       </header>
       {showSearchRow ? (
         <div className="shrink-0 border-b border-border-hairline px-3 py-2">
-          <SearchField
+          <WorkSearchField
             value={search}
-            onChange={onSearchChange}
+            onChange={(value) => {
+              if (value === "") onSearchOpenChange(true);
+              onSearchChange(value);
+            }}
             onEscapeToBoard={() => {
               onSearchOpenChange(false);
               onSearchEscapeToBoard();

@@ -1,9 +1,16 @@
 import { useSyncExternalStore } from "react";
 import type { ReactNode } from "react";
-import { experimental_Icon as Icon } from "@omnyo/plugin-sdk/app";
+import {
+  experimental_Icon as Icon,
+  experimental_useProviders,
+  type PluginSidebarThread,
+} from "@omnyo/plugin-sdk/app";
 import { age, createdLabel } from "../lib/feed.ts";
+import { replacesAge, type RowMark } from "../lib/inbox.ts";
 import { subchatAriaLabel, subchatHint } from "../lib/subchat-label.ts";
-import { useHint } from "./hint.tsx";
+import { StatusDot } from "@omnyo/shared-ui/status-dot";
+import { ChipHint } from "./hint.tsx";
+import type { DotKind } from "./state-dot.tsx";
 
 const MINUTE = 60_000;
 
@@ -39,6 +46,24 @@ function useMinute() {
   return useSyncExternalStore(subscribe, () => now);
 }
 
+export function RunContext({ thread }: { thread: PluginSidebarThread }) {
+  const { providers } = experimental_useProviders();
+
+  const agent =
+    providers.find((provider) => provider.id === thread.providerId)?.displayName ??
+    thread.providerId;
+
+  const label = [agent, thread.host?.name, thread.environment?.branchName]
+    .filter(Boolean)
+    .join(" · ");
+
+  return (
+    <span className="ct-run-context text-2xs" title={label}>
+      {label}
+    </span>
+  );
+}
+
 export function RowAge({ at, verb }: { at: number; verb: string }) {
   const current = useMinute();
 
@@ -56,7 +81,6 @@ export function RowAge({ at, verb }: { at: number; verb: string }) {
 interface SubChatToggleProps {
   count: number;
   earlier?: number;
-  fresh: number;
   expanded: boolean;
   title: string;
   onToggle: () => void;
@@ -79,24 +103,21 @@ export function RowChip({
   tone = "neutral",
   focusable = true,
 }: RowChipProps) {
-  const { ref, trigger, hint } = useHint<HTMLSpanElement>(description);
-
   return (
-    <span
-      ref={ref}
-      {...trigger}
-      className="ct-meta"
-      data-tone={tone}
-      data-icon-only={label === undefined ? "" : undefined}
-      data-ct-trailing=""
-      role="img"
-      aria-label={description}
-      tabIndex={focusable ? 0 : undefined}
-    >
-      <Icon name={icon} className="size-3 shrink-0" aria-hidden />
-      {label === undefined ? null : <span aria-hidden>{label}</span>}
-      {hint}
-    </span>
+    <ChipHint text={description}>
+      <span
+        className="ct-meta"
+        data-tone={tone}
+        data-icon-only={label === undefined ? "" : undefined}
+        data-ct-trailing=""
+        role="img"
+        aria-label={description}
+        tabIndex={focusable ? 0 : undefined}
+      >
+        <Icon name={icon} className="size-3 shrink-0" aria-hidden />
+        {label === undefined ? null : <span aria-hidden>{label}</span>}
+      </span>
+    </ChipHint>
   );
 }
 
@@ -105,50 +126,37 @@ export { subchatHint };
 export function SubChatToggle({
   count,
   earlier = 0,
-  fresh,
   expanded,
   title,
   onToggle,
 }: SubChatToggleProps) {
-  const { ref, trigger, hint } = useHint<HTMLButtonElement>(
-    subchatHint(count, fresh, expanded, earlier),
-  );
-
   return (
-    <button
-      ref={ref}
-      {...trigger}
-      type="button"
-      className="ct-kids ct-meta"
-      data-fresh={fresh > 0}
-      aria-label={subchatAriaLabel(count, fresh, expanded, title, earlier)}
-      aria-expanded={expanded}
-      onClick={(event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        onToggle();
-      }}
-    >
-      {count === earlier ? (
-        <Icon
-          name={expanded ? "ChevronDown" : "ChevronRight"}
-          className="size-3.5 shrink-0"
-          aria-hidden
-        />
-      ) : (
-        <>
-          <Icon name="Layers" className="size-3 shrink-0" aria-hidden />
-          <span className="ct-kids-count">{count - earlier}</span>
-        </>
-      )}
-      {fresh > 0 ? (
-        <span
-          className="absolute -top-px -right-px size-1.5 rounded-full bg-[var(--attention,var(--foreground))] shadow-[0_0_0_1.5px_var(--sidebar,var(--background))]"
-          aria-hidden
-        />
-      ) : null}
-      {hint}
-    </button>
+    <ChipHint text={subchatHint(count, expanded, earlier)}>
+      <button
+        type="button"
+        className="ct-kids ct-meta"
+        aria-label={subchatAriaLabel(count, expanded, title, earlier)}
+        aria-expanded={expanded}
+        onClick={(event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          onToggle();
+        }}
+      >
+        {count === earlier ? (
+          <Icon
+            name={expanded ? "ChevronDown" : "ChevronRight"}
+            className="size-3.5 shrink-0"
+            aria-hidden
+          />
+        ) : (
+          <>
+            <Icon name="Layers" className="size-3 shrink-0" aria-hidden />
+            <span className="ct-kids-count">{count - earlier}</span>
+          </>
+        )}
+      </button>
+    </ChipHint>
   );
 }
 
@@ -160,20 +168,52 @@ export function RowAgeSlot({ at, verb }: { at: number; verb: string }) {
   );
 }
 
+function RowMarkGlyph({ mark }: { mark: RowMark | DotKind }) {
+  switch (mark) {
+    case "run":
+      return (
+        <svg className="ctf-row-mark-spin" viewBox="0 0 10 10" aria-hidden>
+          <path d="M5 1.2A3.8 3.8 0 1 1 1.2 5" />
+        </svg>
+      );
+    case "need":
+      return <StatusDot tone="warning" />;
+    case "failed":
+      return <StatusDot tone="error" />;
+    case "wait":
+    case "que":
+      return <StatusDot tone="pending" />;
+    default:
+      return null;
+  }
+}
+
+export function RowTrailing({ mark, at }: { mark: RowMark | DotKind | null; at: number }) {
+  if (!replacesAge(mark)) return <RowAgeSlot at={at} verb="Last activity" />;
+
+  return (
+    <span className="ctf-row-mark" data-dot={mark} aria-hidden>
+      <RowMarkGlyph mark={mark} />
+    </span>
+  );
+}
+
 interface RowRailProps {
+  lead?: ReactNode;
   meta?: ReactNode;
   kids: ReactNode;
   action?: ReactNode;
   menu: ReactNode;
 }
 
-export function RowRail({ meta = null, kids, action = null, menu }: RowRailProps) {
+export function RowRail({ lead = null, meta = null, kids, action = null, menu }: RowRailProps) {
   return (
     <div
       className="ct-rail"
       data-kids={kids !== null}
       data-action={action !== null ? "true" : undefined}
     >
+      {lead === null ? null : <span className="ct-rail-lead">{lead}</span>}
       {kids === null && meta === null ? null : (
         <span className="ct-rail-kids" data-ct-trailing="">
           {meta}

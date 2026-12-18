@@ -176,6 +176,15 @@ describe("NewChatLauncherOverlay", () => {
     ).not.toBeNull();
   });
 
+  it("leaves room for the composer's popups, which open outside its box", () => {
+    renderOverlay();
+
+    const { classList } = screen.getByRole("dialog", { name: "New chat" });
+
+    expect(classList.contains("overflow-visible")).toBe(true);
+    expect(classList.contains("overflow-y-auto")).toBe(false);
+  });
+
   it("closes on Escape from the editor", () => {
     const { store } = renderOverlay();
     const editor = screen.getByRole("textbox", { name: "Launcher editor" });

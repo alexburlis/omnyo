@@ -299,6 +299,7 @@ const DialogContent = React.forwardRef<HTMLDivElement, DialogContentProps>(
             ref={ref}
             className={cn(
               "relative grid grid-cols-[minmax(0,1fr)] gap-4 overflow-y-auto px-4 pt-2 pb-4",
+              !hideCloseButton && "[&_[data-slot=dialog-header]]:pr-9",
               className,
               "max-w-none",
             )}
@@ -334,7 +335,8 @@ const DialogContent = React.forwardRef<HTMLDivElement, DialogContentProps>(
             queueMicrotask(() => onAfterCloseAutoFocus?.());
           }}
           className={cn(
-            "fixed left-[50%] top-[50%] z-50 grid w-[calc(100vw-2rem)] max-w-lg grid-cols-[minmax(0,1fr)] translate-x-[-50%] translate-y-[-50%] gap-4 rounded-2xl bg-surface-elevated p-6 shadow-(--material-shadow-float) forced-colors:border forced-colors:border-border",
+            "fixed left-[50%] top-[50%] z-50 grid max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] max-w-lg grid-cols-[minmax(0,1fr)] translate-x-[-50%] translate-y-[-50%] gap-4 overflow-y-auto rounded-2xl bg-surface-elevated p-6 shadow-(--material-shadow-float) outline-none forced-colors:border forced-colors:border-border",
+            !hideCloseButton && "[&_[data-slot=dialog-title]]:pr-6",
             MODAL_CONTENT_MOTION,
             className,
           )}
@@ -366,6 +368,7 @@ const DialogHeader = ({
   ...props
 }: React.HTMLAttributes<HTMLDivElement>) => (
   <div
+    data-slot="dialog-header"
     className={cn("flex flex-col space-y-1.5 text-left", className)}
     {...props}
   />
@@ -421,7 +424,7 @@ const DialogTitle = React.forwardRef<
     }
 
     return (
-      <h2 ref={ref} {...titleProps}>
+      <h2 ref={ref} data-slot="dialog-title" {...titleProps}>
         {children}
       </h2>
     );
@@ -430,6 +433,7 @@ const DialogTitle = React.forwardRef<
   return (
     <DialogPrimitive.Title
       ref={ref}
+      data-slot="dialog-title"
       asChild={asChild}
       {...(id === undefined ? {} : { id })}
       className={cn(

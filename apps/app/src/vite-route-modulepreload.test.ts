@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import {
   mkdir,
   mkdtemp,
@@ -20,6 +21,22 @@ type PreloadLink = {
   crossOrigin?: string | boolean;
   setAttribute: (name: string, value: string) => void;
 };
+
+function readPreloadGate(html: string) {
+  const page = new DOMParser().parseFromString(html, "text/html");
+
+  const staticPreloads = Array.from(
+    page.querySelectorAll('link[rel="modulepreload"][crossorigin][href]'),
+    (link) => link.getAttribute("href") ?? "",
+  );
+
+  const gateSource = Array.from(
+    page.querySelectorAll("script:not([src])"),
+    (script) => script.textContent ?? "",
+  ).find((source) => source.includes("modulepreload"));
+
+  return { staticPreloads, gateSource };
+}
 
 function runRoutePreloadGate(source: string, pathname: string): string[] {
   const urls: string[] = [];
@@ -136,20 +153,7 @@ it("preloads only the modules for the initial workspace, thread or Plugins route
     expect(entryChunk.imports).not.toContain(runtimeChunk.fileName);
     const html = await readFile(join(root, "dist/index.html"), "utf8");
 
-    const staticPreloads = [
-      ...html.matchAll(
-        /<link rel="modulepreload" crossorigin href="([^"]+)">/g,
-      ),
-    ].map((match) => match[1] ?? "");
-
-    const gateSource = [
-      ...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/g),
-    ]
-      .map((match) => ({ attrs: match[1] ?? "", source: match[2] ?? "" }))
-      .find(
-        ({ attrs, source }) =>
-          !/\bsrc=/u.test(attrs) && source.includes("modulepreload"),
-      )?.source;
+    const { staticPreloads, gateSource } = readPreloadGate(html);
 
     expect(gateSource).toBeDefined();
     expect(
@@ -294,20 +298,7 @@ it("preloads bootstrap modules globally and their styles only on direct Plugins 
 
     const html = await readFile(join(root, "dist/index.html"), "utf8");
 
-    const staticPreloads = [
-      ...html.matchAll(
-        /<link rel="modulepreload" crossorigin href="([^"]+)">/g,
-      ),
-    ].map((match) => match[1] ?? "");
-
-    const gateSource = [
-      ...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/g),
-    ]
-      .map((match) => ({ attrs: match[1] ?? "", source: match[2] ?? "" }))
-      .find(
-        ({ attrs, source }) =>
-          !/\bsrc=/u.test(attrs) && source.includes("modulepreload"),
-      )?.source;
+    const { staticPreloads, gateSource } = readPreloadGate(html);
 
     expect(
       staticPreloads.some((href) => /\/app-entry-[\w-]+\.js$/.test(href)),

@@ -1,3 +1,5 @@
+// @vitest-environment jsdom
+
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it } from "vitest";
 
@@ -23,6 +25,12 @@ function renderPrivacyPage() {
   if (Page === undefined) throw new Error("The privacy route has no page");
 
   return renderToStaticMarkup(<Page />);
+}
+
+function markupText(html: string): string {
+  const parsed = new DOMParser().parseFromString(html, "text/html");
+
+  return (parsed.body.textContent ?? "").replace(/\s+/gu, " ");
 }
 
 function section(html: string, id: string) {
@@ -75,9 +83,7 @@ it("says the website asks before analytics and error reports and honors GPC and 
 });
 
 it("names the retention of analytics, replays and error reports", () => {
-  const retention = section(renderPrivacyPage(), "retention")
-    .replace(/<[^>]+>/gu, "")
-    .replace(/\s+/gu, " ");
+  const retention = markupText(section(renderPrivacyPage(), "retention"));
 
   expect(retention).toContain("for up to seven years");
   expect(retention).toContain("session replays for 30 days");
@@ -85,9 +91,7 @@ it("names the retention of analytics, replays and error reports", () => {
 });
 
 it("states our own transfer safeguards and separates processors from independent controllers", () => {
-  const providers = section(renderPrivacyPage(), "providers")
-    .replace(/<[^>]+>/gu, "")
-    .replace(/\s+/gu, " ");
+  const providers = markupText(section(renderPrivacyPage(), "providers"));
 
   expect(providers).toContain(
     "Where one of our processors moves data outside the EU or the EEA, we rely on the EU–US Data Privacy Framework for providers certified under it, and otherwise on the European Commission’s standard contractual clauses in our agreement with them",
@@ -158,9 +162,7 @@ it("publishes the exact event dictionary and distinguishes old clients from new 
 });
 
 it("describes verified public installs, capped counts and raw retention accurately", () => {
-  const text = renderPrivacyPage()
-    .replace(/<[^>]+>/gu, "")
-    .replace(/\s+/gu, " ");
+  const text = markupText(renderPrivacyPage());
 
   expect(text).toContain("listing: workspace-github, sentry");
   expect(text).toContain("feature: chat, queued_message, thread_fork");

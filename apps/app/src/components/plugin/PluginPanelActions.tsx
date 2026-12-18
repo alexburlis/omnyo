@@ -1,8 +1,17 @@
+import {
+  SIDE_CHAT_PLUGIN_ID,
+  SIDE_CHAT_PLUGIN_PANEL_ACTION_ID,
+  type RunSideChat,
+} from "@/lib/side-chat-plugin";
 import { useEffect, useMemo, type ReactNode } from "react";
 import type { PluginPanelActionOpenOptions } from "@omnyo/plugin-sdk";
 import { EmptyStatePanel } from "@omnyo/shared-ui/empty-state";
 import { usePluginFrontendsSettled } from "@/lib/plugin-frontend-boot-state";
-import { usePluginSlots, type PluginNewThreadPanelActionSlot, type PluginThreadPanelActionSlot } from "@/lib/plugin-slots";
+import {
+  usePluginSlots,
+  type PluginNewThreadPanelActionSlot,
+  type PluginThreadPanelActionSlot,
+} from "@/lib/plugin-slots";
 import { activatePluginDeferredSurface } from "@/lib/plugin-frontend-lazy";
 import type { PluginPanelFixedPanelTab } from "@/lib/fixed-panel-tabs-state";
 import {
@@ -13,6 +22,7 @@ import {
   fileOpenerIdFromActionId,
   parseFileOpenerParams,
 } from "./file-opener-tabs";
+import { useThreadPanelNavigation } from "./plugin-thread-panel-navigation";
 import { PluginSlotMount } from "./PluginSlotMount";
 import { PluginReplacementSlot } from "./PluginReplacementSlot";
 import { resolveReplacement } from "@/lib/plugin-slot-resolvers";
@@ -76,12 +86,14 @@ export function createPanelActionOpenPanel({
 }
 
 interface RunPluginPanelActionArgs {
+  runSideChat?: RunSideChat;
   action: PluginThreadPanelActionSlot;
   openPluginPanel: OpenPluginPanelHandler;
   threadId: string;
 }
 
 function runPluginPanelAction({
+  runSideChat,
   action,
   openPluginPanel,
   threadId,
@@ -101,6 +113,23 @@ function runPluginPanelAction({
   try {
     if (action.run === undefined) {
       openPanel();
+
+      return;
+    }
+
+    const run = action.run;
+
+    if (
+      action.pluginId === SIDE_CHAT_PLUGIN_ID &&
+      action.id === SIDE_CHAT_PLUGIN_PANEL_ACTION_ID &&
+      runSideChat
+    ) {
+      void runSideChat("new", (isCurrent) =>
+        run({
+          threadId,
+          openPanel: (options) => isCurrent() && openPanel(options),
+        }),
+      ).catch(warn);
 
       return;
     }
@@ -152,10 +181,12 @@ function runPluginNewThreadPanelAction({
 }
 
 export function usePluginPanelActions({
+  runSideChat,
   openPluginPanel,
   threadId,
 }: {
   openPluginPanel: OpenPluginPanelHandler;
+  runSideChat?: RunSideChat;
   threadId: string | null | undefined;
 }): readonly PluginPanelActionEntry[] {
   const { threadPanelActions } = usePluginSlots();
@@ -171,9 +202,14 @@ export function usePluginPanelActions({
       icon: action.icon ?? null,
       title: action.title,
       onSelect: () =>
-        runPluginPanelAction({ action, openPluginPanel, threadId }),
+        runPluginPanelAction({
+          action,
+          runSideChat,
+          openPluginPanel,
+          threadId,
+        }),
     }));
-  }, [openPluginPanel, threadId, threadPanelActions]);
+  }, [runSideChat, openPluginPanel, threadId, threadPanelActions]);
 }
 
 export function usePluginNewThreadPanelActions({
@@ -299,6 +335,12 @@ function ThreadActionTabContent({
 
   const params = usePersistedActionParams(tab);
 
+  const navigation = useThreadPanelNavigation(
+    threadId,
+    tab.pluginId,
+    tab.actionId,
+  );
+
   if (action === null) return <UnavailableActionTab />;
 
   return (
@@ -312,7 +354,13 @@ function ThreadActionTabContent({
         slotKind="threadPanelAction"
         slotId={action.id}
       >
-        <action.component threadId={threadId} params={params} />
+        <action.component
+          threadId={threadId}
+          params={params}
+          experimental_navigation={
+            tab.paramsJson === null ? navigation : undefined
+          }
+        />
       </PluginSlotMount>
     </PanelActionTabFrame>
   );

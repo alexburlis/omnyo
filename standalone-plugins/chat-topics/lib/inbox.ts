@@ -754,6 +754,20 @@ export function finishedNotReady(entry: InboxEntry): boolean {
 
 export type RowMark = "failed" | "need" | "blk" | "run" | "stop" | "wait" | "done" | "ready";
 
+const AGE_REPLACING_MARKS: ReadonlySet<string> = new Set([
+  "need",
+  "failed",
+  "blk",
+  "run",
+  "stop",
+  "wait",
+  "que",
+]);
+
+export function replacesAge(mark: string | null): mark is string {
+  return mark !== null && AGE_REPLACING_MARKS.has(mark);
+}
+
 export function rowMark(
   dot: DotKind,
   entry: Pick<InboxEntry, "state" | "archiveReady">,

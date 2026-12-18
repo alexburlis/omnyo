@@ -1,5 +1,5 @@
 .sd-page,
-.sd-modal-backdrop {
+.sd-modal-dialog {
   --sd-ink: var(--ink);
   --sd-canvas: var(--canvas);
   --sd-muted: var(--muted-foreground);
@@ -26,36 +26,36 @@
   font-size: var(--text-sm);
 }
 
-:where(.sd-page, .sd-modal-backdrop) *,
-:where(.sd-page, .sd-modal-backdrop) *::before,
-:where(.sd-page, .sd-modal-backdrop) *::after {
+:where(.sd-page, .sd-modal-dialog) *,
+:where(.sd-page, .sd-modal-dialog) *::before,
+:where(.sd-page, .sd-modal-dialog) *::after {
   box-sizing: border-box;
 }
 
-:where(.sd-page, .sd-modal-backdrop) h2,
-:where(.sd-page, .sd-modal-backdrop) h3,
-:where(.sd-page, .sd-modal-backdrop) p,
-:where(.sd-page, .sd-modal-backdrop) dl {
+:where(.sd-page, .sd-modal-dialog) h2,
+:where(.sd-page, .sd-modal-dialog) h3,
+:where(.sd-page, .sd-modal-dialog) p,
+:where(.sd-page, .sd-modal-dialog) dl {
   margin: 0;
 }
 
-:where(.sd-page, .sd-modal-backdrop) :focus-visible {
+:where(.sd-page, .sd-modal-dialog) :focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: 1px;
 }
 
-:where(.sd-page, .sd-modal-backdrop) [data-icon-root] {
+:where(.sd-page, .sd-modal-dialog) [data-icon-root] {
   width: 14px;
   height: 14px;
   flex-shrink: 0;
 }
 
-:where(.sd-page, .sd-modal-backdrop) button {
+:where(.sd-page, .sd-modal-dialog) button {
   cursor: pointer;
 }
 
-:where(.sd-page, .sd-modal-backdrop) button:disabled,
-:where(.sd-page, .sd-modal-backdrop) select:disabled {
+:where(.sd-page, .sd-modal-dialog) button:disabled,
+:where(.sd-page, .sd-modal-dialog) select:disabled {
   opacity: 0.55;
   cursor: default;
 }
@@ -709,7 +709,7 @@ div.sd-notice > .sd-notice-footer {
 .sd-form input:not([type="checkbox"]),
 .sd-form textarea,
 .sd-page select,
-.sd-modal-backdrop select {
+.sd-modal-dialog select {
   display: block;
   min-width: 0;
   width: 100%;
@@ -1496,15 +1496,17 @@ div.sd-notice > .sd-notice-footer {
   position: fixed;
   inset: 0;
   z-index: 50;
-  display: grid;
-  place-items: center;
-  padding: 20px;
   background: rgb(0 0 0 / 0.44);
   backdrop-filter: blur(4px);
 }
 
 .sd-modal-dialog {
-  width: min(640px, calc(100vw - 32px));
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  z-index: 50;
+  width: min(640px, calc(100dvw - 32px));
+  height: max-content;
   max-height: min(82dvh, 720px);
   display: flex;
   flex-direction: column;

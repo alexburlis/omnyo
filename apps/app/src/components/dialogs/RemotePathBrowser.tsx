@@ -17,11 +17,13 @@ import {
 } from "@omnyo/domain";
 import type { HostDirectoryListing } from "@omnyo/server-contract";
 import { Button } from "@omnyo/shared-ui/button";
+import { COARSE_POINTER_INPUT_HEIGHT_CLASS } from "@omnyo/shared-ui/coarse-pointer-sizing";
 import { DelayedLoading } from "@omnyo/shared-ui/delayed-loading";
 import { EmptyState } from "@omnyo/shared-ui/empty-state";
 import { Icon, type BuiltinIconName } from "@omnyo/shared-ui/icon";
 import { usePointerCoarse } from "@omnyo/shared-ui/hooks/use-pointer-coarse";
 import { Input } from "@omnyo/shared-ui/input";
+import { SearchField } from "@omnyo/shared-ui/search-field";
 import {
   Tooltip,
   TooltipContent,
@@ -587,37 +589,32 @@ export function RemotePathBrowser({
           </nav>
         </div>
         <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-          <div className="relative min-w-28 flex-1">
-            <Icon
-              name="Search"
-              className="pointer-events-none absolute top-2 left-2 size-4 text-muted-foreground"
-            />
-            <Input
-              aria-label="Filter folder contents"
-              className="h-8 bg-background pl-8"
-              placeholder="Filter this folder"
-              value={filter}
-              disabled={!canUseListing}
-              onChange={(event) => {
-                setFilter(event.target.value);
+          <SearchField
+            aria-label="Filter folder contents"
+            className="min-w-28 flex-1"
+            surface="raised"
+            placeholder="Filter this folder"
+            value={filter}
+            disabled={!canUseListing}
+            onValueChange={(value) => {
+              setFilter(value);
 
-                if (selection?.kind === "entry") setSelection(null);
-                virtualizer.scrollToOffset(0);
-              }}
-              onKeyDown={(event) => {
-                if (event.key !== "Enter") return;
-                event.preventDefault();
-                scrollRef.current?.focus({ preventScroll: true });
-              }}
-            />
-          </div>
+              if (selection?.kind === "entry") setSelection(null);
+              virtualizer.scrollToOffset(0);
+            }}
+            onKeyDown={(event) => {
+              if (event.key !== "Enter") return;
+              event.preventDefault();
+              scrollRef.current?.focus({ preventScroll: true });
+            }}
+          />
           {allowCreateFolder ? (
             <Button
               ref={newFolderButtonRef}
               type="button"
               variant="outline"
               size="sm"
-              className="h-8 shrink-0"
+              className={cn("shrink-0", COARSE_POINTER_INPUT_HEIGHT_CLASS)}
               disabled={!canUseListing || editor?.kind === "folder"}
               onClick={() =>
                 setEditor({ kind: "folder", value: "", error: null })
@@ -632,7 +629,7 @@ export function RemotePathBrowser({
             type="button"
             variant="outline"
             size="sm"
-            className="h-8 shrink-0"
+            className={cn("shrink-0", COARSE_POINTER_INPUT_HEIGHT_CLASS)}
             disabled={interactionDisabled || editor?.kind === "path"}
             onClick={() =>
               setEditor({ kind: "path", value: displayPath ?? "", error: null })

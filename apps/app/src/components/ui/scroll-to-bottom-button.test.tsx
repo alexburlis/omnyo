@@ -15,16 +15,16 @@ afterEach(() => {
   cleanup();
 });
 
-describe("timeline and shell backdrop materials", () => {
-  it("renders the scroll-to-bottom button on an opaque fill without blur", () => {
+describe("timeline and overlay materials", () => {
+  it("keeps the translucent jump button distinct from the timeline", () => {
     const view = render(
       <ScrollToBottomButton visible active onClick={() => {}} />,
     );
 
     const button = view.getByRole("button", { name: "Jump to latest" });
     expect(button.textContent).toBe("Latest");
-    expect(button.className).not.toContain("backdrop-blur");
-    expect(button.className).toContain("bg-background");
+    expect(button.classList.contains("backdrop-blur-sm")).toBe(true);
+    expect(button.classList.contains("bg-background/95")).toBe(true);
     expect(button.className).not.toContain("hover:bg-state-hover");
     expect(button.className).toContain("hover:bg-accent");
     expect(button.className).not.toContain("invisible");
@@ -83,9 +83,8 @@ describe("timeline and shell backdrop materials", () => {
     }
   });
 
-  it("limits shell filters to the raised material and compact drawer backdrop", () => {
+  it("keeps continuous shell surfaces free of backdrop filters", () => {
     for (const file of [
-      "app.css",
       "components/ui/theme.css",
       "components/layout/AppShellFrame.tsx",
       "components/layout/AppLayout.tsx",
@@ -97,43 +96,71 @@ describe("timeline and shell backdrop materials", () => {
       "components/AppToasterView.tsx",
       "components/ui/app-toast.tsx",
     ]) {
-      const rawSource = readFileSync(join(appSourceRoot, file), "utf8");
-
-      const source =
-        file === "app.css"
-          ? rawSource
-              .replace(/\/\*[\s\S]*?\*\//g, "")
-              .replace(
-                /(\[data-sidebar-mobile-backdrop\]:is\([^)]+\)|\[data-follow-up-composer-anchor\]:has\([^{]+\)::before)\s*\{([^}]*)\}/g,
-                (_rule, selector: string, declarations: string) => {
-                  const value = selector.startsWith(
-                    "[data-sidebar-mobile-backdrop]",
-                  )
-                    ? "blur(18px) saturate(160%)"
-                    : "var(--material-raised-filter)";
-
-                  return declarations.replace(
-                    /(?:-webkit-)?backdrop-filter:\s*([^;]+);/g,
-                    (_declaration, filter: string) => {
-                      expect([value, "none"]).toContain(filter);
-
-                      return "";
-                    },
-                  );
-                },
-              )
-          : file === "components/ui/app-toast.tsx"
-            ? rawSource.replace(
-                "backdrop-filter-(--material-raised-filter)",
-                "",
-              )
-            : rawSource;
-
-      expect(source, file).not.toMatch(/backdrop-(?:blur|filter)/);
+      const source = readFileSync(join(appSourceRoot, file), "utf8");
+      const filters = source.match(/backdrop-(?:blur|filter)[^\s"']*/gu) ?? [];
+      expect(filters, file).toEqual(
+        file === "components/ui/app-toast.tsx"
+          ? ["backdrop-filter-(--material-raised-filter)"]
+          : [],
+      );
     }
   });
 
-  it("renders toasts with the theme's raised surface and transparency controls", () => {
+  it("limits shell CSS filters to the attached composer banner and active mobile backdrop", () => {
+    const css = readFileSync(join(appSourceRoot, "app.css"), "utf8").replace(
+      /\/\*[\s\S]*?\*\//gu,
+      "",
+    );
+
+    const banner =
+      "[data-follow-up-composer-anchor]:has([data-composer-banner-attached]>[data-omnyo-plugin-root]>:not(:empty,[hidden]))::before";
+
+    const backdrop =
+      '[data-sidebar-mobile-backdrop]:is([data-state="open"],[data-vaul-animate="false"])';
+
+    const filters = [];
+
+    for (const [, selector, body] of css.matchAll(/([^{}]+)\{([^{}]*)\}/gu)) {
+      const declarations = Array.from(
+        body.matchAll(/((?:-webkit-)?backdrop-filter)\s*:\s*([^;}]+)/gu),
+        ([, name, value]) => [name, value.trim()],
+      );
+
+      if (declarations.length)
+        filters.push([selector.replace(/\s+/gu, ""), declarations]);
+    }
+
+    const mobile = (value: string) => [
+      backdrop,
+      [
+        ["-webkit-backdrop-filter", value],
+        ["backdrop-filter", value],
+      ],
+    ];
+
+    expect(filters).toEqual([
+      [banner, [["backdrop-filter", "var(--material-raised-filter)"]]],
+      ["html[data-window-vibrancy]" + banner, [["backdrop-filter", "none"]]],
+      mobile("blur(10px)"),
+      mobile("none"),
+    ]);
+
+    const reduced = css.match(
+      /@media \(prefers-reduced-transparency: reduce\)\s*\{[\s\S]*?\n\}/gu,
+    );
+
+    expect(
+      reduced?.some((block) =>
+        block
+          .replace(/\s+/gu, "")
+          .includes(
+            backdrop + "{-webkit-backdrop-filter:none;backdrop-filter:none;}",
+          ),
+      ),
+    ).toBe(true);
+  });
+
+  it("renders toasts with the theme's raised surface and matching filter", () => {
     const view = render(<AppToastContent title="Saved" tone="success" />);
 
     const surface = view.container.querySelector("[data-app-toast-surface]");

@@ -56,27 +56,25 @@ await withChromiumPage(
     const feed = page.locator("[data-chat-topics] [data-feed]");
     const running = feed.locator('[data-feed-section="run"]');
     await running.waitFor();
-    await feed.locator('[data-feed-section]:not([data-feed-section="run"])').first().waitFor();
+    await feed.locator('[data-feed-group]:not([data-feed-group="run"])').first().waitFor();
 
-    const sections = await feed
-      .locator("[data-feed-section]")
-      .evaluateAll((items) => items.map((el) => el.dataset.feedSection));
+    const groups = await feed
+      .locator("[data-feed-group]")
+      .evaluateAll((items) => items.map((el) => el.dataset.feedGroup));
 
     assert.deepEqual(
-      sections,
-      ["inbox", "failed", "finished", "ready", "run", "waiting", "shelf"].filter((key) =>
-        sections.includes(key),
-      ),
-      "Running sits below finished chats and above waiting and shelved chats",
+      groups,
+      ["need", "run", "open", "shelf"].filter((key) => groups.includes(key)),
+      "Working sits below Needs you and above open and shelved chats",
     );
-    assert.ok(sections.includes("run"), "Running shows while chats run");
+    assert.ok(groups.includes("run"), "Working shows while chats run");
 
     const ids = await feed
       .locator("[data-feed-row]")
       .evaluateAll((items) => items.map((el) => el.dataset.feedRow));
 
     assert.equal(new Set(ids).size, ids.length, "Each chat appears in exactly one Inbox category");
-    const toggle = running.locator("[data-feed-running]");
+    const toggle = feed.locator("[data-feed-running]");
     const directRows = ":scope > [data-feed-row], :scope > [data-chat-row-menu] > [data-feed-row]";
 
     if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click();
@@ -86,9 +84,9 @@ await withChromiumPage(
       "The five most recent running chats are direct rows in one global list",
     );
     assert.equal(
-      await running.locator(".ctf-heading-count .ct-dot").count(),
+      await toggle.locator(".ctf-heading-count .ct-dot").count(),
       0,
-      "The section count is plain text",
+      "The group count is plain text",
     );
     assert.equal(
       await running.locator("[data-feed-row]").count(),
@@ -110,9 +108,9 @@ await withChromiumPage(
       "Each row keeps its project icon",
     );
     await toggle.click();
-    assert.equal(await running.locator("[data-feed-row]").count(), 0, "Running collapses");
+    assert.equal(await running.locator("[data-feed-row]").count(), 0, "Working collapses");
     await toggle.click();
-    assert.equal(await running.locator(directRows).count(), rows, "Running expands");
+    assert.equal(await running.locator(directRows).count(), rows, "Working expands");
     const more = running.locator("[data-more-running]");
 
     if (await more.count()) {
@@ -140,7 +138,7 @@ await withChromiumPage(
     console.log(
       JSON.stringify({
         installed,
-        sections,
+        groups,
         rows,
         collapse: true,
         expand: true,

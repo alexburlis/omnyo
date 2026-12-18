@@ -19,6 +19,7 @@ import {
   DialogDescription,
   DialogTitle,
 } from "@omnyo/shared-ui/dialog";
+import { MOTION_DURATION_MS } from "@omnyo/shared-ui/motion";
 import { Popover, PopoverContent } from "@omnyo/shared-ui/popover";
 import {
   DropdownMenu,
@@ -1052,7 +1053,7 @@ describe("PersistentResponsiveDrawerShell", () => {
 
       expect(onOpenChange).not.toHaveBeenCalled();
       expect(content.style.transition).toBe(
-        "transform 150ms var(--motion-ease-sheet)",
+        `transform ${MOTION_DURATION_MS.sidebar}ms var(--motion-ease-sheet)`,
       );
 
       fireEvent.pointerDown(handle, { button: 0, clientY: 200, pointerId: 2 });
@@ -1062,8 +1063,9 @@ describe("PersistentResponsiveDrawerShell", () => {
 
       expect(onOpenChange).toHaveBeenCalledWith(false);
       view.rerender(drawer(false));
+      const remainingMs = Math.round(MOTION_DURATION_MS.sheet * 0.75);
       expect(content.style.transition).toBe(
-        "transform 300ms var(--motion-ease-sheet)",
+        `transform ${remainingMs}ms var(--motion-ease-sheet)`,
       );
     },
   );

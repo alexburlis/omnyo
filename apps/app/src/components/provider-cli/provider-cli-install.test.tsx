@@ -5,11 +5,16 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   act,
   cleanup,
+  fireEvent,
   render,
   renderHook,
+  screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import type { ProviderCliInstallEvent } from "@omnyo/host-daemon-contract";
+import { makeHost } from "@omnyo/test-helpers/domain-fixtures";
+import { NativePresentationProvider } from "@omnyo/shared-ui/native-presentation-context";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OmnyoHttpError } from "@omnyo/sdk/browser";
 import { sdk } from "@/lib/sdk";
@@ -17,6 +22,7 @@ import { appToast } from "@/components/ui/app-toast";
 import {
   allSystemExecutionOptionsQueryKeyPrefix,
   hostProviderCliStatusQueryKey,
+  hostsQueryKey,
 } from "@/hooks/queries/query-keys";
 import type { ProviderCliActionableIssue } from "./provider-cli-install";
 import {
@@ -89,15 +95,27 @@ function renderRunner() {
 }
 
 function issueForProvider(
-  provider: "codex" | "claude-code",
+  provider: "codex" | "claude-code" | "acp-antigravity",
+  kind: "install" | "update" = "update",
 ): ProviderCliActionableIssue {
-  const displayName = provider === "codex" ? "Codex" : "Claude Code";
-  const executableName = provider === "codex" ? "codex" : "claude";
+  const displayName =
+    provider === "codex"
+      ? "Codex"
+      : provider === "claude-code"
+        ? "Claude Code"
+        : "Antigravity";
+
+  const executableName =
+    provider === "codex"
+      ? "codex"
+      : provider === "claude-code"
+        ? "claude"
+        : "agy";
 
   const action = {
-    kind: "update" as const,
-    label: "Update" as const,
-    command: `${executableName} update`,
+    kind,
+    label: kind === "install" ? ("Install" as const) : ("Update" as const),
+    command: `${executableName} ${kind}`,
   };
 
   return {
@@ -105,22 +123,29 @@ function issueForProvider(
     status: {
       displayName,
       executableName,
-      executablePath: `/usr/local/bin/${executableName}`,
-      installed: true,
-      installSource: "npmGlobal",
-      currentVersion: "1.0.0",
-      latestVersion: "1.0.1",
+      executablePath:
+        kind === "install" ? null : `/usr/local/bin/${executableName}`,
+      installed: kind !== "install",
+      installSource: kind === "install" ? "notInstalled" : "npmGlobal",
+      currentVersion: kind === "install" ? null : "1.0.0",
+      latestVersion: kind === "install" ? null : "1.0.1",
       minimumSupportedVersion: null,
       npmPackageName: null,
       npmGlobalPackageVersion: null,
       installAction: action,
-      needsUpdate: true,
+      needsUpdate: kind === "update",
       versionUnsupported: false,
     },
     action,
-    title: `${displayName} update available`,
-    description: "1.0.0 -> 1.0.1",
-    fingerprint: `${provider}:outdated`,
+    title:
+      kind === "install"
+        ? `${displayName} CLI not installed`
+        : `${displayName} update available`,
+    description:
+      kind === "install"
+        ? `Install ${displayName} so Omnyo can start ${displayName} sessions.`
+        : "1.0.0 -> 1.0.1",
+    fingerprint: `${provider}:${kind}`,
   };
 }
 
@@ -267,6 +292,7 @@ describe("useProviderCliInstallRunner", () => {
 
     expect(result.current.pendingForceConfirmation).toEqual({
       hostId: "host_1",
+      hostName: null,
       issue,
       runningThreadCount: 2,
     });
@@ -274,6 +300,170 @@ describe("useProviderCliInstallRunner", () => {
 
     act(() => result.current.dismissForceConfirmation());
     expect(result.current.pendingForceConfirmation).toBeNull();
+  });
+
+  it("opens a global Force install dialog for missing Antigravity and re-runs with confirmInterruptingThreads", async () => {
+    render(<ProviderCliInstallLogDialogHost />);
+    const { result } = renderRunner();
+    const issue = issueForProvider("acp-antigravity", "install");
+
+    act(() =>
+      result.current.startInstall({
+        hostId: "host_1",
+        issue,
+      }),
+    );
+    expect(installAt(0).args.confirmInterruptingThreads).toBe(false);
+
+    await act(async () =>
+      installAt(0).reject(
+        new OmnyoHttpError({
+          status: 409,
+          code: "threads_running",
+          message: "1 chat is running on this machine.",
+          body: {
+            code: "threads_running",
+            message: "1 chat is running on this machine.",
+            details: { runningThreadCount: 1 },
+          },
+        }),
+      ),
+    );
+
+    const dialog = await screen.findByRole("dialog");
+    expect(
+      within(dialog).getByText("Pause chats to install Antigravity?"),
+    ).toBeDefined();
+    expect(
+      within(dialog).getByText(
+        "1 chat is running on this machine. Force installing pauses them, installs Antigravity, and resumes them afterward.",
+      ),
+    ).toBeDefined();
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Force install" }),
+    );
+
+    await waitFor(() =>
+      expect(installHostProviderCliMock).toHaveBeenCalledTimes(2),
+    );
+    expect(installAt(1).args).toMatchObject({
+      hostId: "host_1",
+      provider: "acp-antigravity",
+      actionKind: "install",
+      confirmInterruptingThreads: true,
+    });
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("resolves cached hostName and shows active work copy on 502 runtime_update_busy", async () => {
+    queryClient.setQueryData(hostsQueryKey(false), [
+      makeHost({ id: "host_1", name: "workstation" }),
+    ]);
+    render(<ProviderCliInstallLogDialogHost />);
+    const { result } = renderRunner();
+    const issue = issueForProvider("codex");
+
+    act(() =>
+      result.current.startInstall({
+        hostId: "host_1",
+        issue,
+      }),
+    );
+
+    await act(async () =>
+      installAt(0).reject(
+        new OmnyoHttpError({
+          status: 502,
+          code: "runtime_update_busy",
+          message: "Worker activity prevents a provider update: commands 1",
+          body: {
+            code: "runtime_update_busy",
+            message: "Worker activity prevents a provider update: commands 1",
+          },
+        }),
+      ),
+    );
+
+    expect(result.current.pendingForceConfirmation).toEqual({
+      hostId: "host_1",
+      hostName: "workstation",
+      issue,
+      runningThreadCount: null,
+    });
+
+    const dialog = await screen.findByRole("dialog");
+    expect(
+      within(dialog).getByText("Pause chats to update Codex?"),
+    ).toBeDefined();
+    expect(
+      within(dialog).getByText(
+        "Active work is running on workstation. Force updating pauses running chats, updates Codex, and resumes them afterward.",
+      ),
+    ).toBeDefined();
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Force update" }),
+    );
+    await waitFor(() =>
+      expect(installHostProviderCliMock).toHaveBeenCalledTimes(2),
+    );
+    expect(installAt(1).args.confirmInterruptingThreads).toBe(true);
+  });
+
+  it("uses native confirm inside NativePresentationProvider for Force install", async () => {
+    const confirm = vi.fn().mockResolvedValue({ actionId: "confirm" });
+
+    render(
+      <NativePresentationProvider value={{ haptic: vi.fn(), confirm }}>
+        <ProviderCliInstallLogDialogHost />
+      </NativePresentationProvider>,
+    );
+
+    const { result } = renderRunner();
+    const issue = issueForProvider("acp-antigravity", "install");
+
+    act(() =>
+      result.current.startInstall({
+        hostId: "host_1",
+        hostName: "workstation",
+        issue,
+      }),
+    );
+
+    await act(async () =>
+      installAt(0).reject(
+        new OmnyoHttpError({
+          status: 409,
+          code: "threads_running",
+          message: "2 chats are running on this machine.",
+          body: {
+            code: "threads_running",
+            message: "2 chats are running on this machine.",
+            details: { runningThreadCount: 2 },
+          },
+        }),
+      ),
+    );
+
+    await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+    expect(confirm).toHaveBeenCalledWith({
+      title: "Pause chats to install Antigravity?",
+      message:
+        "2 chats are running on workstation. Force installing pauses them, installs Antigravity, and resumes them afterward.",
+      actions: [
+        { id: "cancel", label: "Cancel", style: "cancel" },
+        { id: "confirm", label: "Force install", style: "destructive" },
+      ],
+    });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await waitFor(() =>
+      expect(installHostProviderCliMock).toHaveBeenCalledTimes(2),
+    );
+    expect(installAt(1).args).toMatchObject({
+      hostId: "host_1",
+      provider: "acp-antigravity",
+      actionKind: "install",
+      confirmInterruptingThreads: true,
+    });
   });
 
   it("keeps a missing CLI installation idle-safe", () => {

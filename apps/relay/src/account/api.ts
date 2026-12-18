@@ -29,8 +29,12 @@ import {
   relayLabelProblem,
 } from "../reserved-labels.js";
 import { deviceBelongsToServer } from "../gate/resolve.js";
-import { isAccountSuspended } from "../user-blocks.js";
 import type { RelayDb } from "../db.js";
+import { isAccountSuspended } from "../user-blocks.js";
+import {
+  listActiveMobileSessions,
+  type MobileSessionSummary,
+} from "./mobile-auth.js";
 import {
   MACHINE_CREDENTIAL_PREFIX,
   SERVER_CREDENTIAL_PREFIX,
@@ -372,6 +376,7 @@ export interface AccountState {
   suggestedHandle: string | null;
   servers: ServerSummary[];
   memberServers?: MemberServerSummary[];
+  mobileSessions?: MobileSessionSummary[];
   appUrl: string;
   serverUrlTemplate: string;
   githubLogin: string | null;
@@ -492,6 +497,7 @@ async function resolveServer(
 export async function getAccountState(
   deps: Deps,
   userId: string,
+  now: number = Date.now(),
 ): Promise<AccountState> {
   const { db, serverUrlTemplate } = deps;
   await retryPendingMachineRevocations(deps, userId);
@@ -503,15 +509,14 @@ export async function getAccountState(
     .where(eq(user.id, userId))
     .get();
 
-  const now = Date.now();
-
-  const [linkedProviders, verifiedEmails] = await Promise.all([
+  const [linkedProviders, verifiedEmails, mobileSessions] = await Promise.all([
     db.all<{ providerId: string }>(
       sql`SELECT provider_id AS providerId FROM account WHERE user_id = ${userId}`,
     ),
     db.all<{ email: string }>(
       sql`SELECT email FROM verified_email WHERE user_id = ${userId} ORDER BY verified_at, email`,
     ),
+    listActiveMobileSessions(db, userId, now),
   ]);
 
   const base = {
@@ -619,6 +624,7 @@ export async function getAccountState(
         userId,
       ),
       machines,
+      mobileSessions,
       servers: [],
       memberServers,
       ...base,
@@ -637,6 +643,7 @@ export async function getAccountState(
     handle: prof.handle,
     suggestedHandle: null,
     machines,
+    mobileSessions,
     servers,
     memberServers,
     ...base,

@@ -36,10 +36,10 @@ Use `omnyo settings ui reset sidebar.threadListProvider` to restore Automatic, o
 another plugin. The SDK exposes the same setting through `uiPreferences`.
 
 `sidebar.pluginPanelOrder` and `sidebar.visiblePluginPanels` order and show or
-hide the navigation rail's destinations (see Navigation rail below).
+order and hide app strip destinations (see Sidebar layout below).
 
 - The server keeps a keyed, revisioned registry of sidebar preferences
-  (`sidebar.hiddenGroups`, which hides projects in the project rail,
+  (`sidebar.hiddenGroups`, which hides projects in the project list,
   `sidebar.pluginPanelOrder`, `sidebar.visiblePluginPanels`,
   `sidebar.threadListProvider`). The sidebar thread list itself is owned by
   the bundled Chat Topics plugin (`chat-topics/topics`), which stores its
@@ -305,24 +305,22 @@ may support only some modes. Unsupported choices fail rather than expand access.
 - Downloads are available in Settings → Mobile without opting in.
 - Pair your phone under Settings → Mobile → **Add mobile device**.
 
-## Navigation rail
+## Sidebar layout
 
-- A vertical rail of destinations sits on the left edge of the sidebar on
-  every screen size. Home is at the top and returns to the last thread; the
-  visible destinations (Plugins, Skills, and plugin panels) follow; More holds
-  hidden destinations and Customize rail; Settings is at the bottom.
-- New chat sits in the sidebar header and cannot be hidden. The list beside
-  the rail swaps between the thread list, Plugins, Skills, and Settings.
-- Collapsing the sidebar hides the list beside the rail and leaves the rail in
-  place.
-- `sidebar.pluginPanelOrder` and `sidebar.visiblePluginPanels` order and show
-  or hide rail destinations.
-- In the macOS desktop app, wide windows add a title bar that holds the window
-  controls, Back and Forward, and the sidebar toggle. It shares the rail's
-  background, and the sidebar and page sit in a card below it.
-- On narrow windows and phones the rail sits inside the drawer. Home, Plugins,
-  Skills, and Settings swap the list beside it and leave the drawer open; a
-  plugin page closes it.
+- The desktop sidebar is one column: window controls, the app strip, the project
+  row, the open app's list and a footer.
+- The app strip holds Chats, Bots, Team, Work and Canvas, then pinned tools, then
+  Tools, which lists every other destination. Pinned tools fold into Tools when
+  space runs out.
+- Right-click the strip and choose Customize apps to show or hide Team and Canvas
+  and to pin or reorder tools. `sidebar.pluginPanelOrder` and
+  `sidebar.visiblePluginPanels` seed the pinned tools and their order.
+- New chat sits in the project row and cannot be hidden.
+- The footer holds the account, usage, updates, machines and Settings. Hiding the
+  sidebar hides the whole column.
+- On narrow windows and phones the sidebar is a drawer with the project name as
+  its title. Search, New chat and a tab bar of apps sit at the bottom. Settings,
+  usage and resources are in the account card.
 
 ## Timeline windowing
 

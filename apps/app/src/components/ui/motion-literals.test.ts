@@ -6,6 +6,11 @@ import { describe, expect, it } from "vitest";
 
 const appSourceRoot = join(dirname(fileURLToPath(import.meta.url)), "../..");
 
+const sharedUiSourceRoot = join(
+  appSourceRoot,
+  "../../../packages/shared-ui/src",
+);
+
 const NAMED_LOOP_PATTERN =
   /ultracode|omnyo-working-(?:breathe|ping|spin|halo|sheen|orb-ring|orb-halo)|omnyo-search-flash|omnyo-count-flash|omnyo-hero-drift|omnyo-hero-progress|omnyo-rail-wiggle|omnyo-intro|indeterminate-progress|caret|shine|pulse|ping/;
 
@@ -205,7 +210,7 @@ function scriptViolations(file: string, source: string): Violation[] {
 }
 
 describe("motion literals", () => {
-  const files = listSourceFiles(appSourceRoot);
+  const files = [appSourceRoot, sharedUiSourceRoot].flatMap(listSourceFiles);
 
   it("keeps CSS timings and curves on the motion tokens", () => {
     const violations = files

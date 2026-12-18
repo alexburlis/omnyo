@@ -468,7 +468,13 @@ describe("git plugin cache lifecycle", () => {
     );
     await writeFile(
       join(repo, "server.ts"),
-      `export default function plugin(api: any) { api.log.info(${JSON.stringify(version)}); }`,
+      `
+        import { readFileSync } from "node:fs";
+        export default function plugin(api: any) {
+          const { version } = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8"));
+          api.log.info(version);
+        }
+      `,
     );
     await git(["add", "-A"]);
     await git(["commit", "-qm", version]);

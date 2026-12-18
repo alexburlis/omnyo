@@ -436,6 +436,43 @@ describe("omnyo terminal command output", () => {
     };
   }
 
+  it("reports a gap and a continuation cursor without rewriting terminal bytes", async () => {
+    const write = vi
+      .spyOn(process.stdout, "write")
+      .mockImplementation(() => true);
+
+    const output = vi.fn(async () => ({
+      ...outputResponse({ nextSeq: 8, text: "failure\n" }),
+      truncated: true,
+    }));
+
+    stubServerApi({ "v1.terminals.:terminalId.output.$get": output });
+    await runCommand(
+      [
+        "terminal",
+        "output",
+        "term-1",
+        "--cursor",
+        "--since-seq",
+        "2",
+        "--tail-bytes",
+        "8",
+      ],
+      register,
+    );
+    expect(output).toHaveBeenCalledWith({
+      param: { terminalId: "term-1" },
+      query: { sinceSeq: 2, tailBytes: 8 },
+    });
+    expect(write).toHaveBeenCalledWith(Buffer.from("failure\n"));
+    expect(collectLogLines(vi.mocked(console.error)).join("\n")).toContain(
+      "Earlier output omitted",
+    );
+    expect(collectLogLines(vi.mocked(console.error)).at(-1)).toContain(
+      "--since-seq 8",
+    );
+  });
+
   it("prints a finished terminal's output and says how it exited", async () => {
     const write = vi
       .spyOn(process.stdout, "write")

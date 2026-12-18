@@ -741,7 +741,7 @@ describe("agent contract", () => {
     );
     expect(INLINE_VIS_AGENT_INSTRUCTIONS).toContain("mermaid");
     expect(INLINE_VIS_AGENT_INSTRUCTIONS).toContain('source="thread-storage"');
-    expect(INLINE_VIS_AGENT_INSTRUCTIONS.length).toBeLessThan(2_400);
+    expect(INLINE_VIS_AGENT_INSTRUCTIONS.length).toBeLessThan(1_400);
   });
 
   it("reports each problem in a draft by line", async () => {

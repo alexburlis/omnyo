@@ -28,7 +28,7 @@ const cases = [
 ] as const;
 
 describe("shared work grouping", () => {
-  it("starts Projects with Needs you above an expanded Running section", () => {
+  it("starts Projects with Needs you above an expanded Working section", () => {
     const tree = buildTree([
       chat("open", "open"),
       chat("run", "working"),
@@ -41,7 +41,7 @@ describe("shared work grouping", () => {
       project.map((section) => [section.label, section.folded, section.entries[0]?.node.thread.id]),
       [
         ["Needs you", false, "need"],
-        ["Running", false, "run"],
+        ["Working", false, "run"],
         ["Open", false, "open"],
       ],
     );
@@ -63,7 +63,7 @@ describe("shared work grouping", () => {
     });
   }
 
-  it("places External between Open and Ready to archive in Projects and the Inbox", () => {
+  it("orders open, external and finished chats inside Open in Projects and keeps them apart in the Inbox", () => {
     const tree = buildTree([
       chat("done", "ready-to-archive", { createdAt: 1 }),
       chat("ext", "external", { createdAt: 2 }),
@@ -73,13 +73,9 @@ describe("shared work grouping", () => {
     assert.deepEqual(
       sectionProject(tree.roots).map((section) => [
         section.label,
-        section.entries[0]?.node.thread.id,
+        section.entries.map((entry) => entry.node.thread.id),
       ]),
-      [
-        ["Open", "open"],
-        ["External", "ext"],
-        ["Ready to archive", "done"],
-      ],
+      [["Open", ["open", "ext", "done"]]],
     );
     assert.deepEqual(
       inboxSections(tree).map((section) => [section.label, section.roots[0]?.thread.id]),
@@ -177,7 +173,6 @@ describe("shared work grouping", () => {
       tree.roots[0]?.children.map((child) => child.thread.id),
       ["newer", "older"],
     );
-    assert.equal(tree.roots[0]?.newChildren, 1);
     assert.equal(countReachable(tree.roots), 3);
   });
 
@@ -249,7 +244,7 @@ describe("shared work grouping", () => {
 
     assert.equal(tree.nodes.get("root")?.own, "done");
     assert.equal(tree.nodes.get("root")?.state, "idle");
-    assert.equal(sectionProject(tree.roots)[0]?.key, "done");
+    assert.equal(sectionProject(tree.roots)[0]?.key, "open");
   });
 
   it("uses top-level own work for project and Live state while preserving the full family", () => {
@@ -281,7 +276,7 @@ describe("shared work grouping", () => {
     });
     assert.equal(rootAttention(owned).running, false);
     assert.equal(rootAttention(owned).unread, false);
-    assert.equal(sectionProject(tree.roots)[0]?.key, "read");
+    assert.equal(sectionProject(tree.roots)[0]?.key, "open");
   });
 
   it("keeps hidden and archived chats out while preserving orphans and cycles", () => {
@@ -311,14 +306,12 @@ describe("shared work grouping", () => {
 
     const sections = sectionProject(rootsInProject(tree.roots, "b"));
     assert.deepEqual(
-      sections
-        .find((section) => section.key === "failed")
-        ?.entries.map(({ node }) => node.thread.id),
+      sections.find((section) => section.key === "need")?.entries.map(({ node }) => node.thread.id),
       ["independent"],
     );
     assert.deepEqual(
       sections
-        .find((section) => section.key === "read")
+        .find((section) => section.key === "open")
         ?.entries.map(({ node }) => node.thread.id)
         .sort(),
       ["archived-owner-child", "cross-project-child", "hidden-owner-child", "missing-owner-child"],
@@ -343,7 +336,7 @@ describe("shared work grouping", () => {
 
     assert.deepEqual(
       sectionProject(tree.roots)
-        .find((section) => section.key === "failed")
+        .find((section) => section.key === "need")
         ?.entries.map(({ node }) => node.thread.id),
       ["independent"],
     );
@@ -380,14 +373,14 @@ it("keeps an optional question on a failed chat out of Needs you", () => {
   assert.equal(stateOfWork(summary), "failed");
 });
 
-it("separates failed and required-input families", () => {
+it("puts questions ahead of failures inside Needs you", () => {
   const tree = buildTree([chat("failed", "failed"), chat("question", "needs-you")]);
   assert.deepEqual(
-    sectionProject(tree.roots).map((section) => [section.label, section.entries.length]),
-    [
-      ["Needs you", 1],
-      ["Failed", 1],
-    ],
+    sectionProject(tree.roots).map((section) => [
+      section.label,
+      section.entries.map((entry) => entry.node.thread.id),
+    ]),
+    [["Needs you", ["question", "failed"]]],
   );
 });
 
@@ -404,9 +397,9 @@ it("keeps a blocked child's diagnostics with its parent without raising attentio
 
 it("moves only a running chat's optional choice into Needs you, leaving family state alone", () => {
   const expected = [
-    ["open", "idle", "idle", "read", false, false],
+    ["open", "idle", "idle", "open", false, false],
     ["working", "run", "need", "need", true, true],
-    ["failed", "failed", "failed", "failed", false, false],
+    ["failed", "failed", "failed", "need", false, false],
     ["needs-you", "need", "need", "need", false, false],
   ] as const;
 
@@ -589,7 +582,7 @@ it("sorts resumed older chats ahead of newer-created chats by latest activity ac
     [
       ["need", ["need-older-created-active", "need-newer-created"]],
       ["run", ["run-resumed-older"]],
-      ["read", ["open-resumed", "open-fresh"]],
+      ["open", ["open-resumed", "open-fresh"]],
     ],
   );
 

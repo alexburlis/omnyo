@@ -260,6 +260,15 @@ an `id` and an `island` object. Its surface, name, question and accent are
 drawn for it; modules inside stay unframed. Read
 [canvas-style](../canvas-style/SKILL.md) for recipes and the design checklist.
 
+Use both axes for multi-island dashboards unless the reader asks for a linear
+layout or the content needs a strict sequence. Place the main decision and
+its controls near the top left. Arrange related islands side by side with
+`flow: "row"`. For uneven heights, put independent `column` groups in that
+row so shorter islands can stack. Preserve the compact reading order.
+Check the whole map at overview zoom after adding islands. If the minimap
+shows a narrow vertical strip, widen the composition and redistribute islands.
+Columns inside a single bento only arrange the modules in that island.
+
 ```json
 {
   "composition": {

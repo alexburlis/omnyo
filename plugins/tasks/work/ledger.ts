@@ -21,6 +21,7 @@ import type {
   WorkWindowDays,
 } from "../shared/work-contract";
 import { workHistory } from "../shared/work-contract";
+import { byAttention } from "../shared/work-order";
 import { workStage } from "./stage";
 import { presentWorkPullRequest } from "./pull-request-view";
 
@@ -677,7 +678,7 @@ function inView(
 function sorted(items: WorkItem[]) {
   return items.sort(
     (left, right) =>
-      Number(right.needsReview !== null) - Number(left.needsReview !== null) ||
+      byAttention(left, right) ||
       priorityOrder[left.priority] - priorityOrder[right.priority] ||
       (right.stageAt ?? right.updatedAt).localeCompare(
         left.stageAt ?? left.updatedAt,

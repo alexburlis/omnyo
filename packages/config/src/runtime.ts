@@ -122,7 +122,8 @@ function sanitizeInstanceLabel(value: string): string {
   const sanitized = value
     .toLowerCase()
     .replace(/[^a-z0-9._-]+/gu, "-")
-    .replace(/^[._-]+|[._-]+$/gu, "");
+    .replace(/^[._-]+/u, "")
+    .replace(/(?<![._-])[._-]+$/u, "");
 
   return sanitized.length > 0 ? sanitized : "worktree";
 }

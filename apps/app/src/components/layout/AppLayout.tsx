@@ -127,7 +127,6 @@ import { shouldShowFaviconAttentionDot } from "./faviconAttentionDot";
 import { AppShellFrame } from "./AppShellFrame";
 import type { ActivePluginPageSidebar } from "./AppLayoutSidebar";
 
-import { NAV_RAIL_COLLAPSED_SIDEBAR_WIDTH } from "@/components/sidebar/navRailWidth";
 import {
   hasOpenModal,
   useAppCommandHandler,
@@ -257,10 +256,7 @@ type SidebarOpenChangeHandler = (open: boolean) => void;
 function SidebarStateBridge({ framed, children }: SidebarStateBridgeProps) {
   const [appOpen, setAppOpen] = useAtom(sidebarOpenAtom);
 
-  const { open, setOpen, instantTransition } = usePluginPageSidebarState(
-    appOpen,
-    setAppOpen,
-  );
+  const { open, setOpen } = usePluginPageSidebarState(appOpen, setAppOpen);
 
   const sidebarWidth = useAtomValue(sidebarWidthAtom);
   const sidebarLiveWidth = useAtomValue(sidebarLiveWidthAtom);
@@ -298,12 +294,10 @@ function SidebarStateBridge({ framed, children }: SidebarStateBridgeProps) {
   return (
     <SidebarProvider
       width={`${sidebarLiveWidth ?? sidebarWidth}px`}
-      collapsedRailWidth={NAV_RAIL_COLLAPSED_SIDEBAR_WIDTH}
       framed={framed}
       data-testid="app-layout-root"
       defaultOpenMobile={launchesIntoInbox}
       open={open}
-      instantTransition={instantTransition}
       onOpenChange={handleOpenChange}
     >
       {children}
