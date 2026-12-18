@@ -34,7 +34,7 @@ import {
   ContextMenuTrigger,
 } from "@omnyo/shared-ui/context-menu";
 import { truncateMenuLabel } from "@omnyo/shared-ui/menu-styles";
-import { useAppCommandShortcut } from "@/components/commands/AppCommandProvider";
+import { useAppCommandShortcuts } from "@/components/commands/AppCommandProvider";
 import { appCommandTarget } from "@/lib/app-command-targets";
 import { RailSpaceContextMenuItems } from "./rail-context-menus";
 import {
@@ -45,27 +45,14 @@ import {
 } from "./rail-badge-data";
 import { useSidebarNavigation } from "./SidebarNavigationModel";
 import type { SidebarNavigationItem } from "./sidebarNavigationItems";
-import type { SidebarSpace } from "./sidebarScope";
-
-const SPACES: readonly SidebarSpace[] = [
-  "agents",
-  "bots",
-  "team",
-  "work",
-  "canvas",
-];
-
-const PATHS: Partial<Record<SidebarSpace, string>> = {
-  bots: "/plugins/automations/automations",
-  team: "/plugins/team-chat/chat",
-  work: "/plugins/tasks/tasks",
-  canvas: "/plugins/canvas/p",
-};
+import { sidebarSpaceForPath, type SidebarSpace } from "./sidebarScope";
 
 function spaceIconName(id: SidebarSpace) {
   switch (id) {
     case "agents":
       return "Sparkles";
+    case "inbox":
+      return "Mail";
     case "bots":
       return "Bot";
     case "team":
@@ -139,15 +126,16 @@ export function RailSpaceTile({
         : {};
 
   const besideLabel = useOpenBesideLabel();
-  const command = SPACE_OPEN_APP_COMMAND_IDS[SPACES.indexOf(id)]!;
-  const shortcut = useAppCommandShortcut(command);
-  const path = PATHS[id];
+
+  const command = SPACE_OPEN_APP_COMMAND_IDS.find(
+    (key) => key === `space.open.${id}`,
+  );
+
+  const shortcuts = useAppCommandShortcuts(SPACE_OPEN_APP_COMMAND_IDS);
+  const shortcut = command && shortcuts.get(command);
 
   const active =
-    id === "agents"
-      ? agentsActive
-      : path !== undefined &&
-        (pathname === path || pathname.startsWith(`${path}/`));
+    id === "agents" ? agentsActive : sidebarSpaceForPath(pathname) === id;
 
   const badgeCount = railBadgeHasMark(badge) ? railBadgeCount(badge) : 0;
   const unreadDot = badge?.dot === true;
@@ -197,7 +185,7 @@ export function RailSpaceTile({
             tooltip={tooltipText}
             aria-current={active ? "page" : undefined}
             data-rail-space={id}
-            {...appCommandTarget(command)}
+            {...(command && appCommandTarget(command))}
             aria-keyshortcuts={shortcut?.ariaKeyshortcuts}
             disabled={item?.isDisabled || item?.isLoading}
             aria-busy={item?.isLoading || undefined}
