@@ -1,5 +1,6 @@
 import { useOpenBesideLabel } from "./usePaneContentSplitDrag";
 import { useMemo, useRef, useState } from "react";
+import { WindowLeftColumnTopRow } from "@/components/layout/WindowTopRowControls";
 import {
   RAIL_JUMP_APP_COMMAND_IDS,
   SPACE_OPEN_APP_COMMAND_IDS,
@@ -179,7 +180,7 @@ function RailItem({
       <ContextMenuTrigger asChild>
         <span className="flex" data-nav-rail-item={item.id}>
           <NavAction
-            icon={<SidebarNavigationIcon icon={item.icon} className="size-4" />}
+            icon={<SidebarNavigationIcon icon={item.icon} className="size-5" />}
             label={item.label}
             aria-label={nameWithBadge}
             tooltip={nameWithBadge}
@@ -281,7 +282,7 @@ function ArrangeableRailItem({
     >
       <NavAction
         ref={dragBindings.setActivatorNodeRef}
-        icon={<SidebarNavigationIcon icon={item.icon} className="size-4" />}
+        icon={<SidebarNavigationIcon icon={item.icon} className="size-5" />}
         label={item.label}
         tooltip={null}
         {...pointerListeners}
@@ -671,6 +672,14 @@ export function AppNavRail({
     ? lastShownSpace
     : (spaces[0]?.id ?? null);
 
+  const spaceLabel = spaces.find((space) => space.id === shownSpace)?.label;
+
+  const title = !isAppMode
+    ? activeItemId === PLUGINS_NAVIGATION_ITEM_ID
+      ? "Plugins"
+      : "Settings"
+    : (toolsById.get(activeItemId ?? "")?.label ?? spaceLabel);
+
   const minimalist = useMinimalist();
   const [disclosed, setDisclosed] = useState(false);
   const collapsible = minimalist && !isCompactViewport && !isChatOnlyMember;
@@ -686,7 +695,7 @@ export function AppNavRail({
   const visibleCount = useRailToolFold({
     stripRef,
     launcherRef: moreButtonRef,
-    appsKey: `${spaces.map((space) => space.id).join()}:${shownSpace}`,
+    appCount: spaces.length,
     totalPinned: pinned.length,
   });
 
@@ -760,7 +769,7 @@ export function AppNavRail({
     customize.onOpenChange(true);
   };
 
-  return (
+  const strip = (
     <ContextMenu>
       <ContextMenuTrigger
         asChild
@@ -791,7 +800,7 @@ export function AppNavRail({
               onClick={() => setDisclosed(!disclosed)}
             >
               <Icon name="Layers" className="size-4" aria-hidden />
-              {spaces.find((space) => space.id === shownSpace)?.label ?? "Apps"}
+              Apps and tools
               <Icon
                 name={collapsed ? "ChevronRight" : "ChevronDown"}
                 className="size-3"
@@ -810,6 +819,14 @@ export function AppNavRail({
               <NavStrip
                 ref={stripRef}
                 label="Apps"
+                className={
+                  isCompactViewport
+                    ? undefined
+                    : cn(
+                        "[&_[role=tablist]>span]:min-w-6! [&_[role=tablist]>span]:shrink!",
+                        "[&_[data-slot=nav-action]]:size-8.5 [&_[data-icon-root]]:size-5",
+                      )
+                }
                 variant={isCompactViewport ? "captioned" : "inline"}
                 trailing={
                   isChatOnlyMember ? undefined : (
@@ -1004,5 +1021,14 @@ export function AppNavRail({
         </ContextMenuItem>
       </ContextMenuContent>
     </ContextMenu>
+  );
+
+  return isCompactViewport ? (
+    strip
+  ) : (
+    <>
+      <WindowLeftColumnTopRow title={title} />
+      {strip}
+    </>
   );
 }

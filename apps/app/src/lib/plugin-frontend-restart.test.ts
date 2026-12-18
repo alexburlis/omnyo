@@ -1,11 +1,21 @@
 // @vitest-environment jsdom
 
+import {
+  beginPluginFrontendDiscoveryPass,
+  finishPluginFrontendDiscoveryPass,
+  getPluginFrontendDiscoverySnapshot,
+  resetPluginFrontendBootStateForTest,
+  settlePluginFrontendDiscoveryPlugin,
+} from "./plugin-frontend-boot-state";
+import { createBootReads, installBootReads } from "./boot-reads";
+import { markEnabledPluginListStale } from "@/hooks/cache-owners/plugin-cache-owner";
 import { QueryClient } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { makeInstalledPlugin } from "@/test/fixtures/plugins";
 import { definePluginApp } from "./plugin-app-definition";
 import {
   createPluginFrontendReconcileState,
+  createPluginStartupRecovery,
   fetchFrontendCandidates,
   reconcilePluginFrontends,
   type PluginFrontendReconcileDeps,
@@ -49,6 +59,11 @@ function makeHarness() {
 
   const deps = {
     fetchCandidates: () => fetchFrontendCandidates(queryClient),
+    discovery: {
+      beginPass: beginPluginFrontendDiscoveryPass,
+      settlePlugin: settlePluginFrontendDiscoveryPlugin,
+      finishPass: finishPluginFrontendDiscoveryPass,
+    },
     importModule: vi.fn(async () => ({ default: definePluginApp(() => {}) })),
     applyCss: () => {},
     retainCss: () => () => {},
@@ -67,17 +82,123 @@ function makeHarness() {
       listed = plugins;
     },
     reconcile: async () => {
-      await queryClient.invalidateQueries();
+      await markEnabledPluginListStale({ queryClient });
       await reconcilePluginFrontends(state, deps);
     },
   };
 }
 
 afterEach(() => {
+  resetPluginFrontendBootStateForTest();
+  vi.useRealTimers();
+  installBootReads(null);
   vi.unstubAllGlobals();
 });
 
 describe("plugin frontends across a server restart", () => {
+  it("does not replay a partial page boot when checking again for Chat Topics", async () => {
+    const harness = makeHarness();
+    vi.useFakeTimers();
+    const chat = { ...running, id: "chat-topics" };
+    harness.list([chat]);
+    installBootReads(
+      createBootReads({
+        origin: window.location.origin,
+        page: {
+          startedAt: Date.now(),
+          settled: true,
+          outcome: Promise.resolve({
+            kind: "ok",
+            receivedAt: Date.now(),
+            response: {
+              version: 1,
+              serverIdentity: "a".repeat(64),
+              parts: {
+                plugins: {
+                  status: 200,
+                  body: { plugins: [{ ...starting, id: chat.id }] },
+                },
+              },
+            },
+          }),
+        },
+        requestBoot: vi.fn(),
+      }),
+    );
+
+    const recovery = createPluginStartupRecovery(() => void check());
+
+    async function check() {
+      await harness.reconcile();
+      recovery.afterPass(
+        getPluginFrontendDiscoverySnapshot().startingPluginIds.size > 0,
+      );
+    }
+
+    await check();
+    expect(fetch).not.toHaveBeenCalled();
+    expect(harness.deps.importModule).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(harness.state.activeGenerations.has(chat.id)).toBe(true);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps discovery pending across a failed inventory refresh", async () => {
+    const harness = makeHarness();
+    harness.list([starting]);
+    await harness.reconcile();
+
+    vi.mocked(fetch).mockRejectedValueOnce(new Error("offline"));
+    await expect(harness.reconcile()).rejects.toThrow();
+    expect(getPluginFrontendDiscoverySnapshot().startingPluginIds).toContain(
+      starting.id,
+    );
+
+    harness.list([running]);
+    await harness.reconcile();
+    expect(getPluginFrontendDiscoverySnapshot().startingPluginIds.size).toBe(0);
+  });
+
+  it("cancels retries when a notification wins or the page closes", () => {
+    vi.useFakeTimers();
+    const schedule = vi.fn();
+    const recovery = createPluginStartupRecovery(schedule);
+    recovery.afterPass(true);
+    recovery.afterPass(false);
+    vi.advanceTimersByTime(60_000);
+    recovery.afterPass(true);
+    recovery.reset();
+    vi.advanceTimersByTime(60_000);
+    expect(schedule).not.toHaveBeenCalled();
+  });
+
+  it("bounds retries for an inventory that stays partial", () => {
+    vi.useFakeTimers();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    beginPluginFrontendDiscoveryPass({
+      passToken: Symbol(),
+      startingPluginIds: new Set([starting.id]),
+      pendingEagerPluginIds: new Set(),
+    });
+    const schedule = vi.fn(() => recovery.afterPass(true));
+    const recovery = createPluginStartupRecovery(schedule);
+
+    try {
+      recovery.afterPass(true);
+      vi.advanceTimersByTime(120_000);
+      expect(schedule).toHaveBeenCalledTimes(6);
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(getPluginFrontendDiscoverySnapshot().startingPluginIds.size).toBe(
+        0,
+      );
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   it("keeps a mounted plugin while the restarted server is still loading it", async () => {
     const harness = makeHarness();
     await harness.reconcile();
