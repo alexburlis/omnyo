@@ -566,13 +566,26 @@ function readPrivateIosComparison(
   headCommit,
   privatePlan,
   changesSince,
+  mobileChangesSince,
 ) {
+  const gaps = privatePlan?.unresolved;
+
+  const toolingOnly =
+    privatePlan?.status === "blocked" &&
+    Array.isArray(gaps) &&
+    gaps.length > 0 &&
+    gaps.every((path) =>
+      /^scripts\/(?:lib\/(?:release-codeql|release-review|release-candidate-inputs|release-candidate-channels|hosted-targets)|release-batch|release-candidate|publish-companions|deploy-hosted-release)(?:\.test)?\.mjs$/u.test(
+        path,
+      ),
+    );
+
   if (
     privatePlan?.schema !== 1 ||
-    privatePlan.status !== "ready" ||
+    (!toolingOnly && privatePlan.status !== "ready") ||
     privatePlan.sourceCommit !== headCommit ||
     !Array.isArray(privatePlan.unresolved) ||
-    privatePlan.unresolved.length !== 0 ||
+    (!toolingOnly && privatePlan.unresolved.length !== 0) ||
     !Array.isArray(privatePlan.nativeImpact) ||
     privatePlan.nativeImpact.some(
       (entry) => !["macos", "windows", "ios"].includes(entry?.platform),
@@ -596,7 +609,14 @@ function readPrivateIosComparison(
     (entry) => entry.platform === "ios",
   );
 
-  if (impacts.length === 0) return { baseline, paths: [] };
+  const checked = (paths) => ({
+    baseline,
+    paths: toolingOnly
+      ? [...new Set([...paths, ...mobileChangesSince(baseline)])]
+      : paths,
+  });
+
+  if (impacts.length === 0) return checked([]);
 
   if (impacts.length !== 1) return null;
 
@@ -614,7 +634,7 @@ function readPrivateIosComparison(
 
   if (impact.paths.some((path) => !changedPaths.has(path))) return null;
 
-  return { baseline, paths: impact.paths };
+  return checked(impact.paths);
 }
 
 async function loadPrivatePlan(repository, explicitPath, offline, execCommand) {
@@ -636,7 +656,17 @@ async function loadPrivatePlan(repository, explicitPath, offline, execCommand) {
     );
 
     return JSON.parse(out);
-  } catch {
+  } catch (error) {
+    if (error.code === 1 && error.stdout) {
+      try {
+        const plan = JSON.parse(error.stdout);
+
+        if (plan.status === "blocked") return plan;
+      } catch {
+        return null;
+      }
+    }
+
     return null;
   }
 }
@@ -832,6 +862,7 @@ export function classifyPublicChannels({
         headCommit,
         privatePlan,
         changesSince,
+        mobileChangesSince,
       );
 
   const iosBase = hasExplicitIosBase

@@ -646,6 +646,34 @@ test("protected iOS comparisons can select committed inputs and report no impact
   assert.equal(skipped.baseline, head);
 });
 
+test("a private planner gap for release tooling still compares actual mobile inputs", (t) => {
+  const repo = createRepoFixture();
+  t.after(repo.cleanup);
+  const tool = "scripts/lib/release-codeql.mjs";
+  const mobile = "apps/mobile/src/App.tsx";
+  const toolOnly = repo.save({ [tool]: "export const scan = true;" });
+  const withMobile = repo.save({ [mobile]: "export const mobile = 2;" });
+
+  for (const [head, unresolved, status] of [
+    [toolOnly, [tool], "skip"],
+    [withMobile, [tool], "required"],
+    [withMobile, [tool, "native-baseline:ios"], "baseline-unknown"],
+    [withMobile, ["scripts/unknown.mjs"], "baseline-unknown"],
+  ]) {
+    const privatePlan = {
+      ...privateIosPlan(head, repo.base, []),
+      status: "blocked",
+      unresolved,
+    };
+
+    const plan = repo.plan(head, { baselines: {}, privatePlan });
+    assert.equal(
+      repo.channelMap(plan)["internal-testflight-ios"].status,
+      status,
+    );
+  }
+});
+
 test("stale or invalid protected iOS evidence cannot produce a skip or release", (t) => {
   const repo = createRepoFixture();
   t.after(repo.cleanup);

@@ -180,10 +180,7 @@ function assertSingleReceipt(name, receipt, expectedVersion, expectedCommit) {
     );
   }
 
-  if (
-    receipt.sourceCommit !== undefined &&
-    receipt.sourceCommit !== expectedCommit
-  ) {
+  if (receipt.sourceCommit !== expectedCommit) {
     throw new Error(
       `Release commit parity violation: ${name} built ${String(receipt.sourceCommit)}, expected ${expectedCommit}`,
     );
@@ -191,18 +188,15 @@ function assertSingleReceipt(name, receipt, expectedVersion, expectedCommit) {
 }
 
 function assertDesktopArches(name, receipt) {
-  const arches = Array.isArray(receipt.arches)
-    ? receipt.arches
-    : receipt.artifacts && typeof receipt.artifacts === "object"
-      ? Object.keys(receipt.artifacts)
-      : null;
-
-  if (arches === null) {
-    return;
-  }
+  const artifacts = receipt.artifacts;
+  const arches = Array.isArray(receipt.arches) ? receipt.arches : null;
 
   for (const requiredArch of REQUIRED_DESKTOP_ARCHES) {
-    if (!arches.includes(requiredArch)) {
+    if (
+      (!arches && !artifacts) ||
+      (arches && !arches.includes(requiredArch)) ||
+      (artifacts !== undefined && !artifacts?.[requiredArch])
+    ) {
       throw new Error(
         `Release architecture parity violation: ${name} is missing required arch ${requiredArch}`,
       );

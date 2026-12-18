@@ -22,6 +22,8 @@ the actual required and reported checks. An empty check list is expected when
 no workflow applies. Never wait for a PR CodeQL run or dispatch one to merge.
 Keep the local `pnpm check:merge` and head/base verification above.
 
+For a reviewed multi-PR release, follow [batch intake and candidate reuse](apps/desktop/README.md#batch-prs-and-reuse-a-candidate). Check `pnpm release:candidate status` first. Use `pnpm release:batch preview` to review the combined tree. Opening the integration PR, merging, preparing and publishing have separate approval boundaries. Preserve source PRs and coverage records.
+
 # Singular Build Queue
 
 - **Never run concurrent Omnyo builds, installs, typechecks, or test suites** across worktrees on this Mac. All heavy Omnyo commands (`pnpm install`, `turbo`, `xcodebuild`, `pod install`, `electron-builder`, benchmarks, tests) MUST run through `node scripts/build-queue.mjs --label <task> -- <cmd>` (or the wrapped `pnpm build`, `pnpm test`, `pnpm typecheck`, `pnpm run test:integration`, and `pnpm run queue:run -- <cmd>` scripts).

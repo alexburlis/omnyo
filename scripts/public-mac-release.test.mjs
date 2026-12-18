@@ -1129,12 +1129,272 @@ const pipelineFixture = () => {
     ios: async ({ verifyOnly }) => {
       effects.calls.push(["ios", verifyOnly]);
 
-      return { iosBuild: 123 };
+      return { iosBuild: 123, sourceCommit: commit, version };
     },
   });
 
   return { effects, runMode };
 };
+
+const companions = [
+  "--windows-receipt",
+  "/windows.json",
+  "--linux-receipt",
+  "/linux.json",
+  "--android-receipt",
+  "/android.json",
+  "--ios-job",
+  "/protected/job.json",
+  "--require-desktop-lockstep",
+  "--require-mobile-lockstep",
+];
+
+const desktopReceipt = {
+  sourceCommit: commit,
+  version,
+  artifacts: { x64: {}, arm64: {} },
+};
+
+const androidReceipt = {
+  sourceCommit: commit,
+  version,
+  packageName: "com.omnyohq.app",
+  versionCode: 46365,
+};
+
+function companionFixture() {
+  const fixture = pipelineFixture();
+  const { effects } = fixture;
+
+  const paths = new Map([
+    ["/windows.json", desktopReceipt],
+    ["/linux.json", desktopReceipt],
+    ["/android.json", androidReceipt],
+  ]);
+
+  const realpath = effects.realpath;
+  effects.realpath = async (path) => {
+    if (paths.has(path)) {
+      effects.calls.push(["companion", path]);
+
+      if (!effects.files.has(path))
+        throw Object.assign(new Error("not written"), { code: "ENOENT" });
+    }
+
+    return realpath(path);
+  };
+
+  const deliver = () => {
+    for (const [path, receipt] of paths)
+      effects.files.set(path, JSON.stringify(receipt));
+  };
+
+  return { ...fixture, deliver };
+}
+
+test("all three companions can arrive during Apple review while iOS runs first in the checks queue", async () => {
+  const { effects, runMode, deliver } = companionFixture();
+  const apple = Promise.withResolvers();
+  const polling = Promise.withResolvers();
+  const checked = Promise.withResolvers();
+  const sealed = Promise.withResolvers();
+  const original = effects.exec;
+  effects.exec = async (action, options) => {
+    if (action.argv.includes("wait")) {
+      apple.resolve();
+      await sealed.promise;
+    }
+
+    if (action.argv.includes("finish"))
+      assert.ok(effects.files.has("/out/checks.json"));
+
+    return original(action, options);
+  };
+
+  const write = effects.writeText;
+  effects.writeText = async (path, data) => {
+    await write(path, data);
+
+    if (path === "/out/checks.json") sealed.resolve();
+  };
+
+  const phases = [];
+  const queue = effects.queue;
+  effects.queue = (work) =>
+    queue(async () => {
+      phases.push("enter");
+      const result = await work();
+      phases.push("exit");
+      checked.resolve();
+
+      return result;
+    });
+
+  const ios = effects.ios;
+  effects.ios = async (options) => {
+    if (!options.verifyOnly) {
+      await apple.promise;
+      phases.push("ios");
+      await polling.promise;
+    }
+
+    return ios(options);
+  };
+
+  effects.verifyLocally = async () => {
+    phases.push("checks");
+  };
+
+  effects.sleep = async () => {
+    assert.deepEqual(
+      effects.calls
+        .filter(([kind]) => kind === "companion")
+        .map(([, path]) => path)
+        .sort(),
+      ["/android.json", "/linux.json", "/windows.json"],
+    );
+    polling.resolve();
+    await checked.promise;
+    assert.ok(!effects.files.has("/out/checks.json"));
+    deliver();
+  };
+
+  await runMode("prepare", [...companions, "--wait-for-companions"]);
+  assert.deepEqual(phases, ["enter", "ios", "checks", "exit"]);
+  assert.ok(!effects.calls.some((call) => call.includes("upload")));
+  const { parity } = await runMode("ready", companions);
+  assert.equal(parity.desktopVerified, true);
+  assert.equal(parity.mobileVerified, true);
+  effects.files.set(
+    "/android.json",
+    JSON.stringify({ ...androidReceipt, versionCode: 123 }),
+  );
+  await assert.rejects(runMode("ready", companions), /versionCode/u);
+  await assert.rejects(runMode("publish", companions), /versionCode/u);
+  deliver();
+  effects.files.set(
+    "/windows.json",
+    JSON.stringify({ ...desktopReceipt, extra: true }),
+  );
+  await assert.rejects(
+    runMode("publish", companions),
+    /Local verification differs/u,
+  );
+  assert.ok(!effects.calls.some((call) => call.includes("upload")));
+});
+
+test("deferred companions time out without sealing, resume without resubmission, and never wait at promotion", async () => {
+  const { effects, runMode, deliver } = companionFixture();
+  let elapsed = 0;
+  effects.sleep = async (ms) => {
+    elapsed += ms;
+    effects.advance(ms);
+  };
+
+  const deferred = [...companions, "--wait-for-companions"];
+  await assert.rejects(
+    runMode("prepare", deferred),
+    /timed out.*windows.*linux.*android/iu,
+  );
+  assert.equal(elapsed, 30 * 60_000);
+  assert.ok(!effects.files.has("/out/checks.json"));
+  assert.ok(!effects.files.has("/out/prepared-release.json"));
+  deliver();
+  effects.sleep = () => assert.fail("unexpected wait");
+  await runMode("prepare", deferred);
+  assert.equal(
+    effects.calls.filter((call) => call.includes("submit")).length,
+    1,
+  );
+  effects.files.delete("/linux.json");
+
+  for (const mode of ["ready", "publish"]) {
+    await assert.rejects(runMode(mode, deferred), /--wait-for-companions/u);
+    await assert.rejects(runMode(mode, companions), /not written/u);
+    await assert.rejects(runMode(mode), /Local verification differs/u);
+  }
+
+  assert.ok(!effects.calls.some((call) => call.includes("upload")));
+});
+
+test("a failed iOS job stops waiting for absent companions and releases the checks queue", async () => {
+  const { effects, runMode } = companionFixture();
+  let sleeps = 0;
+  effects.sleep = async (ms) => {
+    sleeps++;
+    effects.advance(ms);
+    await new Promise((resolve) => setImmediate(resolve));
+  };
+
+  effects.ios = async () => {
+    throw new Error("iOS build failed");
+  };
+
+  await assert.rejects(
+    runMode("prepare", [...companions, "--wait-for-companions"]),
+    /iOS build failed/u,
+  );
+  assert.ok(sleeps <= 1);
+  assert.ok(!effects.files.has("/out/checks.json"));
+  assert.ok(!effects.files.has("/out/prepared-release.json"));
+  assert.ok(!effects.calls.some(([kind]) => kind === "verify-locally"));
+  assert.equal(effects.calls.at(-1)[0], "queue-out");
+});
+
+test("companion parity rejects missing evidence, drift and indirect paths before sealing", async () => {
+  const { effects, runMode, deliver } = companionFixture();
+  const deferred = [...companions, "--wait-for-companions"];
+  await assert.rejects(
+    runMode("prepare", ["--wait-for-companions"]),
+    /--wait-for-companions/u,
+  );
+  await assert.rejects(
+    runMode("prepare", ["--require-desktop-lockstep"]),
+    /windows-receipt/u,
+  );
+  await assert.rejects(
+    runMode("prepare", ["--require-mobile-lockstep"]),
+    /android-receipt/u,
+  );
+
+  for (const flag of [
+    "--require-desktop-lockstep",
+    "--require-mobile-lockstep",
+  ])
+    await assert.rejects(
+      runMode(
+        "prepare",
+        deferred.filter((value) => value !== flag),
+      ),
+      /--wait-for-companions/u,
+    );
+  assert.ok(!effects.calls.some((call) => call.includes("submit")));
+  deliver();
+  const realpath = effects.realpath;
+  effects.realpath = (path) =>
+    path === "/linux.json" ? "/elsewhere" : realpath(path);
+  await assert.rejects(runMode("prepare", deferred), /direct linux receipt/u);
+  effects.realpath = realpath;
+
+  for (const [invalid, error] of [
+    [{ sourceCommit: undefined }, /commit parity/u],
+    [{ sourceCommit: "b".repeat(40) }, /commit parity/u],
+    [{ version: "0.46.364" }, /version parity/u],
+    [{ artifacts: undefined }, /architecture parity/u],
+    [
+      { arches: ["x64", "arm64"], artifacts: { x64: {} } },
+      /missing required arch arm64/u,
+    ],
+  ]) {
+    effects.files.set(
+      "/windows.json",
+      JSON.stringify({ ...desktopReceipt, ...invalid }),
+    );
+    await assert.rejects(runMode("prepare", deferred), error);
+    assert.ok(!effects.files.has("/out/checks.json"));
+    assert.ok(!effects.files.has("/out/prepared-release.json"));
+  }
+});
 
 test("a prepared release overlaps checks with the Apple wait and measures the entire promotion", async () => {
   const { effects, runMode } = pipelineFixture();
