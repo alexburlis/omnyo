@@ -24,6 +24,21 @@
       "source": "./src/github-app-issuer.ts",
       "types": "./src/github-app-issuer.ts",
       "default": "./src/github-app-issuer.ts"
+    },
+    "./mobile-realtime": {
+      "source": "./src/mobile-realtime.ts",
+      "types": "./src/mobile-realtime.ts",
+      "default": "./src/mobile-realtime.ts"
+    },
+    "./api/bot-access": {
+      "source": "./src/api/bot-access.ts",
+      "types": "./src/api/bot-access.ts",
+      "default": "./src/api/bot-access.ts"
+    },
+    "./api/system": {
+      "source": "./src/api/system.ts",
+      "types": "./src/api/system.ts",
+      "default": "./src/api/system.ts"
     }
   },
   "types": "./src/index.ts",

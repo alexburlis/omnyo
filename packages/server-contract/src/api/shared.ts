@@ -236,27 +236,17 @@ export const branchListQuerySchema = z.object({
   limit: z.string().regex(/^\d+$/).optional(),
 });
 
+import {
+  pluginSignalSchema,
+  pluginSignalLenientSchema,
+  type PluginSignal,
+} from "../mobile-realtime.js";
+
 export const serverMessageSchema = changedMessageSchema;
 
 export const serverMessageLenientSchema = changedMessageLenientSchema;
 
-export const pluginSignalSchema = z
-  .object({
-    type: z.literal("plugin-signal"),
-    pluginId: z.string().min(1),
-    channel: z.string().min(1),
-    payload: z.unknown(),
-  })
-  .strict();
-
-export type PluginSignal = z.infer<typeof pluginSignalSchema>;
-
-export const pluginSignalLenientSchema = z.object({
-  type: z.literal("plugin-signal"),
-  pluginId: z.string().min(1),
-  channel: z.string().min(1),
-  payload: z.unknown(),
-});
+export { pluginSignalSchema, pluginSignalLenientSchema, type PluginSignal };
 
 export const workspaceFileSchema = z.object({
   path: z.string(),

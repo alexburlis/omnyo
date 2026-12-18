@@ -1354,55 +1354,39 @@ export const reorderShelvedThreadRequestSchema =
 
 export type ReorderShelvedThreadRequest = ReorderPinnedThreadRequest;
 
-export const panelFileSourceSchema = z.enum(["workspace", "thread-storage"]);
+import {
+  panelFileSourceSchema,
+  type PanelFileSource,
+  threadOpenSplitSchema,
+  type ThreadOpenSplit,
+  threadOpenFileSchema,
+  type ThreadOpenFile,
+  threadOpenSignalSchema,
+  type ThreadOpenSignal,
+  threadOpenSignalLenientSchema,
+  threadPaneActionSchema,
+  type ThreadPaneAction,
+  threadPaneActionSignalSchema,
+  type ThreadPaneActionSignal,
+  threadPaneActionSignalLenientSchema,
+} from "../mobile-realtime.js";
 
-export type PanelFileSource = z.infer<typeof panelFileSourceSchema>;
-
-export const threadOpenSplitSchema = z.enum([
-  "right",
-  "down",
-  "left",
-  "top",
-  "replace",
-]);
-
-export type ThreadOpenSplit = z.infer<typeof threadOpenSplitSchema>;
-
-export const threadOpenFileSchema = z
-  .object({
-    source: panelFileSourceSchema,
-    path: z.string().min(1),
-    lineNumber: z.number().int().positive().nullable(),
-  })
-  .strict();
-
-export type ThreadOpenFile = z.infer<typeof threadOpenFileSchema>;
-
-const threadOpenFileLenientSchema = z.object({
-  source: panelFileSourceSchema,
-  path: z.string().min(1),
-  lineNumber: z.number().int().positive().nullable(),
-});
-
-export const threadOpenSignalSchema = z
-  .object({
-    type: z.literal("thread-open"),
-    projectId: z.string().min(1),
-    threadId: z.string().min(1),
-    split: threadOpenSplitSchema,
-    file: threadOpenFileSchema.nullable(),
-  })
-  .strict();
-
-export type ThreadOpenSignal = z.infer<typeof threadOpenSignalSchema>;
-
-export const threadOpenSignalLenientSchema = z.object({
-  type: z.literal("thread-open"),
-  projectId: z.string(),
-  threadId: z.string(),
-  split: threadOpenSplitSchema,
-  file: threadOpenFileLenientSchema.nullable(),
-});
+export {
+  panelFileSourceSchema,
+  type PanelFileSource,
+  threadOpenSplitSchema,
+  type ThreadOpenSplit,
+  threadOpenFileSchema,
+  type ThreadOpenFile,
+  threadOpenSignalSchema,
+  type ThreadOpenSignal,
+  threadOpenSignalLenientSchema,
+  threadPaneActionSchema,
+  type ThreadPaneAction,
+  threadPaneActionSignalSchema,
+  type ThreadPaneActionSignal,
+  threadPaneActionSignalLenientSchema,
+};
 
 export const threadOpenRequestSchema = z
   .object({
@@ -1419,16 +1403,6 @@ export const threadOpenResponseSchema = z.object({
 
 export type ThreadOpenResponse = z.infer<typeof threadOpenResponseSchema>;
 
-export const threadPaneActionSchema = z.enum([
-  "maximize",
-  "restore",
-  "toggle",
-  "spotlight",
-  "clear-spotlight",
-]);
-
-export type ThreadPaneAction = z.infer<typeof threadPaneActionSchema>;
-
 export const threadPaneActionRequestSchema = z
   .object({ action: threadPaneActionSchema })
   .strict();
@@ -1436,26 +1410,6 @@ export const threadPaneActionRequestSchema = z
 export type ThreadPaneActionRequest = z.infer<
   typeof threadPaneActionRequestSchema
 >;
-
-export const threadPaneActionSignalSchema = z
-  .object({
-    type: z.literal("thread-pane-action"),
-    projectId: z.string().min(1),
-    threadId: z.string().min(1),
-    action: threadPaneActionSchema,
-  })
-  .strict();
-
-export type ThreadPaneActionSignal = z.infer<
-  typeof threadPaneActionSignalSchema
->;
-
-export const threadPaneActionSignalLenientSchema = z.object({
-  type: z.literal("thread-pane-action"),
-  projectId: z.string(),
-  threadId: z.string(),
-  action: threadPaneActionSchema,
-});
 
 export const threadPaneActionResponseSchema = z.object({
   delivered: z.number().int().nonnegative(),
