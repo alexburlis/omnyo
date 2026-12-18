@@ -15,7 +15,7 @@ const MAX_BODY = 2048;
 
 const MAX_CUSTOMIZER_BODY = 8192;
 
-const MIN_COHORT = 10;
+export const MIN_COHORT = 10;
 
 function utcDay(time: number): string {
   return new Date(time).toISOString().slice(0, 10);
@@ -67,6 +67,7 @@ export function createUsageCollector(
   db.exec(`
     PRAGMA journal_mode=DELETE;
     PRAGMA secure_delete=ON;
+    CREATE TABLE IF NOT EXISTS connect_days (day TEXT PRIMARY KEY, count INTEGER NOT NULL) WITHOUT ROWID;
     CREATE TABLE IF NOT EXISTS active_weeks (week_start TEXT PRIMARY KEY, count INTEGER NOT NULL) WITHOUT ROWID;
     CREATE TABLE IF NOT EXISTS site_days (day TEXT NOT NULL, event TEXT NOT NULL, count INTEGER NOT NULL, PRIMARY KEY(day,event)) WITHOUT ROWID;
     CREATE TABLE IF NOT EXISTS product_days (
@@ -110,6 +111,9 @@ export function createUsageCollector(
   const collectCustomizer = db.prepare(
     "INSERT INTO customizer_prompts (day,subject,prompt,route,element_tag,uses_custom_defaults,app_version) VALUES(?,?,?,?,?,?,?)",
   );
+
+  const incrementConnect = db.prepare(`INSERT INTO connect_days VALUES (?,1)
+    ON CONFLICT(day) DO UPDATE SET count=count+1`);
 
   const blocked = db.prepare("SELECT 1 FROM erased WHERE digest=?");
   const eraseEvents = db.prepare("DELETE FROM product_days WHERE subject=?");
@@ -307,6 +311,9 @@ export function createUsageCollector(
 
   return {
     maintain,
+    recordConnectSession() {
+      incrementConnect.run(utcDay(clock()));
+    },
     async respond(request: EdgeRequest, response: EdgeResponse): Promise<void> {
       try {
         response.statusCode = await handle(request);
