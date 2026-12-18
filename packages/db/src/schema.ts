@@ -1508,6 +1508,10 @@ export const terminalSessions = sqliteTable(
     createdAt: integer("created_at").notNull(),
     updatedAt: integer("updated_at").notNull(),
     lastUserInputAt: integer("last_user_input_at"),
+    singleCommand: integer("single_command", { mode: "boolean" })
+      .notNull()
+      .default(false),
+    exitedAt: integer("exited_at"),
   },
   (table) => [
     index("terminal_sessions_thread_status_updated_idx").on(
@@ -1631,6 +1635,8 @@ export const threadWaits = sqliteTable(
     resumeText: text("resume_text"),
     marker: text("marker").notNull(),
     deadline: integer("deadline"),
+    requestedDeadline: integer("requested_deadline"),
+    requestedDeadlineDurationMs: integer("requested_deadline_duration_ms"),
     chainStartAt: integer("chain_start_at").notNull(),
     nextCheckAt: integer("next_check_at"),
     checkIntervalMs: integer("check_interval_ms"),

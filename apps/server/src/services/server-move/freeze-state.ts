@@ -1,4 +1,5 @@
 import type { DbConnection } from "@omnyo/db";
+import { HEARTBEAT_INTERVAL_MS } from "../../constants.js";
 import { ApiError } from "../../errors.js";
 
 export const SERVER_MOVE_FROZEN_RETRY_MS = 10_000;
@@ -35,7 +36,7 @@ export function setServerMoveSnapshotFence(
     return;
   }
 
-  snapshotFencedDatabases.delete(db);
+  if (snapshotFencedDatabases.delete(db)) allowTerminalExitReplay(db);
 }
 
 export function isServerMoveSnapshotFenced(db: DbConnection): boolean {
@@ -55,9 +56,22 @@ const maintenanceDatabases = new WeakSet<DbConnection>();
 
 export function setMaintenanceFrozen(db: DbConnection, frozen: boolean): void {
   if (frozen) maintenanceDatabases.add(db);
-  else maintenanceDatabases.delete(db);
+  else if (maintenanceDatabases.delete(db)) allowTerminalExitReplay(db);
 }
 
 export function isMaintenanceFrozen(db: DbConnection): boolean {
   return maintenanceDatabases.has(db);
+}
+
+const terminalExitReplayDeadlines = new WeakMap<DbConnection, number>();
+
+function allowTerminalExitReplay(db: DbConnection): void {
+  terminalExitReplayDeadlines.set(db, Date.now() + 2 * HEARTBEAT_INTERVAL_MS);
+}
+
+export function isTerminalExitReplayPending(
+  db: DbConnection,
+  now: number,
+): boolean {
+  return now < (terminalExitReplayDeadlines.get(db) ?? 0);
 }

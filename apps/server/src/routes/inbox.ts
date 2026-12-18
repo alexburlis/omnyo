@@ -6,7 +6,11 @@ import {
 } from "@omnyo/server-contract";
 import type { Hono } from "hono";
 import { ApiError } from "../errors.js";
-import { getRequestPrincipal, requireOwnerRole } from "../request-context.js";
+import {
+  assertHostAllowedForCaller,
+  getRequestPrincipal,
+  requireOwnerRole,
+} from "../request-context.js";
 import { audienceForThread } from "../ws/audience.js";
 import type { AppDeps } from "../types.js";
 import { requirePublicThread } from "../services/lib/entity-lookup.js";
@@ -398,6 +402,8 @@ export function registerInboxRoutes(app: Hono, deps: AppDeps): void {
         by: input.by,
         resume: input.resume,
         after: input.after,
+        assertTerminalHostAllowed: (hostId) =>
+          assertHostAllowedForCaller(context, hostId, "wait for a terminal"),
       },
       requestInboxActor(context),
       now,
@@ -423,9 +429,7 @@ export function registerInboxRoutes(app: Hono, deps: AppDeps): void {
       }
     }
 
-    const latestWait = result.readyNow
-      ? result.wait
-      : (getWait(deps.db, result.wait.id) ?? result.wait);
+    const latestWait = getWait(deps.db, result.wait.id) ?? result.wait;
 
     notifyRoot(deps, thread.id);
 
@@ -498,13 +502,19 @@ export function registerInboxRoutes(app: Hono, deps: AppDeps): void {
         getRequestPrincipal(context).userId,
       );
 
-      const { wait, proposed } = agentEndWait(
+      const { wait, proposed, removedWake } = agentEndWait(
         deps.db,
         { threadId: thread.id, waitId: context.req.param("waitId"), how },
         requestInboxActor(context),
         Date.now(),
       );
 
+      if (removedWake)
+        deps.hub.notifyThread(
+          thread.id,
+          ["queue-changed"],
+          audienceForThread(deps.db, thread.id),
+        );
       notifyRoot(deps, thread.id);
 
       return context.json({

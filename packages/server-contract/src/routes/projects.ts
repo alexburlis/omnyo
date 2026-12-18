@@ -53,7 +53,9 @@ import {
   type CommandListResponse,
   type CreateFilePreviewResponse,
   type HostFileListResponse,
-  type HostFileReadResponse,
+  type HostFileReadContextQuery,
+  type HostFileReadContextResponse,
+  type HostFileReadRequest,
   type HostFileWriteResponse,
   type HostMkdirResponse,
   type HostMovePathResponse,
@@ -245,14 +247,19 @@ export const projectsRoutes = {
     queryRequest(projectAttachmentContentQuerySchema),
     binaryResponse<Uint8Array>(),
   ),
-  customIcon: getRoute("/projects/:id/custom-icon", binaryResponse<Uint8Array>()),
+  customIcon: getRoute(
+    "/projects/:id/custom-icon",
+    binaryResponse<Uint8Array>(),
+  ),
 };
 
 export const filesRoutes = {
   read: postRoute(
     "/files/read",
-    jsonRequest(hostFileReadRequestSchema),
-    jsonResponse<HostFileReadResponse>(),
+    jsonRequest<{ query?: HostFileReadContextQuery }, HostFileReadRequest>(
+      hostFileReadRequestSchema,
+    ),
+    jsonResponse<HostFileReadContextResponse>(),
   ),
   write: postRoute(
     "/files/write",

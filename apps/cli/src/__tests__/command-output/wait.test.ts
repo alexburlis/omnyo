@@ -119,6 +119,64 @@ describe("omnyo wait command output", () => {
     ]);
   });
 
+  it("uses the command terminal event as its stable wait key", async () => {
+    const key = "terminal-exit:term_7j8z3w6xy5";
+
+    const post = vi.fn(async (_request: { json: unknown }) => ({
+      wait: waitView({ key, kind: "event", nextCheckAt: null }),
+      existing: false,
+    }));
+
+    vi.stubEnv("OMNYO_THREAD_ID", "thr_self");
+    stubServerApi({ "v1.threads.:id.waits.$post": post });
+
+    await runCommand(
+      ["wait", "--self", "--event", key, "--for", "Build finishes"],
+      register,
+    );
+
+    expect(post).toHaveBeenCalledWith(
+      expect.objectContaining({
+        param: { id: "thr_self" },
+        json: expect.objectContaining({ key, events: [key], check: null }),
+      }),
+    );
+  });
+
+  it("sends the same relative deadline on repeated terminal wait registrations", async () => {
+    vi.useFakeTimers({ now: NOW, toFake: ["Date"] });
+    vi.stubEnv("OMNYO_THREAD_ID", "thr_self");
+    const key = "terminal-exit:term_7j8z3w6xy5";
+
+    const post = vi.fn(async (_request: { json: unknown }) => ({
+      wait: waitView({ key, kind: "event", nextCheckAt: null }),
+      existing: false,
+    }));
+
+    stubServerApi({ "v1.threads.:id.waits.$post": post });
+
+    const args = [
+      "wait",
+      "--self",
+      "--event",
+      key,
+      "--for",
+      "Build finishes",
+      "--by",
+      "10m",
+    ];
+
+    await runCommand(args, register);
+    vi.setSystemTime(NOW + HOUR);
+    await runCommand(args, register);
+
+    expect(post).toHaveBeenCalledTimes(2);
+    expect(post.mock.calls[0]?.[0].json).toMatchObject({
+      by: { durationMs: 600_000 },
+    });
+    expect(post.mock.calls[1]?.[0].json).toEqual(post.mock.calls[0]?.[0].json);
+  });
+
   it("prints the reply each source chat sends for a chat wait", async () => {
     const post = vi.fn(async (_request: { json: unknown }) => ({
       wait: waitView({

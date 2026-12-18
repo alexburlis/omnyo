@@ -2,15 +2,15 @@
 
 import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, watch } from "node:fs";
 import {
   mkdir,
-  open,
   readdir,
   readFile,
   realpath,
   rename,
   rm,
+  rmdir,
   stat,
   writeFile,
 } from "node:fs/promises";
@@ -166,8 +166,9 @@ async function isRecordAlive(record) {
 async function readJsonOrNull(filePath) {
   try {
     return JSON.parse(await readFile(filePath, "utf8"));
-  } catch {
-    return null;
+  } catch (error) {
+    if (error?.code === "ENOENT" || error instanceof SyntaxError) return null;
+    throw error;
   }
 }
 
@@ -186,6 +187,95 @@ async function atomicWriteJson(targetPath, data) {
   }
 }
 
+async function claimLock(queueDir, lockDir, processStart) {
+  const claim = join(lockDir, "claim");
+  const nonce = randomUUID();
+  const staged = join(queueDir, "claim-" + nonce);
+  await mkdir(staged);
+
+  try {
+    await writeFile(
+      join(staged, nonce),
+      JSON.stringify({
+        pid: process.pid,
+        processStart: processStart ?? (await readProcessStart(process.pid)),
+      }),
+      { mode: 0o600 },
+    );
+
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        await rename(staged, claim);
+        const marker = join(claim, nonce);
+
+        return {
+          marker,
+          async release() {
+            await rm(marker, { force: true });
+            await rmdir(claim).catch(() => undefined);
+          },
+        };
+      } catch (error) {
+        if (error?.code === "ENOENT") return null;
+
+        if (!["EEXIST", "ENOTEMPTY", "EPERM", "EACCES"].includes(error?.code))
+          throw error;
+
+        if (attempt > 0) return null;
+
+        const entries = await readdir(claim).catch((err) => {
+          if (err?.code === "ENOENT") return [];
+          throw err;
+        });
+
+        if (entries.length > 1) return null;
+
+        if (entries.length === 1) {
+          const path = join(claim, entries[0]);
+          const actor = await readJsonOrNull(path);
+
+          if (!actor || (await isRecordAlive(actor))) return null;
+
+          await rm(path, { force: true });
+        }
+
+        await rmdir(claim).catch(() => undefined);
+      }
+    }
+
+    return null;
+  } finally {
+    await rm(staged, { recursive: true, force: true });
+  }
+}
+
+// INVARIANT: Older queue clients can replace a lock without honoring claims.
+async function retireLock(queueDir, lockDir, claim, ticketId) {
+  const ownerPath = join(queueDir, "owner.json");
+  const retired = join(queueDir, "retired-" + randomUUID());
+
+  try {
+    const [marker, owner] = await Promise.all([
+      readJsonOrNull(claim.marker),
+      readJsonOrNull(ownerPath),
+    ]);
+
+    if (marker === null || (owner && owner.ticketId !== ticketId)) {
+      if (marker !== null) await claim.release();
+
+      return;
+    }
+
+    await rm(ownerPath, { force: true });
+    await rename(lockDir, retired);
+  } catch (error) {
+    await claim.release();
+    throw error;
+  }
+
+  await rm(retired, { recursive: true, force: true });
+}
+
 async function inspectLockOwner(queueDir) {
   const lockDir = join(queueDir, "lock");
   const ownerPath = join(queueDir, "owner.json");
@@ -196,8 +286,6 @@ async function inspectLockOwner(queueDir) {
     lockStat = await stat(lockDir);
   } catch (error) {
     if (error?.code === "ENOENT") {
-      await rm(ownerPath, { force: true }).catch(() => undefined);
-
       return { locked: false, owner: null };
     }
 
@@ -206,30 +294,49 @@ async function inspectLockOwner(queueDir) {
 
   const owner = await readJsonOrNull(ownerPath);
 
-  if (!owner) {
-    if (Date.now() - lockStat.mtimeMs >= STALE_OWNER_GRACE_MS) {
-      await rm(ownerPath, { force: true }).catch(() => undefined);
-      await rm(lockDir, { recursive: true, force: true }).catch(
-        () => undefined,
-      );
+  if (
+    owner
+      ? await isRecordAlive(owner)
+      : Date.now() - lockStat.mtimeMs < STALE_OWNER_GRACE_MS
+  ) {
+    return { locked: true, owner };
+  }
 
-      return { locked: false, owner: null };
+  const busy = { locked: true, owner: null };
+  const claim = await claimLock(queueDir, lockDir);
+
+  if (!claim) return busy;
+
+  try {
+    const [current, observed] = await Promise.all([
+      stat(lockDir).catch(() => null),
+      readJsonOrNull(ownerPath),
+    ]);
+
+    if (
+      !current ||
+      current.dev !== lockStat.dev ||
+      current.ino !== lockStat.ino ||
+      observed?.ticketId !== owner?.ticketId ||
+      (observed && (await isRecordAlive(observed)))
+    ) {
+      await claim.release();
+
+      return busy;
     }
 
-    return { locked: true, owner: null };
+    await retireLock(queueDir, lockDir, claim, owner?.ticketId);
+  } catch (error) {
+    await claim.release();
+
+    if (error?.code === "ENOENT") return busy;
+    throw error;
   }
 
-  if (!(await isRecordAlive(owner))) {
-    await rm(ownerPath, { force: true }).catch(() => undefined);
-    await rm(lockDir, { recursive: true, force: true }).catch(() => undefined);
-
-    return { locked: false, owner: null };
-  }
-
-  return { locked: true, owner };
+  return { locked: false, owner: null };
 }
 
-async function reapStaleTickets(ticketsDir) {
+async function reapStaleTickets(ticketsDir, { firstOnly = false } = {}) {
   let names;
 
   try {
@@ -266,6 +373,8 @@ async function reapStaleTickets(ticketsDir) {
     }
 
     liveTickets.push({ name, path: filePath, record });
+
+    if (firstOnly) break;
   }
 
   return liveTickets;
@@ -350,11 +459,7 @@ function shouldPreemptOwner(incoming, owner) {
     return true;
   }
 
-  if (incoming.scope !== null && owner.scope === incoming.scope) {
-    return true;
-  }
-
-  return false;
+  return isOlderSameScopeTicket(owner, incoming);
 }
 
 function isOlderSameScopeTicket(entryRecord, incomingRecord) {
@@ -405,26 +510,66 @@ export async function readBuildQueueStatus(options = {}) {
   };
 }
 
-function sleep(ms, signal) {
-  return new Promise((resolvePromise, rejectPromise) => {
-    if (signal?.aborted) {
-      rejectPromise(new Error("Build queue wait aborted."));
+function watchQueue(queueDir, cancelDir, ticketId) {
+  const handles = [];
+  let pending = false;
+  let wake;
 
-      return;
+  function changed() {
+    pending = true;
+    wake?.();
+  }
+
+  function close() {
+    for (const handle of handles.splice(0)) handle.close();
+  }
+
+  try {
+    for (const [dir, target] of [
+      [queueDir, "lock"],
+      [cancelDir, ticketId + ".json"],
+    ]) {
+      const handle = watch(dir, { persistent: false }, (_, name) => {
+        if (!name || name === target) changed();
+      });
+
+      handles.push(handle);
+      handle.on("error", () => {
+        close();
+        changed();
+      });
     }
+  } catch {
+    close();
+  }
 
-    const timer = setTimeout(() => {
-      signal?.removeEventListener("abort", onAbort);
-      resolvePromise();
-    }, ms);
+  return {
+    close,
+    wait(ms, signal) {
+      return new Promise((resolveWait, rejectWait) => {
+        const timer = setTimeout(
+          finish,
+          handles.length ? ms : Math.min(ms, 150),
+        );
 
-    function onAbort() {
-      clearTimeout(timer);
-      rejectPromise(new Error("Build queue wait aborted."));
-    }
+        function finish() {
+          clearTimeout(timer);
+          signal?.removeEventListener("abort", finish);
+          wake = undefined;
+          pending = false;
 
-    signal?.addEventListener("abort", onAbort, { once: true });
-  });
+          if (signal?.aborted)
+            rejectWait(new Error("Build queue wait aborted."));
+          else resolveWait();
+        }
+
+        wake = finish;
+        signal?.addEventListener("abort", finish, { once: true });
+
+        if (pending || signal?.aborted) finish();
+      });
+    },
+  };
 }
 
 function resolveScopeOption(opts, priority, cwd, label) {
@@ -498,7 +643,7 @@ export async function withBuildQueue(options, fn) {
   const scope = resolveScopeOption(opts, priority, cwd, label);
   const preemptible = opts.preemptible !== false;
   const timeoutMs = opts.timeoutMs ?? 30 * 60_000;
-  const pollMs = opts.pollMs ?? 150;
+  const pollMs = opts.pollMs ?? 1500;
 
   const heldTicketId = process.env.OMNYO_BUILD_QUEUE_HELD?.trim();
 
@@ -556,13 +701,7 @@ export async function withBuildQueue(options, fn) {
     opts.onTicketCreated({ ticketId, queueDir, record });
   }
 
-  const ticketHandle = await open(ticketPath, "wx", 0o600);
-
-  try {
-    await ticketHandle.writeFile(`${JSON.stringify(record, null, 2)}\n`);
-  } finally {
-    await ticketHandle.close();
-  }
+  await atomicWriteJson(ticketPath, record);
 
   const waitStart = Date.now();
   const signaledTickets = new Set();
@@ -579,8 +718,10 @@ export async function withBuildQueue(options, fn) {
   }
 
   let announced = false;
-  let acquired = false;
+  let acquiredAtMs = null;
+  let ownerClaim;
   const previousHeld = process.env.OMNYO_BUILD_QUEUE_HELD;
+  const changes = watchQueue(queueDir, cancelDir, ticketId);
 
   try {
     if (scope !== null) {
@@ -592,7 +733,7 @@ export async function withBuildQueue(options, fn) {
           isOlderSameScopeTicket(entry.record, record)
         ) {
           await reserveBeforeCancel();
-          signaledTickets.add(entry.record.ticketId);
+
           await requestCancel(queueDir, entry.record, record, {
             signalOwner: false,
           });
@@ -627,13 +768,20 @@ export async function withBuildQueue(options, fn) {
         shouldPreemptOwner(record, lockState.owner)
       ) {
         await reserveBeforeCancel();
-        signaledTickets.add(lockState.owner.ticketId);
-        await requestCancel(queueDir, lockState.owner, record, {
-          signalOwner: true,
-        });
+
+        if (
+          await requestCancel(queueDir, lockState.owner, record, {
+            signalOwner: true,
+          })
+        )
+          signaledTickets.add(lockState.owner.ticketId);
       }
 
-      const liveTickets = await reapStaleTickets(ticketsDir);
+      const liveTickets =
+        lockState.locked && announced
+          ? []
+          : await reapStaleTickets(ticketsDir, { firstOnly: announced });
+
       const firstTicket = liveTickets[0];
 
       if (!lockState.locked && firstTicket?.record?.ticketId === ticketId) {
@@ -649,17 +797,26 @@ export async function withBuildQueue(options, fn) {
         }
 
         if (createdLock) {
-          try {
-            await atomicWriteJson(ownerPath, record);
-            acquired = true;
-            await rm(ticketPath, { force: true }).catch(() => undefined);
-            break;
-          } catch (error) {
-            await rm(ownerPath, { force: true }).catch(() => undefined);
-            await rm(lockDir, { recursive: true, force: true }).catch(
-              () => undefined,
-            );
-            throw error;
+          const claim = await claimLock(queueDir, lockDir, processStart);
+
+          if (claim) {
+            try {
+              const owner = await readJsonOrNull(ownerPath);
+
+              if (owner && (await isRecordAlive(owner))) continue;
+
+              acquiredAtMs = Date.now();
+              await atomicWriteJson(ownerPath, {
+                ...record,
+                acquiredAt: new Date(acquiredAtMs).toISOString(),
+                waitedMs: acquiredAtMs - waitStart,
+              });
+              ownerClaim = claim;
+              await rm(ticketPath, { force: true });
+              break;
+            } finally {
+              if (!ownerClaim) await claim.release();
+            }
           }
         }
       }
@@ -686,10 +843,15 @@ export async function withBuildQueue(options, fn) {
         );
       }
 
-      await sleep(pollMs, opts.signal);
+      const remaining = timeoutMs - (Date.now() - waitStart);
+      await changes.wait(
+        Math.min(lockState.locked ? pollMs : 150, remaining),
+        opts.signal,
+      );
     }
 
-    const waitedMs = Date.now() - waitStart;
+    changes.close();
+    const waitedMs = acquiredAtMs - waitStart;
 
     if (announced) {
       process.stderr.write(
@@ -707,6 +869,8 @@ export async function withBuildQueue(options, fn) {
       waitedMs,
     });
   } finally {
+    changes.close();
+
     if (previousHeld === undefined) {
       delete process.env.OMNYO_BUILD_QUEUE_HELD;
     } else {
@@ -716,18 +880,11 @@ export async function withBuildQueue(options, fn) {
     await rm(ticketPath, { force: true }).catch(() => undefined);
     await rm(cancelPath, { force: true }).catch(() => undefined);
 
-    if (acquired) {
-      const currentOwner = await readJsonOrNull(ownerPath);
-
-      if (!currentOwner || currentOwner.ticketId === ticketId) {
-        await rm(ownerPath, { force: true }).catch(() => undefined);
-        await rm(lockDir, { recursive: true, force: true }).catch(
-          () => undefined,
-        );
-      }
+    try {
+      if (ownerClaim) await retireLock(queueDir, lockDir, ownerClaim, ticketId);
+    } finally {
+      await releasePreemption?.();
     }
-
-    await releasePreemption?.();
   }
 }
 
@@ -760,7 +917,7 @@ function parseCliArgs(argv) {
   let supersedeScope;
   let preemptible = true;
   let timeoutMs = 30 * 60_000;
-  let pollMs = 150;
+  let pollMs = 1500;
   let status = false;
   let json = false;
   let vmInstall = false;
@@ -881,8 +1038,8 @@ function signalChildTree(child, signal) {
   }
 }
 
-async function runCli() {
-  const parsed = parseCliArgs(process.argv.slice(2));
+export async function runBuildQueueCli(argv) {
+  const parsed = parseCliArgs(argv);
 
   if (parsed.help) {
     process.stdout.write(
@@ -902,7 +1059,7 @@ async function runCli() {
 
       if (state.owner) {
         process.stdout.write(
-          `Active: ${state.owner.label} (priority=${state.owner.priority}, scope=${state.owner.scope ?? "none"}, preemptible=${state.owner.preemptible !== false}, pid=${state.owner.pid}, thread=${state.owner.threadId ?? "none"}, since=${state.owner.createdAt})\n`,
+          `Active: ${state.owner.label} (priority=${state.owner.priority}, scope=${state.owner.scope ?? "none"}, preemptible=${state.owner.preemptible !== false}, pid=${state.owner.pid}, thread=${state.owner.threadId ?? "none"}, since=${state.owner.acquiredAt ?? "unknown"}, queuedAt=${state.owner.createdAt}, waitedMs=${state.owner.waitedMs ?? "unknown"})\n`,
         );
       } else {
         process.stdout.write("Active: idle\n");
@@ -1084,7 +1241,7 @@ const isEntrypoint =
     ));
 
 if (isEntrypoint) {
-  runCli().catch((error) => {
+  runBuildQueueCli(process.argv.slice(2)).catch((error) => {
     process.stderr.write(`omnyo-build-queue: ${error.message}\n`);
     process.exitCode = 1;
   });

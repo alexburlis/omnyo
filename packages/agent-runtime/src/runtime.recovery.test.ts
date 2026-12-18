@@ -82,7 +82,18 @@ describe("runtime recovery hints", () => {
     const { events, record, runtime } = setup({ archivedSession: true });
     const providerThreadId = await start(runtime, "t-archived");
 
-    await runPromptTurn(runtime, "continue", { threadId: "t-archived" });
+    const phases: string[] = [];
+    await runPromptTurn(runtime, "continue", {
+      threadId: "t-archived",
+      onBridgePhase: (phase) => phases.push(phase),
+    });
+    expect(phases).toEqual([
+      "bridge.encode",
+      "bridge.sent",
+      "bridge.encode",
+      "bridge.sent",
+      "bridge.reply",
+    ]);
     expect(record.read()).toContainEqual({
       method: "thread/unarchive",
       params: { threadId: "t-archived", providerThreadId },

@@ -50,6 +50,7 @@
     "check:overlays": "node scripts/build-queue.mjs --label check:overlays -- node --test scripts/overlay-*.test.mjs",
     "check:plugin-forks": "node scripts/check-plugin-forks.mjs",
     "typecheck": "node scripts/build-queue.mjs --label typecheck --supersede auto -- turbo run typecheck --concurrency=6",
+    "typecheck:dev": "node scripts/typecheck-dev.mjs --queue",
     "test": "node scripts/test-modes.mjs dev",
     "test:dev": "node scripts/test-modes.mjs dev",
     "test:full": "node scripts/test-modes.mjs full",

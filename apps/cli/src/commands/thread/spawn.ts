@@ -398,7 +398,7 @@ export function registerSpawnCommand(
     )
     .option(
       "--base-branch <branch>",
-      "Base branch or ref; a named branch uses origin/<name> unless local has commits it lacks (use refs/heads/<name> to force local)",
+      "Base branch or ref. Use origin/<branch> to require a fresh remote fetch, or refs/heads/<branch> for an exact local branch",
     )
     .option(
       "--machine <id-or-name>",

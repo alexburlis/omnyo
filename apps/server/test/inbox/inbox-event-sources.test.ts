@@ -182,7 +182,7 @@ describe("event sources registered by plugins", () => {
 
       expect(unknown.status).toBe(400);
       expect(JSON.stringify(await unknown.json())).toContain(
-        "Installed: host-reconnect, coordinator-version, coordinator-commit, web-commit, automation-run, tracker",
+        "Installed: terminal-exit, host-reconnect, coordinator-version, coordinator-commit, web-commit, automation-run, tracker",
       );
 
       const malformed = await agentWait(world, chat, "b", ["tracker:42"]);
