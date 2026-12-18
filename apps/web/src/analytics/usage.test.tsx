@@ -199,7 +199,11 @@ describe("homepage installer alerts", () => {
       "linux",
       "https://github.com/example/Omnyo-Linux-arm64.AppImage",
     );
-    expect(window.fetch).toHaveBeenCalledExactlyOnceWith(
+    expect(calls).toHaveLength(2);
+    expect(calls[0]?.body).toBe(
+      JSON.stringify({ event: { name: "download_click", os: "linux" } }),
+    );
+    expect(window.fetch).toHaveBeenCalledWith(
       HOME_DOWNLOAD_PATH,
       expect.objectContaining({
         body: JSON.stringify({ fileName: "Omnyo-Linux-arm64.AppImage" }),
