@@ -1691,6 +1691,51 @@ test("only exact-commit green analysis coverage qualifies; additional failures s
     assert.throws(() => verifyCheckRuns(actual, commit, 42), /check/u);
 });
 
+test("require-exact-codeql is forwarded at ready and publish and rejected during prepare", async () => {
+  assert.throws(
+    () =>
+      parsePipeline([
+        "prepare",
+        "--commit",
+        commit,
+        "--version",
+        version,
+        "--output-dir",
+        "/out",
+        "--require-exact-codeql",
+      ]),
+    /ready or publish/u,
+  );
+  const { effects, runMode } = pipelineFixture();
+  const seen = [];
+  const logs = [];
+  effects.log = (message) => logs.push(message);
+  effects.checkGithub = async (sha, options) => {
+    seen.push({ sha, options });
+
+    return options?.requireExact
+      ? { mode: "exact", commit: sha }
+      : {
+          mode: "daily-baseline",
+          commit: sha,
+          baselineCommit: "f".repeat(40),
+          baselineCompletedAt: "2026-12-18T21:00:00Z",
+          pendingExactRunUrl: "https://example.org/pending",
+        };
+  };
+
+  await runMode("prepare");
+  await runMode("ready");
+  await runMode("ready", ["--require-exact-codeql"]);
+  assert.deepEqual(seen, [
+    { sha: commit, options: { requireExact: false } },
+    { sha: commit, options: { requireExact: true } },
+  ]);
+  assert.ok(
+    logs.some((line) => line.includes("fresh main baseline ffffffffff")),
+  );
+});
+
 test("after-merge preparation follows one reviewed tree only in a clean linked checkout", async () => {
   const merged = "e".repeat(40);
   const effects = createEffects({ remoteCommit: merged });

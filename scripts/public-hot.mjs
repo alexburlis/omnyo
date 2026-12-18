@@ -441,6 +441,7 @@ async function main() {
       out: { type: "string" },
       approve: { type: "string" },
       "host-signing-overlay": { type: "string" },
+      "require-exact-codeql": { type: "boolean" },
     },
   });
 
@@ -480,7 +481,10 @@ async function main() {
       if (plan.kind !== "hot") throw new Error(plan.reason);
 
       if (values.prepare) await ensureReleaseScan(root, commit);
-      else await checkGithub(root, commit);
+      else
+        await checkGithub(root, commit, undefined, {
+          requireExact: Boolean(values["require-exact-codeql"]),
+        });
 
       const result = values.prepare
         ? await prepare(plan, out)

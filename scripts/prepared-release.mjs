@@ -99,6 +99,7 @@ export function parsePipeline([mode, ...args]) {
       "credential-overlay": string,
       "host-signing-overlay": string,
       "relay-assets": { type: "boolean" },
+      "require-exact-codeql": { type: "boolean" },
     },
   });
 
@@ -153,6 +154,11 @@ export function parsePipeline([mode, ...args]) {
         "--wait-for-companions requires prepare and the lockstep flags for all selected companions",
       );
   }
+
+  if (values["require-exact-codeql"] && mode === "prepare")
+    throw new Error(
+      "--require-exact-codeql is only used with ready or publish",
+    );
 
   return { mode, ...values };
 }
@@ -239,7 +245,8 @@ function production(root) {
         "state,baseRefName,headRefOid,isCrossRepository,mergeCommit",
       ]),
     ensureReleaseScan: (commit) => ensureReleaseScan(root, commit),
-    checkGithub: (commit) => checkGithub(root, commit),
+    checkGithub: (commit, options) =>
+      checkGithub(root, commit, github, options),
     async protect(directory) {
       if (directory === root || directory.startsWith(root + "/"))
         throw new Error(
@@ -537,8 +544,26 @@ export async function runPipeline({
     const { prepared } = await runRelease({
       ...base,
       argv: [publish ? "--promote" : "--ready", ...args],
-      beforePromotion: () =>
-        Promise.all([effects.checkGithub(sourceCommit), requireChecks()]),
+      beforePromotion: async () => {
+        const [codeql] = await Promise.all([
+          effects.checkGithub(sourceCommit, {
+            requireExact: Boolean(options["require-exact-codeql"]),
+          }),
+          requireChecks(),
+        ]);
+
+        if (codeql?.mode === "daily-baseline")
+          effects.log(
+            "CodeQL verified via fresh main baseline " +
+              codeql.baselineCommit.slice(0, 10) +
+              " (" +
+              (codeql.baselineCompletedAt ?? "unknown") +
+              ") while exact scan completes" +
+              (codeql.pendingExactRunUrl
+                ? ": " + codeql.pendingExactRunUrl
+                : ""),
+          );
+      },
     });
 
     const candidate = {

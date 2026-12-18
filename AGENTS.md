@@ -17,9 +17,12 @@
 
 ## GitHub checks
 
-CodeQL runs daily on `main` and during release preparation. For PRs, inspect
+CodeQL runs daily on `main` and asynchronously during release preparation. For PRs, inspect
 the actual required and reported checks. An empty check list is expected when
 no workflow applies. Never wait for a PR CodeQL run or dispatch one to merge.
+By default, release readiness and publication accept a fresh green `main` CodeQL
+baseline (`<=36h`) while an exact-SHA scan is queued or running; pass
+`--require-exact-codeql` when exact-SHA completion is explicitly required.
 Keep the local `pnpm check:merge` and head/base verification above.
 
 For a reviewed multi-PR release, follow [batch intake and candidate reuse](apps/desktop/README.md#batch-prs-and-reuse-a-candidate). Check `pnpm release:candidate status` first. Use `pnpm release:batch preview` to review the combined tree. Opening the integration PR, merging, preparing and publishing have separate approval boundaries. Preserve source PRs and coverage records.

@@ -744,13 +744,18 @@ Keep GitHub default setup off while this workflow is active. Preparation needs
 GitHub Actions write access to dispatch a missing run.
 
 `pnpm release:prepare` and `pnpm release:hot --prepare` reuse an active or
-successful scan of the same commit, or start one while building. For a release
-without either preparation step, dispatch once on the final main commit with
-`gh workflow run codeql.yml --ref main --repo alexburlis/omnyo` if no run
-exists for that commit. Check the actual run SHA. Before distribution verify
-all four analyses from the same successful run. If a scan fails, inspect it
-before rerunning. For a pending scan, wait for that run and repeat readiness
-without rebuilding. Publication never dispatches a scan.
+successful scan of the same commit, or start one asynchronously while building.
+For a release without either preparation step, dispatch once on the final main
+commit with `gh workflow run codeql.yml --ref main --repo alexburlis/omnyo` if no
+run exists for that commit. Check the actual run SHA. By default, readiness and
+publication (`release:ready`, `release:publish`, `release:hot --publish`,
+`publish-companions.mjs`, and `deploy-hosted-release.mjs`) accept either all
+four green analyses from the exact commit's run OR a fresh (`<=36h`) green
+completed `main` CodeQL baseline (all four jobs green, with no failed latest
+baseline, no failed check on the release commit, and no pending non-CodeQL
+check). Pass `--require-exact-codeql` to `release:ready`, `release:publish`, or
+`release:hot --publish` to block until the exact commit's scan completes. If a
+scan fails, inspect it before rerunning. Publication never dispatches a scan.
 
 Readiness and publication check the exact main commit, GitHub statuses and
 CodeQL results, local checks, notarization, file hashes, release assets and
