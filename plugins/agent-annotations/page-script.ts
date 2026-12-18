@@ -798,7 +798,9 @@ function probeReactComponents(annotationId: string) {
 }
 
 export function buildActivateExpression(theme: Record<string, string>): string {
-  return `((install) => { install(omnyo, JSON.parse(decodeURIComponent("${encodeURIComponent(JSON.stringify(theme))}"))); return globalThis.${ANNOTATION_CONTROLLER_KEY}.activate(); })(${installAgentAnnotations.toString()})`;
+  const bytes = new TextEncoder().encode(JSON.stringify(theme));
+
+  return `((install) => { const data = new Uint8Array([${bytes.join(",")}]); install(omnyo, JSON.parse(new TextDecoder().decode(data))); return globalThis.${ANNOTATION_CONTROLLER_KEY}.activate(); })(${installAgentAnnotations.toString()})`;
 }
 
 export function buildControllerExpression(

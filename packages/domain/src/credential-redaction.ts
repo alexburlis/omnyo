@@ -104,26 +104,26 @@ const CREDENTIAL_LABEL_PATTERN =
   /(?<![\w.-])(["']?([\w.-]+)["']?[ \t]*[:=][ \t]*)/g;
 
 const QUOTED_OR_TOKEN_VALUE_PATTERN =
-  /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s"',;{}]+/y;
+  /^(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s"',;{}]+)/;
 
-const AUTHORIZATION_SCHEME_PATTERN = /[A-Za-z][A-Za-z0-9._-]*[ \t]+/y;
+const AUTHORIZATION_SCHEME_PATTERN = /^[A-Za-z][A-Za-z0-9._-]*[ \t]+/;
 
-const AUTHORIZATION_PARAMETER_PATTERN = /[A-Za-z0-9._-]+=/y;
+const AUTHORIZATION_PARAMETER_PATTERN = /^[A-Za-z0-9._-]+=/;
 
 const AUTHORIZATION_PARAMETER_VALUE_PATTERN =
-  /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s"',{}<>]+/y;
+  /^(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s"',{}<>]+)/;
 
-const AUTHORIZATION_TOKEN_PATTERN = /[^\s"',;{}<>]+/y;
+const AUTHORIZATION_TOKEN_PATTERN = /^[^\s"',;{}<>]+/;
 
-const HEADER_SEPARATOR_PATTERN = /[ \t]*([,;])[ \t]*/y;
+const HEADER_SEPARATOR_PATTERN = /^[ \t]*[,;][ \t]*/;
 
-const COOKIE_PAIR_PATTERN = /[^\s"',;{}=]+=/y;
+const COOKIE_PAIR_PATTERN = /^[^\s"',;{}=]+=/;
 
-const COOKIE_PAIR_VALUE_PATTERN = /"[^"\r\n]*"|[^\s"',;{}]*/y;
+const COOKIE_PAIR_VALUE_PATTERN = /^(?:"[^"\r\n]*"|[^\s"',;{}]*)/;
 
-const COOKIE_EXPIRES_PATTERN = /Expires=[^;\r\n"'{}\]]+/iy;
+const COOKIE_EXPIRES_PATTERN = /^Expires=[^;\r\n"'{}\]]+/i;
 
-const COOKIE_FLAG_PATTERN = /(?:HttpOnly|Secure|Partitioned)\b/iy;
+const COOKIE_FLAG_PATTERN = /^(?:HttpOnly|Secure|Partitioned)\b/i;
 
 const knownValuePatterns = new WeakMap<readonly string[], RegExp | undefined>();
 
@@ -180,9 +180,7 @@ function classifyCredentialField(name: string): boolean {
 }
 
 function matchAt(pattern: RegExp, text: string, start: number): string | undefined {
-  pattern.lastIndex = start;
-
-  return pattern.exec(text)?.[0];
+  return pattern.exec(text.slice(start))?.[0];
 }
 
 function matchAuthorizationParameter(text: string, start: number): number {
