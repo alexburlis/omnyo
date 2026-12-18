@@ -37,12 +37,19 @@ import { StatusDot } from "@omnyo/shared-ui/status-dot";
 import { useChatSelected } from "./chat-selection.tsx";
 import { AnswerCard, AnswerSent } from "./answer-card.tsx";
 import { Peek, PeekRing } from "./peek.tsx";
-import { NeedsYouAction, NeedsYouFoot } from "./needs-you.tsx";
+import { NeedsYouAction, NeedsYouFoot, NeedsYouStack } from "./needs-you.tsx";
 import { rowLine, runningRows, upcomingLabel } from "../lib/feed.ts";
 import { useGlanceCards } from "../lib/glance.ts";
 import { peekModel, peekable, runningStep } from "../lib/peek.ts";
 import { openIntentFromClick } from "../lib/list-memory.ts";
-import { foldNeedsYou, needsYouTone, rootRowKey, type NeedsYouTone } from "../lib/needs-you.ts";
+import {
+  foldNeedsYou,
+  needsYouTone,
+  rootRowKey,
+  stackIndex,
+  type StackPlace,
+  type NeedsYouTone,
+} from "../lib/needs-you.ts";
 import {
   INBOX_GROUP_LABEL,
   inboxGroupOf,
@@ -300,6 +307,7 @@ interface FeedContext {
   now: number;
   touch: boolean;
   cursorKey: string | null;
+  stackedKey: string | null;
   activeThreadId: string | null;
   focusedThreadId: string | null;
   openThreadIds: ReadonlySet<string>;
@@ -1228,6 +1236,7 @@ function FeedCard({ item, context }: { item: Item; context: FeedContext }) {
         data-working={mark === "run" || undefined}
         data-inbox-card={threadId}
         data-needs-you={waitsOnYou ? "" : undefined}
+        data-stack-top={context.stackedKey === item.key ? "" : undefined}
         data-chat-motion-key={item.key}
         data-kind={card.kind}
         data-state={STATE_DOT[entry.state]}
@@ -1291,7 +1300,11 @@ function FeedCard({ item, context }: { item: Item; context: FeedContext }) {
               onOpenChange={setMenuOpen}
               onRename={rename}
               extra={menuItems}
-              lead={waitsOnYou ? needsYouRowButton(item, entry.title, unfolded, context) : null}
+              lead={
+                waitsOnYou && item.key !== context.stackedKey
+                  ? needsYouRowButton(item, entry.title, unfolded, context)
+                  : null
+              }
               action={
                 waitsOnYou
                   ? null
@@ -1493,6 +1506,7 @@ function FeedRow({
         data-working={mark === "run" || undefined}
         data-inbox-row={item.section}
         data-needs-you={waitsOnYou ? "" : undefined}
+        data-stack-top={context.stackedKey === item.key ? "" : undefined}
         data-state={dot}
         data-chat-motion-key={item.key}
         data-cursor={context.cursorKey === item.key}
@@ -1559,7 +1573,11 @@ function FeedRow({
               onRename={rename}
               extra={menuItems}
               meta={item.family === null ? newReplies(entry) : null}
-              lead={waitsOnYou ? needsYouRowButton(item, title, false, context) : null}
+              lead={
+                waitsOnYou && item.key !== context.stackedKey
+                  ? needsYouRowButton(item, title, false, context)
+                  : null
+              }
               action={
                 waitsOnYou
                   ? null
@@ -1761,6 +1779,7 @@ interface GroupHeadingProps {
   groupKey: InboxGroupKey;
   count: number;
   tone?: NeedsYouTone | null;
+  view?: { stacked: boolean; index: number; toggle: () => void } | undefined;
   open: boolean;
   drag: ReturnType<ReturnType<typeof useSectionDrag<InboxGroupKey>>["heading"]>;
   actions?: ReactNode;
@@ -1771,6 +1790,7 @@ function GroupHeading({
   groupKey,
   count,
   tone = null,
+  view,
   open,
   drag,
   actions = null,
@@ -1795,11 +1815,30 @@ function GroupHeading({
       >
         <span className="ctf-heading-label">{label}</span>
         <Icon name="ChevronRight" aria-hidden className="ctf-shelf-chevron" />
-        <span className="ctf-heading-count" data-tone={tone ?? undefined}>
-          {tone === "failed" ? <StatusDot tone="error" /> : null}
-          {count}
-        </span>
+        {view ? null : (
+          <span className="ctf-heading-count" data-tone={tone ?? undefined}>
+            {tone === "failed" ? <StatusDot tone="error" /> : null}
+            {count}
+          </span>
+        )}
       </button>
+      {view ? (
+        <button
+          type="button"
+          className="ctf-heading-count"
+          data-need-view={view.stacked ? "stack" : "list"}
+          data-tone={tone ?? undefined}
+          title={view.stacked ? "Show as list" : "Show as stack"}
+          aria-label={
+            view.stacked
+              ? `${view.index + 1} of ${count}, show as list`
+              : `${count} chats, show as stack`
+          }
+          onClick={view.toggle}
+        >
+          {view.stacked ? `${view.index + 1} of ${count}` : count}
+        </button>
+      ) : null}
       {actions}
     </h3>
   );
@@ -1907,6 +1946,9 @@ export function InboxFeed({
   const groupDrag = useSectionDrag<InboxGroupKey>(!touch, moveInboxGroup);
   const [arriving, setArriving] = useState<InboxGroupKey | InboxSectionKey | null>(null);
   const showAllNeeds = useNeedsYouShowAll(NEEDS_LIST);
+  const [stackMode, setStackMode] = useState(true);
+  const [place, setPlace] = useState<StackPlace | null>(null);
+  const stacked = !touch && stackMode;
 
   const glance = useGlanceCards();
   const questions = useQuestions(threads);
@@ -2228,6 +2270,13 @@ export function InboxFeed({
     ),
   ];
 
+  const indexInStack = stackIndex(
+    needItems,
+    place,
+    openRoots[0] ?? (place === null ? openRoots[1] : null),
+  );
+
+  const top = needItems[indexInStack];
   const needs = foldNeedsYou(needItems, showAllNeeds, (item) => openRoots.includes(item.key));
   const itemsRef = useRef(items);
   const cursorRef = useRef(cursor);
@@ -2866,10 +2915,13 @@ export function InboxFeed({
   const move = (step: number) => {
     if (items.length === 0) return;
 
+    const anchor =
+      current ?? (stacked && document.activeElement?.closest(".ct-stack") ? (top ?? null) : null);
+
     const index =
-      current === null
+      anchor === null
         ? items.findIndex((item) => itemThreadId(item) === activeThreadId)
-        : items.indexOf(current);
+        : items.indexOf(anchor);
 
     const next = items[Math.max(0, Math.min(items.length - 1, index + step))];
 
@@ -3007,7 +3059,7 @@ export function InboxFeed({
       focusFrame.current = 0;
       elementOf(item.key)
         ?.closest("[data-inbox-card]")
-        ?.querySelector<HTMLElement>("[data-answer-card] :is(button, input):enabled")
+        ?.querySelector<HTMLElement>("[data-answer-card] :is([data-answer-option], input):enabled")
         ?.focus();
     });
   };
@@ -3108,6 +3160,7 @@ export function InboxFeed({
     toggleSubchats,
     now,
     touch,
+    stackedKey: stacked && top ? top.key : null,
     cursorKey,
     activeThreadId: effectiveActiveThreadId,
     focusedThreadId,
@@ -3215,6 +3268,38 @@ export function InboxFeed({
 
   const members = (list: readonly Item[]) =>
     list.map((item) => <FeedMember key={item.key} item={item} context={context} />);
+
+  const stack = () => {
+    if (!top) return null;
+
+    return (
+      <NeedsYouStack
+        threads={needItems.map((item) => ({
+          threadId: itemThreadId(item),
+          projectId: item.entry.projectId,
+        }))}
+        index={indexInStack}
+        projectName={projectNames.get(top.entry.projectId)}
+        failed={feedItemSection(top) === "failed"}
+        at={itemActivityAt(top, byId, tree)}
+        action={needsYouRowButton(
+          top,
+          top.family?.thread.displayTitle ?? top.entry.title,
+          cursorKey === top.key,
+          context,
+        )}
+        onOpen={() => context.open(top, false)}
+        onNext={() => {
+          const index = (indexInStack + 1) % needItems.length;
+          setPlace({ key: needItems[index].key, index });
+          setCursor(null);
+          setOverlay(null);
+        }}
+      >
+        <FeedMember key={top.key} item={top} context={context} />
+      </NeedsYouStack>
+    );
+  };
 
   const needsList = (failedCount: number): ReactNode => (
     <div className="ctf-section" data-open data-arrive={arrive("need")}>
@@ -3342,6 +3427,7 @@ export function InboxFeed({
     if (count === 0 && !showEmpty) return [];
     const open = groupOpen(key);
     const failedCount = key === "need" && filled.includes("failed") ? counts.failed : 0;
+    const retryLabel = `Retry ${failedCount} failed`;
 
     return [
       <section
@@ -3357,16 +3443,28 @@ export function InboxFeed({
           groupKey={key}
           count={count}
           tone={key === "need" ? needsYouTone(count, failedCount) : null}
+          view={
+            key === "need" && !touch && open && count > 0
+              ? {
+                  stacked,
+                  index: indexInStack,
+                  toggle: () => setStackMode((value) => !value),
+                }
+              : undefined
+          }
           open={open}
           drag={groupDrag.heading(key, INBOX_GROUP_LABEL[key])}
           actions={
-            open || failedCount < 2 ? null : (
+            (open && !stacked) || failedCount < 2 ? null : (
               <button
                 type="button"
                 className="ctf-row-act ctf-heading-action"
                 onClick={() => void retryAll()}
+                aria-label={retryLabel}
+                title={retryLabel}
               >
-                Retry {failedCount} failed
+                <Icon name="RotateCcw" className="ct-retry-icon" aria-hidden />
+                <span>{retryLabel}</span>
               </button>
             )
           }
@@ -3375,7 +3473,11 @@ export function InboxFeed({
         {!open ? null : count === 0 ? (
           <p className="ctf-section-empty">{EMPTY_GROUP[key]}</p>
         ) : key === "need" ? (
-          needsList(failedCount)
+          stacked ? (
+            stack()
+          ) : (
+            needsList(failedCount)
+          )
         ) : (
           filled.map((section, index) => memberSection(section, index === 0))
         )}

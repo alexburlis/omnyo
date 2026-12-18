@@ -3073,3 +3073,256 @@
     display: none;
   }
 }
+
+.ctf-heading-action .ct-retry-icon {
+  display: none;
+}
+@container (max-width: 280px) {
+  [data-need-view="stack"] + .ctf-heading-action > span {
+    display: none;
+  }
+  [data-need-view="stack"] + .ctf-heading-action .ct-retry-icon {
+    display: block;
+    width: 13px;
+    height: 13px;
+  }
+}
+.ctf-heading:has([data-need-view="stack"]) {
+  color: color-mix(in oklab, var(--attention-text) 86%, var(--ink));
+}
+.dark .ctf-heading:has([data-need-view="stack"]) {
+  color: var(--attention-text);
+}
+.ctf-heading:has([data-need-view="stack"][data-tone="failed"]) {
+  color: var(--destructive-text);
+}
+.ctf-heading [data-need-view] {
+  border-radius: 7px;
+  min-height: 24px;
+  padding-inline: 5px;
+  cursor: pointer;
+}
+.ctf-heading [data-need-view]:hover {
+  background: var(--state-hover);
+}
+.ctf-heading [data-need-view="stack"]::before {
+  display: none;
+}
+.ctf-cluster[data-feed-group="need"] > .ctf-heading [data-need-view="stack"] + .ctf-heading-action {
+  margin-inline: 0 4px;
+  height: 22px;
+  padding-inline: 8px;
+  font-weight: 600;
+  color: var(--foreground);
+  background: var(--rail-thumb, var(--background));
+  box-shadow: var(--rail-thumb-shadow);
+}
+.ct-stack {
+  --ct-sheet: var(--canvas);
+  --ct-sheet-1: color-mix(in oklch, var(--ink) 2.5%, var(--canvas));
+  --ct-sheet-2: color-mix(in oklch, var(--ink) 5%, var(--canvas));
+  --ct-sheet-paint:
+    0 0 0 0.5px color-mix(in oklab, var(--ink) 8%, transparent),
+    0 1px 1px 0 color-mix(in oklab, var(--shadow-color) 30%, transparent),
+    0 3px 6px -2px color-mix(in oklab, var(--shadow-color) 45%, transparent),
+    0 14px 28px -14px color-mix(in oklab, var(--shadow-color) 90%, transparent);
+  --ct-sheet-behind-paint:
+    0 0 0 0.5px color-mix(in oklab, var(--ink) 9%, transparent),
+    0 1px 2px 0 color-mix(in oklab, var(--shadow-color) 35%, transparent);
+}
+.dark .ct-stack {
+  --ct-sheet: color-mix(in oklch, var(--ink) 7%, var(--canvas));
+  --ct-sheet-1: color-mix(in oklch, var(--ink) 4.5%, var(--canvas));
+  --ct-sheet-2: color-mix(in oklch, var(--ink) 2%, var(--canvas));
+  --ct-sheet-paint:
+    inset 0 0.5px 0 0 color-mix(in oklab, var(--ink) 12%, transparent),
+    0 0 0 0.5px color-mix(in oklab, var(--shadow-color) 80%, transparent),
+    0 2px 4px 0 color-mix(in oklab, var(--shadow-color) 70%, transparent),
+    0 16px 32px -12px color-mix(in oklab, var(--shadow-color) 100%, transparent);
+  --ct-sheet-behind-paint:
+    inset 0 0.5px 0 0 color-mix(in oklab, var(--ink) 7%, transparent),
+    0 0 0 0.5px color-mix(in oklab, var(--shadow-color) 70%, transparent),
+    0 2px 4px 0 color-mix(in oklab, var(--shadow-color) 60%, transparent);
+}
+.ct-stack {
+  position: relative;
+  isolation: isolate;
+  margin: 4px 2px 20px;
+}
+
+.ct-stack::before,
+.ct-stack::after {
+  content: "";
+  position: absolute;
+  z-index: 0;
+  height: 24px;
+  pointer-events: none;
+}
+
+.ct-stack::before {
+  inset: auto 18px -10px;
+  border-radius: 0 0 12px 12px;
+  background-color: var(--ct-sheet-2);
+  box-shadow: var(--ct-sheet-behind-paint);
+}
+
+.ct-stack::after {
+  inset: auto 9px -5px;
+  border-radius: 0 0 14px 14px;
+  background-color: var(--ct-sheet-1);
+  box-shadow: var(--ct-sheet-behind-paint);
+}
+
+.ct-stack[data-behind="0"]::before,
+.ct-stack[data-behind="0"]::after,
+.ct-stack[data-behind="1"]::before {
+  display: none;
+}
+
+.ct-stack[data-behind="1"] {
+  margin-bottom: 15px;
+}
+
+.ct-stack[data-behind="0"] {
+  margin-bottom: 8px;
+}
+.ct-stack-card {
+  position: relative;
+  --ct-stack-tone: var(--attention);
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
+  --ct-stack-edge: color-mix(in oklab, var(--ct-stack-tone) 72%, var(--ink));
+  z-index: 1;
+  padding: 11px 12px 12px;
+  border-radius: 16px;
+  background-color: var(--ct-sheet);
+  box-shadow:
+    inset 0 1px 0 0 var(--ct-stack-edge),
+    var(--ct-sheet-paint);
+}
+
+.ct-stack-card[data-failed] {
+  --ct-stack-tone: var(--destructive);
+}
+.dark .ct-stack-card {
+  --ct-stack-edge: var(--ct-stack-tone);
+}
+
+.ct-stack-head {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  gap: 6px;
+  font-size: 11.5px;
+  line-height: 16px;
+  color: var(--muted-foreground);
+  text-align: start;
+  cursor: pointer;
+}
+.ct-stack-icon {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 5px;
+}
+.ct-stack-project {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ct-stack-failed {
+  font-weight: 600;
+  color: var(--destructive-text);
+}
+.ctf-row[data-stack-top] {
+  content-visibility: visible;
+}
+.ctf-row[data-stack-top]
+  > .ctf-row-surface:not(:has(> .ctf-row-main > [data-chat-selected="true"])) {
+  background: none;
+  box-shadow: none;
+}
+.ctf-row[data-stack-top] > .ctf-row-surface > .ctf-row-main > .ctf-row-link {
+  align-items: flex-start;
+  min-height: 0;
+  padding: 7px 0 3px;
+}
+.ctf-row[data-stack-top] > .ctf-row-surface > .ctf-row-main .ctf-title,
+.ctf-row[data-stack-top] > .ctf-row-surface > .ctf-row-main + .ctf-row-detail {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  font-size: 14px;
+  font-weight: 650;
+  line-height: 18px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  mask-image: none;
+}
+.ctf-row[data-stack-top] > .ctf-row-surface > .ctf-row-main + .ctf-row-detail {
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  margin: 0;
+  padding: 0;
+  font-size: 12.5px;
+  font-weight: 400;
+  line-height: 17px;
+  color: var(--muted-foreground);
+}
+.ctf-row[data-stack-top]
+  > .ctf-row-surface
+  > .ctf-row-main
+  > .ctf-row-link
+  > :is(.ctf-row-project, .ctf-row-mark, .ct-age-slot, .ct-unread-dot) {
+  display: none;
+}
+.ctf-row[data-stack-top] > .ctf-row-surface > :is(.ctf-card-body, .ctf-answer, .ctf-answer-note) {
+  margin: 0;
+  padding: 4px 0 0;
+}
+.ct-stack-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 12px;
+}
+.ct-stack-actions button {
+  height: 28px;
+  gap: 5px;
+  padding: 0 11px;
+  font-size: 12.5px;
+  font-weight: 600;
+  border-radius: 8px;
+}
+.ct-stack-actions .ct-need-act {
+  pointer-events: auto;
+  opacity: 1;
+  background: var(--foreground);
+  color: var(--background);
+  box-shadow: var(--shadow-control-primary);
+}
+.ct-stack-actions .ct-need-act-label {
+  display: inline;
+}
+.ct-stack-actions [data-deck-next] {
+  margin-inline-start: auto;
+  background: var(--rail-thumb, var(--background));
+  color: var(--foreground);
+  box-shadow: var(--rail-thumb-shadow);
+}
+.ct-stack-actions button:hover:not(:disabled) {
+  filter: brightness(0.93);
+}
+.ct-stack-actions button:disabled {
+  opacity: 0.5;
+  pointer-events: none;
+}
+@media (forced-colors: active) {
+  .ct-stack-card {
+    outline: 1px solid CanvasText;
+  }
+}
