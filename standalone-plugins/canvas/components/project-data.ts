@@ -126,6 +126,18 @@ export function useProjectSidebarData(
 
   const value = useSyncExternalStore(store.subscribe, store.read);
 
+  const acceptProject = useCallback(
+    (project: ProjectCanvas) => {
+      if (!ids.includes(project.projectId)) return;
+      const current = projectsCache.read(project.projectId).value;
+
+      if (!current || current.revision < project.revision) {
+        projectsCache.accept(project.projectId, project);
+      }
+    },
+    [ids, projectsCache],
+  );
+
   const refreshProject = useCallback(
     (projectId: string, force = true, failedOnly = false) => {
       if (!ids.includes(projectId)) return;
@@ -180,5 +192,5 @@ export function useProjectSidebarData(
         refreshProject(row.projectId);
   });
 
-  return { entry: { value, error: null }, refresh, refreshProject, retryProject };
+  return { entry: { value, error: null }, acceptProject, refresh, refreshProject, retryProject };
 }

@@ -26,7 +26,6 @@ it("renders validation outside the clipped sidebar row without taking focus", as
               kind: "thread",
               id: "thread",
               ownerKey: "sidebar",
-              presentation: "inline",
               label: "Thread name",
               name: "Before",
               onSave: vi.fn(),

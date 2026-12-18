@@ -11,6 +11,7 @@ import {
 import { useNavigate } from "react-router-dom";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import { Icon } from "@omnyo/shared-ui/icon";
+import { Kbd } from "@omnyo/shared-ui/kbd";
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { appToast } from "@/components/ui/app-toast";
 import { formatErrorForDisplay } from "@/lib/http-error";
@@ -36,11 +37,7 @@ import {
   type PluginSettingsCandidate,
 } from "@/components/settings/plugin-settings-entries";
 import { useSettingsNavSections } from "@/components/settings/settings-nav";
-import {
-  PALETTE_SECTION_LABEL_CLASS,
-  PaletteShell,
-  PaletteShortcut,
-} from "./PaletteShell";
+import { PALETTE_SECTION_LABEL_CLASS, PaletteShell } from "./PaletteShell";
 import { COMMAND_PALETTE_INPUT } from "./PaletteInputBand";
 
 const THREAD_SEARCH_ACTION_ID = paletteActionIdForCommand("thread.search");
@@ -519,7 +516,7 @@ function PaletteRow({
             </span>
           )}
           {shortcut === null ? null : (
-            <PaletteShortcut>{shortcut.label}</PaletteShortcut>
+            <Kbd variant="soft">{shortcut.label}</Kbd>
           )}
           {isDrillIn ? (
             <span className="sr-only">Opens a search view</span>

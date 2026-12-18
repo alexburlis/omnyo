@@ -71,6 +71,11 @@ export const queuedNotificationInputSchema = z
   })
   .strict();
 
+export const notificationSoundSchema = z
+  .string()
+  .regex(/^[a-z0-9-]{1,64}\.wav$/u)
+  .nullable();
+
 export const clientNotificationSchema = z
   .object({
     id: z.string().min(1),
@@ -78,6 +83,7 @@ export const clientNotificationSchema = z
     body: z.string(),
     threadId: z.string().nullable(),
     routePath: z.string().regex(RELATIVE_ROUTE_PATH_PATTERN).optional(),
+    sound: notificationSoundSchema.optional(),
     kind: pushNotificationKindSchema.nullable().default(null),
     channels: z.array(clientChannelSchema),
   })

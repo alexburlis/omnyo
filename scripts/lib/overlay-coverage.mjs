@@ -55,7 +55,7 @@ export async function collectOverlays() {
     .filter(
       (file) =>
         /\.(?:[cm]?[jt]sx?|s?css|html?|astro|svelte|vue)$/u.test(file) &&
-        !/(?:^|\/)(?:__tests__|__fixtures__|test|tests|fixtures|node_modules|dist|build|generated|bundled-types)\/|\.(?:stories|test|spec|bench|gen|generated|d)\./u.test(
+        !/(?:^|\/)(?:__tests__|__fixtures__|test|tests|fixtures|node_modules|dist|build|generated|bundled-types|\.ladle\/catalog\/examples)\/|\.(?:stories|test|spec|bench|gen|generated|d)\./u.test(
           file,
         ),
     )

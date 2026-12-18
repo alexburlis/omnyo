@@ -227,7 +227,7 @@ it("keeps repository discovery out of Spotlight review", () => {
     { wrapper },
   );
 
-  expect(screen.getByText("Reduce Spotlight indexing")).toBeTruthy();
+  expect(screen.getByText("Keep Spotlight fast")).toBeTruthy();
   expect(mocks.useHostDiscoveredRepos).not.toHaveBeenCalled();
 });
 

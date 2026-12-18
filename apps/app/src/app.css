@@ -54,16 +54,11 @@
     --omnyo-window-frame-lip: 0px;
     --omnyo-ios-bottom-trim: 0px;
     --omnyo-sidebar-rail-padding: 8px;
-    --omnyo-sidebar-control-size: 28px;
-    --omnyo-sidebar-control-icon-size: 16px;
-    --omnyo-nav-rail-width: 4.5rem;
   }
 
   @media (width < 48rem) and (pointer: coarse) {
     :root {
       --omnyo-sidebar-rail-padding: 12px;
-      --omnyo-sidebar-control-size: 36px;
-      --omnyo-sidebar-control-icon-size: 20px;
     }
   }
 
@@ -1082,9 +1077,9 @@
 }
 
 /*
- * The working dot breathes while a soft ring drifts outward and fades. Both
- * animate only `transform` and `opacity`, which run on the compositor, so a
- * live chat costs the main thread nothing per frame.
+ * The core of the working orb breathes. It animates only `transform` and
+ * `opacity`, which run on the compositor, so a live chat costs the main thread
+ * nothing per frame.
  */
 @keyframes omnyo-working-breathe {
   0%,
@@ -1095,37 +1090,6 @@
   50% {
     opacity: 1;
     transform: scale(1);
-  }
-}
-
-@keyframes omnyo-working-ping {
-  0% {
-    opacity: 0.45;
-    transform: scale(1);
-  }
-  70%,
-  100% {
-    opacity: 0;
-    transform: scale(2.8);
-  }
-}
-
-.omnyo-working-breathe {
-  animation: omnyo-working-breathe 2s var(--motion-ease-in-out) infinite;
-}
-
-.omnyo-working-ping {
-  animation: omnyo-working-ping 2s var(--motion-ease-out) infinite;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .omnyo-working-breathe {
-    animation: none;
-  }
-
-  .omnyo-working-ping {
-    animation: none;
-    opacity: 0;
   }
 }
 
@@ -2121,6 +2085,21 @@ html[data-window-vibrancy]
       var(--motion-ease-snappy) both;
   }
 
+  /* Paints --rim-light on the edge only. The mask leaves a hairline ring, so
+   * the fill underneath keeps its own colour. Needs a positioned element. */
+  .omnyo-rim::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    padding: var(--hairline);
+    border-radius: inherit;
+    background: var(--rim-light);
+    mask:
+      linear-gradient(black 0 0) content-box exclude,
+      linear-gradient(black 0 0);
+    pointer-events: none;
+  }
+
   .omnyo-card-lift {
     position: relative;
     transition: translate var(--motion-duration-base) var(--motion-ease-smooth);
@@ -2190,6 +2169,24 @@ html[data-window-vibrancy]
   contain: layout style paint;
 }
 
+/*
+ * A standing layer for the soft-focus blur. Promoting the content as a close
+ * begins would repaint the whole list before the first frame.
+ */
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-native-tab-bar])
+    [data-sidebar="panel"][data-vaul-drawer-direction]
+    [data-sidebar="sidebar"] {
+    will-change: filter;
+  }
+}
+
+/* The closed drawer stays painted under the page, so its spinners rest. */
+[data-sidebar="panel"][data-vaul-drawer-direction][data-state="closed"]
+  :is(.animate-spin, .animate-pulse) {
+  animation-play-state: paused;
+}
+
 [data-sidebar="inset"][data-sidebar-shelf] {
   contain: style;
 }
@@ -2199,41 +2196,35 @@ html[data-window-vibrancy]
   display: none;
 }
 
-[data-sidebar="panel"][data-vaul-drawer-direction]
-  [data-testid="app-nav-rail"] {
-  --omnyo-rail-surface: transparent;
-  box-shadow: inset -0.5px 0 0
-    color-mix(in oklab, var(--material-drawer-border) 55%, transparent);
-}
-
+/* The drawer has no right edge: its hairline dissolves before the panel ends. */
 [data-sidebar="panel"][data-vaul-drawer-direction]
   [data-testid="sidebar-bottom-rail"] {
-  background-color: transparent;
   border-top-color: transparent;
+  background: linear-gradient(
+      to right,
+      transparent,
+      var(--material-drawer-border) 12% 60%,
+      transparent
+    )
+    top / 100% 1px no-repeat border-box;
 }
 
 @media (max-width: 767px) and (pointer: coarse) {
-  [data-testid="sidebar-bottom-rail"] .ct-task-toggle {
+  [data-sidebar-header-actions] .ct-task-toggle,
+  [data-sidebar-header-actions] [data-sidebar="menu-button"] {
     width: 32px;
     height: 36px;
   }
 
-  [data-testid="sidebar-bottom-rail"] .ct-task-toggle [data-icon-root] {
+  [data-sidebar-header-actions] .ct-task-toggle [data-icon-root] {
     width: 20px;
     height: 20px;
   }
 
-  [data-testid="sidebar-bottom-rail"]
+  [data-sidebar-header-actions]
     .ct-task-toggle:not([aria-checked="true"])
     [data-icon-root] {
     opacity: 0.8;
-  }
-
-  [data-testid="sidebar-bottom-rail"]
-    [data-mobile-rail-actions]
-    [data-sidebar="menu-button"] {
-    width: 32px;
-    height: 36px;
   }
 }
 

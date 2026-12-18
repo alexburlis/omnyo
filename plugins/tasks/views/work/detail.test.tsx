@@ -124,9 +124,12 @@ describe("Work detail", () => {
     const fixture = props({ detail });
     render(<WorkDetail {...fixture} />);
     expect(screen.getByText(/Deployment unknown · No matching/)).toBeDefined();
-    expect(
-      screen.getByText(/Previous deployment · production · 2026-03-11/),
-    ).toBeDefined();
+    const deployed = screen.getByText(/Previous deployment · production ·/);
+    const deployedAt = deployed.querySelector("time");
+
+    expect(deployedAt?.textContent).toBe("269d ago");
+    expect(deployedAt?.getAttribute("dateTime")).toBe("2026-03-11T12:00:00Z");
+    expect(screen.queryByText(/2026-03-1\d/)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: /Open merge commit/ }));
     expect(fixture.onReviewPr).toHaveBeenCalledWith(
       `https://github.com/${pr.repo}/commit/${"a".repeat(40)}`,

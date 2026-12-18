@@ -14,7 +14,7 @@ import {
 import { Button } from "@omnyo/shared-ui/button";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { cn } from "@omnyo/shared-ui/lib/utils";
-import { Pill } from "@omnyo/shared-ui/pill";
+import { Badge } from "@omnyo/shared-ui/badge";
 import { ResourceOverflowMenu } from "@omnyo/shared-ui/resource-list";
 import { ProjectRepositories } from "@/components/project/ProjectRepositories";
 import { ProjectPathDialog } from "@/components/dialogs/ProjectPathDialog";
@@ -135,7 +135,7 @@ function CheckoutRow({
           </Link>
           {isPrimary ? <SettingsBadge>primary</SettingsBadge> : null}
           {isPathInvalid ? (
-            <Pill variant="destructive">Path not found</Pill>
+            <Badge variant="destructive">Path not found</Badge>
           ) : null}
         </div>
         <div className="min-w-0 truncate font-mono text-xs text-subtle-foreground">

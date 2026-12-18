@@ -1,12 +1,10 @@
 import { createHmac, randomBytes } from "node:crypto";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import {
+  nativeThreadImports,
   threads,
   events,
   environments,
-  nativeThreadImports,
-  nativeWriter,
-  nativeWriterHeld,
   isPrivateBotThread,
   type DbQueryConnection,
 } from "@omnyo/db";
@@ -116,8 +114,7 @@ export function deletionGroup(
 
   if (
     protectedMember ||
-    members.some((t) => t.status !== "idle" && t.status !== "error") ||
-    nativeWriterHeld(db, ids)
+    members.some((t) => t.status !== "idle" && t.status !== "error")
   ) {
     return {
       members,
@@ -146,16 +143,6 @@ export function deletionGroup(
     )
     .orderBy(events.threadId, events.sequence)
     .all();
-
-  const generations = identities.map((row) =>
-    row.host && row.session
-      ? nativeWriter(db, {
-          hostId: row.host,
-          providerId: row.provider,
-          sourceProviderThreadId: row.session,
-        })?.generation
-      : null,
-  );
 
   const imports = db
     .select()
@@ -191,7 +178,6 @@ export function deletionGroup(
     links,
     versions,
     identities,
-    generations,
     imports,
   ]);
 

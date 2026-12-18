@@ -2,7 +2,7 @@ import { Component, type ErrorInfo, type ReactNode } from "react";
 import { identifyPluginError } from "@/lib/plugin-request-error";
 import { useThreadInitialLoad } from "@/components/thread/ThreadInitialLoad";
 import { LoadError } from "@omnyo/shared-ui/load-error";
-import { Pill } from "@omnyo/shared-ui/pill";
+import { Badge } from "@omnyo/shared-ui/badge";
 import { useRouteAnchorDelegate } from "@/components/ui/app-route-anchor";
 import {
   getPluginCssFailure,
@@ -98,9 +98,9 @@ export function resetAllCrashedPluginSlotsForTest(): void {
 
 function CrashedPluginChip({ pluginId }: { pluginId: string }) {
   return (
-    <Pill variant="outline" className="text-muted-foreground">
+    <Badge variant="outline" className="text-muted-foreground">
       plugin {pluginId} crashed
-    </Pill>
+    </Badge>
   );
 }
 

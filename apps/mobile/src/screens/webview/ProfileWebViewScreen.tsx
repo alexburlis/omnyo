@@ -67,6 +67,7 @@ import {
 import { useTheme } from "@/theme";
 import { Button, EmptyStatePanel, Spinner, Text, toast } from "@/ui";
 import { Linking } from "react-native";
+import { registerVisibleChat } from "@/notifications/visible-chat";
 import { useShellBridge } from "./useShellBridge";
 
 const APP_VERSION =
@@ -515,6 +516,18 @@ export function ProfileWebViewScreen({ tab }: ProfileWebViewScreenProps) {
 
     return () => clearTimeout(timer);
   }, [loadScope, retry, screen.kind]);
+
+  useEffect(() => {
+    if (
+      isFocused &&
+      profile &&
+      screen.kind === "webview" &&
+      load.kind === "ready" &&
+      visited?.scope === loadScope
+    ) {
+      return registerVisibleChat(profile.serverUrl, visited.path);
+    }
+  }, [isFocused, profile, screen.kind, load.kind, visited, loadScope]);
 
   const showsFailure = revealsShellFailure(screen, profile?.mode === "connect");
   useEffect(() => {

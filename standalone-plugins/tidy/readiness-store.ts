@@ -126,10 +126,6 @@ export type QueueLoadEvent<T> =
   | { type: "FETCH_OK"; seq: number; queue: T }
   | { type: "FETCH_ERR"; seq: number; error: string };
 
-export type DismissEvent =
-  | { type: "START"; threadId: string }
-  | { type: "SETTLE"; threadId: string };
-
 function assertNever(value: never): never {
   throw new Error(`Unhandled state/event: ${JSON.stringify(value)}`);
 }
@@ -168,32 +164,6 @@ export function transitionQueueLoad<T>(
         default:
           return assertNever(state);
       }
-
-    default:
-      return assertNever(event);
-  }
-}
-
-export function transitionDismissing(
-  state: ReadonlySet<string>,
-  event: DismissEvent,
-): ReadonlySet<string> {
-  switch (event.type) {
-    case "START": {
-      if (state.has(event.threadId)) return state;
-      const next = new Set(state);
-      next.add(event.threadId);
-
-      return next;
-    }
-
-    case "SETTLE": {
-      if (!state.has(event.threadId)) return state;
-      const next = new Set(state);
-      next.delete(event.threadId);
-
-      return next;
-    }
 
     default:
       return assertNever(event);

@@ -1,7 +1,18 @@
 // @vitest-environment jsdom
 
+import { useEffect, useState } from "react";
+import { PluginThreadPanelNavigationProvider } from "@/components/plugin/plugin-thread-panel-navigation";
+import { PluginPanelTabContent } from "@/components/plugin/PluginPanelActions";
+import { usePanelPluginPanels } from "@/components/secondary-panel/usePanelPluginPanels";
+import { createPluginPanelFixedPanelTab } from "@/lib/fixed-panel-tabs-state";
+import { makePluginRegistrationSet } from "@/test/fixtures/plugins";
+import {
+  usePluginSlots,
+  setPluginSlotRegistrations,
+  removePluginSlotRegistrations,
+} from "@/lib/plugin-slots";
 import { LazyMarkdownHtml } from "@/components/ui/lazy-markdown-html";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, screen } from "@testing-library/react";
 import type { PromptTextMention, ThreadListEntry } from "@omnyo/domain";
 import { beforeAll, afterEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter } from "react-router-dom";
@@ -13,7 +24,7 @@ import {
 } from "@/components/ui/markdown-message-directives";
 import { ConversationMessageContent } from "./ConversationMessageContent";
 import { USER_MESSAGE_CHAR_CAP } from "@omnyo/client-core";
-import { createQueryClientTestHarness } from "@/test/queryClientTestHarness";
+import { renderWithProviders as render } from "@/test/renderWithProviders";
 import { makeThreadListEntry as makeThreadListEntryFixture } from "@omnyo/test-helpers/domain-fixtures";
 
 beforeAll(() => LazyMarkdownHtml.preload());
@@ -34,6 +45,135 @@ function threadListEntry(
     ...overrides,
   });
 }
+
+describe("assistant Canvas links", () => {
+  afterEach(() => {
+    cleanup();
+    removePluginSlotRegistrations("canvas");
+  });
+
+  it("reveals the default panel and forwards repeated node links without opening the browser", () => {
+    const threadId = "thr_board";
+    const projectId = "proj_local";
+    const path = "/projects/proj_local/threads/thr_board";
+    const browser = vi.fn(() => true);
+    const file = vi.fn(() => true);
+    const reveal = vi.fn();
+    const jump = vi.fn();
+    setPluginSlotRegistrations(
+      "canvas",
+      makePluginRegistrationSet({
+        threadPanelActions: [
+          {
+            id: "canvas",
+            title: "Canvas",
+            component: function Panel({
+              threadId: board,
+              params,
+              experimental_navigation: navigation,
+            }) {
+              useEffect(() => {
+                if (navigation) {
+                  jump(board, params, navigation.fragment);
+                  navigation.complete();
+                }
+              }, [board, params, navigation]);
+
+              return <div>Board</div>;
+            },
+          },
+        ],
+      }),
+    );
+
+    function Transcript() {
+      const [tab, setTab] = useState<ReturnType<
+        typeof createPluginPanelFixedPanelTab
+      > | null>(null);
+
+      const openThreadPanel = usePanelPluginPanels({
+        actions: usePluginSlots().threadPanelActions,
+        isFocused: true,
+        openPluginPanel: (args) => setTab(createPluginPanelFixedPanelTab(args)),
+        reveal,
+        slot: "threadPanelAction",
+      });
+
+      return (
+        <PluginThreadPanelNavigationProvider
+          openThreadPanel={openThreadPanel}
+          projectId={projectId}
+          threadId={threadId}
+        >
+          <ConversationMessageContent
+            role="assistant"
+            turnGit={null}
+            attachments={null}
+            id="msg_board"
+            threadId={threadId}
+            projectId={projectId}
+            turnId="turn_board"
+            showActions={false}
+            streaming={false}
+            timestamp={0}
+            onOpenLink={browser}
+            onOpenLocalFileLink={file}
+            onOpenPluginPanel={openThreadPanel}
+            text={[
+              "[Kitchen prep](#canvas-node-kitchen-fuel)",
+              "[Agenda](" +
+                window.location.origin +
+                path +
+                "#canvas-node-agenda)",
+              "[Elsewhere](https://example.org" + path + "#canvas-node-agenda)",
+              "[Heading](#overview)",
+              "[Another](/projects/proj_local/threads/thr_other#canvas-node-agenda)",
+              "[File](/workspace/report.pdf)",
+            ].join(" ")}
+          />
+          {tab && (
+            <PluginPanelTabContent
+              tab={tab}
+              context={{ kind: "thread", threadId }}
+            />
+          )}
+        </PluginThreadPanelNavigationProvider>
+      );
+    }
+
+    render(
+      <MemoryRouter>
+        <RouteNavigationProvider>
+          <Transcript />
+        </RouteNavigationProvider>
+      </MemoryRouter>,
+    );
+    const kitchen = screen.getByRole("link", { name: "Kitchen prep" });
+    expect(screen.queryByText("Board")).toBeNull();
+    expect(fireEvent.click(kitchen)).toBe(false);
+    const panel = screen.getByText("Board");
+    const agenda = screen.getByRole("link", { name: "Agenda" });
+    expect(fireEvent.click(agenda)).toBe(false);
+    expect(fireEvent.click(agenda)).toBe(false);
+    expect(screen.getByText("Board")).toBe(panel);
+    expect(jump.mock.calls).toEqual([
+      [threadId, null, "#canvas-node-kitchen-fuel"],
+      [threadId, null, "#canvas-node-agenda"],
+      [threadId, null, "#canvas-node-agenda"],
+    ]);
+    expect(browser).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("link", { name: "Elsewhere" }));
+    fireEvent.click(screen.getByRole("link", { name: "Heading" }));
+    fireEvent.click(screen.getByRole("link", { name: /File/ }));
+    expect(browser.mock.calls).toEqual([
+      [{ href: "https://example.org" + path + "#canvas-node-agenda" }],
+      [{ href: "#overview" }],
+    ]);
+    expect(file).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByRole("link", { name: "Another" }));
+    expect(reveal).toHaveBeenCalledTimes(3);
+  });
+});
 
 describe("ConversationMessageContent assistant images", () => {
   it("serves local Markdown images through the thread host-file route", () => {
@@ -68,7 +208,20 @@ describe("ConversationMessageContent assistant images", () => {
     expect(diagram.getAttribute("srcset")).toContain(
       "thumbnailWidth=320&thumbnailMode=fast 320w",
     );
-    expect(screen.getByLabelText("Clip").getAttribute("src")).toBe(
+    const clip = screen.getByLabelText<HTMLVideoElement>("Clip");
+    clip.currentTime = 4;
+    clip.muted = true;
+    fireEvent.click(clip);
+    expect(screen.getByRole("dialog").querySelector("video")).toBe(clip);
+    fireEvent.wheel(clip, { deltaY: -300 });
+    expect(screen.getByRole("slider", { name: "Seek" })).toBeTruthy();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Close video preview" }),
+    );
+    expect(document.activeElement).toBe(clip);
+    expect(clip.currentTime).toBe(4);
+    expect(clip.muted).toBe(true);
+    expect(clip.getAttribute("src")).toBe(
       "/api/v1/threads/thr_image/host-files/workspace/output/clip.mp4",
     );
   });
@@ -274,8 +427,6 @@ describe("ConversationMessageContent long user messages", () => {
   });
 
   function renderLongUserMessage(text: string) {
-    const { wrapper } = createQueryClientTestHarness();
-
     return render(
       <MemoryRouter>
         <RouteNavigationProvider>
@@ -309,7 +460,6 @@ describe("ConversationMessageContent long user messages", () => {
           </ThreadTitleMentionResourcesProvider>
         </RouteNavigationProvider>
       </MemoryRouter>,
-      { wrapper },
     );
   }
 
@@ -429,7 +579,6 @@ describe("ConversationMessageContent user thread mentions", () => {
       title: "Raw ID mention target",
     });
 
-    const { wrapper } = createQueryClientTestHarness();
     render(
       <MemoryRouter>
         <RouteNavigationProvider>
@@ -463,7 +612,6 @@ describe("ConversationMessageContent user thread mentions", () => {
           </ThreadTitleMentionResourcesProvider>
         </RouteNavigationProvider>
       </MemoryRouter>,
-      { wrapper },
     );
 
     const mentionLink = screen.getByRole("link", {

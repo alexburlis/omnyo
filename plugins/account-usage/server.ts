@@ -299,7 +299,7 @@ export default function accountUsagePlugin(api: PluginApi): void {
   };
 
   const refreshAll = async (): Promise<Snapshot> => {
-    const nativeReading = readNativeClaude(true);
+    const nativeReading = readNativeClaude("refresh");
     let method: "status.get" | "account.refreshUsage" = "status.get";
     let startedAt = performance.now();
 
@@ -437,6 +437,15 @@ export default function accountUsagePlugin(api: PluginApi): void {
     },
     snapshot: () => readStatus(),
     refresh: refreshAll,
+    refreshClaude: async (_, context) => {
+      requireClient(context);
+      await readNativeClaude("after-login");
+
+      if (pendingSnapshot !== null) await pendingSnapshot;
+      nudge();
+
+      return null;
+    },
     codexResetCredits: async (input) => {
       const result = await api.sdk.plugins.callRpc({
         pluginId: ACCOUNT_POOL_PLUGIN_ID,

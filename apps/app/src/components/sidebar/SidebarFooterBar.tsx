@@ -1,0 +1,130 @@
+import { useNavigate } from "react-router-dom";
+import { Icon } from "@omnyo/shared-ui/icon";
+import { NavAction } from "@omnyo/shared-ui/nav-strip";
+import { useAppCommandShortcut } from "@/components/commands/AppCommandProvider";
+import { AccountContextMenu } from "@/components/layout/AccountContextMenu";
+import { FooterStatusLine } from "@/components/plugin/FooterStatusLine";
+import { PluginSidebarFooterCards } from "@/components/plugin/PluginSidebarFooterCards";
+import { appCommandTarget } from "@/lib/app-command-targets";
+import { getSettingsRoutePath } from "@/lib/route-paths";
+import { useIsChatOnlyMember } from "@/lib/team";
+import { getSettingsRouteIntent } from "@/views/settings-view-split";
+import { useUpdateAttention } from "./accountAttention";
+import { RailAccountButton } from "./RailAccountButton";
+
+/** The foot of the desktop sidebar: who you are, what is left, what needs care. */
+export function SidebarFooterBar({
+  isSettingsActive,
+  settingsToggleRoutePath,
+}: {
+  isSettingsActive: boolean;
+  settingsToggleRoutePath: string;
+}) {
+  const isChatOnlyMember = useIsChatOnlyMember();
+
+  return (
+    <div
+      data-testid="sidebar-footer-bar"
+      className="@container/app-footer flex h-12 shrink-0 items-center gap-0.5 pr-2 pl-2 text-xs text-muted-foreground select-none"
+    >
+      <RailAccountButton
+        isSettingsActive={isSettingsActive}
+        settingsToggleRoutePath={settingsToggleRoutePath}
+        hasUpdatesButton={!isChatOnlyMember}
+      />
+      <FooterStatusLine fadePx={12}>
+        {isChatOnlyMember ? null : (
+          <PluginSidebarFooterCards placement="usage" />
+        )}
+      </FooterStatusLine>
+      {isChatOnlyMember ? null : (
+        <>
+          <PluginSidebarFooterCards placement="feedback" />
+          <UpdatesAndMachinesButtons />
+        </>
+      )}
+      <SettingsButton
+        isSettingsActive={isSettingsActive}
+        settingsToggleRoutePath={settingsToggleRoutePath}
+      />
+    </div>
+  );
+}
+
+function SettingsButton({
+  isSettingsActive,
+  settingsToggleRoutePath,
+}: {
+  isSettingsActive: boolean;
+  settingsToggleRoutePath: string;
+}) {
+  const navigate = useNavigate();
+  const settingsShortcut = useAppCommandShortcut("settings.open");
+
+  return (
+    <AccountContextMenu
+      isSettingsActive={isSettingsActive}
+      settingsToggleRoutePath={settingsToggleRoutePath}
+    >
+      <span className="flex">
+        <NavAction
+          icon={<Icon name="Settings" aria-hidden="true" />}
+          tooltipSide="top"
+          label={
+            settingsShortcut
+              ? `Settings (${settingsShortcut.label})`
+              : "Settings"
+          }
+          active={isSettingsActive}
+          aria-pressed={isSettingsActive}
+          {...appCommandTarget("settings.open")}
+          aria-keyshortcuts={settingsShortcut?.ariaKeyshortcuts}
+          {...getSettingsRouteIntent(settingsToggleRoutePath)}
+          onClick={() => void navigate(settingsToggleRoutePath)}
+        />
+      </span>
+    </AccountContextMenu>
+  );
+}
+
+/** Updates show only when one is waiting; Machines gets a dot when one needs attention. */
+function UpdatesAndMachinesButtons() {
+  const navigate = useNavigate();
+
+  const {
+    machineAttention,
+    desktopUpdateReady,
+    omnyoUpdateAvailable,
+    staleProviders,
+  } = useUpdateAttention();
+
+  const hasAttention = machineAttention.label !== null;
+
+  return (
+    <>
+      {(desktopUpdateReady ||
+        omnyoUpdateAvailable ||
+        staleProviders.length > 0) && (
+        <NavAction
+          icon={<Icon name="Download" aria-hidden="true" />}
+          tooltipSide="top"
+          label="View updates"
+          onClick={() => void navigate(getSettingsRoutePath("updates"))}
+        />
+      )}
+      <NavAction
+        icon={<Icon name="Laptop" aria-hidden="true" />}
+        tooltipSide="top"
+        label={machineAttention.label ?? "Machines"}
+        badge={hasAttention ? { tone: "neutral" } : undefined}
+        data-testid="rail-machines-button"
+        onClick={() => {
+          machineAttention.acknowledge();
+          void navigate(
+            machineAttention.targetPath ?? getSettingsRoutePath("machines"),
+          );
+        }}
+      />
+    </>
+  );
+}

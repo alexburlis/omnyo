@@ -41,6 +41,7 @@ import {
 } from "@/components/thread/decision-view/needs-you-triage";
 import { formatErrorForDisplay } from "@/lib/http-error";
 import { sdk } from "@/lib/sdk";
+import { runInboxAct, runInboxUndo } from "@/lib/plugin-bound-sdk";
 import {
   beginContinueThreadTransaction,
   rollbackContinueThreadTransaction,
@@ -53,9 +54,11 @@ import {
 
 const EMPTY_ITEMS: readonly ExperimentalNeedsYouItem[] = [];
 
+type PendingMove = "archive" | "undo";
+
 interface NeedsYouState {
   rows: readonly NeedsYouRow[];
-  pending: ReadonlySet<string>;
+  pending: ReadonlyMap<string, PendingMove>;
   generatedAt: number | null;
   loading: boolean;
   unavailable: boolean;
@@ -71,7 +74,7 @@ interface NeedsYouState {
 
 const NeedsYouContext = createContext<NeedsYouState>({
   rows: [],
-  pending: new Set<string>(),
+  pending: new Map(),
   generatedAt: null,
   loading: false,
   unavailable: false,
@@ -165,19 +168,35 @@ function toInboxRow(
   const actions: NonNullable<ExperimentalNeedsYouItem["actions"]>[number][] =
     [];
 
-  const dismiss = async (request: InboxActRequest) => {
-    const result = await sdk.experimental_inbox.act({ request });
-    const { moveId } = result;
-    refresh();
+  const act = (request: InboxActRequest) =>
+    runInboxAct({
+      queryClient,
+      request,
+      send: async () => {
+        const result = await sdk.experimental_inbox.act({ request });
 
-    if (moveId === null)
-      throw new Error(
-        "The inbox item changed. Refresh and try again [inbox_updated].",
-      );
+        if (request.action !== "resume" && result.moveId === null) {
+          refresh();
+          throw new Error(
+            "The inbox item changed. Refresh and try again [inbox_updated].",
+          );
+        }
+
+        return result;
+      },
+    });
+
+  const dismiss = async (request: InboxActRequest) => {
+    const { moveId } = await act(request);
+
+    if (moveId === null) throw new Error("Missing inbox move.");
 
     return async () => {
-      await sdk.experimental_inbox.undo({ moveId });
-      refresh();
+      await runInboxUndo({
+        moveId,
+        queryClient,
+        send: () => sdk.experimental_inbox.undo({ moveId }),
+      });
     };
   };
 
@@ -215,14 +234,11 @@ function toInboxRow(
     actions.push({
       label: "Resume",
       run: async () => {
-        await sdk.experimental_inbox.act({
-          request: {
-            ...shown,
-            action: "resume",
-            targetThreadId: primary.targetThreadId,
-          },
+        await act({
+          ...shown,
+          action: "resume",
+          targetThreadId: primary.targetThreadId,
         });
-        refresh();
       },
     });
   } else if (primary?.kind === "answer" || primary?.kind === "reply") {
@@ -381,8 +397,12 @@ export function NeedsYouHost({
   >(() => new Map());
 
   const [hidden, setHidden] = useState<ReadonlySet<string>>(() => new Set());
-  const [pending, setPending] = useState<ReadonlySet<string>>(() => new Set());
-  const pendingRef = useRef(new Set<string>());
+
+  const [pending, setPending] = useState<ReadonlyMap<string, PendingMove>>(
+    () => new Map(),
+  );
+
+  const pendingRef = useRef(pending);
   const notificationCenter = useNotificationCenterState();
 
   useAppCommandHandler(
@@ -436,27 +456,28 @@ export function NeedsYouHost({
           toInboxRow(entry, navigate, inbox.refresh, queryClient),
         ),
         ...Array.from(pluginItems, ([key, items]) =>
-          items.map((item) => ({ ...item, key: `${key}/${item.id}` })),
+          items.map((item) => ({
+            ...item,
+            key: JSON.stringify([key, item.id, item.since]),
+          })),
         ).flat(),
       ]),
     [inbox.snapshot, inbox.refresh, navigate, pluginItems, queryClient],
   );
 
   const rows = useMemo(
-    () => allRows.filter((row) => !hidden.has(row.key)),
-    [allRows, hidden],
+    () =>
+      allRows.filter(
+        (row) => !hidden.has(row.key) && pending.get(row.key) !== "archive",
+      ),
+    [allRows, hidden, pending],
   );
 
   const counts = useMemo(() => countNeedsYou(rows), [rows]);
 
   const triageQueue = useMemo(
-    () =>
-      selectNeedsYouTriageQueue(
-        inboxNeedsYouEntries(inbox.snapshot).filter(
-          (entry) => !hidden.has(`agents/${entry.threadId}/${entry.latch}`),
-        ),
-      ),
-    [hidden, inbox.snapshot],
+    () => selectNeedsYouTriageQueue(inboxNeedsYouEntries(inbox.snapshot)),
+    [inbox.snapshot],
   );
 
   const firstTriageTarget = triageQueue[0] ?? null;
@@ -483,45 +504,67 @@ export function NeedsYouHost({
   }, [allRows]);
 
   const archive = useCallback((row: NeedsYouRow) => {
-    if (pendingRef.current.has(row.key)) return;
+    const { key } = row;
 
-    pendingRef.current.add(row.key);
-    setPending(new Set(pendingRef.current));
-    void row
-      .dismiss()
-      .then(
-        (undo) => {
-          if (row.kind !== "review" || row.experimental_review === undefined)
-            setHidden((current) => new Set(current).add(row.key));
-          appToast.message("Archived", {
-            undo: () => {
-              void Promise.resolve()
-                .then(undo)
-                .then(
-                  () =>
-                    setHidden((current) => {
-                      const next = new Set(current);
-                      next.delete(row.key);
+    if (pendingRef.current.has(key)) return;
 
-                      return next;
-                    }),
-                  (error: unknown) =>
-                    appToast.error("Could not undo archive", {
-                      description: errorDescription(error),
-                    }),
-                );
-            },
-          });
-        },
-        (error: unknown) =>
-          appToast.error("Could not archive", {
-            description: errorDescription(error),
-          }),
-      )
-      .finally(() => {
-        pendingRef.current.delete(row.key);
-        setPending(new Set(pendingRef.current));
+    const mark = (move: PendingMove | null) => {
+      const next = new Map(pendingRef.current);
+
+      if (move === null) next.delete(key);
+      else next.set(key, move);
+      pendingRef.current = next;
+      setPending(next);
+    };
+
+    const hidePluginRow = (hide: boolean) => {
+      /** Inbox and review sources own both archive and Undo. */
+      if (row.space === "agents" || row.experimental_review) return;
+      setHidden((current) => {
+        if (current.has(key) === hide) return current;
+        const next = new Set(current);
+
+        if (hide) next.add(key);
+        else next.delete(key);
+
+        return next;
       });
+    };
+
+    const restore = async (undo: () => unknown) => {
+      if (pendingRef.current.has(key)) return;
+      mark("undo");
+      hidePluginRow(false);
+
+      try {
+        await undo();
+      } catch (error) {
+        hidePluginRow(true);
+        appToast.error("Could not undo archive", {
+          description: errorDescription(error),
+        });
+      } finally {
+        mark(null);
+      }
+    };
+
+    const dismiss = async () => {
+      mark("archive");
+
+      try {
+        const undo = await row.dismiss();
+        hidePluginRow(true);
+        appToast.message("Archived", { undo: () => void restore(undo) });
+      } catch (error) {
+        appToast.error("Could not archive", {
+          description: errorDescription(error),
+        });
+      } finally {
+        mark(null);
+      }
+    };
+
+    void dismiss();
   }, []);
 
   const generatedAt = inbox.snapshot?.generatedAt ?? null;

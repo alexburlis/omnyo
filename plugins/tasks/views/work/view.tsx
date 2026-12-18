@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   experimental_useAppNavigate,
   experimental_useViewStateSlot,
@@ -49,6 +49,24 @@ function successfulTaskMutation(
 }
 
 type StatusSnapshot = Pick<WorkItem, "stage" | "status" | "statusSource">;
+
+type EditableFields = Pick<WorkItem, "owner" | "milestone" | "statusSource">;
+
+type PendingEdit = {
+  id: string;
+  patch: Partial<EditableFields>;
+};
+
+function projectEdits<T extends EditableFields & { id: string }>(
+  item: T,
+  edits: readonly PendingEdit[],
+): T {
+  return edits.reduce(
+    (current, edit) =>
+      current.id === edit.id ? { ...current, ...edit.patch } : current,
+    item,
+  );
+}
 
 function withItem(
   ledger: WorkLedger | undefined,
@@ -130,7 +148,12 @@ export function WorkView({ route }: { route: WorkRoute }) {
   };
 
   const detail = useWorkItem(route.itemKey);
-  const itemDetail = detail.data;
+  const [edits, setEdits] = useState<readonly PendingEdit[]>([]);
+  const itemDetail = detail.data && projectEdits(detail.data, edits);
+  const latest = useRef({ detail, ledger, summary });
+  useLayoutEffect(() => {
+    latest.current = { detail, ledger, summary };
+  }, [detail, ledger, summary]);
 
   const linkedProjectId =
     itemDetail &&
@@ -140,6 +163,14 @@ export function WorkView({ route }: { route: WorkRoute }) {
       : null;
 
   const linkedMilestones = useProjectMilestones(linkedProjectId);
+
+  const itemMilestones =
+    linkedProjectId !== null
+      ? (linkedMilestones.data ?? [])
+      : milestones.filter(
+          (milestone) => milestone.projectId === itemDetail?.projectId,
+        );
+
   const previousScope = useRef(appProjectId);
   useEffect(() => {
     if (appProjectId === null) {
@@ -221,7 +252,16 @@ export function WorkView({ route }: { route: WorkRoute }) {
     summary.data,
   ]);
   const actions = useWorkActions();
-  const data = ledger.data;
+
+  const data = useMemo(() => {
+    if (!ledger.data || !edits.length) return ledger.data;
+
+    return {
+      ...ledger.data,
+      items: ledger.data.items.map((item) => projectEdits(item, edits)),
+    };
+  }, [ledger.data, edits]);
+
   const canConnect = session?.capabilities.configureDeploySources === true;
   const noSources = data?.projectsWithoutDeploySource ?? [];
 
@@ -363,20 +403,30 @@ export function WorkView({ route }: { route: WorkRoute }) {
     });
   };
 
-  const run = async (action: () => Promise<unknown>) => {
-    try {
-      await action();
-    } catch (error) {
-      toast.error(errorMessage(error));
-    } finally {
-      ledger.refresh();
-    }
-  };
+  const changeItem = async (
+    change: () => Promise<unknown>,
+    edit?: PendingEdit,
+  ) => {
+    if (edit) setEdits((current) => [...current, edit]);
 
-  const changeItem = async (change: () => Promise<unknown>) => {
-    await change();
-    detail.refresh();
-    ledger.refresh();
+    try {
+      await change();
+      const active = latest.current;
+      await Promise.all([
+        active.ledger.refresh(),
+        active.detail.data &&
+        active.detail.data.id === (edit?.id ?? itemDetail?.id)
+          ? active.detail.refresh()
+          : undefined,
+        edit && "milestone" in edit.patch
+          ? active.summary.refresh()
+          : undefined,
+      ]);
+    } finally {
+      /** An edit can settle independently of other fields and realtime changes. */
+      if (edit)
+        setEdits((current) => current.filter((entry) => entry !== edit));
+    }
   };
 
   const connect = () =>
@@ -423,30 +473,39 @@ export function WorkView({ route }: { route: WorkRoute }) {
             navigation.go({ kind: "task", taskKey: itemDetail.key })
           }
           onOpenChat={(threadId) => navigate.toThread(threadId)}
-          onOwnerChange={(userId) =>
-            changeItem(async () => {
-              successfulTaskMutation(
-                await actions.setOwner(itemDetail.id, userId),
-              );
-            })
-          }
-          milestones={
-            linkedProjectId !== null
-              ? (linkedMilestones.data ?? [])
-              : milestones.filter(
-                  (milestone) => milestone.projectId === itemDetail.projectId,
-                )
-          }
-          onMilestoneChange={(milestoneId) =>
-            changeItem(async () => {
-              successfulTaskMutation(
-                await actions.setMilestone(itemDetail.id, milestoneId),
-              );
-              summary.refresh();
-            })
-          }
+          onOwnerChange={(userId) => {
+            const owner =
+              session.members.find((member) => member.userId === userId) ??
+              null;
+
+            return changeItem(
+              async () => {
+                successfulTaskMutation(
+                  await actions.setOwner(itemDetail.id, userId),
+                );
+              },
+              { id: itemDetail.id, patch: { owner } },
+            );
+          }}
+          milestones={itemMilestones}
+          onMilestoneChange={(milestoneId) => {
+            const milestone =
+              itemMilestones.find((item) => item.id === milestoneId) ?? null;
+
+            return changeItem(
+              async () => {
+                successfulTaskMutation(
+                  await actions.setMilestone(itemDetail.id, milestoneId),
+                );
+              },
+              { id: itemDetail.id, patch: { milestone } },
+            );
+          }}
           onFollowEvidence={() =>
-            changeItem(() => actions.followEvidence(itemDetail.id))
+            changeItem(() => actions.followEvidence(itemDetail.id), {
+              id: itemDetail.id,
+              patch: { statusSource: "derived" },
+            })
           }
           onReviewPr={(url) => navigate.openUrl(url)}
           onLinkPullRequest={(url) =>
@@ -515,7 +574,7 @@ export function WorkView({ route }: { route: WorkRoute }) {
         route={route}
         onRouteChange={changeRoute}
         session={session}
-        ledger={ledger}
+        ledger={{ ...ledger, data }}
         display={display}
         milestones={milestones}
         viewState={viewState}
@@ -526,7 +585,10 @@ export function WorkView({ route }: { route: WorkRoute }) {
             navigation.go({ kind: "task", taskKey: item.key }),
           onMove: move,
           onFollowEvidence: (item) =>
-            void run(() => actions.followEvidence(item.id)),
+            void changeItem(() => actions.followEvidence(item.id), {
+              id: item.id,
+              patch: { statusSource: "derived" },
+            }).catch((error: unknown) => toast.error(errorMessage(error))),
           onNewItem: () => setNewItemOpen(true),
           onConnectDeploySource: connect,
           onOpenDeploySource: connect,

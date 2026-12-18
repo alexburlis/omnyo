@@ -262,8 +262,8 @@ describe("PluginSidebarFooterCards", () => {
         <section aria-label="Account card">
           <PluginSidebarFooterCards placement="footer" />
         </section>
-        <section aria-label="Desktop rail">
-          <PluginSidebarFooterCards placement="rail" />
+        <section aria-label="Desktop footer">
+          <PluginSidebarFooterCards placement="usage" />
         </section>
         <section aria-label="Avatar ring">
           <PluginSidebarFooterCards placement="avatar" />
@@ -274,13 +274,13 @@ describe("PluginSidebarFooterCards", () => {
     const status = screen.getByRole("region", { name: "Phone status rows" });
     const sidebar = screen.getByRole("region", { name: "Sidebar footer" });
     const accountCard = screen.getByRole("region", { name: "Account card" });
-    const rail = screen.getByRole("region", { name: "Desktop rail" });
+    const footer = screen.getByRole("region", { name: "Desktop footer" });
     const avatar = screen.getByRole("region", { name: "Avatar ring" });
     expect(within(sidebar).getByText("Office in sidebar")).toBeDefined();
     expect(within(sidebar).queryByText(/^Resources/)).toBeNull();
-    expect(within(rail).getByText("Usage in rail")).toBeDefined();
-    expect(within(rail).queryByText(/^Resources/)).toBeNull();
-    expect(within(rail).queryByText(/^Office/)).toBeNull();
+    expect(within(footer).getByText("Usage in footer")).toBeDefined();
+    expect(within(footer).queryByText(/^Resources/)).toBeNull();
+    expect(within(footer).queryByText(/^Office/)).toBeNull();
     expect(within(avatar).getByText("Usage in avatar")).toBeDefined();
     expect(within(avatar).queryByText(/^Resources/)).toBeNull();
     expect(within(avatar).queryByText(/^Office/)).toBeNull();

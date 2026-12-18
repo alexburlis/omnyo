@@ -7,7 +7,12 @@ import type {
   PluginSidebarThread,
 } from "@omnyo/plugin-sdk/app";
 import { projectSidebarItems } from "../components/project-sidebar";
-import type { ProjectCanvas, ProjectSection, ProjectView } from "../project-contract";
+import {
+  projectSectionUpdateSchema,
+  type ProjectCanvas,
+  type ProjectSection,
+  type ProjectView,
+} from "../project-contract";
 import {
   archivedAdoptedCanvas,
   emptyServerCanvas,
@@ -117,7 +122,7 @@ function setup(
   initial: ProjectCanvas,
   threads: PluginSidebarThread[] = [],
   fail = false,
-  failures: { sectionUpdateAt?: number; journal?: boolean } = {},
+  failures: { sectionUpdateAt?: number; journal?: boolean; waitForJournal?: Promise<void> } = {},
 ) {
   let sectionUpdates = 0;
   let current = initial;
@@ -167,15 +172,25 @@ function setup(
           return current;
         },
         "project.unseen": () => ({ sectionIds: ["sec_b"] }),
-        "project.journal": () => {
+        "project.journal": async () => {
           if (failures.journal) throw new Error("Journal unavailable");
+          await failures.waitForJournal;
 
           return journal;
         },
-        "project.section.update": () => {
+        "project.section.update": (input) => {
           sectionUpdates += 1;
 
           if (sectionUpdates === failures.sectionUpdateAt) throw new Error("Second move rejected");
+          const change = projectSectionUpdateSchema.parse(input);
+          current = {
+            ...current,
+            sections: current.sections.map((row) =>
+              row.id === change.sectionId
+                ? { ...row, title: change.title ?? row.title, order: change.order ?? row.order }
+                : row,
+            ),
+          };
 
           return save("Update section");
         },
@@ -513,6 +528,34 @@ it("orders views and sections, preserves native indicators, and claims only visi
     href: "/plugins/test-canvas/p/proj_sidebar/c/running",
   });
   expect(required(test.rows(), "section:sec_b").unread).toBe(true);
+});
+
+it("displays the returned section before the Undo journal completes", async () => {
+  let release!: () => void;
+
+  const waitForJournal = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+
+  const test = setup(canvas(), [], false, { waitForJournal });
+  await waitFor(() => expect(test.rows()[0]?.children).toHaveLength(2));
+  const section = () => required(test.rows(), "section:sec_a");
+  let saving: void | Promise<void> = undefined;
+  act(() => {
+    saving = section().onRename?.("Deployment");
+  });
+
+  try {
+    await waitFor(() => expect(section().label).toBe("Deployment"));
+    expect(test.harness.experimental_actionHistory.undoLabels).toEqual([]);
+  } finally {
+    await act(async () => {
+      release();
+      await saving;
+    });
+  }
+
+  expect(section().label).toBe("Deployment");
 });
 
 it("renames from a fresh revision and reorders sections through real RPC callbacks", async () => {

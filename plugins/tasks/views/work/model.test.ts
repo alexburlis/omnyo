@@ -24,8 +24,8 @@ import {
   paneMode,
   shortAge,
   slipAccessibleName,
-  slipAttention,
   slipEvidence,
+  slipFact,
   slipTone,
   sortWorkItems,
   spokenAge,
@@ -128,7 +128,7 @@ describe("slip state dot", () => {
         "active",
         "Chat running",
       ],
-      [makeWorkItem("ATL-8", "Released", "live"), "success", "Deployed"],
+      [makeWorkItem("ATL-8", "Released", "live"), "result", "Deployed"],
       [
         item("ATL-9", {
           chats: quiet,
@@ -480,23 +480,36 @@ describe("search and filters", () => {
     ).toBe(unowned.milestone === null);
   });
 
-  it("puts review requests first when sorting by recent activity", () => {
-    const older = item("ATL-1", { stageAt: minutesAgo(10) });
-    const newer = item("ATL-2", { stageAt: minutesAgo(1) });
+  it("puts what waits on a person first, then recent work or the ledger's order", () => {
+    const entries = [
+      item("ATL-1", { stageAt: minutesAgo(10) }),
+      item("ATL-2", { stageAt: minutesAgo(1) }),
+      item("ATL-3", { pullRequest: pr({ access: "not_approved" }) }),
+      item("ATL-4", {
+        pullRequest: pr({
+          checks: { state: "failing", failed: 1, total: 9 },
+        }),
+      }),
+      item("ATL-5", { stageAt: minutesAgo(90), needsReview: review }),
+    ];
 
-    const asked = item("ATL-3", {
-      stageAt: minutesAgo(90),
-      needsReview: review,
-    });
+    const order = (sort: "recent" | "priority") =>
+      sortWorkItems(entries, sort).map((entry) => entry.key);
 
-    expect(
-      sortWorkItems([older, newer, asked], "recent").map((entry) => entry.key),
-    ).toEqual(["ATL-3", "ATL-2", "ATL-1"]);
-    expect(
-      sortWorkItems([older, newer, asked], "priority").map(
-        (entry) => entry.key,
-      ),
-    ).toEqual(["ATL-1", "ATL-2", "ATL-3"]);
+    expect(order("recent")).toEqual([
+      "ATL-5",
+      "ATL-4",
+      "ATL-3",
+      "ATL-2",
+      "ATL-1",
+    ]);
+    expect(order("priority")).toEqual([
+      "ATL-5",
+      "ATL-4",
+      "ATL-3",
+      "ATL-1",
+      "ATL-2",
+    ]);
   });
 });
 
@@ -512,6 +525,49 @@ describe("slip text", () => {
     );
   });
 
+  it("leaves a state out when it only repeats the stage, and speaks urgency", () => {
+    expect(
+      slipAccessibleName(makeWorkItem("ATL-1", "Shipped", "live"), STORY_NOW),
+    ).toBe("ATL-1, Shipped, Deployed");
+    expect(
+      slipAccessibleName(
+        item("ATL-2", {
+          title: "Focus rings",
+          priority: "urgent",
+          pullRequest: pr({
+            checks: { state: "failing", failed: 1, total: 9 },
+          }),
+        }),
+        STORY_NOW,
+      ),
+    ).toBe(
+      "ATL-2, Focus rings, In review, Checks failed, 1 of 9 checks failed, Urgent",
+    );
+    expect(
+      slipAccessibleName(
+        item("ATL-3", {
+          title: "Focus rings",
+          pullRequest: pr({
+            checks: { state: "failing", failed: null, total: null },
+          }),
+        }),
+        STORY_NOW,
+      ),
+    ).toBe("ATL-3, Focus rings, In review, Checks failed");
+  });
+
+  it.each([
+    [1, 1, "1 check failed"],
+    [9, 9, "9 checks failed"],
+    [2, 9, "2 of 9 checks failed"],
+  ])("counts %i failed of %i checks", (failed, total, text) => {
+    const pullRequest = pr({ checks: { state: "failing", failed, total } });
+
+    expect(slipFact(item("ATL-1", { pullRequest }), STORY_NOW)?.text).toBe(
+      text,
+    );
+  });
+
   it("keeps evidence text, drops what the attention line already says and marks hand-set status", () => {
     const failing = item("ATL-1", {
       statusSource: "manual",
@@ -521,13 +577,12 @@ describe("slip text", () => {
       }),
     });
 
-    const attention = slipAttention(failing, STORY_NOW);
-    expect(attention).toEqual({
-      kind: "failing",
-      text: "1 check failed",
-      spoken: "1 check failed",
+    expect(slipFact(failing, STORY_NOW)).toEqual({
+      attention: "failing",
+      icon: null,
+      text: "1 of 9 checks failed",
     });
-    expect(slipEvidence(failing, STORY_NOW, attention)).toEqual([
+    expect(slipEvidence(failing, STORY_NOW, "failing")).toEqual([
       "PR #7",
       "set by hand",
     ]);
@@ -546,11 +601,29 @@ describe("slip text", () => {
 
   it("flags a repository that is not connected", () => {
     expect(
-      slipAttention(
+      slipFact(
         item("ATL-3", { pullRequest: pr({ access: "not_approved" }) }),
         STORY_NOW,
-      )?.kind,
+      )?.attention,
     ).toBe("repository");
+  });
+
+  it("prints an exception nobody has to act on, and nothing for the usual state", () => {
+    const merged = makeWorkItem("ATL-4", "Merged", "merged");
+
+    const released = (state: WorkItem["deploy"]["state"]) =>
+      slipFact({ ...merged, deploy: { ...merged.deploy, state } }, STORY_NOW);
+
+    expect(released("no_source")).toEqual({
+      attention: null,
+      icon: "CloudOff",
+      text: "No deploy signal",
+    });
+    expect(released("unavailable")?.text).toBe("Deploy status unavailable");
+    expect(released("not_released")).toBeNull();
+    expect(
+      slipFact(item("ATL-5", { pullRequest: pr({}) }), STORY_NOW),
+    ).toBeNull();
   });
 
   it("spells ages out for screen readers", () => {
@@ -569,13 +642,13 @@ describe("slip text", () => {
     expect(shortAge("not a date", STORY_NOW)).toBe("");
   });
 
-  it("shows the review request with a short age and speaks the long one", () => {
+  it("says how long a review has waited", () => {
     expect(
-      slipAttention(item("ATL-311", { needsReview: review }), STORY_NOW),
+      slipFact(item("ATL-311", { needsReview: review }), STORY_NOW),
     ).toEqual({
-      kind: "review",
-      text: "Review requested · 40m",
-      spoken: "Review requested 40 minutes ago",
+      attention: "review",
+      icon: "Eye",
+      text: "Review requested 40 minutes ago",
     });
   });
 });

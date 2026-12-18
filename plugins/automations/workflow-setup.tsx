@@ -179,7 +179,7 @@ export function StatusPill({
 }) {
   return (
     <StatusBadge tone={PILL_TONE[tone]} className="gap-1.5">
-      <StatusDot tone={PILL_TONE[tone]} className="size-1.5" />
+      <StatusDot tone={PILL_TONE[tone]} />
       {label}
     </StatusBadge>
   );

@@ -7,7 +7,15 @@ Linux workers. Each row names the machine. Disconnected machines show their
 last known reading until they reconnect.
 Account Usage reads limits through each profile's Claude Code session, shares
 readings for five minutes, and reads them again when you select **Refresh**.
-A profile that needs attention stays visible with its status.
+**Sign in again** opens Claude Code’s sign-in for that profile on its machine.
+On Linux, run the command in a private terminal there and select **Check sign-in**.
+A failed usage check still offers sign-in. When Claude rejects subscription access
+on a chat, the affected profile shows **Subscription blocked**. Its quota stays
+visible in details but is excluded from capacity until a later chat turn succeeds
+on that profile. Check billing or organization access if the block continues.
+The first profile check also looks for an existing denial in up to eight
+unresolved Inbox failures. Only the profile identifier, machine and denial
+time are saved for this check.
 
 For pooled accounts, the ring shows the account serving a request now, or else the most recently
 used one; a provider with a single account always shows that account. With

@@ -5,6 +5,7 @@ import { readStored, writeStored } from "./storage.ts";
 interface FeedStore {
   runningExpanded: boolean;
   runningShowAll: boolean;
+  needsYouOpenList: string | null;
 }
 
 const RUNNING_KEY = "chat-topics:inbox-running-open";
@@ -17,6 +18,7 @@ function current(): FeedStore {
   store ??= {
     runningExpanded: readStored(RUNNING_KEY, z.boolean(), true),
     runningShowAll: false,
+    needsYouOpenList: null,
   };
 
   return store;
@@ -60,4 +62,14 @@ export function readRunningRowsLimit(): number {
 
 export function useRunningRowsLimit(): number {
   return useSyncExternalStore(subscribe, readRunningRowsLimit);
+}
+
+export function toggleNeedsYouShowAll(list: string) {
+  const state = current();
+
+  emit({ ...state, needsYouOpenList: state.needsYouOpenList === list ? null : list });
+}
+
+export function useNeedsYouShowAll(list: string): boolean {
+  return useSyncExternalStore(subscribe, () => current().needsYouOpenList === list);
 }

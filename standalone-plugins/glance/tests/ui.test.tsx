@@ -2276,12 +2276,12 @@ describe("Glance user journeys", () => {
     expect(screen.queryByRole("group", { name: "Ready to archive" })).toBeNull();
   });
 
-  it("colors the title-bar dot blue while working, green when done and red when blocked", async () => {
+  it("marks the title bar as running, done or failed", async () => {
     const cases = [
-      [{ status: "working", phase: "build", headline: "Building the card" }, "bg-timeline-accent"],
+      [{ status: "working", phase: "build", headline: "Building the card" }, "active"],
       [
         { status: "done", phase: "done", headline: "Card shipped", sidebarSummary: "Card shipped" },
-        "bg-success",
+        "success",
       ],
       [
         {
@@ -2290,11 +2290,11 @@ describe("Glance user journeys", () => {
           headline: "Release stopped",
           blocker: "Apple review rejected the build",
         },
-        "bg-destructive",
+        "error",
       ],
     ] as const;
 
-    for (const [saved, dot] of cases) {
+    for (const [saved, tone] of cases) {
       const { data, rpc, view } = fixtures();
       data.view = { ...view, card: cardSchema.parse(saved) };
 
@@ -2306,7 +2306,7 @@ describe("Glance user journeys", () => {
       const slot = renderPlacement("toolbar", rpc, { sidebarThreads: { threads: [live] } });
 
       const pill = await screen.findByRole("button", { name: "Chat card" });
-      await waitFor(() => expect(pill.querySelector(`.${dot}`)).not.toBeNull());
+      await waitFor(() => expect(pill.querySelector(`[data-tone="${tone}"]`)).not.toBeNull());
       fireEvent.click(pill);
       const popover = screen.getByRole("dialog", { name: "Chat card" });
 
@@ -2332,12 +2332,12 @@ describe("Glance user journeys", () => {
 
     const pill = screen.getByRole("button", { name: "Chat card" });
     expect(pill.querySelector("[aria-hidden=true].truncate")?.textContent).toBe("Needs you");
-    expect(pill.className).toContain("bg-warning/10");
+    expect(pill.className).toContain("bg-status-needs-you/16");
     expect(pill.getAttribute("aria-expanded")).toBe("false");
     expect(
       screen.getByText("Needs you. Ready to review the preview.", { exact: false }),
     ).toBeTruthy();
-    expect(pill.querySelector(".bg-warning")).not.toBeNull();
+    expect(pill.querySelector('[data-tone="warning"]')).not.toBeNull();
     expect(screen.queryByText("Ship the redesigned preview")).toBeNull();
     vi.useFakeTimers();
     fireEvent(document, new Event("visibilitychange"));
@@ -2434,7 +2434,7 @@ describe("Glance user journeys", () => {
     for (const className of ["rounded-full", "text-xs", "text-muted-foreground"])
       expect(pill.className).toContain(className);
 
-    expect(pill.className).not.toContain("bg-warning");
+    expect(pill.className).not.toContain("bg-status-needs-you");
     expect(pill.title).toBe("Finishing the Omnyo update");
 
     expect(pill.querySelector("[data-glance-update-progress]")).not.toBeNull();
@@ -2463,7 +2463,7 @@ describe("Glance user journeys", () => {
     const pill = await screen.findByRole("button", { name: "Chat card" });
     expect(pill.textContent).toContain("The release job is still running.");
     expect(pill.querySelector("[aria-hidden=true].truncate")?.textContent).toBe("Waiting");
-    expect(pill.className).not.toContain("bg-warning");
+    expect(pill.className).not.toContain("bg-status-needs-you");
     expect(pill.querySelector("[data-glance-update-progress]")).toBeNull();
   });
 
@@ -2549,7 +2549,7 @@ describe("Glance user journeys", () => {
     renderSlot(companion(), companionProps("toolbar"), options);
     const pill = await screen.findByRole("button", { name: "Chat card" });
     expect(pill.textContent).toContain("The release job is still running.");
-    expect(pill.querySelector(".bg-timeline-accent")).not.toBeNull();
+    expect(pill.querySelector('[data-tone="pending"]')).not.toBeNull();
     fireEvent.click(pill);
     expect(
       within(screen.getByRole("dialog", { name: "Chat card" })).getByText("Release job"),

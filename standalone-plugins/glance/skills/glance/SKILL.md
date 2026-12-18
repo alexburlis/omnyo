@@ -54,7 +54,7 @@ while the chat is under way, or **Result** once it ends. A done result shows
 `sidebarSummary` (else `headline`) in green; a blocked result shows `blocker` in
 red. Write `headline` so it reads as what the chat is working toward, and use
 `blocked` with a blocker when the chat ends without the requested outcome. The
-status dot is blue while working, green when done and red when blocked or failed.
+status mark is a blue arc while working, a grey check when done and a red ring with a cross when blocked or failed.
 
 The phone composer card keeps all rows. Working and done cards start minimized to one line: the status pill, the Now
 line (or `sidebarSummary` when done), a **Ready to archive** pill when the

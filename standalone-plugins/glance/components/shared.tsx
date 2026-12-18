@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { experimental_Icon as Icon, experimental_useSidebarThreads } from "@omnyo/plugin-sdk/app";
+import { StatusDot, type StatusTone } from "@omnyo/shared-ui/status-dot";
 import type { CardPhase, FactTone } from "../contract";
 import type { GlanceKind, GlanceStep } from "./glance-model";
 import type { PresentationStatus } from "./presentation";
@@ -19,10 +20,10 @@ export const statusLabels: Record<PresentationStatus, string> = {
 };
 
 const statusClasses: Record<PresentationStatus, string> = {
-  "needs-you": "bg-warning/10 text-foreground",
+  "needs-you": "bg-status-needs-you/16 text-foreground",
   blocked: "bg-destructive/10 text-foreground",
   working: "bg-timeline-accent/10 text-foreground",
-  done: "bg-success/10 text-foreground",
+  done: "bg-muted text-muted-foreground",
   finished: "bg-muted text-muted-foreground",
   waiting: "bg-muted text-muted-foreground",
   open: "bg-muted text-muted-foreground",
@@ -31,11 +32,24 @@ const statusClasses: Record<PresentationStatus, string> = {
   failed: "bg-destructive/10 text-foreground",
 };
 
-export const statusDots: Record<PresentationStatus, string> = {
-  "needs-you": "bg-warning",
+export const statusTones: Record<PresentationStatus, StatusTone> = {
+  "needs-you": "warning",
+  blocked: "error",
+  working: "active",
+  done: "success",
+  finished: "success",
+  waiting: "pending",
+  open: "neutral",
+  idle: "neutral",
+  unknown: "neutral",
+  failed: "error",
+};
+
+const phaseFills: Record<PresentationStatus, string> = {
+  "needs-you": "bg-status-needs-you",
   blocked: "bg-destructive",
   working: "bg-timeline-accent",
-  done: "bg-success",
+  done: "bg-muted-foreground",
   finished: "bg-muted-foreground",
   waiting: "bg-timeline-accent",
   open: "bg-muted-foreground",
@@ -62,9 +76,8 @@ interface StatusChipProps {
 export function StatusChip({ status }: StatusChipProps) {
   return (
     <span
-      className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-2 py-0.5 text-xs font-medium ${statusClasses[status]}`}
+      className={`inline-flex shrink-0 items-center rounded-full px-2 py-0.5 text-xs font-medium ${statusClasses[status]}`}
     >
-      <span aria-hidden="true" className={`size-1.5 rounded-full ${statusDots[status]}`} />
       {statusLabels[status]}
     </span>
   );
@@ -111,7 +124,7 @@ export function PhaseLane({ phase, status, id }: PhaseLaneProps) {
         {steps.map((step, index) => (
           <span
             key={step}
-            className={`h-1 w-2.5 rounded-full ${index <= current ? statusDots[status] : "bg-border"}`}
+            className={`h-1 w-2.5 rounded-full ${index <= current ? phaseFills[status] : "bg-border"}`}
           />
         ))}
       </span>
@@ -134,11 +147,9 @@ export function GlanceStatusMark({ kind, step }: GlanceStatusMarkProps) {
     case "waiting":
       if (step === null) {
         return (
-          <span
-            data-glance-mark={kind}
-            aria-hidden="true"
-            className={`size-2 rounded-full ${kind === "working" ? "bg-timeline-accent" : "bg-timeline-accent/45"}`}
-          />
+          <span data-glance-mark={kind} aria-hidden="true" className="inline-flex shrink-0">
+            <StatusDot tone={kind === "working" ? "active" : "pending"} />
+          </span>
         );
       }
 
@@ -167,11 +178,9 @@ export function GlanceStatusMark({ kind, step }: GlanceStatusMarkProps) {
 
     case "needs-you":
       return (
-        <span
-          data-glance-mark={kind}
-          aria-hidden="true"
-          className="size-2 rounded-full bg-warning ring-[3px] ring-warning/20"
-        />
+        <span data-glance-mark={kind} aria-hidden="true" className="inline-flex shrink-0">
+          <StatusDot tone="warning" />
+        </span>
       );
 
     case "blocked":
@@ -185,23 +194,11 @@ export function GlanceStatusMark({ kind, step }: GlanceStatusMarkProps) {
       );
 
     case "failed":
-      return (
-        <Icon
-          name="CircleX"
-          data-glance-mark={kind}
-          className="size-3.5 text-destructive-text"
-          aria-hidden="true"
-        />
-      );
-
     case "done":
       return (
-        <Icon
-          name="CircleCheck"
-          data-glance-mark={kind}
-          className="size-3.5 text-success"
-          aria-hidden="true"
-        />
+        <span data-glance-mark={kind} aria-hidden="true" className="inline-flex shrink-0">
+          <StatusDot tone={kind === "failed" ? "error" : "success"} />
+        </span>
       );
 
     case "ready-to-archive":
@@ -209,7 +206,7 @@ export function GlanceStatusMark({ kind, step }: GlanceStatusMarkProps) {
         <Icon
           name="Archive"
           data-glance-mark={kind}
-          className="size-3.5 text-success"
+          className="size-3.5 text-muted-foreground"
           aria-hidden="true"
         />
       );
@@ -239,7 +236,7 @@ function phaseSegmentTone(
   complete: boolean,
   kind: GlanceKind,
 ): string {
-  if (complete) return "bg-success";
+  if (complete) return "bg-muted-foreground";
 
   if (segmentStep < step) return "bg-timeline-accent";
 
@@ -251,7 +248,7 @@ function phaseSegmentTone(
     case "waiting":
       return "bg-timeline-accent/50";
     case "needs-you":
-      return "bg-warning";
+      return "bg-status-needs-you";
     case "blocked":
     case "failed":
       return "bg-destructive";

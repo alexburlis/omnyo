@@ -489,14 +489,17 @@ export async function getClaudeProviderUsage(
       ? undefined
       : { ...process.env, ...profileEnv };
 
+  const scope = env === undefined ? {} : { profileScoped: true as const };
+
   if ((await resolveExecutablePath(command)) === null)
-    return { supported: true, usage: { status: "not_installed" } };
+    return { supported: true, ...scope, usage: { status: "not_installed" } };
 
   const auth = await claudeAuthStatus(command, env);
 
   if (auth === null)
     return {
       supported: true,
+      ...scope,
       usage: {
         status: "error",
         message: authStatusUnavailable,
@@ -510,10 +513,10 @@ export async function getClaudeProviderUsage(
     (env !== undefined &&
       (auth.authMethod !== "claude.ai" || auth.apiProvider !== "firstParty"))
   )
-    return { supported: true, usage: { status: "unauthenticated" } };
+    return { supported: true, ...scope, usage: { status: "unauthenticated" } };
 
   if (claudeLoginExpired(auth))
-    return { supported: true, usage: { status: "expired" } };
+    return { supported: true, ...scope, usage: { status: "expired" } };
 
   if (env !== undefined) {
     const reading =

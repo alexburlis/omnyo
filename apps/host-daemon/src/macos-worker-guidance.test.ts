@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -410,7 +410,7 @@ it("preselects only the worker profile and honors Skip before opening Settings",
   expect(openPrivacy).not.toHaveBeenCalled();
 });
 
-it("offers the one-time check on an unreadable Mac without requiring approval", async () => {
+it("offers Check list in fallback mode on an unreadable Mac without requiring approval", async () => {
   inspect.mockResolvedValue({
     ...spotlightSnapshot(),
     exclusionsReadable: false,
@@ -419,13 +419,80 @@ it("offers the one-time check on an unreadable Mac without requiring approval", 
     .mockReset()
     .mockResolvedValueOnce({ stdout: workerFolder })
     .mockResolvedValueOnce({})
-    .mockResolvedValueOnce({ stdout: "Continue without checking" });
+    .mockResolvedValueOnce({ stdout: "Done" });
   expect(await guideSpotlight("dir")).toBe("unverified");
   expect(run).toHaveBeenCalledTimes(3);
-  expect(run.mock.calls.at(-1)?.[1]).toContain("Verify");
+  expect(run.mock.calls.at(-1)?.[1]).toContain("Check list");
 });
 
-it("only reveals chosen folders and verifies a live exclusion automatically", async () => {
+it("uses the native Electron Spotlight panel when installed and falls back when the marker is missing", async () => {
+  vi.mocked(installedApp).mockResolvedValueOnce(true);
+  inspect.mockResolvedValueOnce(spotlightSnapshot());
+  run
+    .mockReset()
+    .mockResolvedValueOnce({ stdout: "1\n" })
+    .mockImplementationOnce(async (_file: string, args: string[]) => {
+      const profile = args
+        .find((entry) => entry.startsWith("--user-data-dir="))!
+        .slice("--user-data-dir=".length);
+
+      expect(existsSync(join(profile, "input.json"))).toBe(true);
+
+      return { stdout: "omnyo-spotlight-panel:skip\n" };
+    });
+
+  expect(await guideSpotlight("dir")).toBe("skipped");
+  expect(openPrivacy).not.toHaveBeenCalled();
+
+  const [, panelArgs] = run.mock.calls[1]!;
+
+  const profileDir = (panelArgs as string[])
+    .find((entry) => entry.startsWith("--user-data-dir="))!
+    .slice("--user-data-dir=".length);
+
+  expect(existsSync(profileDir)).toBe(false);
+
+  vi.mocked(installedApp).mockResolvedValueOnce(true);
+  inspect
+    .mockResolvedValueOnce({
+      ...spotlightSnapshot(),
+      exclusionsReadable: false,
+    })
+    .mockResolvedValueOnce({
+      ...spotlightSnapshot(true),
+      exclusionsReadable: true,
+    });
+  run
+    .mockReset()
+    .mockResolvedValueOnce({ stdout: "1\n" })
+    .mockImplementationOnce(async (_file: string, args: string[]) => {
+      const profile = args
+        .find((entry) => entry.startsWith("--user-data-dir="))!
+        .slice("--user-data-dir=".length);
+
+      await writeFile(
+        join(profile, "selected.json"),
+        JSON.stringify(["/Users/test/.omnyo-machines/server"]),
+      );
+
+      return { stdout: "omnyo-spotlight-panel:done\n" };
+    });
+
+  expect(await guideSpotlight("dir")).toBe("verified");
+  expect(openPrivacy).not.toHaveBeenCalled();
+
+  vi.mocked(installedApp).mockResolvedValueOnce(true);
+  inspect.mockResolvedValueOnce(spotlightSnapshot());
+  run
+    .mockReset()
+    .mockRejectedValueOnce(new Error("Missing spotlight panel marker"))
+    .mockResolvedValueOnce({ stdout: "" });
+
+  expect(await guideSpotlight("dir")).toBe("skipped");
+  expect(run.mock.calls[1]?.[0]).toBe("/usr/bin/osascript");
+});
+
+it("only reveals chosen folders and verifies a live exclusion automatically in fallback mode", async () => {
   vi.useFakeTimers();
 
   try {
@@ -435,7 +502,7 @@ it("only reveals chosen folders and verifies a live exclusion automatically", as
     let finish!: () => void;
 
     const prompt = new Promise((resolve) => {
-      finish = () => resolve({ stdout: "Later" });
+      finish = () => resolve({ stdout: "Skip" });
     });
 
     run

@@ -647,7 +647,7 @@ export function predictInboxAct(
 
 export interface InboxRows {
   threadIds: readonly string[];
-  rows: ReadonlyMap<InboxList, readonly { index: number; entry: InboxEntry }[]>;
+  rows: ReadonlyMap<InboxList, readonly InboxEntry[]>;
 }
 
 export function captureInboxRows(
@@ -661,9 +661,7 @@ export function captureInboxRows(
     rows: new Map(
       INBOX_LISTS.map((list) => [
         list,
-        snapshot[list].flatMap((entry, index) =>
-          wanted.has(entry.threadId) ? [{ index, entry }] : [],
-        ),
+        snapshot[list].filter((entry) => wanted.has(entry.threadId)),
       ]),
     ),
   };
@@ -679,10 +677,12 @@ export function restoreInboxRows(
     mapLists(snapshot, ALL_LISTS, (entries, list) => {
       const next = entries.filter((entry) => !ids.has(entry.threadId));
 
-      for (const { index, entry } of saved.rows.get(list) ?? [])
-        next.splice(Math.min(index, next.length), 0, entry);
+      const restored = saved.rows.get(list);
 
-      return next;
+      if (!restored?.length) return next;
+
+      /** An undo must respect arrivals and priority changes since the snapshot. */
+      return next.concat(restored).sort(LIST_ORDER[list]);
     }),
   );
 }

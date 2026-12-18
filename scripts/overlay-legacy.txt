@@ -2,6 +2,7 @@ apps/app/.ladle/story-dialog-stage.tsx#DialogStage Dialog
 apps/app/src/components/AppToasterView.tsx#AppToasterView Toaster
 apps/app/src/components/app-update/AppUpdateHost.tsx#AppUpdateRestartingOverlay BlockingOverlay
 apps/app/src/components/app-update/AppUpdateHost.tsx#AppUpdateResultDialog DialogContent
+apps/app/src/components/app-update/DesktopUpdatePromptHost.tsx#DesktopInstallOverlay BlockingOverlay
 apps/app/src/components/app-update/UpdateOmnyoNowDialog.tsx#UpdateOmnyoNowDialog DialogContent
 apps/app/src/components/commands/CommandPalette.tsx#CommandPalette DialogContent
 apps/app/src/components/commands/PaletteThreadViewMenu.tsx#PaletteThreadViewMenu DropdownMenuContent
@@ -24,7 +25,7 @@ apps/app/src/components/layout/DesktopZoomIndicator.tsx#DesktopZoomIndicator pos
 apps/app/src/components/layout/PaneScopeChip.tsx#PaneScopeChip ContextMenuContent
 apps/app/src/components/layout/PluginPageFocusButton.tsx#PluginPageFocusButton TooltipContent
 apps/app/src/components/layout/WindowRightPanelToggle.tsx#WindowRightPanelToggle ContextMenuContent
-apps/app/src/components/layout/WindowTopRowControls.tsx#WindowTopRowControls TooltipContent
+apps/app/src/components/layout/WindowTopRowControls.tsx#WindowTopRowControls.toggle TooltipContent
 apps/app/src/components/machines/MachineReconnectDialog.tsx#MachineReconnectDialog DialogContent
 apps/app/src/components/machines/MachineStatusDot.tsx#MachineStatusDot TooltipContent
 apps/app/src/components/machines/MoveServerDialog.tsx#MoveServerDialog DialogContent
@@ -167,15 +168,12 @@ apps/app/src/components/sharing/SharePopover.tsx#SharePopover TooltipContent
 apps/app/src/components/showcase-hero/ShowcaseArchetypeCards.tsx#ShowcaseExampleCard TooltipContent
 apps/app/src/components/sidebar/AppNavRail.tsx#AppNavRail ContextMenuContent
 apps/app/src/components/sidebar/AppNavRail.tsx#AppNavRail PopoverContent
-apps/app/src/components/sidebar/AppNavRail.tsx#RailButton TooltipContent
 apps/app/src/components/sidebar/AppNavRail.tsx#RailItem ContextMenuContent
 apps/app/src/components/sidebar/RailAccountButton.tsx#RailAccountButton PopoverContent
 apps/app/src/components/sidebar/RailAccountButton.tsx#RailAccountButton TooltipContent
 apps/app/src/components/sidebar/RailSpaceTile.tsx#RailSpaceTile ContextMenuContent
-apps/app/src/components/sidebar/RailSpaceTile.tsx#RailSpaceTile TooltipContent
 apps/app/src/components/sidebar/RailToolsLauncher.tsx#RailToolsLauncher ContextMenuContent
 apps/app/src/components/sidebar/RailToolsLauncher.tsx#RailToolsLauncher PopoverContent
-apps/app/src/components/sidebar/RailToolsLauncher.tsx#RailToolsLauncher TooltipContent
 apps/app/src/components/sidebar/RailToolsLauncher.tsx#RailToolsLauncher.renderGroup ContextMenuContent
 apps/app/src/components/sidebar/SectionSidebar.tsx#SectionSidebarActionRow ContextMenuContent
 apps/app/src/components/sidebar/SectionSidebar.tsx#SectionSidebarRow ContextMenuContent
@@ -228,11 +226,6 @@ apps/app/src/components/tools/plugin-detail-table.tsx#PluginDetailGlyph TooltipC
 apps/app/src/components/ui/GlobalLinkContextMenuHost.tsx#GlobalLinkContextMenuHost ContextMenuContent
 apps/app/src/components/ui/copy-button.tsx#CopyableInlineLabel ContextMenuContent
 apps/app/src/components/ui/disclosure.tsx#CollapsibleHeader TooltipContent
-apps/app/src/components/ui/image-lightbox.tsx#ImageLightbox DialogContent
-apps/app/src/components/ui/image-lightbox.tsx#ImageLightbox DialogPortal
-apps/app/src/components/ui/image-lightbox.tsx#ImageLightbox aria-modal
-apps/app/src/components/ui/image-lightbox.tsx#ImageLightbox createPortal
-apps/app/src/components/ui/image-lightbox.tsx#ImageLightbox positioned layer
 apps/app/src/components/ui/managed-preview-link.tsx#ManagedPreviewLink TooltipContent
 apps/app/src/components/ui/markdown-code-fence-renderers.tsx#CodeFenceRendererHost createPortal
 apps/app/src/components/ui/markdown-mermaid-diagram.tsx#MermaidDiagramDialog DialogContent
@@ -274,6 +267,8 @@ apps/app/src/views/thread-detail/ThreadDetailPromptArea.tsx#ThreadDetailPromptAr
 apps/desktop/src/desktop-browser-view.ts#createDesktopBrowserViewManager.createPopupWindow.popupWindow BrowserWindow
 apps/desktop/src/macos-permission-guidance.ts#createMacosPermissionGuidanceController.openSettingsWithGuidance setAlwaysOnTop
 apps/desktop/src/macos-permission-guidance.ts#createMacosPermissionGuidanceController.openSettingsWithGuidance.win BrowserWindow
+apps/desktop/src/macos-spotlight-panel.ts#openMacosSpotlightPanel.handleProceed setAlwaysOnTop
+apps/desktop/src/macos-spotlight-panel.ts#openMacosSpotlightPanel.win BrowserWindow
 apps/desktop/src/main.ts#checkLoopbackOutboxOnRemoteLoad BrowserWindow
 apps/desktop/src/main.ts#loadLogViewerWindow.browserWindow BrowserWindow
 apps/desktop/src/main.ts#openConnectSignIn.signInWindow BrowserWindow
@@ -314,7 +309,12 @@ packages/shared-ui/src/components/ui/drawer.tsx#DrawerOverlay positioned layer
 packages/shared-ui/src/components/ui/dropdown-menu.tsx#DropdownMenuContent DropdownMenuContent
 packages/shared-ui/src/components/ui/dropdown-menu.tsx#DropdownMenuContent DropdownMenuPortal
 packages/shared-ui/src/components/ui/dropdown-menu.tsx#DropdownMenuContent ResponsiveDrawerShell
+packages/shared-ui/src/components/ui/dropdown-menu.tsx#DropdownMenuPortal DropdownMenuPortal
+packages/shared-ui/src/components/ui/dropdown-menu.tsx#DropdownMenuSubContent DropdownMenuPortal
 packages/shared-ui/src/components/ui/dropdown-menu.tsx#DropdownMenuSubContent DropdownMenuSubContent
+packages/shared-ui/src/components/ui/image-lightbox.tsx#ImageLightbox DialogContent
+packages/shared-ui/src/components/ui/image-lightbox.tsx#ImageLightbox DialogPortal
+packages/shared-ui/src/components/ui/image-lightbox.tsx#ImageLightbox aria-modal
 packages/shared-ui/src/components/ui/menubar.tsx#Menubar Menubar
 packages/shared-ui/src/components/ui/menubar.tsx#MenubarContent MenubarContent
 packages/shared-ui/src/components/ui/menubar.tsx#MenubarContent MenubarPortal
@@ -322,6 +322,7 @@ packages/shared-ui/src/components/ui/menubar.tsx#MenubarMenu Menu
 packages/shared-ui/src/components/ui/menubar.tsx#MenubarPortal MenubarPortal
 packages/shared-ui/src/components/ui/menubar.tsx#MenubarSubContent MenubarSubContent
 packages/shared-ui/src/components/ui/meta-chip.tsx#MetaChip TooltipContent
+packages/shared-ui/src/components/ui/nav-strip.tsx#WithTooltip TooltipContent
 packages/shared-ui/src/components/ui/navigation-menu.tsx#NavigationMenu NavigationMenu
 packages/shared-ui/src/components/ui/navigation-menu.tsx#NavigationMenuContent NavigationMenuContent
 packages/shared-ui/src/components/ui/option-display.tsx#OptionDisplay TooltipContent
@@ -353,6 +354,8 @@ packages/shared-ui/src/components/ui/sheet.tsx#SheetContent DialogPortal
 packages/shared-ui/src/components/ui/sheet.tsx#SheetOverlay positioned layer
 packages/shared-ui/src/components/ui/tooltip.tsx#TooltipContent.TooltipContentComponent TooltipContent
 packages/shared-ui/src/components/ui/tooltip.tsx#TooltipContent.TooltipContentComponent TooltipPortal
+packages/shared-ui/src/components/ui/video-preview.tsx#VideoPreview popover
+packages/shared-ui/src/components/ui/video-preview.tsx#VideoPreview showPopover
 plugins/account-pool/AccountListRow.tsx#AccountListRow.rowBody DropdownMenuContent
 plugins/account-pool/NativeClaudeProfiles.tsx#MachineProfiles DialogContent
 plugins/account-pool/NativeClaudeProfiles.tsx#MachineProfiles DialogContent #2
@@ -500,7 +503,6 @@ standalone-plugins/chat-groups/app.tsx#ChatRow DropdownMenuContent
 standalone-plugins/chat-topics/app.tsx#HoverHint createPortal
 standalone-plugins/chat-topics/app.tsx#HoverHint role=tooltip
 standalone-plugins/chat-topics/components/chat-group-row.tsx#ChatGroupRow ContextMenuContent
-standalone-plugins/chat-topics/components/feed.tsx#InboxFeed createPortal
 standalone-plugins/chat-topics/components/hint.tsx#ChipHint TooltipContent
 standalone-plugins/chat-topics/components/inbox-view-menu.tsx#InboxViewMenu ContextMenuContent
 standalone-plugins/chat-topics/components/peek.tsx#PeekPanel PopoverContent

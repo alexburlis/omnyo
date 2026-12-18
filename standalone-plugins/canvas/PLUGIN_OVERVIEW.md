@@ -19,11 +19,7 @@ Ask for a change in the page's chat box. A real, visible **canvas chat** appears
 as a card at its target, with streamed replies and follow-ups. Inbox, questions
 and search still work. Archiving resolves a card; deleting a chat keeps its section.
 
-**Add to project**, in the board toolbar, moves a chat board into a section and saves a view.
-The original chat keeps showing and editing that content through a live link,
-including when continued in another chat. Modules, sources and history move
-together. Return a section to its surviving original chat when that chat has
-no other board.
+**Add to project** in the board toolbar moves a chat board into a section and saves a view. The original chat keeps showing and editing it through a live link, including after chat continuation. Modules, sources and history move together; return a section to its surviving original chat if it has no other board.
 
 Agents read freely and join with `omnyo canvas project join --section SECTION`
 before writing, receiving the project brief. Existing board commands then target
@@ -36,9 +32,7 @@ Choose Canvas in the composer's **+** menu and send your message, or ask the
 agent for a board. Desktop boards open beside their chat; the header button
 reopens them. Turning Canvas off keeps the board.
 
-Continue with `Continue from @thread:` and the chat reference. An unadopted board,
-its history and sources move before the new chat's first turn. Adopted boards
-keep their project-section link.
+Continue with `Continue from @thread:` and the chat reference; unadopted boards, history and sources move before the first turn, while adopted boards keep their section link.
 
 - **Islands.** Named groups answer one question each, with a lead takeaway first.
 - **Navigation.** Pinch, scroll or drag to move around. Zoom out for island labels
@@ -48,9 +42,10 @@ keep their project-section link.
 
 ## Edit and undo
 
-Select modules to inspect, edit, pin, hide or reference them. Drag modules or
-islands to rearrange them. Your actions join Omnyo's undo history; Cmd+Z undoes
-the newest change. **Changes** lists agent edits for individual undo.
+In a chat board, click a module to reference it in your next message. Sending
+the message clears the highlight.
+
+Select modules to inspect, edit, pin or hide them, or drag modules/islands to rearrange (recorded in undo history, Cmd+Z). **Changes** lists agent edits for individual undo.
 
 Agents inspect fields before editing. Stale edits fail instead of overwriting
 newer work, and agents cannot silently replace content you wrote.

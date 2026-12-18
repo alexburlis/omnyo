@@ -194,6 +194,119 @@ function mask(match) {
   return " ".repeat(match.length);
 }
 
+function isRawTagBoundary(ch) {
+  return (
+    ch === undefined ||
+    ch === ">" ||
+    ch === "/" ||
+    ch === " " ||
+    ch === "\t" ||
+    ch === "\n" ||
+    ch === "\r" ||
+    ch === "\f"
+  );
+}
+
+function findOpeningTagEnd(source, startIndex) {
+  let quote = "";
+
+  for (let i = startIndex; i < source.length; i += 1) {
+    const ch = source[i];
+
+    if (quote) {
+      if (ch === quote) quote = "";
+      continue;
+    }
+
+    if (ch === '"' || ch === "'") quote = ch;
+    else if (ch === ">") return i;
+  }
+
+  return -1;
+}
+
+/**
+ * Replaces raw-text `<script>` / `<style>` elements (including malformed closing tags
+ * with arbitrary attributes like `</script\t\n bar>`) using a linear scanner rather
+ * than a regex so CodeQL `js/bad-tag-filter` cannot fire.
+ */
+function maskRawTextElements(source, tagNames, masker) {
+  const lower = source.toLowerCase();
+  let result = "";
+  let cursor = 0;
+
+  while (cursor < source.length) {
+    let nextStart = -1;
+    let matchedTag = "";
+
+    for (const tag of tagNames) {
+      let searchFrom = cursor;
+
+      while (searchFrom < lower.length) {
+        const idx = lower.indexOf(`<${tag}`, searchFrom);
+
+        if (idx === -1) break;
+
+        if (isRawTagBoundary(lower[idx + 1 + tag.length])) {
+          if (nextStart === -1 || idx < nextStart) {
+            nextStart = idx;
+            matchedTag = tag;
+          }
+
+          break;
+        }
+
+        searchFrom = idx + 1;
+      }
+    }
+
+    if (nextStart === -1) {
+      result += source.slice(cursor);
+      break;
+    }
+
+    const openEnd = findOpeningTagEnd(
+      source,
+      nextStart + 1 + matchedTag.length,
+    );
+
+    if (openEnd === -1) {
+      result += source.slice(cursor);
+      break;
+    }
+
+    let spanEnd = source.length;
+
+    if (source[openEnd - 1] === "/") {
+      spanEnd = openEnd + 1;
+    } else {
+      const closeNeedle = `</${matchedTag}`;
+      let closeSearch = openEnd + 1;
+
+      while (closeSearch < lower.length) {
+        const closeIdx = lower.indexOf(closeNeedle, closeSearch);
+
+        if (closeIdx === -1) break;
+
+        if (isRawTagBoundary(lower[closeIdx + closeNeedle.length])) {
+          const closeGt = lower.indexOf(">", closeIdx + closeNeedle.length);
+          spanEnd = closeGt === -1 ? source.length : closeGt + 1;
+          break;
+        }
+
+        closeSearch = closeIdx + 1;
+      }
+    }
+
+    result +=
+      source.slice(cursor, nextStart) +
+      masker(source.slice(nextStart, spanEnd));
+    cursor = spanEnd;
+  }
+
+  return result;
+}
+
 function textSites(source, file, onSite) {
   const sites = [];
 
@@ -216,12 +329,11 @@ function textSites(source, file, onSite) {
     return sites;
   }
 
-  const markup = source
-    .replace(/<!--[\s\S]*?-->/gu, mask)
-    .replace(
-      /<(?:script|style)\b[^>]*>[\s\S]*?<\/(?:script|style)\s*>/giu,
-      mask,
-    );
+  const markup = maskRawTextElements(
+    source.replace(/<!--[\s\S]*?-->/gu, mask),
+    ["script", "style"],
+    mask,
+  );
 
   for (const match of markup.matchAll(
     /<([a-z][\w.-]*)((?:[^<>"']|"[^"]*"|'[^']*')*)>/giu,

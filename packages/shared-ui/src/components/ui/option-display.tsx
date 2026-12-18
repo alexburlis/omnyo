@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { cn } from "../../lib/utils";
+import { FOCUS_RING_CLASS } from "./focus-ring";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./tooltip";
 
 export const OPTION_BASE_CLASS_NAME =
@@ -46,8 +47,7 @@ export function OptionDisplay({
       className={cn(
         "inline-flex",
         OPTION_BASE_CLASS_NAME,
-        tooltip &&
-          "rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
+        tooltip && `rounded-md ${FOCUS_RING_CLASS}`,
         OPTION_MUTED_CLASS_NAME,
         className,
       )}

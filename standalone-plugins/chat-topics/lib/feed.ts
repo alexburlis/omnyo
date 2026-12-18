@@ -168,14 +168,7 @@ export function rowSummary(node: ChatNode, subtitle: string | null): string | nu
 
     if (!text || text.toLocaleLowerCase() === title) return null;
 
-    if (
-      /^(?:working|open|waiting|blocked|needs you|ready to archive|work summary unavailable)[.!…]*$/iu.test(
-        text,
-      )
-    )
-      return null;
-
-    return text;
+    return cleanNeedsYouSubtitle(text) === null ? null : text;
   };
 
   const reason = meaningful(rowLine(node).reason);

@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -774,6 +775,8 @@ function TiptapEditor(props: {
 
 type DocsRpcClient = ReturnType<typeof useRpc<typeof docsRpcContract>>;
 
+type NotebookWrite = "note" | "folder" | "vault" | `file:${string}`;
+
 interface NotebookStore {
   consumers: Set<symbol>;
   data: NotesData | null;
@@ -782,6 +785,8 @@ interface NotebookStore {
   listeners: Set<() => void>;
   owner: symbol | null;
   pendingRefreshRpc: DocsRpcClient | null;
+  writes: Set<NotebookWrite>;
+  orders: Map<string, string[]>;
   requestId: number;
   vaultId: string | null;
 }
@@ -801,6 +806,8 @@ function getNotebookStore(vaultId: string | null): NotebookStore {
     listeners: new Set(),
     owner: null,
     pendingRefreshRpc: null,
+    writes: new Set(),
+    orders: new Map(),
     requestId: 0,
     vaultId,
   };
@@ -812,6 +819,25 @@ function getNotebookStore(vaultId: string | null): NotebookStore {
 
 function notifyNotebookStore(store: NotebookStore): void {
   for (const listener of store.listeners) listener();
+}
+
+/** Scope writes by vault and action across the navigation panel and editor. */
+function beginWrite(store: NotebookStore, key: NotebookWrite) {
+  if (store.writes.has(key)) return;
+  store.writes.add(key);
+  notifyNotebookStore(store);
+
+  return () => {
+    store.writes.delete(key);
+    notifyNotebookStore(store);
+  };
+}
+
+function withOrder(data: NotesData, parent: string, paths: string[]): NotesData {
+  return {
+    ...data,
+    entryOrder: [...data.entryOrder.filter((path) => dirname(path) !== parent), ...paths],
+  };
 }
 
 function refreshNotebookStore(
@@ -934,12 +960,17 @@ function useNotebook(vaultId: string | null) {
     }, [refresh, store]),
   );
 
-  const data =
+  let data =
     store.data && (vaultId === null || store.data.vault.id === vaultId)
       ? store.data
       : null;
 
-  return { data, error: store.error, refresh };
+  /** Apply pending orders to the latest file list so rollback preserves concurrent edits. */
+  if (data) {
+    for (const [parent, paths] of store.orders) data = withOrder(data, parent, paths);
+  }
+
+  return { data, error: store.error, refresh, store };
 }
 
 function DocumentSkeleton() {
@@ -1830,6 +1861,7 @@ function orderEntries(
 }
 
 interface NotesSidebarNavigationProps {
+  creatingNote: boolean;
   query: string;
   searchOpen: boolean;
   onQueryChange(value: string): void;
@@ -1895,9 +1927,15 @@ function NotesSidebarNavigation(props: NotesSidebarNavigationProps) {
             size="icon"
             variant="ghost"
             aria-label="New note"
+            aria-busy={props.creatingNote}
+            disabled={props.creatingNote}
             onClick={props.onNewNote}
           >
-            <HugeiconsIcon icon={FileAddIcon} className="size-4" />
+            {props.creatingNote ? (
+              <Icon name="Spinner" className="size-4 animate-spin" aria-hidden />
+            ) : (
+              <HugeiconsIcon icon={FileAddIcon} className="size-4" />
+            )}
           </Button>
           <Button
             className="size-8"
@@ -1917,6 +1955,7 @@ function NotesSidebarNavigation(props: NotesSidebarNavigationProps) {
 
 function Tree({
   data,
+  store,
   selectedPath,
   onOpen,
   onNewNote,
@@ -1928,6 +1967,7 @@ function Tree({
   onAddVault,
 }: {
   data: NotesData;
+  store: NotebookStore;
   selectedPath: string | null;
   onOpen(path: string): void;
   onNewNote(parent?: string): void;
@@ -2105,10 +2145,13 @@ function Tree({
     });
   };
 
+  const creatingNote = store.writes.has("note");
+
   const containerMenuItems: ResourceOverflowMenuItem[] = [
     {
       label: "New note",
       icon: "FilePlus",
+      disabled: creatingNote,
       onSelect: () => onNewNote(),
     },
     {
@@ -2122,6 +2165,7 @@ function Tree({
     <div className="flex h-full min-h-0 w-full flex-col bg-sidebar">
       <div className="relative flex items-center gap-1 p-2">
         <NotesSidebarNavigation
+          creatingNote={creatingNote}
           query={query}
           searchOpen={searchOpen}
           onQueryChange={setQuery}
@@ -2172,13 +2216,17 @@ function Tree({
             entry.path;
 
           const isFolder = entry.kind === "directory";
+          const writing = store.writes.has(`file:${entry.path}`);
+          const ordering = store.orders.has(dirname(entry.path));
 
           const row = (
             <button
               type="button"
-              draggable={!isFolder}
+              aria-busy={writing}
+              disabled={writing}
+              draggable={!isFolder && !writing && !ordering}
               onDragStart={(event) => {
-                if (isFolder) return;
+                if (isFolder || writing || ordering) return;
                 draggingPathRef.current = entry.path;
                 setDraggingPath(entry.path);
                 event.dataTransfer.effectAllowed = "move";
@@ -2243,18 +2291,22 @@ function Tree({
               ) : (
                 <span className="size-3.5 shrink-0" />
               )}
-              <HugeiconsIcon
-                icon={
-                  isFolder
-                    ? collapsed.has(entry.path)
-                      ? Folder01Icon
-                      : Folder02Icon
-                    : /\.html?$/i.test(entry.path)
-                      ? HtmlFile01Icon
-                      : File01Icon
-                }
-                className="size-4 shrink-0 text-muted-foreground"
-              />
+              {writing ? (
+                <Icon name="Spinner" aria-hidden className="size-4 shrink-0 animate-spin" />
+              ) : (
+                <HugeiconsIcon
+                  icon={
+                    isFolder
+                      ? collapsed.has(entry.path)
+                        ? Folder01Icon
+                        : Folder02Icon
+                      : /\.html?$/i.test(entry.path)
+                        ? HtmlFile01Icon
+                        : File01Icon
+                  }
+                  className="size-4 shrink-0 text-muted-foreground"
+                />
+              )}
               <span className="truncate">{label}</span>
             </button>
           );
@@ -2288,7 +2340,10 @@ function Tree({
                     {isCollapsed ? "Expand" : "Collapse"}
                   </ContextMenuItem>
                   <ContextMenuSeparator />
-                  <ContextMenuItem onSelect={() => onNewNote(entry.path)}>
+                  <ContextMenuItem
+                    disabled={creatingNote}
+                    onSelect={() => onNewNote(entry.path)}
+                  >
                     <Icon name="FilePlus" aria-hidden="true" />
                     New note
                   </ContextMenuItem>
@@ -2315,7 +2370,7 @@ function Tree({
                 aria-label={`${label} actions`}
                 size="compact"
               >
-                <ContextMenuItem onSelect={() => onOpen(entry.path)}>
+                <ContextMenuItem disabled={writing} onSelect={() => onOpen(entry.path)}>
                   <Icon name="ArrowUpRight" aria-hidden="true" />
                   Open
                 </ContextMenuItem>
@@ -2328,6 +2383,7 @@ function Tree({
                 <ContextMenuSeparator />
                 <ContextMenuItem
                   variant="destructive"
+                  disabled={writing}
                   onSelect={() => onDeleteFile(entry.path)}
                 >
                   <Icon name="Trash2" aria-hidden="true" />
@@ -2435,14 +2491,20 @@ function NotesWorkspace({
   const [vaultRootPath, setVaultRootPath] = useState("");
   const [vaultHostId, setVaultHostId] = useState("primary");
   const [vaultError, setVaultError] = useState<string | null>(null);
-  const { data, error, refresh } = useNotebook(route.vaultId);
+  const { data, error, refresh, store } = useNotebook(route.vaultId);
   const activeVaultId = data?.vault.id ?? route.vaultId;
   const filePath = route.filePath;
-  const currentVaultIdRef = useRef(activeVaultId);
-  currentVaultIdRef.current = activeVaultId;
+  const selection = useRef<{ vaultId: string | null; path: string | null } | null>(null);
+  useLayoutEffect(() => {
+    selection.current = { vaultId: activeVaultId, path: filePath };
+
+    return () => {
+      selection.current = null;
+    };
+  }, [activeVaultId, filePath]);
 
   const isCurrentVault = useCallback(
-    (vaultId: string) => currentVaultIdRef.current === vaultId,
+    (vaultId: string) => selection.current?.vaultId === vaultId,
     [],
   );
 
@@ -2480,20 +2542,33 @@ function NotesWorkspace({
   }
 
   const selectedFolder = filePath ? dirname(filePath) : "";
+  const creatingNote = store.writes.has("note");
+  const creatingFolder = store.writes.has("folder");
+  const creatingVault = store.writes.has("vault");
 
-  const newNote = (parent = selectedFolder) =>
-    void rpc
-      .call("createNote", {
+  const newNote = async (parent = selectedFolder) => {
+    const finish = beginWrite(store, "note");
+
+    if (!finish) return;
+    const origin = selection.current;
+
+    try {
+      const value = await rpc.call("createNote", {
         vaultId: activeVaultId,
         parent,
         name: "Untitled",
-      })
-      .then((value) => {
-        if (isCurrentVault(activeVaultId)) {
-          refresh();
-          open(value.path);
-        }
       });
+
+      if (!isCurrentVault(activeVaultId)) return;
+      refresh();
+
+      if (origin === selection.current) open(value.path);
+    } catch (error) {
+      toast.error(`Could not create note: ${errorMessage(error)}`);
+    } finally {
+      finish();
+    }
+  };
 
   const openNewFolderDialog = (parent = selectedFolder) => {
     setFolderParent(parent);
@@ -2505,6 +2580,9 @@ function NotesWorkspace({
     const name = folderName.trim();
 
     if (!name) return;
+    const finish = beginWrite(store, "folder");
+
+    if (!finish) return;
     setFolderError(null);
     const target = folderParent ? `${folderParent}/${name}` : name;
 
@@ -2516,7 +2594,9 @@ function NotesWorkspace({
       setFolderDialogOpen(false);
       refresh();
     } catch (error) {
-      setFolderError(errorMessage(error));
+      if (isCurrentVault(activeVaultId)) setFolderError(errorMessage(error));
+    } finally {
+      finish();
     }
   };
 
@@ -2525,6 +2605,9 @@ function NotesWorkspace({
     const rootPath = vaultRootPath.trim();
 
     if (!name || !rootPath) return;
+    const finish = beginWrite(store, "vault");
+
+    if (!finish) return;
     setVaultError(null);
 
     try {
@@ -2541,11 +2624,17 @@ function NotesWorkspace({
       setVaultDialogOpen(false);
       navigateTo(value.id);
     } catch (error) {
-      setVaultError(errorMessage(error));
+      if (isCurrentVault(activeVaultId)) setVaultError(errorMessage(error));
+    } finally {
+      finish();
     }
   };
 
   const deleteFile = async (path: string) => {
+    const finish = beginWrite(store, `file:${path}`);
+
+    if (!finish) return;
+
     try {
       await rpc.call("deletePath", {
         vaultId: activeVaultId,
@@ -2555,26 +2644,38 @@ function NotesWorkspace({
       if (!isCurrentVault(activeVaultId)) return;
       refresh();
 
-      if (filePath === path) {
+      if (selection.current?.path === path) {
         navigateTo(activeVaultId, true);
       }
     } catch (error) {
       toast.error(`Could not delete ${path}: ${errorMessage(error)}`);
+    } finally {
+      finish();
     }
   };
 
   const reorderFiles = async (parent: string, paths: string[]) => {
+    if (store.orders.has(parent)) return;
+    store.orders.set(parent, paths);
+    notifyNotebookStore(store);
+
     try {
-      await rpc.call("reorderFiles", {
+      const saved = await rpc.call("reorderFiles", {
         vaultId: activeVaultId,
         parent,
         paths,
       });
 
-      if (!isCurrentVault(activeVaultId)) return;
-      refresh();
+      store.requestId++;
+
+      if (store.data) store.data = withOrder(store.data, parent, saved.paths);
+
+      if (isCurrentVault(activeVaultId)) refresh();
     } catch (error) {
       toast.error(`Could not reorder files: ${errorMessage(error)}`);
+    } finally {
+      store.orders.delete(parent);
+      notifyNotebookStore(store);
     }
   };
 
@@ -2588,6 +2689,10 @@ function NotesWorkspace({
     const destinationPath = targetFolder
       ? `${targetFolder}/${fileName}`
       : fileName;
+
+    const finish = beginWrite(store, `file:${sourcePath}`);
+
+    if (!finish) return;
 
     try {
       await rpc.call("movePath", {
@@ -2613,9 +2718,11 @@ function NotesWorkspace({
       if (!isCurrentVault(activeVaultId)) return;
       refresh();
 
-      if (filePath === sourcePath) open(destinationPath, true);
+      if (selection.current?.path === sourcePath) open(destinationPath, true);
     } catch (error) {
       toast.error(`Could not move ${fileName}: ${errorMessage(error)}`);
+    } finally {
+      finish();
     }
   };
 
@@ -2625,9 +2732,10 @@ function NotesWorkspace({
         {navigationOnly ? (
           <Tree
             data={data}
+            store={store}
             selectedPath={filePath}
             onOpen={open}
-            onNewNote={newNote}
+            onNewNote={(parent) => void newNote(parent)}
             onNewFolder={openNewFolderDialog}
             onDeleteFile={(path) => void deleteFile(path)}
             onReorderFiles={(parent, paths) => void reorderFiles(parent, paths)}
@@ -2659,14 +2767,25 @@ function NotesWorkspace({
         ) : (
           <div className="flex flex-1 flex-col items-center justify-center gap-3 text-sm text-muted-foreground">
             <p>Select a note or HTML page.</p>
-            <Button size="sm" variant="outline" onClick={() => newNote()}>
-              New note
+            <Button
+              size="sm"
+              variant="outline"
+              aria-busy={creatingNote}
+              disabled={creatingNote}
+              onClick={() => void newNote()}
+            >
+              {creatingNote ? "Creating note…" : "New note"}
             </Button>
           </div>
         )}
       </div>
       {navigationOnly ? (
-        <Dialog open={folderDialogOpen} onOpenChange={setFolderDialogOpen}>
+        <Dialog
+          open={folderDialogOpen}
+          onOpenChange={(open) => {
+            if (!creatingFolder) setFolderDialogOpen(open);
+          }}
+        >
           <DialogContent>
             <form
               className="grid gap-4"
@@ -2690,6 +2809,7 @@ function NotesWorkspace({
                 <Input
                   autoFocus
                   value={folderName}
+                  disabled={creatingFolder}
                   onChange={(event) => setFolderName(event.target.value)}
                   placeholder="Projects"
                 />
@@ -2702,11 +2822,16 @@ function NotesWorkspace({
                   type="button"
                   variant="ghost"
                   onClick={() => setFolderDialogOpen(false)}
+                  disabled={creatingFolder}
                 >
                   Cancel
                 </Button>
-                <Button type="submit" disabled={!folderName.trim()}>
-                  Create folder
+                <Button
+                  type="submit"
+                  aria-busy={creatingFolder}
+                  disabled={creatingFolder || !folderName.trim()}
+                >
+                  {creatingFolder ? "Creating folder…" : "Create folder"}
                 </Button>
               </DialogFooter>
             </form>
@@ -2714,7 +2839,12 @@ function NotesWorkspace({
         </Dialog>
       ) : null}
       {navigationOnly ? (
-        <Dialog open={vaultDialogOpen} onOpenChange={setVaultDialogOpen}>
+        <Dialog
+          open={vaultDialogOpen}
+          onOpenChange={(open) => {
+            if (!creatingVault) setVaultDialogOpen(open);
+          }}
+        >
           <DialogContent>
             <form
               className="grid gap-4"
@@ -2734,6 +2864,7 @@ function NotesWorkspace({
                 <Input
                   autoFocus
                   value={vaultName}
+                  disabled={creatingVault}
                   onChange={(event) => setVaultName(event.target.value)}
                   placeholder="Personal"
                 />
@@ -2742,13 +2873,18 @@ function NotesWorkspace({
                 Folder path
                 <Input
                   value={vaultRootPath}
+                  disabled={creatingVault}
                   onChange={(event) => setVaultRootPath(event.target.value)}
                   placeholder="/Users/me/Notes"
                 />
               </label>
               <label className="grid gap-1.5 text-sm font-medium">
                 Host
-                <Select value={vaultHostId} onValueChange={setVaultHostId}>
+                <Select
+                  value={vaultHostId}
+                  disabled={creatingVault}
+                  onValueChange={setVaultHostId}
+                >
                   <SelectTrigger aria-label="Vault host">
                     <SelectValue />
                   </SelectTrigger>
@@ -2770,14 +2906,16 @@ function NotesWorkspace({
                   type="button"
                   variant="ghost"
                   onClick={() => setVaultDialogOpen(false)}
+                  disabled={creatingVault}
                 >
                   Cancel
                 </Button>
                 <Button
                   type="submit"
-                  disabled={!vaultName.trim() || !vaultRootPath.trim()}
+                  aria-busy={creatingVault}
+                  disabled={creatingVault || !vaultName.trim() || !vaultRootPath.trim()}
                 >
-                  Add vault
+                  {creatingVault ? "Adding vault…" : "Add vault"}
                 </Button>
               </DialogFooter>
             </form>

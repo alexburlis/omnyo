@@ -58,7 +58,6 @@ import {
 import { PERSONAL_PROJECT_ID } from "./lib/format-schedule";
 import { buildAutomationEditThreadPrompt } from "./lib/edit-prompt";
 import { Button } from "@/components/ui/button";
-import { DelayedLoading } from "@/components/ui/delayed-loading";
 import { Icon } from "@/components/ui/icon";
 import {
   Dialog,
@@ -1124,13 +1123,11 @@ function DetailView({
 
   if (automation === null) {
     return (
-      <DelayedLoading>
-        <ResourceListState
-          state="loading"
-          message="Loading automation"
-          layout="detail"
-        />
-      </DelayedLoading>
+      <ResourceListState
+        state="loading"
+        message="Loading automation"
+        layout="detail"
+      />
     );
   }
 

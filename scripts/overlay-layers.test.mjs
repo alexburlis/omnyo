@@ -24,7 +24,7 @@ test("legacy exemptions are frozen at registry adoption", async () => {
     createHash("sha256")
       .update(snapshot.replaceAll("\r\n", "\n"))
       .digest("hex"),
-    "023873e825fc670bdcfecaaa76cda25d00280680590d3f06c453666ab557a53b",
+    "912397d79b2e893e14f0497397457c02270971b0cb4ac0d8c3bb7d3b83e0ec0e",
     "Never add legacy exemptions. Review deletions before updating the checksum in this test.",
   );
 });
@@ -174,8 +174,6 @@ test("global overlay layers require explicit review under DESIGN.md", async () =
       "ThreadCompanionInstance createPortal@container",
     "apps/app/src/components/thread/timeline/TimelineSelectionMenu.tsx":
       "SELECTION_MENU_CONTENT_CLASS z=50, TimelineSelectionMenu PopoverPrimitive.Portal@body",
-    "apps/app/src/components/ui/image-lightbox.tsx":
-      "ImageLightbox createPortal@document.body, ImageLightbox z=50, ImageLightbox DialogPrimitive.Portal@document.body, ImageLightbox z=50",
     "apps/app/src/components/ui/markdown-code-fence-renderers.tsx":
       "CodeFenceRendererHost createPortal@entry.container",
     "apps/app/src/components/ui/route-navigation-indicator.tsx":
@@ -202,6 +200,8 @@ test("global overlay layers require explicit review under DESIGN.md", async () =
       "createFindBarView WebContentsView",
     "apps/desktop/src/macos-permission-guidance.ts":
       "createMacosPermissionGuidanceController.openSettingsWithGuidance.win BrowserWindow, createMacosPermissionGuidanceController.openSettingsWithGuidance.win alwaysOnTop=true, createMacosPermissionGuidanceController.openSettingsWithGuidance setAlwaysOnTop",
+    "apps/desktop/src/macos-spotlight-panel.ts":
+      "openMacosSpotlightPanel.win BrowserWindow, openMacosSpotlightPanel.handleProceed setAlwaysOnTop",
     "apps/desktop/src/main.ts":
       "openConnectSignIn.signInWindow BrowserWindow, checkLoopbackOutboxOnRemoteLoad BrowserWindow, loadLogViewerWindow.browserWindow BrowserWindow, runDesktopApp.browserWindowCreator.create BrowserWindow",
     "apps/web/src/blog/lightbox.tsx":
@@ -219,9 +219,11 @@ test("global overlay layers require explicit review under DESIGN.md", async () =
     "packages/shared-ui/src/components/ui/drawer.tsx":
       "DrawerOverlay z=50, DrawerContent DrawerPortal@body, DrawerContent z=50",
     "packages/shared-ui/src/components/ui/dropdown-menu.tsx":
-      "DropdownMenuContent DropdownMenuPrimitive.Portal@body, DropdownMenuContent z=50, DropdownMenuSubContent z=50",
+      "DropdownMenuContent DropdownMenuPrimitive.Portal@body, DropdownMenuContent z=50, DropdownMenuPortal DropdownMenuPrimitive.Portal@body, DropdownMenuSubContent DropdownMenuPrimitive.Portal@body, DropdownMenuSubContent z=50",
     "packages/shared-ui/src/components/ui/hover-card.tsx":
       "HoverCardContent HoverCardPrimitive.Portal@body, HoverCardContent z=50",
+    "packages/shared-ui/src/components/ui/image-lightbox.tsx":
+      "ImageLightbox DialogPrimitive.Portal@document.body, ImageLightbox z=100",
     "packages/shared-ui/src/components/ui/inline-rename-editor.tsx":
       "InlineRenameEditor z=50, InlineRenameEditor PopoverPrimitive.Portal@body, InlineRenameEditor z=50",
     "packages/shared-ui/src/components/ui/menubar.tsx":
@@ -242,6 +244,8 @@ test("global overlay layers require explicit review under DESIGN.md", async () =
       "useSidebarSortable.style z=lifted?100:undefined",
     "packages/shared-ui/src/components/ui/tooltip.tsx":
       "TooltipContent.TooltipContentComponent TooltipPrimitive.Portal@body, TooltipContent.TooltipContentComponent z=50",
+    "packages/shared-ui/src/components/ui/video-preview.tsx":
+      "VideoPreview showPopover, VideoPreview popover, VideoPreview z=100",
     "plugins/agent-annotations/page-script.ts":
       "installAgentAnnotations z=2147483647",
     "plugins/plugin-api-docs/src/wireframes.tsx":
@@ -257,8 +261,6 @@ test("global overlay layers require explicit review under DESIGN.md", async () =
     "standalone-plugins/chat-topics/app.css": ".ct-hint z=50",
     "standalone-plugins/chat-topics/app.tsx":
       "HoverHint createPortal@document.body",
-    "standalone-plugins/chat-topics/components/feed.tsx":
-      "InboxFeed createPortal@pulseSlot",
     "standalone-plugins/self-improvement/app.tsx":
       "Overlay createPortal@document.body",
     "standalone-plugins/sentry/src/ui/project-setup.tsx":

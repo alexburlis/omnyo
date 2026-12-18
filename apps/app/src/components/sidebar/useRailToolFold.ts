@@ -1,103 +1,94 @@
-import { useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { useLayoutEffect, useState, type RefObject } from "react";
 
-const TOOL_ROW_HEIGHT = 32;
+const STRIP_GAP = 2;
 
-const RAIL_ACTUAL_ROW_HEIGHT = 36;
+/**
+ * How many pinned tools fit beside the apps. The active app keeps its name and
+ * the rest keep their full width, so tools fold into the launcher first.
+ */
+export function visibleRailToolCount({
+  stripWidth,
+  appsWidth,
+  toolWidth,
+  totalPinned,
+}: {
+  stripWidth: number;
+  appsWidth: number;
+  toolWidth: number;
+  totalPinned: number;
+}): number {
+  const slot = toolWidth + STRIP_GAP;
+  const free = stripWidth - appsWidth - slot;
 
-export function visibleRailToolCount(
-  previous: number,
-  total: number,
-  freeSpace: number,
-): number {
-  const visible = Math.min(previous, total);
+  return Math.min(totalPinned, Math.max(0, Math.floor(free / slot)));
+}
 
-  if (freeSpace < 0) {
-    return Math.max(0, visible - Math.ceil(-freeSpace / TOOL_ROW_HEIGHT));
+function naturalAppsWidth(strip: HTMLElement, tileWidth: number): number {
+  let width = 0;
+
+  for (const tile of strip.querySelectorAll<HTMLElement>("[data-rail-space]")) {
+    width += Math.max(tile.offsetWidth, tileWidth) + STRIP_GAP;
   }
 
-  if (freeSpace >= TOOL_ROW_HEIGHT) {
-    return Math.min(total, visible + Math.floor(freeSpace / TOOL_ROW_HEIGHT));
-  }
-
-  return visible;
+  return width;
 }
 
 export function useRailToolFold({
-  railRef,
-  trayRef,
-  footerRef,
+  stripRef,
+  launcherRef,
+  appsKey,
   totalPinned,
 }: {
-  railRef: RefObject<HTMLElement | null>;
-  trayRef: RefObject<HTMLElement | null>;
-  footerRef: RefObject<HTMLElement | null>;
+  /** The strip that holds both the apps and the tools. */
+  stripRef: RefObject<HTMLElement | null>;
+  launcherRef: RefObject<HTMLElement | null>;
+  /** Changes when the apps shown, or the one that carries its name, change. */
+  appsKey: string;
   totalPinned: number;
 }): number {
-  const [visible, setVisible] = useState<number | null>(null);
-  const blockedGrowTargetRef = useRef<number | null>(null);
-  const count = Math.min(visible ?? totalPinned, totalPinned);
+  const [visible, setVisible] = useState(totalPinned);
 
   useLayoutEffect(() => {
-    blockedGrowTargetRef.current = null;
-  }, [totalPinned]);
+    const strip = stripRef.current;
+    const launcher = launcherRef.current;
 
-  useLayoutEffect(() => {
-    const rail = railRef.current;
-    const tray = trayRef.current;
-    const footer = footerRef.current;
+    if (strip === null || launcher === null) {
+      setVisible(totalPinned);
 
-    if (rail === null || tray === null) return;
+      return;
+    }
 
     const measure = () => {
-      if (rail.clientHeight === 0) return;
+      if (strip.clientWidth === 0) {
+        setVisible(totalPinned);
 
-      const overflow = rail.clientHeight - rail.scrollHeight;
+        return;
+      }
 
-      const gapSpace =
-        footer !== null
-          ? Math.floor(
-              footer.getBoundingClientRect().top -
-                tray.getBoundingClientRect().bottom,
-            )
-          : overflow;
+      const style = getComputedStyle(strip);
 
-      const freeSpace = overflow < 0 ? overflow : gapSpace;
-
-      setVisible((previous) => {
-        const current = Math.min(previous ?? totalPinned, totalPinned);
-        const next = visibleRailToolCount(current, totalPinned, freeSpace);
-
-        if (next === current) return current;
-
-        if (next < current) {
-          blockedGrowTargetRef.current = current;
-
-          return next;
-        }
-
-        if (
-          blockedGrowTargetRef.current !== null &&
-          next >= blockedGrowTargetRef.current &&
-          freeSpace < RAIL_ACTUAL_ROW_HEIGHT + 4
-        ) {
-          return current;
-        }
-
-        blockedGrowTargetRef.current = null;
-
-        return next;
-      });
+      setVisible(
+        visibleRailToolCount({
+          stripWidth:
+            strip.clientWidth -
+            (Number.parseFloat(style.paddingLeft) || 0) -
+            (Number.parseFloat(style.paddingRight) || 0),
+          appsWidth: naturalAppsWidth(strip, launcher.offsetWidth),
+          toolWidth: launcher.offsetWidth,
+          totalPinned,
+        }),
+      );
     };
 
     measure();
     const observer = new ResizeObserver(measure);
-    observer.observe(rail);
-    observer.observe(tray);
+    observer.observe(strip);
 
-    if (footer !== null) observer.observe(footer);
+    for (const tile of strip.querySelectorAll("[data-rail-space]"))
+      observer.observe(tile);
 
     return () => observer.disconnect();
-  }, [footerRef, railRef, totalPinned, trayRef]);
+  }, [appsKey, launcherRef, stripRef, totalPinned]);
 
-  return count;
+  return Math.min(visible, totalPinned);
 }

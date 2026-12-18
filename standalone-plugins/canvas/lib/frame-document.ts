@@ -58,6 +58,9 @@ const frameDocCache = new Map<string, string>();
 
 const maxFrameDocCache = 128;
 
+export const interactiveTarget =
+  "a, button, input, textarea, select, video, [contenteditable], [role='button']";
+
 export function frameDocument(
   html: string,
   variables: ReadonlyMap<string, string>,
@@ -92,6 +95,12 @@ export function frameDocument(
     : "";
 
   const engagement = `
+    addEventListener("click",function(event){
+      if(event.isTrusted && event.button===0 && !event.defaultPrevented &&
+        !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey &&
+        event.target instanceof Element && !event.target.closest("${interactiveTarget}"))
+        parent.postMessage({canvasFrameClick:true},"*");
+    });
     addEventListener("pointerover",function(event){
       if(event.isTrusted&&event.pointerType==="mouse"&&event.relatedTarget===null)
         parent.postMessage({canvasFrameEngaged:true},"*");

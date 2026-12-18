@@ -5,9 +5,14 @@ import {
   createMacosPermissionGuidanceController,
   type WorkerPanelResult,
 } from "./macos-permission-guidance.js";
+import {
+  openMacosSpotlightPanel,
+  type SpotlightPanelOutcome,
+} from "./macos-spotlight-panel.js";
 
 async function openWorkerPanel() {
   const profile = app.commandLine.getSwitchValue("user-data-dir");
+  const isSpotlightPanel = app.commandLine.hasSwitch("omnyo-worker-spotlight");
 
   if (
     !app.isPackaged ||
@@ -22,6 +27,27 @@ async function openWorkerPanel() {
   await app.whenReady();
 
   const root = app.getAppPath();
+
+  if (isSpotlightPanel) {
+    const finishSpotlight = (result: SpotlightPanelOutcome) => {
+      writeSync(1, `omnyo-spotlight-panel:${result}\n`);
+      app.exit(0);
+    };
+
+    try {
+      openMacosSpotlightPanel({
+        profileDir: profile,
+        inputPath: app.commandLine.getSwitchValue("omnyo-spotlight-input"),
+        preloadPath: join(root, "dist", "macos-spotlight-panel-preload.cjs"),
+        iconPath: join(root, "assets", "icon.png"),
+        onClosed: finishSpotlight,
+      });
+    } catch {
+      finishSpotlight("unavailable");
+    }
+
+    return;
+  }
 
   const finish = (result: WorkerPanelResult) => {
     writeSync(1, `omnyo-worker-panel:${result}\n`);

@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { gate, paused } from "./gates.ts";
 import {
+  createSidebarActionRunner,
   moveSiblingItem,
+  projectSiblingOrder,
   parseProjectItemDragPayload,
   projectItemStorageKey,
   readProjectItemCollapsed,
@@ -10,6 +13,56 @@ import {
 } from "../lib/project-item-actions.ts";
 
 describe("project-items sub-page interactions", () => {
+  it("reports progress only for asynchronous actions and releases a failed action for retry", async () => {
+    const states: boolean[] = [];
+    const errors: string[] = [];
+
+    const run = createSidebarActionRunner(
+      (state) => states.push(state),
+      (error) => errors.push(error),
+    );
+
+    const entered = gate();
+    const release = gate();
+    let runs = 0;
+    await run(() => {
+      runs++;
+    });
+    assert.deepEqual(states, []);
+
+    const operation = run(async () => {
+      runs++;
+      void run(() => {
+        runs++;
+      });
+      entered.release();
+      await release.promise;
+      throw new Error("Cannot dismiss warning");
+    });
+
+    await paused(entered.promise, operation);
+    await run(() => {
+      runs++;
+    });
+    assert.equal(runs, 2);
+    assert.deepEqual(states, [true]);
+    release.release();
+    await operation;
+    assert.deepEqual(states, [true, false]);
+    assert.deepEqual(errors, ["Cannot dismiss warning"]);
+    await run(() => {
+      runs++;
+    });
+    assert.equal(runs, 3);
+  });
+
+  it("overlays sibling order without reviving removed rows or overwriting new rows", () => {
+    const rows = [{ id: "a" }, { id: "new" }, { id: "b" }];
+    const preview = projectSiblingOrder(rows, ["b", "removed", "a"]);
+    assert.deepEqual(preview, [rows[2], rows[1], rows[0]]);
+    assert.equal(projectSiblingOrder(rows, null), rows);
+  });
+
   it("persists collapsed and expanded sub-page state by owner and item id", () => {
     const store = new Map<string, string>();
 

@@ -5,11 +5,10 @@ import {
   type Dispatch,
   type SetStateAction,
 } from "react";
-import { HugeiconsIcon } from "@hugeicons/react";
-import Cancel01Icon from "@hugeicons/core-free-icons/Cancel01Icon";
-import File01Icon from "@hugeicons/core-free-icons/File01Icon";
-import { CONTROL_HOVER_TRANSITION } from "@/components/ui/motion";
-import { cn } from "@/lib/utils";
+import {
+  AttachmentChip,
+  type AttachmentStatus,
+} from "@/components/ui/attachment-chip";
 import { MAX_ATTACHMENT_SIZE_BYTES } from "../shared/attachments.js";
 import { useWorkSession } from "../shell/data.js";
 import { errorMessage } from "../shared/errors.js";
@@ -123,14 +122,15 @@ export function useStagedAttachmentRetry(
   };
 }
 
-function ChipThumbnail({ file }: { file: File }) {
-  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+/** An object URL for an image file, released when the file or chip goes away. */
+function useImagePreview(file: File): string | undefined {
+  const [previewUrl, setPreviewUrl] = useState<string>();
   useEffect(() => {
     if (
       !file.type.startsWith("image/") ||
       typeof URL.createObjectURL !== "function"
     ) {
-      setPreviewUrl(null);
+      setPreviewUrl(undefined);
 
       return;
     }
@@ -141,19 +141,25 @@ function ChipThumbnail({ file }: { file: File }) {
     return () => URL.revokeObjectURL(url);
   }, [file]);
 
-  if (!previewUrl) return null;
-
-  return (
-    <img
-      src={previewUrl}
-      alt=""
-      aria-hidden
-      className="size-5 shrink-0 rounded-sm border border-border object-cover"
-    />
-  );
+  return previewUrl;
 }
 
-export function AttachmentChip({
+function chipStatus(
+  entry: StagedAttachment,
+  onRetry: (() => void) | undefined,
+): AttachmentStatus {
+  if (entry.status === "staged") return { phase: "ready" };
+
+  if (entry.busy === true) return { phase: "uploading" };
+
+  return {
+    phase: "failed",
+    message: entry.error ?? "Couldn’t attach this file",
+    onRetry: entry.status === "failed" ? onRetry : undefined,
+  };
+}
+
+export function StagedAttachmentChip({
   entry,
   onRemove,
   onRetry,
@@ -167,62 +173,14 @@ export function AttachmentChip({
   const canUpload =
     useWorkSession().data?.capabilities.uploadAttachments === true;
 
-  const broken = entry.status !== "staged";
-  const image = entry.file.type.startsWith("image/");
-
   return (
-    <span
-      className={cn(
-        "inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-xs",
-        broken
-          ? "border-destructive/50 bg-destructive/10 text-destructive-text"
-          : "border-border bg-background",
-      )}
-      title={entry.error}
-    >
-      {!broken && image ? (
-        <ChipThumbnail file={entry.file} />
-      ) : (
-        <HugeiconsIcon
-          icon={File01Icon}
-          className={cn("size-3", broken ? undefined : "text-muted-foreground")}
-        />
-      )}
-      <span className="max-w-40 truncate">{entry.file.name}</span>
-      <span
-        className={cn(
-          "text-2xs",
-          broken ? "text-destructive-text" : "text-muted-foreground",
-        )}
-      >
-        {formatFileSize(entry.file.size)}
-      </span>
-      {entry.error ? <span className="sr-only">{entry.error}</span> : null}
-      {canUpload && entry.status === "failed" && onRetry ? (
-        <button
-          type="button"
-          aria-label={`Retry upload of ${entry.file.name}`}
-          aria-busy={entry.busy === true}
-          disabled={disabled || entry.busy === true}
-          className="font-medium underline underline-offset-2 disabled:opacity-60"
-          onClick={onRetry}
-        >
-          {entry.busy ? "Retrying…" : "Retry"}
-        </button>
-      ) : null}
-      <button
-        type="button"
-        aria-label={`Remove ${entry.file.name}`}
-        disabled={disabled || entry.busy === true}
-        className={cn(
-          "disabled:opacity-60",
-          CONTROL_HOVER_TRANSITION,
-          !broken && "text-muted-foreground hover:text-foreground",
-        )}
-        onClick={onRemove}
-      >
-        <HugeiconsIcon icon={Cancel01Icon} className="size-3" />
-      </button>
-    </span>
+    <AttachmentChip
+      name={entry.file.name}
+      detail={formatFileSize(entry.file.size)}
+      thumbnailSrc={useImagePreview(entry.file)}
+      status={chipStatus(entry, canUpload ? onRetry : undefined)}
+      disabled={disabled || entry.busy === true}
+      onRemove={onRemove}
+    />
   );
 }

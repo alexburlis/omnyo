@@ -81,29 +81,28 @@ describe("SidebarListHeader", () => {
     const switcher = screen.getByTestId("sidebar-project-switcher");
     const title = screen.getByTestId("sidebar-project-title");
 
-    expect(header.className).toContain("px-1.5");
+    expect(header.className).toContain("pl-2.5");
     expect(switcher.className).not.toContain("flex-1");
     expect(switcher.className).toContain("mr-auto");
-    expect(switcher.className).toContain("text-[13.5px]");
-    expect(switcher.className).toContain("font-semibold");
+    expect(switcher.className).toContain("text-sm");
+    expect(switcher.className).toContain("font-[650]");
     expect(title.textContent).toBe("All projects");
     expect(title.className).not.toContain("flex-1");
     expect(title.nextElementSibling?.tagName.toLowerCase()).toBe("svg");
   });
 
-  it("styles header actions like the window top-row controls", () => {
+  it("keeps Search quiet and makes New chat the primary action", () => {
     renderHeader();
 
-    for (const name of ["Search", "New chat"]) {
-      const button = screen.getByRole("button", { name });
+    const search = screen.getByRole("button", { name: "Search" });
+    expect(search.className).toContain("size-[30px]");
+    expect(search.className).toContain("text-subtle-foreground");
+    expect(search.className).toContain("hover:text-muted-foreground");
+    expect(search.className).not.toContain("hover:text-foreground");
 
-      expect(button.className).toContain("size-7");
-      expect(button.className).toContain("rounded-[8px]");
-      expect(button.className).toContain("hover:bg-state-hover");
-      expect(button.className).toContain("text-subtle-foreground");
-      expect(button.className).toContain("hover:text-muted-foreground");
-      expect(button.className).not.toContain("hover:text-foreground");
-    }
+    const newChat = screen.getByRole("button", { name: "New chat" });
+    expect(newChat.className).toContain("size-[30px]");
+    expect(newChat.className).not.toContain("text-subtle-foreground");
 
     expect(
       screen

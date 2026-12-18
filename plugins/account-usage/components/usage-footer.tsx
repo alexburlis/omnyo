@@ -20,6 +20,7 @@ import {
 } from "../lib/format.ts";
 import {
   ProviderGauges,
+  countsTowardUsage,
   creditsLeft,
   readGroup,
   remainingTone,
@@ -85,6 +86,8 @@ function isPercent(value: string): boolean {
 
 function accountPhrase({ bar, reading }: BarReading, now: number): string {
   if (reading.disabled) return `${bar.name} is disabled`;
+
+  if (bar.status === "error") return `${bar.name} is unavailable`;
 
   if (bar.status === "no-access")
     return `${bar.name} is on Free without Claude Code access`;
@@ -161,9 +164,7 @@ export function providerTotal(
   usable: number;
   credits: { value: string; tone: Tone } | null;
 } {
-  const counted = readGroup(group, providerName, now).filter(
-    ({ reading }) => !reading.disabled && !reading.unknown,
-  );
+  const counted = readGroup(group, providerName, now).filter(countsTowardUsage);
 
   if (counted.length === 0) return { percent: null, usable: 0, credits: null };
 
@@ -262,6 +263,15 @@ function accountRing(entry: BarReading): RingModel {
     dimmed: reading.dimmed,
     unknown: reading.unknown || reading.disabled,
   };
+
+  if (bar.status === "error")
+    return {
+      ...base,
+      arc: null,
+      unknown: true,
+      label: `${bar.name} is unavailable`,
+      value: { kind: "none", text: "–" },
+    };
 
   if (reading.disabled)
     return { ...base, value: { kind: "none", text: "off" } };
@@ -402,7 +412,9 @@ function RingValueText({
     <span className="flex items-center gap-1">
       <span className={FOOTER_VALUE_TONE[tone]}>
         {value.percent}
-        <span className="text-subtle-foreground">%</span>
+        <span className="text-subtle-foreground @max-[17rem]/app-footer:hidden">
+          %
+        </span>
       </span>
       {value.fiveHour === null ? null : (
         <span
@@ -1044,6 +1056,20 @@ function DetailAccount({
             {bar.plan}
           </span>
         ) : null}
+        {row?.claudeTarget &&
+        (row.status === "ready" || row.status === "exhausted") &&
+        signIn.state?.accountId !== row.id ? (
+          <button
+            type="button"
+            className="shrink-0 cursor-pointer rounded text-subtle-foreground hover:text-sidebar-foreground pointer-coarse:p-1"
+            aria-label={`Sign in again to ${bar.name}`}
+            title="Sign in again"
+            disabled={signIn.state?.step === "starting"}
+            onClick={() => signIn.start(row.id, row.claudeTarget)}
+          >
+            <Icon name="ShieldUser" aria-hidden="true" className="size-3" />
+          </button>
+        ) : null}
         {row ? (
           <CreditBalance row={row} now={now} emphasis={creditEmphasis(entry)} />
         ) : null}
@@ -1267,7 +1293,7 @@ export function FooterUsage({
           onClick={details.onTriggerClick}
           onPointerEnter={details.enter}
           onPointerLeave={details.leave}
-          className={`flex min-w-0 cursor-pointer items-center rounded-md border-0 bg-transparent text-left text-xs leading-none font-medium tabular-nums hover:bg-state-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sidebar-ring data-[state=open]:bg-state-active ${rail ? "w-16 flex-col gap-1 px-1 py-1.5" : "h-6 gap-3 overflow-hidden px-2"} ${CONTROL_PRESS_TRANSITION} ${CONTROL_PRESS_FEEDBACK}`}
+          className={`flex min-w-0 cursor-pointer items-center rounded-md border-0 bg-transparent text-left text-xs leading-none font-medium tabular-nums hover:bg-state-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sidebar-ring data-[state=open]:bg-state-active ${rail ? "w-16 flex-col gap-1 px-1 py-1.5" : "h-6 gap-3 overflow-hidden px-2 @max-[17rem]/app-footer:px-1"} ${CONTROL_PRESS_TRANSITION} ${CONTROL_PRESS_FEEDBACK}`}
         >
           {status === "Loading" && !rail ? (
             <span role="status" className="sr-only">
@@ -1296,7 +1322,10 @@ export function FooterUsage({
               />
             ))
           ) : shown.length > 0 ? (
-            <span data-usage-layout="rings" className="flex items-center gap-3">
+            <span
+              data-usage-layout="rings"
+              className="flex items-center gap-3 @max-[17rem]/app-footer:gap-2"
+            >
               {shown.map((group) => (
                 <ProviderRing
                   key={group.providerId}

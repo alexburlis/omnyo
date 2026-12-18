@@ -26,7 +26,7 @@ const STATUS_BADGES: Partial<
   Record<RegistryAgent["status"], { label: string; tone: StatusTone }>
 > = {
   added: { label: "Added", tone: "success" },
-  "update-available": { label: "Update available", tone: "warning" },
+  "update-available": { label: "Update available", tone: "neutral" },
   "built-in": { label: "Built in", tone: "neutral" },
   "manual-install": { label: "Manual install", tone: "pending" },
 };

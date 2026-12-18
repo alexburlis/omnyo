@@ -89,6 +89,7 @@ export function SidebarUpdatesBadge({ onNavigate }: SidebarUpdatesBadgeProps) {
     progressLabel,
     omnyoUpdateAvailable,
     desktopUpdateReady,
+    desktopVersion,
     staleProviders,
     machineAttention,
   } = useUpdateAttention();
@@ -116,11 +117,6 @@ export function SidebarUpdatesBadge({ onNavigate }: SidebarUpdatesBadgeProps) {
     appUpdate?.available === null || appUpdate?.available === undefined
       ? null
       : formatAppUpdateTarget(appUpdate.available);
-
-  const desktopVersion =
-    inventory.desktopInfo?.pendingVersion ??
-    inventory.desktopInfo?.latestVersion ??
-    null;
 
   const providerLabel = `${joinNames(
     staleProviders.map((stale) => stale.displayName),

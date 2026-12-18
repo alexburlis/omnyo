@@ -336,7 +336,68 @@ describe("plugin-cache-owner optimistic transactions", () => {
     });
     expect(queryClient.getQueryData(pluginMarketplacesQueryKey())).toEqual([
       official,
-      serverMarketplace,
+      updatedMarketplace,
+    ]);
+  });
+
+  it("rolls back only the failed marketplace when writes overlap", () => {
+    const key = pluginMarketplacesQueryKey();
+    const first = makeMarketplace({ lastError: "offline" });
+    const other = makeMarketplace({ name: "other" });
+    queryClient.setQueryData(key, [first, other]);
+
+    const refresh = beginRefreshPluginMarketplacesTransaction({
+      queryClient,
+      name: first.name,
+    });
+
+    const add = beginAddPluginMarketplaceTransaction({
+      queryClient,
+      source: "https://example.test/manifest.json",
+      subdirectory: null,
+    });
+
+    const updated = { ...other, entryCount: 11 };
+    applyRefreshedPluginMarketplaces({
+      queryClient,
+      results: [
+        { name: other.name, marketplace: updated, ok: true, error: null },
+      ],
+    });
+    rollbackPluginMarketplacesTransaction({
+      queryClient,
+      transaction: refresh,
+    });
+    expect(queryClient.getQueryData(key)).toEqual([
+      first,
+      updated,
+      expect.objectContaining({ name: add.optimisticName }),
+    ]);
+    rollbackPluginMarketplacesTransaction({ queryClient, transaction: add });
+    expect(queryClient.getQueryData(key)).toEqual([first, updated]);
+  });
+
+  it("rolls back refresh metadata by name when a preceding row disappears", () => {
+    const key = pluginMarketplacesQueryKey();
+    const first = makeMarketplace({ name: "first" });
+    const second = makeMarketplace({ name: "second", lastError: "offline" });
+    queryClient.setQueryData(key, [first, second]);
+
+    const refresh = beginRefreshPluginMarketplacesTransaction({
+      queryClient,
+      name: second.name,
+    });
+
+    beginRemovePluginMarketplaceTransaction({ queryClient, name: first.name });
+    queryClient.setQueryData<PluginMarketplace[]>(key, (rows) =>
+      rows?.map((row) => ({ ...row, entryCount: 17 })),
+    );
+    rollbackPluginMarketplacesTransaction({
+      queryClient,
+      transaction: refresh,
+    });
+    expect(queryClient.getQueryData(key)).toEqual([
+      { ...second, entryCount: 17 },
     ]);
   });
 

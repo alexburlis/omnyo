@@ -176,21 +176,24 @@ writes per queue job, and budgets another 12 GB for each VM installation.
 ```
 
 All four fields are required. Use positive whole bytes. Set `swapHeadroomBytes`
-to zero to disable the memory check and swap allowance. Otherwise each job
-reserves that amount on the home device. On macOS new jobs also require a
-normal memory pressure reading.
+to zero to disable the memory check and swap allowance. Otherwise jobs enforce
+that headroom **once** on the home device (never multiplied per active job), and
+on macOS new jobs also require a normal memory pressure reading.
 
 Use the `vm-install` scratch role or pass `--vm-install` before the queue's
 `--` separator. The VM allowance applies to the host temporary directory
 even when the guest disk is elsewhere. Include guest writes in the destination
 budget. Omnyo cannot intercept unrelated VM launches or OS writes.
 
-Each admission checks available space against all participating jobs on the
-same device plus the largest applicable free-space floor. The full estimate
-remains reserved as bytes are written, so admission can be conservative.
+Each admission checks available space against all active jobs on the same
+device plus the largest applicable free-space floor. Non-build queue checks
+(for example `vitest` or `tsc` without `--build`) reserve a bounded check
+budget (`<= 256 MiB`), whereas build commands reserve `buildExpectedBytes`.
 The queue releases its reservation on completion or error. Managed scratch
-holds it through closeout and outstanding consumer use. Estimates and
-reservations never grant permission to delete files or stop processes.
+holds only the remaining unconsumed headroom (`budgetBytes - existingBytes`)
+while actively writing or in use by consumers, and releases the reservation when
+kept idle until reused or extended. Estimates and reservations never grant
+permission to delete files or stop processes.
 
 The local SQLite ledger at `~/.omnyo/storage-reservations.sqlite` serializes
 claims across processes. After a crash, admission reclaims a queue reservation

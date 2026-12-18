@@ -6,6 +6,7 @@ import type { HostMacosPermissionsResponse } from "@omnyo/server-contract";
 import {
   macosPermissionDisplayLabel,
   useHostsMacosPermissions,
+  useMacosIssueDismissed,
 } from "@/hooks/queries/macos-permissions-queries";
 import { createJsonLocalStorage } from "@/lib/browser-storage";
 import {
@@ -65,6 +66,7 @@ export function machineAttentionIssue(
 export function macosPermissionsAttentionIssue(
   host: Host,
   permissions: HostMacosPermissionsResponse | null | undefined,
+  isDismissed?: ReturnType<typeof useMacosIssueDismissed>,
 ): MachineAttentionIssue | null {
   if (
     host.type === "ephemeral" ||
@@ -79,7 +81,20 @@ export function macosPermissionsAttentionIssue(
 
   const fdaStatus = permissions.fullDiskAccess.status;
   const attribution = permissions.launchAgentAttribution;
-  const caughtIssues = permissions.caughtIssues ?? [];
+  const reported = permissions.caughtIssues ?? [];
+
+  const caughtIssues = reported.filter(
+    (issue) => !isDismissed?.(host.id, issue),
+  );
+
+  if (
+    reported.length > 0 &&
+    caughtIssues.length === 0 &&
+    fdaStatus !== "denied" &&
+    attribution.status !== "standaloneNode" &&
+    !attribution.plistUpdatedPendingRestart
+  )
+    return null;
   const topCaughtIssue = caughtIssues[0] ?? null;
 
   const key = JSON.stringify([
@@ -128,6 +143,7 @@ export function useMachineAttention(
   targetPath?: string;
 } {
   const [acknowledged, setAcknowledged] = useAtom(acknowledgedIssuesAtom);
+  const isDismissed = useMacosIssueDismissed();
 
   const macosPermissionsByHost = useHostsMacosPermissions(hosts, {
     enabled: !isLoading,
@@ -146,6 +162,7 @@ export function useMachineAttention(
         const permissionsIssue = macosPermissionsAttentionIssue(
           host,
           macosPermissionsByHost.get(host.id),
+          isDismissed,
         );
 
         if (permissionsIssue !== null) {
@@ -154,7 +171,7 @@ export function useMachineAttention(
 
         return result;
       }),
-    [hosts, macosPermissionsByHost],
+    [hosts, isDismissed, macosPermissionsByHost],
   );
 
   useEffect(() => {

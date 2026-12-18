@@ -449,7 +449,7 @@ describe("CommandPalette", () => {
       pressKey("ArrowDown");
       const btn = screen.getByRole("button", { name: "Open in split" });
       expect(btn.querySelectorAll("kbd")).toHaveLength(1);
-      expectClasses(btn.querySelector("kbd"), "bg-state-hover/50");
+      expectClasses(btn.querySelector("kbd"), "bg-state-hover");
       expect(
         btn.parentElement?.querySelector('[aria-selected="true"]')?.textContent,
       ).toContain("Title second");
@@ -779,7 +779,7 @@ describe("CommandPalette", () => {
       expect(within(row).queryByText("Threads")).toBeNull();
 
     const searchRow = threadRows[1] as HTMLElement;
-    expectClasses(searchRow.querySelector("kbd"), "bg-state-hover/50");
+    expectClasses(searchRow.querySelector("kbd"), "bg-state-hover");
     expectNoClasses(searchRow.querySelector("kbd"), "opacity-60");
     expectAttr(searchRow, "data-palette-action-kind", "drill-in");
     expect(searchRow.textContent).toContain("Search threads…");

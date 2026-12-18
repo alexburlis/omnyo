@@ -1,5 +1,13 @@
 # APIs To Audit
 
+## `experimental_ImageComposer` (`@omnyo/plugin-sdk/app`)
+
+SDK 0.6.65 adds a controlled chat editor for comments with inline images.
+Omnyo Customizer uses it to keep each change local until the batch is sent.
+Audit draft identity, image lifetime, undo, attachment references and
+submission ownership before stabilizing `ExperimentalImageComposerProps` and
+`ExperimentalImageComposerDraft`.
+
 ## Native Claude profile owner pilot
 
 The existing `experimental_NewThreadComposer` includes `claudeProfile` in its
@@ -2553,8 +2561,8 @@ Before stabilization, audit:
   reload/disable/removal;
 - the name of `PluginComposerThreadRowStatus.tone`. The field is a state the
   plugin reports (`default | running | success | error`), not a tone: the host
-  maps it to both a color and an animation (`running` pulses in the success
-  color; `success` and `error` are static; omitted is muted). `state` is the
+  maps it to both a color and an animation (`running` is the blue working orb; `success`
+  is muted and `error` red, both static; omitted is muted). `state` is the
   candidate rename. Nothing under `plugins/*` sets a status today, so the
   rename is free until the prefix drops.
 
@@ -3350,17 +3358,13 @@ new registration generation. A crash hides only that card.
 `"sidebar"` or `"footer"`) tells the card where it is mounted so it can pick a
 layout. The core caller is `PluginSidebarFooterCards`
 (`apps/app/src/components/plugin/PluginSidebarFooterCards.tsx`), which passes
-the placement it renders: on desktop, `AppFooter` mounts it with `footer` in
-the one-line, 30px app footer that spans the window, with the usage card first
-and the native Resources reading after the cards. On compact viewports the
-drawer ends in the same kind of bottom rail (`MobileBottomRail`): Settings
-under the navigation rail, then the usage card mounted with `footer` and the
-native Resources reading, then the footer actions collapsed into More. That
-rail is an `app-footer` container about 22rem wide, so cards adapt to it with
-the same container queries as a narrow desktop footer. It shows only the
-`omnyo--account-usage/usage` card; the other cards mount with `sidebar` above it,
-and the sidebar placement excludes the usage card. Current hosts no longer
-mount `rail`; earlier hosts used it for a gauge column in the navigation rail,
+the placement it renders. Most cards mount with `sidebar` at the foot of the
+list. The `omnyo--account-usage/usage` and resource cards mount with `footer` in
+one 30px row: usage in the desktop sidebar footer (`SidebarFooterBar`) and
+resources in the account card; on phones both sit in the account card. The
+footer is an `app-footer` container, so cards adapt to its width with container
+queries. The host mounts only the feedback card with `rail`, as one icon
+button; earlier hostsmount `rail`; earlier hosts used `rail` for a gauge column in the navigation rail,
 and older hosts that omit the prop mount cards only there, so plugins still
 treat a missing value as `rail`. The bundled `account-usage` plugin shows every
 pooled account in the footer as a small battery cell with its weekly percentage

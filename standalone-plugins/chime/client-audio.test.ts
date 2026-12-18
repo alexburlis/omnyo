@@ -32,6 +32,8 @@ describe("completion audio", () => {
   });
 
   it.each([
+    { name: "Mac native delivery", mac: true, settled: true, sounds: 0, flashes: 1 },
+    { name: "iPhone native delivery", ios: true, settled: true, sounds: 0, flashes: 1 },
     { name: "settled turn", settled: true, sounds: 1, flashes: 1 },
     {
       name: "Chat Topics card",
@@ -48,6 +50,8 @@ describe("completion audio", () => {
   ])("plays and highlights a completion: $name", async (scenario) => {
     vi.useFakeTimers();
     localStorage.clear();
+    if (scenario.mac) vi.stubGlobal("omnyoDesktop", { platform: "macos" });
+    if (scenario.ios) vi.stubGlobal("omnyo", { native: { platform: "ios" } });
     const rowAttribute = scenario.rowAttribute ?? "data-sidebar-rename-row";
     document.body.innerHTML = [
       `<div ${rowAttribute}><div><a data-sidebar-thread-id="thread-1"></a></div><p></p></div>`,

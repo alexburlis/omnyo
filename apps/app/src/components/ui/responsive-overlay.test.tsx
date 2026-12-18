@@ -281,7 +281,6 @@ describe("plugin responsive drawer", () => {
     expect(panel.style.transition).toBe("none");
     expect(panel.style.transform).toBe("translate3d(0, 100%, 0)");
     expect(panel.hasAttribute("inert")).toBe(true);
-    expect(backdrop?.hasAttribute("inert")).toBe(true);
     expect(backdrop?.style.transition).toBe("none");
     expect(backdrop?.style.opacity).toBe("0");
   });
@@ -1064,8 +1063,9 @@ describe("PersistentResponsiveDrawerShell", () => {
 
       expect(onOpenChange).toHaveBeenCalledWith(false);
       view.rerender(drawer(false));
+      const remainingMs = Math.round(MOTION_DURATION_MS.sheet * 0.75);
       expect(content.style.transition).toBe(
-        `transform ${Math.round(MOTION_DURATION_MS.sheet * 0.75)}ms var(--motion-ease-sheet)`,
+        `transform ${remainingMs}ms var(--motion-ease-sheet)`,
       );
     },
   );

@@ -28,6 +28,15 @@ export type DragProgress = {
 /** A lift after this long without movement carries no momentum. */
 const RELEASE_MAX_IDLE_MS = 100;
 
+function getReleaseVelocity(
+  session: HorizontalSwipeSession,
+  event: Event,
+): number {
+  return event.timeStamp - session.lastTime <= RELEASE_MAX_IDLE_MS
+    ? session.velocityX
+    : 0;
+}
+
 type Options = {
   allowBrowserEdgeStart?: boolean;
   direction: "left" | "right";
@@ -35,8 +44,10 @@ type Options = {
   enabled: boolean;
   intentPx?: number;
   getWidth: () => number;
-  /** Overrides the distance-scaled settle, e.g. for a fixed-length spring. */
-  getSettleMs?: () => number;
+  /** Overrides the distance-scaled settle, e.g. for a spring. */
+  getSettleMs?: (
+    release: Pick<DragProgress, "progress" | "fromProgress" | "velocityX">,
+  ) => number;
   shouldDismiss?: (
     session: HorizontalSwipeSession,
     velocityX: number,
@@ -59,21 +70,25 @@ export function useHorizontalDismissDrag(options: Options) {
   >(null);
 
   const settle = React.useCallback(
-    (progress: number, session: HorizontalSwipeSession, dismiss: boolean) => {
+    (
+      progress: number,
+      session: HorizontalSwipeSession,
+      velocityX: number,
+      dismiss: boolean,
+    ) => {
       const current = optionsRef.current;
 
       const settleMs =
-        current.getSettleMs?.() ??
+        current.getSettleMs?.({
+          progress,
+          fromProgress: session.progress,
+          velocityX,
+        }) ??
         getDragSettleMs(
           Math.abs(progress - session.progress),
           prefersReducedMotion(),
           MOTION_DURATION_MS.drawer,
         );
-
-      const velocityX =
-        Date.now() - session.lastTime <= RELEASE_MAX_IDLE_MS
-          ? session.velocityX
-          : 0;
 
       current.onProgress({
         progress,
@@ -111,6 +126,7 @@ export function useHorizontalDismissDrag(options: Options) {
     direction: options.direction,
     intentPx: options.intentPx,
     suppressClick: options.suppressClick,
+    useEventTimeStamp: true,
     computeProgress: (deltaX, width, directionSign) =>
       Math.min(1, Math.max(0, 1 - (deltaX * directionSign) / width)),
     onDragStart: (session) => {
@@ -127,24 +143,20 @@ export function useHorizontalDismissDrag(options: Options) {
         width: session.width,
       });
     },
-    onDragEnd: (session) => {
+    onDragEnd: (session, event) => {
       const current = optionsRef.current;
       const directionSign = current.direction === "left" ? -1 : 1;
-
-      const velocityX =
-        Date.now() - session.lastTime <= RELEASE_MAX_IDLE_MS
-          ? session.velocityX
-          : 0;
+      const velocityX = getReleaseVelocity(session, event);
 
       const dismiss = current.shouldDismiss
         ? current.shouldDismiss(session, velocityX)
         : session.progress <= 0.75 ||
           (session.progress <= 0.88 && velocityX * directionSign >= 450);
 
-      settleRef.current(dismiss ? 0 : 1, session, dismiss);
+      settleRef.current(dismiss ? 0 : 1, session, velocityX, dismiss);
     },
-    onDragCancel: (session) => {
-      settleRef.current(1, session, false);
+    onDragCancel: (session, event) => {
+      settleRef.current(1, session, getReleaseVelocity(session, event), false);
     },
     onUnmount: () => {
       optionsRef.current.onClear();
@@ -203,7 +215,7 @@ export function useHorizontalDismissDrag(options: Options) {
         id: event.pointerId,
         x: event.clientX,
         y: event.clientY,
-        timeStamp: Date.now(),
+        timeStamp: event.timeStamp,
         width: 1,
         initialProgress: 1,
         target: event.target,
@@ -243,7 +255,7 @@ export function useHorizontalDismissDrag(options: Options) {
         id: touch.identifier,
         x: touch.clientX,
         y: touch.clientY,
-        timeStamp: Date.now(),
+        timeStamp: event.timeStamp,
         width: 1,
         initialProgress: 1,
         target: event.target,

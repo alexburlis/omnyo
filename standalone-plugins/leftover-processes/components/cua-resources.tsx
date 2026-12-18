@@ -12,7 +12,7 @@ const reasons: Record<CuaResourceView["retentionReason"], { text: string; tone: 
   "idle-grace": { text: "Waiting to stop", tone: "pending" },
   ready: { text: "Ready for cleanup", tone: "pending" },
   blocked: { text: "Cleanup held", tone: "warning" },
-  stopping: { text: "Stopping", tone: "warning" },
+  stopping: { text: "Stopping", tone: "active" },
   stopped: { text: "Stopped", tone: "neutral" },
   uncertain: { text: "Shutdown needs reconciliation", tone: "error" },
 };

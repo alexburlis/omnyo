@@ -57,6 +57,26 @@
   --color-destructive-text: var(--destructive-text);
   --color-attention: var(--attention);
   --color-attention-text: var(--attention-text);
+  /* Status marks and their text, mixed here from each scheme's own tokens so
+   * they follow every palette. Light --attention is too pale for a 3:1 mark on
+   * white or on the amber tint; in dark it equals --attention-text, so the mix
+   * changes nothing there. Text on its own tint steps towards ink to clear
+   * 4.5:1, in oklab so amber does not swing to orange. */
+  --color-status-needs-you: color-mix(
+    in oklch,
+    var(--attention) 32%,
+    var(--attention-text)
+  );
+  --color-status-needs-you-text: color-mix(
+    in oklab,
+    var(--attention-text) 72%,
+    var(--foreground)
+  );
+  --color-status-running-text: color-mix(
+    in oklab,
+    var(--timeline-accent) 60%,
+    var(--foreground)
+  );
   --color-warning: var(--warning);
   --color-warning-text: var(--warning-text);
   --color-success: var(--success);
@@ -101,6 +121,8 @@
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
   --radius-xl: calc(var(--radius) + 4px);
+  /* Sidebar rows and rail tiles: between a control (lg) and a popover (xl). */
+  --radius-row: calc(var(--radius) + 2px);
 
   --shadow-2xs: var(--shadow-2xs);
   --shadow-xs: var(--shadow-xs);
@@ -113,6 +135,7 @@
   --shadow-lift: var(--shadow-lift);
   --shadow-control: var(--shadow-control);
   --shadow-control-primary: var(--shadow-control-primary);
+  --shadow-thumb: var(--shadow-thumb);
   --shadow-card: var(--shadow-card);
   --shadow-card-hover: var(--shadow-card-hover);
   --color-control-primary: var(--control-primary);
@@ -138,8 +161,8 @@
   --text-sm: 0.8125rem;
   --text-base: 0.9375rem;
   --text-base--line-height: 1.375rem;
-  /* Cadence chrome size (unread divider, count chips, ids) — 10px. Chrome only;
-   * never paired with a tier below --subtle-foreground or it fails AA at 10px. */
+  /* Cadence chrome size (unread divider, count chips, ids) — 11px. Chrome only;
+   * never paired with a tier below --subtle-foreground or it fails AA at this size. */
   --text-caption: 0.6875rem;
   --text-caption--line-height: 0.875rem;
   --text-2xs: 0.625rem;
@@ -954,6 +977,18 @@ html[data-native-platform="ios"]
   --rail-thumb-shadow:
     0 1px 2px 0 color-mix(in oklab, var(--ink) 8%, transparent),
     0 0 0 0.5px color-mix(in oklab, var(--ink) 8%, transparent);
+  /* A raised thumb whose edge is drawn by .omnyo-rim. */
+  --shadow-thumb:
+    0 1px 1px 0 color-mix(in oklab, var(--ink) 5%, transparent),
+    0 3px 8px -2px color-mix(in oklab, var(--ink) 12%, transparent);
+  /* A lit edge: bright where light enters, faint along the sides, with a
+   * weaker return on the far corner. Drawn by .omnyo-rim. */
+  --rim-light: linear-gradient(
+    to bottom right,
+    color-mix(in oklab, var(--ink) 7%, transparent),
+    color-mix(in oklab, var(--ink) 10%, transparent) 38% 62%,
+    color-mix(in oklab, var(--ink) 18%, transparent)
+  );
   --surface-scrim: color-mix(in oklab, var(--canvas) 92%, transparent);
   --surface-destructive: color-mix(
     in oklab,
@@ -1271,6 +1306,15 @@ html[data-native-platform="ios"]
     0 1px 3px 0 color-mix(in oklab, black 45%, transparent),
     inset 0 0.5px 0 0 color-mix(in oklab, var(--ink) 14%, transparent),
     0 0 0 0.5px color-mix(in oklab, var(--ink) 10%, transparent);
+  --shadow-thumb:
+    0 1px 2px 0 color-mix(in oklab, black 34%, transparent),
+    0 4px 10px -2px color-mix(in oklab, black 38%, transparent);
+  --rim-light: linear-gradient(
+    to bottom right,
+    color-mix(in oklab, var(--ink) 34%, transparent),
+    color-mix(in oklab, var(--ink) 9%, transparent) 38% 62%,
+    color-mix(in oklab, var(--ink) 19%, transparent)
+  );
   --surface-scrim: color-mix(in oklab, var(--canvas) 92%, transparent);
   --surface-destructive: color-mix(
     in oklab,
@@ -1529,6 +1573,8 @@ html[data-native-platform="ios"]
   [class~="bg-success/10"],
   [class~="bg-success/12"],
   [class~="bg-success/15"],
+  [class~="bg-status-needs-you/16"],
+  [class~="bg-status-needs-you/24"],
   [class~="bg-surface-attention"],
   [class~="bg-surface-destructive"],
   [class~="bg-surface-elevated"],
@@ -1547,7 +1593,9 @@ html[data-native-platform="ios"]
   [class~="bg-surface-selected/30"],
   [class~="bg-surface-thumb"],
   [class~="bg-timeline-accent/10"],
+  [class~="bg-timeline-accent/12"],
   [class~="bg-timeline-accent/14"],
+  [class~="bg-timeline-accent/7"],
   [class~="bg-warning/10"],
   [class~="bg-warning/15"],
   [class~="bg-warning/25"],
@@ -1785,8 +1833,18 @@ html[data-window-focused="false"] {
     --material-raised-filter: none;
     --material-drawer-surface: var(--sidebar);
   }
+
+  /* The raised thumb is a near-white fill on a near-white track. */
+  [data-slot="segmented-indicator"],
+  [data-slot="nav-strip-thumb"],
+  :is([role="tab"][data-state="active"], [role="switch"]):not(:focus-visible) {
+    outline: 1px solid var(--input);
+    outline-offset: -1px;
+  }
 }
 
+/* Forced colours repaint fills and drop shadows, so state that only a fill
+ * shows is drawn again here in system colours. */
 @media (forced-colors: active) {
   :root {
     --ring: Highlight;
@@ -1795,10 +1853,57 @@ html[data-window-focused="false"] {
     --material-line: CanvasText;
   }
 
+  /* Adjusted text gets a Canvas box behind it, which hides HighlightText, so
+   * the row and its text opt out. Badges and key hints keep their own fill. */
   [data-highlighted],
   [aria-selected="true"] {
+    forced-color-adjust: none;
     background: Highlight;
     color: HighlightText;
+  }
+
+  :is([data-highlighted], [aria-selected="true"]) * {
+    color: HighlightText;
+  }
+
+  :is([data-highlighted], [aria-selected="true"])
+    :is([data-slot="nav-badge"], [data-slot="kbd"]) {
+    background: Canvas;
+    color: CanvasText;
+  }
+
+  [role="switch"][aria-checked="true"],
+  [role="checkbox"]:not([aria-checked="false"]),
+  [role="radio"][data-state="checked"],
+  [data-slot="progress-fill"],
+  [data-slot="nav-strip-thumb"],
+  [data-slot="segmented-indicator"] {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+  }
+
+  [data-slot="switch-thumb"] {
+    forced-color-adjust: none;
+    background: CanvasText;
+  }
+
+  [role="switch"][aria-checked="true"] > [data-slot="switch-thumb"],
+  [role="radio"] [data-slot="radio-dot"] {
+    forced-color-adjust: none;
+    background: HighlightText;
+  }
+
+  [data-slot="segmented-indicator"] ~ [role="radio"][aria-checked="true"] {
+    forced-color-adjust: none;
+    color: HighlightText;
+  }
+
+  [data-radix-popper-content-wrapper] > *,
+  [data-slot="progress"],
+  :is([role="switch"], [role="slider"]):not(:focus-visible) {
+    outline: 1px solid CanvasText;
+    outline-offset: -1px;
   }
 }
 

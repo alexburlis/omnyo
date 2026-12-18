@@ -166,6 +166,7 @@ import { WorkRowBody } from "./TimelineRowDetails.js";
 import { TimelineDetailScroll } from "./TimelineDetailScroll.js";
 import { Button } from "@omnyo/shared-ui/button";
 import { Icon, type IconName } from "@omnyo/shared-ui/icon";
+import type { StatusTone } from "@omnyo/shared-ui/status-dot";
 import { WorkflowPhaseStrip } from "@omnyo/shared-ui/workflow-progress";
 import { presentationTintStyle } from "./presentation-display.js";
 import { usePluginIconUrl } from "@/lib/plugin-logos";
@@ -2125,6 +2126,17 @@ function timelineRowGlyphState(
   }
 }
 
+/** An idle step may have finished, been stopped or refused, or be waiting for you. */
+function timelineRowSettledTone(row: ThreadTimelineViewRow): StatusTone {
+  if (isAwaitingApproval(row)) return "warning";
+
+  const denied = "approvalStatus" in row && row.approvalStatus === "denied";
+
+  return !denied && "status" in row && row.status === "completed"
+    ? "success"
+    : "neutral";
+}
+
 function shouldUseAgyDotGlyph(
   row: ThreadTimelineViewRow,
   iconUrl: string | undefined,
@@ -2184,9 +2196,9 @@ function renderLedgerRowGlyph(
     return (
       <TimelineRowDotGlyph
         state={state}
+        settledTone={timelineRowSettledTone(row)}
         variant={isReasoning ? "hollow" : "solid"}
         dotKind={isReasoning ? "thought" : "work"}
-        toneClassName="bg-success"
       />
     );
   }
@@ -2426,12 +2438,16 @@ function TimelineRowView({
             horizontalPadding={horizontalPadding}
             glyph={
               <TimelineRowDotGlyph
-                toneClassName="bg-success"
                 dotKind="work"
                 state={
                   glyphState === "running" && index !== lastIndex
                     ? "idle"
                     : glyphState
+                }
+                settledTone={
+                  glyphState === "running"
+                    ? "success"
+                    : timelineRowSettledTone(row)
                 }
               />
             }

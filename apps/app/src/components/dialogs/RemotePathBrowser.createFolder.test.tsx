@@ -282,7 +282,7 @@ describe("RemotePathBrowser entry list", () => {
     await screen.findByRole("button", { name: "repo" });
     expect(onDirectoryChange).toHaveBeenLastCalledWith(null);
     fireEvent.change(
-      screen.getByRole("textbox", { name: "Filter folder contents" }),
+      screen.getByRole("searchbox", { name: "Filter folder contents" }),
       { target: { value: "repo" } },
     );
     expect(screen.queryByRole("button", { name: "docs" })).toBeNull();

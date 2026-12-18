@@ -55,7 +55,7 @@ export function SidebarCustomizePanel({
             variant="ghost"
             size="sm"
             autoFocus={autoFocusDone}
-            className="h-7 shrink-0 px-2 text-xs text-sidebar-foreground ring-sidebar-ring hover:bg-sidebar-accent focus-visible:ring-2 max-md:pointer-coarse:h-9 max-md:pointer-coarse:text-sm"
+            className="h-7 shrink-0 px-2 text-xs text-sidebar-foreground hover:bg-sidebar-accent max-md:pointer-coarse:h-9 max-md:pointer-coarse:text-sm"
             onClick={onDone}
           >
             Done
@@ -94,7 +94,7 @@ export function SidebarCustomizePanel({
           variant="ghost"
           size="sm"
           autoFocus={autoFocusDone}
-          className="h-6 shrink-0 rounded-sm px-2 text-xs text-sidebar-foreground ring-sidebar-ring hover:bg-sidebar-accent focus-visible:ring-2"
+          className="h-6 shrink-0 rounded-sm px-2 text-xs text-sidebar-foreground hover:bg-sidebar-accent"
           onClick={onDone}
         >
           Done

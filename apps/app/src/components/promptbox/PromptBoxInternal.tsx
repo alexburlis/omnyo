@@ -624,6 +624,7 @@ export interface AttachmentsConfig {
   acceptWhileUploading?: boolean;
   error?: string | null;
   onAttachFiles?: (files: File[]) => Promise<PromptDraftAttachment[]>;
+  imagePreviews?: ReadonlyMap<string, string>;
   onUpdate?: (
     update: (attachments: PromptDraftAttachment[]) => PromptDraftAttachment[],
   ) => void;
@@ -669,7 +670,7 @@ export type { PromptBoxAction } from "./PromptBoxActionsMenu";
 
 export type MentionMenuPlacement = "top" | "bottom";
 
-export type PromptBoxPlusMenu = "inline" | "none";
+export type PromptBoxPlusMenu = "inline" | "attachments" | "none";
 
 export type PromptBoxSurface = "raised" | "flat";
 
@@ -1465,11 +1466,14 @@ export function PromptBoxInternal({
     isAttaching = false,
     acceptWhileUploading = false,
     error: attachmentError = null,
-    onAttachFiles,
+    onAttachFiles: uploadFiles,
+    imagePreviews,
     onUpdate: onUpdateAttachments,
     projectId: attachmentProjectId,
     targetHostId: attachmentTargetHostId = null,
   } = attachmentConfig;
+
+  const onAttachFiles = imagePreviews ? "local-images" : uploadFiles;
 
   const { localHostId } = useHostDaemon();
   const openAttachment = useAttachmentOpener();
@@ -1616,7 +1620,7 @@ export function PromptBoxInternal({
 
   const { narrowActionRow, stackStatus } = useActionRowLayout(
     actionRowRef,
-    !showCompactLayout && !isCompactViewport,
+    !showCompactLayout && !isCompactViewport && plusMenu !== "attachments",
   );
 
   const pluginComposerHost = usePluginComposerHost();
@@ -2168,6 +2172,7 @@ export function PromptBoxInternal({
           });
 
         if (
+          attachFiles !== "local-images" &&
           nativeResolver !== null &&
           pastedFiles.length > 0 &&
           !nativePasteFormattingRef.current.has(event)
@@ -2289,6 +2294,7 @@ export function PromptBoxInternal({
           attachFilesWithHistoryRef.current(pastedFiles);
         } else if (
           attachFiles &&
+          attachFiles !== "local-images" &&
           plainText.length >= PASTED_TEXT_ATTACHMENT_MIN_LENGTH
         ) {
           event.preventDefault();
@@ -2806,18 +2812,24 @@ export function PromptBoxInternal({
 
         if (binding.status !== "bound") return binding;
 
+        const previewSrc = imagePreviews
+          ? imagePreviews.get(binding.attachment.path)
+          : resolveAttachmentPreviewSrc(
+              binding.attachment.path,
+              binding.attachment.sourceProjectId ?? attachmentProjectId,
+            );
+
+        if (!previewSrc) return { status: "pending" };
+
         return {
           status: "bound",
           attachment: binding.attachment,
           key: promptAttachmentKey(binding.attachment),
-          previewSrc: resolveAttachmentPreviewSrc(
-            binding.attachment.path,
-            binding.attachment.sourceProjectId ?? attachmentProjectId,
-          ),
+          previewSrc,
         };
       },
     }),
-    [activeImageKey, attachmentProjectId, attachments],
+    [activeImageKey, attachmentProjectId, attachments, imagePreviews],
   );
 
   const revealEditorSelectionAfterSync = useCallback(
@@ -2919,7 +2931,7 @@ export function PromptBoxInternal({
   ) => {
     const nativeResolver = getNativeFileResolver();
 
-    if (nativeResolver === null) {
+    if (nativeResolver === null || onAttachFiles === "local-images") {
       attachFilesWithHistory(
         files,
         undefined,
@@ -4464,6 +4476,11 @@ export function PromptBoxInternal({
           ref={attachmentInputRef}
           type="file"
           aria-label="Attach files"
+          accept={
+            onAttachFiles === "local-images"
+              ? "image/png,image/jpeg,image/webp,image/gif"
+              : undefined
+          }
           multiple
           className="hidden"
           onChange={handleAttachmentInputChange}
@@ -4513,6 +4530,7 @@ export function PromptBoxInternal({
               <AttachmentPreview
                 compact
                 attachments={orderedAttachments}
+                imagePreviews={imagePreviews}
                 pendingUploads={pendingUploads}
                 attachmentProjectId={attachmentProjectId}
                 expandedImageIndex={expandedImageIndex}
@@ -4658,6 +4676,7 @@ export function PromptBoxInternal({
               >
                 <AttachmentPreview
                   attachments={orderedAttachments}
+                  imagePreviews={imagePreviews}
                   pendingUploads={pendingUploads}
                   attachmentProjectId={attachmentProjectId}
                   expandedImageIndex={expandedImageIndex}
@@ -4728,13 +4747,27 @@ export function PromptBoxInternal({
                       "flex min-w-0 flex-row flex-nowrap items-center gap-1 transition-[opacity,translate] motion-reduce:transition-none",
                       narrowActionRow
                         ? "basis-full empty:hidden"
-                        : "flex-1 md:flex-initial",
+                        : plusMenu === "attachments"
+                          ? "flex-1"
+                          : "flex-1 md:flex-initial",
                       showVoiceActionGroup
                         ? "pointer-events-none translate-y-1 opacity-0 duration-(--motion-duration-fast)"
                         : "translate-y-0 opacity-100 duration-(--motion-duration-base)",
                     )}
                     inert={showVoiceActionGroup ? true : undefined}
                   >
+                    {plusMenu === "attachments" && onAttachFiles && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        className={COMPOSER_TOOL_BUTTON_CLASS}
+                        aria-label="Add screenshots"
+                        onClick={() => attachmentInputRef.current?.click()}
+                      >
+                        <Icon name="Plus" className="size-4" aria-hidden />
+                      </Button>
+                    )}
                     {plusMenu === "inline" ? (
                       <ComposerPlusMenuSlot
                         actions={promptActions}

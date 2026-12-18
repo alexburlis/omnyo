@@ -169,6 +169,18 @@ test("finds typed overlay markup and explicitly positioned CSS surfaces", () => 
   );
 });
 
+test("masks script and style blocks including malformed end tags with attributes or whitespace", () => {
+  assert.deepEqual(
+    overlaySites(
+      `<script type="text/html"><div class="fixed inset-0 z-50" popover=""></div></script\t\n bar>` +
+        `<style>.panel { z-index: 99; }</style foo>` +
+        `<div id="outer" popover=""></div>`,
+      "page.html",
+    ),
+    ["module popover"],
+  );
+});
+
 test("finds createElement consumers, DOM setters and bracket calls in non-JSX modules", () => {
   assert.deepEqual(
     overlaySites(

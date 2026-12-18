@@ -25,8 +25,12 @@ export function InlineRenameEditor({
   useEffect(() => {
     const input = inputRef.current;
     const row = input?.closest("[data-sidebar-rename-row]");
+    const opener = document.activeElement;
     anchorRef.current =
-      row?.querySelector<HTMLElement>("[data-sidebar-rename-anchor]") ?? null;
+      row?.querySelector<HTMLElement>("[data-sidebar-rename-anchor]") ??
+      (opener instanceof HTMLElement && opener !== document.body
+        ? opener
+        : null);
 
     const frame = requestAnimationFrame(() => {
       input?.focus({ preventScroll: true });

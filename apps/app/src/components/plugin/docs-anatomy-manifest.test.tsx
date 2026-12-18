@@ -16,10 +16,9 @@ import { QuickCreateProjectProvider } from "@/hooks/useQuickCreateProject";
 import { ProjectActionsProvider } from "@/components/project/ProjectActionsProvider";
 import { ThreadActionsProvider } from "@/components/thread/ThreadActionsProvider";
 import { AppSidebar } from "@/components/sidebar/AppSidebar";
-import { MobileBottomRail } from "@/components/sidebar/MobileBottomRail";
-import { PluginSidebarFooterItems } from "@/components/plugin/PluginSidebarFooterItems";
+import { SidebarHeaderActions } from "@/components/sidebar/SidebarHeaderActions";
 import { SidebarFooterStateProvider } from "@/components/sidebar/SidebarFooterState";
-import { SidebarMenu, SidebarProvider } from "@/components/ui/sidebar";
+import { SidebarProvider } from "@/components/ui/sidebar";
 import { MessageActionBar } from "@/components/thread/timeline/MessageActionBar";
 import { buildMessageActions } from "@/components/thread/timeline/message-actions";
 import {
@@ -150,8 +149,10 @@ function renderAppSidebar() {
                             isResizing={false}
                             isBodyHidden={false}
                             renderRail={() => null}
-                            railFooter={null}
                             alternateBody={null}
+                            isAppMode
+                            isSettingsActive={false}
+                            settingsToggleRoutePath="/settings"
                           />
                         </SidebarFooterStateProvider>
                       </SidebarProvider>
@@ -233,7 +234,7 @@ describe("docs anatomy manifest", () => {
     expectDocumentOrder(sections);
   });
 
-  it("matches the mobile rail footer item order", () => {
+  it("matches the phone header action order", () => {
     registerTestPlugin();
 
     const queryClient = new QueryClient({
@@ -248,16 +249,10 @@ describe("docs anatomy manifest", () => {
               <AppCommandProvider>
                 <SidebarProvider>
                   <SidebarFooterStateProvider>
-                    <MobileBottomRail settings={null}>
-                      <SidebarMenu aria-label="Footer actions">
-                        <PluginSidebarFooterItems
-                          onCustomize={() => {}}
-                          activeDisclosureKey={null}
-                          onDisclosureCommand={() => {}}
-                          onNavigate={() => {}}
-                        />
-                      </SidebarMenu>
-                    </MobileBottomRail>
+                    <SidebarHeaderActions
+                      isSettingsActive={false}
+                      settingsToggleRoutePath="/settings"
+                    />
                   </SidebarFooterStateProvider>
                 </SidebarProvider>
               </AppCommandProvider>
@@ -267,9 +262,7 @@ describe("docs anatomy manifest", () => {
       </MemoryRouter>,
     );
 
-    const footer = container.querySelector(
-      '[data-testid="sidebar-bottom-rail"]',
-    );
+    const footer = container.querySelector("[data-sidebar-header-actions]");
 
     expect(footer).not.toBeNull();
 

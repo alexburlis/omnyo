@@ -6,7 +6,7 @@ import {
   defaultInboxSectionFolded,
   inboxSectionFolded,
   isDefaultSections,
-  moveInboxSection,
+  moveInboxGroup,
   moveSection,
   normalizeHidden,
   normalizeInboxSectionsPayload,
@@ -15,7 +15,6 @@ import {
   resetInboxSections,
   setInboxSectionsPersister,
   setInboxShowEmpty,
-  shownSections,
   stepSection,
 } from "../lib/inbox-order.ts";
 
@@ -100,17 +99,6 @@ describe("inbox section visibility", () => {
     assert.deepEqual([...normalizeHidden(["need", "ready", "gone"])], ["ready"]);
   });
 
-  it("shows every section except the hidden ones, in order", () => {
-    assert.deepEqual(
-      shownSections({
-        order: ["run", "need", "ready", "waiting", "shelf"],
-        hidden: new Set(["ready", "shelf"]),
-        showEmpty: false,
-      }),
-      ["run", "need", "waiting"],
-    );
-  });
-
   it("treats only the original layout as the default", () => {
     const defaults = { order: [...INBOX_SECTION_KEYS], hidden: new Set<never>(), showEmpty: false };
 
@@ -135,7 +123,7 @@ describe("inbox section storage", () => {
     });
 
     try {
-      moveInboxSection("shelf", "need", "before");
+      moveInboxGroup("shelf", "need", "before");
       assert.deepEqual([...stored.keys()], ["chat-topics:inbox-order"]);
 
       setInboxShowEmpty(true);
@@ -188,7 +176,7 @@ describe("inbox section storage", () => {
       assert.equal(readCurrentInboxSections().hidden.has("need"), false);
       assert.equal(readCurrentInboxSections().hidden.has("shelf"), true);
 
-      moveInboxSection("shelf", "run", "before");
+      moveInboxGroup("shelf", "run", "before");
       assert.equal(persisted.length, 1);
 
       resetInboxSections();
@@ -200,16 +188,16 @@ describe("inbox section storage", () => {
 });
 
 describe("inbox section folds", () => {
-  it("opens only attention and running sections by default", () => {
+  it("folds only the Shelf by default", () => {
     assert.deepEqual(
       INBOX_SECTION_KEYS.map((key) => [key, defaultInboxSectionFolded(key)]),
       [
         ["need", false],
         ["failed", false],
-        ["finished", true],
-        ["ready", true],
+        ["finished", false],
+        ["ready", false],
         ["run", false],
-        ["waiting", true],
+        ["waiting", false],
         ["shelf", true],
       ],
     );
@@ -225,7 +213,7 @@ describe("inbox section folds", () => {
     assert.equal(inboxSectionFolded(stored, "need"), true);
     assert.equal(inboxSectionFolded(stored, "finished"), false);
     assert.equal(inboxSectionFolded(stored, "shelf"), false);
-    assert.equal(inboxSectionFolded(stored, "waiting"), true);
+    assert.equal(inboxSectionFolded(stored, "waiting"), false);
     assert.equal(inboxSectionFolded(stored, "run"), false);
   });
 

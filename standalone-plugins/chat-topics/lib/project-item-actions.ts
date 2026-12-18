@@ -2,6 +2,46 @@ import { z } from "zod";
 
 export const PROJECT_SIDEBAR_ITEM_DRAG_TYPE = "application/x-omnyo-project-sidebar-item";
 
+export function createSidebarActionRunner(
+  setBusy: (busy: boolean) => void,
+  report: (message: string) => void,
+) {
+  let busy = false;
+
+  return async (action: () => void | Promise<void>, failure = "Could not move sidebar item.") => {
+    if (busy) return;
+    busy = true;
+    let pending = false;
+
+    try {
+      const request = action();
+
+      if (request === undefined) return;
+      pending = true;
+      setBusy(true);
+      await request;
+    } catch (error) {
+      report(error instanceof Error && error.message ? error.message : failure);
+    } finally {
+      if (pending) setBusy(false);
+      busy = false;
+    }
+  };
+}
+
+export function projectSiblingOrder<T extends { id: string }>(
+  rows: readonly T[],
+  order: readonly string[] | null,
+): readonly T[] {
+  if (!order) return rows;
+  const index = new Map(rows.map((row) => [row.id, row]));
+  const pending = new Set(order);
+  const ordered = order.flatMap((id) => index.get(id) ?? []);
+  let next = 0;
+
+  return rows.map((row) => (pending.has(row.id) ? (ordered[next++] ?? row) : row));
+}
+
 const dragPayloadSchema = z.object({
   owner: z.string(),
   id: z.string(),

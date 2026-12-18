@@ -182,7 +182,10 @@ describe("SM-001 useNodeMeasurement state machine", () => {
     );
     expect(card.style.height).toBe("333px");
 
-    fireEvent.loadedMetadata(video);
+    const replacement = card.querySelector("video");
+
+    if (!replacement || replacement === video) throw new Error("Missing replacement clip");
+    fireEvent.loadedMetadata(replacement);
     expect(card.style.height).toBe("");
   });
 });

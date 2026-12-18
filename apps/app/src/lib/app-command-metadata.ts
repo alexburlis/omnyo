@@ -56,7 +56,7 @@ export const APP_COMMAND_GROUPS: readonly AppCommandGroup[] = [
       command(
         "tools.open",
         "Tools…",
-        "Find installed tools and pin them to the rail.",
+        "Find installed tools and pin them beside the apps.",
       ),
     ],
   },

@@ -1,9 +1,12 @@
-import { Activity, useState, type MouseEvent as ReactMouseEvent } from "react";
 import {
-  AppNavRail,
-  NavRailSettingsButton,
-} from "@/components/sidebar/AppNavRail";
+  Activity,
+  memo,
+  useState,
+  type MouseEvent as ReactMouseEvent,
+} from "react";
+import { AppNavRail } from "@/components/sidebar/AppNavRail";
 import { AppSidebar } from "@/components/sidebar/AppSidebar";
+import { SidebarHeaderActionsProvider } from "@/components/sidebar/SidebarHeaderActions";
 import { SidebarFooterStateProvider } from "@/components/sidebar/SidebarFooterState";
 import { SettingsSidebar } from "@/components/settings/SettingsSidebar";
 import { ResourceSidebar } from "@/components/tools/ResourceSidebar";
@@ -101,21 +104,19 @@ function PluginPageSidebarBody({
   );
 }
 
+/**
+ * Holds the drawer's content still while it slides shut. Only this wrapper
+ * follows the closing flag, so a tap that closes the drawer does not render
+ * the whole sidebar ahead of the first frame.
+ */
 export function AppLayoutSidebar({
   mode,
   pluginSidebar = null,
-  onResizeMouseDown,
-  onResetSidebarWidth,
-  isResizing,
-  settingsToggleRoutePath,
+  ...props
 }: AppLayoutSidebarProps) {
   const isCompactViewport = useIsSidebarCompactViewport();
   const isMobileSidebarClosing = useIsMobileSidebarClosing();
   const holdCurrentMode = isCompactViewport && isMobileSidebarClosing;
-  const sidebarScope = useSidebarScope();
-
-  const scopeKey =
-    sidebarScope.kind === "inbox" ? "inbox" : sidebarScope.projectId;
 
   const [lastVisible, setLastVisible] = useState<{
     mode: AppLayoutSidebarMode;
@@ -131,11 +132,32 @@ export function AppLayoutSidebar({
     setLastVisible({ mode, pluginSidebar });
   }
 
-  const renderedMode = holdCurrentMode ? lastVisible.mode : mode;
+  return (
+    <AppLayoutSidebarContent
+      {...props}
+      mode={mode}
+      renderedMode={lastVisible.mode}
+      renderedPluginSidebar={lastVisible.pluginSidebar}
+    />
+  );
+}
 
-  const renderedPluginSidebar = holdCurrentMode
-    ? lastVisible.pluginSidebar
-    : pluginSidebar;
+const AppLayoutSidebarContent = memo(function AppLayoutSidebarContent({
+  mode,
+  renderedMode,
+  renderedPluginSidebar,
+  onResizeMouseDown,
+  onResetSidebarWidth,
+  isResizing,
+  settingsToggleRoutePath,
+}: Omit<AppLayoutSidebarProps, "pluginSidebar"> & {
+  renderedMode: AppLayoutSidebarMode;
+  renderedPluginSidebar: ActivePluginPageSidebar | null;
+}) {
+  const sidebarScope = useSidebarScope();
+
+  const scopeKey =
+    sidebarScope.kind === "inbox" ? "inbox" : sidebarScope.projectId;
 
   const showingPluginSidebar =
     renderedMode === "app" &&
@@ -199,19 +221,11 @@ export function AppLayoutSidebar({
         isResizing={isResizing}
         isBodyHidden={renderedMode !== "app" || showingPluginSidebar}
         renderRail={(customize) => (
-          <AppNavRail
-            isAppMode={mode === "app"}
-            customize={customize}
-            isSettingsActive={mode === "settings"}
-            settingsToggleRoutePath={settingsToggleRoutePath}
-          />
+          <AppNavRail isAppMode={mode === "app"} customize={customize} />
         )}
-        railFooter={
-          <NavRailSettingsButton
-            isSettingsActive={mode === "settings"}
-            settingsToggleRoutePath={settingsToggleRoutePath}
-          />
-        }
+        isAppMode={mode === "app"}
+        isSettingsActive={mode === "settings"}
+        settingsToggleRoutePath={settingsToggleRoutePath}
         alternateBody={
           renderedMode === "settings" ? (
             <SettingsSidebar
@@ -262,7 +276,9 @@ export function AppLayoutSidebar({
                     data-cached-list-key={entry.key}
                     style={{ display: "none" }}
                   >
-                    {body}
+                    <SidebarHeaderActionsProvider value={null}>
+                      {body}
+                    </SidebarHeaderActionsProvider>
                   </div>
                 );
               })}
@@ -272,4 +288,4 @@ export function AppLayoutSidebar({
       />
     </SidebarFooterStateProvider>
   );
-}
+});

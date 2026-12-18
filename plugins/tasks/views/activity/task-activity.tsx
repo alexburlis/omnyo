@@ -30,7 +30,7 @@ import {
 } from "../../shell/data.js";
 import { Lightbox } from "../detail/attachments.js";
 import {
-  AttachmentChip,
+  StagedAttachmentChip,
   settleStagedUploads,
   stageFiles,
   uploadStagedAttachments,
@@ -538,7 +538,7 @@ export function CommentComposer({
       {pendingFiles.length > 0 ? (
         <div className="mt-2 flex flex-wrap gap-1.5">
           {pendingFiles.map((entry) => (
-            <AttachmentChip
+            <StagedAttachmentChip
               key={entry.id}
               entry={entry}
               onRemove={() => removeFile(entry.id)}

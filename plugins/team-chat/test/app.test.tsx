@@ -487,7 +487,7 @@ describe("plugins/team-chat app", () => {
     const pasteFile = new File(["abcd"], "paste.png", { type: "image/png" });
     fireEvent.change(fileInput, { target: { files: [pasteFile] } });
 
-    await screen.findByAltText("paste.png");
+    await screen.findByRole("button", { name: "Remove paste.png" });
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
 
     await waitFor(() => {

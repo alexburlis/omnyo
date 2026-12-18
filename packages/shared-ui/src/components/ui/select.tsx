@@ -16,7 +16,10 @@ import {
   LIST_HOVER_TRANSITION,
 } from "./motion.js";
 import { Icon } from "../../components/ui/icon.js";
-import { COARSE_POINTER_CHECK_SLOT_CLASS } from "./coarse-pointer-sizing.js";
+import {
+  COARSE_POINTER_CHECK_SLOT_CLASS,
+  COARSE_POINTER_INPUT_HEIGHT_CLASS,
+} from "./coarse-pointer-sizing.js";
 import {
   COMPACT_SHEET_CONTENT_STYLE,
   ResponsiveDrawerShell,
@@ -30,6 +33,7 @@ import {
 import {
   FIELD_FOCUS_RING_CLASS,
   INSET_FOCUS_RING_CLASS,
+  FIELD_INVALID_CLASS,
 } from "./focus-ring.js";
 
 const SELECT_OPEN_KEYS = new Set([" ", "Enter", "ArrowUp", "ArrowDown"]);
@@ -245,8 +249,10 @@ const SelectTrigger = React.forwardRef<
       <SelectPrimitive.Trigger
         ref={ref}
         className={cn(
-          `flex w-full items-center justify-between whitespace-nowrap rounded-md border border-input bg-transparent px-2 py-0 pointer-coarse:px-3 pointer-coarse:py-2 text-sm ${CONTROL_HOVER_TRANSITION} placeholder:text-muted-foreground ${FIELD_FOCUS_RING_CLASS} disabled:cursor-not-allowed disabled:opacity-50 [&>span]:line-clamp-1`,
-          size === "sm" ? "h-6 pointer-coarse:h-9" : "h-7 pointer-coarse:h-9",
+          `flex w-full items-center justify-between whitespace-nowrap rounded-md border border-input bg-transparent px-2 py-0 pointer-coarse:px-3 pointer-coarse:py-2 text-sm ${CONTROL_HOVER_TRANSITION} data-placeholder:text-muted-foreground ${FIELD_FOCUS_RING_CLASS} ${FIELD_INVALID_CLASS} disabled:cursor-not-allowed disabled:opacity-50 [&>span]:line-clamp-1`,
+          size === "sm"
+            ? "h-6 pointer-coarse:h-9"
+            : COARSE_POINTER_INPUT_HEIGHT_CLASS,
           className,
         )}
         {...props}
@@ -254,7 +260,7 @@ const SelectTrigger = React.forwardRef<
       >
         {children}
         <SelectPrimitive.Icon asChild>
-          <Icon name="ChevronDown" className="size-4 opacity-50" />
+          <Icon name="ChevronDown" className="size-4 shrink-0 opacity-50" />
         </SelectPrimitive.Icon>
       </SelectPrimitive.Trigger>
     );

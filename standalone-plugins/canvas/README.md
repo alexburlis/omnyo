@@ -40,8 +40,12 @@ the bottom right use the viewport center, and clicking the percentage between th
 fits the board. The padded minimap, **Jump to latest** and full-screen controls
 help you navigate.
 
+Click a module to add a short reference to your next chat message. Click another
+module to replace the reference, or click the board background to remove it.
+Sending the message clears the highlight.
+
 Drag a module header to move it on desktop, and use **Reset position** to return
-it to flow. Select a module to reference, pin or hide it. On compact screens, the
+it to flow. Select a module to pin or hide it. On compact screens, the
 header opens a list in composition reading order. The workbench exposes module
 inspection, changes and sources. Its form controls can use dropdowns and tabs.
 

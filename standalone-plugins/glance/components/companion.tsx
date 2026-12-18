@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { Popover, PopoverContent, PopoverTrigger } from "@omnyo/shared-ui/popover";
 import { Button } from "@omnyo/shared-ui/button";
+import { StatusDot } from "@omnyo/shared-ui/status-dot";
 import {
   experimental_Icon as Icon,
   type ExperimentalThreadCompanionProps,
@@ -20,7 +21,7 @@ import { resolveGlanceDisplay } from "./glance-model";
 import { LoopBadge, LoopSection, useChatLoop, type LoopSource } from "./loop";
 import { archiveOverview } from "./overview";
 import type { PresentationStatus } from "./presentation";
-import { readyLabel, StaleStatus, statusDots, statusLabels } from "./shared";
+import { readyLabel, StaleStatus, statusLabels, statusTones } from "./shared";
 
 export const companionIcon = "glance/card";
 
@@ -331,7 +332,7 @@ export function ToolbarCardView({
           data-glance-companion="toolbar"
           className={`inline-flex h-6 max-w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-full px-2 text-xs transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring ${
             status === "needs-you"
-              ? "bg-warning/10 text-foreground hover:bg-warning/15"
+              ? "bg-status-needs-you/16 text-foreground hover:bg-status-needs-you/24"
               : "text-muted-foreground hover:bg-state-hover aria-expanded:bg-state-active"
           }`}
         >
@@ -344,10 +345,7 @@ export function ToolbarCardView({
               <span className="block h-full w-1/3 animate-indeterminate-progress rounded-full bg-timeline-accent" />
             </span>
           ) : (
-            <span
-              aria-hidden="true"
-              className={`size-2 shrink-0 rounded-full ${statusDots[status]}`}
-            />
+            <StatusDot tone={statusTones[status]} />
           )}
           {status === "idle" ? null : (
             <span aria-hidden="true" className="min-w-0 truncate">

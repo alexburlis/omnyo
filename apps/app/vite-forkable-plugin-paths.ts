@@ -10,12 +10,14 @@ interface ForkablePluginPaths {
   paths: [pattern: string, target: string][];
 }
 
-function readForkablePluginPaths(): ForkablePluginPaths[] {
+function readForkablePluginPaths(
+  otherPlugins: readonly string[],
+): ForkablePluginPaths[] {
   const { plugins } = JSON.parse(
     readFileSync(join(repoRoot, "scripts", "forkable-plugins.json"), "utf8"),
   ) as { plugins: string[] };
 
-  return plugins.map((pluginDir) => {
+  return [...plugins, ...otherPlugins].map((pluginDir) => {
     const root = join(repoRoot, pluginDir);
 
     const tsconfig = JSON.parse(
@@ -48,13 +50,21 @@ function mapPath(
     )
     .sort(([left], [right]) => right.length - left.length);
 
+  // INVARIANT: TypeScript allows one "*" per paths target, so replacing every "*" substitutes exactly that one.
   return match === undefined
     ? null
-    : match[1].replace("*", specifier.slice(match[0].length - 1));
+    : match[1].replaceAll("*", specifier.slice(match[0].length - 1));
 }
 
-export function forkablePluginPaths(appSourceDir: string): Plugin {
-  const plugins = readForkablePluginPaths();
+/**
+ * @param otherPlugins Directories of plugins that map `@/` in their own
+ * tsconfig without being forkable, such as one the catalog draws.
+ */
+export function forkablePluginPaths(
+  appSourceDir: string,
+  otherPlugins: readonly string[] = [],
+): Plugin {
+  const plugins = readForkablePluginPaths(otherPlugins);
   const appSourcePrefix = `${normalizePath(appSourceDir)}/`;
 
   return {
