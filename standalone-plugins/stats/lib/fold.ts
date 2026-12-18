@@ -524,7 +524,13 @@ export function fold(
       if (state.turn && ownsTurn) {
         state.turn.output += delta.output;
 
-        if (unknown || (!reset && delta.output > 0 && delta.output !== last.output))
+        // INVARIANT: Concurrent generation invalidates speed estimates but preserves token counts.
+        const overlapsTool =
+          state.turn.kind === "measuring" &&
+          delta.output > 0 &&
+          Object.keys(state.turn.open).some((key) => key.startsWith("tool:"));
+
+        if (unknown || overlapsTool || (!reset && delta.output > 0 && delta.output !== last.output))
           state.turn = taintTurn(state.turn);
       }
 
@@ -554,7 +560,16 @@ export function fold(
       )
         break;
 
-      if (!blockedTypes.has(item.type)) break;
+      if (!blockedTypes.has(item.type)) {
+        if (
+          turn.kind === "measuring" &&
+          (item.type === "agentMessage" || item.type === "reasoning") &&
+          Object.keys(turn.open).some((id) => id.startsWith("tool:"))
+        )
+          state.turn = taintTurn(turn);
+        break;
+      }
+
       const key = `tool:${item.id}`;
 
       if (row.type === "item/started") {

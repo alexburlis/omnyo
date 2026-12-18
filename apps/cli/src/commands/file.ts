@@ -9,6 +9,50 @@ interface FileTargetOptions {
   root?: string;
 }
 
+interface FileReadOptions extends FileTargetOptions {
+  lines?: string;
+  ifChanged?: string;
+}
+
+function readRange(value: string) {
+  const match = /^([1-9]\d*):([1-9]\d*)$/u.exec(value);
+  const start = Number(match?.[1]);
+  const end = Number(match?.[2]);
+
+  if (!Number.isSafeInteger(end) || !Number.isSafeInteger(start) || end < start)
+    throw new Error(
+      "--lines requires a positive inclusive range such as 10:25",
+    );
+
+  return { start, end };
+}
+
+function excerpt(text: string, range: ReturnType<typeof readRange>) {
+  let total = 0;
+  let start = text.length;
+  let end = text.length;
+
+  for (let i = 0; i < text.length;) {
+    total++;
+
+    if (total === range.start) start = i;
+    const newline = text.indexOf("\n", i);
+    i = newline < 0 ? text.length : newline + 1;
+
+    if (total === range.end) end = i;
+  }
+
+  const before = Math.min(range.start - 1, total);
+  const after = Math.max(total - range.end, 0);
+
+  return {
+    content: text.slice(start, end),
+    omittedBefore: before,
+    omittedAfter: after,
+    totalLines: total,
+  };
+}
+
 interface FileListOptions extends FileTargetOptions {
   directories?: boolean;
   exclude?: string[];
@@ -80,15 +124,72 @@ export function registerFileCommands(
   file
     .command("read <path>")
     .description("Read a file")
+    .option(
+      "--lines <start:end>",
+      "Print only this inclusive UTF-8 line range and report omissions",
+    )
+    .option(
+      "--if-changed <sha256>",
+      "Omit content if the authorized file still has this SHA-256",
+    )
     .option("--host <id>", "Machine ID")
     .option("--root <path>", "Confining root path")
     .option("--json", "Print machine-readable JSON output")
     .action(
-      action(async (path: string, opts: FileTargetOptions) => {
+      action(async (path: string, opts: FileReadOptions) => {
+        const range = opts.lines === undefined ? null : readRange(opts.lines);
+
+        if (
+          opts.ifChanged !== undefined &&
+          !/^[a-f0-9]{64}$/iu.test(opts.ifChanged)
+        )
+          throw new Error("--if-changed requires a SHA-256 digest");
+
         const result = await createCliOmnyoSdk(getUrl()).files.read({
           path,
           ...commonTarget(opts),
         });
+
+        if (
+          opts.ifChanged !== undefined &&
+          opts.ifChanged.toLowerCase() === result.sha256
+        ) {
+          const { sha256, sizeBytes } = result;
+
+          if (
+            !outputJson(opts, {
+              path: result.path,
+              sha256,
+              sizeBytes,
+              unchanged: true,
+            })
+          )
+            console.error("Unchanged (SHA-256 " + sha256 + ")");
+
+          return;
+        }
+
+        if (range) {
+          if (result.contentEncoding !== "utf8")
+            throw new Error("--lines requires a UTF-8 file");
+          const page = excerpt(result.content, range);
+
+          if (!outputJson(opts, { ...result, ...page })) {
+            process.stdout.write(page.content);
+            console.error(
+              "Omitted " +
+                page.omittedBefore +
+                " earlier and " +
+                page.omittedAfter +
+                " later lines of " +
+                page.totalLines +
+                ". SHA-256 " +
+                result.sha256,
+            );
+          }
+
+          return;
+        }
 
         if (outputJson(opts, result)) return;
 

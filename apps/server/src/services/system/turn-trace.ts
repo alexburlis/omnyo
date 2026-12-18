@@ -98,6 +98,15 @@ function logTurnTrace(trace: TurnTrace, outcome: string): void {
     tracesAwaitingOutput.delete(trace.threadId);
   }
 
+  const between = (from: TurnTraceSpanName, to: TurnTraceSpanName) => {
+    const start = trace.spans.get(from);
+    const end = trace.spans.get(to);
+
+    return start === undefined || end === undefined || end < start
+      ? null
+      : roundDurationMs(end - start);
+  };
+
   trace.logger.info(
     {
       turnTrace: {
@@ -105,6 +114,26 @@ function logTurnTrace(trace: TurnTrace, outcome: string): void {
         hostId: trace.hostId,
         commandType: trace.commandType,
         outcome,
+        // INVARIANT: Coordinator intervals may overlap. Dispatch includes CLI and provider time.
+        turnPhasesMs: {
+          beforeDispatch: between("send.received", "command.sent"),
+          runtimeConfig: between(
+            "runtimeConfig.started",
+            "runtimeConfig.built",
+          ),
+          dispatchToOutput: between(
+            "command.sent",
+            "firstOutput.batchReceived",
+          ),
+          commitOutput: between(
+            "firstOutput.batchReceived",
+            "firstOutput.committed",
+          ),
+          notifyOutput: between(
+            "firstOutput.committed",
+            "firstOutput.notified",
+          ),
+        },
         spans: Object.fromEntries(trace.spans),
         rpcs: trace.rpcs,
         daemon: trace.daemon,

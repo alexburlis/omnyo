@@ -1,6 +1,7 @@
 import type {
   AvailableModel,
   Environment,
+  GitBranchSelection,
   Host,
   PendingInteraction,
   Thread,
@@ -61,7 +62,7 @@ export interface CreateHostThreadOptions {
   providerId?: string;
   title?: string;
   workspace:
-    | { type: "managed-worktree" }
+    | { type: "managed-worktree"; baseBranch?: GitBranchSelection }
     | { type: "personal" }
     | { branch?: UnmanagedBranchSpec; path: string | null; type: "unmanaged" };
 }
@@ -138,7 +139,10 @@ function toWorkspaceArgs(
     return workspace;
   }
 
-  return { ...workspace, baseBranch: { kind: "default" } };
+  return {
+    ...workspace,
+    baseBranch: workspace.baseBranch ?? { kind: "default" },
+  };
 }
 
 function requireEnvironmentMergeBaseBranch(environment: Environment): string {

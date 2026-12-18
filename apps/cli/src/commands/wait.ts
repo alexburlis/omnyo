@@ -1,4 +1,5 @@
 import { Command } from "commander";
+import { INBOX_TERMINAL_EXIT_EVENT_PREFIX } from "@omnyo/domain";
 import type {
   InboxEventCheckResponse,
   InboxEventSourceView,
@@ -143,9 +144,17 @@ function waitRegistration(opts: WaitRegisterOptions): InboxWaitRegisterRequest {
       message: "--check and --at go together.",
     });
 
+  const [event] = opts.event;
+
+  const commandExitKey =
+    opts.event.length === 1 &&
+    event?.startsWith(INBOX_TERMINAL_EXIT_EVENT_PREFIX)
+      ? event
+      : undefined;
+
   return {
     key: requireFlag(
-      opts.key,
+      opts.key ?? commandExitKey,
       "--key",
       "Pass a stable --key that names this wait, such as --key review-pr-42.",
     ),
@@ -394,7 +403,7 @@ export function registerWaitCommands(
     )
     .option(
       "--event <key>",
-      "An event key wakes the chat, such as host-reconnect:<hostId>; omnyo wait sources lists installed formats (repeatable)",
+      "An event key wakes the chat (repeatable). Use terminal-exit:<terminalId> alone for an existing command terminal in this chat. omnyo wait sources lists the formats.",
       collectOption,
       [],
     )

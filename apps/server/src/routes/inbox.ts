@@ -6,7 +6,11 @@ import {
 } from "@omnyo/server-contract";
 import type { Hono } from "hono";
 import { ApiError } from "../errors.js";
-import { getRequestPrincipal, requireOwnerRole } from "../request-context.js";
+import {
+  assertHostAllowedForCaller,
+  getRequestPrincipal,
+  requireOwnerRole,
+} from "../request-context.js";
 import { audienceForThread } from "../ws/audience.js";
 import type { AppDeps } from "../types.js";
 import { requirePublicThread } from "../services/lib/entity-lookup.js";
@@ -398,6 +402,8 @@ export function registerInboxRoutes(app: Hono, deps: AppDeps): void {
         by: input.by,
         resume: input.resume,
         after: input.after,
+        assertTerminalHostAllowed: (hostId) =>
+          assertHostAllowedForCaller(context, hostId, "wait for a terminal"),
       },
       requestInboxActor(context),
       now,

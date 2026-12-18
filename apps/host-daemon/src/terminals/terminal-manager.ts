@@ -955,24 +955,25 @@ export class TerminalManager {
   }
 
   private sendTerminalReplay(args: SendTerminalReplayArgs): void {
-    const replayEntries = args.scrollback.filter(
-      (entry) => entry.chunk.seq >= args.message.sinceSeq,
-    );
+    // INVARIANT: Chunks are ordered by sequence. Keep the last eligible chunk intact.
+    let first = args.scrollback.length;
+    let bytes = 0;
 
-    let replayBytes = replayEntries.reduce(
-      (total, entry) => total + entry.byteLength,
-      0,
-    );
+    while (first > 0) {
+      const entry = args.scrollback[first - 1]!;
 
-    while (replayEntries.length > 1 && replayBytes > args.message.tailBytes) {
-      const removed = replayEntries.shift();
+      if (entry.chunk.seq < args.message.sinceSeq) break;
 
-      if (removed) {
-        replayBytes -= removed.byteLength;
-      }
+      if (
+        first < args.scrollback.length &&
+        bytes + entry.byteLength > args.message.tailBytes
+      )
+        break;
+      bytes += entry.byteLength;
+      first--;
     }
 
-    const chunks = replayEntries.map((entry) => entry.chunk);
+    const chunks = args.scrollback.slice(first).map((entry) => entry.chunk);
     this.options.sendMessage({
       type: "terminal.replay",
       requestId: args.message.requestId,

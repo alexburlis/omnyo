@@ -329,7 +329,12 @@ describe("worktree host entry", () => {
       await mkdir(module, { recursive: true });
       await writeFile(join(module, "go.mod"), "module x\n");
       await git(created.path, "add", ".");
-      await git(created.path, "commit", "-m", "add read-only module cache fixture");
+      await git(
+        created.path,
+        "commit",
+        "-m",
+        "add read-only module cache fixture",
+      );
       await chmod(join(module, "go.mod"), 0o444);
       await chmod(module, 0o555);
 
@@ -1017,6 +1022,34 @@ describe("worktree host entry", () => {
     },
   );
 
+  it("uses the fetched remote commit when a local branch also matches the remote name", async () => {
+    const { root, sourcePath, dataDir } = await createSourceRepository();
+    const clone = join(root, "clone");
+    await git(root, "clone", sourcePath, clone);
+    const oldHead = await git(clone, "rev-parse", "HEAD");
+    await git(clone, "branch", "origin/main", "HEAD");
+    await writeFile(join(sourcePath, "README.md"), "fresh remote\n");
+    await git(sourcePath, "commit", "-am", "advance remote");
+    const remoteHead = await git(sourcePath, "rev-parse", "HEAD");
+
+    const result = await createHarness(dataDir).experimental_call("create", {
+      ...createInput({
+        operationId: "explicit-remote",
+        sourcePath: clone,
+        pathKey: "explicit-remote",
+        branchName: "omnyo/explicit-remote",
+      }),
+      baseBranch: { kind: "named", name: "origin/main" },
+    });
+
+    if (result.status !== "created") throw new Error(result.message);
+    expect(await git(result.path, "rev-parse", "HEAD")).toBe(remoteHead);
+    expect(await git(clone, "rev-parse", "refs/heads/origin/main")).toBe(
+      oldHead,
+    );
+    expect(await git(clone, "rev-parse", "HEAD")).toBe(oldHead);
+  });
+
   it("fails when an explicit remote base cannot be fetched", async () => {
     const { root, sourcePath, dataDir } = await createSourceRepository();
     const clone = join(root, "clone");
@@ -1293,7 +1326,7 @@ describe("worktree host entry", () => {
 
       expect(result).toMatchObject({
         status: "created",
-        path: join(dataDir, "worktrees", pathKey, expectedLeaf),
+        path: join(await realpath(dataDir), "worktrees", pathKey, expectedLeaf),
       });
 
       if (result.status !== "created") throw new Error(result.message);
@@ -1444,7 +1477,7 @@ describe("worktree host entry", () => {
 
     expect(result).toMatchObject({
       status: "created",
-      path: join(dataDir, "worktrees", "thr_1", "repo"),
+      path: join(await realpath(dataDir), "worktrees", "thr_1", "repo"),
       baseBranch: "release",
     });
 
@@ -1473,13 +1506,98 @@ describe("worktree host entry", () => {
 
     expect(result).toMatchObject({
       status: "created",
-      path: join(dataDir, "worktrees", "thr_detached", "repo"),
+      path: join(await realpath(dataDir), "worktrees", "thr_detached", "repo"),
       baseBranch: "v1.0",
     });
 
     if (result.status !== "created") throw new Error(result.message);
     expect(existsSync(join(result.path, "README.md"))).toBe(true);
     await harness.experimental_dispose();
+  });
+
+  it.each(["worktrees", "attempt", "checkout"])(
+    "refuses to create or remove a worktree through a %s symlink",
+    async (segment) => {
+      const { root, sourcePath, dataDir } = await createSourceRepository();
+      const foreign = join(root, "foreign");
+      const pathKey = "attempt";
+      const worktrees = join(dataDir, "worktrees");
+      const attempt = join(worktrees, pathKey);
+      const target = join(attempt, "repo");
+
+      const link =
+        segment === "worktrees"
+          ? worktrees
+          : segment === "attempt"
+            ? attempt
+            : target;
+
+      await mkdir(foreign);
+      await mkdir(resolve(link, ".."), { recursive: true });
+      await symlink(foreign, link, "junction");
+      await writeFile(join(foreign, "keep.txt"), "outside work\n");
+      const harness = createHarness(dataDir);
+
+      expect(
+        await harness.experimental_call(
+          "create",
+          createInput({
+            operationId: "escape",
+            sourcePath,
+            pathKey,
+            branchName: "omnyo/escape",
+          }),
+        ),
+      ).toMatchObject({
+        status: "failed",
+        message: expect.stringContaining("physical directory"),
+      });
+      expect(
+        await harness.experimental_call("remove", {
+          operationId: "escape-cleanup",
+          pathKey,
+          path: target,
+        }),
+      ).toMatchObject({ status: "failed" });
+      expect(await readdir(foreign)).toEqual(["keep.txt"]);
+      expect(await git(sourcePath, "branch", "--list", "omnyo/escape")).toBe(
+        "",
+      );
+    },
+  );
+
+  it("refuses an unrelated checkout at the target even when its branch matches", async () => {
+    const { sourcePath, dataDir } = await createSourceRepository();
+    const branchName = "omnyo/matching-name";
+    const pathKey = "foreign";
+    const target = join(dataDir, "worktrees", pathKey, "repo");
+    await mkdir(target, { recursive: true });
+    await git(target, "init", `--initial-branch=${branchName}`);
+    await writeFile(join(target, "kept.txt"), "foreign work\n");
+    await git(target, "add", ".");
+    await git(target, "commit", "-m", "foreign history");
+    const before = await git(target, "rev-parse", "HEAD");
+    const harness = createHarness(dataDir);
+
+    expect(
+      await harness.experimental_call(
+        "create",
+        createInput({
+          operationId: "foreign",
+          sourcePath,
+          pathKey,
+          branchName,
+        }),
+      ),
+    ).toMatchObject({
+      status: "failed",
+      message: expect.stringContaining("selected repository"),
+    });
+    expect(await git(target, "rev-parse", "HEAD")).toBe(before);
+    expect(await readFile(join(target, "kept.txt"), "utf8")).toBe(
+      "foreign work\n",
+    );
+    expect(existsSync(`${target}.completed`)).toBe(false);
   });
 
   it("re-runs create with the same path key without replacing a valid worktree", async () => {
@@ -1547,7 +1665,10 @@ describe("worktree host entry", () => {
       }),
     );
 
-    expect(resumed).toMatchObject({ status: "created", path: targetPath });
+    expect(resumed).toMatchObject({
+      status: "created",
+      path: await realpath(targetPath),
+    });
     expect(existsSync(setupMarker)).toBe(false);
     expect(progressText(harness)).not.toContain("Running .omnyo-env-setup.sh");
     await harness.experimental_dispose();
