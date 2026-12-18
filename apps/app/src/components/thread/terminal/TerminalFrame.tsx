@@ -105,7 +105,7 @@ export function TerminalFrame({
         <Icon name="Terminal" className="size-3.5 shrink-0" aria-hidden />
         <span className="min-w-0 truncate font-mono">
           {session
-            ? composer || session.title.startsWith("Native session · ")
+            ? composer
               ? session.title
               : session.initialCwd
             : "Starting terminal…"}

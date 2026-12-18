@@ -1,4 +1,3 @@
-import { terminalWriterSchema } from "./native-transcript.js";
 import { hostDaemonContributedEnvEntrySchema } from "./commands.js";
 import { desktopBrowserChangedSchema } from "./desktop-browser.js";
 import { hostDaemonPreviewStatusChangedMessageSchema } from "./previews.js";
@@ -587,7 +586,6 @@ const hostDaemonTerminalOpenTargetSchema = z.discriminatedUnion("kind", [
 const hostDaemonTerminalOpenMessageSchema = z
   .object({
     type: z.literal("terminal.open"),
-    writer: terminalWriterSchema.optional(),
     contributedEnv: z.array(hostDaemonContributedEnvEntrySchema).default([]),
     requestId: terminalRequestIdSchema,
     terminalId: terminalIdSchema,
@@ -843,8 +841,6 @@ const hostDaemonTerminalOutputMessageSchema = z
 const hostDaemonTerminalReplayMessageSchema = z
   .object({
     type: z.literal("terminal.replay"),
-    liveWriter: terminalWriterSchema.optional(),
-    observedExit: terminalWriterSchema.optional(),
     more: z.literal(true).optional(),
     requestId: terminalRequestIdSchema,
     terminalId: terminalIdSchema,
@@ -857,7 +853,6 @@ const hostDaemonTerminalReplayMessageSchema = z
 const hostDaemonTerminalExitedMessageSchema = z
   .object({
     type: z.literal("terminal.exited"),
-    observedExit: terminalWriterSchema.optional(),
     terminalId: terminalIdSchema,
     exitCode: z.number().int().nullable(),
     closeReason: terminalCloseReasonSchema,
@@ -867,7 +862,6 @@ const hostDaemonTerminalExitedMessageSchema = z
 const hostDaemonTerminalErrorMessageSchema = z
   .object({
     type: z.literal("terminal.error"),
-    launchRejected: terminalWriterSchema.optional(),
     requestId: terminalRequestIdSchema,
     terminalId: terminalIdSchema,
     code: z.string().min(1),

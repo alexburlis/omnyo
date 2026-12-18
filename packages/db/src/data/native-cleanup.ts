@@ -6,7 +6,7 @@ import {
   environments,
   nativeCleanupHolds,
 } from "../schema.js";
-import { canonicalNativeId, isNativeUuid } from "./native-thread-writers.js";
+import { canonicalNativeId, isNativeUuid } from "./native-thread-imports.js";
 
 export function captureNativeCleanupHolds(
   db: DbQueryConnection,

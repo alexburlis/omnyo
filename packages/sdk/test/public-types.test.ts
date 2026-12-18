@@ -467,7 +467,6 @@ type ExpectedThreadSectionsKey = "create" | "delete" | "list" | "update";
 type ExpectedThreadsKey =
   | "experimental_importNative"
   | "experimental_nativeSessionClaims"
-  | "terminalContinuation"
   | "experimental_continue"
   | "experimental_continueAll"
   | "experimental_continuationState"

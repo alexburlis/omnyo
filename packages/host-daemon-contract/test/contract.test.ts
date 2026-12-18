@@ -490,7 +490,6 @@ const ONLINE_RPC_RESPONSE_RESULT_FIXTURES: OnlineRpcResponseResultFixtures = {
   "host.macos_spotlight.open_settings": {
     opened: true,
   },
-  "host.native_transcript_v1": { status: "unavailable" },
   "host.capabilities_v1": {
     providers: [],
     acp: [],
