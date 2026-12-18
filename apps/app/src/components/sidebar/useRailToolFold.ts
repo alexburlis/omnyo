@@ -3,8 +3,8 @@ import { useLayoutEffect, useState, type RefObject } from "react";
 const STRIP_GAP = 2;
 
 /**
- * How many pinned tools fit beside the apps. The active app keeps its name and
- * the rest keep their full width, so tools fold into the launcher first.
+ * Reserve a fixed slot per app and one for the launcher. Pinned tools fold
+ * into the launcher before the apps have to shrink.
  */
 export function visibleRailToolCount({
   stripWidth,
@@ -23,27 +23,16 @@ export function visibleRailToolCount({
   return Math.min(totalPinned, Math.max(0, Math.floor(free / slot)));
 }
 
-function naturalAppsWidth(strip: HTMLElement, tileWidth: number): number {
-  let width = 0;
-
-  for (const tile of strip.querySelectorAll<HTMLElement>("[data-rail-space]")) {
-    width += Math.max(tile.offsetWidth, tileWidth) + STRIP_GAP;
-  }
-
-  return width;
-}
-
 export function useRailToolFold({
   stripRef,
   launcherRef,
-  appsKey,
+  appCount,
   totalPinned,
 }: {
   /** The strip that holds both the apps and the tools. */
   stripRef: RefObject<HTMLElement | null>;
   launcherRef: RefObject<HTMLElement | null>;
-  /** Changes when the apps shown, or the one that carries its name, change. */
-  appsKey: string;
+  appCount: number;
   totalPinned: number;
 }): number {
   const [visible, setVisible] = useState(totalPinned);
@@ -66,6 +55,9 @@ export function useRailToolFold({
       }
 
       const style = getComputedStyle(strip);
+      const toolWidth = launcher.offsetWidth;
+
+      if (toolWidth === 0) return;
 
       setVisible(
         visibleRailToolCount({
@@ -73,8 +65,8 @@ export function useRailToolFold({
             strip.clientWidth -
             (Number.parseFloat(style.paddingLeft) || 0) -
             (Number.parseFloat(style.paddingRight) || 0),
-          appsWidth: naturalAppsWidth(strip, launcher.offsetWidth),
-          toolWidth: launcher.offsetWidth,
+          appsWidth: appCount * (toolWidth + STRIP_GAP),
+          toolWidth,
           totalPinned,
         }),
       );
@@ -83,12 +75,10 @@ export function useRailToolFold({
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(strip);
-
-    for (const tile of strip.querySelectorAll("[data-rail-space]"))
-      observer.observe(tile);
+    observer.observe(launcher);
 
     return () => observer.disconnect();
-  }, [appsKey, launcherRef, stripRef, totalPinned]);
+  }, [appCount, launcherRef, stripRef, totalPinned]);
 
   return Math.min(visible, totalPinned);
 }

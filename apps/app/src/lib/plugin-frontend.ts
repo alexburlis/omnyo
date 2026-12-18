@@ -64,6 +64,7 @@ import {
   beginPluginFrontendDiscoveryPass,
   clearPluginFrontendDiscoveryOnAuthError,
   finishPluginFrontendDiscoveryPass,
+  getPluginFrontendDiscoverySnapshot,
   setPluginFrontendLoadFailed,
   setPluginFrontendErrors,
   setPluginFrontendActiveIds,
@@ -380,7 +381,9 @@ export async function fetchFrontendCandidates(
       return [];
     }
 
-    setServerPluginsStarting(false);
+    // INVARIANT: A transient read failure cannot settle a pending startup.
+    if (getPluginFrontendDiscoverySnapshot().startingPluginIds.size === 0)
+      setServerPluginsStarting(false);
 
     throw error;
   }
@@ -1716,6 +1719,54 @@ export function createPluginFrontendReconcileScheduler(args: {
   return { schedule: () => scheduler.schedule() };
 }
 
+/**
+ * The server can finish starting before the browser subscribes to changes.
+ * Recheck partial inventories through the realtime scheduler after each pass.
+ * Release discovery after the last attempt so the sidebar can offer Retry.
+ */
+export function createPluginStartupRecovery(schedule: () => void) {
+  const delays = [500, 1_000, 2_000, 4_000, 8_000, 15_000];
+  let attempt = 0;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  function reset() {
+    clearTimeout(timer);
+    timer = undefined;
+    attempt = 0;
+  }
+
+  return {
+    reset,
+    afterPass(starting: boolean) {
+      if (!starting) return reset();
+
+      if (timer !== undefined) return;
+
+      const delay = delays[attempt];
+
+      if (delay === undefined) {
+        reset();
+        setServerPluginsStarting(false);
+        console.warn(
+          "Plugin startup did not settle after repeated inventory checks.",
+        );
+
+        return;
+      }
+
+      timer = setTimeout(() => {
+        timer = undefined;
+        attempt++;
+        schedule();
+      }, delay);
+    },
+  };
+}
+
+const startupRecovery = createPluginStartupRecovery(
+  schedulePluginFrontendReconcile,
+);
+
 const state = createPluginFrontendReconcileState();
 
 let bootPromise: Promise<void> | null = null;
@@ -1929,12 +1980,25 @@ function installPluginFrontendPageLifecycle(): void {
     restore: () => schedulePluginFrontendReconcile(),
     teardown: () => {
       setPluginFrontendReconcilePending(true);
+      startupRecovery.reset();
       void disposePluginFrontends(state, browserReconcileDeps);
     },
   });
 
   window.addEventListener("pagehide", (event) => lifecycle.onPageHide(event));
   window.addEventListener("pageshow", (event) => lifecycle.onPageShow(event));
+}
+
+async function reconcileBrowserFrontends(): Promise<void> {
+  try {
+    await reconcilePluginFrontends(state, browserReconcileDeps);
+    publishBrowserDiagnostics();
+  } finally {
+    startupRecovery.afterPass(
+      !state.tornDown &&
+        getPluginFrontendDiscoverySnapshot().startingPluginIds.size > 0,
+    );
+  }
 }
 
 export function bootPluginFrontends(): Promise<void> {
@@ -1951,8 +2015,7 @@ export function bootPluginFrontends(): Promise<void> {
     installPluginRuntime();
     installPluginFrontendPageLifecycle();
     requestToaster();
-    await reconcilePluginFrontends(state, browserReconcileDeps);
-    publishBrowserDiagnostics();
+    await reconcileBrowserFrontends();
   })().catch((error: unknown) => {
     bootPromise = null;
     setPluginFrontendLoadFailed(true);
@@ -2001,8 +2064,7 @@ async function runLiveReconcile(): Promise<void> {
       return;
     }
 
-    await reconcilePluginFrontends(state, browserReconcileDeps);
-    publishBrowserDiagnostics();
+    await reconcileBrowserFrontends();
   } catch (error) {
     setPluginFrontendErrors(
       new Map([

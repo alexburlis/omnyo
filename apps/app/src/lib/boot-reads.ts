@@ -127,6 +127,7 @@ export function createBootReads(deps: {
   const now = deps.now ?? Date.now;
   const parts = partsByCanonicalRead(deps.origin);
   let pageAccepting = deps.page !== null;
+  let servedPlugins = false;
   let refreshWindow: PendingRead[] | null = null;
 
   const matchPart = (
@@ -224,6 +225,12 @@ export function createBootReads(deps: {
 
       if (deps.page.requestedParts && !deps.page.requestedParts.has(part)) {
         return null;
+      }
+
+      // INVARIANT: An invalidation must never replay the initial plugin inventory.
+      if (part === "plugins") {
+        if (servedPlugins) return null;
+        servedPlugins = true;
       }
 
       return respond(deps.page.outcome, part, signal, network);
