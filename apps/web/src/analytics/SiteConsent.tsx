@@ -255,7 +255,7 @@ export function SiteConsent() {
           ? "Your browser asks sites not to track you, so these stay off."
           : undefined
       }
-      description="Burlis Management GmbH would like to count use of this website and receive browser error reports. Usage counts contain no visitor ID or search text. The site works the same either way."
+      description="Burlis Management GmbH would like to count use of this website and receive browser error reports. With usage analytics, we also get an email with the file and time when you click a homepage download. No visitor ID or search text. The site works the same either way."
       error={
         state.banner.kind === "open" && state.banner.failed
           ? "Your choice couldn’t be saved. Allow cookies for this site and try again."
@@ -281,7 +281,7 @@ export function SiteConsent() {
             label: "Usage analytics",
             enabled: state.granted.analytics,
             description:
-              "Counts page sections, download clicks, result-count ranges and interest in kinds of public listings. No recordings, visitor ID or search terms. See Privacy for collection availability.",
+              "Counts page sections, download clicks, result-count ranges and interest in kinds of public listings. Homepage download clicks can email us the file and time. No recordings, visitor ID or search terms.",
           },
           {
             id: "diagnostics",
