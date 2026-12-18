@@ -528,6 +528,14 @@ describe("CommandRouter", () => {
     const router = createRouter(harness);
 
     const command = createTurnSubmitCommand();
+    const run = harness.runtime.runTurn.bind(harness.runtime);
+    harness.runtime.runTurn = async (args) => {
+      args.onBridgePhase?.("bridge.encode");
+      args.onBridgePhase?.("bridge.sent");
+      args.onBridgePhase?.("bridge.reply");
+
+      return run(args);
+    };
 
     const response = await runRouterCommand({
       command,
@@ -549,7 +557,11 @@ describe("CommandRouter", () => {
       "skills.staged",
       "runtime.ready",
       "input.staged",
+      "bridge.encode",
+      "bridge.sent",
+      "bridge.reply",
       "bridge.turnStarted",
+      "handler.finished",
     ]);
     const offsets = spans.map((span) => span.atMs);
     expect(offsets).toEqual([...offsets].sort((left, right) => left - right));

@@ -6,6 +6,10 @@ Read the installed declarations for exact current signatures.
 
 ## `@omnyo/plugin-sdk/provider-bridge`
 
+The Codex bridge uses `experimental_PROVIDER_TOOL_IMAGE_READY_METHOD` to
+report when a tool image is ready. The notification carries `threadId` and
+`readyAtMs` for timing diagnostics.
+
 Use `experimental_createMcpUrlElicitationCoordinator` to coordinate concurrent
 URL prompts. `McpUrlElicitationCoordinator` accepts
 `McpUrlElicitationDispatchArgs` with a scope key, server, URL and callbacks.

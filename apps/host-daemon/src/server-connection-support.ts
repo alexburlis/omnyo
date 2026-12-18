@@ -53,6 +53,7 @@ export type HostDaemonServerTerminalMessage = Exclude<
   | { type: "session-close" }
   | { type: "heartbeat-ack" }
   | { type: "transport.bulk-ack" }
+  | { type: "terminal.exit-ack" }
   | { type: "machine-environment.replace" }
   | { type: "diagnostics-policy.replace" }
   | HostDaemonOnlineRpcRequestMessage

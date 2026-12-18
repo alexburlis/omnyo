@@ -1,11 +1,12 @@
 import { spawn } from "node:child_process";
 import { constants as fsConstants } from "node:fs";
 import fs from "node:fs/promises";
-import { basename, delimiter, resolve, win32 } from "node:path";
+import { userInfo } from "node:os";
+import { basename, delimiter, isAbsolute, resolve, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { AgentRuntimeOptions } from "@omnyo/agent-runtime";
 import { assignIfDefined } from "@omnyo/config/objects";
-import { resolveWorkloadQosLaunch } from "@omnyo/process-utils";
+import { resolveWorkloadQosLaunchForAbsolutePath } from "@omnyo/process-utils";
 
 interface ResolveLocalOmnyoExecutablePathOptions {
   cliExecutablePath?: string;
@@ -26,6 +27,7 @@ interface ResolveUserShellPathOptions {
   env?: NodeJS.ProcessEnv;
   platform?: NodeJS.Platform;
   spawnUserShellEnv?: SpawnUserShellEnv;
+  accountShell?: string | null;
   timeoutMs?: number;
 }
 
@@ -58,7 +60,7 @@ const SHELL_ENV_END_MARKER = "__OMNYO_SHELL_ENV_END__";
 
 const SHELL_ENV_COMMAND = [
   `printf '%s\\n' ${SHELL_ENV_START_MARKER}`,
-  "env",
+  "/usr/bin/env",
   `printf '%s\\n' ${SHELL_ENV_END_MARKER}`,
 ].join("; ");
 
@@ -231,10 +233,9 @@ function defaultSpawnUserShellEnv(
     }
 
     try {
-      const launch = resolveWorkloadQosLaunch({
+      const launch = resolveWorkloadQosLaunchForAbsolutePath({
         command: args.command,
         args: args.args,
-        env: args.env,
       });
 
       child = spawn(launch.command, launch.args, {
@@ -327,18 +328,24 @@ function defaultSpawnUserShellEnv(
   });
 }
 
-function resolveUserShellCommand(
-  env: NodeJS.ProcessEnv,
-  platform: NodeJS.Platform,
-): string | null {
-  if (platform === "win32") {
+function readAccountShell(): string | null {
+  try {
+    return userInfo().shell;
+  } catch (error) {
+    if (getErrorCode(error) !== "ERR_SYSTEM_ERROR") throw error;
+
     return null;
   }
+}
 
-  const configuredShell = env.SHELL?.trim();
+function resolveUserShellCommand(
+  platform: NodeJS.Platform,
+  accountShell: string | null,
+): string | null {
+  const configuredShell = accountShell?.trim();
 
-  if (configuredShell && configuredShell.length > 0) {
-    return configuredShell;
+  if (configuredShell) {
+    return isAbsolute(configuredShell) ? configuredShell : null;
   }
 
   return platform === "darwin" ? "/bin/zsh" : "/bin/sh";
@@ -421,12 +428,20 @@ function splitWindowsPath(
     .filter((entry) => entry.length > 0);
 }
 
-function windowsRegistryCommand(env: NodeJS.ProcessEnv): string {
-  return win32.join(
-    windowsEnvironmentValue(env, "SystemRoot") ?? "C:\\Windows",
-    "System32",
-    "reg.exe",
+const WINDOWS_ROOTS = Array.from(
+  "ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+  (drive) => drive + ":\\Windows",
+);
+
+function windowsRegistryCommand(env: NodeJS.ProcessEnv): string | null {
+  const configured =
+    windowsEnvironmentValue(env, "SystemRoot") ?? "C:\\Windows";
+
+  const root = WINDOWS_ROOTS.find(
+    (path) => path.toLowerCase() === configured.toLowerCase(),
   );
+
+  return root === undefined ? null : win32.join(root, "System32", "reg.exe");
 }
 
 async function readWindowsRegistryEnvironment(
@@ -434,11 +449,15 @@ async function readWindowsRegistryEnvironment(
   env: NodeJS.ProcessEnv,
   key: string,
 ): Promise<Map<string, string> | null> {
+  const command = windowsRegistryCommand(env);
+
+  if (command === null) return null;
+
   const spawnUserShellEnv =
     options.spawnUserShellEnv ?? defaultSpawnUserShellEnv;
 
   const result = await spawnUserShellEnv({
-    command: windowsRegistryCommand(env),
+    command,
     args: ["query", key],
     env,
     timeoutMs: options.timeoutMs ?? USER_SHELL_ENV_TIMEOUT_MS,
@@ -584,12 +603,16 @@ export async function resolvePowerShellExecutionPolicyDefault(
     return null;
   }
 
+  const command = windowsRegistryCommand(env);
+
+  if (command === null) return null;
+
   const spawnUserShellEnv =
     options.spawnUserShellEnv ?? defaultSpawnUserShellEnv;
 
   for (const key of WINDOWS_POWERSHELL_POLICY_KEYS) {
     const result = await spawnUserShellEnv({
-      command: windowsRegistryCommand(env),
+      command,
       args: ["query", key, "/v", "ExecutionPolicy"],
       env,
       timeoutMs: options.timeoutMs ?? USER_SHELL_ENV_TIMEOUT_MS,
@@ -628,7 +651,12 @@ async function resolveUserShellPathWithPrevious(
     return (await resolveWindowsRegistryPath(options, env)) ?? previousPath;
   }
 
-  const shell = resolveUserShellCommand(env, platform);
+  const accountShell =
+    options.accountShell === undefined
+      ? readAccountShell()
+      : options.accountShell;
+
+  const shell = resolveUserShellCommand(platform, accountShell);
 
   if (!shell) {
     return null;

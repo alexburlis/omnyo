@@ -1,3 +1,5 @@
+// @vitest-environment jsdom
+
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it } from "vitest";
 
@@ -8,9 +10,12 @@ function renderPolicyText() {
 
   if (Page === undefined) throw new Error("The privacy route has no page");
 
-  return renderToStaticMarkup(<Page />)
-    .replace(/<[^>]+>/gu, "")
-    .replace(/\s+/gu, " ");
+  const parsed = new DOMParser().parseFromString(
+    renderToStaticMarkup(<Page />),
+    "text/html",
+  );
+
+  return (parsed.body.textContent ?? "").replace(/\s+/gu, " ");
 }
 
 it("states the backup bound as a count of copies, not a number of days each", () => {

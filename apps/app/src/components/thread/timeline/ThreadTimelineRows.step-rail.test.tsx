@@ -13,19 +13,28 @@ import {
 import { ThreadTimelineRows } from "./ThreadTimelineRows";
 
 function renderRows(rows: TimelineRow[]) {
-  return render(
+  const client = new QueryClient();
+
+  const timeline = (input: TimelineRow[]) => (
     <TooltipProvider>
-      <QueryClientProvider client={new QueryClient()}>
+      <QueryClientProvider client={client}>
         <MemoryRouter>
           <ThreadTimelineRows
-            timelineRows={rows}
+            timelineRows={input}
             threadRuntimeDisplayStatus="active"
             workspaceRootPath={undefined}
           />
         </MemoryRouter>
       </QueryClientProvider>
-    </TooltipProvider>,
+    </TooltipProvider>
   );
+
+  const view = render(timeline(rows));
+
+  return {
+    ...view,
+    append: (row: TimelineRow) => view.rerender(timeline([...rows, row])),
+  };
 }
 
 function message(id: string, seq: number, text: string): TimelineRow {
@@ -82,6 +91,33 @@ describe("timeline step rail", () => {
     const heads = container.querySelectorAll('[data-timeline-step="head"]');
     expect(heads[0]?.className).toContain("after:bg-subtle-foreground");
     expect(heads[1]?.className).toContain("after:bg-destructive-text");
+  });
+
+  it("extends the old last step when a message arrives below expanded work", () => {
+    const { container, append } = renderRows(rows.slice(0, -1));
+
+    const heads = () =>
+      container.querySelectorAll('[data-timeline-step="head"]');
+
+    const previous = heads()[1];
+    const work = container.querySelectorAll('[data-timeline-step="work"]')[1];
+    const button = work?.querySelector("button[aria-expanded]");
+
+    if (!button) throw new Error("Missing work row");
+
+    if (button.getAttribute("aria-expanded") === "false")
+      fireEvent.click(button);
+    expect(previous?.classList.contains("before:bottom-0")).toBe(false);
+    expect(work?.classList.contains("before:bottom-0")).toBe(false);
+
+    append(message("done", 7, "Checked."));
+
+    expect(heads()).toHaveLength(3);
+    expect(heads()[1]).toBe(previous);
+    expect(previous?.classList.contains("before:bottom-0")).toBe(true);
+    expect(work?.classList.contains("before:bottom-0")).toBe(true);
+    expect(heads()[2]?.classList.contains("before:bottom-0")).toBe(false);
+    expect(button.getAttribute("aria-expanded")).toBe("true");
   });
 
   it("opens every work line on click", async () => {

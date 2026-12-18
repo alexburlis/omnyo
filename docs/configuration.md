@@ -2148,10 +2148,14 @@ raising `OMNYO_LOG_LEVEL`.
 
 ## Plugins
 
-Builtin plugins ship with Omnyo and install on fresh installations. Chief and
-Chat Topics start disabled when the distribution includes them. Both are
-available in Omnyo Official, and an explicit enable or disable choice persists
-across updates. Core builtins, including connect, can be disabled but not
+Builtin plugins ship with Omnyo and install on fresh installations. Chat Topics starts
+enabled and provides the Inbox next to Chats. Inbox shows one decision at a
+time across projects. Choose Queue to jump to a chat, or use the arrows to
+browse without acting. Review answers before sending. If the chat changes,
+check the updated questions. When delivery is uncertain, open the chat to
+check what happened. Inbox offers Resume only when the chat supports it.
+Explicit plugin enable and disable choices persist across updates.
+Core builtins, including connect, can be disabled but not
 removed. The included plugins from Omnyo's plugin collection
 (`origin: "omnyo-plugins"` in `apps/server/src/services/plugins/builtin-registry.ts`)
 can be removed in Settings or with `omnyo plugin remove <id>`, which deletes

@@ -94,7 +94,10 @@ import {
 } from "@/lib/route-intent-preload";
 import { useIsChatOnlyMember } from "@/lib/team";
 import type { ExperimentalPluginNavPanelBadge } from "@omnyo/plugin-sdk";
-import { BUILT_IN_SIDEBAR_NAVIGATION_KEYS } from "@/components/plugin/pluginNavSidebarOrder";
+import {
+  BUILT_IN_SIDEBAR_NAVIGATION_KEYS,
+  INBOX_NAVIGATION_ITEM_ID,
+} from "@/components/plugin/pluginNavSidebarOrder";
 import { railHiddenSpacesAtom } from "@/components/plugin/pluginNavSidebarAtoms";
 import { RailToolContextMenuItems } from "./rail-context-menus";
 import { RailSpaceTile } from "./RailSpaceTile";
@@ -387,6 +390,7 @@ export function AppNavRail({
   const { badges, observers } = useRailPluginBadges(navPanelChrome);
 
   const spaceKeys = [
+    INBOX_NAVIGATION_ITEM_ID,
     BUILT_IN_SIDEBAR_NAVIGATION_KEYS.automations,
     "automations/automations",
     "team-chat/chat",
@@ -602,6 +606,7 @@ export function AppNavRail({
       : []),
     ...(
       [
+        { id: "inbox", label: "Inbox", key: INBOX_NAVIGATION_ITEM_ID },
         {
           id: "bots",
           label: "Bots",
@@ -616,7 +621,10 @@ export function AppNavRail({
 
       if (!item) return [];
 
-      if (isChatOnlyMember && (space.id === "bots" || space.id === "canvas")) {
+      if (
+        isChatOnlyMember &&
+        (space.id === "inbox" || space.id === "bots" || space.id === "canvas")
+      ) {
         return [];
       }
 
@@ -720,7 +728,7 @@ export function AppNavRail({
   }, [layout]);
 
   useIndexedAppCommandHandlers(SPACE_OPEN_APP_COMMAND_IDS, (index) => {
-    const id = ["agents", "bots", "team", "work", "canvas"][index];
+    const id = SPACE_OPEN_APP_COMMAND_IDS[index]?.slice("space.open.".length);
 
     const target = stripRef.current?.querySelector<HTMLButtonElement>(
       `button[data-rail-space="${id}"]`,

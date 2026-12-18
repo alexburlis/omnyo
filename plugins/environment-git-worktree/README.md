@@ -4,6 +4,25 @@ Creates an isolated Git worktree from the project checkout on an enrolled machin
 
 Bundled and installed automatically. Select it through the environment picker or `omnyo thread spawn --environment-provider git-worktree`. Use `omnyo environment providers --json` for its inputs and availability.
 
+For an edit that should start from a freshly fetched remote branch, select
+**Worktree** and enter `origin/main` as the base, or run:
+
+```bash
+omnyo thread spawn --project <project-id> --machine <machine> \
+  --new-environment worktree --base-branch origin/main \
+  --title "Update editor" --prompt "<edit request>"
+```
+
+Omnyo creates a branch named from the title and chat ID. The first turn starts
+in that worktree after setup succeeds. An explicit remote fetch or setup
+failure stops the launch. If a local branch also has the name `origin/main`,
+use `refs/heads/origin/main` to select the local branch.
+
+Cancelled setup can leave a checkout while another Git operation holds the
+metadata lock. Omnyo records the new checkout's identity separately from setup
+completion so cleanup can retry. A changed checkout or an active process
+prevents automatic removal.
+
 New branches start at the selected base without an upstream. Publish with `git push -u origin HEAD` to track the task's remote branch. Existing branches keep their upstream configuration.
 
 The Plugin Guide documents the experimental environment-provider contract. Core owns durable launches, retries, cancellation, retirement, and teardown; this plugin owns resource creation and removal.

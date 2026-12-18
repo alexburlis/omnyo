@@ -17,6 +17,7 @@ import {
   useSidebarThreadShortcut,
 } from "@omnyo/plugin-sdk/app";
 import type { PluginSidebarThread, PluginThreadListProps } from "@omnyo/plugin-sdk/app";
+import { DecisionInbox } from "./components/decision-inbox.tsx";
 import { ProjectItems } from "./components/project-items.tsx";
 import {
   coworkerClaims,
@@ -96,6 +97,7 @@ import { useTags } from "./lib/use-tags.ts";
 import { useInboxPreferencesSync } from "./lib/use-inbox-sync.ts";
 import { OverlayScrollbar } from "./components/overlay-scrollbar.tsx";
 import "./app.css";
+import "./decision-inbox.css";
 import "./task-manager.css";
 
 const VIEW_KEY = "chat-topics:view";
@@ -1513,6 +1515,13 @@ export default definePluginApp((app) => {
         component: OnYouChip,
       },
     ],
+  });
+  app.slots.navPanel({
+    id: "inbox",
+    title: "Inbox",
+    icon: "Mail",
+    path: "inbox",
+    component: DecisionInbox,
   });
   app.slots.experimental_threadList({
     id: "topics",

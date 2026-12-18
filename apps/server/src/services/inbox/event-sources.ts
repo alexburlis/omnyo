@@ -1,6 +1,8 @@
 import { hosts, type DbQueryConnection } from "@omnyo/db";
 import {
   INBOX_FOR_TEXT_MAX,
+  GENERATED_ID_ALPHABET,
+  GENERATED_ID_SUFFIX_LENGTH,
   splitEventKey,
   type InboxEventSourceView,
 } from "@omnyo/domain";
@@ -46,7 +48,25 @@ export interface EventSourceHealth {
   targetProblems: Map<string, { count: number; problem: string }>;
 }
 
+const terminalIdPattern = new RegExp(
+  `^term_[${GENERATED_ID_ALPHABET}]{${GENERATED_ID_SUFFIX_LENGTH}}$`,
+  "u",
+);
+
 const CORE_SOURCES: readonly EventSource[] = [
+  {
+    family: "terminal-exit",
+    owner: { kind: "core" },
+    label: "A command terminal in this chat exits",
+    keyFormat: "terminal-exit:<terminalId>",
+    examples: ["terminal-exit:term_7j8z3w6xy5"],
+    approval: "none",
+    validate: (target) =>
+      terminalIdPattern.test(target) ? null : "Expected a terminal ID",
+    describe: (target) => `Command in ${target} exits`,
+    poll: null,
+    proof: null,
+  },
   {
     family: "host-reconnect",
     owner: { kind: "core" },

@@ -29,6 +29,7 @@ import {
   noteTurnTraceCommandFailed,
   noteTurnTraceCommandSent,
   noteTurnTraceCommandSettled,
+  runWithTurnTrace,
 } from "../system/turn-trace.js";
 
 export const LIVE_DAEMON_COMMAND_TIMEOUT_MS = 24 * 60 * 60 * 1000;
@@ -238,7 +239,26 @@ export function createLiveHostCommandExecution(
   };
 }
 
-export async function runLiveHostCommand<
+export function runLiveHostCommand<TType extends HostDaemonSettledCommandType>(
+  deps: CommandResultSideEffectsDeps,
+  args: RunLiveHostCommandArgs<TType>,
+): Promise<HostDaemonCommandResult<TType>> {
+  const command: HostDaemonCommand = args.command;
+
+  return command.type === "thread.start"
+    ? runWithTurnTrace(
+        deps,
+        {
+          threadId: command.threadId,
+          requestId: command.requestId,
+          source: "thread-start",
+        },
+        () => executeLiveHostCommand(deps, args),
+      )
+    : executeLiveHostCommand(deps, args);
+}
+
+async function executeLiveHostCommand<
   TType extends HostDaemonSettledCommandType,
 >(
   deps: CommandResultSideEffectsDeps,

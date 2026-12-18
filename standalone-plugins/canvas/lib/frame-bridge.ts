@@ -3,16 +3,14 @@ import { themeVariables } from "./frame-document";
 
 type FrameMessageHandler = (event: MessageEvent) => void;
 
-const frameListeners = new Map<MessageEventSource, FrameMessageHandler>();
+const frameListeners = new Map<MessageEventSource, { handle: FrameMessageHandler }>();
 
 let listening = false;
 
 function handleWindowMessage(event: MessageEvent) {
   if (event.source === null) return;
 
-  const handler = frameListeners.get(event.source);
-
-  if (handler !== undefined) handler(event);
+  frameListeners.get(event.source)?.handle(event);
 }
 
 export function registerFrameWindow(
@@ -21,7 +19,9 @@ export function registerFrameWindow(
 ): () => void {
   if (win === null || win === undefined) return () => {};
 
-  frameListeners.set(win, handler);
+  const registration = { handle: handler };
+
+  frameListeners.set(win, registration);
 
   if (!listening) {
     window.addEventListener("message", handleWindowMessage);
@@ -29,7 +29,7 @@ export function registerFrameWindow(
   }
 
   return () => {
-    if (frameListeners.get(win) === handler) frameListeners.delete(win);
+    if (frameListeners.get(win) === registration) frameListeners.delete(win);
 
     if (frameListeners.size === 0 && listening) {
       window.removeEventListener("message", handleWindowMessage);

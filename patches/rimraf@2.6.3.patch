@@ -1,0 +1,14 @@
+diff --git a/rimraf.js b/rimraf.js
+--- a/rimraf.js
++++ b/rimraf.js
+@@ -4,5 +4,9 @@
+ var assert = require("assert")
+ var path = require("path")
+ var fs = require("fs")
+-var glob = require("glob")
++var globModule = require("glob")
++var glob = Object.assign(require("node:util").callbackify(globModule.glob), {
++  hasMagic: globModule.hasMagic,
++  sync: globModule.globSync
++})
+ var _0666 = parseInt('666', 8)

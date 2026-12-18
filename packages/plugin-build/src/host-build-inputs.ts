@@ -206,7 +206,14 @@ export async function collectPluginHostBuildInputs(args: {
 
         for (const target of targets) {
           if (typeof target !== "string") return null;
-          resolution(resolve(baseUrl, target.replace("*", matched)));
+
+          if (target.indexOf("*") !== target.lastIndexOf("*")) return null;
+          resolution(
+            resolve(
+              baseUrl,
+              target.replaceAll("*", () => matched),
+            ),
+          );
         }
       }
     }

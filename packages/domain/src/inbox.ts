@@ -247,7 +247,7 @@ export type InboxFailureListResponse = z.infer<
 >;
 
 export const inboxFailureAcknowledgeRequestSchema = z.object({
-  turnId: z.string().trim().min(1).max(256),
+  turnId: z.string().trim().min(1).max(256).nullable(),
   reason: z.string().trim().min(1).max(1000),
 });
 
@@ -2023,7 +2023,10 @@ export function nextCheckInterval(previousMs: number, firstMs: number): number {
   return Math.min(base, INBOX_CHECK_MAX_INTERVAL_MS);
 }
 
+export const INBOX_TERMINAL_EXIT_EVENT_PREFIX = "terminal-exit:";
+
 export const INBOX_CORE_EVENT_FAMILIES = [
+  "terminal-exit",
   "host-reconnect",
   "coordinator-version",
   "automation-run",
@@ -2309,7 +2312,13 @@ export const inboxWaitRegisterRequestSchema = z.object({
     .nullable()
     .default(null),
   readiness: z.enum(["all", "any"]).default("all"),
-  by: z.number().int().positive().nullable().default(null),
+  by: z
+    .union([
+      z.number().int().positive(),
+      z.object({ durationMs: z.number().int().positive() }).strict(),
+    ])
+    .nullable()
+    .default(null),
   resume: z.string().trim().min(1).max(2000).nullable().default(null),
   after: z.string().min(1).nullable().default(null),
 });

@@ -1,3 +1,4 @@
+import { stripTrailingSlashes } from "@omnyo/domain";
 import type {
   GitActivity,
   GitActivityCommit,
@@ -80,15 +81,12 @@ export function formatGitRefLabel(remote: string, branch: string): string {
 }
 
 function normalizeHostedRepoPath(path: string): string {
-  return path
-    .replace(/^\/+/, "")
-    .replace(/\/+$/, "")
-    .replace(/\.git$/i, "");
+  return stripTrailingSlashes(path.replace(/^\/+/, "")).replace(/\.git$/i, "");
 }
 
 function localRepoName(path: string): string {
   const segments = path
-    .replace(/[\\/]+$/, "")
+    .replace(/(?<![\\/])[\\/]+$/, "")
     .replace(/[\\/]\.git$/i, "")
     .split(/[\\/]/);
 

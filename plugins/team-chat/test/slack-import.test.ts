@@ -12,6 +12,7 @@ import { teamChatDataDirectory } from "../server/attachments.js";
 import { openTeamChatDatabase, TEAM_CHAT_MIGRATIONS } from "../server/db.js";
 import { runSlackImportJob } from "../server/slack/importer.js";
 import {
+  convertSlackCanvasHtmlToMarkdown,
   downloadAllowedSlackMedia,
   stageSlackAttachment,
 } from "../server/slack/media.js";
@@ -27,6 +28,21 @@ const OWNER = { userId: "local-owner", role: "owner" as const };
 const ALICE = { userId: "usr_alice", role: "member" as const };
 
 const OUTSIDER = { userId: "usr_outsider", role: "member" as const };
+
+it("converts Canvas formatting and leaves non-content elements out of Markdown", () => {
+  const html = [
+    "<h2>Notes</h2>",
+    '<SCRIPT type="application/json">{"metadata": true}</SCRIPT >',
+    "<style>p { color: red }</style>",
+    '<iframe title="Embedded preview"></iframe>',
+    '<p>&lt;draft&gt; <a href="https://example.test/notes_(1)">Link</a></p>',
+    "<pre><code>hello</code></pre>",
+  ].join("");
+
+  expect(convertSlackCanvasHtmlToMarkdown(html)).toBe(
+    "## Notes\n&lt;draft&gt; [Link](https://example.test/notes_%281%29)\n\n```\nhello\n```",
+  );
+});
 
 function buildZip(
   entries: ReadonlyArray<{ name: string; content: Buffer | string }>,

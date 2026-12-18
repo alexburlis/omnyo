@@ -452,6 +452,10 @@ export function loadFailedTurnSystemError(
 ) {
   const row = loadFailedTurnSystemErrorRow(db, args);
 
+  return parseStoredSystemError(row);
+}
+
+export function parseStoredSystemError(row: StoredThreadEventDataRow | null) {
   return row === null
     ? undefined
     : systemErrorEventDataSchema.safeParse(parseRowData(row)).data;
@@ -492,10 +496,7 @@ export function resolveFailedTurnDetails(
 
   const interruptionRow = latestInterruption(db, threadId, afterSequence);
 
-  const systemError =
-    systemErrorRow === null
-      ? undefined
-      : systemErrorEventDataSchema.safeParse(parseRowData(systemErrorRow)).data;
+  const systemError = parseStoredSystemError(systemErrorRow);
 
   const providerData =
     providerError === null

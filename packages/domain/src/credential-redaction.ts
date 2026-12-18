@@ -104,13 +104,26 @@ const CREDENTIAL_LABEL_PATTERN =
   /(?<![\w.-])(["']?([\w.-]+)["']?[ \t]*[:=][ \t]*)/g;
 
 const QUOTED_OR_TOKEN_VALUE_PATTERN =
-  /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s"',;{}]+/y;
+  /^(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s"',;{}]+)/;
 
-const AUTHORIZATION_VALUE_PATTERN =
-  /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[A-Za-z][A-Za-z0-9._-]*[ \t]+[A-Za-z0-9._-]+=(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s"',{}<>]+)(?:[ \t]*,[ \t]*[A-Za-z0-9._-]+=(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s"',{}<>]+))*|[A-Za-z][A-Za-z0-9._-]*[ \t]+[^\s"',;{}<>]+|[^\s"',;{}]+/y;
+const AUTHORIZATION_SCHEME_PATTERN = /^[A-Za-z][A-Za-z0-9._-]*[ \t]+/;
 
-const COOKIE_VALUE_PATTERN =
-  /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|(?:[^\s"',;{}]+=(?:"[^"\r\n]*"|[^\s"',;{}]*)|[^\s"',;{}]+)(?:[ \t]*;[ \t]*(?:Expires=[^;\r\n"'{}\]]+|[^\s"',;{}]+=(?:"[^"\r\n]*"|[^\s"',;{}]*)|(?:HttpOnly|Secure|Partitioned)\b)|[ \t]*,[ \t]*[^\s"',;{}]+=(?:"[^"\r\n]*"|[^\s"',;{}]*))*/iy;
+const AUTHORIZATION_PARAMETER_PATTERN = /^[A-Za-z0-9._-]+=/;
+
+const AUTHORIZATION_PARAMETER_VALUE_PATTERN =
+  /^(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s"',{}<>]+)/;
+
+const AUTHORIZATION_TOKEN_PATTERN = /^[^\s"',;{}<>]+/;
+
+const HEADER_SEPARATOR_PATTERN = /^[ \t]*[,;][ \t]*/;
+
+const COOKIE_PAIR_PATTERN = /^[^\s"',;{}=]+=/;
+
+const COOKIE_PAIR_VALUE_PATTERN = /^(?:"[^"\r\n]*"|[^\s"',;{}]*)/;
+
+const COOKIE_EXPIRES_PATTERN = /^Expires=[^;\r\n"'{}\]]+/i;
+
+const COOKIE_FLAG_PATTERN = /^(?:HttpOnly|Secure|Partitioned)\b/i;
 
 const knownValuePatterns = new WeakMap<readonly string[], RegExp | undefined>();
 
@@ -166,6 +179,101 @@ function classifyCredentialField(name: string): boolean {
   );
 }
 
+function matchAt(pattern: RegExp, text: string, start: number): string | undefined {
+  return pattern.exec(text.slice(start))?.[0];
+}
+
+function matchAuthorizationParameter(text: string, start: number): number {
+  const name = matchAt(AUTHORIZATION_PARAMETER_PATTERN, text, start);
+
+  if (name === undefined) return start;
+
+  const value = matchAt(AUTHORIZATION_PARAMETER_VALUE_PATTERN, text, start + name.length);
+
+  return value === undefined ? start : start + name.length + value.length;
+}
+
+function matchAuthorizationValue(text: string, start: number): string | undefined {
+  const scheme = matchAt(AUTHORIZATION_SCHEME_PATTERN, text, start);
+
+  if (scheme === undefined) return matchAt(QUOTED_OR_TOKEN_VALUE_PATTERN, text, start);
+
+  const valueStart = start + scheme.length;
+  let end = matchAuthorizationParameter(text, valueStart);
+
+  if (end === valueStart) {
+    const value = matchAt(AUTHORIZATION_TOKEN_PATTERN, text, valueStart);
+
+    return value === undefined ? scheme.trimEnd() : text.slice(start, valueStart + value.length);
+  }
+
+  while (true) {
+    const separator = matchAt(HEADER_SEPARATOR_PATTERN, text, end);
+
+    if (separator === undefined || !separator.includes(",")) break;
+
+    const parameterStart = end + separator.length;
+    const parameterEnd = matchAuthorizationParameter(text, parameterStart);
+
+    if (parameterEnd === parameterStart) break;
+    end = parameterEnd;
+  }
+
+  return text.slice(start, end);
+}
+
+function matchCookiePair(text: string, start: number): number {
+  const name = matchAt(COOKIE_PAIR_PATTERN, text, start);
+
+  if (name === undefined) return start;
+
+  const value = matchAt(COOKIE_PAIR_VALUE_PATTERN, text, start + name.length);
+
+  return start + name.length + (value?.length ?? 0);
+}
+
+function matchCookieValue(text: string, start: number): string | undefined {
+  const initial = matchAt(QUOTED_OR_TOKEN_VALUE_PATTERN, text, start);
+
+  if (initial === undefined || initial.startsWith('"') || initial.startsWith("'")) return initial;
+
+  let end = matchCookiePair(text, start);
+
+  if (end === start) end = start + initial.length;
+
+  while (true) {
+    const separator = matchAt(HEADER_SEPARATOR_PATTERN, text, end);
+
+    if (separator === undefined) break;
+
+    const fieldStart = end + separator.length;
+    const acceptsAttribute = separator.includes(";");
+
+    const expires = acceptsAttribute
+      ? matchAt(COOKIE_EXPIRES_PATTERN, text, fieldStart)
+      : undefined;
+
+    if (expires !== undefined) {
+      end = fieldStart + expires.length;
+      continue;
+    }
+
+    const pairEnd = matchCookiePair(text, fieldStart);
+
+    if (pairEnd !== fieldStart) {
+      end = pairEnd;
+      continue;
+    }
+
+    const flag = acceptsAttribute ? matchAt(COOKIE_FLAG_PATTERN, text, fieldStart) : undefined;
+
+    if (flag === undefined) break;
+    end = fieldStart + flag.length;
+  }
+
+  return text.slice(start, end);
+}
+
 function matchCredentialLabelValue(
   text: string,
   start: number,
@@ -173,15 +281,11 @@ function matchCredentialLabelValue(
 ): string | undefined {
   const normalized = normalizeFieldName(name);
 
-  const pattern = /(?:^|_)AUTHORIZATION$/.test(normalized)
-    ? AUTHORIZATION_VALUE_PATTERN
-    : /(?:^|_)COOKIES?$/.test(normalized)
-      ? COOKIE_VALUE_PATTERN
-      : QUOTED_OR_TOKEN_VALUE_PATTERN;
+  if (/(?:^|_)AUTHORIZATION$/.test(normalized)) return matchAuthorizationValue(text, start);
 
-  pattern.lastIndex = start;
+  if (/(?:^|_)COOKIES?$/.test(normalized)) return matchCookieValue(text, start);
 
-  return pattern.exec(text)?.[0];
+  return matchAt(QUOTED_OR_TOKEN_VALUE_PATTERN, text, start);
 }
 
 function redactCredentialLabels(text: string): string {

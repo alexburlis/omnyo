@@ -197,7 +197,8 @@ export function queueChildSetupFailureNotification(
     childThread: thread,
     parentThreadId: thread.parentThreadId,
     turnStatus: "failed",
-    failureContext: "failed during workspace setup before a turn began",
+    failureContext:
+      "failed during workspace setup before a turn began. Keep the task in the parent chat. After review, use omnyo inbox acknowledge-failure with --before-turn only if this attempt is obsolete",
   });
 }
 

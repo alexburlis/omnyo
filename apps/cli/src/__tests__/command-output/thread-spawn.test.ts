@@ -1011,7 +1011,7 @@ describe("omnyo thread spawn command output", () => {
     });
   });
 
-  it("omnyo thread spawn creates a managed worktree on the selected machine", async () => {
+  it("omnyo thread spawn launches an explicitly based worktree on the selected machine", async () => {
     const { post, errors } = await spawnCase({
       hosts: true,
       thread: defaultThread("thread-machine-worktree"),
@@ -1021,7 +1021,9 @@ describe("omnyo thread spawn command output", () => {
         "--new-environment",
         "worktree",
         "--base-branch",
-        "main",
+        "origin/main",
+        "--title",
+        "Update editor",
         "--prompt",
         "hello",
       ],
@@ -1031,13 +1033,14 @@ describe("omnyo thread spawn command output", () => {
 
     expect(post).toHaveBeenCalledWith({
       json: expect.objectContaining({
+        title: "Update editor",
         environment: {
           type: "host",
           hostId: "host-remote",
           machineChoice: "explicit",
           workspace: {
             type: "managed-worktree",
-            baseBranch: { kind: "named", name: "main" },
+            baseBranch: { kind: "named", name: "origin/main" },
           },
         },
       }),

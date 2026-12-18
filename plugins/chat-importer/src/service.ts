@@ -519,17 +519,28 @@ export function checkTarget(
     : { kind: "create", name: target.name, path: target.path };
 }
 
+export function canonicalNativeId(id: string): string {
+  return /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/iu.test(id)
+    ? id.toLowerCase()
+    : id;
+}
+
 export function planChatStatus(
   summary: NativeChatSummary,
   claims: ClaimIndex,
   context: HostContext,
 ): ChatStatusPlan {
   const providerClaims = claims[summary.providerId];
-  const claim = providerClaims.get(summary.sourceProviderThreadId);
+
+  const claim = providerClaims.get(
+    canonicalNativeId(summary.sourceProviderThreadId),
+  );
 
   const copied =
     claim === undefined && summary.forkedFromProviderThreadId !== null
-      ? providerClaims.get(summary.forkedFromProviderThreadId)
+      ? providerClaims.get(
+          canonicalNativeId(summary.forkedFromProviderThreadId),
+        )
       : undefined;
 
   if (copied !== undefined) {
@@ -566,10 +577,10 @@ export function claimIndex(
     const map = new Map<string, NativeSessionClaim>();
 
     for (const claim of list) {
-      const known = map.get(claim.sourceProviderThreadId);
+      const id = canonicalNativeId(claim.sourceProviderThreadId);
+      const known = map.get(id);
 
-      if (known === undefined || claim.via === "identity")
-        map.set(claim.sourceProviderThreadId, claim);
+      if (known === undefined || claim.via === "identity") map.set(id, claim);
     }
 
     return map;

@@ -3,6 +3,7 @@ import { isUtf8 } from "node:buffer";
 import fs from "node:fs/promises";
 import path from "node:path";
 import mimeTypes from "mime-types";
+import { locateFileLineRange, type FileLineRange } from "@omnyo/domain";
 import type {
   HostReadFileIfNoneMatch,
   HostReadFileRelativeDotfilePolicy,
@@ -40,6 +41,7 @@ interface ReadFileForTransportMetadata {
 
 export interface ReadFileContentForTransportResult extends ReadFileForTransportMetadata {
   content: string;
+  linePage?: ReturnType<typeof locateFileLineRange>["linePage"];
 }
 
 interface ReadFileNotModifiedForTransportResult extends ReadFileForTransportMetadata {
@@ -50,8 +52,12 @@ export type ReadFileForTransportResult =
   | ReadFileContentForTransportResult
   | ReadFileNotModifiedForTransportResult;
 
-export interface ReadFileForTransportArgs {
+interface FileReadSelection {
   ifNoneMatch?: HostReadFileIfNoneMatch;
+  lineRange?: FileLineRange;
+}
+
+export interface ReadFileForTransportArgs extends FileReadSelection {
   resolvedPath: string;
   resultPath: string;
   rootPath?: string;
@@ -79,8 +85,7 @@ interface ValidatedRootRelativePath {
   resultPath: string;
 }
 
-interface ReadFileFromGitRefArgs extends GitProcessOptions {
-  ifNoneMatch?: HostReadFileIfNoneMatch;
+interface ReadFileFromGitRefArgs extends GitProcessOptions, FileReadSelection {
   rootPath: string;
   resolvedPath: string;
   resultPath: string;
@@ -153,7 +158,7 @@ function addFileContent(
 }
 
 function createReadFileForTransportResult(
-  args: ReadFileBytes & { ifNoneMatch?: HostReadFileIfNoneMatch },
+  args: ReadFileBytes & FileReadSelection,
 ): ReadFileForTransportResult {
   const metadata = createReadFileForTransportMetadata(args);
 
@@ -164,7 +169,27 @@ function createReadFileForTransportResult(
     return { ...metadata, notModified: true };
   }
 
-  return addFileContent(metadata, args.contents);
+  if (args.lineRange === undefined) {
+    return addFileContent(metadata, args.contents);
+  }
+
+  if (metadata.contentEncoding !== "utf8") {
+    throw new ExpectedCommandDispatchError(
+      "file_not_utf8",
+      "--lines requires a UTF-8 file",
+    );
+  }
+
+  const { start, end, linePage } = locateFileLineRange(
+    args.contents,
+    args.lineRange,
+  );
+
+  return {
+    ...metadata,
+    content: args.contents.toString("utf8", start, end),
+    linePage,
+  };
 }
 
 function createUnconditionalReadFileForTransportResult(
@@ -334,9 +359,8 @@ export async function readFileFromGitRef(
   if (blob.contents === null) {
     return createReadFileForTransportResult({
       contents: Buffer.alloc(0),
-      ...(args.ifNoneMatch !== undefined
-        ? { ifNoneMatch: args.ifNoneMatch }
-        : {}),
+      ifNoneMatch: args.ifNoneMatch,
+      lineRange: args.lineRange,
       mimeType,
       path: args.resultPath,
       sizeBytes: 0,
@@ -345,9 +369,8 @@ export async function readFileFromGitRef(
 
   return createReadFileForTransportResult({
     contents: blob.contents,
-    ...(args.ifNoneMatch !== undefined
-      ? { ifNoneMatch: args.ifNoneMatch }
-      : {}),
+    ifNoneMatch: args.ifNoneMatch,
+    lineRange: args.lineRange,
     mimeType,
     path: args.resultPath,
     sizeBytes: blob.sizeBytes,
@@ -394,6 +417,7 @@ export async function readFileForTransport(
   return createReadFileForTransportResult({
     contents: fileContents,
     ifNoneMatch: args.ifNoneMatch,
+    lineRange: args.lineRange,
     mimeType,
     modifiedAtMs: stat.mtimeMs,
     path: args.resultPath,

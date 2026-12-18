@@ -1,11 +1,10 @@
+import { execAbsoluteFileWithQos } from "./lib/exec-absolute-file.js";
 import { verifySpotlightWithAdmin } from "@omnyo/config/macos-spotlight";
 import { spotlightChoices, spotlightVerified } from "@omnyo/domain";
-import { execFile } from "node:child_process";
 import { statSync } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
-import { promisify } from "node:util";
 import {
   bundle,
   bundleForMode,
@@ -24,8 +23,6 @@ import {
   inspectMacosSpotlight,
   openMacosSpotlightSettings,
 } from "./macos-spotlight.js";
-
-const run = promisify(execFile);
 
 export const workerChoiceScript = `on run argv
   if (count of argv) is 1 then
@@ -56,7 +53,7 @@ async function choose(message: string, first: string, second: string) {
   if (!consoleActive())
     throw new Error("Open setup in the signed-in user session");
 
-  const { stdout } = await run(
+  const { stdout } = await execAbsoluteFileWithQos(
     "/usr/bin/osascript",
     ["-e", workerChoiceScript, message, first, second],
     { timeout: 620_000 },
@@ -102,9 +99,13 @@ export async function confirmSetup(
 
 async function inform(message: string) {
   if (consoleActive())
-    await run("/usr/bin/osascript", ["-e", workerChoiceScript, message], {
-      timeout: 130_000,
-    });
+    await execAbsoluteFileWithQos(
+      "/usr/bin/osascript",
+      ["-e", workerChoiceScript, message],
+      {
+        timeout: 130_000,
+      },
+    );
 }
 
 export async function showSetupProblem(message: string) {
@@ -138,7 +139,7 @@ export async function showSetupResult(
 }
 
 export async function verifyWorkerChild(dataDir: string) {
-  await run(
+  await execAbsoluteFileWithQos(
     process.execPath,
     ["-e", 'require("node:fs").opendirSync(".").closeSync()'],
     { cwd: dataDir, timeout: 10_000 },
@@ -146,7 +147,7 @@ export async function verifyWorkerChild(dataDir: string) {
 }
 
 function probeAccess(mode: "once" | "watch") {
-  return run(
+  return execAbsoluteFileWithQos(
     process.execPath,
     [
       "-e",
@@ -218,7 +219,7 @@ async function guideWithSettings(message: string) {
   if (!consoleActive()) return "skipped";
 
   const result = await watchAccess(
-    run(
+    execAbsoluteFileWithQos(
       "/usr/bin/osascript",
       [
         "-e",
@@ -251,7 +252,7 @@ async function requestWorkerAccess() {
   let profile: string | undefined;
 
   try {
-    const marker = await run(
+    const marker = await execAbsoluteFileWithQos(
       "/usr/bin/plutil",
       [
         "-extract",
@@ -270,7 +271,7 @@ async function requestWorkerAccess() {
     const { HOME, USER, LOGNAME, TMPDIR, LANG } = process.env;
 
     const result = await watchAccess(
-      run(
+      execAbsoluteFileWithQos(
         executable,
         [
           "--omnyo-worker-full-disk-access",
@@ -321,7 +322,7 @@ async function guideWithFinder() {
     ))
   )
     return "skipped";
-  await run("/usr/bin/open", ["-R", bundle]);
+  await execAbsoluteFileWithQos("/usr/bin/open", ["-R", bundle]);
 
   return guideWithSettings(
     "Drag Omnyo from Finder into Full Disk Access and turn it on.",
@@ -403,7 +404,7 @@ async function requestSpotlightPanel(
   try {
     await verifyWorkerApp(desktopBundle);
 
-    const marker = await run(
+    const marker = await execAbsoluteFileWithQos(
       "/usr/bin/plutil",
       [
         "-extract",
@@ -430,7 +431,7 @@ async function requestSpotlightPanel(
     const panelExecutable = join(desktopBundle, "Contents/MacOS/Omnyo");
     const allowedPaths = new Set(choices.map((choice) => choice.path));
 
-    const panelTask = run(
+    const panelTask = execAbsoluteFileWithQos(
       panelExecutable,
       [
         "--omnyo-worker-spotlight",
@@ -566,7 +567,7 @@ export async function guideSpotlight(dataDir: string) {
 
   if (panelResult !== "unavailable") return panelResult;
 
-  const { stdout } = await run(
+  const { stdout } = await execAbsoluteFileWithQos(
     "/usr/bin/osascript",
     [
       "-e",
@@ -584,7 +585,7 @@ export async function guideSpotlight(dataDir: string) {
     .map(({ path }) => path);
 
   if (!paths.length || !consoleActive()) return "skipped";
-  await run("/usr/bin/open", ["-R", ...paths]);
+  await execAbsoluteFileWithQos("/usr/bin/open", ["-R", ...paths]);
   await openMacosSpotlightSettings();
 
   const instructions =
@@ -605,7 +606,7 @@ export async function guideSpotlight(dataDir: string) {
       : "unverified";
   }
 
-  const prompt = run(
+  const prompt = execAbsoluteFileWithQos(
     "/usr/bin/osascript",
     [
       "-e",

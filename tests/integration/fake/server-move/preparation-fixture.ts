@@ -97,6 +97,7 @@ export async function writeInertPlugin(
   dataDir: string,
   name: string,
   serverSource: string,
+  fixture?: JsonObject,
 ): Promise<string> {
   const root = join(dataDir, "plugins", "cache", "inert-plugin-inputs", name);
   await mkdir(root, { recursive: true });
@@ -113,6 +114,11 @@ export async function writeInertPlugin(
       },
     }),
   );
+
+  if (fixture !== undefined) {
+    await writeFile(join(root, "fixture.json"), JSON.stringify(fixture));
+  }
+
   await writeFile(join(root, "server.ts"), serverSource);
 
   return root;
@@ -175,6 +181,7 @@ export async function launchOwnedServer(args: {
     OMNYO_SERVER_BIND_HOST: "127.0.0.1",
     OMNYO_HOST_DAEMON_PORT: "39990",
     OMNYO_TELEMETRY: "false",
+    OMNYO_VAULT_KEY_STORE: "key-file",
   };
 
   if (args.launchId !== undefined)

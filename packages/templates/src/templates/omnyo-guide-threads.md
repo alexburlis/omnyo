@@ -102,7 +102,7 @@ Inbox, waits and work:
   omnyo inbox act <thread-id> <action> [--until <when>] [--event "..."] [--wait <wait-id>] [--note "..."] [--question <id>] [--target <thread-id>] [--stop-running] [--json]
   omnyo inbox undo [<move-id>] [--json]
   omnyo inbox failures <thread-id> [--json]
-  omnyo inbox acknowledge-failure <thread-id> --failure <id> --turn <stored-turn-id> --reason "..." [--json]
+  omnyo inbox acknowledge-failure <thread-id> --failure <id> (--turn <stored-turn-id> | --before-turn) --reason "..." [--json]
   omnyo wait [<thread-id>] [--self] --key <key> --for "..." [--chat <id>]... [--event <key>]... [--check "..." --at <when>] [--report "..."] [--all|--any] [--by <when>] [--resume "..."] [--after <wait-id>] --json
   omnyo wait rearm|done|cancel <wait-id> [<thread-id>] [--self] --json
   omnyo wait met <wait-id> --condition <key> [--result "..."] [<thread-id>] [--self] --json
@@ -129,8 +129,10 @@ Inbox card actions are owner-only.
 `omnyo inbox failures <thread-id> --json` lists retained failure IDs, stored turn
 IDs and status. To acknowledge an obsolete failure, use
 `omnyo inbox acknowledge-failure <thread-id> --failure <id> --turn <stored-turn-id> --reason "<why obsolete>" --json`.
-All identities and the audit reason (1–1,000 characters) are required; no latest
-failure is selected.
+When initial workspace setup fails before the first turn and the listed turn ID
+is null, replace `--turn <stored-turn-id>` with `--before-turn`. Review the child
+first. Keep unfinished work in the parent and acknowledge only the obsolete
+attempt. The exact failure ID and audit reason (1–1,000 characters) are required.
 The owner or the target's actual parent/root agent may acknowledge only an
 inactive target with no pending work. Active work cannot be cleared.
 Acknowledgment preserves history and does not replay work, archive the chat,

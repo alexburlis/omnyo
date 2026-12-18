@@ -286,6 +286,7 @@ type ExpectedFilesKey =
   | "mkdir"
   | "move"
   | "read"
+  | "readContext"
   | "remove"
   | "write";
 

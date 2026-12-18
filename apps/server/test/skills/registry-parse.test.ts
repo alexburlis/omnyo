@@ -149,4 +149,21 @@ describe("public registry HTML parsing", () => {
       },
     ]);
   });
+  it("decodes HTML entities once and keeps literal markup readable", () => {
+    const html = [
+      '<a href="/topic/dev-tools"> &amp;lt; </a>',
+      "Summary</div><p>&amp;lt; omitted</p>SKILL.md",
+      '<span>SKILL.md</span><div class="prose">',
+      "<p>&lt;label&gt; <code>&lt;code&gt;</code></p>",
+      "<SCRIPT>not part of the preview</SCRIPT></div>",
+    ].join("");
+
+    expect(parsePublicDetail(html)).toEqual({
+      topic: " &lt; ",
+      summary: "&lt; omitted",
+    });
+    expect(parsePublicSkillMarkdown(html)).toEqual([
+      { path: "SKILL.md", contents: "\\<label> `<code>`" },
+    ]);
+  });
 });

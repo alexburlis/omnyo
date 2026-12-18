@@ -104,7 +104,10 @@ function startOptionP(input: {
   });
 }
 
-function openTls(port: number): Promise<TLSSocket> {
+function openTls(
+  port: number,
+  expected: CertificateMaterial,
+): Promise<TLSSocket> {
   return new Promise((resolve, reject) => {
     const raw = connect(port, "127.0.0.1", () => {
       raw.write(proxyV2Header());
@@ -112,7 +115,7 @@ function openTls(port: number): Promise<TLSSocket> {
       const secure = tlsConnect({
         socket: raw,
         servername: BASE_DOMAIN,
-        rejectUnauthorized: false,
+        ca: expected.cert,
         ALPNProtocols: ["http/1.1"],
       });
 
@@ -202,7 +205,7 @@ describe("relay certificate lifecycle under option P", () => {
 
     expect(during.status).toBe(503);
     expect(await during.text()).toBe("starting\n");
-    await expect(openTls(port)).rejects.toMatchObject({
+    await expect(openTls(port, issued)).rejects.toMatchObject({
       code: "ECONNREFUSED",
     });
 
@@ -212,7 +215,7 @@ describe("relay certificate lifecycle under option P", () => {
     const after = await fetch(`http://127.0.0.1:${healthPort}/healthz`);
     expect(after.status).toBe(200);
 
-    const secure = await openTls(port);
+    const secure = await openTls(port, issued);
     expect(secure.getPeerCertificate().fingerprint256).toBe(
       fingerprintOf(issued),
     );
@@ -250,7 +253,7 @@ describe("relay certificate lifecycle under option P", () => {
       },
     });
 
-    const existing = await openTls(port);
+    const existing = await openTls(port, expiring);
     expect(existing.getPeerCertificate().fingerprint256).toBe(
       fingerprintOf(expiring),
     );
@@ -259,7 +262,7 @@ describe("relay certificate lifecycle under option P", () => {
     release.resolve();
     await waitForEvent(events, "acme.renewed");
 
-    const fresh = await openTls(port);
+    const fresh = await openTls(port, renewed);
     expect(fresh.getPeerCertificate().fingerprint256).toBe(
       fingerprintOf(renewed),
     );
