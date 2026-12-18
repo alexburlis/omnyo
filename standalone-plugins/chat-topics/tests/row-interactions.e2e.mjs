@@ -2122,7 +2122,6 @@ try {
         const bounds = icon.getBoundingClientRect();
         const angle = () => getComputedStyle(rim, "::before").transform;
         const before = angle();
-        const glint = getComputedStyle(project, "::after").offsetDistance;
         await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
 
         return {
@@ -2134,8 +2133,8 @@ try {
           height,
           icon: getComputedStyle(icon).opacity,
           title: getComputedStyle(title).opacity,
-          moving:
-            angle() !== before && glint !== getComputedStyle(project, "::after").offsetDistance,
+          moving: angle() !== before,
+          endCap: getComputedStyle(project, "::after").content,
           stationary: getComputedStyle(icon).transform === "none",
         };
       });
@@ -2148,6 +2147,7 @@ try {
       icon: "0.6",
       title: "0.6",
       moving: true,
+      endCap: "none",
       stationary: true,
     };
 

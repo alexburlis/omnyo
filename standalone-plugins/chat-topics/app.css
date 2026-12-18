@@ -78,9 +78,7 @@
 }
 [data-sidebar="panel"][data-vaul-drawer-direction][data-state="closed"]
   :is(.ct-dot .ct-dot-ring, .ct-run-spinner),
-[data-sidebar="panel"][data-vaul-drawer-direction][data-state="closed"] .ctf-orbit::before,
-[data-sidebar="panel"][data-vaul-drawer-direction][data-state="closed"]
-  .ctf-row-project:has(.ctf-orbit)::after {
+[data-sidebar="panel"][data-vaul-drawer-direction][data-state="closed"] .ctf-orbit::before {
   animation-play-state: paused;
 }
 [data-sidebar="panel"][data-vaul-drawer-direction] .ct-toolbar {
@@ -1384,11 +1382,6 @@
   height: 18px;
   border-radius: 5px;
 }
-.ctf-row-project:has(.ctf-orbit) {
-  --ct-orbit-tip: light-dark(#834b2b, #fff5df);
-  --ct-orbit-motion: 1.8s linear(0, 0.147, 0.28, 0.41, 0.516, 0.627, 0.736, 0.865, 1)
-    var(--ct-orbit-delay, 0s) infinite;
-}
 .ctf-section > :nth-child(even) {
   --ct-orbit-delay: -0.84s;
 }
@@ -1409,31 +1402,17 @@
   inset: -25%;
   background: conic-gradient(
     from -18deg,
-    var(--ct-orbit-tip),
-    transparent 2% 44%,
+    light-dark(#834b2b, #fff5df),
+    light-dark(#834b2bd9, #fff5dfd9) 1%,
+    light-dark(#834b2b26, #fff5df26) 4%,
+    transparent 5% 44%,
     light-dark(#51596855, #81899b55) 62%,
     light-dark(#505663, #babdc5) 81%,
     light-dark(#965732, #edc8a9) 94%,
-    var(--ct-orbit-tip)
+    light-dark(#834b2b, #fff5df)
   );
-  animation: ct-status-spin var(--ct-orbit-motion);
-}
-.ctf-row-project:has(.ctf-orbit)::after {
-  content: "";
-  position: absolute;
-  width: 2px;
-  height: 2px;
-  border-radius: 50%;
-  background: var(--ct-orbit-tip);
-  box-shadow: 0 0 2px var(--ct-orbit-tip);
-  pointer-events: none;
-  offset-path: inset(-3px round 8px);
-  animation: ctf-glint var(--ct-orbit-motion);
-}
-@keyframes ctf-glint {
-  to {
-    offset-distance: 100%;
-  }
+  animation: ct-status-spin 1.8s linear(0, 0.147, 0.28, 0.41, 0.516, 0.627, 0.736, 0.865, 1)
+    var(--ct-orbit-delay, 0s) infinite;
 }
 
 .ctf-orbit-done {
