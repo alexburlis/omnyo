@@ -194,6 +194,9 @@ target? })`. Inside the fixed-tab component,
   `run({ threadId, openPanel })` — do anything there (rpc, toast), and/or
   call `openPanel({ title?, params? })` to open a closable panel tab
   rendering `component` with `{ threadId: string, params: JsonValue | null }`.
+  The default tab can also receive an optional `experimental_navigation` prop.
+  Use its `fragment` to locate the linked content, then call `complete()` once,
+  even if the target is unavailable.
   `openPanel` returns `boolean` — true when the host accepted the open, false
   when it declined (non-JSON `params`, unavailable action, or a surface with
   no side panel). A decline is a return value, never a throw, and matches
