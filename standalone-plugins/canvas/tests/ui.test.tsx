@@ -345,6 +345,59 @@ function renderPanel(
 }
 
 describe("side panel", () => {
+  it("waits for the chat board and its first layout before focusing a transcript jump", async () => {
+    const complete = vi.fn();
+
+    const view = renderSlot(
+      { component: CanvasPanel },
+      {
+        threadId: "thr_jump",
+        params: null,
+        experimental_navigation: { fragment: "#canvas-node-fix", complete },
+      },
+      { pluginId: "canvas", rpc: rpc(() => on) },
+    );
+
+    await view.findByText("Thread list under 1 s");
+    const surface = view.container.querySelector<HTMLElement>(".cnv-board");
+
+    if (!surface) throw new Error("Missing board");
+
+    expect(complete).not.toHaveBeenCalled();
+    Object.defineProperties(surface, { clientWidth: { value: 800 }, clientHeight: { value: 600 } });
+    act(() => StubResizeObserver.observed.get(surface)?.resize(surface, 600));
+    await waitFor(() => expect(complete).toHaveBeenCalledOnce());
+    expect(
+      view.container.querySelector('[data-node-id="fix"]')?.getAttribute("data-selected"),
+    ).toBe("true");
+    expect(document.activeElement).toBe(view.container.querySelector(".cnv-body"));
+    expect(view.experimental_actionHistory.undoLabels).toHaveLength(1);
+    await act(async () => {
+      await view.experimental_actionHistory.undo();
+    });
+    expect(
+      view.container.querySelector('[data-node-id="fix"]')?.getAttribute("data-selected"),
+    ).toBe("false");
+  });
+
+  it("does not turn on a disabled board or fetch its nodes for a transcript link", async () => {
+    const complete = vi.fn();
+
+    const view = renderSlot(
+      { component: CanvasPanel },
+      {
+        threadId: "thr_jump_off",
+        params: null,
+        experimental_navigation: { fragment: "#canvas-node-fix", complete },
+      },
+      { pluginId: "canvas", rpc: rpc(() => off) },
+    );
+
+    await waitFor(() => expect(complete).toHaveBeenCalledOnce());
+    expect(view.rpcCalls.map((call) => call.method)).not.toContain("board.get");
+    expect(view.container.querySelector(".cnv-board")).toBeNull();
+  });
+
   it("references just the last clicked item, then clears its highlight on send", async () => {
     const threadId = "thr_one_shot";
     const submitted: Array<readonly ComposerMention[]> = [];

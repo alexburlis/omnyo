@@ -27,6 +27,7 @@ export interface BoardCanvasProps {
   onMove(id: string, position: { x: number; y: number }): void;
   onIslandMove?(id: string, offset: { x: number; y: number }): void;
   onCommands(commands: BoardCommands): void;
+  onViewportReady?(): void;
   onCreatePrompt?(position: { x: number; y: number }): void;
   onInteractingChange?(interacting: boolean): void;
   topInset?: number;
@@ -53,6 +54,7 @@ export function BoardCanvas({
   onMove,
   onIslandMove,
   onCommands,
+  onViewportReady,
   onCreatePrompt,
   onInteractingChange,
   topInset,
@@ -120,6 +122,13 @@ export function BoardCanvas({
           onSelectIsland={onSelectIsland}
           onMove={onMove}
           onIslandMove={onIslandMove}
+          onViewportChange={
+            onViewportReady
+              ? (_, size) => {
+                  if (size.width > 0 && size.height > 0) onViewportReady();
+                }
+              : undefined
+          }
           onCommands={(next) => {
             boardCommandsRef.current = next;
             onCommands(next);

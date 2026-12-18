@@ -3744,6 +3744,8 @@ function ThreadDetailViewContent(
       <ThreadCopyLinkCommandHandler thread={threadActionTarget} />
       <ThreadProviderContext.Provider value={threadProviderContextValue}>
         <PluginThreadPanelNavigationProvider
+          projectId={projectId}
+          threadId={threadId}
           openThreadPanel={handleOpenTimelinePluginPanel}
         >
           <PluginDetailPanelContext.Provider value={pluginDetails}>
