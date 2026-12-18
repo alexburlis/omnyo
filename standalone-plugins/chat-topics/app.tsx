@@ -385,6 +385,7 @@ const ChatRow = memo(function ChatRow({
 
   const asking = !shelved && rootAttention(node).asking;
   const dot = asking ? "need" : nodeDot(node);
+  const alsoWorking = !scoped && (asking || node.state !== "run") && hasFamilyActivity(node);
   const detail = rowLine(node);
   const label = detail.reason ?? "Work summary unavailable";
   const waitsOnYou = rowWaitsOnYou(item, scoped);
@@ -421,6 +422,7 @@ const ChatRow = memo(function ChatRow({
         data-active={active}
         data-open-in-pane={openInPane ? "" : undefined}
         data-state={shelved ? "shelf" : asking ? "need" : node.state}
+        data-working={dot === "run" || undefined}
         data-asking={asking}
         data-needs-you={waitsOnYou ? "" : undefined}
         data-unread={unread}
@@ -482,9 +484,7 @@ const ChatRow = memo(function ChatRow({
           }}
         >
           {scoped ? null : <StateDot kind={dot} label={label} agents={childCount} />}
-          {!scoped && (asking || node.state !== "run") && hasFamilyActivity(node) ? (
-            <StateDot kind="run" label="Working" agents={childCount} />
-          ) : null}
+          {alsoWorking ? <StateDot kind="run" label="Working" agents={childCount} /> : null}
           {!scoped && unread ? <span className="ct-unread-dot" aria-hidden /> : null}
           {thread.originPluginId !== null ? (
             <span
@@ -504,7 +504,9 @@ const ChatRow = memo(function ChatRow({
             {!isRenaming && node.state === "run" && !asking ? <RunContext thread={thread} /> : null}
             <ThreadUsage usage={usage} threadId={thread.id} status={thread.status} />
           </span>
-          {isRenaming ? null : (
+          {scoped && dot === "run" ? (
+            <StateDot kind="run" label={label} agents={childCount} />
+          ) : isRenaming || dot === "run" || alsoWorking ? null : (
             <RowTrailing
               mark={
                 !scoped || shelved || (waitsOnYou && rootAttention(node).state !== "failed")
