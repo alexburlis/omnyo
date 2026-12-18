@@ -30,7 +30,7 @@ export const MACOS_GUIDANCE_PANEL_WIDTH = 520;
 export const MACOS_GUIDANCE_PANEL_HEIGHT = 124;
 
 export const MACOS_SPOTLIGHT_SETTINGS_URL =
-  "x-apple.systempreferences:com.apple.Spotlight-Settings.extension";
+  "x-apple.systempreferences:com.apple.Spotlight-Settings.extension?privacy";
 
 export function resolveMacosSpotlightDragPaths(
   rawPaths: readonly string[],
@@ -203,69 +203,13 @@ function guidanceMeta(pane: GuidancePane) {
     ? {
         url: MACOS_SPOTLIGHT_SETTINGS_URL,
         label: "Search Privacy",
-        subtitle:
-          "In Spotlight, open Search Privacy. Drop the folders into the list, then click Done.",
+        subtitle: "Drop the tile onto the list, then click Done.",
       }
     : MACOS_PRIVACY_PANE_META[pane];
 }
 
-export function renderMacosPermissionGuidanceHtml({
-  pane,
-  displayName = "Omnyo",
-  iconDataUrl = "",
-  accent = null,
-  hasAppBundle = true,
-  worker = false,
-  watchingAccess = false,
-}: {
-  pane: GuidancePane;
-  displayName?: string;
-  iconDataUrl?: string;
-  accent?: OmnyoDesktopWindowState["systemAccent"];
-  hasAppBundle?: boolean;
-  worker?: boolean;
-  watchingAccess?: boolean;
-}): string {
-  const meta = guidanceMeta(pane);
-  const safeName = escapeHtmlText(displayName);
-  const safePaneLabel = escapeHtmlText(meta.label);
-
-  const safeSubtitle = escapeHtmlText(
-    worker && watchingAccess
-      ? "Drag Omnyo into the list if needed, then turn it on. Setup continues automatically."
-      : worker
-        ? "Drag Omnyo into the list, then turn it on. If it’s already listed, just turn it on."
-        : meta.subtitle,
-  );
-
-  const iconMarkup = iconDataUrl.startsWith("data:image/")
-    ? `<img class="app-icon" src="${escapeHtmlText(iconDataUrl)}" alt="" width="28" height="28">`
-    : `<div class="app-icon-fallback" aria-hidden="true">O</div>`;
-
-  const dragTileMarkup = hasAppBundle
-    ? `<div class="drag-tile" data-drag-app-tile="true" draggable="true" role="img" aria-label="Drag ${safeName} into ${safePaneLabel}">
-        ${iconMarkup}
-        <div class="tile-meta">
-          <div class="tile-name">${safeName}</div>
-          <div class="tile-hint">${pane === "spotlight" ? "Drag to the list" : "Drag this app"}</div>
-        </div>
-        <svg class="grip" width="10" height="14" viewBox="0 0 10 14" aria-hidden="true">
-          <line x1="1" y1="2" x2="9" y2="2" />
-          <line x1="1" y1="7" x2="9" y2="7" />
-          <line x1="1" y1="12" x2="9" y2="12" />
-        </svg>
-      </div>`
-    : `<div class="missing-bundle">Install Omnyo in Applications to drag it into System Settings.</div>`;
-
-  return `<!doctype html>
-<html>
-<head>
-  <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:">
-  <title>Drag ${safeName} into ${safePaneLabel}</title>
-  <style>
-    ${desktopDialogAccentCss(accent)}
-
+/** CSS shared between native macOS floating guidance panels. */
+export const MACOS_GUIDANCE_COMMON_CSS = `
     :root {
       color-scheme: light dark;
       font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
@@ -490,7 +434,65 @@ export function renderMacosPermissionGuidanceHtml({
     .close-btn:hover {
       background: light-dark(rgba(0, 0, 0, 0.09), rgba(255, 255, 255, 0.12));
       color: light-dark(#14151a, #ffffff);
-    }
+    }`;
+
+export function renderMacosPermissionGuidanceHtml({
+  pane,
+  displayName = "Omnyo",
+  iconDataUrl = "",
+  accent = null,
+  hasAppBundle = true,
+  worker = false,
+  watchingAccess = false,
+}: {
+  pane: GuidancePane;
+  displayName?: string;
+  iconDataUrl?: string;
+  accent?: OmnyoDesktopWindowState["systemAccent"];
+  hasAppBundle?: boolean;
+  worker?: boolean;
+  watchingAccess?: boolean;
+}): string {
+  const meta = guidanceMeta(pane);
+  const safeName = escapeHtmlText(displayName);
+  const safePaneLabel = escapeHtmlText(meta.label);
+
+  const safeSubtitle = escapeHtmlText(
+    worker && watchingAccess
+      ? "Drag Omnyo into the list if needed, then turn it on. Setup continues automatically."
+      : worker
+        ? "Drag Omnyo into the list, then turn it on. If it’s already listed, just turn it on."
+        : meta.subtitle,
+  );
+
+  const iconMarkup = iconDataUrl.startsWith("data:image/")
+    ? `<img class="app-icon" src="${escapeHtmlText(iconDataUrl)}" alt="" width="28" height="28">`
+    : `<div class="app-icon-fallback" aria-hidden="true">O</div>`;
+
+  const dragTileMarkup = hasAppBundle
+    ? `<div class="drag-tile" data-drag-app-tile="true" draggable="true" role="img" aria-label="Drag ${safeName} into ${safePaneLabel}">
+        ${iconMarkup}
+        <div class="tile-meta">
+          <div class="tile-name">${safeName}</div>
+          <div class="tile-hint">${pane === "spotlight" ? "Drag to the list" : "Drag this app"}</div>
+        </div>
+        <svg class="grip" width="10" height="14" viewBox="0 0 10 14" aria-hidden="true">
+          <line x1="1" y1="2" x2="9" y2="2" />
+          <line x1="1" y1="7" x2="9" y2="7" />
+          <line x1="1" y1="12" x2="9" y2="12" />
+        </svg>
+      </div>`
+    : `<div class="missing-bundle">Install Omnyo in Applications to drag it into System Settings.</div>`;
+
+  return `<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:">
+  <title>Drag ${safeName} into ${safePaneLabel}</title>
+  <style>
+    ${desktopDialogAccentCss(accent)}
+    ${MACOS_GUIDANCE_COMMON_CSS}
   </style>
 </head>
 <body>
@@ -535,6 +537,71 @@ export interface MacosPermissionGuidanceController {
 
 export type WorkerPanelResult = "check" | "skip" | "unavailable";
 
+export function loadMacosGuidanceIcon(iconPath: string): {
+  image: NativeImage;
+  dataUrl: string;
+} {
+  const raw = nativeImage.createFromPath(iconPath);
+
+  if (!raw.isEmpty()) {
+    const resized = raw.resize({ width: 48, height: 48 });
+
+    if (!resized.isEmpty()) {
+      return {
+        image: resized,
+        dataUrl: resized.toDataURL(),
+      };
+    }
+  }
+
+  const fallback = nativeImage.createFromDataURL(FALLBACK_DRAG_ICON_DATA_URL);
+
+  return {
+    image: fallback,
+    dataUrl: FALLBACK_DRAG_ICON_DATA_URL,
+  };
+}
+
+export function startSpotlightDragForPaths({
+  sender,
+  rawPaths,
+  iconPath,
+  logWarning,
+}: {
+  sender: WebContents;
+  rawPaths: readonly string[];
+  iconPath: string;
+  logWarning?: (message: string) => void;
+}): boolean {
+  if (process.platform !== "darwin") {
+    return false;
+  }
+
+  const validPaths = resolveMacosSpotlightDragPaths(rawPaths);
+  const firstPath = validPaths[0];
+
+  if (firstPath === undefined) {
+    return false;
+  }
+
+  try {
+    const { image } = loadMacosGuidanceIcon(iconPath);
+    sender.startDrag({
+      file: firstPath,
+      files: validPaths,
+      icon: image,
+    });
+
+    return true;
+  } catch (error) {
+    logWarning?.(
+      `Could not start Spotlight folders drag: ${error instanceof Error ? error.message : String(error)}`,
+    );
+
+    return false;
+  }
+}
+
 export function createMacosPermissionGuidanceController({
   preloadPath,
   iconPath,
@@ -552,27 +619,7 @@ export function createMacosPermissionGuidanceController({
   let panelPane: GuidancePane | null = null;
   let cleanupListeners: (() => void) | null = null;
 
-  function loadDragIcon(): { image: NativeImage; dataUrl: string } {
-    const raw = nativeImage.createFromPath(iconPath);
-
-    if (!raw.isEmpty()) {
-      const resized = raw.resize({ width: 48, height: 48 });
-
-      if (!resized.isEmpty()) {
-        return {
-          image: resized,
-          dataUrl: resized.toDataURL(),
-        };
-      }
-    }
-
-    const fallback = nativeImage.createFromDataURL(FALLBACK_DRAG_ICON_DATA_URL);
-
-    return {
-      image: fallback,
-      dataUrl: FALLBACK_DRAG_ICON_DATA_URL,
-    };
-  }
+  const loadDragIcon = () => loadMacosGuidanceIcon(iconPath);
 
   function startAppBundleDrag(sender: WebContents): boolean {
     if (process.platform !== "darwin") {
@@ -620,33 +667,12 @@ export function createMacosPermissionGuidanceController({
     sender: WebContents,
     rawPaths: readonly string[],
   ): boolean {
-    if (process.platform !== "darwin") {
-      return false;
-    }
-
-    const validPaths = resolveMacosSpotlightDragPaths(rawPaths);
-    const firstPath = validPaths[0];
-
-    if (firstPath === undefined) {
-      return false;
-    }
-
-    try {
-      const { image } = loadDragIcon();
-      sender.startDrag({
-        file: firstPath,
-        files: validPaths,
-        icon: image,
-      });
-
-      return true;
-    } catch (error) {
-      logWarning?.(
-        `Could not start Spotlight folders drag: ${error instanceof Error ? error.message : String(error)}`,
-      );
-
-      return false;
-    }
+    return startSpotlightDragForPaths({
+      sender,
+      rawPaths,
+      iconPath,
+      logWarning,
+    });
   }
 
   function revealAppBundle(): boolean {
