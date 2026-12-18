@@ -1,5 +1,4 @@
-import { execFile } from "node:child_process";
-import { promisify, isDeepStrictEqual, parseArgs } from "node:util";
+import { isDeepStrictEqual, parseArgs } from "node:util";
 import { lstat, realpath } from "node:fs/promises";
 import { join, isAbsolute, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -14,14 +13,13 @@ import {
 } from "./public-mac-release.mjs";
 import { prepareIos } from "./prepared-ios.mjs";
 import { assertPreparedVersionParity } from "./lib/release-version-parity.mjs";
-
-const execute = promisify(execFile);
+import {
+  github,
+  ensureReleaseScan,
+  checkGithub,
+} from "./lib/release-codeql.mjs";
 
 const targetMs = 120_000;
-
-const codeql = ["actions", "c-cpp", "javascript-typescript", "python"].map(
-  (language) => "Analyze (" + language + ")",
-);
 
 const checks = [
   ["exec", "oxlint", "--config", ".oxlintrc.json", "."],
@@ -129,62 +127,6 @@ export function parsePipeline([mode, ...args]) {
   return { mode, ...values };
 }
 
-export function verifyCheckRuns(runs, commit) {
-  for (const name of codeql)
-    if (
-      !runs.some(
-        (run) =>
-          run.name === name &&
-          run.app?.slug === "github-actions" &&
-          run.head_sha === commit &&
-          run.conclusion === "success",
-      )
-    )
-      throw new Error("Missing green check for release commit: " + name);
-
-  for (const run of runs)
-    if (
-      run.head_sha !== commit ||
-      run.status !== "completed" ||
-      !["success", "neutral", "skipped"].includes(run.conclusion)
-    )
-      throw new Error("Pending or failed check on release commit: " + run.name);
-}
-
-async function github(root, args) {
-  const { stdout } = await execute("gh", args, {
-    cwd: root,
-    timeout: 30_000,
-    maxBuffer: 16 * 1024 * 1024,
-  });
-
-  return JSON.parse(stdout);
-}
-
-export async function checkGithub(root, commit) {
-  const prefix = "repos/" + RELEASES_REPOSITORY + "/commits/" + commit;
-
-  const [pages, legacy] = await Promise.all([
-    github(root, [
-      "api",
-      "--paginate",
-      "--slurp",
-      prefix + "/check-runs?filter=latest&per_page=100",
-    ]),
-    github(root, ["api", prefix + "/status"]),
-  ]);
-
-  if (
-    legacy.sha !== commit ||
-    (legacy.total_count !== 0 && legacy.state !== "success")
-  )
-    throw new Error("Commit status is pending or failed");
-  verifyCheckRuns(
-    pages.flatMap((page) => page.check_runs),
-    commit,
-  );
-}
-
 export async function afterMerge(effects, pr, head) {
   const git = async (...args) => (await effects.git(args)).trim();
 
@@ -266,6 +208,7 @@ function production(root) {
         "--json",
         "state,baseRefName,headRefOid,isCrossRepository,mergeCommit",
       ]),
+    ensureReleaseScan: (commit) => ensureReleaseScan(root, commit),
     checkGithub: (commit) => checkGithub(root, commit),
     async protect(directory) {
       if (directory === root || directory.startsWith(root + "/"))
@@ -438,6 +381,8 @@ export async function runPipeline({
       await requirePublicMain(effects, sourceCommit);
       await effects.makeDirectory(directory);
       await effects.protect(directory);
+      const scan = await effects.ensureReleaseScan(sourceCommit);
+      effects.log("CodeQL " + scan.status + " " + scan.html_url);
 
       const closed = await effects.exists(
         join(directory, "prepared-release.json"),

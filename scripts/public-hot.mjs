@@ -28,6 +28,7 @@ import {
   verifyHotManifest,
 } from "../packages/host-daemon-contract/src/public-hot-update.ts";
 import { withBuildQueue } from "./build-queue.mjs";
+import { ensureReleaseScan, checkGithub } from "./lib/release-codeql.mjs";
 import { mapLimit } from "./lib/build-cache.mjs";
 import { planPublicHot } from "./lib/public-hot-plan.mjs";
 import { requirePublicHotDesktopBaseline } from "./release-channel-plan.mjs";
@@ -477,6 +478,9 @@ async function main() {
       });
 
       if (plan.kind !== "hot") throw new Error(plan.reason);
+
+      if (values.prepare) await ensureReleaseScan(root, commit);
+      else await checkGithub(root, commit);
 
       const result = values.prepare
         ? await prepare(plan, out)
