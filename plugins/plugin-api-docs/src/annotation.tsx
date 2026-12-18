@@ -1,7 +1,7 @@
 import { Fragment, type ReactNode } from "react";
 
 import { cn } from "@/lib/utils";
-import { COPY_TOKEN } from "./surface-copy";
+import { surfaceCopyParts } from "./surface-copy";
 
 export function annotationChipClass(active: boolean, className?: string) {
   return cn(
@@ -61,7 +61,7 @@ export function renderSurfaceCopy(
   text: string,
   resolve?: (id: string) => SurfaceReference | null,
 ): ReactNode {
-  const parts = text.split(COPY_TOKEN).filter((part) => part !== undefined);
+  const parts = surfaceCopyParts(text);
 
   if (parts.length < 2) {
     return text;

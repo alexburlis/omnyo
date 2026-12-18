@@ -119,16 +119,41 @@ async function transformSourceModuleLocation(
 
   await initModuleLexer;
   const [imports] = parseModule(transformed.code);
-  let code = transformed.code;
+  const inserts: Array<{ index: number; text: string }> = [];
 
-  for (const entry of [...imports].reverse()) {
+  for (const entry of imports) {
     if (entry.d < 0 || entry.n !== undefined) continue;
-    const expression = code.slice(entry.s, entry.e);
-    const resolved = `((specifier) => typeof specifier === "string" && (specifier.startsWith("./") || specifier.startsWith("../")) ? new URL(specifier, ${JSON.stringify(sourceUrl)}).href : specifier)(${expression})`;
-    code = `${code.slice(0, entry.s)}${resolved}${code.slice(entry.e)}`;
+
+    inserts.push(
+      {
+        index: entry.s,
+        text: '((specifier) => typeof specifier === "string" && (specifier.startsWith("./") || specifier.startsWith("../")) ? new URL(specifier, import.meta.url).href : specifier)(',
+      },
+      { index: entry.e, text: ")" },
+    );
   }
 
-  return code;
+  if (inserts.length === 0) return transformed.code;
+
+  inserts.sort((left, right) => left.index - right.index);
+  const parts: string[] = [];
+  let cursor = 0;
+
+  for (const { index, text } of inserts) {
+    parts.push(transformed.code.slice(cursor, index), text);
+    cursor = index;
+  }
+
+  parts.push(transformed.code.slice(cursor));
+
+  const relocated = await esbuild.transform(parts.join(""), {
+    loader: "js",
+    target: "node22",
+    sourcefile: path,
+    define: { "import.meta.url": JSON.stringify(sourceUrl) },
+  });
+
+  return relocated.code;
 }
 
 function loaderForSourcePath(path: string): "js" | "jsx" | "ts" | "tsx" {

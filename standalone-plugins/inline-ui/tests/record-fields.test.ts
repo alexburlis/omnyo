@@ -259,7 +259,8 @@ test("payloads that cannot render report a reason instead of succeeding", () => 
     const result = parseRecordFence(language, code);
 
     assert.equal(result.ok, false, code);
-    assert.match(result.ok ? "" : result.reason, new RegExp(reason.replace(/[()]/gu, "\\$&")));
+
+    if (!result.ok) assert.ok(result.reason.includes(reason), result.reason);
   }
 });
 

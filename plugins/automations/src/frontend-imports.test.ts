@@ -85,7 +85,9 @@ function aliasedPath(specifier: string): string | null {
 
   return wildcard === undefined
     ? null
-    : wildcard[1].replace("*", specifier.slice(wildcard[0].length - 1));
+    : wildcard[1].replaceAll("*", () =>
+        specifier.slice(wildcard[0].length - 1),
+      );
 }
 
 function resolveLocalModule(

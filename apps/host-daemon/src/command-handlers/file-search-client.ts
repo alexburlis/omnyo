@@ -1,6 +1,9 @@
 import { pathToFileURL } from "node:url";
 import { SHARE_ENV, Worker } from "node:worker_threads";
-import { shouldCreateProcessGroup } from "@omnyo/process-utils";
+import {
+  createSourceWorker,
+  shouldCreateProcessGroup,
+} from "@omnyo/process-utils";
 import { resolveSiblingEntryPath } from "../lib/managed-child-ipc.js";
 import {
   fileSearchResponseSchema,
@@ -136,22 +139,12 @@ export function createFileSearchWorker(): Worker {
     WORKER_ENTRY_CANDIDATES,
   );
 
-  if (!entryPath.endsWith(".ts")) {
-    return new Worker(entryPath, {
-      execArgv: [],
-      env: SHARE_ENV,
-      workerData: { inheritProcessGroup: !shouldCreateProcessGroup() },
-    });
-  }
+  const workerData = { inheritProcessGroup: !shouldCreateProcessGroup() };
 
-  const api = import.meta.resolve("tsx/esm/api");
-  const entry = pathToFileURL(entryPath).href;
-  const bootstrap = `(async()=>{const{register}=await import(${JSON.stringify(api)});register();await import(${JSON.stringify(entry)});})();`;
-
-  return new Worker(bootstrap, {
-    eval: true,
-    execArgv: ["--conditions=source"],
-    env: SHARE_ENV,
-    workerData: { inheritProcessGroup: !shouldCreateProcessGroup() },
-  });
+  return entryPath.endsWith(".ts")
+    ? createSourceWorker(pathToFileURL(entryPath), {
+        env: SHARE_ENV,
+        workerData,
+      })
+    : new Worker(entryPath, { execArgv: [], env: SHARE_ENV, workerData });
 }

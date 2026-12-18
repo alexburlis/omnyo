@@ -234,10 +234,10 @@ export function bundleStats(): Plugin {
 
     const entryFileNames =
       html?.type === "asset" && typeof html.source === "string"
-        ? [...html.source.matchAll(/<script\b([^>]*)>/g)]
-            .filter(([, attrs]) => /\btype=["']module["']/.test(attrs ?? ""))
+        ? [...html.source.matchAll(/<script\b([^>]*)>/giu)]
+            .filter(([, attrs]) => /\btype=["']module["']/iu.test(attrs ?? ""))
             .flatMap(([, attrs]) => {
-              const src = attrs?.match(/\bsrc=["']([^"']+)["']/)?.[1];
+              const src = attrs?.match(/\bsrc=["']([^"']+)["']/iu)?.[1];
 
               if (src === undefined) return [];
 

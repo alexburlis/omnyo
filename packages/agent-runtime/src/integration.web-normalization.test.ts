@@ -61,7 +61,11 @@ function matchesExpectedWebQuery(item: ThreadEventWebSearchItem): boolean {
 }
 
 function matchesExpectedWebUrl(item: ThreadEventWebFetchItem): boolean {
-  return item.url.includes("example.com");
+  try {
+    return new URL(item.url).origin === new URL(webUrl).origin;
+  } catch {
+    return false;
+  }
 }
 
 function buildClaudeWebPrompt(): string {

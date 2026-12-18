@@ -66,7 +66,7 @@ export const MarkdownLink = Link.extend({
             state.inAutolink = undefined;
 
             if (inAutolink) return ">";
-            const href = String(mark.attrs.href).replace(/[()"]/g, "\\$&");
+            const href = String(mark.attrs.href).replace(/[\\()"]/g, "\\$&");
 
             const title = mark.attrs.title
               ? ` "${String(mark.attrs.title).replace(/[\\"]/g, "\\$&")}"`

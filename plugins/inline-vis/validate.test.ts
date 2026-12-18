@@ -28,6 +28,10 @@ describe("validateInlineVis", () => {
     );
   });
 
+  it("recognizes browser-accepted case and trailing whitespace on script tags", () => {
+    expect(messages(fence("<SCRIPT>let value = 1;</SCRIPT \t>"))).toEqual([]);
+  });
+
   it("says when there is nothing to check", () => {
     expect(formatInlineVisReport(validateInlineVis("```ts\nlet a\n```"))).toBe(
       "No inline-vis fence or directive found.",

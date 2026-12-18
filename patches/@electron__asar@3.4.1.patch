@@ -71,3 +71,27 @@ index 2a47772..911c5d6 100644
      for (const file of links.filter((f) => f.unpack && f.link)) {
          // the symlink needs to be recreated outside in .unpacked
          await createSymlink(dest, file.filename, file.link);
+diff --git a/lib/crawlfs.js b/lib/crawlfs.js
+--- a/lib/crawlfs.js
++++ b/lib/crawlfs.js
+@@ -29,10 +29,8 @@
+ exports.determineFileType = determineFileType;
+ exports.crawl = crawl;
+-const util_1 = require("util");
+-const glob_1 = require("glob");
++const { glob } = require("glob");
+ const wrapped_fs_1 = __importDefault(require("./wrapped-fs"));
+ const path = __importStar(require("path"));
+-const glob = (0, util_1.promisify)(glob_1.glob);
+ async function determineFileType(filename) {
+     const stat = await wrapped_fs_1.default.lstat(filename);
+     if (stat.isFile()) {
+@@ -48,7 +46,7 @@
+ }
+ async function crawl(dir, options) {
+     const metadata = {};
+-    const crawled = await glob(dir, options);
++    const crawled = (await glob(dir, { windowsPathsNoEscape: true, ...options })).sort();
+     const results = await Promise.all(crawled.map(async (filename) => [filename, await determineFileType(filename)]));
+     const links = [];
+     const filenames = results

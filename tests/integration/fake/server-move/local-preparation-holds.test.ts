@@ -126,9 +126,18 @@ function readHoldFile(dataDir: string) {
   return readJsonIfPresent(join(dataDir, "server-maintenance-hold.json"));
 }
 
-function blockedLoadPlugin(entered: string, unlock: string, body = "") {
-  return `import {existsSync,writeFileSync} from 'node:fs'; export default async function plugin(api) { writeFileSync(${JSON.stringify(entered)}, 'entered'); while(!existsSync(${JSON.stringify(unlock)})) await new Promise(r=>setTimeout(r,10)); ${body} }`;
-}
+const blockedLoadPlugin = `import {existsSync,writeFileSync} from 'node:fs';
+import fixture from './fixture.json';
+export default async function plugin(api) {
+  writeFileSync(fixture.entered, 'entered');
+  while (!existsSync(fixture.unlock)) await new Promise(resolve => setTimeout(resolve, 10));
+  if (fixture.trace) {
+    api.background.service('late', { start(signal) {
+      writeFileSync(fixture.trace, 'fired');
+      return new Promise(resolve => signal.addEventListener('abort', resolve, {once:true}));
+    } });
+  }
+}`;
 
 async function waitFactoryEntered(entered: string) {
   await expect.poll(() => traceLines(entered)).toEqual(["entered"]);
@@ -138,9 +147,7 @@ async function authority(server: RunningTestServer) {
   seedHostPair(server.deps, HOST);
 }
 
-function serviceSource(trace: string) {
-  return `import {appendFileSync} from 'node:fs'; export default function plugin(api) { appendFileSync(${JSON.stringify(trace)}, 'factory\\n'); api.background.service('owned', { start(signal) { appendFileSync(${JSON.stringify(trace)}, 'service\\n'); return new Promise(resolve => signal.addEventListener('abort', resolve, {once:true})); } }); api.background.schedule('cadence', '0 0 * * *', () => appendFileSync(${JSON.stringify(trace)}, 'schedule\\n')); }`;
-}
+const serviceSource = `import fixture from './fixture.json'; import {appendFileSync} from 'node:fs'; export default function plugin(api) { appendFileSync(fixture.trace, 'factory\\n'); api.background.service('owned', { start(signal) { appendFileSync(fixture.trace, 'service\\n'); return new Promise(resolve => signal.addEventListener('abort', resolve, {once:true})); } }); api.background.schedule('cadence', '0 0 * * *', () => appendFileSync(fixture.trace, 'schedule\\n')); }`;
 
 async function saveFreshStore(harness: TestAppHarness) {
   await writeFile(
@@ -173,7 +180,8 @@ describe("durable maintenance and framework-owned admission", () => {
           const root = await writeInertPlugin(
             harness.config.dataDir,
             "state-owner",
-            serviceSource(trace),
+            serviceSource,
+            { trace },
           );
 
           await harness.pluginService.installPath(root);
@@ -432,7 +440,8 @@ describe("durable maintenance and framework-owned admission", () => {
         const root = await writeInertPlugin(
           server.config.dataDir,
           "pending-owner",
-          blockedLoadPlugin(entered, unlock),
+          blockedLoadPlugin,
+          { entered, unlock },
         );
 
         loading = server.pluginService.installPath(root);
@@ -483,11 +492,8 @@ describe("durable maintenance and framework-owned admission", () => {
         const root = await writeInertPlugin(
           server.config.dataDir,
           "late-migration-owner",
-          blockedLoadPlugin(
-            entered,
-            unlock,
-            `api.background.service('late', {start(signal){writeFileSync(${JSON.stringify(trace)},'fired');return new Promise(resolve=>signal.addEventListener('abort',resolve,{once:true}));}});`,
-          ),
+          blockedLoadPlugin,
+          { entered, unlock, trace },
         );
 
         loading = server.pluginService.installPath(root);

@@ -11,9 +11,19 @@ import {
   isWindowsUncHostPath,
   joinHostPath,
   normalizeHostPath,
+  stripTrailingSlashes,
 } from "../src/host-path.js";
 
 describe("host-path", () => {
+  it("removes trailing forward slashes without changing internal separators", () => {
+    expect(
+      stripTrailingSlashes("https://site.test/a//b" + "/".repeat(10000)),
+    ).toBe("https://site.test/a//b");
+    expect(stripTrailingSlashes("/")).toBe("");
+    expect(stripTrailingSlashes("")).toBe("");
+    expect(stripTrailingSlashes("C:\\")).toBe("C:\\");
+  });
+
   it("infers the flavor from the path shape", () => {
     expect(getHostPathFlavor("/home/me/repo")).toBe("posix");
     expect(getHostPathFlavor("C:\\src\\repo")).toBe("windows");

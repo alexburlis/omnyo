@@ -84,6 +84,15 @@ describe("extractCopyrightHolders", () => {
     ).toEqual(["Jane Doe"]);
   });
 
+  it("reads year ranges and retains symbol notices before plain year notices", () => {
+    expect(
+      extractCopyrightHolders(
+        "Copyright 2024–2026 Second Author\n" +
+          "Copyright © 2019, 2021\tFirst Author <first@example.com> (https://first.example) All rights reserved.\n",
+      ),
+    ).toEqual(["First Author", "Second Author"]);
+  });
+
   it("rejects blank copyright headers and license boilerplate or placeholders", () => {
     expect(
       extractCopyrightHolders(

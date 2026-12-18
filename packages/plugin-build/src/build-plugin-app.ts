@@ -170,7 +170,7 @@ const SHIM_NAMESPACE = "omnyo-plugin-runtime-shim";
 
 const SHIM_FILTER = new RegExp(
   `^(${Object.keys(RUNTIME_SLOT_BY_SPECIFIER)
-    .map((specifier) => specifier.replace(/[/@.-]/g, "\\$&"))
+    .map((specifier) => specifier.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&"))
     .join("|")})$`,
 );
 

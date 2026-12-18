@@ -28,6 +28,7 @@ import {
 } from "@omnyo/tunnel-client/contract";
 import { createFileCertificateStore } from "./acme.js";
 import {
+  GITHUB_ALLOWED_HOSTS,
   type GitHubOAuthStub,
   createGitHubOAuthStub,
   parseSetCookie,
@@ -665,7 +666,7 @@ describe("relay end to end", () => {
     expect(code).toBe(RELAY_RESTART_CLOSE_CODE);
     expect(relay.state()).toBe("stopping");
     expect(
-      github.requests.every((url) => url.hostname.endsWith("github.com")),
+      github.requests.every((url) => GITHUB_ALLOWED_HOSTS.has(url.hostname)),
     ).toBe(true);
   });
 });

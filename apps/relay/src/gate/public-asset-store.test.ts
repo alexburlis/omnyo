@@ -263,6 +263,32 @@ describe("public asset store", () => {
     expect(await untouched.text()).toBe(mismatchedHtml);
   });
 
+  it.each(['type="importmap"', 'id="omnyo-prefetch-manifest"'])(
+    "leaves ambiguous shells with duplicate %s scripts untouched",
+    async (attribute) => {
+      const dataDir = makeTempDir("omnyo-pub-duplicate-data-");
+      const bundleDir = makeTempDir("omnyo-pub-duplicate-bundle-");
+      writeBundle(bundleDir, { entryAsset: "entry.js", files: ["entry.js"] });
+
+      const store = createPublicAssetStore({ bundleDir, dataDir });
+
+      const html = [
+        '<head><meta name="omnyo-asset-cdn-compat" content="1">',
+        `<script ${attribute}>{}</script>`,
+        `<script ${attribute}>{}</script>`,
+        '<script type="module" src="/assets/entry.js"></script></head>',
+      ].join("");
+
+      const result = await store.rewriteHtmlIfMatched(
+        new Response(html, { headers: { "content-type": "text/html" } }),
+        "https://assets.omnyo.link",
+      );
+
+      expect(result.headers.get("x-omnyo-asset-cdn")).toBeNull();
+      expect(await result.text()).toBe(html);
+    },
+  );
+
   it("passes HTML through untouched when the shell lacks the asset CDN compatibility marker", async () => {
     const dataDir = makeTempDir("omnyo-pub-compat-data-");
     const bundleDir = makeTempDir("omnyo-pub-compat-bundle-");

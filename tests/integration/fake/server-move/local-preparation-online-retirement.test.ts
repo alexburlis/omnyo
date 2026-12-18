@@ -74,7 +74,14 @@ describe("online direct-access retirement", () => {
         const plugin = await writeInertPlugin(
           server.config.dataDir,
           "online-access-owner",
-          `import {appendFileSync,existsSync} from 'node:fs'; export default function plugin(api) { api.experimental_serverAccess.register({ id:'inert-online', displayName:'Owned relay', description:'No external provider', availability:async()=>({status:'available'}), acquire:async()=>({id:'unused',serverUrl:${JSON.stringify(server.baseUrl)}}), release:async(value)=>{if (${mode === "release-failed"}) throw new Error('Owned release refused'); if (${mode === "changed-hold-on-release"}) {appendFileSync(${JSON.stringify(releaseEntered)},'entered');const deadline=Date.now()+5000;while(!existsSync(${JSON.stringify(releaseResume)})){if(Date.now()>deadline) throw new Error('Release barrier timed out');await new Promise(resolve=>setTimeout(resolve,5));}} appendFileSync(${JSON.stringify(releases)},JSON.stringify(value)+'\\n'); } }); }`,
+          `import fixture from './fixture.json'; import {appendFileSync,existsSync} from 'node:fs'; export default function plugin(api) { api.experimental_serverAccess.register({ id:'inert-online', displayName:'Owned relay', description:'No external provider', availability:async()=>({status:'available'}), acquire:async()=>({id:'unused',serverUrl:fixture.serverUrl}), release:async(value)=>{if (fixture.mode === 'release-failed') throw new Error('Owned release refused'); if (fixture.mode === 'changed-hold-on-release') {appendFileSync(fixture.releaseEntered,'entered');const deadline=Date.now()+5000;while(!existsSync(fixture.releaseResume)){if(Date.now()>deadline) throw new Error('Release barrier timed out');await new Promise(resolve=>setTimeout(resolve,5));}} appendFileSync(fixture.releases,JSON.stringify(value)+'\\n'); } }); }`,
+          {
+            serverUrl: server.baseUrl,
+            releaseEntered,
+            releaseResume,
+            releases,
+            mode,
+          },
         );
 
         await server.pluginService.installPath(plugin);

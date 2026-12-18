@@ -143,12 +143,12 @@ it("preloads only the modules for the initial workspace, thread or Plugins route
     ].map((match) => match[1] ?? "");
 
     const gateSource = [
-      ...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/g),
+      ...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/giu),
     ]
       .map((match) => ({ attrs: match[1] ?? "", source: match[2] ?? "" }))
       .find(
         ({ attrs, source }) =>
-          !/\bsrc=/u.test(attrs) && source.includes("modulepreload"),
+          !/\bsrc=/iu.test(attrs) && source.includes("modulepreload"),
       )?.source;
 
     expect(gateSource).toBeDefined();
@@ -300,12 +300,12 @@ it("emits static modulepreload tags for explicit bootstrap modules without gatin
     ].map((match) => match[1] ?? "");
 
     const gateSource = [
-      ...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/g),
+      ...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/giu),
     ]
       .map((match) => ({ attrs: match[1] ?? "", source: match[2] ?? "" }))
       .find(
         ({ attrs, source }) =>
-          !/\bsrc=/u.test(attrs) && source.includes("modulepreload"),
+          !/\bsrc=/iu.test(attrs) && source.includes("modulepreload"),
       )?.source;
 
     expect(

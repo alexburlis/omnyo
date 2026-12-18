@@ -285,7 +285,7 @@ export async function isMacosAppReplaced(
 
 function extractMatchingAppExecutable(command: string): string | null {
   const match =
-    /((?:\/[^\s]+)*\/Omnyo[^/\s]*\.app\/Contents\/MacOS\/Omnyo)(?:\s|$)/u.exec(
+    /(?:^|\s)[^\s/]*(\/(?:[^/\s]*\/)*Omnyo[^/\s]*\.app\/Contents\/MacOS\/Omnyo)(?=\s|$)/u.exec(
       command,
     );
 
