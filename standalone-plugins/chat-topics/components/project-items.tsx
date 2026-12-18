@@ -302,7 +302,7 @@ function ItemRow({
       case "running":
         return (
           <span className="ct-run-icon ct-run-icon--running" aria-hidden>
-            <Icon name="Loading" fallback={item.icon} className="size-3.5 ct-run-spinner" />
+            <span className="size-3.5 shrink-0 omnyo-spinner" aria-hidden />
           </span>
         );
       case "done":
@@ -408,7 +408,7 @@ function ItemRow({
           }
         >
           {busy ? (
-            <Icon name="Loading" className="size-3.5 shrink-0 animate-spin" aria-hidden />
+            <span className="size-3.5 shrink-0 omnyo-spinner" aria-hidden />
           ) : coworker ? (
             <span className="ct-coworker-avatar" aria-hidden>
               <Icon name={item.icon} className="size-3.5" />

@@ -1020,6 +1020,29 @@ describe("App strip", () => {
     expect(title.textContent).toBe("Chats");
   });
 
+  it("opens the app switcher from the title and searches apps and tools", async () => {
+    registerSpacePanels();
+    renderRail(THREAD_PATH);
+    const title = screen.getByTestId("window-left-top-row");
+
+    const open = async () => {
+      fireEvent.click(within(title).getByRole("button", { name: /All apps/ }));
+
+      return screen.findByRole("combobox", { name: "Find an app" });
+    };
+
+    const search = await open();
+    fireEvent.change(search, { target: { value: "Wor" } });
+    fireEvent.keyDown(search, { key: "Enter" });
+    expect(title.textContent).toBe("Work");
+    const tools = await open();
+    fireEvent.change(tools, { target: { value: "Doc" } });
+    fireEvent.keyDown(tools, { key: "Enter" });
+    expect(title.textContent).toBe("Docs");
+    expect(railButton("Docs").getAttribute("aria-current")).toBe("page");
+    expect(railButton("Work").getAttribute("aria-selected")).not.toBe("true");
+  });
+
   it("puts the five apps first, then pinned tools, with Tools last", () => {
     registerSpacePanels();
     renderRail("/");

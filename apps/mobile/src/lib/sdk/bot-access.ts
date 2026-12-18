@@ -1,4 +1,4 @@
-import { botAccessStateSchema, type BotAccessState } from "@omnyo/sdk/browser";
+import { botAccessStateSchema, type BotAccessState } from "@omnyo/sdk/mobile";
 import { buildShellUrl } from "../shell/shell-url";
 import { MOBILE_APP_SURFACE_HEADER } from "./app-surface";
 
