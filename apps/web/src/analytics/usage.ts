@@ -22,14 +22,18 @@ export function sendSiteUsage(event: SiteUsageEvent): void {
   const parsed = parseSiteUsageEvent(event);
 
   if (!parsed) return;
-  postUsage(SITE_USAGE_PATH, { event: parsed });
+  postUsage(
+    SITE_USAGE_PATH,
+    { event: parsed },
+    parsed.name === "download_click",
+  );
 }
 
 export function recordDownload(
-  os: Extract<SiteUsageEvent, { name: "download_click" }>["os"] | "linux",
+  os: Extract<SiteUsageEvent, { name: "download_click" }>["os"],
   href: string,
 ): void {
-  if (os !== "linux") sendSiteUsage({ name: "download_click", os });
+  sendSiteUsage({ name: "download_click", os });
 
   if (
     typeof window === "undefined" ||
@@ -42,7 +46,11 @@ export function recordDownload(
   postUsage(HOME_DOWNLOAD_PATH, { fileName: href.split("/").pop() });
 }
 
-function postUsage(path: string, body: object): void {
+function postUsage(
+  path: string,
+  body: object,
+  keepalive = path === HOME_DOWNLOAD_PATH,
+): void {
   const permission = generation;
   const controller = new AbortController();
   requests.add(controller);
@@ -62,7 +70,7 @@ function postUsage(path: string, body: object): void {
       mode: "same-origin",
       referrerPolicy: "no-referrer",
       redirect: "error",
-      keepalive: path === HOME_DOWNLOAD_PATH,
+      keepalive,
       signal: AbortSignal.any([controller.signal, AbortSignal.timeout(5000)]),
     })
     .catch(() => undefined)

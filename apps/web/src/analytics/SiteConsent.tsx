@@ -281,7 +281,7 @@ export function SiteConsent() {
             label: "Usage analytics",
             enabled: state.granted.analytics,
             description:
-              "Counts page sections, download clicks, result-count ranges and interest in kinds of public listings. Homepage download clicks can email us the file and time. No recordings, visitor ID or search terms.",
+              "Counts page sections, download clicks, result-count ranges and interest in kinds of public listings. PostHog EU receives totals. Homepage download clicks can email us the file and time. No recordings, visitor ID or search terms.",
           },
           {
             id: "diagnostics",

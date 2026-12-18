@@ -524,8 +524,8 @@ function PrivacyRoute() {
         receives events only when configured. The collector increments a total
         for the UTC day and event category; it stores no raw website events or
         visitor identifier. These are counts of actions, not unique visitors or
-        completed installations, and we do not use them as public popularity
-        figures.
+        completed installations. We share category totals with PostHog EU. We do
+        not use them as public popularity figures.
       </p>
 
       <p>
@@ -731,7 +731,12 @@ function PrivacyRoute() {
         <li>
           <strong>PostHog</strong> (PostHog, Inc.) holds earlier pseudonymous
           website and app events in its EU cloud. Older installed builds can
-          still send there. The updated website no longer sends to PostHog.
+          still send there. Our servers also send grouped statistics to PostHog
+          EU for up to seven years. These cover daily website actions by
+          category, daily registrations, total accounts, accounts with a linked
+          server and weekly counts of active installations. These reports
+          contain no visitor, installation or account identifiers. The browser
+          and current app do not contact PostHog directly.
         </li>
         <li>
           <strong>Sentry</strong> (Functional Software, Inc.) receives crash
