@@ -1,8 +1,14 @@
+import { deriveConnectBaseUrl } from "@omnyo/connect-client";
 import { nativeApplicationVersion, nativeBuildVersion } from "expo-application";
 import { Stack, useRouter } from "expo-router";
+import { useState } from "react";
 import { useProfiles, useRealtimeConnectionState } from "@/app-shell";
+import { resolveDefaultConnectApexUrl } from "@/data/connect";
 import { describeServerConnection } from "@/lib/connection";
+import { describeError } from "@/lib/describe-error";
+import { iosHaptic } from "@/lib/haptics";
 import type { ServerProfile } from "@/lib/profiles";
+import { isSupportedRelayServer } from "@/lib/profiles/supported-relay";
 import { sendShellCommand } from "@/lib/shell";
 import {
   ActionSheet,
@@ -37,9 +43,109 @@ export function DeviceSettingsScreen() {
   const router = useRouter();
   const colors = useBadgeColors();
   const clearDataSheet = useSheet();
+  const signOutSheet = useSheet();
   const servers = useServerActions();
-  const { profiles, activeProfile, connection } = useProfiles();
+  const [accountBusy, setAccountBusy] = useState(false);
+
+  const {
+    profiles,
+    activeProfile,
+    connection,
+    accountSessions,
+    signInConnectAccount,
+    signOutConnectAccount,
+  } = useProfiles();
+
   const realtime = useRealtimeConnectionState();
+
+  const connectProfile =
+    activeProfile?.mode === "connect"
+      ? activeProfile
+      : (profiles.find((p) => p.mode === "connect") ?? null);
+
+  const savedApex = Object.keys(accountSessions)[0] ?? null;
+
+  const targetApex =
+    connectProfile !== null && isSupportedRelayServer(connectProfile.serverUrl)
+      ? deriveConnectBaseUrl(connectProfile.serverUrl)
+      : (savedApex ??
+        (connectProfile !== null ? resolveDefaultConnectApexUrl() : null));
+
+  const accountSession =
+    targetApex !== null ? (accountSessions[targetApex] ?? null) : null;
+
+  const accountLabel = accountSession
+    ? accountSession.user.githubLogin !== null
+      ? `@${accountSession.user.githubLogin}`
+      : accountSession.user.email || accountSession.user.name
+    : null;
+
+  const handleAccountSignIn = async () => {
+    if (accountBusy) return;
+    setAccountBusy(true);
+
+    try {
+      const result = await signInConnectAccount(
+        targetApex ?? resolveDefaultConnectApexUrl(),
+      );
+
+      if (result.status === "signed-in") {
+        iosHaptic("success");
+        toast.success("Signed in with Omnyo account");
+      }
+    } catch (error) {
+      iosHaptic("error");
+      toast.error("Could not sign in", {
+        description: describeError(error),
+      });
+    } finally {
+      setAccountBusy(false);
+    }
+  };
+
+  const performAccountSignOut = async () => {
+    if (targetApex === null || accountBusy) return;
+    setAccountBusy(true);
+
+    try {
+      const { remoteRevoked } = await signOutConnectAccount(targetApex);
+      iosHaptic("success");
+
+      if (remoteRevoked) {
+        toast.success("Signed out of Omnyo account");
+      } else {
+        toast.info("Signed out on this phone", {
+          description:
+            "Could not reach Omnyo Connect to revoke the session remotely.",
+        });
+      }
+    } catch (error) {
+      iosHaptic("error");
+      toast.error("Could not sign out", {
+        description: describeError(error),
+      });
+    } finally {
+      setAccountBusy(false);
+    }
+  };
+
+  const signOutMessage =
+    "Paired servers will fall back to limited device access until you sign in again.";
+
+  const confirmAccountSignOut = () => {
+    if (IS_IOS) {
+      confirmDestructive({
+        title: "Sign out of Omnyo account?",
+        message: signOutMessage,
+        actionLabel: "Sign out",
+        onConfirm: () => {
+          void performAccountSignOut();
+        },
+      });
+    } else {
+      signOutSheet.present();
+    }
+  };
 
   const otherProfiles = profiles.filter(
     (profile) => profile.id !== activeProfile?.id,
@@ -117,9 +223,13 @@ export function DeviceSettingsScreen() {
               title={activeProfile.label}
               subtitle={`${modeLabel(activeProfile)} · ${serverAddress(activeProfile.serverUrl)}`}
               badge={serverBadge(activeProfile)}
-              value={connectionValue}
+              value={
+                servers.isPending(activeProfile.id)
+                  ? "Removing…"
+                  : connectionValue
+              }
               selected
-              accessibilityLabel={`${activeProfile.label}, current server, ${connectionValue}, ${modeLabel(activeProfile)}, ${serverAddress(activeProfile.serverUrl)}`}
+              accessibilityLabel={`${activeProfile.label}, current server, ${servers.isPending(activeProfile.id) ? "Removing" : connectionValue}, ${modeLabel(activeProfile)}, ${serverAddress(activeProfile.serverUrl)}`}
               trailing={optionsButton(activeProfile)}
               onPress={
                 IS_IOS ? undefined : () => servers.openOptions(activeProfile)
@@ -171,7 +281,7 @@ export function DeviceSettingsScreen() {
                 ? "Tap a server to switch to it. Tap (i) to rename, sign in again or remove it."
                 : "Tap a server to switch to it. Tap (i) to sign in again or remove it."
               : profiles.length === 0
-                ? "No servers saved yet. Pair through Omnyo connect or enter a direct URL."
+                ? "No servers saved yet. Sign in with your Omnyo account, pair with a code, or enter a direct URL."
                 : undefined
           }
           testID="servers-list"
@@ -183,6 +293,7 @@ export function DeviceSettingsScreen() {
               title={profile.label}
               subtitle={`${modeLabel(profile)} · ${serverAddress(profile.serverUrl)}`}
               badge={serverBadge(profile)}
+              value={servers.isPending(profile.id) ? "Removing…" : undefined}
               accessibilityLabel={`${profile.label}, ${modeLabel(profile)}, ${serverAddress(profile.serverUrl)}`}
               trailing={optionsButton(profile)}
               onPress={() => servers.switchTo(profile)}
@@ -211,6 +322,58 @@ export function DeviceSettingsScreen() {
           />
         </SettingsSection>
 
+        {targetApex !== null ? (
+          <SettingsSection
+            title="Omnyo Connect account"
+            footnote={
+              accountSession !== null
+                ? "Signed in with full owner access to updates, plugins, machines, and settings."
+                : "Sign in with your Omnyo account for full access to updates, plugins, machines, and settings."
+            }
+          >
+            {accountSession !== null && accountLabel !== null ? (
+              <>
+                <GroupedRow
+                  title={accountLabel}
+                  subtitle="Signed in · Full access"
+                  badge={{
+                    icon: "CircleCheckFilled",
+                    symbol: "checkmark.circle.fill",
+                    color: colors.green,
+                  }}
+                  testID="device-connect-account-status"
+                />
+                <GroupedRow
+                  title={accountBusy ? "Signing out…" : "Sign out"}
+                  destructive
+                  badge={{
+                    icon: "CircleX",
+                    symbol: "xmark.circle",
+                    color: colors.red,
+                  }}
+                  disabled={accountBusy}
+                  onPress={confirmAccountSignOut}
+                  testID="device-connect-account-sign-out"
+                />
+              </>
+            ) : (
+              <GroupedRow
+                title={
+                  accountBusy ? "Signing in…" : "Sign in with Omnyo account"
+                }
+                subtitle="Unlock updates, plugins, machines & settings"
+                badge={{ icon: "Globe", symbol: "globe", color: colors.blue }}
+                trailing="chevron"
+                disabled={accountBusy}
+                onPress={() => {
+                  void handleAccountSignIn();
+                }}
+                testID="device-connect-account-sign-in"
+              />
+            )}
+          </SettingsSection>
+        ) : null}
+
         <SettingsSection title="About">
           <GroupedRow
             title="Version"
@@ -225,6 +388,25 @@ export function DeviceSettingsScreen() {
         </SettingsSection>
       </GroupedScreen>
       {servers.sheet}
+      {process.env.EXPO_OS !== "ios" ? (
+        <ActionSheet
+          controller={signOutSheet}
+          presentation="prompt"
+          title="Sign out of Omnyo account?"
+          message={signOutMessage}
+          actions={[
+            {
+              key: "sign-out",
+              label: "Sign out",
+              icon: "CircleX",
+              destructive: true,
+              onPress: () => {
+                void performAccountSignOut();
+              },
+            },
+          ]}
+        />
+      ) : null}
       {process.env.EXPO_OS !== "ios" ? (
         <ActionSheet
           controller={clearDataSheet}

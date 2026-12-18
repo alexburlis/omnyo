@@ -65,12 +65,12 @@ function NotificationDelivery() {
   useEffect(() => {
     const next = createClientDelivery(
       (id) => navigate.toThread(id),
-      (message) => {
+      (message, nativeMac) => {
         if (message.threadId === null) return false;
 
         if (message.threadId === currentThread.current) return true;
 
-        if (message.kind === "turn-finished") return false;
+        if (nativeMac || message.kind === "turn-finished") return false;
         send({
           type: "receive",
           notice: {

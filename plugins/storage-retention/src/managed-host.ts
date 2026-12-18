@@ -1635,14 +1635,19 @@ export function createManagedHost(options: ManagedHostOptions) {
         decision.action === "reuse" ||
         decision.action === "consumer-register";
 
+      const existingBytes = phaseCapture(manifest)?.snapshot.logicalBytes ?? 0;
+
+      const remainingBudgetBytes =
+        manifest.storage === null
+          ? 0
+          : Math.max(1, manifest.storage.budgetBytes - existingBytes);
+
       const rollback =
         beginsWork && manifest.storage
-          ? await reserveStorage(
-              home,
-              manifest.id,
-              rootFor(installation),
-              manifest.storage,
-            )
+          ? await reserveStorage(home, manifest.id, rootFor(installation), {
+              ...manifest.storage,
+              budgetBytes: remainingBudgetBytes,
+            })
           : null;
 
       try {
@@ -1652,9 +1657,14 @@ export function createManagedHost(options: ManagedHostOptions) {
         throw error;
       }
 
+      const idleKept =
+        decision.action === "keep" &&
+        manifest.consumers.every((c) => c.releasedAt !== null);
+
       if (
-        phaseAuthority(manifest).grant !== null &&
-        manifest.consumers.every((c) => c.releasedAt !== null)
+        idleKept ||
+        (phaseAuthority(manifest).grant !== null &&
+          manifest.consumers.every((c) => c.releasedAt !== null))
       )
         await finishReservation(home, manifest.id);
 

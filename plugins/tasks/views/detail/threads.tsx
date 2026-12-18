@@ -19,12 +19,12 @@ import {
   formatRelativeTime,
   isActiveThread,
 } from "./meta.js";
-import { PresetDialog, savePresetDraft } from "../manage/preset-dialog.js";
+import { PresetDialog } from "../manage/preset-dialog.js";
 import {
   ConfirmDeleteDialog,
   ConfirmDeleteDialogContent,
 } from "@/components/ui/confirm-delete-dialog";
-import { useTasksRpc, useWorkSession } from "../../shell/data.js";
+import { useWorkSession } from "../../shell/data.js";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -279,7 +279,6 @@ export function DispatchControl({
 }: DispatchControlProps) {
   const canDelegate = useWorkSession().data?.capabilities.delegate === true;
   const rpc = useRpc<DelegationRpcContract>();
-  const tasksRpc = useTasksRpc();
   const [dispatching, setDispatching] = useState(false);
   const [lastPresetId, setLastPresetId] = useState(loadLastPresetId);
   const [createDialogKey, setCreateDialogKey] = useState<number | null>(null);
@@ -326,13 +325,6 @@ export function DispatchControl({
               if (!open) setCreateDialogKey(null);
             }}
             editing={null}
-            onSave={(draft) =>
-              savePresetDraft(tasksRpc, null, draft).catch(
-                (saveError: unknown) => {
-                  onError(errorMessage(saveError));
-                },
-              )
-            }
           />
         ) : null}
       </>

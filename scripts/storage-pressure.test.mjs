@@ -94,14 +94,17 @@ test("queued commands share claims with scratch, reserve VM staging and release 
     minimumFreeBytes: 0,
   });
 
-  await assert.rejects(queued([]), { stdout: "", stderr: /Storage pressure/ });
+  await assert.rejects(queued(["--build"]), {
+    stdout: "",
+    stderr: /Storage pressure/,
+  });
   await release();
   await assert.rejects(queued(["--vm-install"]), {
     stdout: "",
     stderr: /Storage pressure/,
   });
-  await assert.rejects(queued([], "process.exitCode=7"), { code: 7 });
-  assert.equal((await queued([])).stdout.trim(), "started");
+  await assert.rejects(queued(["--build"], "process.exitCode=7"), { code: 7 });
+  assert.equal((await queued(["--build"])).stdout.trim(), "started");
 });
 
 test("VM staging and swap use their own volumes and share the highest floor", () => {
@@ -198,18 +201,24 @@ test("legacy floor and estimate cover simultaneous reservations and VM staging",
     minimumFreeBytes: 0,
   });
 
-  await assert.rejects(queued([]), { stdout: "", stderr: /Storage pressure/ });
+  await assert.rejects(queued(["--build"]), {
+    stdout: "",
+    stderr: /Storage pressure/,
+  });
   await release();
   await assert.rejects(queued(["--vm-install"]), {
     stdout: "",
     stderr: /Storage pressure/,
   });
-  assert.equal((await queued([])).stdout.trim(), "started");
+  assert.equal((await queued(["--build"])).stdout.trim(), "started");
   await writeFile(
     legacy,
     JSON.stringify({ minimumFreeBytes: pct(60), buildExpectedBytes: pct(45) }),
   );
-  await assert.rejects(queued([]), { stdout: "", stderr: /Storage pressure/ });
+  await assert.rejects(queued(["--build"]), {
+    stdout: "",
+    stderr: /Storage (?:pressure|admission)/,
+  });
 });
 
 test("exited queue runners recover without expiring durable claims", async (t) => {
@@ -282,10 +291,105 @@ test("exited queue owner does not free a live or uncertain child reservation", a
     );
 
     assert.equal(stdout.trim(), "admitted");
-    await assert.rejects(queued([]), {
+    await assert.rejects(queued(["--build"]), {
       stdout: "",
       stderr: /Storage pressure/,
     });
     await finishReservation(home, job);
   }
+});
+
+test("enforces swapHeadroomBytes once per home volume across concurrent jobs and prunes legacy duplicate swap rows", async (t) => {
+  const { DatabaseSync } = await import("node:sqlite");
+  const root = await realpath(await mkdtemp(join(tmpdir(), "swap-once-")));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const { bavail, bsize } = await statfs(root);
+  const avail = Number(bavail * bsize);
+  const swap = Math.floor(avail * 0.25);
+  const floor = Math.floor(avail * 0.15);
+  const jobBudget = Math.floor(avail * 0.22);
+  await mkdir(join(root, ".omnyo"));
+  await writeFile(
+    join(root, ".omnyo", "storage-pressure.json"),
+    JSON.stringify({
+      minimumFreeBytes: floor,
+      buildExpectedBytes: jobBudget,
+      vmInstallationBytes: jobBudget,
+      swapHeadroomBytes: swap,
+    }),
+  );
+
+  const scratchA = join(root, "scratch-a");
+  const scratchB = join(root, "scratch-b");
+  await mkdir(scratchA);
+  await mkdir(scratchB);
+
+  const db = new DatabaseSync(
+    join(root, ".omnyo", "storage-reservations.sqlite"),
+  );
+
+  db.exec(`CREATE TABLE IF NOT EXISTS claims(
+    job TEXT NOT NULL, token TEXT NOT NULL, directory TEXT NOT NULL,
+    bytes INTEGER NOT NULL CHECK(bytes>0), floor INTEGER NOT NULL CHECK(floor>=0)
+  ) STRICT;
+  CREATE TABLE IF NOT EXISTS runners(job TEXT PRIMARY KEY,pid INTEGER NOT NULL, child INTEGER) STRICT;`);
+  const insert = db.prepare("INSERT INTO claims VALUES(?,?,?,?,?)");
+  insert.run("legacy-1", "tok-1", scratchA, jobBudget, floor);
+  insert.run("legacy-1", "tok-1", root, swap, floor);
+  db.close();
+
+  const releaseB = await reserveStorage(root, "job-b", scratchB, {
+    role: "build",
+    budgetBytes: jobBudget,
+    minimumFreeBytes: 0,
+  });
+
+  const dbAfter = new DatabaseSync(
+    join(root, ".omnyo", "storage-reservations.sqlite"),
+  );
+
+  const rows = dbAfter
+    .prepare("SELECT job, directory, bytes FROM claims")
+    .all();
+
+  dbAfter.close();
+
+  assert.equal(
+    rows.some((r) => r.job === "legacy-1" && r.directory === root),
+    false,
+  );
+  assert.equal(
+    rows.some((r) => r.job === "job-b" && r.directory === root),
+    false,
+  );
+  assert.equal(rows.length, 2);
+
+  await releaseB();
+  await finishReservation(root, "legacy-1");
+});
+
+test("reserves a bounded check budget for non-build queue commands while keeping build reserves for builds", async (t) => {
+  const { home, file } = await fixture(t);
+  const { queued } = isolatedQueue(home);
+  const { bavail, bsize } = await statfs(home);
+  const avail = Number(bavail * bsize);
+  const buildExpected = Math.floor(avail * 0.65);
+
+  await writeFile(
+    file,
+    JSON.stringify({
+      minimumFreeBytes: Math.floor(avail * 0.45),
+      buildExpectedBytes: buildExpected,
+      vmInstallationBytes: buildExpected,
+      swapHeadroomBytes: 0,
+    }),
+  );
+
+  const checkResult = await queued([], "console.log('check-ok')");
+  assert.equal(checkResult.stdout.trim(), "check-ok");
+
+  await assert.rejects(queued(["--build"]), {
+    stdout: "",
+    stderr: /Storage pressure/,
+  });
 });

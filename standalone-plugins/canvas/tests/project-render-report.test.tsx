@@ -1,4 +1,5 @@
-import { act, cleanup, fireEvent, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, renderHook, waitFor, within } from "@testing-library/react";
+import { useSectionBoards } from "../components/project-changes";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { renderSlot, type PluginRpcTestHandlers } from "@omnyo/plugin-sdk/testing/app";
 import { boardAddressKey } from "../board-contract";
@@ -200,6 +201,61 @@ function board(id: string): Board {
     ],
   };
 }
+
+it("projects layer drops per section and rolls back only the failed move", async () => {
+  const report = vi.fn();
+  const { result } = renderHook(() => useSectionBoards(report));
+
+  const left = board("sec_first"),
+    right = board("sec_second");
+
+  const position = { x: 120, y: 360 };
+  const moved = (entry: Board) => ({ nodes: entry.nodes.map((node) => ({ ...node, position })) });
+  act(() => {
+    result.current.acceptBoard(left.threadId, left);
+    result.current.acceptBoard(right.threadId, right);
+  });
+  let fail!: (reason: Error) => void;
+
+  const save = vi.fn(
+    () =>
+      new Promise<{ revision: number }>((_resolve, reject) => {
+        fail = reject;
+      }),
+  );
+
+  let saving!: Promise<boolean>;
+  act(() => {
+    saving = result.current.move(left.threadId, moved(left), save);
+    void result.current.move(left.threadId, moved(left), save);
+  });
+  expect(save).toHaveBeenCalledTimes(1);
+  expect(result.current.boards.get(left.threadId)?.nodes[0]?.position).toEqual(position);
+  expect(result.current.moving.has(left.threadId)).toBe(true);
+  await act(async () => {
+    expect(
+      await result.current.move(right.threadId, moved(right), async () => ({ revision: 3 })),
+    ).toBe(true);
+    fail(new Error("No longer editable"));
+    expect(await saving).toBe(false);
+  });
+  expect(report).toHaveBeenCalledWith("No longer editable");
+  expect(result.current.moving.size).toBe(0);
+  act(() => result.current.acceptBoard(right.threadId, right));
+  expect(result.current.boards.get(left.threadId)).toEqual(left);
+  expect(result.current.boards.get(right.threadId)).toMatchObject({ ...moved(right), revision: 3 });
+  const newer = { ...right, revision: 6 };
+  act(() => {
+    saving = result.current.move(right.threadId, { nodes: right.nodes }, save);
+    result.current.acceptBoard(right.threadId, newer);
+  });
+  expect(result.current.boards.get(right.threadId)).toEqual(newer);
+  await act(async () => {
+    fail(new Error("Conflict"));
+    await saving;
+  });
+  expect(result.current.boards.get(right.threadId)).toEqual(newer);
+});
 
 function fixture(
   options: {

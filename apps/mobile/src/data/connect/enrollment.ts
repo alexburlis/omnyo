@@ -148,3 +148,19 @@ export function accountServerProfile(
     ),
   };
 }
+
+export function accountOnlyServerProfile(server: {
+  handle: string;
+  name: string;
+  url: string;
+}): Extract<NewServerProfile, { mode: "connect" }> {
+  return {
+    mode: "connect",
+    serverUrl: server.url,
+    handle: server.handle,
+    label: (server.name.trim() || server.handle).slice(
+      0,
+      PROFILE_LABEL_MAX_LENGTH,
+    ),
+  };
+}

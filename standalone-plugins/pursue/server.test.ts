@@ -18,6 +18,7 @@ interface FixtureState {
   output: () => Promise<string>;
   spawned: string[];
   sent: string[];
+  archived: string[];
   deleted: string[];
   released: string[];
   releaseAttempts: { threadId: string; environmentId: string; turnRequestSequence: number }[];
@@ -116,6 +117,7 @@ async function setup(t: TestContext, storedGoal: Goal = goal()) {
     output: async () => "UNMET: The acceptance check is still incomplete.",
     spawned: [],
     sent: [],
+    archived: [],
     deleted: [],
     released: [],
     releaseAttempts: [],
@@ -171,6 +173,11 @@ async function setup(t: TestContext, storedGoal: Goal = goal()) {
           state.deleted.push(threadId);
 
           return { ok: true };
+        },
+        archive: async ({ threadId }) => {
+          state.archived.push(threadId);
+
+          return { ok: true, archivedThreadIds: [threadId] };
         },
       },
     },
@@ -1407,6 +1414,35 @@ for (const phase of ["spawning", "sending"] as const) {
     assertEffects(f, { sent: [], spawned: [], deleted: [] });
   });
 }
+
+test("lazy stopped goal archival and workspace cleanup keep active judges unarchived across restarts", async (t) => {
+  const f = await setup(t, { ...goal(), status: "stopped" });
+  await f.host.api.storage.kv.set("judge-thread-ids", [judgeId, "thr_judge_err"]);
+  await f.host.api.storage.kv.set("judge-workspace-releases", {
+    [judgeId]: { environmentId: "env_test", turnRequestSequence: 1, status: "pending" },
+  });
+
+  await f.start();
+  assert.deepEqual(f.state.released, [judgeId]);
+  assert.deepEqual(f.state.archived.sort(), [judgeId, "thr_judge_err"].sort());
+
+  // Already archived judge threads are not archived a second time after reload.
+  await f.reload();
+  await f.start();
+  assert.equal(f.state.archived.length, 2);
+});
+
+test("judge threads are not archived while still judging or waiting on a busy workspace release", async (t) => {
+  const f = await setup(t, { ...goal(), evaluation: pending("judging") });
+  f.state.judgeStatus = "active";
+  await f.host.api.storage.kv.set("judge-workspace-releases", {
+    thr_judge_busy: { environmentId: "env_test", turnRequestSequence: 1, status: "pending" },
+  });
+  await f.host.api.storage.kv.set("judge-thread-ids", [judgeId, "thr_judge_busy"]);
+
+  await f.start();
+  assert.deepEqual(f.state.archived, []);
+});
 
 test("legacy stopped goal with lingering uncertain evaluation never triggers evaluation on startup", async (t) => {
   const f = await setup(t, {

@@ -7,6 +7,11 @@ const notificationSchema = z.object({
   title: z.string(),
   body: z.string(),
   threadId: z.string().nullable(),
+  sound: z
+    .string()
+    .regex(/^[a-z0-9-]{1,64}\.wav$/u)
+    .nullable()
+    .optional(),
   channels: z.array(z.enum(["web", "desktop"])),
 });
 
@@ -66,10 +71,28 @@ interface NativeNotification {
 
 interface DesktopNotificationOptions {
   isSupported(): boolean;
+  isViewingThread?(threadId: string): boolean;
   createNotification(message: NotificationMessage): NativeNotification;
   openThread(threadId: string | null): void;
   removeThreadNotifications(threadId: string): void;
   onError(error: unknown): void;
+}
+
+export function macNotificationAudio(sound: string | null | undefined) {
+  if (sound === null) return { silent: true };
+
+  return sound === undefined ? {} : { sound };
+}
+
+export function isThreadUrl(url: string, threadId: string): boolean {
+  const page = URL.parse(url);
+
+  return (
+    page !== null &&
+    page.pathname
+      .replace(/\/$/u, "")
+      .endsWith("/threads/" + encodeURIComponent(threadId))
+  );
 }
 
 export function desktopNotificationGroupId(threadId: string): string {
@@ -111,6 +134,12 @@ export function createDesktopNotificationDelivery(
     const existing = pending.get(message.id);
 
     if (existing) return existing;
+
+    if (message.threadId !== null && args.isViewingThread?.(message.threadId)) {
+      accepted.add(message.id);
+
+      return Promise.resolve(true);
+    }
 
     const result = new Promise<boolean>((resolve) => {
       let notification: NativeNotification;
@@ -216,9 +245,7 @@ export function startDesktopNotifications(
     clientId: string;
     fetchImpl: typeof fetch;
     getCookie(): Promise<string>;
-    getHeaders?: () =>
-      | Record<string, string>
-      | Promise<Record<string, string>>;
+    getHeaders?: () => Record<string, string> | Promise<Record<string, string>>;
     readPresence(): DesktopPresence;
   },
 ) {

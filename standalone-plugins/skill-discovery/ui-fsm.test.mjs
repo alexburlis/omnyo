@@ -30,6 +30,7 @@ import {
   pickerTransition,
   pluginLoadTransition,
   promptActionTransition,
+  promptRowStarred,
   promptSearchTransition,
 } from "./ui-fsm.ts";
 
@@ -395,8 +396,14 @@ test("PromptHistoryBrowser FSM clears stale rows on failure and blocks concurren
   assert.equal("rows" in search, false);
 
   let action = initialPromptAction();
-  action = promptActionTransition(action, { type: "start_star", rowKey: "starred:p-1" });
+  action = promptActionTransition(action, {
+    type: "start_star",
+    rowKey: "starred:p-1",
+    starred: false,
+  });
   assert.equal(action.kind, "starring");
+  assert.equal(promptRowStarred(row, action), false);
+  assert.equal(promptRowStarred({ ...row, id: "p-2" }, action), true);
 
   const doubleUse = promptActionTransition(action, {
     type: "start_use",
@@ -408,6 +415,30 @@ test("PromptHistoryBrowser FSM clears stale rows on failure and blocks concurren
   action = promptActionTransition(action, { type: "failed", error: "RPC failed" });
   assert.equal(action.kind, "idle");
   assert.equal(action.error, "RPC failed");
+  assert.equal(promptRowStarred(row, action), true);
+});
+
+test("a confirmed prompt star survives the background reload and unstar removes the saved row", () => {
+  const row = { kind: "saved", id: "one", starredId: null };
+
+  const action = promptActionTransition(initialPromptAction(), {
+    type: "start_star",
+    rowKey: "saved:one",
+    starred: true,
+  });
+
+  assert.equal(promptRowStarred(row, action), true);
+
+  let state = promptSearchTransition(initialPromptSearch(), {
+    type: "succeeded",
+    rows: [row, { kind: "starred", id: "other" }],
+  });
+
+  state = promptSearchTransition(state, { type: "star_saved", rowKey: "saved:one", id: "new" });
+  state = promptSearchTransition(state, { type: "debounce" });
+  assert.equal(state.rows[0].starredId, "new");
+  state = promptSearchTransition(state, { type: "star_saved", rowKey: "starred:other", id: null });
+  assert.deepEqual(state.rows, [{ ...row, starredId: "new" }]);
 });
 
 test("SkillDraft FSM prevents open && !handedOff, blocks double-submit, and derives flags", () => {

@@ -452,6 +452,8 @@ export async function withBuildQueue(options, fn) {
 
   const claimId = randomUUID();
 
+  const build = Boolean(opts.build);
+
   const callback = (ticket) =>
     withBuildReservation(
       resolve(opts.cwd ?? process.cwd()),
@@ -462,6 +464,7 @@ export async function withBuildQueue(options, fn) {
         return task(ticket, trackChild);
       },
       claimId,
+      { build },
     );
 
   if (typeof task !== "function") {
@@ -569,7 +572,9 @@ export async function withBuildQueue(options, fn) {
     opts.signal?.throwIfAborted();
 
     if (!releasePreemption)
-      releasePreemption = await reserveBuild(cwd, opts.vmInstall, claimId);
+      releasePreemption = await reserveBuild(cwd, opts.vmInstall, claimId, {
+        build,
+      });
     opts.signal?.throwIfAborted();
   }
 

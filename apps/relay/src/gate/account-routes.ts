@@ -14,7 +14,11 @@ import {
   MachineLabelUnavailableError,
   assignMachineLabel,
 } from "./machine-label.js";
-import { MACHINE_CREDENTIAL_HEADER } from "./protocol-headers.js";
+import {
+  MACHINE_CREDENTIAL_HEADER,
+  MOBILE_SESSION_HEADER,
+} from "./protocol-headers.js";
+import { resolveMobileSession } from "../account/mobile-auth.js";
 import {
   labelOwnerUserId,
   machineMayUseLabel,
@@ -115,6 +119,9 @@ export async function handleTenantAccountRoute(
   const credential =
     request.headers.get(MACHINE_CREDENTIAL_HEADER)?.trim() ?? "";
 
+  const mobileSessionToken =
+    request.headers.get(MOBILE_SESSION_HEADER)?.trim() ?? "";
+
   const refuse = (): Promise<Response> =>
     refuseCredential(deps.bearerGuard, unauthorized());
 
@@ -164,11 +171,45 @@ export async function handleTenantAccountRoute(
     return session;
   };
 
+  const mobileSessionForRequest = () =>
+    credential !== "" || mobileSessionToken === ""
+      ? null
+      : resolveMobileSession(deps.db, mobileSessionToken, deps.now());
+
   if (pathname === "/api/connect/servers") {
     if (request.method !== "GET") return methodNotAllowed("GET");
     const account = resolveBearerAccount(deps.db, credential);
 
     if (account === null) {
+      if (mobileSessionToken !== "") {
+        const mobileSession = mobileSessionForRequest();
+
+        if (mobileSession === null) return refuse();
+
+        if (
+          !ownsTenant(mobileSession.userId) &&
+          !memberOfTenant(mobileSession.userId)
+        ) {
+          return refuseCredential(
+            deps.bearerGuard,
+            jsonResponse({ error: "forbidden" }, 403),
+          );
+        }
+
+        return jsonResponse(
+          {
+            servers: await listAccountServers(
+              deps.db,
+              mobileSession.userId,
+              deps.now(),
+              async (key) => deps.tunnels.has(key),
+              null,
+            ),
+          },
+          200,
+        );
+      }
+
       const session = await sessionForRequest();
 
       if (session === null) return refuse();
@@ -245,6 +286,40 @@ export async function handleTenantAccountRoute(
     const account = resolveBearerAccount(deps.db, credential);
 
     if (account === null) {
+      if (mobileSessionToken !== "") {
+        const mobileSession = mobileSessionForRequest();
+
+        if (mobileSession === null) return refuse();
+
+        if (
+          !ownsTenant(mobileSession.userId) &&
+          !memberOfTenant(mobileSession.userId)
+        ) {
+          return refuseCredential(
+            deps.bearerGuard,
+            jsonResponse({ error: "forbidden" }, 403),
+          );
+        }
+
+        return jsonResponse(
+          {
+            cookie: issueDesktopSessionCookie(
+              {
+                userId: mobileSession.userId,
+                grant: { kind: "session", sessionId: mobileSession.sessionId },
+              },
+              {
+                key: deps.desktopKey,
+                baseDomain: deps.baseDomain,
+                name: deps.desktopCookieName,
+              },
+              deps.now(),
+            ),
+          },
+          200,
+        );
+      }
+
       const session = await sessionForRequest();
 
       if (session === null) return refuse();

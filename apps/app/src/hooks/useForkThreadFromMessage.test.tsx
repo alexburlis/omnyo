@@ -4,6 +4,8 @@ import { act, cleanup, renderHook } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import type { Thread } from "@omnyo/domain";
+import { createDeferredPromise } from "@omnyo/test-helpers";
+import { appToast } from "@/components/ui/app-toast";
 import {
   makeProviderInfo,
   makeThread as makeThreadFixture,
@@ -46,6 +48,9 @@ function Wrapper({ children }: { children: ReactNode }) {
 }
 
 beforeEach(() => {
+  vi.spyOn(appToast, "loading").mockReturnValue("fork-progress");
+  vi.spyOn(appToast, "dismiss").mockImplementation(() => {});
+  vi.spyOn(appToast, "success").mockReturnValue("fork-ready");
   queryClient = new QueryClient({
     defaultOptions: {
       queries: { retry: false },
@@ -67,9 +72,43 @@ afterEach(() => {
   cleanup();
   queryClient.clear();
   vi.clearAllMocks();
+  vi.restoreAllMocks();
 });
 
 describe("useForkThreadFromMessage", () => {
+  it("acknowledges the click before loading options, deduplicates and never pulls focus from a different chat", async () => {
+    const options = createDeferredPromise<{
+      model: string;
+      permissionMode: string;
+    }>();
+
+    mocks.defaultExecutionOptions.mockReturnValueOnce(options.promise);
+    mocks.spawn.mockResolvedValue(makeThreadResponse({ id: "thr_fork" }));
+    const navigateInPane = vi.fn();
+
+    const { result, rerender } = renderHook(
+      (sourceThread: Thread) =>
+        useForkThreadFromMessage({ navigateInPane, sourceThread }),
+      { initialProps: makeThread(), wrapper: Wrapper },
+    );
+
+    const fork = result.current({ sourceSeqEnd: 1 });
+    void result.current({ sourceSeqEnd: 1 });
+    expect(appToast.loading).toHaveBeenCalledOnce();
+    expect(mocks.spawn).not.toHaveBeenCalled();
+    expect(appToast.dismiss).not.toHaveBeenCalled();
+    rerender(makeThread({ id: "other-chat" }));
+    await act(async () => {
+      options.resolve({ model: "gpt-5", permissionMode: "accept-edits" });
+      await fork;
+    });
+    expect(mocks.spawn).toHaveBeenCalledOnce();
+    expect(mocks.spawn.mock.calls[0]?.[0].sourceThreadId).toBe("thr_source");
+    expect(navigateInPane).not.toHaveBeenCalled();
+    expect(appToast.dismiss).toHaveBeenCalledWith("fork-progress");
+    expect(appToast.success).toHaveBeenCalledOnce();
+  });
+
   it("creates an idle fork at the target sequence and opens it", async () => {
     mocks.spawn.mockResolvedValue(
       makeThreadResponse({
@@ -118,6 +157,36 @@ describe("useForkThreadFromMessage", () => {
     });
   });
 
+  it("explains missing fork settings and lets the user retry", async () => {
+    queryClient.setDefaultOptions({
+      queries: { staleTime: 2_000, retry: false },
+    });
+    const error = vi.spyOn(appToast, "error").mockReturnValue("fork-error");
+    mocks.defaultExecutionOptions.mockResolvedValueOnce(null);
+    mocks.spawn.mockResolvedValue(makeThreadResponse({ id: "thr_retry" }));
+    const navigateInPane = vi.fn();
+
+    const { result } = renderHook(
+      () =>
+        useForkThreadFromMessage({
+          navigateInPane,
+          sourceThread: makeThread(),
+        }),
+      { wrapper: Wrapper },
+    );
+
+    await act(() => result.current({ sourceSeqEnd: 4 }));
+    expect(mocks.spawn).not.toHaveBeenCalled();
+    expect(error).toHaveBeenCalledOnce();
+    expect(appToast.dismiss).toHaveBeenCalledWith("fork-progress");
+    await act(() => result.current({ sourceSeqEnd: 4 }));
+    expect(mocks.defaultExecutionOptions).toHaveBeenCalledTimes(2);
+    expect(mocks.spawn).toHaveBeenCalledOnce();
+    expect(navigateInPane).toHaveBeenCalledWith(
+      expect.objectContaining({ threadId: "thr_retry" }),
+    );
+  });
+
   it("stays on the source thread when the fork is rejected", async () => {
     mocks.spawn.mockRejectedValue(new Error("fork_source_session_unavailable"));
     const navigateInPane = vi.fn();
@@ -137,6 +206,7 @@ describe("useForkThreadFromMessage", () => {
 
     expect(mocks.spawn).toHaveBeenCalledTimes(1);
     expect(navigateInPane).not.toHaveBeenCalled();
+    expect(appToast.dismiss).toHaveBeenCalledWith("fork-progress");
   });
 
   it("keeps one handler identity across thread refetches and forks the latest thread", async () => {

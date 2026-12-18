@@ -629,22 +629,24 @@ const DropdownMenuSubContent = React.forwardRef<
     },
     ref,
   ) => (
-    <DropdownMenuPrimitive.SubContent
-      ref={ref}
-      {...usePortalScopeProps()}
-      collisionPadding={collisionPadding}
-      className={cn(
-        "z-50 origin-(--radix-dropdown-menu-content-transform-origin)",
-        MENU_CONTENT_BASE_CLASS,
-        MENU_CONTENT_SIZE_CLASSES[size],
-        scrollable && MENU_CONTENT_SCROLLABLE_CLASS,
-        FLOATING_FADE_MOTION,
-        className,
-      )}
-      {...props}
-    >
-      <MenuHoverProvider>{children}</MenuHoverProvider>
-    </DropdownMenuPrimitive.SubContent>
+    <DropdownMenuPrimitive.Portal>
+      <DropdownMenuPrimitive.SubContent
+        ref={ref}
+        {...usePortalScopeProps()}
+        collisionPadding={collisionPadding}
+        className={cn(
+          "z-50 origin-(--radix-dropdown-menu-content-transform-origin)",
+          MENU_CONTENT_BASE_CLASS,
+          MENU_CONTENT_SIZE_CLASSES[size],
+          scrollable && MENU_CONTENT_SCROLLABLE_CLASS,
+          FLOATING_FADE_MOTION,
+          className,
+        )}
+        {...props}
+      >
+        <MenuHoverProvider>{children}</MenuHoverProvider>
+      </DropdownMenuPrimitive.SubContent>
+    </DropdownMenuPrimitive.Portal>
   ),
 );
 

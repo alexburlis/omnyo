@@ -477,6 +477,45 @@ it("batches equivalent sync problems, remembers dismissal, and reopens for chang
   }
 }, 30_000);
 
+it("shows a pending assignment on the issue row, blocks repeat writes and restores the menu on failure", async () => {
+  let reject!: (reason: Error) => void;
+
+  const setAssignees = vi.fn(
+    () =>
+      new Promise((_resolve, refuse) => {
+        reject = refuse;
+      }),
+  );
+
+  const app = await loadPluginApp(() => import("../app"));
+
+  const slot = renderSlot(
+    app.navPanels[0]!,
+    { subPath: "" },
+    {
+      rpc: rpc({
+        listItems: () => ({ items: items.filter((entry) => entry.kind === "issue") }),
+        setAssignees,
+      }),
+    },
+  );
+
+  const menu = await slot.findByRole("button", { name: "Actions for #6" });
+  const open = () => fireEvent.keyDown(menu, { key: "Enter" });
+  open();
+  await click(await slot.findByRole("menuitem", { name: "Assign to me" }));
+  expect(slot.getByText("Assigning…").getAttribute("role")).toBe("status");
+  open();
+  const pending = await slot.findByRole("menuitem", { name: "Assign to me" });
+  expect(pending.getAttribute("aria-disabled")).toBe("true");
+  expect(setAssignees).toHaveBeenCalledOnce();
+  await act(async () => reject(new Error("Denied")));
+  expect(slot.queryByText("Assigning…")).toBeNull();
+  expect(
+    slot.getByRole("menuitem", { name: "Assign to me" }).getAttribute("aria-disabled"),
+  ).not.toBe("true");
+});
+
 it("keeps menu keys out of list navigation and explains when the type filter hides a view", async () => {
   window.localStorage.clear();
   const app = await loadPluginApp(() => import("../app"));

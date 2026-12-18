@@ -1,5 +1,3 @@
-export * from "./native-transcript.js";
-
 export * from "./claude-profiles.js";
 
 export * from "./commands.js";

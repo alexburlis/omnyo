@@ -227,6 +227,47 @@ describe("automatic issue lifecycle ownership", () => {
     },
   );
 
+  it.each(["not-actionable", "cannot-fix", "not-reproducible"])(
+    "ignores later occurrences after %s until a new regression",
+    async (lastOutcome) => {
+      const f = await dedupFixture();
+      const first = await f.check();
+      const { runId } = z.object({ runId: z.string() }).parse(first.result?.payload);
+      await f.auto.start(makeInvocation("cleanup", { runId, lastOutcome }));
+
+      vi.setSystemTime(new Date("2026-12-02T12:00:00Z"));
+      f.observe({ lastSeen: "2026-12-02T11:59:59Z" });
+      expect((await f.check("ins_other")).result).toMatchObject({ outcome: "no-issues" });
+      expect(f.hostCalls.filter((method) => method === "createWorktree")).toHaveLength(1);
+
+      f.observe({ substatus: "regressed" });
+      const regression = await f.check();
+      expect(regression.result).toMatchObject({ outcome: "issue-found" });
+      const retry = z.object({ runId: z.string() }).parse(regression.result?.payload);
+      await f.auto.start(makeInvocation("cleanup", { runId: retry.runId, lastOutcome }));
+      vi.setSystemTime(new Date("2026-12-03T12:00:00Z"));
+      f.observe({ lastSeen: "2026-12-03T11:59:59Z" });
+      expect((await f.check()).result).toMatchObject({ outcome: "no-issues" });
+    },
+  );
+
+  it("requires a fresh regression after a legacy skip with no saved revision", async () => {
+    const f = await dedupFixture();
+    const first = await f.check();
+    const { runId } = z.object({ runId: z.string() }).parse(first.result?.payload);
+    await f.auto.start(makeInvocation("cleanup", { runId, lastOutcome: "not-actionable" }));
+    f.runner.store.database
+      .prepare(
+        "UPDATE auto_solve_attempts SET payload=json_remove(payload, '$.issueRevision') WHERE id=?",
+      )
+      .run(runId);
+    f.observe({ substatus: "regressed" });
+    expect((await f.check()).result).toMatchObject({ outcome: "no-issues" });
+    vi.setSystemTime(new Date("2026-12-02T12:00:00Z"));
+    f.observe({ lastSeen: "2026-12-02T11:59:59Z" });
+    expect((await f.check()).result).toMatchObject({ outcome: "issue-found" });
+  });
+
   it("reopens a later occurrence after the prior fix even when regressed substatus is unchanged", async () => {
     const f = await dedupFixture();
     f.observe({ substatus: "regressed" });

@@ -1,5 +1,9 @@
 import { useEffect, useState } from "react";
-import { getPreferencesStorage, getProfileStore } from "@/lib/native";
+import {
+  getAccountSessionStore,
+  getPreferencesStorage,
+  getProfileStore,
+} from "@/lib/native";
 import { getActiveProfileConnector } from "./connector";
 import { resetLocalState, resetOnLaunch } from "./e2e";
 import { revealApp } from "./LaunchSplash";
@@ -12,7 +16,11 @@ const eagerBootPromise: Promise<void> | null = resetOnLaunch
   ? null
   : (async () => {
       getPreferencesStorage();
-      const loaded = await getProfileStore().load();
+
+      const [loaded] = await Promise.all([
+        getProfileStore().load(),
+        getAccountSessionStore().load(),
+      ]);
 
       const active =
         loaded.profiles.find((p) => p.id === loaded.activeProfileId) ?? null;
@@ -29,7 +37,10 @@ export function useAppBoot(): AppBootState {
     const boot =
       eagerBootPromise ??
       (async () => {
-        await getProfileStore().load();
+        await Promise.all([
+          getProfileStore().load(),
+          getAccountSessionStore().load(),
+        ]);
         getPreferencesStorage();
 
         if (resetOnLaunch) await resetLocalState();

@@ -14,10 +14,11 @@ import {
   profilePath,
   chatReturnKey,
 } from "./bot-profiles.js";
-import {
-  type profileContract,
-  type BotProposal,
+import type {
+  BotProposal,
+  profileContract,
 } from "./src/bot-profile-contract.js";
+import { usePendingRead } from "./use-pending-read.js";
 import { useBotProfiles } from "./use-bot-profiles.js";
 import { CREATE_AUTOMATION_PROMPT } from "./composer.js";
 
@@ -61,6 +62,7 @@ export function ProposalBanner() {
 
   const [reason, setReason] = useState("");
   const [offer, setOffer] = useState<string | null>(null);
+  const review = usePendingRead(threadId);
   useRealtime("automations", (event) => {
     if (
       threadId &&
@@ -70,8 +72,11 @@ export function ProposalBanner() {
       event.kind === "bot-proposal" &&
       "threadId" in event &&
       event.threadId === threadId
-    )
+    ) {
+      review.cancel();
+      setReason("");
       setOffer(threadId);
+    }
   });
 
   if (!threadId) return null;
@@ -87,35 +92,54 @@ export function ProposalBanner() {
       <Button
         variant="outline"
         className="max-sm:min-h-11"
-        onClick={async () => {
-          if (offer === threadId) {
-            let proposal: BotProposal;
+        disabled={review.pending !== null}
+        aria-busy={review.pending !== null}
+        onClick={() => {
+          setReason("");
 
-            try {
-              proposal = await rpc.call("bot_profile_proposal", { threadId });
-            } catch {
-              setReason("Verify Bot access in Settings to read this proposal.");
-
-              return;
+          const open = () => {
+            if (!composer.experimental_openPopup("review-bot")) {
+              pending.delete(threadId);
+              setReason("Open the chat composer to review this bot.");
             }
+          };
 
-            if (!proposal) {
-              setOffer(null);
+          if (offer !== threadId) {
+            open();
 
-              return;
-            }
-
-            pending.set(threadId, { threadId, proposal });
+            return;
           }
 
-          composer.experimental_openPopup("review-bot");
+          void review.run(
+            threadId,
+            () => rpc.call("bot_profile_proposal", { threadId }),
+            (proposal) => {
+              if (!proposal) {
+                setOffer(null);
+
+                return;
+              }
+
+              pending.set(threadId, { threadId, proposal });
+              open();
+            },
+            () =>
+              setReason("Verify Bot access in Settings to read this proposal."),
+          );
         }}
       >
-        Review bot
+        {review.pending !== null ? "Opening proposal…" : "Review bot"}
       </Button>
       {reason && <span role="alert">{reason}</span>}
-      {offer && (
-        <Button variant="ghost" onClick={() => setOffer(null)}>
+      {offer === threadId && (
+        <Button
+          variant="ghost"
+          onClick={() => {
+            review.cancel();
+            setReason("");
+            setOffer(null);
+          }}
+        >
           Dismiss
         </Button>
       )}

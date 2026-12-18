@@ -41,6 +41,7 @@ import { WorkGlyph, type WorkGlyphName } from "./icons";
 import {
   DeleteMilestoneDialog,
   MilestoneDialog,
+  type MilestoneDialogState,
   type MilestoneDialogTarget,
   type MilestoneFields,
 } from "./milestone-dialog";
@@ -284,7 +285,7 @@ export function WorkSidebar({
   now = Date.now(),
 }: WorkSidebarProps) {
   const [expanded, setExpanded] = useState(readExpanded);
-  const [dialog, setDialog] = useState<MilestoneDialogTarget | null>(null);
+  const [dialog, setDialog] = useState<MilestoneDialogState | null>(null);
 
   const [deleting, setDeleting] = useState<{
     id: string;
@@ -325,10 +326,16 @@ export function WorkSidebar({
 
   const edit = (projectId: string, milestone: Milestone) => {
     if (!milestoneActions) return;
+    const loading = { kind: "loading" } as const;
+    setDialog(loading);
+
+    const finish = (next: MilestoneDialogState) =>
+      setDialog((current) => (current === loading ? next : current));
+
     void milestoneActions.load(projectId, milestone.id).then(
-      (fields) =>
-        setDialog({ kind: "edit", milestoneId: milestone.id, fields }),
-      (error: unknown) => toast.error(errorMessage(error)),
+      (fields) => finish({ kind: "edit", milestoneId: milestone.id, fields }),
+      (error: unknown) =>
+        finish({ kind: "failed", message: errorMessage(error) }),
     );
   };
 

@@ -34,7 +34,7 @@ const execFileAsync = promisify(execFile);
 export { SPOTLIGHT_VOLUME_CONFIGURATION_PLIST, isPathExcludedByList };
 
 export const MACOS_SPOTLIGHT_SETTINGS_URL =
-  "x-apple.systempreferences:com.apple.Spotlight-Settings.extension";
+  "x-apple.systempreferences:com.apple.Spotlight-Settings.extension?privacy";
 
 const SPOTLIGHT_BACKUPS_SUBDIR = join("backups", "spotlight");
 

@@ -3,12 +3,11 @@ import type { ReactNode } from "react";
 import { z } from "zod";
 import { ArchiveApprovalForm, ArchiveProposalReceipt } from "./ArchiveApproval";
 import { ARCHIVE_APPROVAL_RENDERER_ID, distinctOverviewReason } from "./archive-approval";
-import { archiveFailureText, createArchiveStore } from "./archive-store";
+import { createArchiveStore } from "./archive-store";
 import {
   broadcastReadiness,
   canShowReadiness,
   createReadinessStore,
-  transitionDismissing,
   transitionQueueLoad,
   type QueueLoadEvent,
   type QueueLoadState,
@@ -92,10 +91,6 @@ function useQueue() {
   });
 
   const { ids } = useReadyIds();
-  // Kept apart from `error` on purpose: a failed Archive must survive the
-  // refetch that follows it, or the user is shown a successful-looking list
-  // with the chat still in it and no idea why.
-  const [actionError, setActionError] = useState<string | null>(null);
   const seqRef = useRef(0);
   const mountedRef = useRef(true);
 
@@ -145,22 +140,8 @@ function useQueue() {
     queue: visibleQueue,
     loading: loadState.kind === "loading" && loadState.queue === null,
     error: loadState.kind === "failed" ? loadState.error : null,
-    actionError,
-    setActionError,
     refetch,
   };
-}
-
-/**
- * The archive RPC RESOLVES with per-thread failures rather than rejecting, so
- * "the call came back" is not "the chats were archived".
- */
-type ActionResult =
-  | import("zod").infer<(typeof rpcContract)["archive"]["output"]>
-  | import("zod").infer<(typeof rpcContract)["dismiss"]["output"]>;
-
-function failureText(result: ActionResult): string | null {
-  return "failures" in result ? archiveFailureText(result.failures) : null;
 }
 
 function archiveNow(
@@ -341,13 +322,11 @@ function EntryCard({
   onOpen,
   onArchive,
   onDismiss,
-  busy,
 }: {
   entry: Entry;
   onOpen: () => void;
   onArchive: () => void;
   onDismiss: () => void;
-  busy: boolean;
 }) {
   return (
     <li className="rounded-xl border border-border bg-card px-4 py-3.5">
@@ -371,12 +350,12 @@ function EntryCard({
             title="Remove this chat from the list and leave it as it is"
             className="inline-flex"
           >
-            <Button size="xs" variant="soft" onClick={onDismiss} disabled={busy}>
+            <Button size="xs" variant="soft" onClick={onDismiss}>
               Not done
             </Button>
           </span>
           <span title="Archive this chat. You can unarchive it later" className="inline-flex">
-            <Button size="xs" variant="outline" onClick={onArchive} disabled={busy}>
+            <Button size="xs" variant="outline" onClick={onArchive}>
               <Icon name="Archive" className="size-3.5" aria-hidden />
               Archive
             </Button>
@@ -392,46 +371,11 @@ function EntryCard({
 /* ------------------------------------------------------------ page -- */
 
 function TidyPage() {
-  const { rpc, queue, loading, error, actionError, setActionError, refetch } = useQueue();
+  const { rpc, queue, loading, error, refetch } = useQueue();
   const navigate = experimental_useAppNavigate();
-  const [dismissing, dispatchDismiss] = useReducer(transitionDismissing, new Set<string>());
-  const dismissingRef = useRef(dismissing);
-  dismissingRef.current = dismissing;
-  const mountedRef = useRef(true);
+  const { failure } = useSyncExternalStore(archiving.subscribe, archiving.getSnapshot);
 
-  useEffect(() => {
-    mountedRef.current = true;
-
-    return () => {
-      mountedRef.current = false;
-      archiving.dismissFailure();
-    };
-  }, []);
-
-  const { failure: archiveFailure } = useSyncExternalStore(
-    archiving.subscribe,
-    archiving.getSnapshot,
-  );
-
-  const act = (threadId: string, run: () => Promise<ActionResult>) => {
-    if (dismissingRef.current.has(threadId)) return;
-    dispatchDismiss({ type: "START", threadId });
-    setActionError(null);
-    run().then(
-      (result) => {
-        if (!mountedRef.current) return;
-        dispatchDismiss({ type: "SETTLE", threadId });
-        setActionError(failureText(result));
-        refetch();
-      },
-      (cause: unknown) => {
-        if (!mountedRef.current) return;
-        dispatchDismiss({ type: "SETTLE", threadId });
-        setActionError(cause instanceof Error ? cause.message : String(cause));
-        refetch();
-      },
-    );
-  };
+  useEffect(() => () => archiving.dismissFailure(), []);
 
   return (
     <div className="h-full min-h-0 flex-1 overflow-y-auto">
@@ -441,8 +385,7 @@ function TidyPage() {
           archive it, and archived chats can be unarchived.
         </p>
         {error === null ? null : <ErrorLine>{error}</ErrorLine>}
-        {actionError === null ? null : <ErrorLine>{actionError}</ErrorLine>}
-        {archiveFailure === null ? null : <ErrorLine>{archiveFailure}</ErrorLine>}
+        {failure === null ? null : <ErrorLine>{failure}</ErrorLine>}
         {queue !== null && queue.error !== null ? (
           <p className="mt-3 text-xs text-muted-foreground">{queue.error}</p>
         ) : null}
@@ -461,14 +404,14 @@ function TidyPage() {
                 <EntryCard
                   key={entry.threadId}
                   entry={entry}
-                  busy={dismissing.has(entry.threadId)}
                   onOpen={() => navigate.toThread(entry.threadId)}
-                  onArchive={() => {
-                    setActionError(null);
-                    archiveNow(rpc, [entry.threadId], refetch);
-                  }}
+                  onArchive={() => archiveNow(rpc, [entry.threadId], refetch)}
                   onDismiss={() =>
-                    act(entry.threadId, () => rpc.call("dismiss", { threadId: entry.threadId }))
+                    void archiving
+                      .dismiss(entry.threadId, () =>
+                        rpc.call("dismiss", { threadId: entry.threadId }),
+                      )
+                      .then(refetch)
                   }
                 />
               ))}

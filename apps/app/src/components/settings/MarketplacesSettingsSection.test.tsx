@@ -1,6 +1,13 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   getNotifications,
@@ -84,6 +91,41 @@ afterEach(() => {
 });
 
 describe("MarketplacesSettingsSection", () => {
+  it("shows a refresh only on the affected marketplace and blocks repeat requests", async () => {
+    let finish!: (response: Response) => void;
+
+    const request = new Promise<Response>((resolve) => {
+      finish = resolve;
+    });
+
+    const refresh = vi.fn(() => request);
+    vi.stubGlobal("fetch", (url: string) =>
+      url.endsWith("/refresh")
+        ? refresh()
+        : Promise.resolve(jsonResponse({ marketplaces: [OFFICIAL, ACME] })),
+    );
+    const { wrapper } = createQueryClientTestHarness();
+    render(<MarketplacesSettingsSection />, { wrapper });
+
+    const button = await screen.findByRole("button", {
+      name: "Refresh Acme Plugins",
+    });
+
+    fireEvent.click(button);
+    await waitFor(() => expect(button.getAttribute("aria-busy")).toBe("true"));
+    expect(button.textContent).toMatch(/Refreshing/);
+    fireEvent.click(button);
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(
+      screen
+        .getByRole("button", { name: "Refresh Omnyo Official" })
+        .hasAttribute("disabled"),
+    ).toBe(false);
+    await act(async () => finish(jsonResponse({ error: "offline" }, 503)));
+    await waitFor(() => expect(button.hasAttribute("disabled")).toBe(false));
+    expect(button.textContent).toBe("Refresh");
+  });
+
   it("adds a marketplace through the server route", async () => {
     const requests = stubFetch([OFFICIAL]);
     const { wrapper } = createQueryClientTestHarness();
@@ -290,6 +332,9 @@ describe("MarketplacesSettingsSection", () => {
 
     expect(screen.getByRole("button", { name: "Add" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Adding…" })).toBeNull();
+    expect(screen.getByText("Checking catalog…").getAttribute("role")).toBe(
+      "status",
+    );
     expect(sourceInput.value).toBe("");
     expect(screen.getByText("https://beta.test/marketplace.json")).toBeTruthy();
 

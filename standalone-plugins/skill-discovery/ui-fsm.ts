@@ -569,6 +569,7 @@ export type PromptSearchEvent =
   | { type: "debounce" }
   | { type: "start" }
   | { type: "succeeded"; rows: PromptRow[] }
+  | { type: "star_saved"; rowKey: string; id: string | null }
   | { type: "failed"; error: string };
 
 export function initialPromptSearch(): PromptSearchState {
@@ -586,6 +587,20 @@ export function promptSearchTransition(
       return { kind: "loading", rows: state.kind === "failed" ? [] : state.rows };
     case "succeeded":
       return { kind: "loaded", rows: event.rows };
+    case "star_saved": {
+      if (state.kind === "failed") return state;
+
+      const rows = state.rows.flatMap((row): PromptRow[] => {
+        if (promptRowKey(row) !== event.rowKey) return [row];
+
+        if (row.kind === "starred") return event.id === null ? [] : [row];
+
+        return [{ ...row, starredId: event.id }];
+      });
+
+      return { ...state, rows };
+    }
+
     case "failed":
       return { kind: "failed", error: event.error };
     default:
@@ -595,11 +610,21 @@ export function promptSearchTransition(
 
 export type PromptActionState =
   | { kind: "idle"; error: string }
-  | { kind: "starring"; rowKey: string }
+  | { kind: "starring"; rowKey: string; starred: boolean }
   | { kind: "using"; rowKey: string };
 
+export function promptRowKey(row: PromptRow) {
+  return `${row.kind}:${row.id}`;
+}
+
+export function promptRowStarred(row: PromptRow, action: PromptActionState) {
+  return action.kind === "starring" && action.rowKey === promptRowKey(row)
+    ? action.starred
+    : row.kind === "starred" || row.starredId !== null;
+}
+
 export type PromptActionEvent =
-  | { type: "start_star"; rowKey: string }
+  | { type: "start_star"; rowKey: string; starred: boolean }
   | { type: "start_use"; rowKey: string }
   | { type: "settled" }
   | { type: "failed"; error: string }
@@ -617,7 +642,7 @@ export function promptActionTransition(
     case "start_star":
       if (state.kind !== "idle") return state;
 
-      return { kind: "starring", rowKey: event.rowKey };
+      return { kind: "starring", rowKey: event.rowKey, starred: event.starred };
     case "start_use":
       if (state.kind !== "idle") return state;
 

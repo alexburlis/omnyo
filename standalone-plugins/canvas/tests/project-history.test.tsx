@@ -4,6 +4,8 @@ import { useState } from "react";
 import { renderSlot } from "@omnyo/plugin-sdk/testing/app";
 import type { ProjectCanvas } from "../project-contract";
 import { useProjectHistory } from "../components/project-history";
+import { useProjectChanges } from "../components/project-changes";
+import { archivedAdoptedCanvas } from "./fixtures/project-canvas";
 
 afterEach(cleanup);
 
@@ -18,6 +20,92 @@ function canvas(revision: number): ProjectCanvas {
     chats: [],
   };
 }
+
+function changes() {
+  const report = vi.fn();
+  let state!: ReturnType<typeof useProjectChanges>;
+
+  function Probe() {
+    state = useProjectChanges("proj_history", report);
+
+    return null;
+  }
+
+  renderSlot(
+    { component: Probe },
+    {},
+    {
+      pluginId: "canvas",
+      rpc: {
+        "project.journal": () => {
+          throw new Error("Offline");
+        },
+      },
+    },
+  );
+  const initial = archivedAdoptedCanvas("proj_history");
+
+  const project = {
+    ...initial,
+    sections: initial.sections.map((section) => ({ ...section, archivedAt: null })),
+  };
+
+  act(() => state.accept(project));
+
+  return { current: () => state, report, project };
+}
+
+it("keeps a dropped section visible until refusal and protects newer server layouts", async () => {
+  const { current, report, project } = changes();
+  const sections = project.sections.map((section) => ({ ...section, x: 400, y: 720 }));
+  let fail!: (cause: Error) => void;
+
+  const save = vi.fn(
+    () =>
+      new Promise<ProjectCanvas>((_resolve, reject) => {
+        fail = reject;
+      }),
+  );
+
+  let result!: Promise<ProjectCanvas | null>;
+  act(() => {
+    result = current().run(save, { preview: { sections } });
+    void current().run(save);
+  });
+  expect(save).toHaveBeenCalledTimes(1);
+  expect(current().project?.sections).toEqual(sections);
+  expect(current().pending).toBe("Saving changes…");
+  await act(async () => {
+    fail(new Error("Locked"));
+    expect(await result).toBeNull();
+  });
+  expect(report).toHaveBeenCalledWith("Locked");
+  expect(current().project).toEqual(project);
+  expect(current().pending).toBeNull();
+
+  act(() => {
+    result = current().run(save, { preview: { homeViewId: "pending" } });
+  });
+  const newer = { ...project, revision: 4, homeViewId: "other" };
+  act(() => current().accept(newer));
+  expect(current().project).toEqual(newer);
+  await act(async () => {
+    fail(new Error("Revision mismatch"));
+    await result;
+  });
+  act(() => current().accept(project));
+  expect(current().project).toEqual(newer);
+});
+
+it("retains a saved layout if the journal is unavailable", async () => {
+  const { current, report } = changes();
+  await act(async () => {
+    expect(await current().run(async () => canvas(8))).toEqual(canvas(8));
+  });
+  expect(current().project).toEqual(canvas(8));
+  expect(current().pending).toBeNull();
+  expect(report).toHaveBeenCalledWith("Change saved, but Undo could not be prepared.");
+});
 
 function Remember({
   result,

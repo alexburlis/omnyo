@@ -149,6 +149,7 @@ const macConfigSchema = z
       .object({
         NSMicrophoneUsageDescription: z.string().min(1),
         OmnyoWorkerDragPanel: z.literal("1"),
+        OmnyoWorkerSpotlightPanel: z.literal("1"),
       })
       .passthrough(),
     gatekeeperAssess: z.literal(false),

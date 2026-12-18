@@ -6,7 +6,11 @@ import type {
 import { runningThreadCountFromError } from "@/components/app-update/app-update-presentation";
 import { showMutationErrorToast } from "@/lib/mutation-errors";
 import { sdk } from "@/lib/sdk";
-import { hydrateAppUpdateStatus } from "../cache-owners/app-update-cache-owner";
+import {
+  beginAppUpdateAcknowledgement,
+  hydrateAppUpdateStatus,
+  settleAppUpdateAcknowledgement,
+} from "../cache-owners/app-update-cache-owner";
 
 const APPLY_APP_UPDATE_ERROR_MESSAGE = "Couldn't start the Omnyo update.";
 
@@ -50,8 +54,12 @@ export function useAcknowledgeAppUpdate() {
     meta: { showErrorToast: false },
     mutationFn: (args: SystemAppUpdateAcknowledgeRequest) =>
       sdk.system.acknowledgeAppUpdate(args),
-    onSuccess: (status) => {
-      hydrateAppUpdateStatus({ queryClient, status });
+    onMutate: ({ id }) => beginAppUpdateAcknowledgement({ queryClient, id }),
+    onError: (_error, _request, rollback) => {
+      rollback?.();
+    },
+    onSuccess: (status, { id }) => {
+      settleAppUpdateAcknowledgement({ queryClient, status, id });
     },
   });
 }

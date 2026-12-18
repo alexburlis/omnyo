@@ -4,6 +4,8 @@ import { WebSocketServer } from "ws";
 import { describe, expect, it, vi } from "vitest";
 import {
   createDesktopNotificationDelivery,
+  isThreadUrl,
+  macNotificationAudio,
   startDesktopNotifications,
 } from "../src/desktop-notifications.js";
 
@@ -39,6 +41,45 @@ function options() {
 }
 
 describe("desktop notification owner", () => {
+  it("acknowledges the focused chat without showing or replaying it", async () => {
+    const args = options();
+
+    const isViewingThread = vi.fn((id: string) =>
+      isThreadUrl(
+        "https://example.test/projects/p/threads/thread-1?tab=diff",
+        id,
+      ),
+    );
+
+    const delivery = createDesktopNotificationDelivery({
+      ...args,
+      isViewingThread,
+    });
+
+    await delivery.deliver(message);
+    expect(delivery.acceptedIds()).toEqual([message.id]);
+    isViewingThread.mockReturnValue(false);
+    await delivery.deliver(message);
+    expect(args.notifications).toHaveLength(0);
+    await delivery.deliver({
+      ...message,
+      id: "next",
+      sound: "omnyo-resolve.wav",
+    });
+    expect(args.createNotification).toHaveBeenCalledWith(
+      expect.objectContaining({ sound: "omnyo-resolve.wav" }),
+    );
+    expect(macNotificationAudio("omnyo-resolve.wav")).toEqual({
+      sound: "omnyo-resolve.wav",
+    });
+    expect(macNotificationAudio(null)).toEqual({ silent: true });
+    expect(macNotificationAudio(undefined)).toEqual({});
+    expect(
+      isThreadUrl("https://example.test/threads/thread-12", "thread-1"),
+    ).toBe(false);
+    delivery.stop();
+  });
+
   it("accepts once before renderer startup, shares acceptance on reopen, and opens the thread on click", async () => {
     const args = options();
     const delivery = createDesktopNotificationDelivery(args);

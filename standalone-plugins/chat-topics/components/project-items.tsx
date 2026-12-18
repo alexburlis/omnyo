@@ -1,4 +1,4 @@
-import { useEffect, useState, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import {
   experimental_copyToClipboard,
   experimental_Icon as Icon,
@@ -17,14 +17,16 @@ import {
 } from "@omnyo/shared-ui/context-menu";
 import { toast } from "sonner";
 import {
+  createSidebarActionRunner,
   moveSiblingItem,
+  projectSiblingOrder,
   parseProjectItemDragPayload,
   PROJECT_SIDEBAR_ITEM_DRAG_TYPE,
   readProjectItemCollapsed,
   reorderSiblingBeforeTarget,
   writeProjectItemCollapsed,
 } from "../lib/project-item-actions.ts";
-import { useInlineTextEdit } from "./title-edit.tsx";
+import { RenameAlert, useInlineTextEdit } from "./title-edit.tsx";
 import { RowAge } from "./row-rail.tsx";
 
 function containsSelected(items: readonly ExperimentalProjectSidebarItem[]): boolean {
@@ -171,14 +173,6 @@ function partitionCoworkerChildren(item: ExperimentalProjectSidebarItem) {
   return { activeChildren, finishedChildren: mergedFinished };
 }
 
-function runSidebarMutation(action: () => void | Promise<void>) {
-  void Promise.resolve()
-    .then(action)
-    .catch(() => {
-      toast.error("Could not move sidebar item.");
-    });
-}
-
 function ItemRow({
   item,
   owner,
@@ -207,9 +201,36 @@ function ItemRow({
   );
 
   const [showFinished, setShowFinished] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  const [runSidebarMutation] = useState(() =>
+    createSidebarActionRunner(setBusy, (message) => toast.error(message)),
+  );
+
+  const [order, setOrder] = useState<readonly string[] | null>(null);
+  const ordering = useRef(false);
+
+  const reorderChildren =
+    item.onReorder &&
+    (async (ids: readonly string[]) => {
+      if (ordering.current) return;
+      ordering.current = true;
+      setOrder(ids);
+
+      try {
+        await item.onReorder?.(ids);
+      } finally {
+        ordering.current = false;
+        setOrder(null);
+      }
+    });
+
   const coworker = isCoworkerItem(item, groupKey, depth);
   const partitioned = coworker ? partitionCoworkerChildren(item) : null;
-  const children = partitioned ? partitioned.activeChildren : (item.children ?? []);
+
+  const children = partitioned
+    ? partitioned.activeChildren
+    : projectSiblingOrder(item.children ?? [], order);
 
   const finishedChildren = partitioned
     ? partitioned.finishedChildren
@@ -298,13 +319,14 @@ function ItemRow({
   const row = (
     <div
       className="ct-row"
+      aria-busy={busy || nameEdit.pendingValue !== null}
       data-active={selected || (item.threadId !== undefined && item.threadId === activeThreadId)}
       data-coworker={coworker ? "true" : undefined}
       data-presence={presence}
       data-row-state={rowState}
       data-depth={depth}
       style={depth > 0 ? { paddingInlineStart: depth * 14 } : undefined}
-      draggable={!coworker && (canReorder || item.threadId !== undefined)}
+      draggable={!busy && !coworker && (canReorder || item.threadId !== undefined)}
       onDragStart={(event) => {
         if (coworker) return;
         event.stopPropagation();
@@ -341,10 +363,10 @@ function ItemRow({
             : null;
 
         if (nextOrder !== null && onReorder) {
-          runSidebarMutation(() => onReorder(nextOrder));
+          void runSidebarMutation(() => onReorder(nextOrder));
         } else if (item.onDrop) {
           const onDrop = item.onDrop;
-          runSidebarMutation(() => onDrop(draggedId));
+          void runSidebarMutation(() => onDrop(draggedId));
         }
       }}
     >
@@ -385,7 +407,9 @@ function ItemRow({
               : undefined
           }
         >
-          {coworker ? (
+          {busy ? (
+            <Icon name="Loading" className="size-3.5 shrink-0 animate-spin" aria-hidden />
+          ) : coworker ? (
             <span className="ct-coworker-avatar" aria-hidden>
               <Icon name={item.icon} className="size-3.5" />
               <span className="ct-presence-dot" data-presence={presence} />
@@ -396,7 +420,8 @@ function ItemRow({
             <Icon name={item.icon} aria-hidden className="size-3.5 shrink-0" />
           )}
           <span className="ct-row-text">
-            <span className="ct-row-title">{item.label}</span>
+            <span className="ct-row-title">{nameEdit.pendingValue ?? item.label}</span>
+            <RenameAlert edit={nameEdit} />
             {subtitle ? (
               <span className="ct-row-summary">
                 <span>{subtitle}</span>
@@ -465,7 +490,11 @@ function ItemRow({
                   ? new URL(item.href, window.location.origin).href
                   : item.href;
 
-              void experimental_copyToClipboard({ text: target });
+              void runSidebarMutation(async () => {
+                if (!(await experimental_copyToClipboard({ text: target })))
+                  throw new Error("Could not copy link.");
+                toast.success("Link copied");
+              }, "Could not copy link.");
             }}
           >
             <Icon name="Copy" aria-hidden />
@@ -484,10 +513,10 @@ function ItemRow({
                 return (
                   <ContextMenuItem
                     key={direction}
-                    disabled={reordered === null}
+                    disabled={busy || reordered === null}
                     onSelect={() => {
                       if (reordered !== null && onReorder) {
-                        runSidebarMutation(() => onReorder(reordered));
+                        void runSidebarMutation(() => onReorder(reordered));
                       }
                     }}
                   >
@@ -502,7 +531,10 @@ function ItemRow({
             <ContextMenuItem
               key={entry.id}
               variant={entry.destructive ? "destructive" : "default"}
-              onSelect={() => void entry.run()}
+              disabled={busy}
+              onSelect={() =>
+                void runSidebarMutation(() => entry.run(), `Could not complete ${entry.label}.`)
+              }
             >
               {entry.icon ? <Icon name={entry.icon} aria-hidden /> : null}
               {entry.label}
@@ -521,7 +553,7 @@ function ItemRow({
               parentIsCoworker={coworker}
               groupKey={groupKey}
               siblings={children}
-              onReorder={item.onReorder}
+              onReorder={reorderChildren}
               activeThreadId={activeThreadId}
               onNavigate={onNavigate}
             />
@@ -549,7 +581,7 @@ function ItemRow({
                       parentIsCoworker={coworker}
                       groupKey={groupKey}
                       siblings={finishedChildren}
-                      onReorder={item.onReorder}
+                      onReorder={reorderChildren}
                       activeThreadId={activeThreadId}
                       onNavigate={onNavigate}
                     />

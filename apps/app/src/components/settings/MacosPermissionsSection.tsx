@@ -149,7 +149,6 @@ export function MacosPermissionsSection({
 }: MacosPermissionsSectionProps) {
   const fdaStatus = permissions.fullDiskAccess.status;
   const attribution = permissions.launchAgentAttribution;
-  const caughtIssues = permissions.caughtIssues ?? [];
 
   const settingsLabel = isThisMachine
     ? "Open System Settings"
@@ -176,7 +175,7 @@ export function MacosPermissionsSection({
     canRepairLaunchAgent,
     finishWorkerSetup,
     dismissCaughtIssue,
-    dismissing,
+    isIssueDismissed,
     openPrivacySettings,
     repairLaunchAgent,
     repairPhase,
@@ -191,6 +190,10 @@ export function MacosPermissionsSection({
     onRecheck,
     hostsApi,
   });
+
+  const caughtIssues = (permissions.caughtIssues ?? []).filter(
+    (issue) => !isIssueDismissed(issue),
+  );
 
   useEffect(() => {
     if (!isThisMachine || !onRecheck) {
@@ -373,10 +376,7 @@ export function MacosPermissionsSection({
                         type="button"
                         size="xs"
                         variant="ghost"
-                        disabled={dismissing}
-                        onClick={() =>
-                          void dismissCaughtIssue(issue.permission)
-                        }
+                        onClick={() => void dismissCaughtIssue(issue)}
                       >
                         Dismiss
                       </Button>

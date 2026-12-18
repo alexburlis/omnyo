@@ -16,6 +16,7 @@ import {
 import { NativeShellReporter } from "./NativeShellReporter";
 import {
   canOpenNativeScreen,
+  canRequestConnectSignIn,
   getNativeShell,
   isInsideNativeShell,
   nativeShellServerSummary,
@@ -24,6 +25,7 @@ import {
   shellPrompt,
   shellHaptic,
   shellOpenExternal,
+  shellRequestConnectSignIn,
 } from "./native-shell";
 
 const baseHandshake: Partial<NativeShellHandshake> = {
@@ -445,5 +447,42 @@ describe("native confirm/prompt bridge", () => {
       }),
     )(window);
     await expect(pending).rejects.toThrow("unknown action");
+  });
+});
+
+describe("native connect sign-in bridge", () => {
+  it("gates connect-sign-in behind the handshake capability and resolves signedIn state", async () => {
+    const withoutCap = installShell();
+    expect(canRequestConnectSignIn()).toBe(false);
+    await expect(shellRequestConnectSignIn()).rejects.toThrow("unavailable");
+    expect(withoutCap.messages()).toEqual([]);
+
+    removeNativeShellForTest();
+
+    const withCap = installShell({ capabilities: ["connect-sign-in"] });
+    expect(canRequestConnectSignIn()).toBe(true);
+
+    const pending = shellRequestConnectSignIn();
+
+    const request = withCap
+      .messages()
+      .find((message) => message.type === "request");
+
+    if (request?.type !== "request") {
+      throw new Error("Expected connect-sign-in request");
+    }
+
+    expect(request.request).toEqual({ kind: "connect-sign-in", payload: {} });
+
+    new Function(
+      "window",
+      buildBridgeEventScript({
+        type: "response",
+        id: request.id,
+        response: { ok: true, result: { signedIn: true } },
+      }),
+    )(window);
+
+    await expect(pending).resolves.toEqual({ signedIn: true });
   });
 });

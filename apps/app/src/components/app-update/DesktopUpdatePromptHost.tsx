@@ -1,9 +1,11 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { Button } from "@omnyo/shared-ui/button";
 import { Icon } from "@omnyo/shared-ui/icon";
 import type {
   OmnyoDesktopApi,
   OmnyoDesktopInfo,
 } from "@omnyo/desktop-contract";
+import { BlockingOverlay } from "@/components/layout/BlockingOverlay";
 import { appToast, type AppToastOptions } from "@/components/ui/app-toast";
 import { useDesktopUpdateInfo } from "@/hooks/useDesktopUpdateInfo";
 import { withLocalStorage } from "@/lib/browser-storage";
@@ -50,6 +52,29 @@ function rememberLater(version: string): void {
   );
 }
 
+type InstallPhase = "installing" | "restarting";
+
+type InstallState = { phase: InstallPhase; hidden: boolean };
+
+const installs = new WeakMap<OmnyoDesktopApi, InstallState>();
+
+const listeners = new Set<() => void>();
+
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+function setInstallState(api: OmnyoDesktopApi, state: InstallState | null) {
+  if (state === null) installs.delete(api);
+  else installs.set(api, state);
+
+  for (const listener of listeners) listener();
+}
+
 export function relaunchIntoDesktopUpdate(
   api: OmnyoDesktopApi,
   options?: {
@@ -58,12 +83,30 @@ export function relaunchIntoDesktopUpdate(
     onError?: (message: string) => void;
   },
 ): void {
-  const call = options?.force
-    ? api.installUpdate({ force: true })
-    : api.installUpdate();
+  const active = installs.get(api);
 
-  void call.catch((error: unknown) => {
-    const busy = parseDesktopUpdateBusyError(error);
+  if (active) {
+    if (active.hidden) setInstallState(api, { ...active, hidden: false });
+
+    return;
+  }
+
+  setInstallState(api, { phase: "installing", hidden: false });
+  void install();
+
+  async function install() {
+    try {
+      if (options?.force) await api.installUpdate({ force: true });
+      else await api.installUpdate();
+      setInstallState(api, { phase: "restarting", hidden: false });
+    } catch (error) {
+      setInstallState(api, null);
+      reportFailure(error);
+    }
+  }
+
+  function reportFailure(error: unknown) {
+    const busy = options?.force ? null : parseDesktopUpdateBusyError(error);
 
     if (busy !== null) {
       if (options?.onBusy !== undefined) {
@@ -98,10 +141,13 @@ export function relaunchIntoDesktopUpdate(
 
     options?.onError?.(message);
 
-    appToast.error(DESKTOP_RELAUNCH_FAILED_TITLE, {
-      description: message,
-    });
-  });
+    appToast.error(
+      options?.force
+        ? "Desktop force relaunch failed"
+        : DESKTOP_RELAUNCH_FAILED_TITLE,
+      { description: message },
+    );
+  }
 }
 
 export function desktopUpdatePromptOptions(
@@ -122,53 +168,74 @@ export function desktopUpdatePromptOptions(
   };
 }
 
-function useReadyDesktopUpdate() {
-  const { desktopApi, desktopInfo } = useDesktopUpdateInfo();
+function DesktopInstallOverlay({
+  phase,
+  onHide,
+}: {
+  phase: InstallPhase;
+  onHide: () => void;
+}) {
+  const [delayed, setDelayed] = useState(false);
+  const title = phase === "installing" ? "Updating Omnyo" : "Restarting Omnyo";
 
-  return {
-    desktopApi,
-    impact: desktopInfo?.updateImpact,
-    readyVersion: desktopInfo?.updateDownloaded
-      ? (desktopInfo.pendingVersion ?? desktopInfo.latestVersion)
-      : null,
-  };
-}
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDelayed(true), 30_000);
 
-export function SidebarDesktopUpdate() {
-  const { desktopApi, readyVersion } = useReadyDesktopUpdate();
-
-  if (!desktopApi || !readyVersion) return null;
+    return () => window.clearTimeout(timer);
+  }, []);
 
   return (
-    <button
-      type="button"
-      aria-label={`Install now — Desktop ${readyVersion}`}
-      className="mx-2 my-1 flex min-w-0 shrink-0 items-center gap-2 rounded-md bg-muted px-2 py-2 text-xs text-foreground hover:bg-state-hover focus-visible:ring-2 focus-visible:ring-ring"
-      onClick={() => relaunchIntoDesktopUpdate(desktopApi)}
+    <BlockingOverlay
+      open
+      aria-label={title}
+      className="bg-background/50 backdrop-blur-md"
     >
-      <Icon
-        name="ArrowReloadHorizontal"
-        className="size-3.5 shrink-0 text-primary"
-        aria-hidden
-      />
-      <span className="min-w-0 flex-1 truncate text-left">
-        Desktop {readyVersion}
-      </span>
-      <span className="shrink-0 font-medium">Install now</span>
-    </button>
+      <div className="mx-auto flex w-fit max-w-full flex-col items-center gap-3 rounded-xl border border-border bg-background px-6 py-5 text-center shadow-lg">
+        <Icon
+          name="Loading"
+          aria-hidden
+          className="size-5 motion-safe:animate-spin text-primary"
+        />
+        <span role="status" className="text-sm font-medium text-foreground">
+          {title}
+        </span>
+        {delayed ? (
+          <>
+            <p className="text-sm text-muted-foreground">
+              This is taking longer than usual. Omnyo may still restart.
+            </p>
+            <Button variant="ghost" size="sm" onClick={onHide}>
+              Hide
+            </Button>
+          </>
+        ) : null}
+      </div>
+    </BlockingOverlay>
   );
 }
 
 export function DesktopUpdatePromptHost() {
-  const { desktopApi, readyVersion, impact } = useReadyDesktopUpdate();
+  const { desktopApi, desktopInfo } = useDesktopUpdateInfo();
+
+  const readyVersion = desktopInfo?.updateDownloaded
+    ? (desktopInfo.pendingVersion ?? desktopInfo.latestVersion)
+    : null;
+
+  const impact = desktopInfo?.updateImpact;
+
+  const install = useSyncExternalStore(subscribe, () =>
+    desktopApi === null ? null : (installs.get(desktopApi) ?? null),
+  );
+
   const prompted = useRef<string | null>(null);
 
   useEffect(() => {
     if (desktopApi === null) return;
 
-    if (readyVersion === null) {
+    if (readyVersion === null || install !== null) {
       if (prompted.current === null) return;
-      prompted.current = null;
+
+      if (readyVersion === null) prompted.current = null;
       appToast.dismiss(PROMPT_TOAST_ID);
 
       return;
@@ -186,7 +253,14 @@ export function DesktopUpdatePromptHost() {
       duration: Infinity,
       id: PROMPT_TOAST_ID,
     });
-  }, [desktopApi, readyVersion, impact]);
+  }, [desktopApi, readyVersion, impact, install]);
 
-  return null;
+  if (!desktopApi || !install || install.hidden) return null;
+
+  return (
+    <DesktopInstallOverlay
+      phase={install.phase}
+      onHide={() => setInstallState(desktopApi, { ...install, hidden: true })}
+    />
+  );
 }

@@ -88,6 +88,12 @@ export function createAudioClient(pluginId: string) {
   const clientId = crypto.randomUUID();
   const abort = new AbortController();
   const clientSignal = abort.signal;
+  const shell: Window & {
+    omnyoDesktop?: { platform?: string };
+    omnyo?: { native?: { platform?: string } };
+  } = window;
+  const nativeAudio =
+    shell.omnyoDesktop?.platform === "macos" || shell.omnyo?.native?.platform === "ios";
   let state: AudioClientState = { kind: "active" };
   let threadId: string | null = null;
   let visibleLock: { threadId: string; release: () => void } | null = null;
@@ -221,7 +227,9 @@ export function createAudioClient(pluginId: string) {
     if (isDisposed()) return;
     const claim = async () => {
       if (isDisposed() || !claimNotification(notification.id)) return;
-      await playClientSound(pluginId, config.eventSounds[notification.kind], config.volume);
+      if (!nativeAudio) {
+        await playClientSound(pluginId, config.eventSounds[notification.kind], config.volume);
+      }
       if (config.volume > 0 && !isDisposed()) highlightChat(notification.threadId);
     };
     const locks = typeof navigator !== "undefined" ? navigator.locks : undefined;
@@ -253,7 +261,7 @@ export function createAudioClient(pluginId: string) {
   }
 
   const attemptAudioActivation = () => {
-    if (audioActivationStatus() === "active") return;
+    if (nativeAudio || audioActivationStatus() === "active") return;
     const audio = new Audio(soundUrl(pluginId, "soft-rise"));
     audio.volume = 0;
     void audio

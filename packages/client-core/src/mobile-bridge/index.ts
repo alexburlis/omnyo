@@ -21,6 +21,7 @@ export {
   bridgeAppearancePayloadSchema,
   bridgeConfirmPayloadSchema,
   bridgeConfirmResultSchema,
+  bridgeConnectSignInResultSchema,
   bridgePromptPayloadSchema,
   bridgePromptResultSchema,
   type BridgeAppearancePayload,

@@ -7,7 +7,6 @@ import {
   READINESS_ENDED_EVENT,
   READINESS_EVENT,
   READINESS_REQUEST_EVENT,
-  transitionDismissing,
   transitionQueueLoad,
 } from "./readiness-store.ts";
 
@@ -198,17 +197,4 @@ test("transitionQueueLoad drops stale responses and errors by monotonic seq whil
   assert.equal(failed.kind, "failed");
   assert.equal(failed.error, "offline");
   assert.deepEqual(failed.queue, { entries: ["new"] });
-});
-
-test("transitionDismissing tracks concurrent per-thread dismissals independently", () => {
-  const empty = new Set();
-  const withA = transitionDismissing(empty, { type: "START", threadId: "a" });
-  const withAB = transitionDismissing(withA, { type: "START", threadId: "b" });
-  assert.deepEqual([...withAB].sort(), ["a", "b"]);
-
-  const onlyB = transitionDismissing(withAB, { type: "SETTLE", threadId: "a" });
-  assert.deepEqual([...onlyB], ["b"]);
-
-  const none = transitionDismissing(onlyB, { type: "SETTLE", threadId: "b" });
-  assert.deepEqual([...none], []);
 });

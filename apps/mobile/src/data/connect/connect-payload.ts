@@ -10,6 +10,22 @@ import {
 
 export const DEFAULT_CONNECT_APEX_URL = "https://omnyo.link";
 
+export interface ConnectApexEnv {
+  EXPO_PUBLIC_OMNYO_CONNECT_APEX?: string;
+}
+
+export function resolveDefaultConnectApexUrl(
+  env: ConnectApexEnv = {
+    EXPO_PUBLIC_OMNYO_CONNECT_APEX: process.env.EXPO_PUBLIC_OMNYO_CONNECT_APEX,
+  },
+): string {
+  const raw = env.EXPO_PUBLIC_OMNYO_CONNECT_APEX?.trim();
+
+  if (!raw || !isSupportedRelayApex(raw)) return DEFAULT_CONNECT_APEX_URL;
+
+  return new URL(raw).origin;
+}
+
 export function connectDashboardUrl(serverUrl: string): string {
   const apexUrl = isSupportedRelayServer(serverUrl)
     ? deriveConnectBaseUrl(serverUrl)

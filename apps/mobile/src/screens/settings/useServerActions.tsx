@@ -19,6 +19,8 @@ import { connectEnrollHref, webViewShellHref } from "../shell/hrefs";
 
 const IS_IOS = process.env.EXPO_OS === "ios";
 
+const inFlightRemovals = new Set<string>();
+
 type ServerRowActions = Pick<
   GroupedRowProps,
   "onLongPress" | "accessibilityActions" | "onAccessibilityAction"
@@ -27,6 +29,7 @@ type ServerRowActions = Pick<
 export interface ServerActions {
   switchTo(profile: ServerProfile): void;
   openOptions(profile: ServerProfile): void;
+  isPending(profileId: string): boolean;
   rowActions(profile: ServerProfile): ServerRowActions;
   actionsFor(profile: ServerProfile): ActionSheetAction[];
   sheet: ReactNode;
@@ -58,6 +61,10 @@ export function useServerActions(): ServerActions {
   const menu = useSheet();
   const [confirmingRemoval, setConfirmingRemoval] = useState(false);
   const [target, setTarget] = useState<ServerProfile | null>(null);
+  const [pendingIds, setPendingIds] = useState<readonly string[]>([]);
+
+  const isPending = (profileId: string): boolean =>
+    pendingIds.includes(profileId);
 
   const runServerAction = <T,>(
     work: Promise<T>,
@@ -75,7 +82,7 @@ export function useServerActions(): ServerActions {
   };
 
   const switchTo = (profile: ServerProfile) => {
-    if (profile.id === activeProfile?.id) return;
+    if (profile.id === activeProfile?.id || isPending(profile.id)) return;
     runServerAction(setActiveProfile(profile.id), {
       errorTitle: "Could not switch server",
       onSuccess: () => {
@@ -87,22 +94,33 @@ export function useServerActions(): ServerActions {
   };
 
   const remove = (profile: ServerProfile) => {
-    runServerAction(removeProfile(profile.id), {
-      errorTitle: "Could not remove server",
-      onSuccess: (removal) => {
-        if (removal.sessionCleared) {
-          iosHaptic("success");
-          toast.success(`Removed ${profile.label}`);
+    if (inFlightRemovals.has(profile.id)) return;
+    inFlightRemovals.add(profile.id);
+    setPendingIds((current) =>
+      current.includes(profile.id) ? current : [...current, profile.id],
+    );
+    runServerAction(
+      removeProfile(profile.id).finally(() => {
+        inFlightRemovals.delete(profile.id);
+        setPendingIds((current) => current.filter((id) => id !== profile.id));
+      }),
+      {
+        errorTitle: "Could not remove server",
+        onSuccess: (removal) => {
+          if (removal.sessionCleared) {
+            iosHaptic("success");
+            toast.success(`Removed ${profile.label}`);
 
-          return;
-        }
+            return;
+          }
 
-        iosHaptic("error");
-        toast.error("Could not clear the saved sign-in", {
-          description: `${profile.label} was removed from this phone. ${describeError(removal.error)}`,
-        });
+          iosHaptic("error");
+          toast.error("Could not clear the saved sign-in", {
+            description: `${profile.label} was removed from this phone. ${describeError(removal.error)}`,
+          });
+        },
       },
-    });
+    );
   };
 
   const confirmRemove = (profile: ServerProfile) =>
@@ -168,71 +186,83 @@ export function useServerActions(): ServerActions {
     );
   };
 
-  const actionsFor = (profile: ServerProfile): ActionSheetAction[] => [
-    ...(IS_IOS || profile.id !== activeProfile?.id
-      ? [
-          {
-            key: "activate",
-            label: "Use this server",
-            icon: "Check" as const,
-            disabled: profile.id === activeProfile?.id,
-            onPress: () => switchTo(profile),
-          },
-        ]
-      : []),
-    ...(IS_IOS
-      ? [
-          {
-            key: "rename",
-            label: "Rename",
-            icon: "Pencil" as const,
-            onPress: () => rename(profile),
-          },
-        ]
-      : []),
-    ...(profile.mode === "connect"
-      ? [
-          {
-            key: "reauth",
-            label: "Sign in again",
-            icon: "Lock" as const,
-            onPress: () => {
-              router.push(connectEnrollHref({ profileId: profile.id }));
-            },
-          },
-        ]
-      : []),
-    {
-      key: "remove",
-      label: "Remove",
-      icon: "Trash2",
-      destructive: true,
-      dismissOnPress: IS_IOS,
-      onPress: () => {
-        if (IS_IOS) confirmRemove(profile);
-        else setConfirmingRemoval(true);
-      },
-    },
-  ];
+  const actionsFor = (profile: ServerProfile): ActionSheetAction[] => {
+    const pending = isPending(profile.id);
 
-  const removalActions = (profile: ServerProfile): ActionSheetAction[] => [
-    {
-      key: "confirm-remove",
-      label: "Remove server",
-      icon: "Trash2",
-      destructive: true,
-      onPress: () => remove(profile),
-    },
-    ...(profile.mode === "connect"
-      ? [
-          {
-            key: "open-dashboard",
-            label: "Open dashboard",
-            onPress: () => openDashboard(profile),
-          },
-        ]
-      : []),
-  ];
+    return [
+      ...(IS_IOS || profile.id !== activeProfile?.id
+        ? [
+            {
+              key: "activate",
+              label: "Use this server",
+              icon: "Check" as const,
+              disabled: pending || profile.id === activeProfile?.id,
+              onPress: () => switchTo(profile),
+            },
+          ]
+        : []),
+      ...(IS_IOS
+        ? [
+            {
+              key: "rename",
+              label: "Rename",
+              icon: "Pencil" as const,
+              disabled: pending,
+              onPress: () => rename(profile),
+            },
+          ]
+        : []),
+      ...(profile.mode === "connect"
+        ? [
+            {
+              key: "reauth",
+              label: "Sign in again",
+              icon: "Lock" as const,
+              disabled: pending,
+              onPress: () => {
+                router.push(connectEnrollHref({ profileId: profile.id }));
+              },
+            },
+          ]
+        : []),
+      {
+        key: "remove",
+        label: pending ? "Removing…" : "Remove",
+        icon: "Trash2",
+        destructive: true,
+        disabled: pending,
+        dismissOnPress: IS_IOS,
+        onPress: () => {
+          if (IS_IOS) confirmRemove(profile);
+          else setConfirmingRemoval(true);
+        },
+      },
+    ];
+  };
+
+  const removalActions = (profile: ServerProfile): ActionSheetAction[] => {
+    const pending = isPending(profile.id);
+
+    return [
+      {
+        key: "confirm-remove",
+        label: pending ? "Removing…" : "Remove server",
+        icon: "Trash2",
+        destructive: true,
+        disabled: pending,
+        onPress: () => remove(profile),
+      },
+      ...(profile.mode === "connect"
+        ? [
+            {
+              key: "open-dashboard",
+              label: "Open dashboard",
+              onPress: () => openDashboard(profile),
+            },
+          ]
+        : []),
+    ];
+  };
 
   const openOptions = (profile: ServerProfile) => {
     setTarget(profile);
@@ -300,5 +330,5 @@ export function useServerActions(): ServerActions {
     />
   );
 
-  return { switchTo, openOptions, rowActions, actionsFor, sheet };
+  return { switchTo, openOptions, isPending, rowActions, actionsFor, sheet };
 }
