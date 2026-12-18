@@ -25,7 +25,10 @@ const DIRECTIVE_LINE = /^\s*::inline-vis(?:\{(.*)\}|\[(.*)\])\s*$/;
 const RESOURCE_ATTRIBUTE =
   /<(script|img|source|video|audio|track|link|input|image|use)\b[^>]*?\s(src|href|xlink:href|poster)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi;
 
-const SCRIPT_BODY = /(<script\b[^>]*>)[\s\S]*?(<\/script\s*>)/gi;
+const SCRIPT_BODY =
+  /(<script(?=[\t\n\f\r />])[^>]*>)[\s\S]*?(<\/script(?=[\t\n\f\r />])(?:[^"'<>]|"[^"]*"|'[^']*')*>)/gi;
+
+const SCRIPT_END = /<\/script(?=[\t\n\f\r />])(?:[^"'<>]|"[^"]*"|'[^']*')*>/gi;
 
 const CSS_URL =
   /url\(\s*(?:"([^"]*)"|'([^']*)'|([^)"'\s]+))\s*\)|@import\s+(?:"([^"]*)"|'([^']*)')/gi;
@@ -114,8 +117,8 @@ function checkPage(body: string, line: number, problems: InlineVisProblem[]) {
   }
 
   const markup = body.replace(SCRIPT_BODY, "$1$2");
-  const opened = markup.match(/<script\b/gi)?.length ?? 0;
-  const closed = markup.match(/<\/script\s*>/gi)?.length ?? 0;
+  const opened = markup.match(/<script(?=[\t\n\f\r />])/gi)?.length ?? 0;
+  const closed = markup.match(SCRIPT_END)?.length ?? 0;
 
   if (opened !== closed) {
     problems.push({

@@ -12,9 +12,17 @@ it("admits only the background share of git children while a foreground status c
   const finished = path.join(directory, "release");
   await writeFile(
     script,
-    `const fs = require("node:fs"); const path = require("node:path"); fs.writeFileSync(path.join(${JSON.stringify(directory)}, "started-"+process.argv[2]), ""); const t = setInterval(() => { if(fs.existsSync(${JSON.stringify(finished)})) { clearInterval(t); } }, 10); setTimeout(() => process.exit(0), 10000).unref();`,
+    [
+      'const fs = require("node:fs");',
+      'const path = require("node:path");',
+      'fs.writeFileSync(path.join(__dirname, "started-" + process.argv[2]), "");',
+      "const timer = setInterval(() => {",
+      '  if (fs.existsSync(path.join(__dirname, "release"))) clearInterval(timer);',
+      "}, 10);",
+      "setTimeout(() => process.exit(0), 10000).unref();",
+    ].join("\n"),
   );
-  const alias = `!"${process.execPath.replaceAll("\\", "/")}" "${script.replaceAll("\\", "/")}"`;
+  const alias = '!"$OMNYO_VCS_ADMISSION_NODE" "$OMNYO_VCS_ADMISSION_SCRIPT"';
 
   const tasks = Array.from({ length: 12 }, (_, i) =>
     execPortableFile(
@@ -22,7 +30,11 @@ it("admits only the background share of git children while a foreground status c
       ["-c", `alias.omnyo-admission=${alias}`, "omnyo-admission", String(i)],
       {
         cwd: directory,
-        env: process.env,
+        env: {
+          ...process.env,
+          OMNYO_VCS_ADMISSION_NODE: process.execPath.replaceAll("\\", "/"),
+          OMNYO_VCS_ADMISSION_SCRIPT: script.replaceAll("\\", "/"),
+        },
         maxBuffer: 1024,
         timeout: 15000,
         priority: "background",

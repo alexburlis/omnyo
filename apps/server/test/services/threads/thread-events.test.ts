@@ -431,6 +431,7 @@ describe("thread event appends", () => {
       expect(notifyThreadSpy).toHaveBeenCalledWith(
         thread.id,
         ["events-appended", "read-state-changed"],
+        { kind: "resource", resourceKind: "thread", resourceId: thread.id },
         {
           eventTypes: ["client/turn/requested"],
           timelineSequence: 1,
@@ -496,6 +497,7 @@ describe("thread event appends", () => {
         expect(notifyThreadSpy).toHaveBeenCalledWith(
           thread.id,
           ["events-appended"],
+          { kind: "resource", resourceKind: "thread", resourceId: thread.id },
           {
             eventTypes: ["client/turn/requested"],
             timelineSequence: 1,

@@ -15,24 +15,20 @@ const indexHtml = readFileSync(
 );
 
 function extractInlineScripts(html: string): string[] {
-  const scripts: string[] = [];
-  const scriptRe = /<script(?![^>]*\btype="module")[^>]*>([\s\S]*?)<\/script>/g;
+  const parsed = new DOMParser().parseFromString(html, "text/html");
 
-  for (const match of html.matchAll(scriptRe)) {
-    scripts.push(match[1].replaceAll("%MODE%", "test"));
-  }
-
-  return scripts;
+  return Array.from(
+    parsed.querySelectorAll('script:not([src], [type="module" i])'),
+    (script) => (script.textContent ?? "").replaceAll("%MODE%", "test"),
+  );
 }
 
 function installDocument(html: string): void {
-  const withoutScripts = html.replace(/<script[\s\S]*?<\/script>/g, "");
+  const parsed = new DOMParser().parseFromString(html, "text/html");
 
-  const inner = withoutScripts
-    .replace(/^[\s\S]*?<html[^>]*>/, "")
-    .replace(/<\/html>[\s\S]*$/, "");
+  for (const script of parsed.querySelectorAll("script")) script.remove();
 
-  document.documentElement.innerHTML = inner;
+  document.documentElement.replaceChildren(parsed.head, parsed.body);
   document.documentElement.className = "omnyo-app-shell-root";
 }
 

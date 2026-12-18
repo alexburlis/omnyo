@@ -20,7 +20,7 @@ import type {
   MacosSpotlightRestoreResult,
   MacosSpotlightStatus,
 } from "@omnyo/host-daemon-contract";
-import { spotlightRecommendation } from "@omnyo/domain";
+import { spotlightRecommendation, stripTrailingSlashes } from "@omnyo/domain";
 import { resolveHostPlatform } from "./host-platform.js";
 import { writeAtomicJson } from "./lib/atomic-json.js";
 import {
@@ -663,7 +663,7 @@ function normalizePosixPath(targetPath: string): string {
     return "/";
   }
 
-  return trimmed.replace(/\/+$/u, "");
+  return stripTrailingSlashes(trimmed);
 }
 
 function protectedSpotlightRoots(homeDir: string): ReadonlySet<string> {

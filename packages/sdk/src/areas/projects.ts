@@ -30,6 +30,7 @@ import type {
 import { uploadedPromptAttachmentSchema } from "@omnyo/server-contract";
 import {
   PROMPT_ATTACHMENT_MAX_BYTES,
+  stripTrailingSlashes,
   type ProjectExecutionDefaults,
   type ProjectSource,
 } from "@omnyo/domain";
@@ -628,7 +629,7 @@ export function createProjectsArea(args: CreateSdkAreaArgs): ProjectsArea {
 
       const response = await transport.resolve(
         transport.fetch(
-          `${transport.baseUrl.replace(/\/+$/u, "")}/api/v1${routePath}`,
+          `${stripTrailingSlashes(transport.baseUrl)}/api/v1${routePath}`,
           signal === undefined ? undefined : { signal },
         ),
       );

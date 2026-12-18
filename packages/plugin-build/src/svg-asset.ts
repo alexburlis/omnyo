@@ -30,25 +30,25 @@ const SAFE_RASTER_DATA_URI_PATTERN =
 function normalizeUrlScheme(value: string): string {
   return value
     .replace(/[\t\n\r]/gu, "")
-    .replace(/^[\u0000-\u0020]+|[\u0000-\u0020]+$/gu, "")
+    .replace(/^[\u0000-\u0020]+|(?<![\u0000-\u0020])[\u0000-\u0020]+$/gu, "")
     .toLowerCase();
 }
 
-function dangerousUrlScheme(value: string): string | null {
-  const normalized = normalizeUrlScheme(value);
-
+function dangerousUrlScheme(normalized: string): string | null {
   if (normalized.startsWith("javascript:")) return "javascript:";
 
   if (normalized.startsWith("vbscript:")) return "vbscript:";
 
-  if (/^data:\s*text\/html\b/u.test(normalized)) return "data:text/html";
+  if (normalized.startsWith("data:")) {
+    return /^data:\s*text\/html\b/u.test(normalized)
+      ? "data:text/html"
+      : "data:";
+  }
 
   return null;
 }
 
-function isExternalUrl(value: string): boolean {
-  const normalized = normalizeUrlScheme(value);
-
+function isExternalUrl(normalized: string): boolean {
   return (
     normalized.startsWith("http:") ||
     normalized.startsWith("https:") ||
@@ -93,27 +93,28 @@ function activeVectorProblem(
       return `must not contain a <${tag.name} ${attribute.name}> event handler attribute`;
     }
 
-    const dangerousScheme = dangerousUrlScheme(attribute.value);
+    const normalized = normalizeUrlScheme(attribute.value);
+
+    if (
+      name === "href" &&
+      options.allowRasterDataHref &&
+      SAFE_RASTER_DATA_URI_PATTERN.test(normalized)
+    ) {
+      continue;
+    }
+
+    const dangerousScheme = dangerousUrlScheme(normalized);
 
     if (dangerousScheme !== null) {
       return `must not contain a ${dangerousScheme} URL in <${tag.name} ${attribute.name}>`;
     }
 
     if (name === "href") {
-      const normalized = normalizeUrlScheme(attribute.value);
-
       if (normalized.startsWith("#")) {
         continue;
       }
 
-      if (
-        options.allowRasterDataHref &&
-        SAFE_RASTER_DATA_URI_PATTERN.test(normalized)
-      ) {
-        continue;
-      }
-
-      if (isExternalUrl(attribute.value) || !options.allowRasterDataHref) {
+      if (isExternalUrl(normalized) || !options.allowRasterDataHref) {
         return `must not reference ${JSON.stringify(attribute.value)} through <${tag.name} ${attribute.name}>; only same-document "#" references are allowed`;
       }
 

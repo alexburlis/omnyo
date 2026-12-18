@@ -376,12 +376,20 @@ const guestPageMessageSchema = omnyoDesktopBrowserPageMessageSchema.omit({
   tabId: true,
 });
 
+function pageScriptString(value: string): string {
+  const codeUnits = value
+    .split("")
+    .map((unit) => "\\u" + unit.charCodeAt(0).toString(16).padStart(4, "0"));
+
+  return '"' + codeUnits.join("") + '"';
+}
+
 export function browserPageEvaluationSource(
   request: OmnyoDesktopBrowserEvaluateRequest,
 ): string {
   const bridge =
     request.world === "isolated"
-      ? `{ postMessage: (data) => globalThis[${JSON.stringify(OMNYO_DESKTOP_BROWSER_PAGE_BRIDGE_KEY)}].postMessage(${JSON.stringify(request.channel)}, data) }`
+      ? `{ postMessage: (data) => globalThis[${pageScriptString(OMNYO_DESKTOP_BROWSER_PAGE_BRIDGE_KEY)}].postMessage(${pageScriptString(request.channel)}, data) }`
       : "null";
 
   return [

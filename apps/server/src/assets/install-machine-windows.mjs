@@ -482,7 +482,7 @@ async function chooseHostDaemonPort({ dataDir, hostId, requested, serverUrl }) {
   return chosen;
 }
 
-function npmLaunch(args) {
+function npmCliPath() {
   const npmCli = join(
     dirname(process.execPath),
     "node_modules",
@@ -491,21 +491,13 @@ function npmLaunch(args) {
     "npm-cli.js",
   );
 
-  if (existsSync(npmCli)) {
-    return {
-      args: [npmCli, ...args],
-      command: process.execPath,
-      verbatim: false,
-    };
+  if (!existsSync(npmCli)) {
+    throw new InstallError(
+      "Could not find npm alongside the running Node.js executable. Install Node.js with npm and run the Omnyo installer again.",
+    );
   }
 
-  const commandLine = ["npm", ...args].map((part) => `"${part}"`).join(" ");
-
-  return {
-    args: ["/d", "/s", "/c", `"${commandLine}"`],
-    command: process.env.ComSpec ?? "cmd.exe",
-    verbatim: true,
-  };
+  return npmCli;
 }
 
 function runInherited(command, args, options = {}) {
@@ -517,20 +509,19 @@ function runInherited(command, args, options = {}) {
 }
 
 async function installPackage({ dataDir, npmPrefix, source }) {
-  const launch = npmLaunch([
+  const args = [
+    npmCliPath(),
     "install",
     "-g",
     `--allow-scripts=${NATIVE_MODULES}`,
     "--prefix",
     npmPrefix,
     source,
-  ]);
+  ];
 
   rmSync(join(dataDir, "host-artifact.sha256"), { force: true });
 
-  const code = await runInherited(launch.command, launch.args, {
-    windowsVerbatimArguments: launch.verbatim,
-  });
+  const code = await runInherited(process.execPath, args);
 
   if (code !== 0) {
     throw new InstallError(
@@ -1031,14 +1022,15 @@ async function waitForPackageRelease(npmPrefix) {
 }
 
 async function installRuntimeArchive({ dataDir, npmPrefix, tarball, journal }) {
-  const launch = npmLaunch([
+  const args = [
+    npmCliPath(),
     "install",
     "-g",
     `--allow-scripts=${NATIVE_MODULES}`,
     "--prefix",
     npmPrefix,
     tarball,
-  ]);
+  ];
 
   journal({
     treeTermination: "unverified",
@@ -1050,12 +1042,11 @@ async function installRuntimeArchive({ dataDir, npmPrefix, tarball, journal }) {
   let child;
 
   try {
-    child = spawn(launch.command, launch.args, {
+    child = spawn(process.execPath, args, {
       cwd: dataDir,
       env: withoutLegacyInstallerEnvironmentV1(),
       stdio: ["ignore", log, log],
       windowsHide: true,
-      windowsVerbatimArguments: launch.verbatim,
     });
   } finally {
     closeSync(log);

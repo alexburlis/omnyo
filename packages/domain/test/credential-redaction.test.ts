@@ -228,6 +228,21 @@ describe("credential text redaction", () => {
     },
   );
 
+  it("redacts quoted authorization parameters and cookies with padded separators", () => {
+    const authorization =
+      'Authorization: Digest username="Alice, Inc." ,\t realm="Omnyo", nonce="a\\\"b"\nHost: example.com';
+
+    const cookies =
+      'Set-Cookie: session="fixture, secret" ;\t Expires=Wed, 21 Oct 2026 07:28:00 GMT; Secure; HttpOnly, next=YWJjZA==\nHost: example.com';
+
+    expect(redactCredentialText(authorization)).toBe(
+      "Authorization: [REDACTED]\nHost: example.com",
+    );
+    expect(redactCredentialText(cookies)).toBe(
+      "Set-Cookie: [REDACTED]\nHost: example.com",
+    );
+  });
+
   it("redacts every key-value pair in Cookie and Set-Cookie headers", () => {
     const cookieHeader =
       "Cookie: pref=dark; __Host-omnyo-gate=supersecret; sid=secret-session-id\nHost: example.com";

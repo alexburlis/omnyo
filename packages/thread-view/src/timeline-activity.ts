@@ -111,8 +111,20 @@ const LEADING_ENV_PATTERN = new RegExp(
   String.raw`^[A-Za-z_][A-Za-z0-9_]*=${SHELL_WORD}?\s+`,
 );
 
-const TRAILING_REDIRECT_PATTERN =
-  /\s+(?:[0-9]?>{1,2}|&>)\s*(?:&[0-9]|\/dev\/null)$/;
+const REDIRECT_PATTERN =
+  /(?<!\s)\s+(?:[0-9]?>{1,2}|&>)\s*(?:&[0-9]|\/dev\/null)/gu;
+
+function stripTrailingRedirects(text: string): string {
+  let trailingStart = text.length;
+  let previousEnd = 0;
+
+  for (const match of text.matchAll(REDIRECT_PATTERN)) {
+    if (match.index !== previousEnd) trailingStart = match.index;
+    previousEnd = match.index + match[0].length;
+  }
+
+  return previousEnd === text.length ? text.slice(0, trailingStart) : text;
+}
 
 const CLI_PATTERN = /^(?:\S*\/)?(?:omnyo|bb)$/;
 
@@ -147,7 +159,7 @@ export function previewIdRestartedByWholeCommand(
 
   text = stripRepeatedly(text, LEADING_CD_PATTERN);
   text = stripRepeatedly(text, LEADING_ENV_PATTERN);
-  text = stripRepeatedly(text, TRAILING_REDIRECT_PATTERN);
+  text = stripTrailingRedirects(text);
 
   if (SHELL_CONTROL_PATTERN.test(text)) return null;
 
