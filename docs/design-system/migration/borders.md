@@ -346,7 +346,7 @@ Variant F: a 0.5 px line. Use the `--hairline` width (`border-b-(length:--hairli
 | [apps/app/src/components/layout/AppPageHeader.css](../../../apps/app/src/components/layout/AppPageHeader.css) | 27 |
 | [apps/app/src/components/layout/AppPageHeader.tsx](../../../apps/app/src/components/layout/AppPageHeader.tsx) | 145 |
 | [apps/app/src/components/notifications/NotificationCenter.tsx](../../../apps/app/src/components/notifications/NotificationCenter.tsx) | 324, 346, 370 |
-| [apps/app/src/components/ui/sidebar.tsx](../../../apps/app/src/components/ui/sidebar.tsx) | 2064 |
+| [apps/app/src/components/ui/sidebar.tsx](../../../apps/app/src/components/ui/sidebar.tsx) | 1912 |
 
 ### Listed by hand
 

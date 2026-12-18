@@ -204,7 +204,7 @@ Every raw `<textarea>` outside the composer, the Team Chat message editor and th
 | [plugins/automations/src/bot-event-rule.tsx](../../../plugins/automations/src/bot-event-rule.tsx) | 740 |
 | [plugins/automations/src/private-selection.tsx](../../../plugins/automations/src/private-selection.tsx) | 202, 222 |
 | [plugins/environment-modal-sandbox/app.tsx](../../../plugins/environment-modal-sandbox/app.tsx) | 563 |
-| [plugins/side-chat/app.tsx](../../../plugins/side-chat/app.tsx) | 372 |
+| [plugins/side-chat/app.tsx](../../../plugins/side-chat/app.tsx) | 383 |
 | [plugins/tasks/views/work/publication.tsx](../../../plugins/tasks/views/work/publication.tsx) | 694 |
 | [plugins/team-chat/app/BotPanel.tsx](../../../plugins/team-chat/app/BotPanel.tsx) | 996, 1029, 1104, 1342 |
 | [standalone-plugins/canvas/components/node-inspector.tsx](../../../standalone-plugins/canvas/components/node-inspector.tsx) | 419, 561, 572, 583, 595 |

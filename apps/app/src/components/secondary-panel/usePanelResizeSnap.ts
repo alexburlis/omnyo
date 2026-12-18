@@ -1,7 +1,6 @@
 import { useEffect, useRef } from "react";
 import { flushSync } from "react-dom";
 import { createSplitResizeSnapSession } from "@/lib/split-resize-snap";
-import { PANEL_COLLAPSE_INSTANT_ATTRIBUTE } from "./panelTransitionTokens";
 
 interface UsePanelResizeSnapArgs {
   onResize: (leadingFraction: number) => void;
@@ -61,14 +60,6 @@ export function usePanelResizeSnap({
         childCount: 2,
       });
 
-      const grid = divider.closest<HTMLElement>(
-        "[data-split-resize-grid-root]",
-      );
-
-      const transitionsWereInstant =
-        grid?.hasAttribute(PANEL_COLLAPSE_INSTANT_ATTRIBUTE) ?? false;
-
-      grid?.setAttribute(PANEL_COLLAPSE_INSTANT_ATTRIBUTE, "");
       const pointerId = event.pointerId;
       divider.setPointerCapture(pointerId);
       divider.dataset.dragging = "true";
@@ -149,10 +140,6 @@ export function usePanelResizeSnap({
         }
 
         onDragging(false);
-
-        if (grid !== null && !transitionsWereInstant) {
-          grid.removeAttribute(PANEL_COLLAPSE_INSTANT_ATTRIBUTE);
-        }
       };
 
       const commitDrag = () => complete(true);

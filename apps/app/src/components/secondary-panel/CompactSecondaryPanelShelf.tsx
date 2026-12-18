@@ -1,30 +1,18 @@
 import {
   useCallback,
-  useEffect,
   useId,
   useLayoutEffect,
   useRef,
-  useState,
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
 import { cn } from "@omnyo/shared-ui/lib/utils";
-import {
-  dragSettleTransition,
-  MOTION_DURATION_MS,
-  prefersReducedMotion,
-} from "@omnyo/shared-ui/motion";
+import { dragSettleTransition } from "@omnyo/shared-ui/motion";
 import { usePersistentOverlayFocus } from "@omnyo/shared-ui/responsive-overlay";
 import { APP_OVERLAY_LAYER } from "@/components/ui/app-overlay-layers";
 import { hasTextSelectionWithin } from "@/components/ui/gesture-dom";
 import { useHorizontalDismissDrag } from "@/components/ui/use-horizontal-dismiss-drag";
 import { setCompactSecondaryPanelPresentation } from "@/components/ui/secondary-panel-shelf-visibility";
-
-const SHELF_TRANSITION_CLASS =
-  "[transition:translate_var(--motion-duration-drawer)_var(--motion-ease-sheet)] motion-reduce:transition-none!";
-
-const SHELF_CLOSED_TRANSITION_CLASS =
-  "data-[state=closed]:invisible data-[state=closed]:[transition:translate_var(--motion-duration-drawer)_var(--motion-ease-sheet),visibility_0s_linear_var(--motion-duration-drawer)]";
 
 function getShelfSettleTransition(settleMs: number): string {
   const translate = dragSettleTransition(["translate"], settleMs);
@@ -37,7 +25,6 @@ function getShelfSettleTransition(settleMs: number): string {
 interface CompactSecondaryPanelShelfProps {
   children: ReactNode;
   onClose: () => void;
-  onContentAnimationEnd?: (open: boolean) => void;
   open: boolean;
   srLabel: string;
 }
@@ -45,7 +32,6 @@ interface CompactSecondaryPanelShelfProps {
 export function CompactSecondaryPanelShelf({
   children,
   onClose,
-  onContentAnimationEnd,
   open,
   srLabel,
 }: CompactSecondaryPanelShelfProps) {
@@ -124,10 +110,7 @@ export function CompactSecondaryPanelShelf({
     suppressClick: false,
   });
 
-  const [portalTarget, setPortalTarget] = useState<HTMLElement | null>(null);
-  useEffect(() => {
-    setPortalTarget(document.body);
-  }, []);
+  const portalTarget = typeof document === "undefined" ? null : document.body;
 
   usePersistentOverlayFocus({
     open: open && portalTarget !== null,
@@ -146,22 +129,11 @@ export function CompactSecondaryPanelShelf({
     }
   }, [open]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     setCompactSecondaryPanelPresentation(state);
 
     return () => setCompactSecondaryPanelPresentation("closed");
   }, [state]);
-
-  useEffect(() => {
-    if (onContentAnimationEnd === undefined) return;
-
-    const timer = window.setTimeout(
-      () => onContentAnimationEnd(open),
-      prefersReducedMotion() ? 0 : MOTION_DURATION_MS.drawer,
-    );
-
-    return () => window.clearTimeout(timer);
-  }, [onContentAnimationEnd, open]);
 
   if (portalTarget === null) {
     return null;
@@ -187,8 +159,7 @@ export function CompactSecondaryPanelShelf({
       className={cn(
         "fixed inset-y-0 right-0 flex h-(--omnyo-shell-height) flex-col overflow-hidden bg-sidebar pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[var(--omnyo-effective-safe-bottom,var(--omnyo-safe-area-bottom,env(safe-area-inset-bottom)))] pl-[env(safe-area-inset-left)] outline-none",
         "w-full translate-x-full data-[state=full]:translate-x-0",
-        SHELF_TRANSITION_CLASS,
-        SHELF_CLOSED_TRANSITION_CLASS,
+        "data-[state=closed]:invisible",
       )}
       onPointerDown={beginPointerDrag}
       onTouchStart={beginTouchDrag}

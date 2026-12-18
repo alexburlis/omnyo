@@ -245,7 +245,7 @@ Move the middle-click close handler into the shared TabPill. Respect closeAction
 
 | File | Lines |
 | --- | --- |
-| [apps/app/src/components/ui/tab-pill.tsx](../../../apps/app/src/components/ui/tab-pill.tsx) | 80 |
+| [apps/app/src/components/ui/tab-pill.tsx](../../../apps/app/src/components/ui/tab-pill.tsx) | 79 |
 
 ### `app-tab-pill-imports` — 4 lines in 4 files
 
@@ -254,9 +254,9 @@ Imports the app-only TabPill. Point at @omnyo/shared-ui/tab-pill once it lands.
 | File | Lines |
 | --- | --- |
 | [apps/app/src/components/commands/PaletteModeChip.tsx](../../../apps/app/src/components/commands/PaletteModeChip.tsx) | 2 |
-| [apps/app/src/components/secondary-panel/MobilePanelTabPager.tsx](../../../apps/app/src/components/secondary-panel/MobilePanelTabPager.tsx) | 11 |
+| [apps/app/src/components/secondary-panel/MobilePanelTabPager.tsx](../../../apps/app/src/components/secondary-panel/MobilePanelTabPager.tsx) | 10 |
 | [apps/app/src/components/secondary-panel/SecondaryPanelTabStrip.tsx](../../../apps/app/src/components/secondary-panel/SecondaryPanelTabStrip.tsx) | 51 |
-| [apps/app/src/components/secondary-panel/ThreadSecondaryPanel.tsx](../../../apps/app/src/components/secondary-panel/ThreadSecondaryPanel.tsx) | 113 |
+| [apps/app/src/components/secondary-panel/ThreadSecondaryPanel.tsx](../../../apps/app/src/components/secondary-panel/ThreadSecondaryPanel.tsx) | 103 |
 
 ### `closeable-tab-parts` — 5 elements in 2 files
 
@@ -264,7 +264,7 @@ The raw parts of the two hand-drawn closeable tabs, each once: TabPill's aria-pr
 
 | File | Lines |
 | --- | --- |
-| [apps/app/src/components/ui/tab-pill.tsx](../../../apps/app/src/components/ui/tab-pill.tsx) | 100, 203 |
+| [apps/app/src/components/ui/tab-pill.tsx](../../../apps/app/src/components/ui/tab-pill.tsx) | 99, 202 |
 | [apps/app/src/views/thread-detail/PaneTabStrip.tsx](../../../apps/app/src/views/thread-detail/PaneTabStrip.tsx) | 487, 547, 575 |
 
 ### `tab-pill-outside-overrides` — 3 lines in 2 files
@@ -273,8 +273,8 @@ A caller restyling TabPill from outside. Delete once the shared tab draws it.
 
 | File | Lines |
 | --- | --- |
-| [apps/app/src/components/secondary-panel/MobilePanelTabPager.tsx](../../../apps/app/src/components/secondary-panel/MobilePanelTabPager.tsx) | 186, 220 |
-| [apps/app/src/components/secondary-panel/SecondaryPanelTabStrip.tsx](../../../apps/app/src/components/secondary-panel/SecondaryPanelTabStrip.tsx) | 821 |
+| [apps/app/src/components/secondary-panel/MobilePanelTabPager.tsx](../../../apps/app/src/components/secondary-panel/MobilePanelTabPager.tsx) | 174, 208 |
+| [apps/app/src/components/secondary-panel/SecondaryPanelTabStrip.tsx](../../../apps/app/src/components/secondary-panel/SecondaryPanelTabStrip.tsx) | 820 |
 
 ### Listed by hand
 

@@ -13,6 +13,7 @@ import { useState, type ComponentProps } from "react";
 import { MemoryRouter, useNavigate } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { COMPACT_VIEWPORT_QUERY } from "@omnyo/shared-ui/hooks/use-compact-viewport";
+import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 import { POINTER_COARSE_QUERY } from "@omnyo/shared-ui/hooks/use-pointer-coarse";
 import { makeThreadWorkSummary } from "@omnyo/test-helpers/domain-fixtures";
 import type { PluginMessageActionRegistration } from "@omnyo/plugin-sdk";
@@ -63,12 +64,14 @@ const toMarkup = (
   renderToStaticMarkup(
     <QueryClientProvider client={new QueryClient()}>
       <MemoryRouter>
-        <ThreadTimelineRows
-          timelineRows={timelineRows}
-          threadRuntimeDisplayStatus="idle"
-          workspaceRootPath={undefined}
-          {...props}
-        />
+        <TooltipProvider>
+          <ThreadTimelineRows
+            timelineRows={timelineRows}
+            threadRuntimeDisplayStatus="idle"
+            workspaceRootPath={undefined}
+            {...props}
+          />
+        </TooltipProvider>
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -1317,6 +1320,61 @@ describe("ThreadTimelineRows actions", () => {
       actionId: "panel",
       params: { a: 1 },
     });
+  });
+
+  it("starts the side-chat preview on click and ignores a dismissed reply", async () => {
+    let finish!: () => void;
+
+    const rpc = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+
+    registerActions("side-chat", [
+      {
+        id: "reply-in-side-chat",
+        title: "Reply in side chat",
+        run: async ({ openPanel }) => {
+          await rpc;
+          openPanel({ actionId: "side-chat", params: { threadId: "fork" } });
+        },
+      },
+    ]);
+
+    let active = true;
+
+    const runSideChat = vi.fn(
+      async (
+        _key: string,
+        run: (isCurrent: () => boolean) => void | Promise<void>,
+      ) => {
+        await run(() => active);
+      },
+    );
+
+    const onOpenPluginPanel = Object.assign(
+      vi.fn(() => true),
+      { runSideChat },
+    );
+
+    renderRows(
+      [
+        conversationRow({
+          role: "assistant",
+          text: "An answer.",
+          sourceSeqEnd: 8,
+          threadId: "thr_main",
+        }),
+      ],
+      { threadId: "thr_main", onOpenPluginPanel },
+    );
+
+    fireEvent.click(btn("Reply in side chat"));
+    expect(runSideChat).toHaveBeenCalledOnce();
+    expect(onOpenPluginPanel).not.toHaveBeenCalled();
+    active = false;
+    finish();
+    await runSideChat.mock.results[0]!.value;
+    expect(onOpenPluginPanel).not.toHaveBeenCalled();
   });
 
   it("omits plugin message actions when the surface has no thread identity", () => {

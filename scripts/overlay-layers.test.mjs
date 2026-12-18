@@ -168,8 +168,6 @@ test("global overlay layers require explicit review under DESIGN.md", async () =
       "SecondaryPanelTabStrip.dndTabs createPortal@document.body",
     "apps/app/src/components/storage/ArchiveStorageCleanupBannerHost.tsx":
       "ArchiveStorageCleanupBannerHost z=APP_OVERLAY_LAYER.sidebarTrigger",
-    "apps/app/src/components/thread-companion/morph.ts":
-      "playCompanionMorph z=String(APP_OVERLAY_LAYER.sidebarTrigger)",
     "apps/app/src/components/thread-companion/ThreadCompanions.tsx":
       "ThreadCompanionInstance createPortal@container",
     "apps/app/src/components/thread/timeline/TimelineSelectionMenu.tsx":
