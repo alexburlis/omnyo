@@ -63,7 +63,7 @@ import {
 } from "@/components/settings/app-update-check-store";
 import { UpstreamCredit } from "@/components/settings/UpstreamCredit";
 import { openAppUpdateResultDetails } from "@/components/app-update/app-update-details-store";
-import { parseDesktopUpdateBusyError } from "@/components/app-update/DesktopUpdatePromptHost";
+import { relaunchIntoDesktopUpdate } from "@/components/app-update/DesktopUpdatePromptHost";
 import {
   formatAppUpdateRevision,
   formatAppUpdateTarget,
@@ -2192,40 +2192,18 @@ export function UpdatesSettingsSection() {
   const relaunchDesktop =
     desktopApi === null || showFallbackOmnyoStatus
       ? null
-      : () => {
+      : (force = false) => {
           setDesktopRelaunchError(null);
-          void desktopApi.installUpdate().catch((error) => {
-            const busy = parseDesktopUpdateBusyError(error);
-
-            if (busy !== null) {
-              setConfirmingForceDesktopRelaunch({
-                runningThreads: busy.runningThreads,
-              });
-
-              return;
-            }
-
-            const message = checkErrorDescription(error);
-            setDesktopRelaunchError(message);
-            appToast.error("Desktop relaunch failed", {
-              description: message,
-            });
+          relaunchIntoDesktopUpdate(desktopApi, {
+            force,
+            onBusy: ({ runningThreads }) =>
+              setConfirmingForceDesktopRelaunch({ runningThreads }),
+            onError: setDesktopRelaunchError,
           });
         };
 
   const forceRelaunchDesktop =
-    desktopApi === null || showFallbackOmnyoStatus
-      ? null
-      : () => {
-          setDesktopRelaunchError(null);
-          void desktopApi.installUpdate({ force: true }).catch((error) => {
-            const message = checkErrorDescription(error);
-            setDesktopRelaunchError(message);
-            appToast.error("Desktop force relaunch failed", {
-              description: message,
-            });
-          });
-        };
+    relaunchDesktop === null ? null : () => relaunchDesktop(true);
 
   const retryDesktop =
     desktopApi === null || showFallbackOmnyoStatus

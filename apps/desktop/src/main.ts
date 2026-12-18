@@ -4431,6 +4431,21 @@ async function runDesktopApp(): Promise<void> {
       }),
     forceDevUpdateConfig:
       !app.isPackaged && process.env.OMNYO_DESKTOP_AUTO_UPDATE === "1",
+    inspectArtifact(candidate) {
+      const inspect =
+        desktopPlatform === "windows"
+          ? inspectDownloadedPrivateWindowsUpdate
+          : desktopPlatform === "linux"
+            ? inspectDownloadedPrivateLinuxUpdate
+            : inspectDownloadedPrivateUpdate;
+
+      return inspect({
+        ...candidate,
+        currentVersion: updaterCurrentVersion,
+        expectedAppId,
+        expectedProtocolVersion: HOST_DAEMON_PROTOCOL_VERSION,
+      });
+    },
     isInstalling: () => privateUpdateInstaller?.isInstalling() ?? false,
     logger: desktopLogger,
     platform: desktopPlatform,
@@ -4467,25 +4482,9 @@ async function runDesktopApp(): Promise<void> {
         if (desktopAutoUpdateService === null)
           throw new Error("Private update is unavailable");
 
-        installCandidate = desktopAutoUpdateService.getDownloadedCandidate();
+        installCandidate = await desktopAutoUpdateService.getInstallCandidate();
 
-        const inspect =
-          desktopPlatform === "windows"
-            ? inspectDownloadedPrivateWindowsUpdate
-            : desktopPlatform === "linux"
-              ? inspectDownloadedPrivateLinuxUpdate
-              : inspectDownloadedPrivateUpdate;
-
-        const artifact = await inspect({
-          ...installCandidate,
-          currentVersion: updaterCurrentVersion,
-          expectedAppId,
-          expectedProtocolVersion: HOST_DAEMON_PROTOCOL_VERSION,
-        });
-
-        assertInstallCandidate();
-
-        return artifact;
+        return installCandidate.artifact;
       },
       inspectInstalledArtifact,
       stageNativeUpdate: () =>

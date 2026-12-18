@@ -64,6 +64,7 @@ function makeAccountAttention(updateNowState: "offer" | "updating" | "none") {
     progressLabel: null,
     omnyoUpdateAvailable: true,
     desktopUpdateReady: false,
+    desktopVersion: null,
     staleProviders: [],
     attentionPlugins: [],
     hasConnectionLoss: false,

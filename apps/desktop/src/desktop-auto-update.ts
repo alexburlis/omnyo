@@ -1,4 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
+import { verifyExpectedFileDigest } from "./private-update-archive-common.js";
+import type { PrivateUpdateArtifact } from "./private-update-install.js";
 import { assertPublicBetaUpdatePolicy } from "./public-beta-update.js";
 import type {
   AppUpdater,
@@ -24,7 +26,7 @@ export interface DesktopAutoUpdateLogger {
 
 export type DesktopAutoUpdateDownloadedHandler = (
   event: UpdateDownloadedEvent,
-) => void;
+) => Promise<void>;
 
 export interface DesktopAutoUpdateErrorArgs {
   error: Error;
@@ -47,7 +49,17 @@ export interface DesktopAutoUpdaterAdapter {
   setLogger(logger: DesktopAutoUpdateLogger): void;
 }
 
+interface DownloadedUpdate {
+  file: string;
+  release: PrivateReleaseInfo;
+}
+
+interface PreparedUpdate extends DownloadedUpdate {
+  artifact: PrivateUpdateArtifact;
+}
+
 interface CreateDesktopAutoUpdateServiceArgs {
+  inspectArtifact(candidate: DownloadedUpdate): Promise<PrivateUpdateArtifact>;
   currentVersion: string;
   enabled: boolean;
   feedConfig?: DesktopAutoUpdateFeedConfig | null;
@@ -67,7 +79,8 @@ interface ShouldEnableDesktopAutoUpdateArgs {
 }
 
 export interface DesktopAutoUpdateService extends DesktopUpdateService {
-  getDownloadedCandidate(): { file: string; release: PrivateReleaseInfo };
+  getDownloadedCandidate(): PreparedUpdate;
+  getInstallCandidate(): Promise<PreparedUpdate>;
 }
 
 function createBaseInfo(
@@ -118,7 +131,9 @@ export function createElectronAutoUpdaterAdapter(
       });
     },
     onUpdateDownloaded(handler) {
-      updater.on("update-downloaded", handler);
+      updater.on("update-downloaded", (event) => {
+        void handler(event);
+      });
     },
     setAutoDownload(enabled) {
       updater.autoDownload = enabled;
@@ -239,22 +254,17 @@ export function createDesktopAutoUpdateService(
       args.platform === "linux");
 
   type AutoUpdateCandidateState =
-    | { kind: "idle"; generation: number }
+    | { kind: "idle" }
     | {
         kind: "selected";
-        generation: number;
         candidate: PrivateReleaseInfo;
-        fallback: { file: string; release: PrivateReleaseInfo } | null;
+        fallback: PreparedUpdate | null;
       }
-    | {
-        kind: "downloaded";
-        generation: number;
-        candidate: { file: string; release: PrivateReleaseInfo };
-      };
+    | { kind: "preparing" }
+    | { kind: "downloaded"; candidate: PreparedUpdate };
 
   let candidateState: AutoUpdateCandidateState = {
     kind: "idle",
-    generation: 0,
   };
 
   let checkSequence = 0;
@@ -282,16 +292,16 @@ export function createDesktopAutoUpdateService(
     initialInfo: createBaseInfo(args.currentVersion, args.platform),
     now,
     runCheck,
-    shouldSkipCheck: isInstalling,
+    shouldSkipCheck: () =>
+      isInstalling() || candidateState.kind === "preparing",
   });
 
-  function restoreDownloadedCandidate(
-    downloaded: { file: string; release: PrivateReleaseInfo },
+  function publishPreparedUpdate(
+    downloaded: PreparedUpdate,
     checkedAt?: string,
   ): void {
     candidateState = {
       kind: "downloaded",
-      generation: candidateState.generation + 1,
       candidate: downloaded,
     };
     const previous = scheduler.getInfo();
@@ -310,7 +320,6 @@ export function createDesktopAutoUpdateService(
     checkSequence += 1;
     candidateState = {
       kind: "idle",
-      generation: candidateState.generation + 1,
     };
     scheduler.updateInfo({
       ...scheduler.getInfo(),
@@ -331,7 +340,6 @@ export function createDesktopAutoUpdateService(
     if (previousDownloaded === null) {
       candidateState = {
         kind: "idle",
-        generation: candidateState.generation + 1,
       };
     }
 
@@ -344,7 +352,7 @@ export function createDesktopAutoUpdateService(
 
       if (result === null || feed === null) {
         if (previousDownloaded !== null) {
-          restoreDownloadedCandidate(previousDownloaded, checkedAt);
+          publishPreparedUpdate(previousDownloaded, checkedAt);
         }
 
         return;
@@ -361,7 +369,6 @@ export function createDesktopAutoUpdateService(
       if (!result.isUpdateAvailable || candidate === null) {
         candidateState = {
           kind: "idle",
-          generation: candidateState.generation + 1,
         };
         scheduler.updateInfo({
           ...scheduler.getInfo(),
@@ -392,14 +399,13 @@ export function createDesktopAutoUpdateService(
         previousDownloaded !== null &&
         isSameCandidateRelease(previousDownloaded.release, candidate)
       ) {
-        restoreDownloadedCandidate(previousDownloaded, checkedAt);
+        publishPreparedUpdate(previousDownloaded, checkedAt);
 
         return;
       }
 
       candidateState = {
         kind: "selected",
-        generation: candidateState.generation + 1,
         candidate,
         fallback: previousDownloaded,
       };
@@ -420,10 +426,15 @@ export function createDesktopAutoUpdateService(
     } catch (error) {
       if (checkId !== checkSequence) return;
 
-      if (previousDownloaded !== null) {
+      const state = currentCandidateState();
+
+      if (
+        previousDownloaded !== null &&
+        (stage === "check" || state.kind === "selected")
+      ) {
         if (!isInstalling()) {
           args.logger.warn(describeUpdateFailure(stage, error, true));
-          restoreDownloadedCandidate(previousDownloaded, checkedAt);
+          publishPreparedUpdate(previousDownloaded, checkedAt);
         }
 
         return;
@@ -449,14 +460,16 @@ export function createDesktopAutoUpdateService(
     args.updater.setFeedURL(feed);
     args.updater.setAutoDownload(false);
     args.updater.setForceDevUpdateConfig(args.forceDevUpdateConfig);
-    args.updater.onUpdateDownloaded((event) => {
+    args.updater.onUpdateDownloaded(async (event) => {
       const current = currentCandidateState();
 
       if (current.kind !== "selected" || feed === null || isInstalling())
         return;
 
+      const preparing = { kind: "preparing" } as const;
+
       try {
-        const candidate = parsePrivateReleaseInfo(
+        const release = parsePrivateReleaseInfo(
           event,
           feed.url,
           args.currentVersion,
@@ -465,34 +478,24 @@ export function createDesktopAutoUpdateService(
         );
 
         if (
-          candidate === null ||
-          !isSameCandidateRelease(current.candidate, candidate) ||
+          release === null ||
+          !isSameCandidateRelease(current.candidate, release) ||
           !event.downloadedFile
         )
           return;
 
-        candidateState = {
-          kind: "downloaded",
-          generation: current.generation,
-          candidate: { file: event.downloadedFile, release: candidate },
-        };
-        scheduler.updateInfo({
-          ...scheduler.getInfo(),
-          latestVersion: candidate.version,
-          downloadState: "downloaded",
-          pendingVersion: candidate.version,
-          updateAvailable: true,
-          updateDownloaded: true,
-        });
-        args.logger.info(`Desktop update ready (${candidate.version})`);
+        candidateState = preparing;
+        const download = { file: event.downloadedFile, release };
+        const artifact = await args.inspectArtifact(download);
+
+        if (currentCandidateState() !== preparing) return;
+
+        publishPreparedUpdate({ ...download, artifact });
+        args.logger.info(`Desktop update ready (${release.version})`);
       } catch (error) {
-        if (current.fallback !== null) {
-          args.logger.warn(describeUpdateFailure("validation", error, true));
-          restoreDownloadedCandidate(current.fallback);
+        const state = currentCandidateState();
 
-          return;
-        }
-
+        if (state !== current && state !== preparing) return;
         fail(describeUpdateFailure("validation", error, false));
       }
     });
@@ -512,7 +515,7 @@ export function createDesktopAutoUpdateService(
         args.logger.warn(
           `Desktop updater error while checking newer update${detail}; keeping previous verified download.`,
         );
-        restoreDownloadedCandidate(current.fallback);
+        publishPreparedUpdate(current.fallback);
 
         return;
       }
@@ -530,6 +533,27 @@ export function createDesktopAutoUpdateService(
     return current.candidate;
   }
 
+  async function getInstallCandidate() {
+    const prepared = getDownloadedCandidate();
+
+    try {
+      await verifyExpectedFileDigest(prepared.file, prepared.release.files[0]);
+    } catch (error) {
+      const state = currentCandidateState();
+
+      if (state.kind === "downloaded" && state.candidate === prepared)
+        fail(describeUpdateFailure("validation", error, false));
+      throw new Error(
+        "The downloaded update changed. Check for updates again.",
+      );
+    }
+
+    if (getDownloadedCandidate() !== prepared)
+      throw new Error("Desktop update changed before installation");
+
+    return prepared;
+  }
+
   return {
     ...scheduler,
     start() {
@@ -543,5 +567,6 @@ export function createDesktopAutoUpdateService(
       scheduler.start();
     },
     getDownloadedCandidate,
+    getInstallCandidate,
   };
 }

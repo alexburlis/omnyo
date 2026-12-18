@@ -109,6 +109,7 @@ export function AccountCard({
     progressLabel,
     omnyoUpdateAvailable,
     desktopUpdateReady,
+    desktopVersion,
     staleProviders,
     attentionPlugins,
     hasConnectionLoss,
@@ -121,7 +122,6 @@ export function AccountCard({
       !isReportBugSlot(item.slot),
   );
 
-  const desktopVersion = inventory.systemVersion?.currentVersion ?? null;
   const desktopApi = inventory.desktopApi ?? getOmnyoDesktopInfo();
 
   const hasAttentionRows =

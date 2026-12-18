@@ -137,6 +137,13 @@ async function main(): Promise<void> {
         url: config.feedUrl,
       },
       forceDevUpdateConfig: false,
+      inspectArtifact: (candidate) =>
+        inspectDownloadedPrivateUpdate({
+          ...candidate,
+          currentVersion: app.getVersion(),
+          expectedAppId: config.appId,
+          expectedProtocolVersion: 270,
+        }),
       logger: {
         error() {
           serviceFailure = true;
@@ -198,12 +205,7 @@ async function main(): Promise<void> {
         app.quit();
       } else {
         try {
-          const artifact = await inspectDownloadedPrivateUpdate({
-            ...service.getDownloadedCandidate(),
-            currentVersion: app.getVersion(),
-            expectedAppId: config.appId,
-            expectedProtocolVersion: 270,
-          });
+          const { artifact } = await service.getInstallCandidate();
 
           await report("artifact", { artifact, verifiedAsData: true });
           calls.push("hold");
