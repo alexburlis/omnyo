@@ -164,6 +164,50 @@ const REGENERABLE_IGNORED_FILES = new Set([
   ".DS_Store",
 ]);
 
+// Git status collapses each ignored root. Inspect its actual entries before removal.
+const OMNYO_GENERATED_OUTPUTS = new Map([
+  ["apps/server/src/generated/", ["omnyo-official-marketplace/marketplace.json"]],
+  [
+    "packages/plugin-build/src/generated/",
+    ["plugin-theme.generated.ts", "runtime-export-manifest.generated.ts"],
+  ],
+  [
+    "packages/templates/src/generated/",
+    ["plugin-starter-files.generated.ts", "templates.generated.ts"],
+  ],
+]);
+
+async function hasOnlyGeneratedOutputs(
+  directory: string,
+  files: readonly string[],
+): Promise<boolean> {
+  if (!(await lstat(directory)).isDirectory()) return false;
+
+  const entries = await readdir(directory, { withFileTypes: true });
+
+  if (entries.length === 0) return false;
+
+  for (const entry of entries) {
+    if (entry.isFile() && files.includes(entry.name)) continue;
+
+    if (!entry.isDirectory()) return false;
+
+    const prefix = entry.name + "/";
+
+    const children = files.flatMap((file) =>
+      file.startsWith(prefix) ? [file.slice(prefix.length)] : [],
+    );
+
+    if (
+      children.length === 0 ||
+      !(await hasOnlyGeneratedOutputs(join(directory, entry.name), children))
+    )
+      return false;
+  }
+
+  return true;
+}
+
 function isRegenerableIgnoredPath(relPath: string): boolean {
   const normalized = relPath.replace(/\/+$/u, "");
 
@@ -188,7 +232,9 @@ export class GitHost {
   ) {}
 
   private async gitRaw(cwd: string, ...args: string[]) {
-    const result = await execute("git", args, cwd, 60000, true, this.signal);
+    // Removing a populated checkout can take longer than the read-only Git probes.
+    const timeoutMs = args[0] === "worktree" && args[1] === "remove" ? 240_000 : 60_000;
+    const result = await execute("git", args, cwd, timeoutMs, true, this.signal);
 
     if (result.exitCode !== 0)
       throw new Error("Git validation failed: " + (args[0] ?? "operation"));
@@ -1035,10 +1081,20 @@ export class GitHost {
       for (const entry of status.split("\0")) {
         if (entry === "") continue;
 
-        if (!entry.startsWith("!! ") || !isRegenerableIgnoredPath(entry.slice(3)))
-          throw new Error(
-            "Worktree contains uncommitted, untracked or ignored content, or a submodule",
-          );
+        if (entry.startsWith("!! ")) {
+          const relPath = entry.slice(3);
+          const outputs = OMNYO_GENERATED_OUTPUTS.get(relPath);
+
+          if (
+            isRegenerableIgnoredPath(relPath) ||
+            (outputs && (await hasOnlyGeneratedOutputs(resolve(target, relPath), outputs)))
+          )
+            continue;
+        }
+
+        throw new Error(
+          "Worktree contains uncommitted, untracked or ignored content, or a submodule",
+        );
       }
 
       if (/(?:^|\n)160000 /u.test(await this.git(target, "ls-files", "--stage")))
