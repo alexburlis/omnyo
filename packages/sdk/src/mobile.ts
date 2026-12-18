@@ -40,11 +40,21 @@ const rpcEnvelopeSchema = z.object({
   result: jsonValueSchema,
 });
 
+function stripTrailingSlashes(value: string): string {
+  let end = value.length;
+
+  while (end > 0 && value[end - 1] === "/") {
+    end -= 1;
+  }
+
+  return end === value.length ? value : value.slice(0, end);
+}
+
 /** Narrow browser-compatible SDK entrypoint for `@omnyo/mobile` without full desktop/plugin-guide coupling. */
 export function createMobileBrowserSdk(
   args: CreateMobileBrowserSdkArgs = {},
 ): MobileBrowserSdk {
-  const baseUrl = (args.baseUrl ?? "").replace(/\/+$/u, "");
+  const baseUrl = stripTrailingSlashes(args.baseUrl ?? "");
   const fetchImpl = args.fetch ?? fetch;
 
   return {
