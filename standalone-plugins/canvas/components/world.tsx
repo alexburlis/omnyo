@@ -102,6 +102,7 @@ export interface WorldSurfaceProps {
   onNodeDrag?(position: DragPosition): void;
   onIslandDrag?(position: DragPosition): void;
   onSelect(id: string | null): void;
+  onNodeClick?(id: string): void;
   onSelectIsland?(id: string | null): void;
   onMove?(id: string, position: { x: number; y: number }): void;
   onIslandMove?(id: string, offset: { x: number; y: number }): void;
@@ -212,6 +213,7 @@ export function WorldSurface({
   onNodeDrag,
   onIslandDrag,
   onSelect,
+  onNodeClick,
   onSelectIsland,
   onMove,
   onIslandMove,
@@ -1542,6 +1544,16 @@ export function WorldSurface({
 
     if (event.type === "pointercancel" || current.position === null) {
       restoreDomDrag();
+
+      if (
+        current.kind === "node" &&
+        event.type === "pointerup" &&
+        !event.metaKey &&
+        !event.ctrlKey &&
+        !event.shiftKey &&
+        !event.altKey
+      )
+        onNodeClick?.(current.id);
     } else if (current.kind === "node") {
       dragDomRef.current = null;
       dragOverrideRectsRef.current = null;

@@ -116,6 +116,7 @@ export function BoardCanvas({
           selectedIsland={selectedIsland}
           onInteractingChange={onInteractingChange}
           onSelect={onSelect}
+          onNodeClick={actions.reference}
           onSelectIsland={onSelectIsland}
           onMove={onMove}
           onIslandMove={onIslandMove}
