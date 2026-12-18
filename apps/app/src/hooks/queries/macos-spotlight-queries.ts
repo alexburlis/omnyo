@@ -17,6 +17,7 @@ import type {
   HostMacosSpotlightRestoreResponse,
 } from "@omnyo/server-contract";
 import { getDesktopBrowserApi } from "@/lib/omnyo-desktop";
+import { useMacosSettingsRequest } from "@/hooks/useMacosSettingsRequest";
 import { sdk } from "@/lib/sdk";
 import type { QueryOptions } from "./query-helpers";
 import { hostMacosSpotlightQueryKey } from "./query-keys";
@@ -43,6 +44,7 @@ export type MacosSpotlightActionState =
   | {
       status: "requires_system_settings";
       result: HostMacosSpotlightApplyResponse;
+      openError?: string;
     }
   | { status: "restored"; result: HostMacosSpotlightRestoreResponse }
   | { status: "cancelled" }
@@ -103,6 +105,7 @@ export function useMacosSpotlightActions({
   const queryClient = useContext(QueryClientContext);
   const desktopBrowser = getDesktopBrowserApi();
   const api = hostsApi ?? sdk?.hosts;
+  const requestSettings = useMacosSettingsRequest(hostId);
 
   const [actionState, setActionState] = useState<MacosSpotlightActionState>({
     status: "idle",
@@ -231,18 +234,37 @@ export function useMacosSpotlightActions({
       }
 
       try {
-        await api.openMacosSpotlightSettings({ hostId });
+        const open = api.openMacosSpotlightSettings.bind(api);
+
+        const result = await requestSettings("spotlight", () => {
+          setActionState((current) =>
+            current.status === "requires_system_settings"
+              ? { status: current.status, result: current.result }
+              : current,
+          );
+
+          return open({ hostId });
+        });
+
+        if (result?.opened === false)
+          throw new Error("Could not open Spotlight Privacy.");
       } catch (error) {
-        setActionState({
-          status: "failed",
-          message:
-            error instanceof Error
-              ? error.message
-              : "Could not open Spotlight settings.",
+        const message =
+          error instanceof Error
+            ? error.message
+            : "Could not open Spotlight settings.";
+
+        setActionState((current) => {
+          if (current.status === "requires_system_settings")
+            return { ...current, openError: message };
+
+          if (current.status === "idle") return { status: "failed", message };
+
+          return current;
         });
       }
     },
-    [api, desktopBrowser, hostId],
+    [api, desktopBrowser, hostId, requestSettings],
   );
 
   const startSpotlightFoldersDrag = useCallback(

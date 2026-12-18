@@ -13,7 +13,7 @@ import {
 import { webcrypto } from "node:crypto";
 import { profileRpcContract } from "./profile-contract.js";
 import { useComposer } from "@omnyo/plugin-sdk/app";
-import { ChatBot, messageBot } from "../bot-chat.js";
+import { ChatBot, messageBot, ProposalBanner } from "../bot-chat.js";
 import { BotEditor } from "../bot-editor.js";
 import { BotsSidebar } from "../bots-sidebar.js";
 import { BotProfiles } from "../bot-profiles.js";
@@ -1034,6 +1034,80 @@ it("holds an older plugin without losing a draft or making a second write after 
   await waitFor(() => expect(current.navigateCalls.length).toBe(1));
   expect(save).toHaveBeenCalledOnce();
   expect((await h.list()).profiles).toHaveLength(1);
+});
+
+it("acknowledges proposal review once and respects dismissal during the read", async () => {
+  let decline!: (reason: Error) => void;
+
+  const load = vi.fn(
+    () =>
+      new Promise<never>((_, reject) => {
+        decline = reject;
+      }),
+  );
+
+  const banner = renderSlot(
+    { component: ProposalBanner },
+    {},
+    {
+      composer: { scope: { kind: "thread", threadId: "chat" }, text: "" },
+      rpc: { bot_profile_proposal: load },
+    },
+  );
+
+  await banner.emitRealtime("automations", {
+    kind: "bot-proposal",
+    threadId: "chat",
+  });
+  const review = await screen.findByRole("button", { name: "Review bot" });
+  fireEvent.click(review);
+  fireEvent.click(review);
+  expect(load).toHaveBeenCalledOnce();
+  expect(review.getAttribute("aria-busy")).toBe("true");
+  fireEvent.click(screen.getByText("Dismiss"));
+  await act(async () => decline(new Error("Unavailable")));
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.queryByText("Review bot")).toBeNull();
+});
+
+it("marks the selected draft busy and clears it after an unavailable handoff", async () => {
+  const h = await setup();
+  const data = await h.list();
+  let decline!: (reason: Error) => void;
+
+  const load = vi.fn(
+    () =>
+      new Promise<never>((_, reject) => {
+        decline = reject;
+      }),
+  );
+
+  renderSlot(
+    { component: BotProfiles },
+    { path: "" },
+    {
+      projectScope: { projectId: "web" },
+      rpc: {
+        bot_profiles_list: () => ({
+          ...data,
+          drafts: [{ name: "Reviewer", draftId: "draft", projectId: "web" }],
+        }),
+        bot_profile_open_draft: load,
+      },
+    },
+  );
+
+  const draft = await screen.findByRole("button", {
+    name: /Review draft · Reviewer/,
+  });
+
+  fireEvent.click(draft);
+  fireEvent.click(draft);
+  expect(load).toHaveBeenCalledOnce();
+  expect(draft.getAttribute("aria-busy")).toBe("true");
+  await act(async () => decline(new Error("Unavailable")));
+  expect(await screen.findByText(/Draft unavailable/)).toBeTruthy();
+  expect(draft.hasAttribute("disabled")).toBe(false);
 });
 
 it("reviews only the selected text, restores selection and returns to the original private chat", async () => {

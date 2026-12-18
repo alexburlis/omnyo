@@ -40,7 +40,6 @@ function useItems({
   const viewer = useCanvasViewer();
   const owner = viewer?.userId === LOCAL_OWNER;
   const rpc = useRpc<CanvasRpcContract>();
-  const remember = useProjectHistory();
   const pluginId = experimental_usePluginId();
   const navigate = experimental_useAppNavigate();
 
@@ -48,7 +47,11 @@ function useItems({
     experimental_lifecycles: ["active", "shelved"],
   });
 
-  const { entry, refresh, retryProject } = useProjectSidebarData(owner ? projects : []);
+  const { entry, acceptProject, refreshProject, retryProject } = useProjectSidebarData(
+    owner ? projects : [],
+  );
+
+  const remember = useProjectHistory(acceptProject);
 
   if (!owner) return [];
 
@@ -87,7 +90,7 @@ function useItems({
         if (!("projectId" in result) || result.revision !== current.revision)
           await remember(result);
       } finally {
-        refresh();
+        refreshProject(projectId);
       }
     };
 

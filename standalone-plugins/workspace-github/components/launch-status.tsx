@@ -17,11 +17,12 @@ export function LaunchStatus({
   const rpc = useRpc<typeof githubRpcContract>();
   const navigate = experimental_useAppNavigate();
   const [status, setStatus] = useState<Status | "unavailable">(null);
-  const opening = useRef(false);
-  const mounted = useRef(false);
+  const [opening, setOpening] = useState(false);
+  const request = useRef<symbol | null>(null);
   useEffect(() => {
     let active = true;
-    mounted.current = true;
+    setOpening(false);
+    setStatus(null);
     rpc.call("githubLaunchStatus", { repo, number, head }).then(
       (value) => {
         if (active) setStatus(value);
@@ -33,7 +34,7 @@ export function LaunchStatus({
 
     return () => {
       active = false;
-      mounted.current = false;
+      request.current = null;
     };
   }, [rpc, repo, number, head]);
 
@@ -75,26 +76,33 @@ export function LaunchStatus({
         variant="outline"
         className="h-auto min-h-7 max-w-full whitespace-normal text-xs max-sm:min-h-11 pointer-coarse:min-h-11"
         aria-label={`Follow current run for ${repo} #${number}`}
+        aria-busy={opening}
+        disabled={opening}
         onClick={async () => {
-          if (opening.current) return;
-          opening.current = true;
+          if (request.current !== null) return;
+          const check = Symbol();
+          request.current = check;
+          setOpening(true);
 
           try {
             const current = await rpc.call("githubLaunchStatus", { repo, number, head });
 
-            if (!mounted.current) return;
+            if (request.current !== check) return;
             setStatus(current);
 
             if (current?.kind === "follow" && current.threadId === status.threadId)
               navigate.toThread(current.threadId);
           } catch {
-            setStatus("unavailable");
+            if (request.current === check) setStatus("unavailable");
           } finally {
-            opening.current = false;
+            if (request.current === check) {
+              request.current = null;
+              setOpening(false);
+            }
           }
         }}
       >
-        Follow current run
+        {opening ? "Checking run…" : "Follow current run"}
       </Button>
     </section>
   );

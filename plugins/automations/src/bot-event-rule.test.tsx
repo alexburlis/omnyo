@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -17,6 +18,30 @@ import {
 } from "./bot-event-contract.js";
 
 afterEach(cleanup);
+
+it("shows one pending lookup and lets the user retry a failed search for waits", async () => {
+  let reject!: (reason: Error) => void;
+
+  const waits = vi.fn(
+    () =>
+      new Promise<never>((_, fail) => {
+        reject = fail;
+      }),
+  );
+
+  render(
+    <RuleReview target={scope} call={async () => preview()} waits={waits} />,
+  );
+  fireEvent.click(await screen.findByText(/Advanced · Conditions/));
+  const search = screen.getByRole("button", { name: "Find a machine wait" });
+  fireEvent.click(search);
+  fireEvent.click(search);
+  expect(waits).toHaveBeenCalledOnce();
+  expect(search.getAttribute("aria-busy")).toBe("true");
+  await act(async () => reject(new Error("Unavailable")));
+  expect(screen.getByText(/State Machines unavailable/)).toBeTruthy();
+  expect(search.hasAttribute("disabled")).toBe(false);
+});
 
 it("opens only the active investigation's private intake scope without enabling another rule", async () => {
   const view = {

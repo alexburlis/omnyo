@@ -6,6 +6,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { atom, useAtomValue, useStore } from "jotai";
 import {
   QueryClientContext,
   queryOptions,
@@ -25,9 +26,11 @@ import type {
   HostMacosLaunchAgentRepairResponse,
   HostMacosOpenPrivacySettingsResponse,
   HostMacosPermissionsResponse,
+  MacosPermissionCaughtIssue,
   MacosPermissionKind,
 } from "@omnyo/server-contract";
 import { getDesktopBrowserApi } from "@/lib/omnyo-desktop";
+import { useMacosSettingsRequest } from "@/hooks/useMacosSettingsRequest";
 import { sdk } from "@/lib/sdk";
 import type { QueryOptions } from "./query-helpers";
 import { hostMacosPermissionsQueryKey } from "./query-keys";
@@ -96,6 +99,31 @@ export function macosPermissionDisplayLabel(
   permission: MacosPermissionKind,
 ): string {
   return PERMISSION_DISPLAY_LABELS[permission];
+}
+
+/** The banner, Settings and machine indicator share a dismissal per occurrence. */
+const dismissedIssuesAtom = atom<ReadonlyMap<string, string>>(new Map());
+
+function issueKey(hostId: string | null, permission: MacosPermissionKind) {
+  return JSON.stringify([hostId, permission]);
+}
+
+function issueVersion(issue: MacosPermissionCaughtIssue) {
+  return JSON.stringify([
+    issue.threadId,
+    issue.detectedAt,
+    issue.occurrenceCount,
+  ]);
+}
+
+export function useMacosIssueDismissed() {
+  const dismissed = useAtomValue(dismissedIssuesAtom);
+
+  return useCallback(
+    (hostId: string | null, issue: MacosPermissionCaughtIssue) =>
+      dismissed.get(issueKey(hostId, issue.permission)) === issueVersion(issue),
+    [dismissed],
+  );
 }
 
 function hasMacosPermissionsApi(): boolean {
@@ -286,11 +314,17 @@ export function useMacosPermissionsActions({
     settingsTarget === "localSetup" ? getDesktopBrowserApi() : null;
 
   const api = hostsApi ?? sdk?.hosts;
+  const requestSettings = useMacosSettingsRequest(hostId);
 
   const [repairPhase, setRepairPhase] =
     useState<MacosLaunchAgentRepairPhase>("idle");
 
-  const [dismissing, setDismissing] = useState(false);
+  const store = useStore();
+  const dismissed = useMacosIssueDismissed();
+
+  const isIssueDismissed = (issue: MacosPermissionCaughtIssue) =>
+    dismissed(hostId, issue);
+
   const [actionError, setActionError] = useState<string | null>(null);
   const pollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
@@ -321,7 +355,7 @@ export function useMacosPermissionsActions({
       stopPolling();
       stopSettingsPolling();
     };
-  }, [stopPolling, stopSettingsPolling]);
+  }, [hostId, stopPolling, stopSettingsPolling]);
 
   useEffect(() => {
     if (serviceCurrent) {
@@ -439,17 +473,22 @@ export function useMacosPermissionsActions({
         hostId !== null &&
         typeof api?.openMacosPrivacySettings === "function"
       ) {
-        startSettingsRecoveryPoll(permission);
-        void api
-          .openMacosPrivacySettings({ hostId, permission })
-          .then(({ opened }) => {
-            if (!opened) {
+        const open = api.openMacosPrivacySettings.bind(api);
+        void requestSettings(permission, () => {
+          startSettingsRecoveryPoll(permission);
+
+          return open({ hostId, permission });
+        })
+          .then((result) => {
+            if (result?.opened !== false) return;
+
+            if (settingsPollPermissionRef.current === permission)
               stopSettingsPolling();
-              setActionError("Could not open System Settings on this Mac.");
-            }
+            setActionError("Could not open System Settings on this Mac.");
           })
           .catch((error) => {
-            stopSettingsPolling();
+            if (settingsPollPermissionRef.current === permission)
+              stopSettingsPolling();
             setActionError(
               error instanceof Error
                 ? error.message
@@ -463,6 +502,7 @@ export function useMacosPermissionsActions({
       canOpenSettingsForPermission,
       desktopBrowser,
       hostId,
+      requestSettings,
       startSettingsRecoveryPoll,
       stopSettingsPolling,
     ],
@@ -473,10 +513,13 @@ export function useMacosPermissionsActions({
     setActionError(null);
 
     try {
-      const result = await api.openMacosPrivacySettings({
-        hostId,
-        permission: "workerSetup",
-      });
+      const open = api.openMacosPrivacySettings.bind(api);
+
+      const result = await requestSettings("workerSetup", () =>
+        open({ hostId, permission: "workerSetup" }),
+      );
+
+      if (!result) return;
 
       if (!result.opened)
         throw new Error(
@@ -490,7 +533,7 @@ export function useMacosPermissionsActions({
           : "Couldn’t open setup on this Mac.",
       );
     }
-  }, [api, hostId, refreshHostPermissions]);
+  }, [api, hostId, refreshHostPermissions, requestSettings]);
 
   const canRepairLaunchAgent =
     attribution?.canRepairInApp === true &&
@@ -586,7 +629,7 @@ export function useMacosPermissionsActions({
   }, [desktopBrowser]);
 
   const dismissCaughtIssue = useCallback(
-    async (permission?: MacosPermissionKind): Promise<void> => {
+    async (issue: MacosPermissionCaughtIssue): Promise<void> => {
       if (
         hostId === null ||
         typeof api?.dismissMacosPermissionIssue !== "function"
@@ -594,26 +637,33 @@ export function useMacosPermissionsActions({
         return;
       }
 
+      const { permission } = issue;
+      const key = issueKey(hostId, permission);
+      const version = issueVersion(issue);
+      const current = store.get(dismissedIssuesAtom);
+
+      if (current.get(key) === version) return;
       setActionError(null);
-      setDismissing(true);
+      store.set(dismissedIssuesAtom, new Map(current).set(key, version));
 
       try {
-        await api.dismissMacosPermissionIssue({
-          hostId,
-          ...(permission === undefined ? {} : { permission }),
-        });
+        await api.dismissMacosPermissionIssue({ hostId, permission });
         refreshHostPermissions();
       } catch (error) {
+        const latest = store.get(dismissedIssuesAtom);
+
+        if (latest.get(key) !== version) return;
+        const next = new Map(latest);
+        next.delete(key);
+        store.set(dismissedIssuesAtom, next);
         setActionError(
           error instanceof Error
             ? error.message
             : "Could not dismiss permission alert.",
         );
-      } finally {
-        setDismissing(false);
       }
     },
-    [api, hostId, refreshHostPermissions],
+    [api, hostId, refreshHostPermissions, store],
   );
 
   return {
@@ -629,7 +679,7 @@ export function useMacosPermissionsActions({
     canRevealMacosAppBundle,
     dismissCaughtIssue,
     dismissMacosPermissionHelper,
-    dismissing,
+    isIssueDismissed,
     openPrivacySettings,
     repairLaunchAgent,
     repairPhase: effectiveRepairPhase,

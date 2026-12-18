@@ -188,6 +188,7 @@ describe("InlineEditState (SM-110)", () => {
     state = transitionInlineEdit(state, { type: "CHANGE", value: "First" });
     state = transitionInlineEdit(state, { type: "SUBMIT", emptyError: "Required" });
     assert.equal(state.kind, "saving");
+    assert.equal(state.value, "First");
     const firstAttempt = state.attempt;
 
     state = transitionInlineEdit(state, { type: "START", original: "Old" });

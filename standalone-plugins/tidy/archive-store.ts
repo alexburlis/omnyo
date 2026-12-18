@@ -22,12 +22,6 @@ function formatFailures(failures: readonly ArchiveFailure[]): string {
     .join("; ")}`;
 }
 
-export function archiveFailureText(failures: readonly ArchiveFailure[]): string | null {
-  if (failures.length === 0) return null;
-
-  return formatFailures(failures);
-}
-
 export function createArchiveStore() {
   const threads = new Map<string, ThreadArchiveState>();
   let ready: ReadonlySet<string> | null = null;
@@ -110,6 +104,35 @@ export function createArchiveStore() {
     }
   };
 
+  const apply = async (
+    threadIds: readonly string[],
+    run: () => Promise<{ failures: readonly ArchiveFailure[] }>,
+    action: "archive" | "dismiss",
+  ): Promise<void> => {
+    const siblingInFlight = hasPending();
+
+    for (const threadId of threadIds) markPending(threadId);
+
+    if (!siblingInFlight && failureState.kind === "failed") failureState = { kind: "none" };
+    publish();
+
+    try {
+      const { failures } = await run();
+      settle(threadIds, failures);
+
+      if (failures.length > 0) failureState = { kind: "failed", message: formatFailures(failures) };
+      publish();
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : String(cause);
+      settle(
+        threadIds,
+        threadIds.map((threadId) => ({ threadId, message })),
+      );
+      failureState = { kind: "failed", message: `Could not ${action}: ${message}` };
+      publish();
+    }
+  };
+
   return {
     getSnapshot: () => snapshot,
     subscribe(listener: () => void) {
@@ -119,33 +142,24 @@ export function createArchiveStore() {
         listeners.delete(listener);
       };
     },
-    async archive(
+    archive(
       threadIds: readonly string[],
       run: () => Promise<{ failures: readonly ArchiveFailure[] }>,
-    ): Promise<void> {
-      const siblingInFlight = hasPending();
+    ) {
+      return apply(threadIds, run, "archive");
+    },
+    dismiss(threadId: string, run: () => Promise<{ threadId: string; dismissed: boolean }>) {
+      if (threads.has(threadId)) return Promise.resolve();
 
-      for (const threadId of threadIds) markPending(threadId);
+      return apply(
+        [threadId],
+        async () => {
+          await run();
 
-      if (!siblingInFlight && failureState.kind === "failed") failureState = { kind: "none" };
-      publish();
-
-      try {
-        const { failures } = await run();
-        settle(threadIds, failures);
-
-        if (failures.length > 0)
-          failureState = { kind: "failed", message: formatFailures(failures) };
-        publish();
-      } catch (cause) {
-        const message = cause instanceof Error ? cause.message : String(cause);
-        settle(
-          threadIds,
-          threadIds.map((threadId) => ({ threadId, message })),
-        );
-        failureState = { kind: "failed", message: `Could not archive: ${message}` };
-        publish();
-      }
+          return { failures: [] };
+        },
+        "dismiss",
+      );
     },
     release(readyIds: readonly string[]) {
       ready = new Set(readyIds);

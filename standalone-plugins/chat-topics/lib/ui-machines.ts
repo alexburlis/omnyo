@@ -5,7 +5,7 @@ function assertNever(value: never): never {
 export type InlineEditState =
   | { kind: "idle"; attempt: number }
   | { kind: "editing"; attempt: number; original: string; value: string; error: string | null }
-  | { kind: "saving"; attempt: number }
+  | { kind: "saving"; attempt: number; value: string }
   | { kind: "failed"; attempt: number; error: string | null };
 
 export type InlineEditEvent =
@@ -47,7 +47,7 @@ export function transitionInlineEdit(
 
       if (trimmed === state.original.trim()) return { kind: "idle", attempt: state.attempt };
 
-      return { kind: "saving", attempt: state.attempt + 1 };
+      return { kind: "saving", attempt: state.attempt + 1, value: trimmed };
     }
 
     case "COMMIT_OK":

@@ -1124,12 +1124,14 @@ function WorkspaceLibrary({
     if (composerOpen) {
       setNotice({ message: "Use the native composer to add more to this draft." });
 
-      return;
+      return false;
     }
 
     setPreferences((current) => ({ ...current, draft: [...current.draft, part] }));
     setChooseSourceFor(null);
     setNotice({ message: "Added to chat draft." });
+
+    return true;
   }
 
   async function apply(input: LibraryOperation) {
