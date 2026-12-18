@@ -2054,8 +2054,6 @@ export function UpdatesSettingsSection() {
     queuedJobKeys,
     runningJobKey,
     runningPhase,
-    pendingForceConfirmation,
-    dismissForceConfirmation,
     startInstall,
   } = useProviderCliInstallRunner();
 
@@ -2327,13 +2325,6 @@ export function UpdatesSettingsSection() {
     />
   );
 
-  const pendingForceHost =
-    pendingForceConfirmation === null
-      ? undefined
-      : inventory.machines.find(
-          (candidate) => candidate.host.id === pendingForceConfirmation.hostId,
-        );
-
   return (
     <div className="space-y-6">
       <OmnyoUpdatesCard headerAction={checkForUpdatesButton}>
@@ -2372,9 +2363,18 @@ export function UpdatesSettingsSection() {
         runningPhase={runningPhase}
         queuedJobKeys={queuedJobKeys}
         failuresByJobKey={failuresByJobKey}
-        onStartInstall={(hostId, issue) =>
-          startInstall({ hostId, issue, confirmInterruptingThreads: false })
-        }
+        onStartInstall={(hostId, issue) => {
+          const machine = inventory.machines.find(
+            (candidate) => candidate.host.id === hostId,
+          );
+
+          startInstall({
+            hostId,
+            ...(machine === undefined ? {} : { hostName: machine.host.name }),
+            issue,
+            confirmInterruptingThreads: false,
+          });
+        }}
         onRetryDaemonUpdate={retryDaemonUpdate}
         onRetryAllDaemonUpdates={retryAllStalledDaemonUpdates}
         onRecheckClis={(hostId) => {
@@ -2437,46 +2437,6 @@ export function UpdatesSettingsSection() {
           onConfirm={() => {
             setConfirmingForceDesktopRelaunch(null);
             forceRelaunchDesktop?.();
-          }}
-        />
-      </ConfirmDeleteDialog>
-      <ConfirmDeleteDialog
-        open={pendingForceConfirmation !== null}
-        onOpenChange={(open) => {
-          if (!open) dismissForceConfirmation?.();
-        }}
-      >
-        <ConfirmDeleteDialogContent
-          title={
-            pendingForceConfirmation === null
-              ? "Force CLI update?"
-              : `Pause chats to update ${pendingForceConfirmation.issue.status.displayName}?`
-          }
-          description={
-            pendingForceConfirmation === null
-              ? ""
-              : `${String(pendingForceConfirmation.runningThreadCount)} chat${
-                  pendingForceConfirmation.runningThreadCount === 1
-                    ? " is"
-                    : "s are"
-                } running on ${
-                  pendingForceHost?.host.name ?? "this machine"
-                }. Force updating pauses them, updates ${
-                  pendingForceConfirmation.issue.status.displayName
-                }, and resumes them afterward.`
-          }
-          confirmLabel="Force update"
-          pending={false}
-          onCancel={() => dismissForceConfirmation?.()}
-          onConfirm={() => {
-            if (pendingForceConfirmation === null) return;
-            const confirmation = pendingForceConfirmation;
-            dismissForceConfirmation?.();
-            startInstall({
-              hostId: confirmation.hostId,
-              issue: confirmation.issue,
-              confirmInterruptingThreads: true,
-            });
           }}
         />
       </ConfirmDeleteDialog>
