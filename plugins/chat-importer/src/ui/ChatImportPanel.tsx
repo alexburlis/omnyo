@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { experimental_useAppNavigate, useRpc } from "@omnyo/plugin-sdk/app";
+import { LiveSwitch } from "./ExternalChats.js";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { EmptyStateBlock } from "@/components/ui/empty-state";
@@ -500,6 +501,10 @@ export function ChatImportPanel() {
           </Select>
         ) : null}
       </div>
+
+      <LiveSwitch
+        hostId={hostId ?? state.data?.hostId ?? machines?.primaryHostId ?? null}
+      />
 
       {state.status === "loading" ? <LoadingRows /> : null}
 
