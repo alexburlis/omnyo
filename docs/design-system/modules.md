@@ -96,6 +96,7 @@ the module.
 | `sidebar-row-classes` | Class tokens | Yes | `r/sidebar-row-classes.json` | 6 · 0 · 0, +1 | Itself, for sidebar rows; [List row](components/list-row.md) elsewhere |
 | `sidebar-visibility-customize` | App panel | Yes | `r/sidebar-visibility-customize.json` | 2 · 0 · 0 | Itself, in the sidebar |
 | `sortable-motion` | Internal behaviour | Yes | `r/sortable-motion.json` | 3 · 0 · 0, +1 | Itself |
+| `spinner.css` | Class tokens | Yes | Host styles | Added after scan | Shared [spinner styles](migration/spinners.md) |
 | `table` | Unused shadcn stock | Not exported | `r/table.json` | 0 | [Resource list](components/resource-list.md) |
 | `thread-list-empty-state` | App panel | Yes | `r/thread-list-empty-state.json` | 1 · 0 · 0 | [Empty state](components/empty-state.md) |
 | `toggle` | Unused shadcn stock | Not exported | `r/toggle.json` | 0, +1 | [Button](components/button.md) with `aria-pressed` |
@@ -219,6 +220,13 @@ the API docs; it is not counted as a use.
 
 Class strings shared by components and screens. Values are given where they
 are short; the foundation pages have the full tables.
+
+### `spinner.css`
+
+The app imports [Swell Offset](../../packages/shared-ui/src/components/ui/spinner.css)
+from `@omnyo/shared-ui/spinner.css`. Animated `Spinner` and `Loading` icons
+use it automatically. Chat Topics also bundles the stylesheet for its
+counted rings. Keep the count outside the rotating element.
 
 ### `activity-row-styles`
 

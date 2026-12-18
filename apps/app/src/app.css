@@ -2130,7 +2130,7 @@ html[data-window-vibrancy]
 
 /* The closed drawer stays painted under the page, so its spinners rest. */
 [data-sidebar="panel"][data-vaul-drawer-direction][data-state="closed"]
-  :is(.animate-spin, .animate-pulse) {
+  :is(.omnyo-spinner, .animate-spin, .animate-pulse) {
   animation-play-state: paused;
 }
 

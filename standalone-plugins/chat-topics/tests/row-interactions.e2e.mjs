@@ -3241,6 +3241,8 @@ try {
       }),
     );
     await expandRunning();
+    // This fixture checks the list's age and hover rail. The stack hides the age.
+    await page.locator('[data-need-view="stack"]').click();
 
     const finishedToggle = page.locator(
       '[data-feed-section="finished"] .ctf-shelf-toggle[aria-expanded="false"]',
