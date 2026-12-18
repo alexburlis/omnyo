@@ -25,8 +25,10 @@ Escape discards the edit. The normal Rename menu action remains available.
 Sub-chats appear only under their parent, including when they need an answer.
 Opening a chat reveals its sub-chats in Projects and Inbox. Switching to another
 family collapses the branch you left; moving between a parent and its sub-chats
-keeps their shared ancestors open. A running parent shows the total number of
-nested chats and live subagents inside its left spinner, including on Shelf.
+keeps their shared ancestors open. Working chats appear at 60% opacity. Their
+project icon has a silver spinner around its edge. Rows without a project
+icon keep the spinner at the far right, where it counts nested chats and live
+subagents, including on Shelf.
 
 A chat started with "Continue from" groups with the chat it continues. The newest
 chat in the chain keeps the row and marks how many earlier chats it continues;
@@ -221,9 +223,9 @@ sits in Working until the work stops, then its card shows every earlier result.
 Questions, failures and decisions still appear as cards while work runs. The
 footer capsule expands Working in place; Esc collapses it.
 
-- **Rows.** Each chat takes one line: its project icon, the title, and at the
-  trailing edge either a state mark (red ring with a cross for failed, hollow
-  ring for blocked, dashed ring for waiting, spinner for working) or its age.
+- **Rows.** A working chat shows a moving silver border around its project
+  icon and briefly shows a mint check when it finishes. Other rows show a state
+  mark or age at the trailing edge.
   Under Waiting, the heading says it, so a row there keeps its own timing instead. A long title fades out at its trailing edge instead of ending in an
   ellipsis. A chat with one open single-choice or text question offers Answer:
   choose it, or move to the row with J / K, and the question, its choices and a
