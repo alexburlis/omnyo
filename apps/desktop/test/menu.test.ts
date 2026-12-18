@@ -200,6 +200,8 @@ describe("application menu", () => {
           dispatchCommand,
           menuState: {
             commands: { "interfaceDetail.toggle": { title, enabled: true } },
+            undo: { target: "text", title: "Undo", enabled: false },
+            redo: { target: "text", title: "Redo", enabled: false },
           },
         }),
       );
