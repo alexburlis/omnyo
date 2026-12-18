@@ -450,7 +450,7 @@ Plugin CSS for a pill, chip, badge or tag and its tone modifiers. Buttons, code 
 | [plugins/storage-retention/src/worktrees/style.css](../../../plugins/storage-retention/src/worktrees/style.css) | 340 |
 | [standalone-plugins/canvas/project.css](../../../standalone-plugins/canvas/project.css) | 355, 375 |
 | [standalone-plugins/chat-groups/app.css](../../../standalone-plugins/chat-groups/app.css) | 340, 361 |
-| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 2027, 2042, 2357, 2367, 2371, 2375, 2379 |
+| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 2024, 2039, 2354, 2364, 2368, 2372, 2376 |
 | [standalone-plugins/inline-ui/app.css](../../../standalone-plugins/inline-ui/app.css) | 183, 188, 193, 198, 203, 228 |
 | [standalone-plugins/skill-discovery/app.css](../../../standalone-plugins/skill-discovery/app.css) | 799 |
 | [standalone-plugins/state-machines/src/styles/base.css](../../../standalone-plugins/state-machines/src/styles/base.css) | 195, 217, 227, 236, 244, 253, 263, 270, 284, 289, 294, 299 |

@@ -364,7 +364,7 @@ Keep click-away and drawer swipe handling separate from the child dialog and its
 
 | File | Lines |
 | --- | --- |
-| [apps/app/src/components/ui/sidebar.tsx](../../../apps/app/src/components/ui/sidebar.tsx) | 2221 |
+| [apps/app/src/components/ui/sidebar.tsx](../../../apps/app/src/components/ui/sidebar.tsx) | 2516 |
 | [packages/shared-ui/src/components/ui/image-lightbox.tsx](../../../packages/shared-ui/src/components/ui/image-lightbox.tsx) | 219 |
 
 ### `scene-skip` — 2 elements in 2 files
@@ -423,7 +423,7 @@ The wrapper distinguishes selection, rename, shelf drag and opening a split from
 | [standalone-plugins/chat-topics/app.tsx](../../../standalone-plugins/chat-topics/app.tsx) | 416 |
 | [standalone-plugins/chat-topics/components/chat-actions.tsx](../../../standalone-plugins/chat-topics/components/chat-actions.tsx) | 127 |
 | [standalone-plugins/chat-topics/components/chat-selection.tsx](../../../standalone-plugins/chat-topics/components/chat-selection.tsx) | 211 |
-| [standalone-plugins/chat-topics/components/feed.tsx](../../../standalone-plugins/chat-topics/components/feed.tsx) | 1181, 1430, 1450 |
+| [standalone-plugins/chat-topics/components/feed.tsx](../../../standalone-plugins/chat-topics/components/feed.tsx) | 1180, 1429, 1449 |
 
 ### `chart-focus` — 1 elements in 1 files
 

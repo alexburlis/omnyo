@@ -388,7 +388,7 @@ A 6 to 8 px dot pinned to the corner of a glyph, button or avatar. `NavBadgeMark
 | [apps/app/src/components/settings/UpdatesSettingsSection.tsx](../../../apps/app/src/components/settings/UpdatesSettingsSection.tsx) | 1249 |
 | [apps/app/src/components/sidebar/RailAccountButton.tsx](../../../apps/app/src/components/sidebar/RailAccountButton.tsx) | 117 |
 | [apps/app/src/components/sidebar/SidebarUpdatesBadge.tsx](../../../apps/app/src/components/sidebar/SidebarUpdatesBadge.tsx) | 66, 212 |
-| [apps/app/src/views/thread-detail/ThreadDetailView.tsx](../../../apps/app/src/views/thread-detail/ThreadDetailView.tsx) | 3259 |
+| [apps/app/src/views/thread-detail/ThreadDetailView.tsx](../../../apps/app/src/views/thread-detail/ThreadDetailView.tsx) | 3267 |
 | [plugins/account-usage/components/usage-rail.tsx](../../../plugins/account-usage/components/usage-rail.tsx) | 299, 305 |
 | [plugins/provider-usage/app.tsx](../../../plugins/provider-usage/app.tsx) | 911 |
 | [standalone-plugins/canvas/components/header.tsx](../../../standalone-plugins/canvas/components/header.tsx) | 88 |
@@ -454,7 +454,7 @@ Leave: plain text counts in plugin CSS (Chat Topics `.ct-count`, `.ctf-heading-c
 | --- | --- |
 | [plugins/storage-retention/src/worktrees/style.css](../../../plugins/storage-retention/src/worktrees/style.css) | 902 |
 | [standalone-plugins/chat-groups/app.css](../../../standalone-plugins/chat-groups/app.css) | 142, 199, 259 |
-| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 521, 1208, 1764 |
+| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 519, 1203, 1761 |
 | [standalone-plugins/skill-discovery/app.css](../../../standalone-plugins/skill-discovery/app.css) | 1002 |
 | [standalone-plugins/state-machines/src/styles/chrome.css](../../../standalone-plugins/state-machines/src/styles/chrome.css) | 444 |
 

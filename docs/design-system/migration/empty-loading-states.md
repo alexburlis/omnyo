@@ -582,7 +582,7 @@ A `<p>` or `<div>` on one line whose text is an empty-state phrase. `No skills a
 | [standalone-plugins/canvas/components/project-return.tsx](../../../standalone-plugins/canvas/components/project-return.tsx) | 139 |
 | [standalone-plugins/canvas/components/project.tsx](../../../standalone-plugins/canvas/components/project.tsx) | 3509 |
 | [standalone-plugins/chat-groups/app.tsx](../../../standalone-plugins/chat-groups/app.tsx) | 877 |
-| [standalone-plugins/chat-topics/app.tsx](../../../standalone-plugins/chat-topics/app.tsx) | 1329, 1340 |
+| [standalone-plugins/chat-topics/app.tsx](../../../standalone-plugins/chat-topics/app.tsx) | 1333, 1344 |
 | [standalone-plugins/chat-topics/components/feed.tsx](../../../standalone-plugins/chat-topics/components/feed.tsx) | 3354 |
 | [standalone-plugins/chime/app.tsx](../../../standalone-plugins/chime/app.tsx) | 483 |
 | [standalone-plugins/glance/components/card.tsx](../../../standalone-plugins/glance/components/card.tsx) | 179 |
@@ -714,7 +714,7 @@ Loading text as the last branch of a ternary inside a status line (`: "Loading c
 | [plugins/concurrency-limit/app.tsx](../../../plugins/concurrency-limit/app.tsx) | 316 |
 | [standalone-plugins/branch-tree/app.tsx](../../../standalone-plugins/branch-tree/app.tsx) | 716 |
 | [standalone-plugins/chat-groups/app.tsx](../../../standalone-plugins/chat-groups/app.tsx) | 874 |
-| [standalone-plugins/chat-topics/app.tsx](../../../standalone-plugins/chat-topics/app.tsx) | 1302 |
+| [standalone-plugins/chat-topics/app.tsx](../../../standalone-plugins/chat-topics/app.tsx) | 1306 |
 
 ### `checking-text` — 23 lines in 20 files
 
@@ -751,7 +751,7 @@ Plugin CSS for an empty state or a skeleton. Delete it with the markup that uses
 | --- | --- |
 | [plugins/storage-retention/src/worktrees/style.css](../../../plugins/storage-retention/src/worktrees/style.css) | 381, 614, 980 |
 | [standalone-plugins/canvas/project.css](../../../standalone-plugins/canvas/project.css) | 800 |
-| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 466, 1216, 1562, 1592 |
+| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 464, 1211, 1559, 1589 |
 | [standalone-plugins/chat-topics/task-manager.css](../../../standalone-plugins/chat-topics/task-manager.css) | 100, 227 |
 | [standalone-plugins/report-bug/app.css](../../../standalone-plugins/report-bug/app.css) | 89, 182 |
 | [standalone-plugins/sentry/src/ui/style.css](../../../standalone-plugins/sentry/src/ui/style.css) | 438 |

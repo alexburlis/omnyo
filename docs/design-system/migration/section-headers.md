@@ -798,9 +798,9 @@ A folding group header styled in plugin CSS, with a ChevronRight/ChevronDown swa
 | --- | --- |
 | [standalone-plugins/branch-tree/app.tsx](../../../standalone-plugins/branch-tree/app.tsx) | 744 |
 | [standalone-plugins/chat-groups/app.tsx](../../../standalone-plugins/chat-groups/app.tsx) | 272, 933 |
-| [standalone-plugins/chat-topics/app.tsx](../../../standalone-plugins/chat-topics/app.tsx) | 1407, 1440 |
+| [standalone-plugins/chat-topics/app.tsx](../../../standalone-plugins/chat-topics/app.tsx) | 1411, 1444 |
 | [standalone-plugins/chat-topics/components/chat-group-row.tsx](../../../standalone-plugins/chat-topics/components/chat-group-row.tsx) | 83 |
-| [standalone-plugins/chat-topics/components/feed.tsx](../../../standalone-plugins/chat-topics/components/feed.tsx) | 1723, 1765 |
+| [standalone-plugins/chat-topics/components/feed.tsx](../../../standalone-plugins/chat-topics/components/feed.tsx) | 1722, 1764 |
 | [standalone-plugins/state-machines/src/ui/inspector/fields.tsx](../../../standalone-plugins/state-machines/src/ui/inspector/fields.tsx) | 307 |
 
 ### `local-section-components` — 2 lines in 2 files
@@ -833,7 +833,7 @@ An all-caps group title styled in plugin CSS: .wd-group, .ct-items-heading, .stm
 | File | Lines |
 | --- | --- |
 | [standalone-plugins/canvas/app.css](../../../standalone-plugins/canvas/app.css) | 1280 |
-| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 2266 |
+| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 2263 |
 | [standalone-plugins/state-machines/src/styles/chrome.css](../../../standalone-plugins/state-machines/src/styles/chrome.css) | 365, 1025 |
 | [standalone-plugins/state-machines/src/styles/inspector.css](../../../standalone-plugins/state-machines/src/styles/inspector.css) | 150 |
 | [standalone-plugins/state-machines/src/styles/overview.css](../../../standalone-plugins/state-machines/src/styles/overview.css) | 368 |
@@ -845,7 +845,7 @@ A group title with a 1 px line after it in ::after, styled in plugin CSS: .ctf-g
 
 | File | Lines |
 | --- | --- |
-| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 1819 |
+| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 1816 |
 
 ### Listed by hand
 

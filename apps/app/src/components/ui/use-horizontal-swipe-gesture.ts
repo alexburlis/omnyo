@@ -296,7 +296,10 @@ export function useHorizontalSwipeGesture(
         session.width,
         directionSign,
       );
-      current.onDragMove(session);
+
+      if (!isTerminalEvent) {
+        current.onDragMove(session);
+      }
 
       return true;
     },

@@ -79,7 +79,13 @@ export function AnswerCard({ model, flight, keys, onAnswer, onSkip, onOpen }: An
           onSkip={onSkip}
         />
         <div className="ctf-answer-options">
-          <button type="button" className="ctf-button" data-primary="" onClick={onOpen}>
+          <button
+            type="button"
+            className="ctf-button"
+            data-primary=""
+            data-sidebar-thread-tap=""
+            onClick={onOpen}
+          >
             {model.questions.length > 1
               ? `Answer ${model.questions.length} questions`
               : "Choose in the chat"}

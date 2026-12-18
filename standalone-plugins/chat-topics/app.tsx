@@ -474,8 +474,8 @@ const ChatRow = memo(function ChatRow({
 
             openFromClick(event, (_split, openIntent) => {
               onHintEnd();
-              navigate.toThread(thread.id, chatTapOptions(openIntent));
               onNavigate();
+              navigate.toThread(thread.id, chatTapOptions(openIntent));
             });
           }}
         >
@@ -550,7 +550,12 @@ const ChatRow = memo(function ChatRow({
               onRetry !== undefined ? (
               <NeedsYouAction kind="retry" title={title} onAct={() => onRetry(thread.id)} />
             ) : (
-              <NeedsYouAction kind="reply" title={title} onAct={() => onReply(thread.id)} />
+              <NeedsYouAction
+                kind="reply"
+                title={title}
+                opensThread
+                onAct={() => onReply(thread.id)}
+              />
             )
           }
           action={
@@ -576,7 +581,6 @@ const ChatRow = memo(function ChatRow({
               <SubChatToggle
                 count={node.children.length}
                 earlier={node.children.filter((child) => child.continuation).length}
-                fresh={node.newChildren}
                 expanded={expanded}
                 title={title}
                 onToggle={() => onToggle(thread.id)}
@@ -1250,8 +1254,8 @@ function ChatList(props: PluginThreadListProps) {
 
   const replyTo = useCallback(
     (threadId: string) => {
-      navigate.toThread(threadId, chatTapOptions());
       onNavigate();
+      navigate.toThread(threadId, chatTapOptions());
       setComposerFor(threadId);
     },
     [navigate, onNavigate],

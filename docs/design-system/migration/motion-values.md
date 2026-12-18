@@ -348,7 +348,7 @@ A literal duration, bare keyword or cubic-bezier in plugin CSS, outside a var() 
 | --- | --- |
 | [standalone-plugins/canvas/app.css](../../../standalone-plugins/canvas/app.css) | 347, 744, 1002, 1161, 1177, 1178 |
 | [standalone-plugins/canvas/project.css](../../../standalone-plugins/canvas/project.css) | 293, 303, 304, 616, 1026, 1072, 1073, 1435 |
-| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 46, 47, 48, 53, 491, 492, 1662, 1950, 2132, 2171 |
+| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 46, 47, 48, 53, 489, 490, 1659, 1947, 2129, 2168 |
 | [standalone-plugins/report-bug/app.css](../../../standalone-plugins/report-bug/app.css) | 123, 136, 142, 156, 160, 178 |
 | [standalone-plugins/stats/app.css](../../../standalone-plugins/stats/app.css) | 29, 30, 31 |
 
@@ -376,7 +376,7 @@ A compositor layer kept for the element's whole life. Variant H. The commented l
 | File | Lines |
 | --- | --- |
 | [apps/app/src/components/promptbox/PromptBoxInternal.tsx](../../../apps/app/src/components/promptbox/PromptBoxInternal.tsx) | 4724 |
-| [apps/app/src/components/ui/sidebar.tsx](../../../apps/app/src/components/ui/sidebar.tsx) | 2227, 2244, 2269, 2754 |
+| [apps/app/src/components/ui/sidebar.tsx](../../../apps/app/src/components/ui/sidebar.tsx) | 2522, 2539, 2564, 3014 |
 | [standalone-plugins/canvas/app.css](../../../standalone-plugins/canvas/app.css) | 306, 343, 1164 |
 | [standalone-plugins/canvas/components/world.tsx](../../../standalone-plugins/canvas/components/world.tsx) | 1866 |
 | [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 49 |

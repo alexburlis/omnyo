@@ -173,7 +173,6 @@ describe("shared work grouping", () => {
       tree.roots[0]?.children.map((child) => child.thread.id),
       ["newer", "older"],
     );
-    assert.equal(tree.roots[0]?.newChildren, 1);
     assert.equal(countReachable(tree.roots), 3);
   });
 
