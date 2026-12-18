@@ -17,6 +17,7 @@ import {
   useSidebarThreadShortcut,
 } from "@omnyo/plugin-sdk/app";
 import type { PluginSidebarThread, PluginThreadListProps } from "@omnyo/plugin-sdk/app";
+import { DecisionInbox } from "./components/decision-inbox.tsx";
 import { ProjectItems } from "./components/project-items.tsx";
 import {
   coworkerClaims,
@@ -1508,6 +1509,13 @@ export default definePluginApp((app) => {
         component: OnYouChip,
       },
     ],
+  });
+  app.slots.navPanel({
+    id: "inbox",
+    title: "Inbox",
+    icon: "Mail",
+    path: "inbox",
+    component: DecisionInbox,
   });
   app.slots.experimental_threadList({
     id: "topics",

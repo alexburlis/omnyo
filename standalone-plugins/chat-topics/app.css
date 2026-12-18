@@ -2959,3 +2959,55 @@ html[data-window-vibrancy] .ctf-row-mark-spin {
     background: CanvasText;
   }
 }
+.ct-decisions {
+  height: 100%;
+  overflow: auto;
+  color: var(--foreground);
+  padding: 32px 20px;
+}
+.ct-decisions > div {
+  max-width: 640px;
+  margin: auto;
+}
+.ct-decisions h1 {
+  font-size: 20px;
+  font-weight: 600;
+  margin-bottom: 20px;
+}
+.ct-decisions h1 small {
+  margin-left: 6px;
+  font-weight: 400;
+}
+.ct-decisions h2,
+.ct-decisions small {
+  color: var(--muted-foreground);
+  font-size: 13px;
+}
+.ct-decisions h2 {
+  margin: 24px 0 6px;
+  font-weight: 500;
+}
+.ct-decisions section button {
+  display: grid;
+  width: 100%;
+  grid-template-columns: minmax(0, 1fr) fit-content(38%);
+  align-items: baseline;
+  text-align: left;
+  gap: 2px 12px;
+  min-height: 44px;
+  padding: 10px 0;
+  border-top: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+.ct-decisions section button:hover {
+  background: var(--accent);
+}
+.ct-decisions .ct-decision-reason {
+  grid-column: 1 / -1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ct-decisions p button {
+  text-decoration: underline;
+}

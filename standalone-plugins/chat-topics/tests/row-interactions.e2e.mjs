@@ -1090,6 +1090,7 @@ try {
     plugin.default({
       composer: { customize: () => {} },
       slots: {
+        navPanel: () => {},
         settingsSection: () => {},
         experimental_threadList: ({ component }) => {
           List = component;
