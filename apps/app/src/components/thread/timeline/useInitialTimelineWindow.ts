@@ -6,12 +6,45 @@ import {
   useState,
   type RefObject,
 } from "react";
-import { useBottomAnchoredScroll } from "@/components/ui/bottom-anchored-scroll-body";
+import {
+  readIsAtBottom,
+  useBottomAnchoredScrollActions,
+} from "@/components/ui/bottom-anchored-scroll-body";
 
 export const INITIAL_TIMELINE_ROWS = 6;
 
+const SCROLL_BUFFER_ROWS = INITIAL_TIMELINE_ROWS * 4;
+
 export const LOCAL_TIMELINE_HISTORY_READY =
   "omnyo:timeline-local-history-ready";
+
+// INVARIANT: A passive wheel cannot recover distance clipped by the browser. Build real scroll range after paint while still following the bottom.
+function backgroundBatchSize(
+  viewport: HTMLElement | null,
+  list: HTMLElement | null,
+  mounted: number,
+  remaining: number,
+) {
+  if (remaining <= INITIAL_TIMELINE_ROWS * 2) return remaining;
+
+  if (!viewport || !list || mounted >= SCROLL_BUFFER_ROWS)
+    return INITIAL_TIMELINE_ROWS;
+
+  const height = viewport.clientHeight;
+
+  if (height === 0 || viewport.scrollHeight >= height * 2)
+    return INITIAL_TIMELINE_ROWS;
+
+  const listHeight = list.offsetHeight;
+
+  if (listHeight === 0) return INITIAL_TIMELINE_ROWS;
+  const rowsPerPage = Math.ceil((height * mounted) / listHeight);
+
+  return Math.min(
+    SCROLL_BUFFER_ROWS,
+    Math.max(INITIAL_TIMELINE_ROWS, 2 * rowsPerPage),
+  );
+}
 
 /** Mount the latest real bodies first; never guess heights for unseen history. */
 export function useInitialTimelineWindow({
@@ -23,7 +56,7 @@ export function useInitialTimelineWindow({
   count: number;
   enabled: boolean;
 }) {
-  const anchor = useBottomAnchoredScroll();
+  const anchor = useBottomAnchoredScrollActions();
 
   const [windowState, setWindowState] = useState({
     count,
@@ -52,26 +85,48 @@ export function useInitialTimelineWindow({
   latest.current = { anchor, count, start };
 
   const reveal = useCallback(
-    (all = false) => {
+    (reason: "interaction" | "background" | "all" = "interaction") => {
       const { anchor: current, count: total, start: first } = latest.current;
 
       if (first === 0) return;
 
+      const following = current && readIsAtBottom(current);
+
+      const mounted = total - first;
+
+      const batch =
+        reason === "background" && following
+          ? backgroundBatchSize(
+              current.getScrollElement(),
+              listRef.current,
+              mounted,
+              first,
+            )
+          : INITIAL_TIMELINE_ROWS;
+
+      const target =
+        reason === "all" ? total : Math.min(total, mounted + batch);
+
       const update = () =>
-        setWindowState((value) => ({
-          count: total,
-          retained: all
-            ? total
-            : Math.min(total, value.retained + INITIAL_TIMELINE_ROWS),
-        }));
+        setWindowState((value) =>
+          value.count !== total || value.retained >= target
+            ? value
+            : { count: total, retained: target },
+        );
 
-      const element = listRef.current?.querySelector<HTMLElement>(
-        "[data-timeline-row-id]",
-      );
+      if (current && !following) {
+        const element = listRef.current?.querySelector<HTMLElement>(
+          "[data-timeline-row-id]",
+        );
 
-      if (element && current && !current.isAtBottom)
-        current.holdContentPosition({ edge: "top", element, update });
-      else update();
+        if (element) {
+          current.holdContentPosition({ edge: "top", element, update });
+
+          return;
+        }
+      }
+
+      update();
     },
     [listRef],
   );
@@ -85,7 +140,12 @@ export function useInitialTimelineWindow({
   }, [anchor, reveal, start]);
 
   useLayoutEffect(() => {
-    if (enabled && anchor && !anchor.initialRestoreRowId && anchor.isAtBottom)
+    if (
+      enabled &&
+      anchor &&
+      !anchor.initialRestoreRowId &&
+      readIsAtBottom(anchor)
+    )
       anchor.scrollToBottom();
   }, [anchor, enabled, start]);
 
@@ -102,7 +162,8 @@ export function useInitialTimelineWindow({
 
     let frame = requestAnimationFrame(() => {
       frame = requestAnimationFrame(() => {
-        if (!cancelled) timer = window.setTimeout(() => reveal(), 16);
+        if (!cancelled)
+          timer = window.setTimeout(() => reveal("background"), 16);
       });
     });
 
@@ -138,7 +199,7 @@ export function useInitialTimelineWindow({
             viewport.contains(document.activeElement))) ||
         ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f")
       )
-        reveal(true);
+        reveal("all");
     };
 
     let touchY: number | null = null;
@@ -166,7 +227,7 @@ export function useInitialTimelineWindow({
     viewport.addEventListener("scroll", scroll, { passive: true });
 
     const hashChange = () => {
-      if (window.location.hash) reveal(true);
+      if (window.location.hash) reveal("all");
     };
 
     window.addEventListener("hashchange", hashChange);
@@ -182,5 +243,5 @@ export function useInitialTimelineWindow({
     };
   }, [anchor, reveal, start]);
 
-  return { start, revealAll: () => reveal(true) };
+  return { start, revealAll: () => reveal("all") };
 }

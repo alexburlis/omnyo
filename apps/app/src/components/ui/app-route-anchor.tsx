@@ -13,7 +13,11 @@ import {
   type ReactNode,
 } from "react";
 import { QueryClientContext } from "@tanstack/react-query";
-import { useNavigate, type NavigateOptions } from "react-router-dom";
+import {
+  useLocation,
+  useNavigate,
+  type NavigateOptions,
+} from "react-router-dom";
 import { hasThreadOpenDisplay } from "@/hooks/cache-owners/thread-open-cache-owner";
 import { prefetchThreadOpen } from "@/hooks/queries/thread-queries";
 import { useStore } from "jotai";
@@ -29,6 +33,7 @@ import { useOptionalPaneContext } from "@/views/thread-detail/PaneContext";
 import { usePublishPluginDetailOpener } from "@/components/plugin/plugin-detail-opener";
 import { useChatOpenHaptic } from "@/lib/visible-chat-haptics";
 import { beginForegroundThreadOpen } from "@/lib/foreground-thread-priority";
+import { preloadThreadComposer } from "@/views/thread-detail/LazyThreadDetailPromptArea";
 import { isThreadViewKept } from "@/lib/kept-thread-views";
 import { stripRoutePathSuffix } from "@omnyo/client-core/route-paths";
 
@@ -152,6 +157,7 @@ export function RouteNavigationProvider({
   children,
 }: RouteNavigationProviderProps) {
   const navigate = useNavigate();
+  const fromHome = useLocation().pathname === "/";
   const playChatOpenHaptic = useChatOpenHaptic();
   const store = useStore();
   const queryClient = useContext(QueryClientContext);
@@ -221,8 +227,10 @@ export function RouteNavigationProvider({
         return;
       }
 
+      const kept = isThreadViewKept(target.threadId);
+
       const ready =
-        isThreadViewKept(target.threadId) ||
+        kept ||
         (queryClient !== undefined &&
           hasThreadOpenDisplay(queryClient, target.projectId, target.threadId));
 
@@ -230,28 +238,28 @@ export function RouteNavigationProvider({
         void prefetchThreadOpen(queryClient, target.threadId);
       }
 
-      if (ready || isCompact) {
+      if (!kept) preloadThreadComposer(target.threadId);
+
+      if (ready || isCompact || fromHome) {
         const release = beginForegroundThreadOpen(nextPathname);
-        foregroundNavigationReleaseRef.current = release;
-        updateOptimisticPathname(null);
-        navigateImmediately(path, options);
 
-        const releaseAfterPaint = () => {
-          if (foregroundNavigationReleaseRef.current === release) {
+        const finish = () => {
+          document.removeEventListener("visibilitychange", finish);
+
+          if (foregroundNavigationReleaseRef.current === finish)
             foregroundNavigationReleaseRef.current = null;
-          }
-
           release();
         };
 
-        if (
-          typeof window !== "undefined" &&
-          typeof window.requestAnimationFrame === "function"
-        ) {
-          window.requestAnimationFrame(releaseAfterPaint);
-        } else {
-          setTimeout(releaseAfterPaint, 0);
-        }
+        foregroundNavigationReleaseRef.current = finish;
+        updateOptimisticPathname(null);
+        navigateImmediately(path, options);
+
+        if (document.visibilityState === "hidden") finish();
+        else if (typeof window.requestAnimationFrame === "function") {
+          document.addEventListener("visibilitychange", finish, { once: true });
+          window.requestAnimationFrame(finish);
+        } else setTimeout(finish, 0);
 
         return;
       }
@@ -265,6 +273,7 @@ export function RouteNavigationProvider({
       });
     },
     [
+      fromHome,
       isCompact,
       navigateImmediately,
       queryClient,

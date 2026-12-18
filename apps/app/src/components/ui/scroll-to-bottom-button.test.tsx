@@ -28,6 +28,7 @@ describe("timeline and overlay materials", () => {
     expect(button.className).not.toContain("hover:bg-state-hover");
     expect(button.className).toContain("hover:bg-accent");
     expect(button.className).not.toContain("invisible");
+    expect(button.className).not.toContain("visibility");
     expect(button.querySelector(".animate-shine-icon")).not.toBeNull();
   });
 
@@ -43,6 +44,23 @@ describe("timeline and overlay materials", () => {
 
     expect(button.className).toContain("invisible");
     expect(button.querySelector(".animate-shine-icon")).toBeNull();
+  });
+
+  it("keeps the jump button out of the popper :has selector during scroll", () => {
+    const onClick = () => {};
+
+    const view = render(
+      <ScrollToBottomButton visible={false} onClick={onClick} />,
+    );
+
+    const button = view.getByRole("button", { hidden: true });
+
+    expect(button.matches(".pointer-events-none")).toBe(false);
+    expect(getComputedStyle(button).pointerEvents).toBe("none");
+
+    view.rerender(<ScrollToBottomButton visible onClick={onClick} />);
+    expect(getComputedStyle(button).pointerEvents).toBe("auto");
+    expect(view.getByRole("button")).toBe(button);
   });
 
   it("keeps the shared page-header surface free of blur", () => {
@@ -123,7 +141,7 @@ describe("timeline and overlay materials", () => {
     expect(filters).toEqual([
       [banner, [["backdrop-filter", "var(--material-raised-filter)"]]],
       ["html[data-window-vibrancy]" + banner, [["backdrop-filter", "none"]]],
-      mobile("blur(18px) saturate(160%)"),
+      mobile("blur(10px)"),
       mobile("none"),
     ]);
 

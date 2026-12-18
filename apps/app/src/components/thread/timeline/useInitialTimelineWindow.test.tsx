@@ -9,10 +9,14 @@ import {
 import { useLayoutEffect, useRef } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
+  BottomAnchorActionsContext,
   BottomAnchorContext,
   type BottomAnchorContextValue,
 } from "@/components/ui/bottom-anchored-scroll-body";
-import { useInitialTimelineWindow } from "./useInitialTimelineWindow";
+import {
+  LOCAL_TIMELINE_HISTORY_READY,
+  useInitialTimelineWindow,
+} from "./useInitialTimelineWindow";
 
 let frames: FrameRequestCallback[];
 
@@ -33,9 +37,11 @@ function Body({ id }: { id: number }) {
 function Timeline({
   count = 40,
   targeted = false,
+  onCommit,
 }: {
   count?: number;
   targeted?: boolean;
+  onCommit?: () => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
 
@@ -43,6 +49,10 @@ function Timeline({
     listRef: ref,
     count,
     enabled: !targeted,
+  });
+
+  useLayoutEffect(() => {
+    onCommit?.();
   });
 
   return (
@@ -109,6 +119,80 @@ it("mounts six real bodies before first paint and exposes all older messages by 
   expect(mounted).toHaveLength(40);
 });
 
+function flushBackground() {
+  act(() => frames.splice(0).forEach((frame) => frame(0)));
+  act(() => frames.splice(0).forEach((frame) => frame(16)));
+  act(() => vi.advanceTimersByTime(16));
+}
+
+it("limits background work for tall messages even when there is less than a page to scroll", () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  Object.defineProperty(viewport, "scrollHeight", { value: 950 });
+  draw({ count: 200 });
+  const list = screen.getByText("Message 199").parentElement;
+  Object.defineProperty(list, "offsetHeight", { value: 850 });
+  flushBackground();
+  expect(mounted.length).toBeGreaterThan(6);
+  expect(mounted.length).toBeLessThanOrEqual(14);
+});
+
+it("builds scroll range for short rows in the first deferred pass without delaying the initial paint", () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  Object.defineProperties(viewport, {
+    clientHeight: { value: 934 },
+    scrollHeight: { get: () => Math.max(934, mounted.length * 68 + 220) },
+  });
+  const onCommit = vi.fn();
+  const view = draw({ count: 200, onCommit });
+
+  expect(mounted).toHaveLength(12);
+  const list = screen.getByText("Message 199").parentElement;
+  Object.defineProperty(list, "offsetHeight", {
+    get: () => mounted.length * 68 + 48,
+  });
+  onCommit.mockClear();
+  flushBackground();
+
+  expect(viewport.scrollHeight - viewport.clientHeight).toBeGreaterThanOrEqual(
+    1_200,
+  );
+  expect(mounted.length).toBeLessThanOrEqual(12 + 24);
+  expect(onCommit).toHaveBeenCalledTimes(1);
+  view.unmount();
+});
+
+it("finishes a short background tail together without batching extra rows into a reader's wheel event", () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const ready = vi.fn();
+  viewport.addEventListener(LOCAL_TIMELINE_HISTORY_READY, ready);
+  const view = draw({ count: 17 });
+  flushBackground();
+  expect(mounted).toHaveLength(17);
+  expect(ready).toHaveBeenCalledTimes(1);
+  view.unmount();
+
+  mounted = [];
+  anchor.isAtBottom = false;
+  draw({ count: 17 });
+  fireEvent.wheel(viewport, { deltaY: -1200 });
+  expect(mounted).toHaveLength(12);
+  expect(anchor.holdContentPosition).toHaveBeenCalledTimes(1);
+  expect(ready).toHaveBeenCalledTimes(1);
+  flushBackground();
+  expect(mounted).toHaveLength(17);
+  expect(ready).toHaveBeenCalledTimes(2);
+});
+
+it("keeps the normal small batch when a reader has already scrolled away", () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  Object.defineProperty(viewport, "scrollHeight", { value: 550 });
+  anchor.isAtBottom = false;
+  draw();
+  flushBackground();
+  expect(mounted).toHaveLength(12);
+  expect(anchor.holdContentPosition).toHaveBeenCalledTimes(1);
+});
+
 it("progressively prepends after first paint and preserves a reader's existing anchor", () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   anchor.isAtBottom = false;
@@ -154,6 +238,17 @@ it("reveals older local rows immediately on upward scroll and never hides rows o
   expect(screen.getByText("Message 40")).toBeTruthy();
 });
 
+it("reveals a single batch for wheel and scroll events from the same gesture", () => {
+  draw();
+  act(() => {
+    viewport.dispatchEvent(new WheelEvent("wheel", { deltaY: -1200 }));
+    viewport.dispatchEvent(new Event("scroll"));
+  });
+  expect(mounted).toHaveLength(12);
+  fireEvent.wheel(viewport, { deltaY: -10 });
+  expect(mounted).toHaveLength(18);
+});
+
 it("mounts every body for a search target", () => {
   draw({ targeted: true });
   expect(mounted).toHaveLength(40);
@@ -191,4 +286,39 @@ it("reanchors the newest row after deferred prepends", () => {
   act(() => vi.advanceTimersByTime(16));
   expect(anchor.scrollToBottom).toHaveBeenCalled();
   expect(screen.getByText("Message 39")).toBeTruthy();
+});
+
+it("reads the live scroll edge for a prepend without rerendering the list on edge changes", () => {
+  const renders = vi.fn();
+  const ready = vi.fn();
+  const actions = { ...anchor, getIsAtBottom: () => anchor.isAtBottom };
+  const rows = <Timeline onCommit={renders} />;
+
+  const tree = () => (
+    <BottomAnchorActionsContext value={actions}>
+      <BottomAnchorContext value={anchor}>{rows}</BottomAnchorContext>
+    </BottomAnchorActionsContext>
+  );
+
+  viewport.addEventListener(LOCAL_TIMELINE_HISTORY_READY, ready);
+  const view = render(tree());
+  expect(renders).toHaveBeenCalledTimes(1);
+  renders.mockClear();
+  anchor = { ...anchor, isAtBottom: false };
+  view.rerender(tree());
+  expect(renders).not.toHaveBeenCalled();
+
+  fireEvent.click(
+    screen.getByRole("button", { name: "Show earlier messages" }),
+  );
+  expect(anchor.holdContentPosition).toHaveBeenCalledTimes(1);
+  expect(renders).toHaveBeenCalledTimes(1);
+  expect(screen.getByText("Message 0")).toBeTruthy();
+  expect(ready).toHaveBeenCalledTimes(1);
+
+  renders.mockClear();
+  anchor = { ...anchor, isAtBottom: true };
+  view.rerender(tree());
+  expect(renders).not.toHaveBeenCalled();
+  expect(ready).toHaveBeenCalledTimes(1);
 });

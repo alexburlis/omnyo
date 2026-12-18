@@ -31,7 +31,7 @@ vi.mock("@/components/plugin/PluginsOverview", () => {
   return { PluginsOverview: () => <h1>Installed plugins</h1> };
 });
 
-vi.mock("./ToolsView", () => {
+vi.mock("./PluginDetailPaneView", () => {
   loads.detail();
 
   return {

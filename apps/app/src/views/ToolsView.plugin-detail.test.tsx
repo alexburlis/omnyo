@@ -25,7 +25,10 @@ import {
 } from "@/lib/plugin-slots";
 import { PluginsOverview } from "@/components/plugin/PluginsOverview";
 import { pluginDetailKeyFromRoute } from "@/components/plugin/plugin-detail-key";
-import { PluginDetailPaneView, PluginsView } from "./ToolsView";
+import { PluginDetailPaneView } from "./PluginDetailPaneView";
+import { pluginWorkspaceAtom } from "@/components/plugin/plugin-workspace-state";
+import { LazyPluginDetailPaneView } from "./ToolsViewSplits";
+import { PluginsView } from "./ToolsView";
 import { AppRoutes } from "../App";
 import {
   CatalogPluginDetail,
@@ -1190,6 +1193,32 @@ describe("Omnyo Official plugin detail routing", () => {
       await screen.findByRole("heading", { name: "Install GitHub?" }),
     ).toBeTruthy();
     expect(screen.getByTestId("full-trust-warning")).toBeTruthy();
+  });
+
+  it("keeps retained plugin tabs dormant until the panel opens", async () => {
+    const store = createStore();
+    const retained = { tabs: ["github"], activePluginId: null };
+    store.set(pluginWorkspaceAtom, retained);
+    stubPluginFetch({ plugins: [], catalog: [GITHUB_CATALOG_ENTRY] });
+    await LazyPluginDetailPaneView.preload();
+
+    renderWithProviders(<RoutedPluginsView />, {
+      store,
+      router: { initialEntries: ["/plugins"] },
+      compactViewport: false,
+    });
+
+    const card = await screen.findByRole("button", {
+      name: "Open GitHub details",
+    });
+
+    expect(store.get(pluginWorkspaceAtom)).toEqual(retained);
+    expect(document.querySelector("[data-right-panel] h1")).toBeNull();
+
+    fireEvent.click(card);
+    expect(
+      await screen.findByRole("heading", { name: "GitHub", level: 1 }),
+    ).toBeTruthy();
   });
 
   it.each(["browse", "installed"] as const)(

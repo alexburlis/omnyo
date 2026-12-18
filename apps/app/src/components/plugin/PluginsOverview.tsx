@@ -65,6 +65,8 @@ export function PluginsOverview({
   const navigate = useNavigate();
   const removal = usePluginRemoval();
 
+  const shelfExpansion = useState(false);
+
   const {
     searchParams,
     query: installedQuery,
@@ -96,30 +98,33 @@ export function PluginsOverview({
     listQuery.isFetching || catalogQuery.isFetching,
   );
 
-  const installedEntries = useMemo(
-    () =>
-      plugins.map((plugin) => {
-        const entry = installedPluginCatalogEntry(
-          plugin,
-          catalogQuery.data?.entries ?? [],
-        );
+  const installedCatalog =
+    activeMode === "installed" ? catalogQuery.data : undefined;
 
-        const isLocal = plugin.source.startsWith("path:");
+  const installedEntries = useMemo(() => {
+    if (activeMode !== "installed") return [];
 
-        return {
-          plugin,
-          catalogEntry: entry,
-          entryId: plugin.id,
-          displayName: plugin.name ?? plugin.id,
-          categoryId: isLocal
-            ? "local"
-            : (entry?.categoryId ?? plugin.categoryId),
-          category: isLocal ? "Local" : (entry?.category ?? plugin.category),
-          publishedAt: entry?.publishedAt,
-        };
-      }),
-    [plugins, catalogQuery.data?.entries],
-  );
+    return plugins.map((plugin) => {
+      const entry = installedPluginCatalogEntry(
+        plugin,
+        installedCatalog?.entries ?? [],
+      );
+
+      const isLocal = plugin.source.startsWith("path:");
+
+      return {
+        plugin,
+        catalogEntry: entry,
+        entryId: plugin.id,
+        displayName: plugin.name ?? plugin.id,
+        categoryId: isLocal
+          ? "local"
+          : (entry?.categoryId ?? plugin.categoryId),
+        category: isLocal ? "Local" : (entry?.category ?? plugin.category),
+        publishedAt: entry?.publishedAt,
+      };
+    });
+  }, [activeMode, plugins, installedCatalog]);
 
   const sourceFilterOptions = useMemo(
     () => pluginSourceFilterOptions(plugins),
@@ -253,6 +258,7 @@ export function PluginsOverview({
     content =
       authorKey === null ? (
         <BrowsePluginsTab
+          shelfExpansion={shelfExpansion}
           onInstall={(initial) => setAddDialog({ open: true, initial })}
           onUninstall={uninstallCatalogEntry}
           onOpenPlugin={openPlugin}

@@ -62,6 +62,7 @@ import {
   useThreadPluginBootstrap,
   useThreadQueuedMessages,
   useThreadStorageLocation,
+  useThreadSearch,
   useThreadTimeline,
 } from "./thread-queries";
 import {
@@ -302,6 +303,40 @@ beforeEach(() => {
     mimeType: "text/plain",
     content: "preview",
   });
+});
+
+it("coalesces rapid message searches and starts the final search within 80 ms", async () => {
+  vi.useFakeTimers();
+
+  try {
+    const { wrapper } = createQueryClientTestHarness();
+    const search = vi.mocked(sdk.threads.search);
+    search.mockImplementation(() => new Promise(() => {}));
+
+    const { rerender, unmount } = renderHook(
+      (query: string) => useThreadSearch({ active: true, query }),
+      { wrapper, initialProps: "" },
+    );
+
+    rerender("first query");
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60);
+    });
+    rerender("final query");
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(79);
+    });
+    expect(search).not.toHaveBeenCalled();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    expect(search).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ query: "final query" }),
+    );
+    unmount();
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 describe("concurrent runtime and timeline reads", () => {

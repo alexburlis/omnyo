@@ -10,6 +10,7 @@ import {
   readOutboxChatAlias,
   readSendOutboxSnapshot,
   retryOutboxEntry,
+  subscribeOutboxChatAliases,
   subscribeSendOutbox,
 } from "@/lib/send-outbox/send-outbox";
 import type { OutboxEntry } from "@/lib/send-outbox/send-outbox-entry";
@@ -63,29 +64,36 @@ export function useWaitingToSendEntries(
 }
 
 export function useOutboxCreatedChatId(pendingChatId: string): string | null {
-  const snapshot = useSyncExternalStore(
-    subscribeSendOutbox,
-    readSendOutboxSnapshot,
-    readSendOutboxSnapshot,
-  );
-
-  const [threadId, setThreadId] = useState<string | null>(null);
+  const [alias, setAlias] = useState<{
+    pendingChatId: string;
+    threadId: string;
+  } | null>(null);
 
   useEffect(() => {
-    let active = true;
+    let latestRead: Promise<string | null> | null = null;
 
-    void readOutboxChatAlias(pendingChatId)
-      .then((created) => {
-        if (active) setThreadId(created);
-      })
-      .catch(() => undefined);
+    const refresh = () => {
+      const read = readOutboxChatAlias(pendingChatId);
+      latestRead = read;
+
+      void read
+        .then((threadId) => {
+          if (read !== latestRead) return;
+          setAlias(threadId === null ? null : { pendingChatId, threadId });
+        })
+        .catch(() => undefined);
+    };
+
+    const unsubscribe = subscribeOutboxChatAliases(refresh);
+    refresh();
 
     return () => {
-      active = false;
+      latestRead = null;
+      unsubscribe();
     };
-  }, [pendingChatId, snapshot]);
+  }, [pendingChatId]);
 
-  return threadId;
+  return alias?.pendingChatId === pendingChatId ? alias.threadId : null;
 }
 
 export function WaitingToSendCard({

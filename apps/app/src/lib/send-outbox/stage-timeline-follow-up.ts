@@ -87,7 +87,9 @@ export async function stageTimelineFollowUp({
 
     return stagedInOutbox;
   } finally {
-    if (!stagedInOutbox) prediction.discard();
-    removeStagingFollowUp(submissionId);
+    if (!stagedInOutbox) {
+      prediction.discard();
+      removeStagingFollowUp(submissionId);
+    }
   }
 }

@@ -127,7 +127,10 @@ import { getPromptDraftAccessor } from "@/hooks/usePromptDraftStorage";
 import { subscribeComposerFocusRequests } from "@/lib/composer-focus-requests";
 import { ThreadGitActionDialog } from "@/components/dialogs/ThreadGitActionDialog";
 import { PageShell } from "@/components/ui/page-shell.js";
-import { defineSplit } from "@/lib/define-split";
+import {
+  loadingComposer,
+  ThreadDetailPromptArea,
+} from "./LazyThreadDetailPromptArea";
 import { BottomAnchoredScrollBody } from "@/components/ui/bottom-anchored-scroll-body";
 import { ThreadRouteLoadingSkeleton } from "./ThreadRouteLoadingSkeleton";
 import { ThreadTimelineLoadingSkeleton } from "@/components/thread/timeline/ThreadTimelineLoadingSkeleton";
@@ -221,10 +224,7 @@ import {
 import { ThreadInspectorProvider } from "./thread-inspector-context";
 import { isPendingChatId } from "@/lib/pending-chat-creations";
 import { PendingChatRoute } from "./PendingChatRoute";
-import type {
-  ThreadDetailPromptAreaProps,
-  ThreadDetailSentMessageEdit,
-} from "./ThreadDetailPromptArea";
+import type { ThreadDetailSentMessageEdit } from "./ThreadDetailPromptArea";
 import {
   isThreadDisplayStatusBannerActive,
   type ThreadPromptParentThreadSection,
@@ -334,19 +334,6 @@ import { usePaneContext } from "./PaneContext";
 import { ThreadArchiveCommandHandler } from "./ThreadArchiveCommandHandler";
 import { ThreadCopyLinkCommandHandler } from "./ThreadCopyLinkCommandHandler";
 import { ThreadShelveCommandHandler } from "./ThreadShelveCommandHandler";
-
-const loadingComposer = (
-  <div aria-label="Loading composer" role="status" className="min-h-16" />
-);
-
-const ThreadDetailPromptArea = defineSplit<ThreadDetailPromptAreaProps>({
-  id: "thread-composer",
-  load: () =>
-    import("./ThreadDetailPromptArea").then(
-      (module) => module.ThreadDetailPromptArea,
-    ),
-  loading: () => loadingComposer,
-});
 
 const EMPTY_PARENT_THREADS: readonly ThreadListEntry[] = [];
 
@@ -3390,6 +3377,7 @@ function ThreadDetailViewContent(
     <AfterThreadReadPaint
       fallback={loadingComposer}
       preload={ThreadDetailPromptArea.preload}
+      isEditorLoaded={ThreadDetailPromptArea.isLoaded}
     >
       <ComposerThreadDetailsContext.Provider
         value={hasComposer ? chatDetails : null}

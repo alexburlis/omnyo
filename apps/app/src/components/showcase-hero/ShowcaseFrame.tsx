@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { Icon, type IconName } from "@omnyo/shared-ui/icon";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import type { ShowcaseArchetype, ShowcaseScenes } from "./showcase-archetype";
@@ -24,7 +25,12 @@ export function ShowcaseFrame({
 }) {
   const active = archetypes[activeIndex] ?? archetypes[0];
 
+  const [visited, setVisited] = useState(() => new Set([activeIndex]));
+
   if (active === undefined) return null;
+
+  if (!visited.has(activeIndex)) setVisited(new Set(visited).add(activeIndex));
+
   const accent = active.accentToken;
 
   return (
@@ -125,7 +131,9 @@ export function ShowcaseFrame({
                     : "pointer-events-none select-none opacity-0",
                 )}
               >
-                <Scene accentToken={archetype.accentToken} />
+                {visited.has(index) ? (
+                  <Scene accentToken={archetype.accentToken} />
+                ) : null}
               </div>
             );
           })}

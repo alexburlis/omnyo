@@ -106,31 +106,55 @@ export function useThreadInitialLoadRevealed() {
   );
 }
 
-/** Mount expensive editing controls after the browser can present the conversation. */
+/** Commit the conversation first. A warm editor can follow in the next task. */
 export function AfterThreadReadPaint({
   children,
   fallback,
   preload,
+  isEditorLoaded,
 }: {
   children: ReactNode;
   fallback: ReactNode;
   preload: () => void;
+  isEditorLoaded?: () => boolean;
 }) {
   const revealed = useThreadInitialLoadRevealed();
-  const [painted, setPainted] = useState(false);
+
+  const [mounted, setMounted] = useState(false);
+
   useEffect(() => {
-    if (!revealed || painted) return;
+    if (!revealed || mounted) return;
+
+    const mount = () => setMounted(true);
+
+    if (isEditorLoaded?.()) {
+      const task = window.setTimeout(mount, 0);
+
+      return () => window.clearTimeout(task);
+    }
 
     preload();
 
-    let frame = requestAnimationFrame(() => {
-      frame = requestAnimationFrame(() => setPainted(true));
+    let task: number | undefined;
+
+    const frame = requestAnimationFrame(() => {
+      window.clearTimeout(task);
+      task = window.setTimeout(mount, 0);
     });
 
-    return () => cancelAnimationFrame(frame);
-  }, [painted, preload, revealed]);
+    task = window.setTimeout(() => {
+      if (document.visibilityState !== "visible") return;
+      cancelAnimationFrame(frame);
+      mount();
+    }, 50);
 
-  return painted ? children : fallback;
+    return () => {
+      cancelAnimationFrame(frame);
+      window.clearTimeout(task);
+    };
+  }, [isEditorLoaded, mounted, preload, revealed]);
+
+  return mounted ? children : fallback;
 }
 
 export function useThreadInitialLoadPending(

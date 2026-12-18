@@ -77,6 +77,31 @@ afterEach(() => {
 });
 
 describe("useAutoLoadOlderRows", () => {
+  it("checks pending history only for an eligible older-page request", () => {
+    const scroll = createScrollElement({
+      clientHeight: 800,
+      scrollHeight: 5000,
+      scrollTop: 3000,
+    });
+
+    const onLoadOlderRows = vi.fn();
+    renderAutoLoad({
+      anchor: createBottomAnchor(scroll.element),
+      onLoadOlderRows,
+    });
+    const query = vi.spyOn(scroll.element, "querySelector");
+
+    act(() => {
+      scroll.element.dispatchEvent(new WheelEvent("wheel", { deltaY: -1200 }));
+    });
+    scroll.scrollTo(1800);
+    scroll.scrollTo(2000);
+    expect(query).not.toHaveBeenCalledWith("[data-initial-history-pending]");
+    scroll.scrollTo(500);
+    expect(query).toHaveBeenCalledWith("[data-initial-history-pending]");
+    expect(onLoadOlderRows).toHaveBeenCalledOnce();
+  });
+
   it("reveals local history before requesting an older server page", () => {
     const scroll = createScrollElement({
       clientHeight: 800,

@@ -51,6 +51,10 @@ export type BottomAnchorActionsContextValue = Omit<
   "isAtBottom"
 >;
 
+type LiveBottomAnchorActions = BottomAnchorActionsContextValue & {
+  getIsAtBottom: () => boolean;
+};
+
 interface BottomAnchoredScrollBodyProps {
   children: ReactNode;
   footer: ReactNode;
@@ -135,18 +139,28 @@ export const BottomAnchorContext =
   createContext<BottomAnchorContextValue | null>(null);
 
 export const BottomAnchorActionsContext =
-  createContext<BottomAnchorActionsContextValue | null>(null);
+  createContext<LiveBottomAnchorActions | null>(null);
 
 export function useBottomAnchoredScroll(): BottomAnchorContextValue | null {
   return useContext(BottomAnchorContext);
 }
 
-export function useBottomAnchoredScrollActions(): BottomAnchorActionsContextValue | null {
+export function useBottomAnchoredScrollActions():
+  | LiveBottomAnchorActions
+  | BottomAnchorContextValue
+  | null {
   const actions = useContext(BottomAnchorActionsContext);
 
   if (actions !== null) return actions;
 
   return use(BottomAnchorContext);
+}
+
+/** Read inside an event or layout effect without subscribing the row list to every edge change. */
+export function readIsAtBottom(
+  anchor: LiveBottomAnchorActions | BottomAnchorContextValue,
+): boolean {
+  return "getIsAtBottom" in anchor ? anchor.getIsAtBottom() : anchor.isAtBottom;
 }
 
 function maxScrollOffset(scrollArea: HTMLElement): number {
@@ -172,10 +186,10 @@ function anchorRows(scrollArea: HTMLElement): NodeListOf<HTMLElement> {
 function findFirstVisibleRow(
   rows: ArrayLike<HTMLElement>,
   viewportTop: number,
-): HTMLElement | null {
+): { element: HTMLElement; top: number } | null {
   let low = 0;
   let high = rows.length - 1;
-  let found: HTMLElement | null = null;
+  let found: { element: HTMLElement; top: number } | null = null;
 
   while (low <= high) {
     const index = low + Math.floor((high - low) / 2);
@@ -183,10 +197,12 @@ function findFirstVisibleRow(
 
     if (!row) break;
 
-    if (row.getBoundingClientRect().bottom <= viewportTop + 1) {
+    const rect = row.getBoundingClientRect();
+
+    if (rect.bottom <= viewportTop + 1) {
       low = index + 1;
     } else {
-      found = row;
+      found = { element: row, top: rect.top };
       high = index - 1;
     }
   }
@@ -219,11 +235,13 @@ function contentOffsetOf(
   );
 }
 
-function selectLeafReadingAnchors(row: HTMLElement): HTMLElement[] {
-  const candidates = row.querySelectorAll<HTMLElement>(READING_ANCHOR_SELECTOR);
+function selectLeafReadingAnchors(row: HTMLElement) {
+  const candidates = Array.from(
+    row.querySelectorAll<HTMLElement>(READING_ANCHOR_SELECTOR),
+  );
 
   if (candidates.length <= 1) {
-    return Array.from(candidates);
+    return { candidates, leaves: candidates };
   }
 
   const candidateSet = new Set<HTMLElement>(candidates);
@@ -249,10 +267,8 @@ function selectLeafReadingAnchors(row: HTMLElement): HTMLElement[] {
     }
   }
 
-  return leaves;
+  return { candidates, leaves };
 }
-
-const ANCHOR_CAPTURE_IDLE_MS = 150;
 
 function readAnchorBaselineOffset(anchor: ReadingAnchor): number | null {
   return anchor.leafContentOffset ?? anchor.rowContentOffset;
@@ -365,35 +381,25 @@ export function BottomAnchoredScrollBody({
     (scrollArea: HTMLElement): ReadingAnchor | null => {
       const viewportTop = scrollArea.getBoundingClientRect().top;
 
-      const rowElement = findFirstVisibleRow(
-        anchorRows(scrollArea),
-        viewportTop,
-      );
+      const row = findFirstVisibleRow(anchorRows(scrollArea), viewportTop);
 
-      if (!rowElement) return null;
-      const descendants = selectLeafReadingAnchors(rowElement);
+      if (!row) return null;
 
-      const leafElement =
-        descendants.length > 0
-          ? findFirstVisibleRow(descendants, viewportTop)
-          : null;
+      const { candidates, leaves } = selectLeafReadingAnchors(row.element);
+      const leaf = findFirstVisibleRow(leaves, viewportTop);
+      const scrollTop = scrollArea.scrollTop;
+      const rowContentOffset = row.top - viewportTop + scrollTop;
 
-      const rowContentOffset = contentOffsetOf(scrollArea, rowElement, "top");
-
-      const leafContentOffset = leafElement
-        ? contentOffsetOf(scrollArea, leafElement, "top")
+      const leafContentOffset = leaf
+        ? leaf.top - viewportTop + scrollTop
         : null;
 
       return {
-        rowElement,
-        rowId: rowElement.dataset.timelineRowId ?? null,
+        rowElement: row.element,
+        rowId: row.element.dataset.timelineRowId ?? null,
         rowContentOffset,
-        leafElement,
-        leafIndex: leafElement
-          ? Array.from(
-              rowElement.querySelectorAll<HTMLElement>(READING_ANCHOR_SELECTOR),
-            ).indexOf(leafElement)
-          : null,
+        leafElement: leaf?.element ?? null,
+        leafIndex: leaf ? candidates.indexOf(leaf.element) : null,
         leafContentOffset,
         edge: "top",
         fallbackContentOffset: leafContentOffset ?? rowContentOffset,
@@ -401,17 +407,6 @@ export function BottomAnchoredScrollBody({
     },
     [],
   );
-
-  const captureAnchor = useCallback(() => {
-    const scrollArea = scrollAreaRef.current;
-    const mode = modeRef.current;
-
-    if (!scrollArea) return;
-
-    if (mode.kind === "reading" || mode.kind === "holding-layout") {
-      mode.anchor = captureReadingAnchor(scrollArea);
-    }
-  }, [captureReadingAnchor]);
 
   const attach = useCallback(() => {
     modeRef.current = { kind: "following-bottom" };
@@ -857,7 +852,10 @@ export function BottomAnchoredScrollBody({
     if (movedUp && (activeIntent || unclaimedScroll)) {
       userMomentumUntilRef.current =
         window.performance.now() + USER_SCROLL_MOMENTUM_MS;
-      enterReadingMode(captureReadingAnchor(scrollArea));
+      const anchor = captureReadingAnchor(scrollArea);
+
+      // INVARIANT: Show Jump to latest in the first scrolled frame. Subsequent scrolls stay in reading mode.
+      flushSync(() => enterReadingMode(anchor));
       syncScrollMetrics(scrollArea);
 
       return;
@@ -1029,7 +1027,6 @@ export function BottomAnchoredScrollBody({
 
   const latestRef = useRef({
     applyPendingRestore,
-    captureAnchor,
     detach: () => enterReadingMode(null),
     handleLayoutChange,
     handleScroll,
@@ -1040,7 +1037,6 @@ export function BottomAnchoredScrollBody({
   useLayoutEffect(() => {
     latestRef.current = {
       applyPendingRestore,
-      captureAnchor,
       detach: () => enterReadingMode(null),
       handleLayoutChange,
       handleScroll,
@@ -1103,23 +1099,8 @@ export function BottomAnchoredScrollBody({
     const scrollContent = scrollContentRef.current;
 
     if (!scrollArea || !scrollContent) return;
-    let anchorIdleTimeout: number | null = null;
 
-    const onScroll = () => {
-      if (anchorIdleTimeout !== null) {
-        window.clearTimeout(anchorIdleTimeout);
-      }
-
-      anchorIdleTimeout = window.setTimeout(() => {
-        anchorIdleTimeout = null;
-
-        if (modeRef.current.kind === "reading") {
-          latestRef.current.captureAnchor();
-        }
-      }, ANCHOR_CAPTURE_IDLE_MS);
-
-      latestRef.current.handleScroll();
-    };
+    const onScroll = () => latestRef.current.handleScroll();
 
     const onScrollToTop = (event: Event) => {
       event.preventDefault();
@@ -1264,10 +1245,6 @@ export function BottomAnchoredScrollBody({
       document.removeEventListener("keydown", onKeyDown);
       scrollArea.removeEventListener(PAGE_SCROLL_TO_TOP_EVENT, onScrollToTop);
 
-      if (anchorIdleTimeout !== null) {
-        window.clearTimeout(anchorIdleTimeout);
-      }
-
       if (followFrameRef.current !== null) {
         window.cancelAnimationFrame(followFrameRef.current);
         followFrameRef.current = null;
@@ -1275,8 +1252,9 @@ export function BottomAnchoredScrollBody({
     };
   }, [syncScrollMetrics]);
 
-  const bottomAnchorActionsValue = useMemo<BottomAnchorActionsContextValue>(
+  const bottomAnchorActionsValue = useMemo<LiveBottomAnchorActions>(
     () => ({
+      getIsAtBottom: () => isAtBottomRef.current,
       getScrollElement,
       initialRestoreRowId,
       scrollToBottom,

@@ -5,6 +5,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { prefersReducedMotion } from "@omnyo/shared-ui/motion";
+import { finishInitialCatalogFrame } from "@/lib/initial-catalog-frame";
 import { appToast } from "@/components/ui/app-toast";
 import { OmnyoLogo } from "@/components/ui/omnyo-logo";
 import { OpenPluginGuideButton } from "./OpenPluginGuideButton";
@@ -45,14 +46,20 @@ const SHELF_ENTRY_LIMIT = 6;
 
 const INITIAL_SHELF_COUNT = 3;
 
+interface ShelfExpansionProps {
+  shelfExpansion: [boolean, (expanded: boolean) => void];
+}
+
 export function BrowsePluginsTab({
+  shelfExpansion,
   onInstall,
   onUninstall,
   onOpenPlugin,
   onInstallFromSource,
-}: ShelfActions & {
-  onInstallFromSource: () => void;
-}) {
+}: ShelfActions &
+  ShelfExpansionProps & {
+    onInstallFromSource: () => void;
+  }) {
   const isCompact = useIsCompactViewport();
 
   const {
@@ -342,6 +349,7 @@ export function BrowsePluginsTab({
             )}
             {shelves.length > 0 ? (
               <BrowseShelves
+                shelfExpansion={shelfExpansion}
                 hidden={trimmedQuery !== ""}
                 shelves={shelves}
                 onInstall={onInstall}
@@ -363,25 +371,28 @@ interface ShelfActions {
 }
 
 function BrowseShelves({
+  shelfExpansion: [showAllShelves, setShowAllShelves],
   shelves,
   hidden,
   ...actions
-}: ShelfActions & {
-  shelves: PluginBrowseShelf[];
-  hidden: boolean;
-}) {
-  const [showAllShelves, setShowAllShelves] = useState(false);
+}: ShelfActions &
+  ShelfExpansionProps & {
+    shelves: PluginBrowseShelf[];
+    hidden: boolean;
+  }) {
   const deferShelves = !showAllShelves && shelves.length > INITIAL_SHELF_COUNT;
 
   useEffect(() => {
-    if (!deferShelves) return;
+    if (!deferShelves) {
+      finishInitialCatalogFrame();
 
-    const frame = requestAnimationFrame(() => {
-      setShowAllShelves(true);
-    });
+      return;
+    }
+
+    const frame = requestAnimationFrame(() => setShowAllShelves(true));
 
     return () => cancelAnimationFrame(frame);
-  }, [deferShelves]);
+  }, [deferShelves, setShowAllShelves]);
 
   const visibleShelves = deferShelves
     ? shelves.slice(0, INITIAL_SHELF_COUNT)

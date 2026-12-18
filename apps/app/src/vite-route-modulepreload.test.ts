@@ -252,7 +252,7 @@ it("preloads only the modules for the initial workspace, thread or Plugins route
   }
 });
 
-it("emits static modulepreload tags for explicit bootstrap modules without gating", async () => {
+it("preloads bootstrap modules globally and their styles only on direct Plugins visits", async () => {
   const root = await realpath(
     await mkdtemp(join(tmpdir(), "omnyo-route-static-preload-")),
   );
@@ -264,7 +264,8 @@ it("emits static modulepreload tags for explicit bootstrap modules without gatin
         "main.js":
           'window.appEntry = import("./src/app-entry.tsx"); window.tools = () => import("./src/views/ToolsView.tsx"); window.overview = () => import("./src/components/plugin/PluginsOverview.tsx"); window.route = () => import("./src/views/SplitWorkspaceRoute.tsx"); window.thread = () => import("./src/views/thread-detail/ThreadDetailView.tsx");',
         "src/app-entry.tsx":
-          'import { shared } from "./entry-dep.js"; window.appEntryValue = shared;',
+          'import "./shell.css"; import { shared } from "./entry-dep.js"; window.appEntryValue = shared;',
+        "src/shell.css": ".shell { display: flex; }",
         "src/entry-dep.js": "export const shared = Math.random();",
         "src/views/SplitWorkspaceRoute.tsx": 'export default "route";',
         "src/views/ToolsView.tsx": 'export default "tools";',
@@ -302,7 +303,17 @@ it("emits static modulepreload tags for explicit bootstrap modules without gatin
     expect(
       staticPreloads.some((href) => /\/app-entry-[\w-]+\.js$/.test(href)),
     ).toBe(true);
+
+    expect(html).not.toContain('<link rel="preload" as="style"');
     const source = gateSource ?? "";
+    const urls = runRoutePreloadGate(source, "/plugins");
+    expect(urls.filter((url) => url.endsWith(".css"))).toEqual([
+      expect.stringMatching(/^\/app\/assets\/.+\.css$/),
+    ]);
+    expect(urls.some((url) => /\/app-entry-[\w-]+\.js$/.test(url))).toBe(false);
+    expect(
+      runRoutePreloadGate(source, "/").some((url) => url.endsWith(".css")),
+    ).toBe(false);
     expect(source).not.toContain("__omnyoPrioritizeSavedRead");
     expect(runRoutePreloadGate(source, "/settings")).toEqual([]);
     const threadUrls = runRoutePreloadGate(source, "/threads/thr_example");

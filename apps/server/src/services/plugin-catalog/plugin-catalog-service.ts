@@ -1,4 +1,4 @@
-import { mkdir, readFile, rm } from "node:fs/promises";
+import { mkdir, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import {
@@ -42,10 +42,7 @@ import {
   listBundledPluginRegistrations,
   type BundledPluginRegistration,
 } from "../plugins/builtin-registry.js";
-import {
-  readPluginManifest,
-  type PluginManifest,
-} from "../plugins/manifest.js";
+import { readPluginMetadata } from "../plugins/manifest.js";
 import type { PluginService } from "../plugins/plugin-service.js";
 import {
   SERVER_MOVE_FROZEN_RETRY_MS,
@@ -333,10 +330,8 @@ export function createPluginCatalogService(deps: {
       : compatibility.effective.map((problem) => problem.message).join("; ");
   }
 
-  function entryManifest(
-    entry: BundledPluginRegistration,
-  ): Promise<PluginManifest | null> {
-    return readPluginManifest(entry.rootDir).catch((error: unknown) => {
+  function entryMetadata(entry: BundledPluginRegistration) {
+    return readPluginMetadata(entry.rootDir).catch((error: unknown) => {
       deps.warn?.(
         `official plugin ${entry.name} is unavailable: ${
           error instanceof Error ? error.message : String(error)
@@ -347,10 +342,68 @@ export function createPluginCatalogService(deps: {
     });
   }
 
-  async function requireBundledManifest(
+  type Metadata = Awaited<ReturnType<typeof readPluginMetadata>>;
+
+  type Listing =
+    | { kind: "discovered"; files: string[] }
+    | { kind: "verified"; files: string[]; stamps: string[]; data: Metadata };
+
+  const searchMetadata = new WeakMap<MarketplaceEntry, Listing>();
+
+  async function fileStamps(files: string[]) {
+    try {
+      return await Promise.all(
+        files.map(async (path) => {
+          const file = await stat(path, { bigint: true });
+
+          return [
+            file.dev,
+            file.ino,
+            file.size,
+            file.mtimeNs,
+            file.ctimeNs,
+          ].join("/");
+        }),
+      );
+    } catch {
+      return null;
+    }
+  }
+
+  async function metadataForSearch(
+    entry: MarketplaceEntry,
     bundled: BundledPluginRegistration,
-  ): Promise<{ manifest: PluginManifest; problem: string | null }> {
-    const manifest = await entryManifest(bundled);
+  ) {
+    const cached = searchMetadata.get(entry);
+    const before = cached ? await fileStamps(cached.files) : null;
+
+    if (cached?.kind === "verified" && isDeepStrictEqual(before, cached.stamps))
+      return cached.data;
+
+    const data = await entryMetadata(bundled);
+
+    if (!data) {
+      searchMetadata.delete(entry);
+
+      return null;
+    }
+
+    const files = data.files;
+
+    searchMetadata.set(
+      entry,
+      before &&
+        isDeepStrictEqual(cached?.files, files) &&
+        isDeepStrictEqual(before, await fileStamps(files))
+        ? { kind: "verified", files, stamps: before, data }
+        : { kind: "discovered", files },
+    );
+
+    return data;
+  }
+
+  async function requireBundledManifest(bundled: BundledPluginRegistration) {
+    const manifest = (await entryMetadata(bundled))?.manifest ?? null;
 
     if (manifest === null) {
       throw new Error(
@@ -365,28 +418,6 @@ export function createPluginCatalogService(deps: {
         sdkRange: manifest.pluginSdkRange,
       }),
     };
-  }
-
-  async function bundledIcon(
-    manifest: PluginManifest,
-  ): Promise<{ bytes: Buffer; hash: string } | null> {
-    const path = manifest.branding.compactIconPath;
-
-    if (path === undefined) return null;
-
-    try {
-      const bytes = await readFile(path);
-
-      return { bytes, hash: brandingAssetHash(bytes) };
-    } catch (error: unknown) {
-      deps.warn?.(
-        `bundled plugin ${manifest.id} icon is unreadable: ${
-          error instanceof Error ? error.message : String(error)
-        }`,
-      );
-
-      return null;
-    }
   }
 
   function entryIconAssetUrl(
@@ -424,8 +455,10 @@ export function createPluginCatalogService(deps: {
     const official = isReservedMarketplace(row.name);
     const bundled = bundledRegistration(entry);
 
-    const manifest =
-      bundled === undefined ? null : await entryManifest(bundled);
+    const bundle =
+      bundled === undefined ? null : await metadataForSearch(entry, bundled);
+
+    const manifest = bundle?.manifest ?? null;
 
     if (bundled !== undefined && manifest === null) return null;
     const pluginId = bundled?.pluginId ?? entry.id;
@@ -462,19 +495,16 @@ export function createPluginCatalogService(deps: {
     )
       return null;
 
-    const bundledIconAsset =
-      manifest === null ? null : await bundledIcon(manifest);
-
     const iconAsset =
       bundled === undefined
         ? entryIconAsset(row.name, entry.id)
-        : bundledIconAsset === null
+        : !bundle?.compactIcon
           ? { iconUrl: null, iconTinted: false }
           : {
               iconUrl: entryIconAssetUrl(
                 row.name,
                 entryId,
-                bundledIconAsset.hash,
+                brandingAssetHash(bundle.compactIcon),
               ),
               iconTinted: true,
             };
@@ -1032,16 +1062,15 @@ export function createPluginCatalogService(deps: {
         entry === undefined ? undefined : bundledRegistration(entry);
 
       if (bundled === undefined) return undefined;
-      const manifest = await entryManifest(bundled);
-      const icon = manifest === null ? null : await bundledIcon(manifest);
+      const bytes = (await entryMetadata(bundled))?.compactIcon;
 
-      return icon === null
-        ? undefined
-        : {
-            bytes: icon.bytes,
+      return bytes
+        ? {
+            bytes,
             contentType: BUNDLED_ICON_CONTENT_TYPE,
-            hash: icon.hash,
-          };
+            hash: brandingAssetHash(bytes),
+          }
+        : undefined;
     },
 
     listMarketplaces() {

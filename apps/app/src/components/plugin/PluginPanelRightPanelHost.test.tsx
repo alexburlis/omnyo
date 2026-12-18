@@ -221,7 +221,7 @@ vi.mock("@/hooks/queries/plugin-settings-queries", () => ({
   usePluginList: () => ({ data: { plugins: [] } }),
 }));
 
-vi.mock("@/views/ToolsView", () => ({
+vi.mock("@/views/PluginDetailPaneView", () => ({
   PluginDetailPaneView: ({ pluginId }: { pluginId: string }) => (
     <div data-testid="marketplace-plugin-detail">Details for {pluginId}</div>
   ),

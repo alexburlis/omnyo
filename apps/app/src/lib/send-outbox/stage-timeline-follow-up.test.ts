@@ -2,7 +2,10 @@ import { QueryClient } from "@tanstack/react-query";
 import { afterEach, expect, it, vi } from "vitest";
 import { withPendingSentMessages } from "@/hooks/cache-owners/pending-sent-messages";
 import { stageTimelineFollowUp } from "./stage-timeline-follow-up";
-import { readStagingFollowUps } from "./staging-follow-ups";
+import {
+  readStagingFollowUps,
+  removeStagingFollowUp,
+} from "./staging-follow-ups";
 import {
   pendingQueueFollowUps,
   pendingTimelineSubmissions,
@@ -65,6 +68,8 @@ it("renders identical sends immediately and replaces only the confirmed submissi
           message: args.message,
         },
       });
+
+      removeStagingFollowUp(args.submissionId);
 
       return "staged";
     },
@@ -139,7 +144,13 @@ it.each([
   "shows a follow-up to an %s thread in exactly one place from the click until it is staged",
   async (status, chatRows, queueRows) => {
     vi.mocked(outbox.isSendOutboxAvailable).mockResolvedValue(true);
-    vi.mocked(outbox.stageThreadMessageInOutbox).mockResolvedValue("staged");
+    vi.mocked(outbox.stageThreadMessageInOutbox).mockImplementation(
+      async (args) => {
+        removeStagingFollowUp(args.submissionId);
+
+        return "staged";
+      },
+    );
     const queryClient = new QueryClient();
     const threadId = `thr_${status}`;
 

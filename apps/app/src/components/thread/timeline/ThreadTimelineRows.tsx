@@ -3038,14 +3038,16 @@ function buildTimelineRowsListItems(
 }
 
 const SENT_USER_ROW_ENTRANCE_CLASS_NAME =
-  "animate-in fade-in-0 slide-in-from-bottom-1 duration-(--motion-duration-base) ease-out";
+  "animate-in max-md:fade-in-0 slide-in-from-bottom-1 duration-(--motion-duration-base) ease-out";
 
 function rowArrivalKey(row: ThreadTimelineViewRow): string {
-  return row.kind === "conversation" &&
-    row.role === "user" &&
-    row.turnRequest.clientRequestId !== null
-    ? `request:${row.turnRequest.clientRequestId}`
-    : row.id;
+  if (row.kind !== "conversation" || row.role !== "user") return row.id;
+  const { submissionId, clientRequestId } = row.turnRequest;
+
+  // INVARIANT: An outbox row has its submission ID before the host assigns a request ID.
+  if (submissionId) return `submission:${submissionId}`;
+
+  return clientRequestId === null ? row.id : `request:${clientRequestId}`;
 }
 
 const LIVE_ROW_ENTRANCE_CLASS_NAME =

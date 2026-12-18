@@ -145,7 +145,14 @@ const DOCS_CATALOG_ENTRY = {
   installed: true,
 };
 
-function installFetch(plugins: readonly unknown[] = [AUTOMATIONS_PLUGIN]) {
+function installFetch(
+  plugins: readonly unknown[] = [AUTOMATIONS_PLUGIN],
+  results: readonly unknown[] = [
+    AUTOMATIONS_CATALOG_ENTRY,
+    DOCS_CATALOG_ENTRY,
+    GITHUB_CATALOG_ENTRY,
+  ],
+) {
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: RequestInfo | URL) => {
@@ -182,11 +189,7 @@ function installFetch(plugins: readonly unknown[] = [AUTOMATIONS_PLUGIN]) {
 
       if (url.pathname === "/api/v1/plugin-catalog/search") {
         return responseJson({
-          results: [
-            AUTOMATIONS_CATALOG_ENTRY,
-            DOCS_CATALOG_ENTRY,
-            GITHUB_CATALOG_ENTRY,
-          ],
+          results,
           collections: [],
         });
       }
@@ -304,6 +307,52 @@ describe("PluginsOverview", () => {
     );
     expect(screen.getByTestId("location-path").textContent).toContain(
       "automations",
+    );
+  });
+
+  it("only stages the first visit to a large catalog within this overview", async () => {
+    const results = Array.from({ length: 8 }, (_, index) => ({
+      ...GITHUB_CATALOG_ENTRY,
+      pluginId: `plugin-${index}`,
+      entryId: `plugin-${index}`,
+      displayName: `Plugin ${index}`,
+      categoryId: `category-${index}`,
+      category: `Category ${index}`,
+    }));
+
+    installFetch(undefined, results);
+
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) =>
+      frames.push(callback),
+    );
+    const { wrapper } = createQueryClientTestHarness();
+    render(
+      <MemoryRouter initialEntries={["/plugins"]}>
+        <PluginsOverview />
+        <SwitchViewButton view="browse" />
+        <SwitchViewButton view="installed" />
+      </MemoryRouter>,
+      { wrapper },
+    );
+
+    const cards = () =>
+      screen.getAllByRole("button", { name: /^Open Plugin [0-9]+ details$/u });
+
+    await screen.findByRole("button", { name: "Open Plugin 0 details" });
+    expect(cards()).toHaveLength(3);
+    await act(async () => {
+      for (const callback of frames.splice(0)) callback(performance.now());
+    });
+    expect(cards()).toHaveLength(results.length);
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "switch-to-installed" }),
+    );
+    await screen.findByTestId("plugin-row-automations");
+    fireEvent.click(screen.getByRole("button", { name: "switch-to-browse" }));
+    expect(cards().map((button) => button.getAttribute("aria-label"))).toEqual(
+      results.map((entry) => `Open ${entry.displayName} details`),
     );
   });
 

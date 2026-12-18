@@ -20,6 +20,7 @@ import { availableModelFixture } from "../helpers/available-models.js";
 import {
   seedEvent,
   seedThread,
+  seedThreadRuntimeState,
   type seedThreadFixture,
 } from "../helpers/seed.js";
 import type { TestAppHarness } from "../helpers/test-app.js";
@@ -51,7 +52,7 @@ export function installPerformanceHost(
   const file = "Performance file contents.\n".repeat(4096);
   const activeTurns = new Map<string, string>();
   const unexpected: string[] = [];
-  const dispatches: { threadId: string; input: string }[] = [];
+  const dispatches: { threadId: string; input: string; at: number }[] = [];
   const stops: string[] = [];
   const received: string[] = [];
 
@@ -59,6 +60,11 @@ export function installPerformanceHost(
     string,
     { seq: number; dataBase64: string }[]
   >();
+
+  const providerIdFor = (threadId: string) =>
+    process.env.OMNYO_PERFORMANCE_DIAGNOSTIC === "user-actions"
+      ? "performance-inert-" + threadId
+      : "performance-inert";
 
   const emit = (
     threadId: string,
@@ -68,7 +74,7 @@ export function installPerformanceHost(
     seedEvent(harness.deps, {
       threadId,
       environmentId: fixture.environment.id,
-      providerThreadId: "performance-inert",
+      providerThreadId: providerIdFor(threadId),
       scope: turnScope(turnId),
       sequence: getLatestThreadSequence(harness.db, { threadId }) + 1,
       type,
@@ -215,6 +221,7 @@ export function installPerformanceHost(
       case "thread.start":
       case "turn.submit": {
         dispatches.push({
+          at: performance.now(),
           threadId: command.threadId,
           input: JSON.stringify(command.input),
         });
@@ -223,7 +230,7 @@ export function installPerformanceHost(
         emit(command.threadId, "turn/started", turnId);
 
         return command.type === "thread.start"
-          ? { providerThreadId: "performance-inert" }
+          ? { providerThreadId: providerIdFor(command.threadId) }
           : { trace: { spans: [] } };
       }
 
@@ -341,7 +348,7 @@ export function installPerformanceHost(
     },
   });
 
-  return { unexpected, file, dispatches, stops, received };
+  return { unexpected, file, dispatches, stops, received, providerIdFor };
 }
 
 export async function runAppPerformance(
@@ -389,7 +396,9 @@ export async function runAppPerformance(
 
   if (
     diagnostic &&
-    !["history-navigation", "browser-actions"].includes(diagnostic)
+    !["history-navigation", "browser-actions", "user-actions"].includes(
+      diagnostic,
+    )
   )
     throw new Error("Unknown performance diagnostic");
 
@@ -446,6 +455,73 @@ export async function runAppPerformance(
   const page = await context.newPage();
   page.setDefaultTimeout(30000);
   page.setDefaultNavigationTimeout(30000);
+  const threadPath = `/projects/${project.id}/threads/${thread.id}`;
+
+  if (diagnostic === "user-actions") {
+    try {
+      const { runActions } = await import(
+        new URL(
+          "../../../../scripts/performance-actions/run.mjs",
+          import.meta.url,
+        ).href
+      );
+
+      const inert = Array.from({ length: samples }, (_, round) => {
+        const { id } =
+          round === 0
+            ? actionThread
+            : seedThread(harness.deps, {
+                projectId: project.id,
+                environmentId: args.environment.id,
+                providerId: thread.providerId,
+                title: "Inert action fixture " + round,
+              });
+
+        seedThreadRuntimeState(harness.deps, {
+          threadId: id,
+          environmentId: args.environment.id,
+          providerThreadId: host.providerIdFor(id),
+          model: "test-default",
+          reasoningLevel: "low",
+        });
+
+        return origin + `/projects/${project.id}/threads/${id}`;
+      });
+
+      const result = await runActions({
+        page,
+        thread: origin + threadPath,
+        inert,
+        host,
+        samples,
+      });
+
+      result.errors.push(...host.unexpected, ...heavyHost.unexpected);
+
+      const report = {
+        ...result,
+        binding: source,
+        cpu: cpus()[0]?.model,
+        browser: browser.version(),
+        node: process.version,
+        viewport: page.viewportSize(),
+      };
+
+      await writeFile(output, JSON.stringify(report, null, 2) + "\n", {
+        flag: "wx",
+      });
+
+      if (result.errors.length || result.failed.length)
+        throw new Error(
+          "Action budget failed. Inspect the saved report for missing, failed or slow actions.",
+        );
+    } finally {
+      await context.close();
+    }
+
+    return;
+  }
+
   const metrics: Metric[] = [];
   const errors: string[] = [];
   let requestCount = 0;
@@ -532,7 +608,6 @@ export async function runAppPerformance(
   };
 
   observe(page);
-  const threadPath = `/projects/${project.id}/threads/${thread.id}`;
 
   const answer =
     "Performance answer 39. This synthetic completed message is readable.";

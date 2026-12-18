@@ -67,7 +67,7 @@ function ChatWidthMockup({ width }: { width: ChatWidth }) {
         {formatChatWidth(width)}
       </span>
       <div
-        className="mx-auto flex w-full flex-col gap-1.5 transition-[max-width] duration-150 ease-out"
+        className="mx-auto flex w-full flex-col gap-1.5 transition-[max-width] duration-(--motion-duration-fast) ease-out"
         style={{ maxWidth: `${columnPercent}%` }}
       >
         <div className="ml-auto h-3 w-2/5 rounded-md bg-primary/25" />

@@ -1,4 +1,4 @@
-import type { QueryClient } from "@tanstack/react-query";
+import { replaceEqualDeep, type QueryClient } from "@tanstack/react-query";
 import {
   applyOutboxThreadMessageDelivered,
   beginOutboxThreadMessageTransaction,
@@ -9,6 +9,7 @@ import type {
   CreateQueuedMessageRequest,
   CreateThreadRequest,
 } from "@omnyo/server-contract";
+import { removeStagingFollowUp } from "./staging-follow-ups";
 import { wsManager } from "../ws";
 import { indexedDbSendOutboxProbe } from "./send-outbox-database";
 import {
@@ -50,9 +51,11 @@ let storeId: string | null = null;
 
 let snapshot: readonly OutboxEntry[] = EMPTY_ENTRIES;
 
-let snapshotRevision = 0;
+let snapshotRevision: symbol | "ready" | undefined;
 
 const snapshotListeners = new Set<() => void>();
+
+const chatAliasListeners = new Set<() => void>();
 
 interface NewChatWaiter {
   pendingChatId: string;
@@ -234,21 +237,31 @@ async function settleNewChatWaiters(
 }
 
 async function refreshSnapshot(store: SendOutboxStore): Promise<void> {
-  const revision = ++snapshotRevision;
+  const revision = Symbol();
+  snapshotRevision = revision;
+
+  // INVARIANT: A settled chat can leave the entry snapshot unchanged.
+  for (const listener of chatAliasListeners) listener();
+
   const entries = await store.list();
 
   await settleNewChatWaiters(store, entries);
 
   if (revision !== snapshotRevision) return;
 
-  snapshot =
+  const next =
     storeId === null
       ? EMPTY_ENTRIES
       : entries.filter((entry) => entry.storeId === storeId);
 
+  const previous = snapshot;
+  snapshot = replaceEqualDeep(previous, next);
+  snapshotRevision = "ready";
   reconcileThreadMessagePredictions(snapshot);
 
-  for (const listener of snapshotListeners) listener();
+  if (previous !== snapshot) {
+    for (const listener of snapshotListeners) listener();
+  }
 }
 
 function ensureRuntime(): SendOutboxRuntime {
@@ -281,8 +294,17 @@ function ensureRuntime(): SendOutboxRuntime {
     withDrainLock,
   });
 
-  store.subscribe(() => {
-    void refreshSnapshot(store);
+  store.subscribe((staged) => {
+    // INVARIANT: Only a local follow-up publishes its own committed row. A pending read must be superseded.
+    const publishedBySender =
+      staged?.action.kind === "thread-message" &&
+      staged.storeId === storeId &&
+      threadMessagePredictions.has(staged.submissionId) &&
+      snapshotRevision === "ready" &&
+      newChatWaiters.size === 0 &&
+      chatAliasListeners.size === 0;
+
+    if (!publishedBySender) void refreshSnapshot(store);
     drainer.wake();
   });
   ensureOutboxWakeListeners();
@@ -387,7 +409,7 @@ export async function stageThreadMessageInOutbox(args: {
     return "unavailable";
   }
 
-  const { drainer, store } = ensureRuntime();
+  const { store } = ensureRuntime();
 
   const staged = await store.stage({
     submissionId: args.submissionId,
@@ -411,8 +433,9 @@ export async function stageThreadMessageInOutbox(args: {
     staged,
   ];
 
+  removeStagingFollowUp(staged.submissionId);
+
   for (const listener of snapshotListeners) listener();
-  drainer.wake();
 
   return "staged";
 }
@@ -470,6 +493,14 @@ export async function readOutboxChatAlias(
   }
 
   return ensureRuntime().store.readAlias(pendingChatId);
+}
+
+export function subscribeOutboxChatAliases(listener: () => void): () => void {
+  chatAliasListeners.add(listener);
+
+  return () => {
+    chatAliasListeners.delete(listener);
+  };
 }
 
 export async function retryOutboxEntry(submissionId: string): Promise<void> {

@@ -1,5 +1,6 @@
 import { useCallback, useSyncExternalStore } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { afterInitialCatalogFrame } from "@/lib/initial-catalog-frame";
 import { sdk } from "@/lib/sdk";
 import {
   INBOX_SNAPSHOT_QUERY_KEY,
@@ -19,8 +20,12 @@ export function useInboxSnapshot({
   const query = useQuery({
     queryKey: INBOX_SNAPSHOT_QUERY_KEY,
     queryFn: ({ signal }) =>
-      fetchInboxSnapshot(queryClient, () =>
-        sdk.experimental_inbox.snapshot({ signal }),
+      afterInitialCatalogFrame(
+        () =>
+          fetchInboxSnapshot(queryClient, () =>
+            sdk.experimental_inbox.snapshot({ signal }),
+          ),
+        signal,
       ),
     ...INBOX_SNAPSHOT_QUERY_POLICY,
     enabled,

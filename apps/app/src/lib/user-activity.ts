@@ -1,8 +1,58 @@
 import { useSyncExternalStore } from "react";
+import { MOTION_DURATION_MS } from "@omnyo/shared-ui/motion";
 
 export const USER_ACTIVITY_WINDOW_MS = 15_000;
 
 const listeners = new Set<() => void>();
+
+let motionFrame: { handle: number; requestedAt: number } | undefined;
+
+function setSlowFrames(slow: boolean) {
+  const root = document.documentElement;
+
+  if (root.hasAttribute("data-slow-frames") === slow) return;
+
+  if (
+    document.querySelector(
+      '[data-state="closed"]:is([role="menu"],[role="dialog"],[role="listbox"],.omnyo-spotlight-backdrop)',
+    )
+  )
+    return;
+  root.toggleAttribute("data-slow-frames", slow);
+}
+
+function sampleInteractionFrames(): void {
+  if (typeof window.requestAnimationFrame !== "function") return;
+
+  const start = performance.now();
+  const threshold = MOTION_DURATION_MS.panel / 2;
+
+  if (motionFrame !== undefined) {
+    if (start - motionFrame.requestedAt >= threshold) setSlowFrames(true);
+
+    return;
+  }
+
+  const handle = window.requestAnimationFrame((first) => {
+    const requestedAt = performance.now();
+    const delayed = requestedAt - start >= threshold;
+
+    if (delayed) setSlowFrames(true);
+
+    motionFrame = {
+      requestedAt,
+      handle: window.requestAnimationFrame((second) => {
+        motionFrame = undefined;
+        const elapsed = performance.now() - requestedAt;
+        setSlowFrames(
+          delayed || Math.max(second - first, elapsed) >= threshold,
+        );
+      }),
+    };
+  });
+
+  motionFrame = { handle, requestedAt: start };
+}
 
 type UserActivityState =
   | { kind: "idle" }
@@ -39,7 +89,7 @@ function checkIdle(): void {
     return;
   }
 
-  transitionActivity({ kind: "idle" });
+  becomeIdle();
 }
 
 function becomeIdle(): void {
@@ -47,11 +97,17 @@ function becomeIdle(): void {
     clearTimeout(activityState.idleTimer);
   }
 
+  if (motionFrame !== undefined)
+    window.cancelAnimationFrame(motionFrame.handle);
+  motionFrame = undefined;
+  document.documentElement.removeAttribute("data-slow-frames");
   transitionActivity({ kind: "idle" });
 }
 
-function recordInput(): void {
+function recordInput(event?: Event): void {
   if (document.visibilityState !== "visible") return;
+
+  if (event) sampleInteractionFrames();
   const now = Date.now();
 
   if (activityState.kind === "active") {
@@ -89,6 +145,7 @@ function handleVisibilityChange(): void {
 if (typeof document !== "undefined" && typeof window !== "undefined") {
   const options = { capture: true, passive: true };
   window.addEventListener("keydown", recordInput, options);
+  window.addEventListener("beforeinput", recordInput, options);
   window.addEventListener("pointerdown", recordInput, options);
   window.addEventListener("touchstart", recordInput, options);
   window.addEventListener("wheel", recordFocusedInput, options);
@@ -109,10 +166,12 @@ export function isUserActive(): boolean {
   return activityState.kind === "active";
 }
 
-export function useUserActive(): boolean {
+const inactive = () => false;
+
+export function useUserActive(enabled = true): boolean {
   return useSyncExternalStore(
     subscribeToUserActivity,
-    isUserActive,
-    () => false,
+    enabled ? isUserActive : inactive,
+    inactive,
   );
 }

@@ -173,13 +173,16 @@ export async function drainSendOutbox(
     return { delivered: [], outcome: "unsupported" };
   }
 
-  if ((await deps.store.readKnownStoreId()) !== storeId) {
+  const [knownStoreId, pending] = await Promise.all([
+    deps.store.readKnownStoreId(),
+    deps.store.list(),
+  ]);
+
+  if (knownStoreId !== storeId) {
     await deps.store.rememberStoreId(storeId);
   }
 
-  const entries = (await deps.store.list()).filter(
-    (entry) => entry.storeId === storeId,
-  );
+  const entries = pending.filter((entry) => entry.storeId === storeId);
 
   const pendingCreations = new Set(
     entries.flatMap((entry) =>

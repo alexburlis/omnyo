@@ -13,6 +13,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { defaultAppSettings, type AppCommandId } from "@omnyo/domain";
 import {
   AppCommandProvider,
+  hasOpenModal,
   useAppCommandContext,
   useAppCommandHandler,
   useAppCommandShortcut,
@@ -411,6 +412,23 @@ afterEach(() => {
 });
 
 describe("AppCommandProvider", () => {
+  it("allows commands through non-modal previews but still blocks on open dialogs", () => {
+    const preview = <div role="dialog" aria-modal="false" data-state="open" />;
+    const { rerender } = render(preview);
+    expect(hasOpenModal()).toBe(false);
+
+    rerender(<div role="dialog" data-state="open" />);
+    expect(hasOpenModal()).toBe(true);
+
+    rerender(
+      <>
+        {preview}
+        <div role="dialog" aria-modal="true" />
+      </>,
+    );
+    expect(hasOpenModal()).toBe(true);
+  });
+
   it("shares shortcut-hint modifier state after four seconds and clears it on release or blur", () => {
     vi.useFakeTimers();
     renderProvider(<ModifierState />);

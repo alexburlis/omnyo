@@ -1,4 +1,13 @@
+import { isNativeIosShell } from "@/lib/native-shell/native-shell";
 import { createContext, useLayoutEffect, useRef, useState } from "react";
+
+export function usesToolbarScrollUnder(isCompactViewport: boolean): boolean {
+  return (
+    isCompactViewport &&
+    (isNativeIosShell() ||
+      document.documentElement.dataset.nativePlatform === "ios")
+  );
+}
 
 export const ToolbarScrollEdgeContext = createContext(false);
 

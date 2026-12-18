@@ -274,6 +274,27 @@ describe("ThreadDetailHeader", () => {
       expect(rows).toHaveLength(5);
     });
 
+    it("returns focus on Escape without a desktop chat details exit animation", async () => {
+      seedThread();
+      renderHeader({});
+      const chip = screen.getByTestId("thread-composer-context");
+      chip.focus();
+      openDetails();
+
+      const dialog = screen
+        .getByTestId("thread-composer-meta")
+        .closest('[role="dialog"]');
+
+      expect(
+        dialog?.classList.contains("data-[state=closed]:animate-none!"),
+      ).toBe(true);
+      fireEvent.keyDown(document, { key: "Escape" });
+      await waitFor(() =>
+        expect(screen.queryByTestId("thread-composer-meta")).toBeNull(),
+      );
+      await waitFor(() => expect(document.activeElement).toBe(chip));
+    });
+
     it("names the machine in the bar when there is no checkout", () => {
       seedThread();
       renderHeader({});

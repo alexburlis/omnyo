@@ -1472,7 +1472,7 @@ describe("iOS Dynamic Type", () => {
     expect(phoneSmall * Math.min(1.941, chromeMax)).toBeCloseTo(20.25);
     expect(phoneSmall * Math.min(3.118, readMax)).toBe(30);
     expect(css).toMatch(
-      /:where\(input, textarea, \[contenteditable="true"\]\)\s*\{\s*--text-base:\s*max\(1rem,/u,
+      /:where\(input, textarea, \[contenteditable="true"\]\)\s*\{\s*--text-base:\s*max\(\s*1rem,/u,
     );
   });
 });

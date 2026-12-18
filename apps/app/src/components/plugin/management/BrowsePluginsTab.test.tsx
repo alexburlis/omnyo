@@ -11,7 +11,11 @@ import {
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 import { MemoryRouter, useLocation } from "react-router-dom";
-import { StrictMode } from "react";
+import { StrictMode, useState, type ComponentProps } from "react";
+import {
+  afterInitialCatalogFrame,
+  beginInitialCatalogFrame,
+} from "@/lib/initial-catalog-frame";
 import { appToast } from "@/components/ui/app-toast";
 import {
   pluginCatalogSearchQueryKey,
@@ -24,7 +28,7 @@ import type {
 } from "@/hooks/queries/plugin-catalog-queries";
 import { createQueryClientTestHarness } from "@/test/queryClientTestHarness";
 import { makeInstalledPlugin } from "@/test/fixtures/plugins";
-import { BrowsePluginsTab } from "./BrowsePluginsTab";
+import { BrowsePluginsTab as BrowseTab } from "./BrowsePluginsTab";
 import { CompactViewportOverrideProvider } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { PLUGINS_BROWSE_DESCRIPTION } from "../plugins-collection-copy";
 
@@ -121,6 +125,14 @@ function LocationProbe() {
   const location = useLocation();
 
   return <output data-testid="location-search">{location.search}</output>;
+}
+
+function BrowsePluginsTab(
+  props: Omit<ComponentProps<typeof BrowseTab>, "shelfExpansion">,
+) {
+  const shelfExpansion = useState(false);
+
+  return <BrowseTab {...props} shelfExpansion={shelfExpansion} />;
 }
 
 function renderBrowse(
@@ -272,9 +284,17 @@ describe("BrowsePluginsTab", () => {
       "Open Plugin 2 details",
     ]);
 
+    beginInitialCatalogFrame();
+    const read = vi.fn(async () => cardOrder());
+    const pending = afterInitialCatalogFrame(read);
+    expect(read).not.toHaveBeenCalled();
     await act(async () => {
       for (const callback of frames.splice(0)) callback(performance.now());
     });
+    expect(read).toHaveBeenCalledOnce();
+    expect(await pending).toEqual(
+      entries.map((entry) => `Open ${entry.displayName} details`),
+    );
 
     const last = await screen.findByRole("button", {
       name: "Open Plugin 7 details",
@@ -288,6 +308,37 @@ describe("BrowsePluginsTab", () => {
     );
     fireEvent.click(last);
     expect(onOpenPlugin).toHaveBeenCalledWith("plugin-7", last);
+  });
+
+  it("keeps card focus and controls when the full installed list arrives", async () => {
+    const { queryClient } = renderBrowse({
+      entries: [{ ...MEMORY_ENTRY, installed: true }],
+      collections: [],
+    });
+
+    const card = await screen.findByRole("button", {
+      name: "Open Memory details",
+    });
+
+    const installed = screen.getByRole("button", { name: "Memory installed" });
+    expect(screen.queryByRole("switch")).toBeNull();
+    card.focus();
+
+    queryClient.setQueryData(pluginListQueryKey(true), [
+      makeInstalledPlugin({
+        id: "memory",
+        source: "builtin:memory",
+        enabled: false,
+      }),
+    ]);
+    await screen.findByRole("switch", { name: "Enable Memory" });
+    expect(document.activeElement).toBe(card);
+    expect(screen.getByRole("button", { name: "Memory installed" })).toBe(
+      installed,
+    );
+    expect(screen.getByRole("button", { name: "Open Memory details" })).toBe(
+      card,
+    );
   });
 
   it("shares live card data across shelves and matches jobs by marketplace", async () => {

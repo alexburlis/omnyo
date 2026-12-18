@@ -384,6 +384,29 @@ describe("BottomAnchoredScrollBody", () => {
     expect(anchorApi?.isAtBottom).toBe(true);
   });
 
+  it("anchors immediately without rescanning a stationary timeline after scrolling", () => {
+    vi.useFakeTimers();
+
+    try {
+      const ids = rowIds("row", 20);
+      const timeline = renderTimeline({ ids, heights: uniformHeights(ids) });
+      const scans = vi.spyOn(timeline.viewport, "querySelectorAll");
+
+      timeline.userScrollTo(1_230);
+      expect(anchorApi?.isAtBottom).toBe(false);
+      expect(scans).toHaveBeenCalled();
+      scans.mockClear();
+      act(() => {
+        vi.advanceTimersByTime(250);
+      });
+      expect(scans).not.toHaveBeenCalled();
+      timeline.resizeRow("row-0", 180);
+      expect(timeline.rowTop("row-12")).toBe(-30);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("keeps the visible message still while older history is prepended", () => {
     const ids = rowIds("row", 20);
     const heights = uniformHeights(ids);
@@ -429,6 +452,23 @@ describe("BottomAnchoredScrollBody", () => {
     expect(timeline.rowTop("row-10")).toBe(before);
     timeline.resizeRow("row-5", 20);
     expect(timeline.rowTop("row-10")).toBe(before);
+  });
+
+  it("publishes the first move away from the bottom before the scroll frame paints", () => {
+    const ids = rowIds("row", 20);
+
+    const { viewport, maxScroll } = renderTimeline({
+      ids,
+      heights: uniformHeights(ids),
+    });
+
+    act(() => {
+      viewport.dispatchEvent(new WheelEvent("wheel", { deltaY: -120 }));
+      expect(anchorApi?.isAtBottom).toBe(true);
+      viewport.scrollTop = maxScroll() - 120;
+      viewport.dispatchEvent(new Event("scroll"));
+      expect(anchorApi?.isAtBottom).toBe(false);
+    });
   });
 
   it("does not move a detached reader when new content arrives below", () => {
@@ -617,6 +657,32 @@ describe("BottomAnchoredScrollBody", () => {
       expect(timeline.viewport.scrollTop).toBe(timeline.maxScroll());
     },
   );
+
+  it("takes one geometry snapshot and one descendant list per reading anchor", () => {
+    const timeline = renderTimeline({
+      ids: ["answer"],
+      heights: new Map([["answer", 2_000]]),
+    });
+
+    const row = timeline.viewport.querySelector("[data-timeline-row-id]");
+
+    if (!row) throw new Error("Missing row");
+    const quote = document.createElement("blockquote");
+    const paragraph = document.createElement("p");
+    quote.append(paragraph);
+    row.append(quote);
+    const leaves = vi.spyOn(row, "querySelectorAll");
+    vi.spyOn(paragraph, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(0, -50, 100, 500),
+    );
+    vi.mocked(timeline.viewport.getBoundingClientRect).mockClear();
+
+    timeline.userScrollTo(800);
+    expect(leaves).toHaveBeenCalledOnce();
+    expect(timeline.viewport.getBoundingClientRect).toHaveBeenCalledOnce();
+    expect(paragraph.getBoundingClientRect).toHaveBeenCalledOnce();
+    expect(anchorApi?.isAtBottom).toBe(false);
+  });
 
   it("keeps an interior paragraph still when an earlier paragraph grows", () => {
     const timeline = renderTimeline({

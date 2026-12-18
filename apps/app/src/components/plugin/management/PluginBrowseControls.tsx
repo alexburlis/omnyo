@@ -248,7 +248,7 @@ export function PluginCollectionToolbar({
   );
 }
 
-const SEARCH_COMMIT_DELAY_MS = 200;
+const SEARCH_COMMIT_DELAY_MS = 80;
 
 function usePluginSearchDraft(
   query: string,
@@ -294,7 +294,9 @@ function usePluginSearchDraft(
     setDraft(value);
     cancelPending();
 
-    if (value === "") {
+    const filledAtOnce = draft === "" && Array.from(value).length > 1;
+
+    if (value === "" || filledAtOnce) {
       commit(value);
 
       return;

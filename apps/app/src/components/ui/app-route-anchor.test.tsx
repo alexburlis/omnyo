@@ -10,6 +10,8 @@ import {
 import { createPortal } from "react-dom";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { ThreadDetailPromptArea } from "@/views/thread-detail/LazyThreadDetailPromptArea";
+import { isForegroundThreadOpenBusy } from "@/lib/foreground-thread-priority";
 import { PluginContext } from "@/components/plugin/plugin-context";
 import { experimental_useAppNavigate } from "@/lib/plugin-sdk-hooks";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -160,6 +162,94 @@ describe("RouteAnchor transition navigation", () => {
       isPending: false,
       pathname: "/threads/thr-new",
     });
+  });
+
+  it.each(["visible", "hidden"] as const)(
+    "releases home navigation priority if frames stop while %s",
+    (visibility) => {
+      const state = vi
+        .spyOn(document, "visibilityState", "get")
+        .mockReturnValue(visibility);
+
+      vi.stubGlobal(
+        "requestAnimationFrame",
+        vi.fn(() => 42),
+      );
+
+      try {
+        render(
+          <MemoryRouter initialEntries={["/"]}>
+            <RouteNavigationProvider>
+              <RouteAnchor href="/threads/thr-next">Open next</RouteAnchor>
+            </RouteNavigationProvider>
+          </MemoryRouter>,
+        );
+        fireEvent.click(screen.getByRole("link", { name: "Open next" }));
+        expect(isForegroundThreadOpenBusy()).toBe(visibility === "visible");
+        state.mockReturnValue("hidden");
+        fireEvent(document, new Event("visibilitychange"));
+        expect(isForegroundThreadOpenBusy()).toBe(false);
+      } finally {
+        state.mockRestore();
+        vi.unstubAllGlobals();
+      }
+    },
+  );
+
+  it.each([
+    ["/threads/thr-new", false, 1],
+    ["/threads/thr-ready", true, 0],
+    ["/threads/pending_new", false, 0],
+    ["/plugins", false, 0],
+  ] as const)(
+    "starts composer loading only on a real chat activation (%s)",
+    (href, loaded, calls) => {
+      const isLoaded = vi
+        .spyOn(ThreadDetailPromptArea, "isLoaded")
+        .mockReturnValue(loaded);
+
+      const preload = vi
+        .spyOn(ThreadDetailPromptArea, "preload")
+        .mockResolvedValue(undefined);
+
+      try {
+        render(
+          <MemoryRouter initialEntries={["/"]}>
+            <RouteNavigationProvider>
+              <RouteAnchor href={href}>Open destination</RouteAnchor>
+            </RouteNavigationProvider>
+          </MemoryRouter>,
+        );
+        const link = screen.getByRole("link", { name: "Open destination" });
+        fireEvent.pointerEnter(link);
+        expect(preload).not.toHaveBeenCalled();
+        fireEvent.click(link);
+        expect(preload).toHaveBeenCalledTimes(calls);
+      } finally {
+        preload.mockRestore();
+        isLoaded.mockRestore();
+      }
+    },
+  );
+
+  it("opens a cold chat directly from home without a pending launcher render", () => {
+    samples.length = 0;
+    optimisticSamples.length = 0;
+    render(
+      <MemoryRouter initialEntries={["/"]}>
+        <RouteNavigationProvider>
+          <NavigationSampler />
+          <RouteAnchor href="/threads/thr-new">Open chat</RouteAnchor>
+        </RouteNavigationProvider>
+      </MemoryRouter>,
+    );
+    fireEvent.click(screen.getByRole("link", { name: "Open chat" }));
+    expect(samples.at(-1)).toEqual({
+      isPending: false,
+      pathname: "/threads/thr-new",
+    });
+    expect(samples.some((sample) => sample.isPending)).toBe(false);
+    expect(optimisticSamples.every((path) => path === null)).toBe(true);
   });
 
   it("navigates to a cached chat in the tap commit", () => {

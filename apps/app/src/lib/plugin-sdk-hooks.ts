@@ -122,6 +122,7 @@ import {
   openPaneContentInSplit,
   openPaneContentInTab,
 } from "@/lib/split-layout/openPaneContentInSplit";
+import { preloadThreadComposer } from "@/views/thread-detail/LazyThreadDetailPromptArea";
 import { paneContentForPathname } from "@/views/thread-detail/splitThreadNavigation";
 import { stripRoutePathSuffix } from "@omnyo/client-core/route-paths";
 import { useServerConnectionState } from "@/hooks/useServerConnectionState";
@@ -728,6 +729,7 @@ function useExperimentalAppNavigate(): experimental_AppNavigate {
       }
 
       void prefetchThreadOpen(queryClient, threadId);
+      preloadThreadComposer(threadId);
 
       const openIntent = options?.open ?? (options?.split ? "beside" : "here");
 

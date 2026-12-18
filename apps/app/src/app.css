@@ -773,6 +773,19 @@
   }
 }
 
+/* Reserve room for the editor and toolbar so the sticky footer doesn't cover the latest answer. */
+.thread-composer-placeholder {
+  min-height: 4rem;
+}
+
+@media (width >= 48rem) {
+  @container thread-pane (width > 30rem) and (height > 26rem) {
+    .thread-composer-placeholder {
+      min-height: 8rem;
+    }
+  }
+}
+
 @container promptbox-shell (max-width: 30rem) {
   [data-follow-up-composer] {
     --follow-up-composer-container-compact: true;
@@ -1450,8 +1463,8 @@ html[data-window-vibrancy]
     animation:
       omnyo-composer-glow-in var(--motion-duration-slow) var(--motion-ease-out)
         backwards,
-      omnyo-composer-glow-pulse 3.2s ease-in-out var(--motion-duration-slow)
-        infinite;
+      omnyo-composer-glow-pulse 3.2s var(--motion-ease-in-out)
+        var(--motion-duration-slow) infinite;
   }
 }
 
@@ -1727,7 +1740,7 @@ html[data-window-vibrancy]
 
 .omnyo-spotlight[data-state="closed"] {
   pointer-events: none !important;
-  animation: omnyo-spotlight-dismiss var(--motion-duration-fast)
+  animation: omnyo-spotlight-dismiss var(--motion-duration-panel)
     var(--motion-ease-standard) forwards;
 }
 
@@ -1746,13 +1759,48 @@ html[data-window-vibrancy]
 
 .omnyo-spotlight-backdrop[data-state="closed"] {
   pointer-events: none !important;
-  animation: omnyo-spotlight-fade-out var(--motion-duration-fast)
+  animation: omnyo-spotlight-fade-out var(--motion-duration-panel)
     var(--motion-ease-standard) forwards;
+}
+
+/* Keep the entrance motion, but show positioned content on the first frame. */
+@media (width >= 48rem) {
+  [data-radix-popper-content-wrapper]
+    > [data-state="open"]:is([role="menu"], [role="dialog"], [role="listbox"]),
+  [data-promptbox-typeahead-menu] {
+    --tw-enter-opacity: 1;
+  }
+
+  .omnyo-spotlight[data-state="open"] {
+    --spotlight-enter-opacity: 1;
+  }
+}
+
+/* Don't hold focus for an exit too short to show an intermediate frame. */
+@media (width >= 48rem) {
+  :root[data-slow-frames]
+    [data-radix-popper-content-wrapper]
+    > [data-state="closed"]:is(
+      [role="menu"],
+      [role="dialog"],
+      [role="listbox"]
+    ),
+  :root[data-slow-frames]
+    .omnyo-spotlight[data-state="closed"]:not([data-launcher-exit="send"]),
+  :root[data-slow-frames] .omnyo-spotlight-backdrop[data-state="closed"] {
+    animation: none;
+  }
+
+  :root[data-slow-frames]
+    [data-collapsible="rail"]
+    [data-sidebar="collapsible-body"] {
+    transition: none;
+  }
 }
 
 @keyframes omnyo-spotlight-fade-in {
   from {
-    opacity: 0;
+    opacity: var(--spotlight-enter-opacity, 0);
   }
 }
 

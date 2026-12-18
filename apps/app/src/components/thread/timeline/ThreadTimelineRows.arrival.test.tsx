@@ -4,6 +4,7 @@ import { cleanup, render } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, describe, expect, it } from "vitest";
+import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 import type { TimelineRow } from "@omnyo/server-contract";
 import {
   commandRow,
@@ -32,7 +33,11 @@ const historyRows: TimelineRow[] = [
   }),
 ];
 
-function sentRow(id: string, status: "pending" | "accepted"): TimelineRow {
+function sentRow(
+  id: string,
+  status: "pending" | "accepted",
+  submissionId?: string,
+): TimelineRow {
   return conversationRow({
     id,
     role: "user",
@@ -41,7 +46,8 @@ function sentRow(id: string, status: "pending" | "accepted"): TimelineRow {
     sourceSeqEnd: 3,
     threadId: "thr_main",
     turnRequest: {
-      clientRequestId: "req_sent",
+      ...(submissionId ? { submissionId } : {}),
+      clientRequestId: submissionId && status === "pending" ? null : "req_sent",
       isGrouped: false,
       kind: "message",
       status,
@@ -59,12 +65,14 @@ function timeline(
   return (
     <MemoryRouter>
       <QueryClientProvider client={queryClient}>
-        <ThreadTimelineRows
-          threadId="thr_main"
-          timelineRows={rows}
-          threadRuntimeDisplayStatus={status}
-          workspaceRootPath={undefined}
-        />
+        <TooltipProvider>
+          <ThreadTimelineRows
+            threadId="thr_main"
+            timelineRows={rows}
+            threadRuntimeDisplayStatus={status}
+            workspaceRootPath={undefined}
+          />
+        </TooltipProvider>
       </QueryClientProvider>
     </MemoryRouter>
   );
@@ -79,39 +87,62 @@ afterEach(() => {
 });
 
 describe("ThreadTimelineRows sent message arrival", () => {
-  it("animates only a newly sent user row and not its confirmed replacement", () => {
+  it.each([
+    { identity: "request ID", submissionId: undefined },
+    {
+      identity: "outbox submission ID",
+      submissionId: "sub_0123456789abcdef0123456789abcdef",
+    },
+  ])(
+    "animates a send only once across confirmation by $identity",
+    ({ submissionId }) => {
+      const queryClient = new QueryClient();
+      const view = render(timeline(queryClient, historyRows));
+
+      expect(
+        rowWrapper(view.container, "user_history")?.classList.contains(
+          ENTRANCE_CLASS,
+        ),
+      ).toBe(false);
+
+      view.rerender(
+        timeline(queryClient, [
+          ...historyRows,
+          sentRow("optimistic-user-1", "pending", submissionId),
+        ]),
+      );
+
+      expect(
+        rowWrapper(view.container, "optimistic-user-1")?.classList.contains(
+          ENTRANCE_CLASS,
+        ),
+      ).toBe(true);
+
+      view.rerender(
+        timeline(queryClient, [
+          ...historyRows,
+          sentRow("user_confirmed", "accepted", submissionId),
+        ]),
+      );
+
+      const confirmed = rowWrapper(view.container, "user_confirmed");
+      expect(confirmed).not.toBeNull();
+      expect(confirmed?.classList.contains(ENTRANCE_CLASS)).toBe(false);
+    },
+  );
+
+  it("keeps outgoing text visible during the desktop slide", () => {
     const queryClient = new QueryClient();
     const view = render(timeline(queryClient, historyRows));
 
-    expect(
-      rowWrapper(view.container, "user_history")?.classList.contains(
-        ENTRANCE_CLASS,
-      ),
-    ).toBe(false);
-
     view.rerender(
-      timeline(queryClient, [
-        ...historyRows,
-        sentRow("optimistic-user-1", "pending"),
-      ]),
+      timeline(queryClient, [...historyRows, sentRow("pending", "pending")]),
     );
 
-    expect(
-      rowWrapper(view.container, "optimistic-user-1")?.classList.contains(
-        ENTRANCE_CLASS,
-      ),
-    ).toBe(true);
-
-    view.rerender(
-      timeline(queryClient, [
-        ...historyRows,
-        sentRow("user_confirmed", "accepted"),
-      ]),
-    );
-
-    const confirmed = rowWrapper(view.container, "user_confirmed");
-    expect(confirmed).not.toBeNull();
-    expect(confirmed?.classList.contains(ENTRANCE_CLASS)).toBe(false);
+    const classes = rowWrapper(view.container, "pending")?.classList;
+    expect(classes?.contains(ENTRANCE_CLASS)).toBe(true);
+    expect(classes?.contains("fade-in-0")).toBe(false);
+    expect(classes?.contains("max-md:fade-in-0")).toBe(true);
   });
 
   it("does not animate older user rows prepended by history loading", () => {

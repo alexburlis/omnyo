@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
+import { MacosDragHandle } from "@/components/permissions/MacosDragHandle";
 import type {
   HostMacosSpotlightResponse,
   MacosSpotlightFolderCategory,
@@ -114,32 +115,7 @@ export function MacosSpotlightDragTile({
   onStartDrag,
   className,
 }: MacosSpotlightDragTileProps) {
-  const [dragPulse, setDragPulse] = useState(false);
-  const pulseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  useEffect(() => {
-    return () => {
-      if (pulseTimerRef.current !== null) {
-        clearTimeout(pulseTimerRef.current);
-      }
-    };
-  }, []);
-
-  if (folderPaths.length === 0) {
-    return null;
-  }
-
-  const triggerDragPulse = () => {
-    setDragPulse(true);
-
-    if (pulseTimerRef.current !== null) {
-      clearTimeout(pulseTimerRef.current);
-    }
-
-    pulseTimerRef.current = setTimeout(() => {
-      setDragPulse(false);
-    }, 350);
-  };
+  if (folderPaths.length === 0) return null;
 
   const countLabel = `${folderPaths.length} ${folderPaths.length === 1 ? "folder" : "folders"}`;
 
@@ -160,20 +136,10 @@ export function MacosSpotlightDragTile({
         </p>
       </div>
 
-      <div
-        draggable
-        role="img"
-        data-testid="macos-spotlight-drag-tile"
-        aria-label={`Drag ${countLabel} into Spotlight Privacy`}
-        onDragStart={(event) => {
-          event.preventDefault();
-          triggerDragPulse();
-          onStartDrag(folderPaths);
-        }}
-        className={cn(
-          "flex h-13 w-48 shrink-0 cursor-grab select-none items-center gap-2.5 rounded-lg border border-primary/40 bg-primary/8 px-3 transition active:scale-[0.985] active:cursor-grabbing hover:bg-primary/14",
-          dragPulse && "scale-[0.985] bg-primary/18",
-        )}
+      <MacosDragHandle
+        testId="macos-spotlight-drag-tile"
+        label={`Drag ${countLabel} into Spotlight Privacy`}
+        onStartDrag={() => onStartDrag(folderPaths)}
       >
         <Icon
           name="Folder"
@@ -188,39 +154,7 @@ export function MacosSpotlightDragTile({
             Drag all at once
           </div>
         </div>
-        <svg
-          width="10"
-          height="14"
-          viewBox="0 0 10 14"
-          aria-hidden="true"
-          className="shrink-0 stroke-muted-foreground/70"
-        >
-          <line
-            x1="1"
-            y1="2"
-            x2="9"
-            y2="2"
-            strokeWidth="1.5"
-            strokeLinecap="round"
-          />
-          <line
-            x1="1"
-            y1="7"
-            x2="9"
-            y2="7"
-            strokeWidth="1.5"
-            strokeLinecap="round"
-          />
-          <line
-            x1="1"
-            y1="12"
-            x2="9"
-            y2="12"
-            strokeWidth="1.5"
-            strokeLinecap="round"
-          />
-        </svg>
-      </div>
+      </MacosDragHandle>
     </div>
   );
 }

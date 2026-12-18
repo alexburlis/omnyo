@@ -1,5 +1,6 @@
 import { QueryClient } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { createDeferredPromise } from "@omnyo/test-helpers";
 import type { SidebarBootstrapResponse } from "@omnyo/server-contract";
 import {
   makeThreadListEntry,
@@ -21,10 +22,10 @@ import type { SendOutboxStore } from "./send-outbox-store";
 
 const state = vi.hoisted(() => {
   const entries: OutboxEntry[] = [];
-  const listeners = new Set<() => void>();
+  const listeners = new Set<(staged?: OutboxEntry) => void>();
 
-  const announce = () => {
-    for (const listener of listeners) listener();
+  const announce = (staged?: OutboxEntry) => {
+    for (const listener of listeners) listener(staged);
   };
 
   const store: SendOutboxStore = {
@@ -36,13 +37,13 @@ const state = vi.hoisted(() => {
         state: { kind: "waiting" },
       };
 
-      entries.push(staged);
-      announce();
+      entries.push(structuredClone(staged));
+      announce(staged);
 
       return staged;
     },
     async list() {
-      return [...entries];
+      return structuredClone(entries);
     },
     async count() {
       return entries.length;
@@ -84,6 +85,7 @@ const state = vi.hoisted(() => {
 
   return {
     entries,
+    wake: vi.fn(),
     listeners,
     store,
     connection: "connected",
@@ -119,7 +121,7 @@ vi.mock("./send-outbox-drain", () => ({
   }) => {
     state.onDelivered = deps.onDelivered;
 
-    return { wake() {}, dispose() {} };
+    return { wake: state.wake, dispose() {} };
   },
 }));
 
@@ -553,4 +555,124 @@ it("does not resurrect a deleted queued message from a stale pre-delivery read",
     queryClient.getQueryData(threadQueuedMessagesQueryKey(activeThread.id)),
   ).toEqual([]);
   expect(staleReconcile([])).toEqual([]);
+});
+
+it("publishes a committed local send without rereading the entire queue", async () => {
+  const outbox = await import("./send-outbox");
+  const { stageTimelineFollowUp } = await import("./stage-timeline-follow-up");
+  const { queryClient, args } = fixture();
+  await outbox.startSendOutbox(queryClient);
+  const list = vi.spyOn(state.store, "list");
+
+  try {
+    state.wake.mockClear();
+    expect(await stageTimelineFollowUp(args)).toBe(true);
+    expect(outbox.readSendOutboxSnapshot()).toEqual(state.entries);
+    expect(state.wake).toHaveBeenCalledOnce();
+    expect(list).not.toHaveBeenCalled();
+    state.entries.splice(0);
+
+    for (const changed of state.listeners) changed();
+    expect(list).toHaveBeenCalledOnce();
+    await vi.waitFor(() => expect(outbox.readSendOutboxSnapshot()).toEqual([]));
+  } finally {
+    list.mockRestore();
+  }
+});
+
+it("preserves a committed send when a prior snapshot arrives late", async () => {
+  const outbox = await import("./send-outbox");
+  const { stageTimelineFollowUp } = await import("./stage-timeline-follow-up");
+  const { queryClient, args } = fixture();
+  await outbox.startSendOutbox(queryClient);
+  const stale = createDeferredPromise<OutboxEntry[]>();
+  const list = vi.spyOn(state.store, "list").mockReturnValueOnce(stale.promise);
+
+  try {
+    const refresh = outbox.startSendOutbox(queryClient);
+    await vi.waitFor(() => expect(list).toHaveBeenCalledOnce());
+    expect(await stageTimelineFollowUp(args)).toBe(true);
+    stale.resolve([]);
+    await refresh;
+    expect(outbox.readSendOutboxSnapshot()).toEqual(state.entries);
+    expect(outbox.readSendOutboxSnapshot()).toHaveLength(1);
+  } finally {
+    stale.resolve([]);
+    list.mockRestore();
+  }
+});
+
+it("publishes a staged send once, including when IndexedDB reads back an equal copy", async () => {
+  const outbox = await import("./send-outbox");
+  const { stageTimelineFollowUp } = await import("./stage-timeline-follow-up");
+  const { queryClient, args } = fixture();
+  const snapshots = vi.fn();
+
+  const unsubscribe = outbox.subscribeSendOutbox(snapshots);
+
+  try {
+    await outbox.startSendOutbox(queryClient);
+    snapshots.mockClear();
+    state.wake.mockClear();
+    expect(await stageTimelineFollowUp(args)).toBe(true);
+    expect(state.wake).toHaveBeenCalledTimes(1);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(snapshots).toHaveBeenCalledTimes(1);
+    const sent = outbox.readSendOutboxSnapshot();
+    expect(sent).toHaveLength(1);
+    await outbox.startSendOutbox(queryClient);
+    expect(outbox.readSendOutboxSnapshot()).toBe(sent);
+    expect(snapshots).toHaveBeenCalledTimes(1);
+
+    const id = sent[0]!.submissionId;
+
+    await state.store.setState(id, {
+      kind: "paused",
+      code: "denied",
+      message: "Denied",
+    });
+    await vi.waitFor(() => expect(snapshots).toHaveBeenCalledTimes(2));
+    expect(sent[0]?.state.kind).toBe("waiting");
+    expect(outbox.readSendOutboxSnapshot()[0]?.state.kind).toBe("paused");
+    await state.store.discard(id);
+    await vi.waitFor(() => expect(snapshots).toHaveBeenCalledTimes(3));
+    expect(outbox.readSendOutboxSnapshot()).toHaveLength(0);
+  } finally {
+    unsubscribe();
+  }
+});
+
+it("retains one visible submission throughout the handoff to durable storage", async () => {
+  const outbox = await import("./send-outbox");
+  const { stageTimelineFollowUp } = await import("./stage-timeline-follow-up");
+
+  const { readStagingFollowUps, subscribeStagingFollowUps } =
+    await import("./staging-follow-ups");
+
+  const { queryClient, args } = fixture();
+  await outbox.startSendOutbox(queryClient);
+  const seen: string[][] = [];
+
+  const observe = () => {
+    const current = [
+      ...readStagingFollowUps(),
+      ...outbox.readSendOutboxSnapshot(),
+    ];
+
+    seen.push(current.map((item) => item.submissionId));
+  };
+
+  const stopStaging = subscribeStagingFollowUps(observe);
+  const stopOutbox = outbox.subscribeSendOutbox(observe);
+
+  try {
+    expect(await stageTimelineFollowUp(args)).toBe(true);
+    const id = state.entries[0]!.submissionId;
+    expect(seen).toEqual([[id], [id], [id]]);
+    expect(readStagingFollowUps()).toEqual([]);
+    expect(outbox.readSendOutboxSnapshot()[0]?.submissionId).toBe(id);
+  } finally {
+    stopStaging();
+    stopOutbox();
+  }
 });

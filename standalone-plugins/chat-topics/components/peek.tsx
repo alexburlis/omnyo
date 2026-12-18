@@ -130,6 +130,7 @@ function PeekPanel({
           mobileTitle={title}
           mobileClassName="ctf-peek-sheet"
           data-peek=""
+          aria-modal="false"
           onOpenAutoFocus={(event) => event.preventDefault()}
           onCloseAutoFocus={(event) => event.preventDefault()}
           onPointerEnter={onEnter}

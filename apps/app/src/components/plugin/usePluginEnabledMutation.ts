@@ -5,11 +5,10 @@ import {
   invalidatePluginList,
   rollbackPluginEnabledTransaction,
 } from "@/hooks/cache-owners/plugin-cache-owner";
-import type { PluginListItem } from "@/hooks/queries/plugin-settings-queries";
 import { useSetPluginEnabled } from "./useSetPluginEnabled";
 
-export function usePluginEnabledMutation(
-  plugin: PluginListItem,
+export function usePluginEnabledMutation<Enabled extends boolean | undefined>(
+  plugin: { id: string; enabled: Enabled },
   onSettled?: () => Promise<unknown>,
 ) {
   const queryClient = useQueryClient();
@@ -41,6 +40,9 @@ export function usePluginEnabledMutation(
 
   return {
     toggle,
-    enabled: toggle.isPending ? toggle.variables : plugin.enabled,
+    enabled:
+      plugin.enabled !== undefined && toggle.isPending
+        ? toggle.variables
+        : plugin.enabled,
   };
 }

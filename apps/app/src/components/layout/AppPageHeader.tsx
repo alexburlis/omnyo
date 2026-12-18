@@ -1,7 +1,9 @@
 import "./AppPageHeader.css";
-import { isNativeIosShell } from "@/lib/native-shell/native-shell";
 import { useOptionalPaneContext } from "@/views/thread-detail/PaneContext";
-import { ToolbarScrollEdgeContext } from "./useToolbarScrollEdge";
+import {
+  ToolbarScrollEdgeContext,
+  usesToolbarScrollUnder,
+} from "./useToolbarScrollEdge";
 import { WindowTopRowControls } from "./WindowTopRowControls";
 import { useContext, useRef, useState, type ReactNode, type Ref } from "react";
 import { useComposedRefs } from "@radix-ui/react-compose-refs";
@@ -74,10 +76,7 @@ export function AppPageHeader({
   const localHeaderRef = useRef<HTMLElement>(null);
   const toolbarScrolled = useContext(ToolbarScrollEdgeContext);
 
-  const scrollUnder =
-    isCompactViewport &&
-    (isNativeIosShell() ||
-      document.documentElement.dataset.nativePlatform === "ios");
+  const scrollUnder = usesToolbarScrollUnder(isCompactViewport);
 
   const composedHeaderRef = useComposedRefs(headerRef, localHeaderRef);
 

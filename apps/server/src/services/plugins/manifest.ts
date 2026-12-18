@@ -92,6 +92,19 @@ async function readSkillNames(rootPaths: string[]): Promise<string[]> {
 export async function readPluginManifest(
   rootDir: string,
 ): Promise<PluginManifest> {
+  const { manifest } = await readPluginMetadata(rootDir);
+
+  return {
+    ...manifest,
+    skillNames: await readSkillNames(manifest.skillsRootPaths),
+  };
+}
+
+export async function readPluginMetadata(rootDir: string): Promise<{
+  manifest: Omit<PluginManifest, "skillNames">;
+  compactIcon: Buffer | null;
+  files: string[];
+}> {
   const packageJsonPath = join(rootDir, "package.json");
   const json = await readPluginPackageJsonFile(packageJsonPath);
   const parsed = pluginPackageJsonSchema.safeParse(json);
@@ -170,34 +183,55 @@ export async function readPluginManifest(
       ? resolveBrandingAsset(omnyo.branding.icon, "omnyo.branding.icon")
       : undefined;
 
+  const files = [rootDir, packageJsonPath, serverEntry];
+
+  if (hostEntry) files.push(hostEntry);
+  let compactIcon: Buffer | null = null;
+
   for (const [label, assetPath] of [
     ["omnyo.branding.icon", brandingCompactIconPath],
     ["omnyo.branding.logo.light", brandingLogo?.lightPath],
     ["omnyo.branding.logo.dark", brandingLogo?.darkPath],
   ] as const) {
     if (assetPath === undefined) continue;
+    files.push(assetPath);
     const realAsset = await resolveManifestAssetFile(rootDir, assetPath, label);
 
     if (label === "omnyo.branding.icon") {
-      assertValidPluginCompactIconSvg(await readFile(realAsset), label);
+      compactIcon = await readFile(realAsset);
+      assertValidPluginCompactIconSvg(compactIcon, label);
     }
   }
 
   const brandingIcons = new Map<string, string>();
 
-  for (const [name, entry] of Object.entries(
-    omnyo.branding.experimental_icons ?? {},
-  )) {
-    const label = `omnyo.branding.experimental_icons["${name}"]`;
+  const icons = Object.entries(omnyo.branding.experimental_icons ?? {});
+  const batchSize = 8;
 
-    const realAsset = await resolveManifestAssetFile(
-      rootDir,
-      resolveManifestPath(rootDir, entry, label),
-      label,
+  for (let i = 0; i < icons.length; i += batchSize) {
+    const checked = await Promise.allSettled(
+      icons.slice(i, i + batchSize).map(async ([name, entry]) => {
+        const label = `omnyo.branding.experimental_icons["${name}"]`;
+
+        const assetPath = resolveManifestPath(rootDir, entry, label);
+        files.push(assetPath);
+
+        const realAsset = await resolveManifestAssetFile(
+          rootDir,
+          assetPath,
+          label,
+        );
+
+        assertValidPluginIconSvg(await readFile(realAsset), label);
+
+        return [name, realAsset] as const;
+      }),
     );
 
-    assertValidPluginIconSvg(await readFile(realAsset), label);
-    brandingIcons.set(name, realAsset);
+    for (const result of checked) {
+      if (result.status === "rejected") throw result.reason;
+      brandingIcons.set(...result.value);
+    }
   }
 
   const themeIds = new Set<string>();
@@ -257,6 +291,7 @@ export async function readPluginManifest(
 
   for (const theme of themes) {
     try {
+      files.push(theme.cssPath);
       await stat(theme.cssPath);
     } catch {
       throw new Error(
@@ -266,6 +301,7 @@ export async function readPluginManifest(
 
     for (const [side, path] of Object.entries(theme.codeThemePaths)) {
       try {
+        files.push(path);
         await stat(path);
       } catch {
         throw new Error(
@@ -276,43 +312,46 @@ export async function readPluginManifest(
   }
 
   return {
-    id: derivePluginId(packageName),
-    packageName,
-    version,
-    name: omnyo.name,
-    shortName: omnyo.shortName ?? null,
-    description: omnyo.description,
-    keywords: Array.isArray(parsed.data.keywords)
-      ? parsed.data.keywords.filter(
-          (value): value is string => typeof value === "string",
-        )
-      : [],
-    author: author ?? null,
-    repositoryUrl: pluginRepositoryUrl(repository),
-    branding: {
-      ...(omnyo.branding.icon === undefined
-        ? {}
-        : { icon: omnyo.branding.icon }),
-      ...(brandingCompactIconPath === undefined
-        ? {}
-        : { compactIconPath: brandingCompactIconPath }),
-      ...(brandingLogo === undefined ? {} : { logo: brandingLogo }),
-      icons: brandingIcons,
+    compactIcon,
+    files,
+    manifest: {
+      id: derivePluginId(packageName),
+      packageName,
+      version,
+      name: omnyo.name,
+      shortName: omnyo.shortName ?? null,
+      description: omnyo.description,
+      keywords: Array.isArray(parsed.data.keywords)
+        ? parsed.data.keywords.filter(
+            (value): value is string => typeof value === "string",
+          )
+        : [],
+      author: author ?? null,
+      repositoryUrl: pluginRepositoryUrl(repository),
+      branding: {
+        ...(omnyo.branding.icon === undefined
+          ? {}
+          : { icon: omnyo.branding.icon }),
+        ...(brandingCompactIconPath === undefined
+          ? {}
+          : { compactIconPath: brandingCompactIconPath }),
+        ...(brandingLogo === undefined ? {} : { logo: brandingLogo }),
+        icons: brandingIcons,
+      },
+      coreEngineRange: engines?.omnyo,
+      pluginSdkRange: engines?.omnyoPluginSdk,
+      providerCatalog: (omnyo.experimental_providers ?? []).map(
+        ({ id, displayName }) => ({ id, displayName }),
+      ),
+      serverEntry,
+      appEntry: omnyo.app
+        ? resolveManifestPath(rootDir, omnyo.app, "omnyo.app")
+        : undefined,
+      hostEntry,
+      multiUser: omnyo.multiUser === true,
+      themes,
+      skillsRootPaths,
+      rootDir,
     },
-    coreEngineRange: engines?.omnyo,
-    pluginSdkRange: engines?.omnyoPluginSdk,
-    providerCatalog: (omnyo.experimental_providers ?? []).map(
-      ({ id, displayName }) => ({ id, displayName }),
-    ),
-    serverEntry,
-    appEntry: omnyo.app
-      ? resolveManifestPath(rootDir, omnyo.app, "omnyo.app")
-      : undefined,
-    hostEntry,
-    multiUser: omnyo.multiUser === true,
-    themes,
-    skillsRootPaths,
-    skillNames: await readSkillNames(skillsRootPaths),
-    rootDir,
   };
 }

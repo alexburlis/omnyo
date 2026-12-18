@@ -11,6 +11,7 @@ import {
   listSidebarNavigationThreads,
   readSidebarNavigation,
 } from "@/hooks/cache-owners/query-cache";
+import { afterInitialCatalogFrame } from "@/lib/initial-catalog-frame";
 import { apiClient } from "@/lib/api-server";
 import { request, requestOptions } from "@/lib/api";
 import {
@@ -31,10 +32,17 @@ function fetchSidebarNavigation(
   queryClient: QueryClient,
   signal?: AbortSignal,
 ): Promise<SidebarBootstrapResponse> {
-  return readSidebarNavigation(queryClient, () =>
-    request<SidebarBootstrapResponse>(
-      apiClient["sidebar-bootstrap"].$get(undefined, requestOptions(signal)),
-    ),
+  return afterInitialCatalogFrame(
+    () =>
+      readSidebarNavigation(queryClient, () =>
+        request<SidebarBootstrapResponse>(
+          apiClient["sidebar-bootstrap"].$get(
+            undefined,
+            requestOptions(signal),
+          ),
+        ),
+      ),
+    signal,
   );
 }
 

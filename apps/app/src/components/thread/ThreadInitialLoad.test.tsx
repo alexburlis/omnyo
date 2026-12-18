@@ -69,6 +69,7 @@ afterEach(() => {
   resetPluginCssForTest();
   vi.useRealTimers();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 describe("ThreadInitialLoad", () => {
@@ -219,6 +220,85 @@ describe("ThreadInitialLoad", () => {
     );
   });
 
+  it("commits the answer before a warm editor without waiting for another frame", async () => {
+    const preload = vi.fn();
+    render(
+      <ThreadInitialLoad threadId="thr_warm" initiallyReady fallback={null}>
+        <Conversation pending={false} />
+        <AfterThreadReadPaint
+          isEditorLoaded={() => true}
+          preload={preload}
+          fallback={<p>Loading editor</p>}
+        >
+          <p>Mounted editor</p>
+        </AfterThreadReadPaint>
+      </ThreadInitialLoad>,
+    );
+    expect(
+      getComputedStyle(screen.getByText("Conversation and notices")).visibility,
+    ).toBe("visible");
+    expect(screen.queryByText("Mounted editor")).toBeNull();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(screen.queryByText("Mounted editor")).toBeTruthy();
+    expect(preload).not.toHaveBeenCalled();
+  });
+
+  it("keeps a loaded editor behind a pending conversation", async () => {
+    const preload = vi.fn();
+    render(
+      <ThreadInitialLoad threadId="thr_pending" fallback={<p>Loading chat</p>}>
+        <Conversation pending />
+        <AfterThreadReadPaint
+          isEditorLoaded={() => true}
+          preload={preload}
+          fallback={null}
+        >
+          <p>Mounted editor</p>
+        </AfterThreadReadPaint>
+      </ThreadInitialLoad>,
+    );
+    await frames();
+    expect(screen.queryByText("Mounted editor")).toBeNull();
+    expect(preload).not.toHaveBeenCalled();
+  });
+
+  it("uses the next task when the editor loads while the answer is pending", async () => {
+    const preload = vi.fn();
+    const isEditorLoaded = vi.fn(() => false);
+
+    const content = (pending: boolean) => (
+      <ThreadInitialLoad
+        threadId="thr_preloaded"
+        fallback={<p>Loading chat</p>}
+      >
+        <Conversation pending={pending} />
+        <AfterThreadReadPaint
+          isEditorLoaded={isEditorLoaded}
+          preload={preload}
+          fallback={null}
+        >
+          <p>Mounted editor</p>
+        </AfterThreadReadPaint>
+      </ThreadInitialLoad>
+    );
+
+    const view = render(content(true));
+    await frames();
+    expect(screen.queryByText("Mounted editor")).toBeNull();
+    expect(isEditorLoaded).not.toHaveBeenCalled();
+    isEditorLoaded.mockReturnValue(true);
+    view.rerender(content(false));
+    expect(screen.queryByText("Loading chat")).toBeNull();
+    expect(screen.queryByText("Mounted editor")).toBeNull();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(screen.queryByText("Mounted editor")).toBeTruthy();
+    expect(preload).not.toHaveBeenCalled();
+  });
+
   it("gives ready conversation content a frame before mounting the editor", async () => {
     const preload = vi.fn();
 
@@ -246,12 +326,34 @@ describe("ThreadInitialLoad", () => {
     });
     expect(screen.queryByText("Mounted editor")).toBeNull();
     expect(preload).toHaveBeenCalledOnce();
+
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(16);
+      await vi.advanceTimersByTimeAsync(1);
     });
     expect(
       getComputedStyle(screen.getByText("Mounted editor")).visibility,
     ).toBe("visible");
+  });
+
+  it("bounds the visible editor wait when the browser withholds the next frame", async () => {
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    const cancel = vi.fn();
+    vi.stubGlobal("requestAnimationFrame", () => 123);
+    vi.stubGlobal("cancelAnimationFrame", cancel);
+    render(
+      <AfterThreadReadPaint preload={() => {}} fallback={<p>Loading editor</p>}>
+        <p>Mounted editor</p>
+      </AfterThreadReadPaint>,
+    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(49);
+    });
+    expect(screen.queryByText("Mounted editor")).toBeNull();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    expect(screen.getByText("Mounted editor")).toBeTruthy();
+    expect(cancel).toHaveBeenCalledWith(123);
   });
 
   it("starts a fresh barrier on chat navigation without carrying readiness from the previous chat", async () => {

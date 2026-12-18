@@ -336,6 +336,47 @@ afterEach(() => {
   window.sessionStorage.clear();
 });
 
+describe("toolbar scroll tracking", () => {
+  it.each([
+    { ios: false, compact: false },
+    { ios: false, compact: true },
+    { ios: true, compact: false },
+    { ios: true, compact: true },
+  ])(
+    "tracks the header edge only on compact iOS ($ios, $compact)",
+    ({ ios, compact }) => {
+      const html = document.documentElement;
+      const previous = html.dataset.nativePlatform;
+
+      try {
+        if (ios) html.dataset.nativePlatform = "ios";
+        else delete html.dataset.nativePlatform;
+        render(
+          <CompactViewportOverrideProvider isCompactViewport={compact}>
+            {layoutTree(
+              PLUGINS_ROUTE,
+              <div data-toolbar-scroll-edge="" data-testid="scroller" />,
+            )}
+          </CompactViewportOverrideProvider>,
+        );
+        const shell = screen.getByTestId("app-layout-content-shell");
+        const viewport = screen.getByTestId("scroller");
+        viewport.scrollTop = 90;
+        fireEvent.scroll(viewport);
+        expect(shell.hasAttribute("data-toolbar-scrolled")).toBe(
+          ios && compact,
+        );
+        viewport.scrollTop = 0;
+        fireEvent.scroll(viewport);
+        expect(shell.hasAttribute("data-toolbar-scrolled")).toBe(false);
+      } finally {
+        if (previous === undefined) delete html.dataset.nativePlatform;
+        else html.dataset.nativePlatform = previous;
+      }
+    },
+  );
+});
+
 describe("thread-open focus", () => {
   it.each([APP_ROUTE, SETTINGS_ROUTE, PLUGINS_ROUTE])(
     "keeps the current route and split layout when a preview arrives on %s",

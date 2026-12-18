@@ -1218,6 +1218,30 @@ describe("PromptBoxInternal composer popups", () => {
 });
 
 describe("PromptBoxInternal controlled value sync", () => {
+  it("uses the initial document once and still applies external draft changes", () => {
+    const dispatch = vi.spyOn(EditorView.prototype, "dispatch");
+
+    try {
+      const view = renderBox({ value: "Initial draft" });
+      const element = getPromptEditorElement() as TiptapEditorHTMLElement;
+      const changes = () => dispatch.mock.calls.filter(([tr]) => tr.docChanged);
+
+      expect(element.editor?.getText()).toBe("Initial draft");
+      expect(element.editor?.state.selection.from).toBe(
+        "Initial draft".length + 1,
+      );
+      expect(changes()).toHaveLength(0);
+      rerenderBox(view, { value: "Restored draft" });
+      expect(element.editor?.getText()).toBe("Restored draft");
+      expect(changes()).toHaveLength(1);
+      rerenderBox(view, { value: "Initial draft" });
+      expect(element.editor?.getText()).toBe("Initial draft");
+      expect(changes()).toHaveLength(2);
+    } finally {
+      dispatch.mockRestore();
+    }
+  });
+
   it("compares cloned mention values without serializing the prompt text", () => {
     const resource = {
       kind: "path" as const,
@@ -1734,6 +1758,39 @@ describe("PromptBoxInternal controlled value sync", () => {
       await nextAnimationFrame();
       expect(document.activeElement).not.toBe(getPromptEditorElement());
     }));
+
+  it.each(["dialog", "trigger"])(
+    "preserves focus in an open popover (%s) during deferred composer autofocus",
+    (target) =>
+      withPointerCoarse(false, async () => {
+        const props = createPromptBoxProps({ autoFocus: false });
+        const view = render(<PromptBoxInternal {...props} />);
+        await waitFor(() =>
+          expect(getPromptEditorElement()).toBeInstanceOf(HTMLElement),
+        );
+        const popover = document.createElement("div");
+        const button = document.createElement("button");
+
+        if (target === "dialog") {
+          popover.setAttribute("role", "dialog");
+        } else {
+          button.setAttribute("aria-haspopup", "dialog");
+          button.setAttribute("aria-expanded", "true");
+        }
+
+        popover.append(button);
+        document.body.append(popover);
+
+        try {
+          button.focus();
+          view.rerender(<PromptBoxInternal {...props} autoFocus />);
+          await nextAnimationFrame();
+          expect(document.activeElement).toBe(button);
+        } finally {
+          popover.remove();
+        }
+      }),
+  );
 
   it.each(["rename", "answer", "comment"])(
     "preserves a focused %s field when composer autofocus starts",

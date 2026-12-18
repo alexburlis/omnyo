@@ -70,10 +70,12 @@
               Date.now() - boot.startedAt <= 20000
             );
           };
-          var startRead = function (path) {
-            var response = fetch(path, options);
+          var remember = function (request, response) {
             response.catch(function () {});
-            reads.set(key(new URL(path, location.origin)), response);
+            reads.set(request, response);
+          };
+          var startRead = function (path) {
+            remember(key(new URL(path, location.origin)), fetch(path, options));
           };
           routePaths.forEach(startRead);
           if (pluginsRoute) {
@@ -83,16 +85,33 @@
             reads
               .get(teamKey)
               .then(function (response) {
-                if (response.ok && reads.has(teamKey))
-                  return response.clone().json();
+                if (!response.ok || !reads.has(teamKey) || !routeIsCurrent())
+                  return false;
+                var hint = response.headers.get("x-omnyo-preload-catalog");
+                if (hint !== null) {
+                  if (hint !== "1") return false;
+                  // Drain the owner's identity alongside the catalog request.
+                  // The route still consumes the original bytes exactly once.
+                  if (response.status === 200 && !response.redirected) {
+                    var buffered = response
+                      .arrayBuffer()
+                      .then(function (bytes) {
+                        return new Response(bytes, response);
+                      });
+                    remember(teamKey, buffered);
+                  }
+                  return true;
+                }
+                // Older coordinators only provide the role in the body.
+                return response
+                  .clone()
+                  .json()
+                  .then(function (team) {
+                    return team && team.role === "owner";
+                  });
               })
-              .then(function (team) {
-                if (
-                  team &&
-                  team.role === "owner" &&
-                  reads.has(teamKey) &&
-                  routeIsCurrent()
-                )
+              .then(function (preload) {
+                if (preload && reads.has(teamKey) && routeIsCurrent())
                   startRead("/api/v1/plugin-catalog/search?q=");
               })
               .catch(function () {});

@@ -10,6 +10,13 @@ import {
 } from "@omnyo/server-contract";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { request } from "@/lib/api";
+import { apiClient } from "@/lib/api-server";
+import {
+  beginInitialCatalogFrame,
+  finishInitialCatalogFrame,
+} from "@/lib/initial-catalog-frame";
+import { sdk } from "@/lib/sdk";
+import { useInboxSnapshot } from "./use-inbox-snapshot";
 import {
   MAX_CACHED_SIDEBAR_THREADS_PER_PROJECT,
   SIDEBAR_BOOTSTRAP_CACHE_KEY,
@@ -42,7 +49,9 @@ vi.mock("@/lib/api", async (importOriginal) => {
 });
 
 vi.mock("@/lib/api-server", () => ({
-  apiClient: { "sidebar-bootstrap": { $get: vi.fn(() => ({})) } },
+  apiClient: {
+    "sidebar-bootstrap": { $get: vi.fn(async () => new Response()) },
+  },
 }));
 
 vi.mock("@/hooks/useRealtimeSubscription", () => ({
@@ -81,6 +90,67 @@ afterEach(() => {
   vi.clearAllMocks();
   window.localStorage.clear();
   resetSidebarBootstrapCacheForTest();
+});
+
+describe("direct catalog startup", () => {
+  afterEach(() => {
+    finishInitialCatalogFrame();
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+    history.replaceState(null, "", "/");
+  });
+
+  it.each(["frame", "deadline"] as const)(
+    "holds the sidebar and inbox together until the catalog %s",
+    async (release) => {
+      vi.useFakeTimers();
+      history.replaceState(null, "", "/Plugins/");
+      beginInitialCatalogFrame();
+      vi.mocked(request).mockResolvedValue(BOOTSTRAP);
+
+      const inbox = vi
+        .spyOn(sdk.experimental_inbox, "snapshot")
+        .mockImplementation(pendingForever);
+
+      const { wrapper, queryClient } = createQueryClientTestHarness();
+      renderHook(() => useSidebarNavigation(), { wrapper });
+      renderHook(() => useInboxSnapshot(), { wrapper });
+
+      await act(() => vi.advanceTimersByTimeAsync(0));
+      expect(apiClient["sidebar-bootstrap"].$get).not.toHaveBeenCalled();
+      expect(inbox).not.toHaveBeenCalled();
+      await act(async () => {
+        if (release === "frame") finishInitialCatalogFrame();
+        else await vi.advanceTimersByTimeAsync(150);
+      });
+      expect(apiClient["sidebar-bootstrap"].$get).toHaveBeenCalledTimes(1);
+      expect(inbox).toHaveBeenCalledTimes(1);
+      expect(queryClient.getQueryData(sidebarNavigationQueryKey())).toEqual(
+        BOOTSTRAP,
+      );
+    },
+  );
+
+  it("does not start a cancelled sidebar read when the catalog renders", async () => {
+    beginInitialCatalogFrame();
+    const { wrapper, queryClient } = createQueryClientTestHarness();
+    renderHook(() => useSidebarNavigation(), { wrapper });
+    await act(async () => {
+      await queryClient.cancelQueries({
+        queryKey: sidebarNavigationQueryKey(),
+      });
+      finishInitialCatalogFrame();
+    });
+    expect(apiClient["sidebar-bootstrap"].$get).not.toHaveBeenCalled();
+  });
+
+  it("starts the sidebar immediately on normal chat startup", () => {
+    history.replaceState(null, "", "/threads/thr_one");
+    vi.mocked(request).mockResolvedValue(BOOTSTRAP);
+    const { wrapper } = createQueryClientTestHarness();
+    renderHook(() => useSidebarNavigation(), { wrapper });
+    expect(apiClient["sidebar-bootstrap"].$get).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("useSidebarNavigation", () => {
