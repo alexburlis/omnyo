@@ -242,6 +242,7 @@ type HistoryUpload =
       scope: string;
       entry: HistoryEntry;
       patch: HistoryPatch | null;
+      baseDigest?: string;
     };
 
 /** Observe the first upload under pipe() backpressure and seed only a complete body. */
@@ -308,8 +309,21 @@ async function prepareHistory(
 
   if (!entry) return { body };
 
-  const base = state.cache.get(scope);
-  const patch = base ? encodeHistory(base, entry, body.length) : null;
+  let patch: Buffer | null = null;
+  let baseDigest: string | undefined;
+
+  for (const base of state.cache.list(scope)) {
+    const candidate = encodeHistory(
+      base,
+      entry,
+      patch ? patch.length : body.length,
+    );
+
+    if (candidate !== null) {
+      patch = candidate;
+      baseDigest = base.digest;
+    }
+  }
 
   const images = offers.length
     ? await packImageHistory(entry, patch, offers, body.length)
@@ -322,6 +336,7 @@ async function prepareHistory(
       scope,
       entry,
       patch: images ?? (patch ? await packHistory(patch) : null),
+      ...(baseDigest === undefined ? {} : { baseDigest }),
     },
   };
 }
@@ -633,13 +648,17 @@ async function proxyRequest(args: {
 
         if (entry && marker === historyAck(entry))
           cache.set(history.scope, entry);
-        else cache.delete(history.scope);
+        else if (patch !== null && status === 409 && marker === HISTORY_MISS) {
+          if (history.kind === "buffered" && history.baseDigest !== undefined) {
+            cache.delete(history.scope, history.baseDigest);
+          }
 
-        if (patch !== null && status === 409 && marker === HISTORY_MISS) {
           upstreamResponse.resume();
           setImmediate(() => forward(1, "fallback"));
 
           return;
+        } else {
+          cache.delete(history.scope);
         }
       }
 

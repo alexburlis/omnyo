@@ -18,6 +18,7 @@ const AUTHENTICATED: SessionState = {
   status: "authenticated",
   expiresAt: 1_000,
   restored: false,
+  authKind: "machine",
 };
 
 const BASE = { storeReady: true, hasAnyProfile: true, requiresSession: false };
@@ -83,7 +84,7 @@ describe("resolveShellScreenState", () => {
       kind: "error",
       title: "Could not sign in",
       detail:
-        "Omnyo connect could not renew this phone’s sign-in. Pair again to reconnect.",
+        "Omnyo connect could not renew this phone’s sign-in. Sign in again to reconnect.",
       action: "re-pair",
     });
   });
@@ -446,6 +447,7 @@ describe("shouldReloadForSession", () => {
     status: "authenticated",
     expiresAt: 2_000,
     restored: false,
+    authKind: "machine",
   };
 
   it("reloads when the cookie the page loaded with has expired", () => {
@@ -460,6 +462,22 @@ describe("shouldReloadForSession", () => {
   it("does not reload when a renewal replaces a cookie that is still valid", () => {
     expect(shouldReloadForSession(AUTHENTICATED, RENEWED, 999, READY)).toBe(
       false,
+    );
+  });
+
+  it("reloads immediately when authKind switches between machine and session", () => {
+    const ownerSession: SessionState = {
+      status: "authenticated",
+      expiresAt: 2_000,
+      restored: false,
+      authKind: "session",
+    };
+
+    expect(
+      shouldReloadForSession(AUTHENTICATED, ownerSession, 999, READY),
+    ).toBe(true);
+    expect(shouldReloadForSession(ownerSession, RENEWED, 999, READY)).toBe(
+      true,
     );
   });
 

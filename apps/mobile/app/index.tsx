@@ -14,7 +14,7 @@ export default function HomeRoute() {
     );
   }
 
-  if (profiles.length === 0) return <Redirect href="/settings/servers/add" />;
+  if (profiles.length === 0) return <Redirect href="/welcome" />;
 
   return <Redirect href="/webview" />;
 }

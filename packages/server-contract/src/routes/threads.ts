@@ -42,8 +42,6 @@ import {
   archiveReadyThreadRequestSchema,
   importNativeThreadRequestSchema,
   nativeSessionClaimsQuerySchema,
-  terminalContinuationRequestSchema,
-  type TerminalContinuationResponse,
   threadContinueQuerySchema,
   type ImportNativeThreadAlreadyClaimedResponse,
   type ImportNativeThreadImportedResponse,
@@ -272,11 +270,6 @@ export const threadsRoutes = {
       jsonResponse<ImportNativeThreadImportedResponse>({ status: 201 }),
       jsonResponse<ImportNativeThreadAlreadyClaimedResponse>(),
     ],
-  ),
-  terminalContinuation: postRoute(
-    "/threads/:id/terminal-continuation",
-    jsonRequest(terminalContinuationRequestSchema),
-    jsonResponse<TerminalContinuationResponse>(),
   ),
   nativeSessions: getRoute(
     "/threads/native-sessions",

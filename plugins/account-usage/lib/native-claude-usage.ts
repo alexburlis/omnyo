@@ -1,3 +1,4 @@
+import { SIGN_IN_REQUIRED, SUBSCRIPTION_BLOCKED } from "./account-problem.ts";
 import type { PluginApi } from "@omnyo/plugin-sdk";
 import {
   providerUsageSchema,
@@ -9,6 +10,8 @@ import {
   accountSummarySchema,
   type AccountSummary,
 } from "./pool-contracts.ts";
+
+const SUBSCRIPTION_DENIAL = "oauth_not_allowed_for_organization";
 
 const PROFILE_USAGE_MAX_AGE_MS = 5 * 60_000;
 
@@ -106,10 +109,12 @@ async function readProfile(
     const message =
       profile.status === "check-timed-out"
         ? "Claude took too long to check this account. Refresh to try again."
-        : profile.status === "sign-in-required" ||
-            profile.status === "wrong-account"
-          ? "Sign in to this Claude account in Account Pooler."
-          : "This Claude profile is unavailable.";
+        : profile.status === "sign-in-required"
+          ? SIGN_IN_REQUIRED
+          : profile.status === "wrong-account" ||
+              profile.status === "duplicate-account"
+            ? "Sign in again with the original Claude account."
+            : "This Claude profile is unavailable.";
 
     return profileAccount(profile, null, message);
   }
@@ -135,7 +140,11 @@ async function readProfile(
     return profileAccount(
       profile,
       usage,
-      "Claude Code did not report usage limits. Check your plan in Claude.",
+      usage.status === "expired" || usage.status === "unauthenticated"
+        ? SIGN_IN_REQUIRED
+        : usage.status === "not_installed"
+          ? "Claude Code is not installed on this machine."
+          : "Claude Code did not report usage limits. Check your plan in Claude.",
     );
   } catch {
     return profileAccount(
@@ -155,6 +164,60 @@ export function createNativeClaudeUsageReader(
   api: PluginApi,
   options?: { onUpdated?: () => void; coldWaitMs?: number },
 ) {
+  let checkExistingFailures = false;
+  const blocked = new Map<string, number>();
+  const blockedKey = "native-claude-blocked:v1";
+
+  const persistBlocks = async () => {
+    await api.storage.kv.set(blockedKey, Object.fromEntries(blocked));
+    safeOnUpdated();
+  };
+
+  api.events.on("turn.failed", async ({ threadId, errorInfo }) => {
+    if (errorInfo?.providerCode !== SUBSCRIPTION_DENIAL) return;
+    const at = Date.now();
+
+    const [thread] = await Promise.all([
+      api.sdk.threads.get({ threadId }),
+      ensureHydrated(),
+    ]);
+
+    const binding = thread.claudeProfileBinding;
+
+    if (thread.providerId !== "claude-code" || !binding) return;
+    const id = binding.hostId + ":" + binding.profileId;
+    blocked.set(id, at);
+    await persistBlocks();
+  });
+
+  api.events.on("thread.idle", async ({ thread }) => {
+    const binding = thread.claudeProfileBinding;
+
+    if (thread.providerId !== "claude-code" || !binding) return;
+    await ensureHydrated();
+    const id = binding.hostId + ":" + binding.profileId;
+    const deniedAt = blocked.get(id);
+
+    if (deniedAt === undefined) return;
+
+    const [last] = await api.sdk.threads.events.list({
+      threadId: thread.id,
+      types: ["turn/completed"],
+      order: "desc",
+      limit: "1",
+    });
+
+    if (
+      last?.type === "turn/completed" &&
+      last.data.status === "completed" &&
+      last.createdAt > deniedAt &&
+      blocked.get(id) === deniedAt
+    ) {
+      blocked.delete(id);
+      await persistBlocks();
+    }
+  });
+
   let hydrated = false;
   let hydrationPending: Promise<void> | undefined;
   let lastAccounts: AccountSummary[] | null = null;
@@ -194,8 +257,19 @@ export function createNativeClaudeUsageReader(
   async function ensureHydrated(): Promise<void> {
     if (hydrated) return;
 
-    hydrationPending ??= readPersistedAccounts()
-      .then((stored) => {
+    hydrationPending ??= Promise.all([
+      readPersistedAccounts(),
+      api.storage.kv.get<unknown>(blockedKey),
+    ])
+      .then(([stored, denials]) => {
+        const parsed = z.record(z.string(), z.number()).safeParse(denials);
+
+        checkExistingFailures = denials === undefined;
+
+        if (parsed.success)
+          for (const [id, at] of Object.entries(parsed.data))
+            blocked.set(id, at);
+
         if (stored !== null && stored.length > 0 && lastAccounts === null) {
           lastAccounts = stored.map((account) => ({
             ...account,
@@ -221,9 +295,68 @@ export function createNativeClaudeUsageReader(
   }
 
   function currentReading(): NativeReading {
+    const accounts = (lastAccounts ?? []).map((account) =>
+      blocked.has(account.id) && account.error !== SIGN_IN_REQUIRED
+        ? { ...account, status: "error" as const, error: SUBSCRIPTION_BLOCKED }
+        : account,
+    );
+
     return lastError === undefined
-      ? { accounts: lastAccounts ?? [] }
-      : { accounts: lastAccounts ?? [], error: lastError };
+      ? { accounts }
+      : { accounts, error: lastError };
+  }
+
+  async function checkInboxFailures(accounts: AccountSummary[]) {
+    const signal = AbortSignal.timeout(3000);
+    const { inbox } = await api.sdk.experimental_inbox.snapshot({ signal });
+
+    const ids = inbox
+      .filter((entry) => entry.reason.kind === "failure")
+      .slice(0, 8)
+      .map((entry) => entry.reason.threadId);
+
+    if (ids.length) {
+      const threads = await api.sdk.threads.list({ threadIds: ids, signal });
+      await Promise.all(
+        threads.map(async (thread) => {
+          const binding = thread.claudeProfileBinding;
+
+          if (
+            thread.providerId !== "claude-code" ||
+            thread.status !== "error" ||
+            !binding
+          )
+            return;
+          const id = binding.hostId + ":" + binding.profileId;
+
+          if (!accounts.some((row) => row.id === id)) return;
+
+          const [end, error] = await api.sdk.threads.events.list({
+            threadId: thread.id,
+            types: ["turn/completed", "provider/error"],
+            order: "desc",
+            limit: "2",
+            signal,
+          });
+
+          if (
+            end?.type === "turn/completed" &&
+            end.data.status === "failed" &&
+            error?.type === "provider/error" &&
+            end.scope.kind === "turn" &&
+            error.scope.kind === "turn" &&
+            end.scope.turnId === error.scope.turnId &&
+            error.data.errorInfo?.providerCode === SUBSCRIPTION_DENIAL &&
+            !blocked.has(id)
+          ) {
+            blocked.set(id, error.createdAt);
+          }
+        }),
+      );
+    }
+
+    await api.storage.kv.set(blockedKey, Object.fromEntries(blocked));
+    checkExistingFailures = false;
   }
 
   async function authoritativeUnsupported(): Promise<FetchOutcome> {
@@ -325,16 +458,34 @@ export function createNativeClaudeUsageReader(
               .map(async ({ hostId, profile }) => {
                 const account = await readProfile(profiles, hostId, profile);
                 const hostName = targets.get(hostId);
+                const id = hostId + ":" + profile.id;
+
+                const previous = lastAccounts?.find((row) => row.id === id);
 
                 return {
                   ...account,
-                  id: hostId + ":" + profile.id,
+                  id,
+                  email:
+                    account.email ??
+                    (account.status === "error"
+                      ? (previous?.email ?? null)
+                      : null),
                   nativeHostId: hostId,
                   ...(hostName ? { nativeHostName: hostName } : {}),
                 };
               }),
           )),
         );
+      }
+
+      if (checkExistingFailures && active.length > 0) {
+        try {
+          await checkInboxFailures(accounts);
+        } catch {
+          api.log.warn(
+            "Could not check previous Claude subscription failures.",
+          );
+        }
       }
 
       const checkTimedOut = active.some(
@@ -418,14 +569,21 @@ export function createNativeClaudeUsageReader(
     });
   }
 
-  return async (force = false): Promise<NativeReading> => {
+  return async (
+    mode: "snapshot" | "refresh" | "after-login" = "snapshot",
+  ): Promise<NativeReading> => {
     await ensureHydrated();
 
-    if (!force && lastAccounts !== null && Date.now() < freshUntil) {
+    if (
+      mode === "snapshot" &&
+      lastAccounts !== null &&
+      Date.now() < freshUntil
+    ) {
       return currentReading();
     }
 
-    if (force) {
+    if (mode !== "snapshot") {
+      if (mode === "after-login" && pending) await pending;
       const outcome = await ensurePending();
 
       return outcome.reading;

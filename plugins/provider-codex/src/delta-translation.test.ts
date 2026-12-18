@@ -1437,6 +1437,194 @@ describe("codex plan translation", () => {
   });
 });
 
+describe("Codex automatic approval limit", () => {
+  const limitWarning =
+    "Automatic approval review rejected too many approval requests for this turn (3 consecutive, 8 in the last 50 reviews); interrupting the turn.";
+
+  function approvalWarning(message = limitWarning, threadId = "t1") {
+    return codexEvent("guardianWarning", { threadId, message });
+  }
+
+  function startTurn(turnId = "turn-1") {
+    return codexEvent("turn/started", {
+      threadId: "t1",
+      turn: codexTurn(turnId, "inProgress"),
+    });
+  }
+
+  function completeTurn(
+    turnId = "turn-1",
+    status: Turn["status"] = "interrupted",
+  ) {
+    return codexEvent("turn/completed", {
+      threadId: "t1",
+      turn: codexTurn(turnId, status),
+    });
+  }
+
+  it("emits one turn-scoped policy error before a matching interrupted completion", () => {
+    const h = createHarness();
+    h.translate(startTurn());
+    const scope = turnScope(h.turnId("turn-1"));
+
+    expect(h.translate(approvalWarning())).toEqual([]);
+    expect(h.translate(approvalWarning())).toEqual([]);
+
+    expect(h.translate(completeTurn())).toEqual([
+      expect.objectContaining({
+        type: "provider/error",
+        scope,
+        message: "Codex stopped this turn after 8 automatic approval denials.",
+        willRetry: false,
+        errorInfo: {
+          category: "policy",
+          providerCode: "codex_approval_limit",
+          httpStatusCode: null,
+          approvalDenialCount: 8,
+        },
+      }),
+      expect.objectContaining({
+        type: "turn/completed",
+        scope,
+        status: "interrupted",
+      }),
+    ]);
+    expect(h.translate(completeTurn())).not.toContainEqual(
+      expect.objectContaining({ type: "provider/error" }),
+    );
+  });
+
+  it.each([
+    ["a warning with no thread ID", limitWarning, ""],
+    ["a different thread", limitWarning, "t2"],
+    [
+      "an ordinary guardian review",
+      "Automatic approval review rejected the request.",
+      "t1",
+    ],
+    [
+      "an added detail",
+      limitWarning + " See https://private.test/review",
+      "t1",
+    ],
+    ["an out-of-range count", limitWarning.replace("8 in", "1001 in"), "t1"],
+  ] as const)("suppresses %s", (_label, message, threadId) => {
+    const h = createHarness();
+    h.translate(startTurn());
+
+    expect(h.translate(approvalWarning(message, threadId))).toEqual([]);
+    expect(h.translate(completeTurn())).toEqual([
+      expect.objectContaining({
+        type: "turn/completed",
+        status: "interrupted",
+      }),
+    ]);
+  });
+
+  it("does not classify a general warning with the same text", () => {
+    const h = createHarness();
+    h.translate(startTurn());
+    expect(
+      h.translate(
+        codexEvent("warning", { threadId: "t1", message: limitWarning }),
+      ),
+    ).toEqual([
+      expect.objectContaining({
+        type: "provider/warning",
+        summary: limitWarning,
+      }),
+    ]);
+    expect(h.translate(completeTurn())).toEqual([
+      expect.objectContaining({
+        type: "turn/completed",
+        status: "interrupted",
+      }),
+    ]);
+  });
+
+  it("does not carry a warning into a later turn", () => {
+    const h = createHarness();
+    h.translate(approvalWarning());
+    h.translate(startTurn());
+    expect(h.translate(completeTurn())).toEqual([
+      expect.objectContaining({
+        type: "turn/completed",
+        status: "interrupted",
+      }),
+    ]);
+
+    h.translate(startTurn("turn-2"));
+    h.translate(approvalWarning());
+    expect(h.translate(completeTurn("turn-2", "completed"))).toEqual([
+      expect.objectContaining({ type: "turn/completed", status: "completed" }),
+    ]);
+    h.translate(startTurn("turn-3"));
+    expect(h.translate(completeTurn("turn-3"))).toEqual([
+      expect.objectContaining({
+        type: "turn/completed",
+        status: "interrupted",
+      }),
+    ]);
+  });
+
+  it("ignores another native thread's completion with the same turn ID", () => {
+    const h = createHarness();
+    h.translate(startTurn());
+    h.translate(approvalWarning());
+
+    const turn = codexTurn("turn-1", "interrupted");
+
+    expect(
+      h.translator.translateEvent(
+        codexEvent("turn/completed", { threadId: "t2", turn }),
+      ),
+    ).not.toContainEqual(expect.objectContaining({ kind: "provider.error" }));
+    expect(h.translate(completeTurn())).toContainEqual(
+      expect.objectContaining({ type: "provider/error" }),
+    );
+  });
+
+  it("discards a pending limit when the child exits", () => {
+    const h = createHarness();
+    h.translate(startTurn());
+    h.translate(approvalWarning());
+    h.translator.clearExitedChildThreadState({ providerThreadId: "t1" });
+
+    expect(h.translate(completeTurn())).toEqual([
+      expect.objectContaining({
+        type: "turn/completed",
+        status: "interrupted",
+      }),
+    ]);
+  });
+
+  it("classifies an interrupted completion that needs the fallback parser", () => {
+    const h = createHarness();
+    h.translate(startTurn());
+    h.translate(approvalWarning());
+
+    const events = h.translate(
+      rpc("turn/completed", {
+        threadId: "t1",
+        turn: {
+          id: "turn-1",
+          status: "interrupted",
+          error: {
+            message: "malformed failure",
+            codexErrorInfo: 42,
+          },
+        },
+      }),
+    );
+
+    expect(events.map((event) => event.type)).toEqual([
+      "provider/unhandled",
+      "provider/error",
+      "turn/completed",
+    ]);
+  });
+});
+
 describe("codex error and warning translation", () => {
   it.each([
     {

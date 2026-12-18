@@ -26,6 +26,7 @@ describe("resolveShellIncomingLink", () => {
     ["omnyo://settings/servers/add", "/settings/servers/add"],
     ["omnyo://settings/machines", "/webview?path=%2Fsettings%2Fmachines"],
     ["omnyo://settings", "/webview?path=%2Fsettings"],
+    ["omnyo://connect-auth/callback?code=abc&state=xyz", "/"],
   ])("routes the scheme link %s to %s", (url, path) => {
     expect(resolveShellIncomingLink(url, context)).toEqual({
       kind: "navigate",

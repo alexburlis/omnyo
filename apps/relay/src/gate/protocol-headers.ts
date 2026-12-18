@@ -4,6 +4,8 @@ export const TUNNEL_TARGET_HEADER = "x-omnyo-tunnel-target";
 
 export const MACHINE_CREDENTIAL_HEADER = "x-omnyo-connect-machine";
 
+export const MOBILE_SESSION_HEADER = "x-omnyo-connect-session";
+
 export const GATE_AUTH_HEADER = "x-omnyo-gate-auth";
 
 export const GATE_CALLER_SURFACE_HEADER = "x-omnyo-gate-caller-surface";
@@ -37,6 +39,7 @@ const RELAY_CONTENT_LENGTH_HEADER = "x-omnyo-relay-content-length";
 export const GATE_CONTROLLED_HEADERS: readonly string[] = [
   TUNNEL_TARGET_HEADER,
   MACHINE_CREDENTIAL_HEADER,
+  MOBILE_SESSION_HEADER,
   GATE_AUTH_HEADER,
   GATE_CALLER_SURFACE_HEADER,
   GATE_MACHINE_ID_HEADER,

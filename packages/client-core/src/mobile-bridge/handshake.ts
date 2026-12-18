@@ -27,6 +27,7 @@ export const NATIVE_CAPABILITIES = [
   "share-file",
   "font-scale",
   "confirm-prompt",
+  "connect-sign-in",
   "appearance",
 ] as const;
 

@@ -1115,6 +1115,10 @@ export const codexHandledEventSchema = z.discriminatedUnion("method", [
   createCodexEventSchema("deprecationNotice", codexWarningParamsSchema),
   createCodexEventSchema("configWarning", codexWarningParamsSchema),
   createCodexEventSchema(
+    "guardianWarning",
+    z.object({ threadId: z.string().min(1), message: z.string() }),
+  ),
+  createCodexEventSchema(
     "warning",
     z
       .object({ threadId: z.string().nullable(), message: z.string() })

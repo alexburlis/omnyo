@@ -2,7 +2,7 @@ import { verifySpotlightWithAdmin } from "@omnyo/config/macos-spotlight";
 import { spotlightChoices, spotlightVerified } from "@omnyo/domain";
 import { execFile } from "node:child_process";
 import { statSync } from "node:fs";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -14,6 +14,7 @@ import {
   verifyWorkerApp,
   type MacInstallMode,
 } from "./macos-worker-app.js";
+import type { SpotlightChoice } from "@omnyo/domain";
 import {
   resolveFullDiskAccessStatus,
   standaloneBundle,
@@ -352,11 +353,201 @@ export const workerSpotlightScript = `on run argv
   set folderList to items 2 thru -1 of argv
   set preselected to {}
   if recommendedCount > 0 then set preselected to items 1 thru recommendedCount of folderList
-  set selectedFolders to choose from list folderList with title "Reduce Spotlight indexing" with prompt "Omnyo writes logs, databases and caches as you work. Choose folders to exclude in Search Privacy. Their contents won’t appear in Spotlight. Only Omnyo folders are preselected." default items preselected OK button name "Open Settings" cancel button name "Skip" with multiple selections allowed and empty selection allowed
+  set selectedFolders to choose from list folderList with title "Keep Spotlight fast" with prompt "Exclude busy folders from Spotlight search. Omnyo folders are preselected:" default items preselected OK button name "Continue" cancel button name "Skip" with multiple selections allowed and empty selection allowed
   if selectedFolders is false then return ""
   set AppleScript's text item delimiters to linefeed
   return selectedFolders as text
 end run`;
+
+async function readSelectedSpotlightPaths(
+  profile: string,
+  allowedPaths: ReadonlySet<string>,
+): Promise<string[]> {
+  const raw = await readFile(join(profile, "selected.json"), "utf8").catch(
+    () => null,
+  );
+
+  if (raw === null) return [];
+
+  const parsed: unknown = JSON.parse(raw);
+
+  if (!Array.isArray(parsed)) return [];
+
+  return [
+    ...new Set(
+      parsed.filter(
+        (candidate): candidate is string =>
+          typeof candidate === "string" && allowedPaths.has(candidate),
+      ),
+    ),
+  ];
+}
+
+type NativeSpotlightPanelResult =
+  | "verified"
+  | "unverified"
+  | "skipped"
+  | "unavailable";
+
+async function requestSpotlightPanel(
+  dataDir: string,
+  exclusionsReadable: boolean,
+  choices: readonly SpotlightChoice[],
+): Promise<NativeSpotlightPanelResult> {
+  const desktopBundle = bundleForMode("desktop");
+
+  if (!(await installedApp(desktopBundle))) return "unavailable";
+
+  let profile: string | undefined;
+
+  try {
+    await verifyWorkerApp(desktopBundle);
+
+    const marker = await run(
+      "/usr/bin/plutil",
+      [
+        "-extract",
+        "OmnyoWorkerSpotlightPanel",
+        "raw",
+        "-o",
+        "-",
+        join(desktopBundle, "Contents/Info.plist"),
+      ],
+      { timeout: 5000 },
+    );
+
+    if (marker.stdout.trim() !== "1") return "unavailable";
+
+    profile = await mkdtemp(join(tmpdir(), "omnyo-spotlight-panel-"));
+    const inputPath = join(profile, "input.json");
+    await writeFile(
+      inputPath,
+      JSON.stringify({ exclusionsReadable, folders: choices }),
+      { mode: 0o600 },
+    );
+
+    const { HOME, USER, LOGNAME, TMPDIR, LANG } = process.env;
+    const panelExecutable = join(desktopBundle, "Contents/MacOS/Omnyo");
+    const allowedPaths = new Set(choices.map((choice) => choice.path));
+
+    const panelTask = run(
+      panelExecutable,
+      [
+        "--omnyo-worker-spotlight",
+        `--user-data-dir=${profile}`,
+        `--omnyo-spotlight-input=${inputPath}`,
+      ],
+      {
+        timeout: 620_000,
+        env: { HOME, USER, LOGNAME, TMPDIR, LANG },
+      },
+    );
+
+    const panelOutcome = panelTask.then(
+      ({ stdout }) => ({ kind: "exit" as const, stdout }),
+      () => ({ kind: "error" as const }),
+    );
+
+    let timer: NodeJS.Timeout | undefined;
+    let closed = false;
+
+    const autoVerify = exclusionsReadable
+      ? new Promise<{ kind: "verified" }>((resolve) => {
+          const activeProfile = profile!;
+
+          const poll = () => {
+            timer = setTimeout(() => {
+              void (async () => {
+                const paths = await readSelectedSpotlightPaths(
+                  activeProfile,
+                  allowedPaths,
+                );
+
+                if (paths.length > 0) {
+                  const current = await inspectMacosSpotlight({
+                    dataDir,
+                    onboarding: true,
+                  });
+
+                  if (spotlightVerified(current, paths)) {
+                    resolve({ kind: "verified" });
+
+                    return;
+                  }
+                }
+
+                if (!closed) poll();
+              })().catch(() => {
+                if (!closed) poll();
+              });
+            }, 2500);
+          };
+
+          poll();
+        })
+      : null;
+
+    let raced:
+      | { kind: "exit"; stdout: string }
+      | { kind: "error" }
+      | { kind: "verified" };
+
+    try {
+      raced = autoVerify
+        ? await Promise.race([panelOutcome, autoVerify])
+        : await panelOutcome;
+    } finally {
+      closed = true;
+      clearTimeout(timer);
+    }
+
+    if (raced.kind === "verified") {
+      panelTask.child?.kill?.();
+      await Promise.allSettled([panelTask]);
+
+      return "verified";
+    }
+
+    if (raced.kind === "error") return "unavailable";
+
+    const replies = raced.stdout
+      .split(/\r?\n/u)
+      .filter((line) => line.startsWith("omnyo-spotlight-panel:"));
+
+    if (replies.length !== 1) return "unavailable";
+
+    const action = replies[0]!.slice("omnyo-spotlight-panel:".length);
+
+    if (action === "skip") return "skipped";
+
+    if (action === "unavailable") return "unavailable";
+
+    if (action !== "done" && action !== "verify") return "unavailable";
+
+    const selectedPaths = await readSelectedSpotlightPaths(
+      profile,
+      allowedPaths,
+    );
+
+    if (selectedPaths.length === 0) return "skipped";
+
+    const current = await inspectMacosSpotlight({ dataDir, onboarding: true });
+
+    if (spotlightVerified(current, selectedPaths)) return "verified";
+
+    if (action === "done" || current.exclusionsReadable || !consoleActive()) {
+      return "unverified";
+    }
+
+    return (await verifySpotlightWithAdmin(selectedPaths)) === "verified"
+      ? "verified"
+      : "unverified";
+  } catch {
+    return "unavailable";
+  } finally {
+    if (profile) await rm(profile, { recursive: true, force: true });
+  }
+}
 
 export async function guideSpotlight(dataDir: string) {
   if (!consoleActive()) return "skipped";
@@ -366,6 +557,14 @@ export async function guideSpotlight(dataDir: string) {
   const choices = spotlightChoices(snapshot);
 
   if (!choices.length || !consoleActive()) return "skipped";
+
+  const panelResult = await requestSpotlightPanel(
+    dataDir,
+    snapshot.exclusionsReadable,
+    choices,
+  );
+
+  if (panelResult !== "unavailable") return panelResult;
 
   const { stdout } = await run(
     "/usr/bin/osascript",
@@ -389,15 +588,10 @@ export async function guideSpotlight(dataDir: string) {
   await openMacosSpotlightSettings();
 
   const instructions =
-    "Drag the selected folders from Finder into Search Privacy in Spotlight settings, then click Done.";
+    "Drag the selected folders from Finder into Search Privacy, then click Done.";
 
   if (!snapshot.exclusionsReadable) {
-    const verify = await ask(
-      instructions +
-        " To check the saved list once, choose Verify and approve the macOS administrator prompt.",
-      "Continue without checking",
-      "Verify",
-    );
+    const verify = await ask(instructions, "Done", "Check list");
 
     if (!verify || !consoleActive()) return "unverified";
     const current = await inspectMacosSpotlight({ dataDir, onboarding: true });
@@ -416,9 +610,9 @@ export async function guideSpotlight(dataDir: string) {
     [
       "-e",
       workerChoiceScript,
-      instructions + " Omnyo will check automatically.",
-      "Later",
-      "Continue",
+      instructions + " Closes automatically.",
+      "Skip",
+      "Done",
     ],
     { timeout: 620_000 },
   );
@@ -450,13 +644,13 @@ export async function guideSpotlight(dataDir: string) {
 
     if (result === "verified") return result;
 
-    if (result.stdout.trim() !== "Continue") return "skipped";
+    if (result.stdout.trim() !== "Done") return "skipped";
 
     return (await check()) ? "verified" : "unverified";
   } finally {
     closed = true;
     clearTimeout(timer);
-    prompt.child.kill();
+    prompt.child?.kill?.();
     await Promise.allSettled([prompt]);
   }
 }

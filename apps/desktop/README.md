@@ -583,7 +583,8 @@ verification.
    prepared, reuse its output directory and channel inputs at step 3.
    Otherwise, prepare ahead of the ship request when authorized. Keep the two
    package versions equal in the reviewed release PR. Its merge subject must
-   be `Release Omnyo <version>`. Install locked dependencies through the
+   be `Release Omnyo <version>` (pass `--subject "Release Omnyo <version>"` to
+   `gh pr merge --squash` so GitHub does not append `(#<pr>)`). Install locked dependencies through the
    build queue. Choose a new absolute, owner-only output directory outside
    the worktree and an external credential overlay.
 2. With authorization to prepare and submit to Apple, start the first command

@@ -11,7 +11,6 @@ import {
 import { afterEach, expect, it, vi } from "vitest";
 import { Dialog, DialogContent, DialogTitle } from "@omnyo/shared-ui/dialog";
 import { CompactViewportOverrideProvider } from "@omnyo/shared-ui/hooks/use-compact-viewport";
-import { MOTION_DURATION_MS } from "@omnyo/shared-ui/motion";
 import { ImageLightbox } from "./image-lightbox";
 import { useHorizontalDismissDrag } from "./use-horizontal-dismiss-drag";
 
@@ -84,27 +83,12 @@ it("keeps navigation open and restores the trigger after keyboard dismissal", ()
   expect(document.activeElement).toBe(trigger);
 });
 
-it("fades the last image out after dismissal, hidden from assistive technology", () => {
-  vi.useFakeTimers();
+it("removes the visual immediately on dismissal", () => {
   render(<Preview />);
   fireEvent.click(screen.getByRole("button", { name: "Open image" }));
   fireEvent.click(screen.getByRole("button", { name: "Close image preview" }));
 
   expect(screen.queryByRole("dialog")).toBeNull();
-  const exitLayer = screen.getByTestId("image-lightbox-exit");
-  expect(exitLayer.getAttribute("aria-hidden")).toBe("true");
-  expect(exitLayer.querySelector("img")?.getAttribute("src")).toBe(
-    "/image-0.png",
-  );
-
-  act(() => {
-    vi.advanceTimersByTime(MOTION_DURATION_MS.fast - 1);
-  });
-  expect(screen.getByTestId("image-lightbox-exit")).toBeTruthy();
-
-  act(() => {
-    vi.advanceTimersByTime(1);
-  });
   expect(screen.queryByTestId("image-lightbox-exit")).toBeNull();
 });
 
@@ -450,7 +434,9 @@ it.each([
 );
 
 it("loads fast 2048px src at 1x zoom and upgrades to fullResolutionSrc at >= 2x zoom with zero flash", () => {
-  const fastSrc = "/api/v1/threads/thr_1/host-files/tmp/shot.png?thumbnailWidth=2048&thumbnailMode=fast";
+  const fastSrc =
+    "/api/v1/threads/thr_1/host-files/tmp/shot.png?thumbnailWidth=2048&thumbnailMode=fast";
+
   const rawSrc = "/api/v1/threads/thr_1/host-files/tmp/shot.png";
 
   render(
@@ -465,6 +451,7 @@ it("loads fast 2048px src at 1x zoom and upgrades to fullResolutionSrc at >= 2x 
   );
 
   const img = screen.getByRole("img", { name: "Screenshot" });
+  fireEvent.load(img);
   expect(img.getAttribute("src")).toBe(fastSrc);
 
   fireEvent.click(screen.getByRole("button", { name: "Zoom in" }));
@@ -475,4 +462,44 @@ it("loads fast 2048px src at 1x zoom and upgrades to fullResolutionSrc at >= 2x 
   const dialog = screen.getByRole("dialog");
   const placeholder = dialog.querySelector('img[aria-hidden="true"]');
   expect(placeholder?.getAttribute("src")).toBe(fastSrc);
+});
+
+it("anchors wheel zoom to the focal pixel on both axes and keeps a failed upgrade visible", () => {
+  render(
+    <ImageLightbox
+      imageSrc="/fast"
+      fullResolutionSrc="/original"
+      placeholderSrc="/small"
+      imageAlt="Diagram"
+      title="Diagram"
+      onClose={() => {}}
+    />,
+  );
+  const image = screen.getByRole("img", { name: "Diagram" });
+  Object.defineProperties(image, {
+    naturalWidth: { value: 800 },
+    naturalHeight: { value: 400 },
+    clientWidth: { value: 800 },
+    clientHeight: { value: 400 },
+  });
+  fireEvent.load(image);
+  const surface = screen.getByTestId("image-zoom-surface");
+  vi.spyOn(surface, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 0, 800, 600),
+  );
+  expect(
+    fireEvent.wheel(image, {
+      clientX: 550,
+      clientY: 250,
+      deltaY: -Math.log(2) / 0.0025,
+      cancelable: true,
+    }),
+  ).toBe(false);
+  expect(image.style.transform).toBe("translate(-150px, 50px) scale(2)");
+  expect(image.getAttribute("src")).toBe("/original");
+  fireEvent.error(image);
+  expect(screen.getByRole("alert")).toBeTruthy();
+  expect(surface.querySelector("img[aria-hidden]")?.getAttribute("src")).toBe(
+    "/fast",
+  );
 });

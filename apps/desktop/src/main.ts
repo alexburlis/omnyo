@@ -137,6 +137,8 @@ import {
 import { createDesktopRealtimeSocketFactory } from "./desktop-realtime-socket.js";
 import {
   desktopNotificationGroupId,
+  isThreadUrl,
+  macNotificationAudio,
   startDesktopNotifications,
   type DesktopPresence,
 } from "./desktop-notifications.js";
@@ -1783,8 +1785,22 @@ function startSystemNotifications(serverUrl: string): void {
       }),
     readPresence: () => readDesktopPresence(),
     isSupported: () => !quitting && Notification.isSupported(),
-    createNotification: ({ title, body, threadId }) =>
+    isViewingThread(threadId) {
+      if (process.platform !== "darwin") return false;
+      const focused = BrowserWindow.getFocusedWindow();
+
+      return (
+        focused !== null &&
+        !focused.isDestroyed() &&
+        applicationWindowWebContentsIds.has(focused.webContents.id) &&
+        focused.isVisible() &&
+        !focused.isMinimized() &&
+        isThreadUrl(focused.webContents.getURL(), threadId)
+      );
+    },
+    createNotification: ({ title, body, threadId, sound }) =>
       new Notification({
+        ...(process.platform === "darwin" ? macNotificationAudio(sound) : {}),
         title,
         body,
         ...(threadId === null
@@ -4415,6 +4431,21 @@ async function runDesktopApp(): Promise<void> {
       }),
     forceDevUpdateConfig:
       !app.isPackaged && process.env.OMNYO_DESKTOP_AUTO_UPDATE === "1",
+    inspectArtifact(candidate) {
+      const inspect =
+        desktopPlatform === "windows"
+          ? inspectDownloadedPrivateWindowsUpdate
+          : desktopPlatform === "linux"
+            ? inspectDownloadedPrivateLinuxUpdate
+            : inspectDownloadedPrivateUpdate;
+
+      return inspect({
+        ...candidate,
+        currentVersion: updaterCurrentVersion,
+        expectedAppId,
+        expectedProtocolVersion: HOST_DAEMON_PROTOCOL_VERSION,
+      });
+    },
     isInstalling: () => privateUpdateInstaller?.isInstalling() ?? false,
     logger: desktopLogger,
     platform: desktopPlatform,
@@ -4451,25 +4482,9 @@ async function runDesktopApp(): Promise<void> {
         if (desktopAutoUpdateService === null)
           throw new Error("Private update is unavailable");
 
-        installCandidate = desktopAutoUpdateService.getDownloadedCandidate();
+        installCandidate = await desktopAutoUpdateService.getInstallCandidate();
 
-        const inspect =
-          desktopPlatform === "windows"
-            ? inspectDownloadedPrivateWindowsUpdate
-            : desktopPlatform === "linux"
-              ? inspectDownloadedPrivateLinuxUpdate
-              : inspectDownloadedPrivateUpdate;
-
-        const artifact = await inspect({
-          ...installCandidate,
-          currentVersion: updaterCurrentVersion,
-          expectedAppId,
-          expectedProtocolVersion: HOST_DAEMON_PROTOCOL_VERSION,
-        });
-
-        assertInstallCandidate();
-
-        return artifact;
+        return installCandidate.artifact;
       },
       inspectInstalledArtifact,
       stageNativeUpdate: () =>
