@@ -287,3 +287,41 @@ it("keeps the review source mounted when the viewer lookup fails", async () => {
     slot.lifecycle.unmount();
   }
 });
+
+it("clears reviews after a list failure and shows fresh reviews after recovery", async () => {
+  const app = await loadPluginApp(() => import("../app"));
+  const source = app.needsYouSources.find((entry) => entry.id === "review-requests");
+
+  if (!source) throw new Error("Missing real review source");
+  const useSourceItems = source.useItems;
+
+  const listItems = vi
+    .fn()
+    .mockResolvedValueOnce({ items: [pull(1, "acme/alpha")] })
+    .mockRejectedValueOnce(new Error("Service unavailable"))
+    .mockResolvedValue({ items: [pull(2, "acme/alpha")] });
+
+  function Source() {
+    const items = useSourceItems();
+
+    return <output aria-label="Review source">{items.map((item) => item.title).join("|")}</output>;
+  }
+
+  const slot = renderSlot(
+    { component: Source },
+    {},
+    { rpc: { status: () => status, viewer: () => ({ login: "octocat" }), listItems } },
+  );
+
+  const shownReviews = () => slot.getByLabelText("Review source").textContent;
+
+  try {
+    await waitFor(() => expect(shownReviews()).toBe("Review acme/alpha 1"));
+    await slot.behavior.emitRealtime("data-changed", {});
+    await waitFor(() => expect(shownReviews()).toBe(""));
+    await slot.behavior.emitRealtime("data-changed", {});
+    await waitFor(() => expect(shownReviews()).toBe("Review acme/alpha 2"));
+  } finally {
+    slot.lifecycle.unmount();
+  }
+});
