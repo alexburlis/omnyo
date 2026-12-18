@@ -174,7 +174,7 @@ function readGauge(
   }
 
   const percent = bar.remainingPercent;
-  const tone = remainingTone(percent);
+  const tone = bar.status === "error" ? "critical" : remainingTone(percent);
   const fiveHour = fiveHourLabel(bar, now);
 
   const includedSpent =
@@ -314,6 +314,10 @@ function AccountGauge({
 export interface BarReading {
   bar: WeeklyBar;
   reading: Reading;
+}
+
+export function countsTowardUsage({ bar, reading }: BarReading): boolean {
+  return bar.status !== "error" && !reading.disabled && !reading.unknown;
 }
 
 export function readGroup(
