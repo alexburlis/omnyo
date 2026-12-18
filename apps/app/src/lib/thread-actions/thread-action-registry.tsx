@@ -20,6 +20,8 @@ import type {
   PluginThreadActionsOptions,
 } from "@omnyo/plugin-sdk";
 import { PluginContext } from "@/components/plugin/plugin-context";
+import { appToast } from "@/components/ui/app-toast";
+import { formatErrorForDisplay } from "@/lib/http-error";
 import { getActiveThreadPanelOpener } from "@/components/plugin/plugin-thread-panel-navigation";
 import { experimental_useAppNavigate, useSdk } from "@/lib/plugin-sdk-hooks";
 import { usePluginSlots } from "@/lib/plugin-slots";
@@ -458,16 +460,46 @@ export function ThreadActionCollectors({
   ));
 }
 
+/** A plugin operation outlives its menu and may have several triggers. */
+const pluginRuns = new Map<string, Promise<void>>();
+
 function containRun(
   key: string,
+  label: string,
+  target: string | undefined,
   run: () => void | Promise<void>,
 ): Promise<void> {
-  try {
-    return Promise.resolve(run()).catch((error: unknown) => {
-      console.error(`thread action "${key}" failed`, error);
-    });
-  } catch (error) {
+  const active = target === undefined ? undefined : pluginRuns.get(target);
+
+  if (active) return active;
+
+  const failed = (error: unknown) => {
     console.error(`thread action "${key}" failed`, error);
+    appToast.error("Chat action failed", {
+      description: formatErrorForDisplay(error),
+    });
+  };
+
+  try {
+    const result = run();
+
+    if (result === undefined) return Promise.resolve();
+    const operation = Promise.resolve(result).catch(failed);
+
+    if (target === undefined) return operation;
+
+    const toast = appToast.loading(`${label}…`);
+
+    const pending = operation.finally(() => {
+      pluginRuns.delete(target);
+      appToast.dismiss(toast);
+    });
+
+    pluginRuns.set(target, pending);
+
+    return pending;
+  } catch (error) {
+    failed(error);
 
     return Promise.resolve();
   }
@@ -477,11 +509,12 @@ export function bindThreadAction(
   key: string,
   action: PluginThreadAction,
   requestRename: (threadId: string) => void,
+  pluginTarget?: string,
 ): PluginBoundThreadAction {
   return {
     ...action,
     run: (value) =>
-      containRun(key, () =>
+      containRun(key, action.label, pluginTarget, () =>
         action.run({
           ...(value !== undefined ? { value } : {}),
           requestRename,
@@ -529,7 +562,14 @@ function evaluateRecord(
       key: record.key,
       pluginId: record.pluginId,
       group: record.registration.group,
-      action: bindThreadAction(record.key, action, requestRename),
+      action: bindThreadAction(
+        record.key,
+        action,
+        requestRename,
+        record.pluginId === CORE_THREAD_ACTION_OWNER
+          ? undefined
+          : JSON.stringify([record.instanceKey, thread.id]),
+      ),
     };
   } catch (error) {
     reportFailure(record.key, "item", error);

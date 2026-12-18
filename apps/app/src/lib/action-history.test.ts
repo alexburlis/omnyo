@@ -24,6 +24,28 @@ function deferred(): { promise: Promise<void>; resolve: () => void } {
 }
 
 describe("ActionHistory", () => {
+  it("yields keyboard undo to typing without rerendering history subscribers", () => {
+    const history = new ActionHistory();
+    history.record(trackedEntry("Rename", []));
+    const version = history.getVersion();
+    const revision = history.keyboardRevision;
+    let notifications = 0;
+
+    const stop = history.subscribe(() => {
+      notifications += 1;
+    });
+
+    expect(history.hasKeyboardPriority).toBe(true);
+    history.yieldToTextEditing();
+    history.yieldToTextEditing();
+    expect(history.hasKeyboardPriority).toBe(false);
+    expect(history.keyboardRevision).toBe(revision + 2);
+    expect(history.canUndo).toBe(true);
+    expect(history.getVersion()).toBe(version);
+    expect(notifications).toBe(0);
+    stop();
+  });
+
   it("notifies subscribers when undo or redo availability changes", async () => {
     const history = new ActionHistory();
     const seen: Array<[boolean, boolean]> = [];

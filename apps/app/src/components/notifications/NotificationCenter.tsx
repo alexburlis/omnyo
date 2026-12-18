@@ -13,18 +13,12 @@ import { Icon, type IconName } from "@omnyo/shared-ui/icon";
 import { truncateMenuLabel } from "@omnyo/shared-ui/menu-styles";
 import { copyToClipboardWithToast } from "@/lib/clipboard";
 import {
-  Popover,
-  PopoverAnchor,
-  PopoverContent,
-} from "@omnyo/shared-ui/popover";
-import {
   Tooltip,
   TooltipContent,
   TooltipTrigger,
 } from "@omnyo/shared-ui/tooltip";
 import { HOVER_REVEAL_NO_HOVER_VISIBLE_CLASS } from "@omnyo/shared-ui/hover-reveal";
 import { cn } from "@omnyo/shared-ui/lib/utils";
-import { useAppCommandHandler } from "@/components/commands/AppCommandProvider";
 import {
   appToast,
   iconForTone,
@@ -34,11 +28,8 @@ import { CopyButton } from "@/components/ui/copy-button";
 import { formatRelativeTime } from "@/lib/relative-time";
 import {
   clearNotifications,
-  closeNotificationCenter,
   dismissNotification,
   restoreNotifications,
-  toggleNotificationCenter,
-  useNotificationCenterState,
   useNotifications,
   type AppNotification,
 } from "@/lib/notifications/notification-store";
@@ -48,7 +39,6 @@ interface NotificationRowProps {
   focused: boolean;
   notification: AppNotification;
   now: number;
-  onOpenAction?: () => void;
 }
 
 const ROW_ACTION_CLASS = cn(
@@ -114,7 +104,6 @@ function NotificationRow({
   notification,
   now,
   onClearAll,
-  onOpenAction,
 }: NotificationRowProps & { onClearAll: () => void }) {
   const rowRef = useRef<HTMLLIElement | null>(null);
   const bodyRef = useRef<HTMLDivElement | null>(null);
@@ -212,13 +201,8 @@ function NotificationRow({
                     onClick={(event) => {
                       action.run(event);
 
-                      if (action.kind === "undo") {
+                      if (action.kind === "undo")
                         dismissNotification(notification.id);
-
-                        return;
-                      }
-
-                      if (action.kind === "open") onOpenAction?.();
                     }}
                   >
                     {action.label}
@@ -311,67 +295,10 @@ function HeaderAction({ disabled, icon, label, onClick }: HeaderActionProps) {
   );
 }
 
-export function NotificationCenter() {
-  const { open, focusedId } = useNotificationCenterState();
-
-  useAppCommandHandler("notifications.open", () => {
-    toggleNotificationCenter();
-
-    return true;
-  });
-
-  useEffect(() => {
-    if (!open) {
-      return;
-    }
-
-    appToast.dismissTransient();
-  }, [open]);
-
-  return (
-    <Popover
-      open={open}
-      onOpenChange={(next) => {
-        if (!next) {
-          closeNotificationCenter();
-        }
-      }}
-    >
-      <PopoverAnchor asChild>
-        <div
-          aria-hidden="true"
-          className="pointer-events-none fixed right-[calc(env(safe-area-inset-right)_+_1rem)] bottom-[calc(env(safe-area-inset-bottom)_+_1rem)] size-0"
-        />
-      </PopoverAnchor>
-      <PopoverContent
-        dismissOnOutsideInteraction={false}
-        side="top"
-        align="end"
-        onOpenAutoFocus={(event) => {
-          event.preventDefault();
-        }}
-        mobileTitle="Notifications"
-        aria-label="Notifications"
-        data-testid="notification-center"
-        className="w-96 max-w-[calc(100vw-2rem)] overflow-hidden rounded-2xl border-0 bg-popover bg-[linear-gradient(var(--material-raised),var(--material-raised))] p-0 shadow-(--material-shadow-float)"
-      >
-        <NotificationHistory
-          focusedId={focusedId}
-          onClose={closeNotificationCenter}
-        />
-      </PopoverContent>
-    </Popover>
-  );
-}
-
 export function NotificationHistory({
   focusedId = null,
-  onClose,
-  title = "Notifications",
 }: {
   focusedId?: string | null;
-  onClose?: () => void;
-  title?: string;
 }) {
   const notifications = useNotifications();
   const now = Date.now();
@@ -396,7 +323,7 @@ export function NotificationHistory({
     <>
       <div className="flex items-center justify-between gap-2 border-b-[0.5px] border-(--material-line) py-2 pr-2 pl-3.5">
         <div className="flex min-w-0 items-center gap-2">
-          <div className="text-sm font-semibold leading-5">{title}</div>
+          <div className="text-sm font-semibold leading-5">Notifications</div>
           {notifications.length === 0 ? null : (
             <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-state-hover px-1.5 text-xs font-medium text-muted-foreground tabular-nums">
               {notifications.length}
@@ -411,14 +338,6 @@ export function NotificationHistory({
             disabled={notifications.length === 0}
             onClick={handleClearAll}
           />
-          {onClose ? (
-            <HeaderAction
-              icon="X"
-              label="Hide notifications"
-              disabled={false}
-              onClick={onClose}
-            />
-          ) : null}
         </div>
       </div>
       {lastCleared !== null && notifications.length === 0 ? (
@@ -456,7 +375,6 @@ export function NotificationHistory({
               notification={notification}
               now={now}
               onClearAll={handleClearAll}
-              onOpenAction={onClose}
             />
           ))}
         </ul>

@@ -184,6 +184,7 @@ vi.mock("@/data/connect", () => ({
   DEFAULT_CONNECT_APEX_URL: "https://connect.omnyo.test",
   describeEnrollmentError: () => "err",
   redeemEnrollment: vi.fn(),
+  resolveDefaultConnectApexUrl: () => "https://connect.omnyo.test",
   resolveEnrollmentTarget: vi.fn(),
 }));
 
@@ -507,6 +508,15 @@ describe("ENG-10 mobile modal Cancel, single-Cancel prompt, and denied-push Open
             el.type === "MockToolbarButton" &&
             el.props?.accessibilityLabel === "Cancel",
         ),
+      ).toBe(true);
+
+      mocks.canGoBack = false;
+      expect(
+        collectElements(AddServerScreen()).some(
+          (el) =>
+            el.type === "MockToolbarButton" &&
+            el.props?.accessibilityLabel === "Cancel",
+        ),
       ).toBe(false);
     } finally {
       mocks.profiles = savedProfiles;
@@ -518,11 +528,11 @@ describe("ENG-10 mobile modal Cancel, single-Cancel prompt, and denied-push Open
 
     const elements = collectElements(AddServerScreen());
 
-    expect(
-      elements.some((el) => el.props?.testID === "server-url-error"),
-    ).toBe(false);
-    expect(
-      elements.some((el) => el.props?.testID === "add-server-error"),
-    ).toBe(false);
+    expect(elements.some((el) => el.props?.testID === "server-url-error")).toBe(
+      false,
+    );
+    expect(elements.some((el) => el.props?.testID === "add-server-error")).toBe(
+      false,
+    );
   });
 });

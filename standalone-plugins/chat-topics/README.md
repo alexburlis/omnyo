@@ -86,14 +86,14 @@ The list follows Omnyo's project switcher. A project shows only its chats, witho
 repeating its name, because the switcher above the list names it. Each chat takes
 one line: the title, a muted pencil when it has an unsent draft, and one mark at
 the trailing edge. A long title fades out at its trailing edge instead of ending
-in an ellipsis. The mark shows a state that needs attention; every other row
-shows its age instead. An unread title is bold. With every project in one list,
+in an ellipsis. The mark shows a chat that needs attention, works or waits; every
+other row shows its age instead. An unread title is bold. With every project in one list,
 a dot before the title shows the state:
 
-- red: Failed; yellow: Needs you; yellow ring: Blocked;
+- red ring with a cross: Failed; amber dot: Needs you; amber ring: Blocked;
 - separate green dot: unread result; spinning ring: Working, with the number of
   running subagents inside when there are any; dashed ring: Waiting;
-- green check: Ready to archive; grey ring with a centre pip: External;
+- grey check: Ready to archive; grey ring with a centre pip: External;
 - no mark: Open.
 
 A project's chats sort into Needs you, Working, Pinned, Open and Shelf. Needs you
@@ -163,14 +163,17 @@ The Inbox renders the server's snapshot from `sdk.experimental_inbox`. The
 server decides each chat's view, card, primary and order; the list shows them as
 given and never works them out itself.
 
-**Needs you is one card.** It shows a single waiting or failed chat: its project
-and age, its title, why it waits, and one main action, Reply or Retry. Next moves
-to the following chat and wraps around; the heading says which one you see, such
-as 1 of 5. A second edge under the card means more are waiting. Questions come
-first, then failures, in the order Omnyo gives. When a chat no longer needs you, the card
-moves on. Keyboard navigation still reaches every waiting chat. With two or more
-failed chats, the heading offers Retry for all of them. Chat folders that contain
-a waiting chat keep their own row below the card.
+**Needs you lists every waiting chat.** Each row has the title and one line that
+says why it waits. The row itself stays uncoloured: one amber dot beside the
+section's count marks the group, red when everything in it failed. Resting rows
+end in their age, or a red mark for a failed chat. Hover a row or reach it with
+the keyboard and its one action takes that place: Answer, Reply or Retry. On a
+touch screen the action is always there as an icon. Questions come first, then
+failures, in the order Omnyo gives. Up to five rows show; with six or more, four
+show and "Show N more" opens the rest. The chat you have open, or reach with the
+keyboard, always stays in view with the rows above it. With two or more failed chats, the line under
+the rows offers Retry for all of them; when the section is folded, its heading
+does.
 
 Coworkers (state machines and other bots) live in the Bots space, not here. Chats
 they own stay out of the list in both views.
@@ -205,14 +208,17 @@ Questions, failures and decisions still appear as cards while work runs. The
 footer capsule expands Working in place; Esc collapses it.
 
 - **Rows.** Each chat takes one line: its project icon, the title, and at the
-  trailing edge either a state mark (amber dot for needs you, red alert for
-  failed, hollow ring for blocked, spinner for working) or its age. A long title fades out at its trailing edge instead of ending in an
-  ellipsis. A card with one open single-choice or text question shows the
-  question, its choices and a reply field, and you answer it in the list; the
-  recommended choice is marked, and typed text goes with the choice as a note
-  when the question allows notes. A chat with several open questions or a
+  trailing edge either a state mark (red ring with a cross for failed, hollow
+  ring for blocked, dashed ring for waiting, spinner for working) or its age.
+  Under Waiting, the heading says it, so a row there keeps its own timing instead. A long title fades out at its trailing edge instead of ending in an
+  ellipsis. A chat with one open single-choice or text question offers Answer:
+  choose it, or move to the row with J / K, and the question, its choices and a
+  reply field unfold in the list; the recommended choice is marked, and typed
+  text goes with the choice as a note when the question allows notes. A chat with several open questions or a
   multi-select question shows a button that opens the chat that asked, often a
-  sub-chat, and you answer there. Hovering a Needs you card shows its kind and
+  sub-chat, and you answer there. The X beside the question skips it, or all of
+  them, without an answer; clicking a card outside its controls opens the chat.
+  Hovering a Needs you row shows its kind and
   every outstanding cause; other rows show the hover card described below. Clicking
   a card never adds a second line: its primary, Wait and Reply sit at the top of
   the row's ⋯ menu, beside Archive and Shelve. Right-click shows the usual chat

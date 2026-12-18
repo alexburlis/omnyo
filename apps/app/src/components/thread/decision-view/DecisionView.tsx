@@ -6,6 +6,7 @@ import type {
 import { describePendingInteractionToolUse } from "@omnyo/domain/core-ui";
 import { Button } from "@omnyo/shared-ui/button";
 import { Icon } from "@omnyo/shared-ui/icon";
+import { StatusDot } from "@omnyo/shared-ui/status-dot";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import { CONTROL_HOVER_TRANSITION } from "@omnyo/shared-ui/motion";
 import {
@@ -51,7 +52,6 @@ import {
   type DecisionContextSource,
 } from "./DecisionContextPane";
 import { DecisionPanes } from "./DecisionPanes";
-import { DecisionAttentionDot } from "./DecisionMinimizedBar";
 import {
   clearDecisionDraft,
   readApprovalDecisionDraft,
@@ -357,7 +357,7 @@ function DecisionHeader({
           <WindowTopRowControls placement="pane-header" />
         ) : null}
         <span className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap text-xs font-semibold text-foreground">
-          <DecisionAttentionDot hasError={hasError} />
+          <StatusDot tone={hasError ? "error" : "warning"} />
           {label}
         </span>
         {triage ? (

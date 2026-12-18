@@ -24,10 +24,10 @@ import {
   useIsSidebarShowing,
 } from "@/components/ui/sidebar.js";
 import { ThreadActionSurfaceVisibility } from "@/lib/thread-actions/thread-action-registry";
+import { ChatListVisibleContext } from "./chatListShown";
 import { PluginThreadList } from "./PluginThreadList";
 import { useThreadListReplacement } from "./threadListProvider";
 import { PluginSidebarFooterDisclosure } from "@/components/plugin/PluginSidebarFooterItems";
-import { SidebarDesktopUpdate } from "@/components/app-update/DesktopUpdatePromptHost";
 import { SidebarBottomActions, SidebarBottomBar } from "./SidebarBottomBar";
 import { SidebarFooterBar } from "./SidebarFooterBar";
 import {
@@ -378,7 +378,6 @@ export function AppSidebar({
           </SidebarContent>
         )}
       </div>
-      {!isCompactViewport && <SidebarDesktopUpdate />}
       {isChatOnlyMember ? null : (
         <PluginSidebarFooterCards placement="sidebar" />
       )}
@@ -511,10 +510,13 @@ function SidebarThreadListVisibility({
   children: ReactNode;
 }) {
   const isSidebarShowing = useIsSidebarShowing();
+  const isVisible = !isBodyHidden && isSidebarShowing;
 
   return (
-    <ThreadActionSurfaceVisibility visible={!isBodyHidden && isSidebarShowing}>
-      {children}
+    <ThreadActionSurfaceVisibility visible={isVisible}>
+      <ChatListVisibleContext value={isVisible}>
+        {children}
+      </ChatListVisibleContext>
     </ThreadActionSurfaceVisibility>
   );
 }

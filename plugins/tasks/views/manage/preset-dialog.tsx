@@ -1,4 +1,10 @@
-import { useWorkSession } from "../../shell/data.js";
+import {
+  useTasksRpc,
+  useTasksQuery,
+  useWorkSession,
+  type TasksRpc,
+} from "../../shell/data.js";
+import { errorMessage } from "../../shared/errors.js";
 import { useState } from "react";
 import {
   experimental_PermissionModePicker as PermissionModePicker,
@@ -7,8 +13,6 @@ import {
 } from "@omnyo/plugin-sdk/app";
 import type { Preset, PresetPermissionMode } from "../../shared/contract.js";
 import { PRESET_ENVIRONMENT_KINDS } from "../../shared/contract.js";
-import type { TasksRpc } from "../../shell/data.js";
-import { useTasksQuery } from "../../shell/data.js";
 import {
   Dialog,
   DialogContent,
@@ -111,16 +115,12 @@ function presetDraft(preset: Preset): PresetDraft {
   };
 }
 
-export async function savePresetDraft(
-  rpc: TasksRpc,
-  editing: Preset | null,
-  draft: PresetDraft,
-): Promise<Preset> {
+export function presetFields(draft: PresetDraft) {
   const worktree = draft.environmentKind === "new-worktree";
   const baseBranch = draft.baseBranch.trim();
   const machineId = draft.machineId.trim();
 
-  const fields = {
+  return {
     name: draft.name.trim(),
     providerId: draft.providerId.trim(),
     modelId: draft.modelId.trim(),
@@ -132,6 +132,14 @@ export async function savePresetDraft(
     machineId: worktree && machineId !== "" ? machineId : null,
     instructions: draft.instructions,
   };
+}
+
+export async function savePresetDraft(
+  rpc: TasksRpc,
+  editing: Preset | null,
+  draft: PresetDraft,
+): Promise<Preset> {
+  const fields = presetFields(draft);
 
   if (editing) {
     return (await rpc.call("updatePreset", { presetId: editing.id, ...fields }))
@@ -150,8 +158,17 @@ export function PresetDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
   editing: Preset | null;
-  onSave: (draft: PresetDraft) => Promise<unknown>;
+  onSave?: (draft: PresetDraft) => Promise<void>;
 }) {
+  const rpc = useTasksRpc();
+
+  const [saveState, setSaveState] = useState<
+    | { kind: "editing" }
+    | { kind: "saving" }
+    | { kind: "failed"; message: string }
+  >({ kind: "editing" });
+
+  const saving = saveState.kind === "saving";
   const session = useWorkSession();
   const canManage = session.data?.capabilities.managePresets === true;
 
@@ -190,10 +207,28 @@ export function PresetDialog({
       ? ({ kind: "host", hostId: draft.machineId.trim() } as const)
       : undefined;
 
+  const submit = async () => {
+    if (!canSubmit || saving) return;
+    setSaveState({ kind: "saving" });
+
+    try {
+      if (onSave) await onSave(draft);
+      else await savePresetDraft(rpc, editing, draft);
+      onOpenChange(false);
+    } catch (reason) {
+      setSaveState({ kind: "failed", message: errorMessage(reason) });
+    }
+  };
+
   if (!canManage) return null;
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!saving) onOpenChange(next);
+      }}
+    >
       <DialogContent className="max-w-md">
         <DialogHeader>
           <DialogTitle>{editing ? "Edit preset" : "New preset"}</DialogTitle>
@@ -202,7 +237,7 @@ export function PresetDialog({
             threads.
           </DialogDescription>
         </DialogHeader>
-        <div className="space-y-4">
+        <div className="space-y-4" inert={saving}>
           <Field label="Name">
             <Input
               autoFocus
@@ -334,19 +369,27 @@ export function PresetDialog({
             />
           </Field>
         </div>
+        {saveState.kind === "failed" ? (
+          <p role="alert" className="text-xs text-destructive-text">
+            {saveState.message}
+          </p>
+        ) : null}
         <DialogFooter>
-          <Button variant="ghost" size="sm" onClick={() => onOpenChange(false)}>
+          <Button
+            variant="ghost"
+            size="sm"
+            disabled={saving}
+            onClick={() => onOpenChange(false)}
+          >
             Cancel
           </Button>
           <Button
             size="sm"
-            disabled={!canSubmit}
-            onClick={() => {
-              onOpenChange(false);
-              void onSave(draft);
-            }}
+            disabled={!canSubmit || saving}
+            aria-busy={saving}
+            onClick={() => void submit()}
           >
-            {editing ? "Save preset" : "Create preset"}
+            {saving ? "Saving…" : editing ? "Save preset" : "Create preset"}
           </Button>
         </DialogFooter>
       </DialogContent>

@@ -869,7 +869,7 @@ function ReportBugOverlay() {
                           <button
                             type="button"
                             aria-label="Exclude viewport screenshot"
-                            className="absolute top-1 right-1 inline-flex size-5 cursor-pointer items-center justify-center rounded-full bg-black/65 text-white opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
+                            className="absolute top-1 right-1 inline-flex size-5 cursor-pointer items-center justify-center rounded-full bg-black/65 text-white opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:size-7 pointer-coarse:opacity-100"
                             onClick={() =>
                               dispatch({
                                 type: "TOGGLE_AUTO_SCREENSHOT",
@@ -944,7 +944,7 @@ function ReportBugOverlay() {
                         <button
                           type="button"
                           aria-label={`Remove ${item.attachment.filename}`}
-                          className="absolute top-1 right-1 inline-flex size-5 cursor-pointer items-center justify-center rounded-full bg-black/65 text-white opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
+                          className="absolute top-1 right-1 inline-flex size-5 cursor-pointer items-center justify-center rounded-full bg-black/65 text-white opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:size-7 pointer-coarse:opacity-100"
                           onClick={() =>
                             dispatch({
                               type: "REMOVE_USER_SCREENSHOT",
@@ -1117,13 +1117,31 @@ function RecentReportsSection() {
   const rpc = useRpc<typeof rpcContract>();
   const [status, setStatus] = useState<BugReportStatus | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+
+  const [clear, setClear] = useState<
+    { kind: "idle" | "pending" } | { kind: "failed"; message: string }
+  >({ kind: "idle" });
+
+  const revision = useRef(0);
 
   const load = useCallback(async () => {
+    const request = ++revision.current;
+
     try {
       const next = await rpc.call("status", null);
+
+      if (request !== revision.current) return;
       setStatus(next);
+      setLoadError(null);
+    } catch (error) {
+      if (request === revision.current) {
+        setLoadError(
+          `Could not load reports: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
     } finally {
-      setLoading(false);
+      if (request === revision.current) setLoading(false);
     }
   }, [rpc]);
 
@@ -1135,6 +1153,30 @@ function RecentReportsSection() {
     void load();
   });
 
+  const clearHistory = async () => {
+    if (!status || clear.kind === "pending") return;
+    setClear({ kind: "pending" });
+
+    try {
+      await rpc.call("clearHistory", null);
+      const cleared = new Set(status.recentReports.map(({ id }) => id));
+      setStatus(
+        (current) =>
+          current && {
+            ...current,
+            recentReports: current.recentReports.filter(({ id }) => !cleared.has(id)),
+          },
+      );
+      setClear({ kind: "idle" });
+      void load();
+    } catch (error) {
+      setClear({
+        kind: "failed",
+        message: `Could not clear history: ${error instanceof Error ? error.message : String(error)}`,
+      });
+    }
+  };
+
   if (loading) {
     return (
       <p role="status" className="text-sm text-muted-foreground">
@@ -1145,11 +1187,26 @@ function RecentReportsSection() {
 
   return (
     <div className="space-y-3 text-sm">
+      {loadError && (
+        <div role="alert" className="flex items-center gap-2 text-destructive-text">
+          {loadError}
+          <Button size="sm" variant="outline" onClick={() => void load()}>
+            Retry
+          </Button>
+        </div>
+      )}
+      {clear.kind === "failed" && (
+        <p role="alert" className="text-destructive-text">
+          {clear.message}
+        </p>
+      )}
       <div className="flex items-center justify-between gap-2">
         <p className="text-muted-foreground">
-          {status?.configured
-            ? `Sending to Sentry (${status.source === "plugin-setting" ? "custom DSN" : status.source === "server-config" ? "server DSN" : "Omnyo default"}).`
-            : "Bug reporting is disabled by setting."}
+          {status === null
+            ? null
+            : status.configured
+              ? `Sending to Sentry (${status.source === "plugin-setting" ? "custom DSN" : status.source === "server-config" ? "server DSN" : "Omnyo default"}).`
+              : "Bug reporting is disabled by setting."}
         </p>
         <div className="flex items-center gap-2">
           <Button size="sm" variant="outline" onClick={() => requestOpenBugDialog()}>
@@ -1159,18 +1216,17 @@ function RecentReportsSection() {
             <Button
               size="sm"
               variant="ghost"
-              onClick={async () => {
-                await rpc.call("clearHistory", null);
-                await load();
-              }}
+              aria-busy={clear.kind === "pending"}
+              disabled={clear.kind === "pending"}
+              onClick={() => void clearHistory()}
             >
-              Clear history
+              {clear.kind === "pending" ? "Clearing history…" : "Clear history"}
             </Button>
           ) : null}
         </div>
       </div>
 
-      {status === null || status.recentReports.length === 0 ? (
+      {status === null ? null : status.recentReports.length === 0 ? (
         <p className="text-xs text-muted-foreground">No bug reports sent yet.</p>
       ) : (
         <ul className="divide-y divide-border rounded-md border border-border">

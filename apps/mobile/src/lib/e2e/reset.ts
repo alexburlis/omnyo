@@ -1,4 +1,5 @@
 import type { ProfileStore } from "../profiles/profile-store";
+import type { AccountSessionStore } from "../session/account-session-store";
 
 export interface E2eEnv {
   EXPO_PUBLIC_OMNYO_E2E?: string;
@@ -18,17 +19,22 @@ export interface ClearableStorage {
 
 export interface ResetAppStateDeps {
   profileStore: ProfileStore;
+  accountSessionStore?: Pick<AccountSessionStore, "load" | "clearAll">;
   preferences: ClearableStorage;
   disposeClients?: () => void;
 }
 
 export async function resetAppState(deps: ResetAppStateDeps): Promise<void> {
-  await deps.profileStore.load();
+  await Promise.all([
+    deps.profileStore.load(),
+    deps.accountSessionStore?.load(),
+  ]);
 
   for (const profile of deps.profileStore.listProfiles()) {
     await deps.profileStore.removeProfile(profile.id);
   }
 
+  await deps.accountSessionStore?.clearAll();
   deps.disposeClients?.();
   deps.preferences.clearAll();
 }

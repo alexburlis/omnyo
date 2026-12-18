@@ -11,7 +11,7 @@ import { StoryCard, StoryRow } from "../../../.ladle/story-card";
 import { Icon } from "@omnyo/shared-ui/icon";
 
 export default {
-  title: "ui/Detail Card",
+  title: "components/Detail Card",
 };
 
 const noop = () => {};

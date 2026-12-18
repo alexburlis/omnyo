@@ -20,6 +20,7 @@ import {
 } from "../lib/format.ts";
 import {
   ProviderGauges,
+  countsTowardUsage,
   creditsLeft,
   readGroup,
   remainingTone,
@@ -85,6 +86,8 @@ function isPercent(value: string): boolean {
 
 function accountPhrase({ bar, reading }: BarReading, now: number): string {
   if (reading.disabled) return `${bar.name} is disabled`;
+
+  if (bar.status === "error") return `${bar.name} is unavailable`;
 
   if (bar.status === "no-access")
     return `${bar.name} is on Free without Claude Code access`;
@@ -161,9 +164,7 @@ export function providerTotal(
   usable: number;
   credits: { value: string; tone: Tone } | null;
 } {
-  const counted = readGroup(group, providerName, now).filter(
-    ({ reading }) => !reading.disabled && !reading.unknown,
-  );
+  const counted = readGroup(group, providerName, now).filter(countsTowardUsage);
 
   if (counted.length === 0) return { percent: null, usable: 0, credits: null };
 
@@ -262,6 +263,15 @@ function accountRing(entry: BarReading): RingModel {
     dimmed: reading.dimmed,
     unknown: reading.unknown || reading.disabled,
   };
+
+  if (bar.status === "error")
+    return {
+      ...base,
+      arc: null,
+      unknown: true,
+      label: `${bar.name} is unavailable`,
+      value: { kind: "none", text: "–" },
+    };
 
   if (reading.disabled)
     return { ...base, value: { kind: "none", text: "off" } };
@@ -1045,6 +1055,20 @@ function DetailAccount({
           <span className="shrink-0 text-2xs leading-none text-subtle-foreground">
             {bar.plan}
           </span>
+        ) : null}
+        {row?.claudeTarget &&
+        (row.status === "ready" || row.status === "exhausted") &&
+        signIn.state?.accountId !== row.id ? (
+          <button
+            type="button"
+            className="shrink-0 cursor-pointer rounded text-subtle-foreground hover:text-sidebar-foreground pointer-coarse:p-1"
+            aria-label={`Sign in again to ${bar.name}`}
+            title="Sign in again"
+            disabled={signIn.state?.step === "starting"}
+            onClick={() => signIn.start(row.id, row.claudeTarget)}
+          >
+            <Icon name="ShieldUser" aria-hidden="true" className="size-3" />
+          </button>
         ) : null}
         {row ? (
           <CreditBalance row={row} now={now} emphasis={creditEmphasis(entry)} />

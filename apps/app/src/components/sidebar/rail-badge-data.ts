@@ -1,4 +1,5 @@
 import type { ExperimentalPluginNavPanelBadge } from "@omnyo/plugin-sdk";
+import type { NavBadge } from "@omnyo/shared-ui/nav-strip";
 import type { RailAttentionCounts } from "./railAttention";
 
 export function railBadgeCount(
@@ -18,6 +19,26 @@ export function railBadgeHasMark(
     (badge?.tone === "attention" || badge?.tone === "failed") &&
     railBadgeCount(badge) > 0
   );
+}
+
+/** An app's mark: how many items wait for the owner. */
+export function railSpaceBadge(
+  badge: ExperimentalPluginNavPanelBadge | null | undefined,
+): NavBadge | undefined {
+  const mark = railToolBadge(badge);
+
+  return mark === undefined
+    ? undefined
+    : { ...mark, count: railBadgeCount(badge) };
+}
+
+/** A tool's mark: a dot, because its count is in the tooltip. */
+export function railToolBadge(
+  badge: ExperimentalPluginNavPanelBadge | null | undefined,
+): NavBadge | undefined {
+  if (!railBadgeHasMark(badge)) return undefined;
+
+  return { tone: badge?.tone === "failed" ? "failed" : "attention" };
 }
 
 export function railBadgeLabel(

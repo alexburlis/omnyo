@@ -14,7 +14,11 @@ import type {
   TerminalSession,
 } from "@omnyo/server-contract";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { TerminalCloseConfirmHost } from "@/components/thread/terminal/terminal-close-guard";
+import { createDeferredPromise } from "@omnyo/test-helpers";
+import {
+  TerminalCloseConfirmHost,
+  useTerminalClosePending,
+} from "@/components/thread/terminal/terminal-close-guard";
 import { OmnyoHttpError, sdk } from "@/lib/sdk";
 import {
   createNewTabFixedPanelTab,
@@ -137,6 +141,8 @@ function renderSurface(surface: SurfaceCase, isFocused = true) {
 
   return renderHook(
     () => ({
+      ending: useTerminalClosePending(surface.own.id),
+      siblingEnding: useTerminalClosePending(surface.sibling.id),
       terminals: usePanelTerminals({
         sessions: [surface.own, surface.sibling],
         panelStateId: PANEL_STATE_ID,
@@ -353,10 +359,17 @@ describe.each(SURFACES)("panel terminals on the $name", (surface) => {
   });
 
   it("asks before closing a terminal that is still running a command", async () => {
-    vi.mocked(sdk.terminals.foreground).mockResolvedValue({
-      state: "busy",
-      command: "npm run dev",
-    });
+    const check =
+      createDeferredPromise<
+        Awaited<ReturnType<typeof sdk.terminals.foreground>>
+      >();
+
+    vi.mocked(sdk.terminals.foreground)
+      .mockReturnValueOnce(check.promise)
+      .mockResolvedValue({
+        state: "busy",
+        command: "npm run dev",
+      });
     vi.mocked(sdk.terminals.close).mockResolvedValue({
       ...surface.own,
       status: "exited",
@@ -367,6 +380,12 @@ describe.each(SURFACES)("panel terminals on the $name", (surface) => {
     });
 
     act(() => result.current.terminals.end(surface.own.id));
+    expect(result.current.ending).toBe(true);
+    expect(result.current.siblingEnding).toBe(false);
+    expect(sdk.terminals.close).not.toHaveBeenCalled();
+    await act(async () =>
+      check.resolve({ state: "busy", command: "npm run dev" }),
+    );
     await screen.findByText(
       "npm run dev is still running. Ending the session stops it.",
     );
@@ -375,6 +394,7 @@ describe.each(SURFACES)("panel terminals on the $name", (surface) => {
       expect(screen.queryByText("End terminal session?")).toBeNull(),
     );
     expect(sdk.terminals.close).not.toHaveBeenCalled();
+    await waitFor(() => expect(result.current.ending).toBe(false));
     expect(terminalTabIds(result.current.state)).toEqual([surface.own.id]);
 
     act(() => result.current.terminals.end(surface.own.id));

@@ -1,13 +1,12 @@
 import { useLayoutEffect } from "react";
 import {
-  openNotificationCenter,
   recordNotification,
   resetNotificationStore,
 } from "@/lib/notifications/notification-store";
-import { NotificationCenter } from "./NotificationCenter";
+import { NotificationHistory } from "./NotificationCenter";
 
 export default {
-  title: "notifications/Notification center",
+  title: "notifications/Notification history",
 };
 
 const MINUTE = 60_000;
@@ -22,7 +21,6 @@ function seedNotifications(): void {
     description:
       "Omnyo 0.46.20 is downloaded. Relaunch to finish installing it, or choose Later and relaunch from Settings → Updates when you’re ready.",
     actions: [],
-    badge: true,
     createdAt: now - 42 * MINUTE,
   });
   recordNotification({
@@ -32,7 +30,6 @@ function seedNotifications(): void {
     description:
       "The machine stopped answering. Chats on it resume when it reconnects.",
     actions: [],
-    badge: true,
     createdAt: now - 18 * MINUTE,
   });
   recordNotification({
@@ -41,7 +38,6 @@ function seedNotifications(): void {
     title: "Provider CLI update paused",
     description: "Two chats are still running on workstation.",
     actions: [],
-    badge: true,
     createdAt: now - 6 * MINUTE,
   });
   recordNotification({
@@ -50,7 +46,6 @@ function seedNotifications(): void {
     title: "Chat archived",
     description: "Fix the login redirect",
     actions: [{ kind: "undo", label: "Undo", run: () => {} }],
-    badge: true,
     createdAt: now - 2 * MINUTE,
   });
   recordNotification({
@@ -59,12 +54,11 @@ function seedNotifications(): void {
     title: "Weekly content feed finished",
     description: null,
     actions: [{ kind: "open", label: "Open chat", run: () => {} }],
-    badge: true,
     createdAt: now - 20_000,
   });
 }
 
-function NotificationCenterStage({ seeded }: { seeded: boolean }) {
+function NotificationHistoryStage({ seeded }: { seeded: boolean }) {
   useLayoutEffect(() => {
     resetNotificationStore();
 
@@ -72,22 +66,20 @@ function NotificationCenterStage({ seeded }: { seeded: boolean }) {
       seedNotifications();
     }
 
-    openNotificationCenter();
-
     return () => resetNotificationStore();
   }, [seeded]);
 
   return (
-    <div className="min-h-[640px]">
-      <NotificationCenter />
+    <div className="mx-auto max-w-[836px] px-4 py-3">
+      <NotificationHistory />
     </div>
   );
 }
 
 export function WithNotifications() {
-  return <NotificationCenterStage seeded />;
+  return <NotificationHistoryStage seeded />;
 }
 
 export function Empty() {
-  return <NotificationCenterStage seeded={false} />;
+  return <NotificationHistoryStage seeded={false} />;
 }

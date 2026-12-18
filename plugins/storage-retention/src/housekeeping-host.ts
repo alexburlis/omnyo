@@ -27,6 +27,78 @@ import {
   type HousekeepingStage,
 } from "./housekeeping-contract.js";
 
+const MAX_RETAINED_HOUSEKEEPING_RUN_ARTIFACTS = 24;
+
+const HOUSEKEEPING_RUN_ARTIFACT_PATTERN =
+  /^(?:run-)?([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:-[^.]+)?\.(?:json|log)$/u;
+
+async function pruneCompletedRunArtifacts(
+  directory: string,
+  protectedRunIds: ReadonlySet<string>,
+  maxRetainedRuns = MAX_RETAINED_HOUSEKEEPING_RUN_ARTIFACTS,
+): Promise<void> {
+  let entries: string[];
+
+  try {
+    entries = await fs.readdir(directory);
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT")
+      return;
+    throw error;
+  }
+
+  const byRun = new Map<string, { files: string[]; newestMtimeMs: number }>();
+
+  for (const name of entries) {
+    if (
+      name === "state.json" ||
+      name === "storage-watch-state.json" ||
+      name.includes("no-mutation") ||
+      name.endsWith(".tmp")
+    )
+      continue;
+
+    const match = HOUSEKEEPING_RUN_ARTIFACT_PATTERN.exec(name);
+
+    if (!match) continue;
+    const runId = match[1];
+
+    if (!runId) continue;
+
+    let info;
+
+    try {
+      info = await fs.lstat(path.join(directory, name));
+    } catch {
+      continue;
+    }
+
+    const bucket = byRun.get(runId) ?? { files: [], newestMtimeMs: 0 };
+
+    bucket.files.push(name);
+
+    if (info.mtimeMs > bucket.newestMtimeMs)
+      bucket.newestMtimeMs = info.mtimeMs;
+    byRun.set(runId, bucket);
+  }
+
+  const unpinnedRuns = [...byRun.entries()]
+    .filter(([runId]) => !protectedRunIds.has(runId))
+    .sort((a, b) =>
+      b[1].newestMtimeMs !== a[1].newestMtimeMs
+        ? b[1].newestMtimeMs - a[1].newestMtimeMs
+        : b[0].localeCompare(a[0]),
+    );
+
+  if (unpinnedRuns.length <= maxRetainedRuns) return;
+
+  for (const [, bucket] of unpinnedRuns.slice(maxRetainedRuns)) {
+    for (const file of bucket.files) {
+      await fs.rm(path.join(directory, file), { force: true }).catch(() => {});
+    }
+  }
+}
+
 export const housekeepingHelpers = [
   "housekeeping.py",
   "cleanup.py",
@@ -635,6 +707,17 @@ export function createHousekeepingHost(options: {
 
       await writeRun(run);
       await write(state);
+
+      if (state.currentRun === null) {
+        const protectedRunIds = new Set(
+          [state.lastRun?.id].filter(
+            (id): id is string => typeof id === "string",
+          ),
+        );
+
+        await pruneCompletedRunArtifacts(directory, protectedRunIds);
+      }
+
       options.changed?.(run.id);
 
       return run;
@@ -907,6 +990,16 @@ export function createHousekeepingHost(options: {
 
     if (latest?.id === run.id) await writeRun(latest);
     await write(state);
+
+    if (state.currentRun === null) {
+      const protectedRunIds = new Set(
+        [state.lastRun?.id].filter(
+          (id): id is string => typeof id === "string",
+        ),
+      );
+
+      await pruneCompletedRunArtifacts(directory, protectedRunIds);
+    }
 
     return state;
   }

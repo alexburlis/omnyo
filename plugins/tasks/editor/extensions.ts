@@ -219,6 +219,8 @@ export interface MentionSuggestionHandle {
   onKeyDown(event: KeyboardEvent): boolean;
 }
 
+export const taskMentionSuggestionKey = new PluginKey("taskMentionSuggestion");
+
 const MentionSuggestion = Extension.create<{
   handle: MentionSuggestionHandle | null;
 }>({
@@ -235,7 +237,7 @@ const MentionSuggestion = Extension.create<{
       Suggestion<MentionItem, MentionItem>({
         editor: this.editor,
         char: "@",
-        pluginKey: new PluginKey("taskMentionSuggestion"),
+        pluginKey: taskMentionSuggestionKey,
         items: ({ query }) => handle.getItems(query),
         command: ({ editor, range, props }) => {
           const node =

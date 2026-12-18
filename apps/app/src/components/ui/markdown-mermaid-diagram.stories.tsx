@@ -4,7 +4,7 @@ import { MarkdownMermaidDiagram } from "./markdown-mermaid-diagram.js";
 import { StoryCard, StoryRow } from "../../../.ladle/story-card";
 
 export default {
-  title: "ui/Markdown mermaid diagram",
+  title: "components/Markdown mermaid diagram",
 };
 
 const FLOWCHART = `flowchart TD

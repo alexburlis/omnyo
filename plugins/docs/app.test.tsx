@@ -192,12 +192,14 @@ function listNotesResultForVault(
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
+  let reject!: (error: Error) => void;
 
-  const promise = new Promise<T>((next) => {
+  const promise = new Promise<T>((next, fail) => {
     resolve = next;
+    reject = fail;
   });
 
-  return { promise, resolve };
+  return { promise, resolve, reject };
 }
 
 const preview = {
@@ -806,6 +808,92 @@ describe("Docs nav panel", () => {
         replace: true,
       },
     });
+  });
+
+  it("keeps a later selection when note creation finishes in the same vault", async () => {
+    const creation = deferred<{ path: string }>();
+
+    const slot = renderSlot(
+      navigationRegistration,
+      { subPath: "personal" },
+      {
+        rpc: {
+          listNotes: () =>
+            listNotesResultForVault("personal", "todo.md", "Todo"),
+          createNote: () => creation.promise,
+        },
+      },
+    );
+
+    const create = await slot.findByRole("button", { name: "New note" });
+    fireEvent.click(create);
+    fireEvent.click(create);
+    expect(create.getAttribute("aria-busy")).toBe("true");
+    expect(
+      slot.rpcCalls.filter(({ method }) => method === "createNote"),
+    ).toHaveLength(1);
+    slot.rerender(<navigationView.component subPath="personal/todo.md" />);
+    await act(async () => creation.resolve({ path: "Untitled.md" }));
+    expect(slot.navigateCalls).toHaveLength(0);
+    expect(create.hasAttribute("disabled")).toBe(false);
+  });
+
+  it("retains the folder name and enables retry when creation fails", async () => {
+    const creation = deferred<void>();
+
+    const slot = renderSlot(
+      navigationRegistration,
+      { subPath: "personal" },
+      {
+        rpc: {
+          listNotes: () => listNotesResult([]),
+          createFolder: () => creation.promise,
+        },
+      },
+    );
+
+    fireEvent.click(await slot.findByRole("button", { name: "New folder" }));
+    const input = slot.getByLabelText("Folder name") as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "Journal" } });
+    const create = slot.getByRole("button", { name: "Create folder" });
+    fireEvent.click(create);
+    expect(create.getAttribute("aria-busy")).toBe("true");
+    expect(create.hasAttribute("disabled")).toBe(true);
+    await act(async () => creation.reject(new Error("Already exists")));
+    expect(await slot.findByText(/Already exists/)).toBeTruthy();
+    expect(input.value).toBe("Journal");
+    expect(create.hasAttribute("disabled")).toBe(false);
+  });
+
+  it("keeps the vault details available for retry after a failed write", async () => {
+    const creation = deferred<{ id: string }>();
+
+    const slot = renderSlot(
+      navigationRegistration,
+      { subPath: "personal" },
+      {
+        rpc: {
+          listNotes: () => listNotesResult([]),
+          createVault: () => creation.promise,
+        },
+      },
+    );
+
+    fireEvent.click(await slot.findByRole("button", { name: "Add vault" }));
+    const name = slot.getByLabelText("Name") as HTMLInputElement;
+    const path = slot.getByLabelText("Folder path") as HTMLInputElement;
+    fireEvent.change(name, { target: { value: "Shared" } });
+    fireEvent.change(path, { target: { value: "/notes" } });
+    const submit = slot.getByRole("button", { name: "Add vault" });
+    fireEvent.click(submit);
+    expect(submit.getAttribute("aria-busy")).toBe("true");
+    expect(submit.hasAttribute("disabled")).toBe(true);
+    await act(async () => creation.reject(new Error("Host unavailable")));
+    expect(await slot.findByText(/Host unavailable/)).toBeTruthy();
+    expect(name.value).toBe("Shared");
+    expect(path.value).toBe("/notes");
+    expect(submit.hasAttribute("disabled")).toBe(false);
+    expect(slot.navigateCalls).toHaveLength(0);
   });
 
   it("ignores obsolete refresh and navigation after deferred note creation", async () => {
@@ -1433,6 +1521,8 @@ describe("Docs nav panel", () => {
   });
 
   it("deletes a file directly from its context menu", async () => {
+    const deletion = deferred<{ ok: boolean }>();
+
     const slot = renderSlot(
       navigationRegistration,
       { subPath: "personal/projects/old.md" },
@@ -1456,7 +1546,7 @@ describe("Docs nav panel", () => {
           readNote: () => ({ content: "# Old note", sha256: "sha" }),
           preparePreview: () => preview,
           renameToTitle: () => ({ path: "projects/old.md" }),
-          deletePath: () => ({ ok: true }),
+          deletePath: () => deletion.promise,
         },
       },
     );
@@ -1472,6 +1562,9 @@ describe("Docs nav panel", () => {
       });
     });
     expect(slot.queryByText("Delete file?")).toBeNull();
+    expect(file.getAttribute("aria-busy")).toBe("true");
+    expect(slot.navigateCalls).toHaveLength(0);
+    await act(async () => deletion.resolve({ ok: true }));
     expect(slot.navigateCalls).toContainEqual({
       method: "toPluginPanel",
       path: "docs",
@@ -1479,7 +1572,9 @@ describe("Docs nav panel", () => {
     });
   });
 
-  it("reorders files by dragging within a folder", async () => {
+  it("reorders immediately, survives a stale refresh and rolls back a rejected drop", async () => {
+    const reorder = deferred<{ paths: string[] }>();
+
     const slot = renderSlot(
       navigationRegistration,
       { subPath: "personal" },
@@ -1500,7 +1595,7 @@ describe("Docs nav panel", () => {
                 modifiedAtMs: 1,
               },
             ]),
-          reorderFiles: () => ({ paths: ["second.md", "first.md"] }),
+          reorderFiles: () => reorder.promise,
         },
       },
     );
@@ -1513,6 +1608,14 @@ describe("Docs nav panel", () => {
     fireEvent.dragOver(second, { clientY: 31, dataTransfer });
     fireEvent.drop(second, { clientY: 31, dataTransfer });
 
+    const order = () =>
+      within(slot.getByRole("navigation", { name: "Notes" }))
+        .getAllByRole("button")
+        .map((button) => button.textContent);
+
+    expect(order()).toEqual(["Second", "First"]);
+    await slot.emitRealtime("vault-changed", { vaultId: "personal" });
+    expect(order()).toEqual(["Second", "First"]);
     await waitFor(() => {
       expect(slot.rpcCalls).toContainEqual({
         method: "reorderFiles",
@@ -1523,9 +1626,13 @@ describe("Docs nav panel", () => {
         },
       });
     });
+    await act(async () => reorder.reject(new Error("Order changed")));
+    expect(order()).toEqual(["First", "Second"]);
   });
 
   it("moves a file when it is dropped onto a folder", async () => {
+    const move = deferred<{ path: string }>();
+
     const slot = renderSlot(
       navigationRegistration,
       { subPath: "personal/old.md" },
@@ -1549,7 +1656,7 @@ describe("Docs nav panel", () => {
           readNote: () => ({ content: "# Old note", sha256: "sha" }),
           preparePreview: () => preview,
           renameToTitle: () => ({ path: "old.md" }),
-          movePath: () => ({ path: "projects/old.md" }),
+          movePath: () => move.promise,
         },
       },
     );
@@ -1561,6 +1668,9 @@ describe("Docs nav panel", () => {
     fireEvent.dragOver(folder, { dataTransfer });
     fireEvent.drop(folder, { dataTransfer });
 
+    expect(file.getAttribute("aria-busy")).toBe("true");
+    expect(slot.navigateCalls).toHaveLength(0);
+    await act(async () => move.resolve({ path: "projects/old.md" }));
     await waitFor(() => {
       expect(slot.rpcCalls).toContainEqual({
         method: "movePath",

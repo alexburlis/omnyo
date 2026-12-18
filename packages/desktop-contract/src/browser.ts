@@ -90,7 +90,7 @@ export type OmnyoDesktopBrowserRevealRequest = z.infer<
   typeof omnyoDesktopBrowserRevealRequestSchema
 >;
 
-const omnyoDesktopBrowserViewBoundsSchema = z
+export const omnyoDesktopBrowserViewBoundsSchema = z
   .object({
     x: z.number().int(),
     y: z.number().int(),

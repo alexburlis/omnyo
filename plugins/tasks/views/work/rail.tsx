@@ -41,15 +41,16 @@ import { WORK_INSET_FOCUS_RING_CLASS, WORK_OUTLINE_SOLID_CLASS } from "./focus";
 import {
   URGENT_LANE_SIGNALS,
   laneSummary,
+  settledStage,
   type LaneSignalKind,
   type WorkLane,
 } from "./model";
 
 const SIGNAL_TEXT_CLASS: Record<LaneSignalKind, string> = {
-  needs_you: "text-attention-text",
+  needs_you: "text-status-needs-you-text",
   failing: "text-destructive-text",
-  unreadable: "text-attention-text",
-  running: "text-success-foreground",
+  unreadable: "text-status-needs-you-text",
+  running: "text-status-running-text",
   not_released: "text-muted-foreground",
 };
 
@@ -78,16 +79,29 @@ export const TRAILING_WIDTH = 48;
 /** The narrowest a board lane gets before the lanes scroll sideways. */
 export const LANE_MIN_WIDTH = 208;
 
-/** Board and rail share one column template so every cell is its lane's width. */
+/** The gutter at both ends of the board's columns and their headings. */
+export const LANES_GUTTER_CLASS = "px-1";
+
+/** LANES_GUTTER_CLASS on both sides in pixels, for the grouped board's minimum width. */
+export const LANES_GUTTER_WIDTH = 8;
+
+/**
+ * Board and rail share one column template so every cell is its lane's width.
+ * Lanes holding cards take a little more room than those holding finished work.
+ */
 export function laneColumns(
-  count: number,
+  stages: readonly WorkStage[],
   trailing: boolean,
   equal: boolean,
 ): CSSProperties {
-  const lane = equal ? "minmax(0, 1fr)" : `minmax(${LANE_MIN_WIDTH}px, 1fr)`;
+  const columns = stages.map((stage) =>
+    equal
+      ? "minmax(0, 1fr)"
+      : `minmax(${LANE_MIN_WIDTH}px, ${settledStage(stage) ? "1fr" : "1.17fr"})`,
+  );
 
   return {
-    gridTemplateColumns: `repeat(${count}, ${lane})${trailing ? " auto" : ""}`,
+    gridTemplateColumns: [...columns, ...(trailing ? ["auto"] : [])].join(" "),
   };
 }
 
@@ -142,13 +156,16 @@ export interface RailLiveControls {
   onDeploySource: (() => void) | null;
 }
 
+/** Above a list no lane shows where a cell ends, so its cells keep their lines; a board's lanes do that themselves. */
+type RailSeam = "none" | "first" | "between";
+
 interface RailCellProps {
   lane: WorkLane;
   loading: boolean;
   dragging: boolean;
   ids: ReturnType<typeof stageDomIds>;
   live: RailLiveControls;
-  first: boolean;
+  seam: RailSeam;
   windowDays: WorkWindowDays;
 }
 
@@ -158,7 +175,7 @@ function RailCell({
   dragging,
   ids,
   live,
-  first,
+  seam,
   windowDays,
 }: RailCellProps) {
   const note = WORK_STAGE_WINDOWED.has(lane.stage)
@@ -191,8 +208,11 @@ function RailCell({
         }
         aria-describedby={descriptionText ? ids.description : undefined}
         className={cn(
-          "flex h-9 min-w-0 items-center gap-1.5 border-b border-border-hairline px-3",
-          !first && "border-l border-l-border-seam-vertical",
+          "flex h-9 min-w-0 items-center gap-1.5",
+          seam === "none"
+            ? "pl-5 pr-3"
+            : "border-b border-border-hairline px-3",
+          seam === "between" && "border-l border-l-border-seam-vertical",
           WORK_INSET_FOCUS_RING_CLASS,
         )}
       >
@@ -303,8 +323,12 @@ export function WorkRail({
       data-work-rail=""
     >
       <div
-        className="grid min-w-full"
-        style={laneColumns(lanes.length, hidden !== null, equal)}
+        className={cn("grid min-w-full", !equal && LANES_GUTTER_CLASS)}
+        style={laneColumns(
+          lanes.map((lane) => lane.stage),
+          hidden !== null,
+          equal,
+        )}
       >
         {lanes.map((lane, index) => (
           <RailCell
@@ -314,14 +338,16 @@ export function WorkRail({
             dragging={dragging}
             ids={stageDomIds(idBase, lane.stage)}
             live={live}
-            first={index === 0}
+            seam={!equal ? "none" : index === 0 ? "first" : "between"}
             windowDays={windowDays}
           />
         ))}
         {hidden ? (
           <div
             className={cn(
-              "sticky right-0 z-10 flex h-9 items-center justify-center border-b border-l border-border-hairline border-l-border-seam-vertical bg-background",
+              "sticky right-0 z-10 flex h-9 items-center justify-center bg-background",
+              equal &&
+                "border-b border-l border-border-hairline border-l-border-seam-vertical",
               TRAILING_CLASS,
             )}
           >

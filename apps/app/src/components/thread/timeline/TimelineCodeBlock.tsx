@@ -8,6 +8,7 @@ import {
 } from "@omnyo/shared-ui/context-menu";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { truncateMenuLabel } from "@omnyo/shared-ui/menu-styles";
+import { StatusDot } from "@omnyo/shared-ui/status-dot";
 import { CopyButton } from "@/components/ui/copy-button";
 import { copyToClipboardWithToast } from "@/lib/clipboard";
 import { highlightMarkdownCode } from "@/components/ui/markdown-code-highlight";
@@ -98,7 +99,9 @@ export function TimelineDetailHeader({
     <ContextMenu>
       <ContextMenuTrigger
         asChild
-        shouldOpen={(event) => isContainerContextMenuTarget(event.target, "button")}
+        shouldOpen={(event) =>
+          isContainerContextMenuTarget(event.target, "button")
+        }
       >
         <div className="flex min-h-7 items-center gap-2 px-4 text-2xs font-medium text-muted-foreground">
           <span>{label}</span>
@@ -136,10 +139,7 @@ export function TimelineRunningIndicator() {
       aria-label="Running"
       className="inline-flex items-center gap-1.5 text-timeline-accent"
     >
-      <span
-        aria-hidden="true"
-        className="size-1.5 rounded-full bg-current motion-safe:animate-pulse motion-reduce:animate-none"
-      />
+      <StatusDot tone="active" />
       Running
     </span>
   );

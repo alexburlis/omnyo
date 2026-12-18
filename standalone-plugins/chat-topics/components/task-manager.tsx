@@ -7,10 +7,10 @@ import {
   useRef,
   useState,
 } from "react";
-import {
-  experimental_Icon as Icon,
-  experimental_ResponsiveDrawerShell as ResponsiveDrawerShell,
-} from "@omnyo/plugin-sdk/app";
+import { experimental_Icon as Icon } from "@omnyo/plugin-sdk/app";
+import { Popover, PopoverAnchor, PopoverContent } from "@omnyo/shared-ui/popover";
+import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
+import { hasOverlayPeer, observeOverlayPeer } from "./hint.tsx";
 import type { ExperimentalSidebarFooterCardProps } from "@omnyo/plugin-sdk/app";
 import {
   hostTaskManagerFooter,
@@ -29,15 +29,15 @@ function assertNever(value: never): never {
 export function TaskManagerToggle({ footer = false }: { footer?: boolean }) {
   const enabled = useTaskManager();
   const [popover, dispatch] = useReducer(transitionPopover, { kind: "closed" });
-  const [compact, setCompact] = useState(false);
+  const compact = useIsCompactViewport();
   const isOpen = popover.kind === "open" || popover.kind === "pending-close";
-  const shown = isOpen || popover.kind === "exiting";
   const usage = useTaskUsage(isOpen);
   const usageRef = useRef(usage);
   const trigger = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const longPressed = useRef(false);
   const restoringFocus = useRef(false);
+  const returnFocus = useRef(false);
   const id = useId();
 
   useLayoutEffect(() => {
@@ -52,22 +52,11 @@ export function TaskManagerToggle({ footer = false }: { footer?: boolean }) {
   );
 
   const dismiss = useCallback(() => {
+    if (!compact) returnFocus.current = true;
     close();
-    restoringFocus.current = true;
-    trigger.current?.focus({ preventScroll: true });
-    restoringFocus.current = false;
-  }, [close]);
+  }, [close, compact]);
 
   const leave = () => dispatch({ type: "HOVER_LEAVE", compact });
-
-  useEffect(() => {
-    const query = window.matchMedia("(max-width: 640px)");
-    const update = () => setCompact(query.matches);
-    update();
-    query.addEventListener("change", update);
-
-    return () => query.removeEventListener("change", update);
-  }, []);
 
   useEffect(() => {
     switch (popover.kind) {
@@ -118,61 +107,33 @@ export function TaskManagerToggle({ footer = false }: { footer?: boolean }) {
   }, [popover]);
 
   useEffect(() => {
-    if (!isOpen) return;
-
-    const keydown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        dismiss();
-      }
-    };
-
-    const outside = (event: PointerEvent) => {
-      if (
-        event.target instanceof Node &&
-        !trigger.current?.contains(event.target) &&
-        !panel.current?.contains(event.target)
-      )
-        close();
-    };
-
-    window.addEventListener("keydown", keydown, true);
-
-    if (!compact) window.addEventListener("pointerdown", outside, true);
-
-    return () => {
-      window.removeEventListener("keydown", keydown, true);
-      window.removeEventListener("pointerdown", outside, true);
-    };
-  }, [isOpen, compact, close, dismiss]);
-
-  useLayoutEffect(() => {
-    if (!shown || compact) return;
-    const element = panel.current;
+    if (!isOpen || !trigger.current) return;
     const anchor = trigger.current;
 
-    if (!element || !anchor) return;
-    element.showPopover();
+    const stop = observeOverlayPeer(() => {
+      if (!anchor.isConnected || (!compact && hasOverlayPeer(anchor, panel.current))) close();
+    });
 
-    const position = () => {
-      const rect = anchor.getBoundingClientRect();
-      const left = Math.max(8, Math.min(rect.left, window.innerWidth - element.offsetWidth - 8));
-      element.style.left = `${left}px`;
-      element.style.top = `${Math.max(8, rect.top - element.offsetHeight - 8)}px`;
-    };
+    const observer =
+      typeof IntersectionObserver === "undefined"
+        ? null
+        : new IntersectionObserver(([entry]) => {
+            if (entry && entry.intersectionRatio === 0) close();
+          });
 
-    position();
-    const observer = new ResizeObserver(position);
-    observer.observe(element);
-    window.addEventListener("resize", position);
+    observer?.observe(anchor);
 
     return () => {
-      observer.disconnect();
-      window.removeEventListener("resize", position);
-
-      if (element.matches(":popover-open")) element.hidePopover();
+      stop();
+      observer?.disconnect();
     };
-  }, [shown, compact]);
+  }, [isOpen, close, compact]);
+
+  function focusOverview() {
+    requestAnimationFrame(() => {
+      panel.current?.querySelector<HTMLElement>("button, select")?.focus({ preventScroll: true });
+    });
+  }
 
   const content = (
     <TaskOverview
@@ -184,103 +145,129 @@ export function TaskManagerToggle({ footer = false }: { footer?: boolean }) {
   );
 
   return (
-    <>
-      <button
-        ref={trigger}
-        type="button"
-        role="switch"
-        aria-label="Task Manager"
-        aria-description="Hover or focus for machine and process usage. Click to show or hide sidebar readings. On touch, hold for the overview."
-        aria-haspopup="dialog"
-        aria-checked={enabled}
-        aria-controls={isOpen ? id : undefined}
-        className="ct-task-toggle"
-        data-placement={footer ? "footer" : "list"}
-        onClick={() => {
-          if (!longPressed.current) setTaskManager(!enabled);
-          longPressed.current = false;
-        }}
-        onPointerEnter={(event) => {
-          if (event.pointerType === "touch") return;
-          dispatch({ type: "HOVER_ENTER" });
-        }}
-        onPointerLeave={leave}
-        onPointerDown={(event) => {
-          longPressed.current = false;
+    <Popover
+      open={isOpen}
+      onOpenChange={(open) => {
+        if (!open) close();
+      }}
+    >
+      <PopoverAnchor asChild>
+        <button
+          ref={trigger}
+          type="button"
+          role="switch"
+          aria-label="Task Manager"
+          aria-description="Hover or focus for machine and process usage. Click to show or hide sidebar readings. On touch, hold for the overview."
+          aria-haspopup="dialog"
+          aria-checked={enabled}
+          aria-controls={isOpen ? id : undefined}
+          aria-expanded={isOpen}
+          className="ct-task-toggle"
+          data-placement={footer ? "footer" : "list"}
+          onClick={() => {
+            if (!longPressed.current) setTaskManager(!enabled);
+            longPressed.current = false;
+          }}
+          onPointerEnter={(event) => {
+            if (event.pointerType === "touch" || hasOverlayPeer(event.currentTarget, panel.current))
+              return;
+            dispatch({ type: "HOVER_ENTER" });
+          }}
+          onPointerLeave={leave}
+          onPointerDown={(event) => {
+            longPressed.current = false;
 
-          if (event.pointerType === "touch") dispatch({ type: "TOUCH_HOLD_START" });
-        }}
-        onPointerUp={() => dispatch({ type: "TOUCH_HOLD_CANCEL" })}
-        onPointerCancel={() => dispatch({ type: "TOUCH_HOLD_CANCEL" })}
-        onContextMenu={(event) => {
-          event.preventDefault();
-          dispatch({ type: "OPEN_IMMEDIATE" });
-        }}
-        onFocus={(event) => {
-          if (!restoringFocus.current && event.currentTarget.matches(":focus-visible"))
-            dispatch({ type: "OPEN_IMMEDIATE" });
-        }}
-        onBlur={(event) => {
-          if (
-            !(event.relatedTarget instanceof Node) ||
-            !panel.current?.contains(event.relatedTarget)
-          )
-            leave();
-        }}
-        onKeyDown={(event) => {
-          if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+            if (event.pointerType === "touch") dispatch({ type: "TOUCH_HOLD_START" });
+          }}
+          onPointerUp={() => dispatch({ type: "TOUCH_HOLD_CANCEL" })}
+          onPointerCancel={() => dispatch({ type: "TOUCH_HOLD_CANCEL" })}
+          onContextMenu={(event) => {
             event.preventDefault();
             dispatch({ type: "OPEN_IMMEDIATE" });
-          }
-        }}
-      >
-        <Icon name="ChartColumn" aria-hidden className="size-4" />
-      </button>
-      {compact ? (
-        <ResponsiveDrawerShell
-          open={isOpen}
-          onOpenChange={(next) =>
-            dispatch(
-              next
-                ? { type: "OPEN_IMMEDIATE" }
-                : { type: "CLOSE_IMMEDIATE", compact, frozenUsage: usageRef.current },
+          }}
+          onFocus={(event) => {
+            if (
+              !restoringFocus.current &&
+              event.currentTarget.matches(":focus-visible") &&
+              !hasOverlayPeer(event.currentTarget, panel.current)
             )
-          }
-          srLabel="Task Manager overview"
-          contentClassName="p-0"
-        >
-          <div
-            id={id}
-            ref={panel}
-            className="ct-task-overview static w-full h-[min(460px,75dvh)] border-0 shadow-none animate-none"
-          >
-            {content}
-          </div>
-        </ResponsiveDrawerShell>
-      ) : shown ? (
-        <div
-          data-state={isOpen ? "open" : "closed"}
-          id={id}
-          ref={panel}
-          popover="manual"
-          role="dialog"
-          aria-label="Task Manager overview"
-          className="ct-task-overview"
-          onPointerEnter={cancelClose}
-          onPointerLeave={leave}
-          onFocus={cancelClose}
+              dispatch({ type: "OPEN_IMMEDIATE" });
+          }}
           onBlur={(event) => {
             if (
               !(event.relatedTarget instanceof Node) ||
-              !event.currentTarget.contains(event.relatedTarget)
+              !panel.current?.contains(event.relatedTarget)
             )
               leave();
           }}
+          onKeyDown={(event) => {
+            if (
+              event.key === "ArrowUp" ||
+              event.key === "ArrowDown" ||
+              (event.key === "Tab" && !event.shiftKey && isOpen && !compact)
+            ) {
+              event.preventDefault();
+              dispatch({ type: "OPEN_IMMEDIATE" });
+              focusOverview();
+            }
+          }}
         >
-          {content}
-        </div>
-      ) : null}
-    </>
+          <Icon name="ChartColumn" aria-hidden className="size-4" />
+        </button>
+      </PopoverAnchor>
+      <PopoverContent
+        id={id}
+        ref={panel}
+        role={compact ? undefined : "dialog"}
+        aria-label="Task Manager overview"
+        mobileTitle="Task Manager overview"
+        mobileClassName="p-0"
+        className={
+          compact
+            ? "ct-task-overview h-[min(460px,75dvh)] w-full border-0 shadow-none animate-none"
+            : "ct-task-overview h-[min(362px,var(--radix-popover-content-available-height))] w-[352px] max-w-(--radix-popover-content-available-width)"
+        }
+        side="top"
+        align="start"
+        sideOffset={8}
+        collisionPadding={8}
+        hideWhenDetached
+        updatePositionStrategy="always"
+        inert={!isOpen}
+        aria-hidden={!isOpen}
+        onOpenAutoFocus={(event) => event.preventDefault()}
+        onEscapeKeyDown={() => {
+          if (!compact) returnFocus.current = true;
+        }}
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+
+          if (returnFocus.current) {
+            restoringFocus.current = true;
+            trigger.current?.focus({ preventScroll: true });
+            restoringFocus.current = false;
+          }
+
+          returnFocus.current = false;
+        }}
+        onInteractOutside={(event) => {
+          if (event.target instanceof Node && trigger.current?.contains(event.target))
+            event.preventDefault();
+        }}
+        onPointerEnter={cancelClose}
+        onPointerLeave={leave}
+        onFocus={cancelClose}
+        onBlur={(event) => {
+          if (
+            !(event.relatedTarget instanceof Node) ||
+            !event.currentTarget.contains(event.relatedTarget)
+          )
+            leave();
+        }}
+      >
+        {content}
+      </PopoverContent>
+    </Popover>
   );
 }
 

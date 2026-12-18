@@ -1,0 +1,23 @@
+{
+  "$schema": "https://ui.shadcn.com/schema/registry-item.json",
+  "name": "list-row",
+  "type": "registry:ui",
+  "title": "list-row",
+  "description": "Omnyo ui \"list-row\" — vendored from the Omnyo app's own source (version-matched to this Omnyo release).",
+  "dependencies": [
+    "@radix-ui/react-slot"
+  ],
+  "registryDependencies": [
+    "@omnyo/focus-ring",
+    "@omnyo/motion",
+    "@omnyo/utils"
+  ],
+  "files": [
+    {
+      "path": "registry/components/ui/list-row.tsx",
+      "content": "import { forwardRef, type ComponentPropsWithoutRef } from \"react\";\nimport { Slot } from \"@radix-ui/react-slot\";\nimport { cn } from \"../../lib/utils\";\nimport { INSET_FOCUS_RING_CLASS } from \"./focus-ring\";\nimport { LIST_HOVER_TRANSITION } from \"./motion\";\n\n/**\n * One choice in a list that sits beside what it opens. It is as tall as a\n * sidebar row and grows for a second line. For a link, pass `asChild` and\n * `aria-current=\"page\"`.\n */\nexport const ListRow = forwardRef<\n  HTMLButtonElement,\n  ComponentPropsWithoutRef<\"button\"> & {\n    /** The row whose content is open. */\n    selected?: boolean;\n    asChild?: boolean;\n  }\n>(\n  (\n    {\n      selected = false,\n      asChild = false,\n      \"aria-current\": ariaCurrent = selected ? \"true\" : undefined,\n      className,\n      ...props\n    },\n    ref,\n  ) => {\n    const Comp = asChild ? Slot : \"button\";\n\n    return (\n      <Comp\n        ref={ref}\n        {...(asChild ? {} : { type: \"button\" as const })}\n        data-slot=\"list-row\"\n        aria-current={ariaCurrent}\n        className={cn(\n          \"flex min-h-7 w-full min-w-0 items-center gap-2 rounded-row px-2 py-1 text-left text-sm text-foreground hover:bg-state-hover active:bg-state-active disabled:pointer-events-none disabled:opacity-50 aria-[current=page]:bg-state-active aria-[current=true]:bg-state-active pointer-coarse:min-h-9 max-md:pointer-coarse:min-h-10 [&>[data-icon-root]]:size-4 [&>[data-icon-root]]:shrink-0\",\n          LIST_HOVER_TRANSITION,\n          INSET_FOCUS_RING_CLASS,\n          className,\n        )}\n        {...props}\n      />\n    );\n  },\n);\n\nListRow.displayName = \"ListRow\";\n",
+      "type": "registry:ui",
+      "target": "components/ui/list-row.tsx"
+    }
+  ]
+}

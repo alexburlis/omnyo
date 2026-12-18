@@ -1,10 +1,10 @@
 import { useEffect, useRef, type ReactNode, type RefObject } from "react";
 import { CONTEXT_CARD_CLASS } from "./chrome-style-tokens";
+import { INSET_FOCUS_RING_CLASS } from "./focus-ring";
 import { Icon } from "./icon";
 import { cn } from "../../lib/utils";
 
-const COLLAPSE_ROW_CLASS =
-  "flex min-h-6 w-full cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors duration-(--motion-duration-fast) hover:bg-state-hover hover:text-foreground";
+const COLLAPSE_ROW_CLASS = `flex min-h-6 w-full cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors duration-(--motion-duration-fast) hover:bg-state-hover hover:text-foreground ${INSET_FOCUS_RING_CLASS}`;
 
 const COUNT_PILL_CLASS =
   "inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-surface-recessed px-1 text-2xs leading-none tabular-nums text-subtle-foreground";

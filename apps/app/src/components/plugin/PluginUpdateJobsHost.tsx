@@ -69,7 +69,6 @@ export function PluginUpdateJobsHost() {
 
         appToast.success(updated ? "Plugin updated" : "Plugin is up to date", {
           id,
-          badge: true,
           description:
             updated && version !== undefined
               ? `${job.displayName} — ${displayPluginVersion(version)}`

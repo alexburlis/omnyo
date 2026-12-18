@@ -1,5 +1,6 @@
 import { useNavigate } from "react-router-dom";
 import { Icon } from "@omnyo/shared-ui/icon";
+import { NavAction } from "@omnyo/shared-ui/nav-strip";
 import { useAppCommandShortcut } from "@/components/commands/AppCommandProvider";
 import { AccountContextMenu } from "@/components/layout/AccountContextMenu";
 import { FooterStatusLine } from "@/components/plugin/FooterStatusLine";
@@ -10,7 +11,6 @@ import { useIsChatOnlyMember } from "@/lib/team";
 import { getSettingsRouteIntent } from "@/views/settings-view-split";
 import { useUpdateAttention } from "./accountAttention";
 import { RailAccountButton } from "./RailAccountButton";
-import { RailButton } from "./RailButton";
 
 /** The foot of the desktop sidebar: who you are, what is left, what needs care. */
 export function SidebarFooterBar({
@@ -25,11 +25,12 @@ export function SidebarFooterBar({
   return (
     <div
       data-testid="sidebar-footer-bar"
-      className="@container/app-footer flex h-12 shrink-0 items-center gap-0.5 pr-2 pl-2 text-xs text-muted-foreground select-none [--omnyo-rail-surface:var(--window-backdrop)]"
+      className="@container/app-footer flex h-12 shrink-0 items-center gap-0.5 pr-2 pl-2 text-xs text-muted-foreground select-none"
     >
       <RailAccountButton
         isSettingsActive={isSettingsActive}
         settingsToggleRoutePath={settingsToggleRoutePath}
+        hasUpdatesButton={!isChatOnlyMember}
       />
       <FooterStatusLine fadePx={12}>
         {isChatOnlyMember ? null : (
@@ -66,7 +67,8 @@ function SettingsButton({
       settingsToggleRoutePath={settingsToggleRoutePath}
     >
       <span className="flex">
-        <RailButton
+        <NavAction
+          icon={<Icon name="Settings" aria-hidden="true" />}
           tooltipSide="top"
           label={
             settingsShortcut
@@ -79,15 +81,13 @@ function SettingsButton({
           aria-keyshortcuts={settingsShortcut?.ariaKeyshortcuts}
           {...getSettingsRouteIntent(settingsToggleRoutePath)}
           onClick={() => void navigate(settingsToggleRoutePath)}
-        >
-          <Icon name="Settings" aria-hidden="true" />
-        </RailButton>
+        />
       </span>
     </AccountContextMenu>
   );
 }
 
-/** Updates show only when one is waiting; Machines turns amber when one needs attention. */
+/** Updates show only when one is waiting; Machines gets a dot when one needs attention. */
 function UpdatesAndMachinesButtons() {
   const navigate = useNavigate();
 
@@ -105,40 +105,26 @@ function UpdatesAndMachinesButtons() {
       {(desktopUpdateReady ||
         omnyoUpdateAvailable ||
         staleProviders.length > 0) && (
-        <RailButton
+        <NavAction
+          icon={<Icon name="Download" aria-hidden="true" />}
           tooltipSide="top"
           label="View updates"
-          className="text-attention-text"
           onClick={() => void navigate(getSettingsRoutePath("updates"))}
-        >
-          <Icon name="Download" aria-hidden />
-        </RailButton>
+        />
       )}
-      <RailButton
+      <NavAction
+        icon={<Icon name="Laptop" aria-hidden="true" />}
         tooltipSide="top"
         label={machineAttention.label ?? "Machines"}
+        badge={hasAttention ? { tone: "neutral" } : undefined}
         data-testid="rail-machines-button"
-        className="relative"
         onClick={() => {
           machineAttention.acknowledge();
           void navigate(
             machineAttention.targetPath ?? getSettingsRoutePath("machines"),
           );
         }}
-      >
-        <Icon
-          name="Laptop"
-          aria-hidden="true"
-          className={hasAttention ? "text-attention-text" : undefined}
-        />
-        {hasAttention ? (
-          <span
-            aria-hidden="true"
-            data-testid="rail-machines-dot"
-            className="pointer-events-none absolute top-0.5 right-0.5 size-[7px] rounded-full bg-attention ring-2 ring-(--omnyo-rail-surface)"
-          />
-        ) : null}
-      </RailButton>
+      />
     </>
   );
 }

@@ -109,6 +109,17 @@ export const HtmlFrame = memo(function HtmlFrame({
 
       if (targetFrame === null || payload === null || !(payload instanceof Object)) return;
 
+      if ("canvasFrameClick" in payload) {
+        if (
+          payload.canvasFrameClick === true &&
+          document.activeElement === targetFrame &&
+          navigator.userActivation?.isActive !== false
+        )
+          targetFrame.dispatchEvent(new Event("canvas-frame-click", { bubbles: true }));
+
+        return;
+      }
+
       if ("canvasFrameEngaged" in payload) {
         if (payload.canvasFrameEngaged === true)
           targetFrame.dispatchEvent(new Event("canvas-frame-engaged", { bubbles: true }));

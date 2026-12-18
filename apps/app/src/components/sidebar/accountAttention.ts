@@ -68,6 +68,10 @@ export function useUpdateAttention() {
       appUpdate === undefined ? null : appUpdateProgressLabel(appUpdate),
     omnyoUpdateAvailable,
     desktopUpdateReady: inventory.desktopUpdateReady,
+    desktopVersion:
+      inventory.desktopInfo?.pendingVersion ??
+      inventory.desktopInfo?.latestVersion ??
+      null,
     staleProviders,
     machineAttention,
   };
@@ -87,11 +91,8 @@ export function useAccountAttention() {
 
   const hasConnectionLoss = account.connection !== "connected";
 
-  const hasAmberAttention =
-    desktopUpdateReady ||
-    omnyoUpdateAvailable ||
-    staleProviders.length > 0 ||
-    attentionPlugins.length > 0;
+  const hasUpdates =
+    desktopUpdateReady || omnyoUpdateAvailable || staleProviders.length > 0;
 
   return {
     account,
@@ -102,6 +103,6 @@ export function useAccountAttention() {
         ? pluginAttentionLabel(attentionPlugins)
         : null,
     hasConnectionLoss,
-    hasAmberAttention,
+    hasUpdates,
   };
 }

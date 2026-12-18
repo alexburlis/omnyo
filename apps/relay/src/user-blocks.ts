@@ -277,6 +277,8 @@ function endAccountAccess(
     sql`DELETE FROM connect_code WHERE user_id = ${userId} OR server_id IN (SELECT id FROM server WHERE user_id = ${userId})`,
   ).changes;
 
+  db.run(sql`DELETE FROM relay_mobile_auth_code WHERE user_id = ${userId}`);
+
   return { revoked, sessions, codes };
 }
 

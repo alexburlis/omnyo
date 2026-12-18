@@ -62,6 +62,9 @@ export const accountRowSchema = z.object({
   canResetCredits: z.boolean(),
   canSignInAgain: z.boolean(),
   nativeProfile: z.literal(true).optional(),
+  claudeTarget: z
+    .object({ hostId: z.string().min(1), profileId: z.uuid() })
+    .optional(),
   extraUsage: extraUsageSchema.nullish(),
   status: accountStatusSchema,
   statusLabel: z.string(),
@@ -174,6 +177,7 @@ export const rpcContract = defineRpcContract({
   telemetry: { input: telemetryInputSchema, output: telemetryReportSchema },
   snapshot: { input: z.null(), output: snapshotSchema },
 
+  refreshClaude: { input: z.null(), output: z.null() },
   refresh: { input: z.null(), output: snapshotSchema },
   codexResetCredits: {
     input: codexResetCreditsInputSchema,

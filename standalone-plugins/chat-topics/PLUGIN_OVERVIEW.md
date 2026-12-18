@@ -13,10 +13,10 @@ change a title.
 Choose **Chats by state** in Settings → Interface → Sidebar. Each project then
 lists its chats in sections:
 
-- **Needs you** first: one card at a time, questions before failed chats
+- **Needs you** first: questions, then failed chats, each with its reason
 - **Working**
 - **Pinned**
-- **Open**, with waiting chats and then finished ones at the end
+- **Open**, ending with waiting, then finished chats
 - a folded **Shelf** last
 
 Sub-chats and handoffs stay with their source chat. A running chat's dot counts
@@ -38,8 +38,9 @@ to rename or ungroup it.
 Inbox cards show each chat's Question, Result, Returned, Problem, Runs or
 Chain. Waiting lists show what returns on its own.
 
-**Needs you** shows one chat at a time with the reason it waits. Choose **Reply**
-or **Retry**, or **Next** to see the following one. Working rows show the current step and todo progress. Hover a row
+**Needs you** lists every waiting chat and why it waits. Hover a row for
+**Answer**, **Reply** or **Retry**; with six or more, **Show more** opens the
+rest. Working rows show the current step and todo progress. Hover a row
 or tap its ring for details and actions. Click a card to open its chat.
 
 | Key          | Action                                                 |
@@ -54,7 +55,7 @@ or tap its ring for details and actions. Click a card to open its chat.
 
 The Inbox groups chats into Needs you, Working, Open and Shelf,
 and Waiting counts replies since you last wrote to or moved the chat. Omnyo
-hides empty sections by default and remembers which sections you fold. Drag
+hides empty sections by default and remembers which you fold. Drag
 headings to reorder them. Right-click a heading or use **Inbox sections** in
 Settings to choose which sections appear. If refresh fails, Omnyo shows the
 last snapshot and a notice.
@@ -65,7 +66,7 @@ Use a chat's menu to tag it as Fix, Build, Ship, Ops, Research or Design. Your
 choice takes priority over the agent's suggestion. Manage tags in Settings.
 Tags leave chats in their existing sections.
 
-Hover over the Task Manager icon for compact CPU, GPU and RAM graphs and usage by chat. Expand a chat or search for a process. Click the icon to toggle per-chat CPU and RAM in Projects and Inbox.
+Hover the Task Manager icon for CPU, GPU and RAM graphs and usage by chat. Expand a chat or search for a process. Click the icon to toggle per-chat CPU and RAM in Projects and Inbox.
 
 ## What's running now
 

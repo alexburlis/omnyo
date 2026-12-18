@@ -2,7 +2,11 @@ export const ANALYTICS_HOST = "omnyohq.com";
 
 export const DEV_ANALYTICS_HOST = "analytics.localhost";
 
-export const ANALYTICS_CONSENT_COOKIE = "omnyo_analytics_consent_v2";
+export const ANALYTICS_CONSENT_COOKIE = "omnyo_analytics_consent_v3";
+
+export const PREVIOUS_ANALYTICS_CONSENT_COOKIE = "omnyo_analytics_consent_v2";
+
+export const HOME_DOWNLOAD_PATH = "/api/usage/home-download";
 
 export const LEGACY_ANALYTICS_CONSENT_COOKIE = "omnyo_analytics_consent_v1";
 

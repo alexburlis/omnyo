@@ -1,4 +1,4 @@
-import CookieManager from "@react-native-cookies/cookies";
+import CookieManager, { type Cookie } from "@react-native-cookies/cookies";
 import * as SecureStore from "expo-secure-store";
 import { Alert, AppState, Platform } from "react-native";
 import { createMMKV, type MMKV } from "react-native-mmkv";
@@ -9,13 +9,80 @@ import {
 import type { SecureStorageLike } from "../profiles/secure-storage";
 import { isSupportedRelayServer } from "../profiles/supported-relay";
 import type { AppStateLike } from "../realtime/app-state";
+import {
+  createAccountSessionStore,
+  type AccountSessionStore,
+} from "../session/account-session-store";
 import { endBotAccess, type CookieStoreLike } from "../session/cookie-store";
 import { createSessionCache } from "../session/session-cache";
+
+const GATE_COOKIE_NAME = "__Host-omnyo-gate";
+
+export const NATIVE_COOKIE_TIMEOUT_MS = 10_000;
+
+const NATIVE_COOKIE_TIMEOUT_MESSAGE =
+  "Timed out waiting for device cookie storage.";
+
+function withTimeout<T>(
+  promise: Promise<T>,
+  timeoutMs: number,
+  message: string,
+): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  const timeout = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      reject(new Error(message));
+    }, timeoutMs);
+  });
+
+  return Promise.race([
+    promise.finally(() => {
+      if (timer !== undefined) clearTimeout(timer);
+    }),
+    timeout,
+  ]);
+}
+
+function cookieCall<T>(work: Promise<T>): Promise<T> {
+  return withTimeout(
+    work,
+    NATIVE_COOKIE_TIMEOUT_MS,
+    NATIVE_COOKIE_TIMEOUT_MESSAGE,
+  );
+}
+
+export const nativeCookieManager = {
+  get: (url: string, useWebKit?: boolean) =>
+    cookieCall(CookieManager.get(url, useWebKit)),
+  set: (url: string, cookie: Cookie, useWebKit?: boolean) =>
+    cookieCall(CookieManager.set(url, cookie, useWebKit)),
+  clearByName: (url: string, name: string, useWebKit?: boolean) =>
+    cookieCall(CookieManager.clearByName(url, name, useWebKit)),
+  clearAll: (useWebKit?: boolean) =>
+    cookieCall(CookieManager.clearAll(useWebKit)),
+  setFromResponse: (url: string, cookie: string) =>
+    cookieCall(CookieManager.setFromResponse(url, cookie)),
+};
 
 export const nativeAppState: AppStateLike = AppState;
 
 export const nativeCookieStore: CookieStoreLike = {
-  set: (url, cookie, useWebKit) => CookieManager.set(url, cookie, useWebKit),
+  set: (url, cookie, useWebKit) =>
+    nativeCookieManager.set(url, cookie, useWebKit),
+  async clearGateCookie(serverUrl) {
+    if (Platform.OS === "ios") {
+      await Promise.all([
+        nativeCookieManager.clearByName(serverUrl, GATE_COOKIE_NAME, true),
+        nativeCookieManager.clearByName(serverUrl, GATE_COOKIE_NAME, false),
+      ]);
+    } else {
+      await nativeCookieManager.setFromResponse(
+        serverUrl,
+        `${GATE_COOKIE_NAME}=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Lax`,
+      );
+    }
+  },
 };
 
 const SECURE_STORE_OPTIONS: SecureStore.SecureStoreOptions = {
@@ -30,6 +97,16 @@ export const expoSecureStorage: SecureStorageLike = {
 };
 
 export const nativeSessionCache = createSessionCache(expoSecureStorage);
+
+let accountSessionStore: AccountSessionStore | null = null;
+
+export function getAccountSessionStore(): AccountSessionStore {
+  if (!accountSessionStore) {
+    accountSessionStore = createAccountSessionStore(expoSecureStorage);
+  }
+
+  return accountSessionStore;
+}
 
 let preferencesStorage: MMKV | null = null;
 
@@ -54,7 +131,7 @@ export function getProfileStore(): ProfileStore {
           return;
 
         const result = await endBotAccess(
-          CookieManager,
+          nativeCookieManager,
           profile.serverUrl,
           Platform.OS === "ios",
           fetch,

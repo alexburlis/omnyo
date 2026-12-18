@@ -26,15 +26,8 @@ import {
 } from "@/components/ui/app-route-anchor";
 import { SPACE_OPEN_APP_COMMAND_IDS } from "@omnyo/domain";
 import type { ExperimentalPluginNavPanelBadge } from "@omnyo/plugin-sdk";
-import { INSET_FOCUS_RING_CLASS } from "@omnyo/shared-ui/focus-ring";
-import { Button } from "@omnyo/shared-ui/button";
 import { Icon } from "@omnyo/shared-ui/icon";
-import { cn } from "@omnyo/shared-ui/lib/utils";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@omnyo/shared-ui/tooltip";
+import { NavStripItem } from "@omnyo/shared-ui/nav-strip";
 import {
   ContextMenu,
   ContextMenuContent,
@@ -43,12 +36,12 @@ import {
 import { truncateMenuLabel } from "@omnyo/shared-ui/menu-styles";
 import { useAppCommandShortcut } from "@/components/commands/AppCommandProvider";
 import { appCommandTarget } from "@/lib/app-command-targets";
-import { RailBadge } from "./RailBadge";
 import { RailSpaceContextMenuItems } from "./rail-context-menus";
 import {
   railBadgeCount,
   railBadgeHasMark,
   railBadgeLabel,
+  railSpaceBadge,
 } from "./rail-badge-data";
 import { useSidebarNavigation } from "./SidebarNavigationModel";
 import type { SidebarNavigationItem } from "./sidebarNavigationItems";
@@ -179,12 +172,6 @@ export function RailSpaceTile({
     .filter(Boolean)
     .join(" · ");
 
-  const isOpenInAnotherPane = openInPaneNumbers.length > 0;
-
-  /** Desktop names only the open app; the tab bar names every app. */
-  const showsLabel = isCompactViewport || isShowing;
-  const badgeSitsInline = isShowing && !isCompactViewport;
-
   const open = (openIntent: OpenIntent | null) => {
     if (openIntent === null || item?.isDisabled || item?.isLoading) return;
 
@@ -199,108 +186,36 @@ export function RailSpaceTile({
   return (
     <ContextMenu>
       <ContextMenuTrigger asChild>
-        <span
-          role="none"
-          className={cn(
-            "relative flex",
-            isCompactViewport
-              ? "min-w-0"
-              : isShowing
-                ? "shrink-0"
-                : "w-7 min-w-6 shrink pointer-coarse:w-9",
-          )}
-        >
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                role="tab"
-                aria-selected={isShowing}
-                tabIndex={isShowing ? 0 : -1}
-                variant="ghost"
-                size="icon"
-                aria-label={accessibleName}
-                aria-current={active ? "page" : undefined}
-                data-rail-space={id}
-                data-rail-tile-state={
-                  isShowing ? "showing" : isOpenInAnotherPane ? "open" : "idle"
-                }
-                {...appCommandTarget(command)}
-                aria-keyshortcuts={shortcut?.ariaKeyshortcuts}
-                disabled={item?.isDisabled || item?.isLoading}
-                aria-busy={item?.isLoading || undefined}
-                onPointerEnter={composeEventHandlers(
-                  intent.onPointerEnter,
-                  () => setHoveredRailSpace(id),
-                )}
-                onPointerLeave={() =>
-                  setHoveredRailSpace((current) =>
-                    current === id ? null : current,
-                  )
-                }
-                onFocus={intent.onFocus}
-                onPointerDown={composeEventHandlers(
-                  split.onPointerDown,
-                  intent.onPointerDown,
-                )}
-                onClick={(event) => open(classifyOpenIntent(event))}
-                className={cn(
-                  "group/space relative size-auto shrink-0 p-0 transition-colors pointer-coarse:size-auto",
-                  isCompactViewport
-                    ? "h-12 w-full flex-col gap-[3px] rounded-xl pointer-coarse:h-12 pointer-coarse:w-full [&_[data-icon-root]]:size-[22px] pointer-coarse:[&_[data-icon-root]]:size-[22px]"
-                    : "h-[30px] rounded-[9px] pointer-coarse:h-9",
-                  !isCompactViewport &&
-                    (showsLabel
-                      ? "gap-1 bg-(--rail-thumb) px-2 shadow-(--rail-thumb-shadow) hover:bg-(--rail-thumb)"
-                      : "w-full"),
-                  isShowing
-                    ? "text-foreground"
-                    : cn(
-                        "text-(--chrome-foreground) hover:bg-state-hover hover:text-foreground",
-                        isOpenInAnotherPane &&
-                          "shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--ink)_15%,transparent)]",
-                      ),
-                  "pointer-fine:active:not-data-[state=open]:bg-none",
-                  INSET_FOCUS_RING_CLASS,
-                )}
-              >
-                <span
-                  data-rail-badge-face={badgeSitsInline ? undefined : ""}
-                  className="relative flex shrink-0 items-center justify-center"
-                >
-                  <Icon name={spaceIconName(id)} aria-hidden="true" />
-                </span>
-                {showsLabel ? (
-                  <span
-                    data-rail-space-label=""
-                    className={cn(
-                      "max-w-full min-w-0 truncate",
-                      isCompactViewport
-                        ? "px-0.5 text-[11px] leading-[13px]"
-                        : "text-[13px] leading-none",
-                      isShowing ? "font-[650]" : "font-medium",
-                    )}
-                  >
-                    {label}
-                  </span>
-                ) : null}
-                <RailBadge
-                  kind="space"
-                  badge={badge}
-                  className={cn(
-                    "h-[15px] min-w-[15px]",
-                    isCompactViewport
-                      ? "top-px right-auto left-[calc(50%+5px)]"
-                      : badgeSitsInline
-                        ? "static shrink-0 ring-0"
-                        : "-top-0.5 -right-0.5",
-                  )}
-                />
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent side={isCompactViewport ? "top" : "bottom"}>
-              {tooltipText}
-            </TooltipContent>
-          </Tooltip>
+        <span role="none">
+          <NavStripItem
+            icon={<Icon name={spaceIconName(id)} aria-hidden="true" />}
+            label={label}
+            aria-label={accessibleName}
+            selected={isShowing}
+            openElsewhere={openInPaneNumbers.length > 0}
+            badge={railSpaceBadge(badge)}
+            tooltip={tooltipText}
+            aria-current={active ? "page" : undefined}
+            data-rail-space={id}
+            {...appCommandTarget(command)}
+            aria-keyshortcuts={shortcut?.ariaKeyshortcuts}
+            disabled={item?.isDisabled || item?.isLoading}
+            aria-busy={item?.isLoading || undefined}
+            onPointerEnter={composeEventHandlers(intent.onPointerEnter, () =>
+              setHoveredRailSpace(id),
+            )}
+            onPointerLeave={() =>
+              setHoveredRailSpace((current) =>
+                current === id ? null : current,
+              )
+            }
+            onFocus={intent.onFocus}
+            onPointerDown={composeEventHandlers(
+              split.onPointerDown,
+              intent.onPointerDown,
+            )}
+            onClick={(event) => open(classifyOpenIntent(event))}
+          />
         </span>
       </ContextMenuTrigger>
       <ContextMenuContent

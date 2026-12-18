@@ -1,11 +1,15 @@
+import type { ReactNode } from "react";
 import {
   experimental_useQuestionFormHost,
   type ExperimentalQuestionFormHost,
   type ExperimentalQuestionShortcut,
 } from "@omnyo/plugin-sdk/app";
 
-export type QuestionFormHost = ExperimentalQuestionFormHost;
+export interface QuestionFormHost extends ExperimentalQuestionFormHost {
+  submitHint?: ReactNode;
+}
 
 export type QuestionShortcut = ExperimentalQuestionShortcut;
 
-export const useQuestionFormHost = experimental_useQuestionFormHost;
+export const useQuestionFormHost: () => QuestionFormHost =
+  experimental_useQuestionFormHost;

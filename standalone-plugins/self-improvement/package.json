@@ -48,7 +48,7 @@
   },
   "engines": {
     "omnyo": ">=0.46",
-    "omnyoPluginSdk": ">=0.6.52"
+    "omnyoPluginSdk": ">=0.6.65"
   },
   "omnyo": {
     "name": "Omnyo Customizer",

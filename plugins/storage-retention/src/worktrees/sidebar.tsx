@@ -1,6 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
+  Popover,
+  PopoverAnchor,
+  PopoverContent,
+} from "@omnyo/shared-ui/popover";
+import {
   useRpc,
   useRealtime,
   useRealtimeConnectionState,
@@ -107,8 +112,7 @@ export function SidebarStatus() {
   const [error, setError] = useState<string | null>(null);
   const [refresh, setRefresh] = useState(0);
   const [disclosure, setDisclosure] = useState<Disclosure | null>(null);
-  const [position, setPosition] = useState({ top: 0, left: 0 });
-  const popup = useRef<HTMLDivElement>(null);
+  const restoreFocus = useRef(false);
   useRealtime("scan-changed", () => setRefresh((value) => value + 1));
 
   useEffect(() => {
@@ -281,60 +285,31 @@ export function SidebarStatus() {
 
   useEffect(() => {
     if (!disclosure) return;
+    const { anchor } = disclosure;
 
-    function reposition() {
-      if (!disclosure!.anchor.isConnected) {
-        setDisclosure(null);
+    const closeIfDetached = () => {
+      if (!anchor.isConnected) setDisclosure(null);
+    };
 
-        return;
-      }
+    const owner = new MutationObserver(closeIfDetached);
+    owner.observe(anchor.ownerDocument.body, {
+      childList: true,
+      subtree: true,
+    });
 
-      const rect = disclosure!.anchor
-        .closest(".wt-sidebar-project-status")!
-        .getBoundingClientRect();
+    const visibility =
+      typeof IntersectionObserver === "undefined"
+        ? null
+        : new IntersectionObserver(([entry]) => {
+            if (entry && entry.intersectionRatio === 0) setDisclosure(null);
+          });
 
-      const width = Math.min(380, window.innerWidth - 24);
-      setPosition({
-        left: Math.max(
-          12,
-          Math.min(rect.right + 8, window.innerWidth - width - 12),
-        ),
-        top: Math.max(
-          12,
-          Math.min(
-            rect.top,
-            window.innerHeight - Math.min(520, window.innerHeight * 0.65) - 12,
-          ),
-        ),
-      });
-    }
-
-    function dismiss(event: PointerEvent) {
-      if (
-        event.target instanceof Node &&
-        !popup.current?.contains(event.target) &&
-        !disclosure!.anchor.contains(event.target)
-      )
-        setDisclosure(null);
-    }
-
-    function escape(event: KeyboardEvent) {
-      if (event.key === "Escape") setDisclosure(null);
-    }
-
-    reposition();
-
-    popup.current?.querySelector<HTMLButtonElement>(".wt-side-close")?.focus();
-    document.addEventListener("pointerdown", dismiss);
-    document.addEventListener("keydown", escape);
-    window.addEventListener("resize", reposition);
-    document.addEventListener("scroll", reposition, true);
+    visibility?.observe(anchor);
+    closeIfDetached();
 
     return () => {
-      document.removeEventListener("pointerdown", dismiss);
-      document.removeEventListener("keydown", escape);
-      window.removeEventListener("resize", reposition);
-      document.removeEventListener("scroll", reposition, true);
+      owner.disconnect();
+      visibility?.disconnect();
     };
   }, [disclosure]);
 
@@ -343,6 +318,7 @@ export function SidebarStatus() {
     anchor: HTMLElement,
     section: "checkout" | "work",
   ) {
+    restoreFocus.current = false;
     setDisclosure((current) =>
       current?.anchor === anchor ? null : { projectId, anchor, section },
     );
@@ -438,6 +414,7 @@ export function SidebarStatus() {
               type="button"
               className="wt-side-checkout"
               aria-label={`Checkout status for ${name}`}
+              aria-haspopup="dialog"
               aria-expanded={
                 disclosure?.projectId === mount.projectId &&
                 disclosure.section === "checkout"
@@ -479,6 +456,7 @@ export function SidebarStatus() {
               type="button"
               className={`wt-side-work ${work.length ? "wt-side-has-work" : ""}`}
               aria-label={`Work in progress for ${name}: ${ready && !workUnknown ? work.length : "unknown"}`}
+              aria-haspopup="dialog"
               aria-expanded={
                 disclosure?.projectId === mount.projectId &&
                 disclosure.section === "work"
@@ -499,21 +477,52 @@ export function SidebarStatus() {
           `${mount.projectId}-${mounts.indexOf(mount)}`,
         );
       })}
-      {disclosure &&
-        createPortal(
-          <div
-            ref={popup}
-            role="dialog"
+      {disclosure && (
+        <Popover
+          open
+          onOpenChange={(open) => {
+            if (!open) setDisclosure(null);
+          }}
+        >
+          <PopoverAnchor virtualRef={{ current: disclosure.anchor }} />
+          <PopoverContent
             aria-label={`Git status for ${selectedName}`}
-            className="wt-side-popover"
-            style={position}
+            mobileTitle={`Git status for ${selectedName}`}
+            side="right"
+            align="start"
+            sideOffset={8}
+            collisionPadding={12}
+            hideWhenDetached
+            updatePositionStrategy="always"
+            className="wt-side-popover w-[380px] max-h-[min(520px,var(--radix-popover-content-available-height))] max-w-(--radix-popover-content-available-width) p-0"
+            onEscapeKeyDown={() => {
+              restoreFocus.current = true;
+            }}
+            onInteractOutside={(event) => {
+              if (
+                event.target instanceof Node &&
+                disclosure.anchor.contains(event.target)
+              )
+                event.preventDefault();
+            }}
+            onCloseAutoFocus={(event) => {
+              event.preventDefault();
+
+              if (restoreFocus.current && disclosure.anchor.isConnected)
+                disclosure.anchor.focus({ preventScroll: true });
+              restoreFocus.current = false;
+            }}
           >
             <header>
               <strong>{selectedName}</strong>
               <button
                 className="wt-side-close"
                 aria-label="Close project Git details"
-                onClick={() => setDisclosure(null)}
+                onClick={() => {
+                  restoreFocus.current = true;
+                  disclosure.anchor.focus({ preventScroll: true });
+                  setDisclosure(null);
+                }}
               >
                 ×
               </button>
@@ -549,9 +558,9 @@ export function SidebarStatus() {
                 </footer>
               </>
             )}
-          </div>,
-          document.body,
-        )}
+          </PopoverContent>
+        </Popover>
+      )}
     </>
   );
 }

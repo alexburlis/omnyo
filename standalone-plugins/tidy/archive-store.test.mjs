@@ -17,6 +17,32 @@ function deferred() {
 
 const hidden = (store) => [...store.getSnapshot().hidden].sort();
 
+test("Not done hides immediately, prevents duplicates and rolls back only the failed chat", async () => {
+  const store = createArchiveStore();
+  store.release(["a", "b"]);
+  const a = deferred();
+  const b = deferred();
+  const first = store.dismiss("a", () => a.promise);
+  const second = store.dismiss("b", () => b.promise);
+  let duplicate = false;
+  await store.dismiss("a", async () => {
+    duplicate = true;
+  });
+  assert.equal(duplicate, false);
+  assert.deepEqual(hidden(store), ["a", "b"]);
+  a.reject(new Error("offline"));
+  await first;
+  assert.deepEqual(hidden(store), ["b"]);
+  assert.match(store.getSnapshot().failure, /dismiss.*offline/);
+  b.resolve({ threadId: "b", dismissed: true });
+  await second;
+  store.release(["a", "b"]);
+  assert.deepEqual(hidden(store), ["b"]);
+  assert.match(store.getSnapshot().failure, /offline/);
+  store.release(["a"]);
+  assert.deepEqual(hidden(store), []);
+});
+
 test("hides archived chats before the server answers and keeps them hidden until readiness drops them", async () => {
   const store = createArchiveStore();
   const server = deferred();

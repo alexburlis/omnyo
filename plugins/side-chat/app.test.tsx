@@ -4,6 +4,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { loadPluginApp, renderSlot } from "@omnyo/plugin-sdk/testing/app";
 
 const toasts = vi.hoisted(() => ({
+  loading: vi.fn(() => "opening"),
+  dismiss: vi.fn(),
   success: vi.fn(() => "toast_1"),
   error: vi.fn(),
 }));
@@ -19,6 +21,8 @@ afterEach(() => {
   vi.unstubAllGlobals();
   toasts.success.mockClear();
   toasts.error.mockClear();
+  toasts.dismiss.mockClear();
+  toasts.loading.mockClear();
 });
 
 function stubRpcFetch(
@@ -182,17 +186,55 @@ describe("reply-in-side-chat message action", () => {
       };
 
       const first = app.messageActions[0]!.run(context);
-      const second = app.messageActions[0]!.run(context);
+      const reopened = vi.fn(() => true);
+
+      const second = app.messageActions[0]!.run({
+        ...context,
+        openPanel: reopened,
+      });
+
       expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(toasts.loading).toHaveBeenCalledOnce();
+      expect(toasts.dismiss).not.toHaveBeenCalled();
+      expect(openPanel).not.toHaveBeenCalled();
 
       resolveRpc(undefined);
       await Promise.all([first, second]);
 
       expect(fetchMock).toHaveBeenCalledTimes(1);
-      expect(openPanel).toHaveBeenCalledTimes(1);
+      expect(openPanel).not.toHaveBeenCalled();
+      expect(reopened).toHaveBeenCalledTimes(1);
+      expect(toasts.dismiss).toHaveBeenCalledWith("opening");
 
       await app.messageActions[0]!.run(context);
       expect(fetchMock).toHaveBeenCalledTimes(2);
+    } finally {
+      await disposer?.();
+    }
+  });
+
+  it("releases the progress indicator on failure and allows a retry", async () => {
+    const disposer = await app.contentScripts[0]!.mount({
+      pluginId: "side-chat",
+      generation: 1,
+      signal: new AbortController().signal,
+    });
+
+    try {
+      const openPanel = vi.fn(() => true);
+
+      const run = () =>
+        app.threadPanelActions[0]!.run!({ threadId: "thr_src", openPanel });
+
+      vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("offline")));
+      await expect(run()).rejects.toThrow("offline");
+      expect(toasts.dismiss).toHaveBeenCalledWith("opening");
+      expect(toasts.error).toHaveBeenCalledOnce();
+      expect(openPanel).not.toHaveBeenCalled();
+      stubRpcFetch(() => ({ threadId: "thr_retry" }));
+      await run();
+      expect(toasts.loading).toHaveBeenCalledTimes(2);
+      expect(openPanel).toHaveBeenCalledOnce();
     } finally {
       await disposer?.();
     }

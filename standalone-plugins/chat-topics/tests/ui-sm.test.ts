@@ -12,12 +12,10 @@ import { transitionPointerGesture, type PointerGesture } from "../lib/selection-
 import { transitionPopover, type PopoverState } from "../lib/task-manager.ts";
 import {
   transitionAnswers,
-  transitionHint,
   transitionInlineEdit,
   transitionPeek,
   transitionSaveState,
   type AnswerFlights,
-  type HintState,
   type InlineEditState,
   type PeekState,
   type SaveState,
@@ -189,6 +187,7 @@ describe("InlineEditState (SM-110)", () => {
     state = transitionInlineEdit(state, { type: "CHANGE", value: "First" });
     state = transitionInlineEdit(state, { type: "SUBMIT", emptyError: "Required" });
     assert.equal(state.kind, "saving");
+    assert.equal(state.value, "First");
     const firstAttempt = state.attempt;
 
     state = transitionInlineEdit(state, { type: "START", original: "Old" });
@@ -264,24 +263,6 @@ describe("PointerGesture (SM-113)", () => {
   });
 });
 
-describe("HintState (SM-114)", () => {
-  it("cancels pending hover on focus and skips re-arming timer when already open", () => {
-    let state: HintState = "closed";
-    state = transitionHint(state, { type: "POINTER_ENTER" });
-    assert.equal(state, "pending");
-
-    state = transitionHint(state, { type: "FOCUS", focusVisible: false });
-    assert.equal(state, "closed");
-
-    state = transitionHint(state, { type: "POINTER_ENTER" });
-    state = transitionHint(state, { type: "FOCUS", focusVisible: true });
-    assert.equal(state, "open");
-
-    state = transitionHint(state, { type: "POINTER_ENTER" });
-    assert.equal(state, "open");
-  });
-});
-
 describe("PeekState (SM-115)", () => {
   it("opens after the hover delay and closes when the pointer leaves row and card", () => {
     let state: PeekState = { kind: "closed" };
@@ -327,13 +308,13 @@ describe("PeekState (SM-115)", () => {
 describe("AnswerFlights (SM-116)", () => {
   it("tracks one answer from sending to sent and forgets it when the question reopens", () => {
     let state: AnswerFlights = new Map();
-    state = transitionAnswers(state, { type: "SEND", id: "q1" });
-    assert.deepEqual(state.get("q1"), { kind: "sending" });
-    assert.equal(transitionAnswers(state, { type: "SEND", id: "q1" }), state);
+    state = transitionAnswers(state, { type: "SEND", id: "q1", outcome: "answered" });
+    assert.deepEqual(state.get("q1"), { kind: "sending", outcome: "answered" });
+    assert.equal(transitionAnswers(state, { type: "SEND", id: "q1", outcome: "answered" }), state);
     assert.equal(transitionAnswers(state, { type: "REOPENED", ids: ["q1"] }), state);
 
     state = transitionAnswers(state, { type: "SENT", id: "q1" });
-    assert.deepEqual(state.get("q1"), { kind: "sent" });
+    assert.deepEqual(state.get("q1"), { kind: "sent", outcome: "answered" });
     assert.equal(transitionAnswers(state, { type: "REOPENED", ids: ["q2"] }), state);
 
     state = transitionAnswers(state, { type: "REOPENED", ids: ["q1"] });
@@ -345,11 +326,18 @@ describe("AnswerFlights (SM-116)", () => {
     assert.equal(transitionAnswers(state, { type: "SENT", id: "q1" }), state);
     assert.equal(transitionAnswers(state, { type: "FAILED", id: "q1", message: "No" }), state);
 
-    state = transitionAnswers(state, { type: "SEND", id: "q1" });
+    state = transitionAnswers(state, { type: "SEND", id: "q1", outcome: "answered" });
     state = transitionAnswers(state, { type: "FAILED", id: "q1", message: "Offline" });
     assert.deepEqual(state.get("q1"), { kind: "failed", message: "Offline" });
 
-    state = transitionAnswers(state, { type: "SEND", id: "q1" });
-    assert.deepEqual(state.get("q1"), { kind: "sending" });
+    state = transitionAnswers(state, { type: "SEND", id: "q1", outcome: "answered" });
+    assert.deepEqual(state.get("q1"), { kind: "sending", outcome: "answered" });
+  });
+
+  it("remembers that a sent question was skipped", () => {
+    let state: AnswerFlights = new Map();
+    state = transitionAnswers(state, { type: "SEND", id: "q1", outcome: "skipped" });
+    state = transitionAnswers(state, { type: "SENT", id: "q1" });
+    assert.deepEqual(state.get("q1"), { kind: "sent", outcome: "skipped" });
   });
 });

@@ -7,7 +7,6 @@ import {
 } from "react";
 import { Button } from "@omnyo/shared-ui/button";
 import { Icon } from "@omnyo/shared-ui/icon";
-import { cn } from "@omnyo/shared-ui/lib/utils";
 import { TabPill } from "@/components/ui/tab-pill";
 import { MACOS_APP_REGION_NO_DRAG_CLASS } from "@/lib/omnyo-desktop";
 import { PANEL_TAB_CONTROL_CLASS } from "./panelChromeClasses";
@@ -15,12 +14,6 @@ import { PANEL_TAB_CONTROL_CLASS } from "./panelChromeClasses";
 const MAX_TAB_WIDTH_PX = 144;
 
 const TAB_GAP_PX = 4;
-
-const PAGER_OFFSET_TRANSITION_CLASS =
-  "transition-transform duration-(--motion-duration-base) ease-(--motion-ease-smooth) motion-reduce:transition-none";
-
-const PAGER_TAB_HIDE_DELAY_CLASS =
-  "[transition:visibility_0s_linear_var(--motion-duration-base)] motion-reduce:transition-none";
 
 interface MobilePanelTab {
   id: string;
@@ -67,7 +60,6 @@ export function MobilePanelTabPager({
     width: MAX_TAB_WIDTH_PX,
     offset: 0,
     available: MAX_TAB_WIDTH_PX,
-    animates: false,
   });
 
   const previousTab = tabs[displayedIndex - 1];
@@ -94,7 +86,6 @@ export function MobilePanelTabPager({
                 index: displayedIndex,
                 start: displayedIndex,
                 end: displayedIndex + 1,
-                animates: false,
               },
         );
 
@@ -145,7 +136,6 @@ export function MobilePanelTabPager({
         while (start > 0 && total(start - 1, end) <= available) start--;
         const width = total(start, end);
         const offset = offsets[start];
-        const animates = previous.index !== displayedIndex;
 
         if (
           previous.index === displayedIndex &&
@@ -153,8 +143,7 @@ export function MobilePanelTabPager({
           previous.end === end &&
           previous.width === width &&
           previous.offset === offset &&
-          previous.available === available &&
-          previous.animates === animates
+          previous.available === available
         )
           return previous;
 
@@ -165,7 +154,6 @@ export function MobilePanelTabPager({
           width,
           offset,
           available,
-          animates,
         };
       });
     };
@@ -254,22 +242,14 @@ export function MobilePanelTabPager({
         >
           <div
             ref={contentRef}
-            className={cn(
-              "flex w-max items-center gap-1",
-              visible.animates && PAGER_OFFSET_TRANSITION_CLASS,
-            )}
+            className="flex w-max items-center gap-1"
             style={{ transform: `translateX(-${visible.offset}px)` }}
           >
             {tabs.map((displayedTab, index) => (
               <div
                 key={displayedTab.id}
                 data-panel-tab-measure
-                className={cn(
-                  "flex shrink-0",
-                  visible.animates &&
-                    (index < visible.start || index >= visible.end) &&
-                    PAGER_TAB_HIDE_DELAY_CLASS,
-                )}
+                className="flex shrink-0"
                 style={{
                   maxWidth: Math.min(MAX_TAB_WIDTH_PX, visible.available),
                   visibility:

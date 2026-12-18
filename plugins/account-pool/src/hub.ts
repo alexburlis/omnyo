@@ -661,18 +661,24 @@ export class AccountPoolHub {
 
       if (patch === null) return historyMiss();
       const marker = request.headers.get(HISTORY_HEADER);
-      const base = this.history.get(scope);
+
+      const lookupBase = (digest: string) =>
+        this.history.getByDigest(scope, digest);
 
       if (marker === HISTORY_IMAGES || marker === HISTORY_IMAGES_PACKED) {
         if (!resolveImage) return historyMiss();
         entry = await unpackImageHistory(
-          base,
+          lookupBase,
           patch,
           marker === HISTORY_IMAGES_PACKED,
           (ticket, length) => resolveImage(identity, ticket, length),
         );
       } else {
-        entry = await unpackHistory(base, patch, marker === HISTORY_PACKED);
+        entry = await unpackHistory(
+          lookupBase,
+          patch,
+          marker === HISTORY_PACKED,
+        );
       }
 
       if (entry === null) return historyMiss();

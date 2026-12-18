@@ -103,6 +103,27 @@ function insertSession(id: string, expiresAt: number): void {
     .run(id, `t-${id}`, expiresAt, "198.51.100.7", "browser", "u1", NOW, NOW);
 }
 
+function insertMobileAuthCode(codeHash: string, expiresAt: number): void {
+  database.sqlite
+    .prepare(
+      "INSERT INTO relay_mobile_auth_code (code_hash, user_id, code_challenge, created_at, expires_at, consumed_at) VALUES (?, 'u1', ?, ?, ?, NULL)",
+    )
+    .run(codeHash, "A".repeat(43), NOW, expiresAt);
+}
+
+function insertMobileSession(
+  id: string,
+  sessionId: string,
+  expiresAt: number,
+  revokedAt: number | null = null,
+): void {
+  database.sqlite
+    .prepare(
+      "INSERT INTO relay_mobile_session (id, user_id, session_id, token_hash, device_name, created_at, last_used_at, expires_at, revoked_at) VALUES (?, 'u1', ?, ?, 'Phone', ?, ?, ?, ?)",
+    )
+    .run(id, sessionId, `hash-${id}`, NOW, NOW, expiresAt, revokedAt);
+}
+
 function ids(table: string, column: string): string[] {
   return (
     database.sqlite
@@ -199,17 +220,42 @@ describe("hourly prune job", () => {
     insertSession("s-expired", NOW - MINUTE_MS);
     insertSession("s-expiring-now", NOW);
     insertSession("s-live", NOW + 10 * MINUTE_MS);
+    insertSession("s-mobile-expired", NOW + 10 * MINUTE_MS);
+    insertSession("s-mobile-revoked", NOW + 10 * MINUTE_MS);
+    insertSession("s-mobile-live", NOW + 10 * MINUTE_MS);
+
+    insertMobileAuthCode("mcode-expired", NOW - MINUTE_MS);
+    insertMobileAuthCode("mcode-now", NOW);
+    insertMobileAuthCode("mcode-live", NOW + MINUTE_MS);
+
+    insertMobileSession("ms-expired", "s-mobile-expired", NOW - MINUTE_MS);
+    insertMobileSession(
+      "ms-revoked",
+      "s-mobile-revoked",
+      NOW + 10 * MINUTE_MS,
+      NOW - 1,
+    );
+    insertMobileSession("ms-live", "s-mobile-live", NOW + 10 * MINUTE_MS);
 
     expect(pruneExpiredRows(database.db, NOW)).toEqual({
       verifications: 2,
       connectCodes: 2,
+      mobileAuthCodes: 2,
+      mobileSessions: 2,
       auditRows: 2,
       sessions: 2,
       revokedMachines: 0,
       inactiveUsers: 0,
       workflowShares: 0,
     });
-    expect(ids("session", "id")).toEqual(["s-live"]);
+    expect(ids("session", "id")).toEqual([
+      "s-live",
+      "s-mobile-expired",
+      "s-mobile-live",
+      "s-mobile-revoked",
+    ]);
+    expect(ids("relay_mobile_auth_code", "code_hash")).toEqual(["mcode-live"]);
+    expect(ids("relay_mobile_session", "id")).toEqual(["ms-live"]);
     expect(ids("verification", "id")).toEqual(["live"]);
     expect(ids("connect_code", "code")).toEqual([
       "LIVE-CONSUMED",
@@ -219,6 +265,8 @@ describe("hourly prune job", () => {
     expect(pruneExpiredRows(database.db, NOW)).toEqual({
       verifications: 0,
       connectCodes: 0,
+      mobileAuthCodes: 0,
+      mobileSessions: 0,
       auditRows: 0,
       sessions: 0,
       revokedMachines: 0,

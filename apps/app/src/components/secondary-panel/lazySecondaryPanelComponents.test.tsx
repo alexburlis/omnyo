@@ -57,6 +57,10 @@ describe("LazyThreadSecondaryPanel", () => {
       "thread-secondary-panel-placeholder",
     );
 
+    expect(placeholder.firstElementChild?.className).not.toContain("starting:");
+    expect(placeholder.firstElementChild?.className).not.toContain(
+      "transition:",
+    );
     expect(placeholder.className).toContain("border-l");
     expect(placeholder.className).toContain("border-border-seam");
   });

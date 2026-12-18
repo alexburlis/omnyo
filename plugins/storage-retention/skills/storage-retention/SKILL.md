@@ -141,16 +141,27 @@ bytes. A quarantine rename does not free SSD space, and removed logical bytes do
 not measure physical space reclaimed.
 
 `managedState(null)` lists manifests without scanning payloads. Each host reads
-pages of up to 32 manifests under one namespace lock. Each page has two seconds.
+pages of up to four manifests under one namespace lock. Each page has two seconds.
 The full inventory has 15 seconds and can return up to 2,000 tickets and 4 MiB.
 A host that exceeds any limit reports a failure and returns no partial list.
-Missing host inventories block new quarantine moves because the budget covers
-all registered hosts. Housekeeping marks incomplete reconciliation as held.
+The shared budget requires complete inventory from all registered hosts.
+A per-machine budget requires complete inventory on the affected host.
+When space is tight, admissions that fit get priority. Every move still
+requires a fresh capacity and ownership check. No pressure setting permits
+early eviction. Housekeeping marks incomplete reconciliation as held.
 Exact-ID administrative inspect remains available. `managedRequest` accepts
 the same administrative actions through plugin RPC. Inspect performs a bounded
 fresh check. The panel refreshes on managed-change events. Reconciliation visits
 up to 100 allocations per pass within 20 seconds, using a durable rotating cursor.
 Hourly, startup, and reconnect runs never wake a model or reopen an owner chat.
+Check `failures` in `omnyo storage managed list` for the machine, allocation,
+operation and safe error category. A partial pass keeps errors for allocations
+it skipped. A participant resuming work defers cleanup. A settled deletion
+after archive can preserve an existing reviewed disposable grant in quarantine
+only within the same lifecycle generation. It preserves the recovery clock.
+After a restore or revocation, deletion alone cannot renew that permission.
+The 256 KiB receipt keeps failures first. Check the coordinator log for counts
+of omitted records when the receipt fills up.
 
 ## Durable housekeeping
 

@@ -193,7 +193,11 @@ target? })`. Inside the fixed-tab component,
   `{ id, title, icon?, component, layout?, run? }`. Activating it calls
   `run({ threadId, openPanel })` — do anything there (rpc, toast), and/or
   call `openPanel({ title?, params? })` to open a closable panel tab
-  rendering `component` with `{ threadId: string, params: JsonValue | null }`.
+  rendering `component` with
+  `{ threadId: string, params: JsonValue | null, experimental_navigation?: { fragment: string; complete(): void } }`.
+  When an assistant link targets the default thread panel tab,
+  `experimental_navigation` supplies the one-shot `fragment`; call `complete()`
+  after handling it (including when the target is unavailable).
   `openPanel` returns `boolean` — true when the host accepted the open, false
   when it declined (non-JSON `params`, unavailable action, or a surface with
   no side panel). A decline is a return value, never a throw, and matches

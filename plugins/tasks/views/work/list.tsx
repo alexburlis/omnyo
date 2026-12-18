@@ -34,8 +34,8 @@ import {
 import {
   shortAge,
   slipAccessibleName,
-  slipAttention,
   slipEvidence,
+  slipFact,
   type WorkGroup,
   type WorkLane,
 } from "./model";
@@ -46,16 +46,16 @@ import {
   type FocusRequest,
 } from "./roving";
 import { useAttachedHandle } from "./scroll-handle";
-import { MilestoneMark, ProjectMark, SlipDot, WorkOwnerMark } from "./slip";
+import {
+  MilestoneMark,
+  ProjectMark,
+  SlipDot,
+  WORK_ATTENTION_CLASS,
+  WorkOwnerMark,
+} from "./slip";
 
 /** The list's saved-scroll key. */
 export const LIST_SCROLL = "list";
-
-const ATTENTION_CLASS = {
-  review: "text-attention-text",
-  failing: "text-destructive-text",
-  repository: "text-attention-text",
-} as const;
 
 export interface WorkListProps {
   lanes: WorkLane[];
@@ -95,7 +95,8 @@ function WorkRow({
   onMenuClosed: (item: WorkItem) => void;
   menu: ReactNode;
 }) {
-  const attention = slipAttention(item, now);
+  const fact = slipFact(item, now);
+  const attention = fact?.attention ?? null;
   const evidence = slipEvidence(item, now, attention).join(" · ");
   const showPriority = item.priority === "urgent" || item.priority === "high";
 
@@ -147,14 +148,14 @@ function WorkRow({
           <ProjectMark color={item.projectColor} />
           {item.key}
         </span>
-        {attention ? (
+        {fact && attention ? (
           <span
             className={cn(
               "hidden min-w-0 max-w-[40%] shrink truncate text-xs @[640px]:block",
-              ATTENTION_CLASS[attention.kind],
+              WORK_ATTENTION_CLASS[attention],
             )}
           >
-            {attention.text}
+            {fact.text}
           </span>
         ) : evidence ? (
           <span className="hidden min-w-0 max-w-[40%] shrink truncate text-xs text-muted-foreground @[640px]:block">

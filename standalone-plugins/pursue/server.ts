@@ -520,6 +520,8 @@ const LOOPS_KEY = "loops";
 
 const JUDGES_KEY = "judge-thread-ids";
 
+const ARCHIVED_JUDGES_KEY = "archived-judge-thread-ids";
+
 const JUDGE_WORKSPACES_KEY = "judge-workspace-releases";
 
 const DEFAULT_MAX_ITERATIONS = 12;
@@ -921,6 +923,84 @@ export default async function plugin(api: PluginApi) {
     return ids.includes(threadId);
   }
 
+  const spawningJudges = new Set<string>();
+
+  function isAlreadyGoneOrArchivedMessage(raw: string): boolean {
+    const text = raw.toLowerCase();
+
+    return (
+      text.includes("404") ||
+      text.includes("not found") ||
+      text.includes("already archived") ||
+      text.includes("deleted")
+    );
+  }
+
+  async function archiveFinishedJudges(): Promise<void> {
+    if (lifetime.signal.aborted) return;
+
+    const candidates = await withGoalMutation<string[]>(async () => {
+      if (lifetime.signal.aborted) return [];
+
+      const goals = (await api.storage.kv.get<Record<string, Goal>>(GOALS_KEY)) ?? {};
+
+      const workspaces =
+        (await api.storage.kv.get<Record<string, JudgeWorkspace>>(JUDGE_WORKSPACES_KEY)) ?? {};
+
+      const judges = (await api.storage.kv.get<string[]>(JUDGES_KEY)) ?? [];
+
+      const archived = new Set(
+        (await api.storage.kv.get<string[]>(ARCHIVED_JUDGES_KEY)) ?? [],
+      );
+
+      const needed = new Set<string>(spawningJudges);
+
+      for (const goal of Object.values(goals)) {
+        const binding = goalBinding(decodeGoal(goal));
+
+        if (binding?.phase === "judging" && binding.judgeThreadId !== null) {
+          needed.add(binding.judgeThreadId);
+        }
+      }
+
+      const uniqueCandidates = new Set<string>();
+
+      for (const threadId of judges) {
+        if (needed.has(threadId) || archived.has(threadId)) continue;
+        const workspace = workspaces[threadId];
+
+        if (workspace !== undefined && workspace.status !== "stale") continue;
+        uniqueCandidates.add(threadId);
+      }
+
+      return [...uniqueCandidates];
+    });
+
+    for (const threadId of candidates) {
+      if (lifetime.signal.aborted) return;
+
+      try {
+        await api.sdk.threads.archive({ threadId });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+
+        if (!isAlreadyGoneOrArchivedMessage(message)) {
+          api.log.warn(`judge thread archival deferred for ${threadId}: ${message}`);
+          continue;
+        }
+      }
+
+      await withGoalMutation(async () => {
+        if (lifetime.signal.aborted) return;
+
+        const archived = (await api.storage.kv.get<string[]>(ARCHIVED_JUDGES_KEY)) ?? [];
+
+        if (archived.includes(threadId)) return;
+        await api.storage.kv.set(ARCHIVED_JUDGES_KEY, [...archived, threadId].slice(-200));
+      });
+    }
+  }
+
   async function rememberJudgeWorkspace(
     threadId: string,
     environmentId: string | null,
@@ -1008,6 +1088,8 @@ export default async function plugin(api: PluginApi) {
           api.log.warn(`judge workspace release deferred for ${threadId}: ${String(error)}`);
         }
       }
+
+      await archiveFinishedJudges();
     });
 
     workspaceRelease = run.catch((error) => {
@@ -1190,18 +1272,24 @@ export default async function plugin(api: PluginApi) {
         const judge = await api.sdk.threads.spawn(input);
 
         if (lifetime.signal.aborted) return undefined;
-        await rememberJudge(judge.id);
-        const bound = await boundGoal(spawningBinding);
+        spawningJudges.add(judge.id);
 
-        if (bound === undefined || bound.kind !== "active") return undefined;
-        const judging = transitionGoal(bound, { kind: "judge-spawned", judgeThreadId: judge.id });
+        try {
+          await rememberJudge(judge.id);
+          const bound = await boundGoal(spawningBinding);
 
-        if (judging === null || judging.kind !== "active" || judging.work.kind !== "judging") {
-          return undefined;
+          if (bound === undefined || bound.kind !== "active") return undefined;
+          const judging = transitionGoal(bound, { kind: "judge-spawned", judgeThreadId: judge.id });
+
+          if (judging === null || judging.kind !== "active" || judging.work.kind !== "judging") {
+            return undefined;
+          }
+
+          if (!(await writeGoal(judging, bound))) return undefined;
+          activeGoal = judging;
+        } finally {
+          spawningJudges.delete(judge.id);
         }
-
-        if (!(await writeGoal(judging, bound))) return undefined;
-        activeGoal = judging;
       } catch (error) {
         if (lifetime.signal.aborted) return undefined;
         api.log.error(`judge creation failed on ${current.base.threadId}: ${String(error)}`);

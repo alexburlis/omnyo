@@ -5,57 +5,21 @@ import {
   ResourceContextMenu,
   type ResourceOverflowMenuItem,
 } from "./resource/row";
+import { StatusDot, type StatusTone } from "./status-dot";
 
-export type StatusTone =
-  | "active"
-  | "success"
-  | "pending"
-  | "warning"
-  | "error"
-  | "neutral";
-
-const STATUS_DOT_CLASS: Record<StatusTone, string> = {
-  active: "bg-success ring-[3px] ring-success/20",
-  success: "bg-success",
-  pending: "border-[1.5px] border-subtle-foreground bg-transparent",
-  warning: "bg-warning ring-[3px] ring-warning/20",
-  error: "bg-destructive ring-[3px] ring-destructive/20",
-  neutral: "bg-subtle-foreground",
-};
+export { StatusDot, type StatusTone };
 
 const STATUS_BADGE_CLASS: Record<StatusTone, string> = {
-  active: "bg-success/12 text-success-foreground",
-  success: "bg-success/12 text-success-foreground",
+  active: "bg-timeline-accent/12 text-status-running-text",
+  success: "bg-state-hover text-muted-foreground",
+  result: "bg-success/12 text-success-foreground",
   pending: "bg-state-hover text-muted-foreground",
-  warning: "bg-warning/15 text-warning-text",
+  warning: "bg-status-needs-you/16 text-status-needs-you-text",
   error: "bg-destructive/10 text-destructive-text",
   neutral: "bg-state-hover text-muted-foreground",
 };
 
 const StatusListContext = createContext(false);
-
-export function StatusDot({
-  tone,
-  label,
-  className,
-}: {
-  tone: StatusTone;
-  label?: string;
-  className?: string;
-}) {
-  return (
-    <span
-      role={label === undefined ? undefined : "img"}
-      aria-label={label}
-      aria-hidden={label === undefined ? true : undefined}
-      className={cn(
-        "inline-block size-2 shrink-0 rounded-full",
-        STATUS_DOT_CLASS[tone],
-        className,
-      )}
-    />
-  );
-}
 
 export function StatusBadge({
   tone,
@@ -68,6 +32,7 @@ export function StatusBadge({
 }) {
   return (
     <span
+      data-tone={tone}
       className={cn(
         "inline-flex h-5 shrink-0 items-center whitespace-nowrap rounded-full px-2 text-xs font-medium",
         STATUS_BADGE_CLASS[tone],

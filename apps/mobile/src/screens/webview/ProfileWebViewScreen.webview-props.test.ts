@@ -98,11 +98,13 @@ vi.mock("@/app-shell", () => ({
       profiles: [activeProfile],
       activeProfile,
       connection: capturedProps.connection,
+      signInConnectAccount: vi.fn(),
     };
   },
 }));
 
 vi.mock("@/lib/native", () => ({
+  nativeCookieManager: { clearAll: vi.fn(async () => true) },
   nativeSessionCache: { read: vi.fn(), write: vi.fn() },
 }));
 
@@ -239,6 +241,12 @@ function openWebView() {
   props.ref.current = { injectJavaScript };
   injectJavaScript(props.injectedJavaScriptBeforeContentLoaded);
   expect(page.omnyo.native.capabilities).toContain("bot-access");
+
+  if (capturedProps.connection?.profile.mode === "connect") {
+    expect(page.omnyo.native.capabilities).toContain("connect-sign-in");
+  } else {
+    expect(page.omnyo.native.capabilities).not.toContain("connect-sign-in");
+  }
 
   return (id: string) => page.omnyo.native.request("bot-access", { id });
 }

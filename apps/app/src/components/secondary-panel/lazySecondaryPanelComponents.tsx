@@ -5,10 +5,6 @@ import { useAtomValue } from "jotai";
 import { Skeleton } from "@omnyo/shared-ui/skeleton";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import { FilePreviewLoading } from "./FilePreviewChrome";
-import {
-  PANEL_SLIDE_OPEN_CLASS,
-  useVisibleInlinePanelPlaceholder,
-} from "./panelTransitionTokens";
 import { SecondaryPanelSizedPanel } from "./SecondaryPanelSizedPanel";
 import { secondaryPanelWidthPercentAtom } from "./threadSecondaryPanelAtoms";
 
@@ -42,7 +38,6 @@ function ThreadSecondaryPanelInlinePlaceholder({
   children,
 }: ThreadSecondaryPanelInlinePlaceholderProps) {
   const persistedWidthPercent = useAtomValue(secondaryPanelWidthPercentAtom);
-  useVisibleInlinePanelPlaceholder(isOpen);
 
   return (
     <SecondaryPanelSizedPanel
@@ -60,12 +55,7 @@ function ThreadSecondaryPanelInlinePlaceholder({
       data-testid="thread-secondary-panel-placeholder"
     >
       {isOpen ? (
-        <div
-          className={cn(
-            "flex h-full min-h-0 flex-col overflow-hidden bg-sidebar pt-12",
-            PANEL_SLIDE_OPEN_CLASS,
-          )}
-        >
+        <div className="flex h-full min-h-0 flex-col overflow-hidden bg-sidebar pt-12">
           {children ?? <SecondaryPanelContentSkeleton />}
         </div>
       ) : null}

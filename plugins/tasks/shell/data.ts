@@ -237,7 +237,7 @@ export interface TasksQuery<T> {
   data: T | undefined;
   error: string | null;
   isLoading: boolean;
-  refresh: () => void;
+  refresh: () => Promise<void>;
   mutate: (updater: (current: T | undefined) => T | undefined) => void;
   beginMutation: () => number;
   endMutation: () => void;

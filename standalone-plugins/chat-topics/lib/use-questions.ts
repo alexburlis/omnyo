@@ -3,7 +3,7 @@ import { useSdk } from "@omnyo/plugin-sdk/app";
 import {
   attentionSignature,
   type AttentionThread,
-  type QuestionResolution,
+  type QuestionCommand,
   type ThreadQuestion,
 } from "./questions.ts";
 import { transitionAnswers, type AnswerFlights } from "./ui-machines.ts";
@@ -11,7 +11,7 @@ import { transitionAnswers, type AnswerFlights } from "./ui-machines.ts";
 export interface QuestionsSource {
   questions: readonly ThreadQuestion[];
   flights: AnswerFlights;
-  answer: (threadId: string, resolution: QuestionResolution) => Promise<boolean>;
+  resolve: (command: QuestionCommand) => Promise<boolean>;
 }
 
 const NO_QUESTIONS: readonly ThreadQuestion[] = [];
@@ -47,24 +47,25 @@ export function useQuestions(threads: readonly AttentionThread[]): QuestionsSour
     return () => controller.abort();
   }, [sdk, signature, attempt]);
 
-  const answer = useCallback(
-    async (threadId: string, resolution: QuestionResolution) => {
-      dispatch({ type: "SEND", id: resolution.id });
+  const resolve = useCallback(
+    async ({ threadId, answers }: QuestionCommand) => {
+      for (const { id, answer } of answers)
+        dispatch({ type: "SEND", id, outcome: answer === null ? "skipped" : "answered" });
 
       try {
         await sdk.experimental_attention.command({
           threadId,
-          command: { action: "answers", answers: [resolution] },
+          command: { action: "answers", answers },
         });
-        dispatch({ type: "SENT", id: resolution.id });
+
+        for (const { id } of answers) dispatch({ type: "SENT", id });
 
         return true;
       } catch (cause) {
-        dispatch({
-          type: "FAILED",
-          id: resolution.id,
-          message: cause instanceof Error && cause.message !== "" ? cause.message : SEND_FAILED,
-        });
+        const message =
+          cause instanceof Error && cause.message !== "" ? cause.message : SEND_FAILED;
+
+        for (const { id } of answers) dispatch({ type: "FAILED", id, message });
         setAttempt((current) => current + 1);
 
         return false;
@@ -73,5 +74,5 @@ export function useQuestions(threads: readonly AttentionThread[]): QuestionsSour
     [sdk],
   );
 
-  return useMemo(() => ({ questions, flights, answer }), [questions, flights, answer]);
+  return useMemo(() => ({ questions, flights, resolve }), [questions, flights, resolve]);
 }

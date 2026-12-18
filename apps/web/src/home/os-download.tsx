@@ -2,7 +2,7 @@ import "./os-download.css";
 
 import { Fragment, type ReactNode } from "react";
 
-import { sendSiteUsage } from "../analytics/usage";
+import { recordDownload } from "../analytics/usage";
 import { APPLE_LOGO } from "../landing/download";
 import { usePublicMacDownload } from "../landing/mac-download-context";
 import { PLATFORMS_ANCHOR, platformHref } from "../landing/platforms";
@@ -119,10 +119,6 @@ function Arrow() {
   );
 }
 
-function recordOsDownload(os: Os): void {
-  if (os !== "linux") sendSiteUsage({ name: "download_click", os });
-}
-
 function list(items: readonly Os[], macHref: string) {
   const last = items.length - 1;
 
@@ -133,7 +129,7 @@ function list(items: readonly Os[], macHref: string) {
     return (
       <Fragment key={os}>
         {index === 0 ? "" : index === last ? " and " : ", "}
-        <a href={href} onClick={() => recordOsDownload(os)}>
+        <a href={href} onClick={() => recordDownload(os, href)}>
           {NAMES[os]}
         </a>
       </Fragment>
@@ -167,7 +163,7 @@ export function OsDownload({
                 : ARIA_LABELS[os]
             }
             data-version={isMac && resolved ? resolved.version : undefined}
-            onClick={() => recordOsDownload(os)}
+            onClick={() => recordDownload(os, href)}
           >
             <span className="osd-icon" aria-hidden="true">
               <Mark />

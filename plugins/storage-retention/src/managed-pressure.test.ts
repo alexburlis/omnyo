@@ -1,6 +1,6 @@
 import { mkdir, statfs, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, it, onTestFinished } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
 import { createManagedHost } from "./managed-host.js";
 import {
   managedFixture,
@@ -15,13 +15,18 @@ async function pressureFixture(fault?: Parameters<typeof managedFixture>[0]) {
   const f = await managedFixture(fault);
   onTestFinished(f.cleanup);
   const space = await statfs(f.home);
-  const budgetBytes = Math.floor(space.bavail * space.bsize * 0.65);
+  const available = space.bavail * space.bsize;
+  const budgetBytes = Math.floor(available / 10);
   const config = join(f.home, ".omnyo");
   await mkdir(config);
+  vi.stubEnv("OMNYO_DATA_DIR", config);
+  onTestFinished(() => {
+    vi.unstubAllEnvs();
+  });
   await writeFile(
     join(config, "storage-pressure.json"),
     JSON.stringify({
-      minimumFreeBytes: 1,
+      minimumFreeBytes: Math.floor(available * 0.85),
       buildExpectedBytes: 1,
       vmInstallationBytes: Number.MAX_SAFE_INTEGER,
       swapHeadroomBytes: 0,
@@ -96,4 +101,106 @@ it("returns the reserved bytes after a fault before the ticket completes", async
   await expect(
     host.managedAllocate({ ...request, requestKey: "retry" }),
   ).resolves.toMatchObject({ phase: "allocated" });
+});
+
+it("releases active reservation on keep and counts only unconsumed budget headroom on reuse", async () => {
+  const f = await managedFixture();
+  onTestFinished(f.cleanup);
+  const space = await statfs(f.home);
+  const available = Number(space.bavail * space.bsize);
+  const budgetBytes = 1_500_000;
+  const headroomBytes = 2_000_000;
+  const config = join(f.home, ".omnyo");
+  await mkdir(config);
+  vi.stubEnv("OMNYO_DATA_DIR", config);
+  onTestFinished(() => {
+    vi.unstubAllEnvs();
+  });
+  await writeFile(
+    join(config, "storage-pressure.json"),
+    JSON.stringify({
+      minimumFreeBytes: Math.max(1, available - headroomBytes),
+      buildExpectedBytes: 1,
+      vmInstallationBytes: Number.MAX_SAFE_INTEGER,
+      swapHeadroomBytes: 0,
+    }),
+  );
+
+  const request = {
+    hostId: TEST_HOST,
+    ownerThreadId: TEST_OWNER,
+    projectId: null,
+    requestKey: "one",
+    purpose: "Keep & reuse fixture",
+    disposition: "disposable-when-owner-ends",
+    storage: { ...TEST_STORAGE, role: "build", budgetBytes },
+  } as const;
+
+  const allocated = await f.host.managedAllocate(request);
+  const second = { ...request, requestKey: "two" };
+
+  await expect(f.host.managedAllocate(second)).rejects.toMatchObject({
+    code: "STORAGE_PRESSURE",
+  });
+
+  const kept = await f.host.managedOwnerDecision({
+    ...managedExact(allocated),
+    actorThreadId: TEST_OWNER,
+    decision: {
+      action: "keep",
+      reason: "Retain on disk until needed",
+    },
+  });
+
+  expect(kept.phase).toBe("kept");
+
+  const allocatedSecond = await f.host.managedAllocate(second);
+  expect(allocatedSecond.phase).toBe("allocated");
+
+  const inspectedSecond = await f.host.managedInspect({
+    id: allocatedSecond.id,
+  });
+
+  await f.host.managedOwnerDecision({
+    ...managedExact(inspectedSecond),
+    actorThreadId: TEST_OWNER,
+    decision: {
+      action: "release",
+      reason: "Done",
+      closeout: TEST_CLOSEOUT,
+    },
+  });
+
+  const written = new Uint8Array(Math.floor(budgetBytes * 0.6));
+  const payloadFile = join(kept.path, "artifact.bin");
+  await writeFile(payloadFile, written);
+
+  const inspected = await f.host.managedInspect({ id: kept.id });
+
+  const reused = await f.host.managedOwnerDecision({
+    ...managedExact(inspected),
+    actorThreadId: TEST_OWNER,
+    decision: {
+      action: "reuse",
+      reason: "Append more artifacts",
+    },
+  });
+
+  expect(reused.phase).toBe("kept");
+
+  const { DatabaseSync } = await import("node:sqlite");
+
+  const database = new DatabaseSync(
+    join(f.home, ".omnyo", "storage-reservations.sqlite"),
+  );
+
+  const claim = database
+    .prepare("SELECT bytes FROM claims WHERE job = ?")
+    .get(kept.id) as { bytes: number } | undefined;
+
+  database.close();
+
+  expect(claim).toBeDefined();
+  expect(claim!.bytes).toBeLessThanOrEqual(budgetBytes - written.byteLength);
+  expect(claim!.bytes).toBeGreaterThan(0);
 });

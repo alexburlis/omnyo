@@ -97,6 +97,7 @@ import {
   useSidebarScope,
   useSidebarScopeFollowsLocation,
 } from "./sidebarScope";
+import { ChatListShownMark, ChatListVisibleContext } from "./chatListShown";
 import { SidebarListHeader } from "./SidebarListHeader";
 import { hoveredRailSpaceAtom } from "./rail-hover-outline";
 
@@ -110,6 +111,10 @@ const mocks = vi.hoisted(() => ({
   navigate: (() => {}) as NavigateFunction,
   connectionProblem: null as { label: string } | null,
   machineAttentionLabel: null as string | null,
+  desktopInfo: null as {
+    pendingVersion: string | null;
+    latestVersion: string | null;
+  } | null,
   acknowledgeMachines: vi.fn(),
 }));
 
@@ -159,7 +164,9 @@ vi.mock("@/components/tools/ResourceSidebar", () => ({
 vi.mock("@/hooks/useUpdateInventory", () => ({
   useUpdateInventory: () => ({
     appUpdateAvailable: true,
-    desktopUpdateReady: false,
+    systemVersion: { currentVersion: "1.0.1" },
+    desktopInfo: mocks.desktopInfo,
+    desktopUpdateReady: mocks.desktopInfo !== null,
     machines: [],
     isLoading: false,
   }),
@@ -352,6 +359,7 @@ function renderRail(
     hiddenSpaces?: ("team" | "canvas")[];
     isCompactViewport?: boolean;
     isFramed?: boolean;
+    isChatListShown?: boolean;
     useLayout?: boolean;
     includeListHeader?: boolean;
     splitLayout?: SplitLayout;
@@ -406,6 +414,11 @@ function renderRail(
             >
               <TooltipProvider>
                 <SidebarProvider framed={options.isFramed ?? false}>
+                  {options.isChatListShown === undefined ? null : (
+                    <ChatListVisibleContext value={options.isChatListShown}>
+                      <ChatListShownMark />
+                    </ChatListVisibleContext>
+                  )}
                   <RailHarness
                     useLayout={options.useLayout}
                     includeListHeader={options.includeListHeader}
@@ -496,6 +509,7 @@ beforeEach(() => {
   window.sessionStorage.clear();
   mocks.connectionProblem = null;
   mocks.machineAttentionLabel = null;
+  mocks.desktopInfo = null;
   setPluginSlotRegistrations(
     "skill-discovery",
     registrationSet({
@@ -538,6 +552,21 @@ afterEach(() => {
 });
 
 describe("AppNavRail", () => {
+  it.each([
+    ["1.0.2", "1.0.3", "Desktop 1.0.2 is ready"],
+    [null, "1.0.3", "Desktop 1.0.3 is ready"],
+    [null, null, "An update is ready"],
+  ] as const)(
+    "labels Restart with the prepared desktop version (pending %s, latest %s)",
+    (pendingVersion, latestVersion, label) => {
+      mocks.desktopInfo = { pendingVersion, latestVersion };
+      renderRail(THREAD_PATH);
+      fireEvent.click(screen.getByTestId("rail-account-button"));
+      const restart = screen.getByRole("button", { name: /Restart$/ });
+      expect(restart.textContent).toContain(label);
+    },
+  );
+
   it("keeps the Task Manager plugin card out of the desktop rail destinations", () => {
     setPluginSlotRegistrations(
       "chat-topics",
@@ -979,9 +1008,9 @@ describe("App strip", () => {
 
       expect(
         Array.from(
-          rail().querySelectorAll("[data-rail-space-label]"),
-          (label) => label.textContent,
-        ),
+          rail().querySelectorAll("[data-rail-space]"),
+          (app) => app.textContent?.replace(/\d+$/, "") ?? "",
+        ).filter((name) => name !== ""),
       ).toEqual(
         isCompactViewport
           ? ["Chats", "Bots", "Team", "Work", "Canvas"]
@@ -1051,11 +1080,11 @@ describe("App strip", () => {
     expect(tablist.getAttribute("aria-orientation")).toBe("horizontal");
 
     railButton("Chats").focus();
-    fireEvent.keyDown(tablist, { key: "ArrowRight" });
+    fireEvent.keyDown(railButton("Chats"), { key: "ArrowRight" });
     expect(document.activeElement).toBe(railButton("Bots"));
-    fireEvent.keyDown(tablist, { key: "ArrowRight" });
+    fireEvent.keyDown(railButton("Bots"), { key: "ArrowRight" });
     expect(document.activeElement).toBe(railButton("Team"));
-    fireEvent.keyDown(tablist, { key: "ArrowLeft" });
+    fireEvent.keyDown(railButton("Team"), { key: "ArrowLeft" });
     expect(document.activeElement).toBe(railButton("Bots"));
 
     fireEvent.click(railButton("Team"));
@@ -1267,9 +1296,11 @@ describe("App strip", () => {
     );
     renderRail(THREAD_PATH);
     expect(
-      railButton("Team").querySelector("[data-rail-badge]")?.textContent,
+      railButton("Team").querySelector("[data-slot=nav-badge]")?.textContent,
     ).toBe("4");
-    expect(railButton("Docs").querySelector("[data-rail-badge]")).toBeNull();
+    expect(
+      railButton("Docs").querySelector("[data-slot=nav-badge]"),
+    ).toBeNull();
     expect(screen.queryByRole("button", { name: /^All projects/u })).toBeNull();
   });
 });
@@ -1445,9 +1476,11 @@ describe("Rail plugin lifecycle and folding", () => {
     );
     renderRail(THREAD_PATH);
 
-    const strip = screen.getByRole("navigation", {
-      name: "Primary navigation",
-    });
+    const strip = screen
+      .getByRole("navigation", { name: "Primary navigation" })
+      .querySelector<HTMLElement>("[data-slot=nav-strip]");
+
+    if (strip === null) throw new Error("Expected the app strip");
 
     for (const [element, width] of [
       [railButton("Chats"), 80],
@@ -1461,13 +1494,19 @@ describe("Rail plugin lifecycle and folding", () => {
     resizeStrip(strip, 120);
     expect(railLabels()).not.toContain("Docs");
     expect(railLabels()).not.toContain("Skills");
-    const toolsBadge = railButton("Tools").querySelector("[data-rail-badge]");
+
+    const toolsBadge = railButton("Tools").querySelector(
+      "[data-slot=nav-badge]",
+    );
+
     expect(toolsBadge?.classList.contains("bg-attention")).toBe(true);
     expect(toolsBadge?.textContent).toBe("");
 
     resizeStrip(strip, 300);
     expect(railLabels()).toEqual(railLabelsWith(["Docs", "Skills"]));
-    expect(railButton("Tools").querySelector("[data-rail-badge]")).toBeNull();
+    expect(
+      railButton("Tools").querySelector("[data-slot=nav-badge]"),
+    ).toBeNull();
   });
 });
 
@@ -1540,30 +1579,64 @@ it("scopes the Chats badge to the selected project and turns red when failures e
   try {
     renderRail("/");
     expect(
-      railButton("Chats").querySelector("[data-rail-badge]")?.textContent,
+      railButton("Chats").querySelector("[data-slot=nav-badge]")?.textContent,
     ).toBe("1");
     expect(
       railButton("Chats")
-        .querySelector("[data-rail-badge]")
+        .querySelector("[data-slot=nav-badge]")
         ?.getAttribute("data-tone"),
     ).toBe("failed");
 
     act(() => {
       expect(mocks.railJump?.(1)).toBe(true);
     });
-    expect(railButton("Chats").querySelector("[data-rail-badge]")).toBeNull();
+    expect(
+      railButton("Chats").querySelector("[data-slot=nav-badge]"),
+    ).toBeNull();
 
     act(() => {
       expect(mocks.railJump?.(0)).toBe(true);
     });
     expect(
-      railButton("Chats").querySelector("[data-rail-badge]")?.textContent,
+      railButton("Chats").querySelector("[data-slot=nav-badge]")?.textContent,
     ).toBe("1");
     expect(
       railButton("Chats")
-        .querySelector("[data-rail-badge]")
+        .querySelector("[data-slot=nav-badge]")
         ?.getAttribute("data-tone"),
     ).toBe("failed");
+  } finally {
+    project.threads = original;
+  }
+});
+
+it("leaves the waiting count to Omnyo's own list while that list shows", () => {
+  const project = CATALOG.projects[0]!;
+  const original = project.threads;
+  project.threads = [
+    makeThreadListEntry({
+      id: "thr_waiting",
+      projectId: project.id,
+      work: makeThreadWorkSummary({
+        primary: {
+          label: "needs-you",
+          reason: { code: "question", text: "Asks a question" },
+        },
+      }),
+    }),
+  ];
+
+  const chatsBadge = () =>
+    railButton("Chats").querySelector("[data-slot=nav-badge]");
+
+  try {
+    renderRail("/", { isChatListShown: true });
+    expect(chatsBadge()).toBeNull();
+    expect(railButton("Chats").getAttribute("aria-label")).toBe("Chats");
+    cleanup();
+
+    renderRail("/", { isChatListShown: false });
+    expect(chatsBadge()?.textContent).toBe("1");
   } finally {
     project.threads = original;
   }
@@ -1621,9 +1694,7 @@ describe("Rail account card and hover outline", () => {
     renderRail("/");
     expect(railButton("View updates")).toBeDefined();
     const accountBtn = screen.getByTestId("rail-account-button");
-    expect(
-      screen.getByTestId("rail-account-dot").getAttribute("data-tone"),
-    ).toBe("attention");
+    expect(screen.queryByTestId("rail-account-dot")).toBeNull();
     expect(screen.getByTestId("sidebar-footer-bar").textContent).toContain(
       "Usage slot: footer",
     );
@@ -1667,7 +1738,11 @@ describe("Rail account card and hover outline", () => {
       account.compareDocumentPosition(machines) &
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
-    expect(within(foot).getByTestId("rail-machines-dot")).toBeDefined();
+    expect(
+      machines
+        .querySelector("[data-slot=nav-badge]")
+        ?.getAttribute("data-tone"),
+    ).toBe("neutral");
 
     fireEvent.click(account);
     const card = await screen.findByTestId("account-card");
@@ -1676,6 +1751,14 @@ describe("Rail account card and hover outline", () => {
     fireEvent.click(machines);
     expect(mocks.acknowledgeMachines).toHaveBeenCalledTimes(1);
     expect(pathname()).toBe("/settings/machines");
+  });
+
+  it("marks the avatar for an update only where no Updates button stands beside it", () => {
+    renderRail("/", { teamRole: "member" });
+    expect(screen.queryByRole("button", { name: "View updates" })).toBeNull();
+    expect(
+      screen.getByTestId("rail-account-dot").getAttribute("data-tone"),
+    ).toBe("notice");
   });
 
   it("shows a red avatar dot and connection error when disconnected", async () => {
@@ -1718,7 +1801,7 @@ describe("Rail account card and hover outline", () => {
     const { store } = renderRail(THREAD_PATH, { splitLayout: layout });
     const teamTile = railButton("Team");
     expect(teamTile.getAttribute("aria-label")).toBe("Team · open in pane 2");
-    expect(teamTile.getAttribute("data-rail-tile-state")).toBe("open");
+    expect(teamTile.hasAttribute("data-open-elsewhere")).toBe(true);
 
     fireEvent.pointerEnter(teamTile);
     expect(store.get(hoveredRailSpaceAtom)).toBe("team");

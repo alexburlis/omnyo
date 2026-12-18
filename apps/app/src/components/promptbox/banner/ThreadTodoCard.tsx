@@ -26,7 +26,11 @@ import {
   PROMPT_STACK_DISCLOSURE_TRIGGER_CLASS,
   useDisclosureFocusHandoff,
 } from "@omnyo/shared-ui/prompt-stack-disclosure";
-import { StatusBadge } from "@omnyo/shared-ui/status-row";
+import {
+  StatusBadge,
+  StatusDot,
+  type StatusTone,
+} from "@omnyo/shared-ui/status-row";
 
 const STATUS_SORT_RANK: Record<ThreadTimelinePendingTodoItemStatus, number> = {
   in_progress: 0,
@@ -77,38 +81,25 @@ function getTodoSummary(items: readonly ThreadTimelinePendingTodoItem[]): {
   };
 }
 
+const TODO_STATUS_TONE: Record<
+  ThreadTimelinePendingTodoItemStatus,
+  StatusTone
+> = {
+  in_progress: "active",
+  completed: "success",
+  pending: "pending",
+};
+
 function TodoStatusIcon({
   status,
 }: {
   status: ThreadTimelinePendingTodoItemStatus;
 }) {
-  switch (status) {
-    case "in_progress":
-      return (
-        <span
-          aria-hidden="true"
-          className="flex size-3.5 shrink-0 items-center justify-center rounded-full border-[1.5px] border-foreground"
-        >
-          <span className="size-1.5 rounded-full bg-foreground" />
-        </span>
-      );
-    case "completed":
-      return (
-        <Icon
-          name="CircleCheck"
-          className="size-3.5 shrink-0 text-subtle-foreground"
-          aria-hidden="true"
-        />
-      );
-    case "pending":
-      return (
-        <Icon
-          name="Circle"
-          className="size-3.5 shrink-0 text-subtle-foreground"
-          aria-hidden="true"
-        />
-      );
-  }
+  return (
+    <span className="flex size-3.5 shrink-0 items-center justify-center">
+      <StatusDot tone={TODO_STATUS_TONE[status]} />
+    </span>
+  );
 }
 
 function TodoBody({

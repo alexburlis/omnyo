@@ -14,3 +14,8 @@ export function isPluginSideChatSenderThread(
     metadata.visibility === "hidden"
   );
 }
+
+export type RunSideChat = (
+  key: string,
+  launch: (isCurrent: () => boolean) => void | Promise<void>,
+) => Promise<void>;

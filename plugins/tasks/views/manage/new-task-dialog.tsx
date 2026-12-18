@@ -10,7 +10,7 @@ import {
 } from "../../shared/contract.js";
 import { errorMessage } from "../../shared/errors.js";
 import {
-  AttachmentChip,
+  StagedAttachmentChip,
   settleStagedUploads,
   stageFiles,
   uploadStagedAttachments,
@@ -489,7 +489,7 @@ export function NewTaskDialog({
             </p>
             <div className="mt-3 flex flex-wrap gap-1.5">
               {pendingFiles.map((entry) => (
-                <AttachmentChip
+                <StagedAttachmentChip
                   key={entry.id}
                   entry={entry}
                   onRemove={() => removeFile(entry.id)}
@@ -541,7 +541,7 @@ export function NewTaskDialog({
           {pendingFiles.length > 0 ? (
             <div className="mt-2 flex max-h-24 shrink-0 flex-wrap gap-1.5 overflow-y-auto">
               {pendingFiles.map((entry) => (
-                <AttachmentChip
+                <StagedAttachmentChip
                   key={entry.id}
                   entry={entry}
                   disabled={submitting}

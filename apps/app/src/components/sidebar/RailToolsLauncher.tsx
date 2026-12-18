@@ -18,6 +18,7 @@ import { Icon } from "@omnyo/shared-ui/icon";
 import { truncateMenuLabel } from "@omnyo/shared-ui/menu-styles";
 import { Input } from "@omnyo/shared-ui/input";
 import { cn } from "@omnyo/shared-ui/lib/utils";
+import { NavAction } from "@omnyo/shared-ui/nav-strip";
 import { RailToolContextMenuItems } from "./rail-context-menus";
 import {
   Popover,
@@ -25,18 +26,13 @@ import {
   PopoverTrigger,
 } from "@omnyo/shared-ui/popover";
 import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@omnyo/shared-ui/tooltip";
-import {
   useAppCommandHandler,
   useAppCommandShortcut,
 } from "@/components/commands/AppCommandProvider";
 import { AppCommandShortcutPill } from "@/components/commands/AppCommandShortcutHint";
 import { appCommandTarget } from "@/lib/app-command-targets";
-import { RailBadge, RailBadgeRowIndicator } from "./RailBadge";
-import { railBadgeLabel } from "./rail-badge-data";
+import { RailBadgeRowIndicator } from "./RailBadgeRowIndicator";
+import { railBadgeLabel, railToolBadge } from "./rail-badge-data";
 import { SidebarNavigationIcon } from "./SidebarNavigationModel";
 import type { SidebarNavigationItem } from "./sidebarNavigationItems";
 import {
@@ -61,12 +57,7 @@ interface RailToolsLauncherProps {
   onCustomize: () => void;
   buttonRef?: React.Ref<HTMLButtonElement>;
   arranging?: boolean;
-  triggerClassName?: string;
-  /** Names the button under its icon, as the phone tab bar does. */
-  showCaption?: boolean;
 }
-
-const DOTS = Array.from({ length: 9 }, (_, index) => index);
 
 export function RailToolsLauncher({
   tools,
@@ -80,8 +71,6 @@ export function RailToolsLauncher({
   onCustomize,
   buttonRef,
   arranging = false,
-  triggerClassName,
-  showCaption = false,
 }: RailToolsLauncherProps) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -304,74 +293,25 @@ export function RailToolsLauncher({
       <ContextMenu>
         <ContextMenuTrigger asChild>
           <span className="flex min-w-0">
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <PopoverTrigger asChild>
-                  <Button
-                    ref={buttonRef}
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    data-nav-rail-tools=""
-                    aria-label={badgeLabel ? `Tools, ${badgeLabel}` : "Tools"}
-                    aria-keyshortcuts={shortcut?.ariaKeyshortcuts}
-                    className={cn(
-                      "relative shrink-0 text-(--chrome-foreground) data-[state=open]:bg-state-active",
-                      showCaption
-                        ? "h-12 w-full flex-col gap-[3px] rounded-xl p-0 pointer-coarse:h-12 pointer-coarse:w-full"
-                        : "size-7 rounded-md",
-                      triggerClassName,
-                      arranging && "omnyo-rail-wiggle",
-                    )}
-                    {...appCommandTarget("tools.open")}
-                  >
-                    <span
-                      aria-hidden="true"
-                      data-rail-badge-face=""
-                      className={cn(
-                        "grid gap-[2px]",
-                        showCaption
-                          ? "size-[22px] grid-cols-[repeat(3,4px)] place-content-center"
-                          : "grid-cols-3",
-                      )}
-                    >
-                      {DOTS.map((dot) => (
-                        <span
-                          key={dot}
-                          className={cn(
-                            "rounded-full bg-current",
-                            showCaption ? "size-1" : "size-[3px]",
-                          )}
-                        />
-                      ))}
-                    </span>
-                    {showCaption ? (
-                      <span className="text-[11px] leading-[13px] font-medium">
-                        Tools
-                      </span>
-                    ) : null}
-                    <RailBadge
-                      kind="tool"
-                      badge={triggerBadge}
-                      className={
-                        showCaption
-                          ? "top-1 right-auto left-[calc(50%+8px)]"
-                          : undefined
-                      }
-                    />
-                  </Button>
-                </PopoverTrigger>
-              </TooltipTrigger>
-              <TooltipContent side={showCaption ? "top" : "bottom"}>
-                Tools{badgeLabel ? ` · ${badgeLabel}` : ""}
-                {shortcut ? ` ${shortcut.label}` : ""}
-              </TooltipContent>
-            </Tooltip>
+            <PopoverTrigger asChild>
+              <NavAction
+                ref={buttonRef}
+                icon={<Icon name="Toolbox" aria-hidden="true" />}
+                label="Tools"
+                aria-label={badgeLabel ? `Tools, ${badgeLabel}` : "Tools"}
+                tooltip={`Tools${badgeLabel ? ` · ${badgeLabel}` : ""}${shortcut ? ` ${shortcut.label}` : ""}`}
+                badge={railToolBadge(triggerBadge)}
+                data-nav-rail-tools=""
+                aria-keyshortcuts={shortcut?.ariaKeyshortcuts}
+                className={arranging ? "omnyo-rail-wiggle" : undefined}
+                {...appCommandTarget("tools.open")}
+              />
+            </PopoverTrigger>
           </span>
         </ContextMenuTrigger>
         <ContextMenuContent size="compact" aria-label="Tools launcher options">
           <ContextMenuItem onSelect={() => changeOpen(true)}>
-            <Icon name="GridView" aria-hidden="true" />
+            <Icon name="Toolbox" aria-hidden="true" />
             Open tools
           </ContextMenuItem>
           <ContextMenuItem onSelect={onOpenPlugins}>

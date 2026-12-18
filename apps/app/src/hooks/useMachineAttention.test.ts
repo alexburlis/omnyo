@@ -116,6 +116,38 @@ describe("macosPermissionsAttentionIssue", () => {
     expect(dynamicCaught?.key).not.toBe(baseline?.key);
   });
 
+  it("removes a dismissed warning while preserving independent permission problems", () => {
+    const permissions = makePermissions({
+      overall: "needsAttention",
+      caughtIssues: [
+        {
+          permission: "automation",
+          source: "command",
+          summary: "Blocked",
+          detail: "Permission denied.",
+          targetPath: null,
+          threadId: "thr_1",
+          detectedAt: "2026-12-09T19:00:00.000Z",
+          occurrenceCount: 1,
+        },
+      ],
+    });
+
+    expect(
+      macosPermissionsAttentionIssue(macHost, permissions, () => true),
+    ).toBeNull();
+    expect(
+      macosPermissionsAttentionIssue(
+        macHost,
+        {
+          ...permissions,
+          fullDiskAccess: { status: "denied" },
+        },
+        () => true,
+      )?.label,
+    ).toBe("Check Full Disk Access on Mac Pro");
+  });
+
   it("identifies the next service action and distinguishes grants in the attention key", () => {
     const both = macosPermissionsAttentionIssue(
       macHost,

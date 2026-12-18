@@ -54,15 +54,11 @@
     --omnyo-window-frame-lip: 0px;
     --omnyo-ios-bottom-trim: 0px;
     --omnyo-sidebar-rail-padding: 8px;
-    --omnyo-sidebar-control-size: 28px;
-    --omnyo-sidebar-control-icon-size: 16px;
   }
 
   @media (width < 48rem) and (pointer: coarse) {
     :root {
       --omnyo-sidebar-rail-padding: 12px;
-      --omnyo-sidebar-control-size: 36px;
-      --omnyo-sidebar-control-icon-size: 20px;
     }
   }
 
@@ -1081,9 +1077,9 @@
 }
 
 /*
- * The working dot breathes while a soft ring drifts outward and fades. Both
- * animate only `transform` and `opacity`, which run on the compositor, so a
- * live chat costs the main thread nothing per frame.
+ * The core of the working orb breathes. It animates only `transform` and
+ * `opacity`, which run on the compositor, so a live chat costs the main thread
+ * nothing per frame.
  */
 @keyframes omnyo-working-breathe {
   0%,
@@ -1094,37 +1090,6 @@
   50% {
     opacity: 1;
     transform: scale(1);
-  }
-}
-
-@keyframes omnyo-working-ping {
-  0% {
-    opacity: 0.45;
-    transform: scale(1);
-  }
-  70%,
-  100% {
-    opacity: 0;
-    transform: scale(2.8);
-  }
-}
-
-.omnyo-working-breathe {
-  animation: omnyo-working-breathe 2s var(--motion-ease-in-out) infinite;
-}
-
-.omnyo-working-ping {
-  animation: omnyo-working-ping 2s var(--motion-ease-out) infinite;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .omnyo-working-breathe {
-    animation: none;
-  }
-
-  .omnyo-working-ping {
-    animation: none;
-    opacity: 0;
   }
 }
 
@@ -2120,6 +2085,21 @@ html[data-window-vibrancy]
       var(--motion-ease-snappy) both;
   }
 
+  /* Paints --rim-light on the edge only. The mask leaves a hairline ring, so
+   * the fill underneath keeps its own colour. Needs a positioned element. */
+  .omnyo-rim::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    padding: var(--hairline);
+    border-radius: inherit;
+    background: var(--rim-light);
+    mask:
+      linear-gradient(black 0 0) content-box exclude,
+      linear-gradient(black 0 0);
+    pointer-events: none;
+  }
+
   .omnyo-card-lift {
     position: relative;
     transition: translate var(--motion-duration-base) var(--motion-ease-smooth);
@@ -2246,11 +2226,6 @@ html[data-window-vibrancy]
 [data-sidebar="panel"][data-vaul-drawer-direction]
   [data-overflow-fade-tone="sidebar"] {
   display: none;
-}
-
-[data-sidebar="panel"][data-vaul-drawer-direction]
-  [data-testid="app-nav-rail"] {
-  --omnyo-rail-surface: transparent;
 }
 
 /* The drawer has no right edge: its hairline dissolves before the panel ends. */

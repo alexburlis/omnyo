@@ -82,7 +82,7 @@ describe("CompactSecondaryPanelShelf", () => {
     expect(shelf.className).toContain("pl-[env(safe-area-inset-left)]");
   });
 
-  it("fills the viewport and slides in from the right edge instead of resizing", () => {
+  it("fills the viewport without an opening transition", () => {
     const { rerender } = renderShelf(false);
     const shelf = screen.getByTestId("secondary-panel-shelf");
     expect(shelf.dataset.state).toBe("closed");
@@ -90,9 +90,7 @@ describe("CompactSecondaryPanelShelf", () => {
     expect(shelf.className).toContain("translate-x-full");
     expect(shelf.className).toContain("data-[state=full]:translate-x-0");
     expect(shelf.className).not.toContain("width_");
-    expect(shelf.className).toContain(
-      "[transition:translate_var(--motion-duration-drawer)_var(--motion-ease-sheet)]",
-    );
+    expect(shelf.className).not.toContain("transition:");
 
     rerender(
       <CompactSecondaryPanelShelf open onClose={vi.fn()} srLabel="Right panel">
@@ -313,10 +311,7 @@ describe("CompactSecondaryPanelShelf", () => {
     expect(shelf.dataset.state).toBe("closed");
     expect(shelf.style.zIndex).toBe(String(APP_OVERLAY_LAYER.secondaryPanel));
     expect(shelf.className).toContain("data-[state=closed]:invisible");
-    expect(shelf.className).toContain(
-      "data-[state=closed]:[transition:translate_var(--motion-duration-drawer)_var(--motion-ease-sheet),visibility_0s_linear_var(--motion-duration-drawer)]",
-    );
-    expect(shelf.className).toContain("motion-reduce:transition-none!");
+    expect(shelf.className).not.toContain("transition:");
   });
 
   it("moves the shelf with the finger and settles it with the page inset", () => {

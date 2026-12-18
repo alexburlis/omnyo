@@ -1,6 +1,8 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
 import { createPortal } from "react-dom";
+import { usePortalScopeProps } from "@omnyo/shared-ui/lib/portal-scope";
+import { hasOverlayPeer, observeOverlayPeer } from "./components/hint.tsx";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { z } from "zod";
 import {
@@ -28,14 +30,11 @@ import { ChatGroupRow } from "./components/chat-group-row.tsx";
 import { useInlineTitleEdit } from "./components/title-edit.tsx";
 import { useShelfDrag, type ShelfRowDrag } from "./components/shelf-drag.ts";
 import { ContinuationMark } from "./components/continuation-mark.tsx";
-import { AttentionDeck, DeckAction } from "./components/attention-deck.tsx";
+import { NeedsYouAction, NeedsYouFoot } from "./components/needs-you.tsx";
 import { FocusComposer, InboxFeed, openFromClick, ShelfMore } from "./components/feed.tsx";
-import {
-  deckIndex,
-  estimateDeckHeight,
-  nextDeckPlace,
-  type DeckPlace,
-} from "./lib/attention-deck.ts";
+import { foldNeedsYou, needsYouTone, type NeedsYouTone } from "./lib/needs-you.ts";
+import { toggleNeedsYouShowAll, useNeedsYouShowAll } from "./lib/feed-store.ts";
+import { cleanNeedsYouSubtitle } from "./lib/subtitle.ts";
 import { ListMotion } from "./components/list-motion.tsx";
 import { placeHint, type HintPlacement } from "./lib/hint-placement.ts";
 import { RowRail, RowTrailing, SubChatToggle } from "./components/row-rail.tsx";
@@ -143,14 +142,8 @@ interface SectionItem {
   more: boolean;
   folded: boolean;
   collapsed: boolean;
-  position: string | null;
+  tone: NeedsYouTone | null;
   failedThreadIds: readonly string[];
-}
-
-interface ChatDeck {
-  before: readonly ChatNode[];
-  after: readonly ChatNode[];
-  next: DeckPlace | null;
 }
 
 interface ChatItem {
@@ -162,7 +155,6 @@ interface ChatItem {
   section: ProjectSectionKey;
   shelfList: string | null;
   folder: string | null;
-  deck: ChatDeck | null;
 }
 
 interface GroupItem {
@@ -173,6 +165,14 @@ interface GroupItem {
   count: number;
   collapsed: boolean;
   dot: DotKind;
+}
+
+interface NeedsFootItem {
+  kind: "needs-foot";
+  key: string;
+  toggle: "more" | "fewer" | null;
+  hidden: readonly { threadId: string; projectId: string }[];
+  failedThreadIds: readonly string[];
 }
 
 interface MoreItem {
@@ -188,7 +188,14 @@ interface ProjectItemsItem {
   pinned: boolean;
 }
 
-type Item = ProjectItem | SectionItem | ChatItem | GroupItem | MoreItem | ProjectItemsItem;
+type Item =
+  | ProjectItem
+  | SectionItem
+  | ChatItem
+  | GroupItem
+  | NeedsFootItem
+  | MoreItem
+  | ProjectItemsItem;
 
 const NO_GROUPS: readonly ChatGroup[] = [];
 
@@ -288,6 +295,21 @@ function RollBadges({ roll, onInspect }: { roll: Roll; onInspect: (state: keyof 
   );
 }
 
+function rowWaitsOnYou(item: ChatItem, scoped: boolean): boolean {
+  return scoped && item.section === "need" && item.depth === 0 && item.folder === null;
+}
+
+function secondLine(item: ChatItem, scoped: boolean): string | null {
+  if (item.section === "shelf") return null;
+
+  return (
+    rowSummary(item.node, item.thread.experimental_subtitle) ??
+    (rowWaitsOnYou(item, scoped)
+      ? cleanNeedsYouSubtitle(rowLine(item.node).reason, item.thread.displayTitle)
+      : null)
+  );
+}
+
 interface ChatRowProps {
   usage: TaskUsage;
   item: ChatItem;
@@ -300,6 +322,7 @@ interface ChatRowProps {
   scoped: boolean;
   expanded: boolean;
   onRetry?: (threadId: string) => void;
+  onReply: (threadId: string) => void;
   onToggle: (id: string) => void;
   onNavigate: () => void;
   onHint: (row: HTMLElement, title: string, summary: string | null) => void;
@@ -320,6 +343,7 @@ const ChatRow = memo(function ChatRow({
   scoped,
   expanded,
   onRetry,
+  onReply,
   onToggle,
   onNavigate,
   onHint,
@@ -361,7 +385,8 @@ const ChatRow = memo(function ChatRow({
   const dot = asking ? "need" : nodeDot(node);
   const detail = rowLine(node);
   const label = detail.reason ?? "Work summary unavailable";
-  const summary = shelved ? null : rowSummary(node, thread.experimental_subtitle);
+  const waitsOnYou = rowWaitsOnYou(item, scoped);
+  const summary = secondLine(item, scoped);
 
   const rowFailure = titleEdit.error ?? failure;
 
@@ -395,6 +420,7 @@ const ChatRow = memo(function ChatRow({
         data-open-in-pane={openInPane ? "" : undefined}
         data-state={shelved ? "shelf" : asking ? "need" : node.state}
         data-asking={asking}
+        data-needs-you={waitsOnYou ? "" : undefined}
         data-unread={unread}
         data-depth={indent}
         data-continuation={node.continuation ? "earlier" : undefined}
@@ -476,7 +502,14 @@ const ChatRow = memo(function ChatRow({
             <ThreadUsage usage={usage} threadId={thread.id} status={thread.status} />
           </span>
           {isRenaming ? null : (
-            <RowTrailing mark={scoped && !shelved ? dot : null} at={threadActivityAt(thread)} />
+            <RowTrailing
+              mark={
+                !scoped || shelved || (waitsOnYou && rootAttention(node).state !== "failed")
+                  ? null
+                  : dot
+              }
+              at={threadActivityAt(thread)}
+            />
           )}
           <ContinuationMark node={node} />
           {thread.isPinned && section !== "pinned" ? (
@@ -512,8 +545,21 @@ const ChatRow = memo(function ChatRow({
           </span>
         ) : null}
         <RowRail
+          lead={
+            !waitsOnYou || rowFailure !== null ? null : rootAttention(node).state === "failed" &&
+              onRetry !== undefined ? (
+              <NeedsYouAction kind="retry" title={title} onAct={() => onRetry(thread.id)} />
+            ) : (
+              <NeedsYouAction
+                kind="reply"
+                title={title}
+                opensThread
+                onAct={() => onReply(thread.id)}
+              />
+            )
+          }
           action={
-            node.state === "failed" && onRetry !== undefined ? (
+            !waitsOnYou && node.state === "failed" && onRetry !== undefined ? (
               <button
                 type="button"
                 className="ct-retry-button"
@@ -535,7 +581,6 @@ const ChatRow = memo(function ChatRow({
               <SubChatToggle
                 count={node.children.length}
                 earlier={node.children.filter((child) => child.continuation).length}
-                fresh={node.newChildren}
                 expanded={expanded}
                 title={title}
                 onToggle={() => onToggle(thread.id)}
@@ -581,6 +626,7 @@ function ViewToggle({ view, onChange }: { view: ViewMode; onChange: (view: ViewM
 }
 
 interface Hint extends HintPlacement {
+  anchor: HTMLElement;
   title: string;
   summary: string | null;
 }
@@ -597,9 +643,30 @@ function isClipped(row: HTMLElement): boolean {
   );
 }
 
-function HoverHint({ hint }: { hint: Hint }) {
+function HoverHint({ hint, onDismiss }: { hint: Hint; onDismiss: () => void }) {
+  const scope = usePortalScopeProps();
+
+  useEffect(() => {
+    const stop = observeOverlayPeer(() => {
+      if (!hint.anchor.isConnected || hasOverlayPeer(hint.anchor)) onDismiss();
+    });
+
+    const viewport = window.visualViewport;
+    window.addEventListener("resize", onDismiss);
+    viewport?.addEventListener("resize", onDismiss);
+    viewport?.addEventListener("scroll", onDismiss);
+
+    return () => {
+      stop();
+      window.removeEventListener("resize", onDismiss);
+      viewport?.removeEventListener("resize", onDismiss);
+      viewport?.removeEventListener("scroll", onDismiss);
+    };
+  }, [hint.anchor, onDismiss]);
+
   return createPortal(
     <div
+      {...scope}
       role="tooltip"
       className="ct-hint"
       data-side={hint.side}
@@ -666,8 +733,8 @@ function ChatList(props: PluginThreadListProps) {
 
   const [inspectTarget, setInspectTarget] = useState<string | null>(null);
   const [composerFor, setComposerFor] = useState<string | null>(null);
-  const [deckPlace, setDeckPlace] = useState<DeckPlace | null>(null);
-  const [deckActive, setDeckActive] = useState<string | null>(null);
+  const needsList = scopeProjectId ?? "projects";
+  const showAllNeeds = useNeedsYouShowAll(needsList);
   const endReply = useCallback(() => setComposerFor(null), []);
 
   const visible = useMemo(
@@ -704,7 +771,11 @@ function ChatList(props: PluginThreadListProps) {
     [groupThreads, claims, view, shelfReorder.order],
   );
 
-  const { expanded, toggle: toggleSubchats } = useSubchatExpansion(tree, effectiveActiveThreadId);
+  const {
+    expanded,
+    revealed,
+    toggle: toggleSubchats,
+  } = useSubchatExpansion(tree, effectiveActiveThreadId);
 
   const projectNames = useMemo(
     () => new Map(projects.map((project) => [project.id, project.name])),
@@ -723,18 +794,6 @@ function ChatList(props: PluginThreadListProps) {
         : projectGroup(scopeProjectId, scopedRoots, rootsInProject(tree.shelf, scopeProjectId)),
     [scopeProjectId, scopedRoots, tree],
   );
-
-  if (effectiveActiveThreadId !== deckActive) {
-    setDeckActive(effectiveActiveThreadId);
-
-    const index =
-      scopedGroup?.sections
-        .find((section) => section.key === "need")
-        ?.entries.findIndex((entry) => entry.node.thread.id === effectiveActiveThreadId) ?? -1;
-
-    if (effectiveActiveThreadId !== null && index >= 0)
-      setDeckPlace({ key: effectiveActiveThreadId, index });
-  }
 
   const scopedName =
     scopeProjectId === null ? null : (projectNames.get(scopeProjectId) ?? UNKNOWN_PROJECT);
@@ -781,9 +840,17 @@ function ChatList(props: PluginThreadListProps) {
       const list = scrollRef.current;
       const row = link.closest<HTMLElement>(".ct-row");
 
-      if (list === null || row === null || !row.isConnected || !isClipped(row)) return;
+      if (
+        list === null ||
+        row === null ||
+        !row.isConnected ||
+        !isClipped(row) ||
+        hasOverlayPeer(link)
+      )
+        return;
 
       setHint({
+        anchor: link,
         title,
         summary,
         ...placeHint(
@@ -818,7 +885,6 @@ function ChatList(props: PluginThreadListProps) {
       section: ProjectSectionKey,
       shelfList: string | null,
       folder: string | null,
-      deck: ChatDeck | null = null,
     ) => {
       const thread = byId.get(node.thread.id);
 
@@ -833,7 +899,6 @@ function ChatList(props: PluginThreadListProps) {
         section,
         shelfList,
         folder,
-        deck,
       });
 
       if (expanded.has(thread.id))
@@ -858,13 +923,16 @@ function ChatList(props: PluginThreadListProps) {
               .map((entry) => entry.node.thread.id)
           : [];
 
-      const decked =
-        section.key === "need" && scopedGroup !== null
-          ? section.rows.flatMap((row) => (row.kind === "chat" ? [row.entry.node] : []))
-          : [];
+      const waits = section.key === "need" && scopedGroup !== null;
 
-      const deckKeys = decked.map((node) => node.thread.id);
-      const deckAt = deckIndex(deckKeys, deckPlace);
+      const needs = waits
+        ? foldNeedsYou(section.rows, showAllNeeds, (row) =>
+            (row.kind === "chat" ? [row.entry] : row.members).some(
+              ({ node }) =>
+                node.thread.id === effectiveActiveThreadId || revealed.has(node.thread.id),
+            ),
+          )
+        : { shown: section.rows, hidden: [], toggle: null };
 
       result.push({
         kind: "section",
@@ -875,22 +943,14 @@ function ChatList(props: PluginThreadListProps) {
         more,
         folded: section.folded,
         collapsed,
-        position: !collapsed && decked.length > 1 ? `${deckAt + 1} of ${decked.length}` : null,
-        failedThreadIds,
+        tone: waits ? needsYouTone(section.count, failedThreadIds.length) : null,
+        failedThreadIds: waits && !collapsed ? [] : failedThreadIds,
       });
 
       if (collapsed) return;
 
-      if (decked.length > 0)
-        appendNode(decked[deckAt], 0, section.key, null, null, {
-          before: decked.slice(0, deckAt),
-          after: decked.slice(deckAt + 1),
-          next: decked.length > 1 ? nextDeckPlace(deckKeys, deckAt) : null,
-        });
-
-      for (const row of section.rows) {
+      for (const row of needs.shown) {
         if (row.kind === "chat") {
-          if (decked.length > 0) continue;
           appendEntry(row.entry, section.key, key);
           continue;
         }
@@ -914,6 +974,17 @@ function ChatList(props: PluginThreadListProps) {
         for (const member of row.members)
           appendNode(member.node, 0, section.key, null, row.group.id);
       }
+
+      if (waits && (needs.toggle !== null || failedThreadIds.length > 1))
+        result.push({
+          kind: "needs-foot",
+          key: `needs-foot:${key}`,
+          toggle: needs.toggle,
+          hidden: needs.hidden
+            .flatMap((row) => (row.kind === "chat" ? [row.entry] : row.members))
+            .map(({ node }) => ({ threadId: node.thread.id, projectId: node.thread.projectId })),
+          failedThreadIds,
+        });
 
       if (more) result.push({ kind: "more", key: `more:${key}`, pages });
     };
@@ -991,7 +1062,9 @@ function ChatList(props: PluginThreadListProps) {
     isFolded,
     shelfPages,
     chatGroups,
-    deckPlace,
+    showAllNeeds,
+    effectiveActiveThreadId,
+    revealed,
   ]);
 
   const shelfDrag = useShelfDrag(
@@ -1051,17 +1124,9 @@ function ChatList(props: PluginThreadListProps) {
 
       if (item.kind === "more") return 24;
 
-      if (item.kind === "chat" && item.deck !== null)
-        return estimateDeckHeight({
-          title: item.thread.displayTitle,
-          detail:
-            rowSummary(item.node, item.thread.experimental_subtitle) ?? rowLine(item.node).reason,
-        });
+      if (item.kind === "needs-foot") return 25;
 
-      return item.kind === "chat" &&
-        rowSummary(item.node, item.thread.experimental_subtitle) !== null
-        ? 48
-        : 32;
+      return item.kind === "chat" && secondLine(item, scopeProjectId !== null) !== null ? 46 : 32;
     },
     overscan: 12,
   });
@@ -1187,84 +1252,14 @@ function ChatList(props: PluginThreadListProps) {
     [items, view],
   );
 
-  const chatRow = (item: ChatItem) => {
-    const row = (
-      <ChatRow
-        item={item}
-        usage={usage}
-        tag={tagOf(item.thread.id)}
-        tags={tags}
-        onTag={setTag}
-        active={item.thread.id === effectiveActiveThreadId}
-        openInPane={item.thread.id !== effectiveActiveThreadId && openThreadIds.has(item.thread.id)}
-        compact={props.isCompactViewport}
-        scoped={scopeProjectId !== null}
-        expanded={expanded.has(item.thread.id)}
-        onRetry={retryOne}
-        onToggle={toggleSubchats}
-        onNavigate={onNavigate}
-        onHint={startHint}
-        onHintEnd={endHint}
-        shelfDrag={shelfDrag.stateOf(item.thread.id)}
-        onShelfPointerDown={shelfDrag.begin}
-      />
-    );
-
-    if (item.deck === null) return row;
-    const { deck, node, thread } = item;
-    const failed = rootAttention(node).state === "failed";
-    const { next } = deck;
-
-    const threadsOf = (nodes: readonly ChatNode[]) =>
-      nodes.map((other) => ({ threadId: other.thread.id, projectId: other.thread.projectId }));
-
-    return (
-      <AttentionDeck
-        projectId={thread.projectId}
-        projectName={projectNames.get(thread.projectId) ?? null}
-        failed={failed}
-        at={threadActivityAt(thread)}
-        before={threadsOf(deck.before)}
-        after={threadsOf(deck.after)}
-        reason={
-          rowSummary(node, thread.experimental_subtitle) === null ? rowLine(node).reason : null
-        }
-        action={
-          failed ? (
-            <DeckAction
-              label="Retry"
-              icon="RotateCcw"
-              primary
-              description={`Retry ${thread.displayTitle}`}
-              onClick={() => retryOne(thread.id)}
-            />
-          ) : (
-            <DeckAction
-              label="Reply"
-              icon="MessageSquare"
-              primary
-              opensThread
-              description={`Reply to ${thread.displayTitle}`}
-              onClick={() => {
-                onNavigate();
-                navigate.toThread(thread.id, chatTapOptions());
-                setComposerFor(thread.id);
-              }}
-            />
-          )
-        }
-        onOpen={(event) =>
-          openFromClick(event, (_split, openIntent) => {
-            navigate.toThread(thread.id, chatTapOptions(openIntent));
-            onNavigate();
-          })
-        }
-        onNext={() => setDeckPlace(next)}
-      >
-        {row}
-      </AttentionDeck>
-    );
-  };
+  const replyTo = useCallback(
+    (threadId: string) => {
+      onNavigate();
+      navigate.toThread(threadId, chatTapOptions());
+      setComposerFor(threadId);
+    },
+    [navigate, onNavigate],
+  );
 
   return (
     <div className="ct-shell" role="navigation" aria-label={listLabel}>
@@ -1378,7 +1373,29 @@ function ChatList(props: PluginThreadListProps) {
                         onNavigate={onNavigate}
                       />
                     ) : item.kind === "chat" ? (
-                      chatRow(item)
+                      <ChatRow
+                        item={item}
+                        usage={usage}
+                        tag={tagOf(item.thread.id)}
+                        tags={tags}
+                        onTag={setTag}
+                        active={item.thread.id === effectiveActiveThreadId}
+                        openInPane={
+                          item.thread.id !== effectiveActiveThreadId &&
+                          openThreadIds.has(item.thread.id)
+                        }
+                        compact={props.isCompactViewport}
+                        scoped={scopeProjectId !== null}
+                        expanded={expanded.has(item.thread.id)}
+                        onRetry={retryOne}
+                        onReply={replyTo}
+                        onToggle={toggleSubchats}
+                        onNavigate={onNavigate}
+                        onHint={startHint}
+                        onHintEnd={endHint}
+                        shelfDrag={shelfDrag.stateOf(item.thread.id)}
+                        onShelfPointerDown={shelfDrag.begin}
+                      />
                     ) : item.kind === "group" ? (
                       <ChatGroupRow
                         groupId={item.groupId}
@@ -1438,8 +1455,8 @@ function ChatList(props: PluginThreadListProps) {
                             aria-hidden
                             className="ct-section-fold size-3"
                           />
-                          <span className="ct-count">
-                            {item.position ?? item.count}
+                          <span className="ct-count" data-tone={item.tone ?? undefined}>
+                            {item.count}
                             {item.more ? "+" : ""}
                           </span>
                         </button>
@@ -1454,6 +1471,14 @@ function ChatList(props: PluginThreadListProps) {
                           </button>
                         ) : null}
                       </div>
+                    ) : item.kind === "needs-foot" ? (
+                      <NeedsYouFoot
+                        toggle={item.toggle}
+                        hidden={item.hidden}
+                        failed={item.failedThreadIds.length}
+                        onToggle={() => toggleNeedsYouShowAll(needsList)}
+                        onRetryAll={() => void retryMany(item.failedThreadIds)}
+                      />
                     ) : (
                       <ShelfMore pages={item.pages} className="ct-more" />
                     )}
@@ -1462,7 +1487,7 @@ function ChatList(props: PluginThreadListProps) {
               })}
             </ListMotion>
           )}
-          {hint === null ? null : <HoverHint hint={hint} />}
+          {hint === null ? null : <HoverHint hint={hint} onDismiss={endHint} />}
         </ChatSelection>
       </InboxViewMenu>
       <OverlayScrollbar target={scrollRef} topInset={toolbarHeight} />

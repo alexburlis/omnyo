@@ -255,10 +255,7 @@ type SidebarOpenChangeHandler = (open: boolean) => void;
 function SidebarStateBridge({ framed, children }: SidebarStateBridgeProps) {
   const [appOpen, setAppOpen] = useAtom(sidebarOpenAtom);
 
-  const { open, setOpen, instantTransition } = usePluginPageSidebarState(
-    appOpen,
-    setAppOpen,
-  );
+  const { open, setOpen } = usePluginPageSidebarState(appOpen, setAppOpen);
 
   const sidebarWidth = useAtomValue(sidebarWidthAtom);
   const sidebarLiveWidth = useAtomValue(sidebarLiveWidthAtom);
@@ -300,7 +297,6 @@ function SidebarStateBridge({ framed, children }: SidebarStateBridgeProps) {
       data-testid="app-layout-root"
       defaultOpenMobile={launchesIntoInbox}
       open={open}
-      instantTransition={instantTransition}
       onOpenChange={handleOpenChange}
     >
       {children}

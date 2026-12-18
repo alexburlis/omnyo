@@ -537,6 +537,29 @@ it("keeps an existing run when its follow-up waits to send", () => {
 });
 
 describe("newest-first prediction ordering", () => {
+  it("restores relative to activity that arrived after archive, including question priority", () => {
+    const base = snapshot({
+      inbox: [entry("archived", { sortAt: 20 }), entry("old", { sortAt: 1 })],
+    });
+
+    const saved = captureInboxRows(base, ["archived"]);
+
+    const current = snapshot({
+      inbox: [
+        questionEntry({ threadId: "question", sortAt: 3 }),
+        entry("recent", { sortAt: 40 }),
+        entry("old", { sortAt: 1 }),
+      ],
+    });
+
+    expect(ids(restoreInboxRows(current, saved).inbox)).toEqual([
+      "question",
+      "recent",
+      "archived",
+      "old",
+    ]);
+  });
+
   it("orders inbox, running, and shelf newest-to-oldest and bumps resumed running chats to the top", () => {
     const olderInbox = entry("thr_old_inbox", { sortAt: 10 });
     const newerInbox = entry("thr_new_inbox", { sortAt: 50 });

@@ -73,6 +73,7 @@ export function SidebarHeaderActions({
       <RailAccountButton
         isSettingsActive={isSettingsActive}
         settingsToggleRoutePath={settingsToggleRoutePath}
+        hasUpdatesButton={isOwner}
       />
     </div>
   );

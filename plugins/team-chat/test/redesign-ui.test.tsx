@@ -403,7 +403,7 @@ describe("plugins/team-chat clean-room UI redesign", () => {
     fireEvent.change(filterInput, { target: { value: "nonexistent-xyz" } });
     expect(screen.getByText("No matching conversations")).toBeTruthy();
 
-    fireEvent.click(screen.getByRole("button", { name: "Clear filter" }));
+    fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
     expect((filterInput as HTMLInputElement).value).toBe("");
     expect(screen.getByText("general")).toBeTruthy();
     expect(screen.queryByText("backend-ops")).toBeNull();
@@ -487,7 +487,7 @@ describe("plugins/team-chat clean-room UI redesign", () => {
     });
     expect(within(channelsRegion).getByText("general")).toBeTruthy();
 
-    fireEvent.click(screen.getByRole("button", { name: "Clear filter" }));
+    fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
     fireEvent.click(channelsToggle);
     expect(within(channelsRegion).getByText("general")).toBeTruthy();
 
@@ -648,6 +648,9 @@ describe("plugins/team-chat clean-room UI redesign", () => {
     textarea.setSelectionRange(5, 5);
     fireEvent.click(screen.getByRole("button", { name: "Insert emoji" }));
     const emojiDialog = screen.getByRole("dialog", { name: "Emoji picker" });
+    const composer = screen.getByTestId("team-chat-composer");
+    expect(composer.contains(emojiDialog)).toBe(false);
+    expect(emojiDialog.hasAttribute("data-omnyo-portaled-overlay")).toBe(true);
     fireEvent.click(
       within(emojiDialog).getByRole("button", { name: ":rocket:" }),
     );
@@ -658,9 +661,18 @@ describe("plugins/team-chat clean-room UI redesign", () => {
     textarea.setSelectionRange(5, 5);
     fireEvent.click(screen.getByRole("button", { name: "Mention someone" }));
     expect(textarea.value).toBe("Ping @");
-    expect(
-      await screen.findByRole("listbox", { name: "Suggestions" }),
-    ).toBeTruthy();
+
+    const suggestions = await screen.findByRole("listbox", {
+      name: "Suggestions",
+    });
+
+    expect(composer.contains(suggestions)).toBe(false);
+    expect(document.activeElement).toBe(textarea);
+    fireEvent.keyDown(textarea, { key: "Escape" });
+    await waitFor(() =>
+      expect(screen.queryByRole("listbox", { name: "Suggestions" })).toBeNull(),
+    );
+    expect(document.activeElement).toBe(textarea);
 
     slot.unmount();
 

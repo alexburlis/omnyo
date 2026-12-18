@@ -420,7 +420,7 @@ async function requireNoCodexResidue(root: string, id: string) {
     );
 }
 
-export async function codexRolloutPaths(root: string, id: string) {
+async function codexRolloutPaths(root: string, id: string) {
   const state = path.join(root, "state_5.sqlite");
 
   if (!(await checkedSqlite(state)))
@@ -460,7 +460,7 @@ export async function codexRolloutPaths(root: string, id: string) {
   }
 }
 
-export async function codexRollout(paths: readonly [string, string]) {
+async function codexRollout(paths: readonly [string, string]) {
   const [plain, compressed] = await Promise.all(
     paths.map((file) => checkedPath(file)),
   );
