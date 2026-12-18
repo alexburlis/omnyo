@@ -112,6 +112,35 @@ describe("scrubErrorReportEvent", () => {
     );
   });
 
+  it.each([
+    { inputAccepted: "private-message" },
+    { inputAccepted: 1 },
+    { operation: "thread-startup" },
+    { failureCode: "provider_auth_error" },
+    { outcome: "recovered" },
+    { failureClass: "upstream-rejected" },
+  ])("omits untrusted or unrelated input acceptance %j", (overrides) => {
+    const event = scrubErrorReportEvent(
+      createErrorEvent({
+        contexts: {
+          diagnostic: {
+            operation: "provider-request",
+            stage: "complete",
+            failureClass: "unknown",
+            outcome: "terminal",
+            failureCode: "provider_error",
+            inputAccepted: true,
+            ...overrides,
+          },
+        },
+      }),
+      homeDir,
+    );
+
+    expect(event.contexts?.diagnostic).toBeDefined();
+    expect(event.contexts?.diagnostic).not.toHaveProperty("inputAccepted");
+  });
+
   it("preserves Local Voice cause and owned frames through repeated scrubbing", () => {
     const source = "standalone-plugins/local-voice/server.ts";
     const bundle = `plugins/cache/builtin/identity_v1_${"a".repeat(64)}/dist/server.js`;
@@ -337,6 +366,56 @@ describe("scrubErrorReportEvent", () => {
 });
 
 describe("process error reporting through the Sentry client", () => {
+  it.each([true, false])(
+    "preserves inputAccepted=%s without splitting provider issues",
+    async (inputAccepted) => {
+      const envelopes: Envelope[] = [];
+
+      const client = new ServerRuntimeClient(
+        createProcessErrorReportingOptions(
+          {
+            dsn: fixtureDsn,
+            homeDir,
+            nodeEnv: "production",
+            service: "coordinator",
+            release: "1.0.67",
+          },
+          createRecordingTransport(envelopes),
+        ),
+      );
+
+      client.init();
+      const scope = new Scope();
+      scope.setClient(client);
+
+      scope.setContext("diagnostic", {
+        operation: "provider-request",
+        stage: "complete",
+        failureClass: "unknown",
+        outcome: "terminal",
+        failureCode: "provider_error",
+        inputAccepted,
+      });
+      scope.captureException(new Error("private-provider-error"));
+
+      await client.close(1_000);
+
+      const events = readSentEvents(envelopes);
+      expect(events).toHaveLength(1);
+      const [event] = events;
+      expect(event?.contexts?.diagnostic?.inputAccepted).toBe(inputAccepted);
+      expect(event?.fingerprint).toEqual([
+        "{{ default }}",
+        "provider-request",
+        "unknown",
+        "provider_error",
+      ]);
+      expect(event?.tags).not.toHaveProperty("inputAccepted");
+
+      expect(JSON.stringify(envelopes)).not.toContain("private-");
+    },
+  );
+
   it("scrubs SDK enrichment and attachments at the final transport boundary", async () => {
     const envelopes: Envelope[] = [];
 
