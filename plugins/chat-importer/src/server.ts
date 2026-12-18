@@ -1,10 +1,15 @@
-import { excluded } from "./exclusions.js";
-import type { PluginApi } from "@omnyo/plugin-sdk";
+import { excluded, sessionHash } from "./exclusions.js";
+import type {
+  ExperimentalPluginRpcHandlerContext,
+  PluginApi,
+} from "@omnyo/plugin-sdk";
 import { z } from "zod";
 import { registerCli } from "./cli.js";
 import {
   chatImportRpc,
-  type ChatImporter,
+  LIVE_CHANGED,
+  type LiveMachine,
+  type LiveSource,
   type HostsOutput,
   type ImportChatInput,
   type ImportChatOutput,
@@ -14,10 +19,13 @@ import {
 } from "./contract.js";
 import {
   chatImporterHostContract,
+  chatImporterHostSignals,
+  LIVE_WINDOW_MS,
   type NativeProviderId,
 } from "./host-contract.js";
 import {
   buildPreview,
+  canonicalNativeId,
   chatKey,
   checkTarget,
   claimIndex,
@@ -26,6 +34,7 @@ import {
   planChatStatus,
   plannedProjects,
   PROJECTS_CHANGED_REASON,
+  selectionPlan,
   withRealMainRepository,
   type HostContext,
   type NativeSessionClaim,
@@ -92,10 +101,36 @@ interface HostState {
   realPaths: Map<string, string | null>;
 }
 
-export function createChatImporter(api: PluginApi): ChatImporter {
+function clientUser(context: ExperimentalPluginRpcHandlerContext) {
+  if (
+    context.experimental_caller.kind !== "client" ||
+    context.callerSurface !== "app" ||
+    !context.experimental_callerUser
+  )
+    throw new ChatImportError("Open CLI chats in Omnyo.");
+
+  return context.experimental_callerUser.userId;
+}
+
+export function createChatImporter(api: PluginApi) {
   const host = api.hosts.experimental_client({
     contract: chatImporterHostContract,
+    experimental_signals: chatImporterHostSignals,
   });
+
+  const observers = new Map<
+    string,
+    { userId: string; paths: Map<string, string> }
+  >();
+
+  function changed(hostId: string) {
+    const user = observers.get(hostId)?.userId;
+
+    if (user) api.realtime.publish(LIVE_CHANGED, null, { userIds: [user] });
+  }
+
+  host.experimental_onSignal("changed", ({ hostId }) => changed(hostId));
+  host.experimental_onWorkerExit(({ hostId }) => changed(hostId));
 
   function exclusions(hostId: string) {
     if (!api.experimental_nativeExclusions)
@@ -212,16 +247,20 @@ export function createChatImporter(api: PluginApi): ChatImporter {
     days: number,
     nowMs: number,
     resolvePaths: readonly string[],
+    method: "scan" | "liveScan" = "scan",
   ) {
     const output = await host.call(
-      "scan",
+      method,
       {
         days,
         nowMs,
         resolvePaths: [...resolvePaths],
         exclusions: [...exclusions(hostId)],
       },
-      { hostId, timeoutMs: HOST_CALL_TIMEOUT_MS },
+      {
+        hostId,
+        timeoutMs: method === "liveScan" ? 20_000 : HOST_CALL_TIMEOUT_MS,
+      },
     );
 
     const realPaths = new Map(states.get(hostId)?.realPaths);
@@ -251,6 +290,7 @@ export function createChatImporter(api: PluginApi): ChatImporter {
   async function hostState(
     hostId: string,
     projectPaths: readonly string[],
+    method: "scan" | "liveScan" = "scan",
   ): Promise<HostState> {
     const known = states.get(hostId);
 
@@ -265,6 +305,7 @@ export function createChatImporter(api: PluginApi): ChatImporter {
       CONTEXT_SCAN_DAYS,
       Date.now(),
       unresolved,
+      method,
     );
 
     return state;
@@ -278,16 +319,27 @@ export function createChatImporter(api: PluginApi): ChatImporter {
   }
 
   async function preview(input: PreviewInput): Promise<PreviewOutput> {
-    const nowMs = Date.now();
     const { host: selected, hosts } = await resolveHost(input.hostId);
+
+    return previewHost(selected, hosts, input.days, "scan");
+  }
+
+  async function previewHost(
+    selected: PreviewHost,
+    hosts: PreviewHost[],
+    days: number,
+    method: "scan" | "liveScan",
+  ): Promise<PreviewOutput> {
+    const nowMs = Date.now();
 
     const scanned = listProjects().then(async (projects) => ({
       projects,
       scan: await scan(
         selected.id,
-        input.days,
+        days,
         nowMs,
         hostLocalPaths(projects, selected.id),
+        method,
       ),
     }));
 
@@ -301,6 +353,7 @@ export function createChatImporter(api: PluginApi): ChatImporter {
     const state = await hostState(
       selected.id,
       mainRepositoryPaths(result.output.chats),
+      method,
     );
 
     const denied = exclusions(selected.id);
@@ -309,21 +362,22 @@ export function createChatImporter(api: PluginApi): ChatImporter {
       (chat) => !excluded(denied, chat),
     );
 
-    previewPaths.set(
-      selected.id,
-      new Map(
-        visible.map((chat) => [
-          chatKey(chat.providerId, chat.sourceProviderThreadId),
-          chat.sourcePath,
-        ]),
-      ),
-    );
+    if (method === "scan")
+      previewPaths.set(
+        selected.id,
+        new Map(
+          visible.map((chat) => [
+            chatKey(chat.providerId, chat.sourceProviderThreadId),
+            chat.sourcePath,
+          ]),
+        ),
+      );
 
     return buildPreview({
       isVisible: (chat) => !excluded(denied, chat),
       hostId: selected.id,
       hosts,
-      days: input.days,
+      days,
       nowMs,
       scan: {
         ...result.output,
@@ -338,6 +392,218 @@ export function createChatImporter(api: PluginApi): ChatImporter {
     });
   }
 
+  async function readSource(input: LiveSource, signal?: AbortSignal) {
+    const { hostId, providerId, sourcePath, sourceProviderThreadId } = input;
+
+    const [read, claims, { projects, state }] = await Promise.all([
+      host.call(
+        "readChat",
+        {
+          exclusions: authorize(hostId, input),
+          providerId,
+          sourcePath,
+          sourceProviderThreadId,
+        },
+        { hostId, timeoutMs: HOST_CALL_TIMEOUT_MS, signal },
+      ),
+      loadClaims(hostId, providerId),
+      projectsOnHost(hostId),
+    ]);
+
+    if (
+      read.summary.sourcePath !== sourcePath ||
+      read.summary.providerId !== providerId ||
+      read.summary.sourceProviderThreadId !== sourceProviderThreadId
+    )
+      throw new ChatImportError("The chat changed. Scan again.");
+    authorize(hostId, read.summary);
+
+    const plan = planChatStatus(
+      read.summary,
+      claimIndex({
+        codex: providerId === "codex" ? claims : [],
+        "claude-code": providerId === "claude-code" ? claims : [],
+      }),
+      state.context,
+    );
+
+    return { read, plan, projects };
+  }
+
+  const livePrefix = (userId: string) =>
+    `live-cli/${encodeURIComponent(userId)}/`;
+
+  async function enabled(userId: string, hostId: string) {
+    return (await api.storage.kv.get(livePrefix(userId) + hostId)) === true;
+  }
+
+  async function setLive(
+    input: { hostId: string; enabled: boolean },
+    context: ExperimentalPluginRpcHandlerContext,
+  ) {
+    const userId = clientUser(context);
+    const { hostId } = input;
+    const key = livePrefix(userId) + hostId;
+    const machine = (await hostList()).find((entry) => entry.id === hostId);
+
+    if (input.enabled) {
+      if (!machine) throw new ChatImportError("Machine unavailable.");
+      exclusions(hostId);
+      await api.storage.kv.set(key, true);
+    } else {
+      if (machine) exclusions(hostId);
+      await api.storage.kv.delete(key);
+
+      if (observers.get(hostId)?.userId === userId) observers.delete(hostId);
+    }
+
+    api.realtime.publish(LIVE_CHANGED, null, { userIds: [userId] });
+
+    if (!input.enabled && machine?.connected) {
+      await host.call("stopLive", {}, { hostId });
+    }
+
+    return null;
+  }
+
+  async function live(
+    _: null,
+    context: ExperimentalPluginRpcHandlerContext,
+  ): Promise<LiveMachine[]> {
+    const userId = clientUser(context);
+    const prefix = livePrefix(userId);
+    const keys = await api.storage.kv.list(prefix);
+
+    if (!keys.length) return [];
+
+    const hosts = await hostList();
+
+    const machines = await Promise.all(
+      keys.map(async (key): Promise<LiveMachine | null> => {
+        const hostId = key.slice(prefix.length);
+        const machine = hosts.find((entry) => entry.id === hostId);
+        const name = machine?.name ?? hostId;
+
+        try {
+          if (!machine?.connected)
+            throw new ChatImportError("Machine offline.");
+          exclusions(hostId);
+
+          if (!(await enabled(userId, hostId))) return null;
+          const current = observers.get(hostId);
+
+          const observer =
+            current?.userId === userId
+              ? current
+              : { userId, paths: new Map<string, string>() };
+
+          observers.set(hostId, observer);
+          const snapshot = await previewHost(machine, hosts, 1, "liveScan");
+
+          if (observers.get(hostId) !== observer) return null;
+
+          const { targets } = selectionPlan(snapshot, () => false);
+          const seen = new Set<string>();
+          const paths = new Map<string, string>();
+
+          const chats = snapshot.chats.flatMap((chat) => {
+            const project = targets.get(chat.key);
+            const canonical = canonicalNativeId(chat.sourceProviderThreadId);
+
+            const id = sessionHash(
+              chat.providerId,
+              JSON.stringify([hostId, canonical]),
+            );
+
+            if (
+              !project ||
+              chat.client !== "cli" ||
+              chat.status !== "ready" ||
+              chat.lastMessageAt < snapshot.nowMs - LIVE_WINDOW_MS ||
+              seen.has(id)
+            )
+              return [];
+            paths.set(chat.key, chat.sourcePath);
+            seen.add(id);
+
+            const {
+              providerId,
+              sourceProviderThreadId,
+              sourcePath,
+              title,
+              sizeBytes,
+              lastMessageAt,
+            } = chat;
+
+            return [
+              {
+                id,
+                providerId,
+                sourceProviderThreadId,
+                sourcePath,
+                title,
+                sizeBytes,
+                lastMessageAt,
+                project,
+              },
+            ];
+          });
+
+          observer.paths = paths;
+
+          return { hostId, name, result: { status: "ready", chats } };
+        } catch (error) {
+          return {
+            hostId,
+            name,
+            result: { status: "unavailable", message: errorMessage(error) },
+          };
+        }
+      }),
+    );
+
+    return machines.filter((machine) => machine !== null);
+  }
+
+  async function readLive(
+    input: LiveSource,
+    context: ExperimentalPluginRpcHandlerContext,
+  ) {
+    const userId = clientUser(context);
+    const observer = observers.get(input.hostId);
+    const key = chatKey(input.providerId, input.sourceProviderThreadId);
+
+    const check = async () => {
+      if (
+        observer?.userId !== userId ||
+        !(await enabled(userId, input.hostId)) ||
+        observers.get(input.hostId) !== observer ||
+        observer.paths.get(key) !== input.sourcePath
+      )
+        throw new ChatImportError("This CLI chat is no longer available.");
+    };
+
+    await check();
+    await resolveHost(input.hostId);
+    const { read, plan } = await readSource(input, context.experimental_signal);
+    await check();
+    authorize(input.hostId, read.summary);
+
+    if (
+      plan.status !== "ready" ||
+      read.summary.client !== "cli" ||
+      read.summary.lastMessageAt < Date.now() - LIVE_WINDOW_MS
+    )
+      throw new ChatImportError("This CLI chat is no longer available.");
+    const turns = read.turns.slice(-50);
+
+    return {
+      turns,
+      omittedTurns: read.omittedTurns + read.turns.length - turns.length,
+      skippedLines: read.skippedLines,
+    };
+  }
+
   async function importChat(input: ImportChatInput): Promise<ImportChatOutput> {
     const progress: ImportProgress = {
       projectId: null,
@@ -349,39 +615,9 @@ export function createChatImporter(api: PluginApi): ChatImporter {
     try {
       const { host: selected } = await resolveHost(input.hostId);
 
-      const [read, claims, { projects, state }] = await Promise.all([
-        host.call(
-          "readChat",
-          {
-            exclusions: authorize(selected.id, input),
-            providerId: input.providerId,
-            sourcePath: input.sourcePath,
-            sourceProviderThreadId: input.sourceProviderThreadId,
-          },
-          { hostId: selected.id, timeoutMs: HOST_CALL_TIMEOUT_MS },
-        ),
-        loadClaims(selected.id, input.providerId),
-        projectsOnHost(selected.id),
-      ]);
-
-      if (
-        read.summary.sourcePath !== input.sourcePath ||
-        read.summary.providerId !== input.providerId ||
-        read.summary.sourceProviderThreadId !== input.sourceProviderThreadId
-      )
-        throw new ChatImportError("The chat changed. Scan again.");
-      authorize(selected.id, read.summary);
+      const { read, plan, projects } = await readSource(input);
       progress.omittedTurns = read.omittedTurns;
       progress.skippedLines = read.skippedLines;
-
-      const plan = planChatStatus(
-        read.summary,
-        claimIndex({
-          codex: input.providerId === "codex" ? claims : [],
-          "claude-code": input.providerId === "claude-code" ? claims : [],
-        }),
-        state.context,
-      );
 
       if (plan.status === "already-imported" || plan.status === "omnyo-chat") {
         return {
@@ -448,6 +684,8 @@ export function createChatImporter(api: PluginApi): ChatImporter {
         turns: read.turns,
       });
 
+      changed(selected.id);
+
       return {
         status: result.kind === "imported" ? "imported" : "already-imported",
         threadId: result.threadId,
@@ -467,12 +705,15 @@ export function createChatImporter(api: PluginApi): ChatImporter {
     }
   }
 
-  return { hosts, preview, importChat };
+  return { hosts, preview, importChat, live, readLive, setLive };
 }
 
 export default function chatImporterPlugin(api: PluginApi): void {
   const importer = createChatImporter(api);
   api.rpc.register(chatImportRpc, {
+    live: importer.live,
+    setLive: importer.setLive,
+    readLive: importer.readLive,
     hosts: () => importer.hosts(),
     preview: (input) => importer.preview(input),
     importChat: (input) => importer.importChat(input),

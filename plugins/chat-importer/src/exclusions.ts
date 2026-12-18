@@ -1,15 +1,9 @@
 import { createHash } from "node:crypto";
+import { canonicalNativeId } from "./service.js";
 
 export function sessionHash(provider: string, session: string) {
   return createHash("sha256")
-    .update(
-      JSON.stringify([
-        provider,
-        /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/iu.test(session)
-          ? session.toLowerCase()
-          : session,
-      ]),
-    )
+    .update(JSON.stringify([provider, canonicalNativeId(session)]))
     .digest("hex");
 }
 
