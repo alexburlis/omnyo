@@ -323,13 +323,13 @@ describe("PeekState (SM-115)", () => {
 describe("AnswerFlights (SM-116)", () => {
   it("tracks one answer from sending to sent and forgets it when the question reopens", () => {
     let state: AnswerFlights = new Map();
-    state = transitionAnswers(state, { type: "SEND", id: "q1" });
-    assert.deepEqual(state.get("q1"), { kind: "sending" });
-    assert.equal(transitionAnswers(state, { type: "SEND", id: "q1" }), state);
+    state = transitionAnswers(state, { type: "SEND", id: "q1", outcome: "answered" });
+    assert.deepEqual(state.get("q1"), { kind: "sending", outcome: "answered" });
+    assert.equal(transitionAnswers(state, { type: "SEND", id: "q1", outcome: "answered" }), state);
     assert.equal(transitionAnswers(state, { type: "REOPENED", ids: ["q1"] }), state);
 
     state = transitionAnswers(state, { type: "SENT", id: "q1" });
-    assert.deepEqual(state.get("q1"), { kind: "sent" });
+    assert.deepEqual(state.get("q1"), { kind: "sent", outcome: "answered" });
     assert.equal(transitionAnswers(state, { type: "REOPENED", ids: ["q2"] }), state);
 
     state = transitionAnswers(state, { type: "REOPENED", ids: ["q1"] });
@@ -341,11 +341,18 @@ describe("AnswerFlights (SM-116)", () => {
     assert.equal(transitionAnswers(state, { type: "SENT", id: "q1" }), state);
     assert.equal(transitionAnswers(state, { type: "FAILED", id: "q1", message: "No" }), state);
 
-    state = transitionAnswers(state, { type: "SEND", id: "q1" });
+    state = transitionAnswers(state, { type: "SEND", id: "q1", outcome: "answered" });
     state = transitionAnswers(state, { type: "FAILED", id: "q1", message: "Offline" });
     assert.deepEqual(state.get("q1"), { kind: "failed", message: "Offline" });
 
-    state = transitionAnswers(state, { type: "SEND", id: "q1" });
-    assert.deepEqual(state.get("q1"), { kind: "sending" });
+    state = transitionAnswers(state, { type: "SEND", id: "q1", outcome: "answered" });
+    assert.deepEqual(state.get("q1"), { kind: "sending", outcome: "answered" });
+  });
+
+  it("remembers that a sent question was skipped", () => {
+    let state: AnswerFlights = new Map();
+    state = transitionAnswers(state, { type: "SEND", id: "q1", outcome: "skipped" });
+    state = transitionAnswers(state, { type: "SENT", id: "q1" });
+    assert.deepEqual(state.get("q1"), { kind: "sent", outcome: "skipped" });
   });
 });

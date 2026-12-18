@@ -7,17 +7,8 @@ export const configSchema = z.object({
   environmentId: z.string().min(1),
   providerId: z.string().min(1),
   model: z.string().min(1),
-  reasoningLevel: z.enum([
-    "none",
-    "minimal",
-    "low",
-    "medium",
-    "high",
-    "xhigh",
-    "max",
-    "ultra",
-    "ultracode",
-  ]),
+  serviceTier: z.string().min(1).optional(),
+  reasoningLevel: z.string().min(1),
 });
 
 export type Config = z.infer<typeof configSchema>;

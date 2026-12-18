@@ -49,7 +49,13 @@ import {
   type PulseKey,
 } from "../lib/pulse.ts";
 import { openIntentFromClick, readPulseFilter, writePulseFilter } from "../lib/list-memory.ts";
-import { answerModel, resolveAnswer, type AnswerModel } from "../lib/questions.ts";
+import {
+  answerModel,
+  modelQuestions,
+  resolveAnswer,
+  skipCommands,
+  type AnswerModel,
+} from "../lib/questions.ts";
 import { useQuestions } from "../lib/use-questions.ts";
 import { transitionPeek, type AnswerFlights } from "../lib/ui-machines.ts";
 import { chatTapOptions } from "../lib/chat-tap.ts";
@@ -311,6 +317,7 @@ interface FeedContext {
   answerOf: (item: Item) => AnswerModel | null;
   answerFlights: AnswerFlights;
   answer: (item: Item, value: string | null, text: string) => void;
+  skip: (item: Item) => void;
   peekEnter: (item: Item, anchor: HTMLElement, pointerType: string) => void;
   peekLeave: () => void;
   peekShow: (item: Item, anchor: HTMLElement) => void;
@@ -376,7 +383,7 @@ export function openFromClick(
 }
 
 const ROW_CLICK_EXCLUDED =
-  "a, button, input, textarea, select, [role], [contenteditable], .ctf-card-body";
+  "a, button, input, textarea, select, form, [role]:not([role='status']), [contenteditable], .ctf-card-body:not(.ctf-answer)";
 
 const ROW_POINTER_EXCLUDED =
   "a, button, input, textarea, select, [role='button'], [contenteditable], .ctf-card-body";
@@ -1102,10 +1109,16 @@ function FeedCard({ item, context }: { item: Item; context: FeedContext }) {
   const wait = item.section === "waiting" ? waitingLook(entry, context.now) : null;
   const answer = inNeedSection && card.kind === "question" ? context.answerOf(item) : null;
 
-  const answerSent = card.questionIds.some((id) => context.answerFlights.get(id)?.kind === "sent");
+  const sentFlight = card.questionIds
+    .map((id) => context.answerFlights.get(id))
+    .find((flight) => flight?.kind === "sent");
 
   const answerFlight =
-    answer?.kind === "quick" ? (context.answerFlights.get(answer.question.id) ?? null) : null;
+    answer === null
+      ? null
+      : (modelQuestions(answer)
+          .map((question) => context.answerFlights.get(question.id))
+          .find((flight) => flight !== undefined) ?? null);
 
   return (
     <ThreadMenu
@@ -1198,8 +1211,8 @@ function FeedCard({ item, context }: { item: Item; context: FeedContext }) {
               }
             />
           </div>
-          {answerSent ? (
-            <AnswerSent />
+          {sentFlight?.kind === "sent" ? (
+            <AnswerSent outcome={sentFlight.outcome} />
           ) : answer !== null ? (
             <AnswerCard
               key={answer.kind === "quick" ? answer.question.id : "open"}
@@ -1207,6 +1220,7 @@ function FeedCard({ item, context }: { item: Item; context: FeedContext }) {
               flight={answerFlight}
               keys={focused && !context.touch}
               onAnswer={(value, text) => context.answer(item, value, text)}
+              onSkip={() => context.skip(item)}
               onOpen={() => context.open(item, false)}
             />
           ) : needSubtitle !== null ? (
@@ -2818,11 +2832,26 @@ export function InboxFeed({
 
     if (resolution === null) return false;
     setNotice(null);
-    void questions.answer(model.threadId, resolution).then((sent) => {
+    void questions.resolve({ threadId: model.threadId, answers: [resolution] }).then((sent) => {
       if (sent) inbox.refresh();
     });
 
     return true;
+  };
+
+  const skipItem = async (item: Item) => {
+    const model = answerOf(item);
+
+    if (
+      model === null ||
+      modelQuestions(model).some(({ id }) => questions.flights.get(id)?.kind === "sending")
+    )
+      return;
+
+    setNotice(null);
+    const sent = await Promise.all(skipCommands(model).map(questions.resolve));
+
+    if (sent.includes(true)) inbox.refresh();
   };
 
   const peekItem =
@@ -2893,6 +2922,7 @@ export function InboxFeed({
     answerOf,
     answerFlights: questions.flights,
     answer: (item, value, text) => void answerItem(item, value, text),
+    skip: (item) => void skipItem(item),
     peekEnter,
     peekLeave,
     peekShow,

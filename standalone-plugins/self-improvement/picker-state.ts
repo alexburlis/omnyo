@@ -1,3 +1,4 @@
+import type { ExperimentalImageComposerDraft as Draft } from "@omnyo/plugin-sdk/app";
 import type { SnapshotPayload } from "./contract";
 import { assertNever } from "./defaults-state";
 
@@ -7,13 +8,51 @@ export type Screenshot =
   | { kind: "failed" }
   | { kind: "excluded" };
 
+export type DraftImage = Draft["images"][number];
+
 export type Note = {
   id: number;
   element: Element;
   snapshot: SnapshotPayload;
   comment: string;
   screenshot: Screenshot;
+  pasted: DraftImage[];
+  mentions?: Draft["mentions"];
 };
+
+export function editorImages(note: Pick<Note, "id" | "pasted" | "screenshot">): DraftImage[] {
+  return note.screenshot.kind === "ready"
+    ? [
+        {
+          type: "localImage",
+          path: `capture:${note.id}`,
+          source: note.screenshot.url,
+          name: "Selected element",
+        },
+        ...note.pasted,
+      ]
+    : note.pasted;
+}
+
+function updateDraft(note: Note, update: (draft: Draft) => Draft): Note {
+  const images = editorImages(note);
+  const draft = update({ text: note.comment, mentions: note.mentions ?? [], images });
+  const next = { ...note, comment: draft.text, mentions: draft.mentions };
+
+  if (images === draft.images) return next;
+  const capture = draft.images.find((item) => item.path === `capture:${note.id}`);
+
+  return {
+    ...next,
+    pasted: draft.images.filter((image) => image !== capture),
+    screenshot:
+      capture && !(capture.source instanceof File)
+        ? { kind: "ready", url: capture.source }
+        : note.screenshot.kind === "ready"
+          ? { kind: "excluded" }
+          : note.screenshot,
+  };
+}
 
 export type PickerState =
   | { kind: "idle"; notes: Note[] }
@@ -27,8 +66,8 @@ type Event =
   | { type: "next" }
   | { type: "edit"; id: number }
   | { type: "remove"; id: number }
-  | { type: "comment"; id: number; text: string }
   | { type: "exclude"; id: number }
+  | { type: "draft"; id: number; update: (draft: Draft) => Draft }
   | { type: "capture"; id: number; result: Extract<Screenshot, { kind: "ready" | "failed" }> }
   | { type: "send" }
   | { type: "sent" }
@@ -42,15 +81,26 @@ export type ReviewAction =
 export function reviewAction(notes: Note[]): ReviewAction {
   if (!notes.length) return { kind: "empty" };
 
-  for (const [index, { id, comment, screenshot }] of notes.entries()) {
+  for (const [index, { id, comment, mentions, screenshot, pasted }] of notes.entries()) {
     const number = index + 1;
 
-    if (!comment.trim()) return { kind: "comment", id, number };
+    let description = comment;
+
+    for (const mention of (mentions ?? []).slice().reverse()) {
+      if (mention.resource.kind === "attachment") {
+        description = description.slice(0, mention.start) + description.slice(mention.end);
+      }
+    }
+
+    if (!description.trim()) return { kind: "comment", id, number };
 
     switch (screenshot.kind) {
       case "failed":
+        if (pasted.length > 0) break;
+
+        return { kind: "failed", id, number };
       case "capturing":
-        return { kind: screenshot.kind, id, number };
+        return { kind: "capturing", id, number };
       case "ready":
       case "excluded":
         break;
@@ -117,19 +167,17 @@ export function transition(state: PickerState, event: Event): PickerState {
         : { ...state, notes: remaining };
     }
 
-    case "comment":
-      return {
-        ...state,
-        notes: notes.map((note) =>
-          note.id === event.id ? { ...note, comment: event.text } : note,
-        ),
-      };
     case "exclude":
       return {
         ...state,
         notes: notes.map((note) =>
           note.id === event.id ? { ...note, screenshot: { kind: "excluded" } } : note,
         ),
+      };
+    case "draft":
+      return {
+        ...state,
+        notes: notes.map((note) => (note.id === event.id ? updateDraft(note, event.update) : note)),
       };
     case "send":
       return state.kind === "editing" && canSend(notes) ? { ...state, kind: "sending" } : state;
