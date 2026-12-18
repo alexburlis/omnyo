@@ -80,12 +80,7 @@ function shouldApplyUtilityClamp(
   );
 }
 
-function utilityLaunch(executable: string, args: readonly string[]): Launch {
-  return {
-    command: TASKPOLICY_PATH,
-    args: ["-c", "utility", executable, ...args],
-  };
-}
+const UTILITY_TASKPOLICY_ARGS = ["-c", "utility"] as const;
 
 export function resolveWorkloadQosLaunchForAbsolutePath(
   options: LaunchOptions,
@@ -101,7 +96,10 @@ export function resolveWorkloadQosLaunchForAbsolutePath(
     return { command, args: [...args] };
   }
 
-  return utilityLaunch(command, args);
+  return {
+    command: TASKPOLICY_PATH,
+    args: [...UTILITY_TASKPOLICY_ARGS, command, ...args],
+  };
 }
 
 export function resolveWorkloadQosLaunch(
@@ -124,7 +122,10 @@ export function resolveWorkloadQosLaunch(
     return { command, args: [...args] };
   }
 
-  return utilityLaunch(executable, args);
+  return {
+    command: TASKPOLICY_PATH,
+    args: [...UTILITY_TASKPOLICY_ARGS, executable, ...args],
+  };
 }
 
 export function resolveWorkloadQosForkOptions<TOptions extends ForkOptions>(
@@ -150,6 +151,6 @@ export function resolveWorkloadQosForkOptions<TOptions extends ForkOptions>(
   return {
     ...options,
     execPath: TASKPOLICY_PATH,
-    execArgv: ["-c", effectiveClamp, targetExecPath, ...baseExecArgv],
+    execArgv: [...UTILITY_TASKPOLICY_ARGS, targetExecPath, ...baseExecArgv],
   };
 }
