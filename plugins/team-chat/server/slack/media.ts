@@ -6,6 +6,7 @@ import { request, type RequestOptions } from "node:https";
 import { BlockList, isIP, type LookupFunction } from "node:net";
 import { dirname, extname, join } from "node:path";
 import type Database from "better-sqlite3";
+import { parseFragment, type DefaultTreeAdapterMap } from "parse5";
 import {
   INLINE_RASTER_MIMES,
   MAX_IMPORT_ATTACHMENT_BYTES,
@@ -1172,41 +1173,126 @@ export async function resolveCachedCustomEmojiFile(
   return null;
 }
 
+const canvasOmittedTags = new Set(["script", "style", "iframe", "noscript"]);
+
+const canvasMarkdownTags = new Map([
+  ["h1", ["\n# ", "\n"]],
+  ["h2", ["\n## ", "\n"]],
+  ["h3", ["\n### ", "\n"]],
+  ["h4", ["\n#### ", "\n"]],
+  ["blockquote", ["\n> ", "\n"]],
+  ["li", ["\n- ", ""]],
+  ["hr", ["\n---\n", ""]],
+  ["br", ["\n", ""]],
+  ["p", ["", "\n"]],
+  ["div", ["", "\n"]],
+  ["tr", ["", "\n"]],
+  ["section", ["", "\n"]],
+  ["article", ["", "\n"]],
+]);
+
+type CanvasNode = DefaultTreeAdapterMap["childNode"];
+
+function loadCanvasCode(children: CanvasNode[]): string {
+  const pending = [...children].reverse();
+  const text: string[] = [];
+
+  while (pending.length > 0) {
+    const node = pending.pop()!;
+
+    if ("value" in node) {
+      text.push(node.value);
+    } else if ("tagName" in node && !canvasOmittedTags.has(node.tagName)) {
+      for (let index = node.childNodes.length - 1; index >= 0; index--) {
+        pending.push(node.childNodes[index]!);
+      }
+    }
+  }
+
+  return text.join("");
+}
+
+function canvasCodeMarkdown(code: string, block: boolean): string {
+  const tick = "`";
+  let length = block ? 3 : 1;
+
+  for (const match of code.matchAll(/`+/gu)) {
+    length = Math.max(length, match[0].length + 1);
+  }
+
+  const fence = tick.repeat(length);
+
+  if (block) return "\n" + fence + "\n" + code + "\n" + fence + "\n";
+
+  const pad = code.startsWith(tick) || code.endsWith(tick) ? " " : "";
+
+  return fence + pad + code + pad + fence;
+}
+
 export function convertSlackCanvasHtmlToMarkdown(html: string): string {
-  const withoutDangerous = html
-    .replace(/<script[\s\S]*?<\/script>/giu, "")
-    .replace(/<style[\s\S]*?<\/style>/giu, "")
-    .replace(/<iframe[\s\S]*?<\/iframe>/giu, "")
-    .replace(/<noscript[\s\S]*?<\/noscript>/giu, "");
+  const root = parseFragment(html, { scriptingEnabled: false });
+  const pending: (CanvasNode | string)[] = [...root.childNodes].reverse();
+  const markdown: string[] = [];
 
-  let out = withoutDangerous
-    .replace(/<pre[^>]*>\s*<code[^>]*>([\s\S]*?)<\/code>\s*<\/pre>/giu, "\n```\n$1\n```\n")
-    .replace(/<code[^>]*>([\s\S]*?)<\/code>/giu, "`$1`")
-    .replace(
-      /<a\b[^>]*href=["'](https?:\/\/[^"']+)["'][^>]*>([\s\S]*?)<\/a>/giu,
-      "[$2]($1)",
-    )
-    .replace(/<h1[^>]*>([\s\S]*?)<\/h1>/giu, "\n# $1\n")
-    .replace(/<h2[^>]*>([\s\S]*?)<\/h2>/giu, "\n## $1\n")
-    .replace(/<h3[^>]*>([\s\S]*?)<\/h3>/giu, "\n### $1\n")
-    .replace(/<h4[^>]*>([\s\S]*?)<\/h4>/giu, "\n#### $1\n")
-    .replace(/<blockquote[^>]*>([\s\S]*?)<\/blockquote>/giu, "\n> $1\n")
-    .replace(/<li[^>]*>([\s\S]*?)<\/li>/giu, "\n- $1")
-    .replace(/<hr\s*\/?>/giu, "\n---\n")
-    .replace(/<br\s*\/?>/giu, "\n")
-    .replace(/<\/(p|div|tr|section|article)>/giu, "\n")
-    .replace(/<[^>]+>/gu, "");
+  while (pending.length > 0) {
+    const item = pending.pop()!;
 
-  out = out
-    .replace(/&nbsp;/giu, " ")
-    .replace(/&quot;/giu, '"')
-    .replace(/&#39;/giu, "'")
-    .replace(/&lt;/giu, "<")
-    .replace(/&gt;/giu, ">")
-    .replace(/&amp;/giu, "&");
+    if (typeof item === "string") {
+      markdown.push(item);
+      continue;
+    }
 
-  return out
-    .replace(/\r\n/gu, "\n")
+    if ("value" in item) {
+      markdown.push(item.value.replace(/[&<>]/gu, (character) => {
+        if (character === "&") return "&amp;";
+
+        return character === "<" ? "&lt;" : "&gt;";
+      }));
+      continue;
+    }
+
+    if (!("tagName" in item) || canvasOmittedTags.has(item.tagName)) continue;
+
+    const { tagName, childNodes } = item;
+
+    if (tagName === "pre" || tagName === "code") {
+      markdown.push(canvasCodeMarkdown(loadCanvasCode(childNodes), tagName === "pre"));
+      continue;
+    }
+
+    const href = tagName === "a"
+      ? item.attrs.find(({ name }) => name === "href")?.value
+      : undefined;
+
+    if (href && /^https?:\/\//iu.test(href)) {
+      markdown.push("[");
+
+      const destination = href.replace(/[()<>\s\\]/gu, (character) => {
+        if (character === "(") return "%28";
+
+        if (character === ")") return "%29";
+
+        return encodeURIComponent(character);
+      });
+
+      pending.push("](" + destination + ")");
+    } else {
+      const wrappers = canvasMarkdownTags.get(tagName);
+
+      if (wrappers !== undefined) {
+        const [prefix, suffix] = wrappers;
+        markdown.push(prefix!);
+        pending.push(suffix!);
+      }
+    }
+
+    for (let index = childNodes.length - 1; index >= 0; index--) {
+      pending.push(childNodes[index]!);
+    }
+  }
+
+  return markdown.join("")
+    .replace(/\u00a0/gu, " ")
     .replace(/[ \t]+\n/gu, "\n")
     .replace(/\n{3,}/gu, "\n\n")
     .trim();

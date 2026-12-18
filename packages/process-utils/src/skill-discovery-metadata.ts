@@ -33,11 +33,13 @@ const GITHUB_REPO_PATTERN =
 
 const LICENSE_FILE_NAMES = ["LICENSE.md", "LICENSE", "LICENSE.txt"] as const;
 
-const COPYRIGHT_SYMBOL_PATTERN =
-  /^[ \t]*Copyright[ \t]+(?:\([cC]\)|©)[ \t]*(?:\d{4}(?:[ \t]*[-–,][ \t]*\d{4})*[ \t]+)?([^\r\n]+)$/gmu;
+const COPYRIGHT_PREFIX = /^[ \t]*Copyright[ \t]+/iu;
 
-const COPYRIGHT_YEAR_PATTERN =
-  /^[ \t]*Copyright[ \t]+\d{4}(?:[ \t]*[-–,][ \t]*\d{4})*[ \t]+([^\r\n]+)$/gmu;
+const COPYRIGHT_SYMBOL = /^(?:\([cC]\)|©)[ \t]*/u;
+
+const COPYRIGHT_YEARS = /^\d{4}(?:[ \t]*[-–,][ \t]*\d{4})*/u;
+
+const RESERVED_RIGHTS_SUFFIX = "all rights reserved";
 
 const PLACEHOLDER_HOLDER_PATTERN = /\[yyyy\]|\[name|<year|<name|<owner/iu;
 
@@ -194,19 +196,58 @@ export function extractFrontmatterAuthors(
   return authors;
 }
 
-function cleanCopyrightHolder(rawHolder: string): string | null {
-  let holder = rawHolder.trim();
-  let previous = "";
+function copyrightContactStart(holder: string, end: number): number {
+  const close = holder[end - 1];
 
-  while (holder !== previous) {
-    previous = holder;
-    holder = holder
-      .replace(/[ \t]+all rights reserved\.?$/iu, "")
-      .replace(/[ \t]*<[^>\s]+@[^>\s]+>$/u, "")
-      .replace(/[ \t]*\(https?:\/\/[^)\s]+\)$/iu, "")
-      .replace(/[.,;:\s]+$/u, "")
-      .trim();
+  if (close !== ">" && close !== ")") return end;
+
+  const open = close === ">" ? "<" : "(";
+  let start = end - 2;
+
+  while (
+    start >= 0 &&
+    !/[\s]/u.test(holder[start]!) &&
+    holder[start] !== close &&
+    holder[start] !== open
+  ) {
+    start -= 1;
   }
+
+  if (start < 0 || holder[start] !== open) return end;
+
+  const contact = holder.slice(start + 1, end - 1);
+
+  if (close === ")") return /^https?:\/\/\S/iu.test(contact) ? start : end;
+
+  const at = contact.indexOf("@");
+
+  return at > 0 && at < contact.length - 1 ? start : end;
+}
+
+function cleanCopyrightHolder(rawHolder: string): string | null {
+  let end = rawHolder.length;
+
+  while (end > 0) {
+    while (end > 0 && /[.,;:\s]/u.test(rawHolder[end - 1]!)) end -= 1;
+
+    const rightsStart = end - RESERVED_RIGHTS_SUFFIX.length;
+
+    if (
+      rightsStart > 0 &&
+      /[ \t]/u.test(rawHolder[rightsStart - 1]!) &&
+      rawHolder.slice(rightsStart, end).toLowerCase() === RESERVED_RIGHTS_SUFFIX
+    ) {
+      end = rightsStart;
+      continue;
+    }
+
+    const contactStart = copyrightContactStart(rawHolder, end);
+
+    if (contactStart === end) break;
+    end = contactStart;
+  }
+
+  const holder = rawHolder.slice(0, end).trim();
 
   if (
     holder.length === 0 ||
@@ -221,30 +262,46 @@ function cleanCopyrightHolder(rawHolder: string): string | null {
   return holder;
 }
 
+function copyrightHolderOnLine(
+  line: string,
+  withSymbol: boolean,
+): string | null {
+  const prefix = COPYRIGHT_PREFIX.exec(line)?.[0];
+
+  if (prefix === undefined) return null;
+
+  const content = line.slice(prefix.length);
+  const symbol = COPYRIGHT_SYMBOL.exec(content)?.[0];
+
+  if ((symbol !== undefined) !== withSymbol) return null;
+
+  const holder = content.slice(symbol?.length ?? 0);
+  const years = COPYRIGHT_YEARS.exec(holder)?.[0];
+
+  if (years !== undefined && /[ \t]/u.test(holder[years.length] ?? "")) {
+    const afterYears = holder.slice(years.length).trimStart();
+
+    if (afterYears !== "") return cleanCopyrightHolder(afterYears);
+  }
+
+  return withSymbol ? cleanCopyrightHolder(holder) : null;
+}
+
 export function extractCopyrightHolders(licenseText: string): string[] {
   const holders: string[] = [];
   const seenLower = new Set<string>();
+  const lines = licenseText.split(/[\r\n\u2028\u2029]/u);
 
-  for (const pattern of [COPYRIGHT_SYMBOL_PATTERN, COPYRIGHT_YEAR_PATTERN]) {
-    pattern.lastIndex = 0;
-
-    for (const match of licenseText.matchAll(pattern)) {
-      const rawHolder = match[1];
-
-      if (rawHolder === undefined) {
-        continue;
-      }
-
+  for (const withSymbol of [true, false]) {
+    for (const line of lines) {
       appendUniqueAuthor(
         holders,
         seenLower,
-        cleanCopyrightHolder(rawHolder),
+        copyrightHolderOnLine(line, withSymbol),
         MAX_LICENSE_HOLDERS,
       );
 
-      if (holders.length >= MAX_LICENSE_HOLDERS) {
-        return holders;
-      }
+      if (holders.length >= MAX_LICENSE_HOLDERS) return holders;
     }
   }
 

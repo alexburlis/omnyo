@@ -15,6 +15,14 @@ import {
   type RuntimeState,
 } from "./contracts.js";
 
+function visualScriptInput(script: string): unknown {
+  const encoded = /decodeURIComponent\("([^"]*)"\)/.exec(script)?.[1];
+
+  if (encoded === undefined) throw new Error("Missing browser visual input");
+
+  return JSON.parse(decodeURIComponent(encoded));
+}
+
 type HostOutput =
   | RuntimeState
   | RunOutput
@@ -1330,9 +1338,8 @@ describe("server visual controls", () => {
     )?.[0];
 
     expect(run?.hostId).toBe("local-host");
-    expect(z.object({ script: z.string() }).parse(run?.input).script).toContain(
-      JSON.stringify(targetId),
-    );
+    const script = z.object({ script: z.string() }).parse(run?.input).script;
+    expect(visualScriptInput(script)).toMatchObject({ targetId });
 
     const cli = await h.cli(
       ["observe", session.id, "--target", targetId, "--json"],
@@ -1433,9 +1440,8 @@ describe("server visual controls", () => {
         .at(-1)?.[0];
 
       const script = z.object({ script: z.string() }).parse(last?.input).script;
-      expect(script).toContain(
-        `await p.setViewport(${JSON.stringify(previous)})`,
-      );
+      expect(visualScriptInput(script)).toMatchObject({ value: previous });
+      expect(script).toContain("await p.setViewport(input.value)");
       await expect(
         h.rpc("viewport", {
           ...input,

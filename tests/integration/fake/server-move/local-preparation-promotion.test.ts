@@ -77,7 +77,8 @@ describe("actual imported promotion and restart", () => {
         const pluginRoot = await writeInertPlugin(
           harness.config.dataDir,
           "inert-promoted-owner",
-          `import {appendFileSync} from 'node:fs'; export default function plugin(api){api.background.service('owned',{start(signal){appendFileSync(${JSON.stringify(trace)},'service\\n');return new Promise(resolve=>signal.addEventListener('abort',resolve,{once:true}));}});}`,
+          `import fixture from './fixture.json'; import {appendFileSync} from 'node:fs'; export default function plugin(api){api.background.service('owned',{start(signal){appendFileSync(fixture.trace,'service\\n');return new Promise(resolve=>signal.addEventListener('abort',resolve,{once:true}));}});}`,
+          { trace },
         );
 
         await harness.pluginService.installPath(pluginRoot);

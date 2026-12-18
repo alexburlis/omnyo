@@ -68,7 +68,9 @@ function postUsage(
       body: JSON.stringify(body),
       credentials: "same-origin",
       mode: "same-origin",
-      referrerPolicy: "no-referrer",
+
+      referrer: "",
+      referrerPolicy: "origin",
       redirect: "error",
       keepalive,
       signal: AbortSignal.any([controller.signal, AbortSignal.timeout(5000)]),
