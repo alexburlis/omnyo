@@ -2,7 +2,9 @@
 
 Hand-rolled spinners (an `Icon` with `animate-spin`, a spun refresh glyph, a CSS keyframe loop) move onto one shared spinner with a size scale and a name for screen readers. Target: **Build first**, a new [`Spinner`](#build-first) in `packages/shared-ui`.
 
-Each site picks its own size (12, 14, 16 or 20 px), its own glyph (`Spinner`, `Loading`, a spun `RotateCcw`), its own speed (Tailwind's 1 s, or 0.85 s to 1.2 s in plugin CSS) and its own Reduce Motion rule. Almost none tells a screen reader that something is working. [`DESIGN.md`, Motion](../../../DESIGN.md#motion) says spinners keep spinning under Reduce Motion and are linear; 8 sites stop them.
+The shared [icon renderer](../../../packages/shared-ui/src/components/ui/icon.tsx) now draws [Swell Offset](../../../packages/shared-ui/src/components/ui/spinner.css) for `Spinner` and `Loading` with `animate-spin` or its legacy `motion-safe:` variant. Static glyphs still label groups. The component API below is a proposed migration.
+
+Round spinners turn at 90% speed. Chat Topics can briefly accelerate a running row’s spinner to 105% or 120% when work advances. [Reduce Motion](../../../DESIGN.md#motion) keeps rotation steady and the arc lengths fixed. Branch Tree, Canvas and Project Actions share the same animation. The eight busy indicators previously listed by hand now have motion.
 
 This family owns a spinner that means "working on it". Two neighbours own the rest:
 
@@ -10,7 +12,7 @@ This family owns a spinner that means "working on it". Two neighbours own the re
 - A spinner inside the composer's **attachment chips** goes away with the chip: [Attachments](attachments.md).
 - Loading **text** with no spinner, and when to show it at all, is [Empty and loading states](empty-loading-states.md). A spinner line belongs here: its glyph is counted below, and that page skips the words beside it (`Loading image…`, `Loading PDF…`, `Loading prompts…`).
 
-## Spot it
+## Original patterns before migration
 
 | Variant | What it looks like | Example |
 | --- | --- | --- |
@@ -167,13 +169,13 @@ Replace the glyph and its class with `Spinner`, then delete the class, its `@key
 
 ### Still spinner
 
-Each one becomes a `Spinner` (it starts spinning) or, where the glyph means a state, a status mark. See "Listed by hand" in the inventory.
+Each one becomes a `Spinner` (it starts spinning) or, where the glyph means a state, a status mark. Keep passive group labels still.
 
 ### When the spinner is not enough
 
 A shape you know (rows, a card) is a [Skeleton](../components/skeleton.md), not a spinner. A task you can count is [Progress](../components/progress.md). If a site needs a size or colour `Spinner` lacks, add it to `spinner.tsx` and its catalog page first, in its own commit.
 
-## Leave alone
+## Status and decorative motion
 
 | Site | Why |
 | --- | --- |
@@ -185,7 +187,7 @@ A shape you know (rows, a card) is a [Skeleton](../components/skeleton.md), not 
 | Chat Topics `ct-status-spin` (`chat-topics/app.css:816`, `:1372`), `ct-spin` (`:2438`, the running run item in `project-items.tsx:284`) and State Machines `stm-brief-spin` (`state-machines/src/styles/overview.css:300`) | Running marks in list rows. Status marks. Excluded with `unless`. |
 | Chat Groups working glyph (`chat-groups/app.tsx:284`, `:368`), Chat Topics running roll (`chat-topics/app.tsx:275`) | A still `Spinner` glyph that labels a group of running chats. Status marks. |
 | [`apps/app/src/components/promptbox/AttachmentPreview.tsx`](../../../apps/app/src/components/promptbox/AttachmentPreview.tsx) lines 77, 168, 387 | The composer's own attachment chips. [Attachments](attachments.md) replaces them with `AttachmentChip`, which draws its own progress. |
-| `omnyo-working-spin` ([`app.css:1110`, `:1220`](../../../apps/app/src/app.css)) | The working orb's ring spin, a named loop in `DESIGN.md`. |
+| `omnyo-working-spin` ([`app.css:1110`, `:1220`](../../../apps/app/src/app.css)) | Replaced by Swell Offset in the composer and thread status glyph. |
 | `omnyo-intro-spin` ([`onboarding-intro.css:298`](../../../apps/app/src/components/onboarding/onboarding-intro.css)) | The first-run logo intro keeps its own timeline. |
 | [`app.css:2186`](../../../apps/app/src/app.css) | Pauses `.animate-spin` in the closed phone drawer. It must keep working for `Spinner`, which keeps the `animate-spin` class. |
 
@@ -194,7 +196,7 @@ A shape you know (rows, a card) is a [Skeleton](../components/skeleton.md), not 
 - Run the tests near what you changed through the build queue, for example `node scripts/build-queue.mjs --label spinners -- pnpm --filter @omnyo/app exec vitest run src/components/sidebar/SidebarUpdatesBadge.test.tsx`. Tests that read the spinner today: [`SidebarUpdatesBadge.test.tsx`](../../../apps/app/src/components/sidebar/SidebarUpdatesBadge.test.tsx), [`QueuedMessagesList.test.tsx`](../../../apps/app/src/components/promptbox/banner/QueuedMessagesList.test.tsx), [`UpdatesSettingsSection.test.tsx`](../../../apps/app/src/components/settings/UpdatesSettingsSection.test.tsx), [`app-toast.test.tsx`](../../../apps/app/src/components/ui/app-toast.test.tsx), [`PromptBoxInternal.test.tsx`](../../../apps/app/src/components/promptbox/PromptBoxInternal.test.tsx), [`PromptBoxActionsMenu.test.tsx`](../../../apps/app/src/components/promptbox/PromptBoxActionsMenu.test.tsx), [`plugins/storage-retention/app.test.tsx`](../../../plugins/storage-retention/app.test.tsx), [`plugins/connect/app.test.tsx`](../../../plugins/connect/app.test.tsx), [`plugins/omnyo-account/app.test.tsx`](../../../plugins/omnyo-account/app.test.tsx).
 - Tests that query `[data-icon="Loading"]` must move to `[data-slot="spinner"]`, because `Spinner` always draws the `Spinner` glyph. `.animate-spin` and `[data-icon="Spinner"].animate-spin` keep working.
 - Catalog: Components → Spinner once it exists; until then Components → Loading (`components--skeleton--overview`) shows the spinner line and Components → Button shows the busy state.
-- Light and dark: the spinner takes the text colour around it; check it on `bg-surface-raised` and inside a filled `Button`.
+- Light and dark: the spinner uses separate silver and warm tones for each theme; check it on `bg-surface-raised` and inside a filled `Button`.
 - Reduce Motion (System Settings → Accessibility → Display → Reduce motion): every spinner keeps turning.
 - Coarse pointer: icon buttons grow to 36 px and the spinner inside stays 14 or 16 px; spinner lines keep their text size rule.
 - Forced colours: the glyph follows `currentColor`, so it stays visible; a spinner that sat on a coloured fill must not depend on that fill.
@@ -202,7 +204,7 @@ A shape you know (rows, a card) is a [Skeleton](../components/skeleton.md), not 
 
 ## Build first
 
-No shared owner exists. Add it, its catalog page and its component page in one commit; migrate afterwards.
+The CSS is shared. The dedicated component and line APIs below are proposed for a later migration.
 
 ### Module
 
@@ -304,16 +306,7 @@ Renders `<p role="status" data-slot="spinner-line" class="flex min-w-0 items-cen
       "note": "Plugin CSS spin loops. Delete the class, its `@keyframes` and its reduced-motion rule with the glyphs that use it."
     }
   ],
-  "sites": [
-    { "file": "plugins/team-chat/app/SlackImportView.tsx", "symbol": "Icon name=\"Spinner\" (1531)", "note": "Still spinner in the running import card. `Spinner size=\"md\"`." },
-    { "file": "standalone-plugins/tidy/ArchiveApproval.tsx", "symbol": "Status icon=\"Spinner\" (232)", "note": "Still spinner line \"Checking chats…\". `SpinnerLine size=\"md\" delayed`." },
-    { "file": "standalone-plugins/tidy/ArchiveApproval.tsx", "symbol": "Archive button (341)", "note": "Still spinner in a busy button. `Spinner`, plus `aria-busy`." },
-    { "file": "standalone-plugins/leftover-processes/components/panel.tsx", "symbol": "Icon name=\"Loading\" (614)", "note": "Still spinner line \"Checking what is still running…\". `SpinnerLine size=\"md\" delayed`." },
-    { "file": "standalone-plugins/workspace-github/components/workbench.tsx", "symbol": "agent Button (1046)", "note": "Still spinner in a busy icon button. `{busy ? <Spinner /> : <Icon name=\"Sparkles\" … />}`." },
-    { "file": "apps/app/src/components/ui/managed-preview-link.tsx", "symbol": "Restart button (471)", "note": "Still spinner while starting. `{starting ? <Spinner /> : <Icon name=\"RotateCcw\" … />}`." },
-    { "file": "standalone-plugins/chat-groups/app.tsx", "symbol": "archive button (544)", "note": "Still spinner while archiving. `Spinner`." },
-    { "file": "standalone-plugins/chat-topics/components/feed.tsx", "symbol": "WaitChip (1636)", "note": "Still spinner: `waitingChip` (`lib/inbox.ts:663`) returns `icon: \"Spinner\"` while a wait condition is being checked, drawn at 11 px by `.ctf-wait-chip-icon`. `Spinner size=\"xs\"` for the checking chip, the `Icon` for the retry chip." }
-  ]
+  "sites": []
 }
 ```
 
@@ -321,9 +314,9 @@ Renders `<p role="status" data-slot="spinner-line" class="flex min-w-0 items-cen
 
 _Generated by `node scripts/design-system-inventory.mjs` from the block above. Do not edit by hand; rerun it after a change._
 
-**136 matching lines in 85 files** (app 67 · plugins 50 · standalone plugins 11 · shared-ui 8), plus 8 listed by hand.
+**148 matching lines in 90 files** (app 68 · plugins 51 · standalone plugins 20 · shared-ui 9).
 
-### `animate-spin` — 125 lines in 74 files
+### `animate-spin` — 139 lines in 81 files
 
 `animate-spin` in app and plugin code. Running arcs (`StatusDot`, border rings) and files that only spin a status mark or an attachment chip are left to [Status marks](status-marks.md) and [Attachments](attachments.md).
 
@@ -350,7 +343,7 @@ _Generated by `node scripts/design-system-inventory.mjs` from the block above. D
 | [apps/app/src/components/promptbox/banner/CollapsibleActiveStackCard.tsx](../../../apps/app/src/components/promptbox/banner/CollapsibleActiveStackCard.tsx) | 128 |
 | [apps/app/src/components/promptbox/banner/ProviderCliBanner.tsx](../../../apps/app/src/components/promptbox/banner/ProviderCliBanner.tsx) | 82 |
 | [apps/app/src/components/promptbox/banner/QueuedMessagesList.tsx](../../../apps/app/src/components/promptbox/banner/QueuedMessagesList.tsx) | 808, 897 |
-| [apps/app/src/components/promptbox/banner/WaitingToSendCard.tsx](../../../apps/app/src/components/promptbox/banner/WaitingToSendCard.tsx) | 133 |
+| [apps/app/src/components/promptbox/banner/WaitingToSendCard.tsx](../../../apps/app/src/components/promptbox/banner/WaitingToSendCard.tsx) | 141 |
 | [apps/app/src/components/promptbox/mentions/MentionMenu.tsx](../../../apps/app/src/components/promptbox/mentions/MentionMenu.tsx) | 482, 873, 901 |
 | [apps/app/src/components/promptbox/PromptBoxInternal.tsx](../../../apps/app/src/components/promptbox/PromptBoxInternal.tsx) | 582 |
 | [apps/app/src/components/promptbox/VoiceInputTextarea.tsx](../../../apps/app/src/components/promptbox/VoiceInputTextarea.tsx) | 135 |
@@ -360,18 +353,19 @@ _Generated by `node scripts/design-system-inventory.mjs` from the block above. D
 | [apps/app/src/components/settings/GitHubAppSettingsSection.tsx](../../../apps/app/src/components/settings/GitHubAppSettingsSection.tsx) | 383 |
 | [apps/app/src/components/settings/MachineAccessSettings.tsx](../../../apps/app/src/components/settings/MachineAccessSettings.tsx) | 199, 341, 856 |
 | [apps/app/src/components/settings/MacosPermissionsSection.tsx](../../../apps/app/src/components/settings/MacosPermissionsSection.tsx) | 241, 329 |
-| [apps/app/src/components/settings/MacosSpotlightSection.tsx](../../../apps/app/src/components/settings/MacosSpotlightSection.tsx) | 328, 350, 515 |
+| [apps/app/src/components/settings/MacosSpotlightSection.tsx](../../../apps/app/src/components/settings/MacosSpotlightSection.tsx) | 262, 284, 449 |
 | [apps/app/src/components/settings/UpdatesSettingsSection.tsx](../../../apps/app/src/components/settings/UpdatesSettingsSection.tsx) | 179, 389, 417, 1856, 1916 |
 | [apps/app/src/components/settings/VoiceInputSettingsSection.tsx](../../../apps/app/src/components/settings/VoiceInputSettingsSection.tsx) | 150 |
-| [apps/app/src/components/sidebar/AccountCard.tsx](../../../apps/app/src/components/sidebar/AccountCard.tsx) | 242 |
+| [apps/app/src/components/sidebar/AccountCard.tsx](../../../apps/app/src/components/sidebar/AccountCard.tsx) | 244 |
 | [apps/app/src/components/sidebar/SidebarUpdatesBadge.tsx](../../../apps/app/src/components/sidebar/SidebarUpdatesBadge.tsx) | 267 |
 | [apps/app/src/components/thread/decision-view/DecisionView.tsx](../../../apps/app/src/components/thread/decision-view/DecisionView.tsx) | 968, 1232 |
 | [apps/app/src/components/thread/decision-view/ThreadWaitingStatus.tsx](../../../apps/app/src/components/thread/decision-view/ThreadWaitingStatus.tsx) | 28 |
 | [apps/app/src/components/thread/pending-interactions/ThreadPendingInteractionBanner.tsx](../../../apps/app/src/components/thread/pending-interactions/ThreadPendingInteractionBanner.tsx) | 600 |
 | [apps/app/src/components/thread/terminal/TerminalFrame.tsx](../../../apps/app/src/components/thread/terminal/TerminalFrame.tsx) | 179 |
 | [apps/app/src/components/thread/ThreadUnarchiveButton.tsx](../../../apps/app/src/components/thread/ThreadUnarchiveButton.tsx) | 34 |
-| [apps/app/src/components/tools/PluginCapabilities.tsx](../../../apps/app/src/components/tools/PluginCapabilities.tsx) | 645 |
+| [apps/app/src/components/tools/PluginCapabilities.tsx](../../../apps/app/src/components/tools/PluginCapabilities.tsx) | 643 |
 | [apps/app/src/components/ui/app-toast.tsx](../../../apps/app/src/components/ui/app-toast.tsx) | 290 |
+| [apps/app/src/components/ui/managed-preview-link.tsx](../../../apps/app/src/components/ui/managed-preview-link.tsx) | 472 |
 | [apps/app/src/components/ui/page-updating-indicator.tsx](../../../apps/app/src/components/ui/page-updating-indicator.tsx) | 65 |
 | [apps/app/src/components/ui/question-form.tsx](../../../apps/app/src/components/ui/question-form.tsx) | 121 |
 | [apps/app/src/views/NeedsYouPage.tsx](../../../apps/app/src/views/NeedsYouPage.tsx) | 157 |
@@ -397,14 +391,20 @@ _Generated by `node scripts/design-system-inventory.mjs` from the block above. D
 | [plugins/tasks/shell/topbar.tsx](../../../plugins/tasks/shell/topbar.tsx) | 163 |
 | [plugins/tasks/views/detail/rail.tsx](../../../plugins/tasks/views/detail/rail.tsx) | 410 |
 | [plugins/tasks/views/detail/threads.tsx](../../../plugins/tasks/views/detail/threads.tsx) | 360 |
-| [plugins/team-chat/app/SlackImportView.tsx](../../../plugins/team-chat/app/SlackImportView.tsx) | 1078 |
+| [plugins/team-chat/app/SlackImportView.tsx](../../../plugins/team-chat/app/SlackImportView.tsx) | 1078, 1531 |
+| [standalone-plugins/branch-tree/app.tsx](../../../standalone-plugins/branch-tree/app.tsx) | 123, 390, 405 |
 | [standalone-plugins/canvas/components/item-share.tsx](../../../standalone-plugins/canvas/components/item-share.tsx) | 425, 964 |
-| [standalone-plugins/chat-topics/components/project-items.tsx](../../../standalone-plugins/chat-topics/components/project-items.tsx) | 411 |
+| [standalone-plugins/canvas/components/project-adopt.tsx](../../../standalone-plugins/canvas/components/project-adopt.tsx) | 65 |
+| [standalone-plugins/canvas/components/project.tsx](../../../standalone-plugins/canvas/components/project.tsx) | 2418, 2424, 2430 |
+| [standalone-plugins/chat-groups/app.tsx](../../../standalone-plugins/chat-groups/app.tsx) | 546, 560 |
 | [standalone-plugins/glance/components/dev-servers.tsx](../../../standalone-plugins/glance/components/dev-servers.tsx) | 217, 293, 414 |
+| [standalone-plugins/leftover-processes/components/panel.tsx](../../../standalone-plugins/leftover-processes/components/panel.tsx) | 614 |
 | [standalone-plugins/tidy/app.tsx](../../../standalone-plugins/tidy/app.tsx) | 270 |
+| [standalone-plugins/tidy/ArchiveApproval.tsx](../../../standalone-plugins/tidy/ArchiveApproval.tsx) | 92, 345 |
 | [standalone-plugins/workspace-github/app.tsx](../../../standalone-plugins/workspace-github/app.tsx) | 247 |
+| [standalone-plugins/workspace-github/components/workbench.tsx](../../../standalone-plugins/workspace-github/components/workbench.tsx) | 1084 |
 
-### `shared-ui-spinners` — 8 lines in 8 files
+### `shared-ui-spinners` — 9 lines in 9 files
 
 Shared components that draw their own spinner. They move onto `Spinner` right after it lands.
 
@@ -412,6 +412,7 @@ Shared components that draw their own spinner. They move onto `Spinner` right af
 | --- | --- |
 | [packages/shared-ui/src/components/ui/confirm-delete-dialog.tsx](../../../packages/shared-ui/src/components/ui/confirm-delete-dialog.tsx) | 78 |
 | [packages/shared-ui/src/components/ui/file-drop-zone.tsx](../../../packages/shared-ui/src/components/ui/file-drop-zone.tsx) | 213 |
+| [packages/shared-ui/src/components/ui/icon.tsx](../../../packages/shared-ui/src/components/ui/icon.tsx) | 438 |
 | [packages/shared-ui/src/components/ui/image-lightbox.tsx](../../../packages/shared-ui/src/components/ui/image-lightbox.tsx) | 258 |
 | [packages/shared-ui/src/components/ui/mcp-elicitation-form.tsx](../../../packages/shared-ui/src/components/ui/mcp-elicitation-form.tsx) | 135 |
 | [packages/shared-ui/src/components/ui/question-form.tsx](../../../packages/shared-ui/src/components/ui/question-form.tsx) | 1062 |
@@ -419,27 +420,10 @@ Shared components that draw their own spinner. They move onto `Spinner` right af
 | [packages/shared-ui/src/components/ui/resource/row.tsx](../../../packages/shared-ui/src/components/ui/resource/row.tsx) | 235 |
 | [packages/shared-ui/src/components/ui/search-field.tsx](../../../packages/shared-ui/src/components/ui/search-field.tsx) | 99 |
 
-### `css-spin-loop` — 3 lines in 3 files
+### `css-spin-loop` — 0 lines in 0 files
 
 Plugin CSS spin loops. Delete the class, its `@keyframes` and its reduced-motion rule with the glyphs that use it.
 
-| File | Lines |
-| --- | --- |
-| [standalone-plugins/branch-tree/app.css](../../../standalone-plugins/branch-tree/app.css) | 198 |
-| [standalone-plugins/canvas/project.css](../../../standalone-plugins/canvas/project.css) | 118 |
-| [standalone-plugins/project-actions/app.css](../../../standalone-plugins/project-actions/app.css) | 332 |
-
-### Listed by hand
-
-| File | Where | Change |
-| --- | --- | --- |
-| [plugins/team-chat/app/SlackImportView.tsx](../../../plugins/team-chat/app/SlackImportView.tsx) | `Icon name="Spinner" (1531)` | Still spinner in the running import card. `Spinner size="md"`. |
-| [standalone-plugins/tidy/ArchiveApproval.tsx](../../../standalone-plugins/tidy/ArchiveApproval.tsx) | `Status icon="Spinner" (232)` | Still spinner line "Checking chats…". `SpinnerLine size="md" delayed`. |
-| [standalone-plugins/tidy/ArchiveApproval.tsx](../../../standalone-plugins/tidy/ArchiveApproval.tsx) | `Archive button (341)` | Still spinner in a busy button. `Spinner`, plus `aria-busy`. |
-| [standalone-plugins/leftover-processes/components/panel.tsx](../../../standalone-plugins/leftover-processes/components/panel.tsx) | `Icon name="Loading" (614)` | Still spinner line "Checking what is still running…". `SpinnerLine size="md" delayed`. |
-| [standalone-plugins/workspace-github/components/workbench.tsx](../../../standalone-plugins/workspace-github/components/workbench.tsx) | `agent Button (1046)` | Still spinner in a busy icon button. `{busy ? <Spinner /> : <Icon name="Sparkles" … />}`. |
-| [apps/app/src/components/ui/managed-preview-link.tsx](../../../apps/app/src/components/ui/managed-preview-link.tsx) | `Restart button (471)` | Still spinner while starting. `{starting ? <Spinner /> : <Icon name="RotateCcw" … />}`. |
-| [standalone-plugins/chat-groups/app.tsx](../../../standalone-plugins/chat-groups/app.tsx) | `archive button (544)` | Still spinner while archiving. `Spinner`. |
-| [standalone-plugins/chat-topics/components/feed.tsx](../../../standalone-plugins/chat-topics/components/feed.tsx) | `WaitChip (1636)` | Still spinner: `waitingChip` (`lib/inbox.ts:663`) returns `icon: "Spinner"` while a wait condition is being checked, drawn at 11 px by `.ctf-wait-chip-icon`. `Spinner size="xs"` for the checking chip, the `Icon` for the retry chip. |
+None left.
 
 <!-- inventory:end -->

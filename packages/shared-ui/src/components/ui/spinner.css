@@ -1,0 +1,84 @@
+/* Swell Offset. A turn takes 1.72s at full speed. Rest at 90% without JS. */
+@property --omnyo-spinner-arc {
+  syntax: "<percentage>";
+  inherits: false;
+  initial-value: 33%;
+}
+.omnyo-spinner {
+  --spinner-turn: calc(1.72s / 0.9);
+  --motion-ease-swell: cubic-bezier(0.37, 0, 0.63, 1);
+  --spinner-stroke: 1.7px;
+  display: inline-grid;
+  grid-template: 100% / 100%;
+  border-radius: 50%;
+  background: light-dark(#11153512, #e3e7ff10);
+  mask: radial-gradient(
+    closest-side,
+    transparent calc(100% - var(--spinner-stroke) - 0.45px),
+    black calc(100% - var(--spinner-stroke) + 0.45px),
+    black calc(100% - 0.45px),
+    transparent
+  );
+  animation: omnyo-spinner-turn var(--spinner-turn) linear infinite;
+}
+.omnyo-spinner::before,
+.omnyo-spinner::after {
+  content: "";
+  grid-area: 1 / 1;
+  --start: 0deg;
+  --tail: light-dark(#53658266, #a9b5cf65);
+  --mid: light-dark(#566781, #d1d8e6);
+  --end: light-dark(#28344c, #f3f5fc);
+  background: conic-gradient(
+    from var(--start),
+    transparent calc(100% - var(--omnyo-spinner-arc)),
+    var(--tail) calc(100% - 0.69 * var(--omnyo-spinner-arc)),
+    var(--mid) calc(100% - 0.28 * var(--omnyo-spinner-arc)),
+    var(--end) 97%,
+    transparent
+  );
+  animation: omnyo-spinner-swell calc(var(--spinner-turn) / 4)
+    var(--motion-ease-swell) infinite alternate;
+  animation-play-state: inherit;
+}
+.omnyo-spinner::after {
+  --start: 180deg;
+  --tail: light-dark(#88665165, #b3afbb65);
+  --mid: light-dark(#a66439, #e6bca0);
+  --end: light-dark(#763b20, #fff2d6);
+  /* The second arc starts 600ms ahead at full speed. */
+  --swell-lead: calc(-0.6s / 0.9);
+  animation-delay: var(--swell-lead);
+}
+@keyframes omnyo-spinner-turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes omnyo-spinner-swell {
+  from {
+    --omnyo-spinner-arc: 14.8%;
+  }
+  to {
+    --omnyo-spinner-arc: 48.8%;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .omnyo-spinner::before,
+  .omnyo-spinner::after {
+    animation: none;
+  }
+}
+@media (forced-colors: active) {
+  .omnyo-spinner {
+    mask: none;
+    border: 2px solid CanvasText;
+    border-inline-color: transparent;
+    forced-color-adjust: none;
+    background: none;
+  }
+  .omnyo-spinner::before,
+  .omnyo-spinner::after {
+    content: none;
+  }
+}

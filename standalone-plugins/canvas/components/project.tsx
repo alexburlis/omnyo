@@ -2415,19 +2415,19 @@ function ProjectCanvasBody({
       <div className="cnv-project-toasts">
         {(changeMessage || moving.size > 0) && !saving ? (
           <div className="cnv-project-toast" role="status">
-            <Icon name="Loading" className="cnv-project-icon cnv-project-spin" aria-hidden />
+            <Icon name="Loading" className="cnv-project-icon animate-spin" aria-hidden />
             {changeMessage ?? "Saving position…"}
           </div>
         ) : null}
         {pendingView ? (
           <div className="cnv-project-toast" role="status">
-            <Icon name="Loading" className="cnv-project-icon cnv-project-spin" aria-hidden />
+            <Icon name="Loading" className="cnv-project-icon animate-spin" aria-hidden />
             Opening {pendingView}…
           </div>
         ) : null}
         {pendingNode ? (
           <div className="cnv-project-toast" role="status">
-            <Icon name="Loading" className="cnv-project-icon cnv-project-spin" aria-hidden />
+            <Icon name="Loading" className="cnv-project-icon animate-spin" aria-hidden />
             Finding the linked module…
           </div>
         ) : null}

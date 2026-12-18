@@ -1726,7 +1726,7 @@ describe("CommandPalette", () => {
         expectClasses(status, "size-3.5", "shrink-0", "cursor-default");
         expectClasses(
           icon === null
-            ? status.querySelector(".omnyo-working-orb")?.parentElement
+            ? status.querySelector(".omnyo-spinner")?.parentElement
             : status.querySelector(`[data-icon="${icon}"]`),
           "size-3.5",
         );

@@ -469,7 +469,7 @@ export function ManagedPreviewLink({
     >
       <Icon
         name={starting ? "Spinner" : "RotateCcw"}
-        className="size-3 pointer-coarse:size-3.5"
+        className={`size-3 pointer-coarse:size-3.5 ${starting ? "animate-spin" : ""}`}
         aria-hidden="true"
       />
       {starting ? "Starting…" : "Restart"}

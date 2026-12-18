@@ -541,7 +541,11 @@ const ChatRow = memo(function ChatRow({
             disabled={archiving}
             onClick={() => void archive()}
           >
-            <Icon name={archiving ? "Spinner" : "Archive"} className="size-3.5" aria-hidden />
+            <Icon
+              name={archiving ? "Spinner" : "Archive"}
+              className={archiving ? "size-3.5 animate-spin" : "size-3.5"}
+              aria-hidden
+            />
           </button>
         ) : icon !== null ? (
           <span
@@ -551,7 +555,11 @@ const ChatRow = memo(function ChatRow({
             aria-label={label ?? undefined}
             title={label ?? undefined}
           >
-            <Icon name={icon} className="size-3.5" aria-hidden />
+            <Icon
+              name={icon}
+              className={icon === "Spinner" ? "size-3.5 animate-spin" : "size-3.5"}
+              aria-hidden
+            />
           </span>
         ) : (
           <span className="cg-row-status" aria-hidden />

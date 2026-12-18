@@ -60,16 +60,19 @@ function jRow(state, active) {
   const unread = !active && UNREAD_J_STATES.includes(state);
   const mark = J_MARK[state];
 
-  const project =
-    mark === null
-      ? '<span class="ctf-row-project" aria-hidden="true"><span class="ctf-row-project-icon"></span></span>'
-      : `<span class="ctf-row-project" data-mark="${mark}" aria-hidden="true"><span class="ctf-row-project-icon"></span><span class="ctf-row-mark" data-dot="${mark}">${mark === "run" ? '<svg class="ctf-row-mark-spin" viewBox="0 0 10 10" aria-hidden="true"><path d="M5 1.2A3.8 3.8 0 1 1 1.2 5"></path></svg>' : ""}</span></span>`;
+  const orbit = mark === "run" ? '<span class="ctf-orbit"></span>' : "";
+  const project = `<span class="ctf-row-project" aria-hidden="true"><span class="ctf-row-project-icon"></span>${orbit}</span>`;
+
+  const indicator =
+    mark === null || mark === "run"
+      ? ""
+      : `<span class="ctf-row-mark" data-dot="${mark}">${mark === "need" ? '<svg data-tone="warning"></svg>' : ""}</span>`;
 
   const reply = answers
     ? '<div class="ctf-reply"><p class="ctf-reply-ask">Pick the release scope</p><div class="ctf-reply-row"><button type="button" class="ctf-button" data-approve="">Approve</button><button type="button" class="ctf-button">Send</button></div></div>'
     : "";
 
-  return `<div class="ctf-row" data-feed-row="${id}" data-state="${state}" data-unread="${unread}" data-active="${active}" data-cursor="${active}"><div class="ctf-row-surface"><div class="ctf-row-main"><a class="ctf-row-link" href="#${id}" data-unread="${unread}" aria-label="${id}. Kind. Verb: The reason">${unread ? UNREAD_DOT : ""}${project}<span class="ctf-title">${id}</span></a>${answers ? '<button type="button" class="ctf-act" data-reply-toggle="" aria-expanded="true">Reply</button>' : ""}<div class="ct-rail" data-kids="false"><span class="ct-rail-age"><time class="ct-age">4h</time></span><span class="ct-rail-end"></span></div></div>${active ? "" : reply}</div></div>`;
+  return `<div class="ctf-row" data-feed-row="${id}" data-state="${state}" ${state === "run" ? "data-working" : ""} data-unread="${unread}" data-active="${active}" data-cursor="${active}"><div class="ctf-row-surface"><div class="ctf-row-main"><a class="ctf-row-link" href="#${id}" data-unread="${unread}" aria-label="${id}. Kind. Verb: The reason">${unread ? UNREAD_DOT : ""}${project}<span class="ctf-title">${id}</span>${indicator}</a>${answers ? '<button type="button" class="ctf-act" data-reply-toggle="" aria-expanded="true">Reply</button>' : ""}<div class="ct-rail" data-kids="false"><span class="ct-rail-age"><time class="ct-age">4h</time></span><span class="ct-rail-end"></span></div></div>${active ? "" : reply}</div></div>`;
 }
 
 const browser = await chromium.launch({ channel: "chrome", headless: true, chromiumSandbox: true });
@@ -92,7 +95,7 @@ try {
         const dots = [...link.querySelectorAll(".ct-dot")].map((dot) => {
           const rect = dot.getBoundingClientRect();
 
-          return { right: rect.right, center: rect.y + rect.height / 2 };
+          return { left: rect.left, right: rect.right, center: rect.y + rect.height / 2 };
         });
 
         return {
@@ -114,8 +117,9 @@ try {
         `child title stays inside its row at ${width}px, working=${working}`,
       );
       assert.ok(
-        bounds.title.left >= bounds.dots.at(-1).right,
-        `child title follows every status dot at ${width}px, working=${working}`,
+        bounds.title.left >= bounds.dots[0].right &&
+          (!working || bounds.title.right <= bounds.dots[1].left),
+        `child title clears both status dots at ${width}px, working=${working}`,
       );
       assert.ok(
         bounds.title.right <= bounds.right,
@@ -137,14 +141,14 @@ try {
       const id = `${state}-${active}`;
       const unread = !active && UNREAD_STATES.includes(state);
 
-      return `<div class="ct-row" data-state="${state}" data-active="${active}" data-unread="${unread}"><a class="ct-row-link" href="#${id}" data-sidebar-thread-id="${id}" data-unread="${unread}"><span class="ct-dot" data-dot="${state}" role="img" aria-label="${state}" title="${state}"></span>${unread ? UNREAD_DOT : ""}<span class="ct-row-title">${id}</span></a></div>`;
+      return `<div class="ct-row" data-state="${state}" ${state === "run" ? "data-working" : ""} data-active="${active}" data-unread="${unread}"><a class="ct-row-link" href="#${id}" data-sidebar-thread-id="${id}" data-unread="${unread}"><span class="ct-dot" data-dot="${state}" role="img" aria-label="${state}" title="${state}"></span>${unread ? UNREAD_DOT : ""}<span class="ct-row-title">${id}</span></a></div>`;
     }),
   );
 
   await page.setContent(
-    `<style>:root { color-scheme: dark; --foreground: #e5e5e5; --background: #151515; --muted: #2a2a2a; --muted-foreground: #999; --accent: #333; --success: #20ad66; --destructive: #f54b4b; --attention: #d8a431; --warning: #ef8a4a; --timeline-accent: #79a9db; } *, ::before, ::after { box-sizing: border-box; } body { margin: 20px; width: 280px; background: #222; } ${css}</style><main data-omnyo-plugin="chat-topics">${rows.join("")}</main>`,
+    `<style>:root { color-scheme: dark; --foreground: #e5e5e5; --background: #151515; --muted: #2a2a2a; --muted-foreground: #999; --accent: #333; --success: #20ad66; --destructive: #f54b4b; --attention: #d8a431; --attention-text: #d8a431; --warning: #ef8a4a; --timeline-accent: #79a9db; } *, ::before, ::after { box-sizing: border-box; } body { margin: 20px; width: 280px; background: #222; } ${css}</style><main data-omnyo-plugin="chat-topics">${rows.join("")}</main>`,
   );
-  await assertUnreadGutter(page, "main > .ct-row", [".ct-dot", ".ct-row-title"]);
+  await assertUnreadGutter(page, "main > .ct-row", [".ct-row-title"]);
   await page.locator("main").evaluate(
     (main, markup) => {
       const feed = document.createElement("aside");
@@ -277,8 +281,14 @@ try {
         const link = row.querySelector(".ctf-row-link");
         const lead = link.querySelector(":scope > :not(.ct-unread-dot)");
         const icon = link.querySelector(".ctf-row-project-icon");
-        const mark = link.querySelector(".ctf-row-mark");
-        const markStyle = mark === null ? null : getComputedStyle(mark);
+        const mark = link.querySelector(".ctf-row-mark, .ct-dot");
+        const orbit = link.querySelector(".ctf-orbit");
+
+        const markStyle =
+          mark === null
+            ? null
+            : getComputedStyle(mark, mark.dataset.dot === "blk" ? "::before" : null);
+
         const fill = markStyle === null ? [0, 0, 0, 0] : rgba(markStyle.backgroundColor);
         const ring = markStyle === null ? [0, 0, 0, 0] : rgba(markStyle.borderTopColor);
         const iconBox = icon.getBoundingClientRect();
@@ -299,7 +309,9 @@ try {
           state: row.dataset.state,
           active: row.dataset.active === "true",
           unread: row.dataset.unread === "true",
-          opacity: style.opacity,
+          opacity: getComputedStyle(link.querySelector(".ctf-title")).opacity,
+          iconOpacity: getComputedStyle(icon).opacity,
+          spin: orbit === null ? null : getComputedStyle(orbit, "::before").animationName,
           lineOpacity: getComputedStyle(
             row.querySelector(":scope > .ctf-row-surface > .ctf-row-main"),
           ).opacity,
@@ -310,7 +322,7 @@ try {
             style.getPropertyValue(`border-${side.toLowerCase()}-width`),
           ),
           projectFirst: lead !== null && lead.classList.contains("ctf-row-project"),
-          stateDots: link.querySelectorAll(".ct-dot").length,
+          stateDots: link.querySelectorAll(".ct-dot, .ctf-row-mark").length,
           iconSize: [iconBox.width, iconBox.height],
           iconMask: getComputedStyle(icon).maskImage,
           linkHeight: link.getBoundingClientRect().height,
@@ -319,14 +331,12 @@ try {
               ? null
               : {
                   size: [markBox.width, markBox.height],
-                  overhang: [markBox.right - iconBox.right, markBox.bottom - iconBox.bottom],
+
                   filled: fill[3] > 0,
-                  fillHue: hue(fill),
+                  warning: mark.querySelector('[data-tone="warning"]') !== null,
                   ringHue: hue(ring),
+                  attentionHue: hue(rgba(style.getPropertyValue("--attention"))),
                   ringWidth: parseFloat(markStyle.borderTopWidth),
-                  spin: mark.querySelector(".ctf-row-mark-spin")
-                    ? getComputedStyle(mark.querySelector(".ctf-row-mark-spin")).animationName
-                    : null,
                 },
           buttons,
         };
@@ -339,12 +349,16 @@ try {
     assert.equal(styles.length, J_STATES.length * 2);
 
     for (const row of styles) {
-      assert.equal(row.opacity, "1", `${row.id}: rows stay opaque, so the running dot stays crisp`);
+      assert.equal(
+        row.opacity,
+        row.state === "run" ? "0.6" : "1",
+        `${row.id}: only working chats are dimmed`,
+      );
       assert.equal(row.backgroundImage, "none", `${row.id}: no gradient card fill`);
       assert.deepEqual(row.border, ["0px", "0px", "0px", "0px"], `${row.id}: no card border`);
       assert.ok(row.projectFirst, `${row.id}: the project icon is the leading mark`);
-      assert.equal(row.stateDots, 0, `${row.id}: no separate state ring`);
-      assert.deepEqual(row.iconSize, [16, 16], `${row.id}: the project icon is 16px`);
+      assert.equal(row.stateDots, row.mark === null ? 0 : 1, `${row.id}: at most one status mark`);
+      assert.deepEqual(row.iconSize, [18, 18], `${row.id}: the project icon is 18px`);
       assert.ok(row.linkHeight <= 32, `${row.id}: one line per chat`);
 
       for (const button of row.buttons)
@@ -353,23 +367,11 @@ try {
           `${row.id}: ${button.name} is a rounded rectangle, not a pill`,
         );
 
-      if (row.mark === null)
-        assert.equal(row.iconMask, "none", `${row.id}: an unmarked icon has no cut-out`);
-      else {
-        const working = row.state === "run";
+      assert.equal(row.iconMask, "none", `${row.id}: the project icon has no cut-out`);
+      assert.equal(row.iconOpacity, row.opacity);
+      assert.equal(row.spin, row.state === "run" ? "ct-status-spin" : null);
 
-        assert.deepEqual(
-          row.mark.size,
-          working ? [9, 9] : [7, 7],
-          `${row.id}: the state mark is a ${working ? "9px spinner" : "7px dot"}`,
-        );
-        assert.deepEqual(
-          row.mark.overhang,
-          working ? [3.5, 3.5] : [2.5, 2.5],
-          `${row.id}: the mark sits on the corner`,
-        );
-        assert.match(row.iconMask, /radial-gradient/u, `${row.id}: the icon cuts out the mark`);
-      }
+      if (row.mark !== null) assert.deepEqual(row.mark.size, [16, 18]);
 
       assert.equal(row.shadow, "none", `${row.id}: no card border ring`);
 
@@ -380,7 +382,7 @@ try {
           alpha > 0 && Math.max(red, green, blue) - Math.min(red, green, blue) <= 8,
           `${row.id}: the open chat has the soft neutral accent fill`,
         );
-        assert.equal(row.lineOpacity, "1", `${row.id}: the open chat is never dimmed`);
+        assert.equal(row.lineOpacity, "1", `${row.id}: the content is not dimmed twice`);
       } else {
         if (row.id !== hovered)
           assert.equal(
@@ -393,13 +395,8 @@ try {
 
     const markOf = (state) => styles.find((row) => row.state === state && !row.active).mark;
 
-    assert.ok(markOf("need")?.filled, "Needs you is a filled dot");
-    assert.equal(markOf("run")?.filled, false, "Working is not a static dot");
-    assert.equal(markOf("run")?.spin, "ct-status-spin", "Working spins");
-    assert.ok(
-      ["need", "blk"].every((state) => markOf(state)?.spin === null),
-      "Only Working spins",
-    );
+    assert.ok(markOf("need")?.warning, "Needs you uses the warning mark");
+    assert.equal(markOf("run"), null, "No duplicate trailing spinner");
     assert.ok(
       ["wait", "done", "idle"].every((state) => markOf(state) === null),
       "Other states leave the project icon unmarked",
@@ -410,7 +407,7 @@ try {
       "Blocked rings with the shared 1.3px pen",
     );
     assert.ok(
-      Math.abs(markOf("blk").ringHue - markOf("need").fillHue) < 4,
+      Math.abs(markOf("blk").ringHue - markOf("need").attentionHue) < 4,
       "Blocked rings in the Needs you colour",
     );
 

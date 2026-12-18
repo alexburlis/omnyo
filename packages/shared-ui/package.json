@@ -299,6 +299,7 @@
       "types": "./src/components/ui/slider.tsx",
       "default": "./src/components/ui/slider.tsx"
     },
+    "./spinner.css": "./src/components/ui/spinner.css",
     "./status-dot": {
       "source": "./src/components/ui/status-dot.tsx",
       "types": "./src/components/ui/status-dot.tsx",
