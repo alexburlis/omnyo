@@ -27,7 +27,7 @@ export function SidebarFooterBar({
   return (
     <div
       data-testid="sidebar-footer-bar"
-      className="@container/app-footer flex h-12 shrink-0 items-center gap-0.5 pr-2 pl-2 text-xs text-muted-foreground select-none"
+      className="sidebar-tray @container/app-footer flex shrink-0 items-center gap-0.5 text-xs text-muted-foreground select-none"
     >
       <RailAccountButton
         isSettingsActive={isSettingsActive}

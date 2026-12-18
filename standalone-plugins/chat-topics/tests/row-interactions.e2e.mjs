@@ -103,6 +103,12 @@ try {
 
   page.setDefaultTimeout(3000);
 
+  const toggleFeedChildren = async (parent) => {
+    const main = parent.locator(":scope > .ctf-row-surface > .ctf-row-main");
+    await main.hover();
+    await main.locator(".ct-kids").click();
+  };
+
   const expandRunning = async () => {
     const toggle = page.locator('[data-feed-running][aria-expanded="false"]');
 
@@ -1016,6 +1022,7 @@ try {
 
         return view;
       },
+      experimental_useProviders: () => ({ providers: [] }),
       experimental_useProjectSidebarItems: () => [],
       definePluginApp: (setup) => setup,
       experimental_threadIndicators: {
@@ -1683,7 +1690,7 @@ try {
     assert.equal(await parent.getAttribute("data-state"), "run");
     assert.equal(await parent.getAttribute("data-inbox-row"), "running");
     assert.equal(await parent.locator('[data-feed-row="callback"]').count(), 0);
-    await parent.locator(":scope > .ctf-row-surface > .ctf-row-main .ct-kids").click();
+    await toggleFeedChildren(parent);
     const child = parent.locator('[data-feed-row="callback"]');
     await child.waitFor();
     assert.equal(await child.getAttribute("data-state"), "failed");
@@ -1785,7 +1792,7 @@ try {
         "a mother never offers its child’s wait action",
       );
     assert.equal(await parent.locator('[data-chat-continuation="latest"]').count(), 0);
-    await parent.locator(":scope > .ctf-row-surface > .ctf-row-main .ct-kids").click();
+    await toggleFeedChildren(parent);
     assert.equal(
       await parent.locator("[data-continuation-divider]").first().textContent(),
       "Earlier chats (1)",
@@ -1823,7 +1830,7 @@ try {
       "expanding the mother never adds a separate child row to another section",
     );
     assert.equal(await page.locator('[data-feed-row="callback"]').count(), 1);
-    await earlier.locator(":scope > .ctf-row-surface > .ctf-row-main .ct-kids").click();
+    await toggleFeedChildren(earlier);
     await parent.locator('[data-sidebar-thread-id="extra-0"]').waitFor();
 
     const nested = parent
@@ -1831,6 +1838,7 @@ try {
       .filter({ has: page.locator('[data-sidebar-thread-id="extra-0"]') })
       .first();
 
+    await nested.hover();
     await nested.locator(":scope > .ct-rail .ct-kids").click();
     await parent.locator('[data-sidebar-thread-id="extra-1"]').waitFor();
     const rowTitles = parent.locator(".ctf-title, .ctf-kid-title");
@@ -2267,6 +2275,43 @@ try {
     const more = page.locator("[data-need-more]");
     const count = page.locator('[data-feed-group="need"] .ctf-heading-count');
 
+    const next = page.locator("[data-deck-next]");
+    const switchView = page.locator("[data-need-view]");
+    await next.waitFor();
+    assert.deepEqual(await shown(), ["extra-0"]);
+    assert.equal(await count.textContent(), "1 of 6");
+    await next.click();
+    assert.deepEqual(await shown(), ["extra-1"]);
+    assert.equal(await count.textContent(), "2 of 6");
+    assert.equal(await activeId(), "active");
+    const hidden = page.locator('[data-feed-group="need"] [data-sidebar-windowed-nav]');
+    assert.equal(await hidden.count(), 2);
+    assert.match(await hidden.first().getAttribute("data-sidebar-windowed-nav"), /^extra-0:/u);
+    assert.match(await hidden.last().getAttribute("data-sidebar-windowed-nav"), /^extra-2:/u);
+
+    for (let i = 1; i < waitingIds.length; i++) await next.click();
+    assert.deepEqual(await shown(), ["extra-0"]);
+    checks.push("Next cycles the stack without opening a chat or losing keyboard order");
+    const stack = page.locator(".ct-stack");
+    const answerHere = stack.getByRole("button", { name: "Answer Pick a database" });
+    await answerHere.click();
+    await page.waitForFunction(
+      () => document.activeElement?.getAttribute("data-answer-option") === "sqlite",
+    );
+    const draft = stack.getByRole("textbox", { name: "Type an answer" });
+    await draft.fill("Keep this draft");
+    await next.click();
+    assert.equal(await activeId(), "active");
+    assert.deepEqual(await shown(), ["extra-1"]);
+    await page.keyboard.press("k");
+    await page.waitForFunction(() => document.activeElement?.dataset.sidebarThreadId === "extra-0");
+    assert.equal(await draft.inputValue(), "Keep this draft");
+    assert.equal(await activeId(), "extra-0");
+    await draft.fill("");
+    await next.click();
+    await setScope({ kind: "inbox" }, "active");
+    checks.push("Answer focuses the first choice and Next and K preserve the draft");
+    await switchView.click();
     await more.waitFor();
     assert.deepEqual(await shown(), waitingIds.slice(0, 4));
     assert.equal(await count.textContent(), "6", "the heading counts the folded chats too");
@@ -2903,7 +2948,7 @@ try {
     if ((await finishedToggle.count()) > 0) await finishedToggle.click();
     const mother = page.locator('[data-feed-row="human"]');
     await mother.waitFor();
-    await mother.locator(":scope > .ctf-row-surface > .ctf-row-main .ct-kids").click();
+    await toggleFeedChildren(mother);
 
     const kid = mother
       .locator(".ctf-kid-row")

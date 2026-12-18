@@ -47,7 +47,7 @@ import { useSidebarNavigation } from "./SidebarNavigationModel";
 import type { SidebarNavigationItem } from "./sidebarNavigationItems";
 import { sidebarSpaceForPath, type SidebarSpace } from "./sidebarScope";
 
-function spaceIconName(id: SidebarSpace) {
+export function spaceIconName(id: SidebarSpace) {
   switch (id) {
     case "agents":
       return "Sparkles";
