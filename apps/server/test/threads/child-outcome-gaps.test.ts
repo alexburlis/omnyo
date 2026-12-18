@@ -302,9 +302,15 @@ describe("child outcomes without provider completion", () => {
           { systemMessageKind: "child-failed" },
         ]),
       );
-      expect(
-        JSON.stringify(parentSystemRequests(harness, parent.id)[0]?.input),
-      ).toContain("failed during workspace setup before a turn began");
+
+      const notice = JSON.stringify(
+        parentSystemRequests(harness, parent.id)[0]?.input,
+      );
+
+      expect(notice).toContain(
+        "failed during workspace setup before a turn began",
+      );
+      expect(notice).toContain("--before-turn");
     });
   });
 

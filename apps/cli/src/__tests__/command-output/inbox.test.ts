@@ -303,48 +303,78 @@ describe("omnyo inbox command output", () => {
     expect(json()).toEqual(result);
   });
 
-  it("acknowledges only explicit identities and preserves the caller environment", async () => {
-    const result = {
-      failure: {
-        id: "failure-1",
-        threadId: "thr_child",
-        turnId: "turn_old",
-        requestId: null,
-        state: "resolved",
-        reason: "Interrupted",
-        resolvedBy: "acknowledged",
-      },
-      acknowledged: true,
-    };
+  it.each([
+    { flags: ["--turn", "turn_old"], turnId: "turn_old" },
+    { flags: ["--before-turn"], turnId: null },
+  ])(
+    "acknowledges an explicit failure with $flags and preserves the caller",
+    async ({ flags, turnId }) => {
+      const result = {
+        failure: {
+          id: "failure-1",
+          threadId: "thr_child",
+          turnId,
+          requestId: null,
+          state: "resolved",
+          reason: "Interrupted",
+          resolvedBy: "acknowledged",
+        },
+        acknowledged: true,
+      };
 
-    const { json, spies } = await runCliCase({
-      args: [
-        "inbox",
-        "acknowledge-failure",
-        "thr_child",
-        "--failure",
-        "failure-1",
-        "--turn",
-        "turn_old",
-        "--reason",
-        "Completed elsewhere",
-        "--json",
-      ],
-      register,
-      env: { OMNYO_THREAD_ID: "thr_parent" },
-      api: { "v1.threads.:id.failures.:failureId.acknowledge.$post": result },
+      const { json, spies } = await runCliCase({
+        args: [
+          "inbox",
+          "acknowledge-failure",
+          "thr_child",
+          "--failure",
+          "failure-1",
+          ...flags,
+          "--reason",
+          "Completed elsewhere",
+          "--json",
+        ],
+        register,
+        env: { OMNYO_THREAD_ID: "thr_parent" },
+        api: { "v1.threads.:id.failures.:failureId.acknowledge.$post": result },
+      });
+
+      expect(
+        spies["v1.threads.:id.failures.:failureId.acknowledge.$post"],
+      ).toHaveBeenCalledWith(
+        expect.objectContaining({
+          param: { id: "thr_child", failureId: "failure-1" },
+          json: { turnId, reason: "Completed elsewhere" },
+        }),
+      );
+      expect(process.env.OMNYO_THREAD_ID).toBe("thr_parent");
+      expect(json()).toEqual(result);
+    },
+  );
+
+  it("rejects conflicting failure identities before sending a request", async () => {
+    const acknowledge = vi.fn();
+    stubServerApi({
+      "v1.threads.:id.failures.:failureId.acknowledge.$post": acknowledge,
     });
-
-    expect(
-      spies["v1.threads.:id.failures.:failureId.acknowledge.$post"],
-    ).toHaveBeenCalledWith(
-      expect.objectContaining({
-        param: { id: "thr_child", failureId: "failure-1" },
-        json: { turnId: "turn_old", reason: "Completed elsewhere" },
-      }),
-    );
-    expect(process.env.OMNYO_THREAD_ID).toBe("thr_parent");
-    expect(json()).toEqual(result);
+    await expect(
+      runCommand(
+        [
+          "inbox",
+          "acknowledge-failure",
+          "thr_child",
+          "--failure",
+          "failure-1",
+          "--turn",
+          "turn_old",
+          "--before-turn",
+          "--reason",
+          "Parent reviewed.",
+        ],
+        register,
+      ),
+    ).rejects.toThrow();
+    expect(acknowledge).not.toHaveBeenCalled();
   });
 
   it.each(["--failure", "--turn", "--reason"])(
