@@ -333,7 +333,14 @@ test("same-scope supersede aborts active older job and collapses older queued wa
     [
       process.execPath,
       "-e",
-      `const fs = require("node:fs"); fs.writeFileSync(${JSON.stringify(activeStarted)}, "up"); setTimeout(() => { fs.appendFileSync(${JSON.stringify(eventsPath)}, "active-completed\\n"); }, 5000);`,
+      `
+        const fs = require("node:fs");
+        const [activeStarted, eventsPath] = process.argv.slice(1);
+        fs.writeFileSync(activeStarted, "up");
+        setTimeout(() => fs.appendFileSync(eventsPath, "active-completed\\n"), 5000);
+      `,
+      activeStarted,
+      eventsPath,
     ],
   );
 
@@ -397,7 +404,15 @@ test("release priority preempts running normal dev job immediately", async (t) =
     [
       process.execPath,
       "-e",
-      `const fs = require("node:fs"); fs.appendFileSync(${JSON.stringify(orderPath)}, "dev-start\\n"); fs.writeFileSync(${JSON.stringify(devStarted)}, "up"); setTimeout(() => fs.appendFileSync(${JSON.stringify(orderPath)}, "dev-finished\\n"), 5000);`,
+      `
+        const fs = require("node:fs");
+        const [orderPath, devStarted] = process.argv.slice(1);
+        fs.appendFileSync(orderPath, "dev-start\\n");
+        fs.writeFileSync(devStarted, "up");
+        setTimeout(() => fs.appendFileSync(orderPath, "dev-finished\\n"), 5000);
+      `,
+      orderPath,
+      devStarted,
     ],
   );
 

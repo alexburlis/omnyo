@@ -1,3 +1,4 @@
+import { parseFragment, type DefaultTreeAdapterMap } from "parse5";
 import { ApiError } from "../../errors.js";
 import type {
   RegistrySkill,
@@ -52,44 +53,86 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
 
-function decodeHtml(value: string): string {
-  return value
-    .replaceAll("&amp;", "&")
-    .replaceAll("&lt;", "<")
-    .replaceAll("&gt;", ">")
-    .replaceAll("&quot;", '"')
-    .replaceAll("&#x27;", "'")
-    .replaceAll("&#39;", "'");
+function markdownTag(tag: string): readonly [string, string] {
+  switch (tag) {
+    case "h1":
+    case "h2":
+    case "h3":
+    case "h4":
+    case "h5":
+    case "h6":
+      return ["#".repeat(Number(tag[1])) + " ", "\n\n"];
+    case "p":
+      return ["", "\n\n"];
+    case "br":
+      return ["\n", ""];
+    case "ul":
+    case "ol":
+      return ["\n", "\n"];
+    case "li":
+      return ["- ", "\n"];
+    case "code":
+      return ["`", "`"];
+    case "strong":
+    case "b":
+      return ["**", "**"];
+    case "em":
+    case "i":
+      return ["_", "_"];
+    default:
+      return ["", ""];
+  }
+}
+
+function htmlContents(html: string, markdown = false): string {
+  type ChildNode = DefaultTreeAdapterMap["childNode"];
+
+  type Item = { node: ChildNode; inCode: boolean } | string;
+
+  const stack: Item[] = [];
+  const text: string[] = [];
+
+  function queueChildren(children: ChildNode[], inCode: boolean): void {
+    for (const node of [...children].reverse()) stack.push({ node, inCode });
+  }
+
+  queueChildren(parseFragment(html).childNodes, false);
+
+  for (let item = stack.pop(); item !== undefined; item = stack.pop()) {
+    if (typeof item === "string") {
+      text.push(item);
+      continue;
+    }
+
+    const { node, inCode } = item;
+
+    if ("value" in node) {
+      text.push(
+        markdown && !inCode
+          ? node.value.replace(/[\\<]/gu, "\\$&")
+          : node.value,
+      );
+    } else if ("tagName" in node) {
+      const tag = node.tagName;
+
+      if (tag === "script" || tag === "style" || tag === "template") continue;
+
+      const [before, after] = markdown ? markdownTag(tag) : [" ", " "];
+      text.push(before);
+      stack.push(after);
+      queueChildren(node.childNodes, inCode || tag === "code");
+    }
+  }
+
+  return text.join("");
 }
 
 function stripTags(value: string): string {
-  return decodeHtml(value.replace(/<[^>]*>/gu, " "))
-    .replace(/\s+/gu, " ")
-    .trim();
+  return htmlContents(value).replace(/\s+/gu, " ").trim();
 }
 
 function renderedSkillHtmlToMarkdown(value: string): string {
-  return decodeHtml(
-    value
-      .replace(/<br\s*\/?\s*>/giu, "\n")
-      .replace(
-        /<h([1-6])[^>]*>/giu,
-        (_, level: string) => `${"#".repeat(Number(level))} `,
-      )
-      .replace(/<\/h[1-6]>/giu, "\n\n")
-      .replace(/<li[^>]*>/giu, "- ")
-      .replace(/<\/li>/giu, "\n")
-      .replace(/<\/?(?:ul|ol)[^>]*>/giu, "\n")
-      .replace(/<p[^>]*>/giu, "")
-      .replace(/<\/p>/giu, "\n\n")
-      .replace(/<code[^>]*>/giu, "`")
-      .replace(/<\/code>/giu, "`")
-      .replace(/<(?:strong|b)[^>]*>/giu, "**")
-      .replace(/<\/(?:strong|b)>/giu, "**")
-      .replace(/<(?:em|i)[^>]*>/giu, "_")
-      .replace(/<\/(?:em|i)>/giu, "_")
-      .replace(/<[^>]*>/gu, ""),
-  )
+  return htmlContents(value, true)
     .replace(/[ \t]+\n/gu, "\n")
     .replace(/\n{3,}/gu, "\n\n")
     .trim();
@@ -204,7 +247,7 @@ export function parsePublicDetail(
           .trim();
 
   return {
-    topic: topic === null ? null : decodeHtml(topic),
+    topic: topic === null ? null : htmlContents(topic),
     summary: summary && summary.length > 0 ? summary.slice(0, 280) : null,
   };
 }

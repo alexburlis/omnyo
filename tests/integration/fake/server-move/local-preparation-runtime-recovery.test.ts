@@ -435,6 +435,18 @@ describe("RR1 runtime recovery through production owners", () => {
             })
             .catch(() => "timed-out");
 
+          const releaseWriter = async () => {
+            const input = await fs.open(target, "w");
+
+            try {
+              await input.writeFile("prior bytes");
+            } finally {
+              await input.close();
+            }
+
+            await completed.promise;
+          };
+
           try {
             expect(await result).toBe("timed-out");
             expect(router.getDirectAccessActivityCount()).toBe(1);
@@ -442,11 +454,9 @@ describe("RR1 runtime recovery through production owners", () => {
             if (disconnect) harness.hub.unregisterDaemon(daemon.sessionId);
             const denied = await acquire(harness);
             expect([409, 503]).toContain(denied.status);
-            const input = await fs.open(target, "w");
-            await input.writeFile("prior bytes");
-            await input.close();
+            await releaseWriter();
+            expect((await fs.stat(target)).isFile()).toBe(true);
             expect(await fs.readFile(target, "utf8")).toBe("completed bytes");
-            await completed.promise;
             await expect
               .poll(() => router.getDirectAccessActivityCount())
               .toBe(0);
@@ -459,11 +469,7 @@ describe("RR1 runtime recovery through production owners", () => {
             } else expect((await acquire(harness)).status).toBe(409);
           } finally {
             if (router.getDirectAccessActivityCount() > 0) {
-              const input = await fs.open(target, "w");
-              await input.writeFile("prior bytes");
-              await input.close();
-              await fs.readFile(target, "utf8");
-              await completed.promise;
+              await releaseWriter();
             }
           }
         },

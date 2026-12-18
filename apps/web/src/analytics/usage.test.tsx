@@ -104,7 +104,9 @@ describe("first-party semantic usage", () => {
     );
     expect(calls[0]).toMatchObject({
       credentials: "same-origin",
-      referrerPolicy: "no-referrer",
+      referrer: "",
+      referrerPolicy: "origin",
+      mode: "same-origin",
       keepalive: false,
       redirect: "error",
     });
@@ -208,7 +210,9 @@ describe("homepage installer alerts", () => {
       expect.objectContaining({
         body: JSON.stringify({ fileName: "Omnyo-Linux-arm64.AppImage" }),
         keepalive: true,
-        referrerPolicy: "no-referrer",
+        referrer: "",
+        referrerPolicy: "origin",
+        mode: "same-origin",
       }),
     );
     stopSiteUsage();

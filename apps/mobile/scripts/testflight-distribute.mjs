@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { readFileSync, realpathSync } from "node:fs";
-import { createSign } from "node:crypto";
+import { sign } from "node:crypto";
 import { resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
@@ -118,10 +118,10 @@ function signJwt({ keyId, issuerId, privateKey }) {
     aud: "appstoreconnect-v1",
   });
 
-  const signature = createSign("SHA256")
-    .update(`${header}.${payload}`)
-    .sign({ key: privateKey, dsaEncoding: "ieee-p1363" })
-    .toString("base64url");
+  const signature = sign("sha256", Buffer.from(`${header}.${payload}`), {
+    key: privateKey,
+    dsaEncoding: "ieee-p1363",
+  }).toString("base64url");
 
   return `${header}.${payload}.${signature}`;
 }

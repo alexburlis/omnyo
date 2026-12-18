@@ -1,6 +1,5 @@
-import { execFile } from "node:child_process";
 import { once } from "node:events";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
 import {
   type ClientHttp2Session,
@@ -14,7 +13,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { duplexPair } from "node:stream";
 import { type TLSSocket, connect as tlsConnect } from "node:tls";
-import { promisify } from "node:util";
 import { randomBytes, randomUUID } from "node:crypto";
 import { getRequestListener } from "@hono/node-server";
 import {
@@ -32,11 +30,9 @@ import {
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { WebSocket, WebSocketServer } from "ws";
 import {
-  CERTIFICATE_CHAIN_FILE,
   CERTIFICATE_DIRECTORY,
   CertificateIssuanceError,
-  DIRECTORY_URL_FILE,
-  PRIVATE_KEY_FILE,
+  certificateDomains,
   createFileCertificateStore,
 } from "./acme.js";
 import {
@@ -68,8 +64,7 @@ import {
   RelayHttp2ServerResponse,
 } from "./net/edge-responses.js";
 import { PROXY_V2_SIGNATURE } from "./net/proxy-protocol.js";
-
-const run = promisify(execFile);
+import { selfSignedCertificate } from "../test/acme.fixture.js";
 
 const BASE_DOMAIN = "omnyo.localhost";
 
@@ -168,29 +163,20 @@ function environment(port: number): Record<string, string> {
   };
 }
 
+let testCertificate: string;
+
 async function writeSelfSignedCertificate(): Promise<void> {
-  const target = join(directory, CERTIFICATE_DIRECTORY);
-  mkdirSync(target, { recursive: true });
-  await run("openssl", [
-    "req",
-    "-x509",
-    "-newkey",
-    "ec",
-    "-pkeyopt",
-    "ec_paramgen_curve:prime256v1",
-    "-nodes",
-    "-days",
-    "90",
-    "-subj",
-    `/CN=${BASE_DOMAIN}`,
-    "-addext",
-    `subjectAltName=DNS:${BASE_DOMAIN},DNS:*.${BASE_DOMAIN}`,
-    "-keyout",
-    join(target, PRIVATE_KEY_FILE),
-    "-out",
-    join(target, CERTIFICATE_CHAIN_FILE),
-  ]);
-  writeFileSync(join(target, DIRECTORY_URL_FILE), ACME_DIRECTORY_URL);
+  const material = await selfSignedCertificate(
+    certificateDomains(BASE_DOMAIN),
+    90,
+  );
+
+  createFileCertificateStore(join(directory, CERTIFICATE_DIRECTORY)).save(
+    material,
+    ACME_DIRECTORY_URL,
+  );
+
+  testCertificate = material.cert;
 }
 
 function directEnvironment(port: number): Record<string, string> {
@@ -239,7 +225,7 @@ function httpsGetThroughProxy(
       const secure = tlsConnect({
         socket: raw,
         servername: host.split(":")[0],
-        rejectUnauthorized: false,
+        ca: testCertificate,
         ALPNProtocols: ["http/1.1"],
       });
 
@@ -294,7 +280,7 @@ async function tlsThroughProxy(
   const secure = tlsConnect({
     socket: raw,
     servername,
-    rejectUnauthorized: false,
+    ca: testCertificate,
     ALPNProtocols: ["http/1.1"],
   });
 
@@ -353,7 +339,7 @@ function clientHelloBytes(): Promise<Buffer> {
   const client = tlsConnect({
     socket: left,
     servername: BASE_DOMAIN,
-    rejectUnauthorized: false,
+    ca: testCertificate,
     ALPNProtocols: ["http/1.1"],
   });
 
@@ -504,7 +490,7 @@ async function tlsFactoryThroughProxy(
     tlsConnect({
       socket: raw,
       servername,
-      rejectUnauthorized: false,
+      ca: testCertificate,
       ...(ALPNProtocols === undefined ? {} : { ALPNProtocols }),
     });
 }
@@ -585,6 +571,7 @@ function forbiddenHeaderNames(headers: Http2Headers): string[] {
 beforeEach(() => {
   directory = mkdtempSync(join(tmpdir(), "relay-edge-"));
   relay = null;
+  testCertificate = "";
   events.length = 0;
   rejections.length = 0;
 });
@@ -913,7 +900,7 @@ describe("refused upgrades and held reserved addresses", () => {
       const secure = tlsConnect({
         socket: raw,
         servername: BASE_DOMAIN,
-        rejectUnauthorized: false,
+        ca: testCertificate,
         ALPNProtocols: ["http/1.1"],
       });
 
@@ -1453,7 +1440,7 @@ describe("HTTP/2 edge", () => {
     const secure = tlsConnect({
       socket: raw,
       servername: BASE_DOMAIN,
-      rejectUnauthorized: false,
+      ca: testCertificate,
       minVersion: "TLSv1.3",
       ecdhCurve: "X25519MLKEM768",
       ALPNProtocols: ["http/1.1"],
@@ -1462,6 +1449,7 @@ describe("HTTP/2 edge", () => {
     clients.push(secure);
     await once(secure, "secureConnect");
 
+    expect(secure.authorized).toBe(true);
     expect(secure.getProtocol()).toBe("TLSv1.3");
   });
 });

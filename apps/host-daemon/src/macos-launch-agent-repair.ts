@@ -1,10 +1,9 @@
-import { execFile } from "node:child_process";
+import { execAbsoluteFileWithQos } from "./lib/exec-absolute-file.js";
 import { constants } from "node:fs";
 import { access, copyFile, readFile, stat, unlink } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
 import type {
   MacosLaunchAgentRepairResult,
   MacosOpenPrivacySettingsResult,
@@ -28,8 +27,6 @@ import {
   defaultDetachedProcessSpawner,
   type DetachedProcessSpawner,
 } from "./server-move/service-manager.js";
-
-const execFileAsync = promisify(execFile);
 
 export const MACOS_PRIVACY_SETTINGS_URLS: Record<MacosPermissionKind, string> =
   {
@@ -502,7 +499,7 @@ export async function ensureLaunchdSupervisorScript(
 }
 
 async function defaultLintPlist(plistPath: string): Promise<void> {
-  await execFileAsync("plutil", ["-lint", "-s", plistPath], {
+  await execAbsoluteFileWithQos("/usr/bin/plutil", ["-lint", "-s", plistPath], {
     encoding: "utf8",
     timeout: 10_000,
   });
@@ -522,7 +519,7 @@ async function defaultWritePlist(
 }
 
 async function defaultOpenUrl(url: string): Promise<void> {
-  await execFileAsync("open", [url], {
+  await execAbsoluteFileWithQos("/usr/bin/open", [url], {
     encoding: "utf8",
     timeout: 10_000,
   });

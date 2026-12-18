@@ -23,19 +23,9 @@ const SYSTEMD_SERVICE_SUFFIX = ".service";
 
 const DATA_DIR_ENV_NAME = "OMNYO_DATA_DIR";
 
-const LAUNCHD_LABEL_PATTERN =
-  /<key>Label<\/key>\s*<string>([\s\S]*?)<\/string>/u;
+const XML_TEXT_ELEMENT_PATTERN = /<(key|string)>([^<]*)<\/\1>/gu;
 
-const LAUNCHD_PROGRAM_ARGUMENTS_PATTERN =
-  /<key>ProgramArguments<\/key>\s*<array>([\s\S]*?)<\/array>/u;
-
-const LAUNCHD_ENVIRONMENT_PATTERN =
-  /<key>EnvironmentVariables<\/key>\s*<dict>([\s\S]*?)<\/dict>/u;
-
-const XML_STRING_PATTERN = /<string>([\s\S]*?)<\/string>/gu;
-
-const XML_KEY_STRING_PATTERN =
-  /<key>([\s\S]*?)<\/key>\s*<string>([\s\S]*?)<\/string>/gu;
+const XML_WHITESPACE_PATTERN = /\s*/uy;
 
 const XML_ENTITIES: Readonly<Record<string, string>> = {
   amp: "&",
@@ -108,43 +98,88 @@ export function escapeXml(value: string): string {
     .replace(/'/gu, "&apos;");
 }
 
-function parseLaunchdEnvironment(content: string): Record<string, string> {
-  const environmentBody =
-    LAUNCHD_ENVIRONMENT_PATTERN.exec(content)?.[1] ?? content;
+function findLaunchdValue(
+  content: string,
+  name: string,
+  tag: "string" | "array" | "dict",
+): { start: number; end: number; body: string } | null {
+  const key = `<key>${name}</key>`;
+  const open = `<${tag}>`;
+  const close = `</${tag}>`;
 
+  for (
+    let start = content.indexOf(key);
+    start !== -1;
+    start = content.indexOf(key, start + key.length)
+  ) {
+    XML_WHITESPACE_PATTERN.lastIndex = start + key.length;
+    XML_WHITESPACE_PATTERN.exec(content);
+    const valueStart = XML_WHITESPACE_PATTERN.lastIndex;
+
+    if (!content.startsWith(open, valueStart)) continue;
+
+    const bodyStart = valueStart + open.length;
+    const bodyEnd = content.indexOf(close, bodyStart);
+
+    if (bodyEnd === -1) return null;
+
+    return {
+      start,
+      end: bodyEnd + close.length,
+      body: content.slice(bodyStart, bodyEnd),
+    };
+  }
+
+  return null;
+}
+
+function readLaunchdEnvironment(body: string): Record<string, string> {
   const environment: Record<string, string> = {};
+  let key: { name: string; end: number } | null = null;
 
-  for (const match of environmentBody.matchAll(XML_KEY_STRING_PATTERN)) {
-    environment[unescapeXml(match[1] ?? "")] = unescapeXml(match[2] ?? "");
+  for (const match of body.matchAll(XML_TEXT_ELEMENT_PATTERN)) {
+    const [, tag, value] = match;
+
+    if (tag === "key") {
+      key = {
+        name: unescapeXml(value ?? ""),
+        end: match.index + match[0].length,
+      };
+    } else if (key !== null) {
+      if (body.slice(key.end, match.index).trim() === "") {
+        environment[key.name] = unescapeXml(value ?? "");
+      }
+
+      key = null;
+    }
   }
 
   return environment;
 }
 
+function launchdEnvironmentBody(content: string): string | undefined {
+  return findLaunchdValue(content, "EnvironmentVariables", "dict")?.body;
+}
+
 export function parseLaunchdPlist(
   content: string,
 ): ParsedMachineServiceDefinition | null {
-  const label = LAUNCHD_LABEL_PATTERN.exec(content)?.[1];
-  const programArguments = LAUNCHD_PROGRAM_ARGUMENTS_PATTERN.exec(content)?.[1];
+  const label = findLaunchdValue(content, "Label", "string");
+  const argumentsValue = findLaunchdValue(content, "ProgramArguments", "array");
 
-  if (label === undefined || programArguments === undefined) {
-    return null;
-  }
+  if (label === null || argumentsValue === null) return null;
 
-  const environmentBody = LAUNCHD_ENVIRONMENT_PATTERN.exec(content)?.[1] ?? "";
-  const environment: Record<string, string> = {};
+  const programArguments: string[] = [];
 
-  for (const match of environmentBody.matchAll(XML_KEY_STRING_PATTERN)) {
-    environment[unescapeXml(match[1] ?? "")] = unescapeXml(match[2] ?? "");
+  for (const match of argumentsValue.body.matchAll(XML_TEXT_ELEMENT_PATTERN)) {
+    if (match[1] === "string")
+      programArguments.push(unescapeXml(match[2] ?? ""));
   }
 
   return {
-    unitName: unescapeXml(label),
-    programArguments: Array.from(
-      programArguments.matchAll(XML_STRING_PATTERN),
-      (match) => unescapeXml(match[1] ?? ""),
-    ),
-    environment,
+    unitName: unescapeXml(label.body),
+    programArguments,
+    environment: readLaunchdEnvironment(launchdEnvironmentBody(content) ?? ""),
   };
 }
 
@@ -152,14 +187,20 @@ export function formatLaunchdPlist(
   content: string,
   programArguments: readonly string[],
 ): string {
+  const argumentsValue = findLaunchdValue(content, "ProgramArguments", "array");
+
+  if (argumentsValue === null) return content;
+
   const formattedArguments = programArguments
     .map((argument) => `    <string>${escapeXml(argument)}</string>\n`)
     .join("");
 
-  return content.replace(
-    LAUNCHD_PROGRAM_ARGUMENTS_PATTERN,
-    () =>
-      `<key>ProgramArguments</key>\n  <array>\n${formattedArguments}  </array>`,
+  const formatted = `<key>ProgramArguments</key>\n  <array>\n${formattedArguments}  </array>`;
+
+  return (
+    content.slice(0, argumentsValue.start) +
+    formatted +
+    content.slice(argumentsValue.end)
   );
 }
 
@@ -338,7 +379,7 @@ function parseServiceDataDir(
 ): string | null {
   const environment =
     manager === "launchd"
-      ? parseLaunchdEnvironment(content)
+      ? readLaunchdEnvironment(launchdEnvironmentBody(content) ?? content)
       : parseSystemdEnvironment(content);
 
   return environment[DATA_DIR_ENV_NAME] ?? null;

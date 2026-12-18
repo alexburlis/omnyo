@@ -151,7 +151,8 @@ describe("same-ID authentication and durable retirement", () => {
         const root = await writeInertPlugin(
           harness.config.dataDir,
           "inert-access-owner",
-          `import {existsSync,appendFileSync} from 'node:fs'; export default function plugin(api) { appendFileSync(${JSON.stringify(loaded)}, 'loaded\\n'); api.experimental_serverAccess.register({ id:'inert-relay', displayName:'Owned inert relay',description:'No external provider',availability:async()=>({status:'available'}),acquire:async()=>({id:'old-owned-grant',serverUrl:${JSON.stringify(baseUrl)}}),release:async({grantId})=>{ if(!existsSync(${JSON.stringify(allowRelease)})) throw new Error('Inert release transport failure'); appendFileSync(${JSON.stringify(releases)},grantId+'\\n'); } }); }`,
+          `import fixture from './fixture.json'; import {existsSync,appendFileSync} from 'node:fs'; export default function plugin(api) { appendFileSync(fixture.loaded, 'loaded\\n'); api.experimental_serverAccess.register({ id:'inert-relay', displayName:'Owned inert relay',description:'No external provider',availability:async()=>({status:'available'}),acquire:async()=>({id:'old-owned-grant',serverUrl:fixture.baseUrl}),release:async({grantId})=>{ if(!existsSync(fixture.allowRelease)) throw new Error('Inert release transport failure'); appendFileSync(fixture.releases,grantId+'\\n'); } }); }`,
+          { loaded, baseUrl, allowRelease, releases },
         );
 
         await harness.pluginService.installPath(root);
