@@ -377,7 +377,7 @@ A hover bubble with its own timer and surface (chat-topics `useHint`, `HoverHint
 
 | File | Lines |
 | --- | --- |
-| [standalone-plugins/chat-topics/app.tsx](../../../standalone-plugins/chat-topics/app.tsx) | 666 |
+| [standalone-plugins/chat-topics/app.tsx](../../../standalone-plugins/chat-topics/app.tsx) | 670 |
 
 ### `hand-made-hint-css` — 7 lines in 1 files
 
@@ -385,7 +385,7 @@ The CSS of chat-topics' hand-made bubbles, including their entries in the reduce
 
 | File | Lines |
 | --- | --- |
-| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 933, 951, 2156, 2173, 2178, 2181, 2188 |
+| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 928, 946, 2153, 2170, 2175, 2178, 2185 |
 
 ### `hover-card-css` — 1 lines in 1 files
 
@@ -411,7 +411,7 @@ A glyph, dot, meter or section (not a control) with both `aria-label` and `title
 | [standalone-plugins/canvas/components/node.tsx](../../../standalone-plugins/canvas/components/node.tsx) | 349, 370 |
 | [standalone-plugins/chat-groups/app.tsx](../../../standalone-plugins/chat-groups/app.tsx) | 473, 547 |
 | [standalone-plugins/chat-topics/app.tsx](../../../standalone-plugins/chat-topics/app.tsx) | 488, 525, 536 |
-| [standalone-plugins/chat-topics/components/feed.tsx](../../../standalone-plugins/chat-topics/components/feed.tsx) | 782, 1209, 1476 |
+| [standalone-plugins/chat-topics/components/feed.tsx](../../../standalone-plugins/chat-topics/components/feed.tsx) | 782, 1208, 1475 |
 | [standalone-plugins/chat-topics/components/project-items.tsx](../../../standalone-plugins/chat-topics/components/project-items.tsx) | 434 |
 | [standalone-plugins/chat-topics/components/state-dot.tsx](../../../standalone-plugins/chat-topics/components/state-dot.tsx) | 60 |
 | [standalone-plugins/chat-topics/components/thread-usage.tsx](../../../standalone-plugins/chat-topics/components/thread-usage.tsx) | 39 |

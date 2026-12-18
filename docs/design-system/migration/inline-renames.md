@@ -186,7 +186,7 @@ A use of the Chat Topics copy of the rename hook. Move it to `useInlineRename`.
 | --- | --- |
 | [standalone-plugins/chat-topics/app.tsx](../../../standalone-plugins/chat-topics/app.tsx) | 361 |
 | [standalone-plugins/chat-topics/components/chat-group-row.tsx](../../../standalone-plugins/chat-topics/components/chat-group-row.tsx) | 38 |
-| [standalone-plugins/chat-topics/components/feed.tsx](../../../standalone-plugins/chat-topics/components/feed.tsx) | 732, 1113, 1407 |
+| [standalone-plugins/chat-topics/components/feed.tsx](../../../standalone-plugins/chat-topics/components/feed.tsx) | 732, 1112, 1406 |
 | [standalone-plugins/chat-topics/components/project-items.tsx](../../../standalone-plugins/chat-topics/components/project-items.tsx) | 264 |
 
 ### `rename-state` — 1 lines in 1 files

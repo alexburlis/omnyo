@@ -317,7 +317,7 @@ Leave: plugin tiles in an avatar's place that are not a person: Chat Topics' cow
 
 | File | Lines |
 | --- | --- |
-| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 2303 |
+| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 2300 |
 | [standalone-plugins/sentry/src/ui/style.css](../../../standalone-plugins/sentry/src/ui/style.css) | 249 |
 
 ### Left alone, listed by hand

@@ -643,7 +643,7 @@ Variants A–E: focus drawn with a `ring-*` box shadow. Replace with `FOCUS_RING
 | [apps/app/src/components/ui/managed-preview-link.tsx](../../../apps/app/src/components/ui/managed-preview-link.tsx) | 462 |
 | [apps/app/src/components/ui/markdown-preview.tsx](../../../apps/app/src/components/ui/markdown-preview.tsx) | 1327 |
 | [apps/app/src/components/ui/open-in-editor-button.tsx](../../../apps/app/src/components/ui/open-in-editor-button.tsx) | 28 |
-| [apps/app/src/components/ui/sidebar.tsx](../../../apps/app/src/components/ui/sidebar.tsx) | 2815 |
+| [apps/app/src/components/ui/sidebar.tsx](../../../apps/app/src/components/ui/sidebar.tsx) | 3075 |
 | [apps/app/src/components/ui/tab-pill.tsx](../../../apps/app/src/components/ui/tab-pill.tsx) | 18, 112 |
 | [apps/app/src/views/MachineSettingsView.tsx](../../../apps/app/src/views/MachineSettingsView.tsx) | 162, 204, 713, 743 |
 | [apps/app/src/views/NeedsYouPage.tsx](../../../apps/app/src/views/NeedsYouPage.tsx) | 105 |
@@ -761,7 +761,7 @@ Variant J: plain CSS outlines. Move to the class in TSX where the plugin renders
 | [standalone-plugins/canvas/editor.css](../../../standalone-plugins/canvas/editor.css) | 128, 636 |
 | [standalone-plugins/canvas/project.css](../../../standalone-plugins/canvas/project.css) | 205, 285, 540, 672, 756, 1084, 1292 |
 | [standalone-plugins/chat-groups/app.css](../../../standalone-plugins/chat-groups/app.css) | 38 |
-| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 549, 907, 1072, 2120, 2583 |
+| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 547, 905, 1067, 2117, 2580 |
 | [standalone-plugins/chat-topics/task-manager.css](../../../standalone-plugins/chat-topics/task-manager.css) | 33, 139 |
 | [standalone-plugins/inline-ui/records.css](../../../standalone-plugins/inline-ui/records.css) | 195 |
 | [standalone-plugins/project-actions/app.css](../../../standalone-plugins/project-actions/app.css) | 50, 263 |

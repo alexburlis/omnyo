@@ -97,14 +97,44 @@ describe("app.css mobile drawer backdrop", () => {
   const BLURRED_BACKDROP =
     '[data-sidebar-mobile-backdrop]:is( [data-state="open"], [data-vaul-animate="false"] )';
 
-  it("blurs the page while the drawer is open or its opacity is being driven", () => {
+  it("blurs the page lightly without extra saturate or nested sidebar filter layers", () => {
     const rule = flatCss
       .split(`${BLURRED_BACKDROP} {`)[1]
       ?.split("}")[0]
       ?.replace(/\s+/g, "");
 
-    expect(rule).toContain("-webkit-backdrop-filter:blur(");
-    expect(rule).toMatch(/(^|;)backdrop-filter:blur\(/);
+    expect(rule).toContain("-webkit-backdrop-filter:blur(10px)");
+    expect(rule).toMatch(/(^|;)backdrop-filter:blur\(10px\)/);
+    expect(rule).not.toContain("saturate(");
+
+    const sidebarInnerRule = flatCss
+      .split(
+        '[data-sidebar="panel"][data-vaul-drawer-direction] [data-sidebar="sidebar"] {',
+      )[1]
+      ?.split("}")[0];
+
+    expect(sidebarInnerRule).not.toContain("will-change: filter");
+    expect(flatCss).not.toContain(
+      '[data-sidebar="panel"][data-vaul-drawer-direction] [data-sidebar="sidebar"] { will-change: filter;',
+    );
+
+    const chatTopicsCss = readFileSync(
+      join(
+        dirname(fileURLToPath(import.meta.url)),
+        "../../../standalone-plugins/chat-topics/app.css",
+      ),
+      "utf8",
+    );
+
+    const ctToolbarRule = chatTopicsCss
+      .replace(/\s+/g, " ")
+      .split(
+        '[data-sidebar="panel"][data-vaul-drawer-direction] .ct-toolbar {',
+      )[1]
+      ?.split("}")[0];
+
+    expect(ctToolbarRule).toBeDefined();
+    expect(ctToolbarRule).not.toContain("backdrop-filter");
   });
 
   it("drops the backdrop blur under Reduce Transparency", () => {

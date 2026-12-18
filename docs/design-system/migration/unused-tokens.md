@@ -221,7 +221,7 @@ Assertions that name a removed token.
 
 | File | Lines |
 | --- | --- |
-| [apps/app/src/app.css.test.ts](../../../apps/app/src/app.css.test.ts) | 158 |
+| [apps/app/src/app.css.test.ts](../../../apps/app/src/app.css.test.ts) | 188 |
 | [apps/app/src/components/ui/theme.test.ts](../../../apps/app/src/components/ui/theme.test.ts) | 355, 476, 694, 747 |
 | [apps/app/src/lib/cn-type-sizes.test.ts](../../../apps/app/src/lib/cn-type-sizes.test.ts) | 6, 14 |
 

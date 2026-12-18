@@ -376,7 +376,7 @@ Catalog page: `apps/app/src/components/ui/option-card.stories.tsx` (`Overview`),
   { "id": "dock-project-grid", "tag": "button", "pattern": "className=\\{cellClassName\\}", "paths": ["apps/app/src/components/promptbox/dock/NewChatDock.tsx"], "leave": true, "note": "The new-chat dock's project tiles and its More projects cell: `aria-pressed` tiles inside `ContextMenuTrigger asChild`, part of the dock's own design (segmented-controls says the same)." }
 ],
   "sites": [
-    { "file": "standalone-plugins/chat-topics/components/answer-card.tsx", "symbol": "AnswerCard: answer options, free-text answer", "lines": [109, 135], "note": "Agent answer chips that send on click (group at line 107) and the typed answer beside them. Question form with `QuestionNoteField`, after the one-click decision." },
+    { "file": "standalone-plugins/chat-topics/components/answer-card.tsx", "symbol": "AnswerCard: answer options, free-text answer", "lines": [115, 141], "note": "Agent answer chips that send on click (group at line 113) and the typed answer beside them. Question form with `QuestionNoteField`, after the one-click decision." },
     { "file": "standalone-plugins/canvas/components/node.tsx", "symbol": "DecisionContent options (.cnv-option)", "lines": [811], "note": "Answers to an agent's decision node that send on click, with a recommended mark. Question form after the one-click decision; delete `.cnv-option` (`app.css:645` to `:679`)." }
   ] }
 ```
@@ -448,7 +448,7 @@ A bordered tile around a shared RadioGroupItem: SharePopover visibility, Keep Aw
 
 | File | Where | Change |
 | --- | --- | --- |
-| [standalone-plugins/chat-topics/components/answer-card.tsx](../../../standalone-plugins/chat-topics/components/answer-card.tsx) | `AnswerCard: answer options, free-text answer`, lines 109, 135 | Agent answer chips that send on click (group at line 107) and the typed answer beside them. Question form with `QuestionNoteField`, after the one-click decision. |
+| [standalone-plugins/chat-topics/components/answer-card.tsx](../../../standalone-plugins/chat-topics/components/answer-card.tsx) | `AnswerCard: answer options, free-text answer`, lines 115, 141 | Agent answer chips that send on click (group at line 113) and the typed answer beside them. Question form with `QuestionNoteField`, after the one-click decision. |
 | [standalone-plugins/canvas/components/node.tsx](../../../standalone-plugins/canvas/components/node.tsx) | `DecisionContent options (.cnv-option)`, lines 811 | Answers to an agent's decision node that send on click, with a recommended mark. Question form after the one-click decision; delete `.cnv-option` (`app.css:645` to `:679`). |
 
 ## Left alone on purpose

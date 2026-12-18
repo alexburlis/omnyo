@@ -225,7 +225,7 @@ A plugin custom property defined as a new colour step. Skips fallbacks (token-fa
 | File | Lines |
 | --- | --- |
 | [plugins/storage-retention/src/worktrees/style.css](../../../plugins/storage-retention/src/worktrees/style.css) | 6 |
-| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 742, 1112, 1113, 1119, 1142, 1849, 2794, 2795 |
+| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 740, 1107, 1108, 1114, 1137, 1846, 2791, 2792 |
 | [standalone-plugins/sentry/src/ui/style.css](../../../standalone-plugins/sentry/src/ui/style.css) | 3, 4, 5, 6, 7, 8 |
 | [standalone-plugins/skill-discovery/app.css](../../../standalone-plugins/skill-discovery/app.css) | 6, 7, 8, 9, 10 |
 | [standalone-plugins/state-machines/src/styles/inspector.css](../../../standalone-plugins/state-machines/src/styles/inspector.css) | 823 |

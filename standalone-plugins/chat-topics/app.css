@@ -81,9 +81,7 @@
   animation-play-state: paused;
 }
 [data-sidebar="panel"][data-vaul-drawer-direction] .ct-toolbar {
-  background: color-mix(in oklab, var(--sidebar, var(--background)) 72%, transparent);
-  -webkit-backdrop-filter: blur(12px);
-  backdrop-filter: blur(12px);
+  background: color-mix(in oklab, var(--sidebar, var(--background)) 88%, transparent);
 
   --muted-foreground: var(--muted-foreground-on-fill);
   --subtle-foreground: var(--subtle-foreground-on-fill);
@@ -927,9 +925,6 @@ html[data-window-vibrancy] .ctf-row-mark-spin {
   --muted-foreground: var(--muted-foreground-on-fill);
   --subtle-foreground: var(--subtle-foreground-on-fill);
 }
-.ct-kids[data-fresh="true"] {
-  color: var(--foreground);
-}
 .ct-tip {
   margin: 0;
   padding: 6px 10px;
@@ -1293,6 +1288,7 @@ html[data-window-vibrancy] .ctf-row-mark-spin {
   isolation: isolate;
   cursor: pointer;
   border-radius: 10px;
+  touch-action: manipulation;
 }
 .ctf-row-surface:hover,
 .ctf-row[data-menu-open="true"] > .ctf-row-surface,
@@ -1323,6 +1319,7 @@ html[data-window-vibrancy] .ctf-row-mark-spin {
   border-radius: inherit;
   color: var(--foreground);
   text-decoration: none;
+  touch-action: manipulation;
 }
 .ctf-row-project {
   position: relative;
@@ -2949,6 +2946,7 @@ html[data-window-vibrancy] .ctf-row-mark-spin {
     margin-block: -3px;
     background: none;
     color: var(--muted-foreground);
+    touch-action: manipulation;
   }
   .ct-need-act-label {
     display: none;
@@ -2957,5 +2955,16 @@ html[data-window-vibrancy] .ctf-row-mark-spin {
 @media (forced-colors: active) {
   :is(.ctf-heading-count, .ct-count)[data-tone="attention"]::before {
     background: CanvasText;
+  }
+}
+@media (hover: hover) and (pointer: fine) {
+  :is(.ct-row, .ctf-row-main, .ctf-kid-row):not(
+      :hover,
+      :focus-within,
+      [data-menu-open="true"],
+      .ctf-row[data-menu-open="true"] > .ctf-row-surface > .ctf-row-main
+    )
+    .ct-kids[aria-expanded="false"] {
+    display: none;
   }
 }

@@ -251,7 +251,7 @@ Move the conditional role and the inner sweep together, retaining the accessible
 | File | Lines |
 | --- | --- |
 | [standalone-plugins/canvas/components/node.tsx](../../../standalone-plugins/canvas/components/node.tsx) | 857 |
-| [standalone-plugins/chat-topics/components/feed.tsx](../../../standalone-plugins/chat-topics/components/feed.tsx) | 1628 |
+| [standalone-plugins/chat-topics/components/feed.tsx](../../../standalone-plugins/chat-topics/components/feed.tsx) | 1627 |
 | [standalone-plugins/inline-ui/blocks.tsx](../../../standalone-plugins/inline-ui/blocks.tsx) | 151 |
 | [standalone-plugins/pursue/app.tsx](../../../standalone-plugins/pursue/app.tsx) | 220 |
 
@@ -289,7 +289,7 @@ A plugin's own bar track (for State Machines, the `.stm-meter progress` rule; `.
 | File | Lines |
 | --- | --- |
 | [standalone-plugins/canvas/app.css](../../../standalone-plugins/canvas/app.css) | 535 |
-| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 1772 |
+| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 1769 |
 | [standalone-plugins/inline-ui/app.css](../../../standalone-plugins/inline-ui/app.css) | 272 |
 | [standalone-plugins/project-actions/app.css](../../../standalone-plugins/project-actions/app.css) | 66 |
 | [standalone-plugins/state-machines/src/styles/base.css](../../../standalone-plugins/state-machines/src/styles/base.css) | 520 |

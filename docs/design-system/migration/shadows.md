@@ -350,7 +350,7 @@ Variant D: `var(--shadow-md)` or larger as a layer in plugin CSS, all on floatin
 | --- | --- |
 | [plugins/ask-user-question/src/sidebar/callback-links-dom.ts](../../../plugins/ask-user-question/src/sidebar/callback-links-dom.ts) | 226 |
 | [standalone-plugins/canvas/project.css](../../../standalone-plugins/canvas/project.css) | 429, 498, 878, 1222, 1350, 1572, 1582 |
-| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 1559, 2168 |
+| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 1556, 2165 |
 | [standalone-plugins/sentry/src/ui/style.css](../../../standalone-plugins/sentry/src/ui/style.css) | 629 |
 | [standalone-plugins/skill-discovery/app.css](../../../standalone-plugins/skill-discovery/app.css) | 209 |
 | [standalone-plugins/state-machines/src/styles/graph.css](../../../standalone-plugins/state-machines/src/styles/graph.css) | 794 |

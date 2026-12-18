@@ -457,7 +457,7 @@ Variants A and B: `text-[Npx]`. 10/11/12/13/15/17/34 px have a token; 13.5, 21, 
 | [standalone-plugins/canvas/components/bound-module.tsx](../../../standalone-plugins/canvas/components/bound-module.tsx) | 181 |
 | [standalone-plugins/canvas/components/editor.tsx](../../../standalone-plugins/canvas/components/editor.tsx) | 161 |
 | [standalone-plugins/canvas/components/sources.tsx](../../../standalone-plugins/canvas/components/sources.tsx) | 455 |
-| [standalone-plugins/chat-topics/app.tsx](../../../standalone-plugins/chat-topics/app.tsx) | 671 |
+| [standalone-plugins/chat-topics/app.tsx](../../../standalone-plugins/chat-topics/app.tsx) | 675 |
 | [standalone-plugins/chat-topics/components/tag-settings.tsx](../../../standalone-plugins/chat-topics/components/tag-settings.tsx) | 177 |
 | [standalone-plugins/glance/components/dev-servers.tsx](../../../standalone-plugins/glance/components/dev-servers.tsx) | 154, 252, 260, 383 |
 | [standalone-plugins/report-bug/app.tsx](../../../standalone-plugins/report-bug/app.tsx) | 833, 861, 987, 1007, 1010, 1016, 1245 |
@@ -522,7 +522,7 @@ Variant E: px and rem sizes in plugin CSS and CSS strings. Use `var(--text-*)`. 
 | [standalone-plugins/canvas/app.css](../../../standalone-plugins/canvas/app.css) | 485, 492, 498, 1028, 1037, 1046, 1112, 1118, 1124, 1215, 1283, 1293 |
 | [standalone-plugins/canvas/editor.css](../../../standalone-plugins/canvas/editor.css) | 44, 110, 231, 244, 253, 267, 275, 404, 543, 564, 578, 583, 677, 706, 726 |
 | [standalone-plugins/chat-groups/app.css](../../../standalone-plugins/chat-groups/app.css) | 10, 128, 146, 168, 201, 261, 274, 351, 364 |
-| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 221, 344, 409, 438, 481, 506, 524, 535, 638, 702, 725, 735, 848, 855, 885, 939, 1029, 1038, 1048, 1055, 1068, 1093, 1156, 1175, 1191, 1211, 1219, 1237, 1374, 1464, 1503, 1527, 1555, 1568, 1583, 1589, 1683, 1714, 1736, 1757, 1767, 1797, 1825, 1911, 2037, 2095, 2268, 2348, 2361, 2397, 2459, 2473, 2519, 2592, 2670, 2698, 2709, 2743, 2788, 2809, 2812, 2819, 2856 |
+| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 219, 342, 407, 436, 479, 504, 522, 533, 636, 700, 723, 733, 846, 853, 883, 934, 1024, 1033, 1043, 1050, 1063, 1088, 1151, 1170, 1186, 1206, 1214, 1232, 1371, 1461, 1500, 1524, 1552, 1565, 1580, 1586, 1680, 1711, 1733, 1754, 1764, 1794, 1822, 1908, 2034, 2092, 2265, 2345, 2358, 2394, 2456, 2470, 2516, 2589, 2667, 2695, 2706, 2740, 2785, 2806, 2809, 2816, 2853 |
 | [standalone-plugins/chime/app.css](../../../standalone-plugins/chime/app.css) | 16, 17, 18, 19, 20, 26, 29 |
 | [standalone-plugins/inline-ui/app.css](../../../standalone-plugins/inline-ui/app.css) | 152, 165, 179, 219, 235, 260, 286 |
 | [standalone-plugins/inline-ui/comparison.css](../../../standalone-plugins/inline-ui/comparison.css) | 17, 28, 64, 86, 169, 176 |
@@ -541,7 +541,7 @@ Variant F: weights other than 400, 500 and 600. `700` → `600`; the rest wait f
 | [plugins/storage-retention/src/worktrees/style.css](../../../plugins/storage-retention/src/worktrees/style.css) | 36 |
 | [standalone-plugins/canvas/app.css](../../../standalone-plugins/canvas/app.css) | 412, 1029, 1038, 1090, 1208, 1284, 1294 |
 | [standalone-plugins/chat-groups/app.css](../../../standalone-plugins/chat-groups/app.css) | 130, 170, 282 |
-| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 130, 439, 507, 536, 664, 849, 1176, 1238, 1556, 1584, 1798, 2096, 2269, 2398 |
+| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 128, 437, 505, 534, 662, 847, 1171, 1233, 1553, 1581, 1795, 2093, 2266, 2395 |
 | [standalone-plugins/chat-topics/task-manager.css](../../../standalone-plugins/chat-topics/task-manager.css) | 65, 106, 217, 238 |
 | [standalone-plugins/inline-ui/app.css](../../../standalone-plugins/inline-ui/app.css) | 17, 158, 265 |
 | [standalone-plugins/inline-ui/records.css](../../../standalone-plugins/inline-ui/records.css) | 38 |

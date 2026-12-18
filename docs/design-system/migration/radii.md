@@ -311,7 +311,7 @@ Variant A: `rounded-[Npx]`. 2/4/8/10 px have a step; 3, 5 and 14 px wait for the
 | [apps/app/src/components/sidebar/SidebarHistoryNavigationControls.tsx](../../../apps/app/src/components/sidebar/SidebarHistoryNavigationControls.tsx) | 53 |
 | [apps/app/src/components/sidebar/SidebarListHeader.tsx](../../../apps/app/src/components/sidebar/SidebarListHeader.tsx) | 63, 180, 191, 309, 378 |
 | [apps/app/src/components/thread/timeline/ThreadContextWindowDetails.tsx](../../../apps/app/src/components/thread/timeline/ThreadContextWindowDetails.tsx) | 65, 175 |
-| [apps/app/src/components/ui/sidebar.tsx](../../../apps/app/src/components/ui/sidebar.tsx) | 2815 |
+| [apps/app/src/components/ui/sidebar.tsx](../../../apps/app/src/components/ui/sidebar.tsx) | 3075 |
 | [apps/app/src/views/thread-detail/PaneMaximizeButton.tsx](../../../apps/app/src/views/thread-detail/PaneMaximizeButton.tsx) | 77, 81 |
 | [plugins/provider-codex/app.tsx](../../../plugins/provider-codex/app.tsx) | 122 |
 | [plugins/tasks/views/work/header.tsx](../../../plugins/tasks/views/work/header.tsx) | 594 |
@@ -397,7 +397,7 @@ Variant C: px and rem radii in plugin CSS. Use `var(--radius-*)`; 6 and 10 px us
 | [standalone-plugins/canvas/editor.css](../../../standalone-plugins/canvas/editor.css) | 617, 645, 702 |
 | [standalone-plugins/canvas/project.css](../../../standalone-plugins/canvas/project.css) | 38, 84, 105, 217, 243, 266, 300, 332, 496, 532, 570, 633, 671, 693, 750, 781, 819, 849, 1022, 1050, 1093, 1105, 1142, 1268, 1278, 1323, 1348, 1390, 1393, 1490, 1570, 1580 |
 | [standalone-plugins/chat-groups/app.css](../../../standalone-plugins/chat-groups/app.css) | 9, 79, 80, 88, 89, 125, 215, 239, 248, 302, 323 |
-| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 42, 335, 343, 383, 408, 457, 480, 505, 545, 562, 622, 674, 692, 715, 937, 1015, 1028, 1066, 1081, 1092, 1154, 1295, 1337, 1358, 1390, 1463, 1516, 1526, 1602, 1694, 1713, 1734, 1794, 1869, 1893, 2165, 2295, 2311, 2476, 2502, 2575, 2642, 2768, 2778 |
+| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 42, 333, 341, 381, 406, 455, 478, 503, 543, 560, 620, 672, 690, 713, 932, 1010, 1023, 1061, 1076, 1087, 1149, 1290, 1334, 1355, 1387, 1460, 1513, 1523, 1599, 1691, 1710, 1731, 1791, 1866, 1890, 2162, 2292, 2308, 2473, 2499, 2572, 2639, 2765, 2775 |
 | [standalone-plugins/chat-topics/task-manager.css](../../../standalone-plugins/chat-topics/task-manager.css) | 9 |
 | [standalone-plugins/chime/app.css](../../../standalone-plugins/chime/app.css) | 21 |
 | [standalone-plugins/inline-ui/app.css](../../../standalone-plugins/inline-ui/app.css) | 98, 106, 147 |
