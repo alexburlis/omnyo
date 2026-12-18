@@ -81,6 +81,10 @@ export const bridgePromptResultSchema = z.union([
   z.object({ cancelled: z.literal(true) }).strict(),
 ]);
 
+export const bridgeConnectSignInResultSchema = z
+  .object({ signedIn: z.boolean() })
+  .strict();
+
 export const bridgeAppearancePayloadSchema = z
   .object({
     preference: z.enum(["system", "light", "dark"]),
@@ -118,6 +122,12 @@ const bridgeRequestSchema = z.discriminatedUnion("kind", [
   z
     .object({
       kind: z.literal("refresh-auth"),
+      payload: z.object({}).strict(),
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal("connect-sign-in"),
       payload: z.object({}).strict(),
     })
     .strict(),

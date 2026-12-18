@@ -13,9 +13,27 @@ const mocks = vi.hoisted(() => ({
   push: vi.fn(),
 }));
 
+const hookState = vi.hoisted(() => ({
+  values: [] as unknown[],
+  cursor: 0,
+}));
+
 vi.mock("react", async (original) => ({
   ...(await original<typeof import("react")>()),
-  useState: (initial: unknown) => [initial, vi.fn()],
+  useState: (initial: unknown) => {
+    const index = hookState.cursor++;
+
+    if (!(index in hookState.values)) hookState.values[index] = initial;
+
+    const setState = (next: unknown) => {
+      hookState.values[index] =
+        typeof next === "function"
+          ? (next as (prev: unknown) => unknown)(hookState.values[index])
+          : next;
+    };
+
+    return [hookState.values[index], setState];
+  },
 }));
 
 vi.mock("react-native", () => ({
@@ -66,6 +84,8 @@ vi.mock("@/ui", () => ({
 
 beforeEach(() => {
   vi.clearAllMocks();
+  hookState.values = [];
+  hookState.cursor = 0;
 
   if (process.env.EXPO_OS !== "ios") process.env.EXPO_OS = "ios";
 });
@@ -270,5 +290,54 @@ describe("server options platform adapters", () => {
     });
 
     expect(sheet.props.actions).toBe(actions);
+  });
+
+  it("tracks pending server removal and ignores duplicate remove requests", async () => {
+    process.env.EXPO_OS = "ios";
+    vi.resetModules();
+
+    let resolveRemoval!: (value: { sessionCleared: boolean }) => void;
+    mocks.remove.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveRemoval = resolve;
+        }),
+    );
+
+    const { useServerActions } = await import("./useServerActions");
+
+    const initialServer = useServerActions();
+    expect(initialServer.isPending(profile.id)).toBe(false);
+
+    const initialRemove = initialServer
+      .actionsFor(profile)
+      .find((action) => action.key === "remove");
+
+    initialRemove?.onPress();
+    mocks.confirm.mock.calls[0]?.[0].onConfirm();
+
+    expect(mocks.remove).toHaveBeenCalledTimes(1);
+
+    hookState.cursor = 0;
+    const pendingServer = useServerActions();
+    expect(pendingServer.isPending(profile.id)).toBe(true);
+
+    const pendingActions = pendingServer.actionsFor(profile);
+    expect(pendingActions.every((action) => action.disabled === true)).toBe(
+      true,
+    );
+    expect(
+      pendingActions.find((action) => action.key === "remove")?.label,
+    ).toBe("Removing…");
+
+    mocks.confirm.mock.calls[0]?.[0].onConfirm();
+    expect(mocks.remove).toHaveBeenCalledTimes(1);
+
+    resolveRemoval({ sessionCleared: true });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    hookState.cursor = 0;
+    const settledServer = useServerActions();
+    expect(settledServer.isPending(profile.id)).toBe(false);
   });
 });

@@ -8,15 +8,11 @@ import type {
   SidebarProjectSummary,
   Task,
 } from "../shared/contract.js";
-import { errorMessage } from "../shared/errors.js";
 import { TaskWorkingDot } from "../components/working-dot.js";
 import { useCollapsedSections } from "../shared/collapsed-sections.js";
-import { useTasksRpc, useWorkSession } from "./data.js";
+import { useWorkSession } from "./data.js";
 import { DEFAULT_WORK_ROUTE, type TasksRoute } from "./routes.js";
-import {
-  PresetDialog,
-  savePresetDraft,
-} from "../views/manage/preset-dialog.js";
+import { PresetDialog } from "../views/manage/preset-dialog.js";
 import { Icon } from "@/components/ui/icon";
 import { DelayedLoading } from "@/components/ui/delayed-loading";
 import { FOCUS_RING_CLASS } from "@/components/ui/focus-ring";
@@ -254,31 +250,6 @@ function SidebarSkeleton() {
         ))}
       </div>
     </DelayedLoading>
-  );
-}
-
-function SidebarPresetDialog({
-  editing,
-  onClose,
-}: {
-  editing: Preset | null;
-  onClose: () => void;
-}) {
-  const rpc = useTasksRpc();
-
-  return (
-    <PresetDialog
-      open
-      onOpenChange={(open) => {
-        if (!open) onClose();
-      }}
-      editing={editing}
-      onSave={(draft) =>
-        savePresetDraft(rpc, editing, draft).catch((saveError: unknown) => {
-          toast.error(errorMessage(saveError));
-        })
-      }
-    />
   );
 }
 
@@ -530,10 +501,13 @@ export function TasksSidebar({
         </SidebarRow>
       </div>
       {canManagePresets && presetDialog ? (
-        <SidebarPresetDialog
+        <PresetDialog
+          open
           key={presetDialog.key}
           editing={presetDialog.editing}
-          onClose={() => setPresetDialog(null)}
+          onOpenChange={(open) => {
+            if (!open) setPresetDialog(null);
+          }}
         />
       ) : null}
     </div>

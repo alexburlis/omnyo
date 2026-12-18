@@ -165,7 +165,7 @@ A padding, margin, gap or offset class in whole pixels or sixteenths of a rem. E
 | --- | --- |
 | [apps/app/src/components/layout/AccountAvatar.tsx](../../../apps/app/src/components/layout/AccountAvatar.tsx) | 59 |
 | [apps/app/src/components/native-shell/NativeShellPage.tsx](../../../apps/app/src/components/native-shell/NativeShellPage.tsx) | 135, 144, 149 |
-| [apps/app/src/components/permissions/MacosPermissionsCatcherBanner.tsx](../../../apps/app/src/components/permissions/MacosPermissionsCatcherBanner.tsx) | 151 |
+| [apps/app/src/components/permissions/MacosPermissionsCatcherBanner.tsx](../../../apps/app/src/components/permissions/MacosPermissionsCatcherBanner.tsx) | 162 |
 | [apps/app/src/components/pickers/EnvironmentPicker.tsx](../../../apps/app/src/components/pickers/EnvironmentPicker.tsx) | 936, 1129 |
 | [apps/app/src/components/pickers/MachinePicker.tsx](../../../apps/app/src/components/pickers/MachinePicker.tsx) | 216 |
 | [apps/app/src/components/pickers/ModelReasoningMenu.tsx](../../../apps/app/src/components/pickers/ModelReasoningMenu.tsx) | 23, 64, 164 |
@@ -174,11 +174,11 @@ A padding, margin, gap or offset class in whole pixels or sixteenths of a rem. E
 | [apps/app/src/components/plugin/PluginSettings.tsx](../../../apps/app/src/components/plugin/PluginSettings.tsx) | 917 |
 | [apps/app/src/components/promptbox/banner/LazyQueuedMessagesList.tsx](../../../apps/app/src/components/promptbox/banner/LazyQueuedMessagesList.tsx) | 80 |
 | [apps/app/src/components/promptbox/banner/QueuedMessagesList.tsx](../../../apps/app/src/components/promptbox/banner/QueuedMessagesList.tsx) | 2151 |
-| [apps/app/src/components/promptbox/PromptBoxInternal.tsx](../../../apps/app/src/components/promptbox/PromptBoxInternal.tsx) | 4551, 4683 |
+| [apps/app/src/components/promptbox/PromptBoxInternal.tsx](../../../apps/app/src/components/promptbox/PromptBoxInternal.tsx) | 4569, 4702 |
 | [apps/app/src/components/settings/FilesSettingsPage.tsx](../../../apps/app/src/components/settings/FilesSettingsPage.tsx) | 148 |
 | [apps/app/src/components/settings/MachinesSettingsSection.tsx](../../../apps/app/src/components/settings/MachinesSettingsSection.tsx) | 1467 |
 | [apps/app/src/components/settings/SettingsRootList.tsx](../../../apps/app/src/components/settings/SettingsRootList.tsx) | 29 |
-| [apps/app/src/components/settings/UpdatesSettingsSection.tsx](../../../apps/app/src/components/settings/UpdatesSettingsSection.tsx) | 1662 |
+| [apps/app/src/components/settings/UpdatesSettingsSection.tsx](../../../apps/app/src/components/settings/UpdatesSettingsSection.tsx) | 1664 |
 | [apps/app/src/components/sharing/ContinueInOwnChatBar.tsx](../../../apps/app/src/components/sharing/ContinueInOwnChatBar.tsx) | 260, 291 |
 | [apps/app/src/components/thread/timeline/CompactionQueuedMessages.tsx](../../../apps/app/src/components/thread/timeline/CompactionQueuedMessages.tsx) | 80 |
 | [apps/app/src/components/thread/timeline/MessageActionBar.tsx](../../../apps/app/src/components/thread/timeline/MessageActionBar.tsx) | 142, 144 |
@@ -186,7 +186,7 @@ A padding, margin, gap or offset class in whole pixels or sixteenths of a rem. E
 | [apps/app/src/components/thread/timeline/timeline-step-rail.ts](../../../apps/app/src/components/thread/timeline/timeline-step-rail.ts) | 126, 158 |
 | [apps/app/src/components/tools/plugin-detail-banner.tsx](../../../apps/app/src/components/tools/plugin-detail-banner.tsx) | 46 |
 | [apps/app/src/views/thread-detail/PaneMaximizeButton.tsx](../../../apps/app/src/views/thread-detail/PaneMaximizeButton.tsx) | 54, 55, 56, 57, 206 |
-| [plugins/account-usage/components/usage-footer.tsx](../../../plugins/account-usage/components/usage-footer.tsx) | 860, 964 |
+| [plugins/account-usage/components/usage-footer.tsx](../../../plugins/account-usage/components/usage-footer.tsx) | 870, 974 |
 | [plugins/push-notifications/chat-notices.tsx](../../../plugins/push-notifications/chat-notices.tsx) | 143 |
 | [plugins/tasks/views/activity/task-activity.tsx](../../../plugins/tasks/views/activity/task-activity.tsx) | 260, 749 |
 | [plugins/tasks/views/work/board.tsx](../../../plugins/tasks/views/work/board.tsx) | 615 |

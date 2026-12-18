@@ -68,6 +68,10 @@ const configSchema = z.object({
 });
 
 export const rpcContract = defineRpcContract({
+  nativeSound: {
+    input: z.object({ kind: eventKindSchema, projectId: z.string() }),
+    output: z.object({ sound: soundIdSchema.nullable() }),
+  },
   getConfig: {
     input: z.null(),
     output: z.object({
@@ -773,6 +777,16 @@ export default async function plugin(api: PluginApi) {
   });
 
   api.rpc.register(rpcContract, {
+    async nativeSound({ kind, projectId }) {
+      const config = await loadConfig(api);
+      const audible =
+        config.enabled &&
+        config.deliveryMode === "client" &&
+        config.volume > 0 &&
+        config.eventEnabled[kind] &&
+        !config.mutedProjectIds.includes(projectId);
+      return { sound: audible ? config.eventSounds[kind] : null };
+    },
     async getConfig() {
       const projects = await api.sdk.projects.list({ includePersonal: true });
 

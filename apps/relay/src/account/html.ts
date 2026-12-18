@@ -6,6 +6,7 @@ import type {
   ServerSummary,
   SignInMethods,
 } from "./api.js";
+import type { MobileSessionSummary } from "./mobile-auth.js";
 import type { LinkRequestSummary, LinkRequestView } from "./account.js";
 
 const ESCAPES: Readonly<Record<string, string>> = {
@@ -51,6 +52,7 @@ export const MESSAGES: Readonly<Record<string, string>> = {
   "server-disconnected": "Server disconnected.",
   "server-removed": "Server removed.",
   "machine-revoked": "Device revoked.",
+  "mobile-session-revoked": "Mobile app signed out.",
   "link-denied": "Request denied.",
   "invalid-invite": "This invite link isn't valid.",
   "expired-invite": "This invite link has expired.",
@@ -485,7 +487,13 @@ export function brandTile(): string {
   return `<div class="brand-tile">${OMNYO_MARK}</div>`;
 }
 
-export type EyebrowTone = "brand" | "neutral" | "ok" | "warn" | "danger" | "live";
+export type EyebrowTone =
+  | "brand"
+  | "neutral"
+  | "ok"
+  | "warn"
+  | "danger"
+  | "live";
 
 /** A status pill above a card heading. A mark replaces the coloured dot. */
 export function eyebrow(
@@ -502,8 +510,7 @@ function stepBar(current: number, total: number): string {
   const pills = Array.from({ length: total }, (_, index) => {
     const step = index + 1;
 
-    const state =
-      step < current ? " done" : step === current ? " active" : "";
+    const state = step < current ? " done" : step === current ? " active" : "";
 
     return `<span class="step${state}"></span>`;
   }).join("");
@@ -682,7 +689,9 @@ function statusPill(label: "Online" | "Offline" | "Not connected"): string {
   return `<span class="status ${tone}">${label}</span>`;
 }
 
-function serverStatus(srv: ServerSummary): "Online" | "Offline" | "Not connected" {
+function serverStatus(
+  srv: ServerSummary,
+): "Online" | "Offline" | "Not connected" {
   if (!srv.connected) return "Not connected";
 
   return srv.online ? "Online" : "Offline";
@@ -702,7 +711,9 @@ function serverRow(srv: ServerSummary): string {
   ];
 
   if (srv.connected) {
-    actions.push(postButton(`/dashboard/servers/${id}/disconnect`, "Disconnect"));
+    actions.push(
+      postButton(`/dashboard/servers/${id}/disconnect`, "Disconnect"),
+    );
   } else if (!srv.isPrimary) {
     actions.push(
       postButton(`/dashboard/servers/${id}/remove`, "Remove", "danger"),
@@ -838,6 +849,23 @@ function serversPanel(state: AccountState, handle: string): string {
   });
 }
 
+function mobileSessionRow(item: MobileSessionSummary): string {
+  const id = escapeHtml(encodeURIComponent(item.id));
+  const name = item.deviceName ?? "Omnyo mobile app";
+  const lastUsed = new Date(item.lastUsedAt).toISOString().slice(0, 10);
+
+  return `<li><div class="row-main"><span class="row-title"><strong>${escapeHtml(name)}</strong><span class="badge">${CLOCK_MARK}Active ${lastUsed}</span></span></div><div class="row-actions">${postButton(`/dashboard/mobile-sessions/${id}/revoke`, "Revoke", "danger")}</div></li>`;
+}
+
+function mobileSessionsPanel(
+  sessions: readonly MobileSessionSummary[],
+): string {
+  return panel("Signed-in mobile apps", rows(sessions.map(mobileSessionRow)), {
+    meta: `<span class="badge">${sessions.length}</span>`,
+    sub: "Phones signed in with owner access to updates, plugins, machines, and settings.",
+  });
+}
+
 function devicesPanel(machines: readonly MachineSummary[]): string {
   return panel("Devices", rows(machines.map(machineRow)), {
     meta: `<span class="badge">${machines.length}</span>`,
@@ -877,6 +905,10 @@ export function dashboardPage(
     parts.push(serversPanel(state, state.handle));
 
     if (state.machines.length > 0) parts.push(devicesPanel(state.machines));
+  }
+
+  if ((state.mobileSessions ?? []).length > 0) {
+    parts.push(mobileSessionsPanel(state.mobileSessions ?? []));
   }
 
   parts.push(WORKFLOW_LINKS_PANEL);
@@ -941,7 +973,9 @@ export function linkPage(
 ): string {
   const account = `<div class="card-actions"><span>${signedInAs(githubLogin)}</span>${signOutLinkForm(undefined, "Sign out")}</div>`;
   const status = notice(message);
-  const card = (body: string) => `<div class="auth-card">${brandTile()}${body}${account}</div>`;
+
+  const card = (body: string) =>
+    `<div class="auth-card">${brandTile()}${body}${account}</div>`;
 
   switch (view.state) {
     case "invalid":
@@ -994,7 +1028,9 @@ ${denyForm(code)}`,
 
     case "choose-server": {
       const code = view.request.userCode;
-      const canCreate = view.servers.length + view.usedServers < view.maxServers;
+
+      const canCreate =
+        view.servers.length + view.usedServers < view.maxServers;
 
       const create = canCreate
         ? `<form class="fields" method="post" action="/link/approve">${hidden("code", code)}${hidden("kind", "new")}<label class="field">New server name<input type="text" name="label" required autocomplete="off" autocapitalize="none" spellcheck="false" value="${escapeHtml(view.suggestedLabel)}"></label><button class="primary wide" type="submit">Create and connect</button></form>`
@@ -1252,7 +1288,32 @@ function workflowLinkRow(share: WorkflowLinkSummary): string {
   return `<li><div class="row-main"><a class="row-title row-link" href="${LEGAL_SITE_ORIGIN}/w/${id}">${escapeHtml(share.title)}</a><span class="row-sub"><span class="badge">${CLOCK_MARK}Expires ${expires}</span></span></div><div class="row-actions">${postButton(`/dashboard/workflows/${id}/revoke`, "Revoke link", "danger")}</div></li>`;
 }
 
-export function workflowLinksPage(shares: readonly WorkflowLinkSummary[]): string {
+export function mobileSignInApprovePage(input: {
+  displayName: string;
+  githubLogin: string | null;
+  email: string;
+  codeChallenge: string;
+  state: string;
+  nextPath: string;
+}): string {
+  const accountLabel =
+    input.githubLogin !== null
+      ? `@${input.githubLogin}`
+      : input.email || input.displayName;
+
+  return page(
+    "Sign in to Omnyo app",
+    `<div class="auth-card">${brandTile()}${eyebrow("Omnyo mobile app")}<h1>Sign in to Omnyo app</h1>
+<p class="lede">Signed in as <strong>${escapeHtml(accountLabel)}</strong>. Continuing gives the Omnyo app owner access to your servers (updates, plugins, machines, and settings).</p>
+<form class="actions" method="post" action="/mobile/sign-in/approve">${hidden("code_challenge", input.codeChallenge)}${hidden("state", input.state)}<button class="primary wide" type="submit">Continue to Omnyo app</button></form>
+<div class="card-actions"><span>Not your account?</span>${signOutLinkForm(input.nextPath, "Switch account")}</div></div>`,
+    "auth",
+  );
+}
+
+export function workflowLinksPage(
+  shares: readonly WorkflowLinkSummary[],
+): string {
   const content =
     shares.length === 0
       ? `<div class="empty"><span class="tile-icon">${LINK_MARK}</span><strong>No active workflow links</strong><p>Links you share from Omnyo appear here until they expire or you revoke them.</p></div>`

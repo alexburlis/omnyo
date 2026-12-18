@@ -407,7 +407,7 @@ A copy button with its own copied flag or copy state and timer. Replace with `Co
 | File | Lines |
 | --- | --- |
 | [plugins/connect/app.tsx](../../../plugins/connect/app.tsx) | 332, 413 |
-| [plugins/docs/app.tsx](../../../plugins/docs/app.tsx) | 1074 |
+| [plugins/docs/app.tsx](../../../plugins/docs/app.tsx) | 1105 |
 | [plugins/inline-vis/app.tsx](../../../plugins/inline-vis/app.tsx) | 199 |
 | [plugins/monaco-editor/components/FileToolbar.tsx](../../../plugins/monaco-editor/components/FileToolbar.tsx) | 159 |
 | [plugins/team-chat/app/ChannelTimeline.tsx](../../../plugins/team-chat/app/ChannelTimeline.tsx) | 187 |

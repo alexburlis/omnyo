@@ -68,6 +68,10 @@ export function useUpdateAttention() {
       appUpdate === undefined ? null : appUpdateProgressLabel(appUpdate),
     omnyoUpdateAvailable,
     desktopUpdateReady: inventory.desktopUpdateReady,
+    desktopVersion:
+      inventory.desktopInfo?.pendingVersion ??
+      inventory.desktopInfo?.latestVersion ??
+      null,
     staleProviders,
     machineAttention,
   };

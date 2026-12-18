@@ -47,7 +47,7 @@ const COPY: Record<Exclude<ConnectionBannerKind, "hidden">, BannerCopy> = {
   },
   "auth-required": {
     icon: "Lock",
-    message: (label) => `${label} needs to be paired again.`,
+    message: (label) => `Sign in to ${label} again.`,
     destructive: true,
   },
   "auth-error": {

@@ -128,7 +128,7 @@ Recognise them by a native checkbox or a hand-built `role="checkbox"`. Regex: `<
 
 | Where | Sites |
 | --- | --- |
-| `apps/app/src` | `dialogs/AddMachineDialog.tsx:561`, `git-diff/DiffReview.tsx:846`, `secondary-panel/NewTabContentSearch.tsx:435`, `thread/terminal/TerminalHandoff.tsx:232` |
+| `apps/app/src` | `dialogs/AddMachineDialog.tsx:561`, `git-diff/DiffReview.tsx:846`, `secondary-panel/NewTabContentSearch.tsx:435` |
 | `plugins/automations` (18) | `bot-editor.tsx` (4), `src/bot-access-review.tsx` (4), `src/discovery/review.tsx` (4), `bot-home.tsx`, `src/bot-event-rule.tsx`, `src/luna-brief.tsx`, `workflow-panel.tsx:607` (`size-4 accent-foreground`), `workflow-research.tsx:497`, `workflow-setup.tsx:357` |
 | `plugins/team-chat` (14) | `app/BotPanel.tsx` (7), `app/SlackImportView.tsx` (4), `app/ChatSidebar.tsx` (2), `app/MessageComposer.tsx` |
 | Other plugins | `tasks/views/work/publication.tsx` (2), `memory/bot-learning-history.tsx`, `storage-retention/src/worktrees/app.tsx` |

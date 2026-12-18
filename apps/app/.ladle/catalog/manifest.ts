@@ -421,6 +421,7 @@ export const CATALOG_EXCLUSIONS: Readonly<Record<string, string>> = {
   "hooks/use-pointer-coarse": BEHAVIOUR,
   "icon-extended": "Extra glyphs. Icon lists them.",
   "icon-registry": BEHAVIOUR,
+  "image-lightbox": "Full-window image viewer. See App parts, Image lightbox.",
   "input-otp": `${STOCK} Text field.`,
   "lib/portal-scope": BEHAVIOUR,
   "lib/random-uuid": BEHAVIOUR,
@@ -456,6 +457,7 @@ export const CATALOG_EXCLUSIONS: Readonly<Record<string, string>> = {
   "use-drag-click-suppression": BEHAVIOUR,
   "use-reorder-dnd": BEHAVIOUR,
   "use-sidebar-reorder-dnd": BEHAVIOUR,
+  "video-preview": "Inline video preview card. Internal shared media helper.",
   "voice-input-textarea":
     "Needs a microphone session. See Promptbox, Prompt box internal.",
 };

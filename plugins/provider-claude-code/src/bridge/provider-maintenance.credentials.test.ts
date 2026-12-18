@@ -82,6 +82,15 @@ describe("Claude Code authentication and usage", () => {
     ANTHROPIC_CONFIG_DIR: "/test/empty-platform",
   };
 
+  it("keeps sign-in failures scoped to the requested native profile", async () => {
+    state.stdout = '{"loggedIn":false,"authMethod":"none"}';
+    expect(await getClaudeProviderUsage(profileEnv)).toMatchObject({
+      profileScoped: true,
+      usage: { status: "unauthenticated" },
+    });
+    expect(state.query).not.toHaveBeenCalled();
+  });
+
   it("reads usage in the selected native profile without starting a chat", async () => {
     expect(await getClaudeProviderUsage(profileEnv)).toEqual({
       supported: true,

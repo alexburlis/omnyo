@@ -11,7 +11,7 @@ This private fork retains the MIT-licensed implementation and sounds from [gtram
 ## Features
 
 - Six independently configurable events: started, completed, question, approval, failed, and best-effort cancellation.
-- Client-local audio in Omnyo desktop windows and browser clients. When a sound plays in the visible app, its chat row briefly lights up in the sidebar.
+- Native notification sounds on iPhone and Mac. Browser, Windows and Linux clients play audio locally. When a sound plays in the visible app, its chat row briefly lights up in the sidebar.
 - Events arrive over Omnyo's realtime connection with no polling, and Web Locks + local claim tracking prevent duplicate sounds across tabs on the same origin.
 - Optional macOS server playback through `/usr/bin/afplay`.
 - Omnyo (the default, with alternative completed, approval and failed sounds), Velvet, Calm, Glass, Wood, and Minimal sound themes with per-event customization.
@@ -32,6 +32,12 @@ pnpm install:runtime -- --machine <host-id>
 `package:runtime` builds the plugin and stages the server, app, committed assets, README and license as one hashed package. `install:runtime` has the coordinator move that package into `~/.omnyo/plugins/local-builds/chime-local/<build>`, checks every file's SHA-256 there, installs it in place of the previous Chime build and checks that every sound is served from it. Settings and sound preferences are kept. Both steps record their result in `docs/evidence/`. Do not install this folder directly: the plugin would then run live from the working tree.
 
 Open **Settings → Plugins → Chime**, choose **Enable and test sounds**, then save your preferences.
+
+## iPhone and Mac
+
+Enable Push Notifications for the device and choose your sounds in Chime. The system delivers completions, questions, approvals and failures with the selected sound. It respects notification permissions, Silent Mode and Focus. Omnyo skips alerts for the chat you’re viewing.
+
+Zero volume, muted projects and disabled events silence the notification. For other volume levels, the device controls alert volume. Start and cancellation sounds are available only on clients that play audio directly. Manual previews and optional server playback are separate from system notifications.
 
 ## Browser audio
 

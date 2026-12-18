@@ -4,6 +4,7 @@ import {
 } from "@/lib/connection";
 import { isSupportedRelayServer } from "@/lib/profiles/supported-relay";
 import {
+  getAccountSessionStore,
   nativeAppState,
   nativeCookieStore,
   nativeSessionCache,
@@ -15,6 +16,8 @@ let instance: ActiveProfileConnector | null = null;
 
 export function getActiveProfileConnector(): ActiveProfileConnector {
   if (!instance) {
+    const accountSessionStore = getAccountSessionStore();
+
     instance = createActiveProfileConnector({
       isSupportedRelay: isSupportedRelayServer,
       registry: getAppProfileClientRegistry(),
@@ -23,6 +26,10 @@ export function getActiveProfileConnector(): ActiveProfileConnector {
         createSessionScheduler({
           cookieStore: nativeCookieStore,
           sessionCache: nativeSessionCache,
+          getAccountSession: (apexUrl) =>
+            accountSessionStore.getForApex(apexUrl),
+          onAccountSessionInvalid: (apexUrl) =>
+            accountSessionStore.clear(apexUrl),
         }),
     });
   }

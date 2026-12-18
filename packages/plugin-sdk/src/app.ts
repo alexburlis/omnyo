@@ -157,6 +157,10 @@ export const experimental_NewThreadComposer = runtimeComponent(
   "experimental_NewThreadComposer",
 );
 
+export const experimental_ImageComposer = runtimeComponent(
+  "experimental_ImageComposer",
+);
+
 export const experimental_VoiceInputTextarea = runtimeComponent(
   "experimental_VoiceInputTextarea",
 );

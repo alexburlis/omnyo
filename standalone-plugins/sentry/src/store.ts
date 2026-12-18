@@ -309,6 +309,7 @@ export class SentryStore {
             incident,
             payload.issueRevision,
             payload.fixAvailableAt ?? attempt.updated_at,
+            attempt.state === "skipped" ? "skipped" : "completed",
           )
         )
           return false;

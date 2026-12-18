@@ -874,6 +874,8 @@ function WorkRow({
   const { item, triage } = entry;
   const navigate = experimental_useAppNavigate();
   const { setAssignees } = useIssueMutations();
+  const [assignment, setAssignment] = useState<"assigning" | "unassigning" | null>(null);
+  const assigning = useRef(false);
   const [changingState, setChangingState] = useState(false);
   const { spawn, spawningKey } = useSpawn();
   const open = item.state === "OPEN";
@@ -897,14 +899,24 @@ function WorkRow({
       ? [
           {
             label: assigned ? "Unassign me" : "Assign to me",
+            disabled: assignment !== null,
             onSelect: () => {
+              if (assigning.current) return;
+              assigning.current = true;
+              setAssignment(assigned ? "unassigning" : "assigning");
+
               const next = assigned
                 ? item.assignees.filter((login) => login !== viewer)
                 : [...item.assignees, viewer];
 
-              void setAssignees(item.repo, item.number, next).catch((error) => {
-                toast.error(errorText(error));
-              });
+              void setAssignees(item.repo, item.number, next)
+                .catch((error) => {
+                  toast.error(errorText(error));
+                })
+                .finally(() => {
+                  assigning.current = false;
+                  setAssignment(null);
+                });
             },
           },
         ]
@@ -992,6 +1004,11 @@ function WorkRow({
             #{item.number}
           </span>
           {item.kind === "pr" && itemIsDraft(item) ? <DraftPill /> : null}
+          {assignment ? (
+            <span className="shrink-0 text-xs text-muted-foreground" role="status">
+              {assignment === "assigning" ? "Assigning…" : "Unassigning…"}
+            </span>
+          ) : null}
           {pill === null ? null : <LabelPill label={pill} />}
           {showReason ? (
             <span className="hidden min-w-0 shrink truncate text-xs text-muted-foreground @[40rem]/wgh-list:inline">

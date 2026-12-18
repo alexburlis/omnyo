@@ -306,7 +306,7 @@ The glyph size goes on the `Icon` the tile draws. Sizes do not change on a coars
     { "file": "plugins/tasks/views/detail/attachments.tsx", "symbol": "file row tile (271)", "note": "Same 24 px file tile as the activity card. Move both together." },
     { "file": "apps/app/src/components/settings/MachinesSettingsSection.tsx", "symbol": "machine card hardware tile", "lines": [659], "note": "A 56 × 48 px `rounded-lg border border-border/60 bg-muted/30` tile around `MachineHardwareGraphic`. Off the scale; `IconTile size=\"lg\"` with the graphic as `children` once the open question on sizes is answered." },
     { "file": "plugins/push-notifications/chat-notices.tsx", "symbol": "chat notice tile, TONES tile (96, 104)", "lines": [362], "note": "A 26 px tile whose fill comes from the `TONES` map. `IconTile size=\"xs\"` with `tone=\"warning\"` (needs you) or `tone=\"error\"` (failed); drop the map's `tile` field. [Label chips](label-chips.md) hands the map here." },
-    { "file": "standalone-plugins/canvas/components/node.tsx", "symbol": "file module extension tile", "lines": [709], "note": "A 32 × 38 px recessed tile showing the file's extension. `IconTile size=\"sm\" variant=\"recessed\"` with the extension as `children`, or `icon=\"FileText\"`." },
+    { "file": "standalone-plugins/canvas/components/node.tsx", "symbol": "file module extension tile", "lines": [746], "note": "A 32 × 38 px recessed tile showing the file's extension. `IconTile size=\"sm\" variant=\"recessed\"` with the extension as `children`, or `icon=\"FileText\"`." },
     { "file": "plugins/automations/workflow-panel.tsx", "symbol": "template feature check bullet", "lines": [432], "leave": true, "note": "Left alone: a 16 px decorative check bullet in a feature list, below the tile scale and not a status." },
     { "file": "standalone-plugins/stats/app.css", "symbol": ".stats-brand-mark", "lines": [56], "leave": true, "note": "Left alone: the masthead logo's own 44 px bordered, accent-tinted frame (`app.tsx:352`). The frame is part of the brand mark." },
     { "file": "standalone-plugins/state-machines/src/styles/base.css", "symbol": ".stm-kind (KindGlyph)", "lines": [72], "leave": true, "note": "Left alone: a 20, 24 or 32 px tile tinted per step kind from `--stm-kind-*`. `IconTile` has no categorical colours (see Open questions)." }
@@ -335,7 +335,7 @@ A 28–40 px centred square or circle with a fill or border, not pressable, hold
 | [plugins/automations/workflow-panel.tsx](../../../plugins/automations/workflow-panel.tsx) | 152, 1116, 1427, 1581, 1984 |
 | [plugins/automations/workflow-runs.tsx](../../../plugins/automations/workflow-runs.tsx) | 88 |
 | [plugins/automations/workflow-setup.tsx](../../../plugins/automations/workflow-setup.tsx) | 483, 831, 1025 |
-| [plugins/docs/app.tsx](../../../plugins/docs/app.tsx) | 1373 |
+| [plugins/docs/app.tsx](../../../plugins/docs/app.tsx) | 1404 |
 | [plugins/git/GitChangesTray.tsx](../../../plugins/git/GitChangesTray.tsx) | 85 |
 | [plugins/git/PullRequestCard.tsx](../../../plugins/git/PullRequestCard.tsx) | 176 |
 | [plugins/provider-acp-next/app.tsx](../../../plugins/provider-acp-next/app.tsx) | 338 |
@@ -389,7 +389,7 @@ Plugin CSS tiles, including Sentry's `.sentry-severity` and its `-fatal` fill. D
 | [plugins/tasks/views/detail/attachments.tsx](../../../plugins/tasks/views/detail/attachments.tsx) | `file row tile (271)` | Same 24 px file tile as the activity card. Move both together. |
 | [apps/app/src/components/settings/MachinesSettingsSection.tsx](../../../apps/app/src/components/settings/MachinesSettingsSection.tsx) | `machine card hardware tile`, lines 659 | A 56 × 48 px `rounded-lg border border-border/60 bg-muted/30` tile around `MachineHardwareGraphic`. Off the scale; `IconTile size="lg"` with the graphic as `children` once the open question on sizes is answered. |
 | [plugins/push-notifications/chat-notices.tsx](../../../plugins/push-notifications/chat-notices.tsx) | `chat notice tile, TONES tile (96, 104)`, lines 362 | A 26 px tile whose fill comes from the `TONES` map. `IconTile size="xs"` with `tone="warning"` (needs you) or `tone="error"` (failed); drop the map's `tile` field. [Label chips](label-chips.md) hands the map here. |
-| [standalone-plugins/canvas/components/node.tsx](../../../standalone-plugins/canvas/components/node.tsx) | `file module extension tile`, lines 709 | A 32 × 38 px recessed tile showing the file's extension. `IconTile size="sm" variant="recessed"` with the extension as `children`, or `icon="FileText"`. |
+| [standalone-plugins/canvas/components/node.tsx](../../../standalone-plugins/canvas/components/node.tsx) | `file module extension tile`, lines 746 | A 32 × 38 px recessed tile showing the file's extension. `IconTile size="sm" variant="recessed"` with the extension as `children`, or `icon="FileText"`. |
 
 ## Left alone on purpose
 

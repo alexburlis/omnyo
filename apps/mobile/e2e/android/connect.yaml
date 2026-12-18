@@ -9,7 +9,7 @@ appId: app.getbb.mobile
     clearState: true
 - extendedWaitUntil:
     visible:
-      id: "add-server-screen"
+      id: "welcome-screen"
     timeout: 30000
 - runFlow:
     file: ../subflows/open-omnyo-link.yaml

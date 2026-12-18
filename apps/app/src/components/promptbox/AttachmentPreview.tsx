@@ -114,6 +114,7 @@ export function isImageAttachment(attachment: PromptDraftAttachment): boolean {
 }
 
 interface AttachmentPreviewProps {
+  imagePreviews?: ReadonlyMap<string, string>;
   attachments: PromptDraftAttachment[];
   pendingUploads?: readonly PendingAttachmentUpload[];
   compact?: boolean;
@@ -291,6 +292,7 @@ function FileUploadPreview({
 }
 
 export function AttachmentPreview({
+  imagePreviews,
   attachments,
   pendingUploads = [],
   compact = false,
@@ -311,6 +313,13 @@ export function AttachmentPreview({
 
   const attachmentImageItems = imageAttachments.map((attachment) => {
     const projectId = attachment.sourceProjectId ?? attachmentProjectId;
+
+    if (imagePreviews) {
+      const src = imagePreviews.get(attachment.path);
+
+      return src ? { alt: attachment.name, src, thumbnail: null } : null;
+    }
+
     const src = resolveAttachmentPreviewSrc(attachment.path, projectId);
 
     const thumbnail = /^(blob:|data:)/i.test(src)
@@ -446,7 +455,10 @@ export function AttachmentPreview({
                               attachmentImageItems[index]?.thumbnail?.srcSet
                             }
                             alt={attachment.alias ? "" : attachment.name}
-                            className="h-16 w-24 object-cover"
+                            className={cn(
+                              "h-16 w-24",
+                              imagePreviews ? "object-contain" : "object-cover",
+                            )}
                             loading="lazy"
                             decoding="async"
                             draggable={false}

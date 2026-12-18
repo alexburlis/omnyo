@@ -207,7 +207,7 @@ The no-hover fallback written by hand, or asked as pointer-coarse. Variants A to
 | [apps/app/src/components/sidebar/RailToolsLauncher.tsx](../../../apps/app/src/components/sidebar/RailToolsLauncher.tsx) | 257 |
 | [apps/app/src/views/home-orientation/HomeOrientation.tsx](../../../apps/app/src/views/home-orientation/HomeOrientation.tsx) | 249 |
 | [plugins/inline-vis/app.tsx](../../../plugins/inline-vis/app.tsx) | 621 |
-| [plugins/tasks/views/work/sidebar.tsx](../../../plugins/tasks/views/work/sidebar.tsx) | 79, 85 |
+| [plugins/tasks/views/work/sidebar.tsx](../../../plugins/tasks/views/work/sidebar.tsx) | 80, 86 |
 | [plugins/team-chat/app/ChatSidebar.tsx](../../../plugins/team-chat/app/ChatSidebar.tsx) | 1130, 1145 |
 | [standalone-plugins/report-bug/app.tsx](../../../standalone-plugins/report-bug/app.tsx) | 872, 947 |
 

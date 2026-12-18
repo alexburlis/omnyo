@@ -1180,6 +1180,40 @@ describe("PresetDialog environment section", () => {
     expect(slot.queryByLabelText("Machine")).toBeNull();
   });
 
+  it("keeps the preset draft on rejection and prevents a repeated write", async () => {
+    let fail!: (reason: Error) => void;
+
+    const updatePreset = vi.fn(
+      () =>
+        new Promise((_resolve, reject) => {
+          fail = reject;
+        }),
+    );
+
+    const slot = renderManagePresets([presetRow()], { updatePreset });
+    fireEvent.mouseDown(await slot.findByRole("tab", { name: "Presets" }));
+    fireEvent.click(
+      await slot.findByRole("button", {
+        name: "Edit preset FB3 BE live worktree",
+      }),
+    );
+    const input = await slot.findByPlaceholderText("e.g. Sonnet · high");
+    fireEvent.change(input, { target: { value: "Edited preset" } });
+    fireEvent.click(slot.getByRole("button", { name: "Save preset" }));
+    const saving = slot.getByRole("button", { name: "Saving…" });
+    expect(saving.hasAttribute("disabled")).toBe(true);
+    fireEvent.click(saving);
+    expect(updatePreset).toHaveBeenCalledOnce();
+    fail(new Error("Cannot save this preset"));
+    expect(await slot.findByText("Cannot save this preset")).toBeTruthy();
+    expect(slot.getByDisplayValue("Edited preset")).toBeTruthy();
+    expect(
+      slot
+        .getByRole("button", { name: "Save preset" })
+        .hasAttribute("disabled"),
+    ).toBe(false);
+  });
+
   it("saves the host picker's provider, model, reasoning, and tier together", async () => {
     const updates: Array<Record<string, unknown>> = [];
 

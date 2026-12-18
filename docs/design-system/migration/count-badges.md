@@ -385,9 +385,9 @@ A 6 to 8 px dot pinned to the corner of a glyph, button or avatar. `NavBadgeMark
 | --- | --- |
 | [apps/app/src/components/promptbox/composer-terminal.tsx](../../../apps/app/src/components/promptbox/composer-terminal.tsx) | 384 |
 | [apps/app/src/components/promptbox/ComposerRailExtras.tsx](../../../apps/app/src/components/promptbox/ComposerRailExtras.tsx) | 200 |
-| [apps/app/src/components/settings/UpdatesSettingsSection.tsx](../../../apps/app/src/components/settings/UpdatesSettingsSection.tsx) | 1247 |
+| [apps/app/src/components/settings/UpdatesSettingsSection.tsx](../../../apps/app/src/components/settings/UpdatesSettingsSection.tsx) | 1249 |
 | [apps/app/src/components/sidebar/RailAccountButton.tsx](../../../apps/app/src/components/sidebar/RailAccountButton.tsx) | 117 |
-| [apps/app/src/components/sidebar/SidebarUpdatesBadge.tsx](../../../apps/app/src/components/sidebar/SidebarUpdatesBadge.tsx) | 66, 216 |
+| [apps/app/src/components/sidebar/SidebarUpdatesBadge.tsx](../../../apps/app/src/components/sidebar/SidebarUpdatesBadge.tsx) | 66, 212 |
 | [apps/app/src/views/thread-detail/ThreadDetailView.tsx](../../../apps/app/src/views/thread-detail/ThreadDetailView.tsx) | 3231 |
 | [plugins/account-usage/components/usage-rail.tsx](../../../plugins/account-usage/components/usage-rail.tsx) | 299, 305 |
 | [plugins/provider-usage/app.tsx](../../../plugins/provider-usage/app.tsx) | 911 |
@@ -400,7 +400,7 @@ A number pinned to the corner of a button. `NavBadgeMark` with `count`, position
 | File | Lines |
 | --- | --- |
 | [plugins/agent-annotations/app.tsx](../../../plugins/agent-annotations/app.tsx) | 732 |
-| [standalone-plugins/self-improvement/app.tsx](../../../standalone-plugins/self-improvement/app.tsx) | 110 |
+| [standalone-plugins/self-improvement/app.tsx](../../../standalone-plugins/self-improvement/app.tsx) | 112 |
 
 ### `row-news-dots` — 6 lines in 4 files
 
@@ -444,9 +444,9 @@ Plugin CSS count pills with their own fill and radius. Plain text counts are nam
 
 ## Left alone on purpose
 
-9 more sites match this family but stay as they are, for the reason in each rule, plus 1 listed by hand. They are listed so that every raw element in the [census](README.md#census) has an owner.
+15 more sites match this family but stay as they are, for the reason in each rule, plus 1 listed by hand. They are listed so that every raw element in the [census](README.md#census) has an owner.
 
-### `css-plain-text-counts` — 9 lines in 5 files
+### `css-plain-text-counts` — 15 lines in 5 files
 
 Leave: plain text counts in plugin CSS (Chat Topics `.ct-count`, `.ctf-heading-count`, `.ctf-progress-count`; Chat Groups `.cg-section-count`, `.cg-group-count`, `.cg-child-count`; Storage `.wt-side-item-count`; Skill Discovery `.sd-pack-skill-count`; State Machines `.stm-runs-count`). Each is a number in a text colour with no fill, radius or height, not a pill; whether they should become pills is an open question.
 
@@ -454,6 +454,8 @@ Leave: plain text counts in plugin CSS (Chat Topics `.ct-count`, `.ctf-heading-c
 | --- | --- |
 | [plugins/storage-retention/src/worktrees/style.css](../../../plugins/storage-retention/src/worktrees/style.css) | 905 |
 | [standalone-plugins/chat-groups/app.css](../../../standalone-plugins/chat-groups/app.css) | 142, 199, 259 |
+| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 521, 1212, 1768 |
+| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 521, 1212, 1768 |
 | [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 521, 1212, 1768 |
 | [standalone-plugins/skill-discovery/app.css](../../../standalone-plugins/skill-discovery/app.css) | 1002 |
 | [standalone-plugins/state-machines/src/styles/chrome.css](../../../standalone-plugins/state-machines/src/styles/chrome.css) | 444 |

@@ -4,6 +4,10 @@ import type {
   ProviderCliKey,
 } from "@omnyo/host-daemon-contract";
 import type { HostProviderCliStatusResponse as ProviderCliStatusResponse } from "@omnyo/server-contract";
+import {
+  ConfirmDeleteDialog,
+  ConfirmDeleteDialogContent,
+} from "@omnyo/shared-ui/confirm-delete-dialog";
 
 type ProviderCliStatus = ProviderCliStatusResponse[string];
 
@@ -15,6 +19,7 @@ import {
   getProviderCliInstallSnapshot,
   startProviderCliInstall,
   subscribeProviderCliInstalls,
+  type PendingProviderCliForceConfirmation,
 } from "@/components/provider-cli/provider-cli-install-store";
 
 const ProviderCliInstallLogDialog = defineSplit<
@@ -161,6 +166,67 @@ export function useProviderCliInstallRunner() {
   };
 }
 
+function forceConfirmationDescription(
+  confirmation: PendingProviderCliForceConfirmation,
+): string {
+  const isInstall = confirmation.issue.action.kind === "install";
+  const displayName = confirmation.issue.status.displayName;
+  const machineName = confirmation.hostName ?? "this machine";
+  const actionGerund = isInstall ? "Force installing" : "Force updating";
+  const actionVerb = isInstall ? "installs" : "updates";
+
+  if (confirmation.runningThreadCount === null) {
+    return `Active work is running on ${machineName}. ${actionGerund} pauses running chats, ${actionVerb} ${displayName}, and resumes them afterward.`;
+  }
+
+  const count = confirmation.runningThreadCount;
+
+  return `${String(count)} chat${count === 1 ? " is" : "s are"} running on ${machineName}. ${actionGerund} pauses them, ${actionVerb} ${displayName}, and resumes them afterward.`;
+}
+
+function ProviderCliForceConfirmationDialog({
+  confirmation,
+}: {
+  confirmation: PendingProviderCliForceConfirmation | null;
+}) {
+  const isInstall = confirmation?.issue.action.kind === "install";
+  const displayName = confirmation?.issue.status.displayName ?? "CLI";
+
+  return (
+    <ConfirmDeleteDialog
+      open={confirmation !== null}
+      onOpenChange={(open) => {
+        if (!open) dismissPendingForceConfirmation();
+      }}
+    >
+      {confirmation === null ? null : (
+        <ConfirmDeleteDialogContent
+          title={
+            isInstall
+              ? `Pause chats to install ${displayName}?`
+              : `Pause chats to update ${displayName}?`
+          }
+          description={forceConfirmationDescription(confirmation)}
+          confirmLabel={isInstall ? "Force install" : "Force update"}
+          pending={false}
+          onCancel={() => dismissPendingForceConfirmation()}
+          onConfirm={() => {
+            dismissPendingForceConfirmation();
+            startProviderCliInstall({
+              hostId: confirmation.hostId,
+              ...(confirmation.hostName === null
+                ? {}
+                : { hostName: confirmation.hostName }),
+              issue: confirmation.issue,
+              confirmInterruptingThreads: true,
+            });
+          }}
+        />
+      )}
+    </ConfirmDeleteDialog>
+  );
+}
+
 export function ProviderCliInstallLogDialogHost() {
   const snapshot = useSyncExternalStore(
     subscribeProviderCliInstalls,
@@ -168,9 +234,14 @@ export function ProviderCliInstallLogDialogHost() {
   );
 
   return (
-    <ProviderCliInstallLogDialog
-      state={snapshot.logDialogState}
-      onClose={closeProviderCliInstallLog}
-    />
+    <>
+      <ProviderCliInstallLogDialog
+        state={snapshot.logDialogState}
+        onClose={closeProviderCliInstallLog}
+      />
+      <ProviderCliForceConfirmationDialog
+        confirmation={snapshot.pendingForceConfirmation}
+      />
+    </>
   );
 }

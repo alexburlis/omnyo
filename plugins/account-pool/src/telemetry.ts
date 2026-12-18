@@ -10,6 +10,7 @@ import { z } from "zod";
 import type { AccountQuota } from "./contracts.js";
 import {
   codexMeasurementSchema as requestSchema,
+  MAX_DECODED_CODEX_BODY_BYTES,
   type CodexMeasurement,
 } from "./request-body.js";
 
@@ -167,7 +168,7 @@ export class PoolTelemetry {
               new TextDecoder().decode(
                 encoding === "zstd"
                   ? zstdDecompressSync(body, {
-                      maxOutputLength: 64 * 1024 * 1024,
+                      maxOutputLength: MAX_DECODED_CODEX_BODY_BYTES,
                     })
                   : body,
               ),

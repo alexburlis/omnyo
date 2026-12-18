@@ -239,7 +239,7 @@ now; `CommandInput` replaces it later.
     { "file": "plugins/monaco-editor/components/FileTreePanel.tsx", "symbol": "FileTreePanel", "lines": [159], "note": "Filter files raw `type=\"text\"` input; Escape clears, then closes the panel." },
     { "file": "standalone-plugins/state-machines/src/ui/log/InstanceLog.tsx", "symbol": "InstanceLog", "lines": [276], "note": "`.stm-input stm-log-search` raw input with an `sr-only` label, which becomes its `aria-label`; delete `.stm-log-search`." },
     { "file": "standalone-plugins/workdesk/views.tsx", "symbol": "WorkdeskPage", "lines": [1146], "note": "`.wd-search` wrapper with an icon and a raw input; `aria-label=\"Search actions and work\"`. Delete `.wd-search` (`app.css:86`) in the same commit." },
-    { "file": "standalone-plugins/canvas/components/project.tsx", "symbol": "ProjectCanvasBody", "lines": [2997], "note": "`.cnv-project-search` label with an icon and a raw input (Find a section or view)." },
+    { "file": "standalone-plugins/canvas/components/project.tsx", "symbol": "ProjectCanvasBody", "lines": [3011], "note": "`.cnv-project-search` label with an icon and a raw input (Find a section or view)." },
     { "file": "apps/app/src/components/secondary-panel/GitDiffToolbar.tsx", "symbol": "Clear file filter (189)", "lines": [189], "note": "The filter box's own clear button. `SearchField`'s clear button replaces it and puts focus back in the field, as this one does; keep Escape → `onChange(null)` in `onKeyDown`. The box itself is counted by `icon-over-input` at 166; icon-buttons sends this button here." },
     { "file": "apps/app/src/components/secondary-panel/BrowserFindBar.tsx", "symbol": "Find in page input", "lines": [144], "leave": true, "note": "Find in page needs a match count, previous and next buttons and its own keys; `SearchField` has no trailing slot (Open questions)." },
     { "file": "apps/app/src/components/secondary-panel/BrowserTabContent.tsx", "symbol": "address bar input", "lines": [266], "leave": true, "note": "The browser's address and search bar (\"Enter a URL\"), not a search field." },
@@ -268,7 +268,7 @@ A raw `input` or an `Input` with `type="search"`. Move each to `SearchField`.
 | [standalone-plugins/chat-topics/components/task-overview.tsx](../../../standalone-plugins/chat-topics/components/task-overview.tsx) | 252 |
 | [standalone-plugins/sentry/src/ui/view.tsx](../../../standalone-plugins/sentry/src/ui/view.tsx) | 566 |
 | [standalone-plugins/skill-discovery/curated-browser.tsx](../../../standalone-plugins/skill-discovery/curated-browser.tsx) | 373 |
-| [standalone-plugins/skill-discovery/library-page.tsx](../../../standalone-plugins/skill-discovery/library-page.tsx) | 2401 |
+| [standalone-plugins/skill-discovery/library-page.tsx](../../../standalone-plugins/skill-discovery/library-page.tsx) | 2403 |
 | [standalone-plugins/skill-discovery/marketplace-page.tsx](../../../standalone-plugins/skill-discovery/marketplace-page.tsx) | 257 |
 | [standalone-plugins/skill-discovery/pack-explorer.tsx](../../../standalone-plugins/skill-discovery/pack-explorer.tsx) | 150 |
 | [standalone-plugins/stats/app.tsx](../../../standalone-plugins/stats/app.tsx) | 489 |
@@ -283,7 +283,7 @@ A magnifier or filter icon placed over an `Input` by hand, including two in shar
 | [apps/app/src/components/secondary-panel/GitDiffToolbar.tsx](../../../apps/app/src/components/secondary-panel/GitDiffToolbar.tsx) | 166 |
 | [packages/shared-ui/src/components/ui/branch-picker-primitives.tsx](../../../packages/shared-ui/src/components/ui/branch-picker-primitives.tsx) | 161 |
 | [packages/shared-ui/src/components/ui/resource/toolbar.tsx](../../../packages/shared-ui/src/components/ui/resource/toolbar.tsx) | 223 |
-| [plugins/docs/app.tsx](../../../plugins/docs/app.tsx) | 1853 |
+| [plugins/docs/app.tsx](../../../plugins/docs/app.tsx) | 1885 |
 | [plugins/provider-acp-next/app.tsx](../../../plugins/provider-acp-next/app.tsx) | 282 |
 
 ### `search-wrapper-css` — 11 lines in 7 files
@@ -318,7 +318,7 @@ Plugin CSS for a hand-built search box (top-level blocks only; media-query copie
 | [plugins/monaco-editor/components/FileTreePanel.tsx](../../../plugins/monaco-editor/components/FileTreePanel.tsx) | `FileTreePanel`, lines 159 | Filter files raw `type="text"` input; Escape clears, then closes the panel. |
 | [standalone-plugins/state-machines/src/ui/log/InstanceLog.tsx](../../../standalone-plugins/state-machines/src/ui/log/InstanceLog.tsx) | `InstanceLog`, lines 276 | `.stm-input stm-log-search` raw input with an `sr-only` label, which becomes its `aria-label`; delete `.stm-log-search`. |
 | [standalone-plugins/workdesk/views.tsx](../../../standalone-plugins/workdesk/views.tsx) | `WorkdeskPage`, lines 1146 | `.wd-search` wrapper with an icon and a raw input; `aria-label="Search actions and work"`. Delete `.wd-search` (`app.css:86`) in the same commit. |
-| [standalone-plugins/canvas/components/project.tsx](../../../standalone-plugins/canvas/components/project.tsx) | `ProjectCanvasBody`, lines 2997 | `.cnv-project-search` label with an icon and a raw input (Find a section or view). |
+| [standalone-plugins/canvas/components/project.tsx](../../../standalone-plugins/canvas/components/project.tsx) | `ProjectCanvasBody`, lines 3011 | `.cnv-project-search` label with an icon and a raw input (Find a section or view). |
 | [apps/app/src/components/secondary-panel/GitDiffToolbar.tsx](../../../apps/app/src/components/secondary-panel/GitDiffToolbar.tsx) | `Clear file filter (189)`, lines 189 | The filter box's own clear button. `SearchField`'s clear button replaces it and puts focus back in the field, as this one does; keep Escape → `onChange(null)` in `onKeyDown`. The box itself is counted by `icon-over-input` at 166; icon-buttons sends this button here. |
 
 ## Left alone on purpose

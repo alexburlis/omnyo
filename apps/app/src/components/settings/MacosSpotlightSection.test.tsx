@@ -1,6 +1,9 @@
 // @vitest-environment jsdom
 
+import { createDeferredPromise } from "@omnyo/test-helpers";
+import { appToast } from "@/components/ui/app-toast";
 import {
+  act,
   cleanup,
   createEvent,
   fireEvent,
@@ -55,6 +58,7 @@ function makeSpotlight(
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   delete window.omnyoDesktop;
 });
 
@@ -201,8 +205,17 @@ describe("MacosSpotlightControl", () => {
       restartedMds: false,
     });
 
+    const request = createDeferredPromise<{ opened: boolean }>();
+
+    const loading = vi
+      .spyOn(appToast, "loading")
+      .mockReturnValue("open-spotlight");
+
+    const dismiss = vi.spyOn(appToast, "dismiss").mockImplementation(() => {});
+
     const openMacosSpotlightSettings = vi
       .fn()
+      .mockReturnValueOnce(request.promise)
       .mockResolvedValue({ opened: true });
 
     render(
@@ -226,6 +239,21 @@ describe("MacosSpotlightControl", () => {
     fireEvent.click(
       screen.getByRole("button", { name: "Open Spotlight Privacy" }),
     );
+    expect(loading).toHaveBeenCalledOnce();
+    expect(dismiss).not.toHaveBeenCalled();
+    await act(async () => request.resolve({ opened: false }));
+    expect(dismiss).toHaveBeenCalledWith("open-spotlight");
+    expect(screen.getByText("Could not open Spotlight Privacy.")).toBeTruthy();
+    expect(screen.getByText("~/projects")).toBeTruthy();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Open Spotlight Privacy" }),
+    );
+    await waitFor(() =>
+      expect(
+        screen.queryByText("Could not open Spotlight Privacy."),
+      ).toBeNull(),
+    );
+    expect(openMacosSpotlightSettings).toHaveBeenCalledTimes(2);
 
     await waitFor(() => {
       expect(openMacosSpotlightSettings).toHaveBeenCalledWith({

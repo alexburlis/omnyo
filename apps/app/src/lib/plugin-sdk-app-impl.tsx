@@ -22,7 +22,10 @@ import {
   usePluginBranches,
   usePluginCheckoutState,
 } from "@/components/plugin/usePluginBranchPickerState";
-import { LazyPluginNewThreadComposer } from "@/components/plugin/LazyPluginNewThreadComposer";
+import {
+  LazyPluginImageComposer,
+  LazyPluginNewThreadComposer,
+} from "@/components/plugin/LazyPluginNewThreadComposer";
 import { VoiceInputTextarea } from "@/components/promptbox/VoiceInputTextarea";
 import { LazyPluginProviderModelPicker } from "@/components/plugin/LazyPluginProviderModelPicker";
 import { LazyPluginMarkdown } from "@/components/plugin/LazyPluginMarkdown";
@@ -127,6 +130,7 @@ export const pluginSdkAppImplementation = {
   experimental_FileLink: ExperimentalFileLink,
   UrlLink: PluginUrlLink,
   experimental_NewThreadComposer: LazyPluginNewThreadComposer,
+  experimental_ImageComposer: LazyPluginImageComposer,
   experimental_VoiceInputTextarea: VoiceInputTextarea,
   experimental_ProviderModelPicker: LazyPluginProviderModelPicker,
   experimental_PermissionModePicker: PluginPermissionModePicker,

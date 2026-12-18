@@ -663,7 +663,7 @@ row above says.
     { "file": "standalone-plugins/sentry/src/ui/route-editor.tsx", "symbol": "RouteEditor Save route, Cancel", "note": "`type=\"submit\"` and `variant=\"outline\"`; the close × at 112 is icon-buttons.", "lines": [241, 242] },
     { "file": "standalone-plugins/sentry/src/ui/settings-summary.tsx", "symbol": "SentrySettingsSummary Open Sentry", "note": "`variant=\"outline\"`.", "lines": [59] },
     { "file": "standalone-plugins/canvas/components/fullscreen.tsx", "symbol": "focus return (36)", "note": "`querySelector(\".cnv-header-button\")` → a data attribute on the new header Button." },
-    { "file": "standalone-plugins/canvas/components/world.tsx", "symbol": "zoom percentage", "note": "`cnv-hud-button min-w-[46px]` → `variant=\"ghost\" size=\"sm\" className=\"min-w-[46px] tabular-nums\"`.", "lines": [1673] },
+    { "file": "standalone-plugins/canvas/components/world.tsx", "symbol": "zoom percentage", "note": "`cnv-hud-button min-w-[46px]` → `variant=\"ghost\" size=\"sm\" className=\"min-w-[46px] tabular-nums\"`.", "lines": [1686] },
     { "file": "standalone-plugins/workdesk/views.tsx", "symbol": "SourceLinks", "note": "`.wd-sources button` pill → `variant=\"outline\" size=\"xs\"`.", "lines": [332] },
     { "file": "plugins/push-notifications/chat-notices.tsx", "symbol": "CHOICE, PRIMARY_CHOICE, quickAnswerClassName", "note": "`outline` / `default` at `size=\"sm\"`; stacked answers wrap.", "lines": [496, 516, 600] },
     { "file": "plugins/push-notifications/chat-notices.tsx", "symbol": "notice footer Open chat, Later", "note": "Full-bleed `h-10` bar → a row of `variant=\"soft\"` (Open chat) and `variant=\"ghost\"` (Later), each `className=\"min-w-0 flex-1\"`.", "lines": [409, 417] },
@@ -680,8 +680,8 @@ row above says.
     { "file": "plugins/workflows/src/app.tsx", "symbol": "WorkflowRunPanelLoaded Stop workflow (1430)", "note": "`outline` with `text-destructive-text`; same." },
     { "file": "standalone-plugins/pursue/app.tsx", "symbol": "GoalDialogContent Cancel goal (250)", "note": "`ghost` with `text-destructive-text hover:bg-destructive/10`; same." },
     { "file": "standalone-plugins/canvas/components/sources.tsx", "symbol": "SourcePanel", "note": "Nine raw buttons styled by `.cnv-sources :where(button…)` → `variant=\"outline\"`. 395 is the `.cnv-source-item` row (list-rows).", "lines": [372, 431, 438, 449, 466, 525, 533, 564, 581] },
-    { "file": "standalone-plugins/chat-topics/components/feed.tsx", "symbol": "ShelfMore", "note": "The raw button behind `<ShelfMore className=\"ct-more\">` (`app.tsx:1447`, its one caller); becomes `variant=\"ghost\" size=\"xs\"`, and the caller drops `className`.", "lines": [447] },
-    { "file": "standalone-plugins/chat-topics/components/feed.tsx", "symbol": "CardChoices", "note": "`.ctf-choice` digit actions on feed cards → `variant=\"soft\" size=\"sm\"`; keep `aria-keyshortcuts`. The `.ctf-choice` answer options in `answer-card.tsx` are option-cards.", "lines": [916] },
+    { "file": "standalone-plugins/chat-topics/components/feed.tsx", "symbol": "ShelfMore", "note": "The raw button behind `<ShelfMore className=\"ct-more\">` (`app.tsx:1447`, its one caller); becomes `variant=\"ghost\" size=\"xs\"`, and the caller drops `className`.", "lines": [454] },
+    { "file": "standalone-plugins/chat-topics/components/feed.tsx", "symbol": "CardChoices", "note": "`.ctf-choice` digit actions on feed cards → `variant=\"soft\" size=\"sm\"`; keep `aria-keyshortcuts`. The `.ctf-choice` answer options in `answer-card.tsx` are option-cards.", "lines": [923] },
     { "file": "plugins/storage-retention/src/worktrees/app.tsx", "symbol": "row menu shouldOpen (1635, 1824), Split view (1996)", "note": "`closest(\"…, .wt-purge\")` → a data attribute on the purge Button; the Split/Unified toggle → `variant=\"ghost\" size=\"xs\"`.", "lines": [1635, 1824, 1996] },
     { "file": "plugins/storage-retention/src/worktrees/sidebar.tsx", "symbol": "popover footer Worktrees & branches", "note": "`.wt-side-popover footer button` → `variant=\"soft\" size=\"xs\"`, `type=\"button\"`.", "lines": [539] },
     { "file": "apps/app/src/components/secondary-panel/NewTabFileSearch.tsx", "symbol": "ShowMoreToggle", "note": "Raw ghost button → `variant=\"ghost\" size=\"sm\"`.", "lines": [526] },
@@ -703,11 +703,11 @@ row above says.
     { "file": "plugins/agent-annotations/app.tsx", "symbol": "Retry capture", "note": "`px-2 text-xs` → `variant=\"ghost\" size=\"xs\"`.", "lines": [804] },
     { "file": "plugins/inline-vis/app.tsx", "symbol": "document card Show more footer", "note": "Full-width ghost bar → `variant=\"ghost\" className=\"w-full\"`; keep `aria-expanded`.", "lines": [295] },
     { "file": "plugins/voice-mode/app.tsx", "symbol": "End call (Dismiss in the error phase)", "note": "`rounded border px-2 py-1` → `variant=\"outline\" size=\"sm\"`. Toasts variant C removes the error phase, so only End call is left.", "lines": [210] },
-    { "file": "plugins/tasks/views/detail/index.tsx", "symbol": "SubTaskDonut, Sub-task of parent", "note": "Bordered pills → `variant=\"outline\" size=\"xs\"`; the parent title goes in a `truncate` span.", "lines": [64, 582] },
-    { "file": "plugins/tasks/views/detail/rail.tsx", "symbol": "DueDateMenu presets, Remove due date", "note": "Hand rows in the popover → `variant=\"ghost\" className=\"w-full justify-between\"` (`justify-start` for Remove).", "lines": [204, 226] },
+    { "file": "plugins/tasks/views/detail/index.tsx", "symbol": "SubTaskDonut, Sub-task of parent", "note": "Bordered pills → `variant=\"outline\" size=\"xs\"`; the parent title goes in a `truncate` span.", "lines": [64, 604] },
+    { "file": "plugins/tasks/views/detail/rail.tsx", "symbol": "DueDateMenu presets, Remove due date", "note": "Hand rows in the popover → `variant=\"ghost\" className=\"w-full justify-between\"` (`justify-start` for Remove).", "lines": [205, 227] },
     { "file": "plugins/tasks/views/list/filter-bar.tsx", "symbol": "Clear filters", "note": "Dashed muted button → `variant=\"ghost\" size=\"sm\"` with the `X` icon.", "lines": [278] },
     { "file": "plugins/tasks/views/list/row.tsx", "symbol": "sub-task expand toggle", "note": "`RAIL_CHIP_CLASS` on a button → `variant=\"outline\" size=\"xs\"`; keep `aria-expanded`.", "lines": [284] },
-    { "file": "plugins/tasks/views/work/detail.tsx", "symbol": "Owner trigger", "note": "Hand hover fill → `variant=\"ghost\" size=\"sm\"` inside `PopoverTrigger asChild`.", "lines": [237] },
+    { "file": "plugins/tasks/views/work/detail.tsx", "symbol": "Owner trigger", "note": "Hand hover fill → `variant=\"ghost\" size=\"sm\"` inside `PopoverTrigger asChild`.", "lines": [247] },
     { "file": "apps/app/src/components/pickers/ParentThreadPicker.tsx", "symbol": "picker trigger", "note": "→ `variant=\"ghost\" size=\"xs\" className=\"-mx-1 w-fit max-w-full min-w-0\"` inside `PopoverTrigger asChild`.", "lines": [97] },
     { "file": "apps/app/src/components/promptbox/banner/ThreadGoalCard.tsx", "symbol": "goal pill trigger", "note": "Bordered pill → `variant=\"outline\"`, default size, inside `PopoverTrigger asChild`.", "lines": [121] },
     { "file": "apps/app/src/components/thread/timeline/TurnGitPill.tsx", "symbol": "git summary pill (`PILL_CLASS`)", "note": "→ `variant=\"outline\" size=\"xs\"` inside `PopoverTrigger asChild`; delete `PILL_CLASS`.", "lines": [384] },
@@ -716,22 +716,22 @@ row above says.
     { "file": "standalone-plugins/stats/app.tsx", "symbol": "Explore dimension shortcuts", "note": "`.stats-dimension-shortcuts button` → `variant=\"ghost\" size=\"xs\" aria-pressed={groupBy === dimension}`.", "lines": [504] },
     { "file": "standalone-plugins/workspace-github/app.tsx", "symbol": "repository scope chip", "note": "Ring-bordered chip → `variant=\"outline\" size=\"xs\"` with the `X` icon.", "lines": [1074] },
     { "file": "standalone-plugins/workspace-github/components/inspector.tsx", "symbol": "AgentLinks chips", "note": "Ring-bordered chips → `variant=\"outline\" size=\"xs\"`.", "lines": [471] },
-    { "file": "standalone-plugins/workspace-github/components/workbench.tsx", "symbol": "Merge all, sync status trigger", "note": "→ `variant=\"ghost\" size=\"xs\"`; the sync trigger stays in `DropdownMenuTrigger asChild`.", "lines": [803, 1217] },
+    { "file": "standalone-plugins/workspace-github/components/workbench.tsx", "symbol": "Merge all, sync status trigger", "note": "→ `variant=\"ghost\" size=\"xs\"`; the sync trigger stays in `DropdownMenuTrigger asChild`.", "lines": [803, 1234] },
     { "file": "apps/app/src/components/promptbox/banner/prompt-banner-actions.tsx", "symbol": "PromptBannerActionButton", "note": "Already `buttonVariants({ variant: \"soft\", size: \"xs\" })`; the wrapper only adds `disabled:cursor-not-allowed`.", "lines": [18], "leave": true },
     { "file": "apps/app/src/components/commands/AppCommandShortcutOverlay.tsx", "symbol": "collapsed sheet Show all shortcuts", "note": "A floating restore pill on a `pointer-events-none` overlay layer, like `ScrollToBottomButton`; materials and layers change its glass and z in place.", "lines": [666], "leave": true },
-    { "file": "standalone-plugins/canvas/components/project.tsx", "symbol": "`.cnv-project-exit` Exit full screen", "note": "A 30 px pill on the raised material (`--material-raised`, `--shadow-md`) placed `absolute` over the board; no variant draws a floating material, and shadows swaps its shadow in place (`project.css:884`).", "lines": [2912], "leave": true },
+    { "file": "standalone-plugins/canvas/components/project.tsx", "symbol": "`.cnv-project-exit` Exit full screen", "note": "A 30 px pill on the raised material (`--material-raised`, `--shadow-md`) placed `absolute` over the board; no variant draws a floating material, and shadows swaps its shadow in place (`project.css:884`).", "lines": [2926], "leave": true },
     { "file": "apps/app/src/components/ui/scroll-to-bottom-button.tsx", "symbol": "ScrollToBottomButton", "note": "The floating frosted \"Latest\" pill over the transcript; no variant draws a floating material pill. Materials and shadows change its classes.", "lines": [18], "leave": true },
     { "file": "apps/app/src/components/thread/timeline/StickyUserMessage.tsx", "symbol": "Jump to your message strip", "note": "A floating full-width strip with a seam border and float shadow over the transcript; materials, shadows and hover-reveal change it in place.", "lines": [358], "leave": true },
     { "file": "apps/app/src/components/layout/AppPageHeader.tsx", "symbol": "compact header tap-to-scroll (header 108, Scroll to top 153)", "note": "153 is an empty, invisible `absolute inset-0` hit target with no look to replace. 108 is the `<header>`: the census counts it only because its `closest()` selector string contains `[role=\"button\"]`.", "lines": [108, 153], "leave": true },
     { "file": "apps/app/src/components/promptbox/ComposerWorkingTab.tsx", "symbol": "sr-only expand proxy", "note": "An always `sr-only` button that gives keyboard and screen-reader users the tab's toggle; the visible target is the tab itself (closeable-tabs leaves it).", "lines": [254], "leave": true },
     { "file": "apps/app/src/components/sidebar/SidebarListHeader.tsx", "symbol": "project switcher title", "note": "A 30 px title-bar control with the chrome radius and 650 weight; control-heights and icon-buttons leave the sidebar header until Button has a chrome size.", "lines": [171], "leave": true },
     { "file": "apps/app/src/components/thread/terminal/TerminalMobileControls.tsx", "symbol": "Key", "note": "A `flex-1` 44 px key of the phone terminal keyboard that keeps the terminal focused on press; no Button size is a stretching key.", "lines": [36], "leave": true },
-    { "file": "plugins/account-usage/components/usage-footer.tsx", "symbol": "FooterUsage popover trigger", "note": "Its content is the quota meters, a 64 px column in the rail; no Button size holds a meter column.", "lines": [1254], "leave": true },
+    { "file": "plugins/account-usage/components/usage-footer.tsx", "symbol": "FooterUsage popover trigger", "note": "Its content is the quota meters, a 64 px column in the rail; no Button size holds a meter column.", "lines": [1278], "leave": true },
     { "file": "plugins/browser-automation/visual-controls.tsx", "symbol": "frozen screenshot hit target", "note": "The whole image is the control: the click position picks a page element.", "lines": [269], "leave": true },
     { "file": "plugins/plugin-api-docs/src/wireframes.tsx", "symbol": "Quick palette, drawer Open and Close", "note": "Imitations on purpose: drawn controls of the wireframes.", "lines": [837, 1052, 1092], "leave": true },
     { "file": "plugins/theme-preview/mock-frame.tsx", "symbol": "Return to conversation preview", "note": "A transparent `absolute inset-0` hit target over the drawn phone in a picture of the app.", "lines": [1605], "leave": true },
-    { "file": "plugins/tasks/views/detail/rail.tsx", "symbol": "dashed Edit labels buttons", "note": "Button has no dashed variant; kept until the open question is answered.", "lines": [635, 795], "leave": true },
-    { "file": "standalone-plugins/chat-topics/components/feed.tsx", "symbol": "peekRowButton `.ctf-peek-button`", "note": "A touch-only 36 px row affordance with a progress ring that opens the peek sheet, not an action button.", "lines": [591], "leave": true },
+    { "file": "plugins/tasks/views/detail/rail.tsx", "symbol": "dashed Edit labels buttons", "note": "Button has no dashed variant; kept until the open question is answered.", "lines": [651, 813], "leave": true },
+    { "file": "standalone-plugins/chat-topics/components/feed.tsx", "symbol": "peekRowButton `.ctf-peek-button`", "note": "A touch-only 36 px row affordance with a progress ring that opens the peek sheet, not an action button.", "lines": [598], "leave": true },
     { "file": "standalone-plugins/state-machines/src/ui/graph/Canvas.tsx", "symbol": "graph state node, edge label", "note": "Positioned and sized by the graph layout, with roving focus and drag; their geometry is the drawing.", "lines": [1433, 1797], "leave": true }
   ]
 }
@@ -741,9 +741,9 @@ row above says.
 
 _Generated by `node scripts/design-system-inventory.mjs` from the block above. Do not edit by hand; rerun it after a change._
 
-**469 matching lines in 92 files** (plugins 35 · standalone plugins 429 · app 5), plus 61 listed by hand.
+**573 matching lines in 92 files** (plugins 37 · standalone plugins 531 · app 5), plus 61 listed by hand.
 
-### `plugin-button-class` — 181 lines in 47 files
+### `plugin-button-class` — 201 lines in 47 files
 
 A raw button or link styled by a plugin CSS button class, or a shared Button still carrying State Machines' `stm-button` class. Use Button with the variant and size from the plugin's table. `pa-icon-only` and `pa-stop` are icon-buttons; the `.wt-purge` `closest()` selector strings are listed under sites; the `stm-state-chip--none` span is not a button; the icon-only `ct-kids` chevron in `project-items.tsx` is icon-buttons; `<ShelfMore className="ct-more">` is the `ShelfMore` site's one caller, so its button is counted once, in `feed.tsx`. Canvas' floating `.cnv-project-exit` is left alone (see sites).
 
@@ -755,22 +755,26 @@ A raw button or link styled by a plugin CSS button class, or a shared Button sti
 | [standalone-plugins/canvas/components/connections.tsx](../../../standalone-plugins/canvas/components/connections.tsx) | 99, 131 |
 | [standalone-plugins/canvas/components/editor.tsx](../../../standalone-plugins/canvas/components/editor.tsx) | 109, 337, 347, 615, 633 |
 | [standalone-plugins/canvas/components/header.tsx](../../../standalone-plugins/canvas/components/header.tsx) | 79 |
-| [standalone-plugins/canvas/components/media.tsx](../../../standalone-plugins/canvas/components/media.tsx) | 142 |
+| [standalone-plugins/canvas/components/media.tsx](../../../standalone-plugins/canvas/components/media.tsx) | 144 |
 | [standalone-plugins/canvas/components/node-inspector.tsx](../../../standalone-plugins/canvas/components/node-inspector.tsx) | 326, 372, 381, 630, 649, 657, 686, 694, 703, 712, 720, 1010, 1016, 1021, 1029 |
-| [standalone-plugins/canvas/components/node.tsx](../../../standalone-plugins/canvas/components/node.tsx) | 665 |
-| [standalone-plugins/canvas/components/panel.tsx](../../../standalone-plugins/canvas/components/panel.tsx) | 64, 176, 243, 898, 929, 941 |
+| [standalone-plugins/canvas/components/node.tsx](../../../standalone-plugins/canvas/components/node.tsx) | 702 |
+| [standalone-plugins/canvas/components/panel.tsx](../../../standalone-plugins/canvas/components/panel.tsx) | 72, 186, 253, 948, 979, 991 |
 | [standalone-plugins/canvas/components/project-chat.tsx](../../../standalone-plugins/canvas/components/project-chat.tsx) | 683, 742 |
 | [standalone-plugins/canvas/components/project-entry-points.tsx](../../../standalone-plugins/canvas/components/project-entry-points.tsx) | 539, 546, 560 |
 | [standalone-plugins/canvas/components/project-header.tsx](../../../standalone-plugins/canvas/components/project-header.tsx) | 213 |
 | [standalone-plugins/canvas/components/project-return.tsx](../../../standalone-plugins/canvas/components/project-return.tsx) | 144, 149 |
-| [standalone-plugins/canvas/components/project.tsx](../../../standalone-plugins/canvas/components/project.tsx) | 2362, 2426, 2459, 3242, 3256, 3323, 3449, 3456, 3508, 3519 |
-| [standalone-plugins/canvas/components/world.tsx](../../../standalone-plugins/canvas/components/world.tsx) | 1697 |
+| [standalone-plugins/canvas/components/project.tsx](../../../standalone-plugins/canvas/components/project.tsx) | 2366, 2436, 2469, 3256, 3270, 3338, 3465, 3472, 3524, 3539 |
+| [standalone-plugins/canvas/components/world.tsx](../../../standalone-plugins/canvas/components/world.tsx) | 1710 |
 | [standalone-plugins/chat-topics/app.tsx](../../../standalone-plugins/chat-topics/app.tsx) | 231, 244, 257, 270, 283, 1300, 1430 |
-| [standalone-plugins/chat-topics/components/answer-card.tsx](../../../standalone-plugins/chat-topics/components/answer-card.tsx) | 35 |
-| [standalone-plugins/chat-topics/components/feed.tsx](../../../standalone-plugins/chat-topics/components/feed.tsx) | 979, 1004, 1594, 3146, 3151, 3162, 3179, 3269, 3315 |
+| [standalone-plugins/chat-topics/components/answer-card.tsx](../../../standalone-plugins/chat-topics/components/answer-card.tsx) | 82 |
+| [standalone-plugins/chat-topics/components/answer-card.tsx](../../../standalone-plugins/chat-topics/components/answer-card.tsx) | 82 |
+| [standalone-plugins/chat-topics/components/answer-card.tsx](../../../standalone-plugins/chat-topics/components/answer-card.tsx) | 82 |
+| [standalone-plugins/chat-topics/components/feed.tsx](../../../standalone-plugins/chat-topics/components/feed.tsx) | 986, 1011, 1608, 3176, 3181, 3192, 3209, 3299, 3345 |
+| [standalone-plugins/chat-topics/components/feed.tsx](../../../standalone-plugins/chat-topics/components/feed.tsx) | 986, 1011, 1608, 3176, 3181, 3192, 3209, 3299, 3345 |
+| [standalone-plugins/chat-topics/components/feed.tsx](../../../standalone-plugins/chat-topics/components/feed.tsx) | 986, 1011, 1608, 3176, 3181, 3192, 3209, 3299, 3345 |
 | [standalone-plugins/chat-topics/components/inbox-settings.tsx](../../../standalone-plugins/chat-topics/components/inbox-settings.tsx) | 125 |
 | [standalone-plugins/chat-topics/components/peek.tsx](../../../standalone-plugins/chat-topics/components/peek.tsx) | 169 |
-| [standalone-plugins/chat-topics/components/project-items.tsx](../../../standalone-plugins/chat-topics/components/project-items.tsx) | 533 |
+| [standalone-plugins/chat-topics/components/project-items.tsx](../../../standalone-plugins/chat-topics/components/project-items.tsx) | 565 |
 | [standalone-plugins/chat-topics/components/row-rail.tsx](../../../standalone-plugins/chat-topics/components/row-rail.tsx) | 125 |
 | [standalone-plugins/chat-topics/components/tag-settings.tsx](../../../standalone-plugins/chat-topics/components/tag-settings.tsx) | 330 |
 | [standalone-plugins/inline-ui/plan-action.tsx](../../../standalone-plugins/inline-ui/plan-action.tsx) | 502, 614 |
@@ -781,10 +785,10 @@ A raw button or link styled by a plugin CSS button class, or a shared Button sti
 | [standalone-plugins/sentry/src/ui/view.tsx](../../../standalone-plugins/sentry/src/ui/view.tsx) | 297, 380, 651, 704 |
 | [standalone-plugins/skill-discovery/curated-browser.tsx](../../../standalone-plugins/skill-discovery/curated-browser.tsx) | 310, 354, 479, 544 |
 | [standalone-plugins/skill-discovery/library-draft.tsx](../../../standalone-plugins/skill-discovery/library-draft.tsx) | 177, 187, 190, 204 |
-| [standalone-plugins/skill-discovery/library-page.tsx](../../../standalone-plugins/skill-discovery/library-page.tsx) | 203, 277, 351, 685, 691, 1769, 1882, 1890, 1905, 2007, 2023, 2043, 2101, 2108, 2159, 2170, 2180, 2198, 2222, 2230, 2238, 2246, 2260, 2268, 2431 |
+| [standalone-plugins/skill-discovery/library-page.tsx](../../../standalone-plugins/skill-discovery/library-page.tsx) | 203, 277, 351, 685, 691, 1771, 1884, 1892, 1907, 2009, 2025, 2045, 2103, 2110, 2161, 2172, 2182, 2200, 2224, 2232, 2240, 2248, 2262, 2270, 2433 |
 | [standalone-plugins/skill-discovery/marketplace-page.tsx](../../../standalone-plugins/skill-discovery/marketplace-page.tsx) | 115, 120, 127, 131, 135, 245, 248, 304, 320, 350 |
 | [standalone-plugins/skill-discovery/pack-explorer.tsx](../../../standalone-plugins/skill-discovery/pack-explorer.tsx) | 675, 678, 685, 691, 701, 710, 720, 728, 734, 737, 1113, 1116, 1133 |
-| [standalone-plugins/skill-discovery/prompt-browser.tsx](../../../standalone-plugins/skill-discovery/prompt-browser.tsx) | 170, 288, 296 |
+| [standalone-plugins/skill-discovery/prompt-browser.tsx](../../../standalone-plugins/skill-discovery/prompt-browser.tsx) | 184, 298, 307 |
 | [standalone-plugins/skill-discovery/skill-inspector.tsx](../../../standalone-plugins/skill-discovery/skill-inspector.tsx) | 356, 363, 398, 417, 424, 446, 454, 470 |
 | [standalone-plugins/state-machines/src/ui/attention/CauseSummary.tsx](../../../standalone-plugins/state-machines/src/ui/attention/CauseSummary.tsx) | 87 |
 | [standalone-plugins/state-machines/src/ui/attention/TriageDeck.tsx](../../../standalone-plugins/state-machines/src/ui/attention/TriageDeck.tsx) | 473 |
@@ -797,7 +801,7 @@ A raw button or link styled by a plugin CSS button class, or a shared Button sti
 | [standalone-plugins/state-machines/src/ui/screens/RunOverviewScreen.tsx](../../../standalone-plugins/state-machines/src/ui/screens/RunOverviewScreen.tsx) | 374, 380, 398, 580 |
 | [standalone-plugins/workdesk/views.tsx](../../../standalone-plugins/workdesk/views.tsx) | 790, 804, 817, 831, 891, 901, 1230 |
 
-### `plugin-button-css` — 141 lines in 15 files
+### `plugin-button-css` — 219 lines in 15 files
 
 A selector line for a plugin button class, including State Machines' `.stm-button` restyles. Delete with the last user; lines shared with icon-button classes are counted by icon-buttons, `:focus-visible` lines by focus-rings, `kbd` lines by keycaps, `svg` lines by icons and `.wd-toggle .wd-count` by count-badges.
 
@@ -807,7 +811,9 @@ A selector line for a plugin button class, including State Machines' `.stm-butto
 | [standalone-plugins/branch-tree/app.css](../../../standalone-plugins/branch-tree/app.css) | 6, 24 |
 | [standalone-plugins/canvas/app.css](../../../standalone-plugins/canvas/app.css) | 224, 238, 245, 253, 259, 266, 717, 822 |
 | [standalone-plugins/canvas/project.css](../../../standalone-plugins/canvas/project.css) | 153, 168, 185, 206, 229, 231, 242, 257, 258, 265, 280, 286, 459, 478, 482, 932, 949, 955, 960, 966, 969, 972, 1207, 1404 |
-| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 352, 387, 388, 389, 402, 415, 419, 473, 517, 539, 551, 554, 1028, 1037, 1089, 1102, 1231, 1234, 1462, 1478, 1547, 1793, 1811, 1818, 2070, 2076, 2083, 2084, 2089, 2222, 2223, 2224, 2230, 2231, 2242, 2468, 2482, 2775, 2779 |
+| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 352, 387, 388, 389, 402, 415, 419, 473, 517, 539, 551, 554, 1028, 1037, 1089, 1102, 1231, 1234, 1462, 1478, 1547, 1793, 1811, 1818, 2070, 2076, 2083, 2084, 2089, 2222, 2223, 2224, 2230, 2231, 2242, 2468, 2482, 2806, 2810 |
+| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 352, 387, 388, 389, 402, 415, 419, 473, 517, 539, 551, 554, 1028, 1037, 1089, 1102, 1231, 1234, 1462, 1478, 1547, 1793, 1811, 1818, 2070, 2076, 2083, 2084, 2089, 2222, 2223, 2224, 2230, 2231, 2242, 2468, 2482, 2806, 2810 |
+| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 352, 387, 388, 389, 402, 415, 419, 473, 517, 539, 551, 554, 1028, 1037, 1089, 1102, 1231, 1234, 1462, 1478, 1547, 1793, 1811, 1818, 2070, 2076, 2083, 2084, 2089, 2222, 2223, 2224, 2230, 2231, 2242, 2468, 2482, 2806, 2810 |
 | [standalone-plugins/inline-ui/records.css](../../../standalone-plugins/inline-ui/records.css) | 179, 190 |
 | [standalone-plugins/project-actions/app.css](../../../standalone-plugins/project-actions/app.css) | 9, 42, 135, 161, 165, 246, 260, 288, 300, 416, 421 |
 | [standalone-plugins/sentry/src/ui/style.css](../../../standalone-plugins/sentry/src/ui/style.css) | 108, 113, 116 |
@@ -819,7 +825,7 @@ A selector line for a plugin button class, including State Machines' `.stm-butto
 | [standalone-plugins/state-machines/src/styles/overview.css](../../../standalone-plugins/state-machines/src/styles/overview.css) | 146, 161, 235, 236, 250, 251, 263, 277, 282 |
 | [standalone-plugins/workdesk/app.css](../../../standalone-plugins/workdesk/app.css) | 251, 262, 640, 658, 876, 887, 894, 901 |
 
-### `plugin-button-element-css` — 17 lines in 7 files
+### `plugin-button-element-css` — 21 lines in 7 files
 
 A rule that styles every button under a plugin root or container. Narrow or delete it in the same change as the buttons under it.
 
@@ -827,7 +833,9 @@ A rule that styles every button under a plugin root or container. Narrow or dele
 | --- | --- |
 | [plugins/storage-retention/src/worktrees/style.css](../../../plugins/storage-retention/src/worktrees/style.css) | 13, 17, 840 |
 | [standalone-plugins/canvas/editor.css](../../../standalone-plugins/canvas/editor.css) | 412, 429, 433 |
-| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 2855, 2859 |
+| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 2886, 2890 |
+| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 2886, 2890 |
+| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 2886, 2890 |
 | [standalone-plugins/sentry/src/ui/style.css](../../../standalone-plugins/sentry/src/ui/style.css) | 88, 101, 104 |
 | [standalone-plugins/skill-discovery/app.css](../../../standalone-plugins/skill-discovery/app.css) | 53, 57 |
 | [standalone-plugins/stats/app.css](../../../standalone-plugins/stats/app.css) | 327, 335 |
@@ -865,13 +873,13 @@ A call to State Machines' local `Button` from `primitives.tsx`. Replace with the
 | [standalone-plugins/state-machines/src/ui/screens/RunOverviewScreen.tsx](../../../standalone-plugins/state-machines/src/ui/screens/RunOverviewScreen.tsx) | 322, 353, 364, 472, 483, 536, 559 |
 | [standalone-plugins/state-machines/src/ui/screens/Versions.tsx](../../../standalone-plugins/state-machines/src/ui/screens/Versions.tsx) | 407, 479, 482 |
 
-### `account-usage-action-class` — 15 lines in 4 files
+### `account-usage-action-class` — 17 lines in 4 files
 
 Button `xs` rebuilt as a class string. `soft`, `default` or `ghost` at `size="xs"`.
 
 | File | Lines |
 | --- | --- |
-| [plugins/account-usage/components/account-repair.tsx](../../../plugins/account-usage/components/account-repair.tsx) | 218, 225, 246, 261, 314, 377 |
+| [plugins/account-usage/components/account-repair.tsx](../../../plugins/account-usage/components/account-repair.tsx) | 385, 394, 429, 436, 457, 472, 525, 603 |
 | [plugins/account-usage/components/action-classes.ts](../../../plugins/account-usage/components/action-classes.ts) | 10, 12, 14 |
 | [plugins/account-usage/components/reset-credits.tsx](../../../plugins/account-usage/components/reset-credits.tsx) | 249, 287, 301, 309, 329 |
 | [plugins/account-usage/components/speed-allowance.tsx](../../../plugins/account-usage/components/speed-allowance.tsx) | 180 |
@@ -900,7 +908,7 @@ A Tasks menu or popover trigger drawn by the caller's class string: `RAIL_ROW_CL
 
 | File | Lines |
 | --- | --- |
-| [plugins/tasks/views/detail/rail.tsx](../../../plugins/tasks/views/detail/rail.tsx) | 103, 135, 180, 394, 495 |
+| [plugins/tasks/views/detail/rail.tsx](../../../plugins/tasks/views/detail/rail.tsx) | 104, 136, 181, 402, 509 |
 | [plugins/tasks/views/list/filter-bar.tsx](../../../plugins/tasks/views/list/filter-bar.tsx) | 56, 85 |
 
 ### Listed by hand
@@ -917,7 +925,7 @@ A Tasks menu or popover trigger drawn by the caller's class string: `RAIL_ROW_CL
 | [standalone-plugins/sentry/src/ui/route-editor.tsx](../../../standalone-plugins/sentry/src/ui/route-editor.tsx) | `RouteEditor Save route, Cancel`, lines 241, 242 | `type="submit"` and `variant="outline"`; the close × at 112 is icon-buttons. |
 | [standalone-plugins/sentry/src/ui/settings-summary.tsx](../../../standalone-plugins/sentry/src/ui/settings-summary.tsx) | `SentrySettingsSummary Open Sentry`, lines 59 | `variant="outline"`. |
 | [standalone-plugins/canvas/components/fullscreen.tsx](../../../standalone-plugins/canvas/components/fullscreen.tsx) | `focus return (36)` | `querySelector(".cnv-header-button")` → a data attribute on the new header Button. |
-| [standalone-plugins/canvas/components/world.tsx](../../../standalone-plugins/canvas/components/world.tsx) | `zoom percentage`, lines 1673 | `cnv-hud-button min-w-[46px]` → `variant="ghost" size="sm" className="min-w-[46px] tabular-nums"`. |
+| [standalone-plugins/canvas/components/world.tsx](../../../standalone-plugins/canvas/components/world.tsx) | `zoom percentage`, lines 1686 | `cnv-hud-button min-w-[46px]` → `variant="ghost" size="sm" className="min-w-[46px] tabular-nums"`. |
 | [standalone-plugins/workdesk/views.tsx](../../../standalone-plugins/workdesk/views.tsx) | `SourceLinks`, lines 332 | `.wd-sources button` pill → `variant="outline" size="xs"`. |
 | [plugins/push-notifications/chat-notices.tsx](../../../plugins/push-notifications/chat-notices.tsx) | `CHOICE, PRIMARY_CHOICE, quickAnswerClassName`, lines 496, 516, 600 | `outline` / `default` at `size="sm"`; stacked answers wrap. |
 | [plugins/push-notifications/chat-notices.tsx](../../../plugins/push-notifications/chat-notices.tsx) | `notice footer Open chat, Later`, lines 409, 417 | Full-bleed `h-10` bar → a row of `variant="soft"` (Open chat) and `variant="ghost"` (Later), each `className="min-w-0 flex-1"`. |
@@ -932,8 +940,8 @@ A Tasks menu or popover trigger drawn by the caller's class string: `RAIL_ROW_CL
 | [plugins/workflows/src/app.tsx](../../../plugins/workflows/src/app.tsx) | `WorkflowRunPanelLoaded Stop workflow (1430)` | `outline` with `text-destructive-text`; same. |
 | [standalone-plugins/pursue/app.tsx](../../../standalone-plugins/pursue/app.tsx) | `GoalDialogContent Cancel goal (250)` | `ghost` with `text-destructive-text hover:bg-destructive/10`; same. |
 | [standalone-plugins/canvas/components/sources.tsx](../../../standalone-plugins/canvas/components/sources.tsx) | `SourcePanel`, lines 372, 431, 438, 449, 466, 525, 533, 564, 581 | Nine raw buttons styled by `.cnv-sources :where(button…)` → `variant="outline"`. 395 is the `.cnv-source-item` row (list-rows). |
-| [standalone-plugins/chat-topics/components/feed.tsx](../../../standalone-plugins/chat-topics/components/feed.tsx) | `ShelfMore`, lines 447 | The raw button behind `<ShelfMore className="ct-more">` (`app.tsx:1447`, its one caller); becomes `variant="ghost" size="xs"`, and the caller drops `className`. |
-| [standalone-plugins/chat-topics/components/feed.tsx](../../../standalone-plugins/chat-topics/components/feed.tsx) | `CardChoices`, lines 916 | `.ctf-choice` digit actions on feed cards → `variant="soft" size="sm"`; keep `aria-keyshortcuts`. The `.ctf-choice` answer options in `answer-card.tsx` are option-cards. |
+| [standalone-plugins/chat-topics/components/feed.tsx](../../../standalone-plugins/chat-topics/components/feed.tsx) | `ShelfMore`, lines 454 | The raw button behind `<ShelfMore className="ct-more">` (`app.tsx:1447`, its one caller); becomes `variant="ghost" size="xs"`, and the caller drops `className`. |
+| [standalone-plugins/chat-topics/components/feed.tsx](../../../standalone-plugins/chat-topics/components/feed.tsx) | `CardChoices`, lines 923 | `.ctf-choice` digit actions on feed cards → `variant="soft" size="sm"`; keep `aria-keyshortcuts`. The `.ctf-choice` answer options in `answer-card.tsx` are option-cards. |
 | [plugins/storage-retention/src/worktrees/app.tsx](../../../plugins/storage-retention/src/worktrees/app.tsx) | `row menu shouldOpen (1635, 1824), Split view (1996)`, lines 1635, 1824, 1996 | `closest("…, .wt-purge")` → a data attribute on the purge Button; the Split/Unified toggle → `variant="ghost" size="xs"`. |
 | [plugins/storage-retention/src/worktrees/sidebar.tsx](../../../plugins/storage-retention/src/worktrees/sidebar.tsx) | `popover footer Worktrees & branches`, lines 539 | `.wt-side-popover footer button` → `variant="soft" size="xs"`, `type="button"`. |
 | [apps/app/src/components/secondary-panel/NewTabFileSearch.tsx](../../../apps/app/src/components/secondary-panel/NewTabFileSearch.tsx) | `ShowMoreToggle`, lines 526 | Raw ghost button → `variant="ghost" size="sm"`. |
@@ -954,11 +962,11 @@ A Tasks menu or popover trigger drawn by the caller's class string: `RAIL_ROW_CL
 | [plugins/agent-annotations/app.tsx](../../../plugins/agent-annotations/app.tsx) | `Retry capture`, lines 804 | `px-2 text-xs` → `variant="ghost" size="xs"`. |
 | [plugins/inline-vis/app.tsx](../../../plugins/inline-vis/app.tsx) | `document card Show more footer`, lines 295 | Full-width ghost bar → `variant="ghost" className="w-full"`; keep `aria-expanded`. |
 | [plugins/voice-mode/app.tsx](../../../plugins/voice-mode/app.tsx) | `End call (Dismiss in the error phase)`, lines 210 | `rounded border px-2 py-1` → `variant="outline" size="sm"`. Toasts variant C removes the error phase, so only End call is left. |
-| [plugins/tasks/views/detail/index.tsx](../../../plugins/tasks/views/detail/index.tsx) | `SubTaskDonut, Sub-task of parent`, lines 64, 582 | Bordered pills → `variant="outline" size="xs"`; the parent title goes in a `truncate` span. |
-| [plugins/tasks/views/detail/rail.tsx](../../../plugins/tasks/views/detail/rail.tsx) | `DueDateMenu presets, Remove due date`, lines 204, 226 | Hand rows in the popover → `variant="ghost" className="w-full justify-between"` (`justify-start` for Remove). |
+| [plugins/tasks/views/detail/index.tsx](../../../plugins/tasks/views/detail/index.tsx) | `SubTaskDonut, Sub-task of parent`, lines 64, 604 | Bordered pills → `variant="outline" size="xs"`; the parent title goes in a `truncate` span. |
+| [plugins/tasks/views/detail/rail.tsx](../../../plugins/tasks/views/detail/rail.tsx) | `DueDateMenu presets, Remove due date`, lines 205, 227 | Hand rows in the popover → `variant="ghost" className="w-full justify-between"` (`justify-start` for Remove). |
 | [plugins/tasks/views/list/filter-bar.tsx](../../../plugins/tasks/views/list/filter-bar.tsx) | `Clear filters`, lines 278 | Dashed muted button → `variant="ghost" size="sm"` with the `X` icon. |
 | [plugins/tasks/views/list/row.tsx](../../../plugins/tasks/views/list/row.tsx) | `sub-task expand toggle`, lines 284 | `RAIL_CHIP_CLASS` on a button → `variant="outline" size="xs"`; keep `aria-expanded`. |
-| [plugins/tasks/views/work/detail.tsx](../../../plugins/tasks/views/work/detail.tsx) | `Owner trigger`, lines 237 | Hand hover fill → `variant="ghost" size="sm"` inside `PopoverTrigger asChild`. |
+| [plugins/tasks/views/work/detail.tsx](../../../plugins/tasks/views/work/detail.tsx) | `Owner trigger`, lines 247 | Hand hover fill → `variant="ghost" size="sm"` inside `PopoverTrigger asChild`. |
 | [apps/app/src/components/pickers/ParentThreadPicker.tsx](../../../apps/app/src/components/pickers/ParentThreadPicker.tsx) | `picker trigger`, lines 97 | → `variant="ghost" size="xs" className="-mx-1 w-fit max-w-full min-w-0"` inside `PopoverTrigger asChild`. |
 | [apps/app/src/components/promptbox/banner/ThreadGoalCard.tsx](../../../apps/app/src/components/promptbox/banner/ThreadGoalCard.tsx) | `goal pill trigger`, lines 121 | Bordered pill → `variant="outline"`, default size, inside `PopoverTrigger asChild`. |
 | [apps/app/src/components/thread/timeline/TurnGitPill.tsx](../../../apps/app/src/components/thread/timeline/TurnGitPill.tsx) | `git summary pill (`PILL_CLASS`)`, lines 384 | → `variant="outline" size="xs"` inside `PopoverTrigger asChild`; delete `PILL_CLASS`. |
@@ -967,7 +975,7 @@ A Tasks menu or popover trigger drawn by the caller's class string: `RAIL_ROW_CL
 | [standalone-plugins/stats/app.tsx](../../../standalone-plugins/stats/app.tsx) | `Explore dimension shortcuts`, lines 504 | `.stats-dimension-shortcuts button` → `variant="ghost" size="xs" aria-pressed={groupBy === dimension}`. |
 | [standalone-plugins/workspace-github/app.tsx](../../../standalone-plugins/workspace-github/app.tsx) | `repository scope chip`, lines 1074 | Ring-bordered chip → `variant="outline" size="xs"` with the `X` icon. |
 | [standalone-plugins/workspace-github/components/inspector.tsx](../../../standalone-plugins/workspace-github/components/inspector.tsx) | `AgentLinks chips`, lines 471 | Ring-bordered chips → `variant="outline" size="xs"`. |
-| [standalone-plugins/workspace-github/components/workbench.tsx](../../../standalone-plugins/workspace-github/components/workbench.tsx) | `Merge all, sync status trigger`, lines 803, 1217 | → `variant="ghost" size="xs"`; the sync trigger stays in `DropdownMenuTrigger asChild`. |
+| [standalone-plugins/workspace-github/components/workbench.tsx](../../../standalone-plugins/workspace-github/components/workbench.tsx) | `Merge all, sync status trigger`, lines 803, 1234 | → `variant="ghost" size="xs"`; the sync trigger stays in `DropdownMenuTrigger asChild`. |
 
 ## Left alone on purpose
 
@@ -987,7 +995,7 @@ Notes returns a DOM node to the editor. Keep the explicit click before creating 
 
 | File | Lines |
 | --- | --- |
-| [plugins/docs/app.tsx](../../../plugins/docs/app.tsx) | 398 |
+| [plugins/docs/app.tsx](../../../plugins/docs/app.tsx) | 399 |
 
 ### `callback-edge` — 1 lines in 1 files
 
@@ -1025,19 +1033,19 @@ These controls belong to synthetic pages used to verify browser actions and scre
 | [apps/app/src/components/settings/MachinesSettingsSection.tsx](../../../apps/app/src/components/settings/MachinesSettingsSection.tsx) | `permission limit trigger`, lines 292 | Tinted pill whose warning branch (`bg-warning/15 text-warning-text`) has no Button tone. Left until that open question is answered; then `variant="soft" size="xs"`. |
 | [apps/app/src/components/promptbox/banner/prompt-banner-actions.tsx](../../../apps/app/src/components/promptbox/banner/prompt-banner-actions.tsx) | `PromptBannerActionButton`, lines 18 | Already `buttonVariants({ variant: "soft", size: "xs" })`; the wrapper only adds `disabled:cursor-not-allowed`. |
 | [apps/app/src/components/commands/AppCommandShortcutOverlay.tsx](../../../apps/app/src/components/commands/AppCommandShortcutOverlay.tsx) | `collapsed sheet Show all shortcuts`, lines 666 | A floating restore pill on a `pointer-events-none` overlay layer, like `ScrollToBottomButton`; materials and layers change its glass and z in place. |
-| [standalone-plugins/canvas/components/project.tsx](../../../standalone-plugins/canvas/components/project.tsx) | ``.cnv-project-exit` Exit full screen`, lines 2912 | A 30 px pill on the raised material (`--material-raised`, `--shadow-md`) placed `absolute` over the board; no variant draws a floating material, and shadows swaps its shadow in place (`project.css:884`). |
+| [standalone-plugins/canvas/components/project.tsx](../../../standalone-plugins/canvas/components/project.tsx) | ``.cnv-project-exit` Exit full screen`, lines 2926 | A 30 px pill on the raised material (`--material-raised`, `--shadow-md`) placed `absolute` over the board; no variant draws a floating material, and shadows swaps its shadow in place (`project.css:884`). |
 | [apps/app/src/components/ui/scroll-to-bottom-button.tsx](../../../apps/app/src/components/ui/scroll-to-bottom-button.tsx) | `ScrollToBottomButton`, lines 18 | The floating frosted "Latest" pill over the transcript; no variant draws a floating material pill. Materials and shadows change its classes. |
 | [apps/app/src/components/thread/timeline/StickyUserMessage.tsx](../../../apps/app/src/components/thread/timeline/StickyUserMessage.tsx) | `Jump to your message strip`, lines 358 | A floating full-width strip with a seam border and float shadow over the transcript; materials, shadows and hover-reveal change it in place. |
 | [apps/app/src/components/layout/AppPageHeader.tsx](../../../apps/app/src/components/layout/AppPageHeader.tsx) | `compact header tap-to-scroll (header 108, Scroll to top 153)`, lines 108, 153 | 153 is an empty, invisible `absolute inset-0` hit target with no look to replace. 108 is the `<header>`: the census counts it only because its `closest()` selector string contains `[role="button"]`. |
 | [apps/app/src/components/promptbox/ComposerWorkingTab.tsx](../../../apps/app/src/components/promptbox/ComposerWorkingTab.tsx) | `sr-only expand proxy`, lines 254 | An always `sr-only` button that gives keyboard and screen-reader users the tab's toggle; the visible target is the tab itself (closeable-tabs leaves it). |
 | [apps/app/src/components/sidebar/SidebarListHeader.tsx](../../../apps/app/src/components/sidebar/SidebarListHeader.tsx) | `project switcher title`, lines 171 | A 30 px title-bar control with the chrome radius and 650 weight; control-heights and icon-buttons leave the sidebar header until Button has a chrome size. |
 | [apps/app/src/components/thread/terminal/TerminalMobileControls.tsx](../../../apps/app/src/components/thread/terminal/TerminalMobileControls.tsx) | `Key`, lines 36 | A `flex-1` 44 px key of the phone terminal keyboard that keeps the terminal focused on press; no Button size is a stretching key. |
-| [plugins/account-usage/components/usage-footer.tsx](../../../plugins/account-usage/components/usage-footer.tsx) | `FooterUsage popover trigger`, lines 1254 | Its content is the quota meters, a 64 px column in the rail; no Button size holds a meter column. |
+| [plugins/account-usage/components/usage-footer.tsx](../../../plugins/account-usage/components/usage-footer.tsx) | `FooterUsage popover trigger`, lines 1278 | Its content is the quota meters, a 64 px column in the rail; no Button size holds a meter column. |
 | [plugins/browser-automation/visual-controls.tsx](../../../plugins/browser-automation/visual-controls.tsx) | `frozen screenshot hit target`, lines 269 | The whole image is the control: the click position picks a page element. |
 | [plugins/plugin-api-docs/src/wireframes.tsx](../../../plugins/plugin-api-docs/src/wireframes.tsx) | `Quick palette, drawer Open and Close`, lines 837, 1052, 1092 | Imitations on purpose: drawn controls of the wireframes. |
 | [plugins/theme-preview/mock-frame.tsx](../../../plugins/theme-preview/mock-frame.tsx) | `Return to conversation preview`, lines 1605 | A transparent `absolute inset-0` hit target over the drawn phone in a picture of the app. |
-| [plugins/tasks/views/detail/rail.tsx](../../../plugins/tasks/views/detail/rail.tsx) | `dashed Edit labels buttons`, lines 635, 795 | Button has no dashed variant; kept until the open question is answered. |
-| [standalone-plugins/chat-topics/components/feed.tsx](../../../standalone-plugins/chat-topics/components/feed.tsx) | `peekRowButton `.ctf-peek-button``, lines 591 | A touch-only 36 px row affordance with a progress ring that opens the peek sheet, not an action button. |
+| [plugins/tasks/views/detail/rail.tsx](../../../plugins/tasks/views/detail/rail.tsx) | `dashed Edit labels buttons`, lines 651, 813 | Button has no dashed variant; kept until the open question is answered. |
+| [standalone-plugins/chat-topics/components/feed.tsx](../../../standalone-plugins/chat-topics/components/feed.tsx) | `peekRowButton `.ctf-peek-button``, lines 598 | A touch-only 36 px row affordance with a progress ring that opens the peek sheet, not an action button. |
 | [standalone-plugins/state-machines/src/ui/graph/Canvas.tsx](../../../standalone-plugins/state-machines/src/ui/graph/Canvas.tsx) | `graph state node, edge label`, lines 1433, 1797 | Positioned and sized by the graph layout, with roving focus and drag; their geometry is the drawing. |
 
 <!-- inventory:end -->

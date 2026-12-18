@@ -147,9 +147,16 @@ function NeedsYouItemRow({ row }: { row: NeedsYouRow }) {
                 size="sm"
                 type="button"
                 disabled={rowBusy}
+                aria-busy={runningAction === action.label}
                 onClick={() => runRowAction(action.label, action.run)}
               >
-                {action.label === "Retry" ? (
+                {runningAction === action.label ? (
+                  <Icon
+                    name="Spinner"
+                    aria-hidden
+                    className="size-3.5 animate-spin"
+                  />
+                ) : action.label === "Retry" ? (
                   <Icon name="RotateCcw" aria-hidden className="size-3.5" />
                 ) : null}
                 {action.label}
@@ -384,6 +391,7 @@ export default function NeedsYouPage() {
                           variant="ghost"
                           size="xs"
                           disabled={continueAll.isPending}
+                          aria-busy={continueAll.isPending}
                           onClick={() =>
                             continueAll.mutate(undefined, {
                               onSuccess: () => {
@@ -400,7 +408,7 @@ export default function NeedsYouPage() {
                             })
                           }
                         >
-                          Retry all
+                          {continueAll.isPending ? "Retrying…" : "Retry all"}
                         </Button>
                       ) : null}
                     </div>

@@ -481,7 +481,7 @@ the same change, and the line leaves this inventory without a move.
     { "file": "apps/app/src/components/thread/timeline/ThreadTimelineRows.tsx", "symbol": "TimelineRowsList middle fold (3387), Show earlier messages (3473)", "lines": [3387, 3473], "note": "The fold → `variant=\"link-muted\" size=\"inline\" className=\"w-full justify-start gap-3\"`, keeping the 20 px `…` slot and `data-testid`; \"Show earlier messages\" → `variant=\"link-muted\" size=\"inline\"` in a `mx-auto mb-3 text-xs` wrapper." },
     { "file": "plugins/storage-retention/app.tsx", "symbol": "ThreadTitle", "lines": [1886], "note": "Title with inline `Pill` tags, underlined on hover through a `group` span → `variant=\"link\" size=\"inline\" className=\"block min-w-0 break-words\"` with `type=\"button\"`, inside a `text-sm` wrapper, so the title and pills flow as text; drop the `group` span and the `title` that repeats it." },
     { "file": "standalone-plugins/leftover-processes/components/panel.tsx", "symbol": "ChatGroup title", "lines": [239], "note": "Title that opens the chat → `variant=\"link\" size=\"inline\"` with a `truncate` span, keeping the ChevronRight icon; drop `rounded-sm`, `FOCUS_RING_CLASS` and the hover colour." },
-    { "file": "standalone-plugins/skill-discovery/library-page.tsx", "symbol": "Collection path (1775) and Location (1946) breadcrumbs", "lines": [1775, 1946], "note": "Bare buttons in `nav.sd-crumb`, styled by `.sd-crumb button` → `variant=\"link-muted\" size=\"inline\"`; the nav keeps its 12 px muted type and `›` separators." },
+    { "file": "standalone-plugins/skill-discovery/library-page.tsx", "symbol": "Collection path (1777) and Location (1948) breadcrumbs", "lines": [1777, 1948], "note": "Bare buttons in `nav.sd-crumb`, styled by `.sd-crumb button` → `variant=\"link-muted\" size=\"inline\"`; the nav keeps its 12 px muted type and `›` separators." },
     { "file": "standalone-plugins/workdesk/views.tsx", "symbol": "WorkdeskPage footer chats without a checkpoint", "lines": [1319], "note": "`.wd-footer li button` → `variant=\"link-muted\" size=\"inline\"`, `type=\"button\"`." },
     { "file": "standalone-plugins/workspace-github/app.tsx", "symbol": "InspectorSummary Launchpad line", "lines": [314], "note": "A line that opens its groups, underlined on hover through a `group` span → `variant=\"link\" size=\"inline\"`, keeping the tone icon and `disabled`; `text-sm` and a `gap-3` move to the `ul`." },
     { "file": "standalone-plugins/workspace-github/components/workbench.tsx", "symbol": "RailRepositories quiet repositories toggle", "lines": [361], "note": "\"+N with nothing open\" / \"Hide quiet repositories\" → `variant=\"link-muted\" size=\"inline\"` in a `mx-1.5 pl-8 text-xs` wrapper." },
@@ -506,7 +506,7 @@ Use `variant="link" size="inline"` for the machine name in `MachineUpdateRow`. K
 
 | File | Lines |
 | --- | --- |
-| [apps/app/src/components/settings/UpdatesSettingsSection.tsx](../../../apps/app/src/components/settings/UpdatesSettingsSection.tsx) | 1590 |
+| [apps/app/src/components/settings/UpdatesSettingsSection.tsx](../../../apps/app/src/components/settings/UpdatesSettingsSection.tsx) | 1592 |
 
 ### `link-restyled` — 8 lines in 6 files
 
@@ -542,7 +542,7 @@ A raw `<button>` drawn as a link: underlined at rest (`underline`) or on hover (
 | [standalone-plugins/glance/components/project-image.tsx](../../../standalone-plugins/glance/components/project-image.tsx) | 146, 151 |
 | [standalone-plugins/glance/components/status-banner.tsx](../../../standalone-plugins/glance/components/status-banner.tsx) | 258 |
 | [standalone-plugins/stats/components/stats-overview.tsx](../../../standalone-plugins/stats/components/stats-overview.tsx) | 117 |
-| [standalone-plugins/tidy/app.tsx](../../../standalone-plugins/tidy/app.tsx) | 356 |
+| [standalone-plugins/tidy/app.tsx](../../../standalone-plugins/tidy/app.tsx) | 335 |
 | [standalone-plugins/tidy/ArchiveApproval.tsx](../../../standalone-plugins/tidy/ArchiveApproval.tsx) | 56 |
 
 ### `muted-text-button` — 14 elements in 10 files
@@ -551,7 +551,7 @@ A raw `<button>` in muted or subtle text that turns foreground on hover, with no
 
 | File | Lines |
 | --- | --- |
-| [apps/app/src/components/thread/terminal/TerminalFrame.tsx](../../../apps/app/src/components/thread/terminal/TerminalFrame.tsx) | 224 |
+| [apps/app/src/components/thread/terminal/TerminalFrame.tsx](../../../apps/app/src/components/thread/terminal/TerminalFrame.tsx) | 231 |
 | [apps/app/src/components/thread/timeline/conversation-message-overflow.tsx](../../../apps/app/src/components/thread/timeline/conversation-message-overflow.tsx) | 194, 225 |
 | [apps/app/src/components/thread/timeline/ThreadContextWindowIndicator.tsx](../../../apps/app/src/components/thread/timeline/ThreadContextWindowIndicator.tsx) | 184 |
 | [apps/app/src/components/thread/timeline/ToolCallDetailBlock.tsx](../../../apps/app/src/components/thread/timeline/ToolCallDetailBlock.tsx) | 92 |
@@ -569,7 +569,7 @@ A raw title button drawn by plugin CSS: Canvas's chat and section titles, State 
 | File | Lines |
 | --- | --- |
 | [standalone-plugins/canvas/components/project-chat.tsx](../../../standalone-plugins/canvas/components/project-chat.tsx) | 638 |
-| [standalone-plugins/canvas/components/project.tsx](../../../standalone-plugins/canvas/components/project.tsx) | 2706 |
+| [standalone-plugins/canvas/components/project.tsx](../../../standalone-plugins/canvas/components/project.tsx) | 2716 |
 | [standalone-plugins/state-machines/src/ui/attention/AttentionCard.tsx](../../../standalone-plugins/state-machines/src/ui/attention/AttentionCard.tsx) | 165 |
 
 ### `plugin-link-class` — 13 lines in 7 files
@@ -578,8 +578,8 @@ A raw button styled as a link by plugin CSS. Use `Button variant="link-muted" si
 
 | File | Lines |
 | --- | --- |
-| [standalone-plugins/skill-discovery/library-page.tsx](../../../standalone-plugins/skill-discovery/library-page.tsx) | 1990, 2134, 2146, 2304 |
-| [standalone-plugins/skill-discovery/prompt-browser.tsx](../../../standalone-plugins/skill-discovery/prompt-browser.tsx) | 190 |
+| [standalone-plugins/skill-discovery/library-page.tsx](../../../standalone-plugins/skill-discovery/library-page.tsx) | 1992, 2136, 2148, 2306 |
+| [standalone-plugins/skill-discovery/prompt-browser.tsx](../../../standalone-plugins/skill-discovery/prompt-browser.tsx) | 204 |
 | [standalone-plugins/state-machines/src/ui/inspector/StateInspector.tsx](../../../standalone-plugins/state-machines/src/ui/inspector/StateInspector.tsx) | 447 |
 | [standalone-plugins/state-machines/src/ui/instance/LiveInspector.tsx](../../../standalone-plugins/state-machines/src/ui/instance/LiveInspector.tsx) | 308 |
 | [standalone-plugins/state-machines/src/ui/log/InstanceLog.tsx](../../../standalone-plugins/state-machines/src/ui/log/InstanceLog.tsx) | 332, 405 |
@@ -614,7 +614,7 @@ The plugin CSS behind those classes, Workdesk's footer list rule and Skill Disco
 | [apps/app/src/components/thread/timeline/ThreadTimelineRows.tsx](../../../apps/app/src/components/thread/timeline/ThreadTimelineRows.tsx) | `TimelineRowsList middle fold (3387), Show earlier messages (3473)`, lines 3387, 3473 | The fold → `variant="link-muted" size="inline" className="w-full justify-start gap-3"`, keeping the 20 px `…` slot and `data-testid`; "Show earlier messages" → `variant="link-muted" size="inline"` in a `mx-auto mb-3 text-xs` wrapper. |
 | [plugins/storage-retention/app.tsx](../../../plugins/storage-retention/app.tsx) | `ThreadTitle`, lines 1886 | Title with inline `Pill` tags, underlined on hover through a `group` span → `variant="link" size="inline" className="block min-w-0 break-words"` with `type="button"`, inside a `text-sm` wrapper, so the title and pills flow as text; drop the `group` span and the `title` that repeats it. |
 | [standalone-plugins/leftover-processes/components/panel.tsx](../../../standalone-plugins/leftover-processes/components/panel.tsx) | `ChatGroup title`, lines 239 | Title that opens the chat → `variant="link" size="inline"` with a `truncate` span, keeping the ChevronRight icon; drop `rounded-sm`, `FOCUS_RING_CLASS` and the hover colour. |
-| [standalone-plugins/skill-discovery/library-page.tsx](../../../standalone-plugins/skill-discovery/library-page.tsx) | `Collection path (1775) and Location (1946) breadcrumbs`, lines 1775, 1946 | Bare buttons in `nav.sd-crumb`, styled by `.sd-crumb button` → `variant="link-muted" size="inline"`; the nav keeps its 12 px muted type and `›` separators. |
+| [standalone-plugins/skill-discovery/library-page.tsx](../../../standalone-plugins/skill-discovery/library-page.tsx) | `Collection path (1777) and Location (1948) breadcrumbs`, lines 1777, 1948 | Bare buttons in `nav.sd-crumb`, styled by `.sd-crumb button` → `variant="link-muted" size="inline"`; the nav keeps its 12 px muted type and `›` separators. |
 | [standalone-plugins/workdesk/views.tsx](../../../standalone-plugins/workdesk/views.tsx) | `WorkdeskPage footer chats without a checkpoint`, lines 1319 | `.wd-footer li button` → `variant="link-muted" size="inline"`, `type="button"`. |
 | [standalone-plugins/workspace-github/app.tsx](../../../standalone-plugins/workspace-github/app.tsx) | `InspectorSummary Launchpad line`, lines 314 | A line that opens its groups, underlined on hover through a `group` span → `variant="link" size="inline"`, keeping the tone icon and `disabled`; `text-sm` and a `gap-3` move to the `ul`. |
 | [standalone-plugins/workspace-github/components/workbench.tsx](../../../standalone-plugins/workspace-github/components/workbench.tsx) | `RailRepositories quiet repositories toggle`, lines 361 | "+N with nothing open" / "Hide quiet repositories" → `variant="link-muted" size="inline"` in a `mx-1.5 pl-8 text-xs` wrapper. |
@@ -623,7 +623,7 @@ The plugin CSS behind those classes, Workdesk's footer list rule and Skill Disco
 
 ## Left alone on purpose
 
-62 more sites match this family but stay as they are, for the reason in each rule, plus 4 listed by hand. They are listed so that every raw element in the [census](README.md#census) has an owner.
+64 more sites match this family but stay as they are, for the reason in each rule, plus 4 listed by hand. They are listed so that every raw element in the [census](README.md#census) has an owner.
 
 ### `native-destinations` — 14 elements in 14 files
 
@@ -638,7 +638,7 @@ Plain links and anchors under `Button asChild` retain navigation, route handling
 | [apps/app/src/components/ui/app-route-anchor.tsx](../../../apps/app/src/components/ui/app-route-anchor.tsx) | 514 |
 | [packages/omnyo-app/src/moved-responder.ts](../../../packages/omnyo-app/src/moved-responder.ts) | 125 |
 | [plugins/automations/bot-home.tsx](../../../plugins/automations/bot-home.tsx) | 574 |
-| [standalone-plugins/canvas/components/media.tsx](../../../standalone-plugins/canvas/components/media.tsx) | 161 |
+| [standalone-plugins/canvas/components/media.tsx](../../../standalone-plugins/canvas/components/media.tsx) | 164 |
 | [standalone-plugins/sentry/src/ui/investigations.tsx](../../../standalone-plugins/sentry/src/ui/investigations.tsx) | 161 |
 | [standalone-plugins/sentry/src/ui/issue-card.tsx](../../../standalone-plugins/sentry/src/ui/issue-card.tsx) | 183 |
 | [standalone-plugins/sentry/src/ui/view.tsx](../../../standalone-plugins/sentry/src/ui/view.tsx) | 764 |
@@ -655,7 +655,7 @@ Programmatic downloads use a temporary anchor with a filename. Preserve object U
 | [apps/app/src/lib/download-blob.ts](../../../apps/app/src/lib/download-blob.ts) | 5 |
 | [plugins/automations/workflow-panel-shared.ts](../../../plugins/automations/workflow-panel-shared.ts) | 21 |
 | [plugins/team-chat/app/SlackImportView.tsx](../../../plugins/team-chat/app/SlackImportView.tsx) | 586 |
-| [standalone-plugins/self-improvement/draft.ts](../../../standalone-plugins/self-improvement/draft.ts) | 28 |
+| [standalone-plugins/self-improvement/draft.ts](../../../standalone-plugins/self-improvement/draft.ts) | 50 |
 | [standalone-plugins/skill-discovery/skill-inspector.tsx](../../../standalone-plugins/skill-discovery/skill-inspector.tsx) | 431 |
 | [standalone-plugins/stats/components/stats-format.ts](../../../standalone-plugins/stats/components/stats-format.ts) | 144 |
 
@@ -668,7 +668,7 @@ An inline mention or title segment activates a callback without an href. Keep th
 | [apps/app/src/components/thread/timeline/ConversationMessageMentions.tsx](../../../apps/app/src/components/thread/timeline/ConversationMessageMentions.tsx) | 180 |
 | [apps/app/src/components/thread/timeline/TimelineTitleView.tsx](../../../apps/app/src/components/thread/timeline/TimelineTitleView.tsx) | 280 |
 
-### `real-link-underlined` — 37 elements in 28 files
+### `real-link-underlined` — 39 elements in 28 files
 
 A real link (`<a href>`) underlined at rest or on hover: an external page, an app route, a deep link, a `data:` download, a link in rendered Markdown. It navigates, so it stays an `<a>`; Button's link variants are for actions. Its touch height and focus outline are counted by touch-targets and focus-rings. Skips Team Chat's `LightboxImage` download link, which app-parts-to-share moves with the lightbox.
 
@@ -679,7 +679,7 @@ A real link (`<a href>`) underlined at rest or on hover: an external page, an ap
 | [apps/app/src/components/plugin/management/PluginAuthorPage.tsx](../../../apps/app/src/components/plugin/management/PluginAuthorPage.tsx) | 185 |
 | [apps/app/src/components/plugin/management/PluginMarketplaceListing.tsx](../../../apps/app/src/components/plugin/management/PluginMarketplaceListing.tsx) | 125, 180 |
 | [apps/app/src/components/plugin/management/PluginOverviewMarkdown.tsx](../../../apps/app/src/components/plugin/management/PluginOverviewMarkdown.tsx) | 48 |
-| [apps/app/src/components/settings/MobileUpdateLogin.tsx](../../../apps/app/src/components/settings/MobileUpdateLogin.tsx) | 122 |
+| [apps/app/src/components/settings/MobileUpdateLogin.tsx](../../../apps/app/src/components/settings/MobileUpdateLogin.tsx) | 218 |
 | [apps/app/src/components/settings/UpstreamCredit.tsx](../../../apps/app/src/components/settings/UpstreamCredit.tsx) | 10 |
 | [apps/app/src/components/ui/managed-preview-link.tsx](../../../apps/app/src/components/ui/managed-preview-link.tsx) | 482 |
 | [plugins/account-pool/NativeClaudeProfiles.tsx](../../../plugins/account-pool/NativeClaudeProfiles.tsx) | 243 |
@@ -698,7 +698,9 @@ A real link (`<a href>`) underlined at rest or on hover: an external page, an ap
 | [plugins/team-chat/app/BotPanel.tsx](../../../plugins/team-chat/app/BotPanel.tsx) | 206 |
 | [plugins/team-chat/app/ChatMarkdown.tsx](../../../plugins/team-chat/app/ChatMarkdown.tsx) | 364 |
 | [standalone-plugins/canvas/components/item-share.tsx](../../../standalone-plugins/canvas/components/item-share.tsx) | 657 |
-| [standalone-plugins/chat-topics/components/feed.tsx](../../../standalone-plugins/chat-topics/components/feed.tsx) | 1061 |
+| [standalone-plugins/chat-topics/components/feed.tsx](../../../standalone-plugins/chat-topics/components/feed.tsx) | 1068 |
+| [standalone-plugins/chat-topics/components/feed.tsx](../../../standalone-plugins/chat-topics/components/feed.tsx) | 1068 |
+| [standalone-plugins/chat-topics/components/feed.tsx](../../../standalone-plugins/chat-topics/components/feed.tsx) | 1068 |
 | [standalone-plugins/workspace-github/components/bot-draft.tsx](../../../standalone-plugins/workspace-github/components/bot-draft.tsx) | 206, 216 |
 | [standalone-plugins/workspace-github/components/investigation.tsx](../../../standalone-plugins/workspace-github/components/investigation.tsx) | 132 |
 | [standalone-plugins/workspace-github/components/mention-card.tsx](../../../standalone-plugins/workspace-github/components/mention-card.tsx) | 55 |

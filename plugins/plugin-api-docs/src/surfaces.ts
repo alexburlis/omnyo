@@ -1764,6 +1764,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = [
           "Use Omnyo's own chat, prompt box, and pickers inside plugin pages. With this, a plugin can:",
         bullets: [
           "Embed a thread, a new chat prompt box, or a textarea with editable voice input",
+          "Compose a comment with inline screenshots and choose when to upload them",
           "Render Markdown, code, diffs, and file links, and copy text, the way Omnyo does",
           "Add or override app icons, and show project icons",
           "Match Omnyo's styling with no extra work",
@@ -1783,6 +1784,9 @@ export const SURFACE_GROUPS: SurfaceGroup[] = [
           "Markdown",
           "MarkdownProps.experimental_document",
           "experimental_NewThreadComposer",
+          "experimental_ImageComposer",
+          "ExperimentalImageComposerProps",
+          "ExperimentalImageComposerDraft",
           "experimental_VoiceInputTextarea",
           "ExperimentalVoiceInputTextareaProps",
           "experimental_ProviderModelPicker",

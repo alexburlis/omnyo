@@ -13,6 +13,7 @@ import {
   repositoryFile,
 } from "./bot-event-fields.js";
 import { experimental_useAppNavigate, useRpc } from "@omnyo/plugin-sdk/app";
+import { usePendingRead } from "../use-pending-read.js";
 import type {
   AccessRequest,
   botAccessContract,
@@ -545,6 +546,7 @@ function Advanced({
   );
 
   const [notice, setNotice] = useState("");
+  const search = usePendingRead();
   const [gate, setGate] = useState<string>(initial?.gate?.family ?? "");
   const [link, setLink] = useState(initial?.wait?.subscriptionId ?? "");
   const [editing, setEditing] = useState(!!initial?.edit);
@@ -659,22 +661,31 @@ function Advanced({
               variant="outline"
               type="button"
               className={control}
-              disabled={!!link}
-              onClick={async () => {
-                try {
-                  const choices = await waits();
-                  setBindings(choices);
-                  setNotice(
-                    choices.length ? "" : "No eligible waits in this project.",
-                  );
-                } catch {
-                  setNotice(
-                    "State Machines unavailable. Check the linked project and retry.",
-                  );
-                }
+              disabled={!!link || search.pending !== null}
+              aria-busy={search.pending !== null}
+              onClick={() => {
+                setNotice("");
+                void search.run(
+                  "waits",
+                  waits,
+                  (choices) => {
+                    setBindings(choices);
+                    setNotice(
+                      choices.length
+                        ? ""
+                        : "No eligible waits in this project.",
+                    );
+                  },
+                  () =>
+                    setNotice(
+                      "State Machines unavailable. Check the linked project and retry.",
+                    ),
+                );
               }}
             >
-              Find a machine wait
+              {search.pending !== null
+                ? "Finding waits…"
+                : "Find a machine wait"}
             </Button>
           )}
           {notice && <p>{notice}</p>}

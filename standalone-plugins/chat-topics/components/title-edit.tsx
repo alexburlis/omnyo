@@ -9,6 +9,7 @@ import {
 
 export interface InlineTitleEdit {
   isEditing: boolean;
+  pendingValue: string | null;
   error: string | null;
   start: () => void;
   editor: ReactNode;
@@ -61,7 +62,7 @@ export function useInlineTextEdit({
   }, [isEditing]);
 
   const start = () => {
-    const value = read();
+    const value = stateRef.current.kind === "saving" ? stateRef.current.value : read();
 
     if (value === null || stateRef.current.kind === "editing") return;
     dispatch({ type: "START", original: value });
@@ -71,13 +72,12 @@ export function useInlineTextEdit({
     const current = stateRef.current;
 
     if (current.kind !== "editing") return;
-    const trimmed = current.value.trim();
     const next = dispatch({ type: "SUBMIT", emptyError });
 
     if (next.kind !== "saving") return;
     const sent = next.attempt;
 
-    commit(trimmed).then(
+    commit(next.value).then(
       () => {
         if (mountedRef.current) dispatch({ type: "COMMIT_OK", attempt: sent });
       },
@@ -119,7 +119,13 @@ export function useInlineTextEdit({
 
   const error = state.kind === "editing" || state.kind === "failed" ? state.error : null;
 
-  return { isEditing, error, start, editor };
+  return {
+    isEditing,
+    pendingValue: state.kind === "saving" ? state.value : null,
+    error,
+    start,
+    editor,
+  };
 }
 
 export function useInlineTitleEdit(

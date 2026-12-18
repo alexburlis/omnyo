@@ -59,6 +59,59 @@ function makeDefaultHandlers(
 }
 
 describe("report-bug UI and optimistic submission", () => {
+  it("keeps receipts visible while clearing, blocks repeats and recovers after failure", async () => {
+    let reject!: (reason: Error) => void;
+
+    const clearHistory = vi.fn(
+      () =>
+        new Promise<{ cleared: true }>((_, fail) => {
+          reject = fail;
+        }),
+    );
+
+    const rpc = makeDefaultHandlers();
+
+    const slot = renderSlot<Record<string, never>, typeof rpcContract>(
+      captured.settingsSections[0]!,
+      {},
+      {
+        rpc: {
+          ...rpc,
+          status: () => ({
+            configured: true,
+            disabledBySetting: false,
+            source: "default",
+            defaultEmail: "",
+            includeAutoScreenshotByDefault: false,
+            recentReports: [
+              {
+                id: "00000000000000000000000000000000",
+                sentAt: "2026-12-04T15:10:00.000Z",
+                view: "settings",
+                routePattern: "/settings",
+                screenshotCount: 0,
+                summary: "Old report",
+                status: "sent",
+              },
+            ],
+          }),
+          clearHistory,
+        },
+      },
+    );
+
+    const clear = await slot.findByRole("button", { name: "Clear history" });
+    fireEvent.click(clear);
+    fireEvent.click(clear);
+    expect(clear.getAttribute("aria-busy")).toBe("true");
+    expect(clearHistory).toHaveBeenCalledTimes(1);
+    expect(slot.getByText("Old report")).toBeTruthy();
+    await act(async () => reject(new Error("Offline")));
+    expect(slot.getByRole("alert").textContent).toMatch(/Offline/);
+    expect(slot.getByText("Old report")).toBeTruthy();
+    expect(clear.hasAttribute("disabled")).toBe(false);
+  });
+
   it("registers footer action, command, app overlay, and settings section", () => {
     expect(captured.experimentalSidebarFooterItems.map((item) => item.id)).toContain("report-bug");
     expect(captured.commandPaletteActions.map((cmd) => cmd.id)).toContain("open");

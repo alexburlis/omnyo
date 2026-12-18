@@ -7,13 +7,13 @@ export function assertNever(value: never): never {
 export type DefaultsState =
   | { kind: "idle" }
   | { kind: "loading" }
-  | { kind: "loaded"; config: Config | null; targets: Target[] }
+  | { kind: "loaded"; config: Config | null; targets: Target[]; warning?: string }
   | { kind: "failed"; error: string };
 
 export type DefaultsEvent =
   | { type: "DEACTIVATE" }
   | { type: "LOAD" }
-  | { type: "LOAD_OK"; config: Config | null; targets: Target[] }
+  | { type: "LOAD_OK"; config: Config | null; targets: Target[]; warning?: string }
   | { type: "LOAD_ERR"; error: string };
 
 export function initialDefaultsState(active: boolean): DefaultsState {
@@ -29,7 +29,14 @@ export function transitionDefaults(state: DefaultsState, event: DefaultsEvent): 
     case "LOAD_OK":
       switch (state.kind) {
         case "loading":
-          return { kind: "loaded", config: event.config, targets: event.targets };
+          return event.warning
+            ? {
+                kind: "loaded",
+                config: event.config,
+                targets: event.targets,
+                warning: event.warning,
+              }
+            : { kind: "loaded", config: event.config, targets: event.targets };
         case "idle":
         case "loaded":
         case "failed":
@@ -63,13 +70,21 @@ export async function loadDefaults(
 ): Promise<void> {
   dispatch({ type: "LOAD" });
 
-  try {
-    const [config, targets] = await Promise.all([fetchConfig(), fetchTargets()]);
+  const [config, targets] = await Promise.allSettled([fetchConfig(), fetchTargets()]);
 
-    if (isCurrent()) dispatch({ type: "LOAD_OK", config, targets });
-  } catch {
-    if (isCurrent())
-      dispatch({ type: "LOAD_ERR", error: "Could not load chat defaults. Try again." });
+  if (!isCurrent()) return;
+
+  if (targets.status === "rejected") {
+    dispatch({ type: "LOAD_ERR", error: "Couldn’t load chat folders." });
+  } else if (config.status === "rejected") {
+    dispatch({
+      type: "LOAD_OK",
+      config: null,
+      targets: targets.value,
+      warning: "Saved defaults unavailable.",
+    });
+  } else {
+    dispatch({ type: "LOAD_OK", config: config.value, targets: targets.value });
   }
 }
 

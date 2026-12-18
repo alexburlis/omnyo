@@ -195,7 +195,7 @@ taken on 17 Dec 2026.
 
 | Raw value | Count | Replace with |
 | --- | --- | --- |
-| `bg-black/70`, `/65`, `/60`, `/55`, `/45`, `/40`, `/35`, `bg-black`, `from-black/80`, `via-black/45` | 5, 2, 3, 3, 4, 2, 1, 1, 1, 1 | No token yet. Proposed `--media-scrim` (black at a fixed alpha in both modes) for controls and captions over images and video. Files: `image-lightbox.tsx`, `zoomable-image.tsx:296`, `AttachmentPreview.tsx:198`, `:200`, `:472`, `:475`, `tasks/views/detail/attachments.tsx:216`, `report-bug/app.tsx:861`, `:872`, `:947`, `:1102`, `plugin-api-docs/wireframes.tsx:938`, `FilePreview.tsx:1335`. |
+| `bg-black/70`, `/65`, `/60`, `/55`, `/45`, `/40`, `/35`, `bg-black`, `from-black/80`, `via-black/45` | 5, 2, 3, 3, 4, 2, 1, 1, 1, 1 | No token yet. Proposed `--media-scrim` (black at a fixed alpha in both modes) for controls and captions over images and video. Files: `packages/shared-ui/src/components/ui/image-lightbox.tsx`, `zoomable-image.tsx:296`, `AttachmentPreview.tsx:198`, `:200`, `:472`, `:475`, `tasks/views/detail/attachments.tsx:216`, `report-bug/app.tsx:861`, `:872`, `:947`, `:1102`, `plugin-api-docs/wireframes.tsx:938`, `FilePreview.tsx:1335`. |
 | `text-white`, `text-white/60` on those scrims | 14, 1 | No token yet. Proposed `--media-scrim-foreground`. `text-white/60` breaks the no-opacity-on-text rule. |
 
 ## Rules

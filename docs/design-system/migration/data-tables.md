@@ -341,7 +341,7 @@ CSV previews use calculated widths. Markdown tables preserve the source document
 | File | Lines |
 | --- | --- |
 | [apps/app/src/components/secondary-panel/FilePreview.tsx](../../../apps/app/src/components/secondary-panel/FilePreview.tsx) | 1166 |
-| [apps/app/src/components/ui/markdown-preview.tsx](../../../apps/app/src/components/ui/markdown-preview.tsx) | 1315 |
+| [apps/app/src/components/ui/markdown-preview.tsx](../../../apps/app/src/components/ui/markdown-preview.tsx) | 1337 |
 
 ### `inline-ui-tables` — 3 elements in 3 files
 

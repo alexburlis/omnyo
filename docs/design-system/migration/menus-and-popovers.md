@@ -767,7 +767,7 @@ Add the missing piece to the shared component and its catalog page first, in its
     { "file": "plugins/team-chat/app/ChannelTimeline.tsx", "symbol": "custom emoji picker (949)", "note": "`absolute right-2 top-5 z-20 w-56 … bg-card shadow-md` panel with no role. `Popover` with `className=\"w-56 p-2\"`." },
     { "file": "standalone-plugins/project-actions/bar-view.tsx", "symbol": "FailurePopover (76)", "note": "`.pa-error-popover role=\"alert\"`. Controlled `Popover` holding a bare error `Notice`; delete `.pa-error-popover`." },
     { "file": "standalone-plugins/project-actions/bar-view.tsx", "symbol": "summary of details.pa-menu", "lines": [472], "note": "Becomes a `button` holding the same glyphs inside `PopoverTrigger asChild`; keep its `aria-label`." },
-    { "file": "apps/app/src/components/sidebar/AccountCard.tsx", "symbol": "Theme row", "lines": [419], "note": "The Theme menu's trigger. `DropdownMenuTrigger asChild`; drop `aria-haspopup`, `aria-expanded`, `themeOpen` and the turning chevron." },
+    { "file": "apps/app/src/components/sidebar/AccountCard.tsx", "symbol": "Theme row", "lines": [423], "note": "The Theme menu's trigger. `DropdownMenuTrigger asChild`; drop `aria-haspopup`, `aria-expanded`, `themeOpen` and the turning chevron." },
     { "file": "apps/app/src/views/thread-detail/PaneTabStrip.tsx", "symbol": "+N overflow chip, Close on a hidden-tab row", "lines": [598, 707], "note": "The chip becomes `DropdownMenuTrigger asChild` around `Button variant=\"ghost\"` at the default size (28 px, as today) with the count and urgency mark. The Close button moves into the trailing action slot once menu rows have one." },
     { "file": "apps/app/src/components/plugin/management/PluginBrowseControls.tsx", "symbol": "Clear filter", "lines": [603], "note": "`clearInFooter` on `ResourceMultiSelectMenuItems` draws the separator and a Clear filter item, disabled when nothing is chosen." },
     { "file": "plugins/prompt-library/app.tsx", "symbol": "stretched click body of a prompt row", "lines": [787], "note": "`CommandItem onSelect={() => choose(row)}` replaces it; its content becomes the item's children." },
@@ -789,7 +789,7 @@ A menu built by hand with its own arrow keys. Becomes `DropdownMenu`; two of the
 
 | File | Lines |
 | --- | --- |
-| [apps/app/src/components/sidebar/AccountCard.tsx](../../../apps/app/src/components/sidebar/AccountCard.tsx) | 449 |
+| [apps/app/src/components/sidebar/AccountCard.tsx](../../../apps/app/src/components/sidebar/AccountCard.tsx) | 453 |
 | [apps/app/src/views/thread-detail/PaneMaximizeButton.tsx](../../../apps/app/src/views/thread-detail/PaneMaximizeButton.tsx) | 201 |
 | [apps/app/src/views/thread-detail/PaneTabStrip.tsx](../../../apps/app/src/views/thread-detail/PaneTabStrip.tsx) | 632 |
 
@@ -799,7 +799,7 @@ A raw `role="menuitem"` or `"menuitemradio"` button in a hand-built menu above. 
 
 | File | Lines |
 | --- | --- |
-| [apps/app/src/components/sidebar/AccountCard.tsx](../../../apps/app/src/components/sidebar/AccountCard.tsx) | 493 |
+| [apps/app/src/components/sidebar/AccountCard.tsx](../../../apps/app/src/components/sidebar/AccountCard.tsx) | 497 |
 | [apps/app/src/views/thread-detail/PaneMaximizeButton.tsx](../../../apps/app/src/views/thread-detail/PaneMaximizeButton.tsx) | 236, 262 |
 | [apps/app/src/views/thread-detail/PaneTabStrip.tsx](../../../apps/app/src/views/thread-detail/PaneTabStrip.tsx) | 672 |
 
@@ -850,9 +850,9 @@ A menu row drawn by hand inside a `PopoverContent`. Actions and pick-one lists b
 | File | Lines |
 | --- | --- |
 | [apps/app/src/components/promptbox/dock/NewChatDock.tsx](../../../apps/app/src/components/promptbox/dock/NewChatDock.tsx) | 1314 |
-| [apps/app/src/components/sidebar/AccountCard.tsx](../../../apps/app/src/components/sidebar/AccountCard.tsx) | 179, 205, 226, 247, 277, 301, 333, 397, 523, 539 |
+| [apps/app/src/components/sidebar/AccountCard.tsx](../../../apps/app/src/components/sidebar/AccountCard.tsx) | 185, 211, 232, 253, 281, 305, 337, 401, 527, 543 |
 | [apps/app/src/components/thread/ThreadContinueControl.tsx](../../../apps/app/src/components/thread/ThreadContinueControl.tsx) | 535 |
-| [plugins/tasks/views/work/detail.tsx](../../../plugins/tasks/views/work/detail.tsx) | 264 |
+| [plugins/tasks/views/work/detail.tsx](../../../plugins/tasks/views/work/detail.tsx) | 276 |
 | [standalone-plugins/canvas/components/share.tsx](../../../standalone-plugins/canvas/components/share.tsx) | 285 |
 | [standalone-plugins/glance/components/dev-servers.tsx](../../../standalone-plugins/glance/components/dev-servers.tsx) | 276, 300, 312 |
 
@@ -862,7 +862,7 @@ A "Create “query”" row drawn as a raw button inside `CommandEmpty`. Becomes 
 
 | File | Lines |
 | --- | --- |
-| [plugins/tasks/views/detail/rail.tsx](../../../plugins/tasks/views/detail/rail.tsx) | 312 |
+| [plugins/tasks/views/detail/rail.tsx](../../../plugins/tasks/views/detail/rail.tsx) | 313 |
 | [plugins/tasks/views/manage/new-task-dialog.tsx](../../../plugins/tasks/views/manage/new-task-dialog.tsx) | 659 |
 
 ### `hand-built-floating-panel` — 4 lines in 4 files
@@ -914,14 +914,14 @@ A one-line `DropdownMenuContent` with no `mobileTitle`, or with a width or scrol
 | [plugins/account-pool/AccountListRow.tsx](../../../plugins/account-pool/AccountListRow.tsx) | 218 |
 | [plugins/account-pool/app.tsx](../../../plugins/account-pool/app.tsx) | 948 |
 | [plugins/storage-retention/app.tsx](../../../plugins/storage-retention/app.tsx) | 3074 |
-| [plugins/tasks/views/detail/rail.tsx](../../../plugins/tasks/views/detail/rail.tsx) | 108, 140 |
-| [plugins/tasks/views/detail/threads.tsx](../../../plugins/tasks/views/detail/threads.tsx) | 389 |
+| [plugins/tasks/views/detail/rail.tsx](../../../plugins/tasks/views/detail/rail.tsx) | 109, 141 |
+| [plugins/tasks/views/detail/threads.tsx](../../../plugins/tasks/views/detail/threads.tsx) | 381 |
 | [plugins/tasks/views/list/filter-bar.tsx](../../../plugins/tasks/views/list/filter-bar.tsx) | 66 |
-| [plugins/tasks/views/work/sidebar.tsx](../../../plugins/tasks/views/work/sidebar.tsx) | 242 |
+| [plugins/tasks/views/work/sidebar.tsx](../../../plugins/tasks/views/work/sidebar.tsx) | 243 |
 | [standalone-plugins/state-machines/src/ui/outline/Outline.tsx](../../../standalone-plugins/state-machines/src/ui/outline/Outline.tsx) | 340 |
 | [standalone-plugins/state-machines/src/ui/run/RunControls.tsx](../../../standalone-plugins/state-machines/src/ui/run/RunControls.tsx) | 80 |
 | [standalone-plugins/workspace-github/components/inspector.tsx](../../../standalone-plugins/workspace-github/components/inspector.tsx) | 416, 1157 |
-| [standalone-plugins/workspace-github/components/workbench.tsx](../../../standalone-plugins/workspace-github/components/workbench.tsx) | 1115, 1229 |
+| [standalone-plugins/workspace-github/components/workbench.tsx](../../../standalone-plugins/workspace-github/components/workbench.tsx) | 1132, 1246 |
 
 ### Listed by hand
 
@@ -960,7 +960,7 @@ A one-line `DropdownMenuContent` with no `mobileTitle`, or with a width or scrol
 | [plugins/team-chat/app/ChannelTimeline.tsx](../../../plugins/team-chat/app/ChannelTimeline.tsx) | `custom emoji picker (949)` | `absolute right-2 top-5 z-20 w-56 … bg-card shadow-md` panel with no role. `Popover` with `className="w-56 p-2"`. |
 | [standalone-plugins/project-actions/bar-view.tsx](../../../standalone-plugins/project-actions/bar-view.tsx) | `FailurePopover (76)` | `.pa-error-popover role="alert"`. Controlled `Popover` holding a bare error `Notice`; delete `.pa-error-popover`. |
 | [standalone-plugins/project-actions/bar-view.tsx](../../../standalone-plugins/project-actions/bar-view.tsx) | `summary of details.pa-menu`, lines 472 | Becomes a `button` holding the same glyphs inside `PopoverTrigger asChild`; keep its `aria-label`. |
-| [apps/app/src/components/sidebar/AccountCard.tsx](../../../apps/app/src/components/sidebar/AccountCard.tsx) | `Theme row`, lines 419 | The Theme menu's trigger. `DropdownMenuTrigger asChild`; drop `aria-haspopup`, `aria-expanded`, `themeOpen` and the turning chevron. |
+| [apps/app/src/components/sidebar/AccountCard.tsx](../../../apps/app/src/components/sidebar/AccountCard.tsx) | `Theme row`, lines 423 | The Theme menu's trigger. `DropdownMenuTrigger asChild`; drop `aria-haspopup`, `aria-expanded`, `themeOpen` and the turning chevron. |
 | [apps/app/src/views/thread-detail/PaneTabStrip.tsx](../../../apps/app/src/views/thread-detail/PaneTabStrip.tsx) | `+N overflow chip, Close on a hidden-tab row`, lines 598, 707 | The chip becomes `DropdownMenuTrigger asChild` around `Button variant="ghost"` at the default size (28 px, as today) with the count and urgency mark. The Close button moves into the trailing action slot once menu rows have one. |
 | [apps/app/src/components/plugin/management/PluginBrowseControls.tsx](../../../apps/app/src/components/plugin/management/PluginBrowseControls.tsx) | `Clear filter`, lines 603 | `clearInFooter` on `ResourceMultiSelectMenuItems` draws the separator and a Clear filter item, disabled when nothing is chosen. |
 | [plugins/prompt-library/app.tsx](../../../plugins/prompt-library/app.tsx) | `stretched click body of a prompt row`, lines 787 | `CommandItem onSelect={() => choose(row)}` replaces it; its content becomes the item's children. |

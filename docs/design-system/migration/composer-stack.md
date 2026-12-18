@@ -353,7 +353,7 @@ The editor changes its role when typeahead opens and closes. Preserve the active
 
 | File | Lines |
 | --- | --- |
-| [apps/app/src/components/promptbox/PromptBoxInternal.tsx](../../../apps/app/src/components/promptbox/PromptBoxInternal.tsx) | 4323, 4339 |
+| [apps/app/src/components/promptbox/PromptBoxInternal.tsx](../../../apps/app/src/components/promptbox/PromptBoxInternal.tsx) | 4335, 4351 |
 
 ### `copied-row-class-buttons` — 3 elements in 2 files
 

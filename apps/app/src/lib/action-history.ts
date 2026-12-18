@@ -74,7 +74,6 @@ export class ActionHistory {
 
   yieldToTextEditing(): void {
     this.textEditRevision += 1;
-    this.changed();
   }
 
   get canUndo(): boolean {

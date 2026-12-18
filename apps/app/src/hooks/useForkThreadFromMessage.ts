@@ -14,8 +14,10 @@ import {
   beginCreateThreadTransaction,
 } from "@/hooks/cache-owners/thread-runtime-cache-owner";
 import { showMutationErrorToast } from "@/lib/mutation-errors";
+import { appToast } from "@/components/ui/app-toast";
 
 interface UseForkThreadFromMessageArgs {
+  isFocused?: boolean;
   navigateInPane: (thread: ThreadRoutePathArgs) => void;
   sourceThread: Thread | null;
 }
@@ -25,6 +27,7 @@ interface ForkThreadFromMessageTarget {
 }
 
 export function useForkThreadFromMessage({
+  isFocused = true,
   navigateInPane,
   sourceThread,
 }: UseForkThreadFromMessageArgs): (
@@ -53,6 +56,14 @@ export function useForkThreadFromMessage({
   const forkThreadRef = useRef(forkThread.mutateAsync);
   const forkInFlightRef = useRef(false);
   const sourceThreadRef = useRef(sourceThread);
+  const focusedSource = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    focusedSource.current = isFocused ? (sourceThread?.id ?? null) : null;
+
+    return () => {
+      focusedSource.current = null;
+    };
+  }, [isFocused, sourceThread?.id]);
   const navigateInPaneRef = useRef(navigateInPane);
   useLayoutEffect(() => {
     forkThreadRef.current = forkThread.mutateAsync;
@@ -77,6 +88,7 @@ export function useForkThreadFromMessage({
       }
 
       forkInFlightRef.current = true;
+      const progressId = appToast.loading("Forking chat…");
 
       let spawnStarted = false;
 
@@ -92,6 +104,8 @@ export function useForkThreadFromMessage({
           cachedExecutionOptions ??
           (await queryClient.fetchQuery({
             queryKey,
+            /** A cached null means the server could not resolve the chat settings. */
+            staleTime: 0,
             queryFn: ({ signal }) =>
               sdk.threads.defaultExecutionOptions({
                 signal,
@@ -100,7 +114,7 @@ export function useForkThreadFromMessage({
           }));
 
         if (executionOptions == null || source.environmentId === null) {
-          return;
+          throw new Error("Chat settings are unavailable. Try again.");
         }
 
         spawnStarted = true;
@@ -124,6 +138,12 @@ export function useForkThreadFromMessage({
           startedOnBehalfOf: null,
         });
 
+        if (focusedSource.current !== source.id) {
+          appToast.success("Fork created");
+
+          return;
+        }
+
         navigateInPaneRef.current({
           projectId: fork.projectId,
           threadId: fork.id,
@@ -140,6 +160,7 @@ export function useForkThreadFromMessage({
         return;
       } finally {
         forkInFlightRef.current = false;
+        appToast.dismiss(progressId);
       }
     },
     [queryClient],

@@ -9,7 +9,6 @@ import {
   markThreadDeleted,
   NativeThreadImportConflictError,
   NativeSessionUnavailableError,
-  nativeWriter,
   type NativeSessionClaim,
 } from "@omnyo/db";
 import { canonicalizeHostPath, type Thread } from "@omnyo/domain";
@@ -134,13 +133,7 @@ async function seedImportedThread(
         args.request.sourcePath,
       );
 
-      const writer = nativeWriter(tx, source);
-
-      if (
-        claim?.via !== "import" ||
-        claim.threadId !== args.thread.id ||
-        (writer && writer.phase !== "available")
-      )
+      if (claim?.via !== "import" || claim.threadId !== args.thread.id)
         throw new NativeSessionUnavailableError();
       insertConstructedThreadEventsInTransaction(tx, {
         rows,

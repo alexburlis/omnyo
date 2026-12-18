@@ -2,11 +2,7 @@ import {
   environments,
   insertNativeThreadImportInTransaction,
   NativeThreadImportConflictError,
-  NativeSessionUnavailableError,
   nativeSessionExclusions,
-  compareNativeWriter,
-  nextWriterOperation,
-  nativeWriter,
   protectedNativeSessions,
   events,
   threads,
@@ -398,70 +394,7 @@ describe("POST /threads/import", () => {
       });
     },
   );
-  it("preserves a writer that appears between the source reservation and history transaction", async () => {
-    await withTestHarness(async (h) => {
-      const cwd = "/tmp/native-writer-after-reservation";
-      const { host, project } = seedImportTarget(h, cwd);
-
-      const environment = seedEnvironment(h.deps, {
-        hostId: host.id,
-        projectId: project.id,
-        path: cwd + "-peer",
-      });
-
-      const peer = seedThread(h.deps, {
-        projectId: project.id,
-        environmentId: environment.id,
-      });
-
-      const source = "74fc589c-4043-4f82-ac53-dd879e984da7";
-
-      const writer = {
-        hostId: host.id,
-        providerId: "codex",
-        sourceProviderThreadId: source.toUpperCase(),
-        ...nextWriterOperation(null),
-        threadId: peer.id,
-        environmentId: environment.id,
-        ownerUserId: peer.ownerUserId,
-        profileId: null,
-        cwd: environment.path!,
-        phase: "chat" as const,
-        requestId: "concurrent",
-        turnId: null,
-      };
-
-      const notify = h.hub.notifyThread.bind(h.hub);
-      vi.spyOn(h.hub, "notifyThread").mockImplementation((...args) => {
-        notify(...args);
-        const [id, kinds] = args;
-
-        if (
-          !kinds.includes("thread-created") ||
-          !getNativeThreadImport(h.db, id)
-        )
-          return;
-        expect(compareNativeWriter(h.db, null, writer)).toBe(true);
-      });
-
-      const body = importRequest({
-        cwd,
-        hostId: host.id,
-        projectId: project.id,
-        sourceProviderThreadId: source,
-      });
-
-      expect((await postImport(h, body)).status).toBe(403);
-      expect(
-        nativeWriter(h.db, { ...writer, sourceProviderThreadId: source }),
-      ).toEqual(writer);
-      expect(h.db.select().from(nativeThreadImports).all()).toEqual([]);
-      expect(
-        h.db.select().from(events).where(eq(events.type, "turn/started")).all(),
-      ).toHaveLength(0);
-    });
-  });
-  it("rechecks active writers and concurrent imports by canonical UUID at the insert transaction", async () => {
+  it("rechecks concurrent imports by canonical UUID at the insert transaction", async () => {
     await withTestHarness(async (h) => {
       const cwd = "/tmp/native-claim";
       const { host, project } = seedImportTarget(h, cwd);
@@ -497,27 +430,8 @@ describe("POST /threads/import", () => {
           }),
         );
 
-      const id = "74fc589c-4043-4f82-ac53-dd879e984da7";
       const other = "74fc589c-4043-4f82-ac53-dd879e984da8";
 
-      const writer = {
-        ...source(id.toUpperCase()),
-        ...nextWriterOperation(null),
-        threadId: first.id,
-        environmentId: environment.id,
-        ownerUserId: first.ownerUserId,
-        profileId: null,
-        cwd,
-        phase: "chat" as const,
-        requestId: "req",
-        turnId: null,
-      };
-
-      expect(compareNativeWriter(h.db, null, writer)).toBe(true);
-      expect(() => insert(second.id, id)).toThrow(
-        NativeSessionUnavailableError,
-      );
-      expect(nativeWriter(h.db, source(id))).toEqual(writer);
       insert(first.id, other.toUpperCase());
       expect(() => insert(second.id, other)).toThrow(
         NativeThreadImportConflictError,

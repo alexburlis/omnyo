@@ -201,6 +201,10 @@ function recordImageAnchorHistory(
   view.dispatch(closeHistory(view.state.tr));
 }
 
+type AttachFiles =
+  | ((files: File[]) => Promise<PromptDraftAttachment[]>)
+  | "local-images";
+
 interface UseAttachmentHistoryArgs {
   editorRef: RefObject<Editor | null>;
   skipEditorChangeRef: RefObject<boolean>;
@@ -210,9 +214,7 @@ interface UseAttachmentHistoryArgs {
   localHostId: string | null;
   draftKey: string | null;
   highWater: number;
-  onAttachFiles:
-    | ((files: File[]) => Promise<PromptDraftAttachment[]>)
-    | undefined;
+  onAttachFiles: AttachFiles | undefined;
   onUpdateAttachments:
     | ((
         updater: (current: PromptDraftAttachment[]) => PromptDraftAttachment[],
@@ -362,6 +364,20 @@ export function useAttachmentHistory({
 
       const anchors: (PromptImageAnchorRef | null)[] = files.map(() => null);
 
+      const localImages = attach === "local-images";
+
+      if (
+        localImages &&
+        files.some(
+          (file) =>
+            !/^image\/(png|jpeg|webp|gif)$/.test(file.type) || !file.size,
+        )
+      ) {
+        appToast.error("Choose a PNG, JPEG, WebP or GIF image.");
+
+        return;
+      }
+
       if (canAnchor) {
         const reserved = reservedImageAliases(attachmentHistoryRef.current);
         const text = promptEditorValueFromDoc(currentEditor.state.doc).text;
@@ -377,7 +393,12 @@ export function useAttachmentHistory({
           });
 
           reserved.push(label);
-          anchors[index] = { label, path: pendingImageAnchorPath(id, index) };
+          anchors[index] = {
+            label,
+            path: localImages
+              ? `draft-image:${id}:${index}`
+              : pendingImageAnchorPath(id, index),
+          };
         });
       }
 
@@ -390,6 +411,25 @@ export function useAttachmentHistory({
       };
 
       attachmentHistoryRef.current.set(id, entry);
+
+      if (localImages) {
+        if (!canAnchor || !currentEditor) return;
+        const placed = anchors.flatMap((anchor) => (anchor ? [anchor] : []));
+
+        const items = placed.map(({ label, path }, index) => ({
+          type: "localImage" as const,
+          path,
+          alias: label,
+          name: files[index]!.name,
+          source: files[index]!,
+        }));
+
+        entry.attachments = items;
+        onUpdateAttachmentsRef.current?.((current) => [...current, ...items]);
+        recordImageAnchorHistory(currentEditor, id, placed, anchorPosition);
+
+        return;
+      }
 
       if (anchors.some(Boolean)) livePendingImageBatches.add(id);
 

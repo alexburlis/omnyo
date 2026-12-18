@@ -687,6 +687,70 @@ describe("the Work app route", () => {
     expect(await slot.findByRole("button", { name: "Close" })).toBeTruthy();
   });
 
+  it.each([true, false])(
+    "shows owner and milestone changes during writes and rolls back only rejected fields (reject owner %s)",
+    async (rejectOwner) => {
+      let release = () => {};
+
+      let updated = false;
+
+      const statusGate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+
+      const { slot, state } = setup({
+        subPath: `work/needs_review?item=${WORK_DETAIL.key}`,
+        statusGate,
+        rejectStatus: (call) => call === 2 || rejectOwner,
+        getWorkItem: () => ({
+          item:
+            updated && !rejectOwner
+              ? { ...WORK_DETAIL, owner: null }
+              : WORK_DETAIL,
+        }),
+      });
+
+      const owner = await slot.findByRole("button", { name: "owner" });
+
+      const milestone = await slot.findByRole("combobox", {
+        name: "Milestone",
+      });
+
+      const originalOwner = owner.textContent;
+      const originalMilestone = milestone.textContent;
+      fireEvent.click(owner);
+      fireEvent.click(await screen.findByRole("button", { name: "No owner" }));
+      await waitFor(() => expect(owner.textContent).toContain("No owner"));
+      expect(owner.getAttribute("aria-busy")).toBe("true");
+      fireEvent.click(milestone);
+      fireEvent.click(
+        await screen.findByRole("option", { name: "Public launch" }),
+      );
+      await waitFor(() =>
+        expect(milestone.textContent).toContain("Public launch"),
+      );
+      expect(state.updates).toEqual([
+        { taskId: WORK_DETAIL.id, ownerUserId: null },
+        { taskId: WORK_DETAIL.id, milestoneId: STORY_MILESTONES[1]?.id },
+      ]);
+      updated = true;
+      await act(async () => {
+        release();
+        await statusGate;
+      });
+      await waitFor(() =>
+        expect(owner.getAttribute("aria-busy")).toBe("false"),
+      );
+
+      if (rejectOwner) expect(owner.textContent).toBe(originalOwner);
+      else expect(owner.textContent).toContain("No owner");
+      await waitFor(() =>
+        expect(milestone.textContent).toBe(originalMilestone),
+      );
+      expect(await screen.findByText(REJECTED)).toBeTruthy();
+    },
+  );
+
   it("keeps the item and its milestone choices when a global link opens in another app project", async () => {
     const { slot, state } = setup({
       subPath: `work/needs_review?item=${WORK_DETAIL.key}`,

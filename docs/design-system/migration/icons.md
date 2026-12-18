@@ -267,7 +267,7 @@ Replace both HudGlyph calls with Icon (Minus and Plus). [Icon buttons](icon-butt
 
 | File | Lines |
 | --- | --- |
-| [standalone-plugins/canvas/components/world.tsx](../../../standalone-plugins/canvas/components/world.tsx) | 1862 |
+| [standalone-plugins/canvas/components/world.tsx](../../../standalone-plugins/canvas/components/world.tsx) | 1875 |
 
 ### `raw-hugeicons` — 26 lines in 7 files
 
@@ -275,7 +275,7 @@ A raw Hugeicons render. `Icon` with the matching name.
 
 | File | Lines |
 | --- | --- |
-| [plugins/docs/app.tsx](../../../plugins/docs/app.tsx) | 1374, 1387, 1509, 1756, 1851, 1878, 1891, 1900, 1909, 2149, 2235, 2246, 2371, 2379 |
+| [plugins/docs/app.tsx](../../../plugins/docs/app.tsx) | 1405, 1418, 1540, 1787, 1883, 1910, 1923, 1937, 1947, 2193, 2283, 2297, 2427, 2435 |
 | [plugins/plugin-api-docs/src/product-map.tsx](../../../plugins/plugin-api-docs/src/product-map.tsx) | 208, 1272 |
 | [plugins/plugin-api-docs/src/surface-card.tsx](../../../plugins/plugin-api-docs/src/surface-card.tsx) | 136 |
 | [plugins/tasks/editor/tasks-editor.tsx](../../../plugins/tasks/editor/tasks-editor.tsx) | 578, 636 |
@@ -366,8 +366,8 @@ These charts, connectors, usage arcs and countdowns encode values or geometry. P
 
 | File | Lines |
 | --- | --- |
-| [plugins/account-usage/components/usage-avatar-ring.tsx](../../../plugins/account-usage/components/usage-avatar-ring.tsx) | 56 |
-| [plugins/account-usage/components/usage-footer.tsx](../../../plugins/account-usage/components/usage-footer.tsx) | 449 |
+| [plugins/account-usage/components/usage-avatar-ring.tsx](../../../plugins/account-usage/components/usage-avatar-ring.tsx) | 61 |
+| [plugins/account-usage/components/usage-footer.tsx](../../../plugins/account-usage/components/usage-footer.tsx) | 459 |
 | [plugins/account-usage/components/usage-rail.tsx](../../../plugins/account-usage/components/usage-rail.tsx) | 265 |
 | [plugins/push-notifications/chat-notices.tsx](../../../plugins/push-notifications/chat-notices.tsx) | 696 |
 | [standalone-plugins/canvas/components/board-layer.tsx](../../../standalone-plugins/canvas/components/board-layer.tsx) | 439 |
@@ -415,7 +415,7 @@ SVG strings used for screenshot encoding and the asset validator's example root 
 | --- | --- |
 | [packages/plugin-build/src/svg-asset.ts](../../../packages/plugin-build/src/svg-asset.ts) | 237 |
 | [standalone-plugins/report-bug/src/redacted-screenshot.ts](../../../standalone-plugins/report-bug/src/redacted-screenshot.ts) | 589 |
-| [standalone-plugins/self-improvement/screenshot.ts](../../../standalone-plugins/self-improvement/screenshot.ts) | 214 |
+| [standalone-plugins/self-improvement/screenshot.ts](../../../standalone-plugins/self-improvement/screenshot.ts) | 248 |
 
 ### `callback-arrows` — 1 lines in 1 files
 

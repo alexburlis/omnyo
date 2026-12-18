@@ -1,5 +1,11 @@
+import {
+  deriveConnectBaseUrl,
+  listAccountServersForSession,
+  type AccountServerWithUrl,
+  type ConnectCredential,
+  type MobileAccountSession,
+} from "@omnyo/connect-client";
 import { iosHaptic } from "@/lib/haptics";
-import type { ConnectCredential } from "@omnyo/connect-client";
 import {
   Stack,
   useLocalSearchParams,
@@ -11,15 +17,21 @@ import { View } from "react-native";
 import { useProfiles } from "@/app-shell";
 import {
   DEFAULT_CONNECT_APEX_URL,
+  accountOnlyServerProfile,
   describeEnrollmentError,
   redeemEnrollment,
+  resolveDefaultConnectApexUrl,
   resolveEnrollmentTarget,
   type ConnectPairingInput,
   type EnrollmentFailure,
   type EnrollmentTargetInput,
 } from "@/data/connect";
+import { describeError } from "@/lib/describe-error";
 import { describeThisDevice } from "@/lib/device-label";
-import { isSupportedRelayServer } from "@/lib/profiles/supported-relay";
+import {
+  isSupportedRelayApex,
+  isSupportedRelayServer,
+} from "@/lib/profiles/supported-relay";
 import type { SessionState } from "@/lib/session";
 import { useTheme } from "@/theme";
 import { Button, GroupedRow, Icon, Input, Spinner, Text, toast } from "@/ui";
@@ -30,14 +42,25 @@ import { useBadgeColors } from "../settings/settings-badges";
 import { SettingsSection } from "../settings/SettingsRows";
 import { AccountServersList } from "./AccountServersList";
 import { ConnectScanner } from "./ConnectScanner";
+import {
+  accountLabelForSession,
+  resolvePostSignInOutcome,
+} from "./account-sign-in";
 
 const IS_IOS = process.env.EXPO_OS === "ios";
 
 type Phase =
   | { kind: "form" }
+  | { kind: "signing-in" }
   | { kind: "redeeming" }
   | { kind: "saving" }
   | { kind: "failed"; failure: EnrollmentFailure }
+  | {
+      kind: "account-signed-in";
+      apexUrl: string;
+      session: MobileAccountSession;
+      servers: AccountServerWithUrl[];
+    }
   | {
       kind: "enrolled";
       profileId: string;
@@ -62,8 +85,15 @@ export function ConnectEnrollScreen() {
     profileId?: string;
   }>();
 
-  const { profiles, connection, addProfile, updateProfile, setActiveProfile } =
-    useProfiles();
+  const {
+    profiles,
+    activeProfile,
+    connection,
+    addProfile,
+    updateProfile,
+    setActiveProfile,
+    signInConnectAccount,
+  } = useProfiles();
 
   const reauthProfile =
     params.profileId !== undefined
@@ -92,7 +122,15 @@ export function ConnectEnrollScreen() {
   const [phase, setPhase] = useState<Phase>({ kind: "form" });
   const [fieldError, setFieldError] = useState<FieldError | null>(null);
 
-  const busy = phase.kind === "redeeming" || phase.kind === "saving";
+  const [addingServerHandle, setAddingServerHandle] = useState<string | null>(
+    null,
+  );
+
+  const busy =
+    phase.kind === "signing-in" ||
+    phase.kind === "redeeming" ||
+    phase.kind === "saving";
+
   const firstRun = profiles.length === 0;
 
   const session: SessionState | null =
@@ -161,6 +199,130 @@ export function ConnectEnrollScreen() {
 
   const submit = () => void submitTarget({ code, server, apexUrl });
 
+  const startAccountSignIn = async () => {
+    setFieldError(null);
+    const trimmedApex = apexUrl.trim();
+
+    const targetApex =
+      fixedServerUrl !== null
+        ? deriveConnectBaseUrl(fixedServerUrl)
+        : trimmedApex.length > 0
+          ? trimmedApex
+          : resolveDefaultConnectApexUrl();
+
+    if (!isSupportedRelayApex(targetApex)) {
+      iosHaptic("error");
+      setShowAdvanced(true);
+      setFieldError({
+        field: "apexUrl",
+        message: "Omnyo connect signs in only through omnyo.link.",
+      });
+
+      return;
+    }
+
+    setPhase({ kind: "signing-in" });
+
+    try {
+      const result = await signInConnectAccount(targetApex);
+
+      if (result.status !== "signed-in") {
+        setPhase({ kind: "form" });
+
+        return;
+      }
+
+      const servers = await listAccountServersForSession({
+        apexUrl: result.apexUrl,
+        sessionToken: result.session.sessionToken,
+      });
+
+      const outcome = resolvePostSignInOutcome({
+        profiles,
+        servers,
+        reauthProfileId: reauth?.id ?? null,
+        firstRun,
+      });
+
+      switch (outcome.kind) {
+        case "open-existing": {
+          await setActiveProfile(outcome.profileId);
+          iosHaptic("success");
+          toast.success("Signed in with Omnyo account");
+          done();
+
+          return;
+        }
+
+        case "add-and-open": {
+          const added = await addProfile(
+            accountOnlyServerProfile(outcome.server),
+          );
+
+          await setActiveProfile(added.id);
+          iosHaptic("success");
+          toast.success("Signed in with Omnyo account");
+          done();
+
+          return;
+        }
+
+        case "choose-server": {
+          iosHaptic("success");
+          toast.success("Signed in with Omnyo account");
+          setPhase({
+            kind: "account-signed-in",
+            apexUrl: result.apexUrl,
+            session: result.session,
+            servers,
+          });
+
+          return;
+        }
+      }
+    } catch (error) {
+      iosHaptic("error");
+      setPhase({
+        kind: "failed",
+        failure: {
+          code: "unknown",
+          title: "Account sign-in failed",
+          message: describeError(error),
+        },
+      });
+    }
+  };
+
+  const addOrUseAccountServer = async (srv: AccountServerWithUrl) => {
+    setAddingServerHandle(srv.handle);
+
+    try {
+      const existing = profiles.find(
+        (p) => p.mode === "connect" && p.serverUrl === srv.url,
+      );
+
+      if (existing !== undefined) {
+        await setActiveProfile(existing.id);
+        iosHaptic("selection");
+        done();
+
+        return;
+      }
+
+      const added = await addProfile(accountOnlyServerProfile(srv));
+      await setActiveProfile(added.id);
+      iosHaptic("success");
+      toast.success(`Added ${added.label}`);
+    } catch (error) {
+      iosHaptic("error");
+      toast.error("Could not add server", {
+        description: describeError(error),
+      });
+    } finally {
+      setAddingServerHandle(null);
+    }
+  };
+
   const onScanned = (input: ConnectPairingInput) => {
     setScanning(false);
     setCode(input.code);
@@ -188,6 +350,115 @@ export function ConnectEnrollScreen() {
     if (below?.name === "settings/servers/add") router.back();
     else router.replace("/settings/servers/add");
   };
+
+  if (phase.kind === "account-signed-in") {
+    const accountLabel = accountLabelForSession(phase.session);
+
+    const canFinish =
+      activeProfile !== null &&
+      phase.servers.some((srv) => srv.url === activeProfile.serverUrl);
+
+    return (
+      <>
+        <Stack.Screen options={{ title: "Signed in" }} />
+        {IS_IOS && canFinish ? (
+          <Stack.Toolbar placement="right">
+            <Stack.Toolbar.Button
+              variant="done"
+              accessibilityLabel="Done"
+              onPress={done}
+            >
+              Done
+            </Stack.Toolbar.Button>
+          </Stack.Toolbar>
+        ) : null}
+        <GroupedScreen testID="connect-account-signed-in-screen">
+          <SettingsSection footnote="Signed in with full owner access to updates, plugins, machines, and settings.">
+            <View
+              className="flex-row items-center gap-3 px-4 py-3"
+              testID="connect-account-signed-in-card"
+            >
+              <Icon
+                name="CircleCheckFilled"
+                symbol="checkmark.circle.fill"
+                size={28}
+                color={colors.green}
+              />
+              <View className="min-w-0 flex-1">
+                <Text variant="headline" numberOfLines={1}>
+                  {accountLabel}
+                </Text>
+                <Text variant="caption" mono numberOfLines={1} selectable>
+                  {phase.apexUrl}
+                </Text>
+              </View>
+            </View>
+          </SettingsSection>
+
+          <SettingsSection
+            title="Servers on this account"
+            footnote="Select a server to open it on this phone."
+          >
+            {phase.servers.length === 0 ? (
+              <View className="px-4 py-3">
+                <Text variant="footnote" tone="muted">
+                  No servers are paired with this account yet.
+                </Text>
+              </View>
+            ) : (
+              phase.servers.map((srv) => {
+                const existing = profiles.find(
+                  (p) => p.mode === "connect" && p.serverUrl === srv.url,
+                );
+
+                const isActive =
+                  existing !== undefined && activeProfile?.id === existing.id;
+
+                return (
+                  <GroupedRow
+                    key={srv.handle}
+                    title={srv.name}
+                    subtitle={`${srv.live ? "Online" : "Offline"} · ${srv.url}`}
+                    leading="Globe"
+                    trailing={
+                      isActive ? (
+                        "checkmark"
+                      ) : (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          loading={addingServerHandle === srv.handle}
+                          disabled={addingServerHandle !== null}
+                          onPress={() => {
+                            void addOrUseAccountServer(srv);
+                          }}
+                          testID={`connect-account-server-${srv.handle}`}
+                        >
+                          {existing ? "Use" : "Add"}
+                        </Button>
+                      )
+                    }
+                    testID={`connect-account-server-row-${srv.handle}`}
+                  />
+                );
+              })
+            )}
+          </SettingsSection>
+
+          {canFinish ? (
+            <Button
+              onPress={done}
+              icon="ArrowRight"
+              iconPosition="right"
+              testID="connect-account-done"
+            >
+              Done
+            </Button>
+          ) : null}
+        </GroupedScreen>
+      </>
+    );
+  }
 
   if (phase.kind === "enrolled") {
     return (
@@ -270,7 +541,25 @@ export function ConnectEnrollScreen() {
         </Stack.Toolbar>
       ) : null}
       <GroupedScreen testID="connect-screen">
+        <SettingsSection footnote="Sign in with your Omnyo account for full access to updates, plugins, machines, and settings.">
+          <GroupedRow
+            title={
+              phase.kind === "signing-in"
+                ? "Signing in…"
+                : "Sign in with Omnyo account"
+            }
+            badge={{ icon: "Globe", symbol: "globe", color: colors.blue }}
+            trailing="chevron"
+            onPress={() => {
+              void startAccountSignIn();
+            }}
+            disabled={busy}
+            testID="connect-account-sign-in"
+          />
+        </SettingsSection>
+
         <SettingsSection
+          title="Or pair with code"
           footnote={
             reauth
               ? "Generate a new pairing code on the server to reconnect this phone. Your saved server keeps its place."

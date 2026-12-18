@@ -7,6 +7,16 @@ appId: app.getbb.mobile
 ---
 - runFlow:
     when:
+      visible:
+        id: "welcome-screen"
+    commands:
+      - tapOn:
+          id: "welcome-lan-url"
+      - extendedWaitUntil:
+          visible: "Connect to an Omnyo server"
+          timeout: 15000
+- runFlow:
+    when:
       visible: "Connect to an Omnyo server"
     commands:
       - tapOn:

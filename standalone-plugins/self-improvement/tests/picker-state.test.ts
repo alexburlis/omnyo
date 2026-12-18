@@ -1,7 +1,15 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import type { ExperimentalImageComposerDraft } from "@omnyo/plugin-sdk/app";
 import { JSDOM } from "jsdom";
-import { canSend, reviewAction, transition, type Note, type PickerState } from "../picker-state";
+import {
+  editorImages,
+  canSend,
+  reviewAction,
+  transition,
+  type Note,
+  type PickerState,
+} from "../picker-state";
 import { destination, prepareBatch } from "../submission";
 import { serializeDraft } from "../draft";
 import { selectionSvg } from "../screenshot";
@@ -24,6 +32,7 @@ const sampleDraft: Note = {
   id: 1,
   comment: "Move this button",
   screenshot: { kind: "ready", url: "data:image/png;base64,SGk=" },
+  pasted: [],
   element: new JSDOM("<button>Send</button>").window.document.body,
   snapshot: {
     version: 1,
@@ -86,12 +95,16 @@ const second: Note = { ...sampleDraft, id: 2, comment: "", screenshot: { kind: "
 
 const batch = transition(transition(editing, { type: "next" }), { type: "pick", note: second });
 
+function editComment(id: number, text: string): Parameters<typeof transition>[1] {
+  return { type: "draft", id, update: (v) => ({ ...v, text, mentions: [] }) };
+}
+
 test("pick, comment, switch, pause, resume and remove keep the right notes", () => {
   assert.equal(picking.kind, "picking");
   assert.equal(batch.kind, "editing");
   assert.equal(batch.notes.length, 2);
   assert.equal(canSend(batch.notes), false);
-  const updated = transition(batch, { type: "comment", id: 2, text: "Less padding" });
+  const updated = transition(batch, editComment(2, "Less padding"));
   const paused = transition(updated, { type: "toggle" });
   assert.equal(paused.kind, "idle");
 
@@ -120,7 +133,7 @@ test("late screenshot results cannot restore removed or excluded images", () => 
 });
 
 test("failed capture needs explicit exclusion, submission freezes edits and failure restores them", () => {
-  const commented = transition(batch, { type: "comment", id: 2, text: "Fix this" });
+  const commented = transition(batch, editComment(2, "Fix this"));
   const failed = transition(commented, { type: "capture", id: 2, result: { kind: "failed" } });
   assert.equal(transition(failed, { type: "send" }), failed);
   const ready = transition(failed, { type: "exclude", id: 2 });
@@ -145,6 +158,8 @@ const route = {
 
 test("only the saved, ready destination can receive the batch", () => {
   assert.equal(destination(null, [route.target]), null);
+  assert.equal(destination({ ...route.config, model: "" }, [route.target]), null);
+  assert.equal(destination({ ...route.config, environmentId: "" }, [route.target]), null);
   assert.equal(destination(route.config, [{ ...route.target, id: "other" }]), null);
   assert.deepEqual(destination(route.config, [route.target]), route);
 });
@@ -222,8 +237,79 @@ test("the image source freezes visible content without fields, private markup or
     svg,
     /private|secret|outside|hidden-title|hidden words|password|comments|Changed/,
   );
-  const editable = doc.createElement("textarea");
+  const editable = doc.createElement("div");
+  editable.setAttribute("contenteditable", "");
   assert.throws(() => selectionSvg(editable), /Private/);
+});
+
+test("a picked text field shows its box and placeholder but never its value", () => {
+  const doc = new JSDOM(`<body><input id="empty" placeholder="Type an answer">
+    <input id="filled" placeholder="Type an answer" value="typed secret">
+    <div data-private><input id="private" placeholder="Private hint"></div></body>`).window
+    .document;
+
+  const svg = (id: string) => {
+    const element = doc.getElementById(id);
+    assert(element);
+    element.getBoundingClientRect = () => new doc.defaultView!.DOMRect(0, 0, 200, 26);
+
+    return selectionSvg(element);
+  };
+
+  assert.match(svg("empty"), /Type an answer/);
+  assert.doesNotMatch(svg("filled"), /secret|Type an answer/);
+  assert.throws(() => svg("private"), /Private/);
+});
+
+test("pasted screenshots join the change, stand in for a failed capture and can be removed", async () => {
+  const image = {
+    type: "localImage" as const,
+    path: "draft-image:9",
+    name: "shot.webp",
+    source: new File(["Hi"], "shot.webp", { type: "image/webp" }),
+  };
+
+  const commented = transition(batch, editComment(2, "Fix this"));
+  const failed = transition(commented, { type: "capture", id: 2, result: { kind: "failed" } });
+  assert.equal(canSend(failed.notes), false);
+
+  const paste = (id: number) => ({
+    type: "draft" as const,
+    id,
+    update: (draft: ExperimentalImageComposerDraft) => ({
+      ...draft,
+      images: [...draft.images, image],
+    }),
+  });
+
+  const pasted = transition(failed, paste(2));
+  assert.equal(canSend(pasted.notes), true);
+
+  const removed = transition(pasted, {
+    type: "draft",
+    id: 2,
+    update: (draft) => ({ ...draft, images: [] }),
+  });
+
+  assert.equal(canSend(removed.notes), false);
+  assert.deepEqual(transition(failed, paste(99)), failed);
+
+  const request = await prepareBatch(
+    [{ ...sampleDraft, pasted: [image] }, pasted.notes[1]],
+    route,
+    {
+      save: async ({ capturedAt }) => ({ id: "snap", capturedAt }),
+      upload: async ({ clientFile }) => ({
+        type: "localImage",
+        path: `${clientFile.name}:${clientFile.type}`,
+      }),
+    },
+  );
+
+  assert.deepEqual(
+    request.input.flatMap((part) => (part.type === "localImage" ? [part.path] : [])),
+    ["customizer-1.png:image/png", "shot.webp:image/webp", "shot.webp:image/webp"],
+  );
 });
 
 test("a long review points to the exact missing comment and failed screenshot before sending", async () => {
@@ -237,7 +323,7 @@ test("a long review points to the exact missing comment and failed screenshot be
   const review: PickerState = { kind: "editing", notes, active: notes[21].id };
   assert.deepEqual(reviewAction(review.notes), { kind: "comment", number: 13, id: notes[12].id });
   assert.equal(transition(review, { type: "send" }), review);
-  const updated = transition(review, { type: "comment", id: notes[12].id, text: "Filled" });
+  const updated = transition(review, editComment(notes[12].id, "Filled"));
   assert.deepEqual(reviewAction(updated.notes), { kind: "failed", number: 21, id: notes[20].id });
   assert.equal(transition(updated, { type: "send" }), updated);
   const ready = transition(updated, { type: "exclude", id: notes[20].id });
@@ -262,16 +348,16 @@ test("a long review points to the exact missing comment and failed screenshot be
 });
 
 test("capture and pending comment actions track row numbers after removal", () => {
-  const waiting = transition(batch, { type: "comment", id: 2, text: "Align" });
+  const waiting = transition(batch, editComment(2, "Align"));
   assert.deepEqual(reviewAction(waiting.notes), { kind: "capturing", number: 2, id: 2 });
   const remaining = transition(waiting, { type: "remove", id: 1 });
   assert.deepEqual(reviewAction(remaining.notes), { kind: "capturing", number: 1, id: 2 });
   assert.deepEqual(reviewAction([]), { kind: "empty" });
 });
 
-test("draft export preserves unsent comments, click snapshots and screenshot states without live elements", () => {
+test("draft export preserves unsent comments, click snapshots and screenshot states without live elements", async () => {
   const review = transition(batch, { type: "capture", id: 2, result: { kind: "failed" } });
-  const draft = JSON.parse(serializeDraft(review, route.config));
+  const draft = JSON.parse(await serializeDraft(review, route.config));
   assert.deepEqual(draft, {
     version: 1,
     kind: "editing",
@@ -283,8 +369,15 @@ test("draft export preserves unsent comments, click snapshots and screenshot sta
         comment: sampleDraft.comment,
         snapshot: sampleDraft.snapshot,
         screenshot: sampleDraft.screenshot,
+        pasted: [],
       },
-      { id: 2, comment: "", snapshot: second.snapshot, screenshot: { kind: "failed" } },
+      {
+        id: 2,
+        comment: "",
+        snapshot: second.snapshot,
+        screenshot: { kind: "failed" },
+        pasted: [],
+      },
     ],
   });
   assert.equal(transition(review, { type: "send" }), review);
@@ -317,4 +410,78 @@ test("a failed batch drains in-flight work and identifies the broken screenshot"
   assert.equal(active, 0);
   assert(peak > 1 && peak <= 4);
   assert(started < notes.length);
+});
+
+test("an inline image stays in the right note, binds to its upload and uses this batch’s picker", async () => {
+  const shot = editorImages(sampleDraft)[0];
+
+  const image = {
+    type: "localImage" as const,
+    name: "after.png",
+    path: "draft-image:1",
+    alias: "Img1",
+    source: new File(["after"], "after.png", { type: "image/png" }),
+  };
+
+  const draft = transition(editing, {
+    type: "draft",
+    id: 1,
+    update: () => ({
+      text: "[Img1]",
+      mentions: [
+        { start: 0, end: 6, resource: { kind: "attachment", label: "Img1", path: image.path } },
+      ],
+      images: [image],
+    }),
+  });
+
+  assert.equal(draft.notes[0].screenshot.kind, "excluded");
+  assert.equal(canSend(draft.notes), false);
+
+  const restored = transition(draft, {
+    type: "draft",
+    id: 1,
+    update: (v) => ({ ...v, text: "[Img1] like this", images: [...v.images, shot] }),
+  });
+
+  const resumed = transition(transition(restored, { type: "toggle" }), { type: "toggle" });
+  assert.equal(resumed.notes[0].screenshot.kind, "ready");
+
+  const config = {
+    ...route.config,
+    providerId: "chosen",
+    model: "chosen-model",
+    reasoningLevel: "extended",
+    serviceTier: "default",
+  };
+
+  const request = await prepareBatch(
+    resumed.notes,
+    { ...route, config },
+    {
+      save: async ({ capturedAt }) => ({ id: "snap", capturedAt }),
+      upload: async ({ clientFile }) => ({ type: "localImage", path: "stored/" + clientFile.name }),
+    },
+  );
+
+  assert.equal(request.providerId, config.providerId);
+  assert.equal(request.model, config.model);
+  assert.equal(request.reasoningLevel, config.reasoningLevel);
+  assert.equal(request.serviceTier, config.serviceTier);
+  assert.deepEqual(request.input.slice(0, 2), [
+    {
+      type: "text",
+      text: "1. [Img1]",
+      mentions: [
+        {
+          start: 3,
+          end: 9,
+          resource: { kind: "attachment", path: "stored/after.png", label: "Img1" },
+        },
+      ],
+    },
+    { type: "localImage", path: "stored/after.png" },
+  ]);
+  assert.equal(request.input.filter((item) => item.type === "localImage").length, 2);
+  assert.doesNotMatch(JSON.stringify(request), /draft-image:|data:image/);
 });

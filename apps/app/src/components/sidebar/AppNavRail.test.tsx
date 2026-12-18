@@ -111,6 +111,10 @@ const mocks = vi.hoisted(() => ({
   navigate: (() => {}) as NavigateFunction,
   connectionProblem: null as { label: string } | null,
   machineAttentionLabel: null as string | null,
+  desktopInfo: null as {
+    pendingVersion: string | null;
+    latestVersion: string | null;
+  } | null,
   acknowledgeMachines: vi.fn(),
 }));
 
@@ -160,7 +164,9 @@ vi.mock("@/components/tools/ResourceSidebar", () => ({
 vi.mock("@/hooks/useUpdateInventory", () => ({
   useUpdateInventory: () => ({
     appUpdateAvailable: true,
-    desktopUpdateReady: false,
+    systemVersion: { currentVersion: "1.0.1" },
+    desktopInfo: mocks.desktopInfo,
+    desktopUpdateReady: mocks.desktopInfo !== null,
     machines: [],
     isLoading: false,
   }),
@@ -503,6 +509,7 @@ beforeEach(() => {
   window.sessionStorage.clear();
   mocks.connectionProblem = null;
   mocks.machineAttentionLabel = null;
+  mocks.desktopInfo = null;
   setPluginSlotRegistrations(
     "skill-discovery",
     registrationSet({
@@ -545,6 +552,21 @@ afterEach(() => {
 });
 
 describe("AppNavRail", () => {
+  it.each([
+    ["1.0.2", "1.0.3", "Desktop 1.0.2 is ready"],
+    [null, "1.0.3", "Desktop 1.0.3 is ready"],
+    [null, null, "An update is ready"],
+  ] as const)(
+    "labels Restart with the prepared desktop version (pending %s, latest %s)",
+    (pendingVersion, latestVersion, label) => {
+      mocks.desktopInfo = { pendingVersion, latestVersion };
+      renderRail(THREAD_PATH);
+      fireEvent.click(screen.getByTestId("rail-account-button"));
+      const restart = screen.getByRole("button", { name: /Restart$/ });
+      expect(restart.textContent).toContain(label);
+    },
+  );
+
   it("keeps the Task Manager plugin card out of the desktop rail destinations", () => {
     setPluginSlotRegistrations(
       "chat-topics",

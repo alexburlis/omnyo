@@ -42,6 +42,13 @@
   ],
   "publish": [],
   "mac": {
+    "extraResources": [
+      {
+        "from": "../../standalone-plugins/chime/assets/sounds",
+        "to": ".",
+        "filter": ["*.wav"]
+      }
+    ],
     "category": "public.app-category.developer-tools",
     "minimumSystemVersion": "13.0.0",
     "entitlements": "build/entitlements.mac.plist",
@@ -50,6 +57,7 @@
     "hardenedRuntime": true,
     "extendInfo": {
       "OmnyoWorkerDragPanel": "1",
+      "OmnyoWorkerSpotlightPanel": "1",
       "NSMicrophoneUsageDescription": "Omnyo uses the microphone for voice dictation into prompts."
     },
     "icon": "build/Omnyo.icon",

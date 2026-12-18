@@ -118,11 +118,45 @@ function backdrop(element: Element, win: Window) {
   );
 }
 
+const field = "input, select, textarea";
+
+// A picked text field keeps its box and placeholder. Its value never leaves the page.
+function paintField(element: Element, view: Window & typeof globalThis) {
+  const copy = element.ownerDocument.createElement("div");
+  const style = view.getComputedStyle(element);
+
+  for (const key of appearance) {
+    const value = style.getPropertyValue(key);
+
+    if (value && !/url\s*\(/i.test(value)) copy.style.setProperty(key, value);
+  }
+
+  copy.style.display = "flex";
+  copy.style.alignItems = element.localName === "textarea" ? "flex-start" : "center";
+
+  const isText =
+    element instanceof view.HTMLInputElement || element instanceof view.HTMLTextAreaElement;
+
+  if (isText && element.value === "") {
+    const hint = element.ownerDocument.createElement("span");
+    hint.style.opacity = "0.6";
+    hint.textContent = element.placeholder;
+    copy.append(hint);
+  }
+
+  return copy;
+}
+
 export function selectionSvg(element: Element) {
   const doc = element.ownerDocument;
   const win = doc.defaultView;
 
-  if (!win || element.closest(masked)) throw new Error("Private selection");
+  const isField =
+    element.matches(field) &&
+    !element.matches("[data-private], [data-sensitive], [data-redact-bug-report]") &&
+    !element.parentElement?.closest(masked);
+
+  if (!win || (!isField && element.closest(masked))) throw new Error("Private selection");
   const rect = element.getBoundingClientRect();
   const width = Math.ceil(rect.width);
   const height = Math.ceil(rect.height);
@@ -183,7 +217,7 @@ export function selectionSvg(element: Element) {
     return copy;
   }
 
-  const root = paint(element, win);
+  const root = isField ? paintField(element, win) : paint(element, win);
 
   if (!root) throw new Error("Selection hidden");
   Object.assign(root.style, {

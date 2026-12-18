@@ -2489,9 +2489,33 @@ html[data-window-vibrancy] .ctf-row-mark-spin {
   padding: 0 10px 8px 36px;
   cursor: default;
 }
-.ctf-answer-prompt {
-  display: -webkit-box;
+.ctf-answer-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
   margin: -4px 0 0;
+}
+.ctf-answer-skip {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  margin: -3px -4px -3px 0;
+  border-radius: 6px;
+  color: var(--ctf-label2);
+  cursor: pointer;
+}
+.ctf-answer-skip:hover {
+  background: color-mix(in oklab, var(--foreground) 9%, transparent);
+  color: var(--foreground);
+}
+.ctf-answer-prompt {
+  flex: 1;
+  min-width: 0;
+  display: -webkit-box;
+  margin: 0;
   overflow: hidden;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 4;
@@ -2526,6 +2550,7 @@ html[data-window-vibrancy] .ctf-row-mark-spin {
   color: color-mix(in oklab, var(--background) 70%, transparent);
 }
 .ctf-answer-option:disabled,
+.ctf-answer-skip:disabled,
 .ctf-answer-send:disabled {
   opacity: 0.5;
   cursor: default;
@@ -2556,6 +2581,7 @@ html[data-window-vibrancy] .ctf-row-mark-spin {
   color: var(--background);
   cursor: pointer;
 }
+.ctf-answer-skip:focus-visible,
 .ctf-answer-send:focus-visible,
 .ctf-peek-button:focus-visible {
   outline: 2px solid var(--ring);
@@ -2595,6 +2621,11 @@ html[data-window-vibrancy] .ctf-row-mark-spin {
   }
   .ctf-answer-send {
     width: 34px;
+  }
+  .ctf-answer-skip {
+    width: 32px;
+    height: 32px;
+    margin: -8px -8px -8px 0;
   }
   .ctf-answer-reply .ctf-input {
     font-size: 16px;

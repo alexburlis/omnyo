@@ -1,5 +1,13 @@
 # APIs To Audit
 
+## `experimental_ImageComposer` (`@omnyo/plugin-sdk/app`)
+
+SDK 0.6.65 adds a controlled chat editor for comments with inline images.
+Omnyo Customizer uses it to keep each change local until the batch is sent.
+Audit draft identity, image lifetime, undo, attachment references and
+submission ownership before stabilizing `ExperimentalImageComposerProps` and
+`ExperimentalImageComposerDraft`.
+
 ## Native Claude profile owner pilot
 
 The existing `experimental_NewThreadComposer` includes `claudeProfile` in its

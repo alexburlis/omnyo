@@ -12,7 +12,7 @@ The app's own code parts stay out of scope (`TimelineCodeBlock`, the Markdown co
 | --- | --- | --- | --- |
 | A. A patch in a `<pre>` | `<pre className="whitespace-pre-wrap text-xs select-text">{view.patch}</pre>` | 1 | `standalone-plugins/workspace-github/components/bot-draft.tsx:200` |
 | B. A file's text, with its path at hand | `<pre className="sd-file-content">{file.content}</pre>` under `<code>{file.path}</code>` | 7 | `standalone-plugins/skill-discovery`: `curated-browser.tsx:347`, `library-page.tsx:368`, `pack-explorer.tsx:211`, `skill-inspector.tsx:388`; `plugins/automations/src/recipe-chooser.tsx:464` (`stage.review.payload.path`); app: `apps/app/src/components/project/ProjectRepositories.tsx:677` (a member's file preview under its label and path), `apps/app/src/components/git-diff/DiffReview.tsx:194` (`Excerpt`: a review anchor's lines with muted context before and after) |
-| C. A command, log, JSON, script or prompt | `rounded-md bg-surface-recessed px-2 py-1.5 font-mono text-2xs`, `.stm-code-block`, `.stm-brief-pre`, `.sd-file-content sd-prompt-content`, a `<code className="block">`, or a bare `<pre>` | 24 plugin, 8 app | `standalone-plugins/glance/components/card.tsx` 169, 181, 190; `plugins/automations`: `workflow-run-history.tsx:233`, `workflow-setup.tsx:968`, `workflow-panel.tsx:1491`, `detail-view.tsx` 244, 544, `src/bot-webhook-panel.tsx:152`; `standalone-plugins/state-machines/src/ui`: `log/InstanceLog.tsx:542`, `inspector/StateInspector.tsx:481`, `inspector/TransitionInspector.tsx:199`, `screens/RunOverviewScreen.tsx` 519, 535; `standalone-plugins/report-bug/app.tsx:1016`; `standalone-plugins/skill-discovery`: `library-page.tsx:2115`, `pack-explorer.tsx:256`, `library-draft.tsx:201`; `standalone-plugins/canvas/components`: `sources.tsx:454`, `editor-value.tsx` 22, 25, 29; `standalone-plugins/workspace-github/components/bot-draft.tsx:173` (the drafted pull request body, printed verbatim); `plugins/account-pool/NativeClaudeProfiles.tsx:841` (a sign-in command as `<code className="block select-all …">`); app: `dialogs/ProviderCliInstallLogDialog.tsx:96` (a CLI install log box, `pre` at 112), `app-update/AppUpdateHost.tsx:298` (the update log box, `pre` at 306), `dialogs/AddMachineDialog.tsx:542` (the enrollment command box, `pre` at 575 and 589), `settings/UsagePrivacyControls.tsx:245` (analytics payload JSON), `thread/terminal/TerminalHandoff.tsx:213` (historical terminal output), `git-diff/DiffReview.tsx` 666 and 692 (the review notes prompt before a retry and before sending) |
+| C. A command, log, JSON, script or prompt | `rounded-md bg-surface-recessed px-2 py-1.5 font-mono text-2xs`, `.stm-code-block`, `.stm-brief-pre`, `.sd-file-content sd-prompt-content`, a `<code className="block">`, or a bare `<pre>` | 24 plugin, 7 app | `standalone-plugins/glance/components/card.tsx` 169, 181, 190; `plugins/automations`: `workflow-run-history.tsx:233`, `workflow-setup.tsx:968`, `workflow-panel.tsx:1491`, `detail-view.tsx` 244, 544, `src/bot-webhook-panel.tsx:152`; `standalone-plugins/state-machines/src/ui`: `log/InstanceLog.tsx:542`, `inspector/StateInspector.tsx:481`, `inspector/TransitionInspector.tsx:199`, `screens/RunOverviewScreen.tsx` 519, 535; `standalone-plugins/report-bug/app.tsx:1016`; `standalone-plugins/skill-discovery`: `library-page.tsx:2115`, `pack-explorer.tsx:256`, `library-draft.tsx:201`; `standalone-plugins/canvas/components`: `sources.tsx:454`, `editor-value.tsx` 22, 25, 29; `standalone-plugins/workspace-github/components/bot-draft.tsx:173` (the drafted pull request body, printed verbatim); `plugins/account-pool/NativeClaudeProfiles.tsx:841` (a sign-in command as `<code className="block select-all …">`); app: `dialogs/ProviderCliInstallLogDialog.tsx:96` (a CLI install log box, `pre` at 112), `app-update/AppUpdateHost.tsx:298` (the update log box, `pre` at 306), `dialogs/AddMachineDialog.tsx:542` (the enrollment command box, `pre` at 575 and 589), `settings/UsagePrivacyControls.tsx:245` (analytics payload JSON), `git-diff/DiffReview.tsx` 666 and 692 (the review notes prompt before a retry and before sending) |
 | D. A Canvas code node | `.cnv-code`, `+` and `-` rows coloured by hand when the language is `diff` or `patch` | 2 | `standalone-plugins/canvas/components/node.tsx:838`, `item-share.tsx:626` |
 
 Variant A, `standalone-plugins/workspace-github/components/bot-draft.tsx:192`:
@@ -118,7 +118,7 @@ App code imports the host component behind the SDK one, and the class once Build
 | `DiffReview.tsx:194` (`Excerpt`) | B | `SourceCodeHost` with `path={anchor.path}`, `content` the `before` line, `anchor.lines` and the `after` line joined with `"\n"`, and `highlightedLines={{ start, end }}` (1-based within that `content`, a `SourceCodeLineRange`) over `anchor.lines`, which replaces the muted before and after. If the excerpt stays a few plain lines, use `CODE_BLOCK_CLASS` instead. |
 | `ProviderCliInstallLogDialog.tsx:96`, `AppUpdateHost.tsx:298` | C | The `pre` takes `cn(CODE_BLOCK_CLASS, "max-h-80 min-h-32")` and the frame drops its border, radius and fill; the "Command output" header with Copy log, or the `CopyButton`, stays above or over it. |
 | `AddMachineDialog.tsx:542` | C | Both `pre`s (575, 589) take `CODE_BLOCK_CLASS` (keep `break-all`; the 589 one keeps `text-sm` only if the short command must stay larger). The frame stays: it also holds the platform switch and the setup code. |
-| `UsagePrivacyControls.tsx:245`, `TerminalHandoff.tsx:213`, `DiffReview.tsx:666`, `:692` | C | `CODE_BLOCK_CLASS`, keeping a height cap through `cn()` (`max-h-48` in `TerminalHandoff`). The review notes prompt is text the agent gets verbatim, like the plugin prompt bodies. |
+| `UsagePrivacyControls.tsx:245`, `DiffReview.tsx:666`, `:692` | C | `CODE_BLOCK_CLASS`. The review notes prompt is text the agent gets verbatim, like the plugin prompt bodies. |
 
 ```tsx
 // Before: apps/app/src/components/dialogs/ProviderCliInstallLogDialog.tsx:96
@@ -222,11 +222,10 @@ Then:
       "paths": [
         "apps/app/src/components/project/ProjectRepositories.tsx",
         "apps/app/src/components/git-diff/DiffReview.tsx",
-        "apps/app/src/components/settings/UsagePrivacyControls.tsx",
-        "apps/app/src/components/thread/terminal/TerminalHandoff.tsx"
+        "apps/app/src/components/settings/UsagePrivacyControls.tsx"
       ],
       "fileTypes": ["tsx"],
-      "note": "Bare `<pre>`s in app screens: a file preview and a review excerpt (variant B, `SourceCodeHost`), analytics JSON, terminal output and a review prompt (variant C). The framed log and command boxes are listed by hand."
+      "note": "Bare `<pre>`s in app screens: a file preview and a review excerpt (variant B, `SourceCodeHost`), analytics JSON and a review prompt (variant C). The framed log and command boxes are listed by hand."
     }
   ],
   "sites": [
@@ -241,7 +240,7 @@ Then:
 
 _Generated by `node scripts/design-system-inventory.mjs` from the block above. Do not edit by hand; rerun it after a change._
 
-**38 matching lines in 27 files** (plugins 8 · standalone plugins 24 · app 6), plus 3 listed by hand.
+**37 matching lines in 26 files** (plugins 8 · standalone plugins 24 · app 5), plus 3 listed by hand.
 
 ### `plugin-pre` — 31 lines in 22 files
 
@@ -257,13 +256,13 @@ A plugin's own code, patch, log or JSON block. Variants A to D. The `unless` ski
 | [plugins/automations/workflow-setup.tsx](../../../plugins/automations/workflow-setup.tsx) | 968 |
 | [standalone-plugins/canvas/components/editor-value.tsx](../../../standalone-plugins/canvas/components/editor-value.tsx) | 22, 25, 29 |
 | [standalone-plugins/canvas/components/item-share.tsx](../../../standalone-plugins/canvas/components/item-share.tsx) | 626 |
-| [standalone-plugins/canvas/components/node.tsx](../../../standalone-plugins/canvas/components/node.tsx) | 838 |
+| [standalone-plugins/canvas/components/node.tsx](../../../standalone-plugins/canvas/components/node.tsx) | 875 |
 | [standalone-plugins/canvas/components/sources.tsx](../../../standalone-plugins/canvas/components/sources.tsx) | 454 |
 | [standalone-plugins/glance/components/card.tsx](../../../standalone-plugins/glance/components/card.tsx) | 169, 181, 190 |
 | [standalone-plugins/report-bug/app.tsx](../../../standalone-plugins/report-bug/app.tsx) | 1016 |
 | [standalone-plugins/skill-discovery/curated-browser.tsx](../../../standalone-plugins/skill-discovery/curated-browser.tsx) | 347 |
 | [standalone-plugins/skill-discovery/library-draft.tsx](../../../standalone-plugins/skill-discovery/library-draft.tsx) | 201 |
-| [standalone-plugins/skill-discovery/library-page.tsx](../../../standalone-plugins/skill-discovery/library-page.tsx) | 368, 2115 |
+| [standalone-plugins/skill-discovery/library-page.tsx](../../../standalone-plugins/skill-discovery/library-page.tsx) | 368, 2117 |
 | [standalone-plugins/skill-discovery/pack-explorer.tsx](../../../standalone-plugins/skill-discovery/pack-explorer.tsx) | 211, 256 |
 | [standalone-plugins/skill-discovery/skill-inspector.tsx](../../../standalone-plugins/skill-discovery/skill-inspector.tsx) | 388 |
 | [standalone-plugins/state-machines/src/ui/inspector/StateInspector.tsx](../../../standalone-plugins/state-machines/src/ui/inspector/StateInspector.tsx) | 481 |
@@ -280,16 +279,15 @@ A command shown as a selectable block `<code>` instead of a `<pre>` (Account Poo
 | --- | --- |
 | [plugins/account-pool/NativeClaudeProfiles.tsx](../../../plugins/account-pool/NativeClaudeProfiles.tsx) | 841 |
 
-### `app-pre` — 6 lines in 4 files
+### `app-pre` — 5 lines in 3 files
 
-Bare `<pre>`s in app screens: a file preview and a review excerpt (variant B, `SourceCodeHost`), analytics JSON, terminal output and a review prompt (variant C). The framed log and command boxes are listed by hand.
+Bare `<pre>`s in app screens: a file preview and a review excerpt (variant B, `SourceCodeHost`), analytics JSON and a review prompt (variant C). The framed log and command boxes are listed by hand.
 
 | File | Lines |
 | --- | --- |
 | [apps/app/src/components/git-diff/DiffReview.tsx](../../../apps/app/src/components/git-diff/DiffReview.tsx) | 194, 666, 692 |
 | [apps/app/src/components/project/ProjectRepositories.tsx](../../../apps/app/src/components/project/ProjectRepositories.tsx) | 677 |
 | [apps/app/src/components/settings/UsagePrivacyControls.tsx](../../../apps/app/src/components/settings/UsagePrivacyControls.tsx) | 245 |
-| [apps/app/src/components/thread/terminal/TerminalHandoff.tsx](../../../apps/app/src/components/thread/terminal/TerminalHandoff.tsx) | 213 |
 
 ### Listed by hand
 

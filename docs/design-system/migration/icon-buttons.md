@@ -349,7 +349,7 @@ Do not keep the hand-made box. Add the size or variant to `packages/shared-ui/sr
 | `apps/app/src/components/native-shell/NativeShellChatsPage.tsx:40` New chat | A 44 px round button in the iPhone shell's glass navigation bar, on `NATIVE_SHELL_NAV_BUTTON_CLASS`, shared with the Settings `RouteAnchor` in `NativeShellPage.tsx:60`. The shell uses native iOS metrics on purpose (`NativeShellPage.tsx:7`), and Button's icon sizes stop at 28 and 36 px, as with the window chrome above. |
 | `apps/app/src/components/thread/toc/ThreadTableOfContents.tsx:1339` rail markers | A marker in the collapsed table-of-contents rail (`nav` "Chat position"): a 32 px hit area whose content is a drawn 10 × 14 px bar, solid at `aria-current="location"`, pulsing while a jump is pending. It holds no icon, and a ghost hover fill would paint over the rail. |
 | `standalone-plugins/canvas/components/node.tsx:376` `.cnv-resize-handle` | A resize grip, not a pressable action: pointer capture drives the module width, ArrowLeft and ArrowRight resize by 40 px (`aria-keyshortcuts`), and it sits on the module's corner with a CSS grip. Button would add press feedback and a hover fill to a drag handle. |
-| `apps/app/src/components/ui/image-lightbox.tsx` previous, next, close | 44 px round controls on a photo, `bg-black/45 text-white`. Button has no on-media variant ([scrims](scrims.md)). |
+| [`packages/shared-ui/src/components/ui/image-lightbox.tsx`](../../../packages/shared-ui/src/components/ui/image-lightbox.tsx) previous, next, close | 44 px round controls on a photo, `bg-black/45 text-white`. Button has no on-media variant ([scrims](scrims.md)). |
 | `apps/app/src/components/ui/copy-button.tsx`, `ThreadDetailHeader.tsx` copy, `glance/components/dev-servers.tsx` copy, the State Machines `IconButton icon="Copy"` in `run/ActiveWork.tsx:336` | [copy-buttons](copy-buttons.md). Excluded. `ChannelTimeline.tsx`'s copy-link button (Variant B) has the same class as its neighbours, so the padded rule counts it here too; move it with copy-buttons. |
 | `PaneTabStrip.tsx` close, `tab-pill.tsx` | [closeable-tabs](closeable-tabs.md). Excluded. |
 | `GitDiffToolbar.tsx` clear | [search-fields](search-fields.md). Excluded. |
@@ -506,7 +506,7 @@ move.
     { "file": "plugins/tasks/shell/topbar.tsx", "symbol": "TaskPager (2), RefreshTasksButton, TasksTopbar back", "note": "`size-6 max-md:pointer-coarse:size-9` → `icon-sm`; `size-7 … active:bg-state-active … max-md:pointer-coarse:size-9` → `icon`." },
     { "file": "plugins/tasks/views/manage/manage-panel.tsx", "symbol": "LabelsSection (2), FolderRow (2)", "note": "`size-6` → `icon-sm`." },
     { "file": "plugins/monaco-editor/components/FileToolbar.tsx", "symbol": "ToolbarButton", "lines": [220], "note": "Local 24 px icon button with `title` and an unavailable state → ghost `icon-sm` Button; show the reason as text or a Tooltip." },
-    { "file": "standalone-plugins/canvas/components/panel.tsx", "symbol": "board toolbar: New conversation, Undo, Redo, Jump to latest, Exit full screen, Full screen", "lines": [789, 800, 814, 848, 859, 870], "note": "`.cnv-tool` → `Button variant=\"ghost\" size=\"icon\"`, as in the `.cnv-tool` row above. The workbench toggles between Redo and Jump to latest (line 835) are not here: [Segmented controls](segmented-controls.md) moves that group." },
+    { "file": "standalone-plugins/canvas/components/panel.tsx", "symbol": "board toolbar: New conversation, Undo, Redo, Jump to latest, Exit full screen, Full screen", "lines": [837, 848, 862, 896, 907, 918], "note": "`.cnv-tool` → `Button variant=\"ghost\" size=\"icon\"`, as in the `.cnv-tool` row above. The workbench toggles between Redo and Jump to latest (line 886) are not here: [Segmented controls](segmented-controls.md) moves that group." },
     { "file": "standalone-plugins/canvas/components/item-share.tsx", "symbol": "ItemSharePopoverBody remove", "note": "`size-7` on `icon`: delete." },
     { "file": "standalone-plugins/sentry/src/ui/route-editor.tsx", "symbol": "RouteEditor close", "lines": [112], "note": "A raw `×` text glyph styled by `:where(.sentry-panel) button` (34 px, bordered) → `variant=\"ghost\" size=\"icon-sm\"` with `<Icon name=\"X\" aria-hidden />`; keep `aria-label=\"Close repository mapping\"`. Move it with the other Sentry buttons ([buttons](buttons.md))." },
     { "file": "standalone-plugins/self-improvement/app.tsx", "symbol": "SidebarAction, Review, Overlay (3)", "note": "`size-7` on `icon`: delete. `SidebarAction` (`size-8 pointer-coarse:size-10`) has no step: `icon`, or ask." },
@@ -521,7 +521,8 @@ move.
     { "file": "standalone-plugins/chat-topics/components/task-overview.tsx", "symbol": "Task Manager overview close", "lines": [219], "note": "A raw X button with no class, sized 28 px by `.ct-task-overview-title button` (`task-manager.css:79`) → `variant=\"ghost\" size=\"icon\"` with `<Icon name=\"X\" aria-hidden />`; keep `aria-label=\"Close task overview\"`. Delete the CSS rule with it." },
     { "file": "apps/app/src/components/native-shell/NativeShellChatsPage.tsx", "symbol": "New chat nav-bar button", "lines": [40], "leave": true, "note": "Left alone: a 44 px round button in the iPhone shell's glass navigation bar on `NATIVE_SHELL_NAV_BUTTON_CLASS`, shared with the Settings `RouteAnchor` (`NativeShellPage.tsx:60`). The shell keeps native iOS metrics on purpose (`NativeShellPage.tsx:7`) and Button has no 44 px size, as with the window chrome buttons." },
     { "file": "apps/app/src/components/thread/toc/ThreadTableOfContents.tsx", "symbol": "collapsed rail marker", "lines": [1339], "leave": true, "note": "Left alone: a position marker in the collapsed table-of-contents rail. Its content is a drawn bar that turns solid at `aria-current=\"location\"` and pulses while a jump is pending; it holds no icon, and a ghost hover fill would paint over the rail." },
-    { "file": "standalone-plugins/canvas/components/node.tsx", "symbol": "cnv-resize-handle", "lines": [376], "leave": true, "note": "Left alone: a resize grip on the module's corner. Pointer capture drives the width and ArrowLeft and ArrowRight resize by 40 px; Button would add press feedback and a hover fill to a drag handle." }
+    { "file": "standalone-plugins/chat-topics/components/answer-card.tsx", "symbol": "AnswerHead skip button", "lines": [39], "note": "`.ctf-answer-skip` icon-only Skip X button (`X` icon) → `Button variant=\"ghost\" size=\"icon-sm\"`." },
+    { "file": "standalone-plugins/canvas/components/node.tsx", "symbol": "cnv-resize-handle", "lines": [411], "leave": true, "note": "Left alone: a resize grip on the module's corner. Pointer capture drives the width and ArrowLeft and ArrowRight resize by 40 px; Button would add press feedback and a hover fill to a drag handle." }
   ]
 }
 ```
@@ -530,15 +531,16 @@ move.
 
 _Generated by `node scripts/design-system-inventory.mjs` from the block above. Do not edit by hand; rerun it after a change._
 
-**252 matching lines in 86 files** (app 40 · plugins 55 · standalone plugins 157), plus 44 listed by hand.
+**288 matching lines in 87 files** (app 41 · plugins 56 · standalone plugins 191), plus 45 listed by hand.
 
-### `raw-square` — 46 lines in 32 files
+### `raw-square` — 47 lines in 33 files
 
 A raw button (or a class constant for one) with a square size, centring and a hover colour. Replace with `Button variant="ghost" size="icon-xs" | "icon-sm" | "icon"`.
 
 | File | Lines |
 | --- | --- |
 | [apps/app/src/components/git-diff/GitDiffCardHeader.tsx](../../../apps/app/src/components/git-diff/GitDiffCardHeader.tsx) | 89 |
+| [apps/app/src/components/onboarding/OnboardingSpotlightStep.tsx](../../../apps/app/src/components/onboarding/OnboardingSpotlightStep.tsx) | 262 |
 | [apps/app/src/components/pickers/ModelPickerMatrix.tsx](../../../apps/app/src/components/pickers/ModelPickerMatrix.tsx) | 171, 1040 |
 | [apps/app/src/components/pickers/ModelReasoningPicker.tsx](../../../apps/app/src/components/pickers/ModelReasoningPicker.tsx) | 2025 |
 | [apps/app/src/components/pickers/ModelSpeedControl.tsx](../../../apps/app/src/components/pickers/ModelSpeedControl.tsx) | 22 |
@@ -551,11 +553,11 @@ A raw button (or a class constant for one) with a square size, centring and a ho
 | [apps/app/src/components/thread/timeline/MessageActionBar.tsx](../../../apps/app/src/components/thread/timeline/MessageActionBar.tsx) | 127 |
 | [apps/app/src/components/thread/timeline/TurnGitPill.tsx](../../../apps/app/src/components/thread/timeline/TurnGitPill.tsx) | 65 |
 | [apps/app/src/components/thread/toc/ThreadTableOfContents.tsx](../../../apps/app/src/components/thread/toc/ThreadTableOfContents.tsx) | 1385 |
-| [apps/app/src/components/ui/markdown-preview.tsx](../../../apps/app/src/components/ui/markdown-preview.tsx) | 943 |
+| [apps/app/src/components/ui/markdown-preview.tsx](../../../apps/app/src/components/ui/markdown-preview.tsx) | 965 |
 | [apps/app/src/components/ui/open-in-editor-button.tsx](../../../apps/app/src/components/ui/open-in-editor-button.tsx) | 28 |
-| [plugins/account-usage/components/usage-footer.tsx](../../../plugins/account-usage/components/usage-footer.tsx) | 1354 |
+| [plugins/account-usage/components/usage-footer.tsx](../../../plugins/account-usage/components/usage-footer.tsx) | 1378 |
 | [plugins/browser-automation/app.tsx](../../../plugins/browser-automation/app.tsx) | 52 |
-| [plugins/docs/app.tsx](../../../plugins/docs/app.tsx) | 1045 |
+| [plugins/docs/app.tsx](../../../plugins/docs/app.tsx) | 1076 |
 | [plugins/inline-vis/app.tsx](../../../plugins/inline-vis/app.tsx) | 137, 344 |
 | [plugins/plugin-api-docs/src/product-map.tsx](../../../plugins/plugin-api-docs/src/product-map.tsx) | 746 |
 | [plugins/plugin-api-docs/src/surface-card.tsx](../../../plugins/plugin-api-docs/src/surface-card.tsx) | 184, 197 |
@@ -571,7 +573,7 @@ A raw button (or a class constant for one) with a square size, centring and a ho
 | [standalone-plugins/workspace-github/components/inspector.tsx](../../../standalone-plugins/workspace-github/components/inspector.tsx) | 584 |
 | [standalone-plugins/workspace-github/components/workbench.tsx](../../../standalone-plugins/workspace-github/components/workbench.tsx) | 229, 487 |
 
-### `raw-padded` — 17 lines in 6 files
+### `raw-padded` — 18 lines in 7 files
 
 A raw button sized by padding around its icon (`rounded-md p-1`, `p-0.5`). Replace with `Button size="icon-sm"` (22 px and up) or `"icon-xs"`.
 
@@ -581,6 +583,7 @@ A raw button sized by padding around its icon (`rounded-md p-1`, `p-0.5`). Repla
 | [apps/app/src/components/secondary-panel/ThreadMetadataContent.tsx](../../../apps/app/src/components/secondary-panel/ThreadMetadataContent.tsx) | 186, 312 |
 | [apps/app/src/components/sharing/SharePopover.tsx](../../../apps/app/src/components/sharing/SharePopover.tsx) | 514 |
 | [apps/app/src/components/sharing/ThreadCommentsPanel.tsx](../../../apps/app/src/components/sharing/ThreadCommentsPanel.tsx) | 252 |
+| [plugins/account-usage/components/usage-footer.tsx](../../../plugins/account-usage/components/usage-footer.tsx) | 1064 |
 | [plugins/team-chat/app/ChannelTimeline.tsx](../../../plugins/team-chat/app/ChannelTimeline.tsx) | 813, 851, 870, 893, 909, 927, 941 |
 | [plugins/team-chat/app/ChatSidebar.tsx](../../../plugins/team-chat/app/ChatSidebar.tsx) | 1033, 1127, 1145, 1245, 1609 |
 
@@ -598,7 +601,7 @@ A raw icon-only button or link whose box `raw-square` cannot see on one line: it
 | [apps/app/src/components/promptbox/ComposerSuggestion.tsx](../../../apps/app/src/components/promptbox/ComposerSuggestion.tsx) | 280 |
 | [apps/app/src/components/secondary-panel/info/info-list.tsx](../../../apps/app/src/components/secondary-panel/info/info-list.tsx) | 402, 444 |
 | [apps/app/src/components/secondary-panel/info/ThreadStorageSection.tsx](../../../apps/app/src/components/secondary-panel/info/ThreadStorageSection.tsx) | 273, 283 |
-| [apps/app/src/components/settings/UpdatesSettingsSection.tsx](../../../apps/app/src/components/settings/UpdatesSettingsSection.tsx) | 326 |
+| [apps/app/src/components/settings/UpdatesSettingsSection.tsx](../../../apps/app/src/components/settings/UpdatesSettingsSection.tsx) | 328 |
 | [apps/app/src/components/thread/pending-interactions/PendingInteractionShell.tsx](../../../apps/app/src/components/thread/pending-interactions/PendingInteractionShell.tsx) | 166, 412 |
 | [apps/app/src/components/thread/timeline/MessageActionBar.tsx](../../../apps/app/src/components/thread/timeline/MessageActionBar.tsx) | 185, 571 |
 | [apps/app/src/components/thread/timeline/TurnGitPill.tsx](../../../apps/app/src/components/thread/timeline/TurnGitPill.tsx) | 195 |
@@ -617,9 +620,9 @@ A square button whose glyph is a character (Team Chat's Bold, Italic and Striket
 | --- | --- |
 | [plugins/team-chat/app/ChannelTimeline.tsx](../../../plugins/team-chat/app/ChannelTimeline.tsx) | 830 |
 | [plugins/team-chat/app/MessageComposer.tsx](../../../plugins/team-chat/app/MessageComposer.tsx) | 981, 990, 999 |
-| [standalone-plugins/workspace-github/components/workbench.tsx](../../../standalone-plugins/workspace-github/components/workbench.tsx) | 1257 |
+| [standalone-plugins/workspace-github/components/workbench.tsx](../../../standalone-plugins/workspace-github/components/workbench.tsx) | 1274 |
 
-### `plugin-icon-class` — 63 lines in 27 files
+### `plugin-icon-class` — 67 lines in 27 files
 
 A raw button drawn as an icon button by plugin CSS. Replace with `Button variant="ghost"` at the matching icon size. The board toolbar in `canvas/components/panel.tsx` is listed by hand, because its workbench toggles belong to [Segmented controls](segmented-controls.md).
 
@@ -630,20 +633,24 @@ A raw button drawn as an icon button by plugin CSS. Replace with `Button variant
 | [standalone-plugins/canvas/components/project-adopt.tsx](../../../standalone-plugins/canvas/components/project-adopt.tsx) | 56 |
 | [standalone-plugins/canvas/components/project-chat.tsx](../../../standalone-plugins/canvas/components/project-chat.tsx) | 650, 659, 818, 896 |
 | [standalone-plugins/canvas/components/project-header.tsx](../../../standalone-plugins/canvas/components/project-header.tsx) | 204, 245, 259, 276 |
-| [standalone-plugins/canvas/components/project.tsx](../../../standalone-plugins/canvas/components/project.tsx) | 2439, 2470, 2486, 2517, 2768, 2987, 3058, 3476 |
+| [standalone-plugins/canvas/components/project.tsx](../../../standalone-plugins/canvas/components/project.tsx) | 2449, 2480, 2496, 2527, 2778, 3001, 3072, 3492 |
 | [standalone-plugins/canvas/components/share.tsx](../../../standalone-plugins/canvas/components/share.tsx) | 59 |
-| [standalone-plugins/canvas/components/world.tsx](../../../standalone-plugins/canvas/components/world.tsx) | 1666, 1685 |
+| [standalone-plugins/canvas/components/world.tsx](../../../standalone-plugins/canvas/components/world.tsx) | 1679, 1698 |
 | [standalone-plugins/chat-groups/app.tsx](../../../standalone-plugins/chat-groups/app.tsx) | 414, 492, 535 |
 | [standalone-plugins/chat-topics/app.tsx](../../../standalone-plugins/chat-topics/app.tsx) | 558, 1398 |
-| [standalone-plugins/chat-topics/components/answer-card.tsx](../../../standalone-plugins/chat-topics/components/answer-card.tsx) | 101 |
+| [standalone-plugins/chat-topics/components/answer-card.tsx](../../../standalone-plugins/chat-topics/components/answer-card.tsx) | 151 |
+| [standalone-plugins/chat-topics/components/answer-card.tsx](../../../standalone-plugins/chat-topics/components/answer-card.tsx) | 151 |
+| [standalone-plugins/chat-topics/components/answer-card.tsx](../../../standalone-plugins/chat-topics/components/answer-card.tsx) | 151 |
 | [standalone-plugins/chat-topics/components/chat-actions.tsx](../../../standalone-plugins/chat-topics/components/chat-actions.tsx) | 69 |
-| [standalone-plugins/chat-topics/components/feed.tsx](../../../standalone-plugins/chat-topics/components/feed.tsx) | 541 |
+| [standalone-plugins/chat-topics/components/feed.tsx](../../../standalone-plugins/chat-topics/components/feed.tsx) | 548 |
+| [standalone-plugins/chat-topics/components/feed.tsx](../../../standalone-plugins/chat-topics/components/feed.tsx) | 548 |
+| [standalone-plugins/chat-topics/components/feed.tsx](../../../standalone-plugins/chat-topics/components/feed.tsx) | 548 |
 | [standalone-plugins/chat-topics/components/inbox-settings.tsx](../../../standalone-plugins/chat-topics/components/inbox-settings.tsx) | 28, 37 |
-| [standalone-plugins/chat-topics/components/project-items.tsx](../../../standalone-plugins/chat-topics/components/project-items.tsx) | 258 |
+| [standalone-plugins/chat-topics/components/project-items.tsx](../../../standalone-plugins/chat-topics/components/project-items.tsx) | 279 |
 | [standalone-plugins/chat-topics/components/tag-settings.tsx](../../../standalone-plugins/chat-topics/components/tag-settings.tsx) | 185, 194, 203 |
 | [standalone-plugins/chat-topics/components/task-manager.tsx](../../../standalone-plugins/chat-topics/components/task-manager.tsx) | 197 |
 | [standalone-plugins/project-actions/bar-view.tsx](../../../standalone-plugins/project-actions/bar-view.tsx) | 100, 352, 500 |
-| [standalone-plugins/skill-discovery/library-page.tsx](../../../standalone-plugins/skill-discovery/library-page.tsx) | 1550, 1651, 1717, 1792, 1973, 2315 |
+| [standalone-plugins/skill-discovery/library-page.tsx](../../../standalone-plugins/skill-discovery/library-page.tsx) | 1552, 1653, 1719, 1794, 1975, 2317 |
 | [standalone-plugins/skill-discovery/pack-explorer.tsx](../../../standalone-plugins/skill-discovery/pack-explorer.tsx) | 941 |
 | [standalone-plugins/state-machines/src/ui/graph/Canvas.tsx](../../../standalone-plugins/state-machines/src/ui/graph/Canvas.tsx) | 1637, 1646, 1658, 1667, 1679, 1708, 1719, 1916 |
 | [standalone-plugins/state-machines/src/ui/inspector/fields.tsx](../../../standalone-plugins/state-machines/src/ui/inspector/fields.tsx) | 376 |
@@ -653,7 +660,7 @@ A raw button drawn as an icon button by plugin CSS. Replace with `Button variant
 | [standalone-plugins/state-machines/src/ui/shell.tsx](../../../standalone-plugins/state-machines/src/ui/shell.tsx) | 187 |
 | [standalone-plugins/workdesk/views.tsx](../../../standalone-plugins/workdesk/views.tsx) | 914, 1120 |
 
-### `plugin-icon-css` — 91 lines in 15 files
+### `plugin-icon-css` — 121 lines in 15 files
 
 The plugin CSS behind those classes. Delete with the last user. `:focus-visible` lines are focus-rings; `.cg-row-menu`, `.ct-project-new`, `.cnv-project-row-menu` and `.ct-kids` keep their reveal or row rules, so their box rules are listed under sites or in the plugin CSS table. The `svg` rules of `.stm-icon-toggle` and `.stm-floating-close` (`chrome.css:287`, `inspector.css:69`) are counted once, by [Icons](icons.md)' `css-svg-rule`; delete them with the button all the same. `.ct-task-toggle[aria-checked="true"]` stays: it draws the switch's on fill, which ghost does not.
 
@@ -664,7 +671,9 @@ The plugin CSS behind those classes. Delete with the last user. `:focus-visible`
 | [standalone-plugins/canvas/app.css](../../../standalone-plugins/canvas/app.css) | 86, 105, 111, 115, 123, 124, 135, 739, 756, 761 |
 | [standalone-plugins/canvas/project.css](../../../standalone-plugins/canvas/project.css) | 149, 158, 161, 215, 230, 354, 357, 358, 1065, 1084, 1301, 1428 |
 | [standalone-plugins/chat-groups/app.css](../../../standalone-plugins/chat-groups/app.css) | 241, 252, 301, 305, 311 |
-| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 288, 291, 294, 300, 322, 1012, 1024, 1079, 1101, 2214, 2215, 2529, 2547, 2593, 2596 |
+| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 288, 291, 294, 300, 322, 1012, 1024, 1079, 1101, 2214, 2215, 2554, 2572, 2619, 2622 |
+| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 288, 291, 294, 300, 322, 1012, 1024, 1079, 1101, 2214, 2215, 2554, 2572, 2619, 2622 |
+| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 288, 291, 294, 300, 322, 1012, 1024, 1079, 1101, 2214, 2215, 2554, 2572, 2619, 2622 |
 | [standalone-plugins/chat-topics/task-manager.css](../../../standalone-plugins/chat-topics/task-manager.css) | 1, 15, 277 |
 | [standalone-plugins/project-actions/app.css](../../../standalone-plugins/project-actions/app.css) | 38, 139, 142, 213, 227, 393, 420 |
 | [standalone-plugins/skill-discovery/app.css](../../../standalone-plugins/skill-discovery/app.css) | 129, 149, 166, 170, 321, 327, 337, 341, 1166, 1171, 1176, 1212 |
@@ -720,7 +729,7 @@ A raw button sized by a shared header constant (`COARSE_POINTER_HEADER_ICON_BUTT
 | [plugins/tasks/shell/topbar.tsx](../../../plugins/tasks/shell/topbar.tsx) | `TaskPager (2), RefreshTasksButton, TasksTopbar back` | `size-6 max-md:pointer-coarse:size-9` → `icon-sm`; `size-7 … active:bg-state-active … max-md:pointer-coarse:size-9` → `icon`. |
 | [plugins/tasks/views/manage/manage-panel.tsx](../../../plugins/tasks/views/manage/manage-panel.tsx) | `LabelsSection (2), FolderRow (2)` | `size-6` → `icon-sm`. |
 | [plugins/monaco-editor/components/FileToolbar.tsx](../../../plugins/monaco-editor/components/FileToolbar.tsx) | `ToolbarButton`, lines 220 | Local 24 px icon button with `title` and an unavailable state → ghost `icon-sm` Button; show the reason as text or a Tooltip. |
-| [standalone-plugins/canvas/components/panel.tsx](../../../standalone-plugins/canvas/components/panel.tsx) | `board toolbar: New conversation, Undo, Redo, Jump to latest, Exit full screen, Full screen`, lines 789, 800, 814, 848, 859, 870 | `.cnv-tool` → `Button variant="ghost" size="icon"`, as in the `.cnv-tool` row above. The workbench toggles between Redo and Jump to latest (line 835) are not here: [Segmented controls](segmented-controls.md) moves that group. |
+| [standalone-plugins/canvas/components/panel.tsx](../../../standalone-plugins/canvas/components/panel.tsx) | `board toolbar: New conversation, Undo, Redo, Jump to latest, Exit full screen, Full screen`, lines 837, 848, 862, 896, 907, 918 | `.cnv-tool` → `Button variant="ghost" size="icon"`, as in the `.cnv-tool` row above. The workbench toggles between Redo and Jump to latest (line 886) are not here: [Segmented controls](segmented-controls.md) moves that group. |
 | [standalone-plugins/canvas/components/item-share.tsx](../../../standalone-plugins/canvas/components/item-share.tsx) | `ItemSharePopoverBody remove` | `size-7` on `icon`: delete. |
 | [standalone-plugins/sentry/src/ui/route-editor.tsx](../../../standalone-plugins/sentry/src/ui/route-editor.tsx) | `RouteEditor close`, lines 112 | A raw `×` text glyph styled by `:where(.sentry-panel) button` (34 px, bordered) → `variant="ghost" size="icon-sm"` with `<Icon name="X" aria-hidden />`; keep `aria-label="Close repository mapping"`. Move it with the other Sentry buttons ([buttons](buttons.md)). |
 | [standalone-plugins/self-improvement/app.tsx](../../../standalone-plugins/self-improvement/app.tsx) | `SidebarAction, Review, Overlay (3)` | `size-7` on `icon`: delete. `SidebarAction` (`size-8 pointer-coarse:size-10`) has no step: `icon`, or ask. |
@@ -733,6 +742,7 @@ A raw button sized by a shared header constant (`COARSE_POINTER_HEADER_ICON_BUTT
 | [standalone-plugins/chat-groups/app.css](../../../standalone-plugins/chat-groups/app.css) | `.cg-row-menu (315), .cg-row-menu:hover (333)` | Box rules for the row menu trigger; delete when it is an `icon` Button. Keep the reveal rules (328–330, 367). |
 | [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | `.ct-project-new (450), .cg-row-menu in the box list (1011), the hover list (2212, 2213)` | Delete these entries with the buttons. Keep the reveal, rail and coarse-pointer rules (184, 190, 252, 288–322, 462, 1107–1108) that use the classes as hooks. |
 | [standalone-plugins/chat-topics/components/task-overview.tsx](../../../standalone-plugins/chat-topics/components/task-overview.tsx) | `Task Manager overview close`, lines 219 | A raw X button with no class, sized 28 px by `.ct-task-overview-title button` (`task-manager.css:79`) → `variant="ghost" size="icon"` with `<Icon name="X" aria-hidden />`; keep `aria-label="Close task overview"`. Delete the CSS rule with it. |
+| [standalone-plugins/chat-topics/components/answer-card.tsx](../../../standalone-plugins/chat-topics/components/answer-card.tsx) | `AnswerHead skip button`, lines 39 | `.ctf-answer-skip` icon-only Skip X button (`X` icon) → `Button variant="ghost" size="icon-sm"`. |
 
 ## Left alone on purpose
 
@@ -762,7 +772,7 @@ Left alone: a cell in Team Chat's emoji picker grid (an emoji or a custom-emoji 
 | --- | --- | --- |
 | [apps/app/src/components/native-shell/NativeShellChatsPage.tsx](../../../apps/app/src/components/native-shell/NativeShellChatsPage.tsx) | `New chat nav-bar button`, lines 40 | Left alone: a 44 px round button in the iPhone shell's glass navigation bar on `NATIVE_SHELL_NAV_BUTTON_CLASS`, shared with the Settings `RouteAnchor` (`NativeShellPage.tsx:60`). The shell keeps native iOS metrics on purpose (`NativeShellPage.tsx:7`) and Button has no 44 px size, as with the window chrome buttons. |
 | [apps/app/src/components/thread/toc/ThreadTableOfContents.tsx](../../../apps/app/src/components/thread/toc/ThreadTableOfContents.tsx) | `collapsed rail marker`, lines 1339 | Left alone: a position marker in the collapsed table-of-contents rail. Its content is a drawn bar that turns solid at `aria-current="location"` and pulses while a jump is pending; it holds no icon, and a ghost hover fill would paint over the rail. |
-| [standalone-plugins/canvas/components/node.tsx](../../../standalone-plugins/canvas/components/node.tsx) | `cnv-resize-handle`, lines 376 | Left alone: a resize grip on the module's corner. Pointer capture drives the width and ArrowLeft and ArrowRight resize by 40 px; Button would add press feedback and a hover fill to a drag handle. |
+| [standalone-plugins/canvas/components/node.tsx](../../../standalone-plugins/canvas/components/node.tsx) | `cnv-resize-handle`, lines 411 | Left alone: a resize grip on the module's corner. Pointer capture drives the width and ArrowLeft and ArrowRight resize by 40 px; Button would add press feedback and a hover fill to a drag handle. |
 
 <!-- inventory:end -->
 

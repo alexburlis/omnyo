@@ -226,12 +226,12 @@ A 44 px height or size added for touch or for a narrow window, on a control or o
 | [apps/app/src/components/thread/timeline/TimelineSelectionMenu.tsx](../../../apps/app/src/components/thread/timeline/TimelineSelectionMenu.tsx) | 22 |
 | [apps/app/src/views/PluginPanelView.tsx](../../../apps/app/src/views/PluginPanelView.tsx) | 42 |
 | [apps/app/src/views/ToolsView.tsx](../../../apps/app/src/views/ToolsView.tsx) | 196 |
-| [plugins/automations/bot-chat.tsx](../../../plugins/automations/bot-chat.tsx) | 89 |
+| [plugins/automations/bot-chat.tsx](../../../plugins/automations/bot-chat.tsx) | 94 |
 | [plugins/automations/bot-editor.tsx](../../../plugins/automations/bot-editor.tsx) | 57, 682 |
 | [plugins/automations/bot-home.tsx](../../../plugins/automations/bot-home.tsx) | 21 |
 | [plugins/automations/src/bot-access-review.tsx](../../../plugins/automations/src/bot-access-review.tsx) | 85 |
 | [plugins/automations/src/bot-connector-reply.tsx](../../../plugins/automations/src/bot-connector-reply.tsx) | 22, 809, 816 |
-| [plugins/automations/src/bot-event-rule.tsx](../../../plugins/automations/src/bot-event-rule.tsx) | 59 |
+| [plugins/automations/src/bot-event-rule.tsx](../../../plugins/automations/src/bot-event-rule.tsx) | 60 |
 | [plugins/automations/src/bot-handoff-panel.tsx](../../../plugins/automations/src/bot-handoff-panel.tsx) | 86 |
 | [plugins/automations/src/bot-knowledge-link.tsx](../../../plugins/automations/src/bot-knowledge-link.tsx) | 100 |
 | [plugins/automations/src/bot-maintenance-view.tsx](../../../plugins/automations/src/bot-maintenance-view.tsx) | 6 |
@@ -254,7 +254,7 @@ A 44 px height or size added for touch or for a narrow window, on a control or o
 | [plugins/memory/bot-learning-history.tsx](../../../plugins/memory/bot-learning-history.tsx) | 40 |
 | [plugins/memory/bot-memory-receipt.tsx](../../../plugins/memory/bot-memory-receipt.tsx) | 34, 53 |
 | [plugins/memory/bot-remember.tsx](../../../plugins/memory/bot-remember.tsx) | 27 |
-| [plugins/tasks/views/work/detail.tsx](../../../plugins/tasks/views/work/detail.tsx) | 110, 130, 382, 418, 456, 473 |
+| [plugins/tasks/views/work/detail.tsx](../../../plugins/tasks/views/work/detail.tsx) | 110, 130, 396, 432, 470, 487 |
 | [plugins/tasks/views/work/linear-triage.tsx](../../../plugins/tasks/views/work/linear-triage.tsx) | 25, 349 |
 | [plugins/tasks/views/work/list.tsx](../../../plugins/tasks/views/work/list.tsx) | 132 |
 | [plugins/tasks/views/work/loading.tsx](../../../plugins/tasks/views/work/loading.tsx) | 17 |
@@ -266,7 +266,7 @@ A 44 px height or size added for touch or for a narrow window, on a control or o
 | [standalone-plugins/tidy/ArchiveApproval.tsx](../../../standalone-plugins/tidy/ArchiveApproval.tsx) | 25, 39 |
 | [standalone-plugins/workspace-github/components/investigation-entry.tsx](../../../standalone-plugins/workspace-github/components/investigation-entry.tsx) | 21 |
 | [standalone-plugins/workspace-github/components/investigation.tsx](../../../standalone-plugins/workspace-github/components/investigation.tsx) | 20, 134 |
-| [standalone-plugins/workspace-github/components/launch-status.tsx](../../../standalone-plugins/workspace-github/components/launch-status.tsx) | 76 |
+| [standalone-plugins/workspace-github/components/launch-status.tsx](../../../standalone-plugins/workspace-github/components/launch-status.tsx) | 77 |
 | [standalone-plugins/workspace-github/components/private-checks.tsx](../../../standalone-plugins/workspace-github/components/private-checks.tsx) | 21, 167 |
 | [standalone-plugins/workspace-github/components/review-follow-up.tsx](../../../standalone-plugins/workspace-github/components/review-follow-up.tsx) | 7 |
 

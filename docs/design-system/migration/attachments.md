@@ -266,7 +266,7 @@ The composer's own chip and tile parts. `AttachmentChip`; delete each part when 
 
 | File | Lines |
 | --- | --- |
-| [apps/app/src/components/promptbox/AttachmentPreview.tsx](../../../apps/app/src/components/promptbox/AttachmentPreview.tsx) | 46, 58, 83, 106, 130, 209, 236 |
+| [apps/app/src/components/promptbox/AttachmentPreview.tsx](../../../apps/app/src/components/promptbox/AttachmentPreview.tsx) | 46, 58, 83, 106, 131, 210, 237 |
 
 ### `composer-image-tile` — 2 lines in 1 files
 
@@ -274,7 +274,7 @@ The composer's 96 × 64 px image tiles. A tile layout of `AttachmentChip`, once 
 
 | File | Lines |
 | --- | --- |
-| [apps/app/src/components/promptbox/AttachmentPreview.tsx](../../../apps/app/src/components/promptbox/AttachmentPreview.tsx) | 156, 449 |
+| [apps/app/src/components/promptbox/AttachmentPreview.tsx](../../../apps/app/src/components/promptbox/AttachmentPreview.tsx) | 157, 459 |
 
 ### `composer-remove-scrim` — 2 lines in 1 files
 
@@ -282,7 +282,7 @@ The scrim fill of the remove buttons over composer images (the buttons are compo
 
 | File | Lines |
 | --- | --- |
-| [apps/app/src/components/promptbox/AttachmentPreview.tsx](../../../apps/app/src/components/promptbox/AttachmentPreview.tsx) | 200, 475 |
+| [apps/app/src/components/promptbox/AttachmentPreview.tsx](../../../apps/app/src/components/promptbox/AttachmentPreview.tsx) | 201, 487 |
 
 ### `composer-spinner` — 3 lines in 1 files
 
@@ -290,7 +290,7 @@ Spinners in chips, tiles and the collapsed count. The chip's upload bar replaces
 
 | File | Lines |
 | --- | --- |
-| [apps/app/src/components/promptbox/AttachmentPreview.tsx](../../../apps/app/src/components/promptbox/AttachmentPreview.tsx) | 77, 168, 387 |
+| [apps/app/src/components/promptbox/AttachmentPreview.tsx](../../../apps/app/src/components/promptbox/AttachmentPreview.tsx) | 77, 169, 396 |
 
 ### `report-bug-tile` — 6 lines in 1 files
 
@@ -306,7 +306,7 @@ Raw buttons of the composer chip: the name that opens the file, Retry, Cancel or
 
 | File | Lines |
 | --- | --- |
-| [apps/app/src/components/promptbox/AttachmentPreview.tsx](../../../apps/app/src/components/promptbox/AttachmentPreview.tsx) | 225, 270, 280, 573 |
+| [apps/app/src/components/promptbox/AttachmentPreview.tsx](../../../apps/app/src/components/promptbox/AttachmentPreview.tsx) | 226, 271, 281, 585 |
 
 ### `composer-tile-buttons` — 4 elements in 1 files
 
@@ -314,7 +314,7 @@ Raw buttons of the composer image tiles: the ready image that opens the lightbox
 
 | File | Lines |
 | --- | --- |
-| [apps/app/src/components/promptbox/AttachmentPreview.tsx](../../../apps/app/src/components/promptbox/AttachmentPreview.tsx) | 181, 193, 413, 464 |
+| [apps/app/src/components/promptbox/AttachmentPreview.tsx](../../../apps/app/src/components/promptbox/AttachmentPreview.tsx) | 182, 194, 422, 476 |
 
 ### `report-bug-tile-buttons` — 4 elements in 1 files
 
@@ -330,9 +330,9 @@ Hidden file inputs beside chat and comment boxes. Match the Attachments pattern:
 
 | File | Lines |
 | --- | --- |
-| [apps/app/src/components/promptbox/PromptBoxInternal.tsx](../../../apps/app/src/components/promptbox/PromptBoxInternal.tsx) | 4464 |
+| [apps/app/src/components/promptbox/PromptBoxInternal.tsx](../../../apps/app/src/components/promptbox/PromptBoxInternal.tsx) | 4476 |
 | [plugins/tasks/views/activity/task-activity.tsx](../../../plugins/tasks/views/activity/task-activity.tsx) | 569 |
-| [plugins/tasks/views/detail/index.tsx](../../../plugins/tasks/views/detail/index.tsx) | 654 |
+| [plugins/tasks/views/detail/index.tsx](../../../plugins/tasks/views/detail/index.tsx) | 677 |
 | [plugins/tasks/views/manage/new-task-dialog.tsx](../../../plugins/tasks/views/manage/new-task-dialog.tsx) | 755 |
 | [plugins/team-chat/app/MessageComposer.tsx](../../../plugins/team-chat/app/MessageComposer.tsx) | 1218 |
 
@@ -353,7 +353,7 @@ Leave: files already sent or saved (sent pills and images in a message, Tasks' s
 
 | File | Lines |
 | --- | --- |
-| [apps/app/src/components/thread/timeline/ConversationAttachments.tsx](../../../apps/app/src/components/thread/timeline/ConversationAttachments.tsx) | 218, 353, 367, 378 |
+| [apps/app/src/components/thread/timeline/ConversationAttachments.tsx](../../../apps/app/src/components/thread/timeline/ConversationAttachments.tsx) | 223, 368, 382, 393 |
 | [plugins/tasks/views/activity/task-activity.tsx](../../../plugins/tasks/views/activity/task-activity.tsx) | 143, 192 |
 | [plugins/tasks/views/detail/attachments.tsx](../../../plugins/tasks/views/detail/attachments.tsx) | 266, 324 |
 | [plugins/team-chat/app/ChannelTimeline.tsx](../../../plugins/team-chat/app/ChannelTimeline.tsx) | 698 |
