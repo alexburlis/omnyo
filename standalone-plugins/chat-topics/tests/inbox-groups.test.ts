@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 import {
   groupedOrder,
   inboxGroups,
+  inboxGroupLayout,
   moveInboxGroupOrder,
   stepInboxGroupOrder,
   stepInboxMemberOrder,
@@ -33,6 +34,32 @@ describe("inbox groups", () => {
       keys(inboxGroups(INBOX_SECTION_KEYS, new Set(["failed", "shelf", "ready"] as const))),
       ["need", "run", "open"],
     );
+  });
+
+  it("uses the Open fold for a lone Waiting section and restores separate folds when other chats return", () => {
+    const counts = { need: 0, failed: 0, run: 0, finished: 1, waiting: 2, ready: 0, shelf: 0 };
+
+    const layout = (hidden: boolean, folded: string) => {
+      const groups = inboxGroups(
+        ["waiting", "finished", "ready"],
+        new Set(hidden ? ["finished"] : []),
+      );
+
+      return inboxGroupLayout(groups, counts, (key) => key === folded, false)[0];
+    };
+
+    assert.deepEqual(layout(true, "waiting"), {
+      key: "open",
+      count: 2,
+      waitingOnly: true,
+      open: true,
+      sections: [{ section: "waiting", heading: null, open: true }],
+    });
+    assert.equal(layout(true, "open").open, false);
+    assert.deepEqual(layout(false, "waiting").sections, [
+      { section: "waiting", heading: "toggle", open: false },
+      { section: "finished", heading: "label", open: true },
+    ]);
   });
 
   it("moves a whole group without losing a section", () => {

@@ -108,7 +108,8 @@ try {
   if (childToggleOnly || subagentsOnly || inboxLoadingOnly)
     await page.emulateMedia({ reducedMotion: "reduce" });
 
-  page.setDefaultTimeout(3000);
+  page.on("pageerror", (error) => console.error(error.message));
+  page.setDefaultTimeout(5000);
 
   const toggleFeedChildren = async (parent) => {
     const main = parent.locator(":scope > .ctf-row-surface > .ctf-row-main");
@@ -1029,7 +1030,6 @@ try {
 
         return view;
       },
-      experimental_useProviders: () => ({ providers: [] }),
       experimental_useProjectSidebarItems: () => [],
       experimental_useProviders: () => ({ status: "ready", providers: [] }),
       definePluginApp: (setup) => setup,
@@ -2851,6 +2851,8 @@ try {
     );
     await waiting.locator('[data-feed-row="callback"]').waitFor();
     assert.equal(await toggle.getAttribute("aria-expanded"), "true");
+    // This fixture compares list headers and row title inset; switch Needs you out of stack mode.
+    await page.locator('[data-need-view="stack"]').click();
     const title = page.locator('[data-feed-row="human"] .ctf-title').first();
     await title.dblclick();
     assert.equal(await page.locator("[data-sidebar-rename-editor]").count(), 0);
@@ -2866,48 +2868,50 @@ try {
     assert.equal(await page.locator("#fixture-comment").inputValue(), "keep this comment");
     assert.equal(await page.evaluate(() => globalThis.__rowInteractions.active), "human");
     await page.locator("#fixture-comment").evaluate((node) => node.remove());
-    const timeline = waiting.locator(".ctf-timeline");
+    assert.deepEqual(await waiting.locator(".ctf-group").allTextContents(), [
+      "On you",
+      "When something happens",
+    ]);
+    assert.equal(await waiting.locator(".ctf-timeline").count(), 0);
+    assert.deepEqual(await waiting.locator(".ctf-row-detail-text").allTextContents(), [
+      "Deploy result",
+      "Deploy result",
+    ]);
+    await waiting.getByRole("button", { name: "It happened", exact: true }).waitFor();
 
-    const track = await timeline.evaluate((element) => {
-      const line = getComputedStyle(element, "::before");
-      const rect = element.getBoundingClientRect();
+    const headings = await page.locator("[data-feed] .ctf-heading").evaluateAll((nodes) =>
+      nodes.map((node) => {
+        const style = getComputedStyle(node);
 
-      return {
-        x: rect.left + parseFloat(line.left),
-        height: parseFloat(line.height) + parseFloat(line.top),
-        rowsHeight: rect.height,
-      };
-    });
-
-    assert.equal(track.height, track.rowsHeight, "one track spans all waiting groups");
-
-    const connector = await timeline.evaluate((element) => {
-      const curve = getComputedStyle(element, "::after");
-
-      const label = element.parentElement
-        .querySelector(".ctf-heading-label")
-        .getBoundingClientRect();
-
-      const bounds = element.getBoundingClientRect();
-      const start = bounds.left + parseFloat(curve.left);
-
-      return {
-        start,
-        label: { left: label.left, right: label.right, bottom: label.bottom },
-        top: bounds.top + parseFloat(curve.top),
-        end: start + parseFloat(curve.width),
-      };
-    });
-
-    assert.ok(
-      connector.start >= connector.label.left && connector.start <= connector.label.right,
-      "the connector starts under the Waiting heading",
+        return [
+          style.padding,
+          style.fontWeight,
+          style.color,
+          node.querySelector(".ctf-heading-label").getBoundingClientRect().left,
+        ];
+      }),
     );
-    assert.ok(
-      connector.top >= connector.label.bottom - 5,
-      `the connector stays below the heading text: ${JSON.stringify(connector)}`,
+
+    assert.ok(headings.length >= 4);
+
+    for (const style of headings)
+      assert.deepEqual(
+        style,
+        headings[0],
+        "All headers share spacing, weight, color and alignment",
+      );
+
+    const left = (id) =>
+      page
+        .locator(`[data-feed-row="${id}"] .ctf-title`)
+        .first()
+        .evaluate((node) => node.getBoundingClientRect().left);
+
+    assert.equal(
+      await left("callback"),
+      await left("human"),
+      "Waiting uses the normal title inset",
     );
-    assert.ok(Math.abs(connector.end - track.x) < 1);
 
     const tip = page.locator("[data-peek] .ctf-peek-line").filter({ hasText: "Deploy result" });
     await waiting
@@ -2922,52 +2926,20 @@ try {
     await page.mouse.move(1200, 700);
     await tip.waitFor({ state: "detached", timeout: 2000 });
 
-    for (const element of await timeline.locator("[data-wait-in]").all()) {
-      const geometry = await element.evaluate((row) => {
-        const surface = row.querySelector(".ctf-row-surface");
-        const dot = getComputedStyle(surface, "::before");
-
-        return {
-          dotCenter:
-            surface.getBoundingClientRect().left + parseFloat(dot.left) + parseFloat(dot.width) / 2,
-          timeEnd:
-            row.getBoundingClientRect().left + parseFloat(getComputedStyle(row, "::before").width),
-        };
-      });
-
-      assert.ok(Math.abs(geometry.dotCenter - track.x - 0.5) < 1, "dot centered on track");
-      assert.ok(track.x - geometry.timeEnd >= 8, "time clears track");
-    }
-
-    const parent = timeline.locator(
-      '[data-feed-row="callback"] > .ctf-row-surface > .ctf-row-main',
-    );
-
-    const rail = parent.locator(".ct-rail");
+    const parent = waiting.locator('[data-feed-row="callback"] > .ctf-row-surface > .ctf-row-main');
     const kids = parent.locator(".ct-kids");
-    const railWidth = () => rail.evaluate((element) => element.getBoundingClientRect().width);
-    await page.mouse.move(1200, 700);
-    assert.equal(await railWidth(), 0, "subchat controls take no idle width");
+    await page.locator("#row-fixture-outside").focus();
+    assert.equal(await kids.evaluate((node) => getComputedStyle(node).opacity), "0");
+    await kids.focus();
+    assert.equal(await kids.evaluate((node) => getComputedStyle(node).opacity), "1");
     await parent.hover();
-    assert.ok((await railWidth()) > 0, "hover reveals subchat controls");
     await kids.click();
     assert.equal(await kids.getAttribute("aria-expanded"), "true");
-    await page.mouse.move(1200, 700);
-    const child = timeline.locator('.ctf-kid-row:has([data-sidebar-thread-id="extra-0"])');
-    const count = child.locator(".ct-dot-count");
-    await page.waitForFunction(() => {
-      const dot = document.querySelector(".ctf-timeline .ct-dot-count");
-
-      return dot && getComputedStyle(dot).opacity === "0";
-    });
+    const child = waiting.locator('.ctf-kid-row:has([data-sidebar-thread-id="extra-0"])');
     await child.hover();
-    await count.waitFor();
-    await page.waitForFunction(
-      () => getComputedStyle(document.querySelector(".ctf-timeline .ct-dot-count")).opacity === "1",
-    );
-    await page.mouse.move(1200, 700);
+    await child.locator(".ct-dot-count").waitFor();
     await kids.focus();
-    assert.ok((await railWidth()) > 0, "focused subchat controls stay visible");
+    assert.ok(await kids.isVisible(), "focused subchat controls stay visible");
     await toggle.click();
     assert.equal(await toggle.getAttribute("aria-expanded"), "false");
     assert.equal(await waiting.locator('[data-feed-row="callback"]').count(), 0);
@@ -2990,9 +2962,58 @@ try {
 
       for (const id of ["human", "error"]) fixture.patch(id, { isArchived: true });
     });
-    await supplyInbox(fixtureInbox({ inbox: [], running: [] }));
+
+    const checking = (id, hours) =>
+      inboxWaiting(id, {
+        kind: "check",
+        checkAt: Date.now() + hours * 3600000,
+        reason: "Deploy result",
+      });
+
+    await supplyInbox(inboxSnapshot({ waiting: [checking("callback", 22)] }));
     await page.locator('[data-feed-section="inbox"]').waitFor({ state: "detached" });
-    assert.equal(await toggle.getAttribute("aria-expanded"), "true");
+    const combined = page.getByRole("button", { name: "Open, Waiting, 1 chat", exact: true });
+    await combined.waitFor();
+    assert.equal(await waiting.locator(".ctf-heading, .ctf-group").count(), 0);
+    assert.equal(
+      await waiting.locator(".ctf-row-detail-text").first().textContent(),
+      "Checking · Deploy result",
+    );
+    assert.equal(await waiting.locator(".ctf-wait-time").textContent(), "in 22h");
+
+    const widthCheck = await waiting.evaluate((section) => {
+      const feed = section.closest("[data-feed]");
+      const width = feed.style.width;
+      feed.style.width = "260px";
+      const title = section.querySelector(".ctf-title").getBoundingClientRect();
+      const clock = section.querySelector(".ctf-wait-time").getBoundingClientRect();
+      const detail = section.querySelector(".ctf-row-detail-text").getBoundingClientRect();
+      const right = feed.getBoundingClientRect().right;
+      feed.style.width = width;
+
+      return title.left === detail.left && title.right <= clock.left && clock.right <= right;
+    });
+
+    assert.ok(widthCheck, "The countdown clears the title at a 260px sidebar width");
+    await combined.click();
+    assert.equal(await combined.getAttribute("aria-expanded"), "false");
+    assert.equal(await waiting.count(), 0);
+    await combined.press("Enter");
+    await waiting.locator('[data-feed-row="callback"]').waitFor();
+    await patchThread("pinned", { isPinned: false });
+    await supplyInbox(
+      inboxSnapshot({ waiting: [checking("callback", 22), checking("pinned", 2)] }),
+    );
+    await page.getByRole("button", { name: "Open, Waiting, 2 chats", exact: true }).waitFor();
+    assert.equal(await waiting.locator(".ctf-heading, .ctf-group").count(), 0);
+    assert.deepEqual(await waiting.locator(".ctf-wait-time").allTextContents(), [
+      "in 2h",
+      "in 22h",
+    ]);
+    assert.deepEqual(await waiting.locator(".ctf-row-detail-text").allTextContents(), [
+      "Checking · Deploy result",
+      "Checking · Deploy result",
+    ]);
 
     await page.evaluate(() => {
       globalThis.__rowInteractions.patch("callback", {
@@ -3008,16 +3029,12 @@ try {
       .waitFor({ timeout: 5000 });
     assert.equal(await waiting.locator("[data-feed-row]").count(), 0);
     checks.push(
-      "Waiting sits above Shelf, folds whole on demand while its heading keeps the count, permits inbox zero, and moves a chat that needs input to Needs you",
+      "Waiting shares header and row geometry, groups mixed categories, folds with Open when alone and sorts a flat list by countdown",
     );
 
     if (process.env.OMNYO_TEST_SCREENSHOT)
       await page.screenshot({ path: process.env.OMNYO_TEST_SCREENSHOT });
-    await finishRun({
-      reportedChecks: [
-        "Waiting sits above Shelf, folds whole on demand while its heading keeps the count, permits inbox zero, and moves a chat that needs input to Needs you",
-      ],
-    });
+    await finishRun();
   }
 
   if (runningTitleOnly) {
@@ -3565,15 +3582,13 @@ try {
 
         return {
           hovered: element.matches(":hover"),
-          waitIn: element.closest("[data-wait-in]")?.getAttribute("data-wait-in") ?? null,
+          timing: box(".ctf-wait-time"),
           link: box(".ct-row-link, .ctf-row-link, .ctf-kid"),
           titleStyle:
             title === null
               ? null
               : {
-                  cover: getComputedStyle(title).getPropertyValue("--ct-cover").trim(),
-                  ageInset: getComputedStyle(title).getPropertyValue("--ct-age-inset").trim(),
-                  maskImage: getComputedStyle(title).maskImage,
+                  ageWidth: getComputedStyle(title).getPropertyValue("--ct-age-width").trim(),
                 },
           ageInsideLink: ageSlot !== null,
           ageBeforeTrailing:
@@ -3747,6 +3762,7 @@ try {
       fixture.patch("error", { createdAt: oldTimestamp, experimental_work: failedWork });
       fixture.patch("active", {
         createdAt: oldTimestamp,
+        status: "idle",
         originKind: "handoff",
         sourceThreadId: "callback",
       });
@@ -3771,6 +3787,7 @@ try {
 
     if ((await openToggle.count()) > 0) await openToggle.click();
 
+    await row("human").hover();
     await row("human").locator(".ct-kids").click();
     await row("extra-0").waitFor();
 
@@ -3832,6 +3849,7 @@ try {
       fixture.patch("error", { createdAt: oldTimestamp });
       fixture.patch("active", {
         createdAt: oldTimestamp,
+        status: "active",
         originKind: null,
         sourceThreadId: null,
       });
@@ -3944,6 +3962,10 @@ try {
 
     if ((await waitingFold.count()) > 0) await waitingFold.click();
 
+    const needStack = page.locator('[data-need-view="stack"]');
+
+    if ((await needStack.count()) > 0) await needStack.click();
+
     await assertAgeRowHoverGeometry(
       "inbox-plain",
       page.locator('[data-feed-row="extra-1"] > .ctf-row-surface > .ctf-row-main'),
@@ -4004,89 +4026,39 @@ try {
     );
     checks.push("Dragging from a row second line initiates split drag while controls ignore it");
 
-    const waitingChipMain = page.locator(
-      '[data-feed-row="callback"] > .ctf-row-surface > .ctf-row-main',
-    );
+    const waitMain = (id) =>
+      page.locator(`[data-feed-row="${id}"] > .ctf-row-surface > .ctf-row-main`);
 
-    await page.mouse.move(1000, 700);
-    await frame();
-    await waitingChipMain.hover({ position: { x: 40, y: 12 } });
-    await frame();
-    const chipGeometry = await measureRowGeometry(waitingChipMain);
-    assert.ok(chipGeometry.waitChip !== null && chipGeometry.waitChip.shown, "wait chip visible");
-    assert.equal(chipGeometry.ageSlot?.display, "none", "wait chip hides age slot");
-    assert.equal(chipGeometry.titleStyle?.maskImage, "none", "wait chip disables title fade mask");
-    assert.ok(
-      apart(chipGeometry.waitChip, chipGeometry.menu) &&
-        chipGeometry.waitChip.right <= chipGeometry.menu.left + 0.5,
-      `wait chip clears hover menu: ${JSON.stringify(chipGeometry)}`,
-    );
+    for (const id of ["callback", "extra-4", "extra-3", "extra-2"]) {
+      const main = waitMain(id);
+      await main.hover({ position: { x: 40, y: 12 } });
+      await frame();
+      const geometry = await measureRowGeometry(main);
+      assert.equal(geometry.ageSlot, null, "Waiting never repeats the last activity age");
+      assert.equal(
+        geometry.waitChip?.shown ?? false,
+        id === "callback",
+        "Only the retry shows a chip",
+      );
+      assert.equal(
+        geometry.timing?.shown ?? false,
+        id !== "extra-3",
+        "Only dated waits show a countdown",
+      );
+      assert.ok(apart(geometry.timing, geometry.menu), "Timing clears the menu");
+      assert.ok(apart(geometry.timing, geometry.retry), "Timing clears retry");
 
-    const waitingPlainNoChipMain = page.locator(
-      '[data-feed-row="extra-4"] > .ctf-row-surface > .ctf-row-main',
-    );
+      for (const mark of geometry.trailing) assert.ok(apart(mark, geometry.menu));
 
-    await page.mouse.move(1000, 700);
-    await frame();
-    await waitingPlainNoChipMain.hover({ position: { x: 40, y: 12 } });
-    await frame();
+      if (id === "extra-3")
+        assert.ok(geometry.trailing.length > 0, "Undated waits keep the reply count");
 
-    const plainNoChipGeometry = await measureRowGeometry(waitingPlainNoChipMain);
+      if (id === "callback")
+        assert.equal(await main.locator(".ctf-wait-chip").textContent(), "2/3");
+      assert.equal(geometry.titleStyle.ageWidth, "0px", "No phantom age cover");
+    }
 
-    assert.equal(plainNoChipGeometry.waitChip, null, "check waiting row renders no chip");
-    assert.equal(plainNoChipGeometry.ageSlot?.display, "none", "check waiting row hides age slot");
-    assert.equal(
-      plainNoChipGeometry.titleStyle?.cover,
-      "20px",
-      `plain non-chip waiting row drops phantom 30px age cover on hover: ${JSON.stringify(plainNoChipGeometry)}`,
-    );
-
-    const waitingNoChipMain = page.locator(
-      '[data-feed-row="extra-2"] > .ctf-row-surface > .ctf-row-main',
-    );
-
-    await page.mouse.move(1000, 700);
-    await frame();
-    await waitingNoChipMain.hover({ position: { x: 40, y: 12 } });
-    await frame();
-
-    const noChipGeometry = await measureRowGeometry(waitingNoChipMain);
-
-    assert.equal(noChipGeometry.waitChip, null, "scheduled waiting row renders no chip");
-    assert.equal(noChipGeometry.ageSlot?.display, "none", "scheduled waiting row hides age slot");
-    assert.equal(
-      noChipGeometry.titleStyle?.cover,
-      "0px",
-      `non-chip waiting row with subchat toggle drops phantom 30px cover: ${JSON.stringify(noChipGeometry)}`,
-    );
-
-    const waitingTrailingMain = page.locator(
-      '[data-feed-row="extra-3"] > .ctf-row-surface > .ctf-row-main',
-    );
-
-    await page.mouse.move(1000, 700);
-    await frame();
-    await waitingTrailingMain.hover({ position: { x: 40, y: 12 } });
-    await frame();
-    const trailingNoChipGeometry = await measureRowGeometry(waitingTrailingMain);
-    assert.equal(trailingNoChipGeometry.waitChip, null, "event waiting row renders no chip");
-    assert.equal(
-      trailingNoChipGeometry.ageSlot?.display,
-      "none",
-      "event waiting row hides age slot",
-    );
-    assert.equal(
-      trailingNoChipGeometry.titleStyle?.cover,
-      "0px",
-      `non-chip waiting row with trailing mark keeps 0px hover cover: ${JSON.stringify(trailingNoChipGeometry)}`,
-    );
-    assert.ok(trailingNoChipGeometry.trailing.length >= 1, "event waiting row keeps trailing mark");
-    assert.ok(
-      apart(trailingNoChipGeometry.trailing[0], trailingNoChipGeometry.menu),
-      `waiting trailing mark clears hover menu: ${JSON.stringify(trailingNoChipGeometry)}`,
-    );
-
-    await waitingNoChipMain.hover({ position: { x: 40, y: 12 } });
+    const waitingNoChipMain = waitMain("extra-2");
     await waitingNoChipMain.locator(".ct-kids").click();
 
     const nestedKid = page
@@ -4096,9 +4068,9 @@ try {
 
     await nestedKid.waitFor();
     await assertAgeRowHoverGeometry("nested-kid-under-waiting", nestedKid);
-    checks.push(
-      "Waiting rows avoid phantom hover masks and never hide age or leak layout into nested KidRow",
-    );
+    checks.push("Waiting timings clear actions and nested rows keep their age");
+
+    if (process.argv.includes("--row-geometry-only")) await finishRun();
   }
 
   if (!diagnosticsOnly && !headerOnly && process.argv.includes("--motion-only")) {

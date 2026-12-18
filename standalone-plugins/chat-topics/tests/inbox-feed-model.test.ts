@@ -111,6 +111,30 @@ describe("inbox-feed-model", () => {
     assert.equal(countFeedSections(roots).run, 1);
   });
 
+  it("keeps an earlier chat’s wait action nested when its continuation has no Inbox entry", () => {
+    const source = waiting("source", { group: "on-you", waitId: "report" });
+
+    const tree = buildTree([
+      chat("source", "waiting", { createdAt: 1 }),
+      chat("head", "working", { originKind: "handoff", sourceThreadId: "source", createdAt: 2 }),
+    ]);
+
+    const { roots, members } = buildInboxFeedItems({
+      snapshot: snapshot({ waiting: [source] }),
+      cards: [],
+      tree,
+    });
+
+    assert.deepEqual(
+      roots.map((item) => item.key),
+      ["waiting:head"],
+    );
+    assert.equal(countFeedSections(roots).waiting, 1);
+    assert.deepEqual([...members.keys()], ["source"]);
+    assert.equal(members.get("source")?.nested, true);
+    assert.equal(members.get("source")?.entry.waiting?.waitId, "report");
+  });
+
   it("surfaces coworker-claimed attention entries while hiding routine coworker activity", () => {
     const claimedNeeds = entry("thr_cw_need", {
       state: "needs-you",

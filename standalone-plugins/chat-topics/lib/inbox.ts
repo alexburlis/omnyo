@@ -635,17 +635,16 @@ export function waitingNextAt(row: InboxWaitingRow, now: number): number | null 
   return earliest([row.retry?.at ?? null, row.checkAt, row.returnAt]);
 }
 
-/** Compact "how soon" for the timeline gutter: now, 55m, 20h, 2d. */
 export function waitingIn(now: number, at: number): string {
   if (at - now < 60_000) return "now";
   const minutes = Math.round((at - now) / 60_000);
 
-  if (minutes < 60) return `${minutes}m`;
+  if (minutes < 60) return `in ${minutes}m`;
   const hours = Math.round(minutes / 60);
 
-  if (hours < 48) return `${hours}h`;
+  if (hours < 48) return `in ${hours}h`;
 
-  return `${Math.round(hours / 24)}d`;
+  return `in ${Math.round(hours / 24)}d`;
 }
 
 export interface WaitingChip {
@@ -654,11 +653,6 @@ export interface WaitingChip {
   warning: boolean;
 }
 
-/**
- * The trailing chip, only for what the gutter cannot say: a check running now
- * or which retry attempt is next. Times live in the gutter alone, so the title
- * keeps the row's width.
- */
 export function waitingChip(row: InboxWaitingRow): WaitingChip | null {
   if (row.checking) return { icon: "Spinner", text: "Checking", warning: false };
   const retry = row.retry;
@@ -675,6 +669,10 @@ export function waitingChip(row: InboxWaitingRow): WaitingChip | null {
   };
 }
 
+function fallbackWaitReason(entry: InboxEntry): string | null {
+  return entry.reason.kind === "wait" ? entry.reason.text || null : null;
+}
+
 /**
  * What a waiting chat waits for, in full: its wait row, or the server's wait
  * reason when the chat waits without one. Shown when the row is hovered.
@@ -682,18 +680,26 @@ export function waitingChip(row: InboxWaitingRow): WaitingChip | null {
 export function waitingLabel(entry: InboxEntry, now: number): string | null {
   const row = entry.waiting;
 
-  if (row === null) return entry.reason.kind === "wait" ? entry.reason.text || null : null;
+  if (row === null) return fallbackWaitReason(entry);
 
   return [row.reason, row.behind === null ? null : `Behind ${row.behind}`, waitingDetail(row, now)]
     .filter((part) => part !== null)
     .join(" · ");
 }
 
-/**
- * The one line under a waiting row, kept only for waits on a condition: what a
- * check looks for, the chat that reports back or the outside event. Dates and
- * retries say everything in the gutter and chip, so they get no second line.
- */
+export function waitingSubtitle(entry: InboxEntry, grouped: boolean): string | null {
+  const row = entry.waiting;
+
+  if (row === null) return fallbackWaitReason(entry);
+  const lane = waitingLane(row);
+  const reason = cleanNeedsYouSubtitle(waitingCondition(row) ?? row.reason, entry.title);
+  const category = WAITING_LANE_LABEL[lane];
+
+  if (grouped || (lane === "check" && row.checking)) return reason === category ? null : reason;
+
+  return reason && reason !== category ? `${category} · ${reason}` : category;
+}
+
 export function waitingCondition(row: InboxWaitingRow): string | null {
   const kind = waitingKind(row);
 

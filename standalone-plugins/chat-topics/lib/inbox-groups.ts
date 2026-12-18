@@ -1,4 +1,9 @@
-import { moveSection, type DropPlace, type InboxSectionKey } from "./inbox-order.ts";
+import {
+  moveSection,
+  type DropPlace,
+  type InboxFoldKey,
+  type InboxSectionKey,
+} from "./inbox-order.ts";
 
 export const INBOX_GROUP_KEYS = ["need", "run", "open", "shelf"] as const;
 
@@ -48,6 +53,37 @@ export function inboxGroups(
 
       return members.length === 0 ? [] : [{ key, members }];
     });
+}
+
+export interface InboxMemberLayout {
+  section: InboxSectionKey;
+  heading: "toggle" | "label" | null;
+  open: boolean;
+}
+
+export function inboxGroupLayout(
+  groups: readonly InboxGroup[],
+  counts: Readonly<Record<InboxSectionKey, number>>,
+  isFolded: (key: InboxFoldKey) => boolean,
+  runningExpanded: boolean,
+) {
+  return groups.map(({ key, members }) => {
+    const filled = members.filter((section) => counts[section] > 0);
+    const waitingOnly = filled.length === 1 && filled[0] === "waiting";
+
+    return {
+      key,
+      waitingOnly,
+      open: key === "run" ? runningExpanded : !isFolded(key),
+      count: filled.reduce((total, section) => total + counts[section], 0),
+      sections: filled.map((section, index): InboxMemberLayout => {
+        if (section === "ready" || (section === "waiting" && !waitingOnly))
+          return { section, heading: "toggle", open: !isFolded(section) };
+
+        return { section, heading: index === 0 ? null : "label", open: true };
+      }),
+    };
+  });
 }
 
 export function groupedOrder(order: readonly InboxSectionKey[]): InboxSectionKey[] {

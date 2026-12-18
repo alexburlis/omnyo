@@ -31,6 +31,7 @@ import {
   waitRequest,
   waitingChip,
   waitingCondition,
+  waitingSubtitle,
   waitingLabel,
   waitingDetail,
   waitingIn,
@@ -490,7 +491,7 @@ describe("Waiting rows", () => {
     assert.equal(waitingKind(old), "event");
   });
 
-  it("puts how soon a chat comes back in the gutter", () => {
+  it("computes the compact countdown", () => {
     assert.equal(
       waitingNextAt(row({ checkAt: TOMORROW_NINE, returnAt: TOMORROW_NINE + 1 }), NOW),
       TOMORROW_NINE,
@@ -498,12 +499,12 @@ describe("Waiting rows", () => {
     assert.equal(waitingNextAt(row({ checking: true }), NOW), NOW);
     assert.equal(waitingNextAt(row(), NOW), null);
     assert.equal(waitingIn(NOW, NOW + 30_000), "now");
-    assert.equal(waitingIn(NOW, NOW + 55 * 60_000), "55m");
-    assert.equal(waitingIn(NOW, TOMORROW_NINE), "11h");
-    assert.equal(waitingIn(NOW, NOW + 7 * 86_400_000), "7d");
+    assert.equal(waitingIn(NOW, NOW + 55 * 60_000), "in 55m");
+    assert.equal(waitingIn(NOW, TOMORROW_NINE), "in 11h");
+    assert.equal(waitingIn(NOW, NOW + 7 * 86_400_000), "in 7d");
   });
 
-  it("leaves times to the gutter and chips only checks in progress and retries", () => {
+  it("chips only checks in progress and retries", () => {
     assert.equal(waitingChip(row({ kind: "check", checkAt: TOMORROW_NINE })), null);
     assert.equal(waitingChip(row({ kind: "scheduled", returnAt: TOMORROW_NINE })), null);
     assert.equal(waitingChip(row({ kind: "event" })), null);
@@ -541,7 +542,37 @@ describe("Waiting rows", () => {
     assert.equal(waitingLabel(entry("w", { state: "waiting", waiting: null }), NOW), null);
   });
 
-  it("gives a second line only to waits on a condition", () => {
+  it("names the category inline only for flat lists and keeps reasons for every kind", () => {
+    const check = waiting("w", { kind: "check", reason: "New report" });
+    assert.equal(waitingSubtitle(check, false), "Checking · New report");
+    assert.equal(waitingSubtitle(check, true), "New report");
+    assert.equal(
+      waitingSubtitle(waiting("w", { kind: "check", checking: true }), false),
+      "Deploy result",
+    );
+    assert.equal(
+      waitingSubtitle(waiting("w", { kind: "scheduled" }), false),
+      "Scheduled · Deploy result",
+    );
+    assert.equal(waitingSubtitle(waiting("w", { kind: "retry" }), true), "Deploy result");
+    assert.equal(
+      waitingSubtitle(waiting("w", { kind: "chat", behind: "Build" }), false),
+      "On another chat · Deploy result · from Build",
+    );
+    assert.equal(
+      waitingSubtitle(waiting("w", { group: "on-you" }), false),
+      "On you · Deploy result",
+    );
+    assert.equal(
+      waitingSubtitle(
+        entry("w", { reason: { kind: "wait", text: "External signal", threadId: "w" } }),
+        false,
+      ),
+      "External signal",
+    );
+  });
+
+  it("adds condition context to the hover card", () => {
     assert.equal(waitingCondition(row({ kind: "scheduled", returnAt: TOMORROW_NINE })), null);
     assert.equal(
       waitingCondition(row({ kind: "check", reason: "GSC final data", checkCount: 2 })),

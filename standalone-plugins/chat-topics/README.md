@@ -201,12 +201,13 @@ they own stay out of the list in both views.
 The list has four groups, each with a heading and count, by default in this order:
 Needs you, Working, Open and Shelf. They hold the seven sections that Omnyo
 stores: Failed sits in Needs you, and Finished, Waiting and Ready to archive sit
-in Open, where Waiting and Ready to archive keep their own small headings. A
-group with no chats stays out of the list. Every heading folds and unfolds its
-chats, and this device remembers each choice; everything starts open except
-the Shelf. Ready to archive also has an Archive all button; it, like Shift+E, turns into
-an inline Cancel / Archive N? confirmation in that heading. When
-every shown section is empty, the list says so. Drag a heading above or below
+in Open. When only Waiting has visible chats in Open, one heading shows both
+names and a single count. Open controls those rows until another section
+appears, when Waiting gets its own toggle back. This device remembers each
+folding choice. Groups start expanded except for Shelf, and empty groups
+stay hidden by default. Ready to archive has an Archive all button. Like Shift+E,
+it asks you to confirm in that heading. When every shown section is empty,
+the list says so. Drag a heading above or below
 another section to reorder them. Right-click empty space in the Inbox, or a
 section heading, to choose which sections show, show empty sections, or reset to the
 default; right-clicking a chat still opens its chat menu. The right-click menu is
@@ -249,15 +250,13 @@ footer capsule expands Working in place; Esc collapses it.
   done runs", or "Keep latest · archive N older" when none is done; Undo restores
   the whole set. Its menu's Runs submenu lists each run with that run's own
   primary.
-- **Waiting.** Rows sit under titles that say what they wait for: On you (each
-  with It happened), Checking, Scheduled, Retrying, On another chat and When
-  something happens. Within a title, rows run soonest first on a timeline: the
-  gutter says how soon each chat comes back (55m, 20h, 2d), and a chip shows the
-  next check, the scheduled time or the retry attempt. Only waits on a condition
-  get a second line, naming the check, the other chat or the event; dates and
-  retries need none. A speech-bubble chip with a number
-  counts the chat's new replies: turns it finished since you last wrote to it or
-  moved it in the Inbox.
+- **Waiting.** A single chat or several chats in one category form a flat list.
+  Each row names the category beside the reason. When several categories appear,
+  each gets a heading instead. Chats appear soonest first within each category.
+  The countdown at the right shows when a chat checks again or returns.
+  A chip shows an active check or retry attempt. Choose It happened to resume a
+  chat waiting on you. The speech bubble counts replies since you last wrote to
+  the chat or moved it in the Inbox.
 - **Row chips.** A stack chip with a number shows and hides the chat's subchats;
   an arrow chip marks a chat that continues an earlier one, and "Earlier chat"
   marks the earlier one. Hover a chip to read what it means.
@@ -345,10 +344,9 @@ windows update at once. Older `topic` metadata is no longer read.
 
 ## Development and delivery
 
-The plugin consumes the reviewed `@omnyo/plugin-sdk` 0.6.50 archive
-pinned by `package.json` and `pnpm-lock.yaml`:
-`./vendor/omnyo-plugin-sdk-0.6.50-6ba198b6e052.tgz`, written by `omnyo plugin types`. That artifact supplies
-runtime exports and bundled declarations. Use Node 22.23.4 and pnpm 11.28.5.
+The plugin uses the workspace `@omnyo/plugin-sdk` package. Use the Node version
+in the repository’s `.nvmrc` and the pnpm version in the root `package.json`.
+Build the SDK runtime and bundled declarations before checking the plugin.
 
 The SDK test host and naming lock tests load native SQLite builds for Node 22.
 If those tests report `Could not locate the bindings file`, run the existing
