@@ -66,14 +66,20 @@ async function dedupFixture(worktreeFailure = false) {
   const hostCalls: string[] = [];
 
   let cleanupFailures = 0;
+  const subscriptions = new Set<Parameters<FakePluginHost["api"]["sdk"]["subscribe"]>[0]>();
+  const onCleanup = vi.fn<() => void>();
 
   const host = createOwnerHost({
     pluginId: "sentry",
     sdk: {
       providers: { models: () => ({ models: [] }) },
       projects,
-      subscribe: () => () => {},
-      environments: { list: () => [] },
+      subscribe: (subscription) => {
+        subscriptions.add(subscription);
+
+        return () => subscriptions.delete(subscription);
+      },
+      environments: { list: () => [{ id: "env_other", path: "/tmp/other" }] },
       threads: { list: () => [] },
     },
     experimental_callHostRpc: (request) => {
@@ -112,6 +118,9 @@ async function dedupFixture(worktreeFailure = false) {
       }
 
       if (request.method === "autoSolveCleanupWorktree") {
+        onCleanup();
+        request.signal?.throwIfAborted();
+
         if (cleanupFailures-- > 0) throw new Error("Host timed out after starting cleanup");
 
         return { removed: true, preservedSha: "b".repeat(40) };
@@ -169,6 +178,8 @@ async function dedupFixture(worktreeFailure = false) {
     observeAll,
     runner,
     hostCalls,
+    subscriptions,
+    onCleanup,
     failNextCleanup: () => {
       cleanupFailures = 1;
     },
@@ -177,6 +188,77 @@ async function dedupFixture(worktreeFailure = false) {
 }
 
 describe("automatic issue lifecycle ownership", () => {
+  it.each([
+    ["routine activity", "cleaned"],
+    ["known workspace", "cleaned"],
+    ["new workspace", "failed"],
+    ["branch acquired", "failed"],
+    ["unknown binding", "failed"],
+    ["environment moved", "failed"],
+  ] as const)("checks workspace leases during cleanup on %s", async (change, outcome) => {
+    const f = await dedupFixture();
+    const first = await f.check();
+
+    const { runId, branch } = z
+      .object({ runId: z.string(), branch: z.string() })
+      .parse(first.result?.payload);
+
+    f.onCleanup.mockImplementation(() => {
+      for (const subscription of f.subscriptions) {
+        if (subscription.event === "environment:changed") {
+          subscription.callback({
+            type: "changed",
+            entity: "environment",
+            id: "env_other",
+            changes:
+              change === "environment moved"
+                ? ["metadata-changed"]
+                : ["work-status-changed", "thread-storage-changed"],
+          });
+        }
+
+        if (subscription.event === "thread:changed") {
+          type Entry = NonNullable<
+            NonNullable<Parameters<typeof subscription.callback>[0]["metadata"]>["listEntry"]
+          >;
+
+          // SAFETY: this test emits only the workspace fields the lease guard reads.
+          const listEntry = {
+            id: "other",
+            environmentHostId: baseRoute.hostId,
+            environmentPath:
+              change === "new workspace" ? "/tmp/fixture-auto-solve/subdir" : "/tmp/other",
+            environmentBranchName: change === "branch acquired" ? branch : "main",
+          } as Entry;
+
+          subscription.callback({
+            type: "changed",
+            entity: "thread",
+            id: "other",
+            changes:
+              change === "routine activity"
+                ? ["events-appended", "work-changed", "title-changed"]
+                : ["environment-changed"],
+            metadata:
+              change === "unknown binding" || change === "routine activity"
+                ? undefined
+                : { listEntry },
+          });
+        }
+      }
+    });
+    const result = await f.auto.start(makeInvocation("cleanup", { runId, lastOutcome: "fixed" }));
+    expect(f.onCleanup).toHaveBeenCalledOnce();
+    expect(f.subscriptions.size).toBe(0);
+
+    if (outcome === "failed")
+      expect(result.result).toMatchObject({
+        type: "failed",
+        payload: { reason: expect.stringContaining("Workspace leases changed") },
+      });
+    else expect(result.result).toMatchObject({ outcome: "cleaned" });
+  });
+
   it("persists an uncertain cleanup independently of the solve result and retries after reload", async () => {
     const f = await dedupFixture();
     const first = await f.check();

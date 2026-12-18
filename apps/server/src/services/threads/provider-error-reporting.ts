@@ -403,6 +403,13 @@ export function captureActionableProviderFailures(
     const mappedProviderCategory =
       mapDomainProviderCategory(diagnosticCategory);
 
+    const operation =
+      modelConfirmation !== undefined
+        ? "claude-model-confirmation"
+        : commandCode === undefined
+          ? "provider-request"
+          : "thread-startup";
+
     const resolvedFailureCode =
       modelConfirmation !== undefined
         ? modelConfirmation.failureCode
@@ -421,27 +428,23 @@ export function captureActionableProviderFailures(
       stage: "request",
       eventId,
       diagnostic: {
-        operation:
-          modelConfirmation !== undefined
-            ? "claude-model-confirmation"
-            : commandCode === undefined
-              ? "provider-request"
-              : "thread-startup",
+        operation,
         stage: "complete",
         failureClass:
           modelConfirmation?.failureClass ??
           commandFailureClass(commandCode, diagnosticCategory),
         outcome: "terminal",
         retryable: false,
-        dependency:
-          commandCode === undefined || modelConfirmation !== undefined
-            ? "provider"
-            : "host-daemon",
+        dependency: operation === "thread-startup" ? "host-daemon" : "provider",
         operationId,
         attempt: failed.attemptNumber,
         providerId: safeProviderId,
-        ...(commandCode === undefined && modelConfirmation === undefined
+        ...(operation === "provider-request"
           ? { providerCategory: mappedProviderCategory }
+          : {}),
+        ...(operation === "provider-request" &&
+        resolvedFailureCode === "provider_error"
+          ? { inputAccepted: failed.inputAccepted }
           : {}),
         ...(resolvedFailureCode === undefined
           ? {}

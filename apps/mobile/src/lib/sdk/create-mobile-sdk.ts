@@ -1,8 +1,8 @@
 import {
-  createBrowserOmnyoSdk,
+  createMobileBrowserSdk,
   realtimeUrlForServer,
-  type BrowserOmnyoSdk,
-} from "@omnyo/sdk/browser";
+  type MobileBrowserSdk,
+} from "@omnyo/sdk/mobile";
 import type { ServerProfile } from "../profiles/profile";
 import {
   createMobileRealtime,
@@ -14,7 +14,7 @@ import { verifyBotAccess } from "./bot-access";
 import { createMobileFetch, type MobileFetchOptions } from "./mobile-fetch";
 
 export interface MobileSdk {
-  sdk: BrowserOmnyoSdk;
+  sdk: MobileBrowserSdk;
   realtime: MobileRealtime;
   fetch: typeof fetch;
   verifyBotAccess(id: string): Promise<boolean>;
@@ -44,7 +44,7 @@ export function createMobileSdk(
     onServerMoved: options.onServerMoved,
   });
 
-  const sdk = createBrowserOmnyoSdk({
+  const sdk = createMobileBrowserSdk({
     baseUrl: profile.serverUrl,
     fetch: mobileFetch,
   });

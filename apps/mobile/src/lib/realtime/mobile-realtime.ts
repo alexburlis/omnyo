@@ -1,4 +1,4 @@
-import { RealtimeTargetRetention } from "@omnyo/domain";
+import { RealtimeTargetRetention } from "@omnyo/domain/realtime-target-retention";
 import {
   changedMessageLenientSchema,
   pluginSignalLenientSchema,
@@ -9,7 +9,7 @@ import {
   type ClientMessage,
   type RealtimeSubscriptionTarget,
   type ThreadOpenSignal,
-} from "@omnyo/server-contract";
+} from "@omnyo/server-contract/mobile-realtime";
 import {
   SOCKET_OPEN,
   defaultRealtimeSocketFactory,

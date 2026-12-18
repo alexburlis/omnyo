@@ -1,4 +1,4 @@
-import { createDebouncedCallbackScheduler } from "@omnyo/domain";
+import { createDebouncedCallbackScheduler } from "@omnyo/domain/debounced-callback-scheduler";
 import type { QueryClient } from "@tanstack/react-query";
 import type { MobileRealtime } from "../realtime/mobile-realtime";
 import { systemConfigQueryKey } from "./query-keys";

@@ -77,7 +77,11 @@ const inboxFamilyOnly =
   runningFamily || restingFamily || waitingFamily || process.argv.includes("--inbox-family-only");
 
 const browserServer =
-  (taskManagerOnly || childToggleOnly || subagentsOnly || inboxFamilyOnly) &&
+  (taskManagerOnly ||
+    childToggleOnly ||
+    subagentsOnly ||
+    inboxFamilyOnly ||
+    process.argv.includes("--spinner-only")) &&
   !process.argv.includes("--webkit")
     ? await chromium.launchServer({ channel: "chrome", headless: true, chromiumSandbox: true })
     : null;
@@ -96,12 +100,21 @@ const motionEvidence = process.env.OMNYO_TEST_MOTION_EVIDENCE ?? null;
 if (motionEvidence !== null) await mkdir(motionEvidence, { recursive: true });
 
 try {
-  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  const page = await browser.newPage({
+    viewport: { width: 1280, height: 800 },
+    hasTouch: process.argv.includes("--touch"),
+  });
 
   if (childToggleOnly || subagentsOnly || inboxLoadingOnly)
     await page.emulateMedia({ reducedMotion: "reduce" });
 
   page.setDefaultTimeout(3000);
+
+  const toggleFeedChildren = async (parent) => {
+    const main = parent.locator(":scope > .ctf-row-surface > .ctf-row-main");
+    await main.hover();
+    await main.locator(".ct-kids").click();
+  };
 
   const expandRunning = async () => {
     const toggle = page.locator('[data-feed-running][aria-expanded="false"]');
@@ -418,7 +431,7 @@ try {
             open
               ? react.createElement("div", { role: "dialog", "aria-label": srLabel }, children)
               : null,
-          experimental_ProjectIcon: () => null,
+          experimental_ProjectIcon: ({ className }) => react.createElement("span", { className }),
           experimental_ThreadAttention: () => null,
           experimental_useWindowOpenItems: () => ({
             focusedThreadId: null,
@@ -1016,6 +1029,7 @@ try {
 
         return view;
       },
+      experimental_useProviders: () => ({ providers: [] }),
       experimental_useProjectSidebarItems: () => [],
       experimental_useProviders: () => ({ status: "ready", providers: [] }),
       definePluginApp: (setup) => setup,
@@ -1684,7 +1698,7 @@ try {
     assert.equal(await parent.getAttribute("data-state"), "run");
     assert.equal(await parent.getAttribute("data-inbox-row"), "running");
     assert.equal(await parent.locator('[data-feed-row="callback"]').count(), 0);
-    await parent.locator(":scope > .ctf-row-surface > .ctf-row-main .ct-kids").click();
+    await toggleFeedChildren(parent);
     const child = parent.locator('[data-feed-row="callback"]');
     await child.waitFor();
     assert.equal(await child.getAttribute("data-state"), "failed");
@@ -1786,7 +1800,7 @@ try {
         "a mother never offers its child’s wait action",
       );
     assert.equal(await parent.locator('[data-chat-continuation="latest"]').count(), 0);
-    await parent.locator(":scope > .ctf-row-surface > .ctf-row-main .ct-kids").click();
+    await toggleFeedChildren(parent);
     assert.equal(
       await parent.locator("[data-continuation-divider]").first().textContent(),
       "Earlier chats (1)",
@@ -1824,7 +1838,7 @@ try {
       "expanding the mother never adds a separate child row to another section",
     );
     assert.equal(await page.locator('[data-feed-row="callback"]').count(), 1);
-    await earlier.locator(":scope > .ctf-row-surface > .ctf-row-main .ct-kids").click();
+    await toggleFeedChildren(earlier);
     await parent.locator('[data-sidebar-thread-id="extra-0"]').waitFor();
 
     const nested = parent
@@ -1832,6 +1846,7 @@ try {
       .filter({ has: page.locator('[data-sidebar-thread-id="extra-0"]') })
       .first();
 
+    await nested.hover();
     await nested.locator(":scope > .ct-rail .ct-kids").click();
     await parent.locator('[data-sidebar-thread-id="extra-1"]').waitFor();
     const rowTitles = parent.locator(".ctf-title, .ctf-kid-title");
@@ -2005,6 +2020,283 @@ try {
   };
 
   await page.locator(".ct-list").waitFor({ state: "visible" });
+
+  if (process.argv.includes("--spinner-only")) {
+    const check = async (id, label) => {
+      const current = row(id);
+      const spinner = current.locator('[data-dot="run"]');
+
+      await spinner.waitFor();
+      await page.mouse.move(800, 700);
+      await frame();
+
+      const measure = () =>
+        spinner.evaluate(async (dot) => {
+          const line = dot.closest(".ct-row, .ctf-row-main, .ctf-kid-row");
+          const surface = line.closest(".ctf-row-surface, .ct-row, .ctf-kid-row");
+          const rect = dot.getBoundingClientRect();
+          const ring = dot.querySelector(".ct-dot-ring");
+          const before = getComputedStyle(ring).transform;
+          const until = performance.now() + 600;
+
+          while (before === getComputedStyle(ring).transform && performance.now() < until)
+            await new Promise(requestAnimationFrame);
+
+          return {
+            moving: before !== getComputedStyle(ring).transform,
+            opacity: getComputedStyle(surface).opacity,
+            right: line.getBoundingClientRect().right - rect.left - rect.width / 2,
+            clearsMenu:
+              line.querySelector(".cg-row-menu").getBoundingClientRect().right <= rect.left,
+          };
+        });
+
+      const rest = await measure();
+
+      assert.equal(rest.moving, true, label + " spinner rotates");
+      assert.equal(rest.opacity, "0.6", label + " working opacity");
+      assert.equal(await current.locator(".ct-age").count(), 0, label + " spinner replaces age");
+      assert.equal(rest.right, 12, label + " spinner sits at the right edge");
+      await current.hover({ position: { x: 30, y: 10 } });
+      await frame();
+      const hot = await measure();
+
+      assert.equal(hot.clearsMenu, true, label + " menu fits before the spinner");
+      assert.equal(hot.right, rest.right, label + " hover keeps the spinner still");
+      assert.equal(hot.opacity, rest.opacity);
+      assert.equal(hot.moving, true);
+      const menu = current.locator(".cg-row-menu");
+
+      await menu.click();
+      await page.mouse.move(800, 700);
+      assert.equal(await menu.getAttribute("data-state"), "open");
+      assert.equal((await measure()).right, rest.right, label + " open menu keeps spinner still");
+      await menu.click();
+      checks.push(label);
+    };
+
+    await page.evaluate((compact) => {
+      document.documentElement.dataset.windowVibrancy = "sidebar";
+      const fixture = globalThis.__rowInteractions;
+
+      if (compact) {
+        fixture.compact = true;
+        document.querySelector("main > div").style.width = "240px";
+        fixture.render();
+      }
+    }, process.argv.includes("--touch"));
+    await check("active", "Selected project chat with vibrancy");
+    const ring = row("active").locator(".ct-dot-ring");
+
+    const expectPace = async (target, percent, count) => {
+      await page.waitForFunction(
+        ({ selector, percent, count }) => {
+          const animations = document.querySelector(selector)?.getAnimations({ subtree: true });
+
+          return (
+            animations?.length === count &&
+            animations.every((animation) => Math.abs(animation.playbackRate * 90 - percent) < 0.01)
+          );
+        },
+        { selector: target, percent, count },
+        { timeout: 6000 },
+      );
+    };
+
+    const round = '[data-sidebar-thread-id="active"] .ct-dot-ring';
+
+    const commands = async (backgroundCommands) => {
+      await page.evaluate((backgroundCommands) => {
+        globalThis.__rowInteractions.patch("active", {
+          activity: {
+            workflows: 0,
+            backgroundAgents: 0,
+            backgroundCommands,
+            planMode: 0,
+            goals: 0,
+          },
+        });
+      }, backgroundCommands);
+      await frame();
+    };
+
+    await expectPace(round, 90, 3);
+
+    const arcs = await ring.evaluate((node) =>
+      ["::before", "::after"].map((pseudo) => getComputedStyle(node, pseudo).backgroundImage),
+    );
+
+    assert.ok(arcs.every((image) => image.startsWith("conic-gradient")));
+    assert.notEqual(arcs[0], arcs[1]);
+    await commands(1);
+    await expectPace(round, 105, 3);
+    await commands(1);
+    await commands(0);
+    await expectPace(round, 105, 3);
+    await commands(1);
+    await expectPace(round, 120, 3);
+    await expectPace(round, 90, 3);
+    checks.push("Only activity increases boost both trails and rotation, then reset");
+    await page.evaluate(() => {
+      const drawer = document.querySelector("main");
+
+      drawer.dataset.sidebar = "panel";
+      drawer.dataset.vaulDrawerDirection = "left";
+      drawer.dataset.state = "closed";
+    });
+    assert.equal(await ring.evaluate((svg) => getComputedStyle(svg).animationPlayState), "paused");
+    await page.locator("main").evaluate((drawer) => {
+      drawer.dataset.state = "open";
+    });
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.evaluate(() => {
+      const fixture = globalThis.__rowInteractions;
+      delete document.documentElement.dataset.windowVibrancy;
+      fixture.shortcuts.active = { label: "⌘1", ariaKeyshortcuts: "Meta+1" };
+      fixture.patch("callback", { parentThreadId: "active" });
+    });
+    await row("active").locator("kbd").waitFor();
+    await commands(2);
+    await expectPace(round, 90, 1);
+    await check("active", "Project chat with shortcut and subchat toggle under Reduce Motion");
+    await setScope(null);
+    await check("active", "Unscoped project chat with count");
+    assert.equal(await row("active").locator(".ct-dot-count").textContent(), "1");
+    assert.equal(await row("pinned").evaluate((element) => getComputedStyle(element).opacity), "1");
+    await setScope({ kind: "inbox" });
+
+    const withSteps = (done) =>
+      fixtureInbox({
+        revision: "spinner-" + done,
+        running: [
+          inboxEntry("active", {
+            title: "Active chat",
+            view: "running",
+            card: null,
+            running: { label: "Checking", progress: { done, total: 5 } },
+          }),
+        ],
+        waiting: [],
+      });
+
+    await supplyInbox(withSteps(0));
+    await expandRunning();
+    const parent = row("active");
+    const orbit = parent.locator(".ctf-row-project > .ctf-orbit");
+    await orbit.waitFor();
+    await page.evaluate(() => {
+      document.documentElement.dataset.windowVibrancy = "sidebar";
+    });
+
+    const sample = () =>
+      orbit.evaluate(async (rim) => {
+        const project = rim.parentElement;
+        const icon = project.querySelector(".ctf-row-project-icon");
+        const title = project.parentElement.querySelector(".ctf-title");
+        const { x, y, width, height } = rim.getBoundingClientRect();
+        const bounds = icon.getBoundingClientRect();
+        const angle = () => getComputedStyle(rim, "::before").transform;
+        const before = angle();
+        const until = performance.now() + 600;
+
+        while (before === angle() && performance.now() < until)
+          await new Promise(requestAnimationFrame);
+
+        return {
+          centered:
+            x + width / 2 === bounds.x + bounds.width / 2 &&
+            y + height / 2 === bounds.y + bounds.height / 2,
+          clearsTitle: x + width < title.getBoundingClientRect().left,
+          width,
+          height,
+          icon: getComputedStyle(icon).opacity,
+          title: getComputedStyle(title).opacity,
+          moving: angle() !== before,
+          endCap: getComputedStyle(project, "::after").content,
+          stationary: getComputedStyle(icon).transform === "none",
+        };
+      });
+
+    const expected = {
+      centered: true,
+      clearsTitle: true,
+      width: 26,
+      height: 26,
+      icon: "0.6",
+      title: "0.6",
+      moving: true,
+      endCap: "none",
+      stationary: true,
+    };
+
+    assert.deepEqual(
+      await sample(),
+      expected,
+      "The border moves around the stationary project icon even with vibrancy and Reduce Motion",
+    );
+    assert.equal(await parent.locator(".ct-dot, .ctf-row-mark, .ct-age").count(), 0);
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await parent.hover();
+    assert.deepEqual(await sample(), expected, "The project spinner keeps its position on hover");
+    assert.equal(
+      await page.locator(".ctf-orbit-done").count(),
+      0,
+      "Opening old results never signals a new completion",
+    );
+    checks.push("Inbox project border rotates without a second spinner");
+    const border = '[data-feed-row="active"] .ctf-orbit';
+    await expectPace(border, 90, 1);
+
+    for (const done of [1, 2]) {
+      await page.evaluate((snapshot) => {
+        const fixture = globalThis.__rowInteractions;
+        fixture.deliverInbox(snapshot);
+        fixture.patch("active", {});
+      }, withSteps(done));
+      await expectPace(border, done === 1 ? 105 : 120, 1);
+    }
+
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await expectPace(border, 90, 1);
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    checks.push("Inbox steps accelerate the rim and Reduce Motion cancels a boost");
+    await parent.hover({ position: { x: 30, y: 10 } });
+    const toggle = parent.locator(".ct-kids");
+
+    if ((await toggle.getAttribute("aria-expanded")) === "false") await toggle.click();
+    await check("callback", "Inbox subchat");
+    assert.equal(
+      await row("callback").evaluate((kid) => getComputedStyle(kid.closest(".ctf-row")).opacity),
+      "1",
+      "Children do not inherit a dimmed parent",
+    );
+    await page.evaluate(
+      (snapshot) => {
+        const fixture = globalThis.__rowInteractions;
+        fixture.patch("callback", { status: "idle", runtimeStatus: "idle", parentThreadId: null });
+        fixture.patch("active", { status: "idle", runtimeStatus: "idle" });
+        fixture.deliverInbox(snapshot);
+      },
+      fixtureInbox({
+        revision: "just-finished",
+        running: [],
+        waiting: [],
+        inbox: [inboxEntry("active")],
+      }),
+    );
+    const completed = page.locator('[data-feed-row="active"] .ctf-orbit-done');
+    await completed.waitFor();
+    assert.equal(await orbit.count(), 0, "The spinner stops on completion");
+    await completed.waitFor({ state: "detached" });
+    assert.equal(
+      await page
+        .locator('[data-feed-row="active"] .ctf-row-project-icon')
+        .evaluate((icon) => getComputedStyle(icon).opacity),
+      "1",
+    );
+    checks.push("Completion briefly shows a check then restores the project logo");
+    await finishRun({ closeServer: true });
+  }
 
   if (groupsOnly) {
     const folder = page.locator('.ct-group[data-chat-group="g-release"]');
@@ -2269,6 +2561,43 @@ try {
     const more = page.locator("[data-need-more]");
     const count = page.locator('[data-feed-group="need"] .ctf-heading-count');
 
+    const next = page.locator("[data-deck-next]");
+    const switchView = page.locator("[data-need-view]");
+    await next.waitFor();
+    assert.deepEqual(await shown(), ["extra-0"]);
+    assert.equal(await count.textContent(), "1 of 6");
+    await next.click();
+    assert.deepEqual(await shown(), ["extra-1"]);
+    assert.equal(await count.textContent(), "2 of 6");
+    assert.equal(await activeId(), "active");
+    const hidden = page.locator('[data-feed-group="need"] [data-sidebar-windowed-nav]');
+    assert.equal(await hidden.count(), 2);
+    assert.match(await hidden.first().getAttribute("data-sidebar-windowed-nav"), /^extra-0:/u);
+    assert.match(await hidden.last().getAttribute("data-sidebar-windowed-nav"), /^extra-2:/u);
+
+    for (let i = 1; i < waitingIds.length; i++) await next.click();
+    assert.deepEqual(await shown(), ["extra-0"]);
+    checks.push("Next cycles the stack without opening a chat or losing keyboard order");
+    const stack = page.locator(".ct-stack");
+    const answerHere = stack.getByRole("button", { name: "Answer Pick a database" });
+    await answerHere.click();
+    await page.waitForFunction(
+      () => document.activeElement?.getAttribute("data-answer-option") === "sqlite",
+    );
+    const draft = stack.getByRole("textbox", { name: "Type an answer" });
+    await draft.fill("Keep this draft");
+    await next.click();
+    assert.equal(await activeId(), "active");
+    assert.deepEqual(await shown(), ["extra-1"]);
+    await page.keyboard.press("k");
+    await page.waitForFunction(() => document.activeElement?.dataset.sidebarThreadId === "extra-0");
+    assert.equal(await draft.inputValue(), "Keep this draft");
+    assert.equal(await activeId(), "extra-0");
+    await draft.fill("");
+    await next.click();
+    await setScope({ kind: "inbox" }, "active");
+    checks.push("Answer focuses the first choice and Next and K preserve the draft");
+    await switchView.click();
     await more.waitFor();
     assert.deepEqual(await shown(), waitingIds.slice(0, 4));
     assert.equal(await count.textContent(), "6", "the heading counts the folded chats too");
@@ -2774,6 +3103,7 @@ try {
           return {
             left: rect.left,
             right: rect.right,
+            spinner: node.matches('.ctf-orbit, .ct-dot[data-dot="run"]'),
             shown:
               rect.width > 0 &&
               Number(getComputedStyle(node).opacity) === 1 &&
@@ -2789,7 +3119,7 @@ try {
           kids: box(".ct-kids"),
           rail: box(":scope > .ct-rail"),
           age: box(".ct-age"),
-          mark: box(".ctf-row-mark"),
+          mark: box('.ctf-row-mark, .ct-dot[data-dot="run"], .ctf-orbit'),
           action: box(".ct-need-act"),
           menu: box(".cg-row-menu"),
         };
@@ -2798,8 +3128,16 @@ try {
     const apart = (a, b) =>
       a === null || b === null || a.right <= b.left + 0.5 || b.right <= a.left + 0.5;
 
+    const expandKids = async (locator) => {
+      await locator.hover();
+      const toggle = locator.locator('.ct-kids[aria-expanded="false"]');
+
+      if (await toggle.count()) await toggle.click();
+    };
+
     const assertStill = async (view, rows) => {
       for (const [id, locator] of rows) {
+        await expandKids(locator);
         await page.mouse.move(700, 760);
         await page.locator("#row-fixture-outside").focus();
         await frame();
@@ -2807,7 +3145,7 @@ try {
         assert.notEqual(
           rest.age === null,
           rest.mark === null,
-          `${view} ${id}: the row ends in its age or its state mark`,
+          `${view} ${id}: the row shows either its age or its state mark`,
         );
 
         if (rest.age !== null)
@@ -2832,6 +3170,14 @@ try {
             rest[part] === null ? null : { left: rest[part].left, right: rest[part].right },
             `${view} ${id}: hover leaves the ${part} in place`,
           );
+
+        if (rest.mark !== null && rest.mark.spinner) {
+          assert.equal(
+            hot.mark.left,
+            rest.mark.left,
+            `${view} ${id}: spinner stays fixed on hover`,
+          );
+        }
 
         if (hot.action !== null) {
           assert.equal(hot.action.shown, true, `${view} ${id}: Reply appears on hover`);
@@ -2887,7 +3233,7 @@ try {
       await new Promise((done) => setTimeout(done, 50));
       fixture.render();
     });
-    await row("human").locator(".ct-kids").waitFor();
+    await row("human").locator(".ct-kids").waitFor({ state: "attached" });
 
     const projectRows = ["active", "human", "pinned", "error"].map((id) => [id, row(id)]);
     await assertStill("projects", projectRows);
@@ -2915,6 +3261,8 @@ try {
       }),
     );
     await expandRunning();
+    // This fixture checks the list's age and hover rail. The stack hides the age.
+    await page.locator('[data-need-view="stack"]').click();
 
     const finishedToggle = page.locator(
       '[data-feed-section="finished"] .ctf-shelf-toggle[aria-expanded="false"]',
@@ -2923,7 +3271,8 @@ try {
     if ((await finishedToggle.count()) > 0) await finishedToggle.click();
     const mother = page.locator('[data-feed-row="human"]');
     await mother.waitFor();
-    await mother.locator(":scope > .ctf-row-surface > .ctf-row-main .ct-kids").click();
+    const questionHeader = mother.locator(":scope > .ctf-row-surface > .ctf-row-main");
+    await expandKids(questionHeader);
 
     const kid = mother
       .locator(".ctf-kid-row")
@@ -2931,8 +3280,6 @@ try {
       .first();
 
     await kid.waitFor();
-
-    const questionHeader = mother.locator(":scope > .ctf-row-surface > .ctf-row-main");
 
     const rowFill = () =>
       mother
@@ -2953,11 +3300,7 @@ try {
     ]);
     checks.push("Inbox rows and nested sub-chat rows keep their layout still on hover");
 
-    await finishRun({
-      reportedChecks: [
-        "Waiting sits above Shelf, folds whole on demand while its heading keeps the count, permits inbox zero, and moves a chat that needs input to Needs you",
-      ],
-    });
+    await finishRun();
   }
 
   const leadingDot = (id) => row(id).locator(".ct-row-link > .ct-dot:first-child");
@@ -4574,6 +4917,7 @@ try {
   }
 
   if (subagentsOnly) {
+    await setScope(null);
     await page.evaluate(() => {
       const fixture = globalThis.__rowInteractions;
 
@@ -4640,10 +4984,11 @@ try {
             title: dot.getAttribute("title"),
             count: count?.textContent ?? null,
             dot: box(dot),
-            ring: box(dot.querySelector(".ct-dot-ring")),
+            ring: box(dot.querySelector(".ct-dot-ring, svg")),
             digits: count === null ? null : box(count),
             unread: unread === null ? null : box(unread),
-            neighbor: box(link.querySelector(":scope > .ct-dot ~ :not(.ct-unread-dot)")),
+            neighbor: box(link.querySelector(".ct-row-text, .ctf-kid-title")),
+            row: box(link.parentElement),
           };
         }),
       );
@@ -4662,7 +5007,8 @@ try {
         assert.equal(row.neighbor.left, rows[0].neighbor.left, `${row.id}: title keeps its column`);
 
         if (row.count === null) continue;
-        assert.ok(row.dot.x + 7.5 + 2 <= row.neighbor.left, `${row.id}: ring clears the title`);
+        assert.equal(row.row.right - row.dot.x, 12, "ring stays at the right edge");
+        assert.ok(row.neighbor.right <= row.dot.x - 7.5, `${row.id}: ring clears the title`);
         assert.ok(Math.abs(row.digits.x - row.dot.x) < 1, `${row.id}: count sits in the ring`);
         assert.ok(Math.abs(row.digits.y - row.dot.y) < 1, `${row.id}: count sits in the ring`);
 
@@ -4671,7 +5017,8 @@ try {
       }
     };
 
-    await page.locator('.ct-row:has([data-sidebar-thread-id="callback"]) .ct-kids').first().click();
+    await row("callback").hover();
+    await row("callback").locator(".ct-kids").click();
     await row("extra-2").waitFor();
     const projects = await rings('.ct-row-link[data-chat-depth="0"]');
     const nested = await rings('.ct-row-link[data-chat-depth="1"]');
@@ -4726,7 +5073,11 @@ try {
       '[data-feed-row="callback"] > .ctf-row-surface > .ctf-row-main .ct-kids',
     );
 
-    if ((await callbackKids.getAttribute("aria-expanded")) === "false") await callbackKids.click();
+    if ((await callbackKids.getAttribute("aria-expanded")) === "false") {
+      await row("callback").hover();
+      await callbackKids.click();
+    }
+
     await page.locator('.ctf-kid[data-sidebar-thread-id="extra-2"]').waitFor();
     const kids = await rings(".ctf-kid");
 
@@ -4734,11 +5085,11 @@ try {
       assert.equal(
         await page
           .locator(
-            `[data-feed-row="${id}"] > .ctf-row-surface > .ctf-row-main .ctf-row-mark[data-dot="run"]`,
+            `[data-feed-row="${id}"] > .ctf-row-surface > .ctf-row-main .ctf-row-project > .ctf-orbit`,
           )
           .count(),
         1,
-        `${id}: a working Inbox parent carries the running corner mark`,
+        `${id}: a working Inbox parent carries the project spinner`,
       );
     assert.equal(
       await page.locator(".ctf-row-link .ct-dot-count").count(),
@@ -4751,7 +5102,7 @@ try {
     });
     assertGeometry(kids);
     checks.push(
-      "Inbox parents carry the running corner mark; nested rows show the full count centred inside their spinner",
+      "Inbox parents carry the project spinner; nested rows show the full count centred inside their spinner",
     );
 
     const kidCount = () =>
@@ -4777,8 +5128,11 @@ try {
     checks.push("the spinner count follows subchats entering and leaving the sidebar tree");
     await patchThread("extra-1", { experimental_shelvedAt: 1 });
     await setScope({ kind: "project", projectId: "row-fixture-project" });
+    const shelf = page.locator('.ct-section[data-section="shelf"]');
+
+    if ((await shelf.getAttribute("aria-expanded")) === "false") await shelf.click();
     await page.locator('.ct-row-link[data-sidebar-thread-id="extra-1"] .ct-dot-count').waitFor();
-    assert.equal(await leadingDot("extra-1").getAttribute("data-agents"), "1");
+    assert.equal(await row("extra-1").locator(".ct-dot").getAttribute("data-agents"), "1");
     checks.push("running shelved parents keep the count in their Projects spinner");
     await patchThread("human", {
       isUnread: true,
@@ -4807,7 +5161,7 @@ try {
     );
 
     if ((await finishedToggle.count()) > 0) await finishedToggle.click();
-    await page.locator('[data-feed-row="human"] .ctf-row-mark[data-dot="run"]').waitFor();
+    await page.locator('[data-feed-row="human"] .ctf-orbit').waitFor();
 
     for (const width of [240, 320, 480]) {
       await page.locator('main[data-omnyo-plugin="chat-topics"]').evaluate((element, width) => {

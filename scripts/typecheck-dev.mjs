@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { readFileSync, realpathSync } from "node:fs";
 import { basename, join, posix } from "node:path";
 import ts from "typescript";
-import { sourceSites } from "./lib/overlay-coverage.mjs";
+import { needsOverlayChecks } from "./lib/overlay-inputs.mjs";
 import { runBuildQueueCli } from "./build-queue.mjs";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -25,9 +25,6 @@ const workspaceSource =
 
 const sharedInputs =
   /^packages\/(?:db|plugin-registry|plugin-sdk|shared-ui|tsconfig)\/|\/(?:generated|schema|schemas)\/|\.d\.[cm]?ts$/u;
-
-const overlayInputs =
-  /^(?:DESIGN\.md$|apps\/(?:app|desktop|mobile|web)\/|packages\/(?:plugin-registry|shared-ui)\/|(?:scripts|apps)\/.*overlay)|\/(?:components|ui)\/|\/app\.[cm]?[jt]s$|\.(?:[cm]?[jt]sx|s?css|html?|swift|kt|java|astro|vue|svelte)$/u;
 
 const taskId = /^(?:(?:@[\w.-]+\/)?[\w.-]+|\/\/)#[\w:.-]+$/u;
 
@@ -91,41 +88,6 @@ function changedFiles(base, run) {
     comparison,
     untracked: new Set(splitPaths(untracked)),
   };
-}
-
-function needsOverlayChecks({ files, comparison, untracked }, root, run) {
-  if (files.some((file) => overlayInputs.test(file))) return true;
-
-  const scripts = files.filter((file) =>
-    /^(?:apps|packages|plugins|standalone-plugins|examples)\/.*\.[cm]?[jt]s$/u.test(
-      file,
-    ),
-  );
-
-  if (scripts.length > 24) return true;
-
-  return scripts.some((file) => {
-    const hasLayer = (source) => {
-      const result = sourceSites(source, file);
-
-      return Boolean(result.layers || result.sites.length);
-    };
-
-    try {
-      if (realpathSync(join(root, file)) !== join(root, file)) return true;
-
-      if (hasLayer(readFileSync(join(root, file), "utf8"))) return true;
-
-      return (
-        !untracked.has(file) &&
-        hasLayer(
-          run("git", ["show", comparison + ":" + file], { capture: true }),
-        )
-      );
-    } catch {
-      return true;
-    }
-  });
 }
 
 const workspaceDirectory =

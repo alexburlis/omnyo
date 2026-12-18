@@ -1,5 +1,6 @@
 import { useOpenBesideLabel } from "./usePaneContentSplitDrag";
 import { useMemo, useRef, useState } from "react";
+import { WindowLeftColumnTopRow } from "@/components/layout/WindowTopRowControls";
 import {
   RAIL_JUMP_APP_COMMAND_IDS,
   SPACE_OPEN_APP_COMMAND_IDS,
@@ -100,7 +101,7 @@ import {
 } from "@/components/plugin/pluginNavSidebarOrder";
 import { railHiddenSpacesAtom } from "@/components/plugin/pluginNavSidebarAtoms";
 import { RailToolContextMenuItems } from "./rail-context-menus";
-import { RailSpaceTile } from "./RailSpaceTile";
+import { RailSpaceTile, spaceIconName } from "./RailSpaceTile";
 import {
   aggregateRailBadges,
   railAttentionBadge,
@@ -179,7 +180,7 @@ function RailItem({
       <ContextMenuTrigger asChild>
         <span className="flex" data-nav-rail-item={item.id}>
           <NavAction
-            icon={<SidebarNavigationIcon icon={item.icon} className="size-4" />}
+            icon={<SidebarNavigationIcon icon={item.icon} className="size-5" />}
             label={item.label}
             aria-label={nameWithBadge}
             tooltip={nameWithBadge}
@@ -189,7 +190,10 @@ function RailItem({
             aria-busy={item.isLoading || undefined}
             aria-keyshortcuts={item.shortcut?.ariaKeyShortcuts}
             {...sidebarNavigationItemCommandProps(item)}
-            className={item.isLoading ? "opacity-60" : undefined}
+            className={cn(
+              item.isLoading && "opacity-60",
+              item.id === activeItemId && "omnyo-rim",
+            )}
             {...split.splitProps}
             onPointerEnter={intent.onPointerEnter}
             onFocus={intent.onFocus}
@@ -281,7 +285,7 @@ function ArrangeableRailItem({
     >
       <NavAction
         ref={dragBindings.setActivatorNodeRef}
-        icon={<SidebarNavigationIcon icon={item.icon} className="size-4" />}
+        icon={<SidebarNavigationIcon icon={item.icon} className="size-5" />}
         label={item.label}
         tooltip={null}
         {...pointerListeners}
@@ -600,7 +604,7 @@ export function AppNavRail({
     return catalog.inbox;
   }, [catalog.entries, catalog.inbox, sidebarScope]);
 
-  const spaces = [
+  const availableSpaces = [
     ...(!isChatOnlyMember
       ? [{ id: "agents" as const, label: "Chats", item: undefined }]
       : []),
@@ -628,16 +632,14 @@ export function AppNavRail({
         return [];
       }
 
-      if (
-        (space.id === "team" || space.id === "canvas") &&
-        hiddenSpaces.includes(space.id)
-      ) {
-        return [];
-      }
-
       return [{ ...space, item }];
     }),
   ];
+
+  const spaces = availableSpaces.filter(
+    ({ id }) =>
+      (id !== "team" && id !== "canvas") || !hiddenSpaces.includes(id),
+  );
 
   const focusedPane =
     layout === null ? null : findPane(layout.root, layout.focusedPaneId);
@@ -671,6 +673,16 @@ export function AppNavRail({
     ? lastShownSpace
     : (spaces[0]?.id ?? null);
 
+  const spaceLabel = availableSpaces.find(
+    (space) => space.id === (resolvedSpace ?? shownSpace),
+  )?.label;
+
+  const title = !isAppMode
+    ? activeItemId === PLUGINS_NAVIGATION_ITEM_ID
+      ? "Plugins"
+      : "Settings"
+    : (toolsById.get(activeItemId ?? "")?.label ?? spaceLabel);
+
   const minimalist = useMinimalist();
   const [disclosed, setDisclosed] = useState(false);
   const collapsible = minimalist && !isCompactViewport && !isChatOnlyMember;
@@ -686,7 +698,7 @@ export function AppNavRail({
   const visibleCount = useRailToolFold({
     stripRef,
     launcherRef: moreButtonRef,
-    appsKey: `${spaces.map((space) => space.id).join()}:${shownSpace}`,
+    appCount: spaces.length,
     totalPinned: pinned.length,
   });
 
@@ -760,8 +772,61 @@ export function AppNavRail({
     customize.onOpenChange(true);
   };
 
+  const launcherProps = {
+    tools: toolItems,
+    pinnedKeys,
+    badges,
+    scopeLabel:
+      sidebarScope.kind === "inbox"
+        ? "All projects"
+        : (catalog.entries.find(
+            ({ project }) => project.id === sidebarScope.projectId,
+          )?.project.name ?? sidebarScope.projectId),
+    onTogglePin: togglePin,
+    onOpenTool: (id: string, openInSplit: boolean, open?: OpenIntent) =>
+      actions.activate(id, {
+        openInSplit,
+        ...(open !== undefined ? { open } : {}),
+      }),
+    onOpenPlugins: () =>
+      actions.activate(PLUGINS_NAVIGATION_ITEM_ID, { openInSplit: false }),
+    onCustomize: () => {
+      if (collapsed) setDisclosed(true);
+      customize.onOpenChange(true);
+    },
+  };
+
+  const raisedSpace = isCompactViewport
+    ? shownSpace
+    : visible.some((item) => item.id === activeItemId)
+      ? null
+      : (resolvedSpace ?? shownSpace);
+
   return (
     <ContextMenu>
+      {isCompactViewport ? null : (
+        <WindowLeftColumnTopRow
+          title={
+            isChatOnlyMember || !title ? (
+              title
+            ) : (
+              <RailToolsLauncher
+                {...launcherProps}
+                switcher={{
+                  title,
+                  apps: availableSpaces.map(({ id, label, item }) => ({
+                    id,
+                    label,
+                    icon: spaceIconName(id),
+                    disabled: !!(item?.isDisabled || item?.isLoading),
+                    open: () => handleOpenSpace(id),
+                  })),
+                }}
+              />
+            )
+          }
+        />
+      )}
       <ContextMenuTrigger
         asChild
         shouldOpen={(event) =>
@@ -791,7 +856,7 @@ export function AppNavRail({
               onClick={() => setDisclosed(!disclosed)}
             >
               <Icon name="Layers" className="size-4" aria-hidden />
-              {spaces.find((space) => space.id === shownSpace)?.label ?? "Apps"}
+              Apps and tools
               <Icon
                 name={collapsed ? "ChevronRight" : "ChevronDown"}
                 className="size-3"
@@ -810,6 +875,14 @@ export function AppNavRail({
               <NavStrip
                 ref={stripRef}
                 label="Apps"
+                className={
+                  isCompactViewport
+                    ? undefined
+                    : cn(
+                        "[&_[role=tablist]>span]:min-w-6! [&_[role=tablist]>span]:shrink!",
+                        "[&_[data-slot=nav-action]]:size-8.5 [&_[data-icon-root]]:size-5",
+                      )
+                }
                 variant={isCompactViewport ? "captioned" : "inline"}
                 trailing={
                   isChatOnlyMember ? undefined : (
@@ -844,35 +917,8 @@ export function AppNavRail({
                           onReveal={
                             collapsed ? () => setDisclosed(true) : undefined
                           }
-                          tools={toolItems}
-                          pinnedKeys={pinnedKeys}
-                          badges={badges}
+                          {...launcherProps}
                           triggerBadge={foldedBadge}
-                          scopeLabel={
-                            sidebarScope.kind === "inbox"
-                              ? "All projects"
-                              : (catalog.entries.find(
-                                  ({ project }) =>
-                                    project.id === sidebarScope.projectId,
-                                )?.project.name ?? sidebarScope.projectId)
-                          }
-                          onTogglePin={togglePin}
-                          onOpenTool={(
-                            id: string,
-                            openInSplit: boolean,
-                            open?: OpenIntent,
-                          ) =>
-                            actions.activate(id, {
-                              ...(open !== undefined ? { open } : {}),
-                              openInSplit,
-                            })
-                          }
-                          onOpenPlugins={() =>
-                            actions.activate(PLUGINS_NAVIGATION_ITEM_ID, {
-                              openInSplit: false,
-                            })
-                          }
-                          onCustomize={() => customize.onOpenChange(true)}
                           buttonRef={moreButtonRef}
                           arranging={isArranging}
                         />
@@ -888,7 +934,7 @@ export function AppNavRail({
                     label={space.label}
                     item={space.item}
                     agentsActive={isHomeActive}
-                    isShowing={shownSpace === space.id}
+                    isShowing={raisedSpace === space.id}
                     openInPaneNumbers={
                       openInPaneNumbersBySpace.get(space.id) ?? []
                     }

@@ -729,7 +729,7 @@ test("an invalid explicit iOS baseline prevents reuse of a valid saved private p
   assert.equal(ios.command, null);
 });
 
-test("SDK guide templates are packaged inputs even when written in Markdown", () => {
+test("SDK guide templates trigger Mac and respect explicit private iOS evidence without false-triggering offline mobile", () => {
   const repo = createRepoFixture();
 
   try {
@@ -739,14 +739,27 @@ test("SDK guide templates are packaged inputs even when written in Markdown", ()
     const privatePlan = privateIosPlan(head, repo.base, [path]);
 
     const live = repo.plan(head, { baselines: {}, privatePlan });
-    const offline = repo.plan(head);
 
-    for (const plan of [live, offline]) {
-      const ios = repo.channelMap(plan)["internal-testflight-ios"];
-      assert.equal(ios.status, "required");
-      assert.deepEqual(ios.changedPaths, [path]);
-    }
+    const offline = repo.plan(head, {
+      baselines: {
+        publicMac: repo.base,
+        landing: repo.base,
+        demo: repo.base,
+        relay: repo.base,
+        ios: repo.base,
+        publicAndroid: repo.base,
+      },
+    });
 
+    const liveIos = repo.channelMap(live)["internal-testflight-ios"];
+    assert.equal(liveIos.status, "required");
+    assert.deepEqual(liveIos.changedPaths, [path]);
+
+    assert.equal(
+      repo.channelMap(offline)["internal-testflight-ios"].status,
+      "skip",
+    );
+    assert.equal(repo.channelMap(offline)["public-android"].status, "skip");
     assert.equal(repo.channelMap(offline)["public-mac"].status, "required");
   } finally {
     repo.cleanup();
@@ -1042,4 +1055,164 @@ test("hot publication requires all five exact packaged source stamps even at the
       ++count === 5 ? feed().replace(repo.base, "a".repeat(40)) : feed(),
     ),
   );
+});
+
+const MOBILE_LOCKFILE_FIXTURE = `lockfileVersion: '9.0'
+
+patchedDependencies:
+  '@electron/asar@3.4.1':
+    hash: asarhash1
+    path: patches/@electron__asar@3.4.1.patch
+  react-native-webview@13.16.1:
+    hash: webviewhash1
+    path: patches/react-native-webview@13.16.1.patch
+
+importers:
+  apps/desktop:
+    dependencies:
+      electron:
+        specifier: 35.0.0
+        version: 35.0.0
+      '@electron/asar':
+        specifier: 3.4.1
+        version: 3.4.1(patch_hash=asarhash1)
+  apps/mobile:
+    dependencies:
+      '@omnyo/domain':
+        specifier: workspace:*
+        version: link:../../packages/domain
+      react-native-webview:
+        specifier: 13.16.1
+        version: 13.16.1(patch_hash=webviewhash1)
+  packages/domain: {}
+
+snapshots:
+  '@electron/asar@3.4.1(patch_hash=asarhash1)': {}
+  electron@35.0.0: {}
+  react-native-webview@13.16.1(patch_hash=webviewhash1): {}
+`;
+
+test("mobile planning skips unrelated domain files and desktop-only patches or lockfile bumps", (t) => {
+  const repo = createRepoFixture();
+  t.after(repo.cleanup);
+
+  const mobileBase = repo.save({
+    "packages/domain/package.json": {
+      name: "@omnyo/domain",
+      exports: {
+        "./app-theme": { source: "./src/app-theme.ts" },
+      },
+    },
+    "packages/domain/src/app-theme.ts": "export const theme = 'default';\n",
+    "apps/mobile/package.json": {
+      name: "@omnyo/mobile",
+      dependencies: { "@omnyo/domain": "workspace:*" },
+    },
+    "apps/mobile/src/App.tsx": [
+      'import { theme } from "@omnyo/domain/app-theme";',
+      "export const mobile = theme;",
+    ].join("\n"),
+    "pnpm-lock.yaml": MOBILE_LOCKFILE_FIXTURE,
+  });
+
+  const nonMobileHead = repo.save({
+    "packages/domain/src/other.ts": "export const other = 9;\n",
+    "patches/@electron__asar@3.4.1.patch": "desktop patch change\n",
+    "pnpm-lock.yaml": MOBILE_LOCKFILE_FIXTURE.replace(
+      "electron: 35.0.0",
+      "electron: 35.1.0",
+    )
+      .replaceAll("specifier: 35.0.0", "specifier: 35.1.0")
+      .replaceAll("version: 35.0.0", "version: 35.1.0")
+      .replace("electron@35.0.0: {}", "electron@35.1.0: {}")
+      .replaceAll("asarhash1", "asarhash2"),
+  });
+
+  const skippedPlan = repo.channelMap(
+    repo.plan(nonMobileHead, {
+      baselines: {
+        publicMac: mobileBase,
+        landing: mobileBase,
+        demo: mobileBase,
+        relay: mobileBase,
+        ios: mobileBase,
+        publicAndroid: mobileBase,
+      },
+    }),
+  );
+
+  assert.equal(skippedPlan["internal-testflight-ios"].status, "skip");
+  assert.equal(skippedPlan["public-android"].status, "skip");
+
+  const importedDomainHead = repo.save({
+    "packages/domain/src/app-theme.ts": "export const theme = 'nord';\n",
+  });
+
+  const domainTriggered = repo.channelMap(
+    repo.plan(importedDomainHead, {
+      baselines: {
+        publicMac: nonMobileHead,
+        landing: nonMobileHead,
+        demo: nonMobileHead,
+        relay: nonMobileHead,
+        ios: nonMobileHead,
+        publicAndroid: nonMobileHead,
+      },
+    }),
+  );
+
+  assert.equal(domainTriggered["internal-testflight-ios"].status, "required");
+  assert.equal(domainTriggered["public-android"].status, "required");
+  assert.deepEqual(domainTriggered["internal-testflight-ios"].changedPaths, [
+    "packages/domain/src/app-theme.ts",
+  ]);
+
+  const mobilePatchHead = repo.save({
+    "patches/react-native-webview@13.16.1.patch": "mobile patch change\n",
+    "pnpm-lock.yaml": MOBILE_LOCKFILE_FIXTURE.replaceAll(
+      "webviewhash1",
+      "webviewhash2",
+    ),
+  });
+
+  const patchTriggered = repo.channelMap(
+    repo.plan(mobilePatchHead, {
+      baselines: {
+        publicMac: importedDomainHead,
+        landing: importedDomainHead,
+        demo: importedDomainHead,
+        relay: importedDomainHead,
+        ios: importedDomainHead,
+        publicAndroid: importedDomainHead,
+      },
+    }),
+  );
+
+  assert.equal(patchTriggered["internal-testflight-ios"].status, "required");
+  assert.equal(patchTriggered["public-android"].status, "required");
+});
+
+test("minimal or unparseable pnpm-lock.yaml fails closed for mobile", (t) => {
+  const repo = createRepoFixture();
+  t.after(repo.cleanup);
+
+  const head = repo.save({
+    "pnpm-lock.yaml": "lockfileVersion: '9.0'\n# partial\n",
+  });
+
+  const channels = repo.channelMap(
+    repo.plan(head, {
+      baselines: {
+        publicMac: repo.base,
+        landing: repo.base,
+        demo: repo.base,
+        relay: repo.base,
+        ios: repo.base,
+        publicAndroid: repo.base,
+      },
+    }),
+  );
+
+  assert.equal(channels["internal-testflight-ios"].status, "required");
+  assert.equal(channels["public-android"].status, "required");
 });

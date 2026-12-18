@@ -88,7 +88,7 @@ export function RailAccountButton({
                     <span className="relative inline-flex">
                       <span
                         className={cn(
-                          "inline-flex size-[30px] items-center justify-center rounded-full border border-[color-mix(in_oklab,var(--ink)_15%,transparent)]",
+                          "rail-avatar inline-flex size-[30px] items-center justify-center rounded-full border border-[color-mix(in_oklab,var(--ink)_15%,transparent)]",
                           dotTone !== null &&
                             "[mask-image:radial-gradient(circle_at_calc(100%-3.5px)_calc(100%-3.5px),transparent_5px,black_5.5px)]",
                         )}
@@ -103,7 +103,7 @@ export function RailAccountButton({
                             src={account.data.avatarUrl ?? undefined}
                             alt=""
                           />
-                          <AvatarFallback className="bg-state-active text-[9.5px] font-[650] text-foreground">
+                          <AvatarFallback className="rail-avatar-fallback bg-state-active text-[9.5px] font-[650] text-foreground">
                             {authorInitials(account.data.displayName)}
                           </AvatarFallback>
                         </Avatar>

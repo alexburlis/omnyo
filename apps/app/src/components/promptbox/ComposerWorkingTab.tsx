@@ -226,11 +226,10 @@ function ComposerWorkingTab({
     >
       <span aria-hidden="true" className="omnyo-working-tab-sheen" />
       <span className="flex min-w-0 items-start gap-1.5">
-        <span aria-hidden="true" className="omnyo-working-orb mt-px">
-          <span className="omnyo-working-orb-halo" />
-          <span className="omnyo-working-orb-ring" />
-          <span className="omnyo-working-orb-core" />
-        </span>
+        <span
+          aria-hidden="true"
+          className="omnyo-spinner mt-px size-3.5 shrink-0"
+        />
         <span
           ref={labelRef}
           role="status"

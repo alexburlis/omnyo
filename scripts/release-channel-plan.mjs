@@ -19,6 +19,7 @@ import {
   deriveAndroidVersionCode,
   parseReleaseVersion,
 } from "../packages/config/src/release-version.mjs";
+import { filterMobileChangedPaths } from "./lib/mobile-inputs.mjs";
 import { planPublicHot } from "./lib/public-hot-plan.mjs";
 import {
   applyReleaseVersionParity,
@@ -281,26 +282,6 @@ function startsWithAny(path, roots) {
 
 function isBuildInfra(path) {
   return /^(?:patches\/|pnpm-lock\.yaml$)/u.test(path);
-}
-
-function matchesInternalIos(path) {
-  if (isPackagedTemplate(path)) return true;
-
-  if (path === "apps/mobile/scripts/testflight-distribute.mjs") return false;
-
-  if (isIgnoredDocOrTest(path)) return false;
-
-  return (
-    path.startsWith("apps/mobile/") ||
-    path.startsWith("packages/client-core/") ||
-    path.startsWith("packages/connect-client/") ||
-    path.startsWith("packages/domain/") ||
-    path.startsWith("packages/sdk/") ||
-    path.startsWith("packages/server-contract/") ||
-    path === "apps/app/src/components/ui/theme.css" ||
-    path.startsWith("apps/app/src/lib/themes/") ||
-    isBuildInfra(path)
-  );
 }
 
 function matchesPublicMac(path, macDepDirs) {
@@ -764,6 +745,28 @@ export function classifyPublicChannels({
   );
 
   const relayDepDirs = resolveWorkspaceClosure(graph, ["apps/relay"]);
+  const mobileChangesByBaseline = new Map();
+
+  const mobileChangesSince = (baseline) => {
+    if (!baseline) return undefined;
+
+    if (!mobileChangesByBaseline.has(baseline)) {
+      mobileChangesByBaseline.set(
+        baseline,
+        filterMobileChangedPaths({
+          repository,
+          baseline,
+          headCommit,
+          changedPaths: changesSince(baseline),
+          headGraph: graph,
+          loadGraph: (revision) => loadWorkspaceGraph(repository, revision),
+          isIgnoredDocOrTest,
+        }),
+      );
+    }
+
+    return mobileChangesByBaseline.get(baseline);
+  };
 
   const buildStandardChannel = ({
     id,
@@ -835,6 +838,10 @@ export function classifyPublicChannels({
     ? tryCommit(repository, baselines.ios)
     : (privateIosComparison?.baseline ?? null);
 
+  const androidBase = baselines.publicAndroid
+    ? tryCommit(repository, baselines.publicAndroid)
+    : null;
+
   const iosCommand = `node "${DEFAULT_PRIVATE_PLAN_SCRIPT.replace("private-delivery-plan.mjs", "private-ship.mjs")}" --release`;
 
   const androidCommand = `OMNYO_MOBILE_VARIANT=public OMNYO_PUBLIC_MOBILE_VERSION=${versionToken} OMNYO_PUBLIC_ANDROID_VERSION_CODE=${androidVersionCodeToken} OMNYO_ANDROID_REQUIRE_RELEASE_SIGNING=1 (build & publish tag android)`;
@@ -855,8 +862,7 @@ export function classifyPublicChannels({
         ? privatePlan.nativeBaselines.ios.version
         : null),
     command: iosCommand,
-    matcher: matchesInternalIos,
-    changedPaths: privateIosComparison?.paths,
+    changedPaths: privateIosComparison?.paths ?? mobileChangesSince(iosBase),
     baselineHint: hasExplicitIosBase
       ? "The explicit internal TestFlight iOS baseline did not resolve to a commit."
       : "No verified internal TestFlight iOS comparison for this candidate (pass --ios-base or a matching --private-plan).",
@@ -865,10 +871,10 @@ export function classifyPublicChannels({
   const publicAndroidChannel = buildStandardChannel({
     id: "public-android",
     name: "Public Android (android / Omnyo-Android.apk)",
-    baseline: baselines.publicAndroid ?? null,
+    baseline: androidBase,
     liveVersion: liveVersions.publicAndroid ?? null,
     command: androidCommand,
-    matcher: matchesInternalIos,
+    changedPaths: mobileChangesSince(androidBase),
     baselineHint:
       "Public Android baseline unavailable (pass --public-android-base or run online).",
   });

@@ -1,5 +1,5 @@
-import { toRecord } from "@omnyo/domain/core-ui";
-import { OmnyoHttpError } from "@omnyo/sdk/browser";
+import { toRecord } from "@omnyo/domain/unknown-helpers";
+import { OmnyoHttpError } from "@omnyo/sdk/mobile";
 import { QueryClient } from "@tanstack/react-query";
 
 const TRANSIENT_READ_RETRY_COUNT = 2;
