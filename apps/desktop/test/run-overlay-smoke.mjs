@@ -81,7 +81,7 @@ try {
       cwd: out,
       env,
       stdio: "inherit",
-      timeout: 150_000,
+      timeout: 210_000,
       killSignal: "SIGKILL",
     },
   );

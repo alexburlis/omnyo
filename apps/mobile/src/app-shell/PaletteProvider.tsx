@@ -1,4 +1,4 @@
-import { isBuiltInThemeId, type BuiltInThemeId } from "@omnyo/domain";
+import { isBuiltInThemeId, type BuiltInThemeId } from "@omnyo/domain/app-theme";
 import {
   createContext,
   useCallback,
