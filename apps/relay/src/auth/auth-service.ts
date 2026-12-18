@@ -475,9 +475,14 @@ export function createAuthService(
 
     if (now - live.updatedAt.getTime() < SESSION_UPDATE_AGE_MS) return live;
 
+    const nextExpiresAt = Math.max(
+      live.expiresAt.getTime(),
+      now + SESSION_EXPIRES_IN_MS,
+    );
+
     db.update(session)
       .set({
-        expiresAt: new Date(now + SESSION_EXPIRES_IN_MS),
+        expiresAt: new Date(nextExpiresAt),
         updatedAt: new Date(now),
       })
       .where(

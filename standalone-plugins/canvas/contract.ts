@@ -700,6 +700,8 @@ export const mentionProvider = { provider: "mode", id: "canvas", label: "Canvas"
 
 export const nodeMentionProvider = "node";
 
+export const selectionMentionProvider = "selection";
+
 export function nodeMentionItem(threadId: string, nodeId: string): string {
   return `${threadId}.${nodeId}`;
 }

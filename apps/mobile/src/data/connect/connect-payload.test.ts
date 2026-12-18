@@ -3,6 +3,7 @@ import {
   DEFAULT_CONNECT_APEX_URL,
   connectDashboardUrl,
   parseConnectPairingPayload,
+  resolveDefaultConnectApexUrl,
   resolveEnrollmentTarget,
 } from "./connect-payload";
 
@@ -236,5 +237,40 @@ describe("connectDashboardUrl", () => {
     expect(connectDashboardUrl("https://alex.getbb.app")).toBe(
       `${DEFAULT_CONNECT_APEX_URL}/dashboard`,
     );
+  });
+});
+
+describe("resolveDefaultConnectApexUrl", () => {
+  it("defaults to omnyo.link when unset or empty", () => {
+    expect(resolveDefaultConnectApexUrl({})).toBe(DEFAULT_CONNECT_APEX_URL);
+    expect(
+      resolveDefaultConnectApexUrl({ EXPO_PUBLIC_OMNYO_CONNECT_APEX: "   " }),
+    ).toBe(DEFAULT_CONNECT_APEX_URL);
+  });
+
+  it("accepts and normalizes supported relay and localhost apex origins", () => {
+    expect(
+      resolveDefaultConnectApexUrl({
+        EXPO_PUBLIC_OMNYO_CONNECT_APEX: "https://localhost:42998/",
+      }),
+    ).toBe("https://localhost:42998");
+    expect(
+      resolveDefaultConnectApexUrl({
+        EXPO_PUBLIC_OMNYO_CONNECT_APEX: "https://stg.omnyo.link",
+      }),
+    ).toBe("https://stg.omnyo.link");
+  });
+
+  it("falls back to omnyo.link for unsupported, retired, or non-root URLs", () => {
+    for (const bad of [
+      "https://getbb.app",
+      "https://evil.example.com",
+      "https://omnyo.link/dashboard",
+      "not a url",
+    ]) {
+      expect(
+        resolveDefaultConnectApexUrl({ EXPO_PUBLIC_OMNYO_CONNECT_APEX: bad }),
+      ).toBe(DEFAULT_CONNECT_APEX_URL);
+    }
   });
 });

@@ -21,9 +21,10 @@ marks an account using its week faster than the week passes. There is no
 separate Usage page.
 The pending reset-attempt storage key remains stable.
 
-An account whose subscription login stopped working reads **Signed out**
-with **Sign in again**, which runs Account Pooler's re-login for that account
-right in the details; other account errors read **Unavailable** with **Retry**.
+**Sign in again** uses native Claude Code on the profile’s machine or Account
+Pooler’s device flow for Codex. Claude subscription denials remain visible
+even when quota is available. A successful turn on the same machine and
+profile clears the block.
 
 Opening the details checks each enabled Codex OAuth account's reset credits
 through Account Pooler and shows a line only for an account that has some, with

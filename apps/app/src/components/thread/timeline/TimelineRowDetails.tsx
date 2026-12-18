@@ -71,7 +71,12 @@ interface OutputPreviewNoteProps {
 function resolveImageViewSources(
   resolveImageViewSrc: ThreadTimelineImageViewSrcResolver | undefined,
   row: ImageWorkRow,
-): { original: string; preview: string; lightbox: string; srcSet?: string } | null {
+): {
+  original: string;
+  preview: string;
+  lightbox: string;
+  srcSet?: string;
+} | null {
   if (!row.path || (row.workKind === "image-generation" && row.error)) {
     return null;
   }
@@ -97,7 +102,11 @@ function resolveImageViewSources(
 function ImageWorkRowBody({ resolveImageViewSrc, row }: ImageWorkRowBodyProps) {
   const imagePriority = useContext(TimelineImagePriorityContext);
   const [loadError, setLoadError] = useState(false);
-  const [lightboxOpen, setLightboxOpen] = useState(false);
+
+  const [lightboxThumbnail, setLightboxThumbnail] = useState<string | null>(
+    null,
+  );
+
   const sources = resolveImageViewSources(resolveImageViewSrc, row);
   const imageSrc = sources?.original ?? null;
   const imageName = row.path ? fileNameFromPath(row.path) : "";
@@ -105,7 +114,7 @@ function ImageWorkRowBody({ resolveImageViewSrc, row }: ImageWorkRowBodyProps) {
 
   useEffect(() => {
     setLoadError(false);
-    setLightboxOpen(false);
+    setLightboxThumbnail(null);
   }, [imageSrc, row.completedAt, row.status]);
 
   if (loadError || !sources) {
@@ -130,7 +139,13 @@ function ImageWorkRowBody({ resolveImageViewSrc, row }: ImageWorkRowBodyProps) {
           CONTROL_PRESS_TRANSITION,
           CONTROL_PRESS_FEEDBACK,
         )}
-        onClick={() => setLightboxOpen(true)}
+        onClick={(event) => {
+          event.currentTarget.focus({ preventScroll: true });
+          setLightboxThumbnail(
+            event.currentTarget.querySelector("img")?.currentSrc ||
+              sources.preview,
+          );
+        }}
         onPointerEnter={() => prefetchImageUrl(sources.lightbox)}
         onPointerDown={() => prefetchImageUrl(sources.lightbox)}
         aria-label={`Open image preview: ${imageName}`}
@@ -148,12 +163,10 @@ function ImageWorkRowBody({ resolveImageViewSrc, row }: ImageWorkRowBodyProps) {
       </button>
       <ImageLightbox
         imageAlt={imageAlt}
-        imageSrc={lightboxOpen ? sources.lightbox : null}
+        imageSrc={lightboxThumbnail ? sources.lightbox : null}
         fullResolutionSrc={sources.original}
-        placeholderSrc={
-          sources.preview !== sources.lightbox ? sources.preview : null
-        }
-        onClose={() => setLightboxOpen(false)}
+        placeholderSrc={lightboxThumbnail}
+        onClose={() => setLightboxThumbnail(null)}
         title={imageAlt}
       />
     </>

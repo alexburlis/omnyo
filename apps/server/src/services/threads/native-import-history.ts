@@ -18,13 +18,11 @@ interface NativeImportTurnsArgs {
 }
 
 interface BuildNativeImportHistoryRowsArgs extends NativeImportTurnsArgs {
-  turnPrefix?: string;
   execution: RecordedThreadExecutionOptions;
   threadId: string;
 }
 
 interface BuildRowsArgs extends NativeImportTurnsArgs {
-  turnPrefix?: string;
   execution: RecordedThreadExecutionOptions | null;
   threadId: string;
 }
@@ -133,7 +131,7 @@ function buildRows(args: BuildRowsArgs): ConstructedThreadEventInput[] {
 
   args.turns.forEach((turn, turnIndex) => {
     const turnNumber = turnIndex + 1;
-    const turnId = (args.turnPrefix ?? "imp") + "-" + turnNumber;
+    const turnId = `imp-${turnNumber}`;
     const scope = { kind: "turn" as const, turnId };
     const requestId = createClientTurnRequestId();
     const startedAt = at(turn.startedAt);

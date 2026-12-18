@@ -193,14 +193,16 @@ function UpdatesRow({
   actions: ReactNode;
 }) {
   return (
-    <div className="@container/update-row flex flex-wrap items-start gap-x-3 gap-y-2 px-4 py-3.5 text-sm @min-[28rem]/update-row:grid @min-[28rem]/update-row:grid-cols-[minmax(0,1fr)_auto]">
-      <span className="flex min-w-0 flex-1 items-start gap-3">
-        <span className="flex h-5 w-6 shrink-0 items-center justify-center">
-          {leading}
+    <div className="@container/update-row px-4 py-3.5 text-sm">
+      <div className="flex min-w-0 flex-wrap items-start justify-between gap-x-3 gap-y-2.5 @min-[34rem]/update-row:grid @min-[34rem]/update-row:grid-cols-[minmax(0,1fr)_auto] @min-[34rem]/update-row:gap-3">
+        <span className="flex min-w-[min(100%,11rem)] flex-1 items-start gap-3 @min-[34rem]/update-row:min-w-0">
+          <span className="flex h-5 w-6 shrink-0 items-center justify-center">
+            {leading}
+          </span>
+          {children}
         </span>
-        {children}
-      </span>
-      {actions}
+        {actions}
+      </div>
     </div>
   );
 }
@@ -444,7 +446,7 @@ function RowStateControl({
 
 function RowActions({ children }: { children: ReactNode }) {
   return (
-    <span className="ml-auto flex min-h-5 shrink-0 flex-wrap items-center justify-end gap-1.5 pl-9 @min-[28rem]/update-row:pl-0">
+    <span className="ml-auto flex min-h-5 max-w-full flex-wrap items-center justify-end gap-1.5 @min-[34rem]/update-row:h-5 @min-[34rem]/update-row:shrink-0 @min-[34rem]/update-row:flex-nowrap @min-[34rem]/update-row:gap-1">
       {children}
     </span>
   );

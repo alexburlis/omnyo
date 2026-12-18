@@ -9,6 +9,7 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { buildBridgeEventScript } from "@omnyo/client-core/mobile-bridge";
 import { appSettingsSchema, type Host } from "@omnyo/domain";
 import { makeHost as makeHostFixture } from "@omnyo/test-helpers/domain-fixtures";
 import { NativePresentationProvider } from "@omnyo/shared-ui/native-presentation-context";
@@ -1754,6 +1755,59 @@ describe("UpdatesSettingsSection", () => {
     }
   });
 
+  it("offers native Omnyo account sign-in with browser-code fallback when connect-sign-in is supported", async () => {
+    const shell = installNativeShellForTest({
+      capabilities: ["connect-sign-in"],
+    });
+
+    try {
+      vi.mocked(sdk.system.mobileUpdateLogin)
+        .mockResolvedValueOnce({ signedIn: false })
+        .mockResolvedValue({ signedIn: true });
+      mockAppUpdate();
+      renderSection();
+
+      const accountButton = await screen.findByRole("button", {
+        name: "Sign in with Omnyo account",
+      });
+
+      expect(
+        screen.getByRole("button", { name: "Sign in with browser code" }),
+      ).toBeDefined();
+
+      fireEvent.click(accountButton);
+
+      const request = await waitFor(() => {
+        const msg = shell.messages().find((entry) => entry.type === "request");
+
+        if (msg?.type !== "request") throw new Error("waiting for request");
+
+        return msg;
+      });
+
+      expect(request.request).toEqual({ kind: "connect-sign-in", payload: {} });
+
+      act(() => {
+        new Function(
+          "window",
+          buildBridgeEventScript({
+            type: "response",
+            id: request.id,
+            response: { ok: true, result: { signedIn: true } },
+          }),
+        )(window);
+      });
+
+      expect(
+        await screen.findByRole("button", {
+          name: "Update available · Download the update and restart Omnyo",
+        }),
+      ).toBeDefined();
+    } finally {
+      removeNativeShellForTest();
+    }
+  });
+
   it("updates a waiting private update now, resuming chats, or cancels it", async () => {
     const waiting = makePrivateUpdateStatus({
       activity: waitingForThreads,
@@ -2414,6 +2468,64 @@ describe("UpdatesSettingsSection", () => {
           "Worker activity prevents a runtime update: previews 1. Use Force update to restart immediately.",
         ),
       ).toBeDefined(),
+    );
+  });
+
+  it("wraps waiting update actions on a separate layout element inside the row container", async () => {
+    mockAppUpdate({
+      support: { kind: "supported", mode: "public" },
+      available: {
+        channel: "public",
+        commit: null,
+        commitCount: null,
+        subjects: [],
+        version: "0.46.20",
+      },
+      activity: {
+        code: null,
+        output: [],
+        phase: "preparing",
+        startedAt: "2026-11-28T03:13:50.140Z",
+        step: "Waiting for idle",
+        targetVersion: "0.46.20",
+      },
+      installsWhenIdle: true,
+      runningThreadCount: 1,
+      newTurnsPausedForUpdate: false,
+    });
+    renderSection();
+
+    await screen.findByText("Waiting for 1 running chat");
+
+    const omnyoCard = q('[data-updates-domain="omnyo"]');
+
+    if (omnyoCard === null) throw new Error("expected the Omnyo card");
+
+    const rowContainer = omnyoCard.querySelector(
+      '[class*="@container/update-row"]',
+    );
+
+    expect(rowContainer).not.toBeNull();
+    expect(rowContainer?.className).not.toContain("grid");
+
+    const layoutRow = rowContainer?.firstElementChild;
+
+    expect(layoutRow?.className).toContain("flex-wrap");
+    expect(layoutRow?.className).toContain(
+      "@min-[34rem]/update-row:grid-cols-[minmax(0,1fr)_auto]",
+    );
+
+    const forceButton = within(omnyoCard).getByRole("button", {
+      name: /Pause chats, update Server now and resume them/,
+    });
+
+    const actionsWrapper = forceButton.parentElement?.parentElement;
+
+    expect(actionsWrapper?.className).toContain("flex-wrap");
+    expect(actionsWrapper?.className).toContain("min-h-5");
+    expect(actionsWrapper?.className).toContain("@min-[34rem]/update-row:h-5");
+    expect(actionsWrapper?.className).toContain(
+      "@min-[34rem]/update-row:flex-nowrap",
     );
   });
 });

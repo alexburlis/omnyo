@@ -123,7 +123,7 @@ export type ClientDeliveryResult =
 
 export function createClientDelivery(
   navigate: (threadId: string) => void,
-  foreground?: (message: ClientNotification) => boolean,
+  foreground?: (message: ClientNotification, nativeMac: boolean) => boolean,
   navigateRoute?: (routePath: string) => void,
 ) {
   const nativeDelivery = nativeDesktopDelivery();
@@ -145,15 +145,15 @@ export function createClientDelivery(
     return preparation;
   }
 
+  const isMacDesktop =
+    "omnyoDesktop" in window &&
+    typeof window.omnyoDesktop === "object" &&
+    window.omnyoDesktop !== null &&
+    "platform" in window.omnyoDesktop &&
+    window.omnyoDesktop.platform === "macos";
+
   function display(message: ClientNotification): boolean {
     if (disposed || notificationPermission() !== "granted") return false;
-
-    const isMacDesktop =
-      "omnyoDesktop" in window &&
-      typeof window.omnyoDesktop === "object" &&
-      window.omnyoDesktop !== null &&
-      "platform" in window.omnyoDesktop &&
-      window.omnyoDesktop.platform === "macos";
 
     const notification = new Notification(message.title, {
       body: message.body,
@@ -239,7 +239,7 @@ export function createClientDelivery(
         message.threadId !== null &&
         document.visibilityState === "visible" &&
         document.hasFocus() &&
-        foreground?.(message) === true;
+        foreground?.(message, isMacDesktop && nativeDelivery !== null) === true;
 
       if (!shownInApp) {
         if (notificationPermission() !== "granted")

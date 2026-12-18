@@ -68,6 +68,10 @@ export function resolveShellIncomingLink(
     case "foreign":
       return { kind: "passthrough" };
     case "scheme": {
+      if (pathMatchesPrefix(link.path, ["/connect-auth"])) {
+        return { kind: "navigate", path: "/", profileId: null };
+      }
+
       if (isDeveloperRoutePath(link.path)) {
         return {
           kind: "navigate",

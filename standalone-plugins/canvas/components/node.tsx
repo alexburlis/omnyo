@@ -1,3 +1,4 @@
+import { VideoPreview } from "@omnyo/shared-ui/video-preview";
 import {
   memo,
   useEffect,
@@ -22,7 +23,7 @@ import { useNodeMeasurement } from "./node-measurement";
 import { ResponsiveMedia } from "./media";
 import { CanvasConversation } from "./conversation";
 import { HtmlFrame } from "./html-frame";
-import { frameData } from "../lib/frame-document";
+import { frameData, interactiveTarget } from "../lib/frame-document";
 import { FrameSelectionBoard } from "../lib/frame-selection";
 import { SemanticHtmlDetail, SemanticLayers } from "./semantic";
 import { useSemanticDetail } from "./semantic-detail";
@@ -68,6 +69,7 @@ export interface NodeWorkspace {
 }
 
 export interface NodeActions {
+  reference?(id: string): void;
   choose(node: CanvasNode, option: string): Promise<void>;
 }
 
@@ -200,10 +202,16 @@ export const NodeCard = memo(function NodeCard({
   useEffect(() => {
     const card = element.current;
     const acknowledge = () => acknowledgeRef.current();
+    const reference = () => actions.reference?.(node.id);
     card?.addEventListener("canvas-frame-engaged", acknowledge);
 
-    return () => card?.removeEventListener("canvas-frame-engaged", acknowledge);
-  }, [element]);
+    if (!measuring && actions.reference) card?.addEventListener("canvas-frame-click", reference);
+
+    return () => {
+      card?.removeEventListener("canvas-frame-engaged", acknowledge);
+      card?.removeEventListener("canvas-frame-click", reference);
+    };
+  }, [actions.reference, element, measuring, node.id]);
 
   const sourceById = useMemo(
     () =>
@@ -252,6 +260,12 @@ export const NodeCard = memo(function NodeCard({
   const initialFrameHeight =
     remembered && estimatedHeight !== undefined ? Math.max(40, estimatedHeight - 64) : undefined;
 
+  function isControl(target: EventTarget) {
+    return (
+      actions.reference && target instanceof Element && target.closest(interactiveTarget) !== null
+    );
+  }
+
   const card = (
     <div
       ref={element}
@@ -281,9 +295,30 @@ export const NodeCard = memo(function NodeCard({
       tabIndex={measuring ? undefined : 0}
       role="article"
       aria-label={`${kindLabels[node.kind]}: ${node.title ?? node.id}`}
+      onClick={(event) => {
+        if (
+          measuring ||
+          node.conversation ||
+          event.defaultPrevented ||
+          event.button !== 0 ||
+          event.metaKey ||
+          event.ctrlKey ||
+          event.shiftKey ||
+          event.altKey ||
+          isControl(event.target)
+        )
+          return;
+        actions.reference?.(node.id);
+      }}
+      onKeyDown={(event) => {
+        if (event.key === "Enter" && event.target === event.currentTarget && !node.conversation)
+          actions.reference?.(node.id);
+      }}
       onPointerEnter={acknowledgeChange}
       onPointerDown={(event) => {
         if (event.button === 0) acknowledgeChange();
+
+        if (isControl(event.target)) return;
 
         if (
           node.conversation &&
@@ -293,10 +328,10 @@ export const NodeCard = memo(function NodeCard({
           return;
         onSelect(node.id);
       }}
-      onFocus={() => {
+      onFocus={(event) => {
         acknowledgeChange();
 
-        if (!node.conversation) onSelect(node.id);
+        if (!node.conversation && !isControl(event.target)) onSelect(node.id);
       }}
     >
       {tile ? (
@@ -634,12 +669,14 @@ function MediaContent({
     <>
       {node.kind === "video" ? (
         <BoardVideo
+          key={url}
           url={url}
           title={node.title ?? "Board video"}
           onReady={() => onReady(assetId)}
         />
       ) : (
         <ResponsiveMedia
+          key={assetId}
           assetId={assetId}
           title={node.title ?? "Board image"}
           zoom={zoom}
@@ -669,7 +706,7 @@ function BoardVideo({ url, title, onReady }: { url: string; title: string; onRea
     );
 
   return (
-    <video
+    <VideoPreview
       src={url}
       aria-label={title}
       controls

@@ -48,7 +48,10 @@ keep their project-section link.
 
 ## Edit and undo
 
-Select modules to inspect, edit, pin, hide or reference them. Drag modules or
+In a chat board, click a module to reference it in your next message. Sending
+the message clears the highlight.
+
+Select modules to inspect, edit, pin or hide them. Drag modules or
 islands to rearrange them. Your actions join Omnyo's undo history; Cmd+Z undoes
 the newest change. **Changes** lists agent edits for individual undo.
 

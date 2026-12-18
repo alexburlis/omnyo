@@ -26,6 +26,7 @@ vi.mock("@/data/connect", () => ({
   DEFAULT_CONNECT_APEX_URL: "https://omnyo.link",
   describeEnrollmentError: vi.fn(),
   redeemEnrollment: vi.fn(),
+  resolveDefaultConnectApexUrl: () => "https://omnyo.link",
   resolveEnrollmentTarget: vi.fn(),
 }));
 

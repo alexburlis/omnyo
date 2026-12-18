@@ -57,7 +57,7 @@ const AUTH_FAILURE_BREAKER_DETAIL =
 
 function connectionIdentity(profile: ServerProfile): string {
   return profile.mode === "connect"
-    ? `${profile.id}\0${profile.serverUrl}\0${profile.credential}`
+    ? `${profile.id}\0${profile.serverUrl}\0${profile.credential ?? ""}`
     : `${profile.id}\0${profile.serverUrl}`;
 }
 

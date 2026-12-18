@@ -52,7 +52,7 @@ export function resolveShellScreenState(
         kind: "error",
         title: "Could not sign in",
         detail:
-          "Omnyo connect could not renew this phone’s sign-in. Pair again to reconnect.",
+          "Omnyo connect could not renew this phone’s sign-in. Sign in again to reconnect.",
         action: "re-pair",
       };
     case "error":
@@ -170,8 +170,9 @@ export function shouldReloadForSession(
     previous.status === "authenticated" &&
     next.status === "authenticated" &&
     previous !== next &&
-    ((load.kind === "http-error" &&
-      (load.status === 401 || load.status === 403)) ||
+    (previous.authKind !== next.authKind ||
+      (load.kind === "http-error" &&
+        (load.status === 401 || load.status === 403)) ||
       (previous.expiresAt !== next.expiresAt && previous.expiresAt <= now))
   );
 }

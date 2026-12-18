@@ -7,7 +7,7 @@ env:
     clearState: true
 - extendedWaitUntil:
     visible:
-      id: "add-server-screen"
+      id: "welcome-screen"
     timeout: 30000
 - runFlow: ../subflows/pair-direct-server.yaml
 - takeScreenshot: android-paired
@@ -34,7 +34,7 @@ env:
     visible: ".*Ask anything.*"
     timeout: 30000
 - assertNotVisible:
-    id: "add-server-screen"
+    id: "welcome-screen"
 - runFlow:
     file: ../subflows/open-omnyo-link.yaml
     env:

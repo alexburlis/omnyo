@@ -81,6 +81,9 @@ describe("Canvas mention privacy", () => {
       context: `The user mentioned Canvas node "secret" on board ${section.id}. Read it with canvas_inspect (id "secret", board {"sectionId":"${section.id}"}) before you answer or edit; that tool checks that this chat may open the canvas.`,
     });
     expect(JSON.stringify(result)).not.toContain(marker);
+    expect(await provider("selection").resolve(nodeMentionItem(section.id, "secret"))).toEqual(
+      result,
+    );
   });
 
   it("omits the board selector for a chat pointer and does not reveal whether the node exists", async () => {

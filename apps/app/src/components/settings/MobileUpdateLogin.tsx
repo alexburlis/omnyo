@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocation } from "react-router-dom";
 import { Button } from "@omnyo/shared-ui/button";
 import { Icon } from "@omnyo/shared-ui/icon";
@@ -7,8 +7,10 @@ import { Input } from "@omnyo/shared-ui/input";
 import { copyToClipboardWithToast } from "@/lib/clipboard";
 import { sdk } from "@/lib/sdk";
 import {
+  canRequestConnectSignIn,
   nativeShellServerSummary,
   shellOpenExternal,
+  shellRequestConnectSignIn,
 } from "@/lib/native-shell";
 import { getSettingsRoutePath } from "@/lib/route-paths";
 import { getMutationErrorMessage } from "@/lib/mutation-errors";
@@ -43,6 +45,20 @@ export function MobileUpdateLogin({
 }
 
 function PairedPhoneUpdates({ children }: { children: ReactNode }) {
+  const queryClient = useQueryClient();
+  const supportsAccountSignIn = canRequestConnectSignIn();
+
+  const connectSignIn = useMutation({
+    mutationFn: () => shellRequestConnectSignIn(),
+    onSuccess: (result) => {
+      if (!result.signedIn) return;
+      void queryClient.invalidateQueries({
+        queryKey: ["system", "mobileUpdateLogin"],
+      });
+      void queryClient.invalidateQueries({ queryKey: ["system", "appUpdate"] });
+    },
+  });
+
   const start = useMutation({
     mutationFn: () => sdk.system.startMobileUpdateLogin(),
   });
@@ -93,6 +109,72 @@ function PairedPhoneUpdates({ children }: { children: ReactNode }) {
 
   const signInCode = start.data?.code ?? null;
 
+  const codeDisplay =
+    signInCode === null ? null : (
+      <div className="flex flex-wrap items-center gap-2">
+        <code className="rounded bg-muted px-2 py-1 font-mono text-sm select-all">
+          {signInCode}
+        </code>
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() =>
+            void copyToClipboardWithToast(signInCode, {
+              successMessage: "Sign-in code copied",
+              errorMessage: "Couldn't copy sign-in code",
+            })
+          }
+        >
+          <Icon name="Copy" aria-hidden />
+          Copy code
+        </Button>
+        <Button size="sm" onClick={openSignIn}>
+          Open sign-in
+        </Button>
+      </div>
+    );
+
+  if (supportsAccountSignIn) {
+    return (
+      <div className="space-y-3 p-4">
+        <p className="text-sm">
+          Sign in to your Omnyo account on this phone for full access to
+          updates, plugins, machines, and settings.
+        </p>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            size="sm"
+            disabled={connectSignIn.isPending}
+            onClick={() => connectSignIn.mutate()}
+          >
+            {connectSignIn.isPending
+              ? "Signing in…"
+              : "Sign in with Omnyo account"}
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={start.isPending}
+            onClick={() => start.mutate()}
+          >
+            Sign in with browser code
+          </Button>
+        </div>
+        {connectSignIn.isError ? (
+          <p role="alert" className="text-sm">
+            {errorText(connectSignIn.error)}
+          </p>
+        ) : null}
+        {codeDisplay}
+        {start.isError ? (
+          <p role="alert" className="text-sm">
+            {errorText(start.error)}
+          </p>
+        ) : null}
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-3 p-4">
       <p className="text-sm">
@@ -100,29 +182,7 @@ function PairedPhoneUpdates({ children }: { children: ReactNode }) {
           ? "Enter this code in the browser to sign in on this phone."
           : "Sign in as the server owner to manage updates from this phone."}
       </p>
-      {signInCode === null ? null : (
-        <div className="flex flex-wrap items-center gap-2">
-          <code className="rounded bg-muted px-2 py-1 font-mono text-sm select-all">
-            {signInCode}
-          </code>
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() =>
-              void copyToClipboardWithToast(signInCode, {
-                successMessage: "Sign-in code copied",
-                errorMessage: "Couldn't copy sign-in code",
-              })
-            }
-          >
-            <Icon name="Copy" aria-hidden />
-            Copy code
-          </Button>
-          <Button size="sm" onClick={openSignIn}>
-            Open sign-in
-          </Button>
-        </div>
-      )}
+      {codeDisplay}
       <div className="flex flex-wrap items-center gap-2">
         <Button
           size="sm"

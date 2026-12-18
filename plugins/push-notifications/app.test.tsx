@@ -1293,9 +1293,10 @@ describe("chat notice cards", () => {
       ...notice("ask", "thr_ask", "Waiting chat"),
       kind: "pending-interaction",
     });
-    await waitFor(() => expect(cards()).toEqual(["Waiting chat"]));
-    await waitFor(() => expect(acks(view)).toHaveLength(2));
-    expect(native.mock.calls).toEqual([["done"]]);
+    await waitFor(() => expect(native).toHaveBeenCalledWith("ask"));
+    expect(cards()).toEqual([]);
+    expect(acks(view)).toHaveLength(1);
+    expect(native.mock.calls).toEqual([["done"], ["ask"]]);
   });
 
   it("shows one card at a time over the chat, cycles the rest, and hides a dismissed card", async () => {
@@ -1694,7 +1695,7 @@ describe("chat notice cards", () => {
     expect(cards()).toEqual([]);
   });
 
-  it("consumes current-chat events and renderer-acknowledges foreground desktop notices despite denied permission", async () => {
+  it("consumes current-chat events without a competing Mac card when permission is denied", async () => {
     foreground();
     vi.stubGlobal("omnyoDesktop", { platform: "macos" });
     const native = vi.fn(async () => true);
@@ -1734,8 +1735,8 @@ describe("chat notice cards", () => {
       CLIENT_NOTIFICATION_CHANNEL,
       notice("other", "thr_other", "Other chat"),
     );
-    await waitFor(() => expect(cards()).toEqual(["Other chat"]));
-    await waitFor(() => expect(acks(view)).toHaveLength(2));
+    await waitFor(() => expect(acks(view)).toHaveLength(1));
+    expect(cards()).toEqual([]);
     expect(native).not.toHaveBeenCalled();
   });
 

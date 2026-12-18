@@ -86,6 +86,7 @@ import {
   withVerifiedTeamActor,
 } from "../team/server-team.js";
 import { resolveLabel } from "../gate/resolve.js";
+import { MOBILE_SESSION_HEADER } from "../gate/protocol-headers.js";
 import type { RelayDb } from "../db.js";
 import {
   type AccountRevocations,
@@ -103,10 +104,21 @@ import {
   joinUnavailablePage,
   linkPage,
   messageFor,
+  mobileSignInApprovePage,
   securityTxt,
   signInPage,
   emailCodePage,
 } from "./html.js";
+import {
+  MOBILE_CALLBACK_URI,
+  exchangeMobileAuthCode,
+  isValidMobileAuthState,
+  isValidPkceChallenge,
+  issueMobileAuthCode,
+  resolveMobileSession,
+  revokeMobileSessionById,
+  revokeMobileSessionByToken,
+} from "./mobile-auth.js";
 import {
   apexSecurityHeaders,
   accountSameOriginViolation as sameOriginViolation,
@@ -133,6 +145,8 @@ export const ACCOUNT_RATE_LIMITS = {
   machineCodeMintPerAccount: { limit: 10, periodMs: MINUTE_MS },
   machineCodeFailurePerIp: { limit: 30, periodMs: MINUTE_MS },
   credentialedApiPerIp: { limit: 60, periodMs: MINUTE_MS },
+  mobileAuthApprovePerAccount: { limit: 10, periodMs: MINUTE_MS },
+  mobileAuthApprovePerIp: { limit: 30, periodMs: MINUTE_MS },
   githubAppApiPerIp: { limit: 300, periodMs: MINUTE_MS },
 } as const satisfies Readonly<Record<string, RateLimitRule>>;
 
@@ -176,6 +190,12 @@ export interface AccountAppDeps {
 
 const redeemMachineSchema = z.object({
   code: z.string(),
+  deviceName: z.string().trim().min(1).max(128).optional(),
+});
+
+const exchangeMobileAuthSchema = z.object({
+  code: z.string().min(16).max(256),
+  codeVerifier: z.string().regex(/^[A-Za-z0-9_-]{43,128}$/u),
   deviceName: z.string().trim().min(1).max(128).optional(),
 });
 
@@ -294,6 +314,14 @@ export function createAccountApp(input: AccountAppDeps): Hono {
     googleSignIn: auth.googleEnabled === true,
   });
 
+  const mobileSignInSecurityHeaders = apexSecurityHeaders(
+    input.config.baseDomain,
+    {
+      googleSignIn: auth.googleEnabled === true,
+      allowMobileCallback: true,
+    },
+  );
+
   const securityTxtBody = securityTxt({
     appUrl: appOrigin,
     contact: input.config.securityContact,
@@ -329,13 +357,29 @@ export function createAccountApp(input: AccountAppDeps): Hono {
     ACCOUNT_RATE_LIMITS.credentialedApiPerIp,
   );
 
+  const mobileAuthApprovePerAccount = limiter(
+    ACCOUNT_RATE_LIMITS.mobileAuthApprovePerAccount,
+  );
+
+  const mobileAuthApprovePerIp = limiter(
+    ACCOUNT_RATE_LIMITS.mobileAuthApprovePerIp,
+  );
+
   const githubAppApiPerIp = limiter(ACCOUNT_RATE_LIMITS.githubAppApiPerIp);
 
   const app = new Hono();
 
   app.use("*", async (c, next) => {
     await next();
-    c.res = withApexSecurityHeaders(c.res, securityHeaders);
+
+    const isMobileSignIn =
+      c.req.path === "/mobile/sign-in" ||
+      c.req.path.startsWith("/mobile/sign-in/");
+
+    c.res = withApexSecurityHeaders(
+      c.res,
+      isMobileSignIn ? mobileSignInSecurityHeaders : securityHeaders,
+    );
 
     if (c.req.path.includes("workflow")) {
       c.header("referrer-policy", "no-referrer");
@@ -413,6 +457,8 @@ export function createAccountApp(input: AccountAppDeps): Hono {
     `${DASHBOARD_PATH}/*`,
     "/link",
     "/link/*",
+    "/mobile/sign-in",
+    "/mobile/sign-in/*",
     "/join",
     "/join/*",
     "/sign-in",
@@ -527,7 +573,7 @@ export function createAccountApp(input: AccountAppDeps): Hono {
     message: string | null,
     issued: IssuedCode | null,
   ): Promise<Response> {
-    const state = await getAccountState(deps, session.user.id);
+    const state = await getAccountState(deps, session.user.id, now());
 
     return htmlResponse(
       dashboardPage(state, {
@@ -649,6 +695,83 @@ export function createAccountApp(input: AccountAppDeps): Hono {
       ),
     );
   });
+
+  app.get("/mobile/sign-in", async (c) => {
+    const codeChallenge = c.req.query("code_challenge") ?? "";
+    const state = c.req.query("state") ?? "";
+
+    if (
+      !isValidPkceChallenge(codeChallenge) ||
+      !isValidMobileAuthState(state)
+    ) {
+      return htmlResponse(errorPage(400), 400);
+    }
+
+    const nextPath = `/mobile/sign-in?code_challenge=${codeChallenge}&state=${state}`;
+
+    if (safeAppPath(nextPath, appOrigin) === null) {
+      return htmlResponse(errorPage(400), 400);
+    }
+
+    const session = await apexSession(c);
+
+    if (session === null) {
+      return htmlResponse(
+        signInPage(
+          nextPath,
+          null,
+          auth.googleEnabled === true,
+          auth.emailSender !== undefined,
+        ),
+      );
+    }
+
+    return htmlResponse(
+      mobileSignInApprovePage({
+        displayName: session.user.name,
+        githubLogin: session.user.githubLogin,
+        email: session.user.email,
+        codeChallenge,
+        state,
+        nextPath,
+      }),
+      200,
+      session.setCookies,
+    );
+  });
+
+  app.post("/mobile/sign-in/approve", (c) =>
+    signedInForm(c, async (session, fields) => {
+      const refused = await refuseSignedInForm(
+        c,
+        [mobileAuthApprovePerAccount, session.user.id],
+        mobileAuthApprovePerIp,
+      );
+
+      if (refused !== null) return refused;
+
+      const codeChallenge = fields.get("code_challenge") ?? "";
+      const state = fields.get("state") ?? "";
+
+      if (
+        !isValidPkceChallenge(codeChallenge) ||
+        !isValidMobileAuthState(state)
+      ) {
+        return htmlResponse(errorPage(400), 400);
+      }
+
+      const { code } = issueMobileAuthCode(input.database.db, {
+        userId: session.user.id,
+        codeChallenge,
+        now: now(),
+      });
+
+      return seeOther(
+        `${MOBILE_CALLBACK_URI}?code=${encodeURIComponent(code)}&state=${encodeURIComponent(state)}`,
+        session.setCookies,
+      );
+    }),
+  );
 
   app.post("/sign-out", async (c) => {
     const fields = await readForm(c.req.raw);
@@ -1160,6 +1283,20 @@ export function createAccountApp(input: AccountAppDeps): Hono {
     (c, s) => revokeMachine(deps, s.user.id, c.req.param("machineId") ?? ""),
   );
 
+  handleDashboardFormAction(
+    "/mobile-sessions/:sessionId/revoke",
+    "mobile-session-revoked",
+    async (c, s) =>
+      revokeMobileSessionById(
+        input.database.db,
+        s.user.id,
+        c.req.param("sessionId") ?? "",
+        now(),
+      )
+        ? { ok: true }
+        : { error: "not-found" },
+  );
+
   app.post(`${DASHBOARD_PATH}/sign-in-methods/link`, (c) =>
     signedInForm(c, async (session, fields) => {
       const refused = await refuseSignedInForm(
@@ -1341,6 +1478,35 @@ export function createAccountApp(input: AccountAppDeps): Hono {
   );
 
   app.get("/api/connect/servers", async (c) => {
+    const mobileSessionToken =
+      c.req.header(MOBILE_SESSION_HEADER)?.trim() ?? "";
+
+    if (mobileSessionToken !== "") {
+      const refused = await admitCredentialedApi(c);
+
+      if (refused !== null) return refused;
+
+      const resolved = resolveMobileSession(
+        input.database.db,
+        mobileSessionToken,
+        now(),
+      );
+
+      if (resolved === null) return jsonError("unauthorized", 401);
+
+      const servers = await listAccountServers(
+        deps.db,
+        resolved.userId,
+        now(),
+        deps.tunnelConnected,
+      );
+
+      return Response.json(
+        { servers },
+        { headers: { "cache-control": "no-store" } },
+      );
+    }
+
     const session = await apexSession(c);
 
     if (session === null) return jsonError("unauthorized", 401);
@@ -1353,6 +1519,66 @@ export function createAccountApp(input: AccountAppDeps): Hono {
     );
 
     return Response.json({ servers });
+  });
+
+  app.post("/api/connect/mobile-auth/exchange", async (c) => {
+    const refused = await admitRedeem(c);
+
+    if (refused !== null) return refused;
+
+    const parsed = exchangeMobileAuthSchema.safeParse(
+      await c.req.raw.json().catch(() => null),
+    );
+
+    if (!parsed.success) return jsonError("invalid_request", 400);
+
+    const exchanged = exchangeMobileAuthCode(input.database.db, {
+      code: parsed.data.code,
+      codeVerifier: parsed.data.codeVerifier,
+      deviceName: parsed.data.deviceName,
+      clientIp: clientIp(c),
+      now: now(),
+    });
+
+    if (!exchanged.ok) {
+      return Response.json(
+        { error: exchanged.error },
+        {
+          status: exchanged.status,
+          headers: { "cache-control": "no-store" },
+        },
+      );
+    }
+
+    return Response.json(
+      {
+        sessionId: exchanged.sessionId,
+        sessionToken: exchanged.sessionToken,
+        expiresAt: exchanged.expiresAt,
+        user: exchanged.user,
+      },
+      { status: 200, headers: { "cache-control": "no-store" } },
+    );
+  });
+
+  app.post("/api/connect/mobile-auth/sign-out", async (c) => {
+    const refused = await admitCredentialedApi(c);
+
+    if (refused !== null) return refused;
+
+    const token = c.req.header(MOBILE_SESSION_HEADER)?.trim() ?? "";
+
+    if (
+      token === "" ||
+      !revokeMobileSessionByToken(input.database.db, token, now())
+    ) {
+      return jsonError("unauthorized", 401);
+    }
+
+    return Response.json(
+      { ok: true },
+      { status: 200, headers: { "cache-control": "no-store" } },
+    );
   });
 
   async function admitCredentialedApi(

@@ -51,6 +51,67 @@ function readSentEvents(envelopes: readonly Envelope[]): Event[] {
 }
 
 describe("scrubErrorReportEvent", () => {
+  it("prevents sender geolocation without forwarding any user fields on interruptions", () => {
+    const event = createErrorEvent({
+      user: {
+        id: "private-account",
+        ip_address: "192.0.2.123",
+        geo: { city: "private-location" },
+      },
+      contexts: {
+        diagnostic: {
+          operation: "thread-interrupted",
+          stage: "execute",
+          outcome: "terminal",
+          failureClass: "unknown",
+          failureCode: "turn_interrupted_unknown",
+        },
+      },
+    });
+
+    const scrub = (input: Event) =>
+      scrubErrorReportEvent(input, homeDir, { service: "coordinator" });
+
+    const once = scrub(event);
+
+    expect(once.user).toStrictEqual({ ip_address: "0.0.0.0" });
+    expect(scrub(once)).toEqual(once);
+    expect(JSON.stringify(once)).not.toMatch(/private-|192\.0\.2\.123/);
+  });
+
+  it.each([
+    { approvalDenialCount: "private-message" },
+    { approvalDenialCount: 0 },
+    { approvalDenialCount: 1_001 },
+    { approvalDenialCount: 2.5 },
+    { providerId: "claude-code" },
+    { operation: "provider-request" },
+    { failureCode: "turn_interrupted_unknown" },
+  ])("omits untrusted or unrelated approval counts %j", (overrides) => {
+    const event = scrubErrorReportEvent(
+      createErrorEvent({
+        contexts: {
+          diagnostic: {
+            operation: "thread-interrupted",
+            stage: "execute",
+            outcome: "terminal",
+            providerId: "codex",
+            failureClass: "sdk-rejected",
+            failureCode: "codex_approval_limit",
+            approvalDenialCount: 3,
+            ...overrides,
+          },
+        },
+      }),
+      homeDir,
+    );
+
+    expect(event.contexts?.diagnostic).toBeDefined();
+    expect(event.contexts?.diagnostic).not.toHaveProperty(
+      "approvalDenialCount",
+    );
+  });
+
   it("preserves Local Voice cause and owned frames through repeated scrubbing", () => {
     const source = "standalone-plugins/local-voice/server.ts";
     const bundle = `plugins/cache/builtin/identity_v1_${"a".repeat(64)}/dist/server.js`;

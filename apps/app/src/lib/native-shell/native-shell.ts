@@ -1,6 +1,7 @@
 import {
   bridgeConfirmPayloadSchema,
   bridgeConfirmResultSchema,
+  bridgeConnectSignInResultSchema,
   bridgePromptPayloadSchema,
   bridgePromptResultSchema,
   type BridgeConfirmPayload,
@@ -81,6 +82,7 @@ const KNOWN_CAPABILITIES: Record<NativeCapability, true> = {
   "share-file": true,
   "font-scale": true,
   "confirm-prompt": true,
+  "connect-sign-in": true,
   "bot-access": true,
   appearance: true,
 };
@@ -253,6 +255,26 @@ export function shellOpenNative(screen: NativeScreen): boolean {
   shell.post({ type: "open-native", screen });
 
   return true;
+}
+
+export function canRequestConnectSignIn(): boolean {
+  const shell = getNativeShell();
+
+  return shell !== null && shell.has("connect-sign-in");
+}
+
+export async function shellRequestConnectSignIn(): Promise<{
+  signedIn: boolean;
+}> {
+  const shell = getNativeShell();
+
+  if (shell === null || !shell.has("connect-sign-in")) {
+    throw new Error("Omnyo Connect account sign-in is unavailable");
+  }
+
+  return bridgeConnectSignInResultSchema.parse(
+    await shell.request("connect-sign-in", {}),
+  );
 }
 
 export function canOpenNativeScreen(): boolean {
