@@ -1,9 +1,8 @@
-import { execFile } from "node:child_process";
+import { execAbsoluteFileWithQos } from "./lib/exec-absolute-file.js";
 import { createHash } from "node:crypto";
 import { lstat, mkdtemp, open, rename, rm } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { release } from "node:os";
-import { promisify } from "node:util";
 import { parse } from "yaml";
 import { readRuntimeIdentity } from "@omnyo/server-archive";
 import { z } from "zod";
@@ -15,8 +14,6 @@ import { parseReleaseVersion } from "@omnyo/config/release-version";
 import { HOST_DAEMON_PROTOCOL_VERSION } from "@omnyo/host-daemon-contract";
 
 import { standaloneBundle } from "./macos-permissions.js";
-
-const run = promisify(execFile);
 
 export const standaloneIdentifier = "dev.omnyo.worker";
 
@@ -106,22 +103,27 @@ export async function verifyWorkerApp(path = bundle, expectedVersion?: string) {
 
   if (!(await lstat(path)).isDirectory() || !(await lstat(binary)).isFile())
     throw new Error("Missing Omnyo executable");
-  await run(
+  await execAbsoluteFileWithQos(
     "/usr/bin/codesign",
     ["--verify", "--deep", "--strict", "-R=" + requirement, path],
     options,
   );
-  await run(
+  await execAbsoluteFileWithQos(
     "/usr/sbin/spctl",
     ["--assess", "--type", "execute", path],
     options,
   );
-  const { stdout } = await run("/usr/bin/file", ["-b", binary], options);
+
+  const { stdout } = await execAbsoluteFileWithQos(
+    "/usr/bin/file",
+    ["-b", binary],
+    options,
+  );
 
   if (!stdout.includes(process.arch === "arm64" ? "arm64" : "x86_64"))
     throw new Error("Unsupported Omnyo architecture");
 
-  const version = await run(
+  const version = await execAbsoluteFileWithQos(
     "/usr/bin/plutil",
     [
       "-extract",
@@ -169,7 +171,7 @@ export async function installStandaloneWorker(
 
   if (!process.execPath.endsWith("/bin/node"))
     throw new Error("Use the official Node.js distribution");
-  await run(
+  await execAbsoluteFileWithQos(
     "/usr/bin/codesign",
     [
       "--verify",
@@ -239,9 +241,13 @@ async function installRelease(
 
     if (bytes !== file.size || digest.digest("base64") !== file.sha512)
       throw new Error("Download mismatch");
-    await run("/usr/bin/ditto", ["-x", "-k", archive, stage], {
-      timeout: 180_000,
-    });
+    await execAbsoluteFileWithQos(
+      "/usr/bin/ditto",
+      ["-x", "-k", archive, stage],
+      {
+        timeout: 180_000,
+      },
+    );
     const extracted = join(stage, basename(destination));
     await verifyWorkerApp(extracted, file.version);
 

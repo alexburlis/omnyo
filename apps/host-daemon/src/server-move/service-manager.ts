@@ -2,7 +2,7 @@ import { execFile, spawn } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, openSync } from "node:fs";
 import { dirname } from "node:path";
 import { promisify } from "node:util";
-import { resolveWorkloadQosLaunch } from "@omnyo/process-utils";
+import { resolveWorkloadQosLaunchForAbsolutePath } from "@omnyo/process-utils";
 import type { ServiceDefinition } from "./service-definition.js";
 
 const execFileAsync = promisify(execFile);
@@ -83,10 +83,9 @@ export const defaultDetachedProcessSpawner: DetachedProcessSpawner = (
   const fd = openSync(request.logPath, "a", 0o600);
 
   try {
-    const launch = resolveWorkloadQosLaunch({
+    const launch = resolveWorkloadQosLaunchForAbsolutePath({
       command: request.command,
       args: request.args,
-      env: request.env,
     });
 
     const child = spawn(launch.command, launch.args, {

@@ -6,7 +6,7 @@ import { basename, delimiter, isAbsolute, resolve, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { AgentRuntimeOptions } from "@omnyo/agent-runtime";
 import { assignIfDefined } from "@omnyo/config/objects";
-import { resolveWorkloadQosLaunch } from "@omnyo/process-utils";
+import { resolveWorkloadQosLaunchForAbsolutePath } from "@omnyo/process-utils";
 
 interface ResolveLocalOmnyoExecutablePathOptions {
   cliExecutablePath?: string;
@@ -233,10 +233,9 @@ function defaultSpawnUserShellEnv(
     }
 
     try {
-      const launch = resolveWorkloadQosLaunch({
+      const launch = resolveWorkloadQosLaunchForAbsolutePath({
         command: args.command,
         args: args.args,
-        env: args.env,
       });
 
       child = spawn(launch.command, launch.args, {

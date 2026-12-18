@@ -1,5 +1,4 @@
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
+import { execAbsoluteFileWithQos } from "./lib/exec-absolute-file.js";
 import {
   accessSync,
   closeSync,
@@ -61,8 +60,6 @@ const SCREEN_RECORDING_PREFLIGHT_JXA = [
 ].join(" ");
 
 const SCREEN_RECORDING_PROBE_TIMEOUT_MS = 5_000;
-
-const execFileAsync = promisify(execFile);
 
 export const OMNYO_APP_EXECUTABLE_PATTERN =
   /(?:^|\/)Omnyo[^/]*\.app\/Contents\/MacOS\/Omnyo(?:\s|$)/u;
@@ -133,7 +130,7 @@ export function parseScreenRecordingPreflightOutput(
 
 export async function defaultProbeScreenRecording(): Promise<MacosScreenRecordingStatus> {
   try {
-    const { stdout } = await execFileAsync(
+    const { stdout } = await execAbsoluteFileWithQos(
       "/usr/bin/osascript",
       ["-l", "JavaScript", "-e", SCREEN_RECORDING_PREFLIGHT_JXA],
       {
@@ -150,8 +147,8 @@ export async function defaultProbeScreenRecording(): Promise<MacosScreenRecordin
 
 export async function defaultReadPsOutput(): Promise<string> {
   try {
-    const { stdout } = await execFileAsync(
-      "ps",
+    const { stdout } = await execAbsoluteFileWithQos(
+      "/bin/ps",
       ["-axo", "pid=,ppid=,command="],
       {
         encoding: "utf8",
@@ -274,7 +271,7 @@ export async function isMacosAppReplaced(
   pid: number,
   executable: string,
 ): Promise<boolean> {
-  const { stdout } = await execFileAsync(
+  const { stdout } = await execAbsoluteFileWithQos(
     "/usr/sbin/lsof",
     ["-nP", "-a", "-p", String(pid), "-d", "txt", "-F", "Dfin"],
     { encoding: "utf8", timeout: 5000 },

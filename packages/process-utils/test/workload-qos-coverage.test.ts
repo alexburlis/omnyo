@@ -74,7 +74,8 @@ describe("workload QoS spawn coverage guard", () => {
 
         const usesQosWrapper =
           content.includes("resolveWorkloadQosLaunch") ||
-          content.includes("resolveWorkloadQosForkOptions");
+          content.includes("resolveWorkloadQosForkOptions") ||
+          content.includes("execAbsoluteFileWithQos(");
 
         if (!usesQosWrapper) {
           violations.push(relPath);
