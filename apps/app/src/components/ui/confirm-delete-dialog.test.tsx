@@ -48,6 +48,45 @@ function mountConfirmation(intent?: "deliberate" | "consequence") {
 
 afterEach(cleanup);
 
+it("returns focus to the button that opened it, and says when it is busy", async () => {
+  function Harness() {
+    const [open, setOpen] = useState(false);
+
+    return (
+      <>
+        <button type="button" onClick={() => setOpen(true)}>
+          Delete branch
+        </button>
+        <ConfirmDeleteDialog open={open} onOpenChange={setOpen}>
+          <ConfirmDeleteDialogContent
+            title="Delete branch?"
+            description="The branch will be removed."
+            confirmLabel="Delete"
+            pending
+            onConfirm={vi.fn()}
+          />
+        </ConfirmDeleteDialog>
+      </>
+    );
+  }
+
+  render(<Harness />);
+  const opener = screen.getByRole("button", { name: "Delete branch" });
+  opener.focus();
+  fireEvent.click(opener);
+
+  const dialog = await screen.findByRole("dialog");
+
+  expect(
+    within(dialog)
+      .getByRole("button", { name: "Delete" })
+      .getAttribute("aria-busy"),
+  ).toBe("true");
+  await waitFor(() => expect(document.activeElement).toBe(dialog));
+  fireEvent.keyDown(dialog, { key: "Escape" });
+  await waitFor(() => expect(document.activeElement).toBe(opener));
+});
+
 describe("shared confirmation behavior", () => {
   it("always offers Cancel and sends the default action to the deliberate confirm button", async () => {
     const onConfirm = mountConfirmation("deliberate");

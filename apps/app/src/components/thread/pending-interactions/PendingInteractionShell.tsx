@@ -24,6 +24,7 @@ import {
   getDisclosureRevealClass,
 } from "@omnyo/shared-ui/motion";
 import { ExpandableLine } from "@/components/ui/expandable-line.js";
+import { StatusDot } from "@omnyo/shared-ui/status-dot";
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { ResponsiveDrawerShell } from "@omnyo/shared-ui/responsive-overlay";
 import { useMobilePendingInteraction } from "./MobilePendingInteraction";
@@ -284,7 +285,7 @@ export function PendingInteractionShell({
               onClick={handleToggle}
               className="flex min-h-8 min-w-0 flex-1 items-center gap-2 rounded-2xl pl-3 pr-2 text-left pointer-coarse:min-h-9 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
             >
-              <AttentionDot hasError={Boolean(errorMessage)} />
+              <StatusDot tone={errorMessage ? "error" : "warning"} />
               <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">
                 {label}
               </span>
@@ -304,7 +305,7 @@ export function PendingInteractionShell({
         >
           <div className="flex min-h-11 shrink-0 flex-wrap items-center gap-2 border-b border-border-hairline px-3 pb-2">
             <span className="flex min-w-0 flex-1 items-center gap-2 text-sm font-semibold text-foreground">
-              <AttentionDot hasError={Boolean(errorMessage)} />
+              <StatusDot tone={errorMessage ? "error" : "warning"} />
               <span
                 className={
                   headerBadge ? "min-w-0 truncate" : "min-w-0 break-words"
@@ -363,7 +364,7 @@ export function PendingInteractionShell({
       className="@container relative mb-2 flex min-h-0 min-w-0 max-w-full flex-col overflow-hidden rounded-2xl border border-border-hairline bg-surface-raised-solid text-xs text-muted-foreground shadow-card"
     >
       <div className="flex min-h-8 shrink-0 items-center gap-2 py-0.5 pl-3 pr-1">
-        <AttentionDot hasError={Boolean(errorMessage)} />
+        <StatusDot tone={errorMessage ? "error" : "warning"} />
         <button
           type="button"
           aria-controls={contentId}
@@ -439,23 +440,4 @@ function BreakableLabel({ label }: { label: string }) {
       {part === "/" || part === "\\" ? <wbr /> : null}
     </Fragment>
   ));
-}
-
-function AttentionDot({ hasError }: { hasError: boolean }) {
-  if (hasError) {
-    return (
-      <Icon
-        name="AlertCircle"
-        aria-hidden="true"
-        className="size-3.5 shrink-0 text-destructive-text"
-      />
-    );
-  }
-
-  return (
-    <span
-      aria-hidden="true"
-      className="size-2 shrink-0 rounded-full ring-[3px] bg-attention ring-surface-attention"
-    />
-  );
 }

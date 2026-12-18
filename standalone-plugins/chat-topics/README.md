@@ -82,21 +82,24 @@ On touchscreens, hold the icon to open the overview. Click or tap the icon to to
 
 ## The list
 
-The list follows Omnyo's rail selection. A project shows only its chats, without
-repeating its name: Omnyo's title bar names the project, and the New chat row
-counts its chats. Each chat takes one line: a state dot, the title, and a muted
-pencil when it has an unsent draft. A long title fades out at its trailing edge
-instead of ending in an ellipsis. The dot shows the state, including for the
-open chat:
+The list follows Omnyo's project switcher. A project shows only its chats, without
+repeating its name, because the switcher above the list names it. Each chat takes
+one line: the title, a muted pencil when it has an unsent draft, and one mark at
+the trailing edge. A long title fades out at its trailing edge instead of ending
+in an ellipsis. The mark shows a chat that needs attention, works or waits; every
+other row shows its age instead. An unread title is bold. With every project in one list,
+a dot before the title shows the state:
 
-- red: Failed; yellow: Needs you; yellow ring: Blocked;
+- red ring with a cross: Failed; amber dot: Needs you; amber ring: Blocked;
 - separate green dot: unread result; spinning ring: Working, with the number of
   running subagents inside when there are any; dashed ring: Waiting;
-- green check: Ready to archive; grey ring with a centre pip: External;
+- grey check: Ready to archive; grey ring with a centre pip: External;
 - no mark: Open.
 
-A project's chats sort into Running, Pinned, Needs you, Failed, Blocked, Waiting,
-Open, External, Ready to archive and Shelf. External chats have only an outside
+A project's chats sort into Needs you, Working, Pinned, Open and Shelf. Needs you
+includes failed and blocked chats, in that order after questions. Open holds
+everything else, with waiting chats and then chats that are ready to archive at
+its end. External chats have only an outside
 event left that nobody in the chat can speed up, such as App Store review; the
 row reads "Awaiting" and names that event. Every view reads the same server-owned work
 summary. The row shows its recorded reason, except that a running chat shows
@@ -130,20 +133,19 @@ clears it, for example after grouping. Folder rows are not chats, so selection
 gestures and Command+A skip them. The Inbox ignores groups.
 
 The Inbox renders the server's cards and work views, one line per card. The
-capsule reveals the Running section. A chat that needs your answer is
-highlighted, and opening it shows the question in the chat that asked it. Waiting
-starts open; click its heading to fold it. Waiting chats do not count as Inbox cards or enter Archive done chats.
+capsule reveals the Working group. Opening a chat that needs your answer shows
+the question in the chat that asked it. Waiting sits inside Open and starts open;
+click its heading to fold it. Waiting chats do not count as Inbox cards or enter Archive done chats.
 Saved Glance prose does not create an approval or a required reply.
 Rows move to their new section and position the moment a chat changes, with no
 animation or delay, including while you hover the list or a menu is open.
 The first layout waits for the core thread snapshot. Tidy is not a work-status
 source, so disabling its sidebar marker does not change grouping.
 
-Running starts open in the global Inbox. Its heading shows a spinning ring
-beside the number of running chats, so you can still see how much is working
-after you fold it. Shelf is the last section by default, and its titles use the same
-color as other rows. Running chats form one list across projects, with a project icon on each row. Project Running sections start expanded. Click the heading
-to collapse or expand Running.
+Working starts open in the global Inbox, and its heading counts the running
+chats after you fold it. Shelf is the last section by default, and its titles use the same
+color as other rows. Running chats form one list across projects, with a project icon on each row. Click the heading
+to collapse or expand Working.
 
 The live capsule lists Working chats with optional Glance phase text. On
 desktop it sits in the middle of the app footer and also counts chats that need
@@ -151,7 +153,7 @@ you, listing them first with their question or reason; such a chat is not
 counted as running there. Click the capsule to open the list above it; hovering
 does not open it. Click outside the capsule and list, or press Escape, to close
 it. On a phone, a compact capsule in the sidebar counts running chats and, with
-the Inbox open, expands the Running section in place. Both show a short note when a chat
+the Inbox open, expands the Working group in place. Both show a short note when a chat
 finishes. Glance card data comes from Glance's `cards.index`; it never
 classifies work status.
 
@@ -161,19 +163,27 @@ The Inbox renders the server's snapshot from `sdk.experimental_inbox`. The
 server decides each chat's view, card, primary and order; the list shows them as
 given and never works them out itself.
 
-A header stays pinned above the list. Its bar shows how your chats split between
-Needs you, Running, Finished and Waiting, and the four counts under it filter the
-list: click a count to show only that state, click it again or press Esc to show
-everything. Needs you includes Failed, and Finished includes Ready to archive. A
-filter opens its sections while it is on and clears itself when its state empties.
+**Needs you lists every waiting chat.** Each row has the title and one line that
+says why it waits. The row itself stays uncoloured: one amber dot beside the
+section's count marks the group, red when everything in it failed. Resting rows
+end in their age, or a red mark for a failed chat. Hover a row or reach it with
+the keyboard and its one action takes that place: Answer, Reply or Retry. On a
+touch screen the action is always there as an icon. Questions come first, then
+failures, in the order Omnyo gives. Up to five rows show; with six or more, four
+show and "Show N more" opens the rest. The chat you have open, or reach with the
+keyboard, always stays in view with the rows above it. With two or more failed chats, the line under
+the rows offers Retry for all of them; when the section is folded, its heading
+does.
 
 Coworkers (state machines and other bots) live in the Bots space, not here. Chats
 they own stay out of the list in both views.
 
-The list has seven sections, each with a heading and count, by default in this order:
-Needs you, Failed, Finished, Ready to archive, Running, Waiting and Shelf. A section with
-no chats stays out of the list. Every section heading folds and unfolds its
-section, and this device remembers each choice; every section starts open except
+The list has four groups, each with a heading and count, by default in this order:
+Needs you, Working, Open and Shelf. They hold the seven sections that Omnyo
+stores: Failed sits in Needs you, and Finished, Waiting and Ready to archive sit
+in Open, where Waiting and Ready to archive keep their own small headings. A
+group with no chats stays out of the list. Every heading folds and unfolds its
+chats, and this device remembers each choice; everything starts open except
 the Shelf. Ready to archive also has an Archive all button; it, like Shift+E, turns into
 an inline Cancel / Archive N? confirmation in that heading. When
 every shown section is empty, the list says so. Drag a heading above or below
@@ -185,34 +195,34 @@ for desktop; on a phone, use Settings.
 any section except Needs you, can show empty sections, and resets to the
 default. This device remembers these choices, and keyboard navigation follows
 them. While Running is hidden, the footer capsule opens its own panel instead of
-expanding Running in place. Ready to archive holds
+expanding Working in place. Ready to archive holds
 exactly the chats the server marks finished and ready to archive. Failed operations
-appear in Failed with their recovery actions. Finished results without archive
-readiness appear in Finished; only chats asking for required input appear in Needs you. A shelved chat whose card is OK, Archive or a runs
+appear in Needs you with their recovery actions, after the chats asking for
+required input. Finished results without archive readiness appear in Open. A shelved chat whose card is OK, Archive or a runs
 card stays on the Shelf; it moves to Needs you only when it asks something of you. Each top-level chat appears once. Sub-chats appear only under
 their parent; a chat continued in a newer chat appears within that chat's children,
 labeled "Source", instead of appearing as a separate top-level row. A working chat
 (its agent's turn, a queued turn, or a workflow or background command it started)
-sits in Running until the work stops, then its card shows every earlier result.
+sits in Working until the work stops, then its card shows every earlier result.
 Questions, failures and decisions still appear as cards while work runs. The
-footer capsule expands Running in place; Esc collapses it.
+footer capsule expands Working in place; Esc collapses it.
 
-- **Cards.** Questions first, then the oldest. Each card takes one line: one
-  leading project mark, the title and age. The mark carries a corner dot when
-  the chat needs you or is running, and a hollow attention ring when it is
-  blocked. A long title fades out at its trailing edge instead of ending in an
-  ellipsis. A chat that needs your answer is
-  highlighted. A card with one open single-choice or text question shows the
-  question, its choices and a reply field, and you answer it in the list; the
-  recommended choice is marked, and typed text goes with the choice as a note
-  when the question allows notes. A chat with several open questions or a
+- **Rows.** Each chat takes one line: its project icon, the title, and at the
+  trailing edge either a state mark (red ring with a cross for failed, hollow
+  ring for blocked, dashed ring for waiting, spinner for working) or its age.
+  Under Waiting, the heading says it, so a row there keeps its own timing instead. A long title fades out at its trailing edge instead of ending in an
+  ellipsis. A chat with one open single-choice or text question offers Answer:
+  choose it, or move to the row with J / K, and the question, its choices and a
+  reply field unfold in the list; the recommended choice is marked, and typed
+  text goes with the choice as a note when the question allows notes. A chat with several open questions or a
   multi-select question shows a button that opens the chat that asked, often a
   sub-chat, and you answer there. The X beside the question skips it, or all of
-  them, without an answer. Clicking the rest of the card opens the chat. Hovering a Needs you card shows its kind and
+  them, without an answer; clicking a card outside its controls opens the chat.
+  Hovering a Needs you row shows its kind and
   every outstanding cause; other rows show the hover card described below. Clicking
   a card never adds a second line: its primary, Wait and Reply sit at the top of
   the row's ⋯ menu, beside Archive and Shelve. Right-click shows the usual chat
-  menu. A card whose chat is still running shows the running corner dot unless
+  menu. A card whose chat is still running shows the spinner unless
   the chat needs you or is blocked. The keys
   below still act on the focused card.
 - **Runs.** One card groups an automation's results. Its primary is "Archive N
@@ -231,7 +241,7 @@ footer capsule expands Running in place; Esc collapses it.
 - **Row chips.** A stack chip with a number shows and hides the chat's subchats;
   an arrow chip marks a chat that continues an earlier one, and "Earlier chat"
   marks the earlier one. Hover a chip to read what it means.
-- **Running.** A second line shows the chat's current step: its Glance summary
+- **Working.** A second line shows the chat's current step: its Glance summary
   while that is fresh, otherwise the server's running label. When the chat keeps
   a todo list, a done/total count ends that line and a thin bar under the row
   shows progress.
@@ -242,8 +252,8 @@ footer capsule expands Running in place; Esc collapses it.
   ring at the end of the row to open the same card as a sheet. The ring fills
   with todo progress and shows a check when the chat is finished.
 - **Shelf.** Shelved chats that no other section shows, in sidebar Shelf order.
-  Drag a Shelf row in the sidebar or Inbox to move it. The project mark
-  carries the same corner marks as a card for their current view. The section
+  Drag a Shelf row in the sidebar or Inbox to move it. Each row
+  ends in the same state mark as a card for its current view. The section
   starts folded; your choice is remembered.
 
 With the list focused:
@@ -349,7 +359,7 @@ bundle instead. It only reads.
 `tests/inbox-feed.e2e.mjs` checks the server-owned Inbox on an installed Omnyo
 (`OMNYO_TEST_URL`) with `dist/app.js` and `dist/app.css`; `--installed` tests the
 installed bundle. It picks five idle, unrelated live chats and serves its own Inbox snapshot for
-them, then checks section order and placement, Running open by default, the
+them, then checks group order and placement, every group open by default, the
 right-click view menu, hover and menu stability, opening
 a chat from its title or reason line, J and K, Enter archiving with Undo, and the
 390px layout. It answers Inbox actions itself and blocks every other write, such

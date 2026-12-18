@@ -31,6 +31,7 @@ export function ResourceSidebar({
       onResizeMouseDown={onResizeMouseDown}
       onResetSidebarWidth={onResetSidebarWidth}
       testIdPrefix={workspace}
+      title="Plugins"
     >
       <div className="mt-1 space-y-0.5">
         {PLUGIN_PAGES.map((page) => (

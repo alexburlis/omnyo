@@ -304,7 +304,7 @@ export function MarketplacesSettingsSection() {
                       </span>
                     ) : null}
                     {marketplace.official ? (
-                      <Badge variant="outline" className="text-2xs font-normal">
+                      <Badge variant="outline" className="text-2xs">
                         Official
                       </Badge>
                     ) : null}

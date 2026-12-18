@@ -12,6 +12,8 @@ interface AnswerCardProps {
   onOpen: () => void;
 }
 
+const drafts = new Map<string, string>();
+
 export function AnswerSent({ outcome }: { outcome: AnswerOutcome }) {
   return (
     <p className="ctf-answer-note" role="status" data-answer-sent="">
@@ -59,7 +61,8 @@ function AnswerError({ flight }: { flight: AnswerFlight | null }) {
 }
 
 export function AnswerCard({ model, flight, keys, onAnswer, onSkip, onOpen }: AnswerCardProps) {
-  const [text, setText] = useState("");
+  const questionId = model.kind === "quick" ? model.question.id : null;
+  const [text, setText] = useState(() => drafts.get(questionId ?? "") ?? "");
   const sending = flight?.kind === "sending";
 
   if (model.kind === "open")
@@ -88,6 +91,11 @@ export function AnswerCard({ model, flight, keys, onAnswer, onSkip, onOpen }: An
 
   const typed = answerText(text) !== null;
 
+  const send = (value: string | null) => {
+    drafts.delete(model.question.id);
+    onAnswer(value, text);
+  };
+
   return (
     <div
       className="ctf-card-body ctf-answer"
@@ -107,7 +115,7 @@ export function AnswerCard({ model, flight, keys, onAnswer, onSkip, onOpen }: An
               aria-keyshortcuts={keys ? String(option.digit) : undefined}
               title={option.description ?? option.label}
               disabled={sending}
-              onClick={() => onAnswer(option.value, text)}
+              onClick={() => send(option.value)}
             >
               {keys ? <kbd>{option.digit}</kbd> : null}
               <span className="ctf-answer-option-label">{option.label}</span>
@@ -121,7 +129,7 @@ export function AnswerCard({ model, flight, keys, onAnswer, onSkip, onOpen }: An
           onSubmit={(event) => {
             event.preventDefault();
 
-            if (typed && !sending) onAnswer(null, text);
+            if (typed && !sending) send(null);
           }}
         >
           <input
@@ -133,7 +141,10 @@ export function AnswerCard({ model, flight, keys, onAnswer, onSkip, onOpen }: An
             maxLength={ANSWER_TEXT_MAX}
             disabled={sending}
             enterKeyHint="send"
-            onChange={(event) => setText(event.target.value)}
+            onChange={(event) => {
+              setText(event.target.value);
+              drafts.set(model.question.id, event.target.value);
+            }}
           />
           <button
             type="submit"

@@ -2,8 +2,11 @@ import { useSyncExternalStore } from "react";
 import type { ReactNode } from "react";
 import { experimental_Icon as Icon } from "@omnyo/plugin-sdk/app";
 import { age, createdLabel } from "../lib/feed.ts";
+import { replacesAge, type RowMark } from "../lib/inbox.ts";
 import { subchatAriaLabel, subchatHint } from "../lib/subchat-label.ts";
+import { StatusDot } from "@omnyo/shared-ui/status-dot";
 import { useHint } from "./hint.tsx";
+import type { DotKind } from "./state-dot.tsx";
 
 const MINUTE = 60_000;
 
@@ -141,12 +144,6 @@ export function SubChatToggle({
           <span className="ct-kids-count">{count - earlier}</span>
         </>
       )}
-      {fresh > 0 ? (
-        <span
-          className="absolute -top-px -right-px size-1.5 rounded-full bg-[var(--attention,var(--foreground))] shadow-[0_0_0_1.5px_var(--sidebar,var(--background))]"
-          aria-hidden
-        />
-      ) : null}
       {hint}
     </button>
   );
@@ -160,20 +157,52 @@ export function RowAgeSlot({ at, verb }: { at: number; verb: string }) {
   );
 }
 
+function RowMarkGlyph({ mark }: { mark: RowMark | DotKind }) {
+  switch (mark) {
+    case "run":
+      return (
+        <svg className="ctf-row-mark-spin" viewBox="0 0 10 10" aria-hidden>
+          <path d="M5 1.2A3.8 3.8 0 1 1 1.2 5" />
+        </svg>
+      );
+    case "need":
+      return <StatusDot tone="warning" />;
+    case "failed":
+      return <StatusDot tone="error" />;
+    case "wait":
+    case "que":
+      return <StatusDot tone="pending" />;
+    default:
+      return null;
+  }
+}
+
+export function RowTrailing({ mark, at }: { mark: RowMark | DotKind | null; at: number }) {
+  if (!replacesAge(mark)) return <RowAgeSlot at={at} verb="Last activity" />;
+
+  return (
+    <span className="ctf-row-mark" data-dot={mark} aria-hidden>
+      <RowMarkGlyph mark={mark} />
+    </span>
+  );
+}
+
 interface RowRailProps {
+  lead?: ReactNode;
   meta?: ReactNode;
   kids: ReactNode;
   action?: ReactNode;
   menu: ReactNode;
 }
 
-export function RowRail({ meta = null, kids, action = null, menu }: RowRailProps) {
+export function RowRail({ lead = null, meta = null, kids, action = null, menu }: RowRailProps) {
   return (
     <div
       className="ct-rail"
       data-kids={kids !== null}
       data-action={action !== null ? "true" : undefined}
     >
+      {lead === null ? null : <span className="ct-rail-lead">{lead}</span>}
       {kids === null && meta === null ? null : (
         <span className="ct-rail-kids" data-ct-trailing="">
           {meta}

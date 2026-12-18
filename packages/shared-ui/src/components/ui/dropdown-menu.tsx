@@ -36,6 +36,7 @@ import {
 } from "./menu-styles.js";
 import { MenuHoverProvider, useMenuItemHover } from "./menu-item-hover.js";
 import {
+  DISCLOSURE_CHEVRON_TRANSITION,
   FLOATING_FADE_MOTION,
   FLOATING_MENU_MOTION,
 } from "./motion.js";
@@ -568,9 +569,70 @@ const DropdownMenuGroup = React.forwardRef<
 
 DropdownMenuGroup.displayName = "DropdownMenuGroup";
 
-const DropdownMenuPortal = DropdownMenuPrimitive.Portal;
+/** Submenus portal themselves. On a phone everything stays in the sheet. */
+function DropdownMenuPortal(
+  props: React.ComponentProps<typeof DropdownMenuPrimitive.Portal>,
+) {
+  const { isCompactViewport } = useResponsiveMenu();
 
-const DropdownMenuSub = DropdownMenuPrimitive.Sub;
+  return isCompactViewport ? (
+    props.children
+  ) : (
+    <DropdownMenuPrimitive.Portal {...props} />
+  );
+}
+
+/**
+ * A phone sheet has no room beside it, so a submenu there opens in place, under
+ * the row that names it.
+ */
+const CompactSubContext = React.createContext<{
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  contentId: string;
+} | null>(null);
+
+function DropdownMenuSub(
+  props: React.ComponentProps<typeof DropdownMenuPrimitive.Sub>,
+) {
+  const { isCompactViewport } = useResponsiveMenu();
+
+  return isCompactViewport ? (
+    <CompactSub {...props} />
+  ) : (
+    <DropdownMenuPrimitive.Sub {...props} />
+  );
+}
+
+function CompactSub({
+  children,
+  open: controlledOpen,
+  defaultOpen = false,
+  onOpenChange: onControlledOpenChange,
+}: React.ComponentProps<typeof DropdownMenuPrimitive.Sub>) {
+  const [ownOpen, setOwnOpen] = React.useState(defaultOpen);
+  const contentId = React.useId();
+  const open = controlledOpen ?? ownOpen;
+
+  const onOpenChange = React.useCallback(
+    (next: boolean) => {
+      setOwnOpen(next);
+      onControlledOpenChange?.(next);
+    },
+    [onControlledOpenChange],
+  );
+
+  const context = React.useMemo(
+    () => ({ open, onOpenChange, contentId }),
+    [contentId, onOpenChange, open],
+  );
+
+  return (
+    <CompactSubContext.Provider value={context}>
+      {children}
+    </CompactSubContext.Provider>
+  );
+}
 
 const DropdownMenuSubTrigger = React.forwardRef<
   React.ComponentRef<typeof DropdownMenuPrimitive.SubTrigger>,
@@ -583,21 +645,59 @@ const DropdownMenuSubTrigger = React.forwardRef<
       className,
       inset,
       children,
+      disabled,
+      textValue,
       onPointerEnter: callerPointerEnter,
       onKeyDown: callerKeyDown,
       ...props
     },
     ref,
   ) => {
+    const compactSub = React.useContext(CompactSubContext);
+
     const { hoverProps } = useMenuItemHover({
       onPointerEnter: callerPointerEnter,
       onKeyDown: callerKeyDown,
     });
 
+    if (compactSub !== null) {
+      return (
+        <button
+          ref={ref as React.RefCallback<HTMLButtonElement> | null}
+          type="button"
+          role="menuitem"
+          aria-expanded={compactSub.open}
+          aria-controls={compactSub.open ? compactSub.contentId : undefined}
+          disabled={disabled}
+          data-disabled={disabled ? "" : undefined}
+          data-state={compactSub.open ? "open" : "closed"}
+          className={cn(
+            MENU_COMPACT_ITEM_BASE_CLASS,
+            inset && "pl-7",
+            className,
+          )}
+          onClick={() => compactSub.onOpenChange(!compactSub.open)}
+        >
+          {children}
+          <Icon
+            name="ChevronRight"
+            aria-hidden="true"
+            className={cn(
+              "ml-auto",
+              DISCLOSURE_CHEVRON_TRANSITION,
+              compactSub.open && "rotate-90",
+            )}
+          />
+        </button>
+      );
+    }
+
     return (
       <DropdownMenuPrimitive.SubTrigger
         ref={ref}
         className={cn(MENU_SUB_TRIGGER_BASE_CLASS, inset && "pl-7", className)}
+        disabled={disabled}
+        textValue={textValue}
         {...props}
         {...hoverProps}
       >
@@ -628,26 +728,44 @@ const DropdownMenuSubContent = React.forwardRef<
       ...props
     },
     ref,
-  ) => (
-    <DropdownMenuPrimitive.Portal>
-      <DropdownMenuPrimitive.SubContent
-        ref={ref}
-        {...usePortalScopeProps()}
-        collisionPadding={collisionPadding}
-        className={cn(
-          "z-50 origin-(--radix-dropdown-menu-content-transform-origin)",
-          MENU_CONTENT_BASE_CLASS,
-          MENU_CONTENT_SIZE_CLASSES[size],
-          scrollable && MENU_CONTENT_SCROLLABLE_CLASS,
-          FLOATING_FADE_MOTION,
-          className,
-        )}
-        {...props}
-      >
-        <MenuHoverProvider>{children}</MenuHoverProvider>
-      </DropdownMenuPrimitive.SubContent>
-    </DropdownMenuPrimitive.Portal>
-  ),
+  ) => {
+    const compactSub = React.useContext(CompactSubContext);
+    const scopeProps = usePortalScopeProps();
+
+    if (compactSub !== null) {
+      return compactSub.open ? (
+        <div
+          ref={ref}
+          role="group"
+          id={compactSub.contentId}
+          className={cn("flex flex-col gap-0.5 pl-4", className)}
+        >
+          {children}
+        </div>
+      ) : null;
+    }
+
+    return (
+      <DropdownMenuPrimitive.Portal>
+        <DropdownMenuPrimitive.SubContent
+          ref={ref}
+          {...scopeProps}
+          collisionPadding={collisionPadding}
+          className={cn(
+            "z-50 origin-(--radix-dropdown-menu-content-transform-origin)",
+            MENU_CONTENT_BASE_CLASS,
+            MENU_CONTENT_SIZE_CLASSES[size],
+            scrollable && MENU_CONTENT_SCROLLABLE_CLASS,
+            FLOATING_FADE_MOTION,
+            className,
+          )}
+          {...props}
+        >
+          <MenuHoverProvider>{children}</MenuHoverProvider>
+        </DropdownMenuPrimitive.SubContent>
+      </DropdownMenuPrimitive.Portal>
+    );
+  },
 );
 
 DropdownMenuSubContent.displayName =

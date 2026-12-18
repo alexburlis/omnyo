@@ -35,6 +35,7 @@ import {
   moveDecision,
   moveGridFocus,
   moveGroupedFocus,
+  settledStage,
   type FocusKey,
   type LaneEntries,
   type PaneMode,
@@ -43,6 +44,8 @@ import {
   type WorkLane,
 } from "./model";
 import {
+  LANES_GUTTER_CLASS,
+  LANES_GUTTER_WIDTH,
   LANE_MIN_WIDTH,
   TRAILING_CLASS,
   TRAILING_WIDTH,
@@ -65,6 +68,7 @@ import { useAttachedHandle } from "./scroll-handle";
 import {
   WORK_DRAG_TYPE,
   WORK_LANE_CONTAINER_CLASS,
+  WORK_LANE_WELL_CLASS,
   WorkSlip,
   WorkSlipSkeleton,
 } from "./slip";
@@ -132,7 +136,7 @@ export interface WorkBoardProps {
   idBase: string;
   windowDays: WorkWindowDays;
   hiddenStages: HiddenStagesControl | null;
-  showMilestone: boolean;
+  currentUserId: string | null;
   live: RailLiveControls;
   deploy: BoardDeploy;
   actions: WorkItemMenuActions;
@@ -184,7 +188,7 @@ export function WorkBoard({
   idBase,
   windowDays,
   hiddenStages,
-  showMilestone,
+  currentUserId,
   live,
   deploy,
   actions,
@@ -589,7 +593,7 @@ export function WorkBoard({
     focusKeyMove(id, key);
   };
 
-  const gap = density === "compact" ? "gap-1" : "gap-1.5";
+  const stages = lanes.map((lane) => lane.stage);
 
   const control = (id: string) => ({
     ref: roving.register(id),
@@ -599,18 +603,32 @@ export function WorkBoard({
 
   const laneBody = (view: LaneView, grid: boolean) => {
     const { lane } = view;
+    const settled = settledStage(lane.stage);
+
+    const gap = settled
+      ? "gap-x-1.5"
+      : density === "compact"
+        ? "gap-1"
+        : "gap-1.5";
+
+    /** Finished work lies on the page itself, its first line level with the cards beside it. */
+    const well = settled ? "p-1.5 pt-[9px]" : WORK_LANE_WELL_CLASS;
 
     if (loading)
       return (
-        <div className={cn("flex flex-col", gap)}>
+        <div className={cn("flex flex-col", gap, well)}>
           {[0, 1, 2].map((index) => (
-            <WorkSlipSkeleton key={index} density={density} />
+            <WorkSlipSkeleton
+              key={index}
+              density={density}
+              stage={lane.stage}
+            />
           ))}
         </div>
       );
 
     return (
-      <>
+      <div className={well} data-work-lane-well={settled ? undefined : ""}>
         {view.visible.length > 0 ? (
           <div
             ref={grid ? gridRef : undefined}
@@ -623,7 +641,7 @@ export function WorkBoard({
                 item={item}
                 now={now}
                 density={density}
-                showMilestone={showMilestone}
+                currentUserId={currentUserId}
                 selected={selectedKey === item.key}
                 tabbable={roving.tabbableId === item.id}
                 draggable={!coarse}
@@ -651,12 +669,12 @@ export function WorkBoard({
             ))}
           </div>
         ) : view.ghost ? null : (
-          <p className="px-1 pt-1 text-xs text-subtle-foreground">
+          <p className="px-2.5 py-1.5 text-xs text-muted-foreground">
             {emptyLaneLabel(lane.stage, windowDays)}
           </p>
         )}
         {view.ghost ? (
-          <div className="px-1 pt-1 text-xs text-muted-foreground">
+          <div className="px-2.5 py-1.5 text-xs text-muted-foreground">
             <p>{WORK_COPY.ghostLive}</p>
             {deploy.canConfigure ? (
               <Button
@@ -699,13 +717,18 @@ export function WorkBoard({
             {WORK_COPY.showMore}
           </Button>
         ) : null}
-      </>
+      </div>
     );
   };
 
-  const footer = (view: LaneView) =>
+  const footer = (view: LaneView, inset = "px-4") =>
     view.footer ? (
-      <footer className="shrink-0 border-t border-border-hairline px-3 py-2 text-xs text-muted-foreground">
+      <footer
+        className={cn(
+          "shrink-0 pb-3.5 pt-3 text-xs text-muted-foreground",
+          inset,
+        )}
+      >
         <p>{noDeploySourceNote([...deploy.missingNames])}</p>
         {deploy.canConfigure ? (
           <Button
@@ -828,10 +851,12 @@ export function WorkBoard({
       </div>
     );
   } else if (grouped) {
-    const columns = laneColumns(lanes.length, hiddenStages !== null, false);
+    const columns = laneColumns(stages, hiddenStages !== null, false);
 
     const minWidth =
-      lanes.length * LANE_MIN_WIDTH + (hiddenStages ? TRAILING_WIDTH : 0);
+      LANES_GUTTER_WIDTH +
+      lanes.length * LANE_MIN_WIDTH +
+      (hiddenStages ? TRAILING_WIDTH : 0);
 
     lanesArea = (
       <div
@@ -869,8 +894,11 @@ export function WorkBoard({
                   id={headerId}
                   className="sticky left-0 w-fit max-w-full px-3"
                 />
-                <div className="grid w-full" style={columns}>
-                  {entry.views.map((view, index) => (
+                <div
+                  className={cn("grid w-full", LANES_GUTTER_CLASS)}
+                  style={columns}
+                >
+                  {entry.views.map((view) => (
                     <div
                       key={view.scope}
                       className={cn(
@@ -883,8 +911,7 @@ export function WorkBoard({
                         aria-label={laneLabel(view, group)}
                         data-work-lane={view.lane.stage}
                         className={cn(
-                          "flex min-h-12 min-w-0 flex-1 flex-col p-2",
-                          index > 0 && "border-l border-border-seam-vertical",
+                          "mx-1 mb-2 flex min-w-0 flex-1 flex-col rounded-xl",
                           laneClass(view),
                         )}
                         {...laneDrop(view)}
@@ -895,13 +922,7 @@ export function WorkBoard({
                     </div>
                   ))}
                   {hiddenStages ? (
-                    <div
-                      aria-hidden="true"
-                      className={cn(
-                        "border-l border-border-seam-vertical",
-                        TRAILING_CLASS,
-                      )}
-                    />
+                    <div aria-hidden="true" className={TRAILING_CLASS} />
                   ) : null}
                 </div>
               </section>
@@ -931,11 +952,14 @@ export function WorkBoard({
           <div
             ref={scroller(view.scope)}
             onScroll={saveTop(view.scope)}
-            className="relative min-h-0 flex-1 overflow-y-auto p-2"
+            className={cn(
+              "relative min-h-0 flex-1 overflow-y-auto px-2 pb-2",
+              narrow && "pt-2",
+            )}
           >
             {laneBody(view, singleStage)}
           </div>
-          {footer(view)}
+          {footer(view, "px-6")}
         </section>
       </div>
     ) : null;
@@ -955,11 +979,11 @@ export function WorkBoard({
       >
         <div
           {...composite}
-          className="grid h-full min-w-full"
-          style={laneColumns(rendered.length, hiddenStages !== null, false)}
+          className={cn("grid h-full min-w-full", LANES_GUTTER_CLASS)}
+          style={laneColumns(stages, hiddenStages !== null, false)}
         >
-          {rendered.map((view, index) => (
-            // INVARIANT: the unbordered wrapper is the query container, so a lane with a seam switches at the same width as one without.
+          {rendered.map((view) => (
+            // INVARIANT: the wrapper is the query container, so the lane's own margin never changes the width its slips measure.
             <div
               key={view.scope}
               className={cn(
@@ -973,8 +997,7 @@ export function WorkBoard({
                 aria-describedby={describedBy(view.lane)}
                 data-work-lane={view.lane.stage}
                 className={cn(
-                  "flex min-h-0 min-w-0 flex-1 flex-col",
-                  index > 0 && "border-l border-border-seam-vertical",
+                  "mx-1 mb-2 flex min-h-0 min-w-0 flex-1 flex-col rounded-xl",
                   laneClass(view),
                 )}
                 {...laneDrop(view)}
@@ -982,7 +1005,7 @@ export function WorkBoard({
                 <div
                   ref={scroller(view.scope)}
                   onScroll={saveTop(view.scope)}
-                  className="relative min-h-0 flex-1 overflow-y-auto p-2"
+                  className="relative min-h-0 flex-1 overflow-y-auto rounded-xl"
                 >
                   {laneBody(view, false)}
                 </div>
@@ -991,13 +1014,7 @@ export function WorkBoard({
             </div>
           ))}
           {hiddenStages ? (
-            <div
-              aria-hidden="true"
-              className={cn(
-                "border-l border-border-seam-vertical",
-                TRAILING_CLASS,
-              )}
-            />
+            <div aria-hidden="true" className={TRAILING_CLASS} />
           ) : null}
         </div>
       </div>

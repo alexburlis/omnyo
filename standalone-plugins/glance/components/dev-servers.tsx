@@ -1167,9 +1167,8 @@ function ServerHeader({ threadId }: { threadId: string }) {
           title={label}
         >
           <Icon name="Server" className="size-4" aria-hidden="true" />
-          <span
-            aria-hidden="true"
-            className={`size-1.5 rounded-full ${running > 0 ? "bg-success" : starting ? "bg-warning" : hasRed ? "bg-destructive" : "bg-muted-foreground"}`}
+          <StatusDot
+            tone={running > 0 ? "active" : starting ? "pending" : hasRed ? "error" : "neutral"}
           />
           <span aria-hidden="true">{current ? rows.length : "?"}</span>
         </button>

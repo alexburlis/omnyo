@@ -149,6 +149,7 @@ export function SegmentedControl<Value extends string>({
     >
       <span
         aria-hidden="true"
+        data-slot="segmented-indicator"
         className={cn(
           SEGMENTED_INDICATOR_TRANSITION,
           "pointer-events-none absolute inset-y-0.5 left-0.5 -z-10 w-[calc((100%-0.25rem)/var(--segment-count))] translate-x-[calc(var(--segment-index)*100%)] rounded-md bg-surface-thumb shadow-control",
@@ -185,7 +186,11 @@ export function SegmentedControl<Value extends string>({
             {option.icon === undefined ? null : (
               <Icon name={option.icon} aria-hidden="true" />
             )}
-            {option.label}
+            {typeof option.label === "string" ? (
+              <span className="min-w-0 truncate">{option.label}</span>
+            ) : (
+              option.label
+            )}
           </button>
         );
       })}

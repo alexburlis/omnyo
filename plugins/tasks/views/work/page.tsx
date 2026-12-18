@@ -847,7 +847,7 @@ export function WorkPage({
             idBase={idBase}
             windowDays={preference.windowDays}
             hiddenStages={hiddenControl}
-            showMilestone={showMilestone}
+            currentUserId={session?.currentUser.userId ?? null}
             handleRef={boardHandle}
             live={live}
             deploy={deploy}

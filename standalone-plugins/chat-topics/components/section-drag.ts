@@ -1,29 +1,29 @@
 import { useCallback, useEffect, useState } from "react";
 import type { DragEvent } from "react";
-import type { DropPlace, InboxSectionKey } from "../lib/inbox-order.ts";
+import type { DropPlace } from "../lib/inbox-order.ts";
 
-export interface SectionDrop {
-  key: InboxSectionKey;
+export interface SectionDrop<Key extends string> {
+  key: Key;
   place: DropPlace;
 }
 
-export type SectionDragState =
+export type SectionDragState<Key extends string> =
   | { kind: "idle" }
-  | { kind: "dragging"; key: InboxSectionKey; drop: SectionDrop | null };
+  | { kind: "dragging"; key: Key; drop: SectionDrop<Key> | null };
 
-export type SectionDragEvent =
-  | { type: "START"; key: InboxSectionKey }
-  | { type: "OVER"; key: InboxSectionKey; place: DropPlace }
+export type SectionDragEvent<Key extends string> =
+  | { type: "START"; key: Key }
+  | { type: "OVER"; key: Key; place: DropPlace }
   | { type: "END" };
 
 function assertNever(value: never): never {
   throw new Error(`Unhandled state/event: ${JSON.stringify(value)}`);
 }
 
-export function transitionSectionDrag(
-  state: SectionDragState,
-  event: SectionDragEvent,
-): SectionDragState {
+export function transitionSectionDrag<Key extends string>(
+  state: SectionDragState<Key>,
+  event: SectionDragEvent<Key>,
+): SectionDragState<Key> {
   switch (event.type) {
     case "START":
       return { kind: "dragging", key: event.key, drop: null };
@@ -46,11 +46,11 @@ function placeOf(event: DragEvent<HTMLElement>): DropPlace {
   return event.clientY < box.top + box.height / 2 ? "before" : "after";
 }
 
-export function useSectionDrag(
+export function useSectionDrag<Key extends string>(
   enabled: boolean,
-  move: (moved: InboxSectionKey, target: InboxSectionKey, place: DropPlace) => void,
+  move: (moved: Key, target: Key, place: DropPlace) => void,
 ) {
-  const [state, setState] = useState<SectionDragState>({ kind: "idle" });
+  const [state, setState] = useState<SectionDragState<Key>>({ kind: "idle" });
 
   useEffect(() => {
     if (!enabled) setState((current) => transitionSectionDrag(current, { type: "END" }));
@@ -62,7 +62,7 @@ export function useSectionDrag(
 
   const active = enabled && state.kind === "dragging" ? state : null;
 
-  const heading = (key: InboxSectionKey, label: string) =>
+  const heading = (key: Key, label: string) =>
     enabled
       ? {
           draggable: true,
@@ -77,7 +77,7 @@ export function useSectionDrag(
         }
       : {};
 
-  const section = (key: InboxSectionKey) =>
+  const section = (key: Key) =>
     active === null
       ? {}
       : {

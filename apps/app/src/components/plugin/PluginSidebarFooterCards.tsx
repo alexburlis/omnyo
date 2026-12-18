@@ -12,7 +12,7 @@ type CardPlacement = NonNullable<
 
 export type SidebarFooterCardPlacement =
   | "sidebar"
-  | "rail"
+  | "usage"
   | "footer"
   | "status"
   | "feedback"
@@ -76,7 +76,7 @@ function cardsForPlacement(
       return otherCards(cards);
     case "feedback":
       return cards.filter(isFeedbackCard);
-    case "rail":
+    case "usage":
     case "avatar":
       return cards.filter(isUsageCard);
     case "footer":
@@ -89,7 +89,7 @@ function cardsForPlacement(
 const PLACEMENT_CLASS: Record<SidebarFooterCardPlacement, string> = {
   sidebar: "contents",
   feedback: "contents",
-  rail: "flex w-full flex-col items-center",
+  usage: "flex h-full items-center",
   footer: "flex h-full shrink-0 items-center gap-4",
   status: "flex h-full items-center gap-2.5",
   avatar: "contents",
@@ -98,7 +98,7 @@ const PLACEMENT_CLASS: Record<SidebarFooterCardPlacement, string> = {
 const GROUP_LABEL: Record<SidebarFooterCardPlacement, string | undefined> = {
   sidebar: undefined,
   feedback: undefined,
-  rail: undefined,
+  usage: undefined,
   footer: "Live resources",
   status: "Live usage and resources",
   avatar: undefined,
@@ -128,7 +128,7 @@ export function PluginSidebarFooterCards({
   if (cards.length === 0) return null;
 
   const cardPlacement: CardPlacement =
-    placement === "status"
+    placement === "status" || placement === "usage"
       ? "footer"
       : placement === "feedback"
         ? "rail"

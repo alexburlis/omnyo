@@ -560,6 +560,33 @@ describe("batched Work ledger reads from SQLite", () => {
     ]);
   });
 
+  it("sorts what waits on a person before priority: reviews, failing checks, then unconnected repositories", () => {
+    const seed = setup();
+    const urgent = addTask(seed, { priority: "urgent" });
+    const repository = addTask(seed, { priority: "low" });
+    addPullRequest(seed, repository, {
+      repo: "example/unconnected",
+      approved: false,
+    });
+    const failing = addTask(seed, { priority: "low" });
+    addPullRequest(seed, failing, {
+      snapshot: { checksState: "failing", checksFailed: 1, checksTotal: 9 },
+    });
+    const review = addTask(seed, { priority: "low" });
+    addPullRequest(seed, review, {
+      reviews: [
+        { kind: "user", login: "priya-s", requestedAt: NOW.toISOString() },
+      ],
+    });
+
+    expect(ledger(seed).items.map((item) => item.id)).toEqual([
+      review.id,
+      failing.id,
+      repository.id,
+      urgent.id,
+    ]);
+  });
+
   it("marks truncation only when the candidate limit has a 501st row", () => {
     const seed = setup();
 

@@ -3,7 +3,6 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { isContainerContextMenuTarget } from "@/components/ui/context-menu";
 import { Icon } from "@/components/ui/icon";
-import { DelayedLoading } from "@/components/ui/delayed-loading";
 import {
   ResourceContextMenu,
   ResourceListPanel,
@@ -268,13 +267,11 @@ export function WorkflowRunHistory({
     );
   } else if (runs === undefined) {
     body = (
-      <DelayedLoading>
-        <ResourceListState
-          state="loading"
-          message="Loading runs"
-          loadingRows={2}
-        />
-      </DelayedLoading>
+      <ResourceListState
+        state="loading"
+        message="Loading runs"
+        loadingRows={2}
+      />
     );
   } else if (runs.length === 0) {
     body = (

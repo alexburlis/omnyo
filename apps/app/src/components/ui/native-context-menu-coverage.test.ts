@@ -27,7 +27,7 @@ const provedRoots = {
   "apps/app/src/components/secondary-panel/NewTabFileSearch.tsx": 2,
   "apps/app/src/components/secondary-panel/SecondaryPanelTabStrip.tsx": 1,
   "apps/app/src/components/secondary-panel/info/info-list.tsx": 1,
-  "apps/app/src/components/sidebar/AppNavRail.tsx": 3,
+  "apps/app/src/components/sidebar/AppNavRail.tsx": 2,
   "apps/app/src/components/sidebar/RailSpaceTile.tsx": 1,
   "apps/app/src/components/sidebar/RailToolsLauncher.tsx": 2,
   "apps/app/src/components/sidebar/SectionSidebar.tsx": 2,

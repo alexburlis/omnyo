@@ -26,6 +26,10 @@
       "type": "registry:ui"
     },
     {
+      "name": "attachment-chip",
+      "type": "registry:ui"
+    },
+    {
       "name": "avatar",
       "type": "registry:ui"
     },
@@ -162,7 +166,15 @@
       "type": "registry:ui"
     },
     {
+      "name": "kbd",
+      "type": "registry:ui"
+    },
+    {
       "name": "label",
+      "type": "registry:ui"
+    },
+    {
+      "name": "list-row",
       "type": "registry:ui"
     },
     {
@@ -207,6 +219,10 @@
     },
     {
       "name": "native-presentation-context",
+      "type": "registry:ui"
+    },
+    {
+      "name": "nav-strip",
       "type": "registry:ui"
     },
     {
@@ -330,6 +346,10 @@
       "type": "registry:ui"
     },
     {
+      "name": "search-field",
+      "type": "registry:ui"
+    },
+    {
       "name": "section-header",
       "type": "registry:ui"
     },
@@ -375,6 +395,10 @@
     },
     {
       "name": "sortable-motion",
+      "type": "registry:ui"
+    },
+    {
+      "name": "status-dot",
       "type": "registry:ui"
     },
     {
@@ -464,6 +488,10 @@
     {
       "name": "use-reorder-dnd",
       "type": "registry:ui"
+    },
+    {
+      "name": "use-return-focus",
+      "type": "registry:hook"
     },
     {
       "name": "use-sidebar-reorder-dnd",

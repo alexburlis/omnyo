@@ -49,11 +49,7 @@ export function RailToolContextMenuItems({
         </ActionMenuItem>
       ) : null}
       {onViewDetails ? (
-        <ActionMenuItem
-          surface={surface}
-          icon="Info"
-          onSelect={onViewDetails}
-        >
+        <ActionMenuItem surface={surface} icon="Info" onSelect={onViewDetails}>
           View details
         </ActionMenuItem>
       ) : null}
@@ -75,7 +71,7 @@ export function RailToolContextMenuItems({
           icon="SlidersHorizontal"
           onSelect={onCustomize}
         >
-          Customize rail
+          Customize apps
         </ActionMenuItem>
       ) : null}
       {onDisable ? (
@@ -121,11 +117,7 @@ export function RailSpaceContextMenuItems({
         {besideLabel}
       </ActionMenuItem>
       {onViewDetails ? (
-        <ActionMenuItem
-          surface={surface}
-          icon="Info"
-          onSelect={onViewDetails}
-        >
+        <ActionMenuItem surface={surface} icon="Info" onSelect={onViewDetails}>
           View details
         </ActionMenuItem>
       ) : null}

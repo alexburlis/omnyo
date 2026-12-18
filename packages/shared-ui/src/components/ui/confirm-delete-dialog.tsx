@@ -9,6 +9,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from "./dialog";
+import { useReturnFocus } from "./hooks/use-return-focus";
+import { Icon } from "./icon";
 
 import {
   useNativePresentation,
@@ -69,8 +71,12 @@ function WebConfirmDeleteDialogContent({
           data-confirm-default={intent === "deliberate" ? "" : undefined}
           autoFocus={intent === "deliberate"}
           disabled={pending || confirmDisabled}
+          aria-busy={pending || undefined}
           onClick={onConfirm}
         >
+          {pending ? (
+            <Icon name="Spinner" aria-hidden="true" className="animate-spin" />
+          ) : null}
           {confirmLabel}
         </Button>
       </DialogFooter>
@@ -95,6 +101,7 @@ function WebConfirmDeleteDialog({
   children,
 }: ConfirmDeleteDialogProps) {
   const contentRef = useRef<HTMLDivElement>(null);
+  const { captureFocus, returnFocus } = useReturnFocus();
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange} modal={modal}>
@@ -103,7 +110,9 @@ function WebConfirmDeleteDialog({
         className={className}
         hideCloseButton
         onPointerDownOutside={(event) => event.preventDefault()}
+        onAfterCloseAutoFocus={returnFocus}
         onOpenAutoFocus={(event) => {
+          captureFocus();
           const content = contentRef.current;
 
           if (!content) return;

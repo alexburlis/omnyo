@@ -17,6 +17,7 @@ import { Icon } from "@omnyo/shared-ui/icon";
 import { Input } from "@omnyo/shared-ui/input";
 import { RadioGroup, RadioGroupItem } from "@omnyo/shared-ui/radio-group";
 import { CollapsibleSection } from "@omnyo/shared-ui/section-header";
+import { StatusDot } from "@omnyo/shared-ui/status-dot";
 import { StatusBadge, type StatusTone } from "@omnyo/shared-ui/status-row";
 import { COARSE_POINTER_INPUT_HEIGHT_CLASS } from "@omnyo/shared-ui/coarse-pointer-sizing";
 import { OptionPicker } from "@/components/pickers/OptionPicker";
@@ -409,12 +410,7 @@ export function MachineAccessInlineContent({
           {selected !== "direct" && effective !== undefined && !setup ? (
             <>
               <span className="inline-flex shrink-0 items-center gap-1.5 font-medium text-foreground">
-                {ready ? (
-                  <span
-                    className="size-1.5 shrink-0 rounded-full bg-success"
-                    aria-hidden="true"
-                  />
-                ) : null}
+                {ready ? <StatusDot tone="success" /> : null}
                 {ready ? "Ready" : "Unavailable"}
               </span>
               <span className="min-w-0 break-words text-subtle-foreground [overflow-wrap:anywhere]">
@@ -600,12 +596,7 @@ function MachineAccessStatus({
       {!setup && (
         <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-xs">
           <p className="inline-flex shrink-0 items-center gap-1.5 font-medium">
-            {ready ? (
-              <span
-                className="size-1.5 shrink-0 rounded-full bg-success"
-                aria-hidden="true"
-              />
-            ) : null}
+            {ready ? <StatusDot tone="success" /> : null}
             {ready ? "Ready" : "Unavailable"}
           </p>
           <p className="min-w-0 break-words text-subtle-foreground [overflow-wrap:anywhere]">

@@ -133,21 +133,18 @@ describe("app.css mobile drawer backdrop", () => {
   });
 });
 
-describe("app.css mobile bottom rail actions", () => {
-  it("keeps compact 32x36 touch sizing and resting 0.8 task icon opacity in mobile coarse rails", () => {
+describe("app.css phone sidebar header actions", () => {
+  it("keeps compact 32x36 touch sizing and resting 0.8 task icon opacity on coarse phones", () => {
     const mobileCoarseBlock = css
       .split("@media (max-width: 767px) and (pointer: coarse) {")[1]
       ?.split("/* Full-viewport progressive frosted blur layer")[0];
 
     expect(mobileCoarseBlock).toBeDefined();
     expect(mobileCoarseBlock).toMatch(
-      /\[data-testid="sidebar-bottom-rail"\] \.ct-task-toggle \{\s*width: 32px;\s*height: 36px;/,
+      /\[data-sidebar-header-actions\] \.ct-task-toggle,\s*\[data-sidebar-header-actions\] \[data-sidebar="menu-button"\] \{\s*width: 32px;\s*height: 36px;/,
     );
     expect(mobileCoarseBlock).toMatch(
-      /\[data-testid="sidebar-bottom-rail"\]\s+\.ct-task-toggle:not\(\[aria-checked="true"\]\)\s+\[data-icon-root\] \{\s*opacity: 0\.8;/,
-    );
-    expect(mobileCoarseBlock).toMatch(
-      /\[data-testid="sidebar-bottom-rail"\]\s+\[data-mobile-rail-actions\]\s+\[data-sidebar="menu-button"\] \{\s*width: 32px;\s*height: 36px;/,
+      /\[data-sidebar-header-actions\]\s+\.ct-task-toggle:not\(\[aria-checked="true"\]\)\s+\[data-icon-root\] \{\s*opacity: 0\.8;/,
     );
   });
 });

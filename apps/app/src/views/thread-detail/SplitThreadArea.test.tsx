@@ -190,7 +190,6 @@ vi.mock("@/components/ui/sidebar.js", () => ({
   useIsSidebarShowing: () => sidebarState.showing,
   useOptionalIsSidebarShowing: () => sidebarState.showing,
   useOptionalSidebarActions: () => null,
-  useSidebarKeepsCollapsedRail: () => false,
   useIsSidebarFramed: () => sidebarState.framed,
 }));
 

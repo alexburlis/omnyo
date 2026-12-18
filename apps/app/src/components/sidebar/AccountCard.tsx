@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { INSET_FOCUS_RING_CLASS } from "@omnyo/shared-ui/focus-ring";
+import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { Icon } from "@omnyo/shared-ui/icon";
 import {
   DISCLOSURE_CHEVRON_TRANSITION,
@@ -10,6 +11,7 @@ import { cn } from "@omnyo/shared-ui/lib/utils";
 import { useAppCommandShortcut } from "@/components/commands/AppCommandProvider";
 import { openAppUpdateResultDetails } from "@/components/app-update/app-update-details-store";
 import { relaunchIntoDesktopUpdate } from "@/components/app-update/DesktopUpdatePromptHost";
+import { FooterStatusLine } from "@/components/plugin/FooterStatusLine";
 import { PluginSidebarFooterCards } from "@/components/plugin/PluginSidebarFooterCards";
 import {
   FooterItemIcon,
@@ -90,6 +92,7 @@ export function AccountCard({
   const themePreference = useThemePreference();
   const settingsShortcut = useAppCommandShortcut("settings.open");
   const reportBug = useReportBug();
+  const isCompactViewport = useIsCompactViewport();
   const footerPreferences = useSidebarFooterPreferences("footer");
 
   const [openDisclosureKey, setOpenDisclosureKey] = useState<string | null>(
@@ -160,9 +163,20 @@ export function AccountCard({
       </div>
 
       {}
-      <div className="px-1.5 py-1.5 empty:hidden">
-        <PluginSidebarFooterCards placement="footer" />
-      </div>
+      {isCompactViewport ? (
+        <div className="flex h-11 items-center gap-1 px-1.5">
+          <FooterStatusLine fadePx={12}>
+            <PluginSidebarFooterCards placement="status" />
+          </FooterStatusLine>
+          <span className="contents" onClick={onClose}>
+            <PluginSidebarFooterCards placement="feedback" />
+          </span>
+        </div>
+      ) : (
+        <div className="px-1.5 py-1.5 empty:hidden">
+          <PluginSidebarFooterCards placement="footer" />
+        </div>
+      )}
 
       {}
       {hasAttentionRows ? (

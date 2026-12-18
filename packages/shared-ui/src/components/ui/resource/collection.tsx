@@ -1,5 +1,6 @@
 import type { ReactNode, Ref } from "react";
 import { Button, type ButtonProps } from "../button";
+import { FOCUS_RING_CLASS } from "../focus-ring";
 import { ScrollArea } from "../scroll-area";
 import { cn } from "../../../lib/utils";
 import { ResourceSectionTitle } from "./detail-shell";
@@ -360,7 +361,7 @@ export function ResourceBrowseCard({
           tabIndex={pointerOnlyOpen ? -1 : undefined}
           data-resource-card-pointer-action={pointerOnlyOpen ? "" : undefined}
           onClick={(event) => onOpen(event.currentTarget)}
-          className="absolute inset-0 cursor-pointer rounded-2xl focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+          className={`absolute inset-0 cursor-pointer rounded-2xl ${FOCUS_RING_CLASS}`}
         />
       ) : null}
       {hasLeading ? (
@@ -427,7 +428,10 @@ export function ResourceBrowseCard({
   if (contextMenuItems && contextMenuItems.length > 0) {
     return (
       <ResourceContextMenu
-        label={contextMenuLabel ?? (typeof title === "string" ? `${title} actions` : "Actions")}
+        label={
+          contextMenuLabel ??
+          (typeof title === "string" ? `${title} actions` : "Actions")
+        }
         items={contextMenuItems}
       >
         {card}

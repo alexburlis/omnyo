@@ -1,23 +1,31 @@
 import { experimental_inboxClassification } from "@omnyo/plugin-sdk";
 import { useSyncExternalStore } from "react";
 import { z } from "zod";
+import {
+  moveInboxGroupOrder,
+  stepInboxGroupOrder,
+  stepInboxMemberOrder,
+  type InboxGroupKey,
+} from "./inbox-groups.ts";
 import { readStored, removeStored, writeStored } from "./storage.ts";
 
 export const INBOX_SECTION_KEYS = experimental_inboxClassification.sectionKeys;
 
 export type InboxSectionKey = (typeof INBOX_SECTION_KEYS)[number];
 
-export function defaultInboxSectionFolded(key: InboxSectionKey): boolean {
-  return key !== "need" && key !== "failed" && key !== "run";
+export type InboxFoldKey = InboxSectionKey | "open";
+
+export function defaultInboxSectionFolded(key: InboxFoldKey): boolean {
+  return key === "shelf";
 }
 
-export function inboxSectionFoldKey(key: InboxSectionKey): string {
+export function inboxSectionFoldKey(key: InboxFoldKey): string {
   return `section:inbox:${key === "shelf" ? "shelved" : key}`;
 }
 
 export function inboxSectionFolded(
   folds: Readonly<Record<string, boolean>>,
-  key: InboxSectionKey,
+  key: InboxFoldKey,
 ): boolean {
   return folds[inboxSectionFoldKey(key)] ?? defaultInboxSectionFolded(key);
 }
@@ -29,7 +37,7 @@ export const INBOX_SECTION_LABEL: Readonly<Record<InboxSectionKey, string>> = {
   failed: "Failed",
   finished: "Finished",
   ready: "Ready to archive",
-  run: "Running",
+  run: "Working",
   waiting: "Waiting",
   shelf: "Shelf",
 };
@@ -116,10 +124,6 @@ export function stepSection(
   if (target === undefined) return [...order];
 
   return moveSection(order, key, target, step < 0 ? "before" : "after");
-}
-
-export function shownSections(sections: InboxSections): InboxSectionKey[] {
-  return sections.order.filter((key) => !sections.hidden.has(key));
 }
 
 export function sameOrder(left: readonly string[], right: readonly string[]): boolean {
@@ -267,16 +271,16 @@ function reorder(order: InboxSectionKey[]) {
   persistAndPublish({ ...sections, order });
 }
 
-export function moveInboxSection(
-  moved: InboxSectionKey,
-  target: InboxSectionKey,
-  place: DropPlace,
-) {
-  reorder(moveSection(snapshot().order, moved, target, place));
+export function moveInboxGroup(moved: InboxGroupKey, target: InboxGroupKey, place: DropPlace) {
+  reorder(moveInboxGroupOrder(snapshot().order, moved, target, place));
+}
+
+export function stepInboxGroup(key: InboxGroupKey, step: -1 | 1) {
+  reorder(stepInboxGroupOrder(snapshot().order, key, step));
 }
 
 export function stepInboxSection(key: InboxSectionKey, step: -1 | 1) {
-  reorder(stepSection(snapshot().order, key, step));
+  reorder(stepInboxMemberOrder(snapshot().order, key, step));
 }
 
 export function setInboxSectionShown(key: InboxSectionKey, shown: boolean) {

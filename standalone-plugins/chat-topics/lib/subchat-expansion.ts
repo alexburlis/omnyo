@@ -111,5 +111,5 @@ export function useSubchatExpansion(tree: ChatTree, activeThreadId: string | nul
     [expanded],
   );
 
-  return { expanded, toggle };
+  return { expanded, revealed, toggle };
 }

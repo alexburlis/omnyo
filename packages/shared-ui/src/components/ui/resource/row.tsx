@@ -5,7 +5,9 @@ import {
   type ActionMenuSurface,
 } from "../action-menu-items";
 import { Button } from "../button";
+import { DelayedLoading } from "../delayed-loading";
 import { EmptyStatePanel } from "../empty-state";
+import { FOCUS_RING_CLASS } from "../focus-ring";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -52,7 +54,9 @@ export function ResourceOverflowMenuItems({
 }) {
   return items.map((item, index) => {
     if (item.kind === "separator") {
-      return <ActionMenuSeparator key={`separator-${index}`} surface={surface} />;
+      return (
+        <ActionMenuSeparator key={`separator-${index}`} surface={surface} />
+      );
     }
 
     const usesDropdownDisabledReasonTooltip =
@@ -65,9 +69,7 @@ export function ResourceOverflowMenuItems({
         key={`${item.label}-${index}`}
         surface={surface}
         variant={item.tone === "destructive" ? "destructive" : "default"}
-        disabled={
-          item.disabled === true && !usesDropdownDisabledReasonTooltip
-        }
+        disabled={item.disabled === true && !usesDropdownDisabledReasonTooltip}
         aria-disabled={item.disabled || undefined}
         textValue={item.label}
         className={cn(
@@ -287,7 +289,8 @@ export function ResourceRow({
       aria-label={openLabel}
       onClick={onOpen}
       className={cn(
-        "block min-w-0 cursor-pointer rounded-sm text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
+        "block min-w-0 cursor-pointer rounded-sm text-left",
+        FOCUS_RING_CLASS,
         !titleAside && "w-full",
       )}
     >
@@ -453,26 +456,30 @@ export function ResourceListState({
     );
 
   if (state === "loading") {
-    return frame(
-      <ResourceListPanel>
-        <span role="status" className="sr-only">
-          {message}
-        </span>
-        <div aria-hidden="true">
-          {Array.from({ length: loadingRows }, (_, index) => (
-            <div
-              key={index}
-              className="grid grid-cols-[1.5rem_minmax(0,1fr)] items-center gap-3 py-3"
-            >
-              <Skeleton className="size-6 rounded-sm" />
-              <div className="space-y-1.5">
-                <Skeleton className="h-3.5 w-36" />
-                <Skeleton className="h-3 w-56 max-w-full" />
-              </div>
+    return (
+      <DelayedLoading>
+        {frame(
+          <ResourceListPanel>
+            <span role="status" className="sr-only">
+              {message}
+            </span>
+            <div aria-hidden="true">
+              {Array.from({ length: loadingRows }, (_, index) => (
+                <div
+                  key={index}
+                  className="grid grid-cols-[1.5rem_minmax(0,1fr)] items-center gap-3 py-3"
+                >
+                  <Skeleton className="size-6 rounded-sm" />
+                  <div className="space-y-1.5">
+                    <Skeleton className="h-3.5 w-36" />
+                    <Skeleton className="h-3 w-56 max-w-full" />
+                  </div>
+                </div>
+              ))}
             </div>
-          ))}
-        </div>
-      </ResourceListPanel>,
+          </ResourceListPanel>,
+        )}
+      </DelayedLoading>
     );
   }
 

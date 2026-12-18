@@ -499,7 +499,7 @@ const slipNamed = (slot: RenderedSlot, key: string) =>
 
 const slipsIn = (lane: HTMLElement, stage: string) =>
   within(lane).queryAllByRole("button", {
-    name: new RegExp(`^[A-Z]+-\\d+, .*, ${stage}, `),
+    name: new RegExp(`^[A-Z]+-\\d+, .*, ${stage}(?:, |$)`),
   });
 
 function laneOf(slot: RenderedSlot, key: string) {

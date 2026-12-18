@@ -7,7 +7,7 @@ const STAGE_VARS = {
 } as CSSProperties;
 
 export default {
-  title: "ui/Markdown Preview",
+  title: "components/Markdown Preview",
 };
 
 export function LocalFileLinks() {

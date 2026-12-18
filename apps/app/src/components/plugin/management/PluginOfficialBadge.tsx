@@ -1,9 +1,9 @@
-import { Pill } from "@omnyo/shared-ui/pill";
+import { Badge } from "@omnyo/shared-ui/badge";
 
 export function PluginOfficialBadge() {
   return (
-    <Pill variant="outline" size="sm" className="shrink-0 text-2xs">
+    <Badge variant="outline" size="sm" className="shrink-0 text-2xs">
       Official
-    </Pill>
+    </Badge>
   );
 }

@@ -17,26 +17,25 @@ import { useQueryClient } from "@tanstack/react-query";
 import { OverflowFade } from "@/components/ui/overflow-fade.js";
 import {
   Sidebar,
-  SidebarCollapsibleBody,
   SidebarContent,
-  SidebarMenu,
   useCloseMobileSidebar,
   useIsMobileSidebarOpen,
   useIsSidebarCompactViewport,
   useIsSidebarShowing,
 } from "@/components/ui/sidebar.js";
 import { ThreadActionSurfaceVisibility } from "@/lib/thread-actions/thread-action-registry";
+import { ChatListVisibleContext } from "./chatListShown";
 import { PluginThreadList } from "./PluginThreadList";
 import { useThreadListReplacement } from "./threadListProvider";
+import { PluginSidebarFooterDisclosure } from "@/components/plugin/PluginSidebarFooterItems";
+import { SidebarBottomActions, SidebarBottomBar } from "./SidebarBottomBar";
+import { SidebarFooterBar } from "./SidebarFooterBar";
 import {
-  PluginSidebarFooterDisclosure,
-  PluginSidebarFooterItems,
-} from "@/components/plugin/PluginSidebarFooterItems";
-import { SidebarPluginAttentionGlyph } from "./SidebarPluginAttentionGlyph";
-import { SidebarUpdatesBadge } from "./SidebarUpdatesBadge";
-import { MobileBottomRail } from "./MobileBottomRail";
+  SidebarHeaderActions,
+  SidebarHeaderActionsProvider,
+} from "./SidebarHeaderActions";
+import { useRailFolderDrop } from "./useRailFolderDrop";
 import { SidebarResizeHandle } from "./SidebarChrome";
-import { SIDEBAR_FOOTER_ACTION_CLASS } from "@omnyo/shared-ui/sidebar-row-classes";
 import {
   getThreadRoutePath,
   PROJECTLESS_THREAD_DETAIL_ROUTE_PATH,
@@ -65,10 +64,7 @@ import {
   useSidebarScopeFollowsLocation,
 } from "./sidebarScope";
 import { attachListMemoryScroll } from "./listMemory";
-import {
-  useSidebarFooterBuiltInActions,
-  useSidebarFooterState,
-} from "./SidebarFooterState";
+import { useSidebarFooterState } from "./SidebarFooterState";
 import { LazySidebarFooterCustomize } from "./LazySidebarFooterCustomize";
 import { type NavRailCustomizeState } from "./AppNavRail";
 import { useIsChatOnlyMember, useTeamMe } from "@/lib/team";
@@ -82,7 +78,10 @@ interface AppSidebarProps {
   isBodyHidden: boolean;
   renderRail: (customize: NavRailCustomizeState) => ReactNode;
   alternateBody: ReactNode;
-  railFooter: ReactNode;
+  /** False in Settings and Plugins, which have nothing to search or start. */
+  isAppMode: boolean;
+  isSettingsActive: boolean;
+  settingsToggleRoutePath: string;
 }
 
 function getThreadRouteThreadId(pathname: string): string | null {
@@ -115,13 +114,13 @@ export function AppSidebar({
   isBodyHidden,
   renderRail,
   alternateBody,
-  railFooter,
+  isAppMode,
+  isSettingsActive,
+  settingsToggleRoutePath,
 }: AppSidebarProps) {
   const isChatOnlyMember = useIsChatOnlyMember();
-  const { data: teamMe, isLoading: teamMeLoading } = useTeamMe();
-
-  const showOwnerBadges =
-    teamMe?.role === "owner" && !(teamMe === undefined && teamMeLoading);
+  const { data: teamMe } = useTeamMe();
+  const folderDrop = useRailFolderDrop(!isChatOnlyMember);
 
   const [addComputerDismissed, setAddComputerDismissed] = useState(() =>
     readAddComputerCardDismissed(teamMe?.userId),
@@ -146,8 +145,6 @@ export function AppSidebar({
     setNavigationCustomizing,
     closeCustomizing: closeFooterCustomizing,
   } = footer;
-
-  const builtInFooterActions = useSidebarFooterBuiltInActions(closeOnMobile);
 
   const [threadShortcutKeysById, setThreadShortcutKeysById] = useState<
     ReadonlyMap<string, SidebarThreadShortcutPresentation>
@@ -291,6 +288,18 @@ export function AppSidebar({
     hideThreadShortcuts();
   }, [hideThreadShortcuts, isAppCommandModifierHeld, showThreadShortcuts]);
 
+  const appStrip = renderRail({
+    isOpen: isNavigationCustomizing,
+    onOpenChange: setNavigationCustomizing,
+  });
+
+  const headerActions = isCompactViewport ? (
+    <SidebarHeaderActions
+      isSettingsActive={isSettingsActive}
+      settingsToggleRoutePath={settingsToggleRoutePath}
+    />
+  ) : null;
+
   const body = (
     <>
       <MobileSidebarCloseSync
@@ -411,62 +420,52 @@ export function AppSidebar({
       >
         <Sidebar ref={sidebarRef}>
           <div
-            className={cn(
-              "grid min-h-0 flex-1",
-              isCompactViewport
-                ? "grid-cols-1 grid-rows-[auto_minmax(0,1fr)_auto]"
-                : "grid-cols-[auto_minmax(0,1fr)] grid-rows-[minmax(0,1fr)] group-data-[framed]/sidebar-wrapper:pt-(--omnyo-window-frame-lip)",
-            )}
+            onDragOver={folderDrop.onDragOver}
+            onDrop={folderDrop.onDrop}
+            className="flex min-h-0 min-w-0 flex-1 flex-col group-data-[framed]/sidebar-wrapper:pt-(--omnyo-window-frame-lip)"
           >
-            <div className="flex min-h-0 min-w-0 flex-col">
-              {renderRail({
-                isOpen: isNavigationCustomizing,
-                onOpenChange: setNavigationCustomizing,
-              })}
-            </div>
-            <SidebarCollapsibleBody data-testid="nav-rail-sidebar-body">
-              <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-                <WindowLeftColumnTopRow />
-                <div className="flex min-h-0 flex-1">
-                  <div
-                    data-testid="app-sidebar-body"
-                    hidden={isBodyHidden}
-                    className="flex min-h-0 min-w-0 flex-1 flex-col"
-                  >
-                    {body}
-                  </div>
-                  {alternateBody}
-                </div>
-              </div>
-            </SidebarCollapsibleBody>
-            {isCompactViewport ? (
-              <MobileBottomRail settings={railFooter}>
-                <SidebarMenu
-                  aria-label="Footer actions"
-                  className={cn(
-                    "w-auto shrink-0 flex-row items-center gap-0",
-                    isFooterCustomizing && "hidden",
-                  )}
+            <WindowLeftColumnTopRow />
+            {isCompactViewport ? null : appStrip}
+            <div className="flex min-h-0 flex-1">
+              <div
+                data-testid="app-sidebar-body"
+                hidden={isBodyHidden}
+                className="flex min-h-0 min-w-0 flex-1 flex-col"
+              >
+                <SidebarHeaderActionsProvider
+                  value={isBodyHidden ? null : headerActions}
                 >
-                  <PluginSidebarFooterItems
-                    onCustomize={footer.startCustomizing}
-                    activeDisclosureKey={pluginSidebarFooter.activeKey}
-                    onDisclosureCommand={pluginSidebarFooter.handleCommand}
-                    onNavigate={closeOnMobile}
-                    builtInActions={builtInFooterActions}
-                  />
-                  {showOwnerBadges ? (
-                    <>
-                      <SidebarPluginAttentionGlyph
-                        className={SIDEBAR_FOOTER_ACTION_CLASS}
-                        onNavigate={closeOnMobile}
-                      />
-                      <SidebarUpdatesBadge onNavigate={closeOnMobile} />
-                    </>
-                  ) : null}
-                </SidebarMenu>
-              </MobileBottomRail>
-            ) : null}
+                  {body}
+                </SidebarHeaderActionsProvider>
+              </div>
+              <SidebarHeaderActionsProvider
+                value={isBodyHidden ? headerActions : null}
+              >
+                {alternateBody}
+              </SidebarHeaderActionsProvider>
+            </div>
+            {isCompactViewport ? (
+              <SidebarBottomBar
+                actions={
+                  isAppMode ? (
+                    <SidebarBottomActions
+                      onNewChat={
+                        isBodyHidden || isChatOnlyMember
+                          ? undefined
+                          : handleNewChat
+                      }
+                    />
+                  ) : null
+                }
+              >
+                {appStrip}
+              </SidebarBottomBar>
+            ) : (
+              <SidebarFooterBar
+                isSettingsActive={isSettingsActive}
+                settingsToggleRoutePath={settingsToggleRoutePath}
+              />
+            )}
           </div>
         </Sidebar>
       </SidebarNavigationModelProvider>
@@ -511,10 +510,13 @@ function SidebarThreadListVisibility({
   children: ReactNode;
 }) {
   const isSidebarShowing = useIsSidebarShowing();
+  const isVisible = !isBodyHidden && isSidebarShowing;
 
   return (
-    <ThreadActionSurfaceVisibility visible={!isBodyHidden && isSidebarShowing}>
-      {children}
+    <ThreadActionSurfaceVisibility visible={isVisible}>
+      <ChatListVisibleContext value={isVisible}>
+        {children}
+      </ChatListVisibleContext>
     </ThreadActionSurfaceVisibility>
   );
 }

@@ -18,6 +18,7 @@ import { Icon } from "@omnyo/shared-ui/icon";
 import { truncateMenuLabel } from "@omnyo/shared-ui/menu-styles";
 import { Input } from "@omnyo/shared-ui/input";
 import { cn } from "@omnyo/shared-ui/lib/utils";
+import { NavAction } from "@omnyo/shared-ui/nav-strip";
 import { RailToolContextMenuItems } from "./rail-context-menus";
 import {
   Popover,
@@ -25,18 +26,13 @@ import {
   PopoverTrigger,
 } from "@omnyo/shared-ui/popover";
 import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@omnyo/shared-ui/tooltip";
-import {
   useAppCommandHandler,
   useAppCommandShortcut,
 } from "@/components/commands/AppCommandProvider";
 import { AppCommandShortcutPill } from "@/components/commands/AppCommandShortcutHint";
 import { appCommandTarget } from "@/lib/app-command-targets";
-import { RailBadge, RailBadgeRowIndicator } from "./RailBadge";
-import { railBadgeLabel } from "./rail-badge-data";
+import { RailBadgeRowIndicator } from "./RailBadgeRowIndicator";
+import { railBadgeLabel, railToolBadge } from "./rail-badge-data";
 import { SidebarNavigationIcon } from "./SidebarNavigationModel";
 import type { SidebarNavigationItem } from "./sidebarNavigationItems";
 import {
@@ -61,10 +57,7 @@ interface RailToolsLauncherProps {
   onCustomize: () => void;
   buttonRef?: React.Ref<HTMLButtonElement>;
   arranging?: boolean;
-  triggerClassName?: string;
 }
-
-const DOTS = Array.from({ length: 9 }, (_, index) => index);
 
 export function RailToolsLauncher({
   tools,
@@ -78,7 +71,6 @@ export function RailToolsLauncher({
   onCustomize,
   buttonRef,
   arranging = false,
-  triggerClassName,
 }: RailToolsLauncherProps) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -257,7 +249,7 @@ export function RailToolsLauncher({
                       size="icon"
                       variant="ghost"
                       tabIndex={-1}
-                      aria-label={`Pin ${tool.label} to rail`}
+                      aria-label={`Pin ${tool.label}`}
                       aria-pressed={isPinned}
                       className={cn(
                         "mr-1 size-7 text-muted-foreground",
@@ -286,7 +278,7 @@ export function RailToolsLauncher({
                   openBesideDisabled={disabled}
                   openBesideLabel={openBesideLabel}
                   onOpenBeside={() => openTool(tool, true)}
-                  togglePinLabel={isPinned ? "Unpin from rail" : "Pin to rail"}
+                  togglePinLabel={isPinned ? "Unpin" : "Pin"}
                   onTogglePin={() => togglePin(tool)}
                 />
               </ContextMenuContent>
@@ -300,51 +292,26 @@ export function RailToolsLauncher({
     <Popover open={open} onOpenChange={changeOpen}>
       <ContextMenu>
         <ContextMenuTrigger asChild>
-          <span className="flex">
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <PopoverTrigger asChild>
-                  <Button
-                    ref={buttonRef}
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    data-nav-rail-tools=""
-                    aria-label={badgeLabel ? `Tools, ${badgeLabel}` : "Tools"}
-                    aria-keyshortcuts={shortcut?.ariaKeyshortcuts}
-                    className={cn(
-                      "relative size-7 shrink-0 rounded-md text-(--chrome-foreground) data-[state=open]:bg-state-active",
-                      triggerClassName,
-                      arranging && "omnyo-rail-wiggle",
-                    )}
-                    {...appCommandTarget("tools.open")}
-                  >
-                    <span
-                      aria-hidden="true"
-                      data-rail-badge-face=""
-                      className="grid grid-cols-3 gap-[2px]"
-                    >
-                      {DOTS.map((dot) => (
-                        <span
-                          key={dot}
-                          className="size-[3px] rounded-full bg-current"
-                        />
-                      ))}
-                    </span>
-                    <RailBadge kind="tool" badge={triggerBadge} />
-                  </Button>
-                </PopoverTrigger>
-              </TooltipTrigger>
-              <TooltipContent side="right">
-                Tools{badgeLabel ? ` · ${badgeLabel}` : ""}
-                {shortcut ? ` ${shortcut.label}` : ""}
-              </TooltipContent>
-            </Tooltip>
+          <span className="flex min-w-0">
+            <PopoverTrigger asChild>
+              <NavAction
+                ref={buttonRef}
+                icon={<Icon name="Toolbox" aria-hidden="true" />}
+                label="Tools"
+                aria-label={badgeLabel ? `Tools, ${badgeLabel}` : "Tools"}
+                tooltip={`Tools${badgeLabel ? ` · ${badgeLabel}` : ""}${shortcut ? ` ${shortcut.label}` : ""}`}
+                badge={railToolBadge(triggerBadge)}
+                data-nav-rail-tools=""
+                aria-keyshortcuts={shortcut?.ariaKeyshortcuts}
+                className={arranging ? "omnyo-rail-wiggle" : undefined}
+                {...appCommandTarget("tools.open")}
+              />
+            </PopoverTrigger>
           </span>
         </ContextMenuTrigger>
         <ContextMenuContent size="compact" aria-label="Tools launcher options">
           <ContextMenuItem onSelect={() => changeOpen(true)}>
-            <Icon name="GridView" aria-hidden="true" />
+            <Icon name="Toolbox" aria-hidden="true" />
             Open tools
           </ContextMenuItem>
           <ContextMenuItem onSelect={onOpenPlugins}>
@@ -354,14 +321,14 @@ export function RailToolsLauncher({
           <ContextMenuSeparator />
           <ContextMenuItem onSelect={onCustomize}>
             <Icon name="SlidersHorizontal" aria-hidden="true" />
-            Customize rail
+            Customize apps
           </ContextMenuItem>
         </ContextMenuContent>
       </ContextMenu>
       <PopoverContent
-        side="right"
+        side="bottom"
         align="end"
-        sideOffset={12}
+        sideOffset={8}
         autoFocusRef={inputRef}
         aria-label="Tools"
         mobileTitle="Tools"
@@ -399,7 +366,7 @@ export function RailToolsLauncher({
           aria-label="Tools"
           className="min-h-0 max-h-72 overflow-y-auto overscroll-contain"
         >
-          {renderGroup("On the rail", railTools)}
+          {renderGroup("Pinned", railTools)}
           {renderGroup("More tools", moreTools)}
         </div>
         {matchingTools.length === 0 ? (
@@ -427,7 +394,7 @@ export function RailToolsLauncher({
               onCustomize();
             }}
           >
-            Customize rail
+            Customize apps
           </Button>
         </div>
         <p className="px-2 text-xs text-subtle-foreground pointer-coarse:hidden">

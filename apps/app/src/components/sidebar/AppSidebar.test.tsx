@@ -6,6 +6,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createStore, Provider } from "jotai";
@@ -24,9 +25,20 @@ import {
 } from "@/lib/plugin-frontend-boot-state";
 import { resetPluginSlotStoreForTest } from "@/lib/plugin-slots";
 import { createOmnyoDesktopApi } from "@/test/omnyo-desktop-test-utils";
+import { appToast } from "@/components/ui/app-toast";
 import { DesktopUpdatePromptHost } from "@/components/app-update/DesktopUpdatePromptHost";
 import { AppToasterView } from "@/components/AppToasterView";
 import { AppSidebar } from "./AppSidebar";
+
+const DESKTOP_INFO = {
+  version: "1.0.363",
+  pendingVersion: null,
+  latestVersion: "1.0.363",
+  platform: "macos",
+  updateDownloaded: false,
+  updateAvailable: false,
+  lastCheckedAt: null,
+} as const;
 
 const commands = vi.hoisted(() => ({
   handlers: new Map<string, () => boolean>(),
@@ -36,6 +48,11 @@ const commands = vi.hoisted(() => ({
 
 const badge = vi.hoisted(() => ({
   calls: [] as Array<Record<string, unknown>>,
+}));
+
+const projects = vi.hoisted(() => ({
+  openCreateDialog: vi.fn(),
+  openCreateDialogForLocalFolder: vi.fn((_path: string) => true),
 }));
 
 const team = vi.hoisted(() => ({
@@ -60,6 +77,22 @@ vi.mock("@/components/commands/AppCommandProvider", () => ({
   },
   useIsAppCommandAvailable: () => true,
   useIsAppCommandModifierHeld: () => false,
+}));
+
+vi.mock("@/hooks/useQuickCreateProject", () => ({
+  useQuickCreateProjectController: () => ({
+    isAvailable: true,
+    isCreating: false,
+    ...projects,
+  }),
+}));
+
+vi.mock("./RailAccountButton", () => ({
+  RailAccountButton: () => <button type="button">Account</button>,
+}));
+
+vi.mock("./SidebarFooterBar", () => ({
+  SidebarFooterBar: () => <div data-testid="sidebar-footer-bar" />,
 }));
 
 vi.mock("@/lib/team", () => ({
@@ -205,7 +238,9 @@ function Harness() {
       isBodyHidden={false}
       renderRail={() => null}
       alternateBody={null}
-      railFooter={null}
+      isAppMode
+      isSettingsActive={false}
+      settingsToggleRoutePath="/settings"
     />
   );
 }
@@ -288,6 +323,8 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.clearAllMocks();
+  vi.unstubAllGlobals();
   delete window.omnyoDesktop;
   badge.calls = [];
   team.role = undefined;
@@ -386,6 +423,78 @@ describe("AppSidebar", () => {
     },
   );
 
+  it("opens Add project with a folder dropped anywhere on the sidebar", async () => {
+    vi.stubGlobal("omnyoDesktop", {
+      ...createOmnyoDesktopApi(DESKTOP_INFO),
+      resolveNativeFiles: async () => [
+        { kind: "directory", path: "/Users/me/projects/dropped" },
+      ],
+    });
+    renderSidebarAtThread(["thr_a"]);
+
+    const dataTransfer = {
+      types: ["Files"],
+      files: [new File([""], "dropped")],
+      dropEffect: "none",
+    };
+
+    const list = screen.getByTestId("thread-list");
+    expect(fireEvent.dragOver(list, { dataTransfer })).toBe(false);
+    expect(document.querySelector("[data-file-drop-active]")).not.toBeNull();
+    fireEvent.drop(list, { dataTransfer });
+
+    await waitFor(() =>
+      expect(projects.openCreateDialogForLocalFolder).toHaveBeenCalledWith(
+        "/Users/me/projects/dropped",
+      ),
+    );
+    expect(projects.openCreateDialog).not.toHaveBeenCalled();
+    expect(document.querySelector("[data-file-drop-active]")).toBeNull();
+  });
+
+  it("asks for a folder when files are dropped on the sidebar", async () => {
+    vi.stubGlobal("omnyoDesktop", {
+      ...createOmnyoDesktopApi(DESKTOP_INFO),
+      resolveNativeFiles: async () => [
+        { kind: "file", path: "/Users/me/notes.txt" },
+      ],
+    });
+    const toastError = vi.spyOn(appToast, "error");
+    renderSidebarAtThread(["thr_a"]);
+
+    fireEvent.drop(screen.getByTestId("thread-list"), {
+      dataTransfer: { types: ["Files"], files: [new File(["x"], "notes.txt")] },
+    });
+
+    await waitFor(() =>
+      expect(toastError).toHaveBeenCalledWith(
+        "Drop a folder to add it as a project.",
+      ),
+    );
+    toastError.mockRestore();
+    expect(projects.openCreateDialogForLocalFolder).not.toHaveBeenCalled();
+  });
+
+  it("leaves a drop alone when a reply box inside the list already took it", () => {
+    renderSidebarAtThread(["thr_a"]);
+    const list = screen.getByTestId("thread-list");
+    list.addEventListener("drop", (event) => event.preventDefault());
+
+    fireEvent.drop(list, {
+      dataTransfer: { types: ["Files"], files: [new File([""], "dropped")] },
+    });
+
+    expect(projects.openCreateDialog).not.toHaveBeenCalled();
+    expect(projects.openCreateDialogForLocalFolder).not.toHaveBeenCalled();
+  });
+
+  it("puts the foot of the column on desktop and the action bar on phones", () => {
+    renderSidebarAtThread(["thr_a"]);
+    expect(screen.getByTestId("sidebar-footer-bar")).toBeDefined();
+    expect(screen.queryByTestId("sidebar-bottom-rail")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Account" })).toBeNull();
+  });
+
   it("renders the updates badge on compact viewports only", () => {
     team.role = "owner";
     team.userId = "user_1";
@@ -407,5 +516,10 @@ describe("AppSidebar", () => {
     );
 
     expect(badge.calls.length).toBeGreaterThan(0);
+    expect(screen.getAllByTestId("updates-badge")).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: "Account" })).toHaveLength(1);
+    expect(screen.queryByTestId("sidebar-footer-bar")).toBeNull();
+    const bar = screen.getByTestId("sidebar-bottom-rail");
+    expect(within(bar).getByRole("button", { name: "New chat" })).toBeDefined();
   });
 });

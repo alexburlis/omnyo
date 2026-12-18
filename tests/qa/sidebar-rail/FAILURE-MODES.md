@@ -1,33 +1,26 @@
-# Sidebar rail browser proof
+# Sidebar column browser proof
 
 The owner is the real AppSidebar with its built app CSS in the existing isolated
 frontend-loading fixture. This proof adds no production export or runtime flag.
 The existing Usage component tests retain ownership of credit confirmation,
 saved reset attempts, expand/collapse and provider refresh behavior.
 
-Before implementation, these failures must be observable in Chrome:
+These failures must be observable in Chrome:
 
-- A taller footer card must not increase the distance between Settings and the
-  bottom of the footer. The original centered Settings cell fails this check.
-- Usage and Resources must be reachable through the existing left rail or its
-  Tools launcher at desktop and narrow widths.
-- Neither plugin may insert its old card into the chat footer.
+- The app strip must be one row across the column: above the chat list on
+  desktop, below it in the phone drawer.
+- The chat list must never overlap the foot, and nothing may leave the sidebar
+  sideways.
+- A taller plugin card above the foot must not move the foot.
+- Usage and Resources must be reachable through the app strip or its Tools
+  launcher at desktop and narrow widths.
+- Neither plugin may insert its panel into the sidebar.
 - Usage must retain weekly bars and its account detail control.
 - Resources must retain its dashboard and the exact running/queued fixture counts.
 - The narrow viewport must remain free of horizontal page overflow.
-- The live readings rail must stay between 56px and 60px wide.
-- Each account is a 24-28px ring gauge with its reading centered inside the
-  ring; two accounts of one provider share a row.
-- Resource labels and exact counts must fit on single lines without clipping;
-  only the host name may wrap, to at most two lines.
-- The readings scroll area must accept keyboard focus at short heights.
-- A legacy Resources overlay must not duplicate live rail readings in the chat
-  footer. Its exact portal container is hidden only while live rail counts exist;
-  other footer content and a disabled Resources contribution remain visible.
 
-`readings-layout.mjs` measures the rendered rail and checks these geometry
-contracts. The existing isolated component fixture can import the same checks
-for a matched before/after comparison with synthetic readings.
+`column-layout.mjs` measures the rendered column and checks its geometry.
+The Usage plugin's own tests own how its foot readings look.
 
 `proof.mjs` exports `installSidebarRailPluginFixtures` and
 `runSidebarRailProof`. The parent owns Chrome and the local HTTP fixture.

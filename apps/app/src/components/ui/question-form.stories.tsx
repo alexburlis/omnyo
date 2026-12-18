@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import {
   QuestionFormActions,
   QuestionFormFrame,
@@ -11,7 +11,17 @@ import {
 } from "@omnyo/shared-ui/question-form";
 import type { Question } from "@omnyo/shared-ui/question-form-state";
 import { ThreadQuestionFormHost } from "@/components/thread/user-questions/ThreadQuestionFormHost";
-import { StoryCard, StoryRow } from "../../../.ladle/story-card";
+import {
+  CatalogPage,
+  Example,
+  Facts,
+  Guide,
+  Section,
+  Specimen,
+  Stage,
+} from "../../../.ladle/catalog/catalog-page";
+import { QuestionFormExample } from "../../../.ladle/catalog/examples/question-form";
+import questionFormSource from "../../../.ladle/catalog/examples/question-form.tsx?raw";
 import {
   QuestionForm,
   QuestionPendingStatus,
@@ -20,7 +30,7 @@ import {
 } from "./question-form";
 
 export default {
-  title: "ui/Question Form",
+  title: "components/Question form",
 };
 
 const depthQuestion: Question = {
@@ -59,9 +69,6 @@ const depthQuestion: Question = {
   ],
 };
 
-const tile = (label: string, tone: string) =>
-  `<div style="display:grid;place-items:center;aspect-ratio:16/10;border-radius:8px;background:${tone};color:white;font:600 13px system-ui">${label}</div>`;
-
 const layoutQuestion: Question = {
   id: "layout",
   prompt: "Which Launchpad layout should ship first?",
@@ -73,20 +80,14 @@ const layoutQuestion: Question = {
       value: "grid",
       label: "Grid of cards",
       description: "Every project as a card with its status and last chat.",
-      preview: tile("Grid", "oklch(0.55 0.12 265)"),
+      preview: "omnyo       kasten\n3 chats     idle",
       recommended: true,
     },
     {
       value: "list",
       label: "Compact list",
       description: "One row per project. Fits twice as many on screen.",
-      preview: tile("List", "oklch(0.55 0.11 160)"),
-    },
-    {
-      value: "code",
-      label: "Text summary",
-      description: "Plain text previews keep their spacing.",
-      preview: "Project      Status\nomnyo        3 chats\nkasten       idle",
+      preview: "omnyo    3 chats\nkasten   idle",
     },
     { value: "later", label: "Decide later" },
   ],
@@ -114,20 +115,54 @@ const freeTextQuestion: Question = {
   options: [],
 };
 
+const optionalQuestion: Question = {
+  id: "reviewer",
+  prompt: "Who should review the pull request?",
+  shortLabel: "Reviewer",
+  multiSelect: false,
+  allowFreeText: true,
+  optional: true,
+  options: [
+    { value: "bot", label: "The review bot" },
+    { value: "me", label: "Me" },
+  ],
+};
+
+const longQuestion: Question = {
+  id: "long",
+  prompt:
+    "The staging deploy of feat/design-system-library failed its health check twice. Which recovery should I try first?",
+  shortLabel: "Recovery",
+  multiSelect: false,
+  allowFreeText: true,
+  context:
+    "The first failure was a missing environment variable on the staging server. The second was a timeout while the database migration ran. Both happened after the same build finished, so the build itself is probably fine. Rolling back restores the previous release without running the migration.",
+  options: [
+    {
+      value: "rollback",
+      label:
+        "Roll staging back to the previous release and investigate the migration on a copy of the database",
+      description:
+        "Safest, and slowest. The new release stays off staging until the migration is fixed.",
+    },
+    { value: "retry", label: "Retry the deploy once" },
+  ],
+};
+
 const noop = () => {};
 
-function Stage({
-  width = 640,
+/** A form in the card a chat draws it in, with the thread's keyboard host. */
+function FormCard({
+  width = "max-w-md",
   children,
 }: {
-  width?: number;
+  width?: string;
   children: ReactNode;
 }) {
   return (
     <ThreadQuestionFormHost submitHint="⌘↩">
       <div
-        className="rounded-2xl border border-border-hairline bg-surface-raised-solid px-4 py-3 shadow-card"
-        style={{ width }}
+        className={`w-full rounded-2xl border border-border-hairline bg-surface-raised-solid px-4 py-3 shadow-card ${width}`}
       >
         {children}
       </div>
@@ -135,19 +170,17 @@ function Stage({
   );
 }
 
-function Inline({
+function Compact({
   questions,
   draftKey,
   submissionPending,
-  width,
 }: {
   questions: readonly Question[];
   draftKey: string;
   submissionPending?: boolean;
-  width?: number;
 }) {
   return (
-    <Stage width={width}>
+    <FormCard>
       <QuestionForm
         draftKey={`story:${draftKey}`}
         questions={questions}
@@ -158,23 +191,29 @@ function Inline({
         onSubmit={noop}
         onCancel={noop}
       />
-    </Stage>
+    </FormCard>
   );
 }
 
-function Composed({
+/** The form built from its parts, as the Decision view does. */
+function Comfortable({
   questions,
   draftKey,
-  size,
+  width,
   compare = false,
   pending = false,
+  choose,
 }: {
   questions: readonly Question[];
   draftKey: string;
-  size: QuestionFormSize;
+  width?: string;
   compare?: boolean;
   pending?: boolean;
+  /** An option to pick once, through the controller, to show a chosen state. */
+  choose?: string;
 }) {
+  const size: QuestionFormSize = "comfortable";
+
   const { controller } = useAppQuestionFormController({
     draftKey: `story:${draftKey}`,
     questions,
@@ -184,134 +223,216 @@ function Composed({
     onCancel: noop,
   });
 
+  const hasChosen = useRef(false);
+
+  useEffect(() => {
+    if (controller === null || choose === undefined || hasChosen.current) {
+      return;
+    }
+
+    hasChosen.current = true;
+    controller.toggleOption(choose, false);
+  }, [controller, choose]);
+
   if (!controller) return null;
 
   return (
-    <QuestionFormFrame controller={controller} className="gap-4">
-      <QuestionStepper controller={controller} variant="pills" />
-      <QuestionPromptText
-        question={controller.currentQuestion}
-        size={size}
-        showOptional
-      />
-      {compare ? (
-        <QuestionOptionCompare
-          controller={controller}
-          renderPreview={(preview) => <QuestionPreview preview={preview} />}
+    <FormCard width={width}>
+      <QuestionFormFrame controller={controller} className="gap-4">
+        <QuestionStepper controller={controller} variant="pills" />
+        <QuestionPromptText
+          question={controller.currentQuestion}
+          size={size}
+          showOptional
         />
-      ) : null}
-      <div className="flex flex-col gap-3">
-        <QuestionOptionCards controller={controller} size={size} />
-        <QuestionNoteField controller={controller} size={size} />
-      </div>
-      <QuestionFormActions
-        controller={controller}
-        size={size}
-        cancelLabel={questions.length > 1 ? "Skip all" : "Skip"}
-        status={pending ? <QuestionPendingStatus action="submit" /> : undefined}
-      />
-    </QuestionFormFrame>
+        <div className="flex flex-col gap-3">
+          {compare ? (
+            <QuestionOptionCompare
+              controller={controller}
+              renderPreview={(preview) => <QuestionPreview preview={preview} />}
+            />
+          ) : (
+            <QuestionOptionCards controller={controller} size={size} />
+          )}
+          <QuestionNoteField controller={controller} size={size} />
+        </div>
+        <QuestionFormActions
+          controller={controller}
+          size={size}
+          cancelLabel={questions.length > 1 ? "Skip all" : "Skip"}
+          status={
+            pending ? <QuestionPendingStatus action="submit" /> : undefined
+          }
+        />
+      </QuestionFormFrame>
+    </FormCard>
   );
 }
 
-export const Cards = () => (
-  <StoryCard className="m-0 p-4" labelWidth="160px">
-    <StoryRow label="Compact" hint="Inline card and drawer">
-      <Inline questions={[depthQuestion]} draftKey="cards-compact" />
-    </StoryRow>
-    <StoryRow label="Comfortable" hint="Decision view answer pane">
-      <Stage width={460}>
-        <Composed
-          questions={[depthQuestion]}
-          draftKey="cards-comfortable"
-          size="comfortable"
-        />
-      </Stage>
-    </StoryRow>
-    <StoryRow label="Multi-select" hint="Checkbox marks, additive note">
-      <Inline questions={[multiSelectQuestion]} draftKey="cards-multi" />
-    </StoryRow>
-  </StoryCard>
-);
-
-export const Note = () => (
-  <StoryCard className="m-0 p-4" labelWidth="160px">
-    <StoryRow label="Note beside options" hint="Click it to grow">
-      <Stage width={460}>
-        <Composed
-          questions={[depthQuestion]}
-          draftKey="note-comfortable"
-          size="comfortable"
-        />
-      </Stage>
-    </StoryRow>
-    <StoryRow label="Answer field" hint="No options: full height">
-      <Inline questions={[freeTextQuestion]} draftKey="note-answer" />
-    </StoryRow>
-  </StoryCard>
-);
-
-export const CompareGrid = () => (
-  <StoryCard className="m-0 p-4" labelWidth="160px">
-    <StoryRow label="Two columns" hint="At 520 px and wider">
-      <Stage width={720}>
-        <Composed
-          questions={[layoutQuestion]}
-          draftKey="compare-wide"
-          size="comfortable"
-          compare
-        />
-      </Stage>
-    </StoryRow>
-    <StoryRow label="One column" hint="Below 520 px">
-      <Stage width={420}>
-        <Composed
-          questions={[layoutQuestion]}
-          draftKey="compare-narrow"
-          size="comfortable"
-          compare
-        />
-      </Stage>
-    </StoryRow>
-    <StoryRow label="Inline preview" hint="Selected option only">
-      <Inline questions={[layoutQuestion]} draftKey="compare-inline" />
-    </StoryRow>
-  </StoryCard>
-);
-
-export const FooterStates = () => (
-  <StoryCard className="m-0 p-4" labelWidth="160px">
-    <StoryRow label="Steps" hint="Pills, Back, ↩ and Next">
-      <Stage width={560}>
-        <Composed
-          questions={[depthQuestion, multiSelectQuestion, freeTextQuestion]}
-          draftKey="footer-steps"
-          size="comfortable"
-        />
-      </Stage>
-    </StoryRow>
-    <StoryRow label="Tabs" hint="Inline card">
-      <Inline
-        questions={[depthQuestion, multiSelectQuestion]}
-        draftKey="footer-tabs"
+export function Overview() {
+  return (
+    <CatalogPage id="question-form">
+      <Guide
+        use={[
+          "An agent needs an answer to go on: pick one option, pick several, or type a reply.",
+          "One question, or a short series that the person can step through and change.",
+          "Choices that need a sentence of explanation, or a preview to compare.",
+        ]}
+        avoid={[
+          "A form with unrelated fields: use Text field, Select and Checkbox.",
+          "Confirming something that cannot be undone: use Confirmation.",
+          "Telling the person something with no answer needed: use Notice.",
+        ]}
       />
-    </StoryRow>
-    <StoryRow label="Sending" hint="Visible and disabled">
-      <Inline
-        questions={[depthQuestion]}
-        draftKey="footer-sending"
-        submissionPending
-      />
-    </StoryRow>
-    <StoryRow label="Sending" hint="Comfortable">
-      <Stage width={460}>
-        <Composed
-          questions={[depthQuestion]}
-          draftKey="footer-sending-comfortable"
-          size="comfortable"
-          pending
+      <Example
+        source={questionFormSource}
+        note="Choose an option and press Submit answer. The form hands your onSubmit an object with the chosen values for each question id. Without a thread around it, number keys and the Return hint are not shown."
+      >
+        <QuestionFormExample />
+      </Example>
+      <Section
+        title="Variants"
+        note="Compact is the card in a chat and the drawer. Comfortable is the answer pane of the Decision view, where there is more room. Build it from the exported parts, in the order shown here."
+      >
+        <Stage className="flex flex-col gap-6">
+          <Specimen label="Compact, one question. Choosing an option only selects it">
+            <Compact questions={[depthQuestion]} draftKey="cards-compact" />
+          </Specimen>
+          <Specimen label="Comfortable, one question, with the note under the options">
+            <Comfortable
+              questions={[depthQuestion]}
+              draftKey="cards-comfortable"
+              width="max-w-lg"
+            />
+          </Specimen>
+          <Specimen label="Several choices: checkboxes and a note that adds to them">
+            <Compact questions={[multiSelectQuestion]} draftKey="cards-multi" />
+          </Specimen>
+          <Specimen label="A series, compact: tabs with a count">
+            <Compact
+              questions={[depthQuestion, multiSelectQuestion]}
+              draftKey="footer-tabs"
+            />
+          </Specimen>
+          <Specimen label="A series, comfortable: pills with Back and Next">
+            <Comfortable
+              questions={[depthQuestion, multiSelectQuestion, freeTextQuestion]}
+              draftKey="footer-steps"
+              width="max-w-lg"
+            />
+          </Specimen>
+          <Specimen label="No options: the note becomes the answer field">
+            <Compact questions={[freeTextQuestion]} draftKey="note-answer" />
+          </Specimen>
+        </Stage>
+      </Section>
+      <Section
+        title="Previews"
+        note="An option can carry a preview, such as a text sketch or a snippet. Compact shows the preview of the chosen option under its card. QuestionOptionCompare lays all previews out side by side, in two columns when it is 520 px wide or more, and its cards can be chosen too. The Decision view puts it in the pane beside the answer. Choose Light or Dark above to give the stage that width."
+      >
+        <Stage className="flex flex-col gap-6">
+          <Specimen label="Compact">
+            <Compact questions={[layoutQuestion]} draftKey="compare-inline" />
+          </Specimen>
+          <Specimen label="Comfortable, compared">
+            <Comfortable
+              questions={[layoutQuestion]}
+              draftKey="compare-wide"
+              width="max-w-3xl"
+              compare
+            />
+          </Specimen>
+        </Stage>
+      </Section>
+      <Section
+        title="States"
+        note="Submit stays off until there is an answer, and every required question needs one. While an answer is sent, the options and buttons are off and a status replaces the Return hint."
+      >
+        <Stage className="flex flex-col gap-6">
+          <Specimen label="Nothing chosen">
+            <Comfortable
+              questions={[layoutQuestion]}
+              draftKey="state-empty"
+              width="max-w-lg"
+            />
+          </Specimen>
+          <Specimen label="An option chosen">
+            <Comfortable
+              questions={[depthQuestion]}
+              draftKey="state-chosen"
+              width="max-w-lg"
+              choose="core"
+            />
+          </Specimen>
+          <Specimen label="Optional question">
+            <Compact questions={[optionalQuestion]} draftKey="state-optional" />
+          </Specimen>
+          <Specimen label="Sending, compact">
+            <Compact
+              questions={[depthQuestion]}
+              draftKey="footer-sending"
+              submissionPending
+            />
+          </Specimen>
+          <Specimen label="Sending, comfortable">
+            <Comfortable
+              questions={[depthQuestion]}
+              draftKey="footer-sending-comfortable"
+              width="max-w-lg"
+              pending
+            />
+          </Specimen>
+        </Stage>
+      </Section>
+      <Section
+        title="Sizes"
+        note="Choose Tablet or Phone above to see the touch sizes. Number-key hints are hidden on touch screens."
+      >
+        <Facts
+          columns={["Part", "Mouse", "Touch"]}
+          rows={[["Cancel, Back, Next and Submit buttons", "28 px", "36 px"]]}
         />
-      </Stage>
-    </StoryRow>
-  </StoryCard>
-);
+      </Section>
+      <Section
+        title="Long content"
+        note="Long labels wrap. Long context is cut to two lines, with a More button to read the rest."
+      >
+        <Stage>
+          <Compact questions={[longQuestion]} draftKey="long-content" />
+        </Stage>
+      </Section>
+      <Section title="Keyboard">
+        <Facts
+          columns={["Key", "What it does"]}
+          rows={[
+            [
+              "Tab",
+              "Moves into the options. With one choice allowed, only the chosen option, or the first, is a stop. Then the note, then the buttons.",
+            ],
+            [
+              "Arrow keys",
+              "With one choice allowed, move to the next or previous option and choose it.",
+            ],
+            ["Return or Space", "Chooses the option that has focus."],
+            [
+              "Return",
+              "On the form itself, or on the chosen option of the last question: Next, or Submit on the last question.",
+            ],
+            [
+              "Cmd or Ctrl + Return",
+              "In the note: Next, or Submit on the last question.",
+            ],
+            [
+              "1 to 9",
+              "In a thread, chooses that option. The number after the last option goes to the note. Does nothing while a text field has focus.",
+            ],
+          ]}
+        />
+        <p className="max-w-2xl text-sm text-muted-foreground">
+          In a series, choosing an option on a single-choice question moves on
+          to the next unanswered one after a short pause.
+        </p>
+      </Section>
+    </CatalogPage>
+  );
+}

@@ -7,8 +7,8 @@ import {
   LIST_HOVER_TRANSITION,
   PROGRESS_FILL_TRANSITION,
 } from "./motion";
+import { StatusDot } from "./status-dot";
 import { StatusBadge, type StatusTone } from "./status-row";
-import { CheckMark } from "./success-check";
 import { cn } from "../../lib/utils";
 
 export type WorkflowProgressAgentState =
@@ -89,46 +89,38 @@ function deriveAgentDisplayState(
   return agent.state;
 }
 
-const AGENT_STATE_GLYPH: Record<
-  WorkflowAgentDisplayState,
-  { name: IconName; className: string; label: string }
-> = {
-  done: {
-    name: "Check",
-    className: "text-success-foreground",
-    label: "Finished",
-  },
-  failed: {
-    name: "CircleX",
-    className: "text-destructive-text",
-    label: "Failed",
-  },
-  skipped: {
-    name: "X",
-    className: "text-subtle-foreground",
-    label: "Skipped",
-  },
-  cancelled: {
-    name: "Pause",
-    className: "text-subtle-foreground",
-    label: "Cancelled",
-  },
-  running: {
-    name: "Spinner",
-    className: "animate-spin text-foreground",
-    label: "Running",
-  },
-  queued: {
-    name: "CircleDashed",
-    className: "text-subtle-foreground",
-    label: "Waiting to start",
-  },
-  interrupted: {
-    name: "Pause",
-    className: "text-subtle-foreground",
-    label: "Stopped",
-  },
+const AGENT_STATE_LABEL: Record<WorkflowAgentDisplayState, string> = {
+  done: "Finished",
+  failed: "Failed",
+  skipped: "Skipped",
+  cancelled: "Cancelled",
+  running: "Running",
+  queued: "Waiting to start",
+  interrupted: "Stopped",
 };
+
+function AgentStateMark({ state }: { state: WorkflowAgentDisplayState }) {
+  switch (state) {
+    case "done":
+      return <StatusDot tone="success" />;
+    case "failed":
+      return <StatusDot tone="error" />;
+    case "running":
+      return <StatusDot tone="active" className="animate-spin" />;
+    case "queued":
+      return <StatusDot tone="pending" />;
+    case "skipped":
+    case "cancelled":
+    case "interrupted":
+      return (
+        <Icon
+          name={state === "skipped" ? "X" : "Pause"}
+          className="size-3.5 shrink-0 text-subtle-foreground"
+          aria-hidden="true"
+        />
+      );
+  }
+}
 
 const AGENT_LABEL_CLASS: Record<WorkflowAgentDisplayState, string> = {
   done: "text-muted-foreground",
@@ -261,19 +253,16 @@ function WorkflowAgentLine({
   workflowSettled: boolean;
 }) {
   const displayState = deriveAgentDisplayState(agent, workflowSettled);
-  const glyph = AGENT_STATE_GLYPH[displayState];
   const details = describeAgent(agent, displayState);
   const failedWithError = displayState === "failed" && agent.error;
 
   const content = (
     <>
       <span className="flex min-w-0 items-center gap-2">
-        <Icon
-          name={glyph.name}
-          className={cn("size-3.5 shrink-0", glyph.className)}
-          aria-hidden="true"
-        />
-        <span className="sr-only">{glyph.label}: </span>
+        <span className="flex size-3.5 shrink-0 items-center justify-center">
+          <AgentStateMark state={displayState} />
+        </span>
+        <span className="sr-only">{AGENT_STATE_LABEL[displayState]}: </span>
         <span
           className={cn(
             "min-w-0 truncate text-xs",
@@ -299,7 +288,7 @@ function WorkflowAgentLine({
           )}
           {details.metrics === null ? null : (
             <span
-              className="whitespace-nowrap @max-[20rem]:hidden"
+              className="whitespace-nowrap @max-[24rem]:hidden"
               title={details.metricsTitle ?? undefined}
             >
               {details.metrics}
@@ -409,6 +398,16 @@ function activePhaseKey(
   return null;
 }
 
+/** A phase that ran nothing, or was cut short, did not complete. */
+function settledPhaseState(
+  agents: readonly WorkflowProgressAgent[],
+): PhaseState {
+  return agents.some((agent) => agent.state === "cancelled") ||
+    agents.every((agent) => agent.state === "skipped")
+    ? "stopped"
+    : "complete";
+}
+
 function derivePhaseState({
   group,
   isActive,
@@ -434,20 +433,12 @@ function derivePhaseState({
   if (workflowSettled) {
     if (isActive && terminalState === "failed") return "failed";
 
-    if (total > 0 && settled === total) {
-      return group.agents.some((agent) => agent.state === "cancelled")
-        ? "stopped"
-        : "complete";
-    }
+    if (settled === total) return settledPhaseState(group.agents);
 
     return "stopped";
   }
 
-  if (total > 0 && settled === total && !isActive) {
-    return group.agents.some((agent) => agent.state === "cancelled")
-      ? "stopped"
-      : "complete";
-  }
+  if (settled === total && !isActive) return settledPhaseState(group.agents);
 
   if (isActive || group.agents.some((agent) => agent.state === "running")) {
     return "active";
@@ -467,7 +458,7 @@ const PHASE_TITLE_CLASS: Record<PhaseState, string> = {
 };
 
 const PHASE_FILL_CLASS: Record<PhaseState, string> = {
-  complete: "bg-success",
+  complete: "bg-muted-foreground",
   active: "bg-foreground",
   failed: "bg-destructive",
   pending: "bg-foreground",
@@ -482,45 +473,26 @@ const PHASE_STATE_LABEL: Record<PhaseState, string> = {
   stopped: "Stopped",
 };
 
+const PHASE_STATE_TONE: Record<Exclude<PhaseState, "stopped">, StatusTone> = {
+  complete: "success",
+  active: "active",
+  failed: "error",
+  pending: "pending",
+};
+
 function PhaseGlyph({ state }: { state: PhaseState }) {
-  if (state === "complete") {
-    return (
-      <span
-        aria-hidden="true"
-        className="grid size-3.5 shrink-0 place-items-center rounded-full bg-success/15 text-success-foreground"
-      >
-        <CheckMark className="size-2.5" />
-      </span>
-    );
-  }
-
-  if (state === "active") {
-    return (
-      <span
-        aria-hidden="true"
-        className="grid size-3.5 shrink-0 place-items-center rounded-full border-[1.5px] border-foreground"
-      >
-        <span className="size-1.5 rounded-full bg-foreground" />
-      </span>
-    );
-  }
-
-  if (state === "failed") {
-    return (
-      <Icon
-        name="AlertCircle"
-        aria-hidden="true"
-        className="size-3.5 shrink-0 text-destructive-text"
-      />
-    );
-  }
-
   return (
-    <Icon
-      name={state === "stopped" ? "Circle" : "CircleDashed"}
-      aria-hidden="true"
-      className="size-3.5 shrink-0 text-subtle-foreground"
-    />
+    <span className="flex size-3.5 shrink-0 items-center justify-center">
+      {state === "stopped" ? (
+        <Icon
+          name="Circle"
+          aria-hidden="true"
+          className="size-3.5 shrink-0 text-subtle-foreground"
+        />
+      ) : (
+        <StatusDot tone={PHASE_STATE_TONE[state]} />
+      )}
+    </span>
   );
 }
 
@@ -890,6 +862,13 @@ export function WorkflowProgress({
   const groups = groupAgentsByPhase(progress.phases, progress.agents);
   const activeKey = activePhaseKey(groups, currentPhaseIndex);
 
+  /** A failed agent marks its own phase, so the last phase reached is not blamed too. */
+  const phaseTerminalState =
+    terminalState === "failed" &&
+    progress.agents.some((agent) => agent.state === "failed")
+      ? undefined
+      : terminalState;
+
   return (
     <div
       className={cn(
@@ -902,7 +881,7 @@ export function WorkflowProgress({
           currentPhaseIndex={currentPhaseIndex}
           groups={groups}
           onAgentActivate={onAgentActivate}
-          terminalState={terminalState}
+          terminalState={phaseTerminalState}
           workflowSettled={settled}
         />
       ) : (
@@ -912,7 +891,7 @@ export function WorkflowProgress({
             group={group}
             isActive={groupKey(group) === activeKey}
             onAgentActivate={onAgentActivate}
-            terminalState={terminalState}
+            terminalState={phaseTerminalState}
             workflowSettled={settled}
           />
         ))

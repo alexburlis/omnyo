@@ -7,6 +7,7 @@ import {
   type ShelfDragView,
 } from "../components/shelf-drag.ts";
 import { transitionSectionDrag, type SectionDragState } from "../components/section-drag.ts";
+import type { InboxSectionKey } from "../lib/inbox-order.ts";
 import { transitionPointerGesture, type PointerGesture } from "../lib/selection-sync.ts";
 import { transitionPopover, type PopoverState } from "../lib/task-manager.ts";
 import {
@@ -219,15 +220,19 @@ describe("SaveState (SM-111)", () => {
 
 describe("SectionDragState (SM-112)", () => {
   it("tracks dragging and resets cleanly on END", () => {
-    let state: SectionDragState = { kind: "idle" };
-    state = transitionSectionDrag(state, { type: "START", key: "need" });
-    state = transitionSectionDrag(state, { type: "OVER", key: "ready", place: "before" });
+    let state: SectionDragState<InboxSectionKey> = { kind: "idle" };
+    state = transitionSectionDrag<InboxSectionKey>(state, { type: "START", key: "need" });
+    state = transitionSectionDrag<InboxSectionKey>(state, {
+      type: "OVER",
+      key: "ready",
+      place: "before",
+    });
     assert.deepEqual(state, {
       kind: "dragging",
       key: "need",
       drop: { key: "ready", place: "before" },
     });
-    state = transitionSectionDrag(state, { type: "END" });
+    state = transitionSectionDrag<InboxSectionKey>(state, { type: "END" });
     assert.deepEqual(state, { kind: "idle" });
   });
 });

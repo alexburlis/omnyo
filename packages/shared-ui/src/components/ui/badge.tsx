@@ -1,11 +1,10 @@
-import * as React from "react";
+import type { ComponentProps } from "react";
 import { cva, type VariantProps } from "class-variance-authority";
 
 import { cn } from "../../lib/utils";
-import { FOCUS_RING_CLASS } from "./focus-ring.js";
 
 const badgeVariants = cva(
-  `inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-medium transition-colors ${FOCUS_RING_CLASS}`,
+  "inline-flex max-w-full items-center rounded-full border text-xs",
   {
     variants: {
       variant: {
@@ -13,28 +12,42 @@ const badgeVariants = cva(
         secondary: "border-transparent bg-secondary text-secondary-foreground",
         destructive:
           "border-transparent bg-destructive text-destructive-foreground",
-        outline: "text-foreground",
+        outline: "border-border bg-background text-foreground",
+      },
+      size: {
+        default: "px-2 py-0.5",
+        sm: "px-1.5 py-0",
       },
     },
     defaultVariants: {
       variant: "default",
+      size: "default",
     },
   },
 );
 
-export interface BadgeProps
-  extends
-    React.HTMLAttributes<HTMLDivElement>,
-    VariantProps<typeof badgeVariants> {}
+export type BadgeVariant = NonNullable<
+  VariantProps<typeof badgeVariants>["variant"]
+>;
 
-function Badge({ className, variant, ...props }: BadgeProps) {
+export type BadgeProps = ComponentProps<"span"> &
+  VariantProps<typeof badgeVariants>;
+
+/** A short tag that names something. A label that does not fit its width ends in an ellipsis. */
+export function Badge({
+  className,
+  variant,
+  size,
+  children,
+  ...props
+}: BadgeProps) {
   return (
-    <div
+    <span
       data-type-scale="chrome"
-      className={cn(badgeVariants({ variant }), className)}
+      className={cn(badgeVariants({ variant, size }), className)}
       {...props}
-    />
+    >
+      <span className="min-w-0 truncate">{children}</span>
+    </span>
   );
 }
-
-export { Badge, badgeVariants };
