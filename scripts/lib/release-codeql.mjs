@@ -12,6 +12,8 @@ const codeql = ["actions", "c-cpp", "javascript-typescript", "python"].map(
   (language) => "Analyze (" + language + ")",
 );
 
+export const DEFAULT_BASELINE_MAX_AGE_MS = 36 * 60 * 60 * 1000;
+
 export async function github(root, args) {
   const { stdout } = await execute("gh", args, {
     cwd: root,
@@ -98,7 +100,111 @@ export function verifyCheckRuns(runs, commit, suite) {
       throw new Error("Pending or failed check on release commit: " + run.name);
 }
 
-export async function checkGithub(root, commit, invoke = github) {
+function verifyCommitChecksDuringPendingCodeql(runs, commit, pendingScan) {
+  for (const run of runs) {
+    if (run.head_sha !== commit)
+      throw new Error("Pending or failed check on release commit: " + run.name);
+
+    if (run.status === "completed") {
+      if (!["success", "neutral", "skipped"].includes(run.conclusion))
+        throw new Error(
+          "Pending or failed check on release commit: " + run.name,
+        );
+      continue;
+    }
+
+    const isPendingExactCodeql =
+      pendingScan &&
+      run.app?.slug === "github-actions" &&
+      run.check_suite?.id === pendingScan.check_suite_id &&
+      codeql.includes(run.name);
+
+    if (!isPendingExactCodeql)
+      throw new Error("Pending or failed check on release commit: " + run.name);
+  }
+}
+
+async function latestCompletedBaseline(
+  root,
+  invoke,
+  { maxBaselineAgeMs, now },
+) {
+  const { workflow_runs: runs } = await invoke(root, [
+    "api",
+    workflow + "/runs?branch=main&status=completed&per_page=10",
+  ]);
+
+  if (!Array.isArray(runs)) throw new Error("Invalid CodeQL workflow response");
+
+  const baseline = runs.find(
+    (run) =>
+      run.head_branch === "main" &&
+      run.path === ".github/workflows/codeql.yml" &&
+      ["workflow_dispatch", "schedule"].includes(run.event) &&
+      run.status === "completed" &&
+      Number.isSafeInteger(run.check_suite_id),
+  );
+
+  if (!baseline) throw new Error("CodeQL baseline missing on main");
+
+  if (baseline.conclusion !== "success")
+    throw new Error(
+      "Latest completed CodeQL baseline on main failed: " +
+        (baseline.html_url ?? baseline.head_sha),
+    );
+
+  const completedAt =
+    baseline.updated_at ?? baseline.run_started_at ?? baseline.created_at;
+
+  const completedAtMs = Date.parse(completedAt ?? "");
+  const currentMs = now();
+
+  if (
+    !Number.isFinite(completedAtMs) ||
+    currentMs - completedAtMs > maxBaselineAgeMs ||
+    completedAtMs > currentMs + 5 * 60_000
+  )
+    throw new Error(
+      "Latest green CodeQL baseline on main is stale: " +
+        (completedAt ?? "unknown"),
+    );
+
+  const baselinePages = await invoke(root, [
+    "api",
+    "--paginate",
+    "--slurp",
+    repo +
+      "/commits/" +
+      baseline.head_sha +
+      "/check-runs?filter=latest&per_page=100",
+  ]);
+
+  const baselineRuns = baselinePages.flatMap((page) => page.check_runs);
+
+  for (const name of codeql)
+    if (
+      !baselineRuns.some(
+        (run) =>
+          run.name === name &&
+          run.app?.slug === "github-actions" &&
+          run.check_suite?.id === baseline.check_suite_id &&
+          run.head_sha === baseline.head_sha &&
+          run.status === "completed" &&
+          run.conclusion === "success",
+      )
+    )
+      throw new Error("Missing green CodeQL baseline job on main: " + name);
+
+  return baseline;
+}
+
+export async function checkGithub(root, commit, invoke = github, options = {}) {
+  const {
+    requireExact = false,
+    maxBaselineAgeMs = DEFAULT_BASELINE_MAX_AGE_MS,
+    now = Date.now,
+  } = options;
+
   const prefix = repo + "/commits/" + commit;
 
   const [scan, pages, legacy] = await Promise.all([
@@ -112,17 +218,40 @@ export async function checkGithub(root, commit, invoke = github) {
     invoke(root, ["api", prefix + "/status"]),
   ]);
 
-  if (!scan || scan.status !== "completed" || scan.conclusion !== "success")
-    throw new Error("CodeQL scan missing or pending for " + commit);
-
   if (
     legacy.sha !== commit ||
     (legacy.total_count !== 0 && legacy.state !== "success")
   )
     throw new Error("Commit status is pending or failed");
-  verifyCheckRuns(
-    pages.flatMap((page) => page.check_runs),
+
+  const commitRuns = pages.flatMap((page) => page.check_runs);
+
+  if (scan && scan.status === "completed" && scan.conclusion === "success") {
+    verifyCheckRuns(commitRuns, commit, scan.check_suite_id);
+
+    return {
+      mode: "exact",
+      commit,
+      scanId: scan.id ?? null,
+      checkSuiteId: scan.check_suite_id,
+    };
+  }
+
+  if (requireExact)
+    throw new Error("CodeQL scan missing or pending for " + commit);
+
+  verifyCommitChecksDuringPendingCodeql(commitRuns, commit, scan);
+
+  const baseline = await latestCompletedBaseline(root, invoke, {
+    maxBaselineAgeMs,
+    now,
+  });
+
+  return {
+    mode: "daily-baseline",
     commit,
-    scan.check_suite_id,
-  );
+    baselineCommit: baseline.head_sha,
+    baselineCompletedAt: baseline.updated_at ?? baseline.created_at ?? null,
+    pendingExactRunUrl: scan?.html_url ?? null,
+  };
 }
