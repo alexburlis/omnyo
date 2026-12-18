@@ -51,3 +51,23 @@ export function windowedNav(
     ? undefined
     : threads.map((thread) => `${thread.threadId}:${thread.projectId}`).join(" ");
 }
+
+export interface StackPlace {
+  key: string;
+  index: number;
+}
+
+export function stackIndex(
+  rows: readonly { key: string }[],
+  place: StackPlace | null,
+  focusedRoot: string | null,
+): number {
+  const focused = rows.findIndex((row) => row.key === focusedRoot);
+
+  if (focused >= 0) return focused;
+
+  if (place === null) return rows.length ? 0 : -1;
+  const kept = rows.findIndex((row) => row.key === place.key);
+
+  return kept >= 0 ? kept : Math.min(place.index, rows.length - 1);
+}

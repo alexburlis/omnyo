@@ -1,4 +1,6 @@
 @import "@/components/ui/theme.css";
+@import "@/components/sidebar/lit.css";
+@import "@omnyo/shared-ui/spinner.css";
 
 @theme inline {
   --color-timeline-meta: var(--timeline-meta);
@@ -1093,23 +1095,6 @@
   }
 }
 
-/*
- * The core of the working orb breathes. It animates only `transform` and
- * `opacity`, which run on the compositor, so a live chat costs the main thread
- * nothing per frame.
- */
-@keyframes omnyo-working-breathe {
-  0%,
-  100% {
-    opacity: 0.6;
-    transform: scale(0.8);
-  }
-  50% {
-    opacity: 1;
-    transform: scale(1);
-  }
-}
-
 @keyframes omnyo-working-tab-in {
   from {
     opacity: 0;
@@ -1121,12 +1106,6 @@
   to {
     opacity: 0;
     transform: translateY(100%);
-  }
-}
-
-@keyframes omnyo-working-spin {
-  to {
-    transform: rotate(1turn);
   }
 }
 
@@ -1192,71 +1171,6 @@
   );
   animation: omnyo-working-sheen 3.2s var(--motion-ease-in-out) infinite;
   will-change: transform;
-}
-
-.omnyo-working-orb {
-  position: relative;
-  display: flex;
-  width: 0.875rem;
-  height: 0.875rem;
-  flex-shrink: 0;
-  align-items: center;
-  justify-content: center;
-}
-
-.omnyo-working-orb-halo {
-  position: absolute;
-  inset: 0;
-  border-radius: 9999px;
-  background: radial-gradient(
-    circle,
-    color-mix(in oklab, var(--timeline-accent) 42%, transparent) 0%,
-    transparent 72%
-  );
-}
-
-.omnyo-working-orb-ring {
-  position: absolute;
-  inset: 0;
-  border-radius: 9999px;
-  background: conic-gradient(
-    transparent 0turn 0.3turn,
-    color-mix(in oklab, var(--timeline-accent) 35%, transparent) 0.65turn,
-    var(--timeline-accent) 1turn
-  );
-  -webkit-mask: radial-gradient(
-    farthest-side,
-    transparent calc(100% - 1.5px),
-    black calc(100% - 1px)
-  );
-  mask: radial-gradient(
-    farthest-side,
-    transparent calc(100% - 1.5px),
-    black calc(100% - 1px)
-  );
-  animation: omnyo-working-spin 0.9s linear infinite;
-}
-
-.omnyo-working-orb-core {
-  position: relative;
-  width: 0.3125rem;
-  height: 0.3125rem;
-  border-radius: 9999px;
-  background: var(--timeline-accent);
-  animation: omnyo-working-breathe 2.4s var(--motion-ease-in-out) infinite;
-}
-
-.omnyo-working-orb.omnyo-working-orb-fill {
-  width: 100%;
-  height: 100%;
-}
-
-.omnyo-working-orb-fill .omnyo-working-orb-halo {
-  inset: 2px;
-}
-
-.omnyo-working-tab[data-activity="thinking"] .omnyo-working-orb-ring {
-  animation-duration: 1.8s;
 }
 
 @keyframes omnyo-composer-glow-in {
@@ -1536,15 +1450,8 @@ html[data-window-vibrancy]
     opacity: 0;
   }
 
-  .omnyo-working-tab-sheen::after,
-  .omnyo-working-orb-ring,
-  .omnyo-working-orb-halo,
-  .omnyo-working-orb-core {
+  .omnyo-working-tab-sheen::after {
     animation: none;
-  }
-
-  .omnyo-working-orb-halo {
-    opacity: 0.3;
   }
 }
 
@@ -2223,7 +2130,7 @@ html[data-window-vibrancy]
 
 /* The closed drawer stays painted under the page, so its spinners rest. */
 [data-sidebar="panel"][data-vaul-drawer-direction][data-state="closed"]
-  :is(.animate-spin, .animate-pulse) {
+  :is(.omnyo-spinner, .animate-spin, .animate-pulse) {
   animation-play-state: paused;
 }
 

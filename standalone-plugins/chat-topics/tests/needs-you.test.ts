@@ -1,13 +1,30 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
-import { foldNeedsYou, needsYouTone, rootRowKey, windowedNav } from "../lib/needs-you.ts";
+import {
+  foldNeedsYou,
+  needsYouTone,
+  rootRowKey,
+  stackIndex,
+  windowedNav,
+} from "../lib/needs-you.ts";
 
 const rows = (count: number) => Array.from({ length: count }, (_, index) => index + 1);
 
 const noneOpen = () => false;
 
 describe("needs you", () => {
+  it("keeps a browsed request through arrivals, follows focus and clamps after removal", () => {
+    const stack = ["new", "a", "b", "c"].map((key) => ({ key }));
+    const place = { key: "b", index: 1 };
+    assert.equal(stackIndex(stack, null, null), 0);
+    assert.equal(stackIndex(stack, place, null), 2);
+    assert.equal(stackIndex(stack, place, "c"), 3);
+    assert.equal(stackIndex(stack.slice(0, 2), place, null), 1);
+    assert.equal(stackIndex(stack.slice(0, 1), place, null), 0);
+    assert.equal(stackIndex([], place, null), -1);
+  });
+
   it("shows every waiting chat until a fold would hide at least two", () => {
     for (const count of [0, 4, 5])
       assert.deepEqual(foldNeedsYou(rows(count), false, noneOpen), {

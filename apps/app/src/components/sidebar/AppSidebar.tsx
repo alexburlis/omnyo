@@ -421,7 +421,10 @@ export function AppSidebar({
           <div
             onDragOver={folderDrop.onDragOver}
             onDrop={folderDrop.onDrop}
-            className="flex min-h-0 min-w-0 flex-1 flex-col group-data-[framed]/sidebar-wrapper:pt-(--omnyo-window-frame-lip)"
+            className={cn(
+              "flex min-h-0 min-w-0 flex-1 flex-col group-data-[framed]/sidebar-wrapper:pt-(--omnyo-window-frame-lip)",
+              !isCompactViewport && "omnyo-lit-sidebar",
+            )}
           >
             {isCompactViewport ? null : appStrip}
             <div className="flex min-h-0 flex-1">

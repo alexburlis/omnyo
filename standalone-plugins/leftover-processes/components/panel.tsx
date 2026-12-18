@@ -611,7 +611,7 @@ export function LeftRunningPage({ subPath }: PluginNavPanelProps) {
 
         {list === null && error === null && (
           <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
-            <Icon name="Loading" aria-hidden="true" className="size-4" />
+            <Icon name="Loading" aria-hidden="true" className="size-4 animate-spin" />
             Checking what is still running…
           </p>
         )}

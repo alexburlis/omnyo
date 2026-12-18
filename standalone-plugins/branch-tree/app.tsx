@@ -120,7 +120,7 @@ function BranchButton({ threadId, isCompactViewport }: PluginThreadHeaderActionP
       <Icon
         name={busy ? "Spinner" : "GitBranch"}
         aria-hidden
-        className={busy ? "bt-icon bt-spin" : "bt-icon"}
+        className={busy ? "bt-icon animate-spin" : "bt-icon"}
       />
       {!isCompactViewport ? <span>{busy ? "Branching…" : "Branch"}</span> : null}
     </button>
@@ -387,7 +387,7 @@ const ChatRow = memo(function ChatRow({ item, active, toggle, onNavigate }: Chat
           >
             <Icon
               name={icon}
-              className={icon === "Spinner" ? "bt-icon bt-spin" : "bt-icon"}
+              className={icon === "Spinner" ? "bt-icon animate-spin" : "bt-icon"}
               aria-hidden
             />
           </span>
@@ -402,7 +402,7 @@ const ChatRow = memo(function ChatRow({ item, active, toggle, onNavigate }: Chat
         >
           <Icon
             name={busy ? "Spinner" : "GitBranch"}
-            className={busy ? "bt-icon bt-spin" : "bt-icon"}
+            className={busy ? "bt-icon animate-spin" : "bt-icon"}
             aria-hidden
           />
         </button>
