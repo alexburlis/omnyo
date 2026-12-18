@@ -1,6 +1,11 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { RelayDatabase } from "../db.js";
 import type { RelayLogger } from "../contracts.js";
+import { productFeatureSchema } from "@omnyo/domain/usage-telemetry";
+import { z } from "zod";
+import { MIN_COHORT } from "./collector.js";
+
+const featureProperties = z.object({ feature: productFeatureSchema }).strict();
 
 const DAY = 86_400_000;
 
@@ -10,11 +15,23 @@ export async function reportUsage(
   accounts: RelayDatabase["sqlite"],
   now: number,
   log: RelayLogger,
+  excludedUserId?: string,
   send = globalThis.fetch,
 ) {
   if (!key?.trim()) return;
 
   try {
+    const exclude = excludedUserId || null;
+
+    if (
+      exclude &&
+      !accounts.prepare("SELECT 1 FROM user WHERE id=?").get(exclude)
+    ) {
+      log.warn("usage.exclusion_missing");
+
+      return;
+    }
+
     const midnight = Math.floor(now / DAY) * DAY;
     const week = midnight - ((new Date(midnight).getUTCDay() + 6) % 7) * DAY;
     const date = (ms: number) => new Date(ms).toISOString().slice(0, 10);
@@ -30,7 +47,9 @@ export async function reportUsage(
       FROM site_days WHERE day=?`);
 
     const signups = accounts
-      .prepare("SELECT count(*) FROM user WHERE created_at>=? AND created_at<?")
+      .prepare(
+        "SELECT count(*) FROM user WHERE id IS NOT ? AND created_at>=? AND created_at<?",
+      )
       .pluck();
 
     const active = db.prepare(
@@ -38,9 +57,9 @@ export async function reportUsage(
     );
 
     const totals = accounts
-      .prepare(`SELECT (SELECT count(*) FROM user) AS accounts,
-       (SELECT count(DISTINCT user_id) FROM server WHERE revoked_at IS NULL) AS linked_accounts`)
-      .get() as { accounts: number; linked_accounts: number };
+      .prepare(`SELECT (SELECT count(*) FROM user WHERE id IS NOT ?) AS accounts,
+       (SELECT count(DISTINCT user_id) FROM server WHERE revoked_at IS NULL AND user_id IS NOT ?) AS linked_accounts`)
+      .get(exclude, exclude) as { accounts: number; linked_accounts: number };
 
     const snapshot = (event: string, values: Record<string, unknown>) => ({
       event,
@@ -53,19 +72,68 @@ export async function reportUsage(
       },
     });
 
+    const featureDay = date(midnight - 2 * DAY);
+
+    const features = db
+      .prepare(`SELECT properties,subjects,count FROM product_totals
+      WHERE day=? AND event='feature_used' AND subjects>=? AND json_valid(properties)`)
+      .all(featureDay, MIN_COHORT)
+      .flatMap((row) => {
+        const parsed = featureProperties.safeParse(
+          JSON.parse(String(row.properties)),
+        );
+
+        return parsed.success
+          ? [
+              snapshot("omnyo_feature_day", {
+                day: featureDay,
+                feature: parsed.data.feature,
+                uses: row.count,
+                contributors: row.subjects,
+              }),
+            ]
+          : [];
+      });
+
+    const connections = exclude
+      ? db
+          .prepare(
+            "SELECT day,count FROM connect_days WHERE day IN (?,?) ORDER BY day",
+          )
+          .all(date(midnight - DAY), date(midnight))
+      : [];
+
+    if (exclude && !connections.some((row) => row.day === date(midnight))) {
+      connections.push({ day: date(midnight), count: 0 });
+    }
+
     const batch = [
-      snapshot("omnyo_relay_totals", totals),
+      snapshot("omnyo_relay_totals", {
+        ...totals,
+        owner_excluded: !!exclude,
+        feature_day: featureDay,
+        qualifying_features: features.length,
+      }),
       ...[midnight - DAY, midnight].map((start) =>
         snapshot("omnyo_site_day", {
           day: date(start),
           ...site.get(date(start)),
-          signups: signups.get(start, start + DAY),
+          owner_excluded: !!exclude,
+          signups: signups.get(exclude, start, start + DAY),
         }),
       ),
       ...[week - 7 * DAY, week].map((start) =>
         snapshot("omnyo_activity_week", {
           week_start: date(start),
           active_installations: active.get(date(start))?.count ?? 0,
+        }),
+      ),
+      ...features,
+      ...connections.map((row) =>
+        snapshot("omnyo_connect_day", {
+          day: row.day,
+          connections: row.count,
+          owner_excluded: true,
         }),
       ),
     ];
