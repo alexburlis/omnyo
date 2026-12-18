@@ -1,22 +1,18 @@
-Notify when a chat finishes, needs input (even mid-turn) or errors. Choose delivery in Settings → Push notifications.
+Notify when a chat finishes, needs input (even mid-turn), or errors in Settings → Push notifications.
 
 ## Delivery
 
-Mobile gets Expo push with the app closed; failures reach `status` and Sentry. On iPhone and Mac, the system shows one notification per chat event and plays the sound selected in Chime. The chat open in the focused window stays quiet. Silent Mode and Focus settings apply.
+Mobile gets Expo push when closed; failures reach `status` and Sentry. On iPhone and Mac, each chat event shows one notification with Chime's selected sound; the open focused chat stays quiet, and Silent Mode and Focus apply.
 
-Focused browser, Windows and Linux windows show input/error cards without OS permission. Cards stay beside the sidebar until opened, resolved or deferred with **Later**. In narrow windows one card overlays content for 8 s, paused on hover/focus. Questions with 2–4 choices answer in one tap. Finished chats light their row and, unless open, notify the system, never the bell. Finished-turn notices wait up to 30 s for the reply suggestion (5 s for it to start).
+Focused browser, Windows, and Linux windows show input/error cards beside the sidebar without OS permission until opened, resolved, or deferred (**Later**); narrow windows overlay one card for 8 s (paused on hover/focus). Questions with 2–4 choices answer in one tap. Finished chats highlight their row and, unless open, send a system notification (never the bell), waiting up to 30 s for a reply suggestion (5 s to start). Hover/focus/touch reveals **Open chat**/**Later**; questions and **Continue** act in place.
 
-Hover, focus or touch for **Open chat**/**Later**; questions and **Continue** act in place.
+Background web needs an open HTTPS/localhost tab and permission; desktop needs the app running (closing the last window quits on Windows/Linux). Mobile WebViews use mobile push only.
 
-Background web needs an open HTTPS or localhost tab and permission. Desktop needs the app running; the last window closing quits on Windows/Linux. Mobile WebViews use mobile push only.
-
-Thread levels are `all`, `input-only` (no finished turns) and `muted`. Threads inherit `childLevel` or `defaultLevel` unless overridden; every ancestor caps descendants.
-
-A click opens its thread. Events combine, questions first; read, archived, deleted and hidden threads stay silent; same-origin tabs dedupe.
+Thread levels are `all`, `input-only` (no finished turns), and `muted`, inheriting `childLevel` or `defaultLevel` with ancestor caps. Clicking opens its thread; events combine (questions first), read/archived/deleted/hidden threads stay silent, and same-origin tabs dedupe.
 
 ## Thread menu
 
-Unarchived threads have a **Notifications** menu (Default, All activity, Needs input only, Muted). Only the override persists, `{ "notifications": { "own" } }`; parent limits stay live.
+Unarchived threads offer a **Notifications** menu (Default, All activity, Needs input only, Muted), persisting only `{ "notifications": { "own" } }` overrides while parent limits stay live.
 
 ## Settings
 
@@ -44,19 +40,15 @@ SDK settings match; `sdk.plugins.callRpc` supports `notifications.test` (`{ chan
 
 ## Durable script notifications
 
-Automation stdout never notifies; scripts queue a notice. Automations queues `automation-failure:<runId>` on first failure or auto-pause:
+Automation stdout skips notify; scripts queue notices. Automations queues `automation-failure:<runId>` on first failure or auto-pause:
 
 ```sh
 omnyo plugin rpc call push-notifications notifications.send --input-file notice.json --json
 ```
 
-Input: `{ "id": "upstream:<id>", "title": "Update", "body": "Review it." }`. IDs accept letters, digits and `._:-` (≤200 chars); title ≤80, body ≤500. Reusing an ID requires identical content.
+Input: `{ "id": "upstream:<id>", "title": "Update", "body": "Review it." }` (ID ≤200 chars `[A-Za-z0-9._:-]`, title ≤80, body ≤500; reusing an ID requires identical content).
 
-Receipt: `{ "id", "status": "queued" | "dispatched" | "expired", "duplicate", "durable": true, "acceptedTargetCount" }`. Notices wait 24 h for an enabled web/desktop client and use the Notification API, never mobile push. Offline clients, disabled channels, denied permission and API errors leave notices pending. Dispatched means client acknowledgement, not OS display. Clients drain on mount, reconnect, focus, visibility and notification signals.
-
-`notifications.pending({ channel })` lists that channel's pending notices; `{}` lists legacy unaccepted ones. Clients call `notifications.ack` after acceptance; scripts never fake it.
-
-Receipts last two days, then a 15-minute drain deletes them.
+Receipt: `{ "id", "status": "queued" | "dispatched" | "expired", "duplicate", "durable": true, "acceptedTargetCount" }`. Notices wait 24 h for enabled web/desktop clients (Notification API, never mobile push); offline, disabled, denied, or errored clients leave them pending. Dispatched means client ack, not OS display. Clients drain on mount, reconnect, focus, visibility, and notification signals, then call `notifications.ack` (`notifications.pending({ channel })` or `{}` lists pending notices). Receipts purge 15 min after a 2-day expiry.
 
 ## Credits
 
