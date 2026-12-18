@@ -15,19 +15,16 @@ import {
 } from "react";
 
 import { guideFooterLinks, guideMenu, type ContentLink } from "./content-links";
+import { recordDownload } from "../analytics/usage";
+import { PLATFORMS, type PlatformId } from "./platforms";
 import { DownloadButton } from "./download";
 import { GitHubButton, GitHubGlyph } from "./github";
 import { usePublicMacDownload } from "./mac-download-context";
 import {
-  ANDROID_DOWNLOAD_URL,
   BB_URL,
   GITHUB_URL,
-  IOS_TESTFLIGHT_URL,
-  LINUX_X64_DOWNLOAD_URL,
-  MACOS_DOWNLOAD_URL,
   REPO_URL,
   TERMS_URL,
-  WINDOWS_X64_DOWNLOAD_URL,
   type PublicMacDownload,
 } from "./site";
 import { SWITCH_GUIDES, TOPIC_GUIDES } from "./site-links";
@@ -640,6 +637,14 @@ function FooterBottom({
   );
 }
 
+const footerLabels: Record<PlatformId, string> = {
+  mac: "Download for Mac",
+  windows: "Windows (unsigned x64)",
+  linux: "Linux (x64 AppImage)",
+  ios: "iOS (TestFlight)",
+  android: "Android (APK)",
+};
+
 export function SiteFooter({
   current,
   variant = "site",
@@ -772,52 +777,23 @@ export function SiteFooter({
         <div className="site-footer-cols">
           <FooterColumn title="Product">
             <FooterLinks links={product} current={current} />
-            <li>
-              <a
-                href={resolved?.url ?? MACOS_DOWNLOAD_URL}
-                data-version={resolved?.version}
-                onClick={() =>
-                  sendSiteUsage({ name: "download_click", os: "mac" })
-                }
-              >
-                {resolved
-                  ? `Download for Mac (v${resolved.version})`
-                  : "Download for Mac"}
-              </a>
-            </li>
-            <li>
-              <a
-                href={WINDOWS_X64_DOWNLOAD_URL}
-                onClick={() =>
-                  sendSiteUsage({ name: "download_click", os: "windows" })
-                }
-              >
-                Windows (unsigned x64)
-              </a>
-            </li>
-            <li>
-              <a href={LINUX_X64_DOWNLOAD_URL}>Linux (x64 AppImage)</a>
-            </li>
-            <li>
-              <a
-                href={IOS_TESTFLIGHT_URL}
-                onClick={() =>
-                  sendSiteUsage({ name: "download_click", os: "ios" })
-                }
-              >
-                iOS (TestFlight)
-              </a>
-            </li>
-            <li>
-              <a
-                href={ANDROID_DOWNLOAD_URL}
-                onClick={() =>
-                  sendSiteUsage({ name: "download_click", os: "android" })
-                }
-              >
-                Android (APK)
-              </a>
-            </li>
+            {PLATFORMS.map((platform) => {
+              const mac = platform.id === "mac" ? resolved : null;
+              const href = mac?.url ?? platform.href;
+
+              return (
+                <li key={platform.id}>
+                  <a
+                    href={href}
+                    data-version={mac?.version}
+                    onClick={() => recordDownload(platform.id, href)}
+                  >
+                    {footerLabels[platform.id]}
+                    {mac ? ` (v${mac.version})` : null}
+                  </a>
+                </li>
+              );
+            })}
             <li>
               <a href={GITHUB_URL}>Releases</a>
             </li>
@@ -849,5 +825,3 @@ export function SiteFooter({
     </footer>
   );
 }
-
-import { sendSiteUsage } from "../analytics/usage";
