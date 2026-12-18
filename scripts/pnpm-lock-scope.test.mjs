@@ -4,7 +4,7 @@ import {
   collectImporterReachability,
   mobileLockfileImpact,
   parsePnpmLockfile,
-} from "./pnpm-lock-scope.mjs";
+} from "./lib/pnpm-lock-scope.mjs";
 
 const baseLockfile = `lockfileVersion: '9.0'
 

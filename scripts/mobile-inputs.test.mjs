@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
-import { filterMobileChangedPaths } from "./mobile-inputs.mjs";
+import { filterMobileChangedPaths } from "./lib/mobile-inputs.mjs";
 
 function createFixtureRepo() {
   const root = mkdtempSync(join(tmpdir(), "omnyo-mobile-inputs-test-"));
