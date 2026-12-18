@@ -2951,7 +2951,7 @@ export function InboxFeed({
       focusFrame.current = 0;
       elementOf(item.key)
         ?.closest("[data-inbox-card]")
-        ?.querySelector<HTMLElement>("[data-answer-card] :is(button, input):enabled")
+        ?.querySelector<HTMLElement>("[data-answer-card] :is([data-answer-option], input):enabled")
         ?.focus();
     });
   };

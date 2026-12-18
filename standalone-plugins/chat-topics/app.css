@@ -2508,7 +2508,6 @@ html[data-window-vibrancy] .ctf-row-mark-spin {
   display: flex;
   align-items: flex-start;
   gap: 4px;
-  margin: -4px 0 0;
 }
 .ctf-answer-skip {
   display: inline-flex;
@@ -2539,6 +2538,7 @@ html[data-window-vibrancy] .ctf-row-mark-spin {
   line-height: 16px;
   overflow-wrap: anywhere;
   color: var(--foreground);
+  opacity: 0.8;
 }
 .ctf-answer-options {
   display: flex;
@@ -2865,7 +2865,7 @@ html[data-window-vibrancy] .ctf-row-mark-spin {
 }
 .ctf-row[data-needs-you]
   > .ctf-row-surface
-  > .ctf-row-main:has(+ :is(.ctf-row-detail, .ctf-answer, .ctf-answer-note))
+  > .ctf-row-main:has(+ :is(.ctf-row-detail, .ctf-answer-note))
   > .ctf-row-link {
   padding-block: 2px 0;
 }
@@ -2876,8 +2876,7 @@ html[data-window-vibrancy] .ctf-row-mark-spin {
   line-height: 16px;
   color: var(--ctf-label2);
 }
-.ctf-row[data-needs-you] > .ctf-row-surface > .ctf-row-main + .ctf-answer-note,
-.ctf-row[data-needs-you] > .ctf-row-surface > .ctf-answer > .ctf-answer-prompt {
+.ctf-row[data-needs-you] > .ctf-row-surface > .ctf-row-main + .ctf-answer-note {
   margin: 0;
 }
 .ct-rail-lead {

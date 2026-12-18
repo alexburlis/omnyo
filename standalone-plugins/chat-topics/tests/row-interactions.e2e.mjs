@@ -1017,6 +1017,7 @@ try {
         return view;
       },
       experimental_useProjectSidebarItems: () => [],
+      experimental_useProviders: () => ({ status: "ready", providers: [] }),
       definePluginApp: (setup) => setup,
       experimental_threadIndicators: {
         strongest: (values) => values.find((value) => value !== null) ?? null,
@@ -2231,7 +2232,8 @@ try {
           createdAt: 1,
           answer: null,
           question: {
-            prompt: "Which database should it use?",
+            prompt:
+              "Which database should the app use to store the project settings and shared notes?",
             multiSelect: false,
             allowFreeText: true,
             additiveNotes: true,
@@ -2295,6 +2297,24 @@ try {
       () => document.activeElement?.getAttribute("data-answer-option") === "sqlite",
     );
     assert.equal(await activeId(), "active", "answering in the list opens no chat");
+
+    const layout = await questionRow.evaluate((row) => {
+      const title = row.querySelector(".ctf-title");
+      const prompt = row.querySelector(".ctf-answer-prompt");
+      const box = prompt.getBoundingClientRect();
+      const style = getComputedStyle(prompt);
+
+      return {
+        lines: box.height / parseFloat(style.lineHeight),
+        gap: box.top - title.getBoundingClientRect().bottom,
+        opacity: Number(style.opacity) / Number(getComputedStyle(title).opacity),
+      };
+    });
+
+    assert.equal(layout.lines, 2);
+    assert.ok(layout.gap >= 4, `Expected space below the title, got ${layout.gap}px`);
+    assert.equal(layout.opacity, 0.8);
+
     await answerCard.getByRole("textbox", { name: "Type an answer" }).fill("Keep it small");
     await page
       .locator('[data-feed-row="extra-1"]')
