@@ -1,3 +1,4 @@
+import { VideoPreview } from "@omnyo/shared-ui/video-preview";
 import { ManagedPreviewLink } from "./managed-preview-link.js";
 import { parseLoopbackPreviewUrl } from "@omnyo/client-core";
 import {
@@ -1447,6 +1448,8 @@ function MarkdownRenderedImage({
       return;
     }
 
+    element.focus({ preventScroll: true });
+
     if (openGallery) {
       openGallery(element);
 
@@ -1515,7 +1518,21 @@ function MarkdownRenderedImage({
               ? () => prefetchImageUrl(buildFastLightboxImageUrl(imageUrl))
               : undefined
           }
-          onClick={(event) => openImagePreview(event.currentTarget)}
+          tabIndex={0}
+          aria-haspopup="dialog"
+          onKeyDown={(event) => {
+            if (
+              (event.key === "Enter" || event.key === " ") &&
+              !event.currentTarget.closest("a[href]")
+            ) {
+              event.preventDefault();
+              openImagePreview(event.currentTarget);
+            }
+          }}
+          onClick={(event) => {
+            if (!event.currentTarget.closest("a[href]"))
+              openImagePreview(event.currentTarget);
+          }}
         />
       </ContextMenuTrigger>
       <ContextMenuContent
@@ -1946,7 +1963,7 @@ function MarkdownVideo({
   }
 
   return (
-    <video
+    <VideoPreview
       src={src}
       poster={poster}
       aria-label={label || title || "Video"}
@@ -1962,7 +1979,7 @@ function MarkdownVideo({
       )}
     >
       {children}
-    </video>
+    </VideoPreview>
   );
 }
 

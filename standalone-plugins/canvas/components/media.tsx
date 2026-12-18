@@ -1,3 +1,4 @@
+import { ImageLightbox } from "@omnyo/shared-ui/image-lightbox";
 import { memo, useEffect, useRef, useState } from "react";
 import { observeResize } from "./observer-pool";
 import { experimental_usePluginId } from "@omnyo/plugin-sdk/app";
@@ -73,6 +74,7 @@ export const ResponsiveMedia = memo(function ResponsiveMedia({
   const pluginId = experimental_usePluginId();
   const base = `/api/v1/plugins/${pluginId}/http`;
   const infoUrl = `${base}/asset-info?id=${assetId}`;
+  const [thumbnail, setThumbnail] = useState<string | null>(null);
   const anchor = useRef<HTMLAnchorElement>(null);
 
   const [rawState, setRawState] = useState<MediaState>(() =>
@@ -158,29 +160,56 @@ export const ResponsiveMedia = memo(function ResponsiveMedia({
   const targetWidth = Math.max(1, Math.round(width * zoom));
 
   return (
-    <a
-      ref={anchor}
-      href={manifest.originalUrl}
-      target="_blank"
-      rel="noreferrer"
-      style={{ display: "block" }}
-    >
-      <img
-        src={preview?.url ?? manifest.originalUrl}
-        srcSet={
-          manifest.variants.length > 0
-            ? manifest.variants.map((variant) => `${variant.url} ${variant.width}w`).join(", ")
-            : undefined
-        }
-        sizes={`${targetWidth}px`}
-        width={manifest.width}
-        height={manifest.height}
-        alt={title}
-        draggable={false}
-        decoding="async"
-        onError={() => setRawState({ kind: "failed", assetId, attempt: 0 })}
-        style={{ width: "100%", height: "auto" }}
+    <>
+      <a
+        ref={anchor}
+        aria-haspopup="dialog"
+        onClick={(event) => {
+          if (
+            event.button !== 0 ||
+            event.ctrlKey ||
+            event.metaKey ||
+            event.altKey ||
+            event.shiftKey
+          )
+            return;
+          event.preventDefault();
+          event.currentTarget.focus({ preventScroll: true });
+          setThumbnail(
+            event.currentTarget.querySelector("img")?.currentSrc ||
+              preview?.url ||
+              manifest.originalUrl,
+          );
+        }}
+        href={manifest.originalUrl}
+        target="_blank"
+        rel="noreferrer"
+        style={{ display: "block", cursor: "zoom-in" }}
+      >
+        <img
+          src={preview?.url ?? manifest.originalUrl}
+          srcSet={
+            manifest.variants.length > 0
+              ? manifest.variants.map((variant) => `${variant.url} ${variant.width}w`).join(", ")
+              : undefined
+          }
+          sizes={`${targetWidth}px`}
+          width={manifest.width}
+          height={manifest.height}
+          alt={title}
+          draggable={false}
+          decoding="async"
+          onError={() => setRawState({ kind: "failed", assetId, attempt: 0 })}
+          style={{ width: "100%", height: "auto" }}
+        />
+      </a>
+      <ImageLightbox
+        imageSrc={thumbnail ? manifest.originalUrl : null}
+        placeholderSrc={thumbnail}
+        imageAlt={title}
+        title={title}
+        onClose={() => setThumbnail(null)}
       />
-    </a>
+    </>
   );
 });

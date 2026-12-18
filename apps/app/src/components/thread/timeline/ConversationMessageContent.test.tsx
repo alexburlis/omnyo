@@ -208,7 +208,20 @@ describe("ConversationMessageContent assistant images", () => {
     expect(diagram.getAttribute("srcset")).toContain(
       "thumbnailWidth=320&thumbnailMode=fast 320w",
     );
-    expect(screen.getByLabelText("Clip").getAttribute("src")).toBe(
+    const clip = screen.getByLabelText<HTMLVideoElement>("Clip");
+    clip.currentTime = 4;
+    clip.muted = true;
+    fireEvent.click(clip);
+    expect(screen.getByRole("dialog").querySelector("video")).toBe(clip);
+    fireEvent.wheel(clip, { deltaY: -300 });
+    expect(screen.getByRole("slider", { name: "Seek" })).toBeTruthy();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Close video preview" }),
+    );
+    expect(document.activeElement).toBe(clip);
+    expect(clip.currentTime).toBe(4);
+    expect(clip.muted).toBe(true);
+    expect(clip.getAttribute("src")).toBe(
       "/api/v1/threads/thr_image/host-files/workspace/output/clip.mp4",
     );
   });
