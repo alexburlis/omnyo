@@ -457,6 +457,8 @@ export async function startRelay(
     const usageCollector = createUsageCollector(usageDatabase, now);
     usageCollector.maintain();
 
+    const excludedUserId = options.env.OMNYO_USAGE_EXCLUDED_USER_ID?.trim();
+
     const report = () =>
       reportUsage(
         options.env.OMNYO_USAGE_POSTHOG_TOKEN,
@@ -464,6 +466,7 @@ export async function startRelay(
         database.sqlite,
         now(),
         log,
+        excludedUserId,
       );
 
     const usageMaintainTimer = setInterval(() => {
@@ -598,6 +601,18 @@ export async function startRelay(
     });
 
     const gate = createGate({
+      ...(excludedUserId &&
+      options.env.OMNYO_USAGE_POSTHOG_TOKEN?.trim() &&
+      database.sqlite
+        .prepare("SELECT 1 FROM user WHERE id=?")
+        .get(excludedUserId)
+        ? {
+            connectUsage: {
+              excludedUserId,
+              record: usageCollector.recordConnectSession,
+            },
+          }
+        : {}),
       deps,
       journal,
       publicAssets,

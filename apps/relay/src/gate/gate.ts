@@ -14,6 +14,7 @@ import {
   TEAM_ROLE_PROTOCOL_VERSION,
   type HeaderPair,
 } from "@omnyo/tunnel-client/contract";
+import { isBareOmnyoRealtimeWs } from "@omnyo/tunnel-client";
 import { WebSocketServer, type WebSocket } from "ws";
 import {
   RELAY_RATE_LIMITS,
@@ -246,6 +247,7 @@ function isCacheableImmutableAssetPath(
 }
 
 export interface GateOptions {
+  connectUsage?: { excludedUserId: string; record(): void };
   deps: RelayDeps;
   journal: RevocationJournal;
   publicAssets?: PublicAssetStore;
@@ -2839,6 +2841,23 @@ export function createGate(options: GateOptions): Gate {
         });
       });
       opened.bind(ws);
+
+      const usage = options.connectUsage;
+
+      if (
+        usage &&
+        authResult.authKind === "session" &&
+        authenticatedCallerSurface(authResult) === "app" &&
+        authResult.userId !== usage.excludedUserId &&
+        resolved.userId !== usage.excludedUserId &&
+        isBareOmnyoRealtimeWs(url.pathname, tenant.target ?? undefined)
+      ) {
+        try {
+          usage.record();
+        } catch {
+          log.warn("usage.connection_count_failed");
+        }
+      }
     });
   }
 

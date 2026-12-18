@@ -85,8 +85,12 @@ async function mintDesktopCookie(mobileSessionToken: string): Promise<string> {
   return `${body.cookie.name}=${body.cookie.value}`;
 }
 
+const connectUsage = { excludedUserId: "other", record: vi.fn() };
+
 beforeEach(async () => {
-  h = await startHarness();
+  connectUsage.record.mockReset();
+  connectUsage.excludedUserId = "other";
+  h = await startHarness({ connectUsage });
   alice = h.addUser("alice");
   bob = h.addUser("bob");
   h.addServer(alice.id, "alice");
@@ -99,6 +103,36 @@ afterEach(async () => {
 });
 
 describe("mobile session gate auth", () => {
+  it("counts accepted app connections only, excluding the configured owner", async () => {
+    const cookie = await mintDesktopCookie(
+      createSessionTokenForUser(alice.id).sessionToken,
+    );
+
+    const open = async (path: string) => {
+      const result = await openWs(h.port, {
+        host: ALICE_HOST,
+        path,
+        headers: { cookie },
+      });
+
+      expect(result.kind).toBe("open");
+      result.socket?.terminate();
+    };
+
+    await open("/api/v1/events");
+    await open("/ws?resume=true");
+    expect(connectUsage.record).toHaveBeenCalledTimes(1);
+    connectUsage.excludedUserId = alice.id;
+    await open("/ws");
+    expect(connectUsage.record).toHaveBeenCalledTimes(1);
+    connectUsage.excludedUserId = bob.id;
+    connectUsage.record.mockImplementationOnce(() => {
+      throw new Error("storage unavailable");
+    });
+    await open("/ws");
+    expect(connectUsage.record).toHaveBeenCalledTimes(2);
+  });
+
   it("lists tenant servers and issues session-backed desktop cookies that forward as app owner", async () => {
     const mobile = createSessionTokenForUser(alice.id);
 
