@@ -329,6 +329,28 @@ test("apps/web edits require only omnyo-landing among required channels", () => 
   }
 });
 
+test("landing tracks bundled plugin icons and API docs without unrelated plugin code", () => {
+  for (const [file, status] of [
+    ["plugins/example/src/server.ts", "skip"],
+    ["plugins/example/icons/test.svg", "required"],
+    ["plugins/example/logo.svg", "required"],
+    ["plugins/plugin-api-docs/src/product-map.tsx", "required"],
+  ]) {
+    const repo = createRepoFixture();
+
+    try {
+      const head = repo.save({ [file]: "changed" });
+      assert.equal(
+        repo.channelMap(repo.plan(head))["omnyo-landing"].status,
+        status,
+        file,
+      );
+    } finally {
+      repo.cleanup();
+    }
+  }
+});
+
 test("apps/demo-server edits require only omnyo-demo", () => {
   const repo = createRepoFixture();
 

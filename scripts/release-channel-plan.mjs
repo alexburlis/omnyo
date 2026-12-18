@@ -325,7 +325,7 @@ function matchesLanding(path) {
     path === "packages/process-utils/package.json" ||
     path.startsWith("packages/tsconfig/") ||
     path.startsWith("plugins/plugin-api-docs/") ||
-    /^plugins\/[^/]+\/package\.json$/u.test(path) ||
+    /^plugins\/[^/]+\/(?:package\.json|(?:icons\/)?[^/]+\.svg)$/u.test(path) ||
     path === "assets/omnyo-logo.svg" ||
     LANDING_DOMAIN_FILES.has(path) ||
     isBuildInfra(path)
