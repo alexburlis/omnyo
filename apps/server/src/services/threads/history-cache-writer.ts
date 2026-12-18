@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { Worker } from "node:worker_threads";
 import { z } from "zod";
 import type { DbConnection } from "@omnyo/db";
+import { createSourceWorker } from "@omnyo/process-utils";
 import { ApiError } from "../../errors.js";
 
 export const historyCacheRecordSchema = z.object({
@@ -88,15 +89,10 @@ export function startTimelineWorker(
       env: {},
     });
 
-  const api = import.meta.resolve("tsx/esm/api");
-  const entry = new URL("./timeline-worker.ts", import.meta.url).href;
-  const bootstrap = `const{parentPort}=require('node:worker_threads');(async()=>{const{register}=await import(${JSON.stringify(api)});register();await import(${JSON.stringify(entry)});})().catch(()=>{parentPort.postMessage({type:'boot-error'});});`;
-
-  return new Worker(bootstrap, {
-    eval: true,
+  return createSourceWorker(new URL("./timeline-worker.ts", import.meta.url), {
     workerData,
-    execArgv: ["--conditions=source"],
     env: {},
+    bootError: { type: "boot-error" },
   });
 }
 

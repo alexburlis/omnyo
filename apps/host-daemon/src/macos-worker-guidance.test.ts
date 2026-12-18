@@ -75,7 +75,7 @@ it("opens Full Disk Access for Worker without launching a desktop panel", async 
     expect(run.mock.calls.map(([file]) => file)).toEqual([
       "/usr/bin/osascript",
       process.execPath,
-      "open",
+      "/usr/bin/open",
       "/usr/bin/osascript",
       process.execPath,
     ]);

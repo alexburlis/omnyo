@@ -56,12 +56,22 @@ async function startOrphan(
   const program = `${prelude}${READY}${SLEEPER}`;
 
   const pid = await new Promise<number>((resolve, reject) => {
-    const shell = spawn(
-      "/bin/sh",
+    const launcher = spawn(
+      process.execPath,
       [
-        "-c",
-        `"$0" -e "$1" "$2" "$3" >/dev/null 2>&1 & echo $!`,
-        process.execPath,
+        "-e",
+        `const { spawn } = require("node:child_process");
+        const [program, ...args] = process.argv.slice(1);
+        const child = spawn(process.execPath, ["-e", program, "--", ...args], {
+          detached: true,
+          stdio: "ignore",
+        });
+        child.once("spawn", () => {
+          process.stdout.write(String(child.pid));
+          child.unref();
+        });
+        child.once("error", () => { process.exitCode = 1; });`,
+        "--",
         program,
         marker,
         extraArgument,
@@ -71,12 +81,15 @@ async function startOrphan(
 
     let output = "";
 
-    shell.stdout.on("data", (chunk: Buffer) => {
+    launcher.stdout.on("data", (chunk: Buffer) => {
       output += chunk.toString();
     });
 
-    shell.once("error", reject);
-    shell.once("close", () => resolve(Number(output.trim())));
+    launcher.once("error", reject);
+    launcher.once("close", (code) => {
+      if (code === 0) resolve(Number(output.trim()));
+      else reject(new Error("Fixture launcher did not start its child"));
+    });
   });
 
   for (let attempt = 0; attempt < 200 && !existsSync(marker); attempt += 1) await delay(25);
@@ -111,6 +124,7 @@ describe.skipIf(process.platform !== "darwin")("host entry on this Mac", () => {
   let kept = 0;
   let found: ObservedProcess[] = [];
   let scanJson = "";
+  let ownershipConflicts = 0;
 
   let measured: HostUsage = {
     hostName: "",
@@ -188,6 +202,7 @@ describe.skipIf(process.platform !== "darwin")("host entry on this Mac", () => {
 
     found = scan.processes;
     scanJson = JSON.stringify(scan);
+    ownershipConflicts = scan.scanFailures?.length ?? 0;
     measured = await native.experimental_call("usage", {});
   });
 
@@ -205,7 +220,8 @@ describe.skipIf(process.platform !== "darwin")("host entry on this Mac", () => {
   });
 
   it("measures live owned processes without returning commands, tags or environment", () => {
-    expect(measured.coverage).toBe("complete");
+    // The host reports conflicting ownership tags across the whole machine.
+    expect(measured.coverage).toBe(ownershipConflicts > 0 ? "partial" : "complete");
     expect(measured.threads).toHaveLength(1);
     expect(measured.threads[0]).toMatchObject({ threadId: THREAD_ID });
     expect(measured.threads[0]?.memoryBytes).toBeGreaterThan(0);
@@ -225,6 +241,8 @@ describe.skipIf(process.platform !== "darwin")("host entry on this Mac", () => {
 
     for (const task of tasks) {
       expect(Object.keys(task).sort()).toEqual(["cpuPercent", "memoryBytes", "name", "pid"]);
+      expect(task.cpuPercent).toBeGreaterThanOrEqual(0);
+      expect(task.memoryBytes).toBeGreaterThan(0);
       expect(task.name).not.toContain("/");
       expect(task.name).not.toContain("OMNYO_THREAD_ID");
       expect(task.name).toBe("node");

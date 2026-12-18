@@ -157,7 +157,21 @@ the Inbox open, expands the Working group in place. Both show a short note when 
 finishes. Glance card data comes from Glance's `cards.index`; it never
 classifies work status.
 
-## The Inbox
+## Reviewing decisions
+
+Open **Inbox** next to Chats to review one decision at a time across projects.
+Use the arrows, swipe or choose **Later** to move without answering. **Queue**
+jumps to a particular chat. Select the project name to read the conversation
+and inspect previews without leaving the deck. **Back to decision** restores
+your draft. **Open chat** takes you to the original chat for other actions.
+
+Choose **Review** to check an answer, resume a failed chat, mark a result
+reviewed or archive a chat. Confirm with the named action. Unanswered optional
+questions stay open. Drafts stay in this panel while you browse. When the chat
+changes a question, review the new version. Unchanged questions keep their
+drafts. If the result is uncertain, check the chat before acting again.
+
+## The sidebar Inbox
 
 The Inbox renders the server's snapshot from `sdk.experimental_inbox`. The
 server decides each chat's view, card, primary and order; the list shows them as

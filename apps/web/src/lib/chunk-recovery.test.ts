@@ -1,6 +1,8 @@
+import { runInNewContext } from "node:vm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
+  ASSET_ERROR_RECOVERY_SCRIPT,
   CHUNK_RELOAD_COOLDOWN_MS,
   CHUNK_RELOAD_STORAGE_KEY,
   isChunkLoadError,
@@ -70,6 +72,40 @@ describe("isChunkLoadError", () => {
       false,
     );
   });
+});
+
+it("reads the inline asset recovery settings and reloads at most once", () => {
+  const values = new Map<string, string>();
+  const on = vi.fn();
+  const reload = vi.fn();
+
+  runInNewContext(ASSET_ERROR_RECOVERY_SCRIPT, {
+    document: {
+      currentScript: {
+        dataset: {
+          reloadStorageKey: CHUNK_RELOAD_STORAGE_KEY,
+          reloadCooldownMs: String(CHUNK_RELOAD_COOLDOWN_MS),
+        },
+      },
+    },
+    sessionStorage: {
+      getItem: values.get.bind(values),
+      setItem: values.set.bind(values),
+    },
+    window: {
+      addEventListener: on,
+      location: { href: "https://omnyohq.com/", reload },
+    },
+  });
+
+  expect(on).toHaveBeenCalledWith("error", expect.any(Function), true);
+  const event = { target: { tagName: "SCRIPT", src: "/assets/chunk.js" } };
+  const recover = on.mock.calls[0]?.[1];
+  recover(event);
+  recover(event);
+
+  expect(values.has(CHUNK_RELOAD_STORAGE_KEY)).toBe(true);
+  expect(reload).toHaveBeenCalledTimes(1);
 });
 
 describe("reloadOnceForChunkError", () => {

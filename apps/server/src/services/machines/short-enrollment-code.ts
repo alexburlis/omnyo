@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomInt } from "node:crypto";
 
 const CROCKFORD_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 
@@ -40,9 +40,10 @@ export function issueShortEnrollmentCode(input: {
   now: number;
   enrollmentExpiresAt: number;
 }): ShortEnrollmentCode {
-  const code = [...randomBytes(CODE_LENGTH)]
-    .map((byte) => CROCKFORD_ALPHABET[byte % CROCKFORD_ALPHABET.length])
-    .join("");
+  const code = Array.from(
+    { length: CODE_LENGTH },
+    () => CROCKFORD_ALPHABET[randomInt(CROCKFORD_ALPHABET.length)],
+  ).join("");
 
   return {
     code: formatShortEnrollmentCode(code),

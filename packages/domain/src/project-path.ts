@@ -4,6 +4,7 @@ import {
   isHostPathRoot,
   isWindowsUncHostPath,
   normalizeHostPath,
+  stripTrailingSlashes,
 } from "./host-path.js";
 
 export const INVALID_PROJECT_PATH_MESSAGE =
@@ -44,7 +45,7 @@ export function normalizeProjectPathInput(path: string): string {
     return trimmedPath;
   }
 
-  return trimmedPath.replace(/\/+$/u, "");
+  return stripTrailingSlashes(trimmedPath);
 }
 
 export function getProjectPathValidationMessage(path: string): string | null {

@@ -102,7 +102,7 @@ export function appendComposerDraft(
   value: ComposerDraft,
   block: boolean,
 ): ComposerDraft {
-  const base = block ? current.text.replace(/\s+$/u, "") : current.text;
+  const base = block ? current.text.trimEnd() : current.text;
   const separator = block && base.length > 0 ? "\n\n" : "";
   const offset = base.length + separator.length;
 

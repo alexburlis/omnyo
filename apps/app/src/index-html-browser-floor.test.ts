@@ -10,8 +10,10 @@ const indexHtml = readFileSync(
 );
 
 function browserFloorScript(): string {
-  for (const match of indexHtml.matchAll(/<script>([\s\S]*?)<\/script>/gu)) {
-    const source = match[1];
+  const parsed = new DOMParser().parseFromString(indexHtml, "text/html");
+
+  for (const script of parsed.querySelectorAll("script:not([src])")) {
+    const source = script.textContent;
 
     if (source?.includes('supports("importmap")')) return source;
   }

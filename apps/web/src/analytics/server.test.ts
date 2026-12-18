@@ -107,6 +107,7 @@ describe("website usage boundary", () => {
     { dnt: "1" },
     { "sec-gpc": "1" },
     { origin: "https://other.test" },
+    { origin: "null" },
     { origin: "" },
   ])("refuses a missing, obsolete or objected grant: %j", async (headers) => {
     const { calls, options } = upstream();
@@ -423,6 +424,7 @@ describe("fixed owner homepage alerts", () => {
       { cookie: "" },
       { cookie: "omnyo_analytics_consent_v2=accepted:" + Date.now() },
       { origin: "https://other.test" },
+      { origin: "null" },
       { dnt: "1" },
       { "sec-gpc": "1" },
     ]) {

@@ -9,6 +9,7 @@ import {
   getDefaultWorkloadQosClamp,
   resolveWorkloadQosForkOptions,
   resolveWorkloadQosLaunch,
+  resolveWorkloadQosLaunchForAbsolutePath,
   enableProcessLauncherWorker,
   setDefaultWorkloadQosClamp,
   spawnPortableOutputProcess,
@@ -30,6 +31,38 @@ afterEach(() => {
 });
 
 describe("workload QoS launch wrapper", () => {
+  it.each(["node", "./node", "../bin/node"])(
+    "rejects %s for host launches before checking the utility clamp",
+    (command) => {
+      for (const qosClamp of [null, "utility"] as const) {
+        expect(() =>
+          resolveWorkloadQosLaunchForAbsolutePath(
+            { command, args: [], qosClamp, hasTaskpolicy: () => true },
+            "darwin",
+          ),
+        ).toThrow(/absolute path/u);
+      }
+    },
+  );
+
+  it("preserves the host executable and argument boundaries with and without taskpolicy", () => {
+    const launch = {
+      command: process.execPath,
+      args: ["--", "two words", "a'b"],
+      hasTaskpolicy: () => true,
+    };
+
+    setDefaultWorkloadQosClamp("utility");
+    expect(resolveWorkloadQosLaunchForAbsolutePath(launch, "darwin")).toEqual({
+      command: TASKPOLICY_PATH,
+      args: ["-c", "utility", launch.command, ...launch.args],
+    });
+    expect(resolveWorkloadQosLaunchForAbsolutePath(launch, "linux")).toEqual({
+      command: launch.command,
+      args: launch.args,
+    });
+  });
+
   it("wraps existing executables with taskpolicy on darwin only and preserves ENOENT for missing binaries", async () => {
     const wrapped = resolveWorkloadQosLaunch(
       {

@@ -223,15 +223,10 @@ function rootRule(theme: FrameTheme): string {
   return `:root{color-scheme:${theme.appearance};${declarations}}`;
 }
 
-const THEME_LISTENER = `window.addEventListener("message",function(e){var d=e.data,q=d&&d.params;if(e.source===p&&d&&d.jsonrpc==="2.0"&&d.method===${JSON.stringify(HOST_CONTEXT_CHANGED_METHOD)}&&q&&q.styles)a({appearance:q.theme,variables:q.styles.variables});});`;
-
-const LINK_HANDLER = `document.addEventListener("click",function(e){var l=e.isTrusted?e.composedPath().find(function(t){return t&&t.matches&&t.matches("a[href]");}):null,u;if(!l)return;var r=l.getAttribute("href");if(r.charAt(0)==="#"){e.preventDefault();location.hash=r;return;}try{u=new URL(r,document.baseURI);}catch(x){return;}e.preventDefault();if(!/^https?:$/.test(u.protocol))return;p.postMessage({jsonrpc:"2.0",id:"omnyo-link-"+(++n),method:${JSON.stringify(OPEN_LINK_METHOD)},params:{url:u.href}},"*");},true);`;
-
-const HEIGHT_REPORTER = `var h=-1,W=-1,v=0,t=0,x=null,m=function(){if(!(window.innerWidth>0))return;var r=document.documentElement,c=Math.ceil(r.getBoundingClientRect().height),w=r.scrollHeight,y=window.innerHeight;if(w>r.clientHeight&&w>c)c=w;if(y!==v){if(h>0&&c>h&&c-y===h-v){if(++t>1)x=c-y;}else t=0;v=y;}if(x!==null&&c-y===x)return;x=null;var z=window.innerWidth;if(c===h&&z===W)return;h=c;W=z;p.postMessage({jsonrpc:"2.0",method:${JSON.stringify(SIZE_CHANGED_METHOD)},params:{height:c,width:z}},"*");},o;if(window.ResizeObserver){o=new ResizeObserver(function(){m();});o.observe(document.documentElement);}window.addEventListener("resize",m);document.addEventListener("DOMContentLoaded",function(){if(o&&document.body)o.observe(document.body);m();});window.addEventListener("load",m);`;
-
-const SCROLL_FORWARDER = `var g=function(q){p.postMessage({jsonrpc:"2.0",method:${JSON.stringify(SCROLL_INPUT_METHOD)},params:q},"*");};window.addEventListener("wheel",function(e){g({kind:"wheel",deltaY:e.deltaY});},{passive:true});window.addEventListener("touchmove",function(){g({kind:"touch"});},{passive:true});`;
-
-const BOOTSTRAP_SCRIPT = `(function(){var s=document.getElementById("omnyo-theme"),p=window.parent,n=0;if(!s||p===window)return;var b=${JSON.stringify(BASE_CSS)};function a(t){if(!t||typeof t!=="object"||!t.variables||typeof t.variables!=="object")return;var c=":root{color-scheme:"+(t.appearance==="light"?"light":"dark")+";";for(var k in t.variables){if(/^--[a-z0-9-]+$/.test(k))c+=k+":"+String(t.variables[k]).replace(/[;{}<>]/g,"")+";";}s.textContent=c+"}"+b;}${THEME_LISTENER}${LINK_HANDLER}${HEIGHT_REPORTER}${SCROLL_FORWARDER}})();`;
+const BOOTSTRAP_SCRIPT = `(function(){var s=document.getElementById("omnyo-theme"),p=window.parent,n=0;if(!s||p===window)return;var methods=document.getElementById("omnyo-bootstrap").dataset,b=methods.baseCss;function a(t){if(!t||typeof t!=="object"||!t.variables||typeof t.variables!=="object")return;var c=":root{color-scheme:"+(t.appearance==="light"?"light":"dark")+";";for(var k in t.variables){if(/^--[a-z0-9-]+$/.test(k))c+=k+":"+String(t.variables[k]).replace(/[;{}<>]/g,"")+";";}s.textContent=c+"}"+b;}window.addEventListener("message",function(e){var d=e.data,q=d&&d.params;if(e.source===p&&d&&d.jsonrpc==="2.0"&&d.method===methods.theme&&q&&q.styles)a({appearance:q.theme,variables:q.styles.variables});});
+document.addEventListener("click",function(e){var l=e.isTrusted?e.composedPath().find(function(t){return t&&t.matches&&t.matches("a[href]");}):null,u;if(!l)return;var r=l.getAttribute("href");if(r.charAt(0)==="#"){e.preventDefault();location.hash=r;return;}try{u=new URL(r,document.baseURI);}catch(x){return;}e.preventDefault();if(!/^https?:$/.test(u.protocol))return;p.postMessage({jsonrpc:"2.0",id:"omnyo-link-"+(++n),method:methods.link,params:{url:u.href}},"*");},true);
+var h=-1,W=-1,v=0,t=0,x=null,m=function(){if(!(window.innerWidth>0))return;var r=document.documentElement,c=Math.ceil(r.getBoundingClientRect().height),w=r.scrollHeight,y=window.innerHeight;if(w>r.clientHeight&&w>c)c=w;if(y!==v){if(h>0&&c>h&&c-y===h-v){if(++t>1)x=c-y;}else t=0;v=y;}if(x!==null&&c-y===x)return;x=null;var z=window.innerWidth;if(c===h&&z===W)return;h=c;W=z;p.postMessage({jsonrpc:"2.0",method:methods.size,params:{height:c,width:z}},"*");},o;if(window.ResizeObserver){o=new ResizeObserver(function(){m();});o.observe(document.documentElement);}window.addEventListener("resize",m);document.addEventListener("DOMContentLoaded",function(){if(o&&document.body)o.observe(document.body);m();});window.addEventListener("load",m);
+var g=function(q){p.postMessage({jsonrpc:"2.0",method:methods.scroll,params:q},"*");};window.addEventListener("wheel",function(e){g({kind:"wheel",deltaY:e.deltaY});},{passive:true});window.addEventListener("touchmove",function(){g({kind:"touch"});},{passive:true});})();`;
 
 const attribute = (value: string) =>
   value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
@@ -274,7 +269,7 @@ export function frameDocument(
       ? ""
       : `<base href="${attribute(options.baseHref)}">`,
     `<style id="omnyo-theme">${rootRule(options.theme)}${BASE_CSS}</style>`,
-    `<script>${BOOTSTRAP_SCRIPT}</script>`,
+    `<script id="omnyo-bootstrap" data-base-css="${attribute(BASE_CSS)}" data-theme="${attribute(HOST_CONTEXT_CHANGED_METHOD)}" data-link="${attribute(OPEN_LINK_METHOD)}" data-size="${attribute(SIZE_CHANGED_METHOD)}" data-scroll="${attribute(SCROLL_INPUT_METHOD)}">${BOOTSTRAP_SCRIPT}</script>`,
   ].join("");
 
   return `<!doctype html>${markup}${html}`;

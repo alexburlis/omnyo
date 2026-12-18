@@ -76,22 +76,24 @@ export type BridgeToolCallContent =
   | { type: "text"; text: string }
   | { type: "image"; data: string; mimeType: string };
 
-const IMAGE_DATA_URL = /^data:(.+);base64,(.+)$/s;
+const DATA_URL_PREFIX = "data:";
+
+const BASE64_SEPARATOR = ";base64,";
 
 function decodeImageDataUrl(imageUrl: string): BridgeToolCallImage | null {
-  const match = IMAGE_DATA_URL.exec(imageUrl);
+  if (!imageUrl.startsWith(DATA_URL_PREFIX)) return null;
 
-  if (match === null) {
-    return null;
-  }
+  const separator = imageUrl.lastIndexOf(
+    BASE64_SEPARATOR,
+    imageUrl.length - BASE64_SEPARATOR.length - 1,
+  );
 
-  const [, mimeType, data] = match;
+  if (separator <= DATA_URL_PREFIX.length) return null;
 
-  if (data.length === 0) {
-    return null;
-  }
-
-  return { data, mimeType };
+  return {
+    mimeType: imageUrl.slice(DATA_URL_PREFIX.length, separator),
+    data: imageUrl.slice(separator + BASE64_SEPARATOR.length),
+  };
 }
 
 export function decodeToolCallResponsePayload(result: unknown): {

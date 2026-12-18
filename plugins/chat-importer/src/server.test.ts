@@ -6,7 +6,12 @@ import {
 import { afterEach, describe, expect, it } from "vitest";
 import { sessionHash } from "./exclusions.js";
 import { runImport } from "./cli.js";
-import type { ChatImporter, PreviewOutput, TargetProject } from "./contract.js";
+import {
+  LIVE_CHANGED,
+  type ChatImporter,
+  type PreviewOutput,
+  type TargetProject,
+} from "./contract.js";
 import type {
   NativeChatSummary,
   ReadChatOutput,
@@ -143,7 +148,9 @@ function setup(options: {
     experimental_callHostRpc: (call) => {
       if (options.hostRpc !== undefined) return options.hostRpc(call);
 
-      if (call.method === "scan") {
+      if (call.method === "stopLive") return null;
+
+      if (call.method === "scan" || call.method === "liveScan") {
         return scanOutput(
           options.chats,
           (call.input as ScanInput).resolvePaths,
@@ -1390,5 +1397,230 @@ describe("chat importer server", () => {
     const unknown = await host.harness.runCli(["unknown-command"]);
 
     expect(unknown.exitCode).not.toBe(0);
+  });
+});
+
+describe("live CLI discovery", () => {
+  const app = {
+    callerSurface: "app",
+    experimental_callerUser: { userId: "owner", role: "owner" },
+  } as const;
+
+  const hostId = "host-1";
+
+  const setLive = (host: Host, enabled: boolean) =>
+    host.harness.callRpc("setLive", { hostId, enabled }, app);
+
+  function source(chat: NativeChatSummary) {
+    return {
+      hostId,
+      providerId: chat.providerId,
+      sourceProviderThreadId: chat.sourceProviderThreadId,
+      sourcePath: chat.sourcePath,
+    };
+  }
+
+  it("only observes opted-in machines, directs empty signals to the observer and stops cleanly", async () => {
+    const chat = summary();
+    const { host, projects } = await start({ chats: [chat] });
+    const { harness } = host;
+    await expect(harness.callRpc("live", null, app)).resolves.toEqual([]);
+    await expect(
+      harness.callRpc("readLive", source(chat), app),
+    ).rejects.toThrow();
+    await expect(
+      harness.callRpc("setLive", { hostId, enabled: true }),
+    ).rejects.toThrow();
+    expect(harness.experimental_hostRpcCalls).toHaveLength(0);
+
+    await setLive(host, true);
+    await expect(
+      harness.callRpc("live", null, {
+        ...app,
+        experimental_callerUser: { userId: "other", role: "owner" },
+      }),
+    ).resolves.toEqual([]);
+    await expect(harness.callRpc("live", null, app)).resolves.toMatchObject([
+      {
+        hostId,
+        result: {
+          status: "ready",
+          chats: [{ title: chat.title, project: { kind: "new", name: "app" } }],
+        },
+      },
+    ]);
+    await harness.experimental_emitHostSignal(hostId, "changed", null);
+    expect(harness.realtimeSignals).toEqual([
+      { channel: LIVE_CHANGED, payload: null, userIds: ["owner"] },
+      { channel: LIVE_CHANGED, payload: null, userIds: ["owner"] },
+    ]);
+    await expect(
+      harness.callRpc("readLive", source(chat), app),
+    ).resolves.toEqual({ turns, omittedTurns: 0, skippedLines: 0 });
+    expect(projects).toEqual([]);
+    expect(
+      harness.inspection.sdk.callsTo("threads.experimental_importNative"),
+    ).toEqual([]);
+    await setLive(host, false);
+    expect(harness.experimental_hostRpcCalls.at(-1)?.method).toBe("stopLive");
+    await harness.experimental_emitHostSignal(hostId, "changed", null);
+    expect(harness.realtimeSignals).toHaveLength(3);
+    await expect(harness.callRpc("live", null, app)).resolves.toEqual([]);
+    await expect(
+      harness.callRpc("readLive", source(chat), app),
+    ).rejects.toThrow();
+  });
+
+  it("deduplicates ready CLI sessions and rechecks claims, lineage, freshness and exclusions for reads", async () => {
+    const visible = summary();
+    const uuid = "74fc589c-4043-4f82-ac53-dd879e984da7";
+
+    const hidden = [
+      summary({ sourceProviderThreadId: uuid.toUpperCase() }),
+      summary({
+        sourceProviderThreadId: "uuid-copy",
+        forkedFromProviderThreadId: uuid.toUpperCase(),
+      }),
+      summary({
+        sourceProviderThreadId: "old",
+        lastMessageAt: NOW - 3_700_000,
+      }),
+      summary({ sourceProviderThreadId: "desktop", client: "desktop" }),
+      summary({ sourceProviderThreadId: "ide", client: "ide" }),
+      summary({ sourceProviderThreadId: "omnyo" }),
+      summary({
+        sourceProviderThreadId: "copy",
+        forkedFromProviderThreadId: "omnyo",
+      }),
+      summary({ sourceProviderThreadId: "import" }),
+      summary({ sourceProviderThreadId: "private" }),
+      summary({
+        sourceProviderThreadId: "fork",
+        forkedFromProviderThreadId: "private",
+      }),
+      summary({ sourceProviderThreadId: "home", cwd: HOME }),
+    ];
+
+    const exclusions = [sessionHash("claude-code", "private")];
+
+    const { host } = await start({
+      chats: [visible, ...hidden, visible],
+      exclusions,
+      claims: {
+        "claude-code": [
+          { sourceProviderThreadId: uuid, threadId: "thr-case", via: "import" },
+          {
+            sourceProviderThreadId: "omnyo",
+            threadId: "thr-o",
+            via: "identity",
+          },
+          {
+            sourceProviderThreadId: "import",
+            threadId: "thr-i",
+            via: "import",
+          },
+        ],
+      },
+      projects: [
+        {
+          id: "p-app",
+          name: "app",
+          sources: [{ type: "local_path", hostId, path: visible.cwd }],
+        },
+      ],
+    });
+
+    await setLive(host, true);
+    await expect(
+      host.harness.callRpc("live", null, app),
+    ).resolves.toMatchObject([
+      {
+        result: {
+          chats: [{ sourceProviderThreadId: "s-1", project: EXISTING_APP }],
+        },
+      },
+    ]);
+
+    for (const chat of hidden) {
+      await expect(
+        host.harness.callRpc("readLive", source(chat), app),
+      ).rejects.toThrow();
+    }
+
+    exclusions.push(sessionHash("claude-code", "s-1"));
+    await expect(
+      host.harness.callRpc("readLive", source(visible), app),
+    ).rejects.toThrow();
+    await expect(
+      host.harness.callRpc("live", null, app),
+    ).resolves.toMatchObject([{ result: { status: "ready", chats: [] } }]);
+  });
+
+  it("discards a transcript that arrives after discovery was disabled and re-enabled", async () => {
+    const chat = summary();
+    let started!: () => void;
+    let finish!: () => void;
+
+    const reading = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+
+    const resume = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+
+    const { host } = await start({
+      chats: [chat],
+      hostRpc: async (call) => {
+        if (call.method === "stopLive") return null;
+
+        if (call.method === "liveScan") return scanOutput([chat]);
+        started();
+        await resume;
+
+        return {
+          summary: chat,
+          turns,
+          totalTurns: 1,
+          omittedTurns: 0,
+          skippedLines: 0,
+        };
+      },
+    });
+
+    await setLive(host, true);
+    await host.harness.callRpc("live", null, app);
+    const read = host.harness.callRpc("readLive", source(chat), app);
+    await reading;
+    await setLive(host, false);
+    await setLive(host, true);
+    await host.harness.callRpc("live", null, app);
+    finish();
+    await expect(read).rejects.toThrow("no longer available");
+  });
+
+  it("isolates offline machines without hiding an online chat", async () => {
+    const { host } = await start({ chats: [summary()] });
+    await setLive(host, true);
+    await host.harness.callRpc(
+      "setLive",
+      { hostId: "host-2", enabled: true },
+      app,
+    );
+    await expect(host.harness.callRpc("live", null, app)).resolves.toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          hostId: "host-2",
+          result: { status: "unavailable", message: "Machine offline." },
+        }),
+        expect.objectContaining({
+          hostId: "host-1",
+          result: expect.objectContaining({ status: "ready" }),
+        }),
+      ]),
+    );
+    expect(
+      host.harness.experimental_hostRpcCalls.map((call) => call.method),
+    ).toEqual(["liveScan"]);
   });
 });

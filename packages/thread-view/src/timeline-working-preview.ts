@@ -23,9 +23,34 @@ function truncateWithEllipsis(text: string, maxChars: number): string {
   return `${sliceUtf16Head(text, maxChars - 1).trimEnd()}…`;
 }
 
+function stripMarkdownLinkDestinations(text: string): string {
+  const parts: string[] = [];
+  let cursor = 0;
+  let start = text.indexOf("[");
+
+  while (start !== -1) {
+    const labelEnd = text.indexOf("]", start + 1);
+
+    if (labelEnd === -1) break;
+
+    if (labelEnd > start + 1 && text[labelEnd + 1] === "(") {
+      const linkEnd = text.indexOf(")", labelEnd + 2);
+
+      if (linkEnd === -1) break;
+
+      parts.push(text.slice(cursor, start), text.slice(start + 1, labelEnd));
+      cursor = linkEnd + 1;
+      start = text.indexOf("[", cursor);
+    } else {
+      start = text.indexOf("[", labelEnd + 1);
+    }
+  }
+
+  return parts.length === 0 ? text : parts.join("") + text.slice(cursor);
+}
+
 function cleanSingleLine(text: string): string {
-  return text
-    .replace(/\[([^\]]+)\]\([^)]*\)/gu, "$1")
+  return stripMarkdownLinkDestinations(text)
     .replace(/[`*_]+/gu, "")
     .replace(/\s+/gu, " ")
     .trim();

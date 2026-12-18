@@ -40,16 +40,20 @@ async function repository() {
   return { root, baseSha, head: git("rev-parse", "HEAD") };
 }
 
-function check(name: string, script: string, timeoutMs = 5000) {
-  return { name, command: process.execPath, args: ["-e", script], timeoutMs };
+function check(name: string, script: string, timeoutMs = 5000, ...args: string[]) {
+  return { name, command: process.execPath, args: ["-e", script, "--", ...args], timeoutMs };
 }
 
 const privateOutput = "PRIVATE_VERIFIER_SENTINEL sk_synthetic_not_a_credential";
 
 const verboseBytes = 5 * 1024 * 1024;
 
-const verbose = (exitCode: number) =>
-  `process.stdout.write(Buffer.alloc(${verboseBytes}, 120), () => { process.stderr.write(${JSON.stringify(privateOutput)}, () => { process.exitCode = ${exitCode}; }); });`;
+const verbose = `const [bytes, output, exitCode] = process.argv.slice(1);
+process.stdout.write(Buffer.alloc(Number(bytes), 120), () => {
+  process.stderr.write(output, () => { process.exitCode = Number(exitCode); });
+});`;
+
+const verboseArguments = (exitCode: number) => [String(verboseBytes), privateOutput, String(exitCode)];
 
 const timedOut = 'process.on("SIGTERM", () => process.exit(0)); setInterval(() => {}, 1000);';
 
@@ -75,7 +79,7 @@ describe("real verifier process bounds and receipts", () => {
   it.each([0, 17])("drains uncaptured verbose output to genuine exit %s", async (exitCode) => {
     const result = await execute(
       process.execPath,
-      ["-e", verbose(exitCode)],
+      ["-e", verbose, "--", ...verboseArguments(exitCode)],
       tmpdir(),
       5000,
       false,
@@ -92,7 +96,7 @@ describe("real verifier process bounds and receipts", () => {
 
   it("retains the capture ceiling for commands whose output is consumed", async () => {
     await expect(
-      execute(process.execPath, ["-e", verbose(0)], tmpdir(), 5000, true),
+      execute(process.execPath, ["-e", verbose, "--", ...verboseArguments(0)], tmpdir(), 5000, true),
     ).rejects.toThrow("output bound");
   });
 
@@ -171,8 +175,8 @@ describe("real verifier process bounds and receipts", () => {
         repositoryPath: root,
         checks: [
           check("First", "process.exit(0)"),
-          check("Verbose failure", verbose(17)),
-          check("Never", `require("node:fs").writeFileSync(${JSON.stringify(third)}, "ran")`),
+          check("Verbose failure", verbose, 5000, ...verboseArguments(17)),
+          check("Never", 'require("node:fs").writeFileSync(process.argv[1], "ran")', 5000, third),
         ],
       };
 

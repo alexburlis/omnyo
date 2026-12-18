@@ -1,5 +1,7 @@
 export * from "./spawn.js";
 
+export { createSourceWorker } from "./source-worker.js";
+
 export * from "./managed-process.js";
 
 export * from "./exec-portable-file.js";

@@ -55,7 +55,7 @@ it("puts the policy, the base URL, the theme and the bootstrap right after the d
   );
 
   const themeStyle = framed.indexOf('<style id="omnyo-theme">');
-  const script = framed.indexOf("<script>");
+  const script = framed.indexOf('<script id="omnyo-bootstrap"');
   const own = framed.indexOf("<style>:root{--x:1}</style>");
   expect(policy).toBe("<!doctype html>".length);
   expect(base).toBeGreaterThan(policy);
@@ -161,7 +161,9 @@ it("keeps a theme value from closing the style element", () => {
   const framed = frameDocument("<p>x</p>", { ...options, theme: hostile });
 
   expect(framed).not.toContain("alert(1)</script>");
-  expect(framed.match(/<script>/g)).toHaveLength(1);
+  expect(
+    new DOMParser().parseFromString(framed, "text/html").scripts,
+  ).toHaveLength(1);
 });
 
 it("fits the frame to the page, under the agent's cap", () => {
@@ -276,8 +278,8 @@ it("reads a page's messages and ignores anything else", () => {
 
 it("ships a bootstrap that reports the page size and applies a theme sent by the host only", () => {
   const framed = frameDocument("<p>hi</p>", options);
-  const script = /<script>([\s\S]*?)<\/script>/.exec(framed)?.[1] ?? "";
   const page = new DOMParser().parseFromString(framed, "text/html");
+  const script = page.scripts[0]?.textContent ?? "";
   const posted: unknown[] = [];
   const host = { postMessage: (data: unknown) => posted.push(data) };
 
@@ -455,10 +457,12 @@ it("compares themes and clamps heights at the edges", () => {
 });
 
 function runHeightReporter() {
-  const script =
-    /<script>([\s\S]*?)<\/script>/.exec(
-      frameDocument("<p>x</p>", { theme }),
-    )?.[1] ?? "";
+  const framed = new DOMParser().parseFromString(
+    frameDocument("<p>x</p>", { theme }),
+    "text/html",
+  );
+
+  const script = framed.scripts[0]?.textContent ?? "";
 
   const posted: number[] = [];
   const widths: (number | undefined)[] = [];
@@ -488,7 +492,7 @@ function runHeightReporter() {
 
   const page = Object.assign(new EventTarget(), {
     body: null,
-    getElementById: () => ({ textContent: "" }),
+    getElementById: (id: string) => framed.getElementById(id),
     documentElement: {
       get scrollHeight() {
         return Math.max(Math.round(contentHeight()), pageWindow.innerHeight);

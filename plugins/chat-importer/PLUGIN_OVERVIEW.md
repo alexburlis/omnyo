@@ -7,6 +7,14 @@ Pick up your recent Codex CLI and Claude Code chats in Omnyo. Chat import finds 
 - Each chat placed in the project for its folder. When no project matches, Omnyo names the new project before it creates it.
 - Imported chats at their original times, marked as read. Like any finished chat, each one shows in the Inbox until you archive or shelve it.
 
+## Follow a CLI chat
+
+In Settings → Plugins → Chat import, select a machine and turn on **Show live CLI chats**. Repeat for each machine you want to watch. Discovery is off by default.
+
+Open **External CLI chats** in the sidebar to see Codex CLI and Claude Code chats with activity in the last hour. Chats in an existing project also appear there with a **CLI** badge. The badge shows where the chat started. A recent chat may have finished.
+
+Open a chat to follow its last 50 turns as the CLI writes them. **Import and open** saves a copy at that point and removes the chat from the live list. Later CLI messages stay in the original session.
+
 ## How it works
 
 The plugin reads the chat files of Codex CLI and Claude Code on the machine and never changes them, so you can still continue a chat in the CLI. Omnyo stores a copy of the visible conversation. The first message you send forks the agent's own session, so the agent remembers the whole chat while your CLI history stays as it was.

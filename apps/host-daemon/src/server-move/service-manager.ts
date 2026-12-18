@@ -1,30 +1,46 @@
 import { execFile, spawn } from "node:child_process";
-import { closeSync, mkdirSync, openSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync } from "node:fs";
 import { dirname } from "node:path";
 import { promisify } from "node:util";
-import { resolveWorkloadQosLaunch } from "@omnyo/process-utils";
+import { resolveWorkloadQosLaunchForAbsolutePath } from "@omnyo/process-utils";
 import type { ServiceDefinition } from "./service-definition.js";
 
 const execFileAsync = promisify(execFile);
 
 const SERVICE_COMMAND_TIMEOUT_MS = 30_000;
 
-export const LAUNCHD_RESTART_SCRIPT = [
-  'domain="$1"',
-  'plist="$2"',
-  "sleep 1",
-  'launchctl bootout "$domain" "$plist" >/dev/null 2>&1 || true',
-  "attempt=0",
-  'while [ "$attempt" -lt 20 ]; do',
-  '  if launchctl bootstrap "$domain" "$plist"; then exit 0; fi',
-  "  attempt=$((attempt + 1))",
-  "  sleep 1",
-  "done",
-  "exit 1",
-].join("\n");
+const SYSTEMCTL_PATHS = [
+  "/usr/bin/systemctl",
+  "/bin/systemctl",
+  "/run/current-system/sw/bin/systemctl",
+];
+
+export const LAUNCHD_RESTART_SCRIPT = `
+  const { spawnSync } = require("node:child_process");
+  const { setTimeout: sleep } = require("node:timers/promises");
+  const [domain, plist] = process.argv.slice(1);
+
+  (async () => {
+    await sleep(1000);
+    spawnSync("/bin/launchctl", ["bootout", domain, plist], { stdio: "ignore" });
+
+    for (let attempt = 0; attempt < 20; attempt++) {
+      const result = spawnSync("/bin/launchctl", ["bootstrap", domain, plist], {
+        stdio: "inherit",
+      });
+      if (result.status === 0) return;
+      await sleep(1000);
+    }
+
+    process.exitCode = 1;
+  })().catch((error) => {
+    process.stderr.write(String(error));
+    process.exitCode = 1;
+  });
+`;
 
 export type ServerMoveCommandRunner = (
-  command: string,
+  command: "systemctl",
   args: readonly string[],
 ) => Promise<void>;
 
@@ -44,22 +60,18 @@ export interface RestartServiceArgs {
   runCommand: ServerMoveCommandRunner;
   spawnDetached: DetachedProcessSpawner;
   uid: number;
-  env: NodeJS.ProcessEnv;
   logPath: string;
 }
 
 export const defaultServerMoveCommandRunner: ServerMoveCommandRunner = async (
-  command,
+  _command,
   args,
 ) => {
-  const launch = resolveWorkloadQosLaunch({
-    command,
-    args,
-    env: process.env,
-  });
+  const systemctl = SYSTEMCTL_PATHS.find(existsSync);
 
-  await execFileAsync(launch.command, launch.args, {
-    env: process.env,
+  if (systemctl === undefined) throw new Error("Could not locate systemctl");
+
+  await execFileAsync(systemctl, [...args], {
     timeout: SERVICE_COMMAND_TIMEOUT_MS,
   });
 };
@@ -71,10 +83,9 @@ export const defaultDetachedProcessSpawner: DetachedProcessSpawner = (
   const fd = openSync(request.logPath, "a", 0o600);
 
   try {
-    const launch = resolveWorkloadQosLaunch({
+    const launch = resolveWorkloadQosLaunchForAbsolutePath({
       command: request.command,
       args: request.args,
-      env: request.env,
     });
 
     const child = spawn(launch.command, launch.args, {
@@ -119,15 +130,15 @@ export async function reloadSystemdService(
 export async function restartService(args: RestartServiceArgs): Promise<void> {
   if (args.definition.manager === "launchd") {
     await args.spawnDetached({
-      command: "/bin/sh",
+      command: process.execPath,
       args: [
-        "-c",
+        "-e",
         LAUNCHD_RESTART_SCRIPT,
-        "omnyo-server-move-restart",
+        "--",
         `gui/${args.uid}`,
         args.definition.path,
       ],
-      env: args.env,
+      env: process.versions.electron ? { ELECTRON_RUN_AS_NODE: "1" } : {},
       logPath: args.logPath,
     });
 
