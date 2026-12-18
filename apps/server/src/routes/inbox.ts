@@ -429,9 +429,7 @@ export function registerInboxRoutes(app: Hono, deps: AppDeps): void {
       }
     }
 
-    const latestWait = result.readyNow
-      ? result.wait
-      : (getWait(deps.db, result.wait.id) ?? result.wait);
+    const latestWait = getWait(deps.db, result.wait.id) ?? result.wait;
 
     notifyRoot(deps, thread.id);
 
@@ -504,13 +502,19 @@ export function registerInboxRoutes(app: Hono, deps: AppDeps): void {
         getRequestPrincipal(context).userId,
       );
 
-      const { wait, proposed } = agentEndWait(
+      const { wait, proposed, removedWake } = agentEndWait(
         deps.db,
         { threadId: thread.id, waitId: context.req.param("waitId"), how },
         requestInboxActor(context),
         Date.now(),
       );
 
+      if (removedWake)
+        deps.hub.notifyThread(
+          thread.id,
+          ["queue-changed"],
+          audienceForThread(deps.db, thread.id),
+        );
       notifyRoot(deps, thread.id);
 
       return context.json({

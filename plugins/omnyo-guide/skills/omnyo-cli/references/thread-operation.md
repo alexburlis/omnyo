@@ -82,8 +82,11 @@ omnyo wait --self --event terminal-exit:<terminal-id> \
 ```
 
 The terminal event supplies the stable wait key. It reports the stored exit
-outcome even if the command completed before registration. A retry reuses the
-same wait. A live wait resumes only for an exit recorded by its deadline.
+outcome even if the command completed before registration. An identical retry
+reuses the original wait and deadline, including for a relative deadline such
+as `--by 10m`. Changed instructions, cancellation or expiry cause a conflict.
+Cancelling removes a queued wake. It cannot stop a turn that already started.
+A live wait resumes only for an exit that occurred by its deadline.
 
 Use the producer's existing completion route if it already has one. For a build
 inside a persistent shell, use the build's own result or a bounded wait for its
@@ -383,8 +386,10 @@ For review or fix pipelines, get the environment ID from
   lines, counting from one and including both endpoints. It reports omitted
   line counts and the full file's SHA-256 on stderr. Use `--json` for structured
   output. To skip content you already have, pass `--if-changed <sha256>` for
-  that file on the same host. The CLI still reads the file with current access
-  checks. Omit both flags to retrieve the entire file.
+  that file on the same host. The host checks access, reads and hashes the
+  full file, then sends only the selected lines or an unchanged receipt.
+  An older coordinator may transfer the full file for local filtering.
+  Omit both flags to retrieve the entire file.
 - File write requires exactly one of `--content` and `--stdin`. File paths lists
   files and directories when neither selector is present. File list and file
   paths include dot-prefixed entries; `--no-hidden` skips them. Both skip

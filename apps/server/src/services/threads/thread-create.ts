@@ -113,6 +113,7 @@ import { createClientTurnRequestId } from "./thread-events.js";
 import { scheduleThreadProvisioningAdvance } from "./thread-provisioning.js";
 import { buildThreadStatusChangeMetadata } from "./thread-runtime-display.js";
 import { resolveSystemProviderModels } from "../system/execution-options.js";
+import { runWithTurnTrace } from "../system/turn-trace.js";
 import { assertOrdinaryThread } from "./bot-guard.js";
 import { assertModelAllowedForProvider } from "./thread-execution-override.js";
 import {
@@ -802,31 +803,36 @@ async function createPendingThreadAndAttemptFirstDispatch(
       args.request,
       executionPlanArgs,
     );
-    await attemptDispatch(deps, {
-      thread,
-      payload: {
-        input: args.request.input,
-        mode: "start",
-        model: execution.model,
-        reasoningLevel: execution.reasoningLevel,
-        serviceTier: execution.serviceTier,
-        permissionMode: execution.permissionMode,
-        ...(args.request.executionInputSources !== undefined
-          ? { executionInputSources: args.request.executionInputSources }
-          : {}),
-        ...(args.sendAt !== undefined ? { sendAt: args.sendAt } : {}),
-      },
-      source: { kind: "inline" },
-      queuePayload: { kind: "inline" },
-      pluginSubmission: args.request.pluginSubmission ?? null,
-      systemNotice: null,
-      startContext,
-      executionDefaults: executionPlanArgs,
-      origin: args.request.origin,
-      originPluginId: args.request.originPluginId ?? null,
-      startedOnBehalfOf: args.request.startedOnBehalfOf,
-      trigger: "user",
-    });
+    await runWithTurnTrace(
+      deps,
+      { threadId: thread.id, source: "thread-start" },
+      () =>
+        attemptDispatch(deps, {
+          thread,
+          payload: {
+            input: args.request.input,
+            mode: "start",
+            model: execution.model,
+            reasoningLevel: execution.reasoningLevel,
+            serviceTier: execution.serviceTier,
+            permissionMode: execution.permissionMode,
+            ...(args.request.executionInputSources !== undefined
+              ? { executionInputSources: args.request.executionInputSources }
+              : {}),
+            ...(args.sendAt !== undefined ? { sendAt: args.sendAt } : {}),
+          },
+          source: { kind: "inline" },
+          queuePayload: { kind: "inline" },
+          pluginSubmission: args.request.pluginSubmission ?? null,
+          systemNotice: null,
+          startContext,
+          executionDefaults: executionPlanArgs,
+          origin: args.request.origin,
+          originPluginId: args.request.originPluginId ?? null,
+          startedOnBehalfOf: args.request.startedOnBehalfOf,
+          trigger: "user",
+        }),
+    );
   } catch (error) {
     endInboxAdmission(deps.hub, thread.id, audienceForUser(thread.ownerUserId));
     emitPluginThreadDeleted({

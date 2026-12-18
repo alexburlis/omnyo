@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { performance } from "node:perf_hooks";
 import { getExperiments } from "@omnyo/db";
-import type { ThreadEvent } from "@omnyo/domain";
+import type { ThreadEvent, ThreadEventTurnStatus } from "@omnyo/domain";
 import {
   parseHostDaemonCommandResultForCommand,
   type HostDaemonCommand,
@@ -22,6 +22,8 @@ const FIRST_OUTPUT_EVENT_TYPES: ReadonlySet<ThreadEvent["type"]> = new Set([
 
 type TurnTraceSpanName =
   | "send.received"
+  | "dispatch.began"
+  | "dispatch.finished"
   | "dispatch.checkpoint.done"
   | "runtimeConfig.started"
   | "runtimeConfig.workspaceRead"
@@ -29,6 +31,11 @@ type TurnTraceSpanName =
   | "runtimeConfig.env"
   | "runtimeConfig.built"
   | "command.sent"
+  | "rpc.encode"
+  | "rpc.encoded"
+  | "rpc.sent"
+  | "rpc.reply"
+  | "turn.accepted"
   | "send.responded"
   | "command.settled"
   | "firstOutput.batchReceived"
@@ -43,7 +50,12 @@ interface TurnTraceRpc {
 }
 
 interface TurnTrace {
+  requestId: string | null;
+  turnId: string | null;
   commandType: HostDaemonRpcCommand["type"] | null;
+  commandFailed: boolean;
+  dispatchFinished: boolean;
+  turnStatus: ThreadEventTurnStatus | null;
   daemon: TurnSubmitTrace | null;
   hostId: string | null;
   logged: boolean;
@@ -107,16 +119,65 @@ function logTurnTrace(trace: TurnTrace, outcome: string): void {
       : roundDurationMs(end - start);
   };
 
+  type SpanName = TurnSubmitTrace["spans"][number]["name"];
+
+  const offsets = new Map<SpanName, number | undefined>();
+  let firstEncode: number | undefined;
+  let finalEncode: number | undefined;
+  let finalSend: number | undefined;
+
+  for (const { name, atMs } of trace.daemon?.spans ?? []) {
+    offsets.set(name, offsets.has(name) ? undefined : atMs);
+
+    if (name === "bridge.encode") {
+      firstEncode ??= atMs;
+      finalEncode = atMs;
+      finalSend = undefined;
+    } else if (name === "bridge.sent") {
+      finalSend = atMs;
+    }
+  }
+
+  const elapsed = (start: number | undefined, end: number | undefined) =>
+    start === undefined || end === undefined || end < start
+      ? null
+      : roundDurationMs(end - start);
+
+  const roundTrip = between("rpc.sent", "rpc.reply");
+  const daemonEnd = offsets.get("handler.finished");
+
   trace.logger.info(
     {
       turnTrace: {
+        requestId: trace.requestId,
+        turnId: trace.turnId,
         threadId: trace.threadId,
         hostId: trace.hostId,
         commandType: trace.commandType,
         outcome,
         // INVARIANT: Coordinator intervals may overlap. Dispatch includes CLI and provider time.
         turnPhasesMs: {
-          beforeDispatch: between("send.received", "command.sent"),
+          beforeDispatch: trace.spans.get("command.sent") ?? null,
+          admission: between("command.sent", "rpc.encode"),
+          serialization: between("rpc.encode", "rpc.encoded"),
+          socketEnqueue: between("rpc.encoded", "rpc.sent"),
+          rpcRoundTrip: roundTrip,
+
+          outsideDaemonHandler: elapsed(daemonEnd, roundTrip ?? undefined),
+          afterTurnStarted: elapsed(
+            offsets.get("bridge.turnStarted"),
+            daemonEnd,
+          ),
+          replyDelivery: between("rpc.reply", "command.settled"),
+          daemonQueue: offsets.get("lanes.entered") ?? null,
+          daemonPreparation: elapsed(offsets.get("lanes.entered"), firstEncode),
+          bridgeBeforeRetry: elapsed(firstEncode, finalEncode),
+          bridgeSubmit: elapsed(finalEncode, finalSend),
+          bridgeReply: elapsed(finalSend, offsets.get("bridge.reply")),
+          acceptedToOutput: between(
+            "turn.accepted",
+            "firstOutput.batchReceived",
+          ),
           runtimeConfig: between(
             "runtimeConfig.started",
             "runtimeConfig.built",
@@ -144,26 +205,42 @@ function logTurnTrace(trace: TurnTrace, outcome: string): void {
 }
 
 function logWhenComplete(trace: TurnTrace): void {
-  if (
-    trace.spans.has("command.settled") &&
-    trace.spans.has("firstOutput.notified") &&
-    trace.spans.has("send.responded")
-  ) {
+  if (!trace.dispatchFinished || !trace.spans.has("command.settled")) return;
+
+  if (trace.commandFailed) logTurnTrace(trace, "command-failed");
+  else if (trace.spans.has("firstOutput.notified"))
     logTurnTrace(trace, "output");
-  }
+  else if (trace.turnStatus === "completed")
+    logTurnTrace(trace, "completed-without-output");
+  else if (trace.turnStatus !== null)
+    logTurnTrace(trace, `${trace.turnStatus}-without-output`);
 }
 
 export async function runWithTurnTrace<T>(
   deps: Pick<AppDeps, "config" | "db" | "logger">,
-  args: { threadId: string },
+  args: { threadId: string; source?: "thread-start"; requestId?: string },
   work: () => Promise<T>,
 ): Promise<T> {
-  if (!isTurnTraceEnabled(deps)) {
+  const active = currentTrace.getStore();
+
+  if (
+    (active?.threadId === args.threadId &&
+      !active.logged &&
+      ((active.commandType === null && !active.dispatchFinished) ||
+        active.requestId === args.requestId)) ||
+    !isTurnTraceEnabled(deps)
+  )
     return work();
-  }
+
+  const isStartDispatch = args.source === "thread-start";
 
   const trace: TurnTrace = {
+    requestId: null,
+    turnId: null,
     commandType: null,
+    commandFailed: false,
+    dispatchFinished: false,
+    turnStatus: null,
     daemon: null,
     hostId: null,
     logged: false,
@@ -175,18 +252,24 @@ export async function runWithTurnTrace<T>(
     threadId: args.threadId,
   };
 
-  setSpan(trace, "send.received", trace.startedAt);
+  setSpan(
+    trace,
+    isStartDispatch ? "dispatch.began" : "send.received",
+    trace.startedAt,
+  );
 
   try {
     return await currentTrace.run(trace, work);
   } finally {
-    setSpan(trace, "send.responded", performance.now());
+    trace.dispatchFinished = true;
+    setSpan(
+      trace,
+      isStartDispatch ? "dispatch.finished" : "send.responded",
+      performance.now(),
+    );
 
-    if (trace.commandType === null) {
-      logTurnTrace(trace, "not-sent");
-    } else {
-      logWhenComplete(trace);
-    }
+    if (trace.commandType !== null) logWhenComplete(trace);
+    else if (!isStartDispatch) logTurnTrace(trace, "not-sent");
   }
 }
 
@@ -226,6 +309,20 @@ export async function traceTurnRpc<T>(
   }
 }
 
+export function turnTransportObserver(command: HostDaemonRpcCommand) {
+  const trace = currentTrace.getStore();
+
+  if (
+    !trace ||
+    (command.type !== "turn.submit" && command.type !== "thread.start") ||
+    trace.requestId !== command.requestId
+  )
+    return undefined;
+
+  return (span: "rpc.encode" | "rpc.encoded" | "rpc.sent" | "rpc.reply") =>
+    setSpan(trace, span, performance.now());
+}
+
 export function noteTurnTraceCommandSent(args: {
   command: HostDaemonCommand;
   hostId: string;
@@ -234,13 +331,16 @@ export function noteTurnTraceCommandSent(args: {
 
   if (
     trace === undefined ||
+    trace.logged ||
     trace.commandType !== null ||
     (args.command.type !== "turn.submit" &&
-      args.command.type !== "thread.start")
+      args.command.type !== "thread.start") ||
+    args.command.threadId !== trace.threadId
   ) {
     return;
   }
 
+  trace.requestId = args.command.requestId;
   trace.commandType = args.command.type;
   trace.hostId = args.hostId;
   setSpan(trace, "command.sent", performance.now());
@@ -264,28 +364,36 @@ export function noteTurnTraceCommandSettled(args: {
 }): void {
   const trace = currentTrace.getStore();
 
-  if (trace === undefined || trace.commandType !== args.command.type) {
+  const { command } = args;
+
+  if (
+    trace === undefined ||
+    (command.type !== "turn.submit" && command.type !== "thread.start") ||
+    trace.commandType !== command.type ||
+    trace.requestId !== command.requestId
+  )
     return;
-  }
 
   setSpan(trace, "command.settled", performance.now());
-
-  if (args.command.type === "turn.submit") {
-    trace.daemon = parseHostDaemonCommandResultForCommand(
-      args.command,
-      args.result,
-    ).trace;
-  }
-
+  trace.daemon =
+    parseHostDaemonCommandResultForCommand(command, args.result).trace ?? null;
   logWhenComplete(trace);
 }
 
 export function noteTurnTraceCommandFailed(command: HostDaemonCommand): void {
   const trace = currentTrace.getStore();
 
-  if (trace !== undefined && trace.commandType === command.type) {
-    logTurnTrace(trace, "command-failed");
-  }
+  if (
+    trace === undefined ||
+    (command.type !== "turn.submit" && command.type !== "thread.start") ||
+    trace.commandType !== command.type ||
+    trace.requestId !== command.requestId
+  )
+    return;
+
+  trace.commandFailed = true;
+  setSpan(trace, "command.settled", performance.now());
+  logWhenComplete(trace);
 }
 
 export function observeTurnTraceEventBatch(batch: TurnTraceEventBatch): void {
@@ -300,13 +408,31 @@ export function observeTurnTraceEventBatch(batch: TurnTraceEventBatch): void {
       continue;
     }
 
+    if (
+      event.scope.kind !== "turn" ||
+      ("parentToolCallId" in event && event.parentToolCallId)
+    )
+      continue;
+
+    if (event.type === "turn/input/accepted") {
+      if (event.clientRequestId === trace.requestId) {
+        trace.turnId = event.scope.turnId;
+        setSpan(trace, "turn.accepted", batch.receivedAt);
+      }
+
+      continue;
+    }
+
+    if (trace.turnId !== event.scope.turnId) continue;
+
     if (FIRST_OUTPUT_EVENT_TYPES.has(event.type)) {
       setSpan(trace, "firstOutput.batchReceived", batch.receivedAt);
       setSpan(trace, "firstOutput.committed", batch.committedAt);
       setSpan(trace, "firstOutput.notified", batch.notifiedAt);
       logWhenComplete(trace);
     } else if (event.type === "turn/completed") {
-      logTurnTrace(trace, "completed-without-output");
+      trace.turnStatus = event.status;
+      logWhenComplete(trace);
     }
   }
 }

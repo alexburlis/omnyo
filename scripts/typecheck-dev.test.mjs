@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { typecheckDev } from "./typecheck-dev.mjs";
+import { typecheckDev, typecheckQueueArgs } from "./typecheck-dev.mjs";
 
 const turbo = fileURLToPath(
   new URL("../node_modules/turbo/bin/turbo", import.meta.url),
@@ -130,23 +130,27 @@ console.log("checked consumer");
   );
 
   run("git", ["init", "-q"]);
-  run("git", ["add", "."]);
-  run("git", [
-    "-c",
-    "core.hooksPath=.no-hooks",
-    "-c",
-    "user.name=Fixture",
-    "-c",
-    "user.email=fixture@example.invalid",
-    "commit",
-    "-qm",
-    "Base fixture",
-    "--no-gpg-sign",
-  ]);
+  commit("Base fixture");
   calls.length = 0;
   output.length = 0;
 
-  return { root, calls, output, write, check, lastTypecheck, run };
+  function commit(message) {
+    run("git", ["add", "."]);
+    run("git", [
+      "-c",
+      "core.hooksPath=.no-hooks",
+      "-c",
+      "user.name=Fixture",
+      "-c",
+      "user.email=fixture@example.invalid",
+      "commit",
+      "-qm",
+      message,
+      "--no-gpg-sign",
+    ]);
+  }
+
+  return { root, calls, output, write, check, lastTypecheck, run, commit };
 }
 
 test("scoped typecheck runs dependents fresh and restores matching generated output", (t) => {
@@ -208,6 +212,7 @@ test("global inputs and unknown files broaden the check", (t) => {
     ["pnpm-lock.yaml", false],
     ["packages/library/src/generated/schema.ts", false],
     ["apps/app/src/Dialog.tsx", true],
+    ["plugins/agent-annotations/page-script.ts", true],
     ["unowned.mjs", false],
   ];
 
@@ -217,7 +222,9 @@ test("global inputs and unknown files broaden the check", (t) => {
     const content =
       file === "pnpm-lock.yaml"
         ? readFileSync(join(f.root, file), "utf8") + "\n# changed\n"
-        : "export {};\n";
+        : file.endsWith("page-script.ts")
+          ? 'host.style.cssText = "position: fixed; z-index: 2147483647";'
+          : "export {};\n";
 
     f.write(file, content);
     f.check();
@@ -234,14 +241,127 @@ test("global inputs and unknown files broaden the check", (t) => {
   }
 });
 
-test("an implicit cross-package import broadens the check", (t) => {
+test("a committed implicit import includes its consumer even with a redundant dot segment", (t) => {
   const f = fixture(t);
   f.write(
     "packages/unrelated/src/index.ts",
-    'export { value } from "../../library/src/index";\n',
+    'export { value } from "../.././library/src/index";',
   );
+  f.write(
+    "packages/consumer/src/index.ts",
+    'export { value } from "../../unrelated/src/index";',
+  );
+  f.commit("Implicit import");
   f.write("packages/library/src/index.ts", "export const value = 2;\n");
   f.check();
+  assert.ok(f.lastTypecheck().includes("--filter=...{./packages/unrelated}"));
+  assert.ok(f.lastTypecheck().includes("--filter=...{./packages/consumer}"));
+  assert.match(f.output.join("\n"), /checked unrelated/u);
+});
+
+test("known typecheck inputs include their consumer without selecting unrelated packages", (t) => {
+  const f = fixture(t);
+  const config = JSON.parse(readFileSync(join(f.root, "turbo.json"), "utf8"));
+  config.tasks["@fixture/consumer#typecheck"] = {
+    dependsOn: ["topo"],
+    inputs: ["$TURBO_DEFAULT$", "$TURBO_ROOT$/packages/library/src/**"],
+  };
+  f.write("turbo.json", config);
+  f.commit("Known consumer");
+  f.write("packages/library/src/index.ts", "export const value = 2;\n");
+  f.check();
+  assert.ok(f.lastTypecheck().includes("--only"));
+  assert.match(f.output.join("\n"), /checked consumer/u);
+  assert.doesNotMatch(f.output.join("\n"), /checked unrelated/u);
+});
+
+test("scope inspection cannot supersede active validation", () => {
+  for (const arg of ["--help", "-h", "--dry-run"]) {
+    const queue = typecheckQueueArgs(["--base", "HEAD", arg]);
+    assert.ok(queue.includes("--no-supersede"));
+    assert.ok(!queue.includes("--supersede"));
+  }
+
+  assert.ok(typecheckQueueArgs([]).includes("--supersede"));
+
+  for (const invalid of [["--dryrun"], ["--base"], ["--base", "--dry-run"]])
+    assert.throws(() => typecheckQueueArgs(invalid));
+});
+
+test("data fixtures, test inputs and same-named folders do not broaden typechecks", (t) => {
+  const f = fixture(t);
+  const config = JSON.parse(readFileSync(join(f.root, "turbo.json"), "utf8"));
+  config.tasks.test = { inputs: ["$TURBO_ROOT$/packages/library/src/**"] };
+  config.tasks["@fixture/unrelated#build"] = {
+    inputs: ["$TURBO_ROOT$/packages/library/src/**"],
+  };
+  f.write("turbo.json", config);
+  f.write(
+    "packages/unrelated/src/index.ts",
+    'import { value } from "../library/index"; const binary = new URL("../../library/dist/lib.js", import.meta.url);',
+  );
+  f.write(
+    "packages/unrelated/test/fixture.test.ts",
+    'readFileSync(new URL("../../library/src/fixture.json", import.meta.url));',
+  );
+  f.commit("Data inputs");
+  f.write("packages/library/src/index.ts", "export const value = 2;\n");
+  f.check();
+  assert.ok(f.lastTypecheck().includes("--only"));
+  assert.doesNotMatch(f.output.join("\n"), /checked unrelated/u);
+});
+
+test("a cross-package input of a reachable generator still broadens the check", (t) => {
+  const f = fixture(t);
+  const config = JSON.parse(readFileSync(join(f.root, "turbo.json"), "utf8"));
+  config.tasks.generate.inputs = [
+    "$TURBO_DEFAULT$",
+    "$TURBO_ROOT$/packages/library/src/**",
+  ];
+  f.write("turbo.json", config);
+  f.commit("Global generator input");
+  f.write("packages/library/src/index.ts", "export const value = 2;\n");
+  f.check();
+  assert.ok(!f.lastTypecheck().includes("--only"));
+  assert.match(f.output.join("\n"), /checked unrelated/u);
+});
+
+test("package-relative file reads by nested scripts broaden the check", (t) => {
+  const f = fixture(t);
+  f.write(
+    "packages/unrelated/scripts/check.mjs",
+    'import { readFileSync } from "node:fs"; readFileSync("../library/src/index.ts");',
+  );
+  f.write(
+    "packages/unrelated/check.mjs",
+    'import "./scripts/check.mjs"; console.log("checked unrelated");',
+  );
+  f.commit("Indirect inputs");
+  f.write("packages/library/src/index.ts", "export const value = 2;\n");
+  f.check();
+  assert.ok(!f.lastTypecheck().includes("--only"));
+  assert.match(f.output.join("\n"), /checked unrelated/u);
+});
+
+test("removing a plain TypeScript overlay still checks the inventory", (t) => {
+  const f = fixture(t);
+  const file = "plugins/agent-annotations/page-script.ts";
+  f.write(file, 'host.style.cssText = "z-index: 2147483647";');
+  f.commit("Overlay");
+  f.write(file, "export {};");
+  f.check();
+  assert.deepEqual(
+    f.calls.filter((call) => call[1] === "run").map((call) => call[2]),
+    ["check:overlays", "check:overlays:native"],
+  );
+});
+
+test("invalid graph runs full checks without stale prerequisites", (t) => {
+  const f = fixture(t);
+  f.write("packages/library/src/index.ts", "export const value = 2;\n");
+  typecheckDev(["--base", "HEAD"], f.root, (cmd, args, opts) =>
+    args.includes("--dry=json") ? "{malformed" : f.run(cmd, args, opts),
+  );
   assert.ok(!f.lastTypecheck().includes("--only"));
   assert.match(f.output.join("\n"), /checked unrelated/u);
 });

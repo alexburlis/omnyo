@@ -63,6 +63,7 @@ export type TerminalSessionMutation =
   | {
       closeReason: TerminalSessionCloseReason;
       exitCode?: number | null;
+      exitedAt?: number;
       kind: "exit";
     }
   | {
@@ -179,7 +180,7 @@ function mutationValues(
       return {
         closeReason: update.closeReason,
         daemonSessionId: null,
-        exitedAt: now,
+        exitedAt: update.exitedAt ?? now,
         ...(update.exitCode === undefined ? {} : { exitCode: update.exitCode }),
         status: "exited",
         updatedAt: now,

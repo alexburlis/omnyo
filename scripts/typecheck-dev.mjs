@@ -1,6 +1,9 @@
 import { spawnSync } from "node:child_process";
 import { readFileSync, realpathSync } from "node:fs";
-import { basename, join } from "node:path";
+import { basename, join, posix } from "node:path";
+import ts from "typescript";
+import { sourceSites } from "./lib/overlay-coverage.mjs";
+import { runBuildQueueCli } from "./build-queue.mjs";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { resolveGitCommonCacheDir, sha256Hex } from "./lib/build-cache.mjs";
@@ -13,6 +16,7 @@ Compares with the merge base of HEAD and REF (default origin/main), including
 staged, unstaged and unignored new files. Unknown coverage runs the full check.
 Runs both overlay checks for possible overlay changes. Run selected behavior
 tests separately with pnpm test:dev. Use pnpm typecheck for broad verification.
+Native overlay checks require a display. On headless Linux, use xvfb-run -a.
 Keep the queue ticket while waiting. The default admission deadline is 30 minutes.
 --dry-run reports scope without running generators, checks or tests.`;
 
@@ -82,10 +86,199 @@ function changedFiles(base, run) {
     { capture: true },
   );
 
-  return [...new Set(splitPaths(tracked + untracked))].sort();
+  return {
+    files: [...new Set(splitPaths(tracked + untracked))].sort(),
+    comparison,
+    untracked: new Set(splitPaths(untracked)),
+  };
 }
 
-function selectedPackages(files, root, run) {
+function needsOverlayChecks({ files, comparison, untracked }, root, run) {
+  if (files.some((file) => overlayInputs.test(file))) return true;
+
+  const scripts = files.filter((file) =>
+    /^(?:apps|packages|plugins|standalone-plugins|examples)\/.*\.[cm]?[jt]s$/u.test(
+      file,
+    ),
+  );
+
+  if (scripts.length > 24) return true;
+
+  return scripts.some((file) => {
+    const hasLayer = (source) => {
+      const result = sourceSites(source, file);
+
+      return Boolean(result.layers || result.sites.length);
+    };
+
+    try {
+      if (realpathSync(join(root, file)) !== join(root, file)) return true;
+
+      if (hasLayer(readFileSync(join(root, file), "utf8"))) return true;
+
+      return (
+        !untracked.has(file) &&
+        hasLayer(
+          run("git", ["show", comparison + ":" + file], { capture: true }),
+        )
+      );
+    } catch {
+      return true;
+    }
+  });
+}
+
+const workspaceDirectory =
+  /^((?:apps|packages|plugins|standalone-plugins|tests|examples\/plugins)\/[\w.-]+)\//u;
+
+function turboConsumers(source, files, root, run) {
+  const { config, error } = ts.parseConfigFileTextToJson("turbo.json", source);
+
+  if (error || !config?.tasks) return null;
+
+  const names = new Set();
+  const keys = Object.keys(config.tasks);
+
+  const reachable = new Set(
+    keys.filter((name) => /(?:^|#)typecheck$/u.test(name)),
+  );
+
+  if (!reachable.size) return null;
+
+  // INVARIANT: Unqualified prerequisites can resolve to any workspace override.
+  for (const name of reachable) {
+    for (const dep of config.tasks[name]?.dependsOn ?? []) {
+      if (typeof dep !== "string") return null;
+
+      const target = dep.replace(/^\^/u, "");
+
+      if (target.includes("#")) {
+        reachable.add(target);
+        reachable.add(target.split("#")[1]);
+      } else {
+        for (const key of keys) {
+          if (key === target || key.endsWith("#" + target)) reachable.add(key);
+        }
+      }
+    }
+  }
+
+  for (const [name, task] of Object.entries(config.tasks)) {
+    if (!reachable.has(name)) continue;
+
+    const touched = task.inputs?.some(
+      (input) =>
+        input.startsWith("$TURBO_ROOT$/") &&
+        files.some((file) =>
+          posix.matchesGlob(file, input.slice("$TURBO_ROOT$/".length)),
+        ),
+    );
+
+    if (!touched) continue;
+
+    if (!name.endsWith("#typecheck")) return null;
+
+    names.add(name.split("#")[0]);
+  }
+
+  if (!names.size) return [];
+
+  const manifests = run("git", ["ls-files", "-z", "--", "*/package.json"], {
+    capture: true,
+  });
+
+  const consumers = [];
+
+  for (const path of splitPaths(manifests)) {
+    const dir = workspaceDirectory.exec(path)?.[1];
+
+    if (!dir || path !== dir + "/package.json") continue;
+
+    const manifest = join(root, path);
+
+    if (realpathSync(manifest) !== manifest) return null;
+
+    const { name } = JSON.parse(readFileSync(manifest, "utf8"));
+
+    if (names.delete(name)) consumers.push(dir);
+
+    if (!names.size) return consumers;
+  }
+
+  return null;
+}
+
+function referencesWorkspace(source, path, owner) {
+  const relativeTarget = (specifier) =>
+    posix.join(posix.dirname(path), specifier);
+
+  const external = ts.preProcessFile(source, true, true);
+  const typed = /\.[cm]?tsx?$/u.test(path);
+
+  const references = [...external.importedFiles, ...external.referencedFiles];
+
+  if (
+    references.some(({ fileName }) => {
+      if (!fileName.startsWith(".")) return false;
+
+      const target = relativeTarget(fileName);
+
+      return (
+        target === owner || target.startsWith(owner + (typed ? "/" : "/src/"))
+      );
+    })
+  )
+    return "module";
+
+  // INVARIANT: Scripts can read source files by path without importing them.
+  if (
+    typed &&
+    !path.includes("/scripts/") &&
+    !path.startsWith("scripts/") &&
+    !/(?:^|\/)(?:check|generate|build)[.-]/u.test(path)
+  )
+    return null;
+
+  const remaining = source.replace(
+    /(["'\x60])((?:\.\.\/)+[^"'\x60\r\n]+?)\1/gu,
+    (literal, _, value, offset) => {
+      if (value.includes("$") || value.includes("\\")) return literal;
+
+      if (
+        references.some(
+          (ref) =>
+            ref.fileName === value &&
+            (ref.pos === offset || ref.pos === offset + 1),
+        )
+      )
+        return "";
+
+      if (
+        /(?:\/tests?\/|\.(?:spec|test)\.)/u.test(path) &&
+        /\.(?:json|omnyoworkflow)$/u.test(value)
+      )
+        return "";
+
+      return literal;
+    },
+  );
+
+  const prefixes = [
+    "../" + basename(owner),
+    "../" + owner,
+    "$TURBO_ROOT$/" + owner,
+  ];
+
+  return prefixes.some((prefix) =>
+    ["/", '"', "'", "\x60"].some((suffix) =>
+      remaining.includes(prefix + suffix),
+    ),
+  )
+    ? "path"
+    : null;
+}
+
+export function selectedPackages(files, root, run = makeRunner(root)) {
   if (!files.length) return null;
 
   const packages = new Set();
@@ -105,46 +298,102 @@ function selectedPackages(files, root, run) {
     packages.add(owner);
   }
 
-  for (const owner of packages) {
-    // INVARIANT: Relative imports and generator inputs can bypass the package graph.
-    const prefixes = [
-      `../${basename(owner)}`,
-      `../${owner}`,
-      `$TURBO_ROOT$/${owner}`,
-    ];
+  const turbo = readFileSync(join(root, "turbo.json"), "utf8");
 
-    const patterns = prefixes.flatMap((prefix) =>
-      ["/", '"', "'"].flatMap((suffix) => ["-e", prefix + suffix]),
-    );
+  const consumers = turboConsumers(turbo, files, root, run);
 
-    const mentions = run(
-      "git",
-      [
-        "grep",
-        "-l",
-        "-z",
-        "-F",
-        ...patterns,
-        "--",
-        "*.ts",
-        "*.tsx",
-        "*.mts",
-        "*.cts",
-        "*.js",
-        "*.jsx",
-        "*.mjs",
-        "*.cjs",
-        "*tsconfig*.json",
-        "*turbo.json",
-      ],
-      { capture: true, allowed: [0, 1] },
-    );
+  if (!consumers) return null;
 
-    if (splitPaths(mentions).some((file) => !file.startsWith(owner + "/")))
-      return null;
+  const selected = new Set([...packages, ...consumers]);
+  let pending = [...selected];
+  const visited = new Set();
+
+  while (pending.length) {
+    for (const dir of pending) visited.add(dir);
+
+    const next = sourceConsumers(pending, root, run, selected);
+
+    if (next === null) return null;
+
+    pending = [...next].filter((dir) => !visited.has(dir));
   }
 
-  return [...packages];
+  return [...selected];
+}
+
+function sourceConsumers(packages, root, run, selected) {
+  const propagate = new Set();
+
+  const prefixes = packages.flatMap((owner) => [
+    "../" + basename(owner),
+    "../" + owner,
+    "$TURBO_ROOT$/" + owner,
+  ]);
+
+  const mentions = run(
+    "git",
+    [
+      "grep",
+      "-l",
+      "-z",
+      "-F",
+
+      "-e",
+      "/./",
+      "-e",
+      "..//",
+      ...prefixes.flatMap((prefix) =>
+        ["/", '"', "'", "\x60"].flatMap((suffix) => ["-e", prefix + suffix]),
+      ),
+      "--",
+      "*.ts",
+      "*.tsx",
+      "*.mts",
+      "*.cts",
+      "*.js",
+      "*.jsx",
+      "*.mjs",
+      "*.cjs",
+      "*tsconfig*.json",
+      "*turbo.json",
+    ],
+    { capture: true, allowed: [0, 1] },
+  );
+
+  for (const file of splitPaths(mentions)) {
+    if (file === "turbo.json" || /^scripts\/.*\.test\.mjs$/u.test(file))
+      continue;
+
+    const externalOwners = packages.filter(
+      (owner) => !file.startsWith(owner + "/"),
+    );
+
+    if (!externalOwners.length) continue;
+
+    if (realpathSync(join(root, file)) !== join(root, file)) return null;
+    const source = readFileSync(join(root, file), "utf8");
+
+    const edges = externalOwners
+      .map((owner) => referencesWorkspace(source, file, owner))
+      .filter(Boolean);
+
+    if (!edges.length) continue;
+
+    const consumer = workspaceDirectory.exec(file)?.[1];
+    const fixture = /(?:\/tests?\/|\.(?:spec|test)\.)/u.test(file);
+
+    if (
+      !consumer ||
+      (!fixture && edges.includes("path") && !file.endsWith(".json"))
+    )
+      return null;
+
+    selected.add(consumer);
+
+    if (!fixture) propagate.add(consumer);
+  }
+
+  return propagate;
 }
 
 function cacheArguments(root, run) {
@@ -179,15 +428,19 @@ function cacheArguments(root, run) {
     : [disabledCache];
 }
 
-export function typecheckDev(args, root = defaultRoot, run = makeRunner(root)) {
-  const { values } = parseArgs({
+function parseTypecheckArgs(args) {
+  return parseArgs({
     args,
     options: {
       base: { type: "string", default: "origin/main" },
       "dry-run": { type: "boolean" },
       help: { type: "boolean", short: "h" },
     },
-  });
+  }).values;
+}
+
+export function typecheckDev(args, root = defaultRoot, run = makeRunner(root)) {
+  const values = parseTypecheckArgs(args);
 
   if (values.help) {
     console.log(usage);
@@ -198,9 +451,12 @@ export function typecheckDev(args, root = defaultRoot, run = makeRunner(root)) {
   root = realpathSync(root);
   let files;
   let packages;
+  let overlays = true;
 
   try {
-    files = changedFiles(values.base, run);
+    const changes = changedFiles(values.base, run);
+    files = changes.files;
+    overlays = needsOverlayChecks(changes, root, run);
     packages = selectedPackages(files, root, run);
   } catch (error) {
     console.warn(`Cannot determine affected packages. ${error.message}`);
@@ -219,60 +475,71 @@ export function typecheckDev(args, root = defaultRoot, run = makeRunner(root)) {
   let prerequisites;
 
   if (filters.length) {
-    const graph = JSON.parse(
-      run(
-        "pnpm",
-        [
-          ...turbo,
-          "typecheck",
-          ...flags,
-          ...filters,
-          "--dry=json",
-          disabledCache,
-        ],
-        {
-          capture: true,
-        },
-      ),
-    );
-
-    const tasks = graph.tasks?.filter(
-      (task) =>
-        task.task === "typecheck" &&
-        task.command &&
-        task.command !== "<NONEXISTENT>",
-    );
-
-    if (
-      !tasks ||
-      packages.some((dir) => !tasks.some((task) => task.directory === dir))
-    ) {
-      filters = [];
-    } else {
-      checks = tasks.map((task) => task.taskId);
-      prerequisites = [
-        ...new Set(
-          tasks.flatMap((task) => {
-            if (!Array.isArray(task.dependencies))
-              throw new Error("Missing Turbo prerequisites.");
-
-            return task.dependencies;
-          }),
+    try {
+      const graph = JSON.parse(
+        run(
+          "pnpm",
+          [
+            ...turbo,
+            "typecheck",
+            ...flags,
+            ...filters,
+            "--dry=json",
+            disabledCache,
+          ],
+          {
+            capture: true,
+          },
         ),
-      ];
+      );
+
+      const tasks = graph.tasks?.filter(
+        (task) =>
+          task.task === "typecheck" &&
+          task.command &&
+          task.command !== "<NONEXISTENT>",
+      );
 
       if (
-        [...checks, ...prerequisites].some(
-          (id) =>
-            !taskId.test(id) || !graph.tasks.some((task) => task.taskId === id),
+        !tasks ||
+        packages.some((dir) => !tasks.some((task) => task.directory === dir))
+      ) {
+        filters = [];
+      } else {
+        checks = tasks.map((task) => task.taskId);
+        prerequisites = [
+          ...new Set(
+            tasks.flatMap((task) => {
+              if (!Array.isArray(task.dependencies))
+                throw new Error("Missing Turbo prerequisites.");
+
+              return task.dependencies;
+            }),
+          ),
+        ];
+
+        if (
+          [...checks, ...prerequisites].some(
+            (id) =>
+              !taskId.test(id) ||
+              !graph.tasks.some((task) => task.taskId === id),
+          )
         )
-      )
-        throw new Error("Invalid Turbo task graph.");
+          throw new Error("Invalid Turbo task graph.");
+      }
+    } catch (error) {
+      console.warn(
+        "Cannot verify affected Turbo graph. Running full typecheck.",
+        error.message,
+      );
+      filters = [];
+      checks = undefined;
+      prerequisites = undefined;
     }
   }
 
   const scoped = filters.length > 0;
-  const overlays = !files || files.some((file) => overlayInputs.test(file));
+
   console.log(
     JSON.stringify({
       mode: scoped ? "scoped" : "full",
@@ -310,9 +577,31 @@ export function typecheckDev(args, root = defaultRoot, run = makeRunner(root)) {
   }
 }
 
+export function typecheckQueueArgs(args) {
+  const values = parseTypecheckArgs(args);
+  const inspect = values["dry-run"] || values.help;
+
+  return [
+    "--label",
+    "typecheck:dev",
+    ...(inspect ? ["--no-supersede"] : ["--supersede", "auto"]),
+    "--",
+    process.execPath,
+    fileURLToPath(import.meta.url),
+    ...args,
+  ];
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   try {
-    typecheckDev(process.argv.slice(2));
+    const args = process.argv.slice(2);
+
+    if (
+      args[0] === "--queue" &&
+      !args.some((arg) => arg === "--help" || arg === "-h")
+    )
+      await runBuildQueueCli(typecheckQueueArgs(args.slice(1)));
+    else typecheckDev(args[0] === "--queue" ? args.slice(1) : args);
   } catch (error) {
     console.error(error.message);
     process.exitCode = 1;

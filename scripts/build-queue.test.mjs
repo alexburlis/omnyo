@@ -152,7 +152,8 @@ test("concurrent contenders in distinct scopes run strictly sequentially in FIFO
   const workerScript = `
     const fs = require("node:fs");
     const [eventsPath, id] = process.argv.slice(1);
-    fs.appendFileSync(eventsPath, JSON.stringify({ id, kind: "start", t: Date.now() }) + "\\n");
+    const { createdAtMs, acquiredAt, waitedMs } = JSON.parse(fs.readFileSync(require("node:path").join(process.env.OMNYO_BUILD_QUEUE_DIR, "owner.json"), "utf8"));
+    fs.appendFileSync(eventsPath, JSON.stringify({ id, kind: "start", t: Date.now(), createdAtMs, acquiredAt, waitedMs }) + "\\n");
     setTimeout(() => {
       fs.appendFileSync(eventsPath, JSON.stringify({ id, kind: "end", t: Date.now() }) + "\\n");
       process.exit(0);
@@ -179,7 +180,17 @@ test("concurrent contenders in distinct scopes run strictly sequentially in FIFO
 
   const second = runQueued(
     queueDir,
-    ["--label", "job-2", "--supersede", "worktree-b:build", "--poll-ms", "20"],
+
+    [
+      "--label",
+      "job-2",
+      "--supersede",
+      "worktree-b:build",
+      "--poll-ms",
+      "10000",
+      "--timeout-ms",
+      "15000",
+    ],
     [process.execPath, "-e", workerScript, eventsPath, "job-2"],
   );
 
@@ -193,9 +204,14 @@ test("concurrent contenders in distinct scopes run strictly sequentially in FIFO
 
   await waitForWaitingLabels(queueDir, ["job-2", "job-3"]);
 
+  const releasedAt = Date.now();
   await writeFile(firstRelease, "go");
 
   const results = await Promise.all([first, second, third]);
+  assert.ok(
+    Date.now() - releasedAt < 5000,
+    "queue slept until the fallback poll",
+  );
 
   for (const res of results) {
     assert.equal(res.code, 0, res.stderr);
@@ -217,6 +233,9 @@ test("concurrent contenders in distinct scopes run strictly sequentially in FIFO
       "job-3:end",
     ],
   );
+  assert.ok(events[2].createdAtMs < releasedAt);
+  assert.ok(Date.parse(events[2].acquiredAt) >= releasedAt);
+  assert.ok(events[2].waitedMs > 0);
   assert.match(results[1].stderr, /queued "job-2"/u);
   assert.match(results[1].stderr, /acquired "job-2"/u);
 });
@@ -561,6 +580,137 @@ test("re-entrant nested invocation inside a held queue slot runs without deadloc
   assert.equal(outer.stdout.trim(), "inner-ok");
 });
 
+test("a live reaper keeps its claim until retirement even after the stale owner grace", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "omnyo-queue-stalled-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const queueDir = join(root, "queue");
+  const claim = join(queueDir, "lock", "claim");
+  await mkdir(claim, { recursive: true });
+  const marker = join(claim, "current");
+  const owner = join(queueDir, "owner.json");
+  const dead = JSON.stringify({ ticketId: "dead", pid: 999999 });
+  await writeFile(owner, dead);
+  await writeFile(marker, JSON.stringify({ pid: process.pid }));
+  const old = new Date(Date.now() - 60_000);
+  await utimes(claim, old, old);
+  await runStatusJson(queueDir);
+  await runStatusJson(queueDir);
+  assert.equal(await readFile(owner, "utf8"), dead);
+
+  await writeFile(marker, dead);
+  await runStatusJson(queueDir);
+  await runStatusJson(queueDir);
+  await assert.rejects(readFile(owner), { code: "ENOENT" });
+});
+
+test("a missing owner record cannot retire a live lock during publication or release", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "omnyo-queue-publication-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const queueDir = join(root, "queue");
+  const ready = join(root, "ready");
+  const release = join(root, "release");
+
+  const owner = runQueued(
+    queueDir,
+    ["--label", "publication"],
+    [
+      process.execPath,
+      "-e",
+      `
+    const fs = require("node:fs");
+    const [ready,release] = process.argv.slice(1);
+    fs.writeFileSync(ready,"ready");
+    const timer = setInterval(() => { if (fs.existsSync(release)) clearInterval(timer); }, 20);
+    setTimeout(() => process.exit(1),10000).unref();
+  `,
+      ready,
+      release,
+    ],
+  );
+
+  await waitForFile(ready);
+
+  try {
+    await rm(join(queueDir, "owner.json"));
+    const old = new Date(Date.now() - 60_000);
+    await utimes(join(queueDir, "lock"), old, old);
+
+    const waiter = await runQueued(
+      queueDir,
+      ["--label", "contender", "--timeout-ms", "350"],
+      [process.execPath, "-e", "process.exit(0)"],
+    );
+
+    assert.notEqual(waiter.code, 0);
+    assert.match(waiter.stderr, /Timed out/);
+  } finally {
+    await writeFile(release, "ready");
+    const result = await owner;
+    assert.equal(result.code, 0, result.stderr);
+  }
+
+  await assert.rejects(readFile(join(queueDir, "lock")), { code: "ENOENT" });
+});
+
+test("cleanup leaves a replacement lock and ticket intact", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "omnyo-queue-replaced-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const queueDir = join(root, "queue");
+  const ownerPath = join(queueDir, "owner.json");
+  const lockDir = join(queueDir, "lock");
+  const ready = join(root, "ready");
+  const release = join(root, "release");
+
+  const job = runQueued(
+    queueDir,
+    ["--label", "prior-generation"],
+    [
+      process.execPath,
+      "-e",
+      `
+      const fs = require("node:fs");
+      const [ready, release] = process.argv.slice(1);
+      fs.writeFileSync(ready, "ok");
+      const timer = setInterval(() => { if (fs.existsSync(release)) clearInterval(timer); }, 20);
+      setTimeout(() => process.exit(1), 10000).unref();
+    `,
+      ready,
+      release,
+    ],
+  );
+
+  await waitForFile(ready);
+  const next = JSON.stringify({ ticketId: "replacement", pid: process.pid });
+
+  try {
+    await rm(lockDir, { recursive: true });
+    await mkdir(lockDir);
+    await writeFile(join(lockDir, "new-generation"), next);
+    await writeFile(ownerPath, next);
+  } finally {
+    await writeFile(release, "go");
+    const result = await job;
+    assert.equal(result.code, 0, result.stderr);
+  }
+
+  assert.equal(await readFile(ownerPath, "utf8"), next);
+  assert.equal(await readFile(join(lockDir, "new-generation"), "utf8"), next);
+});
+
+test("a dead publication claim without an owner is reaped in one stale pass", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "omnyo-queue-crashed-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const queueDir = join(root, "queue");
+  const lock = join(queueDir, "lock");
+  const claim = join(lock, "claim");
+  await mkdir(claim, { recursive: true });
+  await writeFile(join(claim, "orphan"), JSON.stringify({ pid: 999999 }));
+  const old = new Date(Date.now() - 60000);
+  await utimes(lock, old, old);
+  await runStatusJson(queueDir);
+  await assert.rejects(readFile(lock), { code: "ENOENT" });
+});
+
 test("dead owner lock and dead queued tickets are automatically reaped", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "omnyo-queue-stale-"));
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -600,13 +750,16 @@ test("dead owner lock and dead queued tickets are automatically reaped", async (
   const oldDate = new Date(Date.now() - 10_000);
   await utimes(lockDir, oldDate, oldDate);
 
+  const observers = Array.from({ length: 3 }, () => runStatusJson(queueDir));
+
   const res = await runQueued(
     queueDir,
-    ["--label", "live-recovery", "--timeout-ms", "3000", "--poll-ms", "20"],
+    ["--label", "live-recovery", "--timeout-ms", "5000", "--poll-ms", "20"],
     [process.execPath, "-e", 'process.stdout.write("recovered\\n")'],
   );
 
   assert.equal(res.code, 0, res.stderr);
+  await Promise.all(observers);
   assert.equal(res.stdout.trim(), "recovered");
 
   const finalStatus = await runStatusJson(queueDir);

@@ -1614,10 +1614,13 @@ describe("TerminalManager", () => {
     const pty = await openTerminal(harness);
     pty.emitData("a".repeat(64 * 1024) + "tail");
 
-    for (const [sinceSeq, tailBytes, expected] of [
-      [1, 100000, ["tail"]],
-      [0, 1, ["tail"]],
-      [2, 1, []],
+    for (const [sinceSeq, tailBytes, expected, limitChunks] of [
+      [1, 100000, ["tail"], undefined],
+      [0, 1, ["tail"], undefined],
+      [2, 1, [], undefined],
+      [0, 100000, ["tail"], 1],
+      [0, 1, ["tail"], 1],
+      [2, 100000, [], 1],
     ] as const) {
       await harness.manager.handleMessage({
         type: "terminal.attach",
@@ -1625,6 +1628,7 @@ describe("TerminalManager", () => {
         terminalId: "term-1",
         sinceSeq,
         tailBytes,
+        limitChunks,
       });
       expect(harness.messages.at(-1)).toMatchObject({
         type: "terminal.replay",

@@ -1,4 +1,6 @@
 import { Command } from "commander";
+import { parseFileLineRange } from "@omnyo/domain";
+import { OmnyoHttpError } from "@omnyo/sdk";
 import { action } from "../action.js";
 import { createCliOmnyoSdk } from "../client.js";
 import { confirmDestructiveAction, outputJson } from "./helpers.js";
@@ -12,45 +14,6 @@ interface FileTargetOptions {
 interface FileReadOptions extends FileTargetOptions {
   lines?: string;
   ifChanged?: string;
-}
-
-function readRange(value: string) {
-  const match = /^([1-9]\d*):([1-9]\d*)$/u.exec(value);
-  const start = Number(match?.[1]);
-  const end = Number(match?.[2]);
-
-  if (!Number.isSafeInteger(end) || !Number.isSafeInteger(start) || end < start)
-    throw new Error(
-      "--lines requires a positive inclusive range such as 10:25",
-    );
-
-  return { start, end };
-}
-
-function excerpt(text: string, range: ReturnType<typeof readRange>) {
-  let total = 0;
-  let start = text.length;
-  let end = text.length;
-
-  for (let i = 0; i < text.length;) {
-    total++;
-
-    if (total === range.start) start = i;
-    const newline = text.indexOf("\n", i);
-    i = newline < 0 ? text.length : newline + 1;
-
-    if (total === range.end) end = i;
-  }
-
-  const before = Math.min(range.start - 1, total);
-  const after = Math.max(total - range.end, 0);
-
-  return {
-    content: text.slice(start, end),
-    omittedBefore: before,
-    omittedAfter: after,
-    totalLines: total,
-  };
 }
 
 interface FileListOptions extends FileTargetOptions {
@@ -137,7 +100,14 @@ export function registerFileCommands(
     .option("--json", "Print machine-readable JSON output")
     .action(
       action(async (path: string, opts: FileReadOptions) => {
-        const range = opts.lines === undefined ? null : readRange(opts.lines);
+        const lineRange =
+          opts.lines === undefined ? undefined : parseFileLineRange(opts.lines);
+
+        if (opts.lines !== undefined && lineRange === undefined) {
+          throw new Error(
+            "--lines requires a positive inclusive range such as 10:25",
+          );
+        }
 
         if (
           opts.ifChanged !== undefined &&
@@ -145,44 +115,44 @@ export function registerFileCommands(
         )
           throw new Error("--if-changed requires a SHA-256 digest");
 
-        const result = await createCliOmnyoSdk(getUrl()).files.read({
-          path,
-          ...commonTarget(opts),
-        });
+        const result = await createCliOmnyoSdk(getUrl())
+          .files.readContext({
+            path,
+            ...commonTarget(opts),
+            lineRange,
+            ifChanged: opts.ifChanged,
+          })
+          .catch((error: unknown) => {
+            if (
+              error instanceof OmnyoHttpError &&
+              error.code === "file_not_utf8"
+            ) {
+              throw new Error("--lines requires a UTF-8 file");
+            }
 
-        if (
-          opts.ifChanged !== undefined &&
-          opts.ifChanged.toLowerCase() === result.sha256
-        ) {
-          const { sha256, sizeBytes } = result;
+            throw error;
+          });
 
-          if (
-            !outputJson(opts, {
-              path: result.path,
-              sha256,
-              sizeBytes,
-              unchanged: true,
-            })
-          )
-            console.error("Unchanged (SHA-256 " + sha256 + ")");
+        if ("unchanged" in result) {
+          if (!outputJson(opts, result)) {
+            console.error("Unchanged (SHA-256 " + result.sha256 + ")");
+          }
 
           return;
         }
 
-        if (range) {
-          if (result.contentEncoding !== "utf8")
-            throw new Error("--lines requires a UTF-8 file");
-          const page = excerpt(result.content, range);
+        const { linePage, ...file } = result;
 
-          if (!outputJson(opts, { ...result, ...page })) {
-            process.stdout.write(page.content);
+        if (linePage !== undefined) {
+          if (!outputJson(opts, { ...file, ...linePage })) {
+            process.stdout.write(file.content);
             console.error(
               "Omitted " +
-                page.omittedBefore +
+                linePage.omittedBefore +
                 " earlier and " +
-                page.omittedAfter +
+                linePage.omittedAfter +
                 " later lines of " +
-                page.totalLines +
+                linePage.totalLines +
                 ". SHA-256 " +
                 result.sha256,
             );
@@ -191,7 +161,7 @@ export function registerFileCommands(
           return;
         }
 
-        if (outputJson(opts, result)) return;
+        if (outputJson(opts, file)) return;
 
         if (result.contentEncoding === "utf8")
           process.stdout.write(result.content);

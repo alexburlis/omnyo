@@ -951,6 +951,7 @@ describe("public terminal routes", () => {
       expect(attachMessage).toMatchObject({
         terminalId: session.id,
         sinceSeq: 2,
+        limitChunks: 1,
         tailBytes: 3,
       });
 

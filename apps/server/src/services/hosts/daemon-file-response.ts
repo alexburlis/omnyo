@@ -148,7 +148,10 @@ export function remapDaemonFileRouteError(error: unknown): never {
     );
   }
 
-  if (error.body.code === "invalid_path") {
+  if (
+    error.body.code === "invalid_path" ||
+    error.body.code === "file_not_utf8"
+  ) {
     throw new ApiError(
       400,
       error.body.code,

@@ -7927,6 +7927,20 @@
           "notNull": false,
           "autoincrement": false
         },
+        "requested_deadline": {
+          "name": "requested_deadline",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "requested_deadline_duration_ms": {
+          "name": "requested_deadline_duration_ms",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
         "chain_start_at": {
           "name": "chain_start_at",
           "type": "integer",

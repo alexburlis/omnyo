@@ -37,6 +37,10 @@ describe("file read context controls", () => {
         api,
       });
 
+      expect(result.spies["v1.files.read.$post"]).toHaveBeenCalledWith({
+        json: { path: file.path },
+        query: { lines },
+      });
       expect(result.json()).toEqual({
         ...file,
         content,
@@ -66,6 +70,7 @@ describe("file read context controls", () => {
 
     expect(result.spies["v1.files.read.$post"]).toHaveBeenCalledWith({
       json: { hostId: "host-1", rootPath: "/src", path: file.path },
+      query: { ifChanged: file.sha256 },
     });
     expect(result.json()).toEqual({
       path: file.path,
@@ -144,6 +149,7 @@ describe("file read context controls", () => {
     ["--lines", "0:2"],
     ["--lines", "7:4"],
     ["--lines", "3:4x"],
+    ["--lines", "1:9007199254740992"],
   ])("rejects malformed option %s %s before reading", async (flag, value) => {
     const read = vi.fn();
     stubServerApi({ "v1.files.read.$post": read });
@@ -152,7 +158,7 @@ describe("file read context controls", () => {
     ).rejects.toThrow("process.exit");
     expect(read).not.toHaveBeenCalled();
   });
-  it("keeps stdout byte-exact and reports omissions on stderr", async () => {
+  it("prints a server-selected range without slicing it again", async () => {
     const write = vi
       .spyOn(process.stdout, "write")
       .mockImplementation(() => true);
@@ -160,7 +166,13 @@ describe("file read context controls", () => {
     const result = await runCliCase({
       register,
       args: ["file", "read", file.path, "--lines", "2:2"],
-      api,
+      api: {
+        "v1.files.read.$post": {
+          ...file,
+          content: "🚀\r\n",
+          linePage: { omittedBefore: 1, omittedAfter: 2, totalLines: 4 },
+        },
+      },
     });
 
     expect(write).toHaveBeenCalledWith("🚀\r\n");

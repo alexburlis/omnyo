@@ -959,7 +959,9 @@ export class TerminalManager {
     let first = args.scrollback.length;
     let bytes = 0;
 
-    while (first > 0) {
+    const earliest = Math.max(0, first - (args.message.limitChunks ?? first));
+
+    while (first > earliest) {
       const entry = args.scrollback[first - 1]!;
 
       if (entry.chunk.seq < args.message.sinceSeq) break;

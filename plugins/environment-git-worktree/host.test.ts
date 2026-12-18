@@ -15,11 +15,13 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import {
   createCleanupStack,
+  createDeferred,
   createTempDirTracker,
 } from "@omnyo/plugin-sdk/testing";
 import { experimental_createHostEntryHarness } from "@omnyo/plugin-sdk/testing/host";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createWorktreeHostEntry } from "./host.js";
+import * as storage from "./host/share-storage.js";
 import { removeWorktree } from "./host/worktree.js";
 
 const execFileAsync = promisify(execFile);
@@ -187,6 +189,7 @@ async function inHiddenIndexWorktree(
 }
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   await cleanups.run();
   tempDirs.cleanup();
 });
@@ -385,6 +388,20 @@ describe("worktree host entry", () => {
       expect(isPidAlive(child.pid ?? 0)).toBe(true);
       expect(existsSync(created.path)).toBe(true);
       expect(existsSync(`${created.path}.completed`)).toBe(true);
+
+      await rm(created.path + ".completed");
+      expect(
+        await harness.experimental_call("remove", {
+          operationId: "consumer-retry",
+          pathKey: "consumer",
+          path: null,
+        }),
+      ).toMatchObject({
+        status: "failed",
+        message: expect.stringMatching(/Cannot remove/u),
+      });
+      expect(isPidAlive(child.pid ?? 0)).toBe(true);
+      expect(existsSync(created.path)).toBe(true);
     } finally {
       child.kill("SIGKILL");
       await new Promise((resolve) => child.once("exit", resolve));
@@ -962,7 +979,7 @@ describe("worktree host entry", () => {
 
       expect(result).toMatchObject({
         status: "created",
-        baseBranch: lastFetched,
+        baseBranch: `refs/remotes/${lastFetched}`,
       });
 
       if (result.status !== "created") throw new Error(result.message);
@@ -1022,32 +1039,87 @@ describe("worktree host entry", () => {
     },
   );
 
-  it("uses the fetched remote commit when a local branch also matches the remote name", async () => {
-    const { root, sourcePath, dataDir } = await createSourceRepository();
-    const clone = join(root, "clone");
-    await git(root, "clone", sourcePath, clone);
-    const oldHead = await git(clone, "rev-parse", "HEAD");
-    await git(clone, "branch", "origin/main", "HEAD");
-    await writeFile(join(sourcePath, "README.md"), "fresh remote\n");
-    await git(sourcePath, "commit", "-am", "advance remote");
-    const remoteHead = await git(sourcePath, "rev-parse", "HEAD");
+  it.each([true, false])(
+    "fetches and reports the exact remote base when a local branch matches (tracking ref exists: %s)",
+    async (trackingRefExists) => {
+      const { root, sourcePath, dataDir } = await createSourceRepository();
+      const clone = join(root, "clone");
+      await git(root, "clone", sourcePath, clone);
+      const oldHead = await git(clone, "rev-parse", "HEAD");
+      await git(clone, "branch", "origin/main", "HEAD");
 
-    const result = await createHarness(dataDir).experimental_call("create", {
-      ...createInput({
-        operationId: "explicit-remote",
-        sourcePath: clone,
-        pathKey: "explicit-remote",
-        branchName: "omnyo/explicit-remote",
-      }),
-      baseBranch: { kind: "named", name: "origin/main" },
+      if (!trackingRefExists)
+        await git(clone, "update-ref", "-d", "refs/remotes/origin/main");
+
+      await writeFile(join(sourcePath, "README.md"), "fresh remote\n");
+      await git(sourcePath, "commit", "-am", "advance remote");
+      const remoteHead = await git(sourcePath, "rev-parse", "HEAD");
+
+      const result = await createHarness(dataDir).experimental_call("create", {
+        ...createInput({
+          operationId: "explicit-remote",
+          sourcePath: clone,
+          pathKey: "explicit-remote",
+          branchName: "omnyo/explicit-remote",
+        }),
+        baseBranch: { kind: "named", name: "origin/main" },
+      });
+
+      if (result.status !== "created") throw new Error(result.message);
+      expect(result.baseBranch).toBe("refs/remotes/origin/main");
+      expect(await git(result.path, "rev-parse", "HEAD")).toBe(remoteHead);
+      expect(
+        await git(
+          result.path,
+          "diff",
+          "--name-only",
+          `${result.baseBranch}...HEAD`,
+        ),
+      ).toBe("");
+      expect(await git(clone, "rev-parse", "refs/heads/origin/main")).toBe(
+        oldHead,
+      );
+      expect(await git(clone, "rev-parse", "HEAD")).toBe(oldHead);
+    },
+  );
+
+  it("requires a configured origin for origin/main and accepts the fully qualified local ref", async () => {
+    const { sourcePath, dataDir } = await createSourceRepository();
+    await git(sourcePath, "branch", "origin/main");
+    const harness = createHarness(dataDir);
+
+    const input = createInput({
+      operationId: "missing-remote",
+      sourcePath,
+      pathKey: "missing-remote",
+      branchName: "omnyo/missing-remote",
     });
 
-    if (result.status !== "created") throw new Error(result.message);
-    expect(await git(result.path, "rev-parse", "HEAD")).toBe(remoteHead);
-    expect(await git(clone, "rev-parse", "refs/heads/origin/main")).toBe(
-      oldHead,
+    await expect(
+      harness.experimental_call("create", {
+        ...input,
+        baseBranch: { kind: "named", name: "origin/main" },
+      }),
+    ).resolves.toMatchObject({
+      status: "failed",
+      message: expect.stringContaining(
+        "The remote for origin/main is not configured",
+      ),
+    });
+
+    const exactRef = "refs/heads/origin/main";
+
+    const exact = await harness.experimental_call("create", {
+      ...input,
+      operationId: "exact-local",
+      baseBranch: { kind: "named", name: exactRef },
+    });
+
+    if (exact.status !== "created") throw new Error(exact.message);
+    expect(exact.baseBranch).toBe(exactRef);
+    expect(await git(exact.path, "rev-parse", "HEAD")).toBe(
+      await git(sourcePath, "rev-parse", exactRef),
     );
-    expect(await git(clone, "rev-parse", "HEAD")).toBe(oldHead);
   });
 
   it("fails when an explicit remote base cannot be fetched", async () => {
@@ -1453,6 +1525,78 @@ describe("worktree host entry", () => {
       expect(performance.now() - abortedAt).toBeLessThan(3_000);
       await expect.poll(() => isPidAlive(hookPid)).toBe(false);
       await harness.experimental_dispose();
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "cleans up cancellation during storage sharing before path-key removal and retry",
+    async () => {
+      const { sourcePath, dataDir } = await createSourceRepository();
+      const harness = createHarness(dataDir);
+      const controller = new AbortController();
+      const started = createDeferred<string>();
+      const finishSharing = createDeferred();
+      vi.spyOn(storage, "shareFreshWorktree").mockImplementationOnce(
+        async ({ targetPath, signal }) => {
+          started.resolve(targetPath);
+          await finishSharing.promise;
+          signal?.throwIfAborted();
+          throw new Error("storage sharing should have been cancelled");
+        },
+      );
+
+      const input = createInput({
+        operationId: "cancelled-sharing",
+        sourcePath,
+        pathKey: "cancelled-sharing",
+        branchName: "omnyo/cancelled-sharing",
+      });
+
+      const creating = harness.experimental_call(
+        "create",
+        { ...input, shareWorktreeStorage: true },
+        { signal: controller.signal },
+      );
+
+      try {
+        const path = await Promise.race([
+          started.promise,
+          creating.then(() => {
+            throw new Error("create finished before starting storage sharing");
+          }),
+        ]);
+
+        expect(existsSync(path)).toBe(true);
+        expect(existsSync(`${path}.completed`)).toBe(false);
+        controller.abort();
+
+        const removing = harness.experimental_call("remove", {
+          path: null,
+          pathKey: input.pathKey,
+          operationId: "cleanup-cancelled-sharing",
+        });
+
+        finishSharing.resolve();
+
+        await expect(creating).rejects.toThrow(
+          "Workspace provisioning was cancelled",
+        );
+        await expect(removing).resolves.toEqual({ status: "removed" });
+        expect(existsSync(path)).toBe(false);
+        expect(
+          await git(sourcePath, "worktree", "list", "--porcelain"),
+        ).not.toContain(path);
+
+        await expect(
+          harness.experimental_call("create", {
+            ...input,
+            operationId: "retry-sharing",
+            pathKey: "retry-sharing",
+          }),
+        ).resolves.toMatchObject({ status: "created" });
+      } finally {
+        finishSharing.resolve();
+      }
     },
   );
 

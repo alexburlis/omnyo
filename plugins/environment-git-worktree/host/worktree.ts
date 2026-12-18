@@ -7,13 +7,14 @@ import {
   selectAdoptableWorktrees,
   type GitWorktreeEntry,
 } from "./worktree-list.js";
+import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { z } from "zod";
 import {
   assertSafeGitRefArgument,
   findWorktreeForBranch,
-  getCurrentBranch,
   getGitCommonDir,
   hasRef,
   listGitWorktrees as listHostGitWorktrees,
@@ -27,6 +28,7 @@ import {
   ProcessLocalQueuedLockTimeoutError,
   runGitWithWorktreeMetadataLock,
   tryWithCheckoutMutationLock,
+  withCheckoutMutationAdmission,
   withGitRefMutationLock,
   withWorktreeMetadataLock,
 } from "omnyo-environment-provider-host/locks";
@@ -75,12 +77,15 @@ interface CreateWorktreeArgs {
 interface RemoveWorktreeArgs {
   path: string;
   completionPath?: string;
+  verifyIdentity?: (path: string) => Promise<void>;
   stopWorkspaceProcesses?: boolean;
   onProgress?: ProgressCallback | undefined;
   signal?: AbortSignal | undefined;
 }
 
 const REMOTE_BASE_FETCH_TIMEOUT_MS = 60_000;
+
+const CREATE_CLEANUP_TIMEOUT_MS = 4_000;
 
 const REMOTE_REF_LOCK_RETRY_INTERVAL_MS = 200;
 
@@ -186,7 +191,7 @@ async function ensureExistingWorkspaceMatches(
     throw mismatch();
   }
 
-  return (await getCurrentBranch(targetPath, options)) === branchName;
+  return entry.branch === branchName;
 }
 
 async function realpathOrResolved(target: string): Promise<string> {
@@ -235,11 +240,17 @@ async function removeAbandonedAttemptWorktree(args: {
     );
   }
 
-  if ((await readCompletedBranch(`${holder}.completed`)) !== args.branchName)
-    throw new WorkspaceError(
-      "worktree_identity",
-      `Branch ${args.branchName} is already checked out at ${holder}. Its provisioning ownership could not be verified.`,
-    );
+  const completionPath = `${holder}.completed`;
+
+  const verifyOwnership = (target: string) =>
+    assertWorktreeProvisioningOwnership({
+      path: target,
+      completionPath,
+      branchName: args.branchName,
+      signal: args.signal,
+    });
+
+  await verifyOwnership(holder);
 
   const startedAt = Date.now();
   emitStep({
@@ -251,7 +262,8 @@ async function removeAbandonedAttemptWorktree(args: {
   });
   await removeWorktree({
     path: holder,
-    completionPath: `${holder}.completed`,
+    completionPath,
+    verifyIdentity: verifyOwnership,
     stopWorkspaceProcesses: false,
     ...(args.signal !== undefined ? { signal: args.signal } : {}),
   });
@@ -290,45 +302,6 @@ async function waitForProvisionRetry(
   }
 }
 
-async function resolveRemoteBaseBranch(
-  sourcePath: string,
-  baseBranch: string,
-  signal: AbortSignal | undefined,
-): Promise<{ remote: string; branch: string } | null> {
-  if (baseBranch.startsWith("refs/") || !baseBranch.includes("/")) {
-    return null;
-  }
-
-  const remotes = (
-    await runGit(["remote"], {
-      cwd: sourcePath,
-      ...(signal !== undefined ? { signal } : {}),
-    })
-  ).stdout
-    .split("\n")
-    .map((remote) => remote.trim())
-    .filter(Boolean);
-
-  const matchingRemotes = remotes
-    .filter(
-      (remote) =>
-        baseBranch.startsWith(`${remote}/`) &&
-        baseBranch.length > remote.length + 1,
-    )
-    .sort((left, right) => right.length - left.length);
-
-  const remote = matchingRemotes[0];
-
-  if (!remote) {
-    return null;
-  }
-
-  return {
-    remote,
-    branch: baseBranch.slice(remote.length + 1),
-  };
-}
-
 function isFetchFailureWithFallback(error: unknown): boolean {
   return (
     error instanceof WorkspaceError &&
@@ -354,39 +327,40 @@ async function readCommit(
 
 async function fetchRemoteBaseBranch(args: {
   sourcePath: string;
-  baseBranch: string;
-  fetchFailureFallback: boolean;
-  requiresRemoteFetch?: true;
+  baseBranch: Extract<ResolvedWorktreeBaseBranch, { kind: "remote" }>;
   onProgress: ProgressCallback | undefined;
   signal: AbortSignal | undefined;
-}): Promise<string | null> {
-  const remoteBase = await resolveRemoteBaseBranch(
-    args.sourcePath,
-    args.baseBranch,
-    args.signal,
-  );
+}): Promise<string> {
+  const {
+    name,
+    ref: remoteRef,
+    remote,
+    fetchFailureFallback,
+  } = args.baseBranch;
 
-  if (!remoteBase) {
-    if (args.requiresRemoteFetch)
-      throw new WorkspaceError(
-        "worktree_remote_missing",
-        `The remote for ${args.baseBranch} is not configured in the project checkout.`,
-      );
+  if (!remote) {
+    if (fetchFailureFallback) {
+      const commit = await readCommit(args.sourcePath, remoteRef, args.signal);
 
-    return null;
+      if (commit !== null) return commit;
+    }
+
+    throw new WorkspaceError(
+      "worktree_remote_missing",
+      `The remote for ${name} is not configured in the project checkout.`,
+    );
   }
 
   const startedAt = Date.now();
   emitStep({
     onProgress: args.onProgress,
     key: "git-fetch-started",
-    text: `Fetching ${args.baseBranch}`,
+    text: `Fetching ${name}`,
     status: "started",
     startedAt,
   });
 
-  const remoteRef = `refs/remotes/${remoteBase.remote}/${remoteBase.branch}`;
-  const sourceRef = `refs/heads/${remoteBase.branch}`;
+  const sourceRef = `refs/heads/${remote.branch}`;
   const refspec = `+${sourceRef}:${remoteRef}`;
   const gitProcessOptions = signalOptions(args.signal);
 
@@ -406,15 +380,12 @@ async function fetchRemoteBaseBranch(args: {
         return await withGitRefMutationLock(
           commonDir,
           async () => {
-            await runGit(
-              ["fetch", "--quiet", "--", remoteBase.remote, refspec],
-              {
-                cwd: args.sourcePath,
-                ...gitProcessOptions,
-                env: { GIT_TERMINAL_PROMPT: "0", LC_ALL: "C" },
-                timeoutMs: REMOTE_BASE_FETCH_TIMEOUT_MS,
-              },
-            );
+            await runGit(["fetch", "--quiet", "--", remote.name, refspec], {
+              cwd: args.sourcePath,
+              ...gitProcessOptions,
+              env: { GIT_TERMINAL_PROMPT: "0", LC_ALL: "C" },
+              timeoutMs: REMOTE_BASE_FETCH_TIMEOUT_MS,
+            });
 
             const commit = await readCommit(
               args.sourcePath,
@@ -425,7 +396,7 @@ async function fetchRemoteBaseBranch(args: {
             if (commit === null)
               throw new WorkspaceError(
                 "worktree_base_unresolved",
-                `The fetched base ${args.baseBranch} did not resolve to a commit.`,
+                `The fetched base ${name} did not resolve to a commit.`,
               );
 
             return commit;
@@ -440,7 +411,7 @@ async function fetchRemoteBaseBranch(args: {
         if (error instanceof ProcessLocalQueuedLockTimeoutError) {
           throw new WorkspaceError(
             "git_command_timeout",
-            `Timed out waiting to fetch ${args.baseBranch} because another Git ref update is still running`,
+            `Timed out waiting to fetch ${name} because another Git ref update is still running`,
             { cause: error },
           );
         }
@@ -458,7 +429,7 @@ async function fetchRemoteBaseBranch(args: {
         emitStep({
           onProgress: args.onProgress,
           key: "git-fetch-completed",
-          text: `Fetched ${args.baseBranch}`,
+          text: `Fetched ${name}`,
           status: "completed",
           startedAt,
           metadata: { durationMs: Date.now() - startedAt },
@@ -503,14 +474,14 @@ async function fetchRemoteBaseBranch(args: {
     emitStep({
       onProgress: args.onProgress,
       key: "git-fetch-failed",
-      text: `Failed to fetch ${args.baseBranch}`,
+      text: `Failed to fetch ${name}`,
       status: "failed",
       startedAt,
       metadata: { durationMs: Date.now() - startedAt },
     });
 
     if (
-      !args.fetchFailureFallback ||
+      !fetchFailureFallback ||
       args.signal?.aborted ||
       !isFetchFailureWithFallback(error)
     ) {
@@ -535,7 +506,7 @@ async function fetchRemoteBaseBranch(args: {
     emitStep({
       onProgress: args.onProgress,
       key: "git-fetch-fallback",
-      text: `Using the last fetched ${args.baseBranch} (${fallbackCommit.slice(0, 7)}); it may be out of date`,
+      text: `Using the last fetched ${name} (${fallbackCommit.slice(0, 7)}); it may be out of date`,
       status: "completed",
     });
 
@@ -623,22 +594,158 @@ async function copyIncludedFiles(args: {
   });
 }
 
-export async function readCompletedBranch(
-  completionPath: string,
-): Promise<string | null> {
+const checkoutOwnershipSchema = z
+  .object({
+    branchName: z.string().min(1),
+    commonDir: z.string().refine((value) => path.isAbsolute(value)),
+    dev: z.string().regex(/^\d+$/u),
+    ino: z.string().regex(/^\d+$/u),
+    birthtimeNs: z.string().regex(/^-?\d+$/u),
+    head: z.string().regex(/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/u),
+  })
+  .strict();
+
+type CheckoutOwnership = z.infer<typeof checkoutOwnershipSchema>;
+
+function ownershipPathForCompletion(completionPath: string): string {
+  return `${completionPath}.owned`;
+}
+
+async function readWorktreeMarker(markerPath: string): Promise<string | null> {
   try {
-    if (!(await fs.lstat(completionPath)).isFile())
+    if (!(await fs.lstat(markerPath)).isFile())
       throw new WorkspaceError(
         "worktree_identity",
-        `The worktree completion marker ${completionPath} is not a regular file.`,
+        `The worktree marker ${markerPath} is not a regular file.`,
       );
 
-    return (await fs.readFile(completionPath, "utf8")).trim() || null;
+    return (await fs.readFile(markerPath, "utf8")).trim();
   } catch (error) {
     if (error instanceof Error && "code" in error && error.code === "ENOENT")
       return null;
     throw error;
   }
+}
+
+async function readCompletedBranch(
+  completionPath: string,
+): Promise<string | null> {
+  return (await readWorktreeMarker(completionPath)) || null;
+}
+
+function checkoutIdentityError(targetPath: string): WorkspaceError {
+  return new WorkspaceError(
+    "worktree_identity",
+    `The provisioning ownership of ${targetPath} could not be verified. Its contents were preserved.`,
+  );
+}
+
+async function captureCheckoutOwnership(
+  args: CreateWorktreeArgs,
+): Promise<CheckoutOwnership> {
+  const signal = AbortSignal.timeout(CREATE_CLEANUP_TIMEOUT_MS);
+
+  const [directory, commonDir, head] = await Promise.all([
+    fs.lstat(args.targetPath, { bigint: true }),
+    getGitCommonDir(args.sourcePath, signalOptions(signal)).then((dir) =>
+      fs.realpath(dir),
+    ),
+    readCommit(args.targetPath, "HEAD", signal),
+  ]);
+
+  if (!directory.isDirectory() || head === null)
+    throw checkoutIdentityError(args.targetPath);
+
+  return {
+    branchName: args.branchName,
+    commonDir,
+    dev: String(directory.dev),
+    ino: String(directory.ino),
+    birthtimeNs: String(directory.birthtimeNs),
+    head,
+  };
+}
+
+async function verifyCheckoutOwnership(
+  targetPath: string,
+  ownership: CheckoutOwnership,
+  signal: AbortSignal | undefined,
+): Promise<void> {
+  const directory = await fs.lstat(targetPath, { bigint: true });
+
+  if (
+    !directory.isDirectory() ||
+    String(directory.dev) !== ownership.dev ||
+    String(directory.ino) !== ownership.ino ||
+    String(directory.birthtimeNs) !== ownership.birthtimeNs
+  )
+    throw checkoutIdentityError(targetPath);
+
+  const [matches, head] = await Promise.all([
+    ensureExistingWorkspaceMatches(
+      ownership.commonDir,
+      targetPath,
+      ownership.branchName,
+      signal,
+    ),
+    readCommit(targetPath, "HEAD", signal),
+  ]);
+
+  if (!matches || head !== ownership.head)
+    throw checkoutIdentityError(targetPath);
+}
+
+async function readWorktreeOwnership(
+  targetPath: string,
+  completionPath: string,
+): Promise<CheckoutOwnership | null> {
+  const marker = await readWorktreeMarker(
+    ownershipPathForCompletion(completionPath),
+  );
+
+  if (marker === null) return null;
+
+  let value: unknown;
+
+  try {
+    value = JSON.parse(marker);
+  } catch {
+    throw checkoutIdentityError(targetPath);
+  }
+
+  const parsed = checkoutOwnershipSchema.safeParse(value);
+
+  if (!parsed.success) throw checkoutIdentityError(targetPath);
+
+  return parsed.data;
+}
+
+export async function assertWorktreeProvisioningOwnership(args: {
+  path: string;
+  completionPath: string;
+  branchName?: string;
+  signal: AbortSignal | undefined;
+}): Promise<void> {
+  const completedBranch = await readCompletedBranch(args.completionPath);
+
+  if (completedBranch !== null) {
+    if (args.branchName === undefined || completedBranch === args.branchName)
+      return;
+    throw checkoutIdentityError(args.path);
+  }
+
+  const ownership = await readWorktreeOwnership(args.path, args.completionPath);
+
+  if (ownership === null)
+    throw new WorkspaceError(
+      "worktree_identity",
+      `The provisioning marker for ${args.path} is missing. Its contents were preserved.`,
+    );
+
+  if (args.branchName !== undefined && ownership.branchName !== args.branchName)
+    throw checkoutIdentityError(args.path);
+
+  await verifyCheckoutOwnership(args.path, ownership, args.signal);
 }
 
 async function finishWorktreeSetup(args: CreateWorktreeArgs): Promise<void> {
@@ -653,9 +760,40 @@ async function finishWorktreeSetup(args: CreateWorktreeArgs): Promise<void> {
     onProgress: args.onProgress,
     signal: args.signal,
   });
-  await fs.writeFile(args.completionPath, `${args.branchName}\n`, {
-    flag: "wx",
-  });
+  throwIfProvisionAborted(args.signal);
+  await publishWorktreeMarker(args.completionPath, args.branchName, true);
+}
+
+async function publishWorktreeMarker(
+  markerPath: string,
+  content: string,
+  replaceEmpty = false,
+): Promise<void> {
+  const tempPath = `${markerPath}.${randomUUID()}`;
+  const file = await fs.open(tempPath, "wx", 0o600);
+
+  try {
+    try {
+      await file.writeFile(`${content}\n`);
+      await file.sync();
+    } finally {
+      await file.close();
+    }
+
+    const previous = await readWorktreeMarker(markerPath);
+
+    if (previous === content) return;
+
+    if (previous !== null && !(replaceEmpty && previous === ""))
+      throw new WorkspaceError(
+        "worktree_identity",
+        `The worktree marker ${markerPath} already contains a different record.`,
+      );
+
+    await fs.rename(tempPath, markerPath);
+  } finally {
+    await fs.rm(tempPath, { force: true });
+  }
 }
 
 async function removeCreateTarget(args: CreateWorktreeArgs): Promise<void> {
@@ -663,11 +801,21 @@ async function removeCreateTarget(args: CreateWorktreeArgs): Promise<void> {
     path: args.targetPath,
     completionPath: args.completionPath,
     stopWorkspaceProcesses: false,
-    ...(args.signal !== undefined ? { signal: args.signal } : {}),
+    ...signalOptions(args.signal),
   });
 }
 
 export async function createWorktree(
+  args: CreateWorktreeArgs,
+): Promise<{ path: string }> {
+  return withCheckoutMutationAdmission(
+    args.targetPath,
+    () => createWorktreeUnderAdmission(args),
+    args.signal,
+  );
+}
+
+async function createWorktreeUnderAdmission(
   args: CreateWorktreeArgs,
 ): Promise<{ path: string }> {
   throwIfProvisionAborted(args.signal);
@@ -679,9 +827,11 @@ export async function createWorktree(
     args.signal,
   );
 
+  const completedBranch = await readCompletedBranch(args.completionPath);
+
   if (
     existingWorkspaceMatches === false &&
-    (await readCompletedBranch(args.completionPath)) !== args.branchName
+    completedBranch !== args.branchName
   ) {
     throw new WorkspaceError(
       "worktree_identity",
@@ -690,18 +840,25 @@ export async function createWorktree(
   }
 
   if (existingWorkspaceMatches) {
-    if ((await readCompletedBranch(args.completionPath)) === args.branchName) {
-      return { path: args.targetPath };
-    }
+    if (completedBranch !== args.branchName) {
+      if (completedBranch !== null)
+        throw new WorkspaceError(
+          "worktree_identity",
+          `The completion marker for ${args.targetPath} belongs to another branch.`,
+        );
 
-    try {
+      const ownership = await readWorktreeOwnership(
+        args.targetPath,
+        args.completionPath,
+      );
+
+      if (ownership)
+        await verifyCheckoutOwnership(args.targetPath, ownership, args.signal);
+
       await finishWorktreeSetup(args);
-
-      return { path: args.targetPath };
-    } catch (error) {
-      await removeCreateTarget(args);
-      throw error;
     }
+
+    return { path: args.targetPath };
   }
 
   await removeCreateTarget(args);
@@ -760,9 +917,7 @@ export async function createWorktree(
 
     const baseBranch: ResolvedWorktreeBaseBranch | null =
       args.baseBranch ??
-      (defaultBranch
-        ? { ref: defaultBranch, fetchFailureFallback: false }
-        : null);
+      (defaultBranch ? { kind: "ref", ref: defaultBranch } : null);
 
     if (!baseBranch) {
       throw new WorkspaceError(
@@ -778,14 +933,15 @@ export async function createWorktree(
 
     throwIfProvisionAborted(args.signal);
 
-    const fetchedCommit = await fetchRemoteBaseBranch({
-      sourcePath: args.sourcePath,
-      baseBranch: safeBaseRef,
-      fetchFailureFallback: baseBranch.fetchFailureFallback,
-      ...(baseBranch.requiresRemoteFetch ? { requiresRemoteFetch: true } : {}),
-      onProgress: args.onProgress,
-      signal: args.signal,
-    });
+    const startPoint =
+      baseBranch.kind === "remote"
+        ? await fetchRemoteBaseBranch({
+            sourcePath: args.sourcePath,
+            baseBranch,
+            onProgress: args.onProgress,
+            signal: args.signal,
+          })
+        : safeBaseRef;
 
     gitArgs = [
       "worktree",
@@ -795,7 +951,7 @@ export async function createWorktree(
       safeBranchName,
       "--",
       args.targetPath,
-      fetchedCommit ?? safeBaseRef,
+      startPoint,
     ];
   }
 
@@ -807,7 +963,7 @@ export async function createWorktree(
     status: "started",
     startedAt: worktreeStartedAt,
   });
-  let worktreeCreated = false;
+  let ownership: CheckoutOwnership | undefined;
 
   try {
     const result = await runGitWithWorktreeMetadataLock(gitArgs, {
@@ -815,6 +971,11 @@ export async function createWorktree(
       ...(args.signal !== undefined ? { signal: args.signal } : {}),
     });
 
+    ownership = await captureCheckoutOwnership(args);
+    await publishWorktreeMarker(
+      ownershipPathForCompletion(args.completionPath),
+      JSON.stringify(ownership),
+    );
     emitGitOutput(args.onProgress, "git-worktree", result);
     emitStep({
       onProgress: args.onProgress,
@@ -824,7 +985,6 @@ export async function createWorktree(
       startedAt: worktreeStartedAt,
       metadata: { durationMs: Date.now() - worktreeStartedAt },
     });
-    worktreeCreated = true;
 
     if (args.shareStorage) {
       try {
@@ -844,7 +1004,7 @@ export async function createWorktree(
 
     return { path: args.targetPath };
   } catch (error) {
-    if (!worktreeCreated) {
+    if (!ownership) {
       emitStep({
         onProgress: args.onProgress,
         key: "git-worktree-failed",
@@ -855,7 +1015,30 @@ export async function createWorktree(
       });
     }
 
-    await removeCreateTarget(args);
+    if (ownership) {
+      const expected = ownership;
+      const signal = AbortSignal.timeout(CREATE_CLEANUP_TIMEOUT_MS);
+
+      try {
+        await removeWorktree({
+          path: args.targetPath,
+          completionPath: args.completionPath,
+          stopWorkspaceProcesses: false,
+          signal,
+          verifyIdentity: (targetPath) =>
+            verifyCheckoutOwnership(targetPath, expected, signal),
+        });
+      } catch (cleanupError) {
+        emitOutput(
+          args.onProgress,
+          "worktree-cleanup",
+          cleanupError instanceof Error
+            ? cleanupError.message
+            : String(cleanupError),
+        );
+      }
+    }
+
     throw error;
   }
 }
@@ -945,6 +1128,13 @@ function describeFiles(files: readonly string[]): string {
     : (files[0] ?? "");
 }
 
+async function removeWorktreeMarkers(completionPath: string): Promise<void> {
+  await Promise.all([
+    fs.rm(completionPath, { force: true }),
+    fs.rm(ownershipPathForCompletion(completionPath), { force: true }),
+  ]);
+}
+
 export async function removeWorktree(args: RemoveWorktreeArgs): Promise<void> {
   throwIfProvisionAborted(args.signal);
   let workspacePath = path.resolve(args.path);
@@ -967,7 +1157,7 @@ export async function removeWorktree(args: RemoveWorktreeArgs): Promise<void> {
     )
       throw error;
 
-    if (args.completionPath) await fs.rm(args.completionPath, { force: true });
+    if (args.completionPath) await removeWorktreeMarkers(args.completionPath);
     await removeDirectoryIfEmpty(parentPath);
 
     return;
@@ -995,133 +1185,139 @@ export async function removeWorktree(args: RemoveWorktreeArgs): Promise<void> {
     const removal = await tryWithCheckoutMutationLock(
       workspacePath,
       () =>
-        withWorktreeMetadataLock(commonDir, async () => {
-          const inspect = async (allowSetupOutputs = true) => {
-            const gitDir = await assertNoWorktreeLocalState(
-              workspacePath,
-              args.signal,
-            );
+        withWorktreeMetadataLock(
+          commonDir,
+          async () => {
+            const inspect = async (allowSetupOutputs = true) => {
+              await args.verifyIdentity?.(workspacePath);
 
-            const options = {
-              cwd: workspacePath,
-              ...signalOptions(args.signal),
+              const gitDir = await assertNoWorktreeLocalState(
+                workspacePath,
+                args.signal,
+              );
+
+              const options = {
+                cwd: workspacePath,
+                ...signalOptions(args.signal),
+              };
+
+              const status = await runGit(
+                [
+                  "status",
+                  "--porcelain=v1",
+                  "--untracked-files=all",
+                  "--ignored=matching",
+                  "-z",
+                ],
+                options,
+              );
+
+              const cleanup =
+                allowSetupOutputs && status.stdout
+                  ? await setupOutputCleanup(
+                      workspacePath,
+                      gitDir,
+                      status.stdout,
+                      args.signal,
+                    )
+                  : null;
+
+              if (status.stdout && cleanup === null)
+                throw new WorkspaceError(
+                  "worktree_unpreserved_files",
+                  `Cannot remove ${workspacePath}: preserve changed, untracked and ignored files first.`,
+                );
+              const head = await runGit(["rev-parse", "HEAD"], options);
+
+              const references = await runGit(
+                [
+                  "for-each-ref",
+                  "--contains",
+                  head.stdout.trim(),
+                  "--format=%(refname)",
+                  "refs/heads/",
+                  "refs/tags/",
+                  "refs/remotes/",
+                ],
+                options,
+              );
+
+              if (!references.stdout.trim())
+                throw new WorkspaceError(
+                  "worktree_source_preservation",
+                  `Cannot remove ${workspacePath}: retain its tip in a named branch or tag first.`,
+                );
+
+              const entries = await listGitWorktrees({
+                sourcePath: workspacePath,
+                ...signalOptions(args.signal),
+              });
+
+              const entry = findWorktreeEntry(entries, workspacePath);
+
+              if (!entry || entry.locked || entry.prunable)
+                throw new WorkspaceError(
+                  "worktree_identity",
+                  `Cannot remove ${workspacePath}: its unlocked Git registration is unconfirmed.`,
+                );
+
+              return cleanup;
             };
 
-            const status = await runGit(
-              [
-                "status",
-                "--porcelain=v1",
-                "--untracked-files=all",
-                "--ignored=matching",
-                "-z",
-              ],
-              options,
-            );
+            await inspect();
 
-            const cleanup =
-              allowSetupOutputs && status.stdout
-                ? await setupOutputCleanup(
-                    workspacePath,
-                    gitDir,
-                    status.stdout,
-                    args.signal,
-                  )
-                : null;
-
-            if (status.stdout && cleanup === null)
-              throw new WorkspaceError(
-                "worktree_unpreserved_files",
-                `Cannot remove ${workspacePath}: preserve changed, untracked and ignored files first.`,
-              );
-            const head = await runGit(["rev-parse", "HEAD"], options);
-
-            const references = await runGit(
-              [
-                "for-each-ref",
-                "--contains",
-                head.stdout.trim(),
-                "--format=%(refname)",
-                "refs/heads/",
-                "refs/tags/",
-                "refs/remotes/",
-              ],
-              options,
-            );
-
-            if (!references.stdout.trim())
-              throw new WorkspaceError(
-                "worktree_source_preservation",
-                `Cannot remove ${workspacePath}: retain its tip in a named branch or tag first.`,
+            if (args.stopWorkspaceProcesses !== false)
+              await experimental_killProcessesWithCwdUnder({
+                directories: [workspacePath],
+              });
+            else {
+              const consumers = await experimental_inspectDirectoryProcesses(
+                workspacePath,
+                args.signal,
               );
 
-            const entries = await listGitWorktrees({
-              sourcePath: workspacePath,
-              ...signalOptions(args.signal),
-            });
+              if (consumers.kind !== "idle")
+                throw new WorkspaceError(
+                  "worktree_consumer",
+                  `Cannot remove ${workspacePath}: ${consumers.message}`,
+                );
+            }
 
-            const entry = findWorktreeEntry(entries, workspacePath);
+            throwIfProvisionAborted(args.signal);
+            const cleanup = await inspect();
 
-            if (!entry || entry.locked || entry.prunable)
-              throw new WorkspaceError(
-                "worktree_identity",
-                `Cannot remove ${workspacePath}: its unlocked Git registration is unconfirmed.`,
+            if (cleanup) {
+              await cleanup();
+              await inspect(false);
+            }
+
+            try {
+              return await runGit(
+                ["--git-dir", commonDir, "worktree", "remove", workspacePath],
+                {
+                  cwd: path.dirname(workspacePath),
+                  ...(args.signal !== undefined ? { signal: args.signal } : {}),
+                },
               );
-
-            return cleanup;
-          };
-
-          await inspect();
-
-          if (args.stopWorkspaceProcesses !== false)
-            await experimental_killProcessesWithCwdUnder({
-              directories: [workspacePath],
-            });
-          else {
-            const consumers = await experimental_inspectDirectoryProcesses(
-              workspacePath,
-              args.signal,
-            );
-
-            if (consumers.kind !== "idle")
-              throw new WorkspaceError(
-                "worktree_consumer",
-                `Cannot remove ${workspacePath}: ${consumers.message}`,
-              );
-          }
-
-          throwIfProvisionAborted(args.signal);
-          const cleanup = await inspect();
-
-          if (cleanup) {
-            await cleanup();
-            await inspect(false);
-          }
-
-          try {
-            return await runGit(
-              ["--git-dir", commonDir, "worktree", "remove", workspacePath],
-              {
-                cwd: path.dirname(workspacePath),
-                ...(args.signal !== undefined ? { signal: args.signal } : {}),
-              },
-            );
-          } catch (error) {
-            if (
-              !(error instanceof WorkspaceError) ||
-              error.code !== "git_command_failed" ||
-              !/permission denied|operation not permitted|eacces|eperm/i.test(
-                error.message,
+            } catch (error) {
+              if (
+                !(error instanceof WorkspaceError) ||
+                error.code !== "git_command_failed" ||
+                !/permission denied|operation not permitted|eacces|eperm/i.test(
+                  error.message,
+                )
               )
-            )
-              throw error;
-            await removeTree(workspacePath);
+                throw error;
+              await removeTree(workspacePath);
 
-            return runGit(["--git-dir", commonDir, "worktree", "prune"], {
-              cwd: commonDir,
-              ...(args.signal !== undefined ? { signal: args.signal } : {}),
-            });
-          }
-        }),
+              return runGit(["--git-dir", commonDir, "worktree", "prune"], {
+                cwd: commonDir,
+                ...(args.signal !== undefined ? { signal: args.signal } : {}),
+              });
+            }
+          },
+          args.signal,
+        ),
       args.signal,
       signalOptions(args.signal),
     );
@@ -1159,7 +1355,7 @@ export async function removeWorktree(args: RemoveWorktreeArgs): Promise<void> {
       `Git still registers ${workspacePath}; inspect its metadata.`,
     );
 
-  if (args.completionPath) await fs.rm(args.completionPath, { force: true });
+  if (args.completionPath) await removeWorktreeMarkers(args.completionPath);
   await removeDirectoryIfEmpty(parentPath);
 }
 

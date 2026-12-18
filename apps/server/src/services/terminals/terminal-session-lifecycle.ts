@@ -54,6 +54,7 @@ import {
 } from "../lib/lifecycle-api-errors.js";
 import { requireWorkspaceCommandTarget } from "../environments/workspace-command-target.js";
 import {
+  isMaintenanceFrozen,
   isServerMoveSnapshotFenced,
   serverMovingError,
 } from "../server-move/freeze-state.js";
@@ -62,6 +63,11 @@ import {
   PendingRpcRegistry,
 } from "./pending-rpc-registry.js";
 import { TerminalOutputFlowControl } from "./terminal-output-flow-control.js";
+import {
+  recordMaintenanceTerminalExit,
+  replayMaintenanceTerminalExits,
+  type MaintenanceTerminalExit,
+} from "./maintenance-exit-receipts.js";
 import { afterCommit } from "../lib/after-commit.js";
 
 const DEFAULT_TERMINAL_OPEN_TIMEOUT_MS = 10_000;
@@ -369,6 +375,13 @@ interface HandleDaemonTerminalMessageArgs {
   sessionId: string;
 }
 
+type DaemonTerminalExitArgs = Omit<
+  HandleDaemonTerminalMessageArgs,
+  "message"
+> & {
+  message: Extract<HostDaemonDaemonWsMessage, { type: "terminal.exited" }>;
+};
+
 interface RefuseDaemonTerminalOpenArgs {
   message: TerminalOpenedMessage;
   sessionId: string;
@@ -448,43 +461,29 @@ function applyTerminalOutputBounds(args: {
 }): BoundedTerminalOutput {
   const { chunks, query, replayNextSeq, requestedSinceSeq } = args;
 
-  const limitedByChunks =
-    query.limitChunks === undefined ? chunks : chunks.slice(-query.limitChunks);
+  let start = Math.max(0, chunks.length - (query.limitChunks ?? chunks.length));
 
-  let truncated =
-    limitedByChunks.length < chunks.length ||
-    (chunks[0]?.seq ?? replayNextSeq) > requestedSinceSeq;
+  if (query.tailBytes !== undefined) {
+    let bytes = 0;
 
-  if (query.tailBytes === undefined) {
-    return { chunks: [...limitedByChunks], truncated };
-  }
+    for (let index = chunks.length - 1; index >= start; index--) {
+      bytes += Buffer.byteLength(chunks[index].dataBase64, "base64");
 
-  const bounded: TerminalOutputChunk[] = [];
-  let byteLength = 0;
-
-  for (let index = limitedByChunks.length - 1; index >= 0; index -= 1) {
-    const chunk = limitedByChunks[index];
-    const chunkByteLength = Buffer.byteLength(chunk.dataBase64, "base64");
-
-    if (bounded.length > 0 && byteLength + chunkByteLength > query.tailBytes) {
-      truncated = true;
-      break;
-    }
-
-    bounded.unshift(chunk);
-    byteLength += chunkByteLength;
-
-    if (byteLength >= query.tailBytes) {
-      truncated = truncated || index > 0;
-      break;
+      if (bytes >= query.tailBytes) {
+        start =
+          bytes > query.tailBytes && index < chunks.length - 1
+            ? index + 1
+            : index;
+        break;
+      }
     }
   }
 
-  if (bounded.length < limitedByChunks.length) {
-    truncated = true;
-  }
-
-  return { chunks: bounded, truncated };
+  return {
+    chunks: chunks.slice(start),
+    truncated:
+      start > 0 || (chunks[0]?.seq ?? replayNextSeq) > requestedSinceSeq,
+  };
 }
 
 function retainedTerminalOutputError(error: unknown): ApiError | null {
@@ -620,6 +619,7 @@ export class TerminalSessionLifecycle {
   >();
   private readonly outputFlow: TerminalOutputFlowControl;
   private commandExitListener?: (terminal: TerminalSessionRow) => void;
+  private hasPendingMaintenanceExits = true;
 
   setCommandExitListener(
     listener: (terminal: TerminalSessionRow) => void,
@@ -1535,6 +1535,9 @@ export class TerminalSessionLifecycle {
         requestId,
         terminalId: args.session.id,
         sinceSeq: args.query.sinceSeq ?? 0,
+        ...(args.query.limitChunks === undefined
+          ? {}
+          : { limitChunks: args.query.limitChunks }),
         tailBytes:
           args.query.tailBytes ?? HOST_DAEMON_TERMINAL_SCROLLBACK_MAX_BYTES,
       },
@@ -1612,6 +1615,8 @@ export class TerminalSessionLifecycle {
   reconcileDisconnectedHostTerminals(
     args: ReconcileDisconnectedHostTerminalsArgs,
   ): void {
+    this.replayPendingMaintenanceExits();
+
     const openedInstanceId =
       getSessionById(this.options.db, { sessionId: args.daemonSessionId })
         ?.instanceId ?? null;
@@ -1858,7 +1863,9 @@ export class TerminalSessionLifecycle {
     );
   }
 
-  handleDaemonTerminalMessage(args: HandleDaemonTerminalMessageArgs): void {
+  handleDaemonTerminalMessage(
+    args: HandleDaemonTerminalMessageArgs,
+  ): "exit-ack" | undefined {
     switch (args.message.type) {
       case "heartbeat":
         return;
@@ -1907,34 +1914,40 @@ export class TerminalSessionLifecycle {
         );
 
         return;
-      case "terminal.exited":
-        const exited = updateTerminalSession(this.options.db, {
-          scope: {
-            daemonSessionId: args.sessionId,
-            hostId: args.hostId,
-            kind: "daemon",
-            terminalId: args.message.terminalId,
-          },
-          update: {
-            closeReason: args.message.closeReason,
-            exitCode: args.message.exitCode,
-            kind: "exit",
-          },
-        });
+      case "terminal.exited": {
+        this.replayPendingMaintenanceExits();
 
-        if (exited) {
-          this.pendingCloses.settle(
-            terminalRpcKey(args.sessionId, exited.id, exited.id),
-            exited,
-          );
-          this.notifyExitedTerminalSession({
-            session: exited,
-            code: "terminal_exited",
-            message: "Terminal session exited",
-          });
-        }
+        const terminal = getTerminalById(
+          this.options.db,
+          args.message.terminalId,
+        );
+
+        if (terminal === null) return "exit-ack";
+
+        if (terminal.hostId !== args.hostId) return;
+
+        if (terminal.status === "exited") return "exit-ack";
+
+        if (
+          !this.ownsReportedTerminal(
+            { ...args, message: args.message },
+            terminal,
+          )
+        )
+          return;
+
+        if (
+          this.persistDaemonTerminalExit(
+            terminal,
+            this.toTerminalExitReceipt(terminal, args.message),
+            args.sessionId,
+          )
+        )
+          return "exit-ack";
 
         return;
+      }
+
       case "terminal.output": {
         this.outputFlow.recordOutput(
           args.message.terminalId,
@@ -2025,6 +2038,127 @@ export class TerminalSessionLifecycle {
         return;
       }
     }
+  }
+
+  deferMaintenanceTerminalExit(args: DaemonTerminalExitArgs): void {
+    const terminal = getTerminalById(this.options.db, args.message.terminalId);
+
+    if (terminal === null || !this.ownsReportedTerminal(args, terminal)) return;
+
+    recordMaintenanceTerminalExit(
+      this.options.config.dataDir,
+      this.toTerminalExitReceipt(terminal, args.message),
+    );
+    this.hasPendingMaintenanceExits = true;
+  }
+
+  replayPendingMaintenanceExits(): void {
+    const { db, config } = this.options;
+
+    if (
+      !this.hasPendingMaintenanceExits ||
+      isMaintenanceFrozen(db) ||
+      isServerMoveSnapshotFenced(db) ||
+      db.$client.inTransaction
+    )
+      return;
+
+    replayMaintenanceTerminalExits(config.dataDir, (receipt) => {
+      const terminal = getTerminalById(this.options.db, receipt.terminalId);
+
+      if (terminal?.hostId !== receipt.hostId || terminal.status === "exited")
+        return;
+
+      this.persistDaemonTerminalExit(
+        terminal,
+        receipt,
+        terminal.daemonSessionId,
+      );
+    });
+    this.hasPendingMaintenanceExits = false;
+  }
+
+  private ownsReportedTerminal(
+    args: DaemonTerminalExitArgs,
+    terminal: TerminalSessionRow,
+  ): boolean {
+    if (terminal.hostId !== args.hostId || terminal.daemonSessionId === null)
+      return false;
+
+    if (terminal.daemonSessionId === args.sessionId) return true;
+
+    if (args.message.exitedAt === undefined) return false;
+
+    const owner = getSessionById(this.options.db, {
+      sessionId: terminal.daemonSessionId,
+    });
+
+    const reporter = getSessionById(this.options.db, {
+      sessionId: args.sessionId,
+    });
+
+    return (
+      owner?.hostId === args.hostId &&
+      owner.status === "closed" &&
+      reporter?.hostId === args.hostId &&
+      reporter.status === "active" &&
+      reporter.instanceId === owner.instanceId
+    );
+  }
+
+  private toTerminalExitReceipt(
+    terminal: TerminalSessionRow,
+    message: DaemonTerminalExitArgs["message"],
+  ): MaintenanceTerminalExit {
+    const now = Date.now();
+
+    return {
+      terminalId: terminal.id,
+      hostId: terminal.hostId,
+      closeReason: message.closeReason,
+      exitCode: message.exitCode,
+      exitedAt: Math.max(
+        terminal.createdAt,
+        Math.min(message.exitedAt ?? now, now),
+      ),
+    };
+  }
+
+  private persistDaemonTerminalExit(
+    terminal: TerminalSessionRow,
+    receipt: MaintenanceTerminalExit,
+    reporterSessionId: string | null,
+  ): boolean {
+    const exited = updateTerminalSession(this.options.db, {
+      scope: {
+        kind: "terminal",
+        terminalId: terminal.id,
+        statuses: NON_TERMINAL_SESSION_STATUSES,
+      },
+      update: {
+        closeReason: receipt.closeReason,
+        exitCode: receipt.exitCode,
+        exitedAt: receipt.exitedAt,
+        kind: "exit",
+      },
+    });
+
+    if (exited === null) return false;
+
+    if (reporterSessionId !== null) {
+      this.pendingCloses.settle(
+        terminalRpcKey(reporterSessionId, exited.id, exited.id),
+        exited,
+      );
+    }
+
+    this.notifyExitedTerminalSession({
+      session: exited,
+      code: "terminal_exited",
+      message: "Terminal session exited",
+    });
+
+    return true;
   }
 
   handleDaemonSessionClosed(args: HandleDaemonSessionClosedArgs): void {

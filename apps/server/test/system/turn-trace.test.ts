@@ -1,10 +1,11 @@
 import { setExperiments } from "@omnyo/db";
-import { turnScope, type Thread } from "@omnyo/domain";
+import { threadSchema, turnScope, type Thread } from "@omnyo/domain";
 import {
   groupHostDaemonEvents,
   type HostDaemonEventEnvelope,
 } from "@omnyo/host-daemon-contract";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { observeTurnTraceEventBatch } from "../../src/services/system/turn-trace.js";
 import { acceptThreadSendRequest } from "../../src/services/threads/thread-send-request.js";
 import {
   internalAuthHeaders,
@@ -121,10 +122,20 @@ describe("turn trace", () => {
           ({ command }) => command.type === "turn.submit",
         );
 
+        if (submit.command.type !== "turn.submit")
+          throw new Error("Missing turn.submit");
+
         const daemonTrace = {
           spans: [
+            { name: "lanes.entered" as const, atMs: 0.2 },
             { name: "skills.staged" as const, atMs: 1.5 },
+            { name: "bridge.encode" as const, atMs: 1.5 },
+            { name: "bridge.sent" as const, atMs: 1.8 },
+            { name: "bridge.encode" as const, atMs: 2 },
+            { name: "bridge.sent" as const, atMs: 2.3 },
+            { name: "bridge.reply" as const, atMs: 3.8 },
             { name: "bridge.turnStarted" as const, atMs: 4 },
+            { name: "handler.finished" as const, atMs: 4.5 },
           ],
         };
 
@@ -138,6 +149,44 @@ describe("turn trace", () => {
               type: "turn/started",
               threadId: thread.id,
               providerThreadId: PROVIDER_THREAD_ID,
+              scope: turnScope("turn-traced"),
+            },
+          },
+        ]);
+
+        const stale = {
+          threadId: thread.id,
+          providerThreadId: PROVIDER_THREAD_ID,
+          scope: turnScope("previous-turn"),
+        };
+
+        const at = performance.now();
+        observeTurnTraceEventBatch({
+          receivedAt: at,
+          committedAt: at,
+          notifiedAt: at,
+          events: [
+            { threadId: thread.id, event: { type: "turn/started", ...stale } },
+            {
+              threadId: thread.id,
+              event: {
+                type: "item/agentMessage/delta",
+                ...stale,
+                itemId: "stale",
+                delta: "stale",
+              },
+            },
+          ],
+        });
+        expect(turnTraceLogs()).toEqual([]);
+        await postEvents(harness, sessionId, [
+          {
+            threadId: thread.id,
+            event: {
+              type: "turn/input/accepted",
+              threadId: thread.id,
+              providerThreadId: PROVIDER_THREAD_ID,
+              clientRequestId: submit.command.requestId,
               scope: turnScope("turn-traced"),
             },
           },
@@ -166,9 +215,23 @@ describe("turn trace", () => {
             hostId: "host-turn-trace",
             commandType: "turn.submit",
             outcome: "output",
+            requestId: submit.command.requestId,
+            turnId: "turn-traced",
             daemon: daemonTrace,
             turnPhasesMs: {
               beforeDispatch: spanOffset,
+              admission: spanOffset,
+              serialization: spanOffset,
+              socketEnqueue: spanOffset,
+              rpcRoundTrip: spanOffset,
+              replyDelivery: spanOffset,
+              daemonQueue: 0.2,
+              afterTurnStarted: 0.5,
+              daemonPreparation: 1.3,
+              bridgeBeforeRetry: 0.5,
+              bridgeSubmit: 0.3,
+              bridgeReply: 1.5,
+              acceptedToOutput: spanOffset,
               runtimeConfig: spanOffset,
               dispatchToOutput: spanOffset,
               commitOutput: spanOffset,
@@ -193,6 +256,104 @@ describe("turn trace", () => {
       },
     );
   });
+
+  it.each(["completed", "failed"] as const)(
+    "joins an early %s cold start without output with its command reply",
+    async (status) => {
+      await withTestHarness(
+        { performanceDiagnosticsAvailable: true },
+        async (harness) => {
+          setExperiments(harness.db, { performanceDiagnostics: true });
+          const turnTraceLogs = spyOnTurnTraceLogs(harness);
+          const { thread: source } = seedIdleThread(harness);
+
+          const response = await harness.app.request("/api/v1/threads", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+              origin: "app",
+              projectId: source.projectId,
+              providerId: "codex",
+              model: "gpt-5",
+              environment: {
+                type: "reuse",
+                environmentId: source.environmentId,
+              },
+              input: textInput("traced cold start"),
+            }),
+          });
+
+          expect(response.status).toBe(201);
+          const thread = threadSchema.parse(await response.json());
+
+          const start = await waitForQueuedCommand(
+            harness,
+            ({ command }) =>
+              command.type === "thread.start" && command.threadId === thread.id,
+          );
+
+          if (start.command.type !== "thread.start")
+            throw new Error("Missing thread.start");
+          const turnId = "cold-start-traced";
+          const scope = turnScope(turnId);
+          const at = performance.now();
+
+          const eventBase = {
+            threadId: thread.id,
+            providerThreadId: PROVIDER_THREAD_ID,
+            scope,
+          };
+
+          observeTurnTraceEventBatch({
+            receivedAt: at,
+            committedAt: at,
+            notifiedAt: at,
+            events: [
+              {
+                threadId: thread.id,
+                event: {
+                  type: "turn/input/accepted",
+                  ...eventBase,
+                  clientRequestId: start.command.requestId,
+                },
+              },
+              {
+                threadId: thread.id,
+                event: { type: "turn/completed", ...eventBase, status },
+              },
+            ],
+          });
+          expect(turnTraceLogs()).toEqual([]);
+
+          const daemonTrace = {
+            spans: [{ name: "bridge.turnStarted" as const, atMs: 1 }],
+          };
+
+          await reportQueuedCommandSuccess(harness, start, {
+            providerThreadId: PROVIDER_THREAD_ID,
+            trace: daemonTrace,
+          });
+
+          await vi.waitFor(() => expect(turnTraceLogs()).toHaveLength(1));
+          expect(turnTraceLogs()[0]).toMatchObject({
+            turnTrace: {
+              threadId: thread.id,
+              requestId: start.command.requestId,
+              commandType: "thread.start",
+              turnId,
+              outcome: `${status}-without-output`,
+              daemon: daemonTrace,
+              spans: {
+                "dispatch.began": 0,
+                "dispatch.finished": expect.any(Number),
+                "command.settled": expect.any(Number),
+              },
+            },
+          });
+        },
+      );
+    },
+  );
 
   it("records nothing while the performance diagnostics experiment is off", async () => {
     await withTestHarness(

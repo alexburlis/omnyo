@@ -28,6 +28,7 @@ import {
   nextCheckInterval,
   type InboxWaitCreator,
   type InboxWaitKind,
+  type InboxWaitRegisterRequest,
   type InboxWaitView,
 } from "@omnyo/domain";
 import { ApiError } from "../../errors.js";
@@ -39,6 +40,7 @@ import { requestQueuedMessageDispatch } from "../threads/queued-message-dispatch
 import {
   claimWaitStatus,
   consumeResults,
+  deleteWakeRows,
   findWaitsByDispatchQueuedMessage,
   findWaitsByKey,
   findWaitsByMarker,
@@ -84,6 +86,7 @@ import { lastOwnerTouchAt } from "./touch.js";
 import {
   isServerMoveFrozen,
   isServerMoveSnapshotFenced,
+  isTerminalExitReplayPending,
 } from "../server-move/freeze-state.js";
 import {
   retireObsoleteQuestionsByEventKey,
@@ -99,7 +102,7 @@ export interface RegisterWaitArgs {
   check: { what: string; at: number } | null;
   report: string | null;
   readiness: "all" | "any";
-  by: number | null;
+  by: InboxWaitRegisterRequest["by"];
   resume: string | null;
   after: string | null;
   assertTerminalHostAllowed?: (hostId: string) => void;
@@ -680,6 +683,16 @@ export function registerWait(
     event.startsWith(INBOX_TERMINAL_EXIT_EVENT_PREFIX),
   );
 
+  const by = typeof args.by === "number" ? args.by : null;
+
+  const byDurationMs =
+    typeof args.by === "object" ? (args.by?.durationMs ?? null) : null;
+
+  if (byDurationMs !== null && terminalEvent === undefined)
+    invalid(
+      "Relative registration deadlines are only supported for command terminal exit waits.",
+    );
+
   if (
     terminalEvent !== undefined ||
     args.key.startsWith(INBOX_TERMINAL_EXIT_EVENT_PREFIX)
@@ -726,23 +739,36 @@ export function registerWait(
       ) {
         const conditions = listConditions(tx, [latest.id]);
 
-        if (sameContent(latest, conditions, args)) {
-          if (terminalEvent !== undefined && latest.status === "live") {
-            reconcileCommandTerminalExit(tx, latest, now);
+        if (
+          !sameContent(latest, conditions, args) ||
+          (terminalEvent !== undefined &&
+            (latest.resumeText !== args.resume ||
+              latest.requestedDeadline !== by ||
+              latest.requestedDeadlineDurationMs !== byDurationMs ||
+              latest.afterWaitId !== args.after))
+        )
+          conflict(
+            `Wait key ${args.key} is already registered with different content.`,
+          );
 
-            return {
-              wait: latest,
-              existing: true,
-              readyNow: readinessMet(tx, latest),
-            };
-          }
-
+        if (terminalEvent === undefined)
           return { wait: latest, existing: true, readyNow: false };
-        }
 
-        conflict(
-          `Wait key ${args.key} is already registered with different content.`,
-        );
+        if (latest.status === "closed" && latest.dispatchRequestId === null)
+          conflict("The terminal exit wait ended before it delivered a wake.");
+
+        reconcileCommandTerminalExit(tx, latest, now);
+        const readyNow = latest.status === "live" && readinessMet(tx, latest);
+
+        if (
+          latest.status === "live" &&
+          !readyNow &&
+          latest.deadline !== null &&
+          latest.deadline <= now
+        )
+          conflict("The terminal exit wait reached its deadline.");
+
+        return { wait: latest, existing: true, readyNow };
       }
 
       for (const sourceId of args.chats) {
@@ -785,7 +811,13 @@ export function registerWait(
       const touch = lastOwnerTouchAt(tx, args.threadId) ?? thread.createdAt;
 
       const requested =
-        after?.deadline ?? args.by ?? now + INBOX_DEFAULT_WAIT_MS;
+        after?.deadline ?? by ?? now + (byDurationMs ?? INBOX_DEFAULT_WAIT_MS);
+
+      if (
+        byDurationMs !== null &&
+        !Number.isFinite(new Date(requested).getTime())
+      )
+        invalid("--by is outside the supported deadline range.");
 
       const capped =
         creator === "owner"
@@ -815,6 +847,8 @@ export function registerWait(
         resumeText: args.resume,
         marker: latest?.marker ?? `[omnyo wait ${randomUUID()}]`,
         deadline: kind === "report" ? null : capped,
+        requestedDeadline: terminalEvent === undefined ? null : by,
+        requestedDeadlineDurationMs: byDurationMs,
         chainStartAt,
         nextCheckAt: args.check?.at ?? null,
         checkIntervalMs: args.check === null ? null : args.check.at - now,
@@ -1082,7 +1116,7 @@ export function agentEndWait(
   args: { threadId: string; waitId: string; how: "done" | "cancel" },
   actor: InboxActor,
   now: number,
-): { wait: WaitRow; proposed: boolean } {
+): { wait: WaitRow; proposed: boolean; removedWake: boolean } {
   return db.transaction(
     (tx) => {
       const wait = getWait(tx, args.waitId);
@@ -1129,7 +1163,7 @@ export function agentEndWait(
             ]),
           });
 
-        return { wait, proposed: false };
+        return { wait, proposed: false, removedWake: false };
       }
 
       if (agent && ownerOwns(wait)) {
@@ -1137,7 +1171,7 @@ export function agentEndWait(
           updateWait(tx, wait.id, { proposalKind: "stop-waiting" }, now) ??
           wait;
 
-        return { wait: updated, proposed: true };
+        return { wait: updated, proposed: true, removedWake: false };
       }
 
       const closed =
@@ -1152,7 +1186,9 @@ export function agentEndWait(
           now,
         ) ?? wait;
 
-      return { wait: closed, proposed: false };
+      const removedWake = deleteWakeRows(tx, [wait]);
+
+      return { wait: closed, proposed: false, removedWake };
     },
     { behavior: "immediate" },
   );
@@ -1266,6 +1302,7 @@ export async function dispatchWake(
         serviceTier: execution.serviceTier,
         waitingOn: { kind: "thread-busy" },
         sendAt: null,
+        ...(commandExitWait ? { deliveryMode: "queue" as const } : {}),
         payload: { kind: "inline" },
         systemNotice: {
           kind: "external-message",
@@ -1394,8 +1431,19 @@ export function applyDueDeadlines(
       const ready: string[] = [];
       const checks: { waitId: string; phase: "check" | "evaluate" }[] = [];
 
+      const terminalExitsFenced =
+        isServerMoveFrozen(db) || isServerMoveSnapshotFenced(db);
+
+      const terminalExitReplayPending = isTerminalExitReplayPending(db, now);
+
       for (const wait of listAllOpenWaits(tx)) {
         if (wait.status !== "live") continue;
+
+        const terminalExit =
+          wait.kind === "event" &&
+          wait.key.startsWith(INBOX_TERMINAL_EXIT_EVENT_PREFIX);
+
+        if (terminalExit && terminalExitsFenced) continue;
 
         if (wait.kind === "date") {
           if (wait.deadline !== null && wait.deadline <= now) {
@@ -1443,6 +1491,8 @@ export function applyDueDeadlines(
         }
 
         if (wait.deadline !== null && wait.deadline <= now) {
+          if (terminalExit && terminalExitReplayPending) continue;
+
           const conditions = listConditions(tx, [wait.id]);
 
           const delivered = conditions.filter(
@@ -1540,6 +1590,7 @@ export async function runInboxDueSweep(
   deps: LoggedPendingInteractionWorkSessionDeps,
   now: number,
 ): Promise<string[]> {
+  deps.terminalSessions.replayPendingMaintenanceExits();
   const due = applyDueDeadlines(deps.db, now);
   const changed = new Set(due.changedThreadIds);
 

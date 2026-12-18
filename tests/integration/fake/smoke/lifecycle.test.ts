@@ -176,7 +176,9 @@ describe.sequential("fake provider smoke lifecycle integration", () => {
                 args: ["branch", "--show-current"],
               }),
             ).toContain(`update-fixture-${thread.id}`);
-            expect(environment.mergeBaseBranch).toBe("origin/main");
+            expect(environment.mergeBaseBranch).toBe(
+              "refs/remotes/origin/main",
+            );
             expect(
               await runGit({
                 cwd: environment.path,

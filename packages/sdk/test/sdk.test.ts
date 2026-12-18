@@ -186,6 +186,20 @@ describe("server export names", () => {
 });
 
 describe("@omnyo/sdk", () => {
+  it("rejects invalid file selection before contacting any coordinator version", async () => {
+    const { queue, sdk } = createTestSdk([]);
+    await expect(
+      sdk.files.readContext({
+        path: "example",
+        lineRange: { start: 5, end: 2 },
+      }),
+    ).rejects.toThrow();
+    await expect(
+      sdk.files.readContext({ path: "example", ifChanged: "invalid" }),
+    ).rejects.toThrow();
+    expect(queue.requests).toEqual([]);
+  });
+
   it("lists exact failure identities and acknowledges only the selected stored turn", async () => {
     const failure = {
       id: "failure_1",

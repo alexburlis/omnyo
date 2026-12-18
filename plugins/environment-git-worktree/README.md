@@ -15,7 +15,13 @@ omnyo thread spawn --project <project-id> --machine <machine> \
 
 Omnyo creates a branch named from the title and chat ID. The first turn starts
 in that worktree after setup succeeds. An explicit remote fetch or setup
-failure stops the launch.
+failure stops the launch. If a local branch also has the name `origin/main`,
+use `refs/heads/origin/main` to select the local branch.
+
+Cancelled setup can leave a checkout while another Git operation holds the
+metadata lock. Omnyo records the new checkout's identity separately from setup
+completion so cleanup can retry. A changed checkout or an active process
+prevents automatic removal.
 
 New branches start at the selected base without an upstream. Publish with `git push -u origin HEAD` to track the task's remote branch. Existing branches keep their upstream configuration.
 

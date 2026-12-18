@@ -3,68 +3,111 @@ import {
   readBranchRelation,
   readDefaultBranchRefs,
   resolveDefaultBaseBranch,
+  runGit,
 } from "omnyo-environment-provider-host/git";
 import type { WorktreeBaseBranch } from "../contract.js";
 
-export interface ResolvedWorktreeBaseBranch {
-  ref: string;
-  fetchFailureFallback: boolean;
-  requiresRemoteFetch?: true;
+interface RemoteBranch {
+  name: string;
+  branch: string;
 }
 
-function resolvedBaseBranch(
-  ref: string | null,
-  automaticRemoteRef: string | null,
-): ResolvedWorktreeBaseBranch | null {
-  if (ref === null) return null;
+export type ResolvedWorktreeBaseBranch =
+  | { kind: "ref"; ref: string }
+  | {
+      kind: "remote";
+      ref: string;
+      name: string;
+      remote: RemoteBranch | null;
+      fetchFailureFallback: boolean;
+    };
 
-  return { ref, fetchFailureFallback: ref === automaticRemoteRef };
+async function configuredRemote(
+  sourcePath: string,
+  branch: string,
+  signal: AbortSignal | undefined,
+): Promise<RemoteBranch | null> {
+  const remotes = await runGit(["remote"], {
+    cwd: sourcePath,
+    ...(signal !== undefined ? { signal } : {}),
+  });
+
+  const name = remotes.stdout
+    .split("\n")
+    .filter(
+      (remote) =>
+        branch.startsWith(`${remote}/`) && branch.length > remote.length + 1,
+    )
+    .sort((left, right) => right.length - left.length)[0];
+
+  return name ? { name, branch: branch.slice(name.length + 1) } : null;
+}
+
+function remoteBaseBranch(
+  name: string,
+  remote: RemoteBranch | null,
+  fetchFailureFallback: boolean,
+): ResolvedWorktreeBaseBranch {
+  return {
+    kind: "remote",
+    name,
+    ref: `refs/remotes/${name}`,
+    remote,
+    fetchFailureFallback,
+  };
 }
 
 async function resolveNamedBaseBranch(
   sourcePath: string,
   name: string,
-): Promise<ResolvedWorktreeBaseBranch | null> {
-  if (name.startsWith("refs/")) return resolvedBaseBranch(name, null);
+  signal: AbortSignal | undefined,
+): Promise<ResolvedWorktreeBaseBranch> {
+  if (name.startsWith("refs/")) return { kind: "ref", ref: name };
 
-  if (await hasRef(sourcePath, `refs/remotes/${name}`))
-    return {
-      ref: name,
-      fetchFailureFallback: false,
-      requiresRemoteFetch: true,
-    };
+  if (name.includes("/")) {
+    const [remote, hasTrackingRef] = await Promise.all([
+      configuredRemote(sourcePath, name, signal),
+      hasRef(sourcePath, `refs/remotes/${name}`),
+    ]);
+
+    if (remote || hasTrackingRef || name.startsWith("origin/"))
+      return remoteBaseBranch(name, remote, false);
+  }
+
+  const remoteBranch = `origin/${name}`;
 
   const [hasLocalBranch, hasRemoteBranch] = await Promise.all([
     hasRef(sourcePath, `refs/heads/${name}`),
-    hasRef(sourcePath, `refs/remotes/origin/${name}`),
+    hasRef(sourcePath, `refs/remotes/${remoteBranch}`),
   ]);
 
-  if (!hasRemoteBranch) return resolvedBaseBranch(name, null);
+  if (!hasRemoteBranch) return { kind: "ref", ref: name };
 
-  const localBranch = hasLocalBranch ? name : null;
-  const remoteBranch = `origin/${name}`;
+  const localBranch = hasLocalBranch ? name : undefined;
 
-  return resolvedBaseBranch(
-    resolveDefaultBaseBranch({
-      defaultBranch: localBranch,
-      originDefaultBranch: remoteBranch,
-      defaultBranchRelation:
-        (await readBranchRelation(
-          sourcePath,
-          localBranch ?? undefined,
-          remoteBranch,
-        )) ?? null,
-    }),
-    remoteBranch,
-  );
+  const resolved = resolveDefaultBaseBranch({
+    defaultBranch: localBranch ?? null,
+    originDefaultBranch: remoteBranch,
+    defaultBranchRelation:
+      (await readBranchRelation(sourcePath, localBranch, remoteBranch)) ?? null,
+  });
+
+  return resolved === remoteBranch
+    ? remoteBaseBranch(
+        remoteBranch,
+        await configuredRemote(sourcePath, remoteBranch, signal),
+        true,
+      )
+    : { kind: "ref", ref: name };
 }
 
 export async function resolveWorktreeBaseBranch(
   sourcePath: string,
   requested: WorktreeBaseBranch,
+  signal?: AbortSignal,
 ): Promise<ResolvedWorktreeBaseBranch | null> {
   if (requested.kind === "named") {
-    return resolveNamedBaseBranch(sourcePath, requested.name);
+    return resolveNamedBaseBranch(sourcePath, requested.name, signal);
   }
 
   const refs = await readDefaultBranchRefs(sourcePath);
@@ -77,6 +120,10 @@ export async function resolveWorktreeBaseBranch(
   });
 
   return resolved && resolved !== (refs.defaultBranch ?? null)
-    ? resolvedBaseBranch(resolved, originDefaultBranch)
+    ? remoteBaseBranch(
+        resolved,
+        await configuredRemote(sourcePath, resolved, signal),
+        true,
+      )
     : null;
 }

@@ -224,6 +224,7 @@ export async function readHostFile(
   options?: HostFileReadOptions,
 ): Promise<HostDaemonOnlineRpcResult<"host.read_file">> {
   assertAbsoluteHostDiskPathCommand(command);
+  const { ifNoneMatch, lineRange } = command;
 
   if (command.ref !== undefined) {
     if (command.rootPath === undefined) {
@@ -236,9 +237,8 @@ export async function readHostFile(
     assertSafeGitRef(command.ref);
 
     return readFileFromGitRef({
-      ...(command.ifNoneMatch !== undefined
-        ? { ifNoneMatch: command.ifNoneMatch }
-        : {}),
+      ifNoneMatch,
+      lineRange,
       rootPath: command.rootPath,
       resolvedPath: command.path,
       resultPath: command.path,
@@ -253,9 +253,8 @@ export async function readHostFile(
   }
 
   return readFileForTransport({
-    ...(command.ifNoneMatch !== undefined
-      ? { ifNoneMatch: command.ifNoneMatch }
-      : {}),
+    ifNoneMatch,
+    lineRange,
     resolvedPath: command.path,
     resultPath: command.path,
     ...(command.rootPath !== undefined ? { rootPath: command.rootPath } : {}),

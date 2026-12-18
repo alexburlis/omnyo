@@ -2,20 +2,31 @@ import {
   archiveThread,
   createTerminalSession,
   getTerminalSession,
+  queuedThreadMessages,
   threadWaitConditions,
   updateTerminalSession,
   type TerminalSessionRow,
 } from "@omnyo/db";
-import { inboxWaitRegisterResponseSchema, type Thread } from "@omnyo/domain";
+import {
+  inboxWaitRegisterResponseSchema,
+  type InboxWaitRegisterRequest,
+  type Thread,
+} from "@omnyo/domain";
 import { eq } from "drizzle-orm";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { getWait } from "../../src/services/inbox/store.js";
 import {
   listPendingEventKeys,
   reportEvent,
   runInboxDueSweep,
 } from "../../src/services/inbox/waits.js";
+import {
+  setMaintenanceFrozen,
+  setServerMoveSnapshotFence,
+} from "../../src/services/server-move/freeze-state.js";
+import { TerminalSessionLifecycle } from "../../src/services/terminals/terminal-session-lifecycle.js";
 import { runQueuedMessageDispatch } from "../../src/services/threads/queued-message-dispatch.js";
+import { onDaemonSocketMessage } from "../../src/ws/daemon-protocol.js";
 import { seedSession } from "../helpers/seed.js";
 import { withTestHarness } from "../helpers/test-app.js";
 import {
@@ -59,7 +70,13 @@ async function registerTerminalWait(
   world: InboxWorld,
   thread: Thread,
   terminal: TerminalSessionRow,
-  options: { by?: number; key?: string; events?: string[] } = {},
+  options: {
+    after?: string;
+    by?: InboxWaitRegisterRequest["by"];
+    key?: string;
+    events?: string[];
+    resume?: string;
+  } = {},
 ) {
   const key = terminalWaitKey(terminal);
 
@@ -178,13 +195,26 @@ describe("thread command terminal completion waits", () => {
       const terminal = seedTerminal(world, thread);
 
       deliverExit(world, terminal, { closeReason: "user", exitCode: null });
-      const response = await registerTerminalWait(world, thread, terminal);
+
+      const options = {
+        by: Date.now() + 60_000,
+        resume: "Read the build output",
+      };
+
+      const response = await registerTerminalWait(
+        world,
+        thread,
+        terminal,
+        options,
+      );
+
       expect(response.status).toBe(200);
 
       const { wait } = inboxWaitRegisterResponseSchema.parse(
         await response.json(),
       );
 
+      expect(wait.status).toBe("dispatched");
       expect(storedResult(world, wait.id)).toBe(
         "The terminal closed after cancellation was requested. The process exit code is unavailable.",
       );
@@ -193,14 +223,99 @@ describe("thread command terminal completion waits", () => {
       await endTurn(world, wake, "completed");
       expect(getWait(harness.db, wait.id)?.status).toBe("closed");
 
-      const retry = await registerTerminalWait(world, thread, terminal);
+      const retry = await registerTerminalWait(
+        world,
+        thread,
+        terminal,
+        options,
+      );
+
       expect(retry.status).toBe(200);
       expect(await retry.json()).toMatchObject({
         wait: { id: wait.id, status: "closed" },
         existing: true,
       });
+
+      for (const changed of [
+        { by: options.by + 1 },
+        { resume: "Summarize the result" },
+        { after: wait.id },
+      ])
+        expect(
+          (
+            await registerTerminalWait(world, thread, terminal, {
+              ...options,
+              ...changed,
+            })
+          ).status,
+        ).toBe(409);
+
       await settleDispatch(world);
       expect(pendingSubmitCount(world, thread.id)).toBe(0);
+    });
+  });
+
+  it("keeps the original deadline when a delivered relative wait is retried", async () => {
+    await withTestHarness(async (harness) => {
+      const world = seedInboxWorld(harness, HOST_ID);
+      const thread = seedChat(world);
+      const terminal = seedTerminal(world, thread);
+      const key = terminalWaitKey(terminal);
+
+      const inconsistent = await agentRequest(
+        world,
+        thread.id,
+        `/threads/${thread.id}/waits`,
+        {
+          key,
+          for: "Build finishes",
+          events: [key],
+          by: { durationMs: 600_000, timestamp: Date.now() + 600_000 },
+        },
+      );
+
+      expect(inconsistent.status).toBe(400);
+
+      deliverExit(world, terminal);
+      const by = { durationMs: 600_000 };
+
+      const response = await registerTerminalWait(world, thread, terminal, {
+        by,
+      });
+
+      expect(response.status).toBe(200);
+
+      const { wait } = inboxWaitRegisterResponseSchema.parse(
+        await response.json(),
+      );
+
+      const wake = await startSubmittedTurn(world, thread.id);
+      await endTurn(world, wake, "completed");
+      const deadline = wait.deadline!;
+      const now = vi.spyOn(Date, "now").mockReturnValue(deadline + 1);
+
+      try {
+        const retry = await registerTerminalWait(world, thread, terminal, {
+          by,
+        });
+
+        expect(retry.status).toBe(200);
+        expect(await retry.json()).toMatchObject({
+          existing: true,
+          wait: { id: wait.id, deadline, status: "closed" },
+        });
+
+        for (const changed of [{ durationMs: by.durationMs + 1 }, deadline])
+          expect(
+            (
+              await registerTerminalWait(world, thread, terminal, {
+                by: changed,
+              })
+            ).status,
+          ).toBe(409);
+      } finally {
+        now.mockRestore();
+      }
     });
   });
 
@@ -246,6 +361,15 @@ describe("thread command terminal completion waits", () => {
           timely ? "Exit code 0." : null,
         );
         expect(pendingSubmitCount(world, thread.id)).toBe(timely ? 1 : 0);
+
+        if (!timely)
+          expect(
+            (
+              await registerTerminalWait(world, thread, terminal, {
+                by: deadline,
+              })
+            ).status,
+          ).toBe(409);
       });
     },
   );
@@ -269,6 +393,260 @@ describe("thread command terminal completion waits", () => {
 
       expect(getWait(harness.db, wait.id)?.dispatchQueuedMessageId).toBeNull();
       expect(pendingSubmitCount(world, thread.id)).toBe(0);
+    });
+  });
+
+  it("removes a queued wake when the active turn cancels the wait", async () => {
+    await withTestHarness(async (harness) => {
+      const world = seedInboxWorld(harness, HOST_ID);
+      const thread = seedChat(world);
+      const terminal = seedTerminal(world, thread);
+
+      await ownerSend(world, thread.id, "Build and report the result");
+      const turn = await startSubmittedTurn(world, thread.id);
+      const registered = await registerTerminalWait(world, thread, terminal);
+      expect(registered.status).toBe(200);
+
+      const { wait } = inboxWaitRegisterResponseSchema.parse(
+        await registered.json(),
+      );
+
+      deliverExit(world, terminal);
+      await settleDispatch(world);
+      const queuedId = getWait(harness.db, wait.id)?.dispatchQueuedMessageId;
+      expect(queuedId).toBeTruthy();
+
+      const queuedWake = () =>
+        harness.db
+          .select()
+          .from(queuedThreadMessages)
+          .where(eq(queuedThreadMessages.id, queuedId!))
+          .get();
+
+      expect(queuedWake()).toBeDefined();
+      expect(pendingSubmitCount(world, thread.id)).toBe(0);
+
+      const cancelled = await agentRequest(
+        world,
+        thread.id,
+        `/threads/${thread.id}/waits/${wait.id}/cancel`,
+        {},
+      );
+
+      expect(cancelled.status).toBe(200);
+      expect(queuedWake()).toBeUndefined();
+
+      await endTurn(world, turn, "completed");
+      await settleDispatch(world);
+      expect(pendingSubmitCount(world, thread.id)).toBe(0);
+      expect((await registerTerminalWait(world, thread, terminal)).status).toBe(
+        409,
+      );
+    });
+  });
+
+  it("persists a replayed terminal exit after the snapshot fence lifts", async () => {
+    await withTestHarness(async (harness) => {
+      const world = seedInboxWorld(harness, HOST_ID);
+      const thread = seedChat(world);
+      const terminal = seedTerminal(world, thread);
+      const deadline = Date.now() + 5_000;
+
+      const response = await registerTerminalWait(world, thread, terminal, {
+        by: deadline,
+      });
+
+      expect(response.status).toBe(200);
+
+      const { wait } = inboxWaitRegisterResponseSchema.parse(
+        await response.json(),
+      );
+
+      const registeredSocket = (sessionId: string) => {
+        const socket = harness.hub.getDaemonSessionSocket(sessionId);
+
+        if (!socket) throw new Error("Expected a registered daemon socket");
+
+        return socket;
+      };
+
+      const replay = (
+        sessionId: string,
+        exitCode: number,
+        socket = registeredSocket(sessionId),
+      ) => {
+        onDaemonSocketMessage(harness.deps, {
+          hostId: HOST_ID,
+          sessionId,
+          socket,
+          raw: JSON.stringify({
+            type: "terminal.exited",
+            terminalId: terminal.id,
+            exitedAt: deadline - 1,
+            exitCode,
+            closeReason: "process-exit",
+          }),
+        });
+      };
+
+      const exitAck = JSON.stringify({
+        type: "terminal.exit-ack",
+        terminalId: terminal.id,
+      });
+
+      const readTerminal = () =>
+        getTerminalSession(harness.db, {
+          kind: "terminal",
+          terminalId: terminal.id,
+        });
+
+      const originalSocket = registeredSocket(world.sessionId);
+      const originalSend = vi.spyOn(originalSocket, "send");
+      setServerMoveSnapshotFence(harness.db, true);
+      replay(world.sessionId, 17);
+      expect(originalSend).not.toHaveBeenCalledWith(exitAck);
+      expect(readTerminal()?.status).toBe("running");
+      await runInboxDueSweep(harness.deps, deadline + 1);
+      expect(getWait(harness.db, wait.id)?.status).toBe("live");
+
+      const otherInstance = seedSession(harness.deps, HOST_ID, {
+        instanceId: "unrelated-daemon-instance",
+      });
+
+      setServerMoveSnapshotFence(harness.db, false);
+      await runInboxDueSweep(harness.deps, deadline + 1);
+      expect(getWait(harness.db, wait.id)?.status).toBe("live");
+
+      const unrelatedSend = vi.spyOn(
+        registeredSocket(otherInstance.id),
+        "send",
+      );
+
+      replay(otherInstance.id, 3);
+      expect(readTerminal()?.status).toBe("running");
+      expect(unrelatedSend).not.toHaveBeenCalledWith(exitAck);
+
+      const reconnect = seedSession(harness.deps, HOST_ID);
+      const send = vi.spyOn(registeredSocket(reconnect.id), "send");
+      replay(reconnect.id, 3, originalSocket);
+      expect(readTerminal()?.status).toBe("running");
+      expect(originalSend).not.toHaveBeenCalledWith(exitAck);
+
+      const now = vi.spyOn(Date, "now").mockReturnValue(deadline + 2);
+
+      try {
+        replay(reconnect.id, 17);
+        replay(reconnect.id, 3);
+      } finally {
+        now.mockRestore();
+      }
+
+      await settleDispatch(world);
+      expect(
+        send.mock.calls.filter(([frame]) => frame === exitAck),
+      ).toHaveLength(2);
+      expect(readTerminal()).toMatchObject({
+        status: "exited",
+        exitCode: 17,
+        exitedAt: deadline - 1,
+      });
+      expect(storedResult(world, wait.id)).toBe("Exit code 17.");
+      expect(pendingSubmitCount(world, thread.id)).toBe(1);
+    });
+  });
+
+  it("restores an owned maintenance exit after both connection owners are replaced", async () => {
+    await withTestHarness(async (harness) => {
+      const world = seedInboxWorld(harness, HOST_ID);
+      const thread = seedChat(world);
+      const terminal = seedTerminal(world, thread);
+      const otherTerminal = seedTerminal(world, thread);
+      const deadline = Date.now() + 5_000;
+
+      const response = await registerTerminalWait(world, thread, terminal, {
+        by: deadline,
+      });
+
+      expect(response.status).toBe(200);
+
+      const { wait } = inboxWaitRegisterResponseSchema.parse(
+        await response.json(),
+      );
+
+      const readTerminal = (terminalId: string) =>
+        getTerminalSession(harness.db, { kind: "terminal", terminalId });
+
+      const exited = (
+        sessionId: string,
+        terminalId: string,
+        exitCode: number,
+      ) => {
+        const socket = harness.hub.getDaemonSessionSocket(sessionId);
+
+        if (socket === undefined || socket === null)
+          throw new Error("Expected a registered daemon socket");
+
+        onDaemonSocketMessage(harness.deps, {
+          hostId: HOST_ID,
+          sessionId,
+          socket,
+          raw: JSON.stringify({
+            type: "terminal.exited",
+            terminalId,
+            closeReason: "process-exit",
+            exitCode,
+            exitedAt: terminal.createdAt,
+          }),
+        });
+      };
+
+      setMaintenanceFrozen(harness.db, true);
+      exited(world.sessionId, terminal.id, 17);
+      exited(world.sessionId, terminal.id, 99);
+      expect(readTerminal(terminal.id)?.status).toBe("running");
+      await runInboxDueSweep(harness.deps, deadline + 1);
+      expect(getWait(harness.db, wait.id)?.status).toBe("live");
+
+      const replacement = seedSession(harness.deps, HOST_ID, {
+        instanceId: "replacement-daemon",
+      });
+
+      exited(replacement.id, otherTerminal.id, 42);
+      harness.deps.terminalSessions.handleDaemonSessionClosed({
+        sessionId: world.sessionId,
+      });
+      const restarted = new TerminalSessionLifecycle(harness.deps);
+      setMaintenanceFrozen(harness.db, false);
+
+      expect(() =>
+        harness.db.transaction(() => {
+          restarted.replayPendingMaintenanceExits();
+          throw new Error("rollback");
+        }),
+      ).toThrow("rollback");
+      expect(readTerminal(terminal.id)?.status).toBe("disconnected");
+
+      restarted.reconcileDisconnectedHostTerminals({
+        hostId: HOST_ID,
+        daemonSessionId: replacement.id,
+      });
+      expect(readTerminal(terminal.id)).toMatchObject({
+        status: "exited",
+        closeReason: "process-exit",
+        exitCode: 17,
+        exitedAt: terminal.createdAt,
+      });
+      expect(readTerminal(otherTerminal.id)).toMatchObject({
+        status: "exited",
+        closeReason: "daemon-disconnect",
+        exitCode: null,
+      });
+      const restartedDeps = { ...harness.deps, terminalSessions: restarted };
+      await runInboxDueSweep(restartedDeps, deadline + 1);
+      await runInboxDueSweep(restartedDeps, deadline + 2);
+      await settleDispatch(world);
+      expect(storedResult(world, wait.id)).toBe("Exit code 17.");
+      expect(pendingSubmitCount(world, thread.id)).toBe(1);
     });
   });
 
@@ -300,6 +678,9 @@ describe("thread command terminal completion waits", () => {
       expect(getWait(harness.db, wait.id)?.status).toBe("closed");
       expect(storedResult(world, wait.id)).toBeNull();
       expect(pendingSubmitCount(world, thread.id)).toBe(0);
+      expect((await registerTerminalWait(world, thread, terminal)).status).toBe(
+        409,
+      );
     });
   });
 

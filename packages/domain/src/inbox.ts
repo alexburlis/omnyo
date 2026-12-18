@@ -2312,7 +2312,13 @@ export const inboxWaitRegisterRequestSchema = z.object({
     .nullable()
     .default(null),
   readiness: z.enum(["all", "any"]).default("all"),
-  by: z.number().int().positive().nullable().default(null),
+  by: z
+    .union([
+      z.number().int().positive(),
+      z.object({ durationMs: z.number().int().positive() }).strict(),
+    ])
+    .nullable()
+    .default(null),
   resume: z.string().trim().min(1).max(2000).nullable().default(null),
   after: z.string().min(1).nullable().default(null),
 });
