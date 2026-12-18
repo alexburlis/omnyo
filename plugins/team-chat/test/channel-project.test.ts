@@ -45,8 +45,15 @@ describe("channel project migration", () => {
       .all();
 
     const members = db.prepare("SELECT * FROM channel_members").all();
-    const messages = db.prepare("SELECT * FROM messages").all();
-    host.api.storage.migrate(db, TEAM_CHAT_MIGRATIONS);
+
+    const messages = db
+      .prepare<[], Record<string, unknown>>("SELECT * FROM messages")
+      .all();
+
+    host.api.storage.migrate(
+      db,
+      TEAM_CHAT_MIGRATIONS.slice(0, projectMigrationIndex + 1),
+    );
     expect(db.prepare("SELECT project_id FROM channels").all()).toEqual([
       { project_id: null },
     ]);
@@ -55,10 +62,13 @@ describe("channel project migration", () => {
     );
     expect(db.prepare("SELECT * FROM channel_members").all()).toEqual(members);
     expect(db.prepare("SELECT * FROM messages").all()).toEqual(messages);
+    host.api.storage.migrate(db, TEAM_CHAT_MIGRATIONS);
     expect(() =>
       host.api.storage.migrate(db, TEAM_CHAT_MIGRATIONS),
     ).not.toThrow();
-    expect(db.prepare("SELECT * FROM messages").all()).toEqual(messages);
+    expect(db.prepare("SELECT * FROM messages").all()).toEqual(
+      messages.map((row) => ({ ...row, bot_handle: null })),
+    );
     expect(db.prepare("SELECT project_id FROM channels").all()).toEqual([
       { project_id: null },
     ]);
