@@ -288,18 +288,24 @@ it("keeps the review source mounted when the viewer lookup fails", async () => {
   }
 });
 
-it("clears reviews after a list failure and shows fresh reviews after recovery", async () => {
+it("keeps stale reviews hidden while a failed list refresh retries", async () => {
   const app = await loadPluginApp(() => import("../app"));
   const source = app.needsYouSources.find((entry) => entry.id === "review-requests");
 
   if (!source) throw new Error("Missing real review source");
   const useSourceItems = source.useItems;
 
+  let resolveRetry: (result: { items: Item[] }) => void = () => {};
+
+  const retry = new Promise<{ items: Item[] }>((resolve) => {
+    resolveRetry = resolve;
+  });
+
   const listItems = vi
     .fn()
     .mockResolvedValueOnce({ items: [pull(1, "acme/alpha")] })
     .mockRejectedValueOnce(new Error("Service unavailable"))
-    .mockResolvedValue({ items: [pull(2, "acme/alpha")] });
+    .mockReturnValueOnce(retry);
 
   function Source() {
     const items = useSourceItems();
@@ -320,6 +326,9 @@ it("clears reviews after a list failure and shows fresh reviews after recovery",
     await slot.behavior.emitRealtime("data-changed", {});
     await waitFor(() => expect(shownReviews()).toBe(""));
     await slot.behavior.emitRealtime("data-changed", {});
+    await waitFor(() => expect(listItems).toHaveBeenCalledTimes(3));
+    expect(shownReviews()).toBe("");
+    await act(async () => resolveRetry({ items: [pull(2, "acme/alpha")] }));
     await waitFor(() => expect(shownReviews()).toBe("Review acme/alpha 2"));
   } finally {
     slot.lifecycle.unmount();
