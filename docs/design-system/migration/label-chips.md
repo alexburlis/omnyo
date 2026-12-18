@@ -450,7 +450,7 @@ Plugin CSS for a pill, chip, badge or tag and its tone modifiers. Buttons, code 
 | [plugins/storage-retention/src/worktrees/style.css](../../../plugins/storage-retention/src/worktrees/style.css) | 340 |
 | [standalone-plugins/canvas/project.css](../../../standalone-plugins/canvas/project.css) | 355, 375 |
 | [standalone-plugins/chat-groups/app.css](../../../standalone-plugins/chat-groups/app.css) | 340, 361 |
-| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 2027, 2042, 2357, 2367, 2371, 2375, 2379 |
+| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 2024, 2039, 2354, 2364, 2368, 2372, 2376 |
 | [standalone-plugins/inline-ui/app.css](../../../standalone-plugins/inline-ui/app.css) | 183, 188, 193, 198, 203, 228 |
 | [standalone-plugins/skill-discovery/app.css](../../../standalone-plugins/skill-discovery/app.css) | 799 |
 | [standalone-plugins/state-machines/src/styles/base.css](../../../standalone-plugins/state-machines/src/styles/base.css) | 195, 217, 227, 236, 244, 253, 263, 270, 284, 289, 294, 299 |
@@ -528,17 +528,15 @@ The JSX that draws Storage Retention's `.wt-badge`, the markup to change before 
 
 ## Left alone on purpose
 
-7 more sites match this family but stay as they are, for the reason in each rule, plus 1 listed by hand. They are listed so that every raw element in the [census](README.md#census) has an owner.
+3 more sites match this family but stay as they are, for the reason in each rule, plus 1 listed by hand. They are listed so that every raw element in the [census](README.md#census) has an owner.
 
-### `pressable-chips` — 7 elements in 2 files
+### `pressable-chips` — 3 elements in 2 files
 
 Raw buttons drawn as chips that you press: Canvas' "N new" and "N updated" `.cnv-chip`s, which focus the changed modules (Badge and StatusBadge cannot be pressed, Button has no success or attention tone), and the path or attachment mention pill, an inline reference inside message text with its own behaviour. Not labels; see Leave alone.
 
 | File | Lines |
 | --- | --- |
 | [apps/app/src/components/thread/timeline/ConversationMessageMentions.tsx](../../../apps/app/src/components/thread/timeline/ConversationMessageMentions.tsx) | 234 |
-| [standalone-plugins/canvas/components/panel.tsx](../../../standalone-plugins/canvas/components/panel.tsx) | 816, 827 |
-| [standalone-plugins/canvas/components/panel.tsx](../../../standalone-plugins/canvas/components/panel.tsx) | 816, 827 |
 | [standalone-plugins/canvas/components/panel.tsx](../../../standalone-plugins/canvas/components/panel.tsx) | 816, 827 |
 
 ### Left alone, listed by hand

@@ -20,6 +20,8 @@ import { SiteFooter, SiteNav } from "../landing/site-chrome";
 import { canonicalHref } from "../lib/canonical";
 import {
   ASSET_ERROR_RECOVERY_SCRIPT,
+  CHUNK_RELOAD_COOLDOWN_MS,
+  CHUNK_RELOAD_STORAGE_KEY,
   installChunkRecoveryListeners,
   isChunkLoadError,
   reloadOnceForChunkError,
@@ -169,6 +171,8 @@ function RootDocument({ children }: { children: React.ReactNode }) {
         />
         {}
         <script
+          data-reload-storage-key={CHUNK_RELOAD_STORAGE_KEY}
+          data-reload-cooldown-ms={CHUNK_RELOAD_COOLDOWN_MS}
           dangerouslySetInnerHTML={{ __html: ASSET_ERROR_RECOVERY_SCRIPT }}
         />
         <script dangerouslySetInnerHTML={{ __html: THEME_INIT }} />

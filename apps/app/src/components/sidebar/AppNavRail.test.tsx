@@ -963,6 +963,35 @@ async function openCustomize() {
 }
 
 describe("App strip", () => {
+  it("opens the cross-project Inbox beside Chats without taking the Bots shortcut", () => {
+    registerSpacePanels();
+    setPluginSlotRegistrations(
+      "chat-topics",
+      registrationSet({
+        navPanels: [
+          {
+            id: "inbox",
+            title: "Inbox",
+            path: "inbox",
+            icon: "Mail",
+            component: () => null,
+          },
+        ],
+      }),
+    );
+    renderRail(THREAD_PATH);
+    expect(railLabels().slice(0, 3)).toEqual(["Chats", "Inbox", "Bots"]);
+    expect(railButton("Inbox").hasAttribute("data-app-command")).toBe(false);
+    expect(railButton("Bots").getAttribute("data-app-command")).toBe(
+      "space.open.bots",
+    );
+    fireEvent.click(railButton("Inbox"));
+    expect(pathname()).toBe("/plugins/chat-topics/inbox");
+    expect(currentRailLabels()).toEqual(["Inbox"]);
+    fireEvent.click(railButton("Chats"));
+    expect(pathname()).toBe(THREAD_PATH);
+  });
+
   it("puts the five apps first, then pinned tools, with Tools last", () => {
     registerSpacePanels();
     renderRail("/");

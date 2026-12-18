@@ -324,8 +324,8 @@ describe("multi-hop continuations, child ordering, owned forks, and subchat labe
     assert.equal(childrenSummary(2, 2), "2 earlier chats");
     assert.equal(childrenSummary(3, 1), "2 subchats · 1 earlier");
 
-    assert.equal(subchatHint(3, 1, false, 1), "Show 2 subchats · 1 earlier · 1 with new replies");
-    assert.equal(subchatHint(2, 0, true, 2), "Hide 2 earlier chats");
-    assert.equal(subchatAriaLabel(2, 0, false, "My chat", 2), "Show 2 earlier chats of My chat");
+    assert.equal(subchatHint(3, false, 1), "Show 2 subchats · 1 earlier");
+    assert.equal(subchatHint(2, true, 2), "Hide 2 earlier chats");
+    assert.equal(subchatAriaLabel(2, false, "My chat", 2), "Show 2 earlier chats of My chat");
   });
 });

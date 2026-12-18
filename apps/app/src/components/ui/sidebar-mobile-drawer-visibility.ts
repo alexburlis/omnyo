@@ -1,9 +1,53 @@
 let compactSidebarDrawerShowing = false;
 
+let compactSidebarClosePaintPending = false;
+
+let compactSidebarClosePaintFrameId: number | null = null;
+
 const listeners = new Set<() => void>();
 
 export function isCompactSidebarDrawerShowing(): boolean {
   return compactSidebarDrawerShowing;
+}
+
+export function isCompactSidebarClosePaintPending(): boolean {
+  return compactSidebarClosePaintPending;
+}
+
+export function clearCompactSidebarClosePaintPending(): void {
+  compactSidebarClosePaintPending = false;
+
+  if (
+    compactSidebarClosePaintFrameId !== null &&
+    typeof window !== "undefined" &&
+    typeof window.cancelAnimationFrame === "function"
+  ) {
+    window.cancelAnimationFrame(compactSidebarClosePaintFrameId);
+  }
+
+  compactSidebarClosePaintFrameId = null;
+}
+
+/**
+ * Marks the current animation frame as owning Frame 1 of a programmatic
+ * compact drawer close so downstream route transitions yield one paint
+ * cycle before mounting the destination view.
+ */
+export function markCompactSidebarClosePaintPending(): void {
+  clearCompactSidebarClosePaintPending();
+
+  if (
+    typeof window === "undefined" ||
+    typeof window.requestAnimationFrame !== "function"
+  ) {
+    return;
+  }
+
+  compactSidebarClosePaintPending = true;
+  compactSidebarClosePaintFrameId = window.requestAnimationFrame(() => {
+    compactSidebarClosePaintFrameId = null;
+    compactSidebarClosePaintPending = false;
+  });
 }
 
 export function setCompactSidebarDrawerShowing(showing: boolean): void {

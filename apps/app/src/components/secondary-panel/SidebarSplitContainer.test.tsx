@@ -174,6 +174,33 @@ describe("SidebarSplitContainer", () => {
     document.body.style.userSelect = "";
   });
 
+  it("shows a temporary tab without saving it in the split layout", () => {
+    const split = createTwoPaneState();
+    persistState(split);
+    window.localStorage.setItem(
+      getFixedPanelTabsStateStorageKey({ threadId: PANEL_STATE_ID }),
+      JSON.stringify({ lastUsedAt: Date.now() }),
+    );
+    renderContainer({
+      activeTabId: "pending",
+      tabs: [
+        ...TABS,
+        {
+          id: "pending",
+          label: "Side chat",
+          restoresPlacementAfterRemoval: false,
+          transient: true,
+        },
+      ],
+      renderPane: ({ group }) => <span>{group.activeTabId}</span>,
+    });
+
+    expect(screen.getByText("pending")).toBeTruthy();
+    expect(
+      window.localStorage.getItem(sidebarSplitStorageKey(PANEL_STATE_ID)),
+    ).toBe(serializeSidebarSplitState(split));
+  });
+
   it("activates a pane before a descendant stops pointer propagation", async () => {
     const split = createTwoPaneState();
 

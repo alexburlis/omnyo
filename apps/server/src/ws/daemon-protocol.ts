@@ -279,6 +279,20 @@ export function onDaemonSocketMessage(
           });
         }
 
+        if (
+          message.type === "terminal.exited" &&
+          ownsSocket &&
+          !isServerMoveSnapshotFenced(deps.db)
+        ) {
+          deps.terminalSessions.deferMaintenanceTerminalExit({
+            hostId: args.hostId,
+            sessionId: args.sessionId,
+            message,
+          });
+
+          return;
+        }
+
         deps.logger.debug(
           {
             hostId: args.hostId,
@@ -464,11 +478,25 @@ export function onDaemonSocketMessage(
         return;
       }
 
-      deps.terminalSessions.handleDaemonTerminalMessage({
+      if (message.type === "terminal.exited" && !ownsSocket) return;
+
+      const delivery = deps.terminalSessions.handleDaemonTerminalMessage({
         hostId: args.hostId,
         message,
         sessionId: args.sessionId,
       });
+
+      if (
+        message.type === "terminal.exited" &&
+        delivery === "exit-ack" &&
+        !deps.db.$client.inTransaction
+      )
+        args.socket.send(
+          JSON.stringify({
+            type: "terminal.exit-ack",
+            terminalId: message.terminalId,
+          }),
+        );
     });
   } catch (error) {
     if (error instanceof ApiError && error.body.code === "inactive_session") {

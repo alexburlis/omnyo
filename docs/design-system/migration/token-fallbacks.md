@@ -381,7 +381,7 @@ Names the host page never declares (`--brand`, `--surface-success`, `--chart-*`,
 | [standalone-plugins/canvas/app.css](../../../standalone-plugins/canvas/app.css) | 73, 96, 578 |
 | [standalone-plugins/canvas/editor.css](../../../standalone-plugins/canvas/editor.css) | 482, 487, 494, 500, 505 |
 | [standalone-plugins/canvas/project.css](../../../standalone-plugins/canvas/project.css) | 172 |
-| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 1945, 2064 |
+| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 1942, 2061 |
 | [standalone-plugins/chat-topics/task-manager.css](../../../standalone-plugins/chat-topics/task-manager.css) | 82, 136 |
 | [standalone-plugins/chime/app.css](../../../standalone-plugins/chime/app.css) | 10, 17, 21, 22, 28, 29 |
 | [standalone-plugins/stats/app.css](../../../standalone-plugins/stats/app.css) | 72, 519, 656 |
@@ -396,7 +396,7 @@ A fallback after a colour, surface, material or shadow token, literal or chained
 | [plugins/storage-retention/src/worktrees/style.css](../../../plugins/storage-retention/src/worktrees/style.css) | 770 |
 | [standalone-plugins/canvas/app.css](../../../standalone-plugins/canvas/app.css) | 116, 579, 583, 677, 678, 691, 741, 954, 972, 1073, 1149, 1185, 1256 |
 | [standalone-plugins/canvas/project.css](../../../standalone-plugins/canvas/project.css) | 253, 428, 441, 442, 497, 499, 533, 586, 820, 850, 877, 936, 937, 1023, 1024, 1068, 1104, 1106, 1123, 1143, 1219, 1261, 1269, 1287, 1288, 1349 |
-| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 77, 84, 518, 552, 574, 575, 583, 900, 938, 944, 1111, 1114, 1123, 1126, 1129, 1155, 1158, 1275, 1308, 1309, 1398, 1660, 1946, 2073, 2246, 2247, 2322, 2326, 2329, 2332, 2336, 2368, 2369, 2372, 2373, 2376, 2377, 2380, 2381, 2403, 2407, 2411, 2423, 2426, 2448, 2601, 2607, 2672, 2716, 2796, 2841 |
+| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 77, 84, 516, 550, 572, 573, 581, 898, 933, 939, 1106, 1109, 1118, 1121, 1124, 1150, 1153, 1270, 1304, 1305, 1395, 1657, 1943, 2070, 2243, 2244, 2319, 2323, 2326, 2329, 2333, 2365, 2366, 2369, 2370, 2373, 2374, 2377, 2378, 2400, 2404, 2408, 2420, 2423, 2445, 2598, 2604, 2669, 2713, 2793, 2838 |
 | [standalone-plugins/chat-topics/task-manager.css](../../../standalone-plugins/chat-topics/task-manager.css) | 10, 17, 21, 27, 45, 71, 115, 258 |
 | [standalone-plugins/project-actions/app.css](../../../standalone-plugins/project-actions/app.css) | 81, 110, 127, 144, 153, 178, 306, 309, 366 |
 | [standalone-plugins/report-bug/app.css](../../../standalone-plugins/report-bug/app.css) | 122, 133, 134, 135, 154, 177 |
@@ -413,7 +413,7 @@ A fallback after a `--motion-*` token. Step 3.
 | [plugins/ask-user-question/src/sidebar/callback-links-dom.ts](../../../plugins/ask-user-question/src/sidebar/callback-links-dom.ts) | 111 |
 | [standalone-plugins/canvas/app.css](../../../standalone-plugins/canvas/app.css) | 347, 384, 415, 425, 445, 744, 1002, 1049, 1161, 1162, 1177, 1178 |
 | [standalone-plugins/canvas/project.css](../../../standalone-plugins/canvas/project.css) | 303, 304, 432, 433, 500, 501, 616, 919, 920, 1026, 1072, 1073, 1094, 1095, 1144, 1145 |
-| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 103, 948, 949, 1412, 1413, 1439, 1440, 1441, 1787, 1950 |
+| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 101, 943, 944, 1409, 1410, 1436, 1437, 1438, 1784, 1947 |
 | [standalone-plugins/project-actions/app.css](../../../standalone-plugins/project-actions/app.css) | 29, 30, 82, 86 |
 | [standalone-plugins/sentry/src/ui/style.css](../../../standalone-plugins/sentry/src/ui/style.css) | 98, 99, 394, 395, 519, 520, 529, 530, 531, 532 |
 | [standalone-plugins/skill-discovery/app.css](../../../standalone-plugins/skill-discovery/app.css) | 1522 |
@@ -429,7 +429,7 @@ A fallback after a `--text-*` or `--font-*` token. Step 4.
 | [plugins/tasks/editor/tasks-editor.tsx](../../../plugins/tasks/editor/tasks-editor.tsx) | 84 |
 | [standalone-plugins/canvas/editor.css](../../../standalone-plugins/canvas/editor.css) | 25, 53, 72, 95, 115, 143, 424, 454 |
 | [standalone-plugins/canvas/project.css](../../../standalone-plugins/canvas/project.css) | 831, 1052, 1309 |
-| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 101, 102, 660, 732, 2283 |
+| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 99, 100, 658, 730, 2280 |
 | [standalone-plugins/chat-topics/task-manager.css](../../../standalone-plugins/chat-topics/task-manager.css) | 50, 64, 105 |
 | [standalone-plugins/project-actions/app.css](../../../standalone-plugins/project-actions/app.css) | 18, 111, 147, 200, 227, 250, 273, 291, 414 |
 | [standalone-plugins/sentry/src/ui/style.css](../../../standalone-plugins/sentry/src/ui/style.css) | 12, 36, 44, 50, 70, 141, 148, 185, 211, 255, 274, 287, 291, 374, 386, 404, 429, 453, 499, 504, 585, 656, 703, 818, 838, 871, 902 |

@@ -321,7 +321,7 @@ Plugin CSS that sizes or colours an icon through `svg`. Put the size and colour 
 
 ## Left alone on purpose
 
-40 more sites match this family but stay as they are, for the reason in each rule. They are listed so that every raw element in the [census](README.md#census) has an owner.
+38 more sites match this family but stay as they are, for the reason in each rule. They are listed so that every raw element in the [census](README.md#census) has an owner.
 
 ### `product-mark` — 4 elements in 4 files
 
@@ -380,7 +380,7 @@ These charts, connectors, usage arcs and countdowns encode values or geometry. P
 | [standalone-plugins/stats/components/stats-chart.tsx](../../../standalone-plugins/stats/components/stats-chart.tsx) | 145 |
 | [standalone-plugins/stats/components/stats-fabric.tsx](../../../standalone-plugins/stats/components/stats-fabric.tsx) | 41 |
 
-### `registered-icons` — 7 elements in 4 files
+### `registered-icons` — 5 elements in 4 files
 
 Artwork already supplied to the icon registry. Keep the drawing behind the registered name.
 
@@ -388,8 +388,6 @@ Artwork already supplied to the icon registry. Keep the drawing behind the regis
 | --- | --- |
 | [plugins/push-notifications/notification-icons.tsx](../../../plugins/push-notifications/notification-icons.tsx) | 9 |
 | [plugins/storage-retention/icons/database-restore.tsx](../../../plugins/storage-retention/icons/database-restore.tsx) | 3 |
-| [standalone-plugins/glance/components/companion.tsx](../../../standalone-plugins/glance/components/companion.tsx) | 30 |
-| [standalone-plugins/glance/components/companion.tsx](../../../standalone-plugins/glance/components/companion.tsx) | 30 |
 | [standalone-plugins/glance/components/companion.tsx](../../../standalone-plugins/glance/components/companion.tsx) | 30 |
 | [standalone-plugins/skill-discovery/app.tsx](../../../standalone-plugins/skill-discovery/app.tsx) | 11, 28 |
 

@@ -83,6 +83,14 @@ describe("timeline working preview helpers", () => {
     );
   });
 
+  it("keeps literal brackets and removes complete Markdown link destinations", () => {
+    expect(
+      buildReasoningPreviewSnippet(
+        "[] [unfinished] [docs](https://omnyo.link) [more](elsewhere)",
+      ),
+    ).toBe("[] [unfinished] docs more");
+  });
+
   it("summarizes file-only vs command work children cleanly", () => {
     const fileChildren: TimelineWorkSummaryChild[] = [
       fileChangeChild("w1", "src/macos-spotlight.ts"),

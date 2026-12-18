@@ -96,6 +96,19 @@ describe("agent annotations page script", () => {
       messages.map((message) => pageMessageSchema.parse(message).type),
     ).not.toContain("annotation-delete");
   });
+  it("round-trips quoted Unicode theme values as data", () => {
+    const value = '"Grün ☀"';
+    const expression = buildActivateExpression({ "--annotation-label": value });
+    expect(expression).not.toContain(value);
+    evaluate(expression, { postMessage() {} });
+
+    const host = requireElement(
+      document.querySelector<HTMLElement>("omnyo-agent-annotations"),
+    );
+
+    expect(host.style.getPropertyValue("--annotation-label")).toBe(value);
+  });
+
   it("selects the clicked element, captures a comment, and posts its context", () => {
     const messages: unknown[] = [];
     const bridge: Bridge = { postMessage: (data) => messages.push(data) };

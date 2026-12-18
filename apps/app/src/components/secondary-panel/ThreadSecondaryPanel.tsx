@@ -6,7 +6,6 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
   type RefObject,
-  type TransitionEvent,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -27,15 +26,6 @@ import {
   COARSE_POINTER_HEADER_ICON_BUTTON_CLASS,
 } from "@omnyo/shared-ui/coarse-pointer-sizing";
 import { cn } from "@omnyo/shared-ui/lib/utils";
-import {
-  isInlinePanelPlaceholderVisible,
-  PANEL_SLIDE_CLOSED_CLASS,
-  PANEL_SLIDE_OPEN_CLASS,
-  PANEL_RESIZE_HANDLE_LAYER_CLASS,
-  PANEL_RESIZE_HANDLE_TRANSITION_CLASS,
-  PANEL_RESIZE_HIT_TARGET_CLASS,
-  usePanelCollapseTransitionsReady,
-} from "./panelTransitionTokens";
 import {
   PANEL_SCROLL_SLOT_CLASS,
   PANEL_TAB_CONTROL_CLASS,
@@ -132,13 +122,7 @@ export type {
   SecondaryPanelRenderableTab,
 } from "./secondaryPanelTab";
 
-export function isSecondaryPanelLayoutTransition(
-  propertyName: string,
-): boolean {
-  return propertyName === "translate";
-}
-
-const SLIDING_SECONDARY_PANEL_STYLE: CSSProperties = {
+const SECONDARY_PANEL_STYLE: CSSProperties = {
   pointerEvents: "auto",
   overflow: "visible",
 };
@@ -613,28 +597,9 @@ function ThreadSecondaryPanelContent({
     onCollapse();
   }, [isOpen, onCollapse]);
 
-  const handlePanelTransitionEnd = useCallback(
-    (event: TransitionEvent<HTMLElement>) => {
-      if (
-        event.target !== event.currentTarget ||
-        !isSecondaryPanelLayoutTransition(event.propertyName)
-      ) {
-        return;
-      }
-
-      dispatchBrowserViewBoundsSync();
-    },
-    [],
-  );
-
-  const [replacesVisiblePlaceholder] = useState(
-    () => !renderAsDrawer && isInlinePanelPlaceholderVisible(),
-  );
-
-  const placeholderHandoffSettled = usePanelCollapseTransitionsReady(
-    "placeholder-handoff",
-    replacesVisiblePlaceholder,
-  );
+  useLayoutEffect(() => {
+    if (!renderAsDrawer && isOpen) dispatchBrowserViewBoundsSync();
+  }, [isConversationCollapsed, isOpen, renderAsDrawer]);
 
   const activeFixedTab =
     fixedTabs.find((fixedTab) => fixedTab.tab.id === activeTab?.id) ??
@@ -1501,7 +1466,9 @@ function ThreadSecondaryPanelContent({
         ...visibleTabs.map((tab) => ({
           id: tab.tab.id,
           label: tab.label,
-          restoresPlacementAfterRemoval: tab.tab.kind !== "new-tab",
+          restoresPlacementAfterRemoval:
+            !tab.transient && tab.tab.kind !== "new-tab",
+          transient: tab.transient === true,
         })),
       ] satisfies SidebarSplitTabDescriptor[])
     : [];
@@ -1629,14 +1596,6 @@ function ThreadSecondaryPanelContent({
       aria-hidden={!isOpen}
       inert={!isOpen}
       onFocusCapture={handlePanelFocusCapture}
-      onTransitionEnd={renderAsDrawer ? undefined : handlePanelTransitionEnd}
-      data-panel-collapse-instant={
-        !renderAsDrawer &&
-        !isSecondaryPanelResizing &&
-        !placeholderHandoffSettled
-          ? ""
-          : undefined
-      }
       swipeWidthPercent={
         renderAsDrawer || isSecondaryPanelResizing
           ? undefined
@@ -1657,8 +1616,7 @@ function ThreadSecondaryPanelContent({
               ? "border-l border-(--card-edge)"
               : "border-l border-border-seam group-data-[framed]/sidebar-wrapper:border-(--card-edge)"),
           isSecondaryPanelResizing && "right-0 left-0",
-          !isOpen && "pointer-events-none",
-          isOpen ? PANEL_SLIDE_OPEN_CLASS : PANEL_SLIDE_CLOSED_CLASS,
+          !isOpen && "pointer-events-none invisible translate-x-full",
         ],
       )}
     >
@@ -1696,7 +1654,7 @@ function ThreadSecondaryPanelContent({
         onCollapse={handlePanelCollapse}
         onResize={handlePanelResize}
         order={2}
-        style={SLIDING_SECONDARY_PANEL_STYLE}
+        style={SECONDARY_PANEL_STYLE}
         className="relative min-w-0 overflow-visible"
       >
         {asideMarkup}
@@ -1826,8 +1784,7 @@ function SecondaryPanelResizeHandle({
       tabIndex={-1}
       className={cn(
         "group relative shrink-0 overflow-visible bg-transparent",
-        PANEL_RESIZE_HANDLE_LAYER_CLASS,
-        PANEL_RESIZE_HANDLE_TRANSITION_CLASS,
+        "z-[25]",
         isConversationCollapsed ? "cursor-default" : "cursor-col-resize",
         isOpen && !isConversationCollapsed
           ? "w-0 opacity-100"
@@ -1840,7 +1797,7 @@ function SecondaryPanelResizeHandle({
         aria-hidden
         ref={hitTargetRef}
         data-panel-resize-hit-target=""
-        className={PANEL_RESIZE_HIT_TARGET_CLASS}
+        className="absolute inset-y-0 left-1/2 z-10 w-4 -translate-x-1/2 touch-none cursor-col-resize pointer-coarse:w-8 bg-transparent"
       />
       <span
         data-panel-resize-seam=""

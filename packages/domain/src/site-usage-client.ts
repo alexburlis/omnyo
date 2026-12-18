@@ -22,6 +22,7 @@ export const siteUsageRoutes = [
 export const siteUsageOperatingSystems = [
   "mac",
   "windows",
+  "linux",
   "ios",
   "android",
 ] as const;

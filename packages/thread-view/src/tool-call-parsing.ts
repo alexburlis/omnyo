@@ -57,7 +57,7 @@ export function extractShellCommandFromString(
 
   if (trimmed.length === 0) return undefined;
 
-  const match = /^(\S+)\s+(-lc|-c)\s+([\s\S]+)$/.exec(trimmed);
+  const match = /^(\S+)\s+(-lc|-c)\s+(\S[\s\S]*)$/.exec(trimmed);
 
   if (!match) return trimmed;
 

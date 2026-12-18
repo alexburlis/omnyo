@@ -7,6 +7,7 @@ import {
   type ProcessLauncherFailure,
   type ProcessLauncherRequest,
 } from "./process-launcher-protocol.js";
+import { createSourceWorker } from "./source-worker.js";
 import { getDefaultWorkloadQosClamp } from "./workload-qos.js";
 
 interface PendingRun {
@@ -182,15 +183,7 @@ function createWorker(entryPath: string): Worker {
     return new Worker(entryPath, { execArgv: [], env: SHARE_ENV });
   }
 
-  const api = import.meta.resolve("tsx/esm/api");
-  const entry = pathToFileURL(entryPath).href;
-  const bootstrap = `(async()=>{const{register}=await import(${JSON.stringify(api)});register();await import(${JSON.stringify(entry)});})();`;
-
-  return new Worker(bootstrap, {
-    eval: true,
-    execArgv: ["--conditions=source"],
-    env: SHARE_ENV,
-  });
+  return createSourceWorker(pathToFileURL(entryPath), { env: SHARE_ENV });
 }
 
 function workerEntryPath(): string {

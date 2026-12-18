@@ -1,6 +1,8 @@
 import { defineRpcContract } from "@omnyo/plugin-sdk";
 import { z } from "zod";
 
+export const LIVE_WINDOW_MS = 60 * 60 * 1000;
+
 export const NATIVE_PROVIDER_IDS = ["codex", "claude-code"] as const;
 
 export const nativeProviderIdSchema = z.enum(NATIVE_PROVIDER_IDS);
@@ -203,7 +205,16 @@ export const readChatOutputSchema = z
 
 export type ReadChatOutput = z.infer<typeof readChatOutputSchema>;
 
+export const chatImporterHostSignals = {
+  changed: { payload: z.null() },
+} as const;
+
 export const chatImporterHostContract = defineRpcContract({
+  liveScan: {
+    input: scanInputSchema.extend({ days: z.literal(1) }),
+    output: scanOutputSchema,
+  },
+  stopLive: { input: z.object({}).strict(), output: z.null() },
   scan: { input: scanInputSchema, output: scanOutputSchema },
   readChat: { input: readChatInputSchema, output: readChatOutputSchema },
 });

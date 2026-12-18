@@ -906,6 +906,7 @@
     },
     "@omnyo/integration-tests#test": {
       "dependsOn": [
+        "@omnyo/sdk#build",
         "//#ensure-native-modules",
         "@omnyo/agent-runtime#generate:test-bridges",
         "@omnyo/plugin-sdk#build",

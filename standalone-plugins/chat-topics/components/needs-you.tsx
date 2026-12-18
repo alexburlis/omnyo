@@ -21,10 +21,17 @@ interface NeedsYouActionProps {
   kind: NeedsYouActionKind;
   title: string;
   disabled?: boolean;
+  opensThread?: boolean;
   onAct: () => void;
 }
 
-export function NeedsYouAction({ kind, title, disabled = false, onAct }: NeedsYouActionProps) {
+export function NeedsYouAction({
+  kind,
+  title,
+  disabled = false,
+  opensThread = false,
+  onAct,
+}: NeedsYouActionProps) {
   const { label, icon, on } = ACTION[kind];
 
   return (
@@ -34,6 +41,7 @@ export function NeedsYouAction({ kind, title, disabled = false, onAct }: NeedsYo
       variant="soft"
       className="ct-need-act"
       data-need-action={kind}
+      data-sidebar-thread-tap={opensThread ? "" : undefined}
       aria-label={`${on} ${title}`}
       disabled={disabled}
       onPointerDown={(event) => event.stopPropagation()}

@@ -586,6 +586,7 @@ function needsYouRowButton(
     <NeedsYouAction
       kind="reply"
       title={title}
+      opensThread
       onAct={() => context.command("reply", item, false)}
     />
   );
@@ -648,7 +649,6 @@ function RowMenu({
           <SubChatToggle
             count={node.children.length}
             earlier={node.children.filter((child) => child.continuation).length}
-            fresh={node.newChildren}
             expanded={context.expanded.has(thread.id)}
             title={thread.displayTitle}
             onToggle={() => context.toggleSubchats(thread.id)}
@@ -803,7 +803,6 @@ function KidRow({ node, thread, context }: KidRowProps) {
                 <SubChatToggle
                   count={node.children.length}
                   earlier={node.children.filter((child) => child.continuation).length}
-                  fresh={node.newChildren}
                   expanded={context.expanded.has(thread.id)}
                   title={thread.displayTitle}
                   onToggle={() => context.toggleSubchats(thread.id)}
@@ -2243,11 +2242,11 @@ export function InboxFeed({
       if (show) {
         const intent = resolveOpenIntent(open);
 
+        onNavigate();
         navigate.toThread(
           item.family === null ? openTarget(entry, threads) : threadId,
           userInitiated ? chatTapOptions(intent) : { split: intent === "beside", open: intent },
         );
-        onNavigate();
       }
 
       scheduleFocus(keyOf(section, threadId));
@@ -2486,11 +2485,11 @@ export function InboxFeed({
   ) => {
     const intent = resolveOpenIntent(open);
 
+    onNavigate();
     navigate.toThread(
       threadId,
       userInitiated ? chatTapOptions(intent) : { split: intent === "beside", open: intent },
     );
-    onNavigate();
   };
 
   const member = (item: Item, run: InboxRun) => {
@@ -2520,8 +2519,8 @@ export function InboxFeed({
 
   const reply = (threadId: string) => {
     setOverlay(null);
-    navigate.toThread(threadId, chatTapOptions());
     onNavigate();
+    navigate.toThread(threadId, chatTapOptions());
     setComposerFor(threadId);
   };
 
@@ -3217,16 +3216,17 @@ export function InboxFeed({
       ),
       finished: () => members(rowsOf("finished")),
       ready: () => members(rowsOf("ready")),
-      waiting: () => (
-        <div className="ctf-timeline">
-          {waitingLanes.map(({ lane, rows }) => (
-            <Fragment key={lane}>
-              <SubGroup label={WAITING_LANE_LABEL[lane]} motionKey={`group:wait-${lane}`} />
-              {members(rows)}
-            </Fragment>
-          ))}
-        </div>
-      ),
+      waiting: () =>
+        waitingLanes.length === 0 ? null : (
+          <div className="ctf-timeline">
+            {waitingLanes.map(({ lane, rows }) => (
+              <Fragment key={lane}>
+                <SubGroup label={WAITING_LANE_LABEL[lane]} motionKey={`group:wait-${lane}`} />
+                {members(rows)}
+              </Fragment>
+            ))}
+          </div>
+        ),
       shelf: () =>
         rowsOf("shelf").map((item) => (
           <FeedRow

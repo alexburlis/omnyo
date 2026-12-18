@@ -2,6 +2,7 @@ import {
   Fragment,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -71,6 +72,7 @@ export interface SidebarSplitTabDescriptor {
   id: string;
   label: string;
   restoresPlacementAfterRemoval: boolean;
+  transient?: boolean;
 }
 
 export interface SidebarSplitPaneRenderArgs {
@@ -148,7 +150,7 @@ export function SidebarSplitContainer({
           );
 
     return setSidebarPaneMaximized(
-      restored,
+      selectSidebarTab(restored, restored.layout.focusedPaneId, activeTabId),
       isFullScreen ? restored.layout.focusedPaneId : null,
     );
   });
@@ -176,11 +178,11 @@ export function SidebarSplitContainer({
   const paneCount = countPanes(state.layout.root);
   const hasMultiplePanes = paneCount > 1;
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     stateRef.current = state;
   }, [state]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const previousExternalActiveTabId = previousActiveTabId.current;
     const previousAvailableTabs = previousTabs.current;
     const previousAvailable = previousAvailableTabs.map((tab) => tab.id);
@@ -272,6 +274,8 @@ export function SidebarSplitContainer({
   }, [storageKey]);
 
   useEffect(() => {
+    if (tabs.some((tab) => tab.transient) || stateRef.current !== state) return;
+
     const persistedValue = isCanonicalSidebarSplitState(
       state,
       availableTabIds,
@@ -303,7 +307,7 @@ export function SidebarSplitContainer({
         error,
       );
     }
-  }, [activeTabId, availableTabIds, panelStateId, state, storageKey]);
+  }, [activeTabId, availableTabIds, panelStateId, state, storageKey, tabs]);
 
   const commitState = useCallback(
     (

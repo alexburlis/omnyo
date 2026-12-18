@@ -2429,7 +2429,6 @@ export class ServerMoveService {
         runCommand: this.options.runCommand,
         spawnDetached: this.options.spawnDetached,
         uid: this.options.uid,
-        env: this.options.env,
         logPath: this.logPath(SERVER_MOVE_LOG_FILE_NAME),
       });
 

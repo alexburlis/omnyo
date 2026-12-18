@@ -17,6 +17,7 @@ import {
   useSidebarThreadShortcut,
 } from "@omnyo/plugin-sdk/app";
 import type { PluginSidebarThread, PluginThreadListProps } from "@omnyo/plugin-sdk/app";
+import { DecisionInbox } from "./components/decision-inbox.tsx";
 import { ProjectItems } from "./components/project-items.tsx";
 import {
   coworkerClaims,
@@ -96,6 +97,7 @@ import { useTags } from "./lib/use-tags.ts";
 import { useInboxPreferencesSync } from "./lib/use-inbox-sync.ts";
 import { OverlayScrollbar } from "./components/overlay-scrollbar.tsx";
 import "./app.css";
+import "./decision-inbox.css";
 import "./task-manager.css";
 
 const VIEW_KEY = "chat-topics:view";
@@ -474,8 +476,8 @@ const ChatRow = memo(function ChatRow({
 
             openFromClick(event, (_split, openIntent) => {
               onHintEnd();
-              navigate.toThread(thread.id, chatTapOptions(openIntent));
               onNavigate();
+              navigate.toThread(thread.id, chatTapOptions(openIntent));
             });
           }}
         >
@@ -550,7 +552,12 @@ const ChatRow = memo(function ChatRow({
               onRetry !== undefined ? (
               <NeedsYouAction kind="retry" title={title} onAct={() => onRetry(thread.id)} />
             ) : (
-              <NeedsYouAction kind="reply" title={title} onAct={() => onReply(thread.id)} />
+              <NeedsYouAction
+                kind="reply"
+                title={title}
+                opensThread
+                onAct={() => onReply(thread.id)}
+              />
             )
           }
           action={
@@ -576,7 +583,6 @@ const ChatRow = memo(function ChatRow({
               <SubChatToggle
                 count={node.children.length}
                 earlier={node.children.filter((child) => child.continuation).length}
-                fresh={node.newChildren}
                 expanded={expanded}
                 title={title}
                 onToggle={() => onToggle(thread.id)}
@@ -1250,8 +1256,8 @@ function ChatList(props: PluginThreadListProps) {
 
   const replyTo = useCallback(
     (threadId: string) => {
-      navigate.toThread(threadId, chatTapOptions());
       onNavigate();
+      navigate.toThread(threadId, chatTapOptions());
       setComposerFor(threadId);
     },
     [navigate, onNavigate],
@@ -1508,6 +1514,13 @@ export default definePluginApp((app) => {
         component: OnYouChip,
       },
     ],
+  });
+  app.slots.navPanel({
+    id: "inbox",
+    title: "Inbox",
+    icon: "Mail",
+    path: "inbox",
+    component: DecisionInbox,
   });
   app.slots.experimental_threadList({
     id: "topics",

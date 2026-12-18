@@ -14,8 +14,13 @@ The public website at `https://omnyohq.com` is the TanStack Start app in
 - `GET /api/v0/health` returns `{"ok":true}` for readiness.
 - The root filesystem is read-only. The only writable mount is
   `/app/apps/landing/.next/cache`, which the server does not use.
-- The server loads `/run/secrets/app.env` if it exists. The site needs no
-  secrets.
+- The server loads `/run/secrets/app.env` if it exists. Homepage installer alerts require
+  `OMNYO_DOWNLOAD_ALERT_KEY`, a server-only Mailwerk lead key for Omnyo.
+  Activate the transactional `homepage_download` template bound to the reviewed
+  `site_owner` policy before enabling it. An absent key returns 503 on the
+  alert route and leaves downloads available. Only newly consented homepage
+  clicks qualify. TestFlight links are excluded. Each server limits sends to
+  20 attempts per minute and never retries ambiguous delivery.
 - `/releases/latest.json` stays as the static version 0.1.17 updater manifest
   that old Tauri clients still request. It is not a release of the current
   Omnyo application.

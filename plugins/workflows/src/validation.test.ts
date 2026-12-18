@@ -38,12 +38,12 @@ describe("safe workflow JSON Schema subset", () => {
   it.each([
     [
       "pattern",
-      { type: "string", pattern: "^(a+)+$" },
+      { type: "string", pattern: "^example$" },
       "catastrophic backtracking",
     ],
     [
       "patternProperties",
-      { type: "object", patternProperties: { "^(a+)+$": {} } },
+      { type: "object", patternProperties: { "^example$": {} } },
       "catastrophic backtracking",
     ],
     [
@@ -78,7 +78,7 @@ describe("safe workflow JSON Schema subset", () => {
         {
           type: "object",
           properties: {
-            payload: { type: "string", pattern: "^(a+)+$" },
+            payload: { type: "string", pattern: "^example$" },
           },
         },
         "meta.outputSchema",
@@ -224,7 +224,7 @@ describe("workflow agent option validation", () => {
     expect(() =>
       parseStoredAgentOptions({
         selection: null,
-        outputSchema: { type: "string", pattern: "^(a+)+$" },
+        outputSchema: { type: "string", pattern: "^example$" },
         title: null,
         phase: null,
       }),

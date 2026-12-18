@@ -507,7 +507,7 @@ A neutral fill token mixed with transparent at 59 % or less, in plugin CSS or an
 | File | Lines |
 | --- | --- |
 | [standalone-plugins/chat-groups/app.css](../../../standalone-plugins/chat-groups/app.css) | 67 |
-| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 567, 679, 2480 |
+| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 565, 677, 2477 |
 | [standalone-plugins/inline-ui/app.css](../../../standalone-plugins/inline-ui/app.css) | 148 |
 
 ### `ink-mix-fills` — 4 lines in 3 files
@@ -530,7 +530,7 @@ A hover on --accent, --muted, --background or --popover, an open or expanded sta
 | [apps/app/src/components/pickers/BranchPicker.tsx](../../../apps/app/src/components/pickers/BranchPicker.tsx) | 392 |
 | [apps/app/src/components/pickers/ParentThreadPicker.tsx](../../../apps/app/src/components/pickers/ParentThreadPicker.tsx) | 101 |
 | [apps/app/src/components/promptbox/mentions/MentionMenu.tsx](../../../apps/app/src/components/promptbox/mentions/MentionMenu.tsx) | 970 |
-| [apps/app/src/components/ui/sidebar.tsx](../../../apps/app/src/components/ui/sidebar.tsx) | 2968 |
+| [apps/app/src/components/ui/sidebar.tsx](../../../apps/app/src/components/ui/sidebar.tsx) | 3075 |
 | [apps/app/src/views/thread-detail/ThreadDetailHeader.tsx](../../../apps/app/src/views/thread-detail/ThreadDetailHeader.tsx) | 559 |
 | [plugins/tasks/editor/tasks-editor.tsx](../../../plugins/tasks/editor/tasks-editor.tsx) | 665 |
 | [plugins/tasks/views/detail/rail.tsx](../../../plugins/tasks/views/detail/rail.tsx) | 208, 229, 315 |

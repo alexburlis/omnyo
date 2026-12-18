@@ -3,6 +3,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
+import { fileURLToPath } from "node:url";
 import { createManagedHost } from "./managed-host.js";
 import { MANAGED_HOLDING_MS, managedIdSchema } from "./managed-contract.js";
 import {
@@ -10,6 +11,10 @@ import {
   managedFixture,
   TEST_OWNER,
 } from "./managed-test-fixture.js";
+
+const recoveryWorker = fileURLToPath(
+  new URL("./managed-recovery-worker.mts", import.meta.url),
+);
 
 describe("managed durable transition recovery", () => {
   it.each(["after-intent", "after-rename"] as const)(
@@ -214,17 +219,22 @@ describe("managed durable transition recovery", () => {
         "survives a killed worker",
       );
       const approved = await fixture.approve(allocation);
-      const moduleUrl = new URL("./managed-host.ts", import.meta.url).href;
-      const script = `import {createManagedHost} from ${JSON.stringify(moduleUrl)}; const keepalive=setInterval(()=>{},1000); const host=createManagedHost({dataDir:${JSON.stringify(fixture.options.dataDir)},homeDirectory:${JSON.stringify(fixture.home)},inspectProcesses:async()=>({kind:'idle'}),fault:async(stage)=>{if(stage==='after-intent'){process.send('durable-intent');await new Promise(()=>{});}}});await host.managedTransition(${JSON.stringify({ ...managedExact(approved), action: "quarantine", expiryEnabledAt: null, settledConsumerThreadIds: [] })});clearInterval(keepalive);`;
       child = spawn(
         process.execPath,
         [
           "--conditions=source",
           "--import",
           "tsx",
-          "--input-type=module",
-          "-e",
-          script,
+          recoveryWorker,
+          "quarantine",
+          fixture.options.dataDir,
+          fixture.home,
+          JSON.stringify({
+            ...managedExact(approved),
+            action: "quarantine",
+            expiryEnabledAt: null,
+            settledConsumerThreadIds: [],
+          }),
         ],
         { stdio: ["ignore", "pipe", "pipe", "ipc"] },
       );
@@ -272,8 +282,6 @@ describe("managed durable transition recovery", () => {
     let childClosed: Promise<void> | null = null;
 
     try {
-      const moduleUrl = new URL("./managed-host.ts", import.meta.url).href;
-
       const input = {
         hostId: "hst_managedhost",
         ownerThreadId: TEST_OWNER,
@@ -289,16 +297,17 @@ describe("managed durable transition recovery", () => {
         disposition: "disposable-when-owner-ends",
       };
 
-      const script = `import {createManagedHost} from ${JSON.stringify(moduleUrl)}; const keepalive=setInterval(()=>{},1000); const host=createManagedHost({dataDir:${JSON.stringify(fixture.options.dataDir)},homeDirectory:${JSON.stringify(fixture.home)},fault:async(stage,id)=>{if(stage==='after-allocation-payload'){process.send(id);await new Promise(()=>{});}}});await host.managedAllocate(${JSON.stringify(input)});clearInterval(keepalive);`;
       child = spawn(
         process.execPath,
         [
           "--conditions=source",
           "--import",
           "tsx",
-          "--input-type=module",
-          "-e",
-          script,
+          recoveryWorker,
+          "allocate",
+          fixture.options.dataDir,
+          fixture.home,
+          JSON.stringify(input),
         ],
         { stdio: ["ignore", "pipe", "pipe", "ipc"] },
       );

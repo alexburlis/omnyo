@@ -637,8 +637,8 @@ A raw button drawn as an icon button by plugin CSS. Replace with `Button variant
 | [standalone-plugins/canvas/components/share.tsx](../../../standalone-plugins/canvas/components/share.tsx) | 59 |
 | [standalone-plugins/canvas/components/world.tsx](../../../standalone-plugins/canvas/components/world.tsx) | 1679, 1698 |
 | [standalone-plugins/chat-groups/app.tsx](../../../standalone-plugins/chat-groups/app.tsx) | 414, 492, 535 |
-| [standalone-plugins/chat-topics/app.tsx](../../../standalone-plugins/chat-topics/app.tsx) | 560, 1430 |
-| [standalone-plugins/chat-topics/components/answer-card.tsx](../../../standalone-plugins/chat-topics/components/answer-card.tsx) | 151 |
+| [standalone-plugins/chat-topics/app.tsx](../../../standalone-plugins/chat-topics/app.tsx) | 565, 1434 |
+| [standalone-plugins/chat-topics/components/answer-card.tsx](../../../standalone-plugins/chat-topics/components/answer-card.tsx) | 157 |
 | [standalone-plugins/chat-topics/components/chat-actions.tsx](../../../standalone-plugins/chat-topics/components/chat-actions.tsx) | 69 |
 | [standalone-plugins/chat-topics/components/feed.tsx](../../../standalone-plugins/chat-topics/components/feed.tsx) | 548 |
 | [standalone-plugins/chat-topics/components/inbox-settings.tsx](../../../standalone-plugins/chat-topics/components/inbox-settings.tsx) | 28, 37 |
@@ -667,7 +667,7 @@ The plugin CSS behind those classes. Delete with the last user. `:focus-visible`
 | [standalone-plugins/canvas/app.css](../../../standalone-plugins/canvas/app.css) | 86, 105, 111, 115, 123, 124, 135, 695, 712, 717 |
 | [standalone-plugins/canvas/project.css](../../../standalone-plugins/canvas/project.css) | 143, 152, 155, 209, 224, 348, 351, 352, 1059, 1078, 1295, 1422 |
 | [standalone-plugins/chat-groups/app.css](../../../standalone-plugins/chat-groups/app.css) | 241, 252, 301, 305, 311 |
-| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 288, 291, 294, 300, 322, 1008, 1020, 1075, 1097, 2210, 2211, 2550, 2568, 2615, 2618 |
+| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 286, 289, 292, 298, 320, 1003, 1015, 1070, 1092, 2207, 2208, 2547, 2565, 2612, 2615 |
 | [standalone-plugins/chat-topics/task-manager.css](../../../standalone-plugins/chat-topics/task-manager.css) | 1, 15, 273 |
 | [standalone-plugins/project-actions/app.css](../../../standalone-plugins/project-actions/app.css) | 38, 133, 136, 207, 221, 381, 408 |
 | [standalone-plugins/skill-discovery/app.css](../../../standalone-plugins/skill-discovery/app.css) | 129, 149, 166, 170, 321, 327, 337, 341, 1166, 1171, 1176, 1212 |

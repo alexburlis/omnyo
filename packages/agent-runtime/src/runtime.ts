@@ -76,6 +76,7 @@ import type {
   AgentRuntimeOptions,
   AgentRuntimeSkillRoot,
   ReapedIdleProviderSession,
+  RunTurnArgs,
   RunTurnResult,
 } from "./types.js";
 import {
@@ -551,10 +552,12 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
     resultSchema: SendJsonRpcRequestArgs<TResult>["resultSchema"];
     timeoutMs?: number;
     afterTimeout?: SendJsonRpcRequestArgs<TResult>["afterTimeout"];
+    onBridgePhase?: RunTurnArgs["onBridgePhase"];
     recovery?: RequestRecoveryArgs;
     allowUnarchive?: boolean;
   }): Promise<TResult> {
     return sendRequestWithRecovery({
+      ...(args.onBridgePhase && { onBridgePhase: args.onBridgePhase }),
       allowUnarchive: args.allowUnarchive ?? true,
       proc: args.proc,
       recovery: args.recovery,
@@ -573,6 +576,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
   }
 
   interface RequestRecoveryPolicy<TResult> {
+    onBridgePhase?: RunTurnArgs["onBridgePhase"];
     allowUnarchive: boolean;
     proc: ProviderProcess;
     recovery: RequestRecoveryArgs | undefined;
@@ -583,11 +587,19 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
     args: RequestRecoveryPolicy<TResult>,
   ): Promise<TResult> {
     try {
-      return await sendJsonRpcRequest({
+      args.onBridgePhase?.("bridge.encode");
+
+      const response = sendJsonRpcRequest({
         ...args.request,
         child: args.proc.child,
         pending: args.proc.pending,
       });
+
+      args.onBridgePhase?.("bridge.sent");
+      const result = await response;
+      args.onBridgePhase?.("bridge.reply");
+
+      return result;
     } catch (error) {
       const hint = rejectionHint(error, {
         providerId: args.proc.providerId,
@@ -616,6 +628,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
       case "sessionArchived":
         if (recovery !== undefined && hint.retryable && args.allowUnarchive) {
           return await unarchiveAndRetryRequest({
+            onBridgePhase: args.onBridgePhase,
             error,
             proc: args.proc,
             recovery,
@@ -663,6 +676,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
   }
 
   interface RetryableRequestArgs<TResult> {
+    onBridgePhase?: RunTurnArgs["onBridgePhase"];
     error: unknown;
     proc: ProviderProcess;
     recovery: RequestRecoveryArgs;
@@ -693,6 +707,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
     }
 
     return sendRequestWithRecovery({
+      onBridgePhase: args.onBridgePhase,
       allowUnarchive: false,
       proc: retryProc,
       recovery,
@@ -1777,6 +1792,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
     },
 
     async startThread({
+      onBridgePhase,
       environmentId,
       threadId,
       projectId,
@@ -1903,6 +1919,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
             }
 
             await runtime.runTurn({
+              ...(onBridgePhase && { onBridgePhase }),
               threadId,
               input,
               clientRequestId,
@@ -2042,6 +2059,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
     },
 
     async runTurn({
+      onBridgePhase,
       threadId,
       input,
       clientRequestId,
@@ -2124,6 +2142,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
             await sendCommand({
               proc,
               message: cmd,
+              ...(onBridgePhase && { onBridgePhase }),
               resultSchema: ignoredJsonRpcResultSchema,
               afterTimeout: {
                 resolve: () => {},
@@ -2190,6 +2209,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
     },
 
     async steerTurn({
+      onBridgePhase,
       threadId,
       expectedTurnId,
       input,
@@ -2280,6 +2300,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
             await sendCommand({
               proc,
               message: cmd,
+              ...(onBridgePhase && { onBridgePhase }),
               resultSchema: ignoredJsonRpcResultSchema,
               recovery: {
                 providerId: pid,

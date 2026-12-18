@@ -520,12 +520,12 @@ function PrivacyRoute() {
       <p>
         With Usage analytics on, this website can send the fixed events listed
         below to our own website server. That server forwards only validated
-        event fields to an explicitly configured Omnyo collector. Until the
-        collector is configured, no new usage stream is collected. The collector
-        increments a total for the UTC day and event category; it stores no raw
-        website events or visitor identifier. These are counts of actions, not
-        unique visitors or completed installations, and we do not use them as
-        public popularity figures.
+        event fields to an explicitly configured Omnyo collector. The collector
+        receives events only when configured. The collector increments a total
+        for the UTC day and event category; it stores no raw website events or
+        visitor identifier. These are counts of actions, not unique visitors or
+        completed installations. We share category totals with PostHog EU. We do
+        not use them as public popularity figures.
       </p>
 
       <p>
@@ -539,6 +539,15 @@ function PrivacyRoute() {
         the network services carrying it; this does not establish an
         aggregate-only logging policy for every production hop. We rely on your
         consent (§25(1) TDDDG, Art. 6(1)(a) GDPR).
+      </p>
+
+      <p>
+        With the same permission, clicking an installer on the homepage can also
+        notify the site owner by email through Mailwerk and Amazon SES. The
+        browser sends the installer filename to{" "}
+        <code>/api/usage/home-download</code>. Our server adds the platform and
+        UTC time. The email contains no visitor details. A click does not tell
+        us whether the download finished.
       </p>
 
       <h3>Error reports, if you allow them</h3>
@@ -652,9 +661,8 @@ function PrivacyRoute() {
       <p>
         This dictionary describes the updated website event format. Every event
         requires a current Usage analytics grant and no browser objection.
-        Unknown event names or extra fields are rejected. All events have the
-        same destination: the website’s first-party{" "}
-        <code>/api/usage/event</code>
+        Unknown event names or extra fields are rejected. The events in this
+        table use the website’s first-party <code>/api/usage/event</code>
         route and, only when configured, the Omnyo collector’s
         <code> /metrics/site-events</code> route. The collector retains UTC-day
         category totals with no visitor or event-level records. No website
@@ -723,7 +731,12 @@ function PrivacyRoute() {
         <li>
           <strong>PostHog</strong> (PostHog, Inc.) holds earlier pseudonymous
           website and app events in its EU cloud. Older installed builds can
-          still send there. The updated website no longer sends to PostHog.
+          still send there. Our servers also send grouped statistics to PostHog
+          EU for up to seven years. These cover daily website actions by
+          category, daily registrations, total accounts, accounts with a linked
+          server and weekly counts of active installations. These reports
+          contain no visitor, installation or account identifiers. The browser
+          and current app do not contact PostHog directly.
         </li>
         <li>
           <strong>Sentry</strong> (Functional Software, Inc.) receives crash

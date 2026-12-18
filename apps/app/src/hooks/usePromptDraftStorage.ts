@@ -136,7 +136,8 @@ function persistPromptDraftCache(storageKey: string): void {
     failedPromptDraftStorageKeys.add(storageKey);
     cachedEntry.rawValue = readStoredPromptDraftValue(storageKey);
     console.warn(
-      `[prompt-draft] could not persist draft for ${storageKey}; keeping it in memory only`,
+      "[prompt-draft] could not persist draft for %s; keeping it in memory only",
+      storageKey,
       error,
     );
   }

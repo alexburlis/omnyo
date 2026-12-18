@@ -128,7 +128,14 @@ export interface EnsureProviderArgs {
   providerId: string;
 }
 
-export interface StartThreadArgs {
+interface TurnBridgeTiming {
+  /** Local monotonic milestones only. Never include request or response content. */
+  onBridgePhase?: (
+    phase: "bridge.encode" | "bridge.sent" | "bridge.reply",
+  ) => void;
+}
+
+export interface StartThreadArgs extends TurnBridgeTiming {
   bridgeLaunch: AgentRuntimeBridgeLaunch;
   skillRoots?: readonly AgentRuntimeSkillRoot[];
   environmentId: string;
@@ -197,7 +204,7 @@ export interface ResumeThreadResult {
   providerThreadId: string;
 }
 
-export interface RunTurnArgs {
+export interface RunTurnArgs extends TurnBridgeTiming {
   threadId: string;
   input: PromptInput[];
   clientRequestId: ClientTurnRequestId;
@@ -208,7 +215,7 @@ export interface RunTurnArgs {
 
 export type RunTurnResult = { status: "started" } | { status: "unconfirmed" };
 
-export interface SteerTurnArgs {
+export interface SteerTurnArgs extends TurnBridgeTiming {
   steerSource?: "user" | "non-user";
   threadId: string;
   expectedTurnId: string;

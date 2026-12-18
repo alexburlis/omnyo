@@ -82,6 +82,7 @@ import {
 import { startPruneJob } from "./prune.js";
 import { createRelayRateLimiters } from "./rate-limit.js";
 import { createTunnelRegistry } from "./tunnel/registry.js";
+import { reportUsage } from "./usage/report.js";
 import { createUsageCollector } from "./usage/collector.js";
 
 export { REVOCATION_JOURNAL_FILE } from "./gate/revocation.js";
@@ -456,10 +457,19 @@ export async function startRelay(
     const usageCollector = createUsageCollector(usageDatabase, now);
     usageCollector.maintain();
 
-    const usageMaintainTimer = setInterval(
-      () => usageCollector.maintain(),
-      USAGE_MAINTAIN_INTERVAL_MS,
-    );
+    const report = () =>
+      reportUsage(
+        options.env.OMNYO_USAGE_POSTHOG_TOKEN,
+        usageDatabase,
+        database.sqlite,
+        now(),
+        log,
+      );
+
+    const usageMaintainTimer = setInterval(() => {
+      usageCollector.maintain();
+      void report();
+    }, USAGE_MAINTAIN_INTERVAL_MS);
 
     usageMaintainTimer.unref();
     cleanup.push(() => clearInterval(usageMaintainTimer));
@@ -709,6 +719,7 @@ export async function startRelay(
     const publicPort = await listen(listener, config.port);
     const stopSweep = gate.startRevocationSweep();
     state = "live";
+    void report();
     log.info("relay.live", {
       clientIpSource: config.edge.clientIpSource,
       publicPort,

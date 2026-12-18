@@ -423,7 +423,7 @@ const FRONTEND_SLOT_PROP_FIELDS = {
     "useStatus",
   ],
   navPanel: ["subPath", "experimental_LunaReviews"],
-  threadPanelAction: ["threadId", "experimental_navigation", "params"],
+  threadPanelAction: ["threadId", "params", "experimental_navigation"],
   experimental_newThreadPanelAction: ["projectId", "params"],
   pendingInteraction: ["interaction", "submit", "cancel"],
   sidebarFooterAction: [],

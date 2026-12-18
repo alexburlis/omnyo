@@ -2,7 +2,12 @@ import { createServer } from "node:http";
 import { once } from "node:events";
 import { describe, expect, it } from "vitest";
 
-import { ANALYTICS_CONSENT_COOKIE, SITE_USAGE_PATH } from "./config";
+import { createDownloadAlert } from "./download-alert.server";
+import {
+  HOME_DOWNLOAD_PATH,
+  ANALYTICS_CONSENT_COOKIE,
+  SITE_USAGE_PATH,
+} from "./config";
 import { handleAnalyticsRoute, type AnalyticsRouteOptions } from "./server";
 
 interface Forwarded {
@@ -102,6 +107,7 @@ describe("website usage boundary", () => {
     { dnt: "1" },
     { "sec-gpc": "1" },
     { origin: "https://other.test" },
+    { origin: "null" },
     { origin: "" },
   ])("refuses a missing, obsolete or objected grant: %j", async (headers) => {
     const { calls, options } = upstream();
@@ -336,5 +342,132 @@ describe("consent default", () => {
     );
 
     expect(await response?.json()).toEqual({ choice: "rejected" });
+  });
+});
+
+describe("fixed owner homepage alerts", () => {
+  const url = "https://omnyohq.com" + HOME_DOWNLOAD_PATH;
+  const fileName = "Omnyo-Windows-arm64.exe";
+  const body = JSON.stringify({ fileName });
+  it("uses only reviewed installer names and server metadata without a metrics collector", async () => {
+    const calls: RequestInit[] = [];
+
+    const downloadAlert = createDownloadAlert(
+      "test-key",
+      async (target, init) => {
+        expect(target).toBe("https://api.mailwerk.io/v1/leads");
+        calls.push(init!);
+
+        return Response.json({ status: "sent" });
+      },
+    );
+
+    const options = { downloadAlert, collectorOrigin: undefined, fetch };
+
+    for (const file of [
+      fileName,
+      "Omnyo-Windows-x64.exe",
+      "Omnyo-Linux-x64.AppImage",
+      "Omnyo-Linux-arm64.AppImage",
+      "Omnyo-Android.apk",
+      "Omnyo-macOS.zip",
+      "omnyo-1.2.3-arm64.zip",
+    ]) {
+      const response = await handleAnalyticsRoute(
+        request({ url, body: JSON.stringify({ fileName: file }) }),
+        options,
+      );
+
+      expect(response?.status).toBe(204);
+      const call = calls.at(-1)!;
+      expect([...new Headers(call.headers)]).toEqual([
+        ["authorization", "Bearer test-key"],
+        ["content-type", "application/json"],
+      ]);
+      expect(JSON.parse(String(call.body))).toEqual({
+        template: "homepage_download",
+        replyTo: "hello@omnyohq.com",
+        requestId: expect.any(String),
+        variables: {
+          fileName: file,
+          platform: expect.stringMatching(/Windows|Mac|macOS|Linux|Android/),
+          requestedAt: expect.stringMatching(/Z$/),
+        },
+      });
+    }
+
+    expect(calls).toHaveLength(7);
+  });
+
+  it("blocks prior grants, objections, off-site requests, arbitrary assets and recipient overrides", async () => {
+    const { calls, options } = upstream();
+
+    const settings = {
+      ...options,
+      downloadAlert: createDownloadAlert("test-key", options.fetch),
+    };
+
+    expect(
+      (
+        await handleAnalyticsRoute(
+          request({
+            headers: {
+              cookie: "omnyo_analytics_consent_v2=accepted:" + Date.now(),
+            },
+          }),
+          upstream().options,
+        )
+      )?.status,
+    ).toBe(204);
+
+    for (const headers of [
+      { cookie: "" },
+      { cookie: "omnyo_analytics_consent_v2=accepted:" + Date.now() },
+      { origin: "https://other.test" },
+      { origin: "null" },
+      { dnt: "1" },
+      { "sec-gpc": "1" },
+    ]) {
+      expect(
+        (await handleAnalyticsRoute(request({ url, body, headers }), settings))
+          ?.status,
+      ).toBe(403);
+    }
+
+    for (const input of [
+      { fileName, to: "other@example.test" },
+      { fileName: "other.exe" },
+      { fileName: "../" + fileName },
+      { fileName: "5FJT3CyH" },
+    ]) {
+      expect(
+        (
+          await handleAnalyticsRoute(
+            request({ url, body: JSON.stringify(input) }),
+            settings,
+          )
+        )?.status,
+      ).toBe(400);
+    }
+
+    expect(calls).toHaveLength(0);
+  });
+
+  it("bounds bursts and does not retry unknown outcomes", async () => {
+    let count = 0;
+
+    const send = async () => {
+      count++;
+
+      return Response.json({ status: count === 1 ? "unknown" : "sent" });
+    };
+
+    expect(await createDownloadAlert(undefined, send)({ fileName })).toBe(503);
+    const alert = createDownloadAlert("test-key", send);
+    expect(await alert({ fileName })).toBe(502);
+
+    for (let i = 1; i < 20; i++) expect(await alert({ fileName })).toBe(204);
+    expect(await alert({ fileName })).toBe(429);
+    expect(count).toBe(20);
   });
 });

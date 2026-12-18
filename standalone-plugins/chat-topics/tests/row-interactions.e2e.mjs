@@ -10,6 +10,8 @@ import {
 } from "../../test-harness/playwright-plugin-app.mjs";
 import { work } from "./work-fixtures.ts";
 import {
+  card,
+  question,
   entry as inboxEntry,
   snapshot as inboxSnapshot,
   waiting as inboxWaiting,
@@ -816,6 +818,8 @@ try {
         snapshot: async () => ({ questions: fixture.questions }),
         command: async (input) => {
           fixture.answers.push(input);
+
+          if (fixture.loseConfirmation) throw new Error("Unconfirmed");
         },
       },
       experimental_inbox: {
@@ -991,6 +995,9 @@ try {
 
     const fakeSdk = {
       ...runtime.pluginSdkApp,
+      ThreadChat: ({ threadId, variant }) =>
+        react.createElement("section", null, threadId + " " + variant),
+      Markdown: ({ content }) => react.createElement("div", null, content),
       experimental_useInboxSnapshot: () => {
         const view = react.useSyncExternalStore(
           (listener) => {
@@ -1087,9 +1094,13 @@ try {
 
     let List;
     let TaskFooter;
+    let Deck;
     plugin.default({
       composer: { customize: () => {} },
       slots: {
+        navPanel: ({ id, component }) => {
+          if (id === "inbox") Deck = component;
+        },
         settingsSection: () => {},
         experimental_threadList: ({ component }) => {
           List = component;
@@ -1121,6 +1132,14 @@ try {
       fixture.render();
     };
 
+    fixture.publish = publishInbox;
+    fixture.openDeck = () => {
+      fixture.showList = false;
+      fixture.showDeck = true;
+      mount.style.width = "320px";
+      fixture.render();
+    };
+
     fixture.unmount = () => root.render(null);
     fixture.render = () =>
       root.render(
@@ -1133,16 +1152,18 @@ try {
                 react.createElement(TaskFooter, { experimental_placement: "footer" }),
                 taskFooterTarget,
               ),
-          fixture.showList
-            ? react.createElement(List, {
-                activeThreadId: fixture.active,
-                activeProjectId: base.projectId,
-                experimental_scope: fixture.scope,
-                isCompactViewport: fixture.compact,
-                searchQuery: "",
-                onNavigate: () => {},
-              })
-            : null,
+          fixture.showDeck
+            ? react.createElement(Deck)
+            : fixture.showList
+              ? react.createElement(List, {
+                  activeThreadId: fixture.active,
+                  activeProjectId: base.projectId,
+                  experimental_scope: fixture.scope,
+                  isCompactViewport: fixture.compact,
+                  searchQuery: "",
+                  onNavigate: () => {},
+                })
+              : null,
         ),
       );
     fixture.close = () => {
@@ -1154,6 +1175,197 @@ try {
     fixture.render();
     globalThis.__rowInteractions = fixture;
   });
+
+  if (process.argv.includes("--decision-inbox-only")) {
+    const deck = page.locator(".ct-decisions");
+    const button = (name) => deck.getByRole("button", { name, exact: true });
+    const primary = deck.locator(".ct-decision-primary");
+
+    const topic = (ids) =>
+      inboxEntry("human", {
+        title: "Invoice export",
+        projectId: "row-fixture-project",
+        reason: { kind: "question", threadId: "human", text: "Export details" },
+        card: question(ids[0], { questionIds: ids }),
+      });
+
+    const resume = inboxEntry("error", {
+      title: "Failed export",
+      state: "failed",
+      card: card(
+        { kind: "resume", targetThreadId: "child", targetTitle: "Upload" },
+        { kind: "problem" },
+      ),
+    });
+
+    const native = (id, revision = 1) => ({
+      id,
+      threadId: "human",
+      revision,
+      state: "open",
+      createdAt: 1,
+      question: {
+        prompt: id === "format" ? "Choose a format" : "Which time zone?",
+        context: null,
+        options:
+          id === "format"
+            ? ["CSV", "Excel"].map((value) => ({ value, label: value, preview: value + " sample" }))
+            : [],
+        multiSelect: false,
+        allowFreeText: true,
+        additiveNotes: true,
+      },
+    });
+
+    const update = (entries, questions, stale = false) =>
+      page.evaluate(
+        ([inbox, items, outdated]) => {
+          const fixture = globalThis.__rowInteractions;
+
+          fixture.questions = items;
+          fixture.publish({ snapshot: inbox, status: "ready", stale: outdated });
+        },
+        [inboxSnapshot({ inbox: entries }), questions, stale],
+      );
+
+    const sent = () => page.evaluate(() => globalThis.__rowInteractions.answers);
+
+    await page.evaluate(() => globalThis.__rowInteractions.openDeck());
+    await deck.waitFor();
+    await update([topic(["format", "zone"]), resume], [native("format"), native("zone")]);
+    await deck.getByText("CSV sample").waitFor();
+    await button("CSV").click();
+    await deck.getByPlaceholder("Your answer").fill("Berlin");
+    assert.equal(await primary.count(), 1);
+    assert.doesNotMatch(await deck.innerText(), /Demo|Simulate|Replay|More cases/);
+    assert.equal(await deck.evaluate((el) => el.scrollWidth <= el.clientWidth), true);
+    await button("View context for Invoice export").click();
+    await page.getByText("human timeline").waitFor();
+    await page.getByRole("button", { name: "Back to decision" }).click();
+    assert.equal(await deck.getByPlaceholder("Your answer").inputValue(), "Berlin");
+    await button("Next decision").click();
+    await deck.getByText("Upload", { exact: true }).waitFor();
+    await button("Previous decision").click();
+    assert.equal(await deck.getByPlaceholder("Your answer").inputValue(), "Berlin");
+    await button("Review").click();
+    await update([resume, topic(["zone"])], [native("zone")]);
+    await button("Review").waitFor();
+    await deck.getByText(/Only the remaining questions/).waitFor();
+    assert.equal(await deck.getByPlaceholder("Your answer").inputValue(), "Berlin");
+    assert.equal(await button("CSV").count(), 0);
+    await button("Review").click();
+    await page.evaluate(
+      (q) => {
+        globalThis.__rowInteractions.questions = [q];
+      },
+      native("zone", 2),
+    );
+    await button("Send answer").click();
+    await deck.getByPlaceholder("Your answer").waitFor();
+    await page.waitForFunction(
+      () => document.querySelector(".ct-decisions textarea")?.value === "",
+    );
+    assert.deepEqual(await sent(), []);
+    checks.push("one action, draft continuity, partial resolution and a revision-only edit");
+    await deck.getByPlaceholder("Your answer").fill("UTC");
+    await button("Review").click();
+    await button("Send answer").evaluate((el) => {
+      el.click();
+      el.click();
+    });
+    await deck.getByText("Answer sent.").waitFor();
+    const commands = await sent();
+
+    assert.equal(commands.length, 1);
+    assert.equal(commands[0].threadId, "human");
+    assert.deepEqual(commands[0].command.answers, [
+      { id: "zone", revision: 2, answer: { selected: [], freeText: "UTC" } },
+    ]);
+    await update([resume], []);
+    await button("Next decision").click();
+    await button("Review").click();
+    await button("Resume chat").click();
+    await deck.getByText("Resume requested.").waitFor();
+    assert.deepEqual(await page.evaluate(() => globalThis.__rowInteractions.inboxActions), [
+      {
+        action: "resume",
+        threadId: "error",
+        targetThreadId: "child",
+        latch: resume.latch,
+        displayedReceiptIds: ["r1"],
+      },
+    ]);
+    checks.push("one answer for the new revision and latched recovery for the failed child");
+    await update([topic(["zone"])], [native("zone", 3)]);
+    await button("Next decision").click();
+    const field = deck.getByPlaceholder("Your answer");
+    await field.fill("Berlin");
+    await button("Review").click();
+    await update([], []);
+    await deck.getByText("This chat left the Inbox.").waitFor();
+    assert.equal(await button("Send answer").count(), 0);
+    await update([topic(["zone"])], [native("zone", 4)]);
+    await field.waitFor();
+    await deck.getByText("This chat is back in your Inbox.").waitFor();
+    assert.equal(await field.inputValue(), "");
+    await field.fill("Zurich");
+    await button("Review").click();
+    await page.evaluate(() => {
+      globalThis.__rowInteractions.loseConfirmation = true;
+    });
+    await button("Send answer").click();
+    await button("Check chat").waitFor();
+    await update([topic(["zone"])], [native("zone", 4)], true);
+    await button("Refresh").waitFor();
+    assert.equal(await button("Send answer").count(), 0);
+    await update([topic(["zone"])], [native("zone", 4)]);
+    await button("Check chat").click();
+    assert.equal(await activeId(), "human");
+    assert.equal((await sent()).length, 2);
+    checks.push("withdrawn, reopened, stale and unconfirmed delivery do not resend");
+
+    const archived = inboxEntry("archive", {
+      title: "Completed design",
+      card: card({ kind: "archive" }),
+    });
+
+    const result = inboxEntry("done", { title: "Export report" });
+
+    await update([archived, result], []);
+    await button("Queue").click();
+    await deck.getByRole("button", { name: /Completed design/ }).click();
+    await button("Review").click();
+    await button("Archive chat").waitFor();
+    await update([result], []);
+    await deck.getByText("This chat left the Inbox.").waitFor();
+    assert.equal(await button("Archive chat").count(), 0);
+    await button("Next decision").click();
+    await button("Review").click();
+    await button("Mark reviewed").click();
+    await deck.getByText("Result reviewed.").waitFor();
+    await update([archived], []);
+    await button("Next decision").click();
+    await button("Review").click();
+    await button("Archive chat").click();
+    await deck.getByText("Chat archived.").waitFor();
+    assert.deepEqual(
+      await page.evaluate(() => globalThis.__rowInteractions.inboxActions.slice(1)),
+      [
+        { action: "ok", threadId: "done", latch: result.latch, displayedReceiptIds: ["r1"] },
+        {
+          action: "archive",
+          threadId: "archive",
+          latch: archived.latch,
+          stopRunning: false,
+          displayedReceiptIds: ["r1"],
+        },
+      ],
+    );
+    checks.push(
+      "context return, queue navigation, withdrawn archive, review and archive confirmations",
+    );
+    await finishRun({ digest: true });
+  }
 
   if (taskManagerOnly) {
     const toggle = page.getByRole("switch", { name: "Task Manager" });

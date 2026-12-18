@@ -1,7 +1,6 @@
 import { Icon } from "@omnyo/shared-ui/icon";
 import { COARSE_POINTER_TEXT_SM_CLASS } from "@omnyo/shared-ui/coarse-pointer-sizing";
 import { cn } from "@omnyo/shared-ui/lib/utils";
-import { LIST_HOVER_TRANSITION } from "@omnyo/shared-ui/motion";
 import { useState, type ReactNode } from "react";
 import { CONTEXT_SELECTION_SURFACE_CLASS } from "@omnyo/shared-ui/context-selection";
 import {
@@ -89,7 +88,7 @@ export function TabPill({
         closeAction.onClose();
       }}
       className={cn(
-        `group/tab-pill relative inline-flex h-7 shrink-0 items-center rounded-md ${LIST_HOVER_TRANSITION} max-md:pointer-coarse:h-9`,
+        `group/tab-pill relative inline-flex h-7 shrink-0 items-center rounded-md max-md:pointer-coarse:h-9`,
         COARSE_POINTER_TEXT_SM_CLASS,
         compact && "max-w-full",
         isActive

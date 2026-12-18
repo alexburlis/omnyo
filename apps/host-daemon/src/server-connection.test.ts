@@ -898,7 +898,13 @@ describe("ServerConnection", () => {
         vi
           .mocked(socket.send)
           .mock.calls.map(([frame]) => decodeDaemonWirePayload(frame)?.message),
-      ).toEqual([{ type: "heartbeat" }, echo, output, otherOutput, exited]);
+      ).toEqual([
+        { type: "heartbeat" },
+        echo,
+        output,
+        otherOutput,
+        { ...exited, exitedAt: expect.any(Number) },
+      ]);
     } finally {
       await connection.shutdown();
     }
@@ -1046,11 +1052,55 @@ describe("ServerConnection", () => {
 
       await vi.waitFor(() => expect(connection.sessionId).toBe("second"));
       await vi.waitFor(() =>
-        expect(socket.send).toHaveBeenCalledWith(
-          JSON.stringify(exited),
-          expect.any(Function),
-        ),
+        expect(
+          vi
+            .mocked(socket.send)
+            .mock.calls.map(
+              ([frame]) => decodeDaemonWirePayload(frame)?.message,
+            ),
+        ).toContainEqual({ ...exited, exitedAt: expect.any(Number) }),
       );
+    } finally {
+      await connection.shutdown();
+    }
+  });
+
+  it("retries a socket-written terminal exit until the coordinator acknowledges it", async () => {
+    vi.useFakeTimers();
+    const { connection, webSocket } = createConnectionFixture();
+
+    try {
+      await connection.start();
+      const socket = webSocket.sockets[0]!;
+
+      const exited = {
+        type: "terminal.exited" as const,
+        terminalId: "term-1",
+        exitCode: 7,
+        closeReason: "process-exit" as const,
+        exitedAt: Date.now(),
+      };
+
+      const exitsSent = () =>
+        vi
+          .mocked(socket.send)
+          .mock.calls.map(([frame]) => decodeDaemonWirePayload(frame)?.message)
+          .filter((message) => message?.type === "terminal.exited");
+
+      expect(connection.sendMessage(exited)).toBe(true);
+      vi.mocked(socket.send).mock.calls[0]?.[1]?.();
+      expect(exitsSent()).toEqual([exited]);
+
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(exitsSent()).toEqual([exited, exited]);
+      socket.onmessage?.({
+        data: JSON.stringify({
+          type: "terminal.exit-ack",
+          terminalId: exited.terminalId,
+        }),
+      });
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(exitsSent()).toEqual([exited, exited]);
     } finally {
       await connection.shutdown();
     }
@@ -1425,7 +1475,7 @@ describe("ServerConnection", () => {
         vi
           .mocked(socket.send)
           .mock.calls.map(([frame]) => decodeDaemonWirePayload(frame)?.message),
-      ).toEqual([output, replay, exited]);
+      ).toEqual([output, replay, { ...exited, exitedAt: expect.any(Number) }]);
     } finally {
       parse.mockRestore();
       await connection.shutdown();

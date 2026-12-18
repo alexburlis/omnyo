@@ -620,6 +620,7 @@ const hostDaemonTerminalOpenMessageSchema = z
 const hostDaemonTerminalAttachMessageSchema = z
   .object({
     type: z.literal("terminal.attach"),
+    limitChunks: z.number().int().positive().max(10_000).optional(),
     requestId: terminalRequestIdSchema,
     terminalId: terminalIdSchema,
     sinceSeq: z.number().int().nonnegative(),
@@ -742,6 +743,12 @@ export const hostDaemonServerWsMessageSchema = z.discriminatedUnion("type", [
   hostDaemonTerminalCloseMessageSchema,
   hostDaemonTerminalStreamMessageSchema,
   hostDaemonTerminalAckMessageSchema,
+  z
+    .object({
+      type: z.literal("terminal.exit-ack"),
+      terminalId: terminalIdSchema,
+    })
+    .strict(),
 ]);
 
 export type HostDaemonServerWsMessage = z.infer<
@@ -854,6 +861,7 @@ const hostDaemonTerminalExitedMessageSchema = z
   .object({
     type: z.literal("terminal.exited"),
     terminalId: terminalIdSchema,
+    exitedAt: z.number().int().nonnegative().optional(),
     exitCode: z.number().int().nullable(),
     closeReason: terminalCloseReasonSchema,
   })

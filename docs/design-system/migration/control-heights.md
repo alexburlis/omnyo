@@ -195,7 +195,6 @@ Do not add a pair by hand. Use the nearest step and say which in the pull reques
 | Site | Why |
 | --- | --- |
 | `apps/app/src/components/secondary-panel/BrowserTabContent.tsx` 209, 213 (`h-11 … max-md:pointer-coarse:h-[52px]`) | The browser tab's address bar row, not a control. The rule skips it. |
-| `apps/app/src/components/secondary-panel/panelTransitionTokens.ts:63` (`w-4 … pointer-coarse:w-8`) | The resize handle's hit width. Widths are not counted. |
 | `PluginSidebarFooterItems.tsx:406`, `ComposerRailExtras.tsx:165` (`min-w-*` pairs) | Container widths, not heights. |
 | `h-[28px] w-[28px] … pointer-coarse:h-[36px]` in shared-ui | The constant itself. |
 | `ModelPickerMatrix`, `DecisionView`, `GitDiffCardHeader` icon buttons with `pointer-coarse:size-9` | [icon-buttons](icon-buttons.md). |
@@ -334,7 +333,7 @@ A touch height written by hand (32, 36, 40 px or a px value). Variants A and B. 
 | [apps/app/src/components/secondary-panel/FilePreview.tsx](../../../apps/app/src/components/secondary-panel/FilePreview.tsx) | 917, 928 |
 | [apps/app/src/components/secondary-panel/GitDiffToolbar.tsx](../../../apps/app/src/components/secondary-panel/GitDiffToolbar.tsx) | 82 |
 | [apps/app/src/components/secondary-panel/panelChromeClasses.ts](../../../apps/app/src/components/secondary-panel/panelChromeClasses.ts) | 7 |
-| [apps/app/src/components/secondary-panel/SecondaryPanelTabStrip.tsx](../../../apps/app/src/components/secondary-panel/SecondaryPanelTabStrip.tsx) | 72, 1079 |
+| [apps/app/src/components/secondary-panel/SecondaryPanelTabStrip.tsx](../../../apps/app/src/components/secondary-panel/SecondaryPanelTabStrip.tsx) | 71, 1078 |
 | [apps/app/src/components/sidebar/AccountCard.tsx](../../../apps/app/src/components/sidebar/AccountCard.tsx) | 50 |
 | [apps/app/src/components/sidebar/SidebarListHeader.tsx](../../../apps/app/src/components/sidebar/SidebarListHeader.tsx) | 63, 183 |
 | [apps/app/src/components/sidebar/SidebarUpdatesBadge.tsx](../../../apps/app/src/components/sidebar/SidebarUpdatesBadge.tsx) | 39, 49 |

@@ -159,6 +159,11 @@ const SHARED_XSS_AND_EXTERNAL_VECTORS: Array<[string, string, RegExp]> = [
     /must not contain a data:text\/html URL/,
   ],
   [
+    "an SVG data URL",
+    '<svg><use href="data:image/svg+xml;base64,PHN2Zy8+"/></svg>',
+    /must not contain a data: URL/,
+  ],
+  [
     "an external http:// href",
     '<svg xmlns="http://www.w3.org/2000/svg"><use href="http://evil.example/x.svg#p"/></svg>',
     /only same-document "#" references/,

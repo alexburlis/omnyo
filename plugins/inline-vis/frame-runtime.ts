@@ -6,7 +6,9 @@ const frameHandlers = new Map<MessageEventSource, FrameMessageHandler>();
 
 function dispatchFrameMessage(event: MessageEvent): void {
   if (event.source === null) return;
-  frameHandlers.get(event.source)?.(event.data);
+  const handler = frameHandlers.get(event.source);
+
+  if (typeof handler === "function") handler(event.data);
 }
 
 export function listenToFrame(

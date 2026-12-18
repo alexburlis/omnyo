@@ -19,6 +19,7 @@ import {
   DEV_ANALYTICS_HOST,
   DIAGNOSTICS_CONSENT_COOKIE,
   LEGACY_ANALYTICS_CONSENT_COOKIE,
+  PREVIOUS_ANALYTICS_CONSENT_COOKIE,
   isPrivatePath,
 } from "./config";
 
@@ -42,11 +43,17 @@ export function optionalToolsRunOnThisHost(): boolean {
   );
 }
 
+export function currentAnalyticsChoice(): StoredChoice | null {
+  return readPurposeConsent(ANALYTICS_CONSENT_COOKIE, CONSENT_MAX_AGE_SECONDS);
+}
+
 export function analyticsChoice(): StoredChoice | null {
-  const current = readPurposeConsent(
-    ANALYTICS_CONSENT_COOKIE,
-    CONSENT_MAX_AGE_SECONDS,
-  );
+  const current =
+    currentAnalyticsChoice() ??
+    readPurposeConsent(
+      PREVIOUS_ANALYTICS_CONSENT_COOKIE,
+      CONSENT_MAX_AGE_SECONDS,
+    );
 
   if (current !== null) return current;
 
@@ -121,6 +128,7 @@ export function savePurposeChoices(choices: ConsentGrants): void {
     throw error;
   }
 
+  expireCookie(PREVIOUS_ANALYTICS_CONSENT_COOKIE);
   announceConsentChange(CONSENT_CHANNEL);
 }
 

@@ -76,7 +76,14 @@ try {
       join(out, "smoke.cjs"),
       "http://127.0.0.1:" + address.port,
     ],
-    { cwd: out, env, stdio: "inherit", timeout: 150_000 },
+
+    {
+      cwd: out,
+      env,
+      stdio: "inherit",
+      timeout: 150_000,
+      killSignal: "SIGKILL",
+    },
   );
 
   const [code, signal] = await once(child, "exit");

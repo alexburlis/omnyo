@@ -37,6 +37,11 @@ it("introduces Omnyo without user-question guidance", async () => {
     expect(introduction).not.toContain(
       "Ask the user a blocking question only when",
     );
+    expect(introduction).toContain("Do not spawn new threads");
+    expect(introduction).toContain("answer your parent in your final response");
+    expect(introduction).toContain("keep every required gate");
+    expect(introduction).toContain("--if-changed");
+    expect(introduction?.length).toBeLessThan(2100);
     expect(introduction).toBe(introduction?.trim());
   } finally {
     await harness.lifecycle.dispose();

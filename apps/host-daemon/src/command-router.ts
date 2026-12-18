@@ -379,6 +379,7 @@ export class CommandRouter {
     this.options.serverMove?.assertDirectAccessAdmission(command.type);
     markTurnSubmitTraceSpan("lanes.entered");
     const result = await dispatchCommand(command, this.createDispatchOptions());
+    markTurnSubmitTraceSpan("handler.finished");
 
     return parseHostDaemonCommandResultForCommand(command, result);
   }

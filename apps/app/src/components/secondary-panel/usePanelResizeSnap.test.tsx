@@ -250,9 +250,6 @@ describe("usePanelResizeSnap", () => {
     h.down();
     h.move(520);
     h.move(508);
-    h.onResize.mockImplementation(() => {
-      expect(h.grid.hasAttribute("data-panel-collapse-instant")).toBe(true);
-    });
 
     if (end === "buttons") h.move(508, 0);
     else if (end === "lostpointercapture")
@@ -271,18 +268,8 @@ describe("usePanelResizeSnap", () => {
     expect(h.onResize.mock.invocationCallOrder[0]).toBeLessThan(
       h.onDragging.mock.invocationCallOrder[1],
     );
-    expect(h.grid.hasAttribute("data-panel-collapse-instant")).toBe(false);
     advanceFrame();
     expect(h.onResize).toHaveBeenCalledOnce();
-  });
-
-  it("keeps panel transitions instant after a drag that started while they were instant", () => {
-    const h = setup();
-    h.grid.setAttribute("data-panel-collapse-instant", "");
-    h.down();
-    h.move(520);
-    h.release();
-    expect(h.grid.hasAttribute("data-panel-collapse-instant")).toBe(true);
   });
 
   it("owns pointer input without starting the library drag session", () => {

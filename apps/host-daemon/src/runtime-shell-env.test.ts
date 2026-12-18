@@ -273,7 +273,8 @@ describe("createUserShellPathResolver", () => {
 
     await expect(
       createUserShellPathResolver({
-        env: { SHELL: shellPath, PATH: "/usr/bin" },
+        accountShell: shellPath,
+        env: { PATH: "/usr/bin" },
         platform: "linux",
         timeoutMs: 25,
       })(),
@@ -294,7 +295,8 @@ describe("createUserShellPathResolver", () => {
 
     await expect(
       createUserShellPathResolver({
-        env: { SHELL: "/usr/bin/bash", PATH: "/usr/bin" },
+        accountShell: "/usr/bin/bash",
+        env: { SHELL: "/ignored-shell", PATH: "/usr/bin" },
         platform: "linux",
         spawnUserShellEnv: fakeSpawn.spawn,
         timeoutMs: 1234,
@@ -306,9 +308,9 @@ describe("createUserShellPathResolver", () => {
         command: "/usr/bin/bash",
         args: [
           "-ilc",
-          "printf '%s\\n' __OMNYO_SHELL_ENV_START__; env; printf '%s\\n' __OMNYO_SHELL_ENV_END__",
+          "printf '%s\\n' __OMNYO_SHELL_ENV_START__; /usr/bin/env; printf '%s\\n' __OMNYO_SHELL_ENV_END__",
         ],
-        env: { SHELL: "/usr/bin/bash", PATH: "/usr/bin" },
+        env: { SHELL: "/ignored-shell", PATH: "/usr/bin" },
         timeoutMs: 1234,
       },
     ]);
@@ -331,7 +333,8 @@ describe("createUserShellPathResolver", () => {
 
     await expect(
       createUserShellPathResolver({
-        env: { SHELL: "/bin/zsh", PATH: "/usr/bin" },
+        accountShell: "/bin/zsh",
+        env: { PATH: "/usr/bin" },
         platform: "linux",
         spawnUserShellEnv: fakeSpawn.spawn,
       })(),
@@ -359,7 +362,8 @@ describe("createUserShellPathResolver", () => {
     });
 
     const resolvePath = createUserShellPathResolver({
-      env: { SHELL: "/bin/zsh", PATH: "/usr/bin" },
+      accountShell: "/bin/zsh",
+      env: { PATH: "/usr/bin" },
       platform: "linux",
       spawnUserShellEnv: fakeSpawn.spawn,
     });
@@ -384,6 +388,7 @@ describe("createUserShellPathResolver", () => {
 
     await expect(
       createUserShellPathResolver({
+        accountShell: null,
         env: { PATH: "/usr/bin" },
         platform: "linux",
         spawnUserShellEnv: fakeSpawn.spawn,
@@ -394,7 +399,7 @@ describe("createUserShellPathResolver", () => {
     expect(fakeSpawn.calls[0]?.args[0]).toBe("-lc");
   });
 
-  it("uses zsh as the macOS fallback shell when SHELL is unset", async () => {
+  it("uses zsh as the macOS fallback when the account has no shell", async () => {
     const fakeSpawn = createFakeShellEnvSpawn({
       results: [
         createShellEnvSpawnResult({
@@ -405,6 +410,7 @@ describe("createUserShellPathResolver", () => {
 
     await expect(
       createUserShellPathResolver({
+        accountShell: null,
         env: { PATH: "/usr/bin" },
         platform: "darwin",
         spawnUserShellEnv: fakeSpawn.spawn,
@@ -413,6 +419,22 @@ describe("createUserShellPathResolver", () => {
 
     expect(fakeSpawn.calls[0]?.command).toBe("/bin/zsh");
     expect(fakeSpawn.calls[0]?.args[0]).toBe("-ilc");
+  });
+
+  it("does not launch a registry executable from a custom environment directory", async () => {
+    const fakeSpawn = createFakeShellEnvSpawn({ results: [] });
+
+    const options = {
+      env: { SystemRoot: "C:\\Users\\me\\Windows" },
+      platform: "win32" as const,
+      spawnUserShellEnv: fakeSpawn.spawn,
+    };
+
+    await expect(createUserShellPathResolver(options)()).resolves.toBeNull();
+    await expect(
+      resolvePowerShellExecutionPolicyDefault(options),
+    ).resolves.toBeNull();
+    expect(fakeSpawn.calls).toEqual([]);
   });
 
   it("reads the Windows PATH and the variables it references from the registry", async () => {

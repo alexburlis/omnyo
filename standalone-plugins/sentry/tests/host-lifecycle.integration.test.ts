@@ -39,7 +39,7 @@ describe("native host cancellation and process shutdown", () => {
       const head = git(root, "rev-parse", "HEAD");
       const ready = join(root, ".git/verifier-ready");
       const closed = join(root, ".git/verifier-closed");
-      const script = `const fs = require("node:fs"); process.on("SIGTERM", () => setTimeout(() => { fs.writeFileSync(${JSON.stringify(closed)}, "closed"); process.exit(0); }, 250)); fs.writeFileSync(${JSON.stringify(ready)}, "ready"); setInterval(() => {}, 1000);`;
+      const script = `const fs = require("node:fs"); const [closed, ready] = process.argv.slice(1); process.on("SIGTERM", () => setTimeout(() => { fs.writeFileSync(closed, "closed"); process.exit(0); }, 250)); fs.writeFileSync(ready, "ready"); setInterval(() => {}, 1000);`;
       pending = harness
         .experimental_call("verify", {
           runId: "run_stop",
@@ -51,7 +51,7 @@ describe("native host cancellation and process shutdown", () => {
             {
               name: "Slow verifier",
               command: process.execPath,
-              args: ["-e", script],
+              args: ["-e", script, "--", closed, ready],
               timeoutMs: 10000,
             },
           ],

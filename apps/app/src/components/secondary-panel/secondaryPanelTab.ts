@@ -24,6 +24,7 @@ export interface SecondaryPanelRenderableTab {
   contentFillsRegion?: boolean;
   label: string;
   isHidden?: boolean;
+  transient?: boolean;
   isPinned?: boolean;
   leadingVisual: ReactNode;
   onClose: () => void;

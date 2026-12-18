@@ -19,11 +19,7 @@ import { useSidebarScope } from "@/components/sidebar/sidebarScope";
 import { PluginSlotMount } from "@/components/plugin/PluginSlotMount";
 import type { PluginNavPanelSlot } from "@/lib/plugin-slots";
 import { ThreadActionSurfaceVisibility } from "@/lib/thread-actions/thread-action-registry";
-import {
-  useCloseMobileSidebar,
-  useIsMobileSidebarClosing,
-  useIsSidebarCompactViewport,
-} from "@/components/ui/sidebar.js";
+import { useCloseMobileSidebar } from "@/components/ui/sidebar.js";
 
 export type AppLayoutSidebarMode = "app" | "settings" | "plugins";
 
@@ -105,69 +101,30 @@ function PluginPageSidebarBody({
 }
 
 /**
- * Holds the drawer's content still while it slides shut. Only this wrapper
- * follows the closing flag, so a tap that closes the drawer does not render
- * the whole sidebar ahead of the first frame.
+ * Caches recently visited plugin sidebars and keeps the navigation rail mounted
+ * while switching between app, settings, and plugin modes.
  */
-export function AppLayoutSidebar({
+export const AppLayoutSidebar = memo(function AppLayoutSidebar({
   mode,
   pluginSidebar = null,
-  ...props
-}: AppLayoutSidebarProps) {
-  const isCompactViewport = useIsSidebarCompactViewport();
-  const isMobileSidebarClosing = useIsMobileSidebarClosing();
-  const holdCurrentMode = isCompactViewport && isMobileSidebarClosing;
-
-  const [lastVisible, setLastVisible] = useState<{
-    mode: AppLayoutSidebarMode;
-    pluginSidebar: ActivePluginPageSidebar | null;
-  }>({ mode, pluginSidebar });
-
-  if (
-    !holdCurrentMode &&
-    (lastVisible.mode !== mode ||
-      lastVisible.pluginSidebar?.panel !== pluginSidebar?.panel ||
-      lastVisible.pluginSidebar?.subPath !== pluginSidebar?.subPath)
-  ) {
-    setLastVisible({ mode, pluginSidebar });
-  }
-
-  return (
-    <AppLayoutSidebarContent
-      {...props}
-      mode={mode}
-      renderedMode={lastVisible.mode}
-      renderedPluginSidebar={lastVisible.pluginSidebar}
-    />
-  );
-}
-
-const AppLayoutSidebarContent = memo(function AppLayoutSidebarContent({
-  mode,
-  renderedMode,
-  renderedPluginSidebar,
   onResizeMouseDown,
   onResetSidebarWidth,
   isResizing,
   settingsToggleRoutePath,
-}: Omit<AppLayoutSidebarProps, "pluginSidebar"> & {
-  renderedMode: AppLayoutSidebarMode;
-  renderedPluginSidebar: ActivePluginPageSidebar | null;
-}) {
+}: AppLayoutSidebarProps) {
   const sidebarScope = useSidebarScope();
 
   const scopeKey =
     sidebarScope.kind === "inbox" ? "inbox" : sidebarScope.projectId;
 
   const showingPluginSidebar =
-    renderedMode === "app" &&
-    renderedPluginSidebar?.panel.experimental_sidebar !== undefined;
+    mode === "app" && pluginSidebar?.panel.experimental_sidebar !== undefined;
 
   const activeCacheKey =
-    renderedMode !== "app"
+    mode !== "app"
       ? null
-      : showingPluginSidebar && renderedPluginSidebar
-        ? `${scopeKey}:${pluginSidebarAppKey(renderedPluginSidebar.panel)}`
+      : showingPluginSidebar && pluginSidebar
+        ? `${scopeKey}:${pluginSidebarAppKey(pluginSidebar.panel)}`
         : `${scopeKey}:agents`;
 
   const [listCache, setListCache] = useState<ListCacheState>({
@@ -181,10 +138,9 @@ const AppLayoutSidebarContent = memo(function AppLayoutSidebarContent({
 
     const pluginChanged =
       showingPluginSidebar &&
-      renderedPluginSidebar !== null &&
-      (existingPlugin?.pluginSidebar.panel !== renderedPluginSidebar.panel ||
-        existingPlugin?.pluginSidebar.subPath !==
-          renderedPluginSidebar.subPath);
+      pluginSidebar !== null &&
+      (existingPlugin?.pluginSidebar.panel !== pluginSidebar.panel ||
+        existingPlugin?.pluginSidebar.subPath !== pluginSidebar.subPath);
 
     if (orderChanged || pluginChanged) {
       const nextOrder = touchListMemoryOrder(
@@ -200,10 +156,10 @@ const AppLayoutSidebarContent = memo(function AppLayoutSidebarContent({
         if (retained.has(key)) nextEntries[key] = entry;
       }
 
-      if (showingPluginSidebar && renderedPluginSidebar !== null) {
+      if (showingPluginSidebar && pluginSidebar !== null) {
         nextEntries[activeCacheKey] = {
           key: activeCacheKey,
-          pluginSidebar: renderedPluginSidebar,
+          pluginSidebar: pluginSidebar,
         };
       }
 
@@ -219,7 +175,7 @@ const AppLayoutSidebarContent = memo(function AppLayoutSidebarContent({
         onResizeMouseDown={onResizeMouseDown}
         onResetSidebarWidth={onResetSidebarWidth}
         isResizing={isResizing}
-        isBodyHidden={renderedMode !== "app" || showingPluginSidebar}
+        isBodyHidden={mode !== "app" || showingPluginSidebar}
         renderRail={(customize) => (
           <AppNavRail isAppMode={mode === "app"} customize={customize} />
         )}
@@ -227,16 +183,16 @@ const AppLayoutSidebarContent = memo(function AppLayoutSidebarContent({
         isSettingsActive={mode === "settings"}
         settingsToggleRoutePath={settingsToggleRoutePath}
         alternateBody={
-          renderedMode === "settings" ? (
+          mode === "settings" ? (
             <SettingsSidebar
               onResizeMouseDown={onResizeMouseDown}
               onResetSidebarWidth={onResetSidebarWidth}
               isResizing={isResizing}
             />
-          ) : renderedMode === "plugins" ? (
+          ) : mode === "plugins" ? (
             <ResourceSidebar
-              key={renderedMode}
-              workspace={renderedMode}
+              key={mode}
+              workspace={mode}
               onResizeMouseDown={onResizeMouseDown}
               onResetSidebarWidth={onResetSidebarWidth}
               isResizing={isResizing}

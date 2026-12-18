@@ -30,7 +30,10 @@ export const DEFAULT_PINNED_TOOL_KEYS = [
   "sentry/sentry",
 ] as const;
 
+export const INBOX_NAVIGATION_ITEM_ID = "chat-topics/inbox";
+
 const NON_TOOL_KEYS = new Set([
+  INBOX_NAVIGATION_ITEM_ID,
   "automations/automations",
   "team-chat/chat",
   "tasks/tasks",

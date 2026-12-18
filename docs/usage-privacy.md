@@ -52,3 +52,11 @@ Extended analytics events omit chat messages, regular agent prompts, code, threa
 The count reserves its week atomically before sending. Failure, cancellation and an ambiguous response consume that attempt; there is no retry or backfill. Off/on in the same week does not repeat it. Receiver UTC week may differ at a boundary. HTTPS operators can see connection metadata; aggregate-only claims require a separately verified deployment with no request-level logging. This unauthenticated count is an internal trend and cannot establish public popularity or billing.
 
 Withdrawal invalidates in-flight requests and local pending data. A completed delivery cannot be recalled by aborting it. Erasure is a separate explicit operation. Non-identifying aggregate rollups cannot be tied back to a proof. Local and collector tests use synthetic input; external storage, exports, backups and historical deletion remain separate approval and verification work.
+
+## Optional aggregate reporting
+
+Set `OMNYO_USAGE_COLLECTOR_URL=https://omnyo.link` on the website to enable delivery of validated, consented website events. The relay can publish totals to PostHog EU when its server environment includes `OMNYO_USAGE_POSTHOG_TOKEN` (project ingestion token). Leave it unset on development and staging. No changes to app settings are required.
+
+At startup and hourly the relay sends five snapshots. Use the newest timestamp per UTC day for `omnyo_site_day` and per Monday for `omnyo_activity_week`. Each includes the current period or the preceding period so a late update near midnight can be recovered. The latest `omnyo_relay_totals` holds account and linked-account counts. Daily registrations count accounts still present. Treat missing periods as unknown. Do not sum successive snapshots. Log warnings indicate rejected or failed exports. A new snapshot replaces the old one at the next interval.
+
+Website download clicks include all instrumented pages. TestFlight links have a separate count. GitHub updater requests do not pass through the website. Weekly activity counts include participating owner installations. A registered account, a linked server and an active installation measure different things. No individual app events, prompts, addresses, visitor IDs or account identifiers are exported.

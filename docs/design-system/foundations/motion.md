@@ -245,7 +245,6 @@ tests and stories excluded, on 17 Dec 2026. Migration families:
 | --- | --- | --- | --- |
 | `duration-250` | 2 | `duration-(--motion-duration-base)` | `standalone-plugins/workspace-github/components/repository-settings.tsx:293`, `:296` |
 | `duration-150` | 1 | `duration-(--motion-duration-fast)`; the transition is on `max-width`, which `DESIGN.md` says snaps: ask | `ChatWidthSetting.tsx:70` |
-| `duration-0` | 1 | `[transition-duration:0ms]`, as the next constant in the same file does | `panelTransitionTokens.ts:6` |
 | `transition-all` | 2 | `PROGRESS_FILL_TRANSITION` with a `scale-x` fill, or `Progress` | `plugins/team-chat/app/SlackImportView.tsx:1223`, `:1550` |
 | `transition` (bare, in a class list) | 2 | `CONTROL_PRESS_TRANSITION` (they change background and scale on press) | `MacosAppDragTile.tsx:80`, `MacosSpotlightSection.tsx:174` |
 | `cubic-bezier(0.25, 0.1, 0.25, 1)` in a script | 1 | `MOTION_EASE.standard`, or `resolveMotionEase("standard")` for WAAPI | `plugins/ask-user-question/src/sidebar/callback-links-dom.ts:106` |
@@ -326,8 +325,7 @@ is the full list. The ones a migration touches most:
 CI ([`ci.yml`](../../../.github/workflows/ci.yml)) runs lint, typecheck, the
 core build and `pnpm test:scripts`, not the app's Vitest suites, so these
 guards run only when someone runs the app tests. `motion-literals.test.ts`
-matches five sites on `main` today: `ChatWidthSetting.tsx:70`
-(`duration-150`), `panelTransitionTokens.ts:6` (`duration-0`),
+matches four sites on `main` today: `ChatWidthSetting.tsx:70` (`duration-150`),
 `MacosAppDragTile.tsx:80` and `MacosSpotlightSection.tsx:174` (bare
 `transition`), and `app.css:1446` (bare `ease-in-out`). Fix them as the
 table above says when you touch those files.

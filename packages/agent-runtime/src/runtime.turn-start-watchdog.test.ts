@@ -79,12 +79,16 @@ describe("turn-start watchdog", () => {
       providerId: "fake",
       options: fullRuntimeOptions,
     });
+    const phases: string[] = [];
     await runtime.runTurn({
+      onBridgePhase: (phase) => phases.push(phase),
       clientRequestId: "creq_222222222w",
       threadId: "t1",
       input: [promptTextInput({ text: "hello" })],
       options: fullRuntimeOptions,
     });
+
+    expect(phases).toEqual(["bridge.encode", "bridge.sent", "bridge.reply"]);
 
     const watchdogEvent = await waitFor(() =>
       events.find(

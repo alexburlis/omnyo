@@ -6,6 +6,11 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  decodeDaemonWirePayload,
+  encodeDaemonWirePayload,
+  type HostDaemonOnlineRpcResult,
+} from "@omnyo/host-daemon-contract";
+import {
   CommandDispatchError,
   type CommandOf,
   isExpectedCommandDispatchError,
@@ -148,6 +153,99 @@ describe("readHostFile (no ref — disk read)", () => {
     expect("content" in changed ? changed.content : undefined).toBe(
       contents.toString("base64"),
     );
+  });
+
+  it("sends only selected UTF-8 bytes or unchanged metadata in daemon frames", async () => {
+    const rootPath = await makeTempDir("omnyo-file-read-wire-");
+    const filePath = path.join(rootPath, "diagnostic.txt");
+    const surroundingLines = "ordinary diagnostic data\n".repeat(10_000);
+    const content = surroundingLines + "error 🚀\r\n\n" + surroundingLines;
+    await fs.writeFile(filePath, content);
+    const sha256 = createHash("sha256").update(content).digest("hex");
+
+    const command = {
+      type: "host.read_file",
+      path: filePath,
+      rootPath,
+    } as const;
+
+    const encode = (result: HostDaemonOnlineRpcResult<"host.read_file">) =>
+      encodeDaemonWirePayload({
+        type: "host-rpc.response",
+        requestId: "read-file-wire",
+        ok: true,
+        commandType: "host.read_file",
+        result,
+      });
+
+    const wireBytes = (frame: ReturnType<typeof encode>) =>
+      typeof frame === "string" ? Buffer.byteLength(frame) : frame.byteLength;
+
+    const full = encode(await readHostFile(command));
+
+    const page = encode(
+      await readHostFile({
+        ...command,
+        lineRange: { start: 10_001, end: 10_002 },
+        ifNoneMatch: { kind: "sha256", values: ["0".repeat(64)] },
+      }),
+    );
+
+    const unchanged = encode(
+      await readHostFile({
+        ...command,
+        lineRange: { start: 10_001, end: 10_002 },
+        ifNoneMatch: { kind: "sha256", values: [sha256] },
+      }),
+    );
+
+    expect(decodeDaemonWirePayload(page)?.message).toMatchObject({
+      result: {
+        content: "error 🚀\r\n\n",
+        sha256,
+        sizeBytes: Buffer.byteLength(content),
+        linePage: {
+          omittedBefore: 10_000,
+          omittedAfter: 10_000,
+          totalLines: 20_002,
+        },
+      },
+    });
+    expect(decodeDaemonWirePayload(unchanged)?.message).toMatchObject({
+      result: {
+        notModified: true,
+        sha256,
+        sizeBytes: Buffer.byteLength(content),
+      },
+    });
+    expect(JSON.parse(String(unchanged)).result).not.toHaveProperty("content");
+    expect(wireBytes(page) * 100).toBeLessThan(wireBytes(full));
+    expect(wireBytes(unchanged) * 100).toBeLessThan(wireBytes(full));
+  });
+
+  it("rejects a binary line range after evaluating an authorized digest", async () => {
+    const rootPath = await makeTempDir("omnyo-file-read-binary-");
+    const filePath = path.join(rootPath, "binary.txt");
+    const bytes = Buffer.from([0x61, 0x0a, 0xff]);
+    const sha256 = createHash("sha256").update(bytes).digest("hex");
+    await fs.writeFile(filePath, bytes);
+
+    const command = {
+      type: "host.read_file",
+      path: filePath,
+      rootPath,
+      lineRange: { start: 1, end: 1 },
+    } as const;
+
+    await expect(readHostFile(command)).rejects.toMatchObject({
+      code: "file_not_utf8",
+    });
+    await expect(
+      readHostFile({
+        ...command,
+        ifNoneMatch: { kind: "sha256", values: [sha256] },
+      }),
+    ).resolves.toMatchObject({ notModified: true, sha256 });
   });
 
   it("rejects relative paths", async () => {

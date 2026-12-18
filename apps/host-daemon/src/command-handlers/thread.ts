@@ -305,6 +305,8 @@ export async function startThread(
   });
 
   try {
+    markTurnSubmitTraceSpan("input.staged");
+
     const { bridgeLaunch, entry } = await resolveThreadStartRuntime(
       command,
       options,
@@ -338,7 +340,10 @@ export async function startThread(
           }).catch(ownershipUnavailable)
         : undefined;
 
+    markTurnSubmitTraceSpan("runtime.ready");
+
     const result = await entry.runtime.startThread({
+      onBridgePhase: markTurnSubmitTraceSpan,
       bridgeLaunch,
       skillRoots: entry.skillRoots,
       environmentId: command.environmentId,
@@ -355,10 +360,14 @@ export async function startThread(
       ...(command.fork ? { fork: command.fork } : {}),
     });
 
+    markTurnSubmitTraceSpan("bridge.turnStarted");
+
     if (record)
       await record(result.providerThreadId).catch(ownershipUnavailable);
 
-    return result;
+    const trace = currentTurnSubmitTrace();
+
+    return trace.spans.length ? { ...result, trace } : result;
   } catch (error) {
     await cleanupAfterPostStagingFailure(staged.cleanup);
     throw error;
@@ -452,6 +461,7 @@ async function runSubmittedTurn(
   entry: RuntimeEntry,
 ): Promise<void> {
   const result = await entry.runtime.runTurn({
+    onBridgePhase: markTurnSubmitTraceSpan,
     threadId: command.threadId,
     input: command.input,
     clientRequestId: command.requestId,
@@ -478,6 +488,7 @@ async function steerSubmittedTurn(
 
   for (let attempt = 0; attempt < TURN_SUBMIT_STEER_ATTEMPTS; attempt += 1) {
     const result = await entry.runtime.steerTurn({
+      onBridgePhase: markTurnSubmitTraceSpan,
       steerSource: command.steerSource,
       threadId: command.threadId,
       expectedTurnId: targetTurnId,

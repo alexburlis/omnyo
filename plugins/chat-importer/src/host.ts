@@ -7,18 +7,21 @@ import {
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import type { ExperimentalHostRpcContext } from "@omnyo/plugin-sdk";
 import { experimental_defineHostEntry } from "@omnyo/plugin-sdk/host";
 import {
   chatImporterHostContract,
+  chatImporterHostSignals,
+  LIVE_WINDOW_MS,
   readChatOutputSchema,
   type NativeChatSummary,
   type NativeProviderId,
   type ReadChatInput,
   type ReadChatOutput,
-  type ScanDropReason,
   type ScanInput,
   type ScanOutput,
 } from "./host-contract.js";
+import { LiveDiscovery, type LiveStore, type ScanEntry } from "./live-watch.js";
 import {
   claudeProjectsDir,
   listClaudeSessions,
@@ -34,6 +37,7 @@ import {
   summarizeCodexRollout,
 } from "./native/codex.js";
 import {
+  chatTitle,
   finalizeTurns,
   fitTurnsToBudget,
   type NativeChatCore,
@@ -76,18 +80,6 @@ async function mapWithConcurrency<Input, Output>(
   return results;
 }
 
-async function recentStats(filePath: string, cutoffMs: number) {
-  try {
-    const stats = await fs.stat(filePath);
-
-    return stats.isFile() && stats.nlink === 1 && stats.mtimeMs >= cutoffMs
-      ? stats
-      : null;
-  } catch {
-    return null;
-  }
-}
-
 async function completeSummary(
   chat: NativeChatCore,
 ): Promise<NativeChatSummary> {
@@ -96,154 +88,177 @@ async function completeSummary(
   return { ...chat, ...description };
 }
 
-class DropCounter {
-  private readonly counts = new Map<
-    NativeProviderId,
-    Map<ScanDropReason, number>
-  >();
+async function availableRoot(pathname: string): Promise<string | null> {
+  if (protectedRoot(pathname)) return null;
+  const canonical = await realpathOrNull(pathname);
 
-  add(providerId: NativeProviderId, reason: ScanDropReason): void {
-    const reasons = this.counts.get(providerId) ?? new Map();
-
-    reasons.set(reason, (reasons.get(reason) ?? 0) + 1);
-    this.counts.set(providerId, reasons);
-  }
-
-  list(): ScanOutput["dropped"] {
-    return [...this.counts.entries()]
-      .flatMap(([providerId, reasons]) =>
-        [...reasons.entries()].map(([reason, count]) => ({
-          providerId,
-          reason,
-          count,
-        })),
-      )
-      .sort(
-        (left, right) =>
-          left.providerId.localeCompare(right.providerId) ||
-          left.reason.localeCompare(right.reason),
-      );
-  }
+  return canonical !== null &&
+    !protectedRoot(canonical) &&
+    (await isDirectory(canonical))
+    ? canonical
+    : null;
 }
 
-async function settle(
+async function listStoreFiles(
   providerId: NativeProviderId,
-  summarize: () => Promise<NativeSummaryResult>,
-  drops: DropCounter,
-  signal: AbortSignal | undefined,
-): Promise<NativeChatSummary | null> {
-  let result: NativeSummaryResult;
-
-  try {
-    result = await summarize();
-  } catch {
-    signal?.throwIfAborted();
-    result = { kind: "dropped", reason: "unreadable" };
-  }
-
-  if (result.kind === "dropped") {
-    if (result.reason !== "unreadable") drops.add(providerId, result.reason);
-
-    return null;
-  }
-
-  return completeSummary(result.chat);
-}
-
-async function eligible(
-  pathname: string,
-  provider: string,
-  denied: ReadonlySet<string>,
-) {
-  const id = fileSessionId(provider, pathname);
-
-  if (!id || protectedRoot(pathname) || denied.has(sessionHash(provider, id)))
-    return false;
-  const real = await realpathOrNull(pathname);
-
-  return !!real && !protectedRoot(real) && fileSessionId(provider, real) === id;
-}
-
-async function scanCodex(
-  roots: NativeRoots,
-  cutoffMs: number,
-  drops: DropCounter,
-  denied: ReadonlySet<string>,
+  storePath: string,
   signal?: AbortSignal,
-): Promise<NativeChatSummary[]> {
-  const rollouts = await listCodexRollouts(
-    codexSessionsDir(roots.codexHome),
-    signal,
+): Promise<string[]> {
+  if (providerId === "codex") return listCodexRollouts(storePath, signal);
+
+  return (await listClaudeSessions(storePath, signal)).map(
+    ({ filePath }) => filePath,
   );
-
-  const titles = await readCodexTitleIndex(roots.codexHome, signal);
-
-  const summaries = await mapWithConcurrency(
-    rollouts,
-    SCAN_CONCURRENCY,
-    async (filePath) => {
-      if (!(await eligible(filePath, "codex", denied))) return null;
-      const stats = await recentStats(filePath, cutoffMs);
-
-      if (stats === null) return null;
-
-      return settle(
-        "codex",
-        () =>
-          summarizeCodexRollout(filePath, stats, {
-            cutoffMs,
-            titles,
-            denied,
-            signal,
-          }),
-        drops,
-        signal,
-      );
-    },
-  );
-
-  return summaries.filter((chat) => chat !== null);
 }
 
-async function scanClaude(
+async function scanStoreFiles(
   environment: NativeHostEnvironment,
-  roots: NativeRoots,
+  providerId: NativeProviderId,
+  storePath: string,
+  files: readonly string[],
   cutoffMs: number,
-  drops: DropCounter,
   denied: ReadonlySet<string>,
   signal?: AbortSignal,
-): Promise<NativeChatSummary[]> {
-  const sessions = await listClaudeSessions(
-    claudeProjectsDir(roots.claudeConfigDir),
-    signal,
-  );
+  canonicalStore?: string,
+): Promise<ScanEntry[]> {
+  if (files.length === 0) return [];
+  const emptyTitles = new Map<string, string>();
+  let titles: Promise<Map<string, string>> | undefined;
 
-  const summaries = await mapWithConcurrency(
-    sessions,
+  const results = await mapWithConcurrency(
+    files,
     SCAN_CONCURRENCY,
-    async (session) => {
-      if (!(await eligible(session.filePath, "claude-code", denied)))
+    async (sourcePath): Promise<ScanEntry | null> => {
+      signal?.throwIfAborted();
+      const sessionId = fileSessionId(providerId, sourcePath);
+
+      if (
+        !sessionId ||
+        protectedRoot(sourcePath) ||
+        denied.has(sessionHash(providerId, sessionId))
+      )
         return null;
-      const stats = await recentStats(session.filePath, cutoffMs);
 
-      if (stats === null) return null;
+      const realSource = await realpathOrNull(sourcePath);
 
-      return settle(
-        "claude-code",
-        () =>
-          summarizeClaudeSession(session, stats, {
-            cutoffMs,
-            denied,
-            platform: environment.platform,
-            signal,
-          }),
-        drops,
-        signal,
-      );
+      if (
+        realSource === null ||
+        protectedRoot(realSource) ||
+        fileSessionId(providerId, realSource) !== sessionId ||
+        (canonicalStore !== undefined &&
+          realSource !==
+            path.join(canonicalStore, path.relative(storePath, sourcePath)))
+      )
+        return null;
+
+      try {
+        const stats = await fs.lstat(
+          canonicalStore === undefined ? realSource : sourcePath,
+        );
+
+        if (!stats.isFile() || stats.nlink !== 1 || stats.mtimeMs < cutoffMs)
+          return null;
+        const options = { cutoffMs, denied, signal };
+
+        const result =
+          providerId === "codex"
+            ? await summarizeCodexRollout(sourcePath, stats, {
+                ...options,
+                titles: emptyTitles,
+              })
+            : await summarizeClaudeSession(
+                {
+                  filePath: sourcePath,
+                  projectDirName: path.basename(path.dirname(sourcePath)),
+                  sessionId,
+                },
+                stats,
+                { ...options, platform: environment.platform },
+              );
+
+        if (result.kind === "dropped" && result.reason === "unreadable")
+          return null;
+
+        if (result.kind === "dropped")
+          return {
+            providerId,
+            sourcePath,
+            mtimeMs: stats.mtimeMs,
+            outcome: result,
+          };
+
+        if (canonicalStore !== undefined && result.chat.client !== "cli")
+          return null;
+
+        let chat = result.chat;
+
+        if (providerId === "codex") {
+          titles ??= readCodexTitleIndex(path.dirname(storePath), signal);
+          const title = (await titles).get(chat.sourceProviderThreadId);
+
+          if (title !== undefined) chat = { ...chat, title: chatTitle(title) };
+        }
+
+        const summary = await completeSummary(chat);
+
+        return {
+          providerId,
+          sourcePath,
+          mtimeMs: stats.mtimeMs,
+          outcome: { kind: "chat", chat: summary },
+        };
+      } catch {
+        signal?.throwIfAborted();
+
+        return null;
+      }
     },
   );
 
-  return summaries.filter((chat) => chat !== null);
+  return results.filter((entry) => entry !== null);
+}
+
+function scanResult(
+  roots: NativeRoots,
+  available: ScanOutput["roots"],
+  entries: readonly ScanEntry[],
+  denied: ReadonlySet<string>,
+  resolvedPaths: ScanOutput["resolvedPaths"],
+): ScanOutput {
+  const chats: NativeChatSummary[] = [];
+  const dropped = new Map<string, ScanOutput["dropped"][number]>();
+
+  for (const { providerId, outcome } of entries) {
+    if (outcome.kind === "chat") {
+      if (!excluded(denied, outcome.chat)) chats.push(outcome.chat);
+      continue;
+    }
+
+    const key = `${providerId}:${outcome.reason}`;
+    const count = dropped.get(key);
+
+    if (count === undefined)
+      dropped.set(key, { providerId, reason: outcome.reason, count: 1 });
+    else count.count += 1;
+  }
+
+  chats.sort(
+    (left, right) =>
+      right.lastMessageAt - left.lastMessageAt ||
+      left.sourcePath.localeCompare(right.sourcePath),
+  );
+
+  return {
+    roots: available,
+    homeDir: roots.homeDir,
+    chats,
+    dropped: [...dropped.values()].sort(
+      (left, right) =>
+        left.providerId.localeCompare(right.providerId) ||
+        left.reason.localeCompare(right.reason),
+    ),
+    resolvedPaths,
+  };
 }
 
 export async function scanNativeChats(
@@ -253,51 +268,126 @@ export async function scanNativeChats(
 ): Promise<ScanOutput> {
   const roots = resolveNativeRoots(environment);
   const cutoffMs = input.nowMs - input.days * DAY_MS;
-  const drops = new DropCounter();
   const denied = new Set(input.exclusions);
 
-  async function availableRoot(pathname: string) {
-    if (protectedRoot(pathname)) return false;
-    const canonical = await realpathOrNull(pathname);
+  async function scan(
+    providerId: NativeProviderId,
+    configRoot: string,
+    storePath: string,
+  ) {
+    const available = await availableRoot(configRoot);
 
-    return (
-      canonical !== null &&
-      !protectedRoot(canonical) &&
-      (await isDirectory(canonical))
+    const files =
+      available === null
+        ? []
+        : await listStoreFiles(providerId, storePath, signal);
+
+    const entries = await scanStoreFiles(
+      environment,
+      providerId,
+      storePath,
+      files,
+      cutoffMs,
+      denied,
+      signal,
     );
+
+    return { available: available === null ? null : configRoot, entries };
   }
 
-  const [codexExists, claudeExists] = await Promise.all([
-    availableRoot(roots.codexHome),
-    availableRoot(roots.claudeConfigDir),
-  ]);
-
-  const [codexChats, claudeChats, resolvedPaths] = await Promise.all([
-    codexExists ? scanCodex(roots, cutoffMs, drops, denied, signal) : [],
-    claudeExists
-      ? scanClaude(environment, roots, cutoffMs, drops, denied, signal)
-      : [],
+  const [codex, claude, resolvedPaths] = await Promise.all([
+    scan("codex", roots.codexHome, codexSessionsDir(roots.codexHome)),
+    scan(
+      "claude-code",
+      roots.claudeConfigDir,
+      claudeProjectsDir(roots.claudeConfigDir),
+    ),
     resolveRequestedPaths(input.resolvePaths),
   ]);
 
-  const chats = [...codexChats, ...claudeChats]
-    .filter((chat) => !excluded(denied, chat))
-    .sort(
-      (left, right) =>
-        right.lastMessageAt - left.lastMessageAt ||
-        left.sourcePath.localeCompare(right.sourcePath),
-    );
-
-  return {
-    roots: {
-      codex: codexExists ? roots.codexHome : null,
-      claude: claudeExists ? roots.claudeConfigDir : null,
-    },
-    homeDir: roots.homeDir,
-    chats,
-    dropped: drops.list(),
+  return scanResult(
+    roots,
+    { codex: codex.available, claude: claude.available },
+    [...codex.entries, ...claude.entries],
+    denied,
     resolvedPaths,
-  };
+  );
+}
+
+async function liveStore(
+  providerId: NativeProviderId,
+  storePath: string,
+): Promise<LiveStore | null> {
+  const [config, canonicalPath] = await Promise.all([
+    availableRoot(path.dirname(storePath)),
+    availableRoot(storePath),
+  ]);
+
+  return config !== null &&
+    canonicalPath === path.join(config, path.basename(storePath))
+    ? { providerId, storePath, canonicalPath }
+    : null;
+}
+
+async function scanLiveChats(
+  environment: NativeHostEnvironment,
+  discovery: LiveDiscovery,
+  input: ScanInput,
+  context: ExperimentalHostRpcContext<typeof chatImporterHostSignals>,
+): Promise<ScanOutput> {
+  const roots = resolveNativeRoots(environment);
+  const cutoffMs = input.nowMs - LIVE_WINDOW_MS;
+  const denied = new Set(input.exclusions);
+
+  const [{ stores, entries }, resolvedPaths] = await Promise.all([
+    discovery.refresh(
+      async () => {
+        const candidates = await Promise.all([
+          liveStore("codex", codexSessionsDir(roots.codexHome)),
+          liveStore("claude-code", claudeProjectsDir(roots.claudeConfigDir)),
+        ]);
+
+        return candidates.filter((store) => store !== null);
+      },
+      input.exclusions,
+      cutoffMs,
+      context,
+      async (store, dirty) => {
+        const { providerId, storePath, canonicalPath } = store;
+
+        const files =
+          dirty ??
+          (await listStoreFiles(providerId, storePath, context.signal));
+
+        return scanStoreFiles(
+          environment,
+          providerId,
+          storePath,
+          files,
+          cutoffMs,
+          denied,
+          context.signal,
+          canonicalPath,
+        );
+      },
+    ),
+    resolveRequestedPaths(input.resolvePaths),
+  ]);
+
+  return scanResult(
+    roots,
+    {
+      codex: stores.some(({ providerId }) => providerId === "codex")
+        ? roots.codexHome
+        : null,
+      claude: stores.some(({ providerId }) => providerId === "claude-code")
+        ? roots.claudeConfigDir
+        : null,
+    },
+    entries,
+    denied,
+    resolvedPaths,
+  );
 }
 
 async function realpathOrNull(target: string): Promise<string | null> {
@@ -470,9 +560,20 @@ export async function readNativeChat(
 export function createChatImporterHostEntry(
   environment: NativeHostEnvironment,
 ) {
+  const discovery = new LiveDiscovery();
+
   return experimental_defineHostEntry({
     contract: chatImporterHostContract,
+    experimental_signals: chatImporterHostSignals,
+    dispose: () => discovery.stop(),
     handlers: {
+      liveScan: (input, context) =>
+        scanLiveChats(environment, discovery, input, context),
+      stopLive: async () => {
+        await discovery.stop();
+
+        return null;
+      },
       scan: (input, context) =>
         scanNativeChats(environment, input, context.signal),
       readChat: (input, context) =>
