@@ -91,6 +91,7 @@ export function parsePipeline([mode, ...args]) {
       "windows-receipt": string,
       "linux-receipt": string,
       "android-receipt": string,
+      "wait-for-companions": { type: "boolean" },
       "require-desktop-lockstep": { type: "boolean" },
       "require-mobile-lockstep": { type: "boolean" },
       "after-pr": string,
@@ -123,6 +124,35 @@ export function parsePipeline([mode, ...args]) {
       values["host-signing-overlay"] !== undefined)
   )
     throw new Error("Signing inputs are only used during preparation");
+
+  if (
+    values["require-desktop-lockstep"] &&
+    (!values["windows-receipt"] || !values["linux-receipt"])
+  )
+    throw new Error(
+      "Desktop lockstep requires --windows-receipt and --linux-receipt",
+    );
+
+  if (
+    values["require-mobile-lockstep"] &&
+    (!values["android-receipt"] || !values["ios-job"])
+  )
+    throw new Error("Mobile lockstep requires --android-receipt and --ios-job");
+
+  if (values["wait-for-companions"]) {
+    const desktop = values["windows-receipt"] || values["linux-receipt"];
+    const mobile = values["android-receipt"] || values["ios-job"];
+
+    if (
+      mode !== "prepare" ||
+      (!desktop && !mobile) ||
+      (desktop && !values["require-desktop-lockstep"]) ||
+      (mobile && !values["require-mobile-lockstep"])
+    )
+      throw new Error(
+        "--wait-for-companions requires prepare and the lockstep flags for all selected companions",
+      );
+  }
 
   return { mode, ...values };
 }
@@ -309,23 +339,70 @@ export async function runPipeline({
   const receiptPath = join(directory, "checks.json");
   const scope = { schema: 1, ...identity, checks, relay };
 
-  const readCompanionReceipt = async (path, label) => {
+  const companions = [
+    ["windows", windowsReceiptPath],
+    ["linux", linuxReceiptPath],
+    ["android", androidReceiptPath],
+  ];
+
+  const directReceipt = async ([label, path]) => {
     if (!path) return null;
     const resolved = resolve(path);
 
-    if ((await effects.realpath(resolved)) !== resolved) {
+    if ((await effects.realpath(resolved)) !== resolved)
       throw new Error(`Expected a direct ${label} receipt path`);
-    }
 
-    return JSON.parse(await effects.readText(resolved));
+    return resolved;
   };
 
-  const verifyInputs = async (verifyOnly) => {
+  const waitForCompanions = async (signal) => {
+    if (!options["wait-for-companions"]) return;
+    const deadline = effects.now() + 30 * 60_000;
+
+    while (!signal.aborted) {
+      const missing = (
+        await Promise.all(
+          companions.map(async (entry) => {
+            try {
+              await directReceipt(entry);
+
+              return null;
+            } catch (error) {
+              if (error.code !== "ENOENT") throw error;
+
+              return entry[0];
+            }
+          }),
+        )
+      ).filter(Boolean);
+
+      if (!missing.length) return;
+      const remaining = deadline - effects.now();
+
+      if (remaining <= 0)
+        throw new Error(
+          "Timed out waiting for companion receipts: " + missing.join(", "),
+        );
+      await effects.sleep(Math.min(2000, remaining));
+    }
+  };
+
+  const verifyIos = (verifyOnly) =>
+    jobPath ? effects.ios({ jobPath, identity, verifyOnly }) : null;
+
+  const verifyInputs = async (iosProof) => {
     const [ios, windows, linux, android] = await Promise.all([
-      jobPath ? effects.ios({ jobPath, identity, verifyOnly }) : null,
-      readCompanionReceipt(windowsReceiptPath, "windows"),
-      readCompanionReceipt(linuxReceiptPath, "linux"),
-      readCompanionReceipt(androidReceiptPath, "android"),
+      iosProof,
+      ...companions.map(async (entry) => {
+        const path = await directReceipt(entry);
+
+        if (!path) return null;
+        const receipt = JSON.parse(await effects.readText(path));
+
+        if (!receipt) throw new Error(`Invalid ${entry[0]} receipt`);
+
+        return receipt;
+      }),
     ]);
 
     const hasCompanions =
@@ -363,7 +440,7 @@ export async function runPipeline({
 
     const [receipt, expected] = await Promise.all([
       effects.readText(receiptPath),
-      verifyInputs(true),
+      verifyInputs(verifyIos(true)),
     ]);
 
     if (!isDeepStrictEqual(JSON.parse(receipt), expected))
@@ -394,19 +471,40 @@ export async function runPipeline({
 
       const localChecks = async () => {
         if (await effects.exists(receiptPath)) return requireChecks();
-        await effects.queue(async () => {
-          await effects.verifyLocally(directory);
-          const proof = await verifyInputs(false);
+        const controller = new AbortController();
 
-          const [head, dirty] = await Promise.all([
-            effects.git(["rev-parse", "HEAD"]),
-            effects.git(["status", "--porcelain"]),
-          ]);
+        const checkLocally = async () => {
+          try {
+            return await effects.queue(async () => {
+              const ios = await verifyIos(false);
+              await effects.verifyLocally(directory);
 
-          if (head.trim() !== sourceCommit || dirty.trim())
-            throw new Error("Release checkout changed during verification");
-          await effects.writeText(receiptPath, JSON.stringify(proof) + "\n");
-        });
+              return ios;
+            });
+          } catch (error) {
+            controller.abort();
+            throw error;
+          }
+        };
+
+        const [local, receipts] = await Promise.allSettled([
+          checkLocally(),
+          waitForCompanions(controller.signal),
+        ]);
+
+        if (local.status === "rejected") throw local.reason;
+
+        if (receipts.status === "rejected") throw receipts.reason;
+        const proof = await verifyInputs(local.value);
+
+        const [head, dirty] = await Promise.all([
+          effects.git(["rev-parse", "HEAD"]),
+          effects.git(["status", "--porcelain"]),
+        ]);
+
+        if (head.trim() !== sourceCommit || dirty.trim())
+          throw new Error("Release checkout changed during verification");
+        await effects.writeText(receiptPath, JSON.stringify(proof) + "\n");
       };
 
       if (!closed) {

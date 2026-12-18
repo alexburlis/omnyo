@@ -561,11 +561,121 @@ used a separate `Omnyo Beta` profile. The fixed `macos` tag must
 remain mutable; retain uniquely named old ZIPs and upload metadata last. The pin
 covers requested URLs; the existing executor follows CDN redirects. Existing digest,
 signature, team, exact runtime/inventory, idle and ownership checks still admit the
-artifact. Private GitHub rejection remains. The website's Download buttons link
-the stable asset `Omnyo-macOS.zip` on the same release through `MACOS_DOWNLOAD_URL`
-in `apps/web/src/landing/site.ts`. Each publication replaces that asset with the
-bytes of the current versioned ZIP, so the link never changes and the website needs
-no edit or deployment per release.
+artifact. Private GitHub rejection remains. The website may link the versioned ZIP or the
+stable `Omnyo-macOS.zip` alias. Verify the rendered links against the approved
+release. The stable alias must contain the same bytes as the versioned ZIP.
+
+### Batch PRs and reuse a candidate
+
+At the start of a release, check the candidate before reserving builders.
+Use one owner-only absolute directory outside the repository for `RC_DIR`
+and keep it between releases. Run the drivers from a trusted checkout.
+
+```bash
+pnpm -s release:candidate status --out "$RC_DIR" --commit "$SHA" --json
+```
+
+Only `ready` with `reusable: true` and the requested destinations permits
+reuse. Status rechecks main, the channel plan, checks and artifact bytes.
+For a match, use the returned `directory` and `generation`. The Mac publisher
+uses `$directory/mac` as `OUTPUT`. Skip preparation and continue at readiness
+below. When checks are pending, repeat status after they finish. Preserve
+the original request timestamp. A new PR matters only if included in scope.
+
+For a new batch, review all source diffs, authors, dependencies and test
+evidence. The test summary is public. Use `--prs all` for the whole queue
+or pass comma-separated numbers. Optional `--dependencies '{"12":[10]}'`
+places PR 10 before 12. A compiled release defaults to the next patch.
+Use `--version X.Y.Z` for a different unused version.
+
+```bash
+pnpm release:batch preview --prs "$PRS" --out "$RC_DIR" --tests "$SUMMARY"
+git diff "$BASE" "$HEAD" --
+# After review of the preview, use its manifest and expect digest.
+pnpm release:batch open --manifest "$PREVIEW" --expect "$PREVIEW_DIGEST" --approve-open
+# Only with explicit merge approval and acceptance of the base race.
+pnpm release:batch merge --manifest "$OPEN" --expect "$OPEN_DIGEST" --approve-merge --accept-base-race
+```
+
+Preview writes only local integration objects, a ref and private records.
+Review the combined diff and test overlapping edits together. Resolve blocked
+sources on reviewed branches before retrying. Open publishes one integration
+PR. Merge checks the published head and main again. GitHub binds the head
+atomically, but main can advance between the last check and the squash.
+A parent or tree mismatch stops preparation. The coverage history accounts
+for unchanged source PRs even if they stay open. Review advanced heads
+manually. Keep the history and integration refs.
+
+For an approved preparation, use the exact resulting main SHA. This can
+dispatch CodeQL, sign builds and submit to Apple for notarization.
+It never distributes a build. To start immediately at merge, append
+`--inputs "$INPUTS" --approve-prepare` to the merge command with a linked
+checkout on the reviewed integration head and all required inputs available.
+Otherwise run the following command after the merge.
+
+```bash
+pnpm release:candidate refresh --commit "$SHA" --inputs "$INPUTS" --out "$RC_DIR" --approve-prepare
+```
+
+`INPUTS` is a private JSON file with absolute paths. Include only selected
+channels and their inputs. Keep secrets in the protected overlays.
+
+- Set `checkout` to a clean linked checkout with frozen dependencies,
+  `version` to the exact version and `destinations` to the array of all
+  required channel IDs from the plan.
+- For desktop include `credentialOverlay`, `hostSigningOverlay`,
+  `windowsReceipt` and `linuxReceipt`. For mobile include `androidReceipt`
+  and a pre-issued internal `iosJob`.
+- Put the receipts, feeds and binaries directly in a private `companionsDir`.
+  Pin each selected receipt in `receiptSha256` by `windows`, `linux` or
+  `android`. Alternatively, for desktop preparation set
+  `waitForCompanions: true` and `companionJob` to the reviewed producer ID.
+  Start independent Windows/Linux and Android producers together on their
+  assigned builders alongside Mac preparation. Have each atomically rename
+  its receipt into place last. Preparation waits up to 30 minutes for the
+  files and seals the verified inventory. This option starts no remote job.
+  For direct Mac preparation use `--wait-for-companions` only on `release:prepare`.
+- For relay asset sync supply `relayBaseline` and the corresponding trusted
+  `relayManifest` with its sibling `assets/`. Hosted results prove local
+  preflight only. For a hot release use the returned `hotDigest` and the
+  candidate directory with the existing hot publisher.
+
+### Verify companions and hosted deployments
+
+Use `7zz` for desktop checks. For Android provide `aapt`, `apksigner` and
+the independently pinned `OMNYO_ANDROID_CERT_SHA256`. Select both desktops
+together. Omit the Android flag for desktop-only releases and both desktop
+flags for mobile-only releases.
+
+```bash
+COMPANIONS=(--commit "$SHA" --version "$VERSION" --companions-dir "$COMPANIONS_DIR"
+  --windows-receipt "$WINDOWS_RECEIPT" --linux-receipt "$LINUX_RECEIPT"
+  --android-receipt "$ANDROID_RECEIPT")
+node scripts/publish-companions.mjs "${COMPANIONS[@]}" --dry-run
+# After exact release approval, pass the dry-run digest.
+node scripts/publish-companions.mjs "${COMPANIONS[@]}" --publish --expect "$DIGEST"
+# Independent readback, also performed automatically after publication.
+node scripts/publish-companions.mjs "${COMPANIONS[@]}" --verify-only
+```
+
+Use the release Mac's `coolify-api` and `kuma-maintenance` wrappers.
+Set `OMNYO_RELAY_APP_UUID`, numeric `OMNYO_RELAY_KUMA_GROUP` and
+`OMNYO_CHIBISTACK_MCP_URL` privately for the chosen services. Select
+`--landing` or `--demo` for one app, `--chibistack` for both. Use
+`--relay` only for full relay deployments. Asset sync uses the existing
+asset publisher. Select only approved deployment targets.
+
+```bash
+node scripts/deploy-hosted-release.mjs --commit "$SHA" --version "$VERSION" --relay --chibistack --verify-only
+# After approval for these exact targets, replace --verify-only with --deploy.
+```
+
+Verification is the default. Deployment checks main and CodeQL, pushes
+fast-forward release refs and waits for exact healthy service revisions
+and live content. The relay window closes after healthy readback. On
+failure inspect the reported deployment and maintenance ID before retrying.
+Reconcile an ambiguous pin or upload with provider state first. Reuse
+matching artifacts and deployments. Never infer permission to roll back.
 
 ### Preparing a public Mac release
 
@@ -617,8 +727,9 @@ and hosted deployments remain separate operations under their existing approvals
 
 The queue serializes builds and publication across linked worktrees on this
 Mac. The signed ZIP and Apple submission ID survive interruptions. During
-Apple's online review, the queue can run local lint, typechecks, CLI build,
-script tests and optional iOS work. The runtime build already builds the web
+Apple's online review, the queue runs selected iOS work first, followed by
+local lint, typechecks, the CLI build and script tests. Waiting for companion
+receipts leaves the queue available. The runtime build already builds the web
 app, server and host daemon. After Apple's acceptance, the publisher verifies
 the signing team and staples the app. It extracts the final ZIP, then runs
 Gatekeeper, ticket validation, host signature verification and feed generation
