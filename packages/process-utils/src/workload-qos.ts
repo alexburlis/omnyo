@@ -55,45 +55,76 @@ function resolveLaunchCommand(
   return resolveExecutable(command, { cwd, env });
 }
 
-export function resolveWorkloadQosLaunch(
-  args: {
-    command: string;
-    args: readonly string[];
-    cwd?: string;
-    env?: NodeJS.ProcessEnv;
-    qosClamp?: WorkloadQosClamp | null;
-    hasTaskpolicy?: () => boolean;
-  },
-  platform: NodeJS.Platform = process.platform,
-): { command: string; args: string[] } {
-  const effectiveClamp =
-    args.qosClamp === null
-      ? undefined
-      : (args.qosClamp ?? defaultWorkloadQosClamp);
+interface LaunchOptions {
+  command: string;
+  args: readonly string[];
+  qosClamp?: WorkloadQosClamp | null;
+  hasTaskpolicy?: () => boolean;
+}
 
-  if (
-    platform !== "darwin" ||
-    effectiveClamp !== "utility" ||
-    args.command === TASKPOLICY_PATH ||
-    !(args.hasTaskpolicy ?? defaultHasTaskpolicy)()
-  ) {
-    return { command: args.command, args: [...args.args] };
-  }
+interface Launch {
+  command: string;
+  args: string[];
+}
 
-  const resolvedCommand = resolveLaunchCommand(
-    args.command,
-    args.cwd ?? process.cwd(),
-    args.env ?? process.env,
+function shouldApplyUtilityClamp(
+  options: LaunchOptions,
+  platform: NodeJS.Platform,
+): boolean {
+  return (
+    platform === "darwin" &&
+    options.qosClamp !== null &&
+    (options.qosClamp ?? defaultWorkloadQosClamp) === "utility" &&
+    options.command !== TASKPOLICY_PATH &&
+    (options.hasTaskpolicy ?? defaultHasTaskpolicy)()
   );
+}
 
-  if (resolvedCommand === undefined) {
-    return { command: args.command, args: [...args.args] };
-  }
-
+function utilityLaunch(executable: string, args: readonly string[]): Launch {
   return {
     command: TASKPOLICY_PATH,
-    args: ["-c", effectiveClamp, resolvedCommand, ...args.args],
+    args: ["-c", "utility", executable, ...args],
   };
+}
+
+export function resolveWorkloadQosLaunchForAbsolutePath(
+  options: LaunchOptions,
+  platform: NodeJS.Platform = process.platform,
+): Launch {
+  const { command, args } = options;
+
+  if (!isAbsolute(command)) {
+    throw new Error("Host executable must be an absolute path");
+  }
+
+  if (!shouldApplyUtilityClamp(options, platform) || !isRunnablePath(command)) {
+    return { command, args: [...args] };
+  }
+
+  return utilityLaunch(command, args);
+}
+
+export function resolveWorkloadQosLaunch(
+  options: LaunchOptions & { cwd?: string; env?: NodeJS.ProcessEnv },
+  platform: NodeJS.Platform = process.platform,
+): Launch {
+  const { command, args } = options;
+
+  if (!shouldApplyUtilityClamp(options, platform)) {
+    return { command, args: [...args] };
+  }
+
+  const executable = resolveLaunchCommand(
+    command,
+    options.cwd ?? process.cwd(),
+    options.env ?? process.env,
+  );
+
+  if (executable === undefined) {
+    return { command, args: [...args] };
+  }
+
+  return utilityLaunch(executable, args);
 }
 
 export function resolveWorkloadQosForkOptions<TOptions extends ForkOptions>(
