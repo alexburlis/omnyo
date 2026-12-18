@@ -20,7 +20,6 @@ import {
   SidebarInset,
   SidebarProvider,
 } from "@/components/ui/sidebar";
-import { NAV_RAIL_COLLAPSED_SIDEBAR_WIDTH } from "@/components/sidebar/navRailWidth";
 import { AppPageHeader } from "./AppPageHeader";
 import {
   WindowLeftColumnTopRow,
@@ -50,12 +49,7 @@ function TopRowHarness({
           <TooltipProvider delayDuration={0}>
             <AppCommandProvider>
               <RouteNavigationProvider>
-                <SidebarProvider
-                  open={open}
-                  onOpenChange={setOpen}
-                  collapsedRailWidth={NAV_RAIL_COLLAPSED_SIDEBAR_WIDTH}
-                  framed
-                >
+                <SidebarProvider open={open} onOpenChange={setOpen} framed>
                   <Sidebar>
                     <WindowLeftColumnTopRow />
                   </Sidebar>
@@ -80,7 +74,7 @@ afterEach(() => {
 });
 
 describe("WindowTopRowControls (M3)", () => {
-  it("renders toggle, Back, and Forward in the top row without NeedsYouPill when sidebar is open", () => {
+  it("renders Back, Forward, and the toggle at the column edge without NeedsYouPill when sidebar is open", () => {
     render(<TopRowHarness />);
 
     const topRow = screen.getByTestId("window-left-top-row");
@@ -94,10 +88,11 @@ describe("WindowTopRowControls (M3)", () => {
     const forward = within(controls).getByRole("button", { name: "Forward" });
 
     expect(
-      toggle.compareDocumentPosition(back) & Node.DOCUMENT_POSITION_FOLLOWING,
+      back.compareDocumentPosition(forward) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
     expect(
-      back.compareDocumentPosition(forward) & Node.DOCUMENT_POSITION_FOLLOWING,
+      forward.compareDocumentPosition(toggle) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
     expect(controls.classList.contains("w-full")).toBe(false);
     expect(controls.className).toContain("gap-0.5");

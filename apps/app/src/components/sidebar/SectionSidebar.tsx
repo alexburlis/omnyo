@@ -23,6 +23,7 @@ import {
   useCloseMobileSidebar,
   useIsSidebarCompactViewport,
 } from "@/components/ui/sidebar.js";
+import { useSidebarHeaderActions } from "./SidebarHeaderActions";
 import { SidebarListHeader } from "./SidebarListHeader";
 import { attachListMemoryScroll } from "./listMemory";
 import type { SidebarSpace } from "./sidebarScope";
@@ -187,6 +188,7 @@ export function SectionSidebar({
   onResetSidebarWidth,
   scrollMemoryKey,
   testIdPrefix,
+  title,
 }: {
   children: ReactNode;
   isResizing: boolean;
@@ -194,8 +196,11 @@ export function SectionSidebar({
   onResetSidebarWidth?: () => void;
   scrollMemoryKey?: string;
   testIdPrefix: string;
+  /** Heads the phone drawer; app lists show the project instead. */
+  title?: string;
 }) {
   const isCompactViewport = useIsSidebarCompactViewport();
+  const headerActions = useSidebarHeaderActions();
   const isPluginSidebar = testIdPrefix.startsWith("plugin-");
   const pluginApp = PLUGIN_SIDEBAR_APPS[testIdPrefix] ?? "plugins";
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -212,19 +217,20 @@ export function SectionSidebar({
       className="flex min-h-0 min-w-0 flex-1 flex-col"
     >
       {isPluginSidebar ? (
-        isCompactViewport ? (
-          <>
-            <SidebarTopReserveRow
-              testId={`${testIdPrefix}-sidebar-top-reserve-row`}
-            />
-            <SidebarListHeader app={pluginApp} />
-          </>
-        ) : (
-          <SidebarListHeader
-            app={pluginApp}
-            testId={`${testIdPrefix}-sidebar-top-reserve-row`}
-          />
-        )
+        <SidebarListHeader
+          app={pluginApp}
+          testId={`${testIdPrefix}-sidebar-top-reserve-row`}
+        />
+      ) : isCompactViewport ? (
+        <div
+          data-testid={`${testIdPrefix}-sidebar-top-reserve-row`}
+          className="flex h-[52px] shrink-0 items-center gap-0.5 pr-2 pl-4"
+        >
+          <h2 className="mr-auto min-w-0 truncate text-[21px] font-[650] tracking-[-0.015em]">
+            {title}
+          </h2>
+          {headerActions}
+        </div>
       ) : (
         <SidebarTopReserveRow
           testId={`${testIdPrefix}-sidebar-top-reserve-row`}

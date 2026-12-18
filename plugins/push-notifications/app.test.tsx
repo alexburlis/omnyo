@@ -199,6 +199,7 @@ function Probe({
 function renderNotifications(
   stored: Record<string, ThreadNotificationInputs>,
   threadIds: readonly string[],
+  write?: () => Promise<ThreadNotificationInputs>,
 ) {
   let itemFor: ItemFor | null = null;
 
@@ -231,12 +232,15 @@ function renderNotifications(
 
           return { threads };
         },
-        "threadNotifications.set": (input) => ({
-          own: pushNotificationsRpcContract[
-            "threadNotifications.set"
-          ].input.parse(input).level,
-          ancestorCap: null,
-        }),
+        "threadNotifications.set": (input) =>
+          write
+            ? write()
+            : {
+                own: pushNotificationsRpcContract[
+                  "threadNotifications.set"
+                ].input.parse(input).level,
+                ancestorCap: null,
+              },
       },
     },
   );
@@ -401,6 +405,53 @@ describe("thread notifications action", () => {
     show(["thr_top"]);
     await waitFor(() => expect(summary()?.selected).toBe("muted"));
   });
+
+  it.each(["failed", "late"])(
+    "predicts the selected level and retains a newer realtime update after a %s write",
+    async (outcome) => {
+      let resolve!: (stored: ThreadNotificationInputs) => void;
+      let reject!: (reason: Error) => void;
+
+      const write = vi.fn(
+        () =>
+          new Promise<ThreadNotificationInputs>((yes, no) => {
+            resolve = yes;
+            reject = no;
+          }),
+      );
+
+      const { view, item, summary } = renderNotifications(
+        { thr_top: { own: "all", ancestorCap: null } },
+        ["thr_top"],
+        write,
+      );
+
+      await waitFor(() => expect(summary()?.selected).toBe("all"));
+      let sending!: Promise<void>;
+      const request = { value: "muted", requestRename: () => {} };
+      act(() => {
+        sending = Promise.resolve(item()!.run(request));
+        void item()!.run(request);
+      });
+      expect(summary()?.selected).toBe("muted");
+      expect(item()?.disabled).toBe(true);
+      expect(write).toHaveBeenCalledOnce();
+      await view.behavior.emitRealtime("threadNotifications", {
+        threads: { thr_top: { own: "input-only", ancestorCap: null } },
+      });
+      await act(async () => {
+        if (outcome === "failed") {
+          reject(new Error("offline"));
+          await expect(sending).rejects.toThrow("offline");
+        } else {
+          resolve({ own: "muted", ancestorCap: null });
+          await sending;
+        }
+      });
+      expect(summary()?.selected).toBe("input-only");
+      expect(item()?.disabled).toBeFalsy();
+    },
+  );
 
   it("applies its own write, realtime rows, and a reload after reconnecting", async () => {
     const { view, item, summary, restore, listCalls } = renderNotifications(
@@ -1293,9 +1344,10 @@ describe("chat notice cards", () => {
       ...notice("ask", "thr_ask", "Waiting chat"),
       kind: "pending-interaction",
     });
-    await waitFor(() => expect(cards()).toEqual(["Waiting chat"]));
-    await waitFor(() => expect(acks(view)).toHaveLength(2));
-    expect(native.mock.calls).toEqual([["done"]]);
+    await waitFor(() => expect(native).toHaveBeenCalledWith("ask"));
+    expect(cards()).toEqual([]);
+    expect(acks(view)).toHaveLength(1);
+    expect(native.mock.calls).toEqual([["done"], ["ask"]]);
   });
 
   it("shows one card at a time over the chat, cycles the rest, and hides a dismissed card", async () => {
@@ -1694,7 +1746,7 @@ describe("chat notice cards", () => {
     expect(cards()).toEqual([]);
   });
 
-  it("consumes current-chat events and renderer-acknowledges foreground desktop notices despite denied permission", async () => {
+  it("consumes current-chat events without a competing Mac card when permission is denied", async () => {
     foreground();
     vi.stubGlobal("omnyoDesktop", { platform: "macos" });
     const native = vi.fn(async () => true);
@@ -1734,8 +1786,8 @@ describe("chat notice cards", () => {
       CLIENT_NOTIFICATION_CHANNEL,
       notice("other", "thr_other", "Other chat"),
     );
-    await waitFor(() => expect(cards()).toEqual(["Other chat"]));
-    await waitFor(() => expect(acks(view)).toHaveLength(2));
+    await waitFor(() => expect(acks(view)).toHaveLength(1));
+    expect(cards()).toEqual([]);
     expect(native).not.toHaveBeenCalled();
   });
 

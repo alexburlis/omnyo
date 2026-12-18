@@ -1,3 +1,4 @@
+import { StatusDot, type StatusTone } from "@omnyo/shared-ui/status-dot";
 import { familyStopping, rootAttention, type ChatNode, type ChatState } from "../lib/grouping.ts";
 
 export type DotKind = "need" | "failed" | "blk" | "run" | "stop" | "que" | "ext" | "done" | "idle";
@@ -25,6 +26,13 @@ export const DOT_LABEL: Readonly<Record<DotKind, string>> = {
   idle: "Open",
 };
 
+export const SHARED_MARK: Readonly<Partial<Record<DotKind, StatusTone>>> = {
+  need: "warning",
+  failed: "error",
+  que: "pending",
+  done: "success",
+};
+
 export function nodeDot(node: Pick<ChatNode, "state" | "family">): DotKind {
   return familyStopping(node) ? "stop" : DOT_OF_STATE[node.state];
 }
@@ -41,6 +49,7 @@ interface StateDotProps {
 
 export function StateDot({ kind, label, agents = 0 }: StateDotProps) {
   const counted = kind === "run" && agents > 0;
+  const shared = SHARED_MARK[kind];
 
   const named =
     label !== null && counted
@@ -57,25 +66,19 @@ export function StateDot({ kind, label, agents = 0 }: StateDotProps) {
       aria-label={named ?? undefined}
       title={named ?? undefined}
     >
-      <svg className="ct-dot-ring" viewBox="0 0 10 10" aria-hidden>
-        <circle
-          className="stroke-[color-mix(in_oklab,var(--foreground)_18%,transparent)]"
-          cx="5"
-          cy="5"
-          r="4.2"
-        />
-        <path d="M5 .8A4.2 4.2 0 0 1 9.2 5" />
-      </svg>
-      <svg className="ct-dot-check" viewBox="0 0 10 10" aria-hidden>
-        <path
-          d="M2 5.2 4.1 7.2 8 3"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.8"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-      </svg>
+      {shared === undefined ? (
+        <svg className="ct-dot-ring" viewBox="0 0 10 10" aria-hidden>
+          <circle
+            className="stroke-[color-mix(in_oklab,var(--foreground)_18%,transparent)]"
+            cx="5"
+            cy="5"
+            r="4.2"
+          />
+          <path d="M5 .8A4.2 4.2 0 0 1 9.2 5" />
+        </svg>
+      ) : (
+        <StatusDot tone={shared} />
+      )}
       {counted ? (
         <span className="ct-dot-count" data-wide={agents > 9} aria-hidden>
           {agents}

@@ -9,7 +9,8 @@ import {
 } from "./inbox.ts";
 import type { ShownCard } from "./inbox-layout.ts";
 import type { InboxSectionKey } from "./inbox-order.ts";
-import type { PulseCounts } from "./pulse.ts";
+
+export type FeedSectionCounts = Readonly<Record<InboxSectionKey, number>>;
 
 export type FeedSection = "inbox" | "waiting" | "shelf" | "running";
 
@@ -65,7 +66,7 @@ export function feedItemSection(item: Pick<FeedItem, "section" | "entry">): Inbo
 
 export function countFeedSections(
   rootItems: readonly Pick<FeedItem, "nested" | "section" | "entry">[],
-): PulseCounts {
+): FeedSectionCounts {
   const totals: Record<InboxSectionKey, number> = {
     need: 0,
     failed: 0,

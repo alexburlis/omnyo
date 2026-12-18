@@ -9,11 +9,14 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@omnyo/shared-ui/dropdown-menu";
-import { EmptyStateBlock } from "@omnyo/shared-ui/empty-state";
+import { EmptyStateBlock, EmptyStatePanel } from "@omnyo/shared-ui/empty-state";
 import { Skeleton } from "@omnyo/shared-ui/skeleton";
 import { Icon, type IconName } from "@omnyo/shared-ui/icon";
-import { Input } from "@omnyo/shared-ui/input";
-import { Pill } from "@omnyo/shared-ui/pill";
+import { Notice } from "@omnyo/shared-ui/notice";
+import { Badge } from "@omnyo/shared-ui/badge";
+import { SearchField } from "@omnyo/shared-ui/search-field";
+import { COARSE_POINTER_INPUT_HEIGHT_CLASS } from "@omnyo/shared-ui/coarse-pointer-sizing";
+import { cn } from "@omnyo/shared-ui/lib/utils";
 import { ThreadActionsContextMenu } from "@/components/thread/ThreadActionsMenu";
 import { threadListEntryActionTarget } from "@/lib/thread-actions/thread-action-target";
 import { ThreadUnarchiveButton } from "@/components/thread/ThreadUnarchiveButton";
@@ -72,7 +75,10 @@ function ArchiveFilterMenu<T extends string>({
           type="button"
           variant="outline"
           aria-label={ariaLabel}
-          className="h-8 min-w-36 justify-between gap-2 px-3 text-xs font-normal"
+          className={cn(
+            "min-w-36 justify-between gap-2 px-3 text-xs font-normal",
+            COARSE_POINTER_INPUT_HEIGHT_CLASS,
+          )}
         >
           <span className="flex min-w-0 items-center gap-2">
             <Icon name={icon} className="size-3.5 shrink-0" />
@@ -225,19 +231,15 @@ export function ArchivedThreadsSettingsSection() {
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
-        <div className="relative min-w-56 flex-1">
-          <Icon
-            name="Search"
-            className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-subtle-foreground"
-          />
-          <Input
-            aria-label="Search archived threads"
-            className="h-8 pl-8 text-xs"
-            onChange={(event) => setSearch(event.target.value)}
-            placeholder="Search archived threads…"
-            value={search}
-          />
-        </div>
+        <SearchField
+          aria-label="Search archived threads"
+          busy={searchIsActive && isInitialLoading}
+          clearOnEscape
+          className="min-w-56 flex-1"
+          onValueChange={setSearch}
+          placeholder="Search archived threads…"
+          value={search}
+        />
         <ArchiveFilterMenu
           ariaLabel={`Filter archived thread type: ${selectedKindLabel}`}
           icon="SlidersHorizontal"
@@ -253,7 +255,10 @@ export function ArchivedThreadsSettingsSection() {
           allProjectsValue={ALL_PROJECTS}
           variant="outline"
           modal={false}
-          className="min-w-36 justify-between gap-2 px-3 font-normal"
+          className={cn(
+            "min-w-36 justify-between gap-2 px-3 font-normal",
+            COARSE_POINTER_INPUT_HEIGHT_CLASS,
+          )}
         />
       </div>
 
@@ -271,24 +276,23 @@ export function ArchivedThreadsSettingsSection() {
           ))}
         </div>
       ) : hasLoadError ? (
-        <div
+        <Notice
           role="alert"
-          className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-destructive/30 bg-destructive/8 px-4 py-3 text-sm"
-        >
-          <p className="text-destructive-text">
-            Couldn’t load archived threads.
-          </p>
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            onClick={() => void activeQuery.refetch()}
-          >
-            Try again
-          </Button>
-        </div>
+          tone="error"
+          heading="Couldn’t load archived threads."
+          actions={
+            <Button
+              type="button"
+              size="xs"
+              variant="soft"
+              onClick={() => void activeQuery.refetch()}
+            >
+              Try again
+            </Button>
+          }
+        />
       ) : archivedThreads.length === 0 ? (
-        <div className="rounded-2xl border border-dashed border-border">
+        <EmptyStatePanel className="p-0">
           {search.trim().length > 0 ? (
             <EmptyStateBlock
               icon="Search"
@@ -329,7 +333,7 @@ export function ArchivedThreadsSettingsSection() {
               description="Threads you archive land here. Restore one to put it back in the sidebar."
             />
           )}
-        </div>
+        </EmptyStatePanel>
       ) : (
         <div className="space-y-6">
           {groupedThreads.map(([groupProjectId, threads]) => (
@@ -360,8 +364,8 @@ export function ArchivedThreadsSettingsSection() {
                         <span className="flex min-w-0 items-center gap-2 text-sm">
                           <ThreadTitle title={getThreadDisplayTitle(thread)} />
                           {thread.parentThreadId !== null ? (
-                            <Pill variant="outline" className="shrink-0">
-                              <span className="inline-flex items-center gap-1 align-middle">
+                            <Badge variant="outline" className="shrink-0">
+                              <span className="flex items-center gap-1">
                                 <Icon
                                   name="ChildThread"
                                   className="size-3"
@@ -369,7 +373,7 @@ export function ArchivedThreadsSettingsSection() {
                                 />
                                 {CHILD_THREAD_NOUN}
                               </span>
-                            </Pill>
+                            </Badge>
                           ) : null}
                         </span>
                         {thread.archivedAt !== null ? (

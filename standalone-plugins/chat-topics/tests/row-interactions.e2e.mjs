@@ -39,6 +39,8 @@ const descriptionAlignmentOnly = process.argv.includes("--description-alignment-
 
 const waitingOnly = process.argv.includes("--waiting-only");
 
+const needsYouOnly = process.argv.includes("--needs-you-only");
+
 const runningTitleOnly = process.argv.includes("--running-title-only");
 
 const inboxLoadingOnly = process.argv.includes("--inbox-loading-only");
@@ -709,6 +711,8 @@ try {
       tagged: [],
       inboxRequests: [],
       inboxActions: [],
+      questions: [],
+      answers: [],
       nextInbox: null,
       deliverInbox(snapshot) {
         const pending = fixture.inboxRequests.filter((request) => !request.settled);
@@ -808,6 +812,12 @@ try {
     };
 
     const sdk = {
+      experimental_attention: {
+        snapshot: async () => ({ questions: fixture.questions }),
+        command: async (input) => {
+          fixture.answers.push(input);
+        },
+      },
       experimental_inbox: {
         act: async ({ request }) => {
           fixture.inboxActions.push(request);
@@ -1394,7 +1404,7 @@ try {
         });
     });
 
-    const shelf = page.locator('[data-section="shelf"]');
+    const shelf = page.locator('.ct-section[data-section="shelf"]');
 
     if ((await shelf.getAttribute("aria-expanded")) === "false") await shelf.click();
     const rows = page.locator("[data-shelf-row]");
@@ -1830,10 +1840,9 @@ try {
       "  human",
       "  active",
       "  callback",
+      "error",
       "section:Pinned",
       "pinned",
-      "section:Blocked",
-      "error",
     ]);
     assert.equal(await folder.locator("[data-chat-selection-id]").count(), 0);
     assert.equal(await folderButton.getAttribute("aria-label"), "Release, 3 chats");
@@ -1902,7 +1911,7 @@ try {
     await link("human").press("Meta+a");
     assert.deepEqual(
       await fixtureState(() => globalThis.__rowInteractions.selectionWrites.at(-1)),
-      ["human", "active", "callback", "pinned", "error"],
+      ["human", "active", "callback", "error", "pinned"],
     );
     await page.evaluate(() => globalThis.__rowInteractions.unmount());
     await page.waitForFunction(
@@ -1921,10 +1930,11 @@ try {
       ["rename", "g-release", "Shipping"],
       ["ungroup", "g-release"],
     ]);
-    assert.deepEqual((await listOrder()).slice(0, 4), [
+    assert.deepEqual((await listOrder()).slice(0, 5), [
       "section:Needs you",
       "human",
-      "section:Running",
+      "error",
+      "section:Working",
       "active",
     ]);
     checks.push("Ungroup asks Omnyo to remove the group and its chats return to their sections");
@@ -1994,6 +2004,170 @@ try {
     });
   }
 
+  if (needsYouOnly) {
+    const waitingIds = ["extra-0", "extra-1", "extra-2", "extra-3", "human", "pinned"];
+
+    await page.evaluate(() => {
+      const fixture = globalThis.__rowInteractions;
+
+      fixture.questions = [
+        {
+          id: "q-database",
+          threadId: "extra-0",
+          state: "open",
+          revision: 1,
+          createdAt: 1,
+          answer: null,
+          question: {
+            prompt: "Which database should it use?",
+            multiSelect: false,
+            allowFreeText: true,
+            additiveNotes: true,
+            options: [
+              { value: "sqlite", label: "SQLite", description: null, recommended: true },
+              { value: "postgres", label: "Postgres", description: null, recommended: false },
+            ],
+          },
+        },
+      ];
+      fixture.append(4);
+      fixture.patch("extra-0", {
+        experimental_attention: { requiredCount: 1, optionalCount: 0 },
+      });
+    });
+    await setScope({ kind: "inbox" }, "active");
+
+    const asking = needsYou("extra-0", "Pick a database");
+
+    await supplyInbox(
+      inboxSnapshot({
+        inbox: [
+          { ...asking, card: { ...asking.card, questionIds: ["q-database"] } },
+          ...waitingIds.slice(1).map((id) => needsYou(id, `Waiting ${id}`)),
+        ],
+        running: [inboxEntry("active", { title: "Active chat", view: "running", card: null })],
+        waiting: [],
+      }),
+    );
+
+    const rows = page.locator("[data-needs-you]");
+    const shown = () => rows.evaluateAll((all) => all.map((one) => one.dataset.feedRow));
+    const more = page.locator("[data-need-more]");
+    const count = page.locator('[data-feed-group="need"] .ctf-heading-count');
+
+    await more.waitFor();
+    assert.deepEqual(await shown(), waitingIds.slice(0, 4));
+    assert.equal(await count.textContent(), "6", "the heading counts the folded chats too");
+    assert.equal(await count.getAttribute("data-tone"), "attention");
+    assert.equal(await more.textContent(), "Show 2 more");
+    assert.equal(
+      await page.locator('[data-feed-group="need"] [data-sidebar-windowed-nav]').count(),
+      1,
+      "shortcuts still reach the folded chats",
+    );
+    await more.click();
+    assert.deepEqual(await shown(), waitingIds);
+    assert.equal(await more.getAttribute("aria-expanded"), "true");
+    await more.click();
+    assert.deepEqual(await shown(), waitingIds.slice(0, 4));
+    checks.push("six waiting chats show four rows, and the rest open and close on demand");
+
+    const questionRow = page.locator('[data-feed-row="extra-0"]');
+    const answerCard = questionRow.locator("[data-answer-card]");
+
+    assert.equal(await page.locator("[data-answer-card]").count(), 0, "no question unfolds itself");
+    await questionRow.locator(".ctf-row-main").hover();
+    await questionRow.getByRole("button", { name: "Answer Pick a database" }).click();
+    await answerCard.waitFor();
+    await page.waitForFunction(
+      () => document.activeElement?.getAttribute("data-answer-option") === "sqlite",
+    );
+    assert.equal(await activeId(), "active", "answering in the list opens no chat");
+    await answerCard.getByRole("textbox", { name: "Type an answer" }).fill("Keep it small");
+    await page
+      .locator('[data-feed-row="extra-1"]')
+      .getByRole("button", { name: /^Reply to / })
+      .focus();
+    await page.locator('[data-sidebar-thread-id="extra-1"]').press("j");
+    await answerCard.waitFor({ state: "detached" });
+    await questionRow.locator(".ctf-row-main").hover();
+    await questionRow.getByRole("button", { name: "Answer Pick a database" }).click();
+    assert.equal(
+      await answerCard.getByRole("textbox", { name: "Type an answer" }).inputValue(),
+      "Keep it small",
+      "a half-typed answer survives leaving the row",
+    );
+    assert.equal(await questionRow.locator('[data-need-action="reply"]').count(), 1);
+    await answerCard.getByRole("button", { name: "Postgres" }).click();
+    await page.waitForFunction(() => globalThis.__rowInteractions.answers.length === 1);
+
+    const sent = await page.evaluate(() => globalThis.__rowInteractions.answers[0]);
+
+    assert.equal(sent.threadId, "extra-0");
+    assert.equal(sent.command.answers[0].id, "q-database");
+    await questionRow.locator("[data-answer-sent]").waitFor();
+    checks.push("Answer unfolds the question in its row, focuses the first choice and sends it");
+
+    await page.locator('[data-sidebar-thread-id="extra-0"]').focus();
+
+    for (const id of ["extra-1", "extra-2", "extra-3", "human"]) {
+      await page.keyboard.press("j");
+      await page.waitForFunction(
+        (next) => document.activeElement?.dataset.sidebarThreadId === next,
+        id,
+      );
+    }
+
+    await page.locator('[data-needs-you][data-feed-row="human"]').waitFor();
+    assert.deepEqual(await shown(), waitingIds);
+    checks.push("moving past the last shown row with J shows the next folded row");
+
+    await setScope({ kind: "project", projectId: "row-fixture-project" }, "active");
+    await page.locator(".ct-list").waitFor();
+
+    const projectRows = page.locator(".ct-row[data-needs-you]");
+
+    for (const id of waitingIds)
+      await patchThread(id, {
+        status: "idle",
+        runtimeStatus: "idle",
+        isPinned: false,
+        hasPendingInteraction: true,
+        indicator: "waiting-for-input",
+      });
+    await frame();
+
+    const projectIds = () =>
+      projectRows.evaluateAll((all) =>
+        all.map(
+          (one) => one.querySelector("[data-sidebar-thread-id]")?.dataset.sidebarThreadId ?? null,
+        ),
+      );
+
+    const folded = await projectIds();
+
+    assert.equal(folded.length, 4, "a project folds its waiting chats on its own");
+    const last = folded.at(-1);
+
+    await setActive(last);
+    await patchThread("active", {
+      status: "idle",
+      runtimeStatus: "idle",
+      hasPendingInteraction: true,
+      indicator: "waiting-for-input",
+    });
+    await patchThread("callback", {
+      status: "idle",
+      runtimeStatus: "idle",
+      hasPendingInteraction: true,
+      indicator: "waiting-for-input",
+    });
+    await frame();
+    assert.ok((await projectIds()).includes(last), "new arrivals never fold the open chat away");
+    checks.push("a project list keeps the open chat in view when more chats start waiting");
+    await finishRun({ digest: true });
+  }
+
   if (summariesOnly) {
     for (const width of [1280, 390]) {
       await page.setViewportSize({ width, height: 800 });
@@ -2047,7 +2221,7 @@ try {
       experimental_shelvedAt: 10,
       experimental_shelfSortKey: "a1",
     });
-    const shelf = page.locator('[data-section="shelf"]');
+    const shelf = page.locator('.ct-section[data-section="shelf"]');
 
     if ((await shelf.getAttribute("aria-expanded")) === "false") await shelf.click();
     const shelved = page.locator('[data-shelf-row="pinned"]');
@@ -2111,11 +2285,9 @@ try {
       await page
         .locator("[data-feed-section]")
         .evaluateAll((items) => items.map((item) => item.dataset.feedSection)),
-      ["inbox", "finished", "run", "waiting"],
-      "Sections with chats show in order and the empty Ready to archive and Shelf stay out",
+      ["inbox", "run", "finished", "waiting"],
+      "Groups with chats show in order and the empty Ready to archive and Shelf stay out",
     );
-    assert.equal(await toggle.getAttribute("aria-expanded"), "false");
-    await toggle.click();
     await waiting.locator('[data-feed-row="callback"]').waitFor();
     assert.equal(await toggle.getAttribute("aria-expanded"), "true");
     const title = page.locator('[data-feed-row="human"] .ctf-title').first();
@@ -2151,8 +2323,8 @@ try {
     const connector = await timeline.evaluate((element) => {
       const curve = getComputedStyle(element, "::after");
 
-      const chevron = element.parentElement
-        .querySelector(".ctf-shelf-chevron")
+      const label = element.parentElement
+        .querySelector(".ctf-heading-label")
         .getBoundingClientRect();
 
       const bounds = element.getBoundingClientRect();
@@ -2160,12 +2332,20 @@ try {
 
       return {
         start,
-        center: chevron.left + chevron.width / 2,
+        label: { left: label.left, right: label.right, bottom: label.bottom },
+        top: bounds.top + parseFloat(curve.top),
         end: start + parseFloat(curve.width),
       };
     });
 
-    assert.ok(Math.abs(connector.center - connector.start) < 1);
+    assert.ok(
+      connector.start >= connector.label.left && connector.start <= connector.label.right,
+      "the connector starts under the Waiting heading",
+    );
+    assert.ok(
+      connector.top >= connector.label.bottom - 5,
+      `the connector stays below the heading text: ${JSON.stringify(connector)}`,
+    );
     assert.ok(Math.abs(connector.end - track.x) < 1);
 
     const tip = page.locator("[data-peek] .ctf-peek-line").filter({ hasText: "Deploy result" });
@@ -2333,11 +2513,11 @@ try {
     );
     assert.equal(
       await page.locator('[data-feed-row="human"] > .ctf-row-surface > .ctf-row-detail').count(),
-      0,
-      "a chat that needs you shows only its title",
+      1,
+      "a Needs you row shows what the chat asks",
     );
     checks.push(
-      "Running and Needs you rows show only the chat title while Waiting rows keep what they wait for",
+      "Needs you rows show the ask, running rows their step and Waiting rows what they wait for",
     );
 
     if (process.env.OMNYO_TEST_SCREENSHOT)
@@ -2362,7 +2542,10 @@ try {
           return {
             left: rect.left,
             right: rect.right,
-            shown: rect.width > 0 && Number(getComputedStyle(node).opacity) === 1,
+            shown:
+              rect.width > 0 &&
+              Number(getComputedStyle(node).opacity) === 1 &&
+              getComputedStyle(node).visibility === "visible",
             onTop: hit !== null && node.contains(hit),
           };
         };
@@ -2374,6 +2557,8 @@ try {
           kids: box(".ct-kids"),
           rail: box(":scope > .ct-rail"),
           age: box(".ct-age"),
+          mark: box(".ctf-row-mark"),
+          action: box(".ct-need-act"),
           menu: box(".cg-row-menu"),
         };
       });
@@ -2387,8 +2572,18 @@ try {
         await page.locator("#row-fixture-outside").focus();
         await frame();
         const rest = await geometry(locator);
-        assert.equal(rest.age?.shown, false, `${view} ${id}: age stays hidden at rest`);
+        assert.notEqual(
+          rest.age === null,
+          rest.mark === null,
+          `${view} ${id}: the row ends in its age or its state mark`,
+        );
+
+        if (rest.age !== null)
+          assert.equal(rest.age.shown, true, `${view} ${id}: age shows at rest`);
         assert.equal(rest.menu?.shown, false, `${view} ${id}: actions stay hidden at rest`);
+
+        if (rest.action !== null)
+          assert.equal(rest.action.shown, false, `${view} ${id}: Reply stays hidden at rest`);
 
         if (motionEvidence !== null)
           await locator.screenshot({ path: `${motionEvidence}/hover-${view}-${id}-rest.png` });
@@ -2405,7 +2600,24 @@ try {
             rest[part] === null ? null : { left: rest[part].left, right: rest[part].right },
             `${view} ${id}: hover leaves the ${part} in place`,
           );
-        assert.equal(hot.age.shown, true, `${view} ${id}: age appears on hover`);
+
+        if (hot.action !== null) {
+          assert.equal(hot.action.shown, true, `${view} ${id}: Reply appears on hover`);
+          assert.equal(hot.action.onTop, true, `${view} ${id}: Reply sits above the row link`);
+
+          for (const part of ["kids", "menu"])
+            assert.ok(
+              apart(hot.action, hot[part]),
+              `${view} ${id}: Reply clears the ${part}: ${JSON.stringify(hot)}`,
+            );
+        }
+
+        if (hot.age !== null)
+          assert.equal(
+            hot.age.shown,
+            hot.action === null,
+            `${view} ${id}: the age stays on hover unless Reply takes its place`,
+          );
         assert.equal(hot.menu.shown, true, `${view} ${id}: actions appear on hover`);
         assert.equal(hot.menu.onTop, true, `${view} ${id}: actions sit above the row link`);
 
@@ -2422,7 +2634,9 @@ try {
           `${view} ${id}: actions clear the continuation mark`,
         );
         assert.ok(apart(hot.kids, hot.menu), `${view} ${id}: actions clear the sub-chat toggle`);
-        assert.ok(hot.age.left >= hot.link.left, `${view} ${id}: age stays inside its row link`);
+
+        if (hot.age !== null)
+          assert.ok(hot.age.left >= hot.link.left, `${view} ${id}: age stays inside its row link`);
       }
     };
 
@@ -2446,7 +2660,12 @@ try {
     const projectRows = ["active", "human", "pinned", "error"].map((id) => [id, row(id)]);
     await assertStill("projects", projectRows);
 
-    const measured = await Promise.all(projectRows.map(([, locator]) => geometry(locator)));
+    const measured = [];
+
+    for (const [, locator] of projectRows) {
+      measured.push(await geometry(locator));
+    }
+
     assert.ok(
       measured.every((sample) => sample.continuation === null) &&
         measured.some((sample) => sample.kids !== null) &&
@@ -2481,25 +2700,18 @@ try {
 
     await kid.waitFor();
 
-    const question = mother.locator(":scope > .ctf-row-surface");
-    const questionHeader = question.locator(".ctf-row-main");
+    const questionHeader = mother.locator(":scope > .ctf-row-surface > .ctf-row-main");
+
+    const rowFill = () =>
+      mother
+        .locator(":scope > .ctf-row-surface")
+        .evaluate((surface) => getComputedStyle(surface).backgroundColor);
+
     await page.mouse.move(1200, 700);
-    const tint = await question.evaluate((row) => getComputedStyle(row).backgroundColor);
-    assert.notEqual(tint, "rgba(0, 0, 0, 0)", "the parent keeps its question tint");
-    await questionHeader.hover();
-    assert.notEqual(await question.evaluate((row) => getComputedStyle(row).backgroundColor), tint);
+    assert.equal(await rowFill(), "rgba(0, 0, 0, 0)", "a waiting row has no fill at rest");
     await kid.hover();
-    assert.equal(
-      await question.evaluate((row) => getComputedStyle(row).backgroundColor),
-      tint,
-      "hovering a child leaves the parent's question tint at rest",
-    );
-    assert.equal(
-      await mother.evaluate((row) => getComputedStyle(row).backgroundColor),
-      "rgba(0, 0, 0, 0)",
-      "the question tint never fills the parent branch",
-    );
-    checks.push("An expanded question highlights only its own row when a child is hovered");
+    assert.equal(await rowFill(), "rgba(0, 0, 0, 0)", "hovering a child leaves its parent plain");
+    checks.push("A waiting row stays plain at rest and while a child under it is hovered");
 
     await assertStill("inbox", [
       ["human", questionHeader],
@@ -2522,7 +2734,7 @@ try {
     assert.equal(
       await page.locator('.ct-section[data-section="run"]').getAttribute("aria-expanded"),
       "true",
-      "Project Running starts expanded",
+      "Project Working starts expanded",
     );
     await row("active").waitFor({ state: "visible" });
     await setScope({ kind: "inbox" }, null);
@@ -2532,13 +2744,13 @@ try {
     assert.equal(
       await running.getAttribute("aria-expanded"),
       "true",
-      "Running starts open alongside the other sections",
+      "Working starts open alongside the other groups",
     );
     const regular = page.locator('[data-feed-section="inbox"]');
     await regular.waitFor();
     assert.equal(await page.getByRole("button", { name: "Inbox", exact: true }).count(), 0);
     await page.locator('[data-feed-section="run"] [data-feed-row="active"]').waitFor();
-    assert.equal(await regular.isVisible(), true, "Running opens alongside ordinary sections");
+    assert.equal(await regular.isVisible(), true, "Working opens alongside the other groups");
     await page.locator('[data-feed-section="inbox"] [data-feed-row="human"]').waitFor();
 
     const motionKeys = await page
@@ -2555,7 +2767,7 @@ try {
     await running.click();
     assert.equal(await running.getAttribute("aria-expanded"), "true");
     await page.locator('[data-feed-section="run"] [data-feed-row="active"]').waitFor();
-    checks.push("Running starts open and can fold and open again alongside ordinary sections");
+    checks.push("Working starts open and can fold and open again alongside the other groups");
 
     if (runningOnly) await finishRun();
   }
@@ -2603,19 +2815,18 @@ try {
           ]),
         ),
       [
-        ["Needs you", "1", "true"],
-        ["Running", "2", "true"],
+        ["Needs you", "2", "true"],
+        ["Working", "2", "true"],
         ["Pinned", "1", "true"],
-        ["Blocked", "1", "true"],
       ],
     );
     assert.deepEqual(
       await page
         .locator("[data-sidebar-thread-id]")
         .evaluateAll((links) => links.map((link) => link.dataset.sidebarThreadId)),
-      ["human", "active", "callback", "pinned", "error"],
+      ["human", "error", "active", "callback", "pinned"],
     );
-    checks.push("state sections in order, newest created first inside each");
+    checks.push("groups in order, most urgent first inside each");
 
     assert.equal(await page.locator(".ct-row-meta, .ct-row-meta-text").count(), 0);
 
@@ -2981,9 +3192,9 @@ try {
     }, work("failed"));
     await frame();
 
-    const readToggle = page.locator('.ct-section[data-section="read"][aria-expanded="false"]');
+    const openToggle = page.locator('.ct-section[data-section="open"][aria-expanded="false"]');
 
-    if ((await readToggle.count()) > 0) await readToggle.click();
+    if ((await openToggle.count()) > 0) await openToggle.click();
 
     await row("human").locator(".ct-kids").click();
     await row("extra-0").waitFor();
@@ -3158,77 +3369,15 @@ try {
 
     if ((await waitingFold.count()) > 0) await waitingFold.click();
 
-    const pulse = page.locator(".ctf-pulse");
-    await pulse.waitFor();
-
-    const pulseChrome = await pulse.evaluate((node) => {
-      const style = getComputedStyle(node);
-
-      return {
-        bg: style.backgroundColor,
-        borderTop: style.borderTopStyle,
-        borderBottom: style.borderBottomStyle,
-        shadow: style.boxShadow,
-      };
-    });
-
-    assert.deepEqual(
-      pulseChrome,
-      {
-        bg: "rgba(0, 0, 0, 0)",
-        borderTop: "none",
-        borderBottom: "none",
-        shadow: "none",
-      },
-      "stats strip is flattened without card-inside-card chrome",
-    );
-    const pulseCell = pulse.locator(".ctf-pulse-cell:not(:disabled)").first();
-    await page.mouse.move(1000, 700);
-    await frame();
-    const pulseRest = await togglePaint(pulseCell);
-    await pulseCell.hover();
-    await frame();
-    const pulseHoverOff = await togglePaint(pulseCell);
-    assert.notEqual(pulseHoverOff.bg, pulseRest.bg, "stats strip cell shows hover surface");
-    await pulseCell.click();
-    assert.equal(await pulseCell.getAttribute("aria-pressed"), "true");
-    await page.mouse.move(1000, 700);
-    await frame();
-    const pulsePressedRest = await togglePaint(pulseCell);
-    assert.notEqual(
-      pulsePressedRest.bg,
-      pulseHoverOff.bg,
-      "pressed stats strip cell stays distinct from unpressed hover",
-    );
-    await pulseCell.hover();
-    await frame();
-    const pulsePressedHover = await togglePaint(pulseCell);
-    assert.notEqual(
-      pulsePressedHover.bg,
-      pulseHoverOff.bg,
-      "hovering pressed stats strip cell never dims to 6% hover surface",
-    );
-    assert.notEqual(
-      pulsePressedHover.bg,
-      pulseRest.bg,
-      "hovering pressed stats strip cell stays highlighted",
-    );
-    await pulseCell.click();
-    assert.equal(await pulseCell.getAttribute("aria-pressed"), "false");
-    await page.mouse.move(1000, 700);
-    await frame();
-    checks.push("Inbox stats strip is flattened and keeps pressed cell contrast on hover");
-
     await assertAgeRowHoverGeometry(
       "inbox-plain",
       page.locator('[data-feed-row="extra-1"] > .ctf-row-surface > .ctf-row-main'),
       { plain: true },
     );
-    await assertAgeRowHoverGeometry(
-      "inbox-failed",
-      page.locator('[data-feed-row="error"] > .ctf-row-surface > .ctf-row-main'),
-      { retry: true },
-    );
+    await page
+      .locator('[data-needs-you][data-feed-row="error"]')
+      .getByRole("button", { name: /^Retry / })
+      .waitFor();
 
     const runningDetail = page.locator(
       '[data-feed-row="active"] > .ctf-row-surface > .ctf-row-detail',
@@ -3262,7 +3411,7 @@ try {
     await failedMain.hover({ position: { x: 40, y: 12 } });
     await frame();
     await failedMain
-      .locator(".ct-retry-button")
+      .locator('[data-need-action="retry"]')
       .dispatchEvent("pointerdown", { bubbles: true, button: 0 });
     await failedMain
       .locator(".cg-row-menu")
@@ -3911,13 +4060,14 @@ try {
     checks.push("held pointer keeps placement direct");
 
     await patchThread("active", idle);
+    await setScope(null);
     await page.waitForTimeout(280);
 
     const stroke = await page.evaluate(async () => {
       globalThis.__rowInteractions.ready(["active"]);
       await new Promise(requestAnimationFrame);
       const dot = document.querySelector('[data-sidebar-thread-id="active"] .ct-dot');
-      const path = dot.querySelector(".ct-dot-check path");
+      const check = dot.querySelector('[data-tone="success"]');
 
       return {
         dot: dot.dataset.dot,
@@ -3926,8 +4076,8 @@ try {
           .filter(
             (animation) => animation.effect?.getTiming().iterations !== Number.POSITIVE_INFINITY,
           ).length,
-        dasharray: getComputedStyle(path).strokeDasharray,
-        opacity: getComputedStyle(dot.querySelector(".ct-dot-check")).opacity,
+        dasharray: getComputedStyle(check.querySelector("path")).strokeDasharray,
+        opacity: getComputedStyle(check).opacity,
       };
     });
 
@@ -4079,7 +4229,6 @@ try {
     }, failed);
 
     assert.ok(anchored.rows > 5, "Rows are visible below the scrolled-away top of the list");
-    assert.ok(anchored.scrolled > 30, "The list scrolls by the height of the new Blocked section");
     assert.ok(
       anchored.drift <= 1,
       `Visible rows hold still when a section opens above them: ${anchored.drift}px`,
@@ -4110,7 +4259,7 @@ try {
       globalThis.__rowInteractions.patch("extra-5", failed);
 
       const frames = await globalThis.__rowInteractions.sampleFrames(600, () => {
-        const header = space.querySelector('[data-chat-motion-key$=":blk"]');
+        const header = space.querySelector('[data-chat-motion-key$=":need"]');
 
         if (header === null) return undefined;
         const box = header.getBoundingClientRect();
@@ -4154,15 +4303,15 @@ try {
       };
     }, failed);
 
-    assert.ok(revealed.frames > 0, "A new Blocked section appears at the top of the list");
+    assert.ok(revealed.frames > 0, "A new Needs you section appears at the top of the list");
     assert.ok(
-      revealed.first?.endsWith(":blk"),
-      `The new Blocked section takes the first slot: ${revealed.first}`,
+      revealed.first?.endsWith(":need"),
+      `The new Needs you section takes the first slot: ${revealed.first}`,
     );
-    assert.equal(revealed.partial, false, "The new Blocked header appears whole at once");
+    assert.equal(revealed.partial, false, "The new Needs you header appears whole at once");
     assert.ok(
       revealed.overlap <= 0.5,
-      `The new Blocked header never covers the row below it: ${revealed.overlap}px`,
+      `The new Needs you header never covers the row below it: ${revealed.overlap}px`,
     );
     assert.ok(
       revealed.backtrack <= 1,

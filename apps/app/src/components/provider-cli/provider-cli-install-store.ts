@@ -1,4 +1,5 @@
 import type { QueryClient } from "@tanstack/react-query";
+import type { Host } from "@omnyo/domain";
 import type {
   ProviderCliInstallActionKind,
   ProviderCliInstallEvent,
@@ -11,6 +12,7 @@ import { OmnyoRequestTimeoutError } from "@omnyo/sdk/browser";
 import { appToast } from "@/components/ui/app-toast";
 import { invalidateHostProviderCliStatus } from "@/hooks/cache-owners/provider-cli-status-cache-owner";
 import { invalidateSystemExecutionOptions } from "@/hooks/cache-owners/system-cache-effects";
+import { hostsQueryKey } from "@/hooks/queries/query-keys";
 import { runningThreadCountFromError } from "@/components/app-update/app-update-presentation";
 import { asHttpError, getHttpErrorMessage } from "@/lib/http-error";
 import { sdk } from "@/lib/sdk";
@@ -44,14 +46,16 @@ const PROVIDER_CLI_FAILURE_LOG_TRUNCATION_MARKER =
 
 interface ProviderCliInstallJob {
   hostId: string;
+  hostName?: string;
   issue: ProviderCliActionableIssue;
   confirmInterruptingThreads?: boolean;
 }
 
 export interface PendingProviderCliForceConfirmation {
   hostId: string;
+  hostName: string | null;
   issue: ProviderCliActionableIssue;
-  runningThreadCount: number;
+  runningThreadCount: number | null;
 }
 
 export type ProviderCliInstallFailureKind = "command" | "interrupted";
@@ -314,6 +318,25 @@ function showProviderCliInstallFailureToast(args: {
   });
 }
 
+function resolveCachedHostName(
+  client: QueryClient | null,
+  hostId: string,
+): string | null {
+  if (client === null) return null;
+
+  for (const includeCreating of [false, true]) {
+    const hosts = client.getQueryData<readonly Host[]>(
+      hostsQueryKey(includeCreating),
+    );
+
+    const match = hosts?.find((host) => host.id === hostId);
+
+    if (match !== undefined) return match.name;
+  }
+
+  return null;
+}
+
 function runInstall(job: ProviderCliInstallJob): void {
   const { hostId, issue } = job;
   const { action, provider } = issue;
@@ -403,12 +426,17 @@ function runInstall(job: ProviderCliInstallJob): void {
         (httpError.code === "threads_running" ||
           httpError.code === "runtime_update_busy")
       ) {
-        const count = runningThreadCountFromError(error) ?? 1;
+        const runningThreadCount = runningThreadCountFromError(error);
+
+        const hostName =
+          job.hostName ?? resolveCachedHostName(queryClient, hostId);
+
         setSnapshot({
           pendingForceConfirmation: {
             hostId,
+            hostName,
             issue,
-            runningThreadCount: count,
+            runningThreadCount,
           },
         });
 

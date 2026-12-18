@@ -9,6 +9,7 @@ import {
   ContextMenuTrigger,
 } from "@omnyo/shared-ui/context-menu";
 import { useState, type MouseEvent, type ReactElement } from "react";
+import { groupedOrder } from "../lib/inbox-groups.ts";
 import {
   ALWAYS_SHOWN_SECTION,
   INBOX_SECTION_LABEL,
@@ -39,7 +40,7 @@ function InboxViewItems() {
   return (
     <>
       <ContextMenuLabel>Show in Inbox</ContextMenuLabel>
-      {sections.order.map((key) => (
+      {groupedOrder(sections.order).map((key) => (
         <ContextMenuCheckboxItem
           key={key}
           data-view-section={key}
@@ -56,7 +57,7 @@ function InboxViewItems() {
         checked={sections.showEmpty}
         onCheckedChange={setInboxShowEmpty}
       >
-        Show empty sections
+        Show empty groups
       </ContextMenuCheckboxItem>
       <ContextMenuSeparator />
       <ContextMenuItem

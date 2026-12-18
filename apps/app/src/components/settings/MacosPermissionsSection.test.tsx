@@ -1,6 +1,9 @@
 // @vitest-environment jsdom
 
+import { createDeferredPromise } from "@omnyo/test-helpers";
+import { appToast } from "@/components/ui/app-toast";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -56,10 +59,47 @@ function makePermissions(
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   delete window.omnyoDesktop;
 });
 
 describe("MacosPermissionsSection", () => {
+  it("acknowledges a remote launch once and discards a late refusal after switching Macs", async () => {
+    const pending = createDeferredPromise<{ opened: boolean }>();
+    const open = vi.fn(() => pending.promise);
+
+    const loading = vi
+      .spyOn(appToast, "loading")
+      .mockReturnValue("open-settings");
+
+    const dismiss = vi.spyOn(appToast, "dismiss").mockImplementation(() => {});
+
+    const control = (hostId: string) => (
+      <MacosPermissionsSection
+        hostId={hostId}
+        hostName="Mac"
+        isThisMachine={false}
+        permissions={makePermissions({
+          overall: "needsAttention",
+          fullDiskAccess: { status: "denied" },
+        })}
+        hostsApi={{ openMacosPrivacySettings: open }}
+      />
+    );
+
+    const { rerender } = render(control("mac_one"));
+    const button = screen.getByRole("button", { name: "Open settings on Mac" });
+    fireEvent.click(button);
+    fireEvent.click(button);
+    expect(loading).toHaveBeenCalledOnce();
+    expect(open).toHaveBeenCalledOnce();
+    expect(dismiss).not.toHaveBeenCalled();
+    rerender(control("mac_two"));
+    expect(dismiss).toHaveBeenCalledWith("open-settings");
+    await act(async () => pending.reject(new Error("Cannot open on mac_one")));
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("finishes setup on the selected remote Mac without opening local settings or forcing a restart", async () => {
     const openMacosPrivacySettings = vi.fn(async () => ({ opened: true }));
     const repairMacosLaunchAgent = vi.fn();
@@ -393,6 +433,7 @@ describe("MacosPermissionsSection", () => {
     );
 
     fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(screen.queryByText("Recent blocked permissions")).toBeNull();
     await waitFor(() =>
       expect(dismissMacosPermissionIssue).toHaveBeenCalledWith({
         hostId: "host_mac",

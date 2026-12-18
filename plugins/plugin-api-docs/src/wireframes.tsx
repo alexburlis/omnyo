@@ -535,38 +535,37 @@ const FOOTER_ITEM_RENDERERS: Record<string, () => ReactNode> = {
   ),
 };
 
-const RAIL_BUTTON_CLASS = "flex size-7 items-center justify-center rounded-md";
+const APP_STRIP_BUTTON_CLASS =
+  "flex size-7 shrink-0 items-center justify-center rounded-md";
 
-function SidebarRail() {
+function AppStrip() {
   return (
     <div
-      data-guide-fixture="sidebar-rail"
-      className="flex w-11 shrink-0 flex-col items-center gap-1 border-r border-border-hairline py-3"
+      data-guide-fixture="app-strip"
+      className="mx-2 mb-2 flex items-center gap-0.5 rounded-lg bg-state-hover p-0.5"
     >
-      <span className={cn(RAIL_BUTTON_CLASS, "bg-sidebar-accent")}>
-        <MiniIcon icon="Home" className="text-foreground" />
+      <span className="flex h-7 shrink-0 items-center gap-1.5 rounded-md bg-sidebar px-2 text-xs font-medium text-foreground">
+        <MiniIcon icon="MessageSquare" className="size-3.5" />
+        Chats
       </span>
-      <span className={RAIL_BUTTON_CLASS}>
-        <MiniIcon icon="Plug02" />
+      <span className={APP_STRIP_BUTTON_CLASS}>
+        <MiniIcon icon="Bot" />
       </span>
-      <span className={RAIL_BUTTON_CLASS}>
-        <MiniIcon icon="Zap" />
+      <span className={APP_STRIP_BUTTON_CLASS}>
+        <MiniIcon icon="ListTodo" />
       </span>
+      <span className="flex-1" />
       <Mark
         id="nav-panel"
-        label="Plugin nav panels, in the navigation rail"
+        label="Plugin nav panels, in the app strip"
         className="z-[2] flex size-7 items-center justify-center text-sidebar-foreground"
         showChip={false}
       >
         <PluginGlyph />
         <span className="sr-only">Your panel</span>
       </Mark>
-      <span className={RAIL_BUTTON_CLASS}>
-        <MiniIcon icon="MoreHorizontal" />
-      </span>
-      <span className="flex-1" />
-      <span className={RAIL_BUTTON_CLASS}>
-        <MiniIcon icon="Settings" />
+      <span className={APP_STRIP_BUTTON_CLASS}>
+        <MiniIcon icon="GridView" />
       </span>
     </div>
   );
@@ -1145,7 +1144,7 @@ export function AppShellWireframe({
         <>
           <MeasuredBadge
             id="nav-panel"
-            label="Plugin nav panels, in the navigation rail"
+            label="Plugin nav panels, in the app strip"
             anchor='[data-guide-region="nav-panel"]'
             at="start"
           />
@@ -1235,7 +1234,6 @@ function AppShellWireframeBody({
     return (
       <WindowFrame className={cn("flex bg-background", MOBILE_SCREEN_CLASS)}>
         <div className="flex w-[86%] border-r border-border-seam bg-sidebar text-sidebar-foreground">
-          <SidebarRail />
           <div className="flex min-w-0 flex-1 flex-col">
             <div className="flex h-12 items-center gap-3 px-3 text-sm">
               <MiniIcon icon="MessageSquarePlus" />
@@ -1247,9 +1245,9 @@ function AppShellWireframeBody({
               .map((key) => (
                 <Fragment key={key}>
                   {SIDEBAR_SECTION_RENDERERS[key]?.()}
-                  {key === "top-reserve" ? <SidebarEntryRow /> : null}
                 </Fragment>
               ))}
+            <AppStrip />
           </div>
         </div>
       </WindowFrame>
@@ -1304,12 +1302,16 @@ function AppShellWireframeBody({
       >
         {mobile ? null : (
           <div className="flex w-[300px] shrink-0 border-r border-border-seam bg-sidebar text-sidebar-foreground">
-            <SidebarRail />
             <div className="flex min-w-0 flex-1 flex-col">
               {anatomy.appSidebar.map((key) => (
                 <Fragment key={key}>
                   {SIDEBAR_SECTION_RENDERERS[key]?.()}
-                  {key === "top-reserve" ? <SidebarEntryRow /> : null}
+                  {key === "top-reserve" ? (
+                    <>
+                      <AppStrip />
+                      <SidebarEntryRow />
+                    </>
+                  ) : null}
                 </Fragment>
               ))}
             </div>

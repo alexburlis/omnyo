@@ -1,7 +1,9 @@
 import {
+  useCallback,
   useEffect,
   useMemo,
   useRef,
+  useState,
   type MouseEvent,
   type PointerEvent,
 } from "react";
@@ -19,9 +21,9 @@ import type {
 } from "./types.js";
 
 const SELECTION_ACTION_BUTTON_CLASS =
-  "inline-flex cursor-pointer items-center gap-1 rounded-md min-h-7 px-1.5 py-0.5 text-xs text-foreground transition-colors hover:bg-surface-recessed focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring select-none max-md:pointer-coarse:min-h-11 max-md:pointer-coarse:px-2 max-md:pointer-coarse:py-1";
+  "inline-flex cursor-pointer items-center gap-1 rounded-md min-h-7 min-w-0 px-1.5 py-0.5 text-xs text-foreground transition-colors hover:bg-surface-recessed focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring select-none [&_svg]:shrink-0 max-md:pointer-coarse:min-h-11 max-md:pointer-coarse:px-2 max-md:pointer-coarse:py-1";
 
-const SELECTION_MENU_CONTENT_CLASS = `z-50 flex w-auto origin-(--radix-popover-content-transform-origin) items-center gap-0.5 rounded-lg border bg-popover p-0.5 text-popover-foreground shadow-md outline-none data-[state=closed]:pointer-events-none ${FLOATING_POPOVER_MOTION}`;
+const SELECTION_MENU_CONTENT_CLASS = `z-50 flex w-max max-h-(--radix-popover-content-available-height) max-w-(--radix-popover-content-available-width) flex-wrap overflow-auto origin-(--radix-popover-content-transform-origin) items-center gap-0.5 rounded-lg border bg-popover p-0.5 text-popover-foreground shadow-md outline-none data-[state=closed]:pointer-events-none ${FLOATING_POPOVER_MOTION}`;
 
 interface SelectionAction {
   icon: IconName;
@@ -110,7 +112,7 @@ function ActionButton({
           aria-hidden="true"
         />
       )}
-      {action.label}
+      <span className="min-w-0 [overflow-wrap:anywhere]">{action.label}</span>
     </button>
   );
 }
@@ -125,19 +127,45 @@ export function TimelineSelectionMenu({
   const open = selection !== null;
   const portalScopeProps = usePortalScopeProps();
   const lastSelectionRef = useRef(selection);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const [boundary, setBoundary] = useState<Element>();
+
+  const anchorOwnerRef = useCallback((node: HTMLSpanElement | null) => {
+    if (node) {
+      setBoundary(
+        node.closest(
+          "[data-thread-window], [data-panel], [data-split-pane-id]",
+        ) ?? undefined,
+      );
+    }
+  }, []);
 
   if (selection !== null) lastSelectionRef.current = selection;
   const displayedSelection = selection ?? lastSelectionRef.current;
 
   useEffect(() => {
     if (!open || typeof window === "undefined") return;
-    const dismiss = () => onDismiss();
+
+    const dismiss = (event: Event) => {
+      if (
+        event.target instanceof Node &&
+        menuRef.current?.contains(event.target)
+      )
+        return;
+
+      onDismiss();
+    };
+
     window.addEventListener("scroll", dismiss, true);
     window.addEventListener("resize", dismiss);
+    window.visualViewport?.addEventListener("resize", dismiss);
+    window.visualViewport?.addEventListener("scroll", dismiss);
 
     return () => {
       window.removeEventListener("scroll", dismiss, true);
       window.removeEventListener("resize", dismiss);
+      window.visualViewport?.removeEventListener("resize", dismiss);
+      window.visualViewport?.removeEventListener("scroll", dismiss);
     };
   }, [open, onDismiss]);
 
@@ -211,29 +239,33 @@ export function TimelineSelectionMenu({
         if (!next && open) onDismiss();
       }}
     >
+      <span hidden ref={anchorOwnerRef} />
       <PopoverPrimitive.Anchor virtualRef={virtualAnchorRef} />
       <PopoverPrimitive.Portal>
         <PopoverPrimitive.Content
           {...portalScopeProps}
+          ref={menuRef}
           role="group"
           aria-label="Selection actions"
           side={anchorSide}
           align="center"
           sideOffset={6}
           collisionPadding={8}
+          collisionBoundary={boundary}
+          sticky="always"
           className={SELECTION_MENU_CONTENT_CLASS}
-          onEscapeKeyDown={() => {
-            if (open) onDismiss();
-          }}
           onOpenAutoFocus={(event) => event.preventDefault()}
           onCloseAutoFocus={(event) => event.preventDefault()}
         >
           {actions.map((action, index) => (
-            <div key={action.key ?? action.label} className="flex items-center">
+            <div
+              key={action.key ?? action.label}
+              className="flex max-w-full min-w-0 items-center"
+            >
               {index > 0 ? (
                 <span
                   aria-hidden="true"
-                  className="mx-0.5 h-4 w-px bg-border"
+                  className="mx-0.5 h-4 w-px shrink-0 bg-border"
                 />
               ) : null}
               <ActionButton

@@ -281,7 +281,11 @@ it("renders AGY working progress row with indented step checklist when pendingTo
     rows.map((row) => row.getAttribute("data-working-step-status")),
   ).toEqual(["completed", "in_progress", "pending"]);
   expect(rows[0]?.textContent).toContain("⎿");
-  expect(rows[0]?.textContent).toContain("✓");
+  expect(
+    rows.map((row) =>
+      row.querySelector("svg[data-tone]")?.getAttribute("data-tone"),
+    ),
+  ).toEqual(["success", "active", "pending"]);
   expect(rows[0]?.textContent).toContain("Create Omnyo worktree");
   expect(rows[1]?.textContent).toContain("Implement Spotlight host daemon");
   expect(rows[2]?.textContent).toContain("Wire server routes");

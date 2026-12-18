@@ -1,6 +1,5 @@
 import { assertNoPrivatePlacement } from "../environments/bot-placement.js";
 import { assertRetirableThreads } from "../threads/thread-read-access.js";
-import { writerBusy } from "../terminals/native-writer.js";
 import { purgeHistoryCacheThread } from "../threads/history-cache-writer.js";
 import {
   requestEnvironmentRemoval,
@@ -9,7 +8,6 @@ import {
 import { cancelAbandonedProviderCreations } from "../threads/thread-environment-providers.js";
 import { eq, isNotNull, inArray } from "drizzle-orm";
 import {
-  nativeWriterHeld,
   deleteProject,
   getProject,
   getEnvironment,
@@ -89,14 +87,6 @@ function tombstoneProjectThreadsForDeletion(
       });
 
       const deletedThreads: Thread[] = [];
-
-      if (
-        nativeWriterHeld(
-          tx,
-          threadsForDeletion.map((t) => t.id),
-        )
-      )
-        writerBusy();
 
       for (const thread of threadsForDeletion) {
         if (thread.deletedAt === null) {

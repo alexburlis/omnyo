@@ -16,7 +16,10 @@ import type {
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AppToasterView } from "@/components/AppToasterView";
 import { createOmnyoDesktopApi } from "@/test/omnyo-desktop-test-utils";
-import { DesktopUpdatePromptHost } from "./DesktopUpdatePromptHost";
+import {
+  DesktopUpdatePromptHost,
+  relaunchIntoDesktopUpdate,
+} from "./DesktopUpdatePromptHost";
 
 const downloaded: OmnyoDesktopInfo = {
   updateImpact: "desktop-only",
@@ -128,13 +131,52 @@ describe("DesktopUpdatePromptHost", () => {
     expect(screen.getByText("Desktop 0.46.20 ready")).toBeDefined();
   });
 
-  it("relaunches into the downloaded update", async () => {
+  it("blocks repeated clicks immediately and stays visible through the restart handoff", async () => {
     const desktop = installDesktop(downloaded);
+    let finish!: () => void;
+    desktop.installUpdate.mockReturnValue(
+      new Promise<void>((resolve) => {
+        finish = resolve;
+      }),
+    );
     renderWithToaster();
+    const install = await screen.findByRole("button", { name: "Install now" });
 
-    fireEvent.click(await screen.findByRole("button", { name: "Install now" }));
-
+    fireEvent.click(install);
+    const overlay = screen.getByRole("dialog", { name: "Updating Omnyo" });
+    expect(overlay.className).toContain("backdrop-blur");
+    expect(document.activeElement).toBe(overlay);
+    fireEvent.click(install);
     expect(desktop.installUpdate).toHaveBeenCalledTimes(1);
+    await act(async () => finish());
+    expect(
+      screen.getByRole("dialog", { name: "Restarting Omnyo" }),
+    ).toBeDefined();
+  });
+
+  it("lets a slow install be hidden and reopened without starting another install", async () => {
+    const desktop = installDesktop(downloaded);
+    const api = window.omnyoDesktop!;
+    renderWithToaster();
+    await screen.findByRole("button", { name: "Install now" });
+    vi.useFakeTimers();
+
+    try {
+      await act(async () => relaunchIntoDesktopUpdate(api));
+      expect(screen.queryByRole("button", { name: "Hide" })).toBeNull();
+      act(() => {
+        vi.advanceTimersByTime(30_000);
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Hide" }));
+      expect(screen.queryByRole("dialog")).toBeNull();
+      act(() => relaunchIntoDesktopUpdate(api));
+      expect(
+        screen.getByRole("dialog", { name: "Restarting Omnyo" }),
+      ).toBeDefined();
+      expect(desktop.installUpdate).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("shows why the desktop app refused to relaunch", async () => {
@@ -147,6 +189,7 @@ describe("DesktopUpdatePromptHost", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Install now" }));
 
     expect(await screen.findByText("Desktop relaunch failed")).toBeDefined();
+    expect(screen.queryByRole("dialog")).toBeNull();
     expect(
       screen.getByText("Private update admission is already held"),
     ).toBeDefined();
@@ -164,6 +207,7 @@ describe("DesktopUpdatePromptHost", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Install now" }));
 
     expect(await screen.findByText("Desktop relaunch paused")).toBeDefined();
+    expect(screen.queryByRole("dialog")).toBeNull();
     expect(screen.getByText("2 chats are still running.")).toBeDefined();
     fireEvent.click(screen.getByRole("button", { name: "Force relaunch" }));
     expect(desktop.installUpdate).toHaveBeenCalledTimes(1);
@@ -171,6 +215,9 @@ describe("DesktopUpdatePromptHost", () => {
       await screen.findByRole("button", { name: "Confirm force relaunch" }),
     );
     expect(desktop.installUpdate).toHaveBeenCalledWith({ force: true });
+    expect(
+      screen.getByRole("dialog", { name: "Updating Omnyo" }),
+    ).toBeDefined();
   });
 
   it("keeps Later for that version until a newer update downloads", async () => {

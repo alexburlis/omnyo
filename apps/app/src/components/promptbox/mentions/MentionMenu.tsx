@@ -20,7 +20,7 @@ import { PluginIcon } from "@/components/plugin/PluginIcon";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { FOCUS_RING_CLASS } from "@omnyo/shared-ui/focus-ring";
 import { CONTROL_HOVER_TRANSITION } from "@omnyo/shared-ui/motion";
-import { Pill } from "@omnyo/shared-ui/pill";
+import { Badge } from "@omnyo/shared-ui/badge";
 import { SECTION_TITLE_CLASS } from "@omnyo/shared-ui/section-header";
 import { TruncateStart } from "@/components/ui/truncate-start.js";
 import { ErrorDetail } from "@/components/ui/error-detail";
@@ -165,7 +165,7 @@ function ThreadRelationPill({ relation }: { relation: ThreadMentionRelation }) {
   const compactLabel = THREAD_MENTION_RELATION_COMPACT_LABEL[relation];
 
   return (
-    <Pill variant="secondary" size="sm">
+    <Badge variant="secondary" size="sm">
       {label === compactLabel ? (
         label
       ) : (
@@ -176,7 +176,7 @@ function ThreadRelationPill({ relation }: { relation: ThreadMentionRelation }) {
           </span>
         </>
       )}
-    </Pill>
+    </Badge>
   );
 }
 

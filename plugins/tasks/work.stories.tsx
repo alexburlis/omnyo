@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { toast } from "sonner";
+import { cn } from "@/lib/utils";
 import type {
   DeploySourceCheck,
   WorkItem,
@@ -13,7 +14,12 @@ import { WORK_COPY, movedLabel } from "./views/work/copy";
 import { DeploySourceCheckResult } from "./views/work/deploy-source-dialog";
 import { WorkDetail } from "./views/work/detail";
 import { DisplayPopover } from "./views/work/header";
-import { moveDecision, movedItem, type WorkDensity } from "./views/work/model";
+import {
+  moveDecision,
+  movedItem,
+  settledStage,
+  type WorkDensity,
+} from "./views/work/model";
 import { WorkPage } from "./views/work/page";
 import { ProviderNamesContext } from "./views/work/people";
 import {
@@ -22,7 +28,11 @@ import {
   type WorkViewPreferenceState,
 } from "./views/work/preferences";
 import { WorkSidebar } from "./views/work/sidebar";
-import { WorkSlip } from "./views/work/slip";
+import {
+  WORK_LANE_CONTAINER_CLASS,
+  WORK_LANE_WELL_CLASS,
+  WorkSlip,
+} from "./views/work/slip";
 import {
   EARLIER_ITEMS,
   MEMBER_SESSION,
@@ -586,40 +596,55 @@ function slipCases(): WorkItem[] {
 }
 
 function SlipColumn({ density }: { density: WorkDensity }) {
+  const cases = slipCases();
+
+  const slip = (item: WorkItem) => (
+    <WorkSlip
+      key={item.id}
+      item={item}
+      now={STORY_NOW}
+      density={density}
+      currentUserId={WORK_SESSION.currentUser.userId}
+      selected={item.key === "ATL-311"}
+      tabbable={false}
+      draggable={false}
+      dragging={false}
+      anyDragging={false}
+      entryRef={noop}
+      actions={{
+        onOpen: noop,
+        onOpenTaskPage: noop,
+        onMove: noop,
+        onFollowEvidence: noop,
+      }}
+      onActivate={noop}
+      onDragStart={noop}
+      onDragEnd={noop}
+      onMenuClosed={noop}
+    />
+  );
+
   return (
-    <div className="flex flex-col gap-1.5">
-      {slipCases().map((item) => (
-        <WorkSlip
-          key={item.id}
-          item={item}
-          now={STORY_NOW}
-          density={density}
-          showMilestone
-          selected={item.key === "ATL-311"}
-          tabbable={false}
-          draggable={false}
-          dragging={false}
-          anyDragging={false}
-          entryRef={noop}
-          actions={{
-            onOpen: noop,
-            onOpenTaskPage: noop,
-            onMove: noop,
-            onFollowEvidence: noop,
-          }}
-          onActivate={noop}
-          onDragStart={noop}
-          onDragEnd={noop}
-          onMenuClosed={noop}
-        />
-      ))}
+    <div className={WORK_LANE_CONTAINER_CLASS}>
+      <div
+        className={cn(
+          "flex flex-col",
+          WORK_LANE_WELL_CLASS,
+          density === "compact" ? "gap-1" : "gap-1.5",
+        )}
+      >
+        {cases.filter((item) => !settledStage(item.stage)).map(slip)}
+      </div>
+      <div className="mt-3 flex flex-col p-1.5">
+        {cases.filter((item) => settledStage(item.stage)).map(slip)}
+      </div>
     </div>
   );
 }
 
 export const SlipMatrix = () => (
   <Frame width={640}>
-    <div className="grid grid-cols-2 gap-4 p-4">
+    <div className="grid grid-cols-2 items-start gap-4 p-4">
       <SlipColumn density="comfortable" />
       <SlipColumn density="compact" />
     </div>

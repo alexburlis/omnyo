@@ -1,0 +1,18 @@
+{
+  "$schema": "https://ui.shadcn.com/schema/registry-item.json",
+  "name": "status-dot",
+  "type": "registry:ui",
+  "title": "status-dot",
+  "description": "Omnyo ui \"status-dot\" — vendored from the Omnyo app's own source (version-matched to this Omnyo release).",
+  "registryDependencies": [
+    "@omnyo/utils"
+  ],
+  "files": [
+    {
+      "path": "registry/components/ui/status-dot.tsx",
+      "content": "import type { ReactNode } from \"react\";\nimport { cn } from \"../../lib/utils\";\n\nexport type StatusTone =\n  | \"active\"\n  | \"success\"\n  | \"result\"\n  | \"pending\"\n  | \"warning\"\n  | \"error\"\n  | \"neutral\";\n\nconst STATUS_DOT_CLASS: Record<StatusTone, string> = {\n  active: \"text-timeline-accent\",\n  success: \"text-muted-foreground\",\n  result: \"text-success-foreground\",\n  pending: \"text-muted-foreground\",\n  warning: \"text-status-needs-you\",\n  error: \"text-destructive-text\",\n  neutral: \"text-subtle-foreground\",\n};\n\nconst CHECK = (\n  <path d=\"M2.4 6.4 4.9 8.9 9.6 3.6\" strokeWidth=\"1.7\" strokeLinejoin=\"round\" />\n);\n\n/** One shape per meaning, so a state still reads without its colour. */\nconst STATUS_DOT_SHAPE: Record<StatusTone, ReactNode> = {\n  active: <path d=\"M6 1.5A4.5 4.5 0 1 1 1.5 6\" strokeWidth=\"1.5\" />,\n  success: CHECK,\n  result: CHECK,\n  pending: (\n    <circle\n      cx=\"6\"\n      cy=\"6\"\n      r=\"4.45\"\n      strokeWidth=\"1.3\"\n      strokeLinecap=\"butt\"\n      pathLength=\"8\"\n      strokeDasharray=\"0.6 0.4\"\n    />\n  ),\n  warning: (\n    <g fill=\"currentColor\" stroke=\"none\">\n      <circle cx=\"6\" cy=\"6\" r=\"7\" opacity=\"0.24\" />\n      <circle cx=\"6\" cy=\"6\" r=\"4\" />\n    </g>\n  ),\n  error: (\n    <g strokeWidth=\"1.5\">\n      <circle cx=\"6\" cy=\"6\" r=\"5.2\" />\n      <path d=\"M4.2 4.2 7.8 7.8M7.8 4.2 4.2 7.8\" />\n    </g>\n  ),\n  neutral: <circle cx=\"6\" cy=\"6\" r=\"3\" fill=\"currentColor\" stroke=\"none\" />,\n};\n\n/** Its own file, so a small part can draw the mark without the row and the menus it brings. */\nexport function StatusDot({\n  tone,\n  label,\n  className,\n}: {\n  tone: StatusTone;\n  label?: string;\n  className?: string;\n}) {\n  return (\n    <svg\n      viewBox=\"0 0 12 12\"\n      fill=\"none\"\n      stroke=\"currentColor\"\n      strokeLinecap=\"round\"\n      data-tone={tone}\n      role={label === undefined ? undefined : \"img\"}\n      aria-label={label}\n      aria-hidden={label === undefined ? true : undefined}\n      className={cn(\n        \"inline-block size-3 shrink-0 overflow-visible forced-colors:text-[CanvasText]\",\n        STATUS_DOT_CLASS[tone],\n        className,\n      )}\n    >\n      {STATUS_DOT_SHAPE[tone]}\n    </svg>\n  );\n}\n",
+      "type": "registry:ui",
+      "target": "components/ui/status-dot.tsx"
+    }
+  ]
+}

@@ -63,6 +63,7 @@ import {
   DialogTitle,
 } from "@omnyo/shared-ui/dialog";
 import { Icon } from "@omnyo/shared-ui/icon";
+import { Popover, PopoverAnchor, PopoverContent } from "@omnyo/shared-ui/popover";
 
 export const workViews = [
   { id: "launchpad", label: "Launchpad", icon: "Layers" },
@@ -415,6 +416,11 @@ export function SearchField({
   const active = Math.min(highlight, Math.max(0, suggestions.length - 1));
   const showing = open && suggestions.length > 0;
 
+  useEffect(() => {
+    if (showing)
+      document.getElementById(`${listId}-${active}`)?.scrollIntoView?.({ block: "nearest" });
+  }, [active, listId, showing]);
+
   const accept = (suggestion: Suggestion) => {
     const next = value.slice(0, tokenStart) + suggestion.insert + value.slice(caret);
     onChange(next);
@@ -430,80 +436,90 @@ export function SearchField({
 
   return (
     <div className="relative order-last min-w-0 flex-1 basis-full @[40rem]/wgh-list:order-none @[40rem]/wgh-list:basis-0">
-      <div className="flex h-7 items-center gap-1.5 rounded-md border border-border bg-surface-recessed pl-2 pr-1 focus-within:ring-1 focus-within:ring-ring">
-        <Icon
-          name="Search"
-          aria-hidden="true"
-          className="size-3.5 shrink-0 text-subtle-foreground"
-        />
-        <input
-          ref={inputRef}
-          role="combobox"
-          aria-label="Filter work"
-          aria-autocomplete="list"
-          aria-expanded={showing}
-          aria-controls={showing ? listId : undefined}
-          aria-activedescendant={showing ? `${listId}-${active}` : undefined}
-          value={value}
-          placeholder="Filter by title, #number, repo:, author:, label:"
-          spellCheck={false}
-          autoComplete="off"
-          className="h-full min-w-0 flex-1 bg-transparent text-xs text-foreground placeholder:text-subtle-foreground focus:outline-none"
-          onChange={(event) => {
-            onChange(event.target.value);
-            setOpen(true);
-            setHighlight(0);
-            setCaret(event.target.selectionStart ?? event.target.value.length);
-          }}
-          onSelect={() => setCaret(inputRef.current?.selectionStart ?? value.length)}
-          onFocus={() => setOpen(true)}
-          onBlur={() => setOpen(false)}
-          onKeyDown={(event) => {
-            if (event.key === "Escape") {
-              if (value.length > 0 && !showing) onChange("");
-              setOpen(false);
-              event.currentTarget.blur();
+      <Popover open={showing} onOpenChange={setOpen} presentation="floating">
+        <PopoverAnchor asChild>
+          <div className="flex h-7 items-center gap-1.5 rounded-md border border-border bg-surface-recessed pl-2 pr-1 focus-within:ring-1 focus-within:ring-ring">
+            <Icon
+              name="Search"
+              aria-hidden="true"
+              className="size-3.5 shrink-0 text-subtle-foreground"
+            />
+            <input
+              ref={inputRef}
+              role="combobox"
+              aria-label="Filter work"
+              aria-autocomplete="list"
+              aria-expanded={showing}
+              aria-controls={showing ? listId : undefined}
+              aria-activedescendant={showing ? `${listId}-${active}` : undefined}
+              value={value}
+              placeholder="Filter by title, #number, repo:, author:, label:"
+              spellCheck={false}
+              autoComplete="off"
+              className="h-full min-w-0 flex-1 bg-transparent text-xs text-foreground placeholder:text-subtle-foreground focus:outline-none"
+              onChange={(event) => {
+                onChange(event.target.value);
+                setOpen(true);
+                setHighlight(0);
+                setCaret(event.target.selectionStart ?? event.target.value.length);
+              }}
+              onSelect={() => setCaret(inputRef.current?.selectionStart ?? value.length)}
+              onFocus={() => setOpen(true)}
+              onBlur={() => setOpen(false)}
+              onKeyDown={(event) => {
+                if (event.key === "Escape" && !showing) {
+                  if (value.length > 0) onChange("");
+                  event.currentTarget.blur();
 
-              return;
-            }
+                  return;
+                }
 
-            if (!showing) return;
+                if (!showing) return;
 
-            if (event.key === "ArrowDown") {
-              event.preventDefault();
-              setHighlight((active + 1) % suggestions.length);
-            } else if (event.key === "ArrowUp") {
-              event.preventDefault();
-              setHighlight((active - 1 + suggestions.length) % suggestions.length);
-            } else if (event.key === "Enter" || event.key === "Tab") {
-              event.preventDefault();
-              accept(suggestions[active]);
-            }
-          }}
-        />
-        {value.length > 0 ? (
-          <button
-            type="button"
-            className="grid size-5 shrink-0 place-items-center rounded text-subtle-foreground hover:bg-state-hover hover:text-foreground"
-            aria-label="Clear filter"
-            onClick={() => {
-              onChange("");
-              setCaret(0);
-              inputRef.current?.focus();
-            }}
-          >
-            <Icon name="X" aria-hidden="true" className="size-3" />
-          </button>
-        ) : (
-          <Kbd>/</Kbd>
-        )}
-      </div>
-      {showing ? (
-        <div
+                if (event.key === "ArrowDown") {
+                  event.preventDefault();
+                  setHighlight((active + 1) % suggestions.length);
+                } else if (event.key === "ArrowUp") {
+                  event.preventDefault();
+                  setHighlight((active - 1 + suggestions.length) % suggestions.length);
+                } else if (event.key === "Enter" || event.key === "Tab") {
+                  event.preventDefault();
+                  accept(suggestions[active]);
+                }
+              }}
+            />
+            {value.length > 0 ? (
+              <button
+                type="button"
+                className="grid size-5 shrink-0 place-items-center rounded text-subtle-foreground hover:bg-state-hover hover:text-foreground"
+                aria-label="Clear filter"
+                onClick={() => {
+                  onChange("");
+                  setCaret(0);
+                  inputRef.current?.focus();
+                }}
+              >
+                <Icon name="X" aria-hidden="true" className="size-3" />
+              </button>
+            ) : (
+              <Kbd>/</Kbd>
+            )}
+          </div>
+        </PopoverAnchor>
+        <PopoverContent
           id={listId}
           role="listbox"
           aria-label="Filter suggestions"
-          className="absolute inset-x-0 top-full z-50 mt-1 max-h-72 overflow-y-auto rounded-md border border-border bg-popover py-1 shadow-md"
+          align="start"
+          collisionPadding={8}
+          hideWhenDetached
+          updatePositionStrategy="always"
+          onOpenAutoFocus={(event) => event.preventDefault()}
+          onCloseAutoFocus={(event) => event.preventDefault()}
+          onInteractOutside={(event) => {
+            if (event.target === inputRef.current) event.preventDefault();
+          }}
+          className="max-h-[min(18rem,var(--radix-popover-content-available-height))] w-(--radix-popover-trigger-width) max-w-(--radix-popover-content-available-width) overflow-y-auto overscroll-contain rounded-md border border-border bg-popover p-1 shadow-md"
         >
           {suggestions.map((suggestion, index) => (
             <div
@@ -520,7 +536,9 @@ export function SearchField({
               onMouseEnter={() => setHighlight(index)}
             >
               <SuggestionIcon suggestion={suggestion} />
-              <span className="min-w-0 truncate font-medium">{suggestion.label}</span>
+              <span className="min-w-0 font-medium [overflow-wrap:anywhere]">
+                {suggestion.label}
+              </span>
               {suggestion.hint === undefined ? null : (
                 <span className="ml-auto shrink-0 pl-4 text-subtle-foreground">
                   {suggestion.hint}
@@ -528,8 +546,8 @@ export function SearchField({
               )}
             </div>
           ))}
-        </div>
-      ) : null}
+        </PopoverContent>
+      </Popover>
     </div>
   );
 }
@@ -874,6 +892,8 @@ function WorkRow({
   const { item, triage } = entry;
   const navigate = experimental_useAppNavigate();
   const { setAssignees } = useIssueMutations();
+  const [assignment, setAssignment] = useState<"assigning" | "unassigning" | null>(null);
+  const assigning = useRef(false);
   const [changingState, setChangingState] = useState(false);
   const { spawn, spawningKey } = useSpawn();
   const open = item.state === "OPEN";
@@ -897,14 +917,24 @@ function WorkRow({
       ? [
           {
             label: assigned ? "Unassign me" : "Assign to me",
+            disabled: assignment !== null,
             onSelect: () => {
+              if (assigning.current) return;
+              assigning.current = true;
+              setAssignment(assigned ? "unassigning" : "assigning");
+
               const next = assigned
                 ? item.assignees.filter((login) => login !== viewer)
                 : [...item.assignees, viewer];
 
-              void setAssignees(item.repo, item.number, next).catch((error) => {
-                toast.error(errorText(error));
-              });
+              void setAssignees(item.repo, item.number, next)
+                .catch((error) => {
+                  toast.error(errorText(error));
+                })
+                .finally(() => {
+                  assigning.current = false;
+                  setAssignment(null);
+                });
             },
           },
         ]
@@ -992,6 +1022,11 @@ function WorkRow({
             #{item.number}
           </span>
           {item.kind === "pr" && itemIsDraft(item) ? <DraftPill /> : null}
+          {assignment ? (
+            <span className="shrink-0 text-xs text-muted-foreground" role="status">
+              {assignment === "assigning" ? "Assigning…" : "Unassigning…"}
+            </span>
+          ) : null}
           {pill === null ? null : <LabelPill label={pill} />}
           {showReason ? (
             <span className="hidden min-w-0 shrink truncate text-xs text-muted-foreground @[40rem]/wgh-list:inline">

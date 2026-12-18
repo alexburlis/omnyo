@@ -45,7 +45,7 @@ const OUTCOME_GLYPH: Record<
 > = {
   clean: {
     icon: "CircleCheck",
-    className: "text-success-foreground",
+    className: "text-muted-foreground",
   },
   recovered: {
     icon: "AlertCircle",

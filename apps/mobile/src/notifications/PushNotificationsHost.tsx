@@ -2,7 +2,7 @@ import * as Notifications from "expo-notifications";
 import { getThreadRoutePath } from "@omnyo/client-core";
 import { useRouter } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Alert, AppState, type AppStateStatus } from "react-native";
+import { Alert, AppState, Platform, type AppStateStatus } from "react-native";
 import {
   useAppRevealed,
   useProfiles,
@@ -19,6 +19,7 @@ import {
 import type { ServerProfile } from "@/lib/profiles";
 import { ActionSheet, toast, useSheet } from "@/ui";
 import { webViewShellHref } from "@/screens/shell/hrefs";
+import { isVisibleChat } from "./visible-chat";
 import { AppBadgeSync } from "./AppBadgeSync";
 import { getPushNotificationsModule } from "./expo-push-module";
 import {
@@ -50,12 +51,22 @@ export function PushNotificationsHost() {
 
   useEffect(() => {
     Notifications.setNotificationHandler({
-      handleNotification: async () => ({
-        shouldShowBanner: false,
-        shouldShowList: true,
-        shouldPlaySound: false,
-        shouldSetBadge: false,
-      }),
+      handleNotification: async ({ request: { content } }) => {
+        const target =
+          Platform.OS === "ios"
+            ? parsePushNotificationData(content.data)
+            : null;
+
+        const suppress = target !== null && isVisibleChat(target);
+        const present = target !== null && !suppress;
+
+        return {
+          shouldShowBanner: present,
+          shouldShowList: !suppress,
+          shouldPlaySound: present && Boolean(content.sound),
+          shouldSetBadge: false,
+        };
+      },
     });
 
     return () => Notifications.setNotificationHandler(null);

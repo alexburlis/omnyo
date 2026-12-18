@@ -22,6 +22,7 @@ import {
 import { appCommandTarget } from "@/lib/app-command-targets";
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import {
+  CHROME_ROW_HEIGHT_CLASS,
   getOmnyoDesktopInfo,
   MACOS_WINDOW_DRAG_CLASS,
   MACOS_WINDOW_NO_DRAG_CLASS,
@@ -81,6 +82,48 @@ export function WindowTopRowControls({
 
   const toggleLabel = isExpanded ? "Hide sidebar" : "Show sidebar";
 
+  const toggle = (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          data-testid="window-sidebar-toggle"
+          aria-label={toggleLabel}
+          aria-expanded={isExpanded}
+          aria-keyshortcuts={shortcut?.ariaKeyshortcuts}
+          {...appCommandTarget("sidebar.toggle")}
+          className={TOP_ROW_ICON_BUTTON_CLASS}
+          onClick={sidebarActions.toggleSidebar}
+        >
+          <Icon name="PanelLeft" aria-hidden />
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent className="px-1.5 py-1">
+        {toggleLabel}
+        {shortcut ? (
+          <>
+            {" "}
+            <kbd className="font-sans leading-4 tabular-nums">
+              {shortcut.label}
+            </kbd>
+          </>
+        ) : null}
+      </TooltipContent>
+    </Tooltip>
+  );
+
+  const history = inRouter ? (
+    <SidebarHistoryNavigationControls
+      showShortcutHints={false}
+      onNavigate={onNavigate}
+      className="gap-0.5"
+    />
+  ) : (
+    <StaticDisabledHistoryButtons />
+  );
+
   return (
     <TooltipProvider>
       <div
@@ -91,43 +134,16 @@ export function WindowTopRowControls({
           usesDesktopChrome && MACOS_WINDOW_NO_DRAG_CLASS,
         )}
       >
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              data-testid="window-sidebar-toggle"
-              aria-label={toggleLabel}
-              aria-expanded={isExpanded}
-              aria-keyshortcuts={shortcut?.ariaKeyshortcuts}
-              {...appCommandTarget("sidebar.toggle")}
-              className={TOP_ROW_ICON_BUTTON_CLASS}
-              onClick={sidebarActions.toggleSidebar}
-            >
-              <Icon name="PanelLeft" aria-hidden />
-            </Button>
-          </TooltipTrigger>
-          <TooltipContent className="px-1.5 py-1">
-            {toggleLabel}
-            {shortcut ? (
-              <>
-                {" "}
-                <kbd className="font-sans leading-4 tabular-nums">
-                  {shortcut.label}
-                </kbd>
-              </>
-            ) : null}
-          </TooltipContent>
-        </Tooltip>
-        {inRouter ? (
-          <SidebarHistoryNavigationControls
-            showShortcutHints={false}
-            onNavigate={onNavigate}
-            className="gap-0.5"
-          />
+        {placement === "sidebar" ? (
+          <>
+            {history}
+            {toggle}
+          </>
         ) : (
-          <StaticDisabledHistoryButtons />
+          <>
+            {toggle}
+            {history}
+          </>
         )}
       </div>
     </TooltipProvider>
@@ -146,8 +162,10 @@ export function WindowLeftColumnTopRow() {
     <div
       data-testid="window-left-top-row"
       className={cn(
-        "flex h-9 shrink-0 items-center px-1.5 pt-1",
-        usesDesktopChrome && MACOS_WINDOW_DRAG_CLASS,
+        "flex shrink-0 items-center justify-end pr-2.5",
+        usesDesktopChrome
+          ? cn(CHROME_ROW_HEIGHT_CLASS, MACOS_WINDOW_DRAG_CLASS, "pl-[84px]")
+          : "h-10 pl-2.5",
       )}
     >
       {isSidebarShowing ? <WindowTopRowControls placement="sidebar" /> : null}

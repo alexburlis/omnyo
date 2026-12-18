@@ -7,6 +7,7 @@ import {
 } from "react";
 import { Dialog, DialogContent } from "./dialog";
 import { usePointerCoarse } from "./hooks/use-pointer-coarse";
+import { useReturnFocus } from "./hooks/use-return-focus";
 
 interface NameMaxLengthRule {
   limit: number;
@@ -102,45 +103,22 @@ export function RenameDialog({
   const { inputRef, handleOpenAutoFocus: focusInputOnOpen } =
     useRenameDialogAutoFocus();
 
-  const returnFocusRef = useRef<HTMLElement | null>(null);
-  const capturedOpenFocusRef = useRef(false);
+  const { captureFocus, returnFocus } = useReturnFocus();
 
   const handleOpenAutoFocus = useCallback(
     (event: Event) => {
-      if (!capturedOpenFocusRef.current) {
-        const activeElement = document.activeElement;
-        returnFocusRef.current =
-          activeElement instanceof HTMLElement &&
-          activeElement !== document.body
-            ? activeElement
-            : null;
-        capturedOpenFocusRef.current = true;
-      }
-
+      captureFocus();
       focusInputOnOpen(event);
     },
-    [focusInputOnOpen],
+    [captureFocus, focusInputOnOpen],
   );
-
-  const handleAfterCloseAutoFocus = useCallback(() => {
-    const returnFocus = returnFocusRef.current;
-    returnFocusRef.current = null;
-    capturedOpenFocusRef.current = false;
-
-    if (
-      returnFocus?.isConnected &&
-      returnFocus.closest('[aria-hidden="true"], [inert]') === null
-    ) {
-      returnFocus.focus({ preventScroll: true });
-    }
-  }, []);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         className={shellClassName}
         onOpenAutoFocus={handleOpenAutoFocus}
-        onAfterCloseAutoFocus={handleAfterCloseAutoFocus}
+        onAfterCloseAutoFocus={returnFocus}
       >
         {children(inputRef)}
       </DialogContent>

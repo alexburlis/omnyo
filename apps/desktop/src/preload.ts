@@ -16,6 +16,7 @@ import {
   omnyoDesktopBrowserSnapshotSchema,
   omnyoDesktopBrowserStateSchema,
   omnyoDesktopBrowserTargetSchema,
+  omnyoDesktopBrowserViewBoundsSchema,
   omnyoDesktopBrowserControlStateSchema,
   omnyoDesktopBrowserRevealRequestSchema,
   omnyoDesktopInfoSchema,
@@ -116,6 +117,8 @@ import {
   OMNYO_DESKTOP_APP_COMMAND_CHANNEL,
   OMNYO_DESKTOP_SHORTCUT_HINT_INTERRUPTED_CHANNEL,
   OMNYO_DESKTOP_OPEN_WINDOW_FIND_CHANNEL,
+  WINDOW_FIND_BOUNDS_CHANNEL,
+  WINDOW_FIND_OCCLUSION_CHANNEL,
   OMNYO_DESKTOP_RELOAD_WINDOW_CHANNEL,
   OMNYO_DESKTOP_SET_SPLIT_NAVIGATION_ENABLED_CHANNEL,
   OMNYO_DESKTOP_CLOSE_WINDOW_REQUEST_CHANNEL,
@@ -398,6 +401,11 @@ function browserViewBoundsAtWindowScale(
   };
 }
 
+const subscribeFindBounds = subscribeChannel(
+  WINDOW_FIND_BOUNDS_CHANNEL,
+  omnyoDesktopBrowserViewBoundsSchema.nullable(),
+);
+
 const desktopBrowserImportSourcesSchema = z.object({
   sources: z.array(desktopBrowserImportSourceSchema),
   recommended: desktopBrowserImportSelectionSchema.optional(),
@@ -649,6 +657,34 @@ const omnyoDesktopApi: OmnyoDesktopApi = {
   onOpenSkillPackImport(listener): OmnyoDesktopInfoUnsubscribe {
     return addListener(openSkillPackImportListeners, listener);
   },
+  onWindowFindBoundsChange(listener) {
+    let current: OmnyoDesktopBrowserViewBounds | null = null;
+
+    const publish = () => {
+      const scale = webFrame.getZoomFactor();
+      listener(
+        current && {
+          x: current.x / scale,
+          y: current.y / scale,
+          width: current.width / scale,
+          height: current.height / scale,
+        },
+      );
+    };
+
+    const unsubscribe = subscribeFindBounds((bounds) => {
+      current = bounds;
+      publish();
+    });
+
+    const unsubscribeZoom = addListener(zoomListeners, publish);
+
+    return () => {
+      unsubscribe();
+      unsubscribeZoom();
+    };
+  },
+  setWindowFindOccluded: sendChannel(WINDOW_FIND_OCCLUSION_CHANNEL),
   openWindowFind(request): void {
     ipcRenderer.send(OMNYO_DESKTOP_OPEN_WINDOW_FIND_CHANNEL, {
       topOffset: Math.round(request.topOffset * webFrame.getZoomFactor()),

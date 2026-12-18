@@ -252,6 +252,8 @@ describe("canvas mode", () => {
     expect(canvas.instructions).toContain("keep primary evidence and useful comparisons visible");
 
     for (const brief of [instructions, introduction]) {
+      expect(brief).toContain("Put related islands side by side");
+      expect(brief).toContain("Check the zoomed-out board");
       expect(brief).toContain("menus for secondary actions");
       expect(brief).toContain("tabs for alternate views");
       expect(brief).toContain("filters to narrow lists");

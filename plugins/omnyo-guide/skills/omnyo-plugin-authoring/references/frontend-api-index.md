@@ -40,6 +40,7 @@ Read the installed SDK declarations for the exact current signatures.
 - `experimental_FileLink`
 - `UrlLink`
 - `experimental_NewThreadComposer`
+- `experimental_ImageComposer` — controlled comment editor with inline images
 - `experimental_VoiceInputTextarea` — a controlled textarea with Omnyo's voice
   input
 - `experimental_ProviderModelPicker`
@@ -381,6 +382,8 @@ Read the installed SDK declarations for the exact current signatures.
   failed spawn. While mounted, the provisional chat also shows the failure
   and recovers the user's messages to New chat.
 - `NewThreadComposerProps`
+- `ExperimentalImageComposerDraft`
+- `ExperimentalImageComposerProps`
 - `ExperimentalVoiceInputTextareaProps`
 - `MarkdownProps`
 - `UrlLinkProps`

@@ -36,9 +36,13 @@ describe("row trailing controls", () => {
     const chatRow = app.slice(app.indexOf("const ChatRow"), app.indexOf("function ViewToggle"));
     const chatLink = chatRow.slice(chatRow.indexOf("<a"), chatRow.indexOf("</a>"));
 
-    assert.match(chatLink, /<RowAgeSlot[\s\S]*<ContinuationMark/u, "ChatRow places age inside <a>");
-    assert.match(chatLink, /<RowAgeSlot[\s\S]*Pin/u, "ChatRow places age before Pin");
-    assert.match(chatLink, /<RowAgeSlot[\s\S]*<kbd/u, "ChatRow places age before kbd");
+    assert.match(
+      chatLink,
+      /<(?:RowAgeSlot|RowTrailing)[\s\S]*<ContinuationMark/u,
+      "ChatRow places age inside <a>",
+    );
+    assert.match(chatLink, /<RowTrailing[\s\S]*Pin/u, "ChatRow places age before Pin");
+    assert.match(chatLink, /<RowTrailing[\s\S]*<kbd/u, "ChatRow places age before kbd");
 
     const feed = read("components/feed.tsx");
 
@@ -52,10 +56,14 @@ describe("row trailing controls", () => {
       const linkEnd = name === "function KidRow" ? "</a>" : "</ItemLink>";
       const link = fn.slice(fn.indexOf(linkStart), fn.indexOf(linkEnd));
 
-      assert.match(link, /<RowAgeSlot[\s\S]*<ContinuationMark/u, `${name} places age inside link`);
+      assert.match(
+        link,
+        /<(?:RowAgeSlot|RowTrailing)[\s\S]*<ContinuationMark/u,
+        `${name} places age inside link`,
+      );
 
       if (name === "function FeedRow")
-        assert.match(link, /<RowAgeSlot[\s\S]*<WaitChip/u, "FeedRow places age before WaitChip");
+        assert.match(link, /<RowTrailing[\s\S]*<WaitChip/u, "FeedRow places age before WaitChip");
     }
 
     const css = read("app.css");
@@ -74,6 +82,23 @@ describe("row trailing controls", () => {
       /:is\(\.ct-row, \.ctf-row-main, \.ctf-kid-row\):not\(:has\(\[data-ct-trailing\]\)\):has\(\s*> \.ct-rail\[data-action="true"\]\s*\) \{\s*--ct-age-inset: 46px;/u,
       "failed/action rows reserve 46px so age clears retry and menu buttons",
     );
+  });
+
+  it("moves a state mark aside for the row menu, like the age it replaces", () => {
+    const css = read("app.css");
+    const start = css.indexOf("A state mark sits where the age would");
+    const rule = css.slice(start, css.indexOf("}", start));
+
+    for (const shown of [
+      /:hover \.ctf-row-mark/u,
+      /:has\(:focus-visible\) \.ctf-row-mark/u,
+      /:has\(\.cg-row-menu\[data-state="open"\]\)\s+\.ctf-row-mark/u,
+      /\[data-menu-open="true"\][\s\S]*\.ctf-row-mark/u,
+    ]) {
+      assert.match(rule, shown, "the mark moves whenever the menu button shows");
+    }
+
+    assert.match(rule, /translate: calc\(-1 \* var\(--ct-age-inset, 0px\)\) 0;/u);
   });
 
   it("keeps the other routes to a split and guards rename input", () => {
@@ -127,10 +152,7 @@ describe("row trailing controls", () => {
     );
   });
 
-  it("keeps pressed pulse cells and checked task toggle distinct on hover", () => {
-    const css = read("app.css");
-    assert.match(css, /\.ctf-pulse-cell\[aria-pressed="true"\]:hover:not\(:disabled\)/u);
-
+  it("keeps the checked task toggle distinct on hover", () => {
     const taskCss = read("task-manager.css");
     assert.match(taskCss, /\.ct-task-toggle \{[^}]*width: 28px;[^}]*height: 28px;/u);
     assert.doesNotMatch(

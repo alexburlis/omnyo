@@ -48,6 +48,41 @@ it("dismisses the focused composer on a downward timeline drag in iOS", () => {
   expect(document.activeElement).not.toBe(editor);
 });
 
+it.each([false, true])(
+  "ignores forwarded touchmove events without touches (gesture started: %s)",
+  (startGesture) => {
+    installNativeShellForTest();
+    render(<Harness readOnly={false} />);
+    const editor = screen.getByRole("textbox", { name: "Chat" });
+    const timeline = screen.getByTestId("timeline");
+    editor.focus();
+
+    if (startGesture) {
+      fireEvent.touchStart(timeline, {
+        touches: [{ identifier: 1, clientX: 20, clientY: 20 }],
+      });
+    }
+
+    const errors: unknown[] = [];
+
+    function captureError(event: ErrorEvent) {
+      event.preventDefault();
+      errors.push(event.error);
+    }
+
+    window.addEventListener("error", captureError);
+
+    try {
+      fireEvent(timeline, new Event("touchmove", { bubbles: true }));
+    } finally {
+      window.removeEventListener("error", captureError);
+    }
+
+    expect(errors).toEqual([]);
+    expect(document.activeElement).toBe(editor);
+  },
+);
+
 it.each([
   { x: 26, y: 38, touches: 1, scenario: "short" },
   { x: 90, y: 35, touches: 1, scenario: "sideways" },

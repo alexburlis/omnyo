@@ -3,17 +3,23 @@ import {
   useLayoutEffect,
   useRef,
   useState,
-  type AnimationEvent,
   type ReactNode,
   type RefObject,
 } from "react";
+import * as Popper from "@radix-ui/react-popper";
+import { Portal } from "@radix-ui/react-portal";
+import { usePortalScopeProps } from "@/lib/portal-scope";
+import { APP_OVERLAY_LAYER } from "@/components/ui/app-overlay-layers";
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { ResponsiveDrawerShell } from "@omnyo/shared-ui/responsive-overlay";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import {
   MOTION_DURATION_MS,
   TRANSITION_FALLBACK_SLACK_MS,
+  FLOATING_POPOVER_MOTION,
 } from "@omnyo/shared-ui/motion";
+
+import type { QueuedEditorTypeaheadLayout } from "./queued-editor-typeahead-layout";
 
 interface ComposerPopupHostProps {
   open: boolean;
@@ -24,6 +30,7 @@ interface ComposerPopupHostProps {
   popupRef: RefObject<HTMLDivElement | null>;
   composerRef: RefObject<HTMLFormElement | null>;
   onClose(restoreFocus: boolean): void;
+  reportLayout: ((layout: QueuedEditorTypeaheadLayout) => void) | null;
   children: ReactNode;
 }
 
@@ -76,19 +83,126 @@ export function ComposerPopupHost(props: ComposerPopupHostProps) {
     );
   }
 
-  if (open) return <ComposerPopupContent {...props} drawer={false} />;
+  const surface = open ? props : exiting.retained;
 
-  if (exiting.retained === null) return null;
+  if (surface === null) return null;
 
   return (
-    <ComposerPopupContent
+    <AnchoredComposerPopup
       {...props}
-      placement={exiting.retained.placement}
-      drawer={false}
-      onExitEnd={exiting.finish}
+      placement={surface.placement}
+      onExitEnd={open ? undefined : exiting.finish}
     >
-      {exiting.retained.children}
-    </ComposerPopupContent>
+      {surface.children}
+    </AnchoredComposerPopup>
+  );
+}
+
+function composerCollisionBoundaries(composer: HTMLFormElement | null) {
+  const edges: Element[] = [];
+
+  for (
+    let element = composer?.parentElement;
+    element && element !== document.body;
+    element = element.parentElement
+  ) {
+    const { overflowX, overflowY, overflow } = getComputedStyle(element);
+
+    if (
+      [overflowX, overflowY, overflow].some((value) =>
+        /^(auto|clip|hidden|scroll)$/u.test(value),
+      ) ||
+      element.matches(
+        "[data-app-content-shell], [data-split-pane-id], [data-thread-window]",
+      )
+    ) {
+      edges.push(element);
+    }
+  }
+
+  return edges;
+}
+
+function AnchoredComposerPopup(
+  props: ComposerPopupHostProps & { onExitEnd?: () => void },
+) {
+  const {
+    composerRef,
+    interactive,
+    label,
+    onClose,
+    onExitEnd,
+    open,
+    placement,
+  } = props;
+
+  const portalScopeProps = usePortalScopeProps();
+
+  const [placementTarget, setPlacementTarget] = useState<{
+    anchor: HTMLFormElement;
+    collisionBoundary: Element[];
+  } | null>(null);
+
+  // INVARIANT: The enclosing form attaches its ref after child layout effects.
+  useEffect(() => {
+    const anchor = composerRef.current;
+
+    if (anchor)
+      setPlacementTarget({
+        anchor,
+        collisionBoundary: composerCollisionBoundaries(anchor),
+      });
+  }, [composerRef]);
+
+  useEffect(() => {
+    const composer = composerRef.current;
+
+    if (!open || !composer) return;
+
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry && !entry.isIntersecting) onClose(false);
+    });
+
+    observer.observe(composer);
+
+    return () => observer.disconnect();
+  }, [composerRef, onClose, open]);
+
+  if (!placementTarget) return null;
+
+  // INVARIANT: Only the composer handles Escape while the menu exits.
+
+  return (
+    <Popper.Root>
+      <Popper.Anchor virtualRef={{ current: placementTarget.anchor }} />
+      <Portal asChild>
+        <Popper.Content
+          data-state={open ? "open" : "closed"}
+          {...portalScopeProps}
+          role={interactive && open ? "dialog" : "presentation"}
+          aria-label={interactive && open ? label : undefined}
+          aria-hidden={open ? undefined : true}
+          inert={!open}
+          onAnimationEnd={(event) => {
+            if (event.target === event.currentTarget) onExitEnd?.();
+          }}
+          side={placement}
+          sideOffset={8}
+          collisionBoundary={placementTarget.collisionBoundary}
+          collisionPadding={8}
+          sticky="always"
+          updatePositionStrategy="always"
+          className={cn(
+            "w-(--radix-popper-anchor-width) max-w-[max(0px,var(--radix-popper-available-width))] origin-(--radix-popper-transform-origin)",
+            FLOATING_POPOVER_MOTION,
+            !open && "pointer-events-none animate-out fill-mode-forwards",
+          )}
+          style={{ zIndex: APP_OVERLAY_LAYER.sharedPortaledOverlay }}
+        >
+          <ComposerPopupContent {...props} drawer={false} />
+        </Popper.Content>
+      </Portal>
+    </Popper.Root>
   );
 }
 
@@ -127,21 +241,19 @@ function useRetainedPopupExit(
 function ComposerPopupContent({
   open,
   drawer,
-  placement,
-  label,
   interactive,
   popupKey,
   popupRef,
+  reportLayout,
   children,
-  onExitEnd,
-}: ComposerPopupHostProps & { drawer: boolean; onExitEnd?: () => void }) {
-  const exiting = onExitEnd !== undefined;
-
+}: ComposerPopupHostProps & { drawer: boolean }) {
   useEffect(() => {
-    if (!open || !interactive) return;
+    const content = popupRef.current;
+
+    if (!content || !open || !interactive) return;
 
     const frame = window.requestAnimationFrame(() => {
-      const firstInput = popupRef.current?.querySelector<HTMLElement>(
+      const firstInput = content.querySelector<HTMLElement>(
         'input:not([disabled]), textarea:not([disabled]), select:not([disabled]), button:not([disabled]), [tabindex="0"]',
       );
 
@@ -151,36 +263,40 @@ function ComposerPopupContent({
     return () => window.cancelAnimationFrame(frame);
   }, [interactive, open, popupKey, popupRef]);
 
-  const handleAnimationEnd = (event: AnimationEvent<HTMLDivElement>) => {
-    if (event.target !== event.currentTarget) return;
-    onExitEnd?.();
-  };
+  useLayoutEffect(() => {
+    const content = popupRef.current;
+
+    if (!content || !open || !reportLayout) return;
+
+    const report = () =>
+      reportLayout({
+        height: content.getBoundingClientRect().height,
+        isOpen: true,
+      });
+
+    report();
+
+    const observer =
+      typeof ResizeObserver === "undefined" ? null : new ResizeObserver(report);
+
+    observer?.observe(content);
+
+    return () => {
+      observer?.disconnect();
+      reportLayout({ height: 0, isOpen: false });
+    };
+  }, [open, popupRef, reportLayout]);
 
   return (
     <div
-      ref={exiting ? undefined : popupRef}
-      data-promptbox-typeahead-menu={exiting ? undefined : ""}
-      role={interactive && !drawer && !exiting ? "dialog" : undefined}
-      aria-label={interactive && !exiting ? label : undefined}
-      aria-hidden={exiting ? true : undefined}
-      inert={exiting ? true : undefined}
-      onAnimationEnd={exiting ? handleAnimationEnd : undefined}
+      ref={open ? popupRef : undefined}
+      data-promptbox-typeahead-menu={open ? "" : undefined}
       className={
         drawer
           ? undefined
-          : cn(
-              "absolute -left-px -right-px z-20",
-              exiting
-                ? "pointer-events-none animate-out fade-out-0 zoom-out-95 fill-mode-forwards"
-                : "animate-in fade-in-0 zoom-in-95",
-              placement === "top"
-                ? "bottom-full mb-2 origin-bottom"
-                : "top-full mt-2 origin-top",
-              !exiting &&
-                (placement === "top"
-                  ? "slide-in-from-bottom-2"
-                  : "slide-in-from-top-2"),
-            )
+          : interactive
+            ? "max-h-[max(0px,var(--radix-popper-available-height))] overflow-auto rounded-md"
+            : "[--promptbox-typeahead-max-height:max(0px,var(--radix-popper-available-height))]"
       }
     >
       {children}

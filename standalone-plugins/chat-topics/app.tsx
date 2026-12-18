@@ -1,7 +1,8 @@
-import { RowStateGlyph } from "./components/row-state.tsx";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
 import { createPortal } from "react-dom";
+import { usePortalScopeProps } from "@omnyo/shared-ui/lib/portal-scope";
+import { hasOverlayPeer, observeOverlayPeer } from "./components/hint.tsx";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { z } from "zod";
 import {
@@ -29,10 +30,14 @@ import { ChatGroupRow } from "./components/chat-group-row.tsx";
 import { useInlineTitleEdit } from "./components/title-edit.tsx";
 import { useShelfDrag, type ShelfRowDrag } from "./components/shelf-drag.ts";
 import { ContinuationMark } from "./components/continuation-mark.tsx";
-import { InboxFeed, openFromClick, ShelfMore } from "./components/feed.tsx";
+import { NeedsYouAction, NeedsYouFoot } from "./components/needs-you.tsx";
+import { FocusComposer, InboxFeed, openFromClick, ShelfMore } from "./components/feed.tsx";
+import { foldNeedsYou, needsYouTone, type NeedsYouTone } from "./lib/needs-you.ts";
+import { toggleNeedsYouShowAll, useNeedsYouShowAll } from "./lib/feed-store.ts";
+import { cleanNeedsYouSubtitle } from "./lib/subtitle.ts";
 import { ListMotion } from "./components/list-motion.tsx";
 import { placeHint, type HintPlacement } from "./lib/hint-placement.ts";
-import { RowAgeSlot, RowRail, SubChatToggle } from "./components/row-rail.tsx";
+import { RowRail, RowTrailing, SubChatToggle } from "./components/row-rail.tsx";
 import { OnYouChip } from "./components/on-you-chip.tsx";
 import { DOT_LABEL, StateDot, nodeDot, rootDot, type DotKind } from "./components/state-dot.tsx";
 import { InboxSectionSettings } from "./components/inbox-settings.tsx";
@@ -40,7 +45,7 @@ import {
   defaultInboxSectionFolded,
   inboxSectionFoldKey,
   inboxSectionFolded,
-  type InboxSectionKey,
+  type InboxFoldKey,
 } from "./lib/inbox-order.ts";
 import { InboxViewMenu } from "./components/inbox-view-menu.tsx";
 import { TagSettings } from "./components/tag-settings.tsx";
@@ -137,7 +142,8 @@ interface SectionItem {
   more: boolean;
   folded: boolean;
   collapsed: boolean;
-  failedThreadIds?: readonly string[];
+  tone: NeedsYouTone | null;
+  failedThreadIds: readonly string[];
 }
 
 interface ChatItem {
@@ -161,6 +167,14 @@ interface GroupItem {
   dot: DotKind;
 }
 
+interface NeedsFootItem {
+  kind: "needs-foot";
+  key: string;
+  toggle: "more" | "fewer" | null;
+  hidden: readonly { threadId: string; projectId: string }[];
+  failedThreadIds: readonly string[];
+}
+
 interface MoreItem {
   kind: "more";
   key: string;
@@ -174,7 +188,14 @@ interface ProjectItemsItem {
   pinned: boolean;
 }
 
-type Item = ProjectItem | SectionItem | ChatItem | GroupItem | MoreItem | ProjectItemsItem;
+type Item =
+  | ProjectItem
+  | SectionItem
+  | ChatItem
+  | GroupItem
+  | NeedsFootItem
+  | MoreItem
+  | ProjectItemsItem;
 
 const NO_GROUPS: readonly ChatGroup[] = [];
 
@@ -274,6 +295,21 @@ function RollBadges({ roll, onInspect }: { roll: Roll; onInspect: (state: keyof 
   );
 }
 
+function rowWaitsOnYou(item: ChatItem, scoped: boolean): boolean {
+  return scoped && item.section === "need" && item.depth === 0 && item.folder === null;
+}
+
+function secondLine(item: ChatItem, scoped: boolean): string | null {
+  if (item.section === "shelf") return null;
+
+  return (
+    rowSummary(item.node, item.thread.experimental_subtitle) ??
+    (rowWaitsOnYou(item, scoped)
+      ? cleanNeedsYouSubtitle(rowLine(item.node).reason, item.thread.displayTitle)
+      : null)
+  );
+}
+
 interface ChatRowProps {
   usage: TaskUsage;
   item: ChatItem;
@@ -286,6 +322,7 @@ interface ChatRowProps {
   scoped: boolean;
   expanded: boolean;
   onRetry?: (threadId: string) => void;
+  onReply: (threadId: string) => void;
   onToggle: (id: string) => void;
   onNavigate: () => void;
   onHint: (row: HTMLElement, title: string, summary: string | null) => void;
@@ -306,6 +343,7 @@ const ChatRow = memo(function ChatRow({
   scoped,
   expanded,
   onRetry,
+  onReply,
   onToggle,
   onNavigate,
   onHint,
@@ -347,7 +385,8 @@ const ChatRow = memo(function ChatRow({
   const dot = asking ? "need" : nodeDot(node);
   const detail = rowLine(node);
   const label = detail.reason ?? "Work summary unavailable";
-  const summary = shelved ? null : rowSummary(node, thread.experimental_subtitle);
+  const waitsOnYou = rowWaitsOnYou(item, scoped);
+  const summary = secondLine(item, scoped);
 
   const rowFailure = titleEdit.error ?? failure;
 
@@ -381,6 +420,7 @@ const ChatRow = memo(function ChatRow({
         data-open-in-pane={openInPane ? "" : undefined}
         data-state={shelved ? "shelf" : asking ? "need" : node.state}
         data-asking={asking}
+        data-needs-you={waitsOnYou ? "" : undefined}
         data-unread={unread}
         data-depth={indent}
         data-continuation={node.continuation ? "earlier" : undefined}
@@ -439,9 +479,7 @@ const ChatRow = memo(function ChatRow({
             });
           }}
         >
-          <RowStateGlyph scoped={scoped} failed={node.state === "failed"}>
-            <StateDot kind={dot} label={label} agents={childCount} />
-          </RowStateGlyph>
+          {scoped ? null : <StateDot kind={dot} label={label} agents={childCount} />}
           {!scoped && (asking || node.state !== "run") && hasFamilyActivity(node) ? (
             <StateDot kind="run" label="Working" agents={childCount} />
           ) : null}
@@ -463,7 +501,16 @@ const ChatRow = memo(function ChatRow({
             ) : null}
             <ThreadUsage usage={usage} threadId={thread.id} status={thread.status} />
           </span>
-          {isRenaming ? null : <RowAgeSlot at={threadActivityAt(thread)} verb="Last activity" />}
+          {isRenaming ? null : (
+            <RowTrailing
+              mark={
+                !scoped || shelved || (waitsOnYou && rootAttention(node).state !== "failed")
+                  ? null
+                  : dot
+              }
+              at={threadActivityAt(thread)}
+            />
+          )}
           <ContinuationMark node={node} />
           {thread.isPinned && section !== "pinned" ? (
             <Icon name="Pin" className="ct-pin size-3" data-ct-trailing="" aria-label="Pinned" />
@@ -498,8 +545,16 @@ const ChatRow = memo(function ChatRow({
           </span>
         ) : null}
         <RowRail
+          lead={
+            !waitsOnYou || rowFailure !== null ? null : rootAttention(node).state === "failed" &&
+              onRetry !== undefined ? (
+              <NeedsYouAction kind="retry" title={title} onAct={() => onRetry(thread.id)} />
+            ) : (
+              <NeedsYouAction kind="reply" title={title} onAct={() => onReply(thread.id)} />
+            )
+          }
           action={
-            node.state === "failed" && onRetry !== undefined ? (
+            !waitsOnYou && node.state === "failed" && onRetry !== undefined ? (
               <button
                 type="button"
                 className="ct-retry-button"
@@ -567,6 +622,7 @@ function ViewToggle({ view, onChange }: { view: ViewMode; onChange: (view: ViewM
 }
 
 interface Hint extends HintPlacement {
+  anchor: HTMLElement;
   title: string;
   summary: string | null;
 }
@@ -583,9 +639,30 @@ function isClipped(row: HTMLElement): boolean {
   );
 }
 
-function HoverHint({ hint }: { hint: Hint }) {
+function HoverHint({ hint, onDismiss }: { hint: Hint; onDismiss: () => void }) {
+  const scope = usePortalScopeProps();
+
+  useEffect(() => {
+    const stop = observeOverlayPeer(() => {
+      if (!hint.anchor.isConnected || hasOverlayPeer(hint.anchor)) onDismiss();
+    });
+
+    const viewport = window.visualViewport;
+    window.addEventListener("resize", onDismiss);
+    viewport?.addEventListener("resize", onDismiss);
+    viewport?.addEventListener("scroll", onDismiss);
+
+    return () => {
+      stop();
+      window.removeEventListener("resize", onDismiss);
+      viewport?.removeEventListener("resize", onDismiss);
+      viewport?.removeEventListener("scroll", onDismiss);
+    };
+  }, [hint.anchor, onDismiss]);
+
   return createPortal(
     <div
+      {...scope}
       role="tooltip"
       className="ct-hint"
       data-side={hint.side}
@@ -651,6 +728,10 @@ function ChatList(props: PluginThreadListProps) {
   );
 
   const [inspectTarget, setInspectTarget] = useState<string | null>(null);
+  const [composerFor, setComposerFor] = useState<string | null>(null);
+  const needsList = scopeProjectId ?? "projects";
+  const showAllNeeds = useNeedsYouShowAll(needsList);
+  const endReply = useCallback(() => setComposerFor(null), []);
 
   const visible = useMemo(
     () => threads.filter((thread) => !thread.isHidden && !thread.isArchived),
@@ -686,7 +767,11 @@ function ChatList(props: PluginThreadListProps) {
     [groupThreads, claims, view, shelfReorder.order],
   );
 
-  const { expanded, toggle: toggleSubchats } = useSubchatExpansion(tree, effectiveActiveThreadId);
+  const {
+    expanded,
+    revealed,
+    toggle: toggleSubchats,
+  } = useSubchatExpansion(tree, effectiveActiveThreadId);
 
   const projectNames = useMemo(
     () => new Map(projects.map((project) => [project.id, project.name])),
@@ -721,12 +806,12 @@ function ChatList(props: PluginThreadListProps) {
   }, []);
 
   const isInboxSectionFolded = useCallback(
-    (key: InboxSectionKey) => inboxSectionFolded(folds, key),
+    (key: InboxFoldKey) => inboxSectionFolded(folds, key),
     [folds],
   );
 
   const toggleInboxSection = useCallback(
-    (key: InboxSectionKey) => toggleFold(inboxSectionFoldKey(key), defaultInboxSectionFolded(key)),
+    (key: InboxFoldKey) => toggleFold(inboxSectionFoldKey(key), defaultInboxSectionFolded(key)),
     [toggleFold],
   );
 
@@ -751,9 +836,17 @@ function ChatList(props: PluginThreadListProps) {
       const list = scrollRef.current;
       const row = link.closest<HTMLElement>(".ct-row");
 
-      if (list === null || row === null || !row.isConnected || !isClipped(row)) return;
+      if (
+        list === null ||
+        row === null ||
+        !row.isConnected ||
+        !isClipped(row) ||
+        hasOverlayPeer(link)
+      )
+        return;
 
       setHint({
+        anchor: link,
         title,
         summary,
         ...placeHint(
@@ -819,15 +912,25 @@ function ChatList(props: PluginThreadListProps) {
       const more = pages !== null && pages.hasNextPage;
 
       const failedThreadIds =
-        section.key === "failed"
-          ? section.rows.flatMap((row) =>
-              row.kind === "chat"
-                ? [row.entry.node.thread.id]
-                : row.members.map((member) => member.node.thread.id),
-            )
-          : undefined;
+        section.key === "need"
+          ? section.rows
+              .flatMap((row) => (row.kind === "chat" ? [row.entry] : row.members))
+              .filter((entry) => rootAttention(entry.node).state === "failed")
+              .map((entry) => entry.node.thread.id)
+          : [];
 
-      const sectionRow: Extract<Item, { kind: "section" }> = {
+      const waits = section.key === "need" && scopedGroup !== null;
+
+      const needs = waits
+        ? foldNeedsYou(section.rows, showAllNeeds, (row) =>
+            (row.kind === "chat" ? [row.entry] : row.members).some(
+              ({ node }) =>
+                node.thread.id === effectiveActiveThreadId || revealed.has(node.thread.id),
+            ),
+          )
+        : { shown: section.rows, hidden: [], toggle: null };
+
+      result.push({
         kind: "section",
         key,
         section: section.key,
@@ -836,17 +939,13 @@ function ChatList(props: PluginThreadListProps) {
         more,
         folded: section.folded,
         collapsed,
-      };
-
-      if (failedThreadIds !== undefined) {
-        sectionRow.failedThreadIds = failedThreadIds;
-      }
-
-      result.push(sectionRow);
+        tone: waits ? needsYouTone(section.count, failedThreadIds.length) : null,
+        failedThreadIds: waits && !collapsed ? [] : failedThreadIds,
+      });
 
       if (collapsed) return;
 
-      for (const row of section.rows) {
+      for (const row of needs.shown) {
         if (row.kind === "chat") {
           appendEntry(row.entry, section.key, key);
           continue;
@@ -871,6 +970,17 @@ function ChatList(props: PluginThreadListProps) {
         for (const member of row.members)
           appendNode(member.node, 0, section.key, null, row.group.id);
       }
+
+      if (waits && (needs.toggle !== null || failedThreadIds.length > 1))
+        result.push({
+          kind: "needs-foot",
+          key: `needs-foot:${key}`,
+          toggle: needs.toggle,
+          hidden: needs.hidden
+            .flatMap((row) => (row.kind === "chat" ? [row.entry] : row.members))
+            .map(({ node }) => ({ threadId: node.thread.id, projectId: node.thread.projectId })),
+          failedThreadIds,
+        });
 
       if (more) result.push({ kind: "more", key: `more:${key}`, pages });
     };
@@ -948,6 +1058,9 @@ function ChatList(props: PluginThreadListProps) {
     isFolded,
     shelfPages,
     chatGroups,
+    showAllNeeds,
+    effectiveActiveThreadId,
+    revealed,
   ]);
 
   const shelfDrag = useShelfDrag(
@@ -965,8 +1078,7 @@ function ChatList(props: PluginThreadListProps) {
   );
 
   const getItemKey = useCallback((index: number) => items[index].key, [items]);
-  const showToolbar = scope === null || view === "inbox";
-  const [pulseSlot, setPulseSlot] = useState<HTMLDivElement | null>(null);
+  const showToolbar = scope === null;
   const toolbarRef = useRef<HTMLDivElement>(null);
   const [toolbarHeight, setToolbarHeight] = useState(0);
 
@@ -1008,10 +1120,9 @@ function ChatList(props: PluginThreadListProps) {
 
       if (item.kind === "more") return 24;
 
-      return item.kind === "chat" &&
-        rowSummary(item.node, item.thread.experimental_subtitle) !== null
-        ? 48
-        : 32;
+      if (item.kind === "needs-foot") return 25;
+
+      return item.kind === "chat" && secondLine(item, scopeProjectId !== null) !== null ? 46 : 32;
     },
     overscan: 12,
   });
@@ -1137,8 +1248,20 @@ function ChatList(props: PluginThreadListProps) {
     [items, view],
   );
 
+  const replyTo = useCallback(
+    (threadId: string) => {
+      navigate.toThread(threadId, chatTapOptions());
+      onNavigate();
+      setComposerFor(threadId);
+    },
+    [navigate, onNavigate],
+  );
+
   return (
     <div className="ct-shell" role="navigation" aria-label={listLabel}>
+      {composerFor === null ? null : (
+        <FocusComposer key={composerFor} threadId={composerFor} onDone={endReply} />
+      )}
       <InboxViewMenu disabled={view !== "inbox" || props.isCompactViewport}>
         <ChatSelection
           scope={JSON.stringify([scopeKey, view])}
@@ -1154,8 +1277,7 @@ function ChatList(props: PluginThreadListProps) {
         >
           {showToolbar ? (
             <div ref={toolbarRef} className="ct-toolbar">
-              {scope === null ? <ViewToggle view={view} onChange={changeView} /> : null}
-              {view === "inbox" ? <div ref={setPulseSlot} className="ct-pulse-slot" /> : null}
+              <ViewToggle view={view} onChange={changeView} />
             </div>
           ) : null}
           {tagState.failed ? (
@@ -1182,8 +1304,6 @@ function ChatList(props: PluginThreadListProps) {
           ) : view === "inbox" ? (
             <InboxFeed
               list={scrollRef}
-              scopeKey={scopeKey ?? view}
-              pulseSlot={pulseSlot}
               threads={threads}
               byId={byId}
               projectNames={projectNames}
@@ -1264,6 +1384,7 @@ function ChatList(props: PluginThreadListProps) {
                         scoped={scopeProjectId !== null}
                         expanded={expanded.has(item.thread.id)}
                         onRetry={retryOne}
+                        onReply={replyTo}
                         onToggle={toggleSubchats}
                         onNavigate={onNavigate}
                         onHint={startHint}
@@ -1330,28 +1451,30 @@ function ChatList(props: PluginThreadListProps) {
                             aria-hidden
                             className="ct-section-fold size-3"
                           />
-                          <span
-                            className="flex-1 min-w-3 h-px bg-[color-mix(in_oklab,var(--border)_80%,transparent)]"
-                            aria-hidden
-                          />
-                          <span className="ct-count">
+                          <span className="ct-count" data-tone={item.tone ?? undefined}>
                             {item.count}
                             {item.more ? "+" : ""}
                           </span>
                         </button>
-                        {item.section === "failed" &&
-                        item.failedThreadIds !== undefined &&
-                        item.failedThreadIds.length > 0 ? (
+                        {item.failedThreadIds.length > 1 ? (
                           <button
                             type="button"
                             className="ct-section-action"
                             aria-label="Retry all failed chats"
-                            onClick={() => void retryMany(item.failedThreadIds ?? [])}
+                            onClick={() => void retryMany(item.failedThreadIds)}
                           >
-                            Retry all
+                            Retry {item.failedThreadIds.length} failed
                           </button>
                         ) : null}
                       </div>
+                    ) : item.kind === "needs-foot" ? (
+                      <NeedsYouFoot
+                        toggle={item.toggle}
+                        hidden={item.hidden}
+                        failed={item.failedThreadIds.length}
+                        onToggle={() => toggleNeedsYouShowAll(needsList)}
+                        onRetryAll={() => void retryMany(item.failedThreadIds)}
+                      />
                     ) : (
                       <ShelfMore pages={item.pages} className="ct-more" />
                     )}
@@ -1360,7 +1483,7 @@ function ChatList(props: PluginThreadListProps) {
               })}
             </ListMotion>
           )}
-          {hint === null ? null : <HoverHint hint={hint} />}
+          {hint === null ? null : <HoverHint hint={hint} onDismiss={endHint} />}
         </ChatSelection>
       </InboxViewMenu>
       <OverlayScrollbar target={scrollRef} topInset={toolbarHeight} />

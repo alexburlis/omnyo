@@ -5,7 +5,7 @@ import { StoryCard, StoryRow } from "../../../.ladle/story-card";
 import { ScrollToBottomButton } from "./scroll-to-bottom-button";
 
 export default {
-  title: "ui/ScrollToBottomButton",
+  title: "components/ScrollToBottomButton",
 };
 
 const noop = () => {};

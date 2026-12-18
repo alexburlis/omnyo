@@ -404,7 +404,7 @@ const AUTOMATION_RUN_STATUS_VISUALS: Record<
   succeeded: {
     label: "Succeeded",
     icon: "CircleCheck",
-    className: "text-success-foreground",
+    className: "text-muted-foreground",
   },
   recovered: {
     label: "Recovered",
@@ -506,11 +506,11 @@ export function RunRow({
             label: "Copy output",
             icon: "Copy" as const,
             onSelect: () => {
-              void experimental_copyToClipboard({ text: run.output ?? "" }).then(
-                (ok) => {
-                  if (ok) toast.success("Copied output");
-                },
-              );
+              void experimental_copyToClipboard({
+                text: run.output ?? "",
+              }).then((ok) => {
+                if (ok) toast.success("Copied output");
+              });
             },
           },
         ]
@@ -539,21 +539,21 @@ export function RunRow({
       items={contextMenuItems}
     >
       <div className="overflow-hidden rounded-sm">
-      {line}
-      {showOutput ? (
-        <pre
-          className={cn(
-            "mx-2 mb-2 whitespace-pre-wrap rounded-md bg-surface-recessed/70 px-3 py-2 font-mono text-xs leading-relaxed",
-            "text-foreground",
-            silent && "italic text-subtle-foreground",
-          )}
-        >
-          {run.error ??
-            (silent
-              ? "no output — silent gate, nothing surfaced"
-              : (run.output ?? ""))}
-        </pre>
-      ) : null}
+        {line}
+        {showOutput ? (
+          <pre
+            className={cn(
+              "mx-2 mb-2 whitespace-pre-wrap rounded-md bg-surface-recessed/70 px-3 py-2 font-mono text-xs leading-relaxed",
+              "text-foreground",
+              silent && "italic text-subtle-foreground",
+            )}
+          >
+            {run.error ??
+              (silent
+                ? "no output — silent gate, nothing surfaced"
+                : (run.output ?? ""))}
+          </pre>
+        ) : null}
       </div>
     </ResourceContextMenu>
   );

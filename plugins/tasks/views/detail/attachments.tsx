@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useId, useRef, useState, type RefObject } from "react";
 import { experimental_copyToClipboard } from "@omnyo/plugin-sdk/app";
 import { toast } from "sonner";
 import { attachmentDownloadUrl } from "../../shared/attachments.js";
@@ -10,16 +10,18 @@ import {
   ConfirmDeleteDialogContent,
 } from "@/components/ui/confirm-delete-dialog";
 import { Icon } from "@/components/ui/icon";
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { isContainerContextMenuTarget } from "@/components/ui/context-menu";
 import {
   ResourceContextMenu,
   type ResourceOverflowMenuItem,
 } from "@/components/ui/resource-list";
-import {
-  CONTROL_HOVER_TRANSITION,
-  MOTION_DURATION_MS,
-  TRANSITION_FALLBACK_SLACK_MS,
-} from "@/components/ui/motion";
+import { CONTROL_HOVER_TRANSITION } from "@/components/ui/motion";
 import { cn } from "@/lib/utils";
 
 let tokenPromise: Promise<string> | null = null;
@@ -93,88 +95,55 @@ export async function uploadAttachment(
 
 export function Lightbox({
   attachment,
+  opener,
   onClose,
 }: {
   attachment: Attachment | null;
+  opener?: RefObject<HTMLElement | null>;
   onClose: () => void;
 }) {
-  const [shown, setShown] = useState(attachment);
-  const open = attachment !== null;
-
-  if (attachment !== null && attachment !== shown) setShown(attachment);
-
-  useEffect(() => {
-    if (open) return;
-
-    const timer = window.setTimeout(
-      () => setShown(null),
-      MOTION_DURATION_MS.fast + TRANSITION_FALLBACK_SLACK_MS,
-    );
-
-    return () => window.clearTimeout(timer);
-  }, [open]);
-
-  useEffect(() => {
-    if (!open) return;
-
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      event.stopPropagation();
-      onClose();
-    };
-
-    window.addEventListener("keydown", onKeyDown, true);
-
-    return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [open, onClose]);
-
-  if (shown === null) return null;
-
   return (
-    <div
-      role="dialog"
-      aria-modal={open ? true : undefined}
-      aria-hidden={open ? undefined : true}
-      aria-label={shown.fileName}
-      className={cn(
-        "fixed inset-0 z-50 flex items-center justify-center p-8",
-        !open &&
-          "pointer-events-none animate-out fade-out-0 fill-mode-forwards",
-      )}
-      onClick={onClose}
+    <Dialog
+      open={attachment !== null}
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
     >
-      <span
-        aria-hidden
-        className="absolute inset-0 animate-in fade-in-0"
-        style={{
-          background: "color-mix(in oklab, var(--ink) 60%, transparent)",
-        }}
-      />
-      <img
-        src={attachmentDownloadUrl(shown.id)}
-        alt={shown.fileName}
-        className="relative max-h-full max-w-full animate-in rounded-md shadow-md fade-in-0 zoom-in-97"
-        onClick={(event) => event.stopPropagation()}
-      />
-      <div className="absolute bottom-3 left-1/2 flex -translate-x-1/2 animate-in items-center gap-2 rounded-md bg-popover/90 px-3 py-1.5 text-xs text-popover-foreground shadow-md fade-in-0">
-        <span className="max-w-72 truncate">{shown.fileName}</span>
-        <span className="text-muted-foreground">
-          {formatFileSize(shown.sizeBytes)}
-        </span>
-      </div>
-      <button
-        type="button"
-        aria-label="Close"
-        className={cn(
-          "absolute right-3 top-3 flex size-8 animate-in items-center justify-center rounded-md bg-popover/90 text-popover-foreground shadow-md fade-in-0 hover:bg-popover",
-          CONTROL_HOVER_TRANSITION,
-        )}
-        onClick={onClose}
+      <DialogContent
+        hideCloseButton
+        aria-describedby={undefined}
+        onAfterCloseAutoFocus={() => opener?.current?.focus()}
+        className="w-max max-w-[calc(100dvw-2rem)] justify-items-center gap-2 bg-transparent p-2 shadow-none"
       >
-        <Icon name="X" className="size-4" />
-      </button>
-    </div>
+        {attachment ? (
+          <>
+            <DialogTitle className="sr-only">{attachment.fileName}</DialogTitle>
+            <img
+              src={attachmentDownloadUrl(attachment.id)}
+              alt={attachment.fileName}
+              className="max-h-[72dvh] w-auto max-w-full rounded-md object-contain shadow-md"
+            />
+            <div className="flex max-w-full items-center gap-2 rounded-md bg-popover/90 px-3 py-1.5 text-xs text-popover-foreground shadow-md">
+              <span className="min-w-0 [overflow-wrap:anywhere]">
+                {attachment.fileName}
+              </span>
+              <span className="shrink-0 text-muted-foreground">
+                {formatFileSize(attachment.sizeBytes)}
+              </span>
+            </div>
+            <DialogClose
+              aria-label="Close"
+              className={cn(
+                "absolute right-3 top-3 flex size-8 items-center justify-center rounded-md bg-popover/90 text-popover-foreground shadow-md hover:bg-popover",
+                CONTROL_HOVER_TRANSITION,
+              )}
+            >
+              <Icon name="X" className="size-4" />
+            </DialogClose>
+          </>
+        ) : null}
+      </DialogContent>
+    </Dialog>
   );
 }
 
@@ -190,6 +159,16 @@ export function AttachmentsGrid({
   onError: (message: string) => void;
 }) {
   const [lightbox, setLightbox] = useState<Attachment | null>(null);
+  const attachmentIdPrefix = useId();
+  const lightboxOpener = useRef<HTMLElement | null>(null);
+
+  const openLightbox = (attachment: Attachment) => {
+    lightboxOpener.current = document.getElementById(
+      `${attachmentIdPrefix}-${attachment.id}`,
+    );
+    setLightbox(attachment);
+  };
+
   const [confirm, setConfirm] = useState<Attachment | null>(null);
 
   const requestRemove = (attachment: Attachment) => setConfirm(attachment);
@@ -272,7 +251,9 @@ export function AttachmentsGrid({
             <Icon name="File" className="size-3.5" />
           </span>
           <span className="min-w-0">
-            <span className="block max-w-48 truncate">{attachment.fileName}</span>
+            <span className="block max-w-48 truncate">
+              {attachment.fileName}
+            </span>
             <span className="block text-2xs text-muted-foreground">
               {formatFileSize(attachment.sizeBytes)}
             </span>
@@ -288,7 +269,7 @@ export function AttachmentsGrid({
       {
         label: "Preview image",
         icon: "Eye",
-        onSelect: () => setLightbox(attachment),
+        onSelect: () => openLightbox(attachment),
       },
       {
         label: "Copy file name",
@@ -323,9 +304,10 @@ export function AttachmentsGrid({
         <div className="group relative overflow-hidden rounded-md border border-border shadow-2xs">
           <button
             type="button"
+            id={`${attachmentIdPrefix}-${attachment.id}`}
             className="block"
             title={`${attachment.fileName} · ${formatFileSize(attachment.sizeBytes)}`}
-            onClick={() => setLightbox(attachment)}
+            onClick={() => openLightbox(attachment)}
           >
             <img
               src={attachmentDownloadUrl(attachment.id)}
@@ -360,7 +342,11 @@ export function AttachmentsGrid({
           {images.map(imageTile)}
         </div>
       ) : null}
-      <Lightbox attachment={lightbox} onClose={() => setLightbox(null)} />
+      <Lightbox
+        attachment={lightbox}
+        opener={lightboxOpener}
+        onClose={() => setLightbox(null)}
+      />
       <ConfirmDeleteDialog
         className="max-w-sm"
         open={confirm !== null}

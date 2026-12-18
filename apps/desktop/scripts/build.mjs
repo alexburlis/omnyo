@@ -184,6 +184,15 @@ await Promise.all([
   }),
   build({
     ...commonOptions,
+    entryPoints: [
+      resolve(packageRoot, "src", "macos-spotlight-panel-preload.ts"),
+    ],
+    external: ["electron"],
+    format: "cjs",
+    outfile: resolve(distDir, "macos-spotlight-panel-preload.cjs"),
+  }),
+  build({
+    ...commonOptions,
     entryPoints: [resolve(packageRoot, "src", "omnyo-app-bridge.mts")],
     external: ["omnyo-app", "omnyo-app/*"],
     format: "esm",

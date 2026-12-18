@@ -35,7 +35,7 @@ vi.mock("@/components/sidebar/AppSidebar", async () => {
       isBodyHidden,
       renderRail,
       alternateBody,
-      railFooter,
+      isSettingsActive,
     }: {
       isBodyHidden: boolean;
       renderRail: (customize: {
@@ -43,7 +43,7 @@ vi.mock("@/components/sidebar/AppSidebar", async () => {
         onOpenChange: (isOpen: boolean) => void;
       }) => ReactNode;
       alternateBody: ReactNode;
-      railFooter: ReactNode;
+      isSettingsActive: boolean;
     }) => {
       const footer = useSidebarFooterState();
 
@@ -58,7 +58,10 @@ vi.mock("@/components/sidebar/AppSidebar", async () => {
             App sidebar
           </div>
           {alternateBody}
-          {railFooter}
+          <button
+            data-testid="settings-footer"
+            data-settings-active={isSettingsActive}
+          />
         </Sidebar>
       );
     },
@@ -66,16 +69,6 @@ vi.mock("@/components/sidebar/AppSidebar", async () => {
 });
 
 vi.mock("@/components/sidebar/AppNavRail", () => ({
-  NavRailSettingsButton: ({
-    isSettingsActive,
-  }: {
-    isSettingsActive: boolean;
-  }) => (
-    <button
-      data-testid="settings-footer"
-      data-settings-active={isSettingsActive}
-    />
-  ),
   AppNavRail: ({ isAppMode }: { isAppMode: boolean }) => (
     <div data-testid="app-nav-rail" data-app-mode={isAppMode} />
   ),

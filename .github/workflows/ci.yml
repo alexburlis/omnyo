@@ -64,8 +64,8 @@ jobs:
       - name: Build core bundles
         run: pnpm exec turbo run build --filter=@omnyo/app --filter=@omnyo/server --filter=@omnyo/host-daemon --filter=@omnyo/cli --concurrency=2 --log-order=stream --output-logs=errors-only --summarize
 
-      - name: Root script tests
-        run: pnpm test:scripts
+      - name: Native overlay geometry and root script tests
+        run: xvfb-run -a pnpm test:scripts
 
       - name: Prune Turbo cache
         if: always()

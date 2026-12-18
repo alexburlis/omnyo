@@ -844,10 +844,7 @@ describe("NewTaskDialog attachments", () => {
     const big = new File(["x"], "big.bin", { type: "application/zip" });
     Object.defineProperty(big, "size", { value: 25 * 1024 * 1024 + 1 });
     pasteFile(titleInput, big);
-    const chip = await slot.findByText("big.bin");
-    expect(
-      chip.closest("span")?.parentElement?.getAttribute("title"),
-    ).toContain("Over the 25 MB attachment limit");
+    await slot.findByText(/^big\.bin: Over the 25 MB attachment limit/);
 
     await slot.findByText(/Remove attachments over the 25 MB limit/);
 
@@ -979,7 +976,7 @@ describe("NewTaskDialog attachments", () => {
 
     fireEvent.click(retryButton);
     fireEvent.click(retryButton);
-    await slot.findByText("Retrying…");
+    await slot.findAllByRole("progressbar", { name: "Uploading bad.bin" });
     release();
     await waitFor(() =>
       expect(slot.navigateCalls).toContainEqual({
@@ -1181,6 +1178,40 @@ describe("PresetDialog environment section", () => {
     await slot.findByLabelText("Execution environment");
     expect(slot.queryByLabelText("Base branch")).toBeNull();
     expect(slot.queryByLabelText("Machine")).toBeNull();
+  });
+
+  it("keeps the preset draft on rejection and prevents a repeated write", async () => {
+    let fail!: (reason: Error) => void;
+
+    const updatePreset = vi.fn(
+      () =>
+        new Promise((_resolve, reject) => {
+          fail = reject;
+        }),
+    );
+
+    const slot = renderManagePresets([presetRow()], { updatePreset });
+    fireEvent.mouseDown(await slot.findByRole("tab", { name: "Presets" }));
+    fireEvent.click(
+      await slot.findByRole("button", {
+        name: "Edit preset FB3 BE live worktree",
+      }),
+    );
+    const input = await slot.findByPlaceholderText("e.g. Sonnet · high");
+    fireEvent.change(input, { target: { value: "Edited preset" } });
+    fireEvent.click(slot.getByRole("button", { name: "Save preset" }));
+    const saving = slot.getByRole("button", { name: "Saving…" });
+    expect(saving.hasAttribute("disabled")).toBe(true);
+    fireEvent.click(saving);
+    expect(updatePreset).toHaveBeenCalledOnce();
+    fail(new Error("Cannot save this preset"));
+    expect(await slot.findByText("Cannot save this preset")).toBeTruthy();
+    expect(slot.getByDisplayValue("Edited preset")).toBeTruthy();
+    expect(
+      slot
+        .getByRole("button", { name: "Save preset" })
+        .hasAttribute("disabled"),
+    ).toBe(false);
   });
 
   it("saves the host picker's provider, model, reasoning, and tier together", async () => {

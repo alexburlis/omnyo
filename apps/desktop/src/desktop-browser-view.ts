@@ -252,6 +252,7 @@ interface DispatchDesktopBrowserAppCommandArgs {
 }
 
 export interface CreateDesktopBrowserViewManagerArgs {
+  onViewAttached?: (hostWebContentsId: number) => void;
   dispatchAppCommand: (args: DispatchDesktopBrowserAppCommandArgs) => void;
   focusHostWebContents: (hostWebContentsId: number) => void;
   openExternalUrl?: (url: string) => void;
@@ -468,6 +469,7 @@ function isAllowedBrowserPermission(permission: string): boolean {
 export function createDesktopBrowserViewManager(
   args: CreateDesktopBrowserViewManagerArgs,
 ): DesktopBrowserViewManager {
+  const { onViewAttached } = args;
   const partition = args.partition ?? BROWSER_PARTITION;
   const pagePreloadPath = args.pagePreloadPath;
   const entries = new Map<string, BrowserViewEntry>();
@@ -1147,6 +1149,7 @@ export function createDesktopBrowserViewManager(
 
     wireWebContents(args.hostWindow, args.tabId, entry);
     args.hostWindow.contentView.addChildView(view);
+    onViewAttached?.(args.hostWindow.webContents.id);
     entries.set(browserViewKey(args.hostWindow, args.tabId), entry);
 
     return entry;

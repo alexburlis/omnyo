@@ -7,7 +7,7 @@ import { SplitButton, type SplitButtonAction } from "./split-button";
 import { StoryCard, StoryRow } from "../../../.ladle/story-card";
 
 export default {
-  title: "ui/Split Button",
+  title: "components/Split Button",
 };
 
 const noop = () => {};

@@ -161,6 +161,11 @@ export function ConversationAttachments({
     null,
   );
 
+  const [clicked, setClicked] = useState<{
+    src: string;
+    thumbnail: string;
+  } | null>(null);
+
   const currentImageItem =
     expandedImageIndex === null
       ? null
@@ -225,7 +230,17 @@ export function ConversationAttachments({
                       ? "border-surface-selected-border bg-surface-raised"
                       : "border-border bg-surface-recessed",
                   )}
-                  onClick={() => setExpandedImageIndex(index)}
+                  onClick={(event) => {
+                    event.currentTarget.focus({ preventScroll: true });
+
+                    const thumbnail =
+                      event.currentTarget.querySelector("img")?.currentSrc;
+
+                    setClicked(
+                      thumbnail ? { src: imageItem.src, thumbnail } : null,
+                    );
+                    setExpandedImageIndex(index);
+                  }}
                   onPointerEnter={() => {
                     if (!imageItem.localPreviewSrc) {
                       prefetchImageUrl(
@@ -481,7 +496,9 @@ export function ConversationAttachments({
         placeholderSrc={
           currentImageItem?.localPreviewSrc
             ? null
-            : (currentImageItem?.thumbnail?.src ?? null)
+            : clicked && clicked.src === currentImageItem?.src
+              ? clicked.thumbnail
+              : (currentImageItem?.thumbnail?.src ?? null)
         }
         imageAlt={currentImageItem?.alt ?? "Attached image"}
         hasMultipleImages={hasMultipleImages}

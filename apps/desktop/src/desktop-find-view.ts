@@ -64,6 +64,8 @@ export interface DesktopFindViewManager {
     hostWindow: FindViewHostWindow,
     request: OmnyoDesktopWindowFindRequest,
   ): void;
+  raise(hostId: number): void;
+  setOccluded(hostId: number, occluded: boolean): void;
   close(hostWindow: FindViewHostWindow): void;
   layout(hostWindow: FindViewHostWindow): void;
   releaseWindow(hostWebContentsId: number): void;
@@ -71,6 +73,7 @@ export interface DesktopFindViewManager {
 }
 
 export interface CreateDesktopFindViewManagerArgs {
+  onBounds?: (hostId: number, bounds: FindViewBounds | null) => void;
   preloadPath: string;
 }
 
@@ -113,6 +116,7 @@ export function findBarViewBounds(
 
 export function createDesktopFindViewManager({
   preloadPath,
+  onBounds,
 }: CreateDesktopFindViewManagerArgs): DesktopFindViewManager {
   const entriesByHostId = new Map<number, FindViewEntry>();
   const entriesByViewId = new Map<number, FindViewEntry>();
@@ -173,9 +177,13 @@ export function createDesktopFindViewManager({
   }
 
   function layoutEntry(entry: FindViewEntry): void {
-    entry.view.setBounds(
-      findBarViewBounds(entry.hostWindow.getContentBounds(), entry.topOffset),
+    const bounds = findBarViewBounds(
+      entry.hostWindow.getContentBounds(),
+      entry.topOffset,
     );
+
+    entry.view.setBounds(bounds);
+    onBounds?.(entry.hostWebContentsId, bounds);
   }
 
   function stopFind(entry: FindViewEntry): void {
@@ -189,6 +197,7 @@ export function createDesktopFindViewManager({
   function closeEntry(entry: FindViewEntry): void {
     stopFind(entry);
     entry.visible = false;
+    onBounds?.(entry.hostWebContentsId, null);
     entry.view.setVisible(false);
 
     if (!entry.hostWindow.webContents.isDestroyed()) {
@@ -291,6 +300,22 @@ export function createDesktopFindViewManager({
       entry.view.setVisible(true);
       entry.view.webContents.focus();
       entry.view.webContents.send(OMNYO_DESKTOP_FIND_BAR_ACTIVATE_CHANNEL);
+    },
+    raise(hostId) {
+      const entry = entriesByHostId.get(hostId);
+
+      if (entry?.visible) entry.hostWindow.contentView.addChildView(entry.view);
+    },
+    setOccluded(hostId, occluded) {
+      const entry = entriesByHostId.get(hostId);
+
+      if (!entry?.visible) return;
+      const transferFocus = occluded && entry.view.webContents.isFocused();
+      entry.view.setVisible(!occluded);
+
+      if (transferFocus) {
+        entry.hostWindow.webContents.focus();
+      }
     },
     close(hostWindow) {
       const entry = entriesByHostId.get(hostWindow.webContents.id);

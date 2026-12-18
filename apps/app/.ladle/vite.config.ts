@@ -20,7 +20,9 @@ const trustedDevAppHeaders = {
 
 export default defineConfig({
   plugins: [
-    forkablePluginPaths(path.resolve(__dirname, "../src")),
+    forkablePluginPaths(path.resolve(__dirname, "../src"), [
+      "plugins/team-chat",
+    ]),
     sharedUiEnvSeam(),
     tailwindcss(),
   ],

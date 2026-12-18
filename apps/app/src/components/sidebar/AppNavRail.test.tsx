@@ -25,7 +25,6 @@ import {
   within,
 } from "@testing-library/react";
 import { useEffect, useState, type ReactNode } from "react";
-import { appToast } from "@/components/ui/app-toast";
 import { createStore, Provider } from "jotai";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { TeamMeResponse } from "@omnyo/server-contract";
@@ -90,17 +89,15 @@ import {
   makeSidebarBootstrapResponse,
 } from "@/test/fixtures/projects";
 import { SidebarUpdatesBadge } from "./SidebarUpdatesBadge";
-import {
-  AppNavRail,
-  NavRailNewThreadButton,
-  NavRailSettingsButton,
-} from "./AppNavRail";
+import { AppNavRail } from "./AppNavRail";
+import { SidebarFooterBar } from "./SidebarFooterBar";
 import { SidebarVisibilityCustomize } from "./SidebarVisibilityControls";
 import { SidebarNavigationModelProvider } from "./SidebarNavigationModel";
 import {
   useSidebarScope,
   useSidebarScopeFollowsLocation,
 } from "./sidebarScope";
+import { ChatListShownMark, ChatListVisibleContext } from "./chatListShown";
 import { SidebarListHeader } from "./SidebarListHeader";
 import { hoveredRailSpaceAtom } from "./rail-hover-outline";
 
@@ -112,10 +109,12 @@ const mocks = vi.hoisted(() => ({
   onNavigate: vi.fn(),
   onNewChat: vi.fn(),
   navigate: (() => {}) as NavigateFunction,
-  openCreateDialog: vi.fn(),
-  openCreateDialogForLocalFolder: vi.fn((_path: string) => true),
   connectionProblem: null as { label: string } | null,
   machineAttentionLabel: null as string | null,
+  desktopInfo: null as {
+    pendingVersion: string | null;
+    latestVersion: string | null;
+  } | null,
   acknowledgeMachines: vi.fn(),
 }));
 
@@ -143,31 +142,15 @@ vi.mock("@/components/commands/AppCommandProvider", () => ({
   useIsAppCommandModifierHeld: () => false,
 }));
 
-vi.mock("@/hooks/useQuickCreateProject", () => ({
-  useQuickCreateProjectController: () => ({
-    isAvailable: true,
-    isCreating: false,
-    openCreateDialog: mocks.openCreateDialog,
-    openCreateDialogForLocalFolder: mocks.openCreateDialogForLocalFolder,
-  }),
-}));
-
 vi.mock("@/components/sidebar/AppSidebar", () => ({
   AppSidebar: ({
     renderRail,
-    railFooter,
   }: {
-    railFooter: ReactNode;
     renderRail: (customize: {
       isOpen: boolean;
       onOpenChange: () => void;
     }) => ReactNode;
-  }) => (
-    <>
-      {renderRail({ isOpen: false, onOpenChange: () => {} })}
-      {railFooter}
-    </>
-  ),
+  }) => <>{renderRail({ isOpen: false, onOpenChange: () => {} })}</>,
 }));
 
 vi.mock("@/components/settings/SettingsSidebar", () => ({
@@ -181,7 +164,9 @@ vi.mock("@/components/tools/ResourceSidebar", () => ({
 vi.mock("@/hooks/useUpdateInventory", () => ({
   useUpdateInventory: () => ({
     appUpdateAvailable: true,
-    desktopUpdateReady: false,
+    systemVersion: { currentVersion: "1.0.1" },
+    desktopInfo: mocks.desktopInfo,
+    desktopUpdateReady: mocks.desktopInfo !== null,
     machines: [],
     isLoading: false,
   }),
@@ -247,13 +232,11 @@ class ControlledResizeObserver {
   disconnect() {}
 }
 
-function resizeRail(
-  element: HTMLElement,
-  metrics: { clientHeight?: number; scrollHeight?: number; scrollTop?: number },
-) {
-  for (const [key, value] of Object.entries(metrics)) {
-    Object.defineProperty(element, key, { configurable: true, value });
-  }
+function resizeStrip(element: HTMLElement, clientWidth: number) {
+  Object.defineProperty(element, "clientWidth", {
+    configurable: true,
+    value: clientWidth,
+  });
 
   act(() => {
     for (const observer of [...resizeObservers]) {
@@ -346,19 +329,16 @@ function RailHarness({
           <AppNavRail
             isAppMode={isAppMode}
             customize={{ isOpen: isCustomizing, onOpenChange: setCustomizing }}
-            isSettingsActive={isSettings}
-            settingsToggleRoutePath={settingsToggleRoutePath}
           />
           {includeListHeader ? <SidebarListHeader app="agents" /> : null}
-          {isCompactViewport ? (
-            <NavRailSettingsButton
+          {isCompactViewport ? null : (
+            <SidebarFooterBar
               isSettingsActive={isSettings}
               settingsToggleRoutePath={settingsToggleRoutePath}
             />
-          ) : null}
+          )}
         </>
       )}
-      <NavRailNewThreadButton />
       <output data-testid="pathname">{location.pathname}</output>
       <output data-testid="sidebar-scope">
         {sidebarScope.kind === "project" ? sidebarScope.projectId : "inbox"}
@@ -379,6 +359,7 @@ function renderRail(
     hiddenSpaces?: ("team" | "canvas")[];
     isCompactViewport?: boolean;
     isFramed?: boolean;
+    isChatListShown?: boolean;
     useLayout?: boolean;
     includeListHeader?: boolean;
     splitLayout?: SplitLayout;
@@ -433,6 +414,11 @@ function renderRail(
             >
               <TooltipProvider>
                 <SidebarProvider framed={options.isFramed ?? false}>
+                  {options.isChatListShown === undefined ? null : (
+                    <ChatListVisibleContext value={options.isChatListShown}>
+                      <ChatListShownMark />
+                    </ChatListVisibleContext>
+                  )}
                   <RailHarness
                     useLayout={options.useLayout}
                     includeListHeader={options.includeListHeader}
@@ -456,7 +442,7 @@ function rail(): HTMLElement {
 function railButton(name: string): HTMLElement {
   const button = Array.from(
     document.querySelectorAll<HTMLButtonElement>(
-      '[data-testid="app-nav-rail"] button, button[aria-label="Settings"]',
+      '[data-testid="app-nav-rail"] button, [data-testid="sidebar-footer-bar"] button',
     ),
   ).find((candidate) => {
     const label = candidate.getAttribute("aria-label") ?? "";
@@ -476,7 +462,7 @@ function railButton(name: string): HTMLElement {
 function railLabels(): (string | null)[] {
   return Array.from(
     document.querySelectorAll<HTMLButtonElement>(
-      '[data-testid="app-nav-rail"] [data-rail-space], [data-testid="app-nav-rail"] [data-nav-rail-item] button, [data-testid="app-nav-rail"] [data-nav-rail-tools], button[aria-label="Settings"]',
+      '[data-testid="app-nav-rail"] [data-rail-space], [data-testid="app-nav-rail"] [data-nav-rail-item] button, [data-testid="app-nav-rail"] [data-nav-rail-tools]',
     ),
     (button) => button.getAttribute("aria-label")?.split(" · ")[0] ?? null,
   );
@@ -485,7 +471,7 @@ function railLabels(): (string | null)[] {
 function currentRailLabels(): (string | null)[] {
   return Array.from(
     document.querySelectorAll<HTMLButtonElement>(
-      '[data-testid="app-nav-rail"] button[aria-current], button[aria-label="Settings"][aria-current="page"]',
+      '[data-testid="app-nav-rail"] button[aria-current]',
     ),
     (button) => button.getAttribute("aria-label")?.split(" · ")[0] ?? null,
   );
@@ -499,9 +485,8 @@ function railLabelsWith(destinations: string[]): string[] {
   return ["Chats", ...destinations, "Tools"];
 }
 
-function openSettingsViaAccountCard() {
-  fireEvent.click(screen.getByTestId("rail-account-button"));
-  fireEvent.click(screen.getByRole("button", { name: /Settings/u }));
+function openSettings() {
+  fireEvent.click(railButton("Settings"));
 }
 
 function threadListShowing(): string | null {
@@ -524,6 +509,7 @@ beforeEach(() => {
   window.sessionStorage.clear();
   mocks.connectionProblem = null;
   mocks.machineAttentionLabel = null;
+  mocks.desktopInfo = null;
   setPluginSlotRegistrations(
     "skill-discovery",
     registrationSet({
@@ -566,6 +552,21 @@ afterEach(() => {
 });
 
 describe("AppNavRail", () => {
+  it.each([
+    ["1.0.2", "1.0.3", "Desktop 1.0.2 is ready"],
+    [null, "1.0.3", "Desktop 1.0.3 is ready"],
+    [null, null, "An update is ready"],
+  ] as const)(
+    "labels Restart with the prepared desktop version (pending %s, latest %s)",
+    (pendingVersion, latestVersion, label) => {
+      mocks.desktopInfo = { pendingVersion, latestVersion };
+      renderRail(THREAD_PATH);
+      fireEvent.click(screen.getByTestId("rail-account-button"));
+      const restart = screen.getByRole("button", { name: /Restart$/ });
+      expect(restart.textContent).toContain(label);
+    },
+  );
+
   it("keeps the Task Manager plugin card out of the desktop rail destinations", () => {
     setPluginSlotRegistrations(
       "chat-topics",
@@ -583,58 +584,6 @@ describe("AppNavRail", () => {
         name: "Task Manager",
       }),
     ).toBeNull();
-  });
-
-  it("opens Add project with a folder dropped anywhere on the rail", async () => {
-    vi.stubGlobal("omnyoDesktop", {
-      platform: "macos",
-      resolveNativeFiles: async () => [
-        { kind: "directory", path: "/Users/me/projects/dropped" },
-      ],
-    });
-    renderRail("/");
-    const rail = screen.getByTestId("app-nav-rail");
-
-    const dataTransfer = {
-      types: ["Files"],
-      files: [new File([""], "dropped")],
-      dropEffect: "none",
-    };
-
-    expect(fireEvent.dragOver(rail, { dataTransfer })).toBe(false);
-    expect(rail.hasAttribute("data-file-drop-active")).toBe(true);
-    fireEvent.drop(railButton("Chats"), { dataTransfer });
-
-    await waitFor(() =>
-      expect(mocks.openCreateDialogForLocalFolder).toHaveBeenCalledWith(
-        "/Users/me/projects/dropped",
-      ),
-    );
-    expect(mocks.openCreateDialog).not.toHaveBeenCalled();
-    expect(rail.hasAttribute("data-file-drop-active")).toBe(false);
-  });
-
-  it("asks for a folder when files are dropped on the rail", async () => {
-    vi.stubGlobal("omnyoDesktop", {
-      platform: "macos",
-      resolveNativeFiles: async () => [
-        { kind: "file", path: "/Users/me/notes.txt" },
-      ],
-    });
-    const toastError = vi.spyOn(appToast, "error");
-    renderRail("/");
-
-    fireEvent.drop(screen.getByTestId("app-nav-rail"), {
-      dataTransfer: { types: ["Files"], files: [new File(["x"], "notes.txt")] },
-    });
-
-    await waitFor(() =>
-      expect(toastError).toHaveBeenCalledWith(
-        "Drop a folder to add it as a project.",
-      ),
-    );
-    toastError.mockRestore();
-    expect(mocks.openCreateDialogForLocalFolder).not.toHaveBeenCalled();
   });
 
   it("jumps directly to projects by index and never closes one", () => {
@@ -696,7 +645,7 @@ describe("AppNavRail", () => {
   });
 
   it.each([{ isCompactViewport: true }, { isCompactViewport: false }])(
-    "keeps footer usage bar cards out of the rail destinations ($isCompactViewport)",
+    "keeps usage out of the app strip ($isCompactViewport)",
     ({ isCompactViewport }) => {
       setPluginSlotRegistrations(
         "omnyo--account-usage",
@@ -713,22 +662,14 @@ describe("AppNavRail", () => {
       );
       renderRail(THREAD_PATH, { isCompactViewport });
 
-      if (!isCompactViewport) {
-        expect(
-          within(screen.getByTestId("nav-rail-destinations")).queryByText(
-            /Usage/,
-          ),
-        ).toBeNull();
-        expect(
-          within(screen.getByTestId("rail-account-button")).queryByText(
-            "Usage in avatar",
-          ),
-        ).toBeNull();
-      } else {
-        expect(railButton("Settings")).toBeDefined();
-      }
+      expect(within(rail()).queryByText(/Usage/)).toBeNull();
 
-      expect(pathname()).toBe(THREAD_PATH);
+      if (!isCompactViewport)
+        expect(
+          within(screen.getByTestId("sidebar-footer-bar")).getByText(
+            "Usage in footer",
+          ),
+        ).toBeDefined();
     },
   );
 
@@ -772,13 +713,13 @@ describe("AppNavRail", () => {
     });
     expect(pathname()).toBe("/");
 
-    openSettingsViaAccountCard();
+    openSettings();
     act(() => {
       expect(mocks.railJump?.(0)).toBe(true);
     });
     expect(pathname()).toBe(THREAD_PATH);
 
-    openSettingsViaAccountCard();
+    openSettings();
     act(() => {
       expect(mocks.railJump?.(1)).toBe(true);
     });
@@ -875,7 +816,7 @@ describe("AppNavRail", () => {
   it("returns a scoped project to the last chat from Settings", () => {
     renderRail(THREAD_PATH);
 
-    openSettingsViaAccountCard();
+    openSettings();
     act(() => {
       expect(mocks.railJump?.(0)).toBe(true);
     });
@@ -892,7 +833,7 @@ describe("AppNavRail", () => {
     });
     expect(sidebarScopeId()).toBe("proj_one");
 
-    openSettingsViaAccountCard();
+    openSettings();
     expect(pathname()).toBe(SETTINGS_ROUTE_PATH);
 
     act(() => {
@@ -912,7 +853,7 @@ describe("AppNavRail", () => {
     renderRail(THREAD_PATH);
 
     fireEvent.click(railButton("Docs"));
-    openSettingsViaAccountCard();
+    openSettings();
     fireEvent.click(railButton("Chats"));
 
     expect(pathname()).toBe(THREAD_PATH);
@@ -949,8 +890,8 @@ describe("AppNavRail", () => {
     expect(pathname()).toBe("/");
   });
 
-  it("returns from Settings to the previous view on the second compact cog click", () => {
-    renderRail(THREAD_PATH, { isCompactViewport: true });
+  it("returns from Settings to the previous view on the second cog click", () => {
+    renderRail(THREAD_PATH);
     fireEvent.click(railButton("Settings"));
     expect(pathname()).toBe(SETTINGS_ROUTE_PATH);
     fireEvent.click(railButton("Settings"));
@@ -985,13 +926,6 @@ describe("AppNavRail", () => {
     expect(accessoryMounted).not.toHaveBeenCalled();
     expect(rail().textContent).not.toContain("492/1");
   });
-
-  it("keeps the header New chat button when stored preferences leave New chat out", () => {
-    renderRail(THREAD_PATH, { visibleKeys: ["__core__/extensions"] });
-
-    fireEvent.click(screen.getByRole("button", { name: "New chat" }));
-    expect(mocks.onNewChat).toHaveBeenCalledTimes(1);
-  });
 });
 
 function registerSpacePanels() {
@@ -1022,14 +956,14 @@ function registerSpacePanels() {
 async function openCustomize() {
   fireEvent.click(railButton("Tools"));
   fireEvent.click(
-    await screen.findByRole("button", { name: "Customize rail" }),
+    await screen.findByRole("button", { name: "Customize apps" }),
   );
 
   return screen.findByTestId("nav-rail-customize");
 }
 
-describe("Spaces rail", () => {
-  it("orders five core space tabs on the track before the 2-column tools tray and foot", () => {
+describe("App strip", () => {
+  it("puts the five apps first, then pinned tools, with Tools last", () => {
     registerSpacePanels();
     renderRail("/");
     expect(railLabels()).toEqual([
@@ -1045,10 +979,6 @@ describe("Spaces rail", () => {
     expect(screen.queryByRole("button", { name: /^All projects/u })).toBeNull();
     expect(screen.queryByTestId("nav-rail-projects")).toBeNull();
     expect(currentRailLabels()).toEqual(["Chats"]);
-    expect(railButton("Docs").className).toContain("size-8");
-    expect(railButton("Docs").className).toContain("rounded-[9px]");
-    expect(railButton("Team").className).toContain("h-[50px]");
-    expect(railButton("Team").className).toContain("w-full");
     expect(railButton("Bots").getAttribute("data-app-command")).toBe(
       "space.open.bots",
     );
@@ -1064,7 +994,7 @@ describe("Spaces rail", () => {
   });
 
   it.each([false, true])(
-    "preserves track spaces on compact=%s",
+    "names every app on phones and only the open one on desktop (compact=%s)",
     (isCompactViewport) => {
       registerSpacePanels();
       renderRail(THREAD_PATH, { isCompactViewport });
@@ -1076,8 +1006,16 @@ describe("Spaces rail", () => {
         "Canvas",
       ]);
 
-      if (isCompactViewport) expect(railButton("Settings")).toBeDefined();
-      else expect(screen.getByTestId("rail-account-button")).toBeDefined();
+      expect(
+        Array.from(
+          rail().querySelectorAll("[data-rail-space]"),
+          (app) => app.textContent?.replace(/\d+$/, "") ?? "",
+        ).filter((name) => name !== ""),
+      ).toEqual(
+        isCompactViewport
+          ? ["Chats", "Bots", "Team", "Work", "Canvas"]
+          : ["Chats"],
+      );
     },
   );
 
@@ -1135,29 +1073,23 @@ describe("Spaces rail", () => {
     expect(mocks.spaceOpen(2)).toBe(false);
   });
 
-  it("renders a vertical tablist with arrow-key focus movement and snapping/animated thumb", () => {
+  it("moves focus along the strip with the arrow keys and names the app it opens", () => {
     registerSpacePanels();
     renderRail(THREAD_PATH);
     const tablist = screen.getByRole("tablist", { name: "Apps" });
-    const thumb = screen.getByTestId("rail-track-thumb");
-    expect(thumb.getAttribute("data-thumb-animated")).toBe("false");
-    expect(thumb.style.transform).toBe("translateY(0px)");
+    expect(tablist.getAttribute("aria-orientation")).toBe("horizontal");
 
     railButton("Chats").focus();
-    fireEvent.keyDown(tablist, { key: "ArrowDown" });
+    fireEvent.keyDown(railButton("Chats"), { key: "ArrowRight" });
     expect(document.activeElement).toBe(railButton("Bots"));
-    fireEvent.keyDown(tablist, { key: "ArrowDown" });
+    fireEvent.keyDown(railButton("Bots"), { key: "ArrowRight" });
     expect(document.activeElement).toBe(railButton("Team"));
+    fireEvent.keyDown(railButton("Team"), { key: "ArrowLeft" });
+    expect(document.activeElement).toBe(railButton("Bots"));
 
     fireEvent.click(railButton("Team"));
-    expect(screen.getByTestId("rail-track-thumb").style.transform).toBe(
-      "translateY(104px)",
-    );
-    expect(
-      screen
-        .getByTestId("rail-track-thumb")
-        .getAttribute("data-thumb-animated"),
-    ).toBe("true");
+    expect(railButton("Team").textContent).toBe("Team");
+    expect(railButton("Chats").textContent).toBe("");
   });
 
   it("restricts team-only members to Team and Work without a running indicator", () => {
@@ -1168,7 +1100,7 @@ describe("Spaces rail", () => {
     expect(screen.getByTestId("rail-account-button")).toBeDefined();
   });
 
-  it("keeps a space while switching projects, opens scoped chats, and keeps the thumb on tools/Needs-you", () => {
+  it("keeps a space while switching projects, and opens scoped chats", () => {
     registerSpacePanels();
     renderRail("/plugins/tasks/tasks");
     act(() => {
@@ -1212,7 +1144,7 @@ describe("Spaces rail", () => {
     const editor = await openCustomize();
 
     const team = within(editor).getByRole("switch", {
-      name: "Show Team in rail",
+      name: "Show Team",
     });
 
     fireEvent.click(team);
@@ -1220,24 +1152,22 @@ describe("Spaces rail", () => {
     fireEvent.click(team);
     expect(railLabels()).toContain("Team");
     fireEvent.click(
-      within(editor).getByRole("switch", { name: "Show Canvas in rail" }),
+      within(editor).getByRole("switch", { name: "Show Canvas" }),
     );
     expect(railLabels()).not.toContain("Canvas");
     expect(
-      within(editor).queryByRole("switch", { name: "Show Agents in rail" }),
+      within(editor).queryByRole("switch", { name: "Show Agents" }),
     ).toBeNull();
     expect(
-      within(editor).queryByRole("switch", { name: "Show Work in rail" }),
+      within(editor).queryByRole("switch", { name: "Show Work" }),
     ).toBeNull();
   });
 
   it("customizes pins without leaving Settings and restores focus to Tools", async () => {
     renderRail(THREAD_PATH);
-    openSettingsViaAccountCard();
+    openSettings();
     const editor = await openCustomize();
-    fireEvent.click(
-      within(editor).getByRole("switch", { name: "Pin Skills to rail" }),
-    );
+    fireEvent.click(within(editor).getByRole("switch", { name: "Pin Skills" }));
     expect(railLabels()).toEqual(railLabelsWith(["Docs"]));
     expect(pathname()).toBe(SETTINGS_ROUTE_PATH);
     expect(within(editor).queryByText("New chat")).toBeNull();
@@ -1259,7 +1189,7 @@ describe("Spaces rail", () => {
       true,
     );
     railButton("Docs").focus();
-    fireEvent.keyDown(railButton("Docs"), { key: "ArrowDown", altKey: true });
+    fireEvent.keyDown(railButton("Docs"), { key: "ArrowRight", altKey: true });
     expect(railLabels()).toEqual(railLabelsWith(["Skills", "Docs"]));
     expect(document.activeElement).toBe(railButton("Docs"));
     fireEvent.click(within(editor).getByRole("button", { name: "Done" }));
@@ -1278,7 +1208,7 @@ describe("Spaces rail", () => {
     });
 
     fireEvent.click(within(list).getByRole("checkbox", { name: /Skills/u }));
-    expect(railLabels()).toEqual([...railLabelsWith([]), "Settings"]);
+    expect(railLabels()).toEqual(railLabelsWith([]));
     expect(
       within(list)
         .getByRole("checkbox", { name: /Docs/u })
@@ -1366,9 +1296,11 @@ describe("Spaces rail", () => {
     );
     renderRail(THREAD_PATH);
     expect(
-      railButton("Team").querySelector("[data-rail-badge]")?.textContent,
+      railButton("Team").querySelector("[data-slot=nav-badge]")?.textContent,
     ).toBe("4");
-    expect(railButton("Docs").querySelector("[data-rail-badge]")).toBeNull();
+    expect(
+      railButton("Docs").querySelector("[data-slot=nav-badge]"),
+    ).toBeNull();
     expect(screen.queryByRole("button", { name: /^All projects/u })).toBeNull();
   });
 });
@@ -1407,7 +1339,7 @@ describe("Spaces rail native context menu", () => {
     expect(reportError).not.toHaveBeenCalled();
   });
 
-  it("collects Unpin from rail and runs the pin callback", async () => {
+  it("collects Unpin and runs the pin callback", async () => {
     type Bridge = NonNullable<ContextType<typeof NativeMenuBridgeContext>>;
 
     const reportError = vi.fn();
@@ -1418,16 +1350,15 @@ describe("Spaces rail native context menu", () => {
       ).toEqual(
         expect.arrayContaining([
           "View details",
-          "Unpin from rail",
-          "Customize rail",
+          "Unpin",
+          "Customize apps",
           "Disable",
         ]),
       );
 
       return (
-        items.find(
-          (item) => item.type === "item" && item.label === "Unpin from rail",
-        )?.id ?? null
+        items.find((item) => item.type === "item" && item.label === "Unpin")
+          ?.id ?? null
       );
     });
 
@@ -1545,39 +1476,37 @@ describe("Rail plugin lifecycle and folding", () => {
     );
     renderRail(THREAD_PATH);
 
-    const navRail = screen.getByRole("navigation", {
-      name: "Primary navigation",
-    });
+    const strip = screen
+      .getByRole("navigation", { name: "Primary navigation" })
+      .querySelector<HTMLElement>("[data-slot=nav-strip]");
 
-    const tray = screen.getByTestId("nav-rail-destinations").parentElement!;
-    const foot = screen.getByTestId("nav-rail-foot");
-    vi.spyOn(tray, "getBoundingClientRect").mockReturnValue(
-      new DOMRect(0, 260, 76, 80),
-    );
-    vi.spyOn(foot, "getBoundingClientRect").mockReturnValue(
-      new DOMRect(0, 280, 76, 100),
-    );
-    resizeRail(navRail, {
-      clientHeight: 280,
-      scrollHeight: 360,
-      scrollTop: 0,
-    });
+    if (strip === null) throw new Error("Expected the app strip");
+
+    for (const [element, width] of [
+      [railButton("Chats"), 80],
+      [railButton("Tools"), 28],
+    ] as const)
+      Object.defineProperty(element, "offsetWidth", {
+        configurable: true,
+        value: width,
+      });
+
+    resizeStrip(strip, 120);
     expect(railLabels()).not.toContain("Docs");
     expect(railLabels()).not.toContain("Skills");
-    const toolsBadge = railButton("Tools").querySelector("[data-rail-badge]");
+
+    const toolsBadge = railButton("Tools").querySelector(
+      "[data-slot=nav-badge]",
+    );
+
     expect(toolsBadge?.classList.contains("bg-attention")).toBe(true);
     expect(toolsBadge?.textContent).toBe("");
 
-    vi.spyOn(foot, "getBoundingClientRect").mockReturnValue(
-      new DOMRect(0, 500, 76, 100),
-    );
-    resizeRail(navRail, {
-      clientHeight: 600,
-      scrollHeight: 600,
-      scrollTop: 0,
-    });
+    resizeStrip(strip, 300);
     expect(railLabels()).toEqual(railLabelsWith(["Docs", "Skills"]));
-    expect(railButton("Tools").querySelector("[data-rail-badge]")).toBeNull();
+    expect(
+      railButton("Tools").querySelector("[data-slot=nav-badge]"),
+    ).toBeNull();
   });
 });
 
@@ -1591,7 +1520,7 @@ it("names the selected project in the Tools launcher", async () => {
   expect(screen.getByText("Empty", { selector: "span" })).toBeDefined();
 });
 
-it("returns each space to its last route and preserves the thumb position on Needs you", () => {
+it("returns each space to its last route and keeps the last app named on Needs you", () => {
   registerSpacePanels();
   renderRail(THREAD_PATH);
   act(() => {
@@ -1650,30 +1579,64 @@ it("scopes the Chats badge to the selected project and turns red when failures e
   try {
     renderRail("/");
     expect(
-      railButton("Chats").querySelector("[data-rail-badge]")?.textContent,
+      railButton("Chats").querySelector("[data-slot=nav-badge]")?.textContent,
     ).toBe("1");
     expect(
       railButton("Chats")
-        .querySelector("[data-rail-badge]")
+        .querySelector("[data-slot=nav-badge]")
         ?.getAttribute("data-tone"),
     ).toBe("failed");
 
     act(() => {
       expect(mocks.railJump?.(1)).toBe(true);
     });
-    expect(railButton("Chats").querySelector("[data-rail-badge]")).toBeNull();
+    expect(
+      railButton("Chats").querySelector("[data-slot=nav-badge]"),
+    ).toBeNull();
 
     act(() => {
       expect(mocks.railJump?.(0)).toBe(true);
     });
     expect(
-      railButton("Chats").querySelector("[data-rail-badge]")?.textContent,
+      railButton("Chats").querySelector("[data-slot=nav-badge]")?.textContent,
     ).toBe("1");
     expect(
       railButton("Chats")
-        .querySelector("[data-rail-badge]")
+        .querySelector("[data-slot=nav-badge]")
         ?.getAttribute("data-tone"),
     ).toBe("failed");
+  } finally {
+    project.threads = original;
+  }
+});
+
+it("leaves the waiting count to Omnyo's own list while that list shows", () => {
+  const project = CATALOG.projects[0]!;
+  const original = project.threads;
+  project.threads = [
+    makeThreadListEntry({
+      id: "thr_waiting",
+      projectId: project.id,
+      work: makeThreadWorkSummary({
+        primary: {
+          label: "needs-you",
+          reason: { code: "question", text: "Asks a question" },
+        },
+      }),
+    }),
+  ];
+
+  const chatsBadge = () =>
+    railButton("Chats").querySelector("[data-slot=nav-badge]");
+
+  try {
+    renderRail("/", { isChatListShown: true });
+    expect(chatsBadge()).toBeNull();
+    expect(railButton("Chats").getAttribute("aria-label")).toBe("Chats");
+    cleanup();
+
+    renderRail("/", { isChatListShown: false });
+    expect(chatsBadge()?.textContent).toBe("1");
   } finally {
     project.threads = original;
   }
@@ -1730,15 +1693,10 @@ describe("Rail account card and hover outline", () => {
 
     renderRail("/");
     expect(railButton("View updates")).toBeDefined();
-    fireEvent.click(railButton("Report a bug"));
-    expect(reportBugSpy).toHaveBeenCalledTimes(1);
-    reportBugSpy.mockClear();
     const accountBtn = screen.getByTestId("rail-account-button");
-    expect(
-      screen.getByTestId("rail-account-dot").getAttribute("data-tone"),
-    ).toBe("attention");
-    expect(screen.getByTestId("nav-rail-foot").textContent).toContain(
-      "Usage slot: rail",
+    expect(screen.queryByTestId("rail-account-dot")).toBeNull();
+    expect(screen.getByTestId("sidebar-footer-bar").textContent).toContain(
+      "Usage slot: footer",
     );
 
     fireEvent.click(accountBtn);
@@ -1765,11 +1723,11 @@ describe("Rail account card and hover outline", () => {
     expect(reportBugSpy).toHaveBeenCalledTimes(1);
   });
 
-  it("puts the Machines button above the avatar and opens Settings → Machines from it", async () => {
+  it("puts the Machines button after the avatar and opens Settings → Machines from it", async () => {
     mocks.machineAttentionLabel = "Machines offline";
     renderRail("/");
 
-    const foot = screen.getByTestId("nav-rail-foot");
+    const foot = screen.getByTestId("sidebar-footer-bar");
 
     const machines = within(foot).getByRole("button", {
       name: "Machines offline",
@@ -1777,10 +1735,14 @@ describe("Rail account card and hover outline", () => {
 
     const account = within(foot).getByTestId("rail-account-button");
     expect(
-      machines.compareDocumentPosition(account) &
+      account.compareDocumentPosition(machines) &
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
-    expect(within(foot).getByTestId("rail-machines-dot")).toBeDefined();
+    expect(
+      machines
+        .querySelector("[data-slot=nav-badge]")
+        ?.getAttribute("data-tone"),
+    ).toBe("neutral");
 
     fireEvent.click(account);
     const card = await screen.findByTestId("account-card");
@@ -1789,6 +1751,14 @@ describe("Rail account card and hover outline", () => {
     fireEvent.click(machines);
     expect(mocks.acknowledgeMachines).toHaveBeenCalledTimes(1);
     expect(pathname()).toBe("/settings/machines");
+  });
+
+  it("marks the avatar for an update only where no Updates button stands beside it", () => {
+    renderRail("/", { teamRole: "member" });
+    expect(screen.queryByRole("button", { name: "View updates" })).toBeNull();
+    expect(
+      screen.getByTestId("rail-account-dot").getAttribute("data-tone"),
+    ).toBe("notice");
   });
 
   it("shows a red avatar dot and connection error when disconnected", async () => {
@@ -1831,7 +1801,7 @@ describe("Rail account card and hover outline", () => {
     const { store } = renderRail(THREAD_PATH, { splitLayout: layout });
     const teamTile = railButton("Team");
     expect(teamTile.getAttribute("aria-label")).toBe("Team · open in pane 2");
-    expect(teamTile.getAttribute("data-rail-tile-state")).toBe("open");
+    expect(teamTile.hasAttribute("data-open-elsewhere")).toBe(true);
 
     fireEvent.pointerEnter(teamTile);
     expect(store.get(hoveredRailSpaceAtom)).toBe("team");
@@ -2000,7 +1970,7 @@ describe("space Open beside", () => {
 
     expect(toolsMenu.textContent).toContain("Open tools");
     expect(toolsMenu.textContent).toContain("Plugins…");
-    expect(toolsMenu.textContent).toContain("Customize rail");
+    expect(toolsMenu.textContent).toContain("Customize apps");
 
     fireEvent.keyDown(toolsMenu, { key: "Escape" });
     await waitFor(() =>
@@ -2016,11 +1986,11 @@ describe("space Open beside", () => {
     fireEvent.contextMenu(railNav, { button: 2 });
 
     const railMenu = await screen.findByRole("menu", {
-      name: "Navigation rail options",
+      name: "App strip options",
     });
 
     expect(railMenu.textContent).toContain("New chat");
-    expect(railMenu.textContent).toContain("Customize rail");
+    expect(railMenu.textContent).toContain("Customize apps");
     expect(railMenu.textContent).toContain("Plugins");
   });
 

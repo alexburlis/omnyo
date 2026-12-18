@@ -17,5 +17,5 @@
     // $HOME breaks `typeof fetch` assignability program-wide).
     "types": ["node", "react", "react-dom"]
   },
-  "include": ["src", "test", "tests", "fixtures", "stories"]
+  "include": ["src", "test", "tests", "fixtures", "stories", ".ladle/catalog"]
 }

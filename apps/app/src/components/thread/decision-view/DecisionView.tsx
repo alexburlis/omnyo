@@ -6,6 +6,7 @@ import type {
 import { describePendingInteractionToolUse } from "@omnyo/domain/core-ui";
 import { Button } from "@omnyo/shared-ui/button";
 import { Icon } from "@omnyo/shared-ui/icon";
+import { StatusDot } from "@omnyo/shared-ui/status-dot";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import { CONTROL_HOVER_TRANSITION } from "@omnyo/shared-ui/motion";
 import {
@@ -28,10 +29,7 @@ import {
   useAppQuestionFormController,
 } from "@/components/ui/question-form";
 import { WindowTopRowControls } from "@/components/layout/WindowTopRowControls";
-import {
-  useOptionalIsSidebarShowing,
-  useSidebarKeepsCollapsedRail,
-} from "@/components/ui/sidebar.js";
+import { useOptionalIsSidebarShowing } from "@/components/ui/sidebar.js";
 import { useDesktopIsFullScreen } from "@/hooks/useDesktopIsFullScreen";
 import { useElementWidth } from "@/hooks/useElementWidth";
 import {
@@ -54,7 +52,6 @@ import {
   type DecisionContextSource,
 } from "./DecisionContextPane";
 import { DecisionPanes } from "./DecisionPanes";
-import { DecisionAttentionDot } from "./DecisionMinimizedBar";
 import {
   clearDecisionDraft,
   readApprovalDecisionDraft,
@@ -314,7 +311,6 @@ function DecisionHeader({
   onMinimize: () => void;
 }) {
   const isSidebarShowing = useOptionalIsSidebarShowing() ?? true;
-  const sidebarKeepsCollapsedRail = useSidebarKeepsCollapsedRail();
   const isCompactViewport = useIsCompactViewport();
   const pane = useOptionalPaneContext();
   const ownsWindowTopLeft = pane?.ownsWindowTopLeft ?? true;
@@ -333,10 +329,9 @@ function DecisionHeader({
 
   const windowTopLeftReserveClassName =
     ownsWindowTopLeft && (isCompactViewport || !isSidebarShowing)
-      ? !sidebarKeepsCollapsedRail &&
-        (reserveMacosTrafficLights
-          ? MACOS_COLLAPSED_TOP_LEFT_RESERVE_CLASS
-          : isCompactViewport && BROWSER_COLLAPSED_HEADER_RESERVE_CLASS)
+      ? reserveMacosTrafficLights
+        ? MACOS_COLLAPSED_TOP_LEFT_RESERVE_CLASS
+        : isCompactViewport && BROWSER_COLLAPSED_HEADER_RESERVE_CLASS
       : false;
 
   return (
@@ -362,7 +357,7 @@ function DecisionHeader({
           <WindowTopRowControls placement="pane-header" />
         ) : null}
         <span className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap text-xs font-semibold text-foreground">
-          <DecisionAttentionDot hasError={hasError} />
+          <StatusDot tone={hasError ? "error" : "warning"} />
           {label}
         </span>
         {triage ? (

@@ -20,6 +20,7 @@ import { MarketplacesSettingsSection } from "@/components/settings/MarketplacesS
 import { MachineEnvironmentSettings } from "@/components/settings/MachineEnvironmentSettings";
 import { MachinesSettingsSection } from "@/components/settings/MachinesSettingsSection";
 import { ProjectsSettingsSection } from "@/components/settings/ProjectsSettingsSection";
+import { SettingsRootList } from "@/components/settings/SettingsRootList";
 import {
   SettingsStoryChrome,
   type SettingsStoryRoute,
@@ -384,6 +385,17 @@ export function FullPage() {
       <SettingsStoryChrome contentOwnsPageShell={route.kind !== "section"}>
         <SettingsStoryContent route={route} />
       </SettingsStoryChrome>
+    </SettingsStoryFixtures>
+  );
+}
+
+/** The list a phone shows at `/settings`, before a section is open. */
+export function PhoneRoot() {
+  return (
+    <SettingsStoryFixtures>
+      <div className="mx-auto max-w-md bg-background p-4">
+        <SettingsRootList />
+      </div>
     </SettingsStoryFixtures>
   );
 }

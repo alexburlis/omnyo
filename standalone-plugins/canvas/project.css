@@ -23,12 +23,6 @@
 .cnv-project [data-accent="amber"] {
   --cnv-accent: var(--cnv-accent-amber);
 }
-.cnv-project[data-fullscreen="true"] {
-  position: fixed;
-  inset: 0;
-  z-index: 100;
-  background: var(--background);
-}
 .cnv-project-icon {
   width: 16px;
   height: 16px;

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import type { Task } from "../../shared/contract.js";
 import { errorMessage } from "../../shared/errors.js";
@@ -332,10 +332,24 @@ function TaskDetail({
     }
   };
 
+  const [movingTo, setMovingTo] = useState<string | null>(null);
+  const moving = useRef<symbol | null>(null);
+  useLayoutEffect(() => {
+    return () => {
+      moving.current = null;
+    };
+  }, [task.id]);
+
   const moveToProject = async (projectId: string) => {
-    saverRef.current?.flush(task.id);
+    if (moving.current || projectId === task.projectId) return;
+    const request = Symbol();
+    moving.current = request;
+    setMovingTo(projectId);
+    beginTaskMutation();
 
     try {
+      saverRef.current?.flush(task.id);
+
       const result = await rpc.call("moveTaskToProject", {
         taskId: task.id,
         projectId,
@@ -347,12 +361,20 @@ function TaskDetail({
         return;
       }
 
+      if (moving.current !== request) return;
       navigation.go(
         { kind: "task", taskKey: result.task.key },
         { replace: true },
       );
     } catch (error) {
       toast.error(errorMessage(error));
+    } finally {
+      endTaskMutation();
+
+      if (moving.current === request) {
+        moving.current = null;
+        setMovingTo(null);
+      }
     }
   };
 
@@ -618,7 +640,8 @@ function TaskDetail({
             labels={labels.data}
             presets={presets.data}
             onUpdate={(update) => void updateTask(update)}
-            onMoveToProject={(projectId) => void moveToProject(projectId)}
+            movingTo={movingTo}
+            onMoveToProject={moveToProject}
             onCreateLabel={createLabelOptimistic}
             onError={(message) => toast.error(message)}
             className="mb-4 @[45rem]:hidden"
@@ -802,7 +825,8 @@ function TaskDetail({
           threads={threads.data ?? []}
           presets={presets.data}
           onUpdate={(update) => void updateTask(update)}
-          onMoveToProject={(projectId) => void moveToProject(projectId)}
+          movingTo={movingTo}
+          onMoveToProject={moveToProject}
           onCreateLabel={createLabelOptimistic}
           onUpdateProjectLink={updateProjectLinkOptimistic}
           onError={(message) => toast.error(message)}

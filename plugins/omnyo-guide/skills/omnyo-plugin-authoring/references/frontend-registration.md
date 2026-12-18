@@ -171,13 +171,12 @@ interface ExperimentalSidebarFooterCardProps {
 }
 ```
 
-`experimental_placement` names where Omnyo mounted the card. On desktop Omnyo
-mounts cards with `footer` in the one-line app footer that spans the window,
-about 30px tall, so render a single compact row there. On phone-width
-viewports Omnyo mounts cards in the navigation rail (`rail`, a narrow column) or
-the drawer's sidebar footer (`sidebar`). Older hosts omit the prop and mount cards only in
-the rail, so treat a missing value as `rail`. Tooltips in the footer should
-open upward.
+`experimental_placement` names where Omnyo mounted the card. Cards mount at the
+foot of the sidebar with `sidebar`, on desktop and in the phone drawer. The
+bundled usage and resource cards mount with `footer` in a single 30px row, so
+render one compact line there. `rail` is a narrow icon-sized slot. Older hosts
+omit the prop and mount cards only in that slot, so treat a missing value as
+`rail`. Tooltips at the foot of the sidebar should open upward.
 
 ### A row under New chat
 

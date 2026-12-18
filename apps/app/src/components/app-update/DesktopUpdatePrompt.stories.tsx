@@ -19,8 +19,8 @@ export function States() {
   return (
     <StoryCard labelWidth="190px" className="max-w-3xl">
       <StoryRow
-        label="update downloaded"
-        hint="Later keeps the update in the sidebar"
+        label="update ready"
+        hint="After Later, use View updates to install"
       >
         <AppToastContent
           action={ready.action}

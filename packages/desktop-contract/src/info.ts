@@ -3,7 +3,10 @@ import type { WorkflowImportReference } from "./workflow-import.js";
 import type { OmnyoDesktopServerChoice } from "./servers.js";
 import type { StatusResponse } from "@omnyo/host-daemon-contract";
 import { z } from "zod";
-import type { OmnyoDesktopBrowserApi } from "./browser.js";
+import type {
+  OmnyoDesktopBrowserApi,
+  OmnyoDesktopBrowserViewBounds,
+} from "./browser.js";
 import type { OmnyoDesktopWindowFindRequest } from "./find.js";
 import type { AppCommandId } from "@omnyo/domain";
 
@@ -245,6 +248,10 @@ export interface OmnyoDesktopApi extends OmnyoDesktopInfo {
     listener: OmnyoDesktopOpenSkillPackImportHandler,
   ): OmnyoDesktopInfoUnsubscribe;
   openWindowFind?(request: OmnyoDesktopWindowFindRequest): void;
+  onWindowFindBoundsChange?(
+    listener: (bounds: OmnyoDesktopBrowserViewBounds | null) => void,
+  ): OmnyoDesktopInfoUnsubscribe;
+  setWindowFindOccluded?(occluded: boolean): void;
   openDataDirectory?(): Promise<void>;
   openExternalUrl(url: string): void;
   openServerDaemonLogs?(): Promise<void>;

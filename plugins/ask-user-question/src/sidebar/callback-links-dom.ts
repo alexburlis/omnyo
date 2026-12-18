@@ -36,6 +36,11 @@ const ANCHOR = "a[data-sidebar-thread-id]";
 
 const SCROLL_ROOT = '[data-sidebar="content"]';
 
+const SIDEBAR_PANEL = '[data-sidebar="panel"]';
+
+const HIDDEN_SIDEBAR =
+  '[inert], [hidden], [data-collapsible="offcanvas"], [data-omnyo-retention-hidden]';
+
 const PLACEHOLDER = "[data-sidebar-windowed-nav]";
 
 const STICKY =
@@ -168,8 +173,9 @@ html[${ATTR_FOCUS}="hover"] ${ROW}:not(:has(${ANCHOR}[${ATTR_RELATED}])) {
   pointer-events: none;
   z-index: 41;
 }
+.needs-you-link-edges[data-sidebar-owned] { position: absolute; }
 .needs-you-link-edge {
-  position: fixed;
+  position: absolute;
   pointer-events: auto;
   display: inline-flex;
   align-items: center;
@@ -221,6 +227,9 @@ html[${ATTR_FOCUS}="hover"] ${ROW}:not(:has(${ANCHOR}[${ATTR_RELATED}])) {
   font-size: 12px;
   line-height: 16px;
   animation: needs-you-link-in 140ms ease-out;
+}
+body:has([data-omnyo-portaled-overlay]:is([role="dialog"], [role="menu"], [role="listbox"]):not([data-state="closed"]):not([data-omnyo-retention-hidden])) .needs-you-link-card {
+  visibility: hidden;
 }
 .needs-you-link-card .nyl-node {
   display: grid;
@@ -499,6 +508,16 @@ export class CallbackLinksDecorator {
   private stopped = false;
   private failed = false;
   private readonly onLayout = () => this.schedule();
+  private readonly onSidebarTransition = (event: Event) => {
+    const target = event.target;
+
+    if (
+      target instanceof Element &&
+      this.roots.some((root) => target.contains(root))
+    ) {
+      this.schedule();
+    }
+  };
   private readonly onPointerBoundary = (event: PointerEvent) => {
     const target =
       event.type === "pointerout" ? event.relatedTarget : event.target;
@@ -541,21 +560,42 @@ export class CallbackLinksDecorator {
       this.rowObserver = new MutationObserver((records) => {
         if (records.some((record) => !isOwnMutation(record))) this.schedule();
       });
-      this.shellObserver = new MutationObserver(() => {
+      this.shellObserver = new MutationObserver((records) => {
         if (
           this.roots.length > 0 &&
-          this.roots.every((root) => root.isConnected)
+          this.roots.every((root) => root.isConnected) &&
+          !records.some(
+            (record) =>
+              record.type === "attributes" &&
+              this.roots.some((root) => record.target.contains(root)),
+          )
         )
           return;
         this.schedule();
       });
-      this.shellObserver.observe(document.body, OBSERVER_INIT);
+      this.shellObserver.observe(document.body, {
+        ...OBSERVER_INIT,
+        attributes: true,
+        attributeFilter: [
+          "inert",
+          "hidden",
+          "data-collapsible",
+          "data-omnyo-retention-hidden",
+        ],
+      });
       this.resizeObserver = new ResizeObserver(() => this.schedule());
       document.addEventListener("pointerover", this.onPointerBoundary, true);
       document.addEventListener("pointerout", this.onPointerBoundary, true);
       document.addEventListener("pointermove", this.onPointerMove, true);
       window.addEventListener("blur", this.onPointerExit);
       window.addEventListener("resize", this.onLayout);
+      window.visualViewport?.addEventListener("resize", this.onLayout);
+      window.visualViewport?.addEventListener("scroll", this.onLayout);
+      document.addEventListener(
+        "transitionend",
+        this.onSidebarTransition,
+        true,
+      );
       this.schedule();
     } catch (cause) {
       this.fail(cause);
@@ -601,6 +641,13 @@ export class CallbackLinksDecorator {
     document.removeEventListener("pointermove", this.onPointerMove, true);
     window.removeEventListener("blur", this.onPointerExit);
     window.removeEventListener("resize", this.onLayout);
+    window.visualViewport?.removeEventListener("resize", this.onLayout);
+    window.visualViewport?.removeEventListener("scroll", this.onLayout);
+    document.removeEventListener(
+      "transitionend",
+      this.onSidebarTransition,
+      true,
+    );
     this.hide();
     document.getElementById(STYLE_ID)?.remove();
   }
@@ -798,6 +845,7 @@ export class CallbackLinksDecorator {
     const roots = hoveredRoot === null ? this.roots : [hoveredRoot];
 
     for (const root of roots) {
+      if (root.closest(HIDDEN_SIDEBAR)) continue;
       const index = this.index(root);
 
       if (
@@ -817,10 +865,13 @@ export class CallbackLinksDecorator {
   }
   private viewport(root: Element): Viewport {
     const bounds = root.getBoundingClientRect();
-    let top = Math.max(0, bounds.top + root.clientTop);
+    const viewport = window.visualViewport;
+    const viewportTop = viewport?.offsetTop ?? 0;
+    const viewportLeft = viewport?.offsetLeft ?? 0;
+    let top = Math.max(viewportTop, bounds.top + root.clientTop);
 
     const bottom = Math.min(
-      window.innerHeight,
+      viewportTop + (viewport?.height ?? window.innerHeight),
       bounds.top + root.clientTop + root.clientHeight,
     );
 
@@ -834,7 +885,16 @@ export class CallbackLinksDecorator {
         top = Math.max(top, rect.bottom);
     }
 
-    return { root, left: bounds.left, right: bounds.right, top, bottom };
+    return {
+      root,
+      left: Math.max(viewportLeft, bounds.left),
+      right: Math.min(
+        viewportLeft + (viewport?.width ?? window.innerWidth),
+        bounds.right,
+      ),
+      top,
+      bottom,
+    };
   }
   private locate(
     trace: LinkTrace,
@@ -1061,7 +1121,12 @@ export class CallbackLinksDecorator {
     groups.below.sort((a, b) => y(a) - y(b));
 
     const left = Math.max(view.left + 2, spineX - 7);
-    const maxWidth = Math.max(80, view.right - left - 8);
+    const maxWidth = Math.max(0, view.right - left - 8);
+    const panel = view.root.closest(SIDEBAR_PANEL);
+    const panelBounds = panel?.getBoundingClientRect();
+    const originLeft = (panelBounds?.left ?? 0) + (panel?.clientLeft ?? 0);
+    const originTop = (panelBounds?.top ?? 0) + (panel?.clientTop ?? 0);
+    let topOffset = CHIP_GAP;
     let bottomOffset = CHIP_GAP;
     const used = new Set<Edge>();
 
@@ -1070,15 +1135,22 @@ export class CallbackLinksDecorator {
       const first = ids[0];
 
       if (first === undefined) continue;
-      const chip = this.ensureChip(edge);
+
+      if (
+        maxWidth < 32 ||
+        topOffset + bottomOffset + CHIP_HEIGHT > view.bottom - view.top
+      )
+        continue;
+      const chip = this.ensureChip(edge, panel);
       used.add(edge);
 
       const top =
         edge === "above"
-          ? view.top + CHIP_GAP
+          ? view.top + topOffset
           : view.bottom - bottomOffset - CHIP_HEIGHT;
 
-      if (edge !== "above") bottomOffset += CHIP_HEIGHT + 4;
+      if (edge === "above") topOffset += CHIP_HEIGHT + 4;
+      else bottomOffset += CHIP_HEIGHT + 4;
       const info = data.info.get(first);
       const title = info?.title ?? first;
       const label = chip.querySelector(".nyl-label");
@@ -1098,8 +1170,8 @@ export class CallbackLinksDecorator {
         `Open ${title}, linked by a callback${ids.length > 1 ? `, and ${ids.length - 1} more` : ""}`,
       );
       chip.title = info?.projectName ? `${title} · ${info.projectName}` : title;
-      chip.style.left = `${left}px`;
-      chip.style.top = `${top}px`;
+      chip.style.left = `${left - originLeft}px`;
+      chip.style.top = `${top - originTop}px`;
       chip.style.maxWidth = `${maxWidth}px`;
     }
 
@@ -1111,20 +1183,24 @@ export class CallbackLinksDecorator {
 
     if (this.chips.size === 0) this.hideEdges();
   }
-  private ensureChip(edge: Edge): HTMLButtonElement {
-    const existing = this.chips.get(edge);
-
-    if (existing?.isConnected) return existing;
+  private ensureChip(edge: Edge, panel: Element | null): HTMLButtonElement {
+    const owner = panel ?? document.body;
 
     if (!this.edges?.isConnected) {
       this.edges = document.createElement("div");
       this.edges.className = "needs-you-link-edges";
-      document.body.appendChild(this.edges);
     }
+
+    if (this.edges.parentElement !== owner) owner.append(this.edges);
+    this.edges.toggleAttribute("data-sidebar-owned", panel !== null);
+    const existing = this.chips.get(edge);
+
+    if (existing?.isConnected) return existing;
 
     const chip = document.createElement("button");
     chip.type = "button";
     chip.className = "needs-you-link-edge";
+    chip.setAttribute("data-omnyo-portaled-overlay", "");
     chip.dataset.edge = edge;
     chip.append(
       html("span", "nyl-glyph"),
@@ -1163,7 +1239,14 @@ export class CallbackLinksDecorator {
   ): void {
     const card = this.ensureCard();
 
-    if (view.right + 8 + CARD_WIDTH > window.innerWidth) {
+    const viewport = window.visualViewport;
+    const viewportTop = viewport?.offsetTop ?? 0;
+    const viewportHeight = viewport?.height ?? window.innerHeight;
+
+    const viewportRight =
+      (viewport?.offsetLeft ?? 0) + (viewport?.width ?? window.innerWidth);
+
+    if (view.right + 8 + CARD_WIDTH > viewportRight) {
       card.hidden = true;
 
       return;
@@ -1251,8 +1334,8 @@ export class CallbackLinksDecorator {
     const height = card.offsetHeight;
 
     const top = Math.min(
-      Math.max(8, rect.top - 6),
-      Math.max(8, window.innerHeight - height - 8),
+      Math.max(viewportTop + 8, rect.top - 6),
+      viewportTop + Math.max(8, viewportHeight - height - 8),
     );
 
     card.style.left = `${view.right + 8}px`;

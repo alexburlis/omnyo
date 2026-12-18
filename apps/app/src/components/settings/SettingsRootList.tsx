@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { Icon, type IconName } from "@omnyo/shared-ui/icon";
-import { Input } from "@omnyo/shared-ui/input";
+import { SearchField } from "@omnyo/shared-ui/search-field";
 import { useThemePreference } from "@/hooks/useTheme";
 import {
   isNativeIosShell,
@@ -87,20 +87,14 @@ export function SettingsRootList() {
   return (
     <div data-settings-root-list="" className="space-y-5 pb-4">
       <VersionOverview className="bg-card px-4 py-3" />
-      <div className="relative">
-        <Icon
-          name="Search"
-          aria-hidden="true"
-          className="pointer-events-none absolute left-3 top-1/2 size-3.5 -translate-y-1/2 text-subtle-foreground"
-        />
-        <Input
-          aria-label="Filter settings"
-          value={filter}
-          onChange={(event) => setFilter(event.target.value)}
-          placeholder="Filter settings…"
-          className="h-9 bg-card pl-8 text-sm"
-        />
-      </div>
+      <SearchField
+        aria-label="Filter settings"
+        clearOnEscape
+        surface="raised"
+        value={filter}
+        onValueChange={setFilter}
+        placeholder="Filter settings…"
+      />
       {isNativeIosShell() &&
       canOpenNativeScreen() &&
       normalizedFilter === "" ? (

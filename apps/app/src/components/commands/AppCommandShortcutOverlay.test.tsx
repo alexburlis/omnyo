@@ -175,6 +175,7 @@ describe("AppCommandShortcutOverlay", () => {
     advanceTime(1);
 
     const sheet = screen.getByTestId("app-shortcut-sheet");
+    expect(sheet.hasAttribute("data-omnyo-portaled-overlay")).toBe(true);
     expect(sheet.textContent).toContain("New chat");
     expect(sheet.textContent).toContain("Search threads");
     expect(sheet.textContent).toContain("Toggle sidebar");
@@ -185,6 +186,23 @@ describe("AppCommandShortcutOverlay", () => {
 
     releaseCommand();
     expect(screen.queryByTestId("app-shortcut-sheet")).toBeNull();
+  });
+
+  it("marks the collapsed shortcut control without occluding its full-width wrapper", () => {
+    render(<Harness />);
+    holdCommand();
+    fireEvent.click(screen.getByRole("button", { name: "Hide shortcut list" }));
+
+    const button = screen.getByRole("button", {
+      name: /Show all .* shortcuts/,
+    });
+
+    expect(button.hasAttribute("data-omnyo-portaled-overlay")).toBe(true);
+    expect(
+      button.parentElement?.closest("[data-omnyo-portaled-overlay]"),
+    ).toBeNull();
+    fireEvent.click(button);
+    releaseCommand();
   });
 
   it("does not show hints after a Cmd tap or Cmd+R", () => {
@@ -270,9 +288,11 @@ describe("AppCommandShortcutOverlay", () => {
     fireEvent.click(button, { button: 0, metaKey: true });
 
     expect(onNewThread).not.toHaveBeenCalled();
-    expect(screen.getByTestId("app-shortcut-editor").textContent).toContain(
-      "New chat",
-    );
+    const panel = screen.getByTestId("app-shortcut-editor");
+    expect(panel.textContent).toContain("New chat");
+    expect(panel.hasAttribute("data-omnyo-portaled-overlay")).toBe(true);
+    expect(panel.getAttribute("data-omnyo-native-occlusion")).toBe("window");
+    expect(document.activeElement).toBe(panel);
 
     releaseCommand();
     fireEvent.keyDown(window, { key: "j", metaKey: true, shiftKey: true });

@@ -14,6 +14,7 @@ import type {
 } from "@omnyo/server-contract";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { focusManager } from "@tanstack/react-query";
+import { createDeferredPromise } from "@omnyo/test-helpers";
 import { appToast } from "@/components/ui/app-toast";
 import { systemAppUpdateQueryKey } from "@/hooks/queries/query-keys";
 import { sdk } from "@/lib/sdk";
@@ -21,6 +22,7 @@ import { createQueryClientTestHarness } from "@/test/queryClientTestHarness";
 import { AppUpdateHost } from "./AppUpdateHost";
 import {
   closeAppUpdateResultDetails,
+  getAppUpdateResultDetailsSnapshot,
   openAppUpdateResultDetails,
 } from "./app-update-details-store";
 
@@ -163,7 +165,6 @@ describe("AppUpdateHost", () => {
           outcome === "updated"
             ? "Updated Omnyo Server to 1.1.0"
             : "Update cancelled",
-          { badge: true },
         );
       });
       await waitFor(() => {
@@ -313,7 +314,55 @@ describe("AppUpdateHost", () => {
     expect(document.querySelector("[data-app-update-overlay]")).toBeNull();
   });
 
-  it("keeps the details open when dismissing the result fails", async () => {
+  it.each(["success", "failure", "failure with only a newer notification"])(
+    "never replaces a newer result when an older dismissal ends in %s",
+    async (outcome) => {
+      const failed = result({ outcome: "failed" });
+      const newer = result({ id: "update-2", outcome: "failed" });
+      const request = createDeferredPromise<SystemAppUpdateStatus>();
+      vi.mocked(sdk.system.appUpdate).mockResolvedValue(
+        status({ lastResult: failed }),
+      );
+      vi.mocked(sdk.system.acknowledgeAppUpdate).mockReturnValue(
+        request.promise,
+      );
+      const { queryClient } = renderHost();
+      await waitFor(() => expect(appToast.error).toHaveBeenCalled());
+      act(() => openAppUpdateResultDetails(failed));
+      fireEvent.click(await screen.findByRole("button", { name: "Dismiss" }));
+      expect(getAppUpdateResultDetailsSnapshot()).toBeNull();
+      const key = systemAppUpdateQueryKey();
+      await waitFor(() =>
+        expect(
+          queryClient.getQueryData<SystemAppUpdateStatus>(key)?.lastResult
+            ?.acknowledged,
+        ).toBe(true),
+      );
+      act(() => {
+        queryClient.setQueryData(key, status({ lastResult: newer }));
+
+        if (outcome !== "failure with only a newer notification")
+          openAppUpdateResultDetails(newer);
+      });
+      await act(async () => {
+        if (outcome === "success")
+          request.resolve(
+            status({ lastResult: { ...failed, acknowledged: true } }),
+          );
+        else request.reject(new Error("Offline"));
+      });
+      expect(getAppUpdateResultDetailsSnapshot()?.id).toBe(
+        outcome === "failure with only a newer notification"
+          ? undefined
+          : newer.id,
+      );
+      expect(
+        queryClient.getQueryData<SystemAppUpdateStatus>(key)?.lastResult,
+      ).toEqual(newer);
+    },
+  );
+
+  it("restores the details and acknowledgement when dismissing the result fails", async () => {
     const failed = result({
       message: "Server failed to start",
       outcome: "failed",
@@ -325,11 +374,12 @@ describe("AppUpdateHost", () => {
     vi.mocked(sdk.system.acknowledgeAppUpdate).mockRejectedValue(
       new Error("The omnyo-app launcher did not respond."),
     );
-    renderHost();
+    const { queryClient } = renderHost();
     await waitFor(() => expect(appToast.error).toHaveBeenCalled());
 
     act(() => openAppUpdateResultDetails(failed));
     fireEvent.click(await screen.findByRole("button", { name: "Dismiss" }));
+    expect(getAppUpdateResultDetailsSnapshot()).toBeNull();
 
     await waitFor(() => {
       expect(appToast.error).toHaveBeenCalledWith(
@@ -340,6 +390,10 @@ describe("AppUpdateHost", () => {
       );
     });
     expect(screen.getByRole("dialog")).toBeDefined();
+    expect(
+      queryClient.getQueryData<SystemAppUpdateStatus>(systemAppUpdateQueryKey())
+        ?.lastResult,
+    ).toEqual(failed);
   });
 
   it("suppresses a stale failure when a newer server update supersedes it", async () => {

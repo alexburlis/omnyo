@@ -1,5 +1,4 @@
 import { pendingSideChatTab, usePendingSideChat } from "./usePendingSideChat";
-import { TerminalHandoff } from "@/components/thread/terminal/TerminalHandoff";
 import { MobileNeedsYouProvider } from "@/components/thread/mobile-needs-you";
 import { useDesktopMenuTitle } from "@/components/commands/AppCommandProvider";
 import { usePublishVisiblePanel } from "@/lib/visible-app-context";
@@ -1357,6 +1356,7 @@ function ThreadDetailViewContent(
   );
 
   const forkThreadFromMessage = useForkThreadFromMessage({
+    isFocused,
     navigateInPane,
     sourceThread: thread ?? null,
   });
@@ -3383,21 +3383,6 @@ function ThreadDetailViewContent(
       fallback={loadingComposer}
       preload={ThreadDetailPromptArea.preload}
     >
-      {(thread.providerId === "codex" || thread.providerId === "claude-code") &&
-      thread.archivedAt === null &&
-      thread.environmentId ? (
-        <TerminalHandoff
-          key={thread.id}
-          threadId={thread.id}
-          online={canCreateTerminal}
-          active={terminalSessions.some(
-            (s) =>
-              s.threadId === thread.id &&
-              s.title.startsWith("Native session · "),
-          )}
-          onOpen={terminals.open}
-        />
-      ) : null}
       <ComposerThreadDetailsContext.Provider
         value={hasComposer ? chatDetails : null}
       >
@@ -3801,6 +3786,8 @@ function ThreadDetailViewContent(
       <ThreadCopyLinkCommandHandler thread={threadActionTarget} />
       <ThreadProviderContext.Provider value={threadProviderContextValue}>
         <PluginThreadPanelNavigationProvider
+          projectId={projectId}
+          threadId={threadId}
           openThreadPanel={handleOpenTimelinePluginPanel}
         >
           <PluginDetailPanelContext.Provider value={pluginDetails}>

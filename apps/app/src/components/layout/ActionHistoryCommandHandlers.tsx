@@ -40,27 +40,28 @@ export function ActionHistoryCommandHandlers() {
       });
     };
 
+    const handleInput = (event: Event) => {
+      if (isEditableKeyboardTarget(event.target)) history.yieldToTextEditing();
+      publish();
+    };
+
     const unsubscribe = history.subscribe(publish);
     window.addEventListener("focusin", publish);
     window.addEventListener("focusout", publish);
-    window.addEventListener("input", publish);
+    window.addEventListener("input", handleInput, true);
     publish();
 
     return () => {
       unsubscribe();
       window.removeEventListener("focusin", publish);
       window.removeEventListener("focusout", publish);
-      window.removeEventListener("input", publish);
+      window.removeEventListener("input", handleInput, true);
     };
   }, [history, publishEditMenu]);
   const { getShortcutCommand } = useAppCommandRunner();
   const handleKeyboardEvent = useAppCommandKeyDispatch();
 
   useEffect(() => {
-    const handleInput = (event: Event) => {
-      if (isEditableKeyboardTarget(event.target)) history.yieldToTextEditing();
-    };
-
     const handleKeyDown = (event: KeyboardEvent) => {
       if (!history.hasKeyboardPriority) return;
 
@@ -72,11 +73,9 @@ export function ActionHistoryCommandHandlers() {
       }
     };
 
-    window.addEventListener("input", handleInput, true);
     window.addEventListener("keydown", handleKeyDown, true);
 
     return () => {
-      window.removeEventListener("input", handleInput, true);
       window.removeEventListener("keydown", handleKeyDown, true);
     };
   }, [getShortcutCommand, handleKeyboardEvent, history]);

@@ -36,6 +36,7 @@ const electronMock = vi.hoisted(() => {
           this.focusCount += 1;
         },
         isDestroyed: () => this.destroyed,
+        isFocused: () => false,
         send: (channel: string, payload?: unknown) => {
           this.sendCalls.push({ channel, payload });
         },
@@ -85,6 +86,7 @@ class FakeContentView implements FindViewHostContentView {
   public readonly views: object[] = [];
 
   addChildView(view: WebContentsView): void {
+    this.removeChildView(view);
     this.views.push(view);
   }
 
@@ -168,6 +170,33 @@ describe("createDesktopFindViewManager", () => {
     expect(view?.sendCalls).toEqual([
       { channel: OMNYO_DESKTOP_FIND_BAR_ACTIVATE_CHANNEL, payload: undefined },
     ]);
+  });
+
+  it("keeps Find above later browser views and yields to covering renderer panels", () => {
+    const host = new FakeHostWindow();
+    const onBounds = vi.fn();
+
+    const manager = createDesktopFindViewManager({
+      preloadPath: "/tmp/find.cjs",
+      onBounds,
+    });
+
+    manager.open(host, { topOffset: 48 });
+    const view = electronMock.createdViews.at(-1);
+    expect(onBounds).toHaveBeenLastCalledWith(7, view?.bounds);
+    const browser = {};
+    host.contentView.views.push(browser);
+    manager.raise(7);
+    expect(host.contentView.views).toEqual([browser, view]);
+    manager.setOccluded(7, true);
+    expect(view?.visible).toBe(false);
+    manager.setOccluded(7, false);
+    expect(view?.visible).toBe(true);
+    expect(view?.focusCount).toBe(1);
+    manager.close(host);
+    expect(onBounds).toHaveBeenLastCalledWith(7, null);
+    manager.setOccluded(7, false);
+    expect(view?.visible).toBe(false);
   });
 
   it("releases a window after Electron has destroyed it", () => {

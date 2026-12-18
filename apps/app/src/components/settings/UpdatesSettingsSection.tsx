@@ -63,7 +63,7 @@ import {
 } from "@/components/settings/app-update-check-store";
 import { UpstreamCredit } from "@/components/settings/UpstreamCredit";
 import { openAppUpdateResultDetails } from "@/components/app-update/app-update-details-store";
-import { parseDesktopUpdateBusyError } from "@/components/app-update/DesktopUpdatePromptHost";
+import { relaunchIntoDesktopUpdate } from "@/components/app-update/DesktopUpdatePromptHost";
 import {
   formatAppUpdateRevision,
   formatAppUpdateTarget,
@@ -2054,8 +2054,6 @@ export function UpdatesSettingsSection() {
     queuedJobKeys,
     runningJobKey,
     runningPhase,
-    pendingForceConfirmation,
-    dismissForceConfirmation,
     startInstall,
   } = useProviderCliInstallRunner();
 
@@ -2194,40 +2192,18 @@ export function UpdatesSettingsSection() {
   const relaunchDesktop =
     desktopApi === null || showFallbackOmnyoStatus
       ? null
-      : () => {
+      : (force = false) => {
           setDesktopRelaunchError(null);
-          void desktopApi.installUpdate().catch((error) => {
-            const busy = parseDesktopUpdateBusyError(error);
-
-            if (busy !== null) {
-              setConfirmingForceDesktopRelaunch({
-                runningThreads: busy.runningThreads,
-              });
-
-              return;
-            }
-
-            const message = checkErrorDescription(error);
-            setDesktopRelaunchError(message);
-            appToast.error("Desktop relaunch failed", {
-              description: message,
-            });
+          relaunchIntoDesktopUpdate(desktopApi, {
+            force,
+            onBusy: ({ runningThreads }) =>
+              setConfirmingForceDesktopRelaunch({ runningThreads }),
+            onError: setDesktopRelaunchError,
           });
         };
 
   const forceRelaunchDesktop =
-    desktopApi === null || showFallbackOmnyoStatus
-      ? null
-      : () => {
-          setDesktopRelaunchError(null);
-          void desktopApi.installUpdate({ force: true }).catch((error) => {
-            const message = checkErrorDescription(error);
-            setDesktopRelaunchError(message);
-            appToast.error("Desktop force relaunch failed", {
-              description: message,
-            });
-          });
-        };
+    relaunchDesktop === null ? null : () => relaunchDesktop(true);
 
   const retryDesktop =
     desktopApi === null || showFallbackOmnyoStatus
@@ -2327,13 +2303,6 @@ export function UpdatesSettingsSection() {
     />
   );
 
-  const pendingForceHost =
-    pendingForceConfirmation === null
-      ? undefined
-      : inventory.machines.find(
-          (candidate) => candidate.host.id === pendingForceConfirmation.hostId,
-        );
-
   return (
     <div className="space-y-6">
       <OmnyoUpdatesCard headerAction={checkForUpdatesButton}>
@@ -2372,9 +2341,18 @@ export function UpdatesSettingsSection() {
         runningPhase={runningPhase}
         queuedJobKeys={queuedJobKeys}
         failuresByJobKey={failuresByJobKey}
-        onStartInstall={(hostId, issue) =>
-          startInstall({ hostId, issue, confirmInterruptingThreads: false })
-        }
+        onStartInstall={(hostId, issue) => {
+          const machine = inventory.machines.find(
+            (candidate) => candidate.host.id === hostId,
+          );
+
+          startInstall({
+            hostId,
+            ...(machine === undefined ? {} : { hostName: machine.host.name }),
+            issue,
+            confirmInterruptingThreads: false,
+          });
+        }}
         onRetryDaemonUpdate={retryDaemonUpdate}
         onRetryAllDaemonUpdates={retryAllStalledDaemonUpdates}
         onRecheckClis={(hostId) => {
@@ -2437,46 +2415,6 @@ export function UpdatesSettingsSection() {
           onConfirm={() => {
             setConfirmingForceDesktopRelaunch(null);
             forceRelaunchDesktop?.();
-          }}
-        />
-      </ConfirmDeleteDialog>
-      <ConfirmDeleteDialog
-        open={pendingForceConfirmation !== null}
-        onOpenChange={(open) => {
-          if (!open) dismissForceConfirmation?.();
-        }}
-      >
-        <ConfirmDeleteDialogContent
-          title={
-            pendingForceConfirmation === null
-              ? "Force CLI update?"
-              : `Pause chats to update ${pendingForceConfirmation.issue.status.displayName}?`
-          }
-          description={
-            pendingForceConfirmation === null
-              ? ""
-              : `${String(pendingForceConfirmation.runningThreadCount)} chat${
-                  pendingForceConfirmation.runningThreadCount === 1
-                    ? " is"
-                    : "s are"
-                } running on ${
-                  pendingForceHost?.host.name ?? "this machine"
-                }. Force updating pauses them, updates ${
-                  pendingForceConfirmation.issue.status.displayName
-                }, and resumes them afterward.`
-          }
-          confirmLabel="Force update"
-          pending={false}
-          onCancel={() => dismissForceConfirmation?.()}
-          onConfirm={() => {
-            if (pendingForceConfirmation === null) return;
-            const confirmation = pendingForceConfirmation;
-            dismissForceConfirmation?.();
-            startInstall({
-              hostId: confirmation.hostId,
-              issue: confirmation.issue,
-              confirmInterruptingThreads: true,
-            });
           }}
         />
       </ConfirmDeleteDialog>

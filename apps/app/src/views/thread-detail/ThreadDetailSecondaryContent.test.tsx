@@ -82,7 +82,6 @@ vi.mock("@/lib/omnyo-desktop", async (importOriginal) => ({
 
 vi.mock("@/components/ui/sidebar.js", () => ({
   useOptionalIsSidebarShowing: () => true,
-  useSidebarKeepsCollapsedRail: () => false,
   useIsSidebarFramed: () => false,
 }));
 

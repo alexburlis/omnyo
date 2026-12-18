@@ -20,6 +20,7 @@ import {
 import { listOpenFailures } from "../inbox/store.js";
 import {
   buildTurnFailedEvent,
+  isUnexpectedTurnInterruption,
   loadFailedTurn,
   loadFailedTurnErrorMessage,
   loadFailedTurnSystemError,
@@ -215,6 +216,40 @@ function resolveModelConfirmationDiagnostic(code: string | null | undefined):
   }
 }
 
+function classifyInterruption(args: {
+  code: ReturnType<typeof readAllowedFailureCode>;
+  interrupted: boolean;
+  approvalLimit: boolean;
+}) {
+  if (args.code !== undefined && HOST_INTERRUPTION_CODES.has(args.code))
+    return {
+      failureCode: args.code,
+      failureClass: "connection",
+      dependency: "host-daemon",
+    } as const;
+
+  if (args.code === "provider_turn_idle")
+    return {
+      failureCode: args.code,
+      failureClass: "timeout",
+      dependency: "provider",
+    } as const;
+
+  if (!args.interrupted) return undefined;
+
+  return args.approvalLimit
+    ? ({
+        failureCode: "codex_approval_limit",
+        failureClass: "sdk-rejected",
+        dependency: "provider",
+      } as const)
+    : ({
+        failureCode: "turn_interrupted_unknown",
+        failureClass: "unknown",
+        dependency: "provider",
+      } as const);
+}
+
 export function captureActionableProviderFailures(
   db: DbConnection,
   threadIds: readonly string[],
@@ -242,7 +277,19 @@ export function captureActionableProviderFailures(
       request === null ||
       failure.requestId === null ||
       failure.requestId !== failed.requestId ||
-      thread?.status !== "error"
+      (thread?.status !== "error" && thread?.status !== "idle")
+    )
+      continue;
+    const interrupted = thread.status === "idle";
+
+    if (
+      interrupted &&
+      !isUnexpectedTurnInterruption(
+        db,
+        thread.id,
+        failure.turnId,
+        request.requestSequence,
+      )
     )
       continue;
     seen.add(failure.id);
@@ -290,17 +337,23 @@ export function captureActionableProviderFailures(
       readAllowedFailureCode(commandCode) ??
       readAllowedFailureCode(normalizedProviderCode?.replaceAll("-", "_"));
 
-    const isHostInterruption =
-      interruptionCode !== undefined &&
-      HOST_INTERRUPTION_CODES.has(interruptionCode) &&
-      expectedFailure !== true;
+    if (expectedFailure === true || expectedCodes.has(commandCode ?? ""))
+      continue;
+
+    const interruption = classifyInterruption({
+      code: interruptionCode,
+      interrupted,
+      approvalLimit:
+        thread.providerId === "codex" &&
+        failed.turnId === failure.turnId &&
+        category === "policy" &&
+        errorInfo?.providerCode === "codex_approval_limit",
+    });
 
     if (
-      !isHostInterruption &&
-      (expectedFailure === true ||
-        expectedCodes.has(commandCode ?? "") ||
-        (errorInfo === null &&
-          (commandCode === undefined || expectedFailure !== false)))
+      interruption === undefined &&
+      errorInfo === null &&
+      (commandCode === undefined || expectedFailure !== false)
     )
       continue;
 
@@ -313,9 +366,9 @@ export function captureActionableProviderFailures(
     const status = errorInfo?.httpStatusCode;
     const safeProviderId = readAllowedProviderId(thread.providerId) ?? "other";
 
-    if (isHostInterruption) {
+    if (interruption !== undefined) {
       const error = new Error(
-        `Thread interrupted: ${interruptionCode} (${operationId})`,
+        `Thread interrupted: ${interruption.failureCode} (${operationId})`,
       );
 
       captureProcessError(error, {
@@ -325,14 +378,16 @@ export function captureActionableProviderFailures(
         diagnostic: {
           operation: "thread-interrupted",
           stage: "execute",
-          failureClass: "connection",
+          ...interruption,
           outcome: "terminal",
           retryable: false,
-          dependency: "host-daemon",
           operationId,
           attempt: failed.attemptNumber,
           providerId: safeProviderId,
-          failureCode: interruptionCode,
+          ...(interruption.failureCode === "codex_approval_limit" &&
+          errorInfo?.approvalDenialCount !== undefined
+            ? { approvalDenialCount: errorInfo.approvalDenialCount }
+            : {}),
         },
       });
       continue;

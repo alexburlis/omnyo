@@ -15,10 +15,17 @@ import type { AppLayoutSidebarMode } from "@/components/layout/AppLayoutSidebar"
 import { ProjectActionsProvider } from "@/components/project/ProjectActionsProvider";
 import { ThreadActionsProvider } from "@/components/thread/ThreadActionsProvider";
 import { SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
-import { sidebarNavigationQueryKey } from "@/hooks/queries/query-keys";
+import {
+  shelvedThreadsListQueryKey,
+  sidebarNavigationQueryKey,
+  uiPreferencesQueryKey,
+} from "@/hooks/queries/query-keys";
+import { defaultUiPreferences } from "@omnyo/domain";
 import { useSidebarNavigation as useSidebarCatalog } from "@/hooks/queries/sidebar-navigation-query";
+import { INBOX_SNAPSHOT_QUERY_KEY } from "@/hooks/cache-owners/inbox-snapshot-cache-owner";
 import { useRouteState } from "@/hooks/useRouteState";
 import { QuickCreateProjectProvider } from "@/hooks/useQuickCreateProject";
+import { markPluginFrontendsSettled } from "@/lib/plugin-frontend-boot-state";
 import { collectPluginAppRegistrations } from "@/lib/plugin-app-definition";
 import {
   removePluginSlotRegistrations,
@@ -38,6 +45,7 @@ import { SettingsStoryFixtures } from "../../../.ladle/settings-story-fixtures";
 import {
   SHELL_STORY_HOST_FILES,
   SHELL_STORY_HOSTS,
+  SHELL_STORY_INBOX,
   SHELL_STORY_NAV_PANELS,
   SHELL_STORY_NAVIGATION,
   SHELL_STORY_OPEN_THREAD_ID,
@@ -48,12 +56,12 @@ import {
   shellStoryUsageSnapshot,
 } from "../../../.ladle/sidebar-shell-fixtures";
 import {
+  installStoryApiResponses,
   installStoryHostFiles,
   installStoryPluginRpc,
   installStoryProjectFileImages,
   installStoryRealtimeConnected,
 } from "../../../.ladle/story-shell-stubs";
-import { NAV_RAIL_COLLAPSED_SIDEBAR_WIDTH } from "./navRailWidth";
 import {
   INBOX_SIDEBAR_SCOPE,
   sidebarScopeAtom,
@@ -116,7 +124,10 @@ function shellPluginRegistrations(): ReadonlyMap<
   return new Map([
     [
       "chat-topics",
-      makePluginRegistrationSet({ threadLists: threadList.threadLists }),
+      makePluginRegistrationSet({
+        threadLists: threadList.threadLists,
+        sidebarFooterCards: threadList.sidebarFooterCards,
+      }),
     ],
     [
       "omnyo--account-usage",
@@ -194,11 +205,29 @@ function ShellStoryFixtures({
       sidebarNavigationQueryKey(),
       SHELL_STORY_NAVIGATION,
     );
+    queryClient.setQueryData(uiPreferencesQueryKey(), {
+      preferences: Object.fromEntries(
+        Object.entries(defaultUiPreferences).map(([key, value]) => [
+          key,
+          { value, revision: 0 },
+        ]),
+      ),
+    });
+    queryClient.setQueryData(INBOX_SNAPSHOT_QUERY_KEY, SHELL_STORY_INBOX);
+    queryClient.setQueryData(shelvedThreadsListQueryKey(), {
+      pages: [[]],
+      pageParams: [0],
+    });
     forgetFixtureProjectIcons();
+    markPluginFrontendsSettled();
 
     const restores = [
       installStoryRealtimeConnected(),
       installShellPluginRpc(),
+      installStoryApiResponses({
+        "/api/v1/inbox": SHELL_STORY_INBOX,
+        "/api/v1/threads/plugin-metadata": { threads: [] },
+      }),
       installStoryHostFiles(SHELL_STORY_HOST_FILES),
       installStoryProjectFileImages(SHELL_STORY_PROJECT_FILE_IMAGES),
       registerShellPlugins(),
@@ -285,52 +314,27 @@ function ShellStoryContent({ note }: { note: string }) {
   );
 }
 
-function ScrollProjectRailToMiddle() {
-  useEffect(() => {
-    const frame = window.requestAnimationFrame(() => {
-      const projects = document.querySelector<HTMLElement>(
-        '[data-testid="nav-rail-projects"]',
-      );
-
-      if (projects === null) return;
-      projects.scrollTop = (projects.scrollHeight - projects.clientHeight) / 2;
-    });
-
-    return () => window.cancelAnimationFrame(frame);
-  }, []);
-
-  return null;
-}
-
 function SidebarShellStory({
   scope,
   routePath,
   note,
-  children,
 }: {
   scope: SidebarScope;
   routePath: string;
   note: string;
-  children?: ReactNode;
 }) {
   return (
     <SettingsStoryFixtures hosts={SHELL_STORY_HOSTS}>
       <ShellStoryFixtures scope={scope} routePath={routePath}>
         <QuickCreateProjectProvider>
-          <ShellStoryFrame note={note}>{children}</ShellStoryFrame>
+          <ShellStoryFrame note={note} />
         </QuickCreateProjectProvider>
       </ShellStoryFixtures>
     </SettingsStoryFixtures>
   );
 }
 
-function ShellStoryFrame({
-  note,
-  children,
-}: {
-  note: string;
-  children?: ReactNode;
-}) {
+function ShellStoryFrame({ note }: { note: string }) {
   const { pathname } = useLocation();
   const { data: navigation } = useSidebarCatalog();
   const { appRoutePath, settingsRoutePath } = useAppSettingsRouteMemory();
@@ -342,7 +346,7 @@ function ShellStoryFrame({
         <ActionHistoryProvider>
           <ThreadActionsProvider>
             <SidebarProvider
-              collapsedRailWidth={NAV_RAIL_COLLAPSED_SIDEBAR_WIDTH}
+              framed
               className="h-(--omnyo-shell-height) bg-background"
             >
               <AppShellFrame
@@ -355,7 +359,6 @@ function ShellStoryFrame({
               >
                 <ShellStoryContent note={note} />
               </AppShellFrame>
-              {children}
             </SidebarProvider>
           </ThreadActionsProvider>
         </ActionHistoryProvider>
@@ -374,7 +377,7 @@ export function Spaces() {
     <SidebarShellStory
       scope={INBOX_SIDEBAR_SCOPE}
       routePath={getRootComposeRoutePath()}
-      note="Agents shows all projects. Use a project tile to scope the list; click the selected project again, click Agents again, or clear the scope chip to return to all projects. Team, Work and Canvas open their pages; the Tools launcher holds unpinned pages. At 390 wide, open the sidebar to see the drawer."
+      note="The app strip switches Chats, Bots, Team, Work and Canvas; Tools holds the rest. The project switcher below it scopes the list. At 390 wide, open the sidebar to see the drawer with its tab bar."
     />
   );
 }
@@ -389,17 +392,5 @@ export function Project() {
       })}
       note="Project scope on an open chat: the list shows only omnyo. Sub-chats follow the bundled list's own collapse preference; Chat Topics starts them collapsed in the installed app."
     />
-  );
-}
-
-export function Overflow() {
-  return (
-    <SidebarShellStory
-      scope={INBOX_SIDEBAR_SCOPE}
-      routePath={getRootComposeRoutePath()}
-      note="View at 1440x700. The projects well starts mid-scroll and fades at both edges. Pinned tools fold into the Tools launcher when the well needs room."
-    >
-      <ScrollProjectRailToMiddle />
-    </SidebarShellStory>
   );
 }

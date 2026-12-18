@@ -104,7 +104,6 @@ function reportQueuedSendDelivery(delivery: SendMessageDelivery): void {
 
   appToast.message(
     "Message queued until this thread can take it. It sends by itself; do not send it again.",
-    { badge: false },
   );
 }
 

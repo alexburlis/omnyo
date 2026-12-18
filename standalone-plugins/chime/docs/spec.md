@@ -17,7 +17,7 @@ Chime is a private, locally maintained fork installed from its owned checkout. T
 
 ## Playback
 
-1. Default to client-local playback in Omnyo desktop windows and browser/remote clients.
+1. On iOS and macOS, use the native notification as the only automatic client sound. Respect the system alert policy and suppress the focused chat. Other clients play audio locally.
 2. Elect one audible client per browser origin on a best-effort basis.
 3. Surface browser autoplay activation state and provide an explicit enable/test action.
 4. Offer optional server playback on macOS when `/usr/bin/afplay` is available; report it unavailable elsewhere.

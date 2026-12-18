@@ -87,10 +87,7 @@ import {
   shouldUseMacosDesktopChrome,
 } from "@/lib/omnyo-desktop";
 import { useDesktopIsFullScreen } from "@/hooks/useDesktopIsFullScreen";
-import {
-  useOptionalIsSidebarShowing,
-  useSidebarKeepsCollapsedRail,
-} from "@/components/ui/sidebar.js";
+import { useOptionalIsSidebarShowing } from "@/components/ui/sidebar.js";
 import { IframeDragGuardOverlay } from "@/lib/iframe-drag-guard";
 import { APP_COMPOSER_SELECTOR } from "@/lib/composer-command-ownership";
 import { focusPaneComposer } from "@/lib/pane-composer-focus";
@@ -170,7 +167,6 @@ interface CollapsedPanelTrafficLightReserveArgs {
   isConversationCollapsed: boolean;
   renderAsDrawer: boolean;
   isSidebarShowing: boolean | null;
-  sidebarKeepsCollapsedRail: boolean;
   reserveMacosTrafficLights: boolean;
 }
 
@@ -178,7 +174,6 @@ export function resolveCollapsedPanelTrafficLightReserveClassName({
   isConversationCollapsed,
   renderAsDrawer,
   isSidebarShowing,
-  sidebarKeepsCollapsedRail,
   reserveMacosTrafficLights,
 }: CollapsedPanelTrafficLightReserveArgs): string | false {
   if (!reserveMacosTrafficLights) return false;
@@ -188,7 +183,6 @@ export function resolveCollapsedPanelTrafficLightReserveClassName({
   return (
     isConversationCollapsed &&
     isSidebarShowing === false &&
-    !sidebarKeepsCollapsedRail &&
     MACOS_COLLAPSED_TOP_LEFT_RESERVE_CLASS
   );
 }
@@ -703,14 +697,12 @@ function ThreadSecondaryPanelContent({
   const usesDesktopChrome = shouldUseMacosDesktopChrome(desktopInfo);
   const desktopWindowState = { isFullScreen: useDesktopIsFullScreen() };
   const isSidebarShowing = useOptionalIsSidebarShowing();
-  const sidebarKeepsCollapsedRail = useSidebarKeepsCollapsedRail();
 
   const collapsedPanelTrafficLightReserveClassName =
     resolveCollapsedPanelTrafficLightReserveClassName({
       isConversationCollapsed,
       renderAsDrawer,
       isSidebarShowing,
-      sidebarKeepsCollapsedRail,
       reserveMacosTrafficLights:
         !isInspector &&
         outerPaneContext?.isTopRow !== false &&

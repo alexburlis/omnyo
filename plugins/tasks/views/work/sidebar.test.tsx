@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -185,6 +186,35 @@ describe("Work sidebar milestones", () => {
       within(dialog).getByRole("button", { name: "Create milestone" }),
     );
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("opens immediately and ignores a late milestone response after cancellation", async () => {
+    let finish!: () => void;
+
+    const loading = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+
+    const milestoneActions = actions({
+      load: async () => {
+        await loading;
+
+        return { name: "Beta", description: "First cut", targetDate: null };
+      },
+    });
+
+    setup({
+      route: { ...DEFAULT_WORK_ROUTE, projectId: ATLAS.projectId },
+      milestoneActions,
+    });
+    openMenu(screen.getByRole("button", { name: "Beta actions" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Edit" }));
+    const dialog = screen.getByRole("dialog", { name: "Edit milestone" });
+    expect(within(dialog).getByRole("status").textContent).toMatch(/Loading/);
+    expect(within(dialog).queryByRole("textbox")).toBeNull();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await act(async () => finish());
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   it("edits with the saved description and deletes after confirming", async () => {

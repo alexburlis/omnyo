@@ -49,7 +49,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = [
         id: "nav-panel",
         title: "Full-page panels",
         summary:
-          "Add a navigation rail destination that opens a full page your plugin renders. With this, a plugin can:",
+          "Add a destination in the app strip that opens a full page your plugin renders. With this, a plugin can:",
         bullets: [
           "Build a whole page, such as a dashboard, a board, or an inbox",
           "Give the page a URL that can be shared and works with back and forward",
@@ -203,7 +203,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = [
         id: "sidebar-footer-card",
         title: "Footer status cards",
         summary:
-          "Add a status card to the app footer on desktop or the drawer's bottom rail on phones. With this, a plugin can:",
+          "Add a status card to the sidebar footer on desktop or the account card on phones. With this, a plugin can:",
         bullets: [
           "Show persistent status without replacing navigation or footer actions",
           "Fit its layout to the placement Omnyo passes: footer or sidebar",
@@ -288,7 +288,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = [
         bullets: [
           "Group mentions, reviews and other actions with the app inbox",
           "Open, archive and restore its own items",
-          "Read the rail project scope for its own pages",
+          "Read the sidebar project scope for its own pages",
         ],
         apiSymbols: [
           "PluginAppSlots.experimental_needsYouSource",
@@ -1764,6 +1764,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = [
           "Use Omnyo's own chat, prompt box, and pickers inside plugin pages. With this, a plugin can:",
         bullets: [
           "Embed a thread, a new chat prompt box, or a textarea with editable voice input",
+          "Compose a comment with inline screenshots and choose when to upload them",
           "Render Markdown, code, diffs, and file links, and copy text, the way Omnyo does",
           "Add or override app icons, and show project icons",
           "Match Omnyo's styling with no extra work",
@@ -1783,6 +1784,9 @@ export const SURFACE_GROUPS: SurfaceGroup[] = [
           "Markdown",
           "MarkdownProps.experimental_document",
           "experimental_NewThreadComposer",
+          "experimental_ImageComposer",
+          "ExperimentalImageComposerProps",
+          "ExperimentalImageComposerDraft",
           "experimental_VoiceInputTextarea",
           "ExperimentalVoiceInputTextareaProps",
           "experimental_ProviderModelPicker",

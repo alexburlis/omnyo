@@ -1,5 +1,10 @@
 import type { Group, Snapshot } from "../contract.ts";
-import { ARC_TONE, readGroup, remainingTone } from "./usage-rail.tsx";
+import {
+  ARC_TONE,
+  countsTowardUsage,
+  readGroup,
+  remainingTone,
+} from "./usage-rail.tsx";
 
 const SIZE = 30;
 
@@ -21,7 +26,7 @@ export function avatarWeeklyUsageSummary(
       group,
       providerFor(group.providerId).displayName ?? group.providerId,
       now,
-    ).filter(({ reading }) => !reading.disabled && !reading.unknown),
+    ).filter(countsTowardUsage),
   );
 
   if (counted.length === 0) return null;
