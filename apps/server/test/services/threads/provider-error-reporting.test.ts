@@ -40,7 +40,11 @@ function seedFailure(
   info: ProviderErrorInfo | null,
   state: "actionable" | "deciding" | "held" = "actionable",
   createdAt = Date.now(),
-  providerError?: { providerId: string; detail: string },
+  providerError?: {
+    providerId: string;
+    detail: string;
+    inputAccepted?: boolean;
+  },
 ) {
   const { host } = seedHostSession(harness.deps);
   const { project } = seedProjectWithSource(harness.deps, { hostId: host.id });
@@ -63,6 +67,25 @@ function seedFailure(
     threadId: thread.id,
     inputText: "private-prompt-marker",
   });
+  const request = loadFailedTurn(harness.db, thread.id);
+
+  if (request === null) throw new Error("Missing request");
+
+  if (providerError?.inputAccepted) {
+    seedEvent(harness.deps, {
+      threadId: thread.id,
+      environmentId: environment.id,
+      providerThreadId: "provider",
+      sequence: request.requestSequence + 1,
+      type: "turn/input/accepted",
+      scope: { kind: "turn", turnId: "current" },
+      data: {
+        providerThreadId: "provider",
+        clientRequestId: request.request.requestId,
+      },
+    });
+  }
+
   seedEvent(harness.deps, {
     threadId: thread.id,
     environmentId: environment.id,
@@ -77,9 +100,6 @@ function seedFailure(
       ...(info === null ? {} : { errorInfo: info }),
     },
   });
-  const request = loadFailedTurn(harness.db, thread.id);
-
-  if (request === null) throw new Error("Missing request");
 
   const failure = insertFailure(harness.db, {
     threadId: thread.id,
@@ -102,6 +122,36 @@ const unexpected: ProviderErrorInfo = {
 };
 
 describe("terminal provider diagnostics", () => {
+  it.each([true, false])(
+    "reports inputAccepted=%s once for an unclassified provider failure",
+    async (inputAccepted) => {
+      const capture = vi
+        .spyOn(reporting, "captureProcessError")
+        .mockImplementation(() => {});
+
+      await withTestHarness(async (harness) => {
+        const { thread } = seedFailure(
+          harness,
+          { category: "unknown", providerCode: null, httpStatusCode: null },
+          "actionable",
+          Date.now(),
+          { providerId: "codex", detail: "private-detail", inputAccepted },
+        );
+
+        captureActionableProviderFailures(harness.db, [thread.id]);
+        captureDueProviderFailures(harness.db);
+        expect(capture).toHaveBeenCalledTimes(1);
+        expect(capture.mock.calls[0]?.[1]?.diagnostic).toMatchObject({
+          operation: "provider-request",
+          failureClass: "unknown",
+          failureCode: "provider_error",
+          inputAccepted,
+        });
+        expect(JSON.stringify(capture.mock.calls)).not.toContain("private-");
+      });
+    },
+  );
+
   it("classifies an otherwise unknown HTTP 404 from the inbox sweep", async () => {
     const capture = vi
       .spyOn(reporting, "captureProcessError")
@@ -124,6 +174,9 @@ describe("terminal provider diagnostics", () => {
         outcome: "terminal",
         retryable: false,
       });
+      expect(capture.mock.calls[0]?.[1]?.diagnostic).not.toHaveProperty(
+        "inputAccepted",
+      );
     });
   });
 
