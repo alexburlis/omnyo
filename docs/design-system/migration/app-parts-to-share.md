@@ -455,8 +455,8 @@ This is an SDK change: decide it with the SDK owners, then widen `ExperimentalIm
     },
     {
       "file": "plugins/tasks/views/detail/attachments.tsx",
-      "symbol": "Lightbox (from line 94): its role=dialog layer and its Close button",
-      "lines": [135, 166],
+      "symbol": "Lightbox (from line 94): its Dialog layer and Close trigger",
+      "lines": [112, 134],
       "note": "Own fixed dialog with an Escape listener and its own Close button. Becomes experimental_ImagePreview once it takes download URLs and a list; ImageLightbox brings its own close control."
     },
     {
@@ -576,7 +576,7 @@ A hand-made colour swatch picker: the radiogroup and its swatch radios. Becomes 
 | [apps/app/src/components/ui/truncate-start.tsx](../../../apps/app/src/components/ui/truncate-start.tsx) | `TruncateStart` | Owner. Move to shared-ui as it is. |
 | [apps/app/src/components/ui/error-detail.tsx](../../../apps/app/src/components/ui/error-detail.tsx) | `ErrorDetail` | Owner. Move to shared-ui after CopyIconButton exists; drop the opacity modifiers. |
 | [packages/shared-ui/src/components/ui/resource/toolbar.tsx](../../../packages/shared-ui/src/components/ui/resource/toolbar.tsx) | `ResourceCreateButton (line 959)` | A filled split button glued by hand inside shared-ui. Use SplitButton variant="default" once it moves. |
-| [plugins/tasks/views/detail/attachments.tsx](../../../plugins/tasks/views/detail/attachments.tsx) | `Lightbox (from line 94): its role=dialog layer and its Close button`, lines 135, 166 | Own fixed dialog with an Escape listener and its own Close button. Becomes experimental_ImagePreview once it takes download URLs and a list; ImageLightbox brings its own close control. |
+| [plugins/tasks/views/detail/attachments.tsx](../../../plugins/tasks/views/detail/attachments.tsx) | `Lightbox (from line 94): its Dialog layer and Close trigger`, lines 112, 134 | Own fixed dialog with an Escape listener and its own Close button. Becomes experimental_ImagePreview once it takes download URLs and a list; ImageLightbox brings its own close control. |
 | [plugins/team-chat/app/LightboxImage.tsx](../../../plugins/team-chat/app/LightboxImage.tsx) | `LightboxImage (from line 5) and its Download link`, lines 54 | Becomes experimental_ImagePreview once it takes download URLs. The Download link under the image goes with it; keep a download action next to the attachment. |
 | [plugins/team-chat/app/ChannelTimeline.tsx](../../../plugins/team-chat/app/ChannelTimeline.tsx) | `image attachment thumbnail (button)`, lines 647 | The plugin's own thumbnail that opens LightboxImage. experimental_ImagePreview draws the thumbnail button itself, once it takes download URLs and a plugin-drawn trigger (Build first). |
 | [apps/app/src/components/AppErrorBoundary.tsx](../../../apps/app/src/components/AppErrorBoundary.tsx) | `Error details summary`, lines 61 | The details and summary pair (60 to 67) becomes an always-visible ErrorDetail. Listed here, at the summary, instead of by the hidden-error-details rule, which skips this file. |

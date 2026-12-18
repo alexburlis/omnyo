@@ -278,7 +278,7 @@ A raw Hugeicons render. `Icon` with the matching name.
 | [plugins/docs/app.tsx](../../../plugins/docs/app.tsx) | 1405, 1418, 1540, 1787, 1883, 1910, 1923, 1937, 1947, 2193, 2283, 2297, 2427, 2435 |
 | [plugins/plugin-api-docs/src/product-map.tsx](../../../plugins/plugin-api-docs/src/product-map.tsx) | 208, 1272 |
 | [plugins/plugin-api-docs/src/surface-card.tsx](../../../plugins/plugin-api-docs/src/surface-card.tsx) | 136 |
-| [plugins/tasks/editor/tasks-editor.tsx](../../../plugins/tasks/editor/tasks-editor.tsx) | 578, 636 |
+| [plugins/tasks/editor/tasks-editor.tsx](../../../plugins/tasks/editor/tasks-editor.tsx) | 675, 736 |
 | [plugins/tasks/views/activity/task-activity.tsx](../../../plugins/tasks/views/activity/task-activity.tsx) | 150, 377, 592, 605, 665 |
 | [plugins/tasks/views/work/icons.tsx](../../../plugins/tasks/views/work/icons.tsx) | 52 |
 | [plugins/theme-preview/theme-picker.tsx](../../../plugins/theme-preview/theme-picker.tsx) | 138 |
@@ -294,7 +294,7 @@ A hand-drawn glyph `svg` in the files that draw interface glyphs. `Icon`, or a r
 | [plugins/monaco-editor/components/FileTreePanel.tsx](../../../plugins/monaco-editor/components/FileTreePanel.tsx) | 190, 454 |
 | [standalone-plugins/inline-ui/blocks.tsx](../../../standalone-plugins/inline-ui/blocks.tsx) | 15 |
 | [standalone-plugins/inline-ui/records.tsx](../../../standalone-plugins/inline-ui/records.tsx) | 98 |
-| [standalone-plugins/project-actions/bar-view.tsx](../../../standalone-plugins/project-actions/bar-view.tsx) | 13, 104, 357, 480 |
+| [standalone-plugins/project-actions/bar-view.tsx](../../../standalone-plugins/project-actions/bar-view.tsx) | 23, 237, 463, 609 |
 | [standalone-plugins/sentry/src/ui/issue-card.tsx](../../../standalone-plugins/sentry/src/ui/issue-card.tsx) | 98 |
 | [standalone-plugins/stats/app.tsx](../../../standalone-plugins/stats/app.tsx) | 390, 518 |
 
@@ -304,7 +304,7 @@ Plugin CSS that sizes or colours an icon through `svg`. Put the size and colour 
 
 | File | Lines |
 | --- | --- |
-| [plugins/storage-retention/src/worktrees/style.css](../../../plugins/storage-retention/src/worktrees/style.css) | 66, 67, 210, 263, 725, 878, 879, 880, 886, 968 |
+| [plugins/storage-retention/src/worktrees/style.css](../../../plugins/storage-retention/src/worktrees/style.css) | 66, 67, 210, 263, 725, 875, 876, 877, 883, 965 |
 | [standalone-plugins/sentry/src/ui/style.css](../../../standalone-plugins/sentry/src/ui/style.css) | 393, 397 |
 | [standalone-plugins/state-machines/src/styles/attention.css](../../../standalone-plugins/state-machines/src/styles/attention.css) | 162 |
 | [standalone-plugins/state-machines/src/styles/chrome.css](../../../standalone-plugins/state-machines/src/styles/chrome.css) | 287, 631 |
@@ -321,7 +321,7 @@ Plugin CSS that sizes or colours an icon through `svg`. Put the size and colour 
 
 ## Left alone on purpose
 
-38 more sites match this family but stay as they are, for the reason in each rule. They are listed so that every raw element in the [census](README.md#census) has an owner.
+40 more sites match this family but stay as they are, for the reason in each rule. They are listed so that every raw element in the [census](README.md#census) has an owner.
 
 ### `product-mark` — 4 elements in 4 files
 
@@ -380,7 +380,7 @@ These charts, connectors, usage arcs and countdowns encode values or geometry. P
 | [standalone-plugins/stats/components/stats-chart.tsx](../../../standalone-plugins/stats/components/stats-chart.tsx) | 145 |
 | [standalone-plugins/stats/components/stats-fabric.tsx](../../../standalone-plugins/stats/components/stats-fabric.tsx) | 41 |
 
-### `registered-icons` — 5 elements in 4 files
+### `registered-icons` — 7 elements in 4 files
 
 Artwork already supplied to the icon registry. Keep the drawing behind the registered name.
 
@@ -388,7 +388,9 @@ Artwork already supplied to the icon registry. Keep the drawing behind the regis
 | --- | --- |
 | [plugins/push-notifications/notification-icons.tsx](../../../plugins/push-notifications/notification-icons.tsx) | 9 |
 | [plugins/storage-retention/icons/database-restore.tsx](../../../plugins/storage-retention/icons/database-restore.tsx) | 3 |
-| [standalone-plugins/glance/components/companion.tsx](../../../standalone-plugins/glance/components/companion.tsx) | 31 |
+| [standalone-plugins/glance/components/companion.tsx](../../../standalone-plugins/glance/components/companion.tsx) | 30 |
+| [standalone-plugins/glance/components/companion.tsx](../../../standalone-plugins/glance/components/companion.tsx) | 30 |
+| [standalone-plugins/glance/components/companion.tsx](../../../standalone-plugins/glance/components/companion.tsx) | 30 |
 | [standalone-plugins/skill-discovery/app.tsx](../../../standalone-plugins/skill-discovery/app.tsx) | 11, 28 |
 
 ### `disclosure-root` — 1 elements in 1 files
@@ -423,7 +425,7 @@ The sidebar overlay draws connectors between measured rows, outside React.
 
 | File | Lines |
 | --- | --- |
-| [plugins/ask-user-question/src/sidebar/callback-links-dom.ts](../../../plugins/ask-user-question/src/sidebar/callback-links-dom.ts) | 910 |
+| [plugins/ask-user-question/src/sidebar/callback-links-dom.ts](../../../plugins/ask-user-question/src/sidebar/callback-links-dom.ts) | 970 |
 
 <!-- inventory:end -->
 

@@ -326,7 +326,7 @@ A 28–40 px centred square or circle with a fill or border, not pressable, hold
 
 | File | Lines |
 | --- | --- |
-| [apps/app/src/components/commands/AppCommandShortcutOverlay.tsx](../../../apps/app/src/components/commands/AppCommandShortcutOverlay.tsx) | 689 |
+| [apps/app/src/components/commands/AppCommandShortcutOverlay.tsx](../../../apps/app/src/components/commands/AppCommandShortcutOverlay.tsx) | 692 |
 | [apps/app/src/components/dialogs/ProjectPathDialog.tsx](../../../apps/app/src/components/dialogs/ProjectPathDialog.tsx) | 523 |
 | [apps/app/src/components/dialogs/ProviderCliInstallLogDialog.tsx](../../../apps/app/src/components/dialogs/ProviderCliInstallLogDialog.tsx) | 78 |
 | [apps/app/src/components/onboarding/OnboardingViews.tsx](../../../apps/app/src/components/onboarding/OnboardingViews.tsx) | 589, 1136, 1296, 1516, 1802, 1921 |
@@ -355,7 +355,7 @@ The same tile with its fill chosen on another line. `IconTile` with `tone`.
 
 | File | Lines |
 | --- | --- |
-| [apps/app/src/components/notifications/NotificationCenter.tsx](../../../apps/app/src/components/notifications/NotificationCenter.tsx) | 164 |
+| [apps/app/src/components/notifications/NotificationCenter.tsx](../../../apps/app/src/components/notifications/NotificationCenter.tsx) | 153 |
 | [plugins/automations/workflow-setup.tsx](../../../plugins/automations/workflow-setup.tsx) | 1074 |
 | [plugins/keep-awake/app.tsx](../../../plugins/keep-awake/app.tsx) | 221 |
 

@@ -226,7 +226,7 @@ Plugin CSS that draws a switch. Delete it with the switch it styles.
 
 | File | Lines |
 | --- | --- |
-| [standalone-plugins/canvas/app.css](../../../standalone-plugins/canvas/app.css) | 845 |
+| [standalone-plugins/canvas/app.css](../../../standalone-plugins/canvas/app.css) | 801 |
 | [standalone-plugins/sentry/src/ui/style.css](../../../standalone-plugins/sentry/src/ui/style.css) | 513 |
 
 ### Listed by hand

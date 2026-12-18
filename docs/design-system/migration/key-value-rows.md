@@ -364,7 +364,7 @@ A hand-made definition list. Becomes DetailCard with DetailRow once the module i
 | [standalone-plugins/sentry/src/ui/issue-card.tsx](../../../standalone-plugins/sentry/src/ui/issue-card.tsx) | 139 |
 | [standalone-plugins/skill-discovery/curated-browser.tsx](../../../standalone-plugins/skill-discovery/curated-browser.tsx) | 317 |
 | [standalone-plugins/skill-discovery/library-page.tsx](../../../standalone-plugins/skill-discovery/library-page.tsx) | 342, 2058 |
-| [standalone-plugins/skill-discovery/pack-explorer.tsx](../../../standalone-plugins/skill-discovery/pack-explorer.tsx) | 758, 909 |
+| [standalone-plugins/skill-discovery/pack-explorer.tsx](../../../standalone-plugins/skill-discovery/pack-explorer.tsx) | 759, 910 |
 | [standalone-plugins/state-machines/src/ui/graph/Canvas.tsx](../../../standalone-plugins/state-machines/src/ui/graph/Canvas.tsx) | 1920 |
 | [standalone-plugins/state-machines/src/ui/inspector/DraftOverview.tsx](../../../standalone-plugins/state-machines/src/ui/inspector/DraftOverview.tsx) | 167 |
 | [standalone-plugins/state-machines/src/ui/inspector/fields.tsx](../../../standalone-plugins/state-machines/src/ui/inspector/fields.tsx) | 339 |
@@ -372,7 +372,7 @@ A hand-made definition list. Becomes DetailCard with DetailRow once the module i
 | [standalone-plugins/state-machines/src/ui/screens/MachineSettings.tsx](../../../standalone-plugins/state-machines/src/ui/screens/MachineSettings.tsx) | 42, 67 |
 | [standalone-plugins/state-machines/src/ui/screens/RunOverviewScreen.tsx](../../../standalone-plugins/state-machines/src/ui/screens/RunOverviewScreen.tsx) | 674 |
 | [standalone-plugins/stats/components/stats-health.tsx](../../../standalone-plugins/stats/components/stats-health.tsx) | 39 |
-| [standalone-plugins/workspace-github/components/workbench.tsx](../../../standalone-plugins/workspace-github/components/workbench.tsx) | 1175 |
+| [standalone-plugins/workspace-github/components/workbench.tsx](../../../standalone-plugins/workspace-github/components/workbench.tsx) | 1193 |
 
 ### `span-grid-key-values` — 1 lines in 1 files
 

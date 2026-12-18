@@ -1,4 +1,5 @@
 import { LoadError } from "@omnyo/shared-ui/load-error";
+import { CanvasFullScreen } from "./fullscreen";
 import { CanvasLoadingSkeleton } from "./loading-skeleton";
 import { experimental_errorMessage } from "@omnyo/plugin-sdk";
 import { CanvasLoadStatus } from "./load-status";
@@ -636,6 +637,7 @@ function ProjectCanvasBody({
   }, [projectId, rpc]);
 
   const [fullScreen, setFullScreen] = useState(false);
+  const fullscreenOpener = useRef<HTMLElement | null>(null);
 
   const sectionDragCleanupRef = useRef<(() => void) | null>(null);
   useEffect(() => () => sectionDragCleanupRef.current?.(), []);
@@ -1151,7 +1153,7 @@ function ProjectCanvasBody({
     element?.addEventListener("canvas-navigate", navigateNode);
 
     return () => element?.removeEventListener("canvas-navigate", navigateNode);
-  }, [jumpNode, project?.projectId]);
+  }, [jumpNode, project?.projectId, fullScreen]);
 
   const jump = useCallback(
     (kind: "s" | "v", id: string, replace = false) => {
@@ -1675,6 +1677,11 @@ function ProjectCanvasBody({
     });
   }
 
+  const changeFullscreen = (open: boolean) => {
+    setCamera(cameraRef.current);
+    setFullScreen(open);
+  };
+
   useProjectHeader(
     projectId,
     {
@@ -1685,7 +1692,7 @@ function ProjectCanvasBody({
       fullScreen,
       empty: emptyCanvas,
     },
-    (action) => {
+    (action, opener) => {
       switch (action) {
         case "save":
           saveView();
@@ -1716,7 +1723,8 @@ function ProjectCanvasBody({
           show(bounds);
           break;
         case "fullscreen":
-          setFullScreen((current) => !current);
+          fullscreenOpener.current = opener ?? null;
+          changeFullscreen(!fullScreen);
           break;
       }
     },
@@ -1740,7 +1748,7 @@ function ProjectCanvasBody({
   const escapeHandlerRef = useRef<(event: KeyboardEvent) => void>(() => {});
 
   escapeHandlerRef.current = (event: KeyboardEvent) => {
-    if (event.key !== "Escape" || event.defaultPrevented) return;
+    if (fullScreen || event.key !== "Escape" || event.defaultPrevented) return;
 
     if (event.metaKey || event.ctrlKey || event.altKey) return;
     const target = event.target;
@@ -1774,7 +1782,6 @@ function ProjectCanvasBody({
             : current,
         ),
       );
-    else if (fullScreen) close(() => setFullScreen(false));
   };
 
   useEffect(() => {
@@ -2378,7 +2385,7 @@ function ProjectCanvasBody({
     </div>
   );
 
-  return (
+  const board = (
     <div
       ref={root}
       className={level === "view" ? "cnv-panel cnv-project flex flex-col" : "cnv-panel cnv-project"}
@@ -2389,7 +2396,6 @@ function ProjectCanvasBody({
       onPointerDownCapture={cancelNavigationFit}
       onKeyDownCapture={cancelNavigationFit}
       data-compact-mode={compact ? compactMode : undefined}
-      data-fullscreen={fullScreen}
       data-crossfade={crossfade}
       onClickCapture={(event) => {
         const href =
@@ -2927,7 +2933,7 @@ function ProjectCanvasBody({
                     type="button"
                     className="cnv-project-exit"
                     onPointerDown={(event) => event.stopPropagation()}
-                    onClick={() => setFullScreen(false)}
+                    onClick={() => changeFullscreen(false)}
                   >
                     <Icon name="Minimize2" className="cnv-project-icon" aria-hidden />
                     Exit full screen
@@ -3610,5 +3616,17 @@ function ProjectCanvasBody({
         ) : null}
       </ProjectDrawer>
     </div>
+  );
+
+  return fullScreen ? (
+    <CanvasFullScreen
+      opener={fullscreenOpener.current}
+      label="Project canvas"
+      onClose={() => changeFullscreen(false)}
+    >
+      {board}
+    </CanvasFullScreen>
+  ) : (
+    board
   );
 }

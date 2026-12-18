@@ -1,6 +1,16 @@
-import { useEffect, useId, useRef, useState } from "react";
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactElement,
+  type ReactNode,
+} from "react";
 import { experimental_copyToClipboard } from "@omnyo/plugin-sdk/app";
 import { isContainerContextMenuTarget } from "@omnyo/shared-ui/context-menu";
+import { Popover, PopoverContent, PopoverTrigger } from "@omnyo/shared-ui/popover";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@omnyo/shared-ui/tooltip";
 import { ResourceContextMenu } from "@omnyo/shared-ui/resource-list";
 import type { Action, Run, State } from "./contract";
 import { isRunBusy } from "./app-state";
@@ -30,8 +40,25 @@ export function formatElapsed(ms: number) {
   return hours ? `${hours}:${String(minutes).padStart(2, "0")}:${rest}` : `${minutes}:${rest}`;
 }
 
-function ActionStatus({ id, run, elapsed }: { id: string; run: Run; elapsed: string | null }) {
-  const progress = run.activity?.progress ?? null;
+function ActionMeter({ run }: { run: Run }) {
+  const progress = run.activity?.progress;
+
+  return (
+    <span className={`pa-meter${progress ? "" : " pa-meter-indeterminate"}`} aria-hidden="true">
+      <span
+        className="pa-meter-fill"
+        style={
+          progress
+            ? { width: `${Math.round((progress.current / progress.total) * 100)}%` }
+            : undefined
+        }
+      />
+    </span>
+  );
+}
+
+function runStatus(run: Run, elapsed: string | null) {
+  const progress = run.activity?.progress;
   const text = run.activity?.text ?? (run.status === "stopping" ? "Force quitting" : "Running");
 
   const meta = [
@@ -43,81 +70,188 @@ function ActionStatus({ id, run, elapsed }: { id: string; run: Run; elapsed: str
 
   return (
     <>
-      <span className={`pa-meter${progress ? "" : " pa-meter-indeterminate"}`} aria-hidden="true">
-        <span
-          className="pa-meter-fill"
-          style={
-            progress
-              ? { width: `${Math.round((progress.current / progress.total) * 100)}%` }
-              : undefined
-          }
-        />
-      </span>
-      <span id={id} className="pa-status">
-        <span className="pa-status-text" role="status">
-          {text}
-        </span>
-        {meta ? <span className="pa-status-meta">{meta}</span> : null}
-      </span>
+      <span className="pa-status-text">{text}</span>
+      {meta ? <span className="pa-status-meta">{meta}</span> : null}
     </>
   );
 }
 
-/** The hover card for a status check: any recent failure, plus its check text. */
-function CheckStatus({ id, state, failure }: { id: string; state: State; failure: string | null }) {
+function actionStatus(
+  run: Run | undefined,
+  elapsed: string | null,
+  checked: State | undefined,
+  failure: string | null,
+) {
+  if (run && isRunBusy(run)) return runStatus(run, elapsed);
+
+  if (!checked && !failure) return null;
+
   return (
-    <span id={id} className="pa-status">
+    <>
       {failure ? <span className="pa-status-error">{failure}</span> : null}
-      <span className={failure ? "pa-status-meta" : "pa-status-text"}>{state.text}</span>
-    </span>
+      {checked ? (
+        <span className={failure ? "pa-status-meta" : "pa-status-text"}>{checked.text}</span>
+      ) : null}
+    </>
   );
 }
 
-function FailurePopover({
+function hasActivePeer(ownPanel?: HTMLElement | null) {
+  return (
+    typeof document !== "undefined" &&
+    Array.from(
+      document.querySelectorAll(
+        ':is([aria-modal="true"],[data-omnyo-portaled-overlay]:is([role="dialog"],[role="alertdialog"],[role="menu"],[role="listbox"])):not([data-state="closed"],[data-omnyo-retention-hidden],[hidden],[inert])',
+      ),
+    ).some((panel) => panel !== ownPanel)
+  );
+}
+
+function ActionHint({ children, status }: { children: ReactNode; status: ReactNode }) {
+  const [open, setOpen] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+
+    const dismissForPeer = () => {
+      if (hasActivePeer()) setOpen(false);
+    };
+
+    const observer = new MutationObserver(dismissForPeer);
+    observer.observe(document.body, { childList: true });
+    dismissForPeer();
+
+    return () => observer.disconnect();
+  }, [open]);
+
+  return (
+    <Tooltip open={open} onOpenChange={(next) => setOpen(next && !hasActivePeer())}>
+      {children}
+      <TooltipContent align="end" className="pa-status">
+        {status}
+      </TooltipContent>
+    </Tooltip>
+  );
+}
+
+interface HeaderPopoverProps {
+  trigger: ReactElement;
+  title: string;
+  className: string;
+  children: ReactNode;
+  control?: { open: boolean; onOpenChange: (open: boolean) => void };
+}
+
+function HeaderPopover({ trigger, title, className, children, control }: HeaderPopoverProps) {
+  const [expanded, setExpanded] = useState(false);
+  const { open, onOpenChange } = control ?? { open: expanded, onOpenChange: setExpanded };
+  const anchor = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (!open) return;
+
+    if (hasActivePeer(panel.current)) {
+      onOpenChange(false);
+
+      return;
+    }
+
+    const button = anchor.current;
+
+    if (!button || typeof IntersectionObserver === "undefined") return;
+
+    const observer = new IntersectionObserver(([entry]) => {
+      if (
+        entry &&
+        (!entry.isIntersecting ||
+          entry.intersectionRect.width === 0 ||
+          entry.intersectionRect.height === 0)
+      )
+        onOpenChange(false);
+    });
+
+    observer.observe(button);
+
+    return () => observer.disconnect();
+  }, [open, onOpenChange]);
+
+  return (
+    <Popover open={open} onOpenChange={onOpenChange}>
+      <PopoverTrigger ref={anchor} asChild>
+        {trigger}
+      </PopoverTrigger>
+      <PopoverContent
+        ref={panel}
+        onCloseAutoFocus={(event) => {
+          if (hasActivePeer(panel.current)) event.preventDefault();
+        }}
+        className={className}
+        align="end"
+        collisionPadding={8}
+        hideWhenDetached
+        aria-label={title}
+        mobileTitle={title}
+      >
+        {children}
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+function FailureButton({
+  trigger,
+  open,
+  onOpenChange,
   title,
   message,
-  retryLabel,
   onRetry,
   onDismiss,
-  onClose,
 }: {
+  trigger: ReactElement;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
   title: string;
   message: string;
-  retryLabel: string;
   onRetry: () => void;
-  onDismiss: (() => void) | null;
-  onClose: () => void;
+  onDismiss?: () => void;
 }) {
   return (
-    <div className="pa-error-popover" role="alert">
-      <div className="pa-error-header">
-        <span className="pa-error-heading">
-          <ActionGlyph kind="failed" />
-          <span className="pa-error-title">{title}</span>
-        </span>
-        <button
-          type="button"
-          className="pa-error-close"
-          aria-label={`Close ${title}`}
-          onClick={onClose}
-        >
-          <svg className="pa-glyph" viewBox="0 0 16 16" aria-hidden="true">
-            <path d="M4.5 4.5l7 7M11.5 4.5l-7 7" />
-          </svg>
-        </button>
-      </div>
-      <p className="pa-error-message">{message}</p>
-      <div className="pa-error-actions">
-        <button type="button" className="pa-error-button pa-error-retry" onClick={onRetry}>
-          {retryLabel}
-        </button>
-        {onDismiss ? (
-          <button type="button" className="pa-error-button pa-error-dismiss" onClick={onDismiss}>
-            Dismiss
+    <HeaderPopover
+      control={{ open, onOpenChange }}
+      title={title}
+      className="pa-error-popover"
+      trigger={trigger}
+    >
+      <div className="pa-error-body" role="alert">
+        <div className="pa-error-header">
+          <span className="pa-error-heading">
+            <ActionGlyph kind="failed" />
+            <span className="pa-error-title">{title}</span>
+          </span>
+          <button
+            type="button"
+            className="pa-error-close"
+            aria-label={`Close ${title}`}
+            onClick={() => onOpenChange(false)}
+          >
+            <svg className="pa-glyph" viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M4.5 4.5l7 7M11.5 4.5l-7 7" />
+            </svg>
           </button>
-        ) : null}
+        </div>
+        <p className="pa-error-message">{message}</p>
+        <div className="pa-error-actions">
+          <button type="button" className="pa-error-button pa-error-retry" onClick={onRetry}>
+            Retry
+          </button>
+          {onDismiss ? (
+            <button type="button" className="pa-error-button pa-error-dismiss" onClick={onDismiss}>
+              Dismiss
+            </button>
+          ) : null}
+        </div>
       </div>
-    </div>
+    </HeaderPopover>
   );
 }
 
@@ -163,7 +297,7 @@ export function ProjectActionsBarView({
   onRefresh,
 }: ProjectActionsBarViewProps) {
   const statusIds = useId();
-  const barRef = useRef<HTMLDivElement>(null);
+
   const [loadPopoverOpen, setLoadPopoverOpen] = useState(false);
 
   const elapsedFor = (run: Run | undefined) =>
@@ -173,33 +307,43 @@ export function ProjectActionsBarView({
     if (!loadError) setLoadPopoverOpen(false);
   }, [loadError]);
 
-  useEffect(() => {
-    if (typeof document === "undefined") return;
-
-    if (openErrorActionId === null && !loadPopoverOpen) return;
-
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      onCloseError();
-      setLoadPopoverOpen(false);
-    };
-
-    const onPointerDown = (event: PointerEvent) => {
-      const target = event.target;
-
-      if (barRef.current && target instanceof Node && barRef.current.contains(target)) return;
-      onCloseError();
-      setLoadPopoverOpen(false);
-    };
-
-    document.addEventListener("keydown", onKeyDown);
-    document.addEventListener("pointerdown", onPointerDown);
-
-    return () => {
-      document.removeEventListener("keydown", onKeyDown);
-      document.removeEventListener("pointerdown", onPointerDown);
-    };
-  }, [openErrorActionId, loadPopoverOpen, onCloseError]);
+  function loadFailure(title: string, label: string | null, message: string) {
+    return (
+      <ActionHint status={<span className="pa-status-error">{message}</span>}>
+        <TooltipTrigger asChild>
+          <div className="pa-group pa-failed">
+            <FailureButton
+              trigger={
+                <button
+                  type="button"
+                  className={label ? "pa-button" : "pa-button pa-icon-only"}
+                  aria-label={title}
+                  aria-describedby={statusIds}
+                >
+                  <ActionGlyph kind="failed" />
+                  {label ? <span className="pa-label">{label}</span> : null}
+                </button>
+              }
+              open={loadPopoverOpen}
+              onOpenChange={(next) => {
+                if (next) onCloseError();
+                setLoadPopoverOpen(next);
+              }}
+              title={title}
+              message={message}
+              onRetry={() => {
+                setLoadPopoverOpen(false);
+                onRefresh();
+              }}
+            />
+            <span className="sr-only" id={statusIds}>
+              {message}
+            </span>
+          </div>
+        </TooltipTrigger>
+      </ActionHint>
+    );
+  }
 
   function failureFor(actionId: string, run: Run | undefined, running: boolean): string | null {
     if (running) return null;
@@ -265,7 +409,90 @@ export function ProjectActionsBarView({
         </div>
       );
 
-    return (
+    const hint = actionStatus(state, elapsed, checked, inOverflow ? null : failureMessage);
+
+    const button = (
+      <button
+        type="button"
+        className="pa-button"
+        disabled={running}
+        aria-busy={running}
+        aria-describedby={hint ? statusId : undefined}
+        title={running || checked || failed ? undefined : (state?.detail ?? action.label)}
+        onClick={failed && !inOverflow ? undefined : () => onExecute(action)}
+      >
+        <ActionGlyph kind={glyph} />
+        <span className="pa-label">{stopping ? `Quitting ${action.label}` : action.label}</span>
+        {checked ? <span className={`pa-dot pa-dot-${checked.tone}`} aria-hidden="true" /> : null}
+        {elapsed ? <span className="pa-elapsed">{elapsed}</span> : null}
+      </button>
+    );
+
+    const control = (
+      <div
+        className={`pa-group${running ? " pa-running" : ""}${done ? " pa-done" : ""}${failed ? " pa-failed" : ""}`}
+      >
+        {failureMessage && !inOverflow ? (
+          <FailureButton
+            trigger={button}
+            open={errorPopoverOpen}
+            onOpenChange={(next) => {
+              if (next) {
+                setLoadPopoverOpen(false);
+                onOpenError(action.id);
+              } else onCloseError();
+            }}
+            title={`${action.label} failed`}
+            message={failureMessage}
+            onRetry={() => onExecute(action)}
+            onDismiss={() =>
+              onDismissError(action.id, state?.status === "failed" ? state.detail : null)
+            }
+          />
+        ) : (
+          button
+        )}
+        {canStop ? (
+          <button
+            type="button"
+            className="pa-button pa-stop"
+            aria-label={`Force quit ${action.label}`}
+            title={`Force quit ${action.label}`}
+            onClick={() => onArmStop(action.id)}
+          >
+            <svg className="pa-glyph" viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M4.5 4.5l7 7M11.5 4.5l-7 7" />
+            </svg>
+          </button>
+        ) : null}
+        {state && isRunBusy(state) ? <ActionMeter run={state} /> : null}
+        {hint ? (
+          <span
+            id={statusId}
+            role={running ? "status" : undefined}
+            className={inOverflow ? "pa-status" : "sr-only"}
+          >
+            {hint}
+          </span>
+        ) : null}
+        {inOverflow && failed && failureMessage ? (
+          <div className="pa-inline-error" role="alert">
+            <span className="pa-inline-error-text">{failureMessage}</span>
+            <button
+              type="button"
+              className="pa-inline-dismiss"
+              onClick={() =>
+                onDismissError(action.id, state?.status === "failed" ? state.detail : null)
+              }
+            >
+              Dismiss
+            </button>
+          </div>
+        ) : null}
+      </div>
+    );
+
+    const menu = (
       <ResourceContextMenu
         key={action.id}
         label={action.label}
@@ -311,93 +538,16 @@ export function ProjectActionsBarView({
         ]}
         shouldOpen={(event) => isContainerContextMenuTarget(event.target, ".pa-stop")}
       >
-        <div
-          className={`pa-group${running ? " pa-running" : ""}${done ? " pa-done" : ""}${failed ? " pa-failed" : ""}`}
-        >
-          <button
-            type="button"
-            className="pa-button"
-            disabled={running}
-            aria-busy={running}
-            aria-expanded={!inOverflow && failed ? errorPopoverOpen : undefined}
-            aria-describedby={
-              (state && isRunBusy(state)) || checked || (failed && !inOverflow)
-                ? statusId
-                : undefined
-            }
-            title={running || checked || failed ? undefined : (state?.detail ?? action.label)}
-            onClick={() => {
-              setLoadPopoverOpen(false);
-
-              if (!inOverflow && failed) {
-                if (errorPopoverOpen) onCloseError();
-                else onOpenError(action.id);
-
-                return;
-              }
-
-              onExecute(action);
-            }}
-          >
-            <ActionGlyph kind={glyph} />
-            <span className="pa-label">{stopping ? `Quitting ${action.label}` : action.label}</span>
-            {checked ? (
-              <span className={`pa-dot pa-dot-${checked.tone}`} aria-hidden="true" />
-            ) : null}
-            {elapsed ? <span className="pa-elapsed">{elapsed}</span> : null}
-          </button>
-          {canStop ? (
-            <button
-              type="button"
-              className="pa-button pa-stop"
-              aria-label={`Force quit ${action.label}`}
-              title={`Force quit ${action.label}`}
-              onClick={() => onArmStop(action.id)}
-            >
-              <svg className="pa-glyph" viewBox="0 0 16 16" aria-hidden="true">
-                <path d="M4.5 4.5l7 7M11.5 4.5l-7 7" />
-              </svg>
-            </button>
-          ) : null}
-          {state && isRunBusy(state) ? (
-            <ActionStatus id={statusId} run={state} elapsed={elapsed} />
-          ) : null}
-          {!errorPopoverOpen && checked ? (
-            <CheckStatus id={statusId} state={checked} failure={failureMessage} />
-          ) : null}
-          {!errorPopoverOpen && !inOverflow && !checked && failed ? (
-            <span id={statusId} className="pa-status pa-status-failed">
-              <span className="pa-status-error">{failureMessage}</span>
-            </span>
-          ) : null}
-          {errorPopoverOpen && failureMessage ? (
-            <FailurePopover
-              title={`${action.label} failed`}
-              message={failureMessage}
-              retryLabel="Retry"
-              onRetry={() => onExecute(action)}
-              onDismiss={() =>
-                onDismissError(action.id, state?.status === "failed" ? state.detail : null)
-              }
-              onClose={onCloseError}
-            />
-          ) : null}
-          {inOverflow && failed && failureMessage ? (
-            <div className="pa-inline-error" role="alert">
-              <span className="pa-inline-error-text">{failureMessage}</span>
-              <button
-                type="button"
-                className="pa-inline-dismiss"
-                onClick={() =>
-                  onDismissError(action.id, state?.status === "failed" ? state.detail : null)
-                }
-              >
-                Dismiss
-              </button>
-            </div>
-          ) : null}
-        </div>
+        {hint && !inOverflow ? <TooltipTrigger asChild>{control}</TooltipTrigger> : control}
       </ResourceContextMenu>
+    );
+
+    return hint && !inOverflow ? (
+      <ActionHint key={action.id} status={hint}>
+        {menu}
+      </ActionHint>
+    ) : (
+      menu
     );
   }
 
@@ -405,36 +555,8 @@ export function ProjectActionsBarView({
     if (!loadError) return null;
 
     return (
-      <div ref={barRef} className="pa-bar" aria-label="Project actions">
-        <div className="pa-group pa-failed">
-          <button
-            type="button"
-            className="pa-button"
-            aria-expanded={loadPopoverOpen}
-            aria-label="Project actions failed to load"
-            onClick={() => setLoadPopoverOpen((open) => !open)}
-          >
-            <ActionGlyph kind="failed" />
-            <span className="pa-label">Actions</span>
-          </button>
-          {loadPopoverOpen ? (
-            <FailurePopover
-              title="Project actions failed to load"
-              message={loadError}
-              retryLabel="Retry"
-              onRetry={() => {
-                setLoadPopoverOpen(false);
-                onRefresh();
-              }}
-              onDismiss={null}
-              onClose={() => setLoadPopoverOpen(false)}
-            />
-          ) : (
-            <span className="pa-status pa-status-failed">
-              <span className="pa-status-error">{loadError}</span>
-            </span>
-          )}
-        </div>
+      <div className="pa-bar" aria-label="Project actions">
+        {loadFailure("Project actions failed to load", "Actions", loadError)}
       </div>
     );
   }
@@ -465,66 +587,43 @@ export function ProjectActionsBarView({
     .find(Boolean);
 
   return (
-    <div ref={barRef} className="pa-bar" aria-label="Project actions">
+    <div className="pa-bar" aria-label="Project actions">
       {visible.map((action) => renderAction(action, false))}
       {overflow.length > 0 ? (
-        <details className="pa-menu">
-          <summary aria-label={compact ? "Project actions" : "More project actions"}>
-            {overflowBusy ? <ActionGlyph kind="running" /> : null}
-            {overflowElapsed ? <span className="pa-elapsed">{overflowElapsed}</span> : null}
-            {overflowFailed || loadError ? <ActionGlyph kind="failed" /> : null}
-            {overflowAttention ? (
-              <span className="pa-dot pa-dot-attention" aria-hidden="true" />
-            ) : null}
-            <span className="pa-label">{compact ? "Actions" : "More"}</span>
-            <svg className="pa-glyph pa-chevron" viewBox="0 0 16 16" aria-hidden="true">
-              <path d="M4 6.5l4 4 4-4" />
-            </svg>
-          </summary>
-          <div className="pa-popover">
-            {overflow.map((action) => renderAction(action, true))}
-            {loadError ? (
-              <div className="pa-inline-error" role="alert">
-                <span className="pa-inline-error-text">{loadError}</span>
-                <button type="button" className="pa-inline-dismiss" onClick={onRefresh}>
-                  Retry
-                </button>
-              </div>
-            ) : null}
-          </div>
-        </details>
+        <HeaderPopover
+          title="Project actions"
+          className="pa-popover"
+          trigger={
+            <button
+              type="button"
+              className="pa-menu"
+              aria-label={compact ? "Project actions" : "More project actions"}
+            >
+              {overflowBusy ? <ActionGlyph kind="running" /> : null}
+              {overflowElapsed ? <span className="pa-elapsed">{overflowElapsed}</span> : null}
+              {overflowFailed || loadError ? <ActionGlyph kind="failed" /> : null}
+              {overflowAttention ? (
+                <span className="pa-dot pa-dot-attention" aria-hidden="true" />
+              ) : null}
+              <span className="pa-label">{compact ? "Actions" : "More"}</span>
+              <svg className="pa-glyph pa-chevron" viewBox="0 0 16 16" aria-hidden="true">
+                <path d="M4 6.5l4 4 4-4" />
+              </svg>
+            </button>
+          }
+        >
+          {overflow.map((action) => renderAction(action, true))}
+          {loadError ? (
+            <div className="pa-inline-error" role="alert">
+              <span className="pa-inline-error-text">{loadError}</span>
+              <button type="button" className="pa-inline-dismiss" onClick={onRefresh}>
+                Retry
+              </button>
+            </div>
+          ) : null}
+        </HeaderPopover>
       ) : loadError ? (
-        <div className="pa-group pa-failed">
-          <button
-            type="button"
-            className="pa-button pa-icon-only"
-            aria-label="Project actions refresh failed"
-            aria-expanded={loadPopoverOpen}
-            onClick={() => {
-              onCloseError();
-              setLoadPopoverOpen((open) => !open);
-            }}
-          >
-            <ActionGlyph kind="failed" />
-          </button>
-          {loadPopoverOpen ? (
-            <FailurePopover
-              title="Refresh failed"
-              message={loadError}
-              retryLabel="Retry"
-              onRetry={() => {
-                setLoadPopoverOpen(false);
-                onRefresh();
-              }}
-              onDismiss={null}
-              onClose={() => setLoadPopoverOpen(false)}
-            />
-          ) : (
-            <span className="pa-status pa-status-failed">
-              <span className="pa-status-error">{loadError}</span>
-            </span>
-          )}
-        </div>
+        loadFailure("Project actions refresh failed", null, loadError)
       ) : null}
     </div>
   );

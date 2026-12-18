@@ -202,7 +202,7 @@ Plugin or app CSS that guesses the traffic-light reserve. Use `var(--omnyo-windo
 
 | File | Lines |
 | --- | --- |
-| [standalone-plugins/canvas/app.css](../../../standalone-plugins/canvas/app.css) | 181 |
+| [standalone-plugins/canvas/app.css](../../../standalone-plugins/canvas/app.css) | 173 |
 
 ### Listed by hand
 

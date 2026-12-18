@@ -1,11 +1,13 @@
+import "./dom";
 import assert from "node:assert/strict";
-import { test } from "node:test";
-import { act, createElement } from "react";
-import { create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
-import type { Action } from "../contract";
+import { afterEach, test } from "node:test";
+import { createElement, useState } from "react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
+import type { Action, Run } from "../contract";
 import { ProjectActionsBarView, type ProjectActionsBarViewProps } from "../bar-view";
 
-Object.defineProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT", { value: true, configurable: true });
+afterEach(cleanup);
 
 const launchMac: Action = {
   id: "launch-mac",
@@ -62,151 +64,189 @@ function baseProps(
   };
 }
 
-function collectText(node: ReactTestInstance): string {
-  return node.children
-    .map((child) =>
-      child instanceof Object && "children" in child ? collectText(child) : String(child),
-    )
-    .join(" ");
+const failed: Run = {
+  id: launchMac.id,
+  status: "failed",
+  detail: "Helper tools failed: missing Xcode",
+  url: null,
+  startedAt: null,
+  activity: null,
+};
+
+const running: Run = {
+  ...failed,
+  status: "running",
+  detail: "",
+  startedAt: 7000,
+  activity: { text: "Launching example", progress: { current: 4, total: 4 } },
+};
+
+function bar(props: ProjectActionsBarViewProps) {
+  return createElement(TooltipProvider, {
+    delayDuration: 0,
+    children: createElement(ProjectActionsBarView, props),
+  });
 }
 
-function classList(node: ReactTestInstance): string {
-  return String(node.props.className ?? "");
+function actionsWith(run: Run) {
+  return { revision: 1, actions: [launchMac, openLanding], runs: [run], states: [] };
 }
 
-test("visible action failure renders on the failing action without spawning a More menu", async () => {
-  let retriedId: string | null = null;
-  let dismissed: { id: string; detail: string | null } | null = null;
+test("failure is attached to the failing action but floats outside the clipped row", () => {
+  let retry: string | undefined;
+  let dismissed;
 
-  let root: ReactTestRenderer;
-  await act(async () => {
-    root = create(
-      createElement(
-        ProjectActionsBarView,
-        baseProps({
-          snapshot: {
-            revision: 1,
-            actions: [launchMac, openLanding],
-            runs: [
-              {
-                id: "launch-mac",
-                status: "failed",
-                detail: "Helper tools failed: missing Xcode",
-                url: null,
-                startedAt: null,
-                activity: null,
-              },
-            ],
-            states: [],
-          },
-          openErrorActionId: "launch-mac",
-          onExecute: (action) => {
-            retriedId = action.id;
-          },
-          onDismissError: (id, detail) => {
-            dismissed = { id, detail };
-          },
-        }),
-      ),
-    );
-  });
-
-  assert.equal(root!.root.findAllByType("details").length, 0);
-
-  const alerts = root!.root.findAll((node) => node.type === "div" && node.props.role === "alert");
-
-  assert.equal(alerts.length, 1);
-  assert.match(collectText(alerts[0]!), /Launch Mac failed/);
-  assert.match(collectText(alerts[0]!), /Helper tools failed: missing Xcode/);
-
-  const groups = root!.root.findAll(
-    (node) => node.type === "div" && classList(node).includes("pa-group"),
+  const { container } = render(
+    bar(
+      baseProps({
+        snapshot: actionsWith(failed),
+        openErrorActionId: launchMac.id,
+        onExecute: (action) => {
+          retry = action.id;
+        },
+        onDismissError: (id, detail) => {
+          dismissed = { id, detail };
+        },
+      }),
+    ),
   );
 
-  assert.equal(groups.length, 2);
-  assert.match(String(groups[0]!.props.className), /\bpa-failed\b/);
-  assert.doesNotMatch(String(groups[1]!.props.className), /\bpa-failed\b/);
-  assert.equal(groups[0]!.findAll((node) => node.props.role === "alert").length, 1);
-  assert.equal(groups[1]!.findAll((node) => node.props.role === "alert").length, 0);
-
-  const retryButton = alerts[0]!.find(
-    (node) => node.type === "button" && collectText(node).trim() === "Retry",
-  );
-
-  const dismissButton = alerts[0]!.find(
-    (node) => node.type === "button" && collectText(node).trim() === "Dismiss",
-  );
-
-  await act(async () => {
-    retryButton.props.onClick();
-    dismissButton.props.onClick();
-  });
-
-  assert.equal(retriedId, "launch-mac");
-  assert.deepEqual(dismissed, {
-    id: "launch-mac",
-    detail: "Helper tools failed: missing Xcode",
-  });
-
-  await act(async () => {
-    root!.unmount();
-  });
+  assert.equal(screen.queryByLabelText("More project actions"), null);
+  const dialog = screen.getByRole("dialog", { name: "Launch Mac failed", hidden: true });
+  assert.equal(container.contains(dialog), false);
+  assert.ok(dialog.hasAttribute("data-omnyo-portaled-overlay"));
+  const launch = screen.getByRole("button", { name: "Launch Mac" });
+  assert.equal(launch.getAttribute("aria-controls"), dialog.id);
+  assert.ok(launch.closest(".pa-failed"));
+  assert.equal(screen.getByRole("button", { name: "Open landing" }).closest(".pa-failed"), null);
+  const alert = within(dialog).getByRole("alert", { hidden: true });
+  assert.match(alert.textContent ?? "", /Launch Mac failed/);
+  assert.ok(alert.textContent?.includes(failed.detail));
+  fireEvent.click(within(alert).getByText("Retry"));
+  fireEvent.click(within(alert).getByText("Dismiss"));
+  assert.equal(retry, launchMac.id);
+  assert.deepEqual(dismissed, { id: launchMac.id, detail: failed.detail });
 });
 
-test("More summary shows no error glyph when a visible action failed and only shows it for overflow failures", async () => {
-  let root: ReactTestRenderer;
-  await act(async () => {
-    root = create(
-      createElement(
-        ProjectActionsBarView,
-        baseProps({
-          snapshot: {
-            revision: 1,
-            actions: [launchMac, openLanding, extraTool],
-            runs: [
-              {
-                id: "launch-mac",
-                status: "failed",
-                detail: "Build failed",
-                url: null,
-                startedAt: null,
-                activity: null,
-              },
-            ],
-            states: [],
-          },
-        }),
-      ),
-    );
-  });
+test("More signals only overflow failures, opens outside the row and releases focus on Escape", async () => {
+  const actions = [launchMac, openLanding, extraTool];
 
-  const summary = root!.root.findByType("summary");
-  assert.equal(summary.findAll((node) => classList(node).includes("pa-glyph-failed")).length, 0);
-
-  await act(async () => {
-    root!.update(
-      createElement(
-        ProjectActionsBarView,
-        baseProps({
-          snapshot: {
-            revision: 1,
-            actions: [launchMac, openLanding, extraTool],
-            runs: [],
-            states: [],
-          },
-          actionErrors: new Map([["extra-tool", "Omnyo could not open the URL."]]),
-        }),
-      ),
-    );
-  });
-
-  assert.equal(
-    root!.root.findByType("summary").findAll((node) => classList(node).includes("pa-glyph-failed"))
-      .length,
-    1,
+  const { container, rerender } = render(
+    bar(baseProps({ snapshot: { ...actionsWith(failed), actions } })),
   );
 
-  await act(async () => {
-    root!.unmount();
-  });
+  const more = screen.getByRole("button", { name: "More project actions" });
+  assert.equal(more.querySelector(".pa-glyph-failed"), null);
+
+  rerender(
+    bar(
+      baseProps({
+        snapshot: { revision: 1, actions, runs: [], states: [] },
+        actionErrors: new Map([[extraTool.id, "Cannot open"]]),
+      }),
+    ),
+  );
+  assert.ok(more.querySelector(".pa-glyph-failed"));
+  fireEvent.click(more);
+  const panel = screen.getByRole("dialog", { hidden: true });
+  assert.equal(container.contains(panel), false);
+  assert.ok(within(panel).getByText("Cannot open"));
+  fireEvent.keyDown(document, { key: "Escape" });
+  await waitFor(() => assert.ok(!screen.queryByRole("dialog", { hidden: true })));
+  await waitFor(() => assert.ok(document.activeElement === more));
+});
+
+test("running status stays accessible, yields to a peer and never covers Retry", async () => {
+  const props = baseProps({ snapshot: actionsWith(running) });
+  const { container, rerender } = render(bar(props));
+  const status = screen.getByRole("status");
+  assert.ok(status.textContent?.includes("Step 4 of 4"));
+  const trigger = screen.getByRole("button", { name: /^Launch Mac/ });
+  assert.equal(trigger.getAttribute("aria-describedby"), status.id);
+  fireEvent.pointerMove(trigger);
+  const hint = await screen.findByRole("tooltip", { hidden: true });
+  assert.equal(container.contains(hint), false);
+  assert.ok(hint.textContent?.includes("Launching example"));
+  rerender(bar({ ...props, snapshot: actionsWith(failed), openErrorActionId: launchMac.id }));
+  await waitFor(() => assert.ok(!screen.queryByRole("tooltip", { hidden: true })));
+  assert.ok(screen.getByText("Retry"));
+});
+
+test("opening a peer removes a running hint and blocks a keyboard hint", async () => {
+  render(bar(baseProps({ snapshot: actionsWith(running) })));
+  const trigger = screen.getByRole("button", { name: /^Launch Mac/ });
+  fireEvent.pointerMove(trigger);
+  await screen.findByRole("tooltip", { hidden: true });
+  const peer = document.createElement("div");
+  peer.setAttribute("role", "dialog");
+  peer.setAttribute("data-omnyo-portaled-overlay", "");
+  document.body.append(peer);
+
+  try {
+    await waitFor(() => assert.ok(!screen.queryByRole("tooltip", { hidden: true })));
+    fireEvent.pointerLeave(trigger);
+    fireEvent.keyDown(document, { key: "Tab" });
+    fireEvent.focus(trigger);
+    assert.ok(!screen.queryByRole("tooltip", { hidden: true }));
+  } finally {
+    peer.remove();
+  }
+});
+
+test("a late failure preserves an active peer's focus and remains available from its button", async () => {
+  const peer = document.createElement("div");
+  peer.setAttribute("role", "dialog");
+  peer.setAttribute("data-omnyo-portaled-overlay", "");
+  peer.tabIndex = -1;
+  document.body.append(peer);
+
+  try {
+    peer.focus();
+
+    function Failure() {
+      const [open, setOpen] = useState<string | null>(launchMac.id);
+
+      return bar(
+        baseProps({
+          snapshot: actionsWith(failed),
+          openErrorActionId: open,
+          onOpenError: setOpen,
+          onCloseError: () => setOpen(null),
+        }),
+      );
+    }
+
+    render(createElement(Failure));
+    const trigger = screen.getByRole("button", { name: "Launch Mac" });
+    await waitFor(() => assert.equal(trigger.getAttribute("aria-expanded"), "false"));
+    assert.ok(document.activeElement === peer);
+    assert.equal(screen.queryByText("Retry"), null);
+    peer.remove();
+    fireEvent.click(trigger);
+    assert.ok(screen.getByText("Retry"));
+  } finally {
+    peer.remove();
+  }
+});
+
+test("load errors use the same portal and preserve refresh", () => {
+  let refreshed = false;
+
+  const { container } = render(
+    bar(
+      baseProps({
+        snapshot: { revision: 1, actions: [], runs: [], states: [] },
+        loadError: "Load unavailable",
+        onRefresh: () => {
+          refreshed = true;
+        },
+      }),
+    ),
+  );
+
+  fireEvent.click(screen.getByLabelText("Project actions failed to load"));
+  const alert = screen.getByRole("alert", { hidden: true });
+  assert.equal(container.contains(alert), false);
+  fireEvent.click(within(alert).getByText("Retry"));
+  assert.ok(refreshed);
 });

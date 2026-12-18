@@ -55,7 +55,6 @@ function recordPluginToast(
           },
         ]
       : [],
-    badge: tone !== "success",
     createdAt: Date.now(),
   });
 }

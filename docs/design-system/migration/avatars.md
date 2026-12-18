@@ -245,7 +245,7 @@ A local component named `*Avatar` that draws its own picture or initial. `Avatar
 
 ## Left alone on purpose
 
-51 more sites match this family but stay as they are, for the reason in each rule, plus 1 listed by hand. They are listed so that every raw element in the [census](README.md#census) has an owner.
+49 more sites match this family but stay as they are, for the reason in each rule, plus 1 listed by hand. They are listed so that every raw element in the [census](README.md#census) has an owner.
 
 ### `provider-avatar-button` — 1 elements in 1 files
 
@@ -265,7 +265,7 @@ Content, attachments and captured frames. Preserve alt text, image sources, load
 | [apps/app/src/components/plugin/management/PluginMarketplaceListing.tsx](../../../apps/app/src/components/plugin/management/PluginMarketplaceListing.tsx) | 243 |
 | [apps/app/src/components/plugin/PluginImagePreview.tsx](../../../apps/app/src/components/plugin/PluginImagePreview.tsx) | 35 |
 | [apps/app/src/components/promptbox/AttachmentPreview.tsx](../../../apps/app/src/components/promptbox/AttachmentPreview.tsx) | 159 |
-| [apps/app/src/components/promptbox/editor/PromptImageAnchorPill.tsx](../../../apps/app/src/components/promptbox/editor/PromptImageAnchorPill.tsx) | 225, 272 |
+| [apps/app/src/components/promptbox/editor/PromptImageAnchorPill.tsx](../../../apps/app/src/components/promptbox/editor/PromptImageAnchorPill.tsx) | 226, 275 |
 | [apps/app/src/components/secondary-panel/BrowserTabContent.tsx](../../../apps/app/src/components/secondary-panel/BrowserTabContent.tsx) | 1105 |
 | [apps/app/src/components/secondary-panel/FilePreview.tsx](../../../apps/app/src/components/secondary-panel/FilePreview.tsx) | 1306 |
 | [apps/app/src/components/sidebar/ProjectFace.tsx](../../../apps/app/src/components/sidebar/ProjectFace.tsx) | 170, 210 |
@@ -275,11 +275,11 @@ Content, attachments and captured frames. Preserve alt text, image sources, load
 | [plugins/browser-automation/app.tsx](../../../plugins/browser-automation/app.tsx) | 226 |
 | [plugins/browser-automation/visual-controls.tsx](../../../plugins/browser-automation/visual-controls.tsx) | 289 |
 | [plugins/tasks/views/activity/task-activity.tsx](../../../plugins/tasks/views/activity/task-activity.tsx) | 199 |
-| [plugins/tasks/views/detail/attachments.tsx](../../../plugins/tasks/views/detail/attachments.tsx) | 154, 330 |
+| [plugins/tasks/views/detail/attachments.tsx](../../../plugins/tasks/views/detail/attachments.tsx) | 121, 312 |
 | [plugins/team-chat/app/ChannelTimeline.tsx](../../../plugins/team-chat/app/ChannelTimeline.tsx) | 655 |
 | [plugins/team-chat/app/ChatMarkdown.tsx](../../../plugins/team-chat/app/ChatMarkdown.tsx) | 379 |
 | [plugins/team-chat/app/LightboxImage.tsx](../../../plugins/team-chat/app/LightboxImage.tsx) | 35, 42 |
-| [standalone-plugins/canvas/components/item-share.tsx](../../../standalone-plugins/canvas/components/item-share.tsx) | 638 |
+| [standalone-plugins/canvas/components/item-share.tsx](../../../standalone-plugins/canvas/components/item-share.tsx) | 640 |
 | [standalone-plugins/canvas/components/media.tsx](../../../standalone-plugins/canvas/components/media.tsx) | 189 |
 | [standalone-plugins/report-bug/app.tsx](../../../standalone-plugins/report-bug/app.tsx) | 856, 938, 1103 |
 
@@ -311,15 +311,13 @@ Clipboard payloads, image decoding and screenshot clones need image bytes outsid
 | [apps/app/src/lib/message-clipboard.ts](../../../apps/app/src/lib/message-clipboard.ts) | 19 |
 | [standalone-plugins/report-bug/src/redacted-screenshot.ts](../../../standalone-plugins/report-bug/src/redacted-screenshot.ts) | 396 |
 
-### `not-a-person-css` — 4 lines in 2 files
+### `not-a-person-css` — 2 lines in 2 files
 
 Leave: plugin tiles in an avatar's place that are not a person: Chat Topics' coworker glyph with a presence dot, and Sentry's project letter tile.
 
 | File | Lines |
 | --- | --- |
-| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 2307 |
-| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 2307 |
-| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 2307 |
+| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 2303 |
 | [standalone-plugins/sentry/src/ui/style.css](../../../standalone-plugins/sentry/src/ui/style.css) | 249 |
 
 ### Left alone, listed by hand

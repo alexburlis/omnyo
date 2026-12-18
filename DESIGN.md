@@ -349,6 +349,111 @@ On macOS, shared right-click menus use NSMenu. An explicit `nativeMenu={false}`
 allows HTML content when a menu needs controls beyond native menu items. On
 web, Windows and Linux, shared right-click menus keep their HTML rendering.
 
+## Windows, popovers and clipping
+
+Every floating surface belongs to one window and one interaction. Identify
+the presenter, pane, trigger, parent surface and dismissal path. The frontmost
+interactive surface must also own hit testing, focus and dismissal.
+
+- **Keep layout boundaries intact.** A header, scroll area, canvas, split pane
+  or transformed ancestor may clip its own content. Keep the trigger, meter
+  and decorative badges there. Put escaping content in a shared portal in the
+  owning document. Use Tooltip for passive descriptions, Popover for controls,
+  the shared menus for actions and Dialog or the responsive drawer for modal
+  work. Verify the content actually portals. A bigger z-index cannot escape a
+  clipping ancestor or a parent stacking context.
+- **Order by ownership.** A passive hint yields to an unrelated interactive
+  surface. Opening a peer replaces the previous transient surface. Background
+  results stay available at their trigger without taking over an active
+  interaction. A submenu, picker or confirmation belongs above its parent.
+  Keep deliberately persistent panels and notices usable without covering
+  the active controls. During exit, a retired surface must release input.
+- **Keep input and paint order together.** Only the top eligible child handles
+  Escape, Back or an outside press. Return keyboard focus to its visible opener
+  or the nearest live owner. Preserve focus at the new target on an outside
+  click. A modal owns its scrim, isolates background input and contains Tab,
+  including its child portals. Close on owner teardown or loss of the anchor.
+  A portal marker alone cannot identify a child.
+- **Fit the usable space.** Use the owner pane or window's visual viewport,
+  including safe areas, keyboard and native chrome. Flip or shift at edges,
+  cap both dimensions to the available space, wrap long text and scroll
+  within the surface. Keep every action reachable. Use a compact sheet when
+  the anchored layout no longer fits. Recompute or dismiss on scroll, pane
+  resize, zoom, keyboard changes and anchor movement. A hidden trigger must
+  never leave an invisible focus trap.
+- **Respect native boundaries.** Preserve plugin scope and retention through
+  `usePortalScopeProps`. Mark floating content with
+  `data-omnyo-portaled-overlay` for no-drag regions and the browser occlusion
+  bridge. Mark the interactive surface, including a collapsed trigger, instead
+  of its full-window positioning wrapper. An owning shelf leaves its own native
+  child visible. Other intersecting panels hide the child. Set
+  `data-omnyo-native-occlusion="passive"` on hover previews so they yield to
+  the native view without pausing playback. Remove it when pinned. Use
+  `data-omnyo-native-occlusion="window"` on a window-wide modal so even a
+  distant native control yields. Release input and occlusion on dismissal.
+  Browser top-layer elements, iframes, Electron child views, OS dialogs
+  and mobile presenters each have separate ordering. Bind them to the right
+  window, fit its work area and restore the owner on dismissal.
+- **Review exceptions.** Use [the app layer map](apps/app/src/components/ui/app-overlay-layers.ts)
+  and shared components. Keep local stacking inside its owner. The
+  [overlay check](scripts/overlay-layers.test.mjs) runs with `pnpm lint`,
+  `pnpm run check:overlays` and the root script tests. It checks the shared
+  token values and records layer expressions, literal layers at or above the
+  shared portal band (50), React and Radix portal targets, browser top-layer
+  usage and Electron window, view and always-on-top calls. Review each
+  changed owner or target, even when the totals stay the same. Remove retired
+  entries. For a new low-level use, document the owner, why a shared primitive
+  is insufficient, collision handling and a focused regression check in the
+  change. The inventory includes legacy risks and non-overlay mounts.
+- **Register each new overlay.** Run `pnpm run check:overlays` to see the
+  missing source keys. Each key identifies the file, enclosing owner, overlay
+  API and occurrence. Add those keys to `sites` in the
+  [shared registry](apps/app/tests/overlay-registry.mjs). Use the same
+  `id` as the exported fixture function. Extend an existing fixture only
+  if it exercises every assigned site on each run.
+  - For a single surface, follow `Picker` in the
+    [renderer fixtures](apps/app/tests/overlay-fixtures.jsx). Mount the real
+    component. Give the registry its trigger, a specific selector, expected
+    text and action count. The runner opens it, measures short, narrow and
+    zoomed windows and checks Escape and focus return for trigger cases.
+  - For nested or competing overlays, use an async `flow` like
+    `HeaderInteraction`. Return geometry samples of the active surfaces.
+    For window or view ordering, add an async `native` case in the
+    [Electron fixtures](apps/desktop/test/overlay-native-fixtures.mjs).
+  - The [legacy inventory](scripts/overlay-legacy.txt) lists pre-existing
+    sites still awaiting coverage. Delete entries when retiring or covering
+    them. If a sibling shares the same owner and API, cover the whole group
+    so an insertion cannot transfer an exemption. Review the deletion-only
+    diff before updating the snapshot checksum in the static test.
+  - Discovery recognizes shared UI and Radix primitives, portals, browser
+    top-layer elements, overlay markers, plugin slots, positioned layers
+    and Electron constructors. For a new pattern, add a failing example in
+    [discovery tests](scripts/overlay-discovery.test.mjs), extend the
+    [scanner](scripts/lib/overlay-layers.mjs) and verify that the fixture
+    records the site. A host outside Electron needs its own driver.
+- **Verify behavior.** Exercise the actual trigger in a clipped container,
+  near both edges, in a short window and at compact width. Check bounds,
+  scrolling to the last action, the pointer target, keyboard focus and
+  dismissal. Cover a peer already open, a late result and a nested child.
+  For native overlaps verify the owning presenter separately. Static checks
+  cannot establish geometry, computed stacking, or native hit testing.
+- **Check the rendered window.** Root `pnpm lint` and `pnpm test:scripts`
+  both run `pnpm run check:overlays:native` automatically. This check uses
+  a hidden Electron window and a disposable profile. On headless Linux,
+  wrap the command with `xvfb-run -a`. The [test build](apps/desktop/test/overlay-trace.mjs)
+  traces registered expressions per run. It marks renderer content so the
+  geometry check can identify which component actually appeared. A missing
+  site fails the case even when another overlay fits the screen.
+  The [geometry check](apps/desktop/test/overlay-geometry.mjs) measures text
+  lines, clip bounds and overlay hit targets after layout. It samples centers
+  and edges, including opaque solid covers that ignore pointer input. Horizontal
+  ellipses cannot excuse vertical clipping. Scroll each action into view and
+  check it there. The header fixture opens Glance over a running action, delivers
+  a late failure, checks focus return and activates Retry.
+  A pass covers the mounted states, sizes and sampled points. Add cases for
+  changed routes and presenters. Use pixel checks for images, filters and
+  pseudo-elements that can obscure controls.
+
 ## Window chrome
 
 - Desktop windows put the work on one card without a bottom status bar. The list column, the content column and the inspector share `--canvas` and are divided by 1 px `--card-edge` lines. The card has a 16 px radius and sits 8 px inside the window’s top, bottom and trailing edges.

@@ -79,6 +79,7 @@ export function BlockingOverlay({
   return (
     <div
       ref={layerRef}
+      data-omnyo-portaled-overlay=""
       role="dialog"
       aria-modal="true"
       aria-hidden={!open || undefined}

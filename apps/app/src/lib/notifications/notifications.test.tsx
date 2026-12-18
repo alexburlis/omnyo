@@ -1,22 +1,14 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  renderHook,
-  screen,
-} from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { AppToastContent, appToast } from "@/components/ui/app-toast";
 import { createRecordingToast } from "./plugin-toast-recording";
 import {
-  closeNotificationCenter,
+  consumeNotificationCenterRequest,
   getNotificationCenterState,
   getNotifications,
   openNotificationCenter,
   resetNotificationStore,
-  useUnseenNotificationCount,
 } from "./notification-store";
 
 beforeEach(() => {
@@ -87,54 +79,27 @@ describe("toast history", () => {
   });
 });
 
-describe("unseen notifications", () => {
-  it("counts notifications recorded since the centre was last opened", () => {
-    const now = vi.spyOn(Date, "now").mockReturnValue(1_000);
-    const { result } = renderHook(() => useUnseenNotificationCount());
+it("consumes only the latest request for Recent and keeps its history", () => {
+  appToast.message("Plugin installed");
+  appToast.success("Draft saved");
+  const history = getNotifications();
+  openNotificationCenter(history[1]?.id);
+  const stale = getNotificationCenterState();
+  openNotificationCenter(history[0]?.id);
+  const current = getNotificationCenterState();
 
-    act(() => {
-      appToast.message("Plugin installed");
-      appToast.message("Plugin enabled");
-    });
-    expect(result.current).toBe(2);
-
-    now.mockReturnValue(2_000);
-    act(() => {
-      openNotificationCenter();
-      closeNotificationCenter();
-    });
-    expect(result.current).toBe(0);
-    expect(getNotifications()).toEqual([]);
-
-    now.mockReturnValue(3_000);
-    act(() => {
-      appToast.message("Plugin updated");
-    });
-    expect(result.current).toBe(1);
+  expect(consumeNotificationCenterRequest(stale)).toBe(false);
+  expect(getNotificationCenterState()).toBe(current);
+  expect(consumeNotificationCenterRequest(current)).toBe(true);
+  expect(consumeNotificationCenterRequest(current)).toBe(false);
+  expect(getNotificationCenterState()).toEqual({
+    open: false,
+    focusedId: null,
   });
-
-  it("lists confirmations of the user's own actions without counting them", () => {
-    vi.spyOn(Date, "now").mockReturnValue(1_000);
-    const { result } = renderHook(() => useUnseenNotificationCount());
-
-    const pluginToast = createRecordingToast(
-      Object.assign(vi.fn(), { success: vi.fn() }),
-    );
-
-    act(() => {
-      appToast.success("Thread archived", { undo: vi.fn() });
-      pluginToast.success("Draft saved");
-      appToast.message("Message queued", { badge: false });
-    });
-    expect(getNotifications()).toHaveLength(3);
-    expect(result.current).toBe(0);
-
-    act(() => {
-      appToast.success("Updated Omnyo", { badge: true });
-      appToast.error("Archive failed");
-    });
-    expect(result.current).toBe(2);
-  });
+  expect(getNotifications().map((item) => item.title)).toEqual([
+    "Draft saved",
+    "Plugin installed",
+  ]);
 });
 
 describe("truncated toast descriptions", () => {

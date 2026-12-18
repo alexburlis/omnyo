@@ -1,5 +1,7 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { createPortal } from "react-dom";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import * as Dialog from "@radix-ui/react-dialog";
+import { usePortalScopeProps } from "@omnyo/shared-ui/lib/portal-scope";
+import { useBrowserDimmingModal } from "@omnyo/shared-ui/hooks/use-browser-dimming-modal";
 import { z } from "zod";
 import {
   experimental_useAppContext,
@@ -42,14 +44,6 @@ export const openCollectionDetailSchema = z.object({
   collectionId: z.string().min(1),
 });
 
-const browserDimmingCountKey = Symbol.for("omnyo.browser-dimming-modal-count.v1");
-
-const browserDimmingChangeEvent = "omnyo:browser-dimming-modal-change";
-
-interface DimmingModalWindow extends Window {
-  [browserDimmingCountKey]?: number;
-}
-
 const storedPreferencesSchema = z.object({
   section: z.unknown().optional(),
   expanded: z.array(z.string()).optional(),
@@ -57,21 +51,6 @@ const storedPreferencesSchema = z.object({
   provider: z.string().optional(),
   draft: z.array(z.unknown()).optional(),
 });
-
-function changeBrowserDimmingModalCount(delta: number): void {
-  const owner: DimmingModalWindow = window;
-  owner[browserDimmingCountKey] = Math.max(0, (owner[browserDimmingCountKey] ?? 0) + delta);
-  window.dispatchEvent(new window.Event(browserDimmingChangeEvent));
-}
-
-function useBrowserDimmingModal(active: boolean): void {
-  useLayoutEffect(() => {
-    if (!active) return;
-    changeBrowserDimmingModalCount(1);
-
-    return () => changeBrowserDimmingModalCount(-1);
-  }, [active]);
-}
 
 export function desktopSkillPackSource(link: DesktopSkillPackImportLink): PackInput {
   if (link.kind === "import") {
@@ -226,7 +205,7 @@ function useOverlayPackWorkspace(active: boolean): SkillWorkspaceState {
 export function SkillPackImportOverlay() {
   const pluginId = experimental_usePluginId();
   const navigate = experimental_useAppNavigate();
-  const headingId = useId();
+  const scopeProps = usePortalScopeProps();
   const requestSeqRef = useRef(0);
   const dialogRef = useRef<HTMLDivElement>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
@@ -250,8 +229,7 @@ export function SkillPackImportOverlay() {
   const closeModal = useCallback(() => {
     setInstallBusy(false);
     setActiveImport(null);
-    queueMicrotask(restorePreviousFocus);
-  }, [restorePreviousFocus]);
+  }, []);
 
   useEffect(() => {
     const desktop = window.omnyoDesktop;
@@ -285,77 +263,68 @@ export function SkillPackImportOverlay() {
       }
     });
 
-    const handleKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (event.key !== "Escape" || installBusy) return;
-      event.preventDefault();
-      event.stopPropagation();
-      closeModal();
-    };
+    return () => cancelAnimationFrame(frame);
+  }, [activeImport?.key, isOpen]);
 
-    window.addEventListener("keydown", handleKeyDown, true);
+  if (!activeImport || typeof document === "undefined") return null;
 
-    return () => {
-      cancelAnimationFrame(frame);
-      window.removeEventListener("keydown", handleKeyDown, true);
-    };
-  }, [activeImport?.key, closeModal, installBusy, isOpen]);
-
-  if (!activeImport || typeof document === "undefined") {
-    return null;
-  }
-
-  return createPortal(
-    <div
-      className="sd-modal-backdrop"
-      data-omnyo-portaled-overlay=""
-      data-omnyo-plugin-root=""
-      data-omnyo-plugin={pluginId}
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget && !installBusy) {
-          closeModal();
-        }
+  return (
+    <Dialog.Root
+      open
+      onOpenChange={(open) => {
+        if (!open && !installBusy) closeModal();
       }}
     >
-      <div
-        ref={dialogRef}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={headingId}
-        data-state="open"
-        className="sd-modal-dialog"
-      >
-        <PackExplorer
-          key={activeImport.key}
-          source={activeImport.source}
-          invalidLink={false}
-          presentation="modal"
-          headingId={headingId}
-          state={workspaceState}
-          onCancel={closeModal}
-          onChooseFile={() => {}}
-          onInstallBusy={setInstallBusy}
-          onOpenCollection={(receipt) => {
-            persistSelectedCollection({
-              pluginId,
-              projectId: receipt.projectId,
-              environmentId: receipt.environmentId,
-              collectionId: receipt.collectionId,
-            });
-            window.dispatchEvent(
-              new window.CustomEvent(openCollectionEvent, {
-                detail: {
-                  projectId: receipt.projectId,
-                  environmentId: receipt.environmentId,
-                  collectionId: receipt.collectionId,
-                },
-              }),
-            );
-            closeModal();
-            navigate.toPluginPanel("browse");
+      <Dialog.Portal>
+        <Dialog.Overlay {...scopeProps} className="sd-modal-backdrop" />
+        <Dialog.Content
+          {...scopeProps}
+          ref={dialogRef}
+          aria-describedby={undefined}
+          className="sd-modal-dialog"
+          onOpenAutoFocus={(event) => event.preventDefault()}
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            restorePreviousFocus();
           }}
-        />
-      </div>
-    </div>,
-    document.body,
+          onEscapeKeyDown={(event) => {
+            if (installBusy) event.preventDefault();
+          }}
+          onPointerDownOutside={(event) => {
+            if (installBusy) event.preventDefault();
+          }}
+        >
+          <PackExplorer
+            key={activeImport.key}
+            source={activeImport.source}
+            invalidLink={false}
+            presentation="modal"
+            state={workspaceState}
+            onCancel={closeModal}
+            onChooseFile={() => {}}
+            onInstallBusy={setInstallBusy}
+            onOpenCollection={(receipt) => {
+              persistSelectedCollection({
+                pluginId,
+                projectId: receipt.projectId,
+                environmentId: receipt.environmentId,
+                collectionId: receipt.collectionId,
+              });
+              window.dispatchEvent(
+                new window.CustomEvent(openCollectionEvent, {
+                  detail: {
+                    projectId: receipt.projectId,
+                    environmentId: receipt.environmentId,
+                    collectionId: receipt.collectionId,
+                  },
+                }),
+              );
+              closeModal();
+              navigate.toPluginPanel("browse");
+            }}
+          />
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
   );
 }

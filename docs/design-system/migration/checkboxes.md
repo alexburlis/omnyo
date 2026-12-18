@@ -236,10 +236,10 @@ A native `input type="checkbox"`. Move each to `Checkbox` with a `Label`.
 | [plugins/tasks/views/work/publication.tsx](../../../plugins/tasks/views/work/publication.tsx) | 683, 809 |
 | [plugins/team-chat/app/BotPanel.tsx](../../../plugins/team-chat/app/BotPanel.tsx) | 573, 581, 592, 601, 611, 619, 1129 |
 | [plugins/team-chat/app/ChatSidebar.tsx](../../../plugins/team-chat/app/ChatSidebar.tsx) | 1420, 1531 |
-| [plugins/team-chat/app/MessageComposer.tsx](../../../plugins/team-chat/app/MessageComposer.tsx) | 1206 |
+| [plugins/team-chat/app/MessageComposer.tsx](../../../plugins/team-chat/app/MessageComposer.tsx) | 1236 |
 | [plugins/team-chat/app/SlackImportView.tsx](../../../plugins/team-chat/app/SlackImportView.tsx) | 1059, 1407, 1479, 1691 |
 | [standalone-plugins/canvas/components/node-inspector.tsx](../../../standalone-plugins/canvas/components/node-inspector.tsx) | 612 |
-| [standalone-plugins/canvas/components/project.tsx](../../../standalone-plugins/canvas/components/project.tsx) | 3446 |
+| [standalone-plugins/canvas/components/project.tsx](../../../standalone-plugins/canvas/components/project.tsx) | 3452 |
 | [standalone-plugins/chat-topics/components/inbox-settings.tsx](../../../standalone-plugins/chat-topics/components/inbox-settings.tsx) | 88, 116 |
 | [standalone-plugins/chime/app.tsx](../../../standalone-plugins/chime/app.tsx) | 331, 373, 438, 489 |
 | [standalone-plugins/skill-discovery/library-page.tsx](../../../standalone-plugins/skill-discovery/library-page.tsx) | 642 |

@@ -174,7 +174,7 @@ A padding, margin, gap or offset class in whole pixels or sixteenths of a rem. E
 | [apps/app/src/components/plugin/PluginSettings.tsx](../../../apps/app/src/components/plugin/PluginSettings.tsx) | 917 |
 | [apps/app/src/components/promptbox/banner/LazyQueuedMessagesList.tsx](../../../apps/app/src/components/promptbox/banner/LazyQueuedMessagesList.tsx) | 80 |
 | [apps/app/src/components/promptbox/banner/QueuedMessagesList.tsx](../../../apps/app/src/components/promptbox/banner/QueuedMessagesList.tsx) | 2151 |
-| [apps/app/src/components/promptbox/PromptBoxInternal.tsx](../../../apps/app/src/components/promptbox/PromptBoxInternal.tsx) | 4569, 4702 |
+| [apps/app/src/components/promptbox/PromptBoxInternal.tsx](../../../apps/app/src/components/promptbox/PromptBoxInternal.tsx) | 4570, 4704 |
 | [apps/app/src/components/settings/FilesSettingsPage.tsx](../../../apps/app/src/components/settings/FilesSettingsPage.tsx) | 148 |
 | [apps/app/src/components/settings/MachinesSettingsSection.tsx](../../../apps/app/src/components/settings/MachinesSettingsSection.tsx) | 1467 |
 | [apps/app/src/components/settings/SettingsRootList.tsx](../../../apps/app/src/components/settings/SettingsRootList.tsx) | 29 |
@@ -185,7 +185,7 @@ A padding, margin, gap or offset class in whole pixels or sixteenths of a rem. E
 | [apps/app/src/components/thread/timeline/ThreadContextWindowDetails.tsx](../../../apps/app/src/components/thread/timeline/ThreadContextWindowDetails.tsx) | 240 |
 | [apps/app/src/components/thread/timeline/timeline-step-rail.ts](../../../apps/app/src/components/thread/timeline/timeline-step-rail.ts) | 126, 158 |
 | [apps/app/src/components/tools/plugin-detail-banner.tsx](../../../apps/app/src/components/tools/plugin-detail-banner.tsx) | 46 |
-| [apps/app/src/views/thread-detail/PaneMaximizeButton.tsx](../../../apps/app/src/views/thread-detail/PaneMaximizeButton.tsx) | 54, 55, 56, 57, 206 |
+| [apps/app/src/views/thread-detail/PaneMaximizeButton.tsx](../../../apps/app/src/views/thread-detail/PaneMaximizeButton.tsx) | 52, 53, 54, 55, 186 |
 | [plugins/account-usage/components/usage-footer.tsx](../../../plugins/account-usage/components/usage-footer.tsx) | 870, 974 |
 | [plugins/push-notifications/chat-notices.tsx](../../../plugins/push-notifications/chat-notices.tsx) | 143 |
 | [plugins/tasks/views/activity/task-activity.tsx](../../../plugins/tasks/views/activity/task-activity.tsx) | 260, 749 |

@@ -214,7 +214,7 @@ Decide first; see Open questions.
       "id": "sent-and-saved-files",
       "leave": true,
       "tag": "a|button",
-      "pattern": "INTERACTIVE_ATTACHMENT_PILL_CLASS|relative cursor-zoom-in overflow-hidden rounded-md border|href=\\{attachmentDownloadUrl\\(attachment\\.id\\)\\}|aria-label=\\{`View \\$\\{attachment\\.fileName\\}`\\}|onClick=\\{\\(\\) => setLightbox\\(attachment\\)\\}|href=\\{file\\.downloadUrl\\}",
+      "pattern": "INTERACTIVE_ATTACHMENT_PILL_CLASS|relative cursor-zoom-in overflow-hidden rounded-md border|href=\\{attachmentDownloadUrl\\(attachment\\.id\\)\\}|aria-label=\\{`View \\$\\{attachment\\.fileName\\}`\\}|onClick=\\{\\(\\) => (?:set|open)Lightbox\\(attachment\\)\\}|href=\\{file\\.downloadUrl\\}",
       "paths": [
         "apps/app/src/components/thread/timeline/ConversationAttachments.tsx",
         "plugins/tasks/views/activity/task-activity.tsx",
@@ -241,13 +241,13 @@ Decide first; see Open questions.
   "sites": [
     {
       "file": "plugins/tasks/views/detail/attachments.tsx",
-      "symbol": "removeButton image variant (216)",
-      "note": "A round `bg-black/55 … text-white` remove button over a saved image, handed here by Scrims. Not a chip: swap the classes as in Scrims recipe B (`bg-media-scrim text-media-scrim-foreground hover:bg-media-scrim-hover`). The same `button` (220) draws the file variant (217), a plain icon remove; Icon buttons excludes this file, so it is counted here too: make it `Button variant=\"ghost\" size=\"icon-xs\"`.",
-      "lines": [220]
+      "symbol": "removeButton image variant (195)",
+      "note": "A round `bg-black/55 … text-white` remove button over a saved image, handed here by Scrims. Not a chip: swap the classes as in Scrims recipe B (`bg-media-scrim text-media-scrim-foreground hover:bg-media-scrim-hover`). The same `button` (199) draws the file variant (196), a plain icon remove; Icon buttons excludes this file, so it is counted here too: make it `Button variant=\"ghost\" size=\"icon-xs\"`.",
+      "lines": [199]
     },
     {
       "file": "plugins/tasks/views/detail/attachments.tsx",
-      "symbol": "image file name caption (336)",
+      "symbol": "image file name caption (317)",
       "note": "A caption on ink 55 % (`style` at 338) shown on hover or focus, handed here by Scrims and Hover reveal. Swap the inline style for `bg-media-scrim text-media-scrim-foreground` (Scrims recipe C) and keep it visible on focus."
     }
   ]
@@ -330,18 +330,18 @@ Hidden file inputs beside chat and comment boxes. Match the Attachments pattern:
 
 | File | Lines |
 | --- | --- |
-| [apps/app/src/components/promptbox/PromptBoxInternal.tsx](../../../apps/app/src/components/promptbox/PromptBoxInternal.tsx) | 4476 |
+| [apps/app/src/components/promptbox/PromptBoxInternal.tsx](../../../apps/app/src/components/promptbox/PromptBoxInternal.tsx) | 4477 |
 | [plugins/tasks/views/activity/task-activity.tsx](../../../plugins/tasks/views/activity/task-activity.tsx) | 569 |
 | [plugins/tasks/views/detail/index.tsx](../../../plugins/tasks/views/detail/index.tsx) | 677 |
 | [plugins/tasks/views/manage/new-task-dialog.tsx](../../../plugins/tasks/views/manage/new-task-dialog.tsx) | 755 |
-| [plugins/team-chat/app/MessageComposer.tsx](../../../plugins/team-chat/app/MessageComposer.tsx) | 1218 |
+| [plugins/team-chat/app/MessageComposer.tsx](../../../plugins/team-chat/app/MessageComposer.tsx) | 1248 |
 
 ### Listed by hand
 
 | File | Where | Change |
 | --- | --- | --- |
-| [plugins/tasks/views/detail/attachments.tsx](../../../plugins/tasks/views/detail/attachments.tsx) | `removeButton image variant (216)`, lines 220 | A round `bg-black/55 … text-white` remove button over a saved image, handed here by Scrims. Not a chip: swap the classes as in Scrims recipe B (`bg-media-scrim text-media-scrim-foreground hover:bg-media-scrim-hover`). The same `button` (220) draws the file variant (217), a plain icon remove; Icon buttons excludes this file, so it is counted here too: make it `Button variant="ghost" size="icon-xs"`. |
-| [plugins/tasks/views/detail/attachments.tsx](../../../plugins/tasks/views/detail/attachments.tsx) | `image file name caption (336)` | A caption on ink 55 % (`style` at 338) shown on hover or focus, handed here by Scrims and Hover reveal. Swap the inline style for `bg-media-scrim text-media-scrim-foreground` (Scrims recipe C) and keep it visible on focus. |
+| [plugins/tasks/views/detail/attachments.tsx](../../../plugins/tasks/views/detail/attachments.tsx) | `removeButton image variant (195)`, lines 199 | A round `bg-black/55 … text-white` remove button over a saved image, handed here by Scrims. Not a chip: swap the classes as in Scrims recipe B (`bg-media-scrim text-media-scrim-foreground hover:bg-media-scrim-hover`). The same `button` (199) draws the file variant (196), a plain icon remove; Icon buttons excludes this file, so it is counted here too: make it `Button variant="ghost" size="icon-xs"`. |
+| [plugins/tasks/views/detail/attachments.tsx](../../../plugins/tasks/views/detail/attachments.tsx) | `image file name caption (317)` | A caption on ink 55 % (`style` at 338) shown on hover or focus, handed here by Scrims and Hover reveal. Swap the inline style for `bg-media-scrim text-media-scrim-foreground` (Scrims recipe C) and keep it visible on focus. |
 
 ## Left alone on purpose
 
@@ -355,7 +355,7 @@ Leave: files already sent or saved (sent pills and images in a message, Tasks' s
 | --- | --- |
 | [apps/app/src/components/thread/timeline/ConversationAttachments.tsx](../../../apps/app/src/components/thread/timeline/ConversationAttachments.tsx) | 223, 368, 382, 393 |
 | [plugins/tasks/views/activity/task-activity.tsx](../../../plugins/tasks/views/activity/task-activity.tsx) | 143, 192 |
-| [plugins/tasks/views/detail/attachments.tsx](../../../plugins/tasks/views/detail/attachments.tsx) | 266, 324 |
+| [plugins/tasks/views/detail/attachments.tsx](../../../plugins/tasks/views/detail/attachments.tsx) | 245, 305 |
 | [plugins/team-chat/app/ChannelTimeline.tsx](../../../plugins/team-chat/app/ChannelTimeline.tsx) | 698 |
 
 <!-- inventory:end -->

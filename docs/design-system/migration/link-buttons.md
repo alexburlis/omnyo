@@ -484,7 +484,7 @@ the same change, and the line leaves this inventory without a move.
     { "file": "standalone-plugins/skill-discovery/library-page.tsx", "symbol": "Collection path (1777) and Location (1948) breadcrumbs", "lines": [1777, 1948], "note": "Bare buttons in `nav.sd-crumb`, styled by `.sd-crumb button` → `variant=\"link-muted\" size=\"inline\"`; the nav keeps its 12 px muted type and `›` separators." },
     { "file": "standalone-plugins/workdesk/views.tsx", "symbol": "WorkdeskPage footer chats without a checkpoint", "lines": [1319], "note": "`.wd-footer li button` → `variant=\"link-muted\" size=\"inline\"`, `type=\"button\"`." },
     { "file": "standalone-plugins/workspace-github/app.tsx", "symbol": "InspectorSummary Launchpad line", "lines": [314], "note": "A line that opens its groups, underlined on hover through a `group` span → `variant=\"link\" size=\"inline\"`, keeping the tone icon and `disabled`; `text-sm` and a `gap-3` move to the `ul`." },
-    { "file": "standalone-plugins/workspace-github/components/workbench.tsx", "symbol": "RailRepositories quiet repositories toggle", "lines": [361], "note": "\"+N with nothing open\" / \"Hide quiet repositories\" → `variant=\"link-muted\" size=\"inline\"` in a `mx-1.5 pl-8 text-xs` wrapper." },
+    { "file": "standalone-plugins/workspace-github/components/workbench.tsx", "symbol": "RailRepositories quiet repositories toggle", "lines": [362], "note": "\"+N with nothing open\" / \"Hide quiet repositories\" → `variant=\"link-muted\" size=\"inline\"` in a `mx-1.5 pl-8 text-xs` wrapper." },
     { "file": "standalone-plugins/glance/components/card.tsx", "symbol": "GlanceView goal", "lines": [895], "note": "The muted goal paragraph, clamped to two lines (`line-clamp-2`), that expands in place → `variant=\"link-muted\" size=\"inline\" className=\"block w-full\"` in a `text-xs leading-snug` wrapper; add `aria-expanded`, keep the clamping span. `size=\"inline\"` wraps (`whitespace-normal`)." },
     { "file": "plugins/team-chat/app.tsx", "symbol": "TeamChatPanel bookmark Remove", "lines": [1395], "note": "Muted text action, red on hover, in a bookmark row → `variant=\"link-muted\" size=\"inline\" className=\"shrink-0\"`. The red hover goes (Button has no quiet destructive look); the row's context menu keeps the destructive \"Remove bookmark\"." },
     { "file": "apps/app/src/components/layout/AppShellFrame.tsx", "symbol": "Skip to main content", "lines": [32], "leave": true, "note": "A real in-page link (`href=\"#main-content\"`), hidden until focused. It navigates, so it stays an `<a>`." },
@@ -517,7 +517,7 @@ A Button squeezed into a line with `h-auto p-0` (or `px-0 py-0`). Use `size="inl
 | [apps/app/src/components/code/OmnyoSourceCode.tsx](../../../apps/app/src/components/code/OmnyoSourceCode.tsx) | 594 |
 | [apps/app/src/components/git-diff/GitDiffCardBody.tsx](../../../apps/app/src/components/git-diff/GitDiffCardBody.tsx) | 979, 1058, 1083 |
 | [apps/app/src/components/permissions/MacosAppDragTile.tsx](../../../apps/app/src/components/permissions/MacosAppDragTile.tsx) | 61 |
-| [apps/app/src/components/ui/app-toast.tsx](../../../apps/app/src/components/ui/app-toast.tsx) | 209 |
+| [apps/app/src/components/ui/app-toast.tsx](../../../apps/app/src/components/ui/app-toast.tsx) | 207 |
 | [plugins/account-pool/app.tsx](../../../plugins/account-pool/app.tsx) | 2552 |
 | [plugins/automations/workflow-panel.tsx](../../../plugins/automations/workflow-panel.tsx) | 1601 |
 
@@ -560,7 +560,7 @@ A raw `<button>` in muted or subtle text that turns foreground on hover, with no
 | [standalone-plugins/report-bug/app.tsx](../../../standalone-plugins/report-bug/app.tsx) | 1045 |
 | [standalone-plugins/stats/components/stats-overview.tsx](../../../standalone-plugins/stats/components/stats-overview.tsx) | 130 |
 | [standalone-plugins/workspace-github/components/inspector.tsx](../../../standalone-plugins/workspace-github/components/inspector.tsx) | 256, 331 |
-| [standalone-plugins/workspace-github/components/workbench.tsx](../../../standalone-plugins/workspace-github/components/workbench.tsx) | 301, 833 |
+| [standalone-plugins/workspace-github/components/workbench.tsx](../../../standalone-plugins/workspace-github/components/workbench.tsx) | 302, 851 |
 
 ### `plugin-css-title-button` — 3 elements in 3 files
 
@@ -569,7 +569,7 @@ A raw title button drawn by plugin CSS: Canvas's chat and section titles, State 
 | File | Lines |
 | --- | --- |
 | [standalone-plugins/canvas/components/project-chat.tsx](../../../standalone-plugins/canvas/components/project-chat.tsx) | 638 |
-| [standalone-plugins/canvas/components/project.tsx](../../../standalone-plugins/canvas/components/project.tsx) | 2716 |
+| [standalone-plugins/canvas/components/project.tsx](../../../standalone-plugins/canvas/components/project.tsx) | 2722 |
 | [standalone-plugins/state-machines/src/ui/attention/AttentionCard.tsx](../../../standalone-plugins/state-machines/src/ui/attention/AttentionCard.tsx) | 165 |
 
 ### `plugin-link-class` — 13 lines in 7 files
@@ -592,7 +592,7 @@ The plugin CSS behind those classes, Workdesk's footer list rule and Skill Disco
 
 | File | Lines |
 | --- | --- |
-| [standalone-plugins/canvas/project.css](../../../standalone-plugins/canvas/project.css) | 330, 348 |
+| [standalone-plugins/canvas/project.css](../../../standalone-plugins/canvas/project.css) | 324, 342 |
 | [standalone-plugins/skill-discovery/app.css](../../../standalone-plugins/skill-discovery/app.css) | 130, 150, 165, 175, 449, 457 |
 | [standalone-plugins/state-machines/src/styles/attention.css](../../../standalone-plugins/state-machines/src/styles/attention.css) | 38, 49 |
 | [standalone-plugins/state-machines/src/styles/base.css](../../../standalone-plugins/state-machines/src/styles/base.css) | 139, 152, 156 |
@@ -617,13 +617,13 @@ The plugin CSS behind those classes, Workdesk's footer list rule and Skill Disco
 | [standalone-plugins/skill-discovery/library-page.tsx](../../../standalone-plugins/skill-discovery/library-page.tsx) | `Collection path (1777) and Location (1948) breadcrumbs`, lines 1777, 1948 | Bare buttons in `nav.sd-crumb`, styled by `.sd-crumb button` → `variant="link-muted" size="inline"`; the nav keeps its 12 px muted type and `›` separators. |
 | [standalone-plugins/workdesk/views.tsx](../../../standalone-plugins/workdesk/views.tsx) | `WorkdeskPage footer chats without a checkpoint`, lines 1319 | `.wd-footer li button` → `variant="link-muted" size="inline"`, `type="button"`. |
 | [standalone-plugins/workspace-github/app.tsx](../../../standalone-plugins/workspace-github/app.tsx) | `InspectorSummary Launchpad line`, lines 314 | A line that opens its groups, underlined on hover through a `group` span → `variant="link" size="inline"`, keeping the tone icon and `disabled`; `text-sm` and a `gap-3` move to the `ul`. |
-| [standalone-plugins/workspace-github/components/workbench.tsx](../../../standalone-plugins/workspace-github/components/workbench.tsx) | `RailRepositories quiet repositories toggle`, lines 361 | "+N with nothing open" / "Hide quiet repositories" → `variant="link-muted" size="inline"` in a `mx-1.5 pl-8 text-xs` wrapper. |
+| [standalone-plugins/workspace-github/components/workbench.tsx](../../../standalone-plugins/workspace-github/components/workbench.tsx) | `RailRepositories quiet repositories toggle`, lines 362 | "+N with nothing open" / "Hide quiet repositories" → `variant="link-muted" size="inline"` in a `mx-1.5 pl-8 text-xs` wrapper. |
 | [standalone-plugins/glance/components/card.tsx](../../../standalone-plugins/glance/components/card.tsx) | `GlanceView goal`, lines 895 | The muted goal paragraph, clamped to two lines (`line-clamp-2`), that expands in place → `variant="link-muted" size="inline" className="block w-full"` in a `text-xs leading-snug` wrapper; add `aria-expanded`, keep the clamping span. `size="inline"` wraps (`whitespace-normal`). |
 | [plugins/team-chat/app.tsx](../../../plugins/team-chat/app.tsx) | `TeamChatPanel bookmark Remove`, lines 1395 | Muted text action, red on hover, in a bookmark row → `variant="link-muted" size="inline" className="shrink-0"`. The red hover goes (Button has no quiet destructive look); the row's context menu keeps the destructive "Remove bookmark". |
 
 ## Left alone on purpose
 
-64 more sites match this family but stay as they are, for the reason in each rule, plus 4 listed by hand. They are listed so that every raw element in the [census](README.md#census) has an owner.
+62 more sites match this family but stay as they are, for the reason in each rule, plus 4 listed by hand. They are listed so that every raw element in the [census](README.md#census) has an owner.
 
 ### `native-destinations` — 14 elements in 14 files
 
@@ -668,7 +668,7 @@ An inline mention or title segment activates a callback without an href. Keep th
 | [apps/app/src/components/thread/timeline/ConversationMessageMentions.tsx](../../../apps/app/src/components/thread/timeline/ConversationMessageMentions.tsx) | 180 |
 | [apps/app/src/components/thread/timeline/TimelineTitleView.tsx](../../../apps/app/src/components/thread/timeline/TimelineTitleView.tsx) | 280 |
 
-### `real-link-underlined` — 39 elements in 28 files
+### `real-link-underlined` — 37 elements in 28 files
 
 A real link (`<a href>`) underlined at rest or on hover: an external page, an app route, a deep link, a `data:` download, a link in rendered Markdown. It navigates, so it stays an `<a>`; Button's link variants are for actions. Its touch height and focus outline are counted by touch-targets and focus-rings. Skips Team Chat's `LightboxImage` download link, which app-parts-to-share moves with the lightbox.
 
@@ -697,9 +697,7 @@ A real link (`<a href>`) underlined at rest or on hover: an external page, an ap
 | [plugins/tasks/views/work/linear-triage.tsx](../../../plugins/tasks/views/work/linear-triage.tsx) | 347 |
 | [plugins/team-chat/app/BotPanel.tsx](../../../plugins/team-chat/app/BotPanel.tsx) | 206 |
 | [plugins/team-chat/app/ChatMarkdown.tsx](../../../plugins/team-chat/app/ChatMarkdown.tsx) | 364 |
-| [standalone-plugins/canvas/components/item-share.tsx](../../../standalone-plugins/canvas/components/item-share.tsx) | 657 |
-| [standalone-plugins/chat-topics/components/feed.tsx](../../../standalone-plugins/chat-topics/components/feed.tsx) | 1068 |
-| [standalone-plugins/chat-topics/components/feed.tsx](../../../standalone-plugins/chat-topics/components/feed.tsx) | 1068 |
+| [standalone-plugins/canvas/components/item-share.tsx](../../../standalone-plugins/canvas/components/item-share.tsx) | 659 |
 | [standalone-plugins/chat-topics/components/feed.tsx](../../../standalone-plugins/chat-topics/components/feed.tsx) | 1068 |
 | [standalone-plugins/workspace-github/components/bot-draft.tsx](../../../standalone-plugins/workspace-github/components/bot-draft.tsx) | 206, 216 |
 | [standalone-plugins/workspace-github/components/investigation.tsx](../../../standalone-plugins/workspace-github/components/investigation.tsx) | 132 |

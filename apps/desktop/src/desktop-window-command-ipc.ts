@@ -52,6 +52,11 @@ export const OMNYO_DESKTOP_WRITE_CLIPBOARD_CHANNEL =
 export const OMNYO_DESKTOP_RESOLVE_NATIVE_FILES_CHANNEL =
   "omnyo-desktop:resolve-native-files";
 
+export const WINDOW_FIND_BOUNDS_CHANNEL = "omnyo-desktop:window-find-bounds";
+
+export const WINDOW_FIND_OCCLUSION_CHANNEL =
+  "omnyo-desktop:window-find-occlusion";
+
 export const OMNYO_DESKTOP_OPEN_WINDOW_FIND_CHANNEL =
   "omnyo-desktop:open-window-find";
 

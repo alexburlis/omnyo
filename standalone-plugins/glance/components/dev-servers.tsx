@@ -127,6 +127,9 @@ const splitChipMiddleClass =
 const splitChipEndClass =
   "inline-flex h-7 shrink-0 items-center justify-center rounded-r-md pl-1 pr-2 text-xs text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none";
 
+const serverPopoverClass =
+  "max-h-(--radix-popover-content-available-height) max-w-[calc(100vw-2rem)] overflow-y-auto p-1.5";
+
 const popoverActionRowClass =
   "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs text-foreground transition-colors hover:bg-state-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:opacity-50";
 
@@ -234,7 +237,7 @@ function ServerChip({
           sideOffset={6}
           mobileTitle={endpoint}
           aria-label={`Dev server ${endpoint}`}
-          className="w-60 max-w-[calc(100vw-2rem)] p-1.5"
+          className={`w-60 ${serverPopoverClass}`}
         >
           <div className="px-2 py-1">
             <div className="flex items-center gap-1.5 text-xs font-medium text-foreground">
@@ -1052,7 +1055,7 @@ function DevServerChips({ threadId }: { threadId: string }) {
             sideOffset={6}
             mobileTitle="Dev servers"
             aria-label="Dev servers"
-            className="w-72 max-w-[calc(100vw-2rem)] p-1.5"
+            className={`w-72 ${serverPopoverClass}`}
           >
             <DevServersList
               shelf={shelf}
@@ -1179,7 +1182,7 @@ function ServerHeader({ threadId }: { threadId: string }) {
         sideOffset={6}
         mobileTitle="Dev servers"
         aria-label="Dev servers"
-        className="w-72 max-w-[calc(100vw-2rem)] p-1.5"
+        className={`w-72 ${serverPopoverClass}`}
       >
         <DevServersList
           shelf={shelf}

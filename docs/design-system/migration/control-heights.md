@@ -346,7 +346,7 @@ A touch height written by hand (32, 36, 40 px or a px value). Variants A and B. 
 | [plugins/tasks/views/work/header.tsx](../../../plugins/tasks/views/work/header.tsx) | 94, 96, 99, 119, 320, 589 |
 | [plugins/tasks/views/work/rail.tsx](../../../plugins/tasks/views/work/rail.tsx) | 451 |
 | [standalone-plugins/glance/components/card.tsx](../../../standalone-plugins/glance/components/card.tsx) | 993, 1292 |
-| [standalone-plugins/glance/components/dev-servers.tsx](../../../standalone-plugins/glance/components/dev-servers.tsx) | 1165 |
+| [standalone-plugins/glance/components/dev-servers.tsx](../../../standalone-plugins/glance/components/dev-servers.tsx) | 1168 |
 
 ### `coarse-icon-size` — 3 lines in 2 files
 

@@ -1002,11 +1002,10 @@ describe("PromptBoxInternal composer popups", () => {
         name: "Saved prompts",
       });
 
-      expect(
-        popup.classList.contains(
-          placement === "top" ? "bottom-full" : "top-full",
-        ),
-      ).toBe(true);
+      expect(popup.closest("[data-omnyo-portaled-overlay]")).toBe(popup);
+      expect(getPromptEditorElement().closest("form")?.contains(popup)).toBe(
+        false,
+      );
       await waitFor(() =>
         expect(document.activeElement).toBe(within(popup).getByRole("textbox")),
       );

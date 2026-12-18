@@ -479,11 +479,11 @@ Then delete `.wt-files button` and `.wt-files button[aria-pressed="true"]` from 
   {"id": "work-items", "leave": true, "tag": "*", "pattern": "tabIndex=\\{tabbable \\? 0 : -1\\}", "paths": ["plugins/tasks/views/work", "standalone-plugins/workspace-github/components"], "note": "Leave: work items with roving tabIndex, drag, key commands, double-click open and row actions (Tasks work list and slip, Workspace GitHub WorkRow). Not a choice beside a panel."}
 ],
   "sites": [
-    {"file": "standalone-plugins/workspace-github/components/workbench.tsx", "symbol": "RailButton", "note": "Line 106: aria-pressed rail row with a selected ternary. ListRow selected; count with SECTION_COUNT_CLASS.", "lines": [106]},
+    {"file": "standalone-plugins/workspace-github/components/workbench.tsx", "symbol": "RailButton", "note": "Line 107: aria-pressed rail row with a selected ternary. ListRow selected; count with SECTION_COUNT_CLASS.", "lines": [107]},
     {"file": "standalone-plugins/canvas/components/canvas-sidebar.tsx", "symbol": "CanvasSidebarView", "note": "Line 208: two-line project row with a selected ternary. ListRow with aria-current=\"page\" and className=\"items-start\".", "lines": [208]},
     {"file": "standalone-plugins/sentry/src/ui/view.tsx", "symbol": ".sentry-project-nav", "note": "Line 473 and 488: bare aria-pressed buttons styled in style.css:232–249. ListRow selected; keep .sentry-nav-name on the name span; delete the CSS.", "lines": [473, 488]},
     {"file": "plugins/storage-retention/src/worktrees/app.tsx", "symbol": ".wt-files", "note": "Line 2015: changed-file buttons styled in style.css:588–603. ListRow selected; delete the .wt-files rules.", "lines": [2015]},
-    {"file": "apps/app/src/components/commands/AppCommandShortcutOverlay.tsx", "symbol": "keyboard-shortcut sheet row", "note": "Line 725: a row per command, filled while its shortcut is edited. ListRow selected={editingCommand === row.command}; keep data-app-shortcut-row, the getBoundingClientRect click and Keycaps.", "lines": [725]},
+    {"file": "apps/app/src/components/commands/AppCommandShortcutOverlay.tsx", "symbol": "keyboard-shortcut sheet row", "note": "Line 728: a row per command, filled while its shortcut is edited. ListRow selected={editingCommand === row.command}; keep data-app-shortcut-row, the getBoundingClientRect click and Keycaps.", "lines": [728]},
     {"file": "apps/app/src/components/thread/WorkspaceChangesList.tsx", "symbol": "changed-file row", "note": "Line 72: a changed file that opens it, inside ContextMenuTrigger asChild. ListRow with WORKSPACE_CHANGE_ROW_CLASS as layout; drop rounded px-1, the hover and ring.", "lines": [72]},
     {"file": "apps/app/src/components/thread/timeline/TurnGitPill.tsx", "symbol": "commit row (COMMIT_ROW_BUTTON_CLASS)", "note": "Line 163: a commit row that copies its SHA. ListRow className=\"flex-1\"; its title becomes a Tooltip.", "lines": [163]},
     {"file": "plugins/git/FileRow.tsx", "symbol": "FileRow", "note": "Line 24: a changed file that opens its diff, inside ContextMenuTrigger asChild. ListRow; drop rounded-md px-2 py-1 text-xs and the hover and focus fills.", "lines": [24]},
@@ -492,8 +492,8 @@ Then delete `.wt-files button` and `.wt-files button[aria-pressed="true"]` from 
     {"file": "plugins/team-chat/app/ChatSidebar.tsx", "symbol": "Other channels row", "note": "Line 1049: an action row in the Channels list that shows more channels. ListRow with aria-expanded and the turning chevron.", "lines": [1049]},
     {"file": "plugins/team-chat/app/ChatSidebar.tsx", "symbol": "Start a direct message teammate row", "note": "Line 1508: the button that opens a DM, inside a bordered hover row with a Group checkbox beside it. ListRow; keep the checkbox label as a sibling in a group/row wrapper; drop the per-row border.", "lines": [1508]},
     {"file": "standalone-plugins/canvas/components/editor.tsx", "symbol": ".cnv-island-members", "note": "Line 366: island member rows that pick the node the inspector shows. ListRow with the span/lead small as trailing meta; delete .cnv-island-members :where(button…) (editor.css:695–727).", "lines": [366]},
-    {"file": "standalone-plugins/workspace-github/components/workbench.tsx", "symbol": "RailViews Save this view", "note": "Line 264: plain action row at the foot of the views list. ListRow with the Plus icon.", "lines": [264]},
-    {"file": "standalone-plugins/self-improvement/app.tsx", "symbol": "Note row button", "note": "Line 693: aria-pressed note list row inside `.self-improvement-note`. ListRow selected={active}.", "lines": [693]},
+    {"file": "standalone-plugins/workspace-github/components/workbench.tsx", "symbol": "RailViews Save this view", "note": "Line 265: plain action row at the foot of the views list. ListRow with the Plus icon.", "lines": [265]},
+    {"file": "standalone-plugins/self-improvement/app.tsx", "symbol": "Note row button", "note": "Line 718: aria-pressed note list row inside `.self-improvement-note`. ListRow selected={active}.", "lines": [718]},
     {"file": "standalone-plugins/workspace-github/app.tsx", "symbol": "Manage repositories", "note": "Line 996: plain action row at the foot of the rail with a count. ListRow with FolderGit and the count in SECTION_COUNT_CLASS; keep mt-auto and border-t on a wrapper.", "lines": [996]},
     {"file": "apps/app/src/components/dialogs/RemotePathBrowser.tsx", "symbol": "folder row", "leave": true, "note": "Leave: a virtualised file browser row (absolutely placed by the virtualiser) with its own list keys (handleListKey), double-click or Enter to open, and a second button beside it.", "lines": [440]},
     {"file": "apps/app/src/components/promptbox/MicrophonePreferences.tsx", "symbol": "device row", "leave": true, "note": "Leave: one device picked from a list with a check mark and aria-pressed, applied at once; neither ListRow nor RadioGroup yet (Open questions).", "lines": [132]},
@@ -505,7 +505,7 @@ Then delete `.wt-files button` and `.wt-files button[aria-pressed="true"]` from 
     {"file": "plugins/tasks/views/list/row.tsx", "symbol": "task row open target", "leave": true, "note": "Leave: the stretched open target (absolute inset-0) under a task table row with columns, menus and chips; ListRow cannot sit under sibling controls.", "lines": [239]},
     {"file": "standalone-plugins/canvas/components/editor.tsx", "symbol": ".cnv-history-item", "leave": true, "note": "Leave: an aria-expanded history entry that opens its details inline in a divided list; ListRow has no disclosure.", "lines": [543]},
     {"file": "standalone-plugins/stats/components/stats-fabric.tsx", "symbol": ".stats-facet-node", "leave": true, "note": "Leave: a filter drawn as a node of the Execution fabric chart, in fixed 27 px slots of a 245 px facet with a data-width share rail; ListRow's heights and padding would break the chart.", "lines": [82]},
-    {"file": "standalone-plugins/workspace-github/components/workbench.tsx", "symbol": "RailRepositories", "leave": true, "note": "Leave: repository filter rows, aria-pressed with onToggle, several on at once; ListRow draws no pressed fill (Open questions).", "lines": [338]}
+    {"file": "standalone-plugins/workspace-github/components/workbench.tsx", "symbol": "RailRepositories", "leave": true, "note": "Leave: repository filter rows, aria-pressed with onToggle, several on at once; ListRow draws no pressed fill (Open questions).", "lines": [339]}
   ] }
 ```
 
@@ -575,7 +575,7 @@ Rows drawn by a plugin class that open a detail (.wt-open, .wt-side-item, .cnv-p
 | --- | --- |
 | [plugins/storage-retention/src/worktrees/app.tsx](../../../plugins/storage-retention/src/worktrees/app.tsx) | 1679, 1830 |
 | [plugins/storage-retention/src/worktrees/sidebar-details.tsx](../../../plugins/storage-retention/src/worktrees/sidebar-details.tsx) | 131 |
-| [standalone-plugins/canvas/components/project.tsx](../../../standalone-plugins/canvas/components/project.tsx) | 2335, 2579, 3369 |
+| [standalone-plugins/canvas/components/project.tsx](../../../standalone-plugins/canvas/components/project.tsx) | 2342, 2585, 3375 |
 | [standalone-plugins/canvas/components/sources.tsx](../../../standalone-plugins/canvas/components/sources.tsx) | 395 |
 | [standalone-plugins/state-machines/src/ui/inspector/DraftOverview.tsx](../../../standalone-plugins/state-machines/src/ui/inspector/DraftOverview.tsx) | 90 |
 | [standalone-plugins/state-machines/src/ui/inspector/StateInspector.tsx](../../../standalone-plugins/state-machines/src/ui/inspector/StateInspector.tsx) | 237 |
@@ -594,11 +594,11 @@ Pull request rows (glyph, title, #number) in PullPicker and the inspector's rela
 
 | File | Where | Change |
 | --- | --- | --- |
-| [standalone-plugins/workspace-github/components/workbench.tsx](../../../standalone-plugins/workspace-github/components/workbench.tsx) | `RailButton`, lines 106 | Line 106: aria-pressed rail row with a selected ternary. ListRow selected; count with SECTION_COUNT_CLASS. |
+| [standalone-plugins/workspace-github/components/workbench.tsx](../../../standalone-plugins/workspace-github/components/workbench.tsx) | `RailButton`, lines 107 | Line 107: aria-pressed rail row with a selected ternary. ListRow selected; count with SECTION_COUNT_CLASS. |
 | [standalone-plugins/canvas/components/canvas-sidebar.tsx](../../../standalone-plugins/canvas/components/canvas-sidebar.tsx) | `CanvasSidebarView`, lines 208 | Line 208: two-line project row with a selected ternary. ListRow with aria-current="page" and className="items-start". |
 | [standalone-plugins/sentry/src/ui/view.tsx](../../../standalone-plugins/sentry/src/ui/view.tsx) | `.sentry-project-nav`, lines 473, 488 | Line 473 and 488: bare aria-pressed buttons styled in style.css:232–249. ListRow selected; keep .sentry-nav-name on the name span; delete the CSS. |
 | [plugins/storage-retention/src/worktrees/app.tsx](../../../plugins/storage-retention/src/worktrees/app.tsx) | `.wt-files`, lines 2015 | Line 2015: changed-file buttons styled in style.css:588–603. ListRow selected; delete the .wt-files rules. |
-| [apps/app/src/components/commands/AppCommandShortcutOverlay.tsx](../../../apps/app/src/components/commands/AppCommandShortcutOverlay.tsx) | `keyboard-shortcut sheet row`, lines 725 | Line 725: a row per command, filled while its shortcut is edited. ListRow selected={editingCommand === row.command}; keep data-app-shortcut-row, the getBoundingClientRect click and Keycaps. |
+| [apps/app/src/components/commands/AppCommandShortcutOverlay.tsx](../../../apps/app/src/components/commands/AppCommandShortcutOverlay.tsx) | `keyboard-shortcut sheet row`, lines 728 | Line 728: a row per command, filled while its shortcut is edited. ListRow selected={editingCommand === row.command}; keep data-app-shortcut-row, the getBoundingClientRect click and Keycaps. |
 | [apps/app/src/components/thread/WorkspaceChangesList.tsx](../../../apps/app/src/components/thread/WorkspaceChangesList.tsx) | `changed-file row`, lines 72 | Line 72: a changed file that opens it, inside ContextMenuTrigger asChild. ListRow with WORKSPACE_CHANGE_ROW_CLASS as layout; drop rounded px-1, the hover and ring. |
 | [apps/app/src/components/thread/timeline/TurnGitPill.tsx](../../../apps/app/src/components/thread/timeline/TurnGitPill.tsx) | `commit row (COMMIT_ROW_BUTTON_CLASS)`, lines 163 | Line 163: a commit row that copies its SHA. ListRow className="flex-1"; its title becomes a Tooltip. |
 | [plugins/git/FileRow.tsx](../../../plugins/git/FileRow.tsx) | `FileRow`, lines 24 | Line 24: a changed file that opens its diff, inside ContextMenuTrigger asChild. ListRow; drop rounded-md px-2 py-1 text-xs and the hover and focus fills. |
@@ -607,13 +607,13 @@ Pull request rows (glyph, title, #number) in PullPicker and the inspector's rela
 | [plugins/team-chat/app/ChatSidebar.tsx](../../../plugins/team-chat/app/ChatSidebar.tsx) | `Other channels row`, lines 1049 | Line 1049: an action row in the Channels list that shows more channels. ListRow with aria-expanded and the turning chevron. |
 | [plugins/team-chat/app/ChatSidebar.tsx](../../../plugins/team-chat/app/ChatSidebar.tsx) | `Start a direct message teammate row`, lines 1508 | Line 1508: the button that opens a DM, inside a bordered hover row with a Group checkbox beside it. ListRow; keep the checkbox label as a sibling in a group/row wrapper; drop the per-row border. |
 | [standalone-plugins/canvas/components/editor.tsx](../../../standalone-plugins/canvas/components/editor.tsx) | `.cnv-island-members`, lines 366 | Line 366: island member rows that pick the node the inspector shows. ListRow with the span/lead small as trailing meta; delete .cnv-island-members :where(button…) (editor.css:695–727). |
-| [standalone-plugins/workspace-github/components/workbench.tsx](../../../standalone-plugins/workspace-github/components/workbench.tsx) | `RailViews Save this view`, lines 264 | Line 264: plain action row at the foot of the views list. ListRow with the Plus icon. |
-| [standalone-plugins/self-improvement/app.tsx](../../../standalone-plugins/self-improvement/app.tsx) | `Note row button`, lines 693 | Line 693: aria-pressed note list row inside `.self-improvement-note`. ListRow selected={active}. |
+| [standalone-plugins/workspace-github/components/workbench.tsx](../../../standalone-plugins/workspace-github/components/workbench.tsx) | `RailViews Save this view`, lines 265 | Line 265: plain action row at the foot of the views list. ListRow with the Plus icon. |
+| [standalone-plugins/self-improvement/app.tsx](../../../standalone-plugins/self-improvement/app.tsx) | `Note row button`, lines 718 | Line 718: aria-pressed note list row inside `.self-improvement-note`. ListRow selected={active}. |
 | [standalone-plugins/workspace-github/app.tsx](../../../standalone-plugins/workspace-github/app.tsx) | `Manage repositories`, lines 996 | Line 996: plain action row at the foot of the rail with a count. ListRow with FolderGit and the count in SECTION_COUNT_CLASS; keep mt-auto and border-t on a wrapper. |
 
 ## Left alone on purpose
 
-30 more sites match this family but stay as they are, for the reason in each rule, plus 11 listed by hand. They are listed so that every raw element in the [census](README.md#census) has an owner.
+26 more sites match this family but stay as they are, for the reason in each rule, plus 11 listed by hand. They are listed so that every raw element in the [census](README.md#census) has an owner.
 
 ### `outline-structure` — 8 elements in 4 files
 
@@ -622,11 +622,11 @@ Preserve the outline hierarchy, expanded state, roving focus and arrow keys. The
 | File | Lines |
 | --- | --- |
 | [standalone-plugins/canvas/components/project-switcher.tsx](../../../standalone-plugins/canvas/components/project-switcher.tsx) | 77 |
-| [standalone-plugins/canvas/components/project.tsx](../../../standalone-plugins/canvas/components/project.tsx) | 3035, 3100 |
+| [standalone-plugins/canvas/components/project.tsx](../../../standalone-plugins/canvas/components/project.tsx) | 3041, 3106 |
 | [standalone-plugins/chat-topics/components/project-items.tsx](../../../standalone-plugins/chat-topics/components/project-items.tsx) | 474, 668 |
 | [standalone-plugins/state-machines/src/ui/outline/Outline.tsx](../../../standalone-plugins/state-machines/src/ui/outline/Outline.tsx) | 154, 212, 303 |
 
-### `sidebar-thread-rows` — 11 elements in 5 files
+### `sidebar-thread-rows` — 7 elements in 5 files
 
 Leave: the links (and Branch Tree's disclosure) of sidebar thread rows in Chat Topics, Chat Groups and Branch Tree, and of Chat Topics' project items. They carry drag (split-pane props, or reorder on project items), disclosure, prefetch, shortcut targets or rename, sit in omnyo-sidebar-* or .ct-row rows, and belong to sidebar-row-classes, not ListRow.
 
@@ -634,9 +634,7 @@ Leave: the links (and Branch Tree's disclosure) of sidebar thread rows in Chat T
 | --- | --- |
 | [standalone-plugins/branch-tree/app.tsx](../../../standalone-plugins/branch-tree/app.tsx) | 299, 335 |
 | [standalone-plugins/chat-groups/app.tsx](../../../standalone-plugins/chat-groups/app.tsx) | 428 |
-| [standalone-plugins/chat-topics/app.tsx](../../../standalone-plugins/chat-topics/app.tsx) | 433 |
-| [standalone-plugins/chat-topics/components/feed.tsx](../../../standalone-plugins/chat-topics/components/feed.tsx) | 753, 867 |
-| [standalone-plugins/chat-topics/components/feed.tsx](../../../standalone-plugins/chat-topics/components/feed.tsx) | 753, 867 |
+| [standalone-plugins/chat-topics/app.tsx](../../../standalone-plugins/chat-topics/app.tsx) | 435 |
 | [standalone-plugins/chat-topics/components/feed.tsx](../../../standalone-plugins/chat-topics/components/feed.tsx) | 753, 867 |
 | [standalone-plugins/chat-topics/components/project-items.tsx](../../../standalone-plugins/chat-topics/components/project-items.tsx) | 375 |
 
@@ -651,7 +649,7 @@ Leave: tree rows and their tree: depth indent from style, folders, drop targets,
 | [plugins/monaco-editor/components/FileTreePanel.tsx](../../../plugins/monaco-editor/components/FileTreePanel.tsx) | 367 |
 | [standalone-plugins/canvas/components/project-board-row.tsx](../../../standalone-plugins/canvas/components/project-board-row.tsx) | 31 |
 | [standalone-plugins/canvas/components/project-outline.tsx](../../../standalone-plugins/canvas/components/project-outline.tsx) | 20 |
-| [standalone-plugins/canvas/components/project.tsx](../../../standalone-plugins/canvas/components/project.tsx) | 3163, 3216 |
+| [standalone-plugins/canvas/components/project.tsx](../../../standalone-plugins/canvas/components/project.tsx) | 3169, 3222 |
 
 ### `work-items` — 3 elements in 3 files
 
@@ -661,7 +659,7 @@ Leave: work items with roving tabIndex, drag, key commands, double-click open an
 | --- | --- |
 | [plugins/tasks/views/work/list.tsx](../../../plugins/tasks/views/work/list.tsx) | 119 |
 | [plugins/tasks/views/work/slip.tsx](../../../plugins/tasks/views/work/slip.tsx) | 398 |
-| [standalone-plugins/workspace-github/components/workbench.tsx](../../../standalone-plugins/workspace-github/components/workbench.tsx) | 976 |
+| [standalone-plugins/workspace-github/components/workbench.tsx](../../../standalone-plugins/workspace-github/components/workbench.tsx) | 994 |
 
 ### Left alone, listed by hand
 
@@ -677,7 +675,7 @@ Leave: work items with roving tabIndex, drag, key commands, double-click open an
 | [plugins/tasks/views/list/row.tsx](../../../plugins/tasks/views/list/row.tsx) | `task row open target`, lines 239 | Leave: the stretched open target (absolute inset-0) under a task table row with columns, menus and chips; ListRow cannot sit under sibling controls. |
 | [standalone-plugins/canvas/components/editor.tsx](../../../standalone-plugins/canvas/components/editor.tsx) | `.cnv-history-item`, lines 543 | Leave: an aria-expanded history entry that opens its details inline in a divided list; ListRow has no disclosure. |
 | [standalone-plugins/stats/components/stats-fabric.tsx](../../../standalone-plugins/stats/components/stats-fabric.tsx) | `.stats-facet-node`, lines 82 | Leave: a filter drawn as a node of the Execution fabric chart, in fixed 27 px slots of a 245 px facet with a data-width share rail; ListRow's heights and padding would break the chart. |
-| [standalone-plugins/workspace-github/components/workbench.tsx](../../../standalone-plugins/workspace-github/components/workbench.tsx) | `RailRepositories`, lines 338 | Leave: repository filter rows, aria-pressed with onToggle, several on at once; ListRow draws no pressed fill (Open questions). |
+| [standalone-plugins/workspace-github/components/workbench.tsx](../../../standalone-plugins/workspace-github/components/workbench.tsx) | `RailRepositories`, lines 339 | Leave: repository filter rows, aria-pressed with onToggle, several on at once; ListRow draws no pressed fill (Open questions). |
 
 <!-- inventory:end -->
 

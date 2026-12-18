@@ -157,7 +157,7 @@ A success toast for something the person just did. Variants A and B move now; va
 
 | File | Lines |
 | --- | --- |
-| [apps/app/src/components/commands/AppCommandShortcutOverlay.tsx](../../../apps/app/src/components/commands/AppCommandShortcutOverlay.tsx) | 832 |
+| [apps/app/src/components/commands/AppCommandShortcutOverlay.tsx](../../../apps/app/src/components/commands/AppCommandShortcutOverlay.tsx) | 815 |
 | [apps/app/src/components/machines/OldServerCopySection.tsx](../../../apps/app/src/components/machines/OldServerCopySection.tsx) | 108 |
 | [apps/app/src/components/onboarding/OnboardingFlow.tsx](../../../apps/app/src/components/onboarding/OnboardingFlow.tsx) | 1132, 1177 |
 | [apps/app/src/components/settings/BrowserSettingsSection.tsx](../../../apps/app/src/components/settings/BrowserSettingsSection.tsx) | 205 |

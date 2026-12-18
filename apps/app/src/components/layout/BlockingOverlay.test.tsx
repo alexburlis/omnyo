@@ -34,6 +34,7 @@ describe("BlockingOverlay", () => {
 
     const layer = screen.getByRole("dialog", { name: "Blocking" });
     expect(layer.dataset.state).toBe("open");
+    expect(layer.hasAttribute("data-omnyo-portaled-overlay")).toBe(true);
     expect(layer.className).toContain("data-[state=open]:animate-in");
     expect(layer.className).toContain("data-[state=open]:fade-in-0");
     expect(layer.firstElementChild?.className).toContain(

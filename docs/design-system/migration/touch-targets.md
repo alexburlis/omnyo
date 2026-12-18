@@ -223,7 +223,7 @@ A 44 px height or size added for touch or for a narrow window, on a control or o
 | [apps/app/src/components/promptbox/banner/ThreadGoalCard.tsx](../../../apps/app/src/components/promptbox/banner/ThreadGoalCard.tsx) | 125, 212 |
 | [apps/app/src/components/secondary-panel/NewTabContentSearch.tsx](../../../apps/app/src/components/secondary-panel/NewTabContentSearch.tsx) | 153, 433, 469 |
 | [apps/app/src/components/sidebar/SidebarBottomBar.tsx](../../../apps/app/src/components/sidebar/SidebarBottomBar.tsx) | 50, 51, 62 |
-| [apps/app/src/components/thread/timeline/TimelineSelectionMenu.tsx](../../../apps/app/src/components/thread/timeline/TimelineSelectionMenu.tsx) | 22 |
+| [apps/app/src/components/thread/timeline/TimelineSelectionMenu.tsx](../../../apps/app/src/components/thread/timeline/TimelineSelectionMenu.tsx) | 24 |
 | [apps/app/src/views/PluginPanelView.tsx](../../../apps/app/src/views/PluginPanelView.tsx) | 42 |
 | [apps/app/src/views/ToolsView.tsx](../../../apps/app/src/views/ToolsView.tsx) | 196 |
 | [plugins/automations/bot-chat.tsx](../../../plugins/automations/bot-chat.tsx) | 94 |
@@ -261,7 +261,7 @@ A 44 px height or size added for touch or for a narrow window, on a control or o
 | [plugins/tasks/views/work/publication.tsx](../../../plugins/tasks/views/work/publication.tsx) | 490, 538, 1003, 1007 |
 | [plugins/tasks/views/work/slip.tsx](../../../plugins/tasks/views/work/slip.tsx) | 424 |
 | [plugins/team-chat/app/BotPanel.tsx](../../../plugins/team-chat/app/BotPanel.tsx) | 34 |
-| [plugins/team-chat/app/MessageComposer.tsx](../../../plugins/team-chat/app/MessageComposer.tsx) | 923, 960 |
+| [plugins/team-chat/app/MessageComposer.tsx](../../../plugins/team-chat/app/MessageComposer.tsx) | 927, 987 |
 | [plugins/workflows/src/worker-history.tsx](../../../plugins/workflows/src/worker-history.tsx) | 8 |
 | [standalone-plugins/tidy/ArchiveApproval.tsx](../../../standalone-plugins/tidy/ArchiveApproval.tsx) | 25, 39 |
 | [standalone-plugins/workspace-github/components/investigation-entry.tsx](../../../standalone-plugins/workspace-github/components/investigation-entry.tsx) | 21 |

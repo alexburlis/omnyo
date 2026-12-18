@@ -1,7 +1,7 @@
 import { LoadError } from "@omnyo/shared-ui/load-error";
 import { CanvasLoadingSkeleton } from "./loading-skeleton";
 import { ReturnBoard } from "./project-return";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   experimental_Icon as Icon,
   experimental_useActionHistory,
@@ -28,8 +28,14 @@ import { BoardCanvas, type BoardCommands } from "./board";
 import { AddBoardToProject } from "./project-adopt";
 import { canvasNavigationTarget } from "../lib/frame-document";
 import { useBoard, useCanvasState, type CanvasState } from "./thread-data";
-import { closeFullScreen, openFullScreen, useFullScreenBoard } from "./fullscreen-state";
+import {
+  closeFullScreen,
+  closeOwnedFullScreen,
+  openFullScreen,
+  useFullScreenBoard,
+} from "./fullscreen-state";
 import { CanvasFullScreen } from "./fullscreen";
+import { usePortalScopeProps } from "@omnyo/shared-ui/lib/portal-scope";
 import { readCachedWorkspace } from "./shared-rpc";
 import { addModeMention } from "./mode-mention";
 import { draftNode, setDraftNode } from "./selection-mention";
@@ -54,16 +60,24 @@ export function CanvasPanel({
   const { state, movedTo, refresh, error } = useCanvasState(threadId, composer);
   const compact = useIsCompactViewport();
   const fullScreen = useFullScreenBoard();
+  const openerId = useId();
+  const panelScope = usePortalScopeProps();
+  const visible = panelScope["data-omnyo-retention-hidden"] === undefined;
+  const isOwner = fullScreen?.opener?.id === openerId;
 
   useEffect(() => {
     if (state !== "loading" && state !== "on") navigation?.complete();
   }, [navigation, state]);
 
   useEffect(() => {
-    if (!compact && fullScreen?.threadId === threadId) closeFullScreen();
-  }, [compact, fullScreen, threadId]);
+    if (!isOwner) return;
 
-  if (state === "on" && compact && fullScreen?.threadId === threadId)
+    if (!compact || !visible || state !== "on") closeOwnedFullScreen(openerId);
+
+    return () => closeOwnedFullScreen(openerId);
+  }, [compact, isOwner, openerId, state, visible]);
+
+  if (state === "on" && compact && visible && isOwner && fullScreen?.threadId === threadId)
     return (
       <>
         <div className="cnv-notice">
@@ -73,7 +87,7 @@ export function CanvasPanel({
             Back to side panel
           </button>
         </div>
-        <CanvasFullScreen opener={fullScreen.opener}>
+        <CanvasFullScreen opener={fullScreen.opener} onClose={closeFullScreen}>
           <BoardView
             navigation={navigation}
             threadId={threadId}
@@ -94,6 +108,7 @@ export function CanvasPanel({
         composer={composer}
         compact={compact}
         fullScreen={false}
+        fullScreenOpenerId={openerId}
       />
     );
 
@@ -297,11 +312,13 @@ export function BoardView({
   composer,
   compact,
   fullScreen,
+  fullScreenOpenerId,
 }: {
   threadId: string;
   composer: PluginComposerApi | null;
   compact: boolean;
   fullScreen: boolean;
+  fullScreenOpenerId?: string;
   navigation?: PluginThreadPanelProps["experimental_navigation"];
 }) {
   const rpc = useRpc<CanvasRpcContract>();
@@ -918,9 +935,10 @@ export function BoardView({
           <button
             type="button"
             className="cnv-tool"
+            id={fullScreenOpenerId}
             aria-label="Full screen"
             title="Full screen"
-            onClick={() => openFullScreen(threadId, composer)}
+            onClick={(event) => openFullScreen(threadId, composer, event.currentTarget)}
           >
             <Icon name="Maximize2" aria-hidden />
           </button>

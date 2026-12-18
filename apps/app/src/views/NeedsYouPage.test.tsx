@@ -831,7 +831,6 @@ describe("Needs you", () => {
       createdAt: Date.now(),
       actions: [],
       persistent: false,
-      badge: false,
       toastId: null,
     });
 
@@ -860,7 +859,6 @@ describe("Needs you", () => {
       createdAt: Date.now(),
       actions: [],
       persistent: false,
-      badge: false,
       toastId: null,
     });
     renderPage();

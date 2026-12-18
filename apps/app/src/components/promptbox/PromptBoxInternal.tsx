@@ -1800,9 +1800,6 @@ export function PromptBoxInternal({
     attachments,
     composerScopeKind: composerView.scope.kind,
     showVoiceActionGroup,
-    mentionMenuPlacement,
-    typeaheadMenuRef,
-    reportQueuedEditorTypeaheadLayout,
   });
 
   const syncEditorValue = useCallback(
@@ -4280,7 +4277,11 @@ export function PromptBoxInternal({
       }
 
       if (composerMenuOpen) {
-        if (!formRef.current?.contains(event.target)) return;
+        if (
+          !formRef.current?.contains(event.target) &&
+          !typeaheadMenuRef.current?.contains(event.target)
+        )
+          return;
         event.preventDefault();
         event.stopPropagation();
         dismissComposerMenu(true);
@@ -4622,6 +4623,7 @@ export function PromptBoxInternal({
                 label={popupContribution?.popup.label ?? "Suggestions"}
                 interactive={popupContribution !== null}
                 popupKey={popupContribution?.key ?? null}
+                reportLayout={reportQueuedEditorTypeaheadLayout}
                 popupRef={typeaheadMenuRef}
                 composerRef={formRef}
                 onClose={dismissComposerMenu}

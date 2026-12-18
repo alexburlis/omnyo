@@ -502,6 +502,10 @@ it("keeps the open chat's chain on screen without a card, and hover takes over",
 
 it("offers a chip that opens a linked chat scrolled out of the list", async () => {
   const fixture = chainSidebar({ target: -120 });
+  const sidebar = document.createElement("div");
+  sidebar.dataset.sidebar = "panel";
+  fixture.root.before(sidebar);
+  sidebar.append(fixture.root);
   const slot = renderChain("waiting");
 
   try {
@@ -515,6 +519,7 @@ it("offers a chip that opens a linked chat scrolled out of the list", async () =
       '.needs-you-link-edge[data-edge="above"]',
     );
 
+    expect(sidebar.contains(chip)).toBe(true);
     expect(chip?.textContent).toContain("target");
     expect(chip?.getAttribute("aria-label")).toBe(
       "Open target, linked by a callback",
@@ -532,9 +537,14 @@ it("offers a chip that opens a linked chat scrolled out of the list", async () =
       threadId: "target",
       options: { experimental_userInitiated: true },
     });
+    sidebar.setAttribute("inert", "");
+    await waitFor(() =>
+      expect(sidebar.querySelector(".needs-you-link-edge")).toBeNull(),
+    );
   } finally {
     slot.unmount();
     fixture.restore();
+    sidebar.remove();
   }
 
   expect(document.querySelector(".needs-you-link-edge")).toBeNull();

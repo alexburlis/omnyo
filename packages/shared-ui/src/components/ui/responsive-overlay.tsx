@@ -142,9 +142,10 @@ export function useResponsiveRoot(
   controlledOpen: boolean | undefined,
   controlledOnChange: ((open: boolean) => void) | undefined,
   defaultOpen: boolean = false,
+  presentationOverride?: "floating",
 ): ResponsiveOverlayContextValue {
   const { presentation } = useResponsiveOverlayBehavior();
-  const isCompactViewport = presentation === "drawer";
+  const isCompactViewport = (presentationOverride ?? presentation) === "drawer";
   const [internalOpen, setInternalOpen] = React.useState(defaultOpen);
   const isControlled = controlledOpen !== undefined;
   const open = isControlled ? controlledOpen : internalOpen;
@@ -401,12 +402,14 @@ export function createResponsiveOverlayRoot<
     open: controlledOpen,
     onOpenChange: controlledOnChange,
     defaultOpen,
+    presentation,
     ...props
-  }: T) {
+  }: T & { presentation?: "floating" }) {
     const ctx = useResponsiveRoot(
       controlledOpen,
       controlledOnChange,
       defaultOpen,
+      presentation,
     );
 
     if (ctx.isCompactViewport) {
@@ -1197,6 +1200,7 @@ export function PersistentResponsiveDrawerShell({
         {...portalScopeProps}
         aria-hidden="true"
         data-persistent-drawer-backdrop=""
+        inert={!open}
         data-state={open ? "open" : "closed"}
         className="fixed inset-0 z-50 bg-black/40"
         style={{

@@ -132,7 +132,7 @@ semantic** tokens; the rest derive.
 | `--ambient-1`, `--ambient-2`, `--ambient-3`           | the glow painted once behind the shell: top left, bottom centre, right edge             | tinted oklch (dark); `transparent` (light)         |
 | `--material-chrome`                                   | translucent chrome over the glow: sidebar, title bar, status bar                        | canvas/ink at 68% (dark); `= --sidebar` (light)    |
 | `--material-chrome-solid`                             | opaque twin of chrome; sticky rows use --omnyo-sidebar-shield                           | ink ~1.4% (dark); `= --sidebar` (light)            |
-| `--material-raised`                                   | raised surfaces lighter than the canvas: the composer and the notification centre       | ink 4% at 92% (dark); `= --popover` (light)        |
+| `--material-raised`                                   | raised surfaces lighter than the canvas: the composer and floating panels               | ink 4% at 92% (dark); `= --popover` (light)        |
 | `--material-smoke`                                    | dark smoke: toasts and the running-chats island                                         | canvas with shadow (dark); `= --popover` (light)   |
 | `--material-line`, `--material-highlight`             | the 0.5px hairline edge and the top highlight on every material surface                 | translucent ink; `= --border`, transparent (light) |
 | `--material-shadow`                                   | shadow colour of material surfaces                                                      | `= --shadow-color`                                 |
