@@ -376,6 +376,7 @@ export async function startHarness(
   options: {
     start?: number;
     productionAuth?: boolean;
+    connectUsage?: import("../src/gate/gate.js").GateOptions["connectUsage"];
     env?: Readonly<Record<string, string>>;
   } = {},
 ): Promise<Harness> {
@@ -426,6 +427,7 @@ export async function startHarness(
   };
 
   const gate = createGate({
+    ...(options.connectUsage && { connectUsage: options.connectUsage }),
     deps,
     journal,
     signInUrl: (returnTo) =>
