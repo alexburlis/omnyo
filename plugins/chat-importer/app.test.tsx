@@ -2,10 +2,12 @@
 import { act, cleanup, fireEvent, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, onTestFinished } from "vitest";
 import { loadPluginApp, renderSlot } from "@omnyo/plugin-sdk/testing/app";
-import type {
-  ImportChatOutput,
-  PreviewChat,
-  PreviewOutput,
+import {
+  LIVE_CHANGED,
+  type LiveMachine,
+  type ImportChatOutput,
+  type PreviewChat,
+  type PreviewOutput,
 } from "./src/contract.js";
 
 const app = await loadPluginApp(() => import("./app"));
@@ -142,6 +144,7 @@ function render(
     {},
     {
       rpc: {
+        live: () => [],
         hosts: () => hostChoices,
         preview: (input) => {
           const days = (input as { days: number }).days;
@@ -232,6 +235,7 @@ describe("Chat import settings", () => {
       {},
       {
         rpc: {
+          live: () => [],
           hosts: () => hostChoices,
           preview: (input) => {
             const { days, hostId } = input as { days: number; hostId?: string };
@@ -414,6 +418,7 @@ describe("Chat import settings", () => {
       {},
       {
         rpc: {
+          live: () => [],
           hosts: () => hostChoices,
           preview: () => (++listings === 1 ? listed : relisted.promise),
           importChat: () => ({
@@ -531,5 +536,265 @@ describe("Chat import settings", () => {
         { kind: "new", name: "app 2", path: "/home/ada/b/app" },
       ]),
     );
+  });
+});
+
+describe("External CLI chats", () => {
+  function feed(sizeBytes = 10): LiveMachine[] {
+    return [
+      {
+        hostId: "host-1",
+        name: "Mac",
+        result: {
+          status: "ready",
+          chats: [
+            {
+              id: "row-id",
+              title: "Fix test runner",
+              providerId: "codex",
+              sourceProviderThreadId: "external",
+              sourcePath: "/home/ada/.codex/sessions/rollout-external.jsonl",
+              lastMessageAt: NOW,
+              sizeBytes,
+              project: { kind: "existing", projectId: "p-app", name: "app" },
+            },
+          ],
+        },
+      },
+    ];
+  }
+
+  it("adds a sidebar notice on a live change, then removes it when the session is claimed", async () => {
+    let machines: LiveMachine[] = [];
+
+    const slot = renderSlot(
+      app.sidebarFooterCards[0]!,
+      {},
+      { rpc: { live: () => machines } },
+    );
+
+    await waitFor(() => expect(slot.inspection.rpcCalls).toHaveLength(1));
+    expect(slot.queryByRole("button")).toBeNull();
+    machines = feed();
+    await slot.behavior.emitRealtime(LIVE_CHANGED, null);
+    fireEvent.click(
+      await slot.findByRole("button", {
+        name: /External CLI chats · 1 Fix test runner/,
+      }),
+    );
+    expect(slot.inspection.navigateCalls).toMatchObject([
+      { method: "toPluginPanel", path: "cli-chats" },
+    ]);
+    machines = [];
+    await slot.behavior.emitRealtime(LIVE_CHANGED, null);
+    await waitFor(() => expect(slot.queryByRole("button")).toBeNull());
+    expect(slot.inspection.rpcCalls.every((c) => c.method === "live")).toBe(
+      true,
+    );
+  });
+
+  it("shows a distinct project row linking to the live view without claiming a thread", async () => {
+    function ProjectRows() {
+      const groups = app.projectSidebarItems[0]!.useItems({ projects: [] });
+
+      return <pre>{JSON.stringify(groups)}</pre>;
+    }
+
+    const slot = renderSlot(
+      { component: ProjectRows },
+      {},
+      { pluginId: "omnyo--chat-importer", rpc: { live: () => feed() } },
+    );
+
+    await slot.findByText(/Fix test runner/);
+    const groups = JSON.parse(slot.container.textContent ?? "");
+    expect(groups).toEqual([
+      {
+        projectId: "p-app",
+        items: [
+          {
+            id: "row-id",
+            icon: "Terminal",
+            label: "Fix test runner",
+            href: "/plugins/omnyo--chat-importer/cli-chats/row-id",
+            experimental_badge: { label: "CLI", tone: "info" },
+          },
+        ],
+      },
+    ]);
+  });
+
+  it("updates the selected transcript on growth and only imports when asked", async () => {
+    let size = 10;
+
+    const slot = renderSlot(
+      app.navPanels[0]!,
+      { subPath: "row-id" },
+      {
+        rpc: {
+          live: () => feed(size),
+          readLive: () => ({
+            turns: [
+              {
+                startedAt: NOW,
+                completedAt: NOW,
+                status: "completed",
+                userText: "Fix test runner",
+                items: [
+                  { id: "a", type: "agentMessage", text: `Answer at ${size}` },
+                ],
+              },
+            ],
+            omittedTurns: 0,
+            skippedLines: 0,
+          }),
+          importChat: () => imported("thr-from-cli"),
+        },
+      },
+    );
+
+    await slot.findByText("Answer at 10");
+    expect(slot.getByText("External CLI")).toBeTruthy();
+    size = 20;
+    await slot.behavior.emitRealtime(LIVE_CHANGED, null);
+    expect(await slot.findByText("Answer at 20")).toBeTruthy();
+    expect(slot.queryByText("Answer at 10")).toBeNull();
+    expect(
+      slot.inspection.rpcCalls.filter((call) => call.method === "importChat"),
+    ).toHaveLength(0);
+    fireEvent.click(slot.getByRole("button", { name: "Import and open" }));
+    await waitFor(() =>
+      expect(slot.inspection.navigateCalls).toMatchObject([
+        { method: "toThread", threadId: "thr-from-cli" },
+      ]),
+    );
+    expect(
+      slot.inspection.rpcCalls.filter((call) => call.method === "importChat"),
+    ).toHaveLength(1);
+  });
+
+  it("coalesces writes while a transcript is being read and follows the newest version", async () => {
+    let size = 10;
+    const first = deferred<void>();
+    const reads: number[] = [];
+
+    const slot = renderSlot(
+      app.navPanels[0]!,
+      { subPath: "row-id" },
+      {
+        rpc: {
+          live: () => feed(size),
+          readLive: async () => {
+            const version = size;
+            reads.push(version);
+
+            if (reads.length === 1) await first.promise;
+
+            return {
+              turns: [
+                {
+                  startedAt: NOW,
+                  completedAt: NOW,
+                  status: "completed",
+                  userText: "Fix test runner",
+                  items: [
+                    {
+                      id: "a",
+                      type: "agentMessage",
+                      text: `Answer at ${version}`,
+                    },
+                  ],
+                },
+              ],
+              omittedTurns: 0,
+              skippedLines: 0,
+            };
+          },
+        },
+      },
+    );
+
+    await waitFor(() => expect(reads).toEqual([10]));
+
+    for (size of [20, 30, 40]) {
+      await slot.behavior.emitRealtime(LIVE_CHANGED, null);
+    }
+
+    expect(reads).toEqual([10]);
+    await act(async () => first.resolve());
+    expect(await slot.findByText("Answer at 40")).toBeTruthy();
+    expect(reads).toEqual([10, 40]);
+  });
+
+  it("recovers missed changes on reconnect and hides old content when the machine goes offline", async () => {
+    let machines: LiveMachine[] = [];
+
+    const slot = renderSlot(
+      app.navPanels[0]!,
+      { subPath: "" },
+      { rpc: { live: () => machines } },
+    );
+
+    await slot.findByText(/Turn on live CLI chats/);
+    await slot.behavior.setRealtimeConnectionState("reconnecting");
+    machines = feed();
+    await slot.behavior.setRealtimeConnectionState("connected");
+    fireEvent.click(await slot.findByText("Fix test runner"));
+    expect(slot.inspection.navigateCalls).toMatchObject([
+      {
+        method: "toPluginPanel",
+        path: "cli-chats",
+        options: { subPath: "row-id" },
+      },
+    ]);
+    machines = [
+      {
+        hostId: "host-1",
+        name: "Mac",
+        result: { status: "unavailable", message: "Machine offline." },
+      },
+    ];
+    await slot.behavior.emitRealtime(LIVE_CHANGED, null);
+    await slot.findByText("Mac · Machine offline.");
+    expect(slot.queryByText("Fix test runner")).toBeNull();
+    expect(slot.queryByText(/No external CLI chats/)).toBeNull();
+  });
+
+  it("turns discovery on for the selected machine without running an import", async () => {
+    let enabled = false;
+
+    const slot = renderSlot(
+      app.settingsSections[0]!,
+      {},
+      {
+        rpc: {
+          live: () => (enabled ? feed() : []),
+          hosts: () => hostChoices,
+          preview: () => preview(2, []),
+          setLive: () => {
+            enabled = true;
+
+            return null;
+          },
+        },
+      },
+    );
+
+    const toggle = await slot.findByRole("switch", {
+      name: "Show live CLI chats",
+    });
+
+    await waitFor(() => expect(toggle.hasAttribute("disabled")).toBe(false));
+    fireEvent.click(toggle);
+    await waitFor(() =>
+      expect(toggle.getAttribute("aria-checked")).toBe("true"),
+    );
+    expect(
+      slot.inspection.rpcCalls.filter(
+        (call) => call.method === "setLive" || call.method === "importChat",
+      ),
+    ).toEqual([
+      { method: "setLive", input: { hostId: "host-1", enabled: true } },
+    ]);
   });
 });

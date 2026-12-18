@@ -1,15 +1,14 @@
+import { execAbsoluteFileWithQos } from "./lib/exec-absolute-file.js";
 import {
   SPOTLIGHT_VOLUME_CONFIGURATION_PLIST,
   isPathExcludedByList,
   parseSpotlightExclusions,
 } from "@omnyo/config/macos-spotlight";
-import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { realpathSync, statSync } from "node:fs";
 import { chmod, mkdir, readFile, unlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import { promisify } from "node:util";
 import type {
   MacosOpenSpotlightSettingsResult,
   MacosSpotlightApplyResult,
@@ -28,8 +27,6 @@ import {
   defaultIsExecutable,
   defaultReaddir,
 } from "./macos-permissions.js";
-
-const execFileAsync = promisify(execFile);
 
 export { SPOTLIGHT_VOLUME_CONFIGURATION_PLIST, isPathExcludedByList };
 
@@ -863,9 +860,13 @@ export function discoverMacosSpotlightCandidates({
 
 async function defaultReadMdutilStatus(): Promise<string> {
   try {
-    const { stdout } = await execFileAsync("/usr/bin/mdutil", ["-s", "/"], {
-      encoding: "utf8",
-    });
+    const { stdout } = await execAbsoluteFileWithQos(
+      "/usr/bin/mdutil",
+      ["-s", "/"],
+      {
+        encoding: "utf8",
+      },
+    );
 
     return stdout;
   } catch (error) {
@@ -886,7 +887,7 @@ async function defaultReadPlistExclusions(
   plistPath: string,
 ): Promise<string[] | null> {
   try {
-    const { stdout } = await execFileAsync(
+    const { stdout } = await execAbsoluteFileWithQos(
       "/usr/bin/plutil",
       ["-extract", "Exclusions", "json", "-o", "-", plistPath],
       { encoding: "utf8" },
@@ -899,7 +900,7 @@ async function defaultReadPlistExclusions(
 }
 
 async function defaultLintPlist(filePath: string): Promise<void> {
-  await execFileAsync("/usr/bin/plutil", ["-lint", filePath], {
+  await execAbsoluteFileWithQos("/usr/bin/plutil", ["-lint", filePath], {
     encoding: "utf8",
   });
 }
@@ -1085,7 +1086,7 @@ function isUserCancelledError(error: unknown): boolean {
 }
 
 async function defaultRunAdminScript(shellCommand: string): Promise<void> {
-  await execFileAsync(
+  await execAbsoluteFileWithQos(
     "/usr/bin/osascript",
     [
       "-e",
@@ -1587,7 +1588,9 @@ export async function openMacosSpotlightSettings(
   const openUrl =
     options.openUrl ??
     (async (url: string) => {
-      await execFileAsync("/usr/bin/open", [url], { encoding: "utf8" });
+      await execAbsoluteFileWithQos("/usr/bin/open", [url], {
+        encoding: "utf8",
+      });
     });
 
   await openUrl(MACOS_SPOTLIGHT_SETTINGS_URL);

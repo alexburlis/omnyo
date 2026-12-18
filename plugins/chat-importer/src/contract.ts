@@ -3,6 +3,7 @@ import { z } from "zod";
 import {
   nativeChatClientSchema,
   nativeProviderIdSchema,
+  nativeHistoryTurnSchema,
   projectRootHintSchema,
   scanDropReasonSchema,
 } from "./host-contract.js";
@@ -191,7 +192,57 @@ export const importChatOutputSchema = z
 
 export type ImportChatOutput = z.infer<typeof importChatOutputSchema>;
 
+export const LIVE_CHANGED = "live-cli-changed";
+
+const liveChatSchema = previewChatSchema
+  .pick({
+    providerId: true,
+    sourceProviderThreadId: true,
+    sourcePath: true,
+    title: true,
+    lastMessageAt: true,
+    sizeBytes: true,
+  })
+  .extend({
+    id: z.string().min(1),
+    project: targetProjectSchema,
+  });
+
+const liveMachineSchema = z.object({
+  hostId: z.string().min(1),
+  name: z.string(),
+  result: z.discriminatedUnion("status", [
+    z.object({ status: z.literal("ready"), chats: z.array(liveChatSchema) }),
+    z.object({ status: z.literal("unavailable"), message: z.string() }),
+  ]),
+});
+
+export type LiveChat = z.infer<typeof liveChatSchema>;
+
+export type LiveMachine = z.infer<typeof liveMachineSchema>;
+
+const liveSourceSchema = importChatInputSchema.omit({ project: true });
+
+export type LiveSource = z.infer<typeof liveSourceSchema>;
+
 export const chatImportRpc = defineRpcContract({
+  live: { input: z.null(), output: z.array(liveMachineSchema) },
+  setLive: {
+    input: z
+      .object({ hostId: z.string().min(1), enabled: z.boolean() })
+      .strict(),
+    output: z.null(),
+  },
+  readLive: {
+    input: liveSourceSchema,
+    output: z
+      .object({
+        turns: z.array(nativeHistoryTurnSchema),
+        omittedTurns: z.number().int().nonnegative(),
+        skippedLines: z.number().int().nonnegative(),
+      })
+      .strict(),
+  },
   hosts: { input: hostsInputSchema, output: hostsOutputSchema },
   preview: { input: previewInputSchema, output: previewOutputSchema },
   importChat: { input: importChatInputSchema, output: importChatOutputSchema },
