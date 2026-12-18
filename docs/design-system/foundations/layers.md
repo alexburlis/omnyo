@@ -27,7 +27,7 @@ not in shared-ui, so plugins cannot import it. Each value is set as an inline
 | `APP_OVERLAY_LAYER.mobileSidebarBackdrop` | none | 47 | same | Its backdrop (`sidebar.tsx:2383`, `:2400`). |
 | `APP_OVERLAY_LAYER.compactSidebarTrigger` | none | 46 | same | The sidebar button on compact layouts (`AppLayout.tsx:416`). |
 | `APP_OVERLAY_LAYER.secondaryPanelFullPage` | none | 45 | same | The side panel shelf when it covers the page (`CompactSecondaryPanelShelf.tsx:184`). |
-| `APP_OVERLAY_LAYER.sidebarTrigger` | none | 44 | same | The sidebar button over the page (`AppLayout.tsx:378`, `:417`), the archive storage banner host (`ArchiveStorageCleanupBannerHost.tsx:257`), the thread companion morph (`thread-companion/morph.ts:69`). |
+| `APP_OVERLAY_LAYER.sidebarTrigger` | none | 44 | same | The sidebar button over the page (`AppLayout.tsx:378`, `:417`), the archive storage banner host (`ArchiveStorageCleanupBannerHost.tsx:257`). |
 | `APP_OVERLAY_LAYER.secondaryPanel` | none | 0 | same | The side panel shelf at rest (`CompactSecondaryPanelShelf.tsx:185`). |
 
 ## The whole order
@@ -51,7 +51,7 @@ the others are in the code but not in the catalog.
 | 48, 47 | Phone sidebar and its backdrop | `APP_OVERLAY_LAYER` | yes |
 | 44 to 46 | Compact chrome: sidebar buttons, the shelf when it covers the page | `APP_OVERLAY_LAYER` | yes |
 | 40 | Pinned panel toggle on Root compose; panel and scroll-body overlays | `RootComposeView.tsx:1171` (`fixed z-40`), `SecondaryPanelLayout.tsx:449`, `bottom-anchored-scroll-body.tsx:1356` | no |
-| 25 | Panel resize handles | `SplitResizeDivider.tsx:278`, `PANEL_RESIZE_HANDLE_LAYER_CLASS` in `panelTransitionTokens.ts:57` (`z-[25]`) | no |
+| 25 | Panel resize handles | `SplitResizeDivider.tsx:278` (`z-[25]`) | no |
 | 21 | A split pane while it is bounded or being dragged | `SplitThreadArea.tsx:2204`, `ThreadDetailHeader.tsx:405` (`z-[21]`) | no |
 | 0 | The page | `APP_OVERLAY_LAYER.secondaryPanel` | yes |
 

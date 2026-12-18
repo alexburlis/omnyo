@@ -1,23 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
   getSecondaryPanelChromeStackClassName,
-  isSecondaryPanelLayoutTransition,
   resolveCollapsedPanelTrafficLightReserveClassName,
 } from "./ThreadSecondaryPanel";
 import {
   CHROME_ROW_HEIGHT_CLASS,
   MACOS_COLLAPSED_TOP_LEFT_RESERVE_CLASS,
 } from "@/lib/omnyo-desktop";
-
-describe("secondary panel native browser bounds settling", () => {
-  it("recognizes the transitions that move the panel to its settled position", () => {
-    expect(isSecondaryPanelLayoutTransition("translate")).toBe(true);
-    expect(isSecondaryPanelLayoutTransition("flex-grow")).toBe(false);
-    expect(isSecondaryPanelLayoutTransition("flex-basis")).toBe(false);
-    expect(isSecondaryPanelLayoutTransition("opacity")).toBe(false);
-    expect(isSecondaryPanelLayoutTransition("visibility")).toBe(false);
-  });
-});
 
 describe("getSecondaryPanelChromeStackClassName", () => {
   it("reserves the combined navigation and active Diff toolbar height", () => {

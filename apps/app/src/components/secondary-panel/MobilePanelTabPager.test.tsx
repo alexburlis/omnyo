@@ -154,6 +154,17 @@ describe("MobilePanelTabPager", () => {
     expect(tabs[4].onSelect).not.toHaveBeenCalled();
 
     rerender(panel("ThreadSecondaryPanel.tsx"));
+
+    const strip = screen.getByTestId(
+      "mobile-panel-tab-viewport",
+    ).firstElementChild!;
+
+    expect(strip.className).not.toContain("transition");
+
+    for (const cell of strip.children) {
+      expect(cell.className).not.toContain("transition");
+    }
+
     expect(screen.queryByRole("button", { name: "package.json" })).toBeNull();
     expect(screen.getByRole("button", { name: "AGENTS.md" })).toBeDefined();
     act(() => {

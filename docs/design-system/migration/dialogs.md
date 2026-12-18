@@ -524,8 +524,8 @@ Modal layers that are not dialogs: the blocking overlay (traps Tab itself and st
 | File | Lines |
 | --- | --- |
 | [apps/app/src/components/layout/BlockingOverlay.tsx](../../../apps/app/src/components/layout/BlockingOverlay.tsx) | 80 |
-| [apps/app/src/components/secondary-panel/CompactSecondaryPanelShelf.tsx](../../../apps/app/src/components/secondary-panel/CompactSecondaryPanelShelf.tsx) | 171 |
-| [apps/app/src/components/ui/sidebar.tsx](../../../apps/app/src/components/ui/sidebar.tsx) | 2405 |
+| [apps/app/src/components/secondary-panel/CompactSecondaryPanelShelf.tsx](../../../apps/app/src/components/secondary-panel/CompactSecondaryPanelShelf.tsx) | 143 |
+| [apps/app/src/components/ui/sidebar.tsx](../../../apps/app/src/components/ui/sidebar.tsx) | 2253 |
 
 ### Left alone, listed by hand
 

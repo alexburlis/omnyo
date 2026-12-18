@@ -528,17 +528,15 @@ The JSX that draws Storage Retention's `.wt-badge`, the markup to change before 
 
 ## Left alone on purpose
 
-7 more sites match this family but stay as they are, for the reason in each rule, plus 1 listed by hand. They are listed so that every raw element in the [census](README.md#census) has an owner.
+3 more sites match this family but stay as they are, for the reason in each rule, plus 1 listed by hand. They are listed so that every raw element in the [census](README.md#census) has an owner.
 
-### `pressable-chips` — 7 elements in 2 files
+### `pressable-chips` — 3 elements in 2 files
 
 Raw buttons drawn as chips that you press: Canvas' "N new" and "N updated" `.cnv-chip`s, which focus the changed modules (Badge and StatusBadge cannot be pressed, Button has no success or attention tone), and the path or attachment mention pill, an inline reference inside message text with its own behaviour. Not labels; see Leave alone.
 
 | File | Lines |
 | --- | --- |
 | [apps/app/src/components/thread/timeline/ConversationMessageMentions.tsx](../../../apps/app/src/components/thread/timeline/ConversationMessageMentions.tsx) | 234 |
-| [standalone-plugins/canvas/components/panel.tsx](../../../standalone-plugins/canvas/components/panel.tsx) | 816, 827 |
-| [standalone-plugins/canvas/components/panel.tsx](../../../standalone-plugins/canvas/components/panel.tsx) | 816, 827 |
 | [standalone-plugins/canvas/components/panel.tsx](../../../standalone-plugins/canvas/components/panel.tsx) | 816, 827 |
 
 ### Left alone, listed by hand

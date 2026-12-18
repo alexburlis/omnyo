@@ -248,10 +248,15 @@ describe("ThreadSecondaryPanel focus restoration", () => {
     panelInput.focus();
     expect(document.activeElement).toBe(panelInput);
 
+    const panel = panelInput.closest("[data-right-panel]")!;
+    expect(panel.className).not.toContain("transition:");
+    expect(panel.className).not.toContain("starting:");
     pressCtrlJ();
     expect(document.activeElement).toBe(composer);
+    expect(panel.className).toContain("invisible");
 
     pressCtrlJ();
+    expect(panel.className).not.toContain("invisible");
     expect(document.activeElement).toBe(panelInput);
   });
 

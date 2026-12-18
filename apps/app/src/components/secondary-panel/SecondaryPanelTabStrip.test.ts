@@ -237,7 +237,7 @@ describe("secondary panel tab-strip edge fades", () => {
       value: scrollBy,
     });
     fireEvent.click(rightButton!);
-    expect(scrollBy).toHaveBeenCalledWith({ left: 140, behavior: "smooth" });
+    expect(scrollBy).toHaveBeenCalledWith({ left: 140, behavior: "instant" });
 
     rightButton?.focus();
     expect(document.activeElement).toBe(rightButton);
@@ -419,7 +419,7 @@ describe("secondary panel tab-strip narrow labels", () => {
       value: scrollBy,
     });
     fireEvent.click(rightButton);
-    expect(scrollBy).toHaveBeenCalledWith({ left: 32, behavior: "smooth" });
+    expect(scrollBy).toHaveBeenCalledWith({ left: 32, behavior: "instant" });
 
     fireEvent.wheel(viewport, { deltaY: 5 });
     expect(viewport.scrollLeft).toBe(0);

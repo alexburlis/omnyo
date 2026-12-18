@@ -54,7 +54,6 @@ import { cn } from "@omnyo/shared-ui/lib/utils";
 import {
   getSortableDropAnimation,
   getSortableTransition,
-  prefersReducedMotion,
   usePrefersReducedMotion,
 } from "@omnyo/shared-ui/motion";
 import {
@@ -641,7 +640,7 @@ export function SecondaryPanelTabStrip({
   const scrollByStep = useCallback((direction: -1 | 1) => {
     viewportRef.current?.scrollBy({
       left: direction * (iconSlotPitchRef.current ?? CHEVRON_SCROLL_STEP_PX),
-      behavior: prefersReducedMotion() ? "auto" : "smooth",
+      behavior: "instant",
     });
   }, []);
 

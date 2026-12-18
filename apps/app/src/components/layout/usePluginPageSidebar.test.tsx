@@ -26,17 +26,13 @@ function Probe({
   appOpen: boolean;
   onAppOpenChange: (open: boolean) => void;
 }) {
-  const { open, setOpen, instantTransition } = usePluginPageSidebarState(
-    appOpen,
-    onAppOpenChange,
-  );
+  const { open, setOpen } = usePluginPageSidebarState(appOpen, onAppOpenChange);
 
   const focus = usePluginPageFocus();
 
   return (
     <>
       <output aria-label="Sidebar open">{String(open)}</output>
-      <output aria-label="Sidebar instant">{String(instantTransition)}</output>
       <output aria-label="Chat preference">{String(appOpen)}</output>
       <output aria-label="Focus available">{String(focus.available)}</output>
       <button onClick={() => setOpen(!open)}>Toggle sidebar</button>
@@ -72,8 +68,6 @@ function Harness({
 
 const open = () => screen.getByLabelText("Sidebar open").textContent;
 
-const instant = () => screen.getByLabelText("Sidebar instant").textContent;
-
 const visit = (route: string) =>
   fireEvent.click(screen.getByRole("link", { name: route }));
 
@@ -103,7 +97,6 @@ describe("plugin page sidebar", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Toggle focus" }));
     expect(open()).toBe("false");
-    expect(instant()).toBe("false");
     expect(screen.getByLabelText("Chat preference").textContent).toBe("true");
 
     visit(routes[2]!);
@@ -111,7 +104,6 @@ describe("plugin page sidebar", () => {
 
     visit(routes[3]!);
     expect(open()).toBe("true");
-    expect(instant()).toBe("true");
   });
 
   it("leaves Focus when the owner shows the sidebar", () => {
@@ -138,17 +130,14 @@ describe("plugin page sidebar", () => {
     expect(available()).toBe("false");
   });
 
-  it("animates owner toggles and snaps route changes", () => {
+  it("keeps owner toggles across route changes", () => {
     render(<Harness />);
-    expect(instant()).toBe("true");
 
     fireEvent.click(screen.getByRole("button", { name: "Toggle sidebar" }));
     expect(open()).toBe("false");
-    expect(instant()).toBe("false");
 
     visit(routes[1]!);
     expect(open()).toBe("false");
-    expect(instant()).toBe("true");
   });
 });
 
