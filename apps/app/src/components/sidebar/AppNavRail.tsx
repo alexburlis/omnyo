@@ -769,8 +769,9 @@ export function AppNavRail({
     customize.onOpenChange(true);
   };
 
-  const strip = (
+  return (
     <ContextMenu>
+      {isCompactViewport ? null : <WindowLeftColumnTopRow title={title} />}
       <ContextMenuTrigger
         asChild
         shouldOpen={(event) =>
@@ -1021,14 +1022,5 @@ export function AppNavRail({
         </ContextMenuItem>
       </ContextMenuContent>
     </ContextMenu>
-  );
-
-  return isCompactViewport ? (
-    strip
-  ) : (
-    <>
-      <WindowLeftColumnTopRow title={title} />
-      {strip}
-    </>
   );
 }
