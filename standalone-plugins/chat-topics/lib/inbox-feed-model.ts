@@ -225,9 +225,10 @@ export function buildInboxFeedItems({
   const rootThreadIds = new Set<string>();
 
   for (const item of roots) {
-    rootThreadIds.add(item.entry.threadId);
-
     if (item.family !== null) rootThreadIds.add(item.family.thread.id);
+
+    if (item.family === null || !continuationRootOf.has(item.entry.threadId))
+      rootThreadIds.add(item.entry.threadId);
   }
 
   const members = new Map<string, FeedItem>();

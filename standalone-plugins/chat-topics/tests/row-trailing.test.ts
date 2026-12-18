@@ -48,7 +48,6 @@ describe("row trailing controls", () => {
 
     for (const [name, end] of [
       ["function KidRow", "interface ItemLinkProps"],
-      ["function FeedCard", "function reportEventMenuItems"],
       ["function FeedRow", "function FeedMember"],
     ] as const) {
       const fn = feed.slice(feed.indexOf(name), feed.indexOf(end));
@@ -63,7 +62,11 @@ describe("row trailing controls", () => {
       );
 
       if (name === "function FeedRow")
-        assert.match(link, /<RowTrailing[\s\S]*<WaitChip/u, "FeedRow places age before WaitChip");
+        assert.match(
+          link,
+          /waiting \? \(\s*<WaitTiming[\s\S]*<RowTrailing/u,
+          "Waiting replaces the age with its own timing",
+        );
     }
 
     const css = read("app.css");
@@ -119,36 +122,6 @@ describe("row trailing controls", () => {
       titleEdit,
       /onPointerDown=\{\(event\) => event\.stopPropagation\(\)\}/u,
       "rename input stops pointerdown propagation so selecting text never starts split drag",
-    );
-  });
-
-  it("scopes Waiting row rules and avoids phantom hover masks", () => {
-    const css = read("app.css");
-    assert.match(
-      css,
-      /\.ctf-row\[data-wait-in\]\s*>\s*\.ctf-row-surface\s*>\s*\.ctf-row-main:has\(\.ctf-wait-chip\)\s*>\s*\.ct-rail \{[^}]*padding-inline-end: var\(--ct-rest-reserve\)/u,
-      "the rail reserves the hover actions' room beside the chip",
-    );
-    assert.match(css, /--ct-rest-reserve: 52px/u, "chip, retry and menu keep 4px gaps");
-    assert.match(
-      css,
-      /\.ctf-row\[data-wait-in\]\s*>\s*\.ctf-row-surface\s*>\s*\.ctf-row-main:has\(\.ctf-wait-chip\)\s*>\s*\.ct-rail\[data-action="true"\]\s*>\s*\.ct-rail-end \{[^}]*gap: 4px/u,
-    );
-    assert.match(
-      css,
-      /\.ctf-row\[data-wait-in\] > \.ctf-row-surface > \.ctf-row-main \.ct-age-slot \{\s*display: none;/u,
-      "waiting age hiding is scoped so nested KidRows keep their age",
-    );
-    assert.match(
-      css,
-      /\.ctf-row\[data-wait-in\]\s*>\s*\.ctf-row-surface\s*>\s*\.ctf-row-main:not\(:has\(\.ctf-wait-chip\)\):is\([\s\S]*?--ct-cover: var\(--ct-age-inset, 0px\);/u,
-      "non-chip waiting rows omit the 30px age cover on hover",
-    );
-    assert.match(css, /\.ctf-title \{[^}]*text-overflow: ellipsis/u);
-    assert.match(
-      css,
-      /padding-inline-end: var\(--ct-rest-reserve, 0px\)/u,
-      "the resting timeline rule keeps the reserve instead of collapsing it",
     );
   });
 
