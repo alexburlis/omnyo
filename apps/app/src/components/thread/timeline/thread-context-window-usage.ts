@@ -1,5 +1,15 @@
 import type { ThreadContextWindowUsage } from "@omnyo/server-contract";
 
+export const CONTEXT_WARNING_PERCENT = 75;
+
+export function contextUsageTone(usedPercent: number) {
+  return usedPercent >= 90
+    ? "text-destructive-text"
+    : usedPercent >= CONTEXT_WARNING_PERCENT
+      ? "text-warning-text"
+      : "text-muted-foreground";
+}
+
 const TOKEN_COMPACT_FORMATTER = new Intl.NumberFormat("en-US", {
   notation: "compact",
   maximumFractionDigits: 0,

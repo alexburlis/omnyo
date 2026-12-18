@@ -286,6 +286,9 @@ describe("Git changes", () => {
     });
 
     const slot = renderControl(git);
+    expect(slot.getByRole("button").textContent).toContain(
+      "PR #12 · Ready to merge",
+    );
     openPopover(slot);
     expect(slot.getByText("Ready to merge")).toBeTruthy();
     fireEvent.click(slot.getByRole("button", { name: "Squash" }));

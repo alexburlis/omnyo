@@ -552,6 +552,21 @@ afterEach(() => {
 });
 
 describe("AppNavRail", () => {
+  it("keeps desktop navigation one click away in Minimalist", () => {
+    localStorage.setItem("omnyo.interfaceDetail", "minimalist");
+    renderRail(THREAD_PATH);
+    localStorage.removeItem("omnyo.interfaceDetail");
+    expect(screen.queryByTestId("rail-machines-button")).toBeNull();
+    const apps = screen.getByRole("button", { name: /Apps and tools/ });
+    expect(
+      screen.queryByRole("navigation", { name: "Primary navigation" }),
+    ).toBeNull();
+    fireEvent.click(apps);
+    expect(
+      screen.getByRole("navigation", { name: "Primary navigation" }),
+    ).toBeTruthy();
+    expect(apps.getAttribute("aria-expanded")).toBe("true");
+  });
   it.each([
     ["1.0.2", "1.0.3", "Desktop 1.0.2 is ready"],
     [null, "1.0.3", "Desktop 1.0.3 is ready"],

@@ -19,6 +19,10 @@
   --timeline-rail: color-mix(in oklch, var(--ink) 15%, var(--canvas));
 }
 
+[data-interface-detail="detailed"] {
+  --omnyo-detailed-inline: inline;
+}
+
 @layer base {
   /*
    * Keep the real app shell from becoming a second scroll container. These

@@ -176,7 +176,14 @@ import { RenameAlert, useInlineTitleEdit } from "./title-edit.tsx";
 import { ListMotion } from "./list-motion.tsx";
 import { DOT_LABEL, StateDot, nodeDot, type DotKind } from "./state-dot.tsx";
 import { tagMenuItems } from "./tags.tsx";
-import { RowAgeSlot, RowChip, RowRail, RowTrailing, SubChatToggle } from "./row-rail.tsx";
+import {
+  RowAgeSlot,
+  RowChip,
+  RowRail,
+  RowTrailing,
+  RunContext,
+  SubChatToggle,
+} from "./row-rail.tsx";
 import { ThreadUsage } from "./thread-usage.tsx";
 import type { TaskUsage } from "../lib/use-task-usage.ts";
 import { ContinuationMark } from "./continuation-mark.tsx";
@@ -1542,6 +1549,9 @@ function FeedRow({
             </p>
           )}
           {progress === null ? null : <RunProgress progress={progress} />}
+          {thread && item.section === "running" && !waitsOnYou ? (
+            <RunContext thread={thread} />
+          ) : null}
           {item.family === null && item.section !== "shelf" ? (
             <InboxReason entry={entry} context={context} />
           ) : null}

@@ -10,6 +10,33 @@ import {
 
 afterEach(cleanup);
 
+it.each([
+  [75, "text-warning-text"],
+  [90, "text-destructive-text"],
+] as const)(
+  "keeps %i%% context visible even in narrow windows",
+  (percent, tone) => {
+    render(
+      <CompactViewportOverrideProvider isCompactViewport>
+        <ThreadContextWindowIndicator
+          usage={{
+            usedTokens: percent,
+            modelContextWindow: 100,
+            estimated: false,
+          }}
+        />
+      </CompactViewportOverrideProvider>,
+    );
+
+    const button = screen.getByRole("button", {
+      name: `Context window ${percent}% used`,
+    });
+
+    expect(button.textContent).toBe(`Context ${percent}%`);
+    expect(button.querySelector("span")?.classList.contains(tone)).toBe(true);
+  },
+);
+
 it("shows details when a snapshot arrives and removes them when only aggregate usage remains", () => {
   const usage: ThreadContextWindowUsage = {
     usedTokens: 1000,
@@ -82,7 +109,7 @@ it("shows the session cost only when the provider reports one", () => {
   expect(screen.getByText(/1\.50/)).toBeTruthy();
 });
 
-it("shows only the percentage on the desktop trigger and retains the compact icon", () => {
+it("shows the percentage and token counts on the desktop trigger and retains the compact icon", () => {
   const usage: ThreadContextWindowUsage = {
     usedTokens: 4200,
     modelContextWindow: 10000,
@@ -99,7 +126,8 @@ it("shows only the percentage on the desktop trigger and retains the compact ico
     name: "Context window 42% used",
   });
 
-  expect(trigger.textContent).toBe("42%");
+  expect(trigger.textContent).toContain("42%");
+  expect(trigger.textContent).toContain("4k/10k");
   expect(trigger.querySelector("svg")).toBeNull();
   rerender(
     <CompactViewportOverrideProvider isCompactViewport>

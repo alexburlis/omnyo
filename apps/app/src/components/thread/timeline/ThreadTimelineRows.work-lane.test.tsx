@@ -8,6 +8,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { Provider } from "jotai";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it } from "vitest";
 import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
@@ -120,6 +121,89 @@ describe("timeline ledger summaries", () => {
 });
 
 describe("timeline ledger rows", () => {
+  it("keeps the active turn open for replies in Minimalist", async () => {
+    localStorage.setItem("omnyo.interfaceDetail", "minimalist");
+
+    const active = turnRow({
+      status: "pending",
+      durationMs: null,
+      children: [
+        conversationRow({ role: "assistant", text: "Checking the results" }),
+        commandRow({
+          command: "pnpm test",
+          status: "pending",
+          output: "Running suite",
+        }),
+      ],
+    });
+
+    render(<Provider>{rowsView([active], "active")}</Provider>);
+    localStorage.removeItem("omnyo.interfaceDetail");
+    expect(await screen.findByText("Checking the results")).toBeTruthy();
+    expect(screen.queryByText("Running suite")).toBeNull();
+  });
+
+  it("folds routine actions but preserves results, failures, approvals and live controls in Minimalist", async () => {
+    localStorage.setItem("omnyo.interfaceDetail", "minimalist");
+
+    const { container } = render(
+      <Provider>
+        {rowsView(
+          [
+            commandRow({ id: "one", command: "echo one", seq: 1 }),
+            fileChangeRow({ id: "two", path: "changed.ts", seq: 2 }),
+            commandRow({
+              id: "tests",
+              command: "pnpm test",
+              seq: 3,
+              output: " Tests  6 passed (6)",
+              exitCode: 0,
+            }),
+            commandRow({
+              id: "broken",
+              command: "pnpm build",
+              seq: 4,
+              output: "boom",
+              status: "error",
+              exitCode: 2,
+            }),
+            commandRow({
+              id: "ask",
+              command: "git push",
+              seq: 5,
+              status: "pending",
+              approvalStatus: "waiting_for_approval",
+            }),
+            commandRow({
+              id: "live",
+              command: "echo running",
+              seq: 6,
+              status: "pending",
+              output: "output",
+            }),
+          ],
+          "active",
+        )}
+      </Provider>,
+    );
+
+    localStorage.removeItem("omnyo.interfaceDetail");
+    const toggle = screen.getByTestId("timeline-middle-fold");
+    expect(toggle.textContent).toContain("1 edit, 1 command");
+    expect(screen.queryByText("echo one")).toBeNull();
+    expect(await screen.findByText("6 passed")).toBeTruthy();
+    expect(screen.getByText("needs approval")).toBeTruthy();
+
+    const expanded = (id: string) =>
+      container
+        .querySelector(`[data-timeline-row-id="${id}"] button[aria-expanded]`)
+        ?.getAttribute("aria-expanded");
+
+    expect(expanded("broken")).toBe("true");
+    expect(expanded("live")).toBe("false");
+    fireEvent.click(toggle);
+    expect(screen.getByText("echo one")).toBeTruthy();
+  });
   it.each([
     ["finished", { status: "completed" }, "success"],
     ["stopped", { status: "interrupted" }, "neutral"],

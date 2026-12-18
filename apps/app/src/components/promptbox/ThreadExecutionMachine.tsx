@@ -5,13 +5,27 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@omnyo/shared-ui/popover";
-import { useHosts } from "@/hooks/queries/host-queries";
+import { useMinimalist } from "@/lib/interface-detail";
+import { useHosts, usePrimaryHost } from "@/hooks/queries/host-queries";
 import { COMPOSER_TOOL_BUTTON_CLASS } from "./composer-tool-button";
 
-export function ThreadExecutionMachine({ hostId }: { hostId: string }) {
+export function ThreadExecutionMachine({
+  hostId,
+  nonDefaultOnly = false,
+}: {
+  hostId: string;
+  nonDefaultOnly?: boolean;
+}) {
+  const primary = usePrimaryHost();
+  const minimalist = useMinimalist();
   const hosts = useHosts();
   const host = hosts.data?.find((candidate) => candidate.id === hostId);
   const name = host?.name ?? "Unresolved machine";
+
+  const otherMachine = primary?.id !== hostId || host?.status !== "connected";
+
+  if (nonDefaultOnly && !otherMachine) return null;
+  const showName = otherMachine || !minimalist;
 
   return (
     <Popover>
@@ -20,10 +34,15 @@ export function ThreadExecutionMachine({ hostId }: { hostId: string }) {
           type="button"
           variant="ghost"
           size="icon"
-          className={COMPOSER_TOOL_BUTTON_CLASS}
+          className={
+            showName
+              ? "h-7 w-auto max-w-36 gap-1 px-1.5 text-xs"
+              : COMPOSER_TOOL_BUTTON_CLASS
+          }
           aria-label={`Execution machine: ${name}`}
         >
-          <Icon name="Laptop" className="size-3.5" aria-hidden />
+          <Icon name="Laptop" className="size-3.5 shrink-0" aria-hidden />
+          {showName ? <span className="truncate">{name}</span> : null}
         </Button>
       </PopoverTrigger>
       <PopoverContent align="end" className="w-64 p-3 text-xs">

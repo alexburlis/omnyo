@@ -252,7 +252,7 @@ function toSync(comparison: ReadyThreadGit["comparison"]): GitSync {
   return { state, baseBranch, aheadCount, behindCount };
 }
 
-function toPullRequest(
+export function toPullRequest(
   pullRequest: PluginSidebarPullRequest | null,
 ): GitPullRequestModel | null {
   if (pullRequest === null) return null;

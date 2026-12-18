@@ -9,6 +9,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import { Provider } from "jotai";
 import type { ReactElement, ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { OrderedMentionSuggestions } from "@omnyo/client-core";
@@ -165,6 +166,7 @@ vi.mock("@/components/promptbox/PromptBoxInternal", async () => {
       modeHeader?: ReactNode;
       compact?: {
         isCompact: boolean;
+        showDesktopControls?: boolean;
         placeholder?: string;
       };
       onSubmit: () => void;
@@ -205,6 +207,7 @@ vi.mock("@/components/promptbox/PromptBoxInternal", async () => {
           data-testid="prompt-box"
           data-promptbox=""
           data-compact={compact?.isCompact}
+          data-desktop-controls={compact?.showDesktopControls}
           data-height-animation-key={heightAnimationKey}
           data-min-height={minHeight}
           data-placeholder={placeholder}
@@ -351,6 +354,7 @@ vi.mock("@/components/secondary-panel/lazySecondaryPanelComponents", () => ({
 
 vi.mock("@/hooks/queries/host-queries", async (importOriginal) => ({
   ...(await importOriginal<object>()),
+  usePrimaryHost: () => ({ id: "host_test" }),
   useHosts: () => ({
     data: [{ id: "host_test", name: "Studio Mac", status: "connected" }],
     isPending: false,
@@ -514,6 +518,51 @@ describe("FollowUpPromptBox", () => {
     }
   });
 
+  it("expands Minimalist on focus and surfaces context pressure and other machines while idle", async () => {
+    const props = createFollowUpPromptBoxProps({ kind: "ready" });
+
+    if (props.composer === null) throw new Error("Missing composer");
+    props.composer.message = "";
+
+    const box = (percent: number, machineId = "host_test") => (
+      <Provider>
+        <FollowUpPromptBox
+          {...props}
+          machineId={machineId}
+          contextWindowUsage={{
+            ...CONTEXT_WINDOW_USAGE,
+            usedTokens: percent * 100,
+          }}
+        />
+      </Provider>
+    );
+
+    localStorage.setItem("omnyo.interfaceDetail", "minimalist");
+    const view = render(box(74));
+    localStorage.removeItem("omnyo.interfaceDetail");
+    const prompt = screen.getByTestId("prompt-box");
+    expect(prompt.dataset.compact).toBe("true");
+    expect(prompt.dataset.desktopControls).toBe("true");
+    expect(screen.queryByText("Context window")).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: /Execution machine/ }),
+    ).toBeNull();
+    view.rerender(box(75, "other"));
+    expect(screen.getByText("Context window")).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: /Execution machine/ }),
+    ).toBeTruthy();
+    view.rerender(box(74));
+    const input = screen.getByRole("textbox", { name: "Follow-up prompt" });
+    act(() => input.focus());
+    expect(prompt.dataset.compact).toBe("false");
+    expect(prompt.dataset.desktopControls).toBe("false");
+    expect(screen.getByText("Context window")).toBeTruthy();
+    act(() => input.blur());
+    await waitFor(() => expect(prompt.dataset.compact).toBe("true"));
+    expect(screen.queryByText("Context window")).toBeNull();
+  });
+
   it("shows the empty phone composer as one row until it is used", async () => {
     mocks.isCompactViewport = true;
     const props = createFollowUpPromptBoxProps({ kind: "ready" });
@@ -524,6 +573,7 @@ describe("FollowUpPromptBox", () => {
     const promptBox = screen.getByTestId("prompt-box");
 
     expect(promptBox.dataset.compact).toBe("true");
+    expect(promptBox.dataset.desktopControls).toBe("false");
     expect(promptBox.dataset.heightAnimationKey).toBe("compact");
     expect(promptBox.dataset.placeholder).toBe("Ask a follow-up");
 

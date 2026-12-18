@@ -633,6 +633,7 @@ export interface AttachmentsConfig {
 
 interface PromptBoxCompactConfig {
   isCompact: boolean;
+  showDesktopControls?: boolean;
   placeholder?: string;
 }
 
@@ -4365,14 +4366,34 @@ export function PromptBoxInternal({
 
   const threadDetails = useContext(ComposerThreadDetailsContext);
 
+  const quietDesktop =
+    showCompactLayout && compact.showDesktopControls === true;
+
+  const plusButton =
+    plusMenu === "inline" ? (
+      <ComposerPlusMenuSlot
+        actions={promptActions}
+        chat={chatMenu}
+        onAttach={
+          onAttachFiles ? () => attachmentInputRef.current?.click() : undefined
+        }
+        onAction={applyPromptAction}
+      />
+    ) : null;
+
   const showThreadDetails =
+    !quietDesktop &&
     threadDetails != null &&
     composerView.scope.kind === "thread" &&
     !suppressPluginComposerCustomizations;
 
   const separateStatus =
-    showThreadDetails &&
-    (isCompactViewport || showCompactLayout || narrowActionRow || stackStatus);
+    quietDesktop ||
+    (showThreadDetails &&
+      (isCompactViewport ||
+        showCompactLayout ||
+        narrowActionRow ||
+        stackStatus));
 
   const statusActions = suppressPluginComposerCustomizations ? null : (
     <>
@@ -4497,7 +4518,7 @@ export function PromptBoxInternal({
         {separateStatus && !showVoiceActionGroup ? (
           <PluginComposerViewProvider value={composerView}>
             <div
-              className="flex min-w-0 items-center gap-x-1 overflow-x-auto px-2 pt-1 [scrollbar-width:none] [&>[data-plugin-composer-status]]:max-w-[72%]"
+              className="flex min-w-0 items-center gap-x-1 overflow-x-auto px-2 pt-1 empty:hidden [scrollbar-width:none] [&>[data-plugin-composer-status]]:max-w-[72%]"
               data-composer-thread-status=""
             >
               {statusActions}
@@ -4525,6 +4546,11 @@ export function PromptBoxInternal({
               >
                 {header}
               </div>
+            ) : null}
+            {quietDesktop && !showVoiceActionGroup ? (
+              <PluginComposerViewProvider value={composerView}>
+                <div className="shrink-0 pl-2 empty:hidden">{plusButton}</div>
+              </PluginComposerViewProvider>
             ) : null}
             {showCompactLayout ? (
               <AttachmentPreview
@@ -4768,18 +4794,7 @@ export function PromptBoxInternal({
                         <Icon name="Plus" className="size-4" aria-hidden />
                       </Button>
                     )}
-                    {plusMenu === "inline" ? (
-                      <ComposerPlusMenuSlot
-                        actions={promptActions}
-                        chat={chatMenu}
-                        onAttach={
-                          onAttachFiles
-                            ? () => attachmentInputRef.current?.click()
-                            : undefined
-                        }
-                        onAction={applyPromptAction}
-                      />
-                    ) : null}
+                    {plusButton}
                     {footerStart}
                   </div>
                 ) : null}

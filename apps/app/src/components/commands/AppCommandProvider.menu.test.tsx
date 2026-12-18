@@ -1,11 +1,15 @@
 // @vitest-environment jsdom
 import {
+  act,
   cleanup,
   fireEvent,
   render,
   screen,
   waitFor,
 } from "@testing-library/react";
+import { InterfaceDetailCommand } from "./InterfaceDetailCommand";
+import { InterfaceDetailSetting } from "../settings/InterfaceDetailSetting";
+import { Provider } from "jotai";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, it, vi } from "vitest";
 import { DEFAULT_APP_KEYBINDINGS, type AppCommandId } from "@omnyo/domain";
@@ -99,6 +103,66 @@ afterEach(() => {
   cleanup();
   vi.clearAllMocks();
   mocks.received.length = 0;
+});
+
+it("keeps the illustrated choices, View command and other windows in sync", async () => {
+  const command = "interfaceDetail.toggle";
+  const key = "omnyo.interfaceDetail";
+
+  const mode = (name: string) =>
+    screen.getByRole<HTMLInputElement>("radio", { name });
+
+  const expectMenu = (title: string) =>
+    waitFor(() => {
+      expect(mocks.publish.mock.lastCall?.[0].commands[command]).toEqual({
+        title,
+        enabled: true,
+      });
+    });
+
+  try {
+    const controls = (
+      <Provider>
+        <MemoryRouter>
+          <AppCommandProvider>
+            <InterfaceDetailCommand />
+            <InterfaceDetailSetting />
+          </AppCommandProvider>
+        </MemoryRouter>
+      </Provider>
+    );
+
+    const view = render(controls);
+    expect(mode("Detailed").checked).toBe(true);
+    expect(
+      view.container.querySelectorAll("fieldset svg[viewBox='0 0 168 94']"),
+    ).toHaveLength(2);
+    await expectMenu("Switch to Minimalist UI");
+    act(() => mocks.received.at(-1)?.(command));
+    expect(mode("Minimalist").checked).toBe(true);
+    expect(document.documentElement.dataset.interfaceDetail).toBe("minimalist");
+    expect(localStorage.getItem(key)).toBe("minimalist");
+    await expectMenu("Switch to Detailed UI");
+    act(() => mocks.received.at(-1)?.(command));
+    expect(mode("Detailed").checked).toBe(true);
+    fireEvent.click(mode("Minimalist"));
+    view.unmount();
+    render(controls);
+    expect(mode("Minimalist").checked).toBe(true);
+    localStorage.setItem(key, "detailed");
+    fireEvent(
+      window,
+      new StorageEvent("storage", {
+        storageArea: localStorage,
+        key,
+        newValue: "detailed",
+      }),
+    );
+    expect(mode("Detailed").checked).toBe(true);
+    await expectMenu("Switch to Minimalist UI");
+  } finally {
+    localStorage.removeItem(key);
+  }
 });
 
 it("publishes named app history then yields Undo to native text editing", async () => {

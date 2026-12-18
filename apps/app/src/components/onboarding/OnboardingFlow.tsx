@@ -128,6 +128,7 @@ import {
   recordTelemetryEvent,
   type OnboardingEntry,
 } from "./onboarding-telemetry";
+import { InterfaceDetailSetting } from "@/components/settings/InterfaceDetailSetting";
 import { OnboardingIntro } from "./OnboardingIntro";
 import {
   enableArchiveStorageCleanupPolicy,
@@ -818,6 +819,7 @@ function AgentStepContainer({
           void pluginListQuery.refetch();
         }}
       />
+      <InterfaceDetailSetting />
     </OnboardingLayout>
   );
 }
