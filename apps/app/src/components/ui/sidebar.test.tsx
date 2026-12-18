@@ -974,7 +974,8 @@ describe("mobile sidebar persistence", () => {
     act(() => {
       vi.advanceTimersByTime(40);
     });
-    expect(openingPanel?.dataset.state).toBe("closed");
+    expect(openingPanel?.dataset.state).toBe("open");
+    expect(openingPanel?.hasAttribute("inert")).toBe(false);
 
     settleMobileToggle();
 
