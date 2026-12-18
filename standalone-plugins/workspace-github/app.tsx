@@ -244,7 +244,7 @@ function PanelHeader() {
         <Icon
           name="ArrowReloadHorizontal"
           aria-hidden="true"
-          className={cn("size-4", syncing && "animate-spin motion-reduce:animate-none")}
+          className={cn("size-4", syncing && "animate-spin")}
         />
       </Button>
     </>

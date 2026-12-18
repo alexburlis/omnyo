@@ -76,8 +76,7 @@
   padding: 6px 0;
   background: var(--sidebar, var(--background));
 }
-[data-sidebar="panel"][data-vaul-drawer-direction][data-state="closed"]
-  :is(.ct-dot .ct-dot-ring, .ct-run-spinner),
+[data-sidebar="panel"][data-vaul-drawer-direction][data-state="closed"] .omnyo-spinner,
 [data-sidebar="panel"][data-vaul-drawer-direction][data-state="closed"] .ctf-orbit::before {
   animation-play-state: paused;
 }
@@ -869,7 +868,7 @@
 }
 .ct-dot[data-dot="run"] .ct-dot-ring {
   opacity: 1;
-  animation: ct-status-spin 0.85s linear infinite;
+  --spinner-stroke: 1.5px;
 }
 .ct-dot[data-dot="stop"]::before {
   width: 4px;
@@ -1383,7 +1382,7 @@
   border-radius: 5px;
 }
 .ctf-section > :nth-child(even) {
-  --ct-orbit-delay: -0.84s;
+  --ct-orbit-delay: -0.933s;
 }
 .ctf-orbit {
   position: absolute;
@@ -1411,7 +1410,7 @@
     light-dark(#965732, #edc8a9) 94%,
     light-dark(#834b2b, #fff5df)
   );
-  animation: ct-status-spin 1.8s linear(0, 0.147, 0.28, 0.41, 0.516, 0.627, 0.736, 0.865, 1)
+  animation: ct-status-spin 2s linear(0, 0.147, 0.28, 0.41, 0.516, 0.627, 0.736, 0.865, 1)
     var(--ct-orbit-delay, 0s) infinite;
 }
 
@@ -2540,14 +2539,6 @@
 .ct-run-icon--done {
   color: var(--muted-foreground);
   opacity: 0.78;
-}
-.ct-run-spinner {
-  animation: ct-spin 1s linear infinite;
-}
-@keyframes ct-spin {
-  to {
-    transform: rotate(360deg);
-  }
 }
 .ct-row-link[data-row-state="running"] .ct-row-title,
 .ct-row-link[data-row-state="done"] .ct-row-title {

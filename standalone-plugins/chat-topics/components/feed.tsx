@@ -174,6 +174,7 @@ import { useInbox, type InboxOutcome } from "../lib/use-inbox.ts";
 import { ChatActionsMenu, ChatRowMenu } from "./chat-actions.tsx";
 import { RenameAlert, useInlineTitleEdit } from "./title-edit.tsx";
 import { ListMotion } from "./list-motion.tsx";
+import { ChatSpinner } from "./chat-spinner.tsx";
 import { DOT_LABEL, StateDot, nodeDot, type DotKind } from "./state-dot.tsx";
 import { tagMenuItems } from "./tags.tsx";
 import {
@@ -539,7 +540,11 @@ function RowProject({ entry, mark, context }: RowProjectProps) {
     <span className="ctf-row-project" aria-hidden>
       <ProjectIcon projectId={entry.projectId} className="ctf-row-project-icon" />
       {mark === "run" ? (
-        <span className="ctf-orbit" />
+        <ChatSpinner
+          project
+          thread={context.byId.get(entry.threadId)}
+          done={runningProgress(entry)?.done}
+        />
       ) : entry.state === "finished" && context.justFinished.has(entry.threadId) ? (
         <svg className="ctf-orbit-done" viewBox="0 0 18 18">
           <path d="M4.6 9.1 7.7 12.2 13.8 5.7" pathLength="1" />
@@ -824,9 +829,14 @@ function KidRow({ node, thread, context }: KidRowProps) {
               )
             }
           >
-            <StateDot kind={dot} label={why} agents={familyChildCount(node)} />
+            <StateDot thread={thread} kind={dot} label={why} agents={familyChildCount(node)} />
             {alsoWorking ? (
-              <StateDot kind="run" label="Working" agents={familyChildCount(node)} />
+              <StateDot
+                thread={thread}
+                kind="run"
+                label="Working"
+                agents={familyChildCount(node)}
+              />
             ) : null}
             <span className="ctf-kid-text">
               {thread.originPluginId !== null ? (
@@ -1698,7 +1708,11 @@ function WaitChip({ chip, title }: { chip: WaitingChip; title: string | null }) 
       data-warning={chip.warning ? "" : undefined}
       title={title ?? undefined}
     >
-      <Icon name={chip.icon} aria-hidden className="ctf-wait-chip-icon" />
+      {chip.icon === "Spinner" ? (
+        <span aria-hidden className="ctf-wait-chip-icon omnyo-spinner" />
+      ) : (
+        <Icon name={chip.icon} aria-hidden className="ctf-wait-chip-icon" />
+      )}
       {chip.text}
     </span>
   );

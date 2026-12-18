@@ -96,6 +96,7 @@ import { useSubchatExpansion } from "./lib/subchat-expansion.ts";
 import { useTags } from "./lib/use-tags.ts";
 import { useInboxPreferencesSync } from "./lib/use-inbox-sync.ts";
 import { OverlayScrollbar } from "./components/overlay-scrollbar.tsx";
+import "@omnyo/shared-ui/spinner.css";
 import "./app.css";
 import "./decision-inbox.css";
 import "./task-manager.css";
@@ -483,8 +484,12 @@ const ChatRow = memo(function ChatRow({
             });
           }}
         >
-          {scoped ? null : <StateDot kind={dot} label={label} agents={childCount} />}
-          {alsoWorking ? <StateDot kind="run" label="Working" agents={childCount} /> : null}
+          {scoped ? null : (
+            <StateDot thread={thread} kind={dot} label={label} agents={childCount} />
+          )}
+          {alsoWorking ? (
+            <StateDot thread={thread} kind="run" label="Working" agents={childCount} />
+          ) : null}
           {!scoped && unread ? <span className="ct-unread-dot" aria-hidden /> : null}
           {thread.originPluginId !== null ? (
             <span
@@ -505,7 +510,7 @@ const ChatRow = memo(function ChatRow({
             <ThreadUsage usage={usage} threadId={thread.id} status={thread.status} />
           </span>
           {scoped && dot === "run" ? (
-            <StateDot kind="run" label={label} agents={childCount} />
+            <StateDot thread={thread} kind="run" label={label} agents={childCount} />
           ) : isRenaming || dot === "run" || alsoWorking ? null : (
             <RowTrailing
               mark={

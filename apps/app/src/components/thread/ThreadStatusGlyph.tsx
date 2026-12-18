@@ -35,46 +35,29 @@ function WorkingThreadIndicator({
 }) {
   const sizeClass = size === "compact" ? "size-3.5" : SIDEBAR_STATUS_ICON_CLASS;
 
-  if (subagents <= 0) {
-    return (
-      <span
-        role="img"
-        className={cn(
-          "pointer-events-none inline-flex shrink-0 items-center justify-center",
-          sizeClass,
-        )}
-        aria-label={label ?? undefined}
-      >
-        <span className="omnyo-working-orb omnyo-working-orb-fill">
-          <span className="omnyo-working-orb-halo" />
-          <span className="omnyo-working-orb-ring" />
-          <span className="omnyo-working-orb-core" />
-        </span>
-      </span>
-    );
-  }
-
-  const countLabel = subagentCountLabel(subagents);
+  const count = subagents > 0 ? subagentCountLabel(subagents) : null;
 
   return (
     <span
       role="img"
       className={cn(
-        "pointer-events-none relative inline-flex shrink-0 items-center justify-center text-timeline-accent",
+        "pointer-events-none relative inline-flex shrink-0 items-center justify-center",
+        count && "text-timeline-accent",
         sizeClass,
       )}
-      aria-label={label === null ? countLabel : `${label} · ${countLabel}`}
+      aria-label={[label, count].filter(Boolean).join(" · ") || undefined}
     >
-      <span className="absolute inset-0 rounded-full border-[1.5px] border-current opacity-25" />
-      <span className="absolute inset-0 animate-spin rounded-full border-[1.5px] border-current border-r-transparent border-b-transparent" />
-      <span
-        className={cn(
-          "text-2xs font-semibold leading-none",
-          subagents < 10 ? "tabular-nums" : "tracking-tighter",
-        )}
-      >
-        {subagents}
-      </span>
+      <span className="omnyo-spinner absolute inset-0" aria-hidden />
+      {count && (
+        <span
+          className={cn(
+            "text-2xs font-semibold leading-none",
+            subagents < 10 ? "tabular-nums" : "tracking-tighter",
+          )}
+        >
+          {subagents}
+        </span>
+      )}
     </span>
   );
 }

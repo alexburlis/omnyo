@@ -62,7 +62,7 @@ export function AddBoardToProject({
         onClick={() => void add()}
       >
         {busy ? (
-          <Icon name="Loading" className="cnv-project-spin" aria-hidden />
+          <Icon name="Loading" className="animate-spin" aria-hidden />
         ) : (
           <Icon name="MoveTo" aria-hidden />
         )}

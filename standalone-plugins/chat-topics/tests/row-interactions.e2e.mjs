@@ -77,7 +77,11 @@ const inboxFamilyOnly =
   runningFamily || restingFamily || waitingFamily || process.argv.includes("--inbox-family-only");
 
 const browserServer =
-  (taskManagerOnly || childToggleOnly || subagentsOnly || inboxFamilyOnly) &&
+  (taskManagerOnly ||
+    childToggleOnly ||
+    subagentsOnly ||
+    inboxFamilyOnly ||
+    process.argv.includes("--spinner-only")) &&
   !process.argv.includes("--webkit")
     ? await chromium.launchServer({ channel: "chrome", headless: true, chromiumSandbox: true })
     : null;
@@ -2023,13 +2027,15 @@ try {
           const line = dot.closest(".ct-row, .ctf-row-main, .ctf-kid-row");
           const surface = line.closest(".ctf-row-surface, .ct-row, .ctf-kid-row");
           const rect = dot.getBoundingClientRect();
-          const svg = dot.querySelector("svg");
-          const before = getComputedStyle(svg).transform;
+          const ring = dot.querySelector(".ct-dot-ring");
+          const before = getComputedStyle(ring).transform;
+          const until = performance.now() + 600;
 
-          await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+          while (before === getComputedStyle(ring).transform && performance.now() < until)
+            await new Promise(requestAnimationFrame);
 
           return {
-            moving: before !== getComputedStyle(svg).transform,
+            moving: before !== getComputedStyle(ring).transform,
             opacity: getComputedStyle(surface).opacity,
             right: line.getBoundingClientRect().right - rect.left - rect.width / 2,
             clearsMenu:
@@ -2072,6 +2078,57 @@ try {
       }
     }, process.argv.includes("--touch"));
     await check("active", "Selected project chat with vibrancy");
+    const ring = row("active").locator(".ct-dot-ring");
+
+    const expectPace = async (target, percent, count) => {
+      await page.waitForFunction(
+        ({ selector, percent, count }) => {
+          const animations = document.querySelector(selector)?.getAnimations({ subtree: true });
+
+          return (
+            animations?.length === count &&
+            animations.every((animation) => Math.abs(animation.playbackRate * 90 - percent) < 0.01)
+          );
+        },
+        { selector: target, percent, count },
+        { timeout: 6000 },
+      );
+    };
+
+    const round = '[data-sidebar-thread-id="active"] .ct-dot-ring';
+
+    const commands = async (backgroundCommands) => {
+      await page.evaluate((backgroundCommands) => {
+        globalThis.__rowInteractions.patch("active", {
+          activity: {
+            workflows: 0,
+            backgroundAgents: 0,
+            backgroundCommands,
+            planMode: 0,
+            goals: 0,
+          },
+        });
+      }, backgroundCommands);
+      await frame();
+    };
+
+    await expectPace(round, 90, 3);
+
+    const arcs = await ring.evaluate((node) =>
+      ["::before", "::after"].map((pseudo) => getComputedStyle(node, pseudo).backgroundImage),
+    );
+
+    assert.ok(arcs.every((image) => image.startsWith("conic-gradient")));
+    assert.notEqual(arcs[0], arcs[1]);
+    await commands(1);
+    await expectPace(round, 105, 3);
+    await commands(1);
+    await commands(0);
+    await expectPace(round, 105, 3);
+    await commands(1);
+    await expectPace(round, 120, 3);
+    await expectPace(round, 90, 3);
+    checks.push("Only activity increases boost both trails and rotation, then reset");
     await page.evaluate(() => {
       const drawer = document.querySelector("main");
 
@@ -2079,8 +2136,6 @@ try {
       drawer.dataset.vaulDrawerDirection = "left";
       drawer.dataset.state = "closed";
     });
-    const ring = row("active").locator(".ct-dot-ring");
-
     assert.equal(await ring.evaluate((svg) => getComputedStyle(svg).animationPlayState), "paused");
     await page.locator("main").evaluate((drawer) => {
       drawer.dataset.state = "open";
@@ -2093,18 +2148,30 @@ try {
       fixture.patch("callback", { parentThreadId: "active" });
     });
     await row("active").locator("kbd").waitFor();
+    await commands(2);
+    await expectPace(round, 90, 1);
     await check("active", "Project chat with shortcut and subchat toggle under Reduce Motion");
     await setScope(null);
     await check("active", "Unscoped project chat with count");
     assert.equal(await row("active").locator(".ct-dot-count").textContent(), "1");
     assert.equal(await row("pinned").evaluate((element) => getComputedStyle(element).opacity), "1");
     await setScope({ kind: "inbox" });
-    await supplyInbox(
+
+    const withSteps = (done) =>
       fixtureInbox({
-        running: [inboxEntry("active", { title: "Active chat", view: "running", card: null })],
+        revision: "spinner-" + done,
+        running: [
+          inboxEntry("active", {
+            title: "Active chat",
+            view: "running",
+            card: null,
+            running: { label: "Checking", progress: { done, total: 5 } },
+          }),
+        ],
         waiting: [],
-      }),
-    );
+      });
+
+    await supplyInbox(withSteps(0));
     await expandRunning();
     const parent = row("active");
     const orbit = parent.locator(".ctf-row-project > .ctf-orbit");
@@ -2122,7 +2189,10 @@ try {
         const bounds = icon.getBoundingClientRect();
         const angle = () => getComputedStyle(rim, "::before").transform;
         const before = angle();
-        await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+        const until = performance.now() + 600;
+
+        while (before === angle() && performance.now() < until)
+          await new Promise(requestAnimationFrame);
 
         return {
           centered:
@@ -2166,6 +2236,23 @@ try {
       "Opening old results never signals a new completion",
     );
     checks.push("Inbox project border rotates without a second spinner");
+    const border = '[data-feed-row="active"] .ctf-orbit';
+    await expectPace(border, 90, 1);
+
+    for (const done of [1, 2]) {
+      await page.evaluate((snapshot) => {
+        const fixture = globalThis.__rowInteractions;
+        fixture.deliverInbox(snapshot);
+        fixture.patch("active", {});
+      }, withSteps(done));
+      await expectPace(border, done === 1 ? 105 : 120, 1);
+    }
+
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await expectPace(border, 90, 1);
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    checks.push("Inbox steps accelerate the rim and Reduce Motion cancels a boost");
+    await parent.hover({ position: { x: 30, y: 10 } });
     const toggle = parent.locator(".ct-kids");
 
     if ((await toggle.getAttribute("aria-expanded")) === "false") await toggle.click();
@@ -2200,7 +2287,7 @@ try {
       "1",
     );
     checks.push("Completion briefly shows a check then restores the project logo");
-    await finishRun();
+    await finishRun({ closeServer: true });
   }
 
   if (groupsOnly) {
@@ -4831,7 +4918,7 @@ try {
             title: dot.getAttribute("title"),
             count: count?.textContent ?? null,
             dot: box(dot),
-            ring: box(dot.querySelector("svg")),
+            ring: box(dot.querySelector(".ct-dot-ring, svg")),
             digits: count === null ? null : box(count),
             unread: unread === null ? null : box(unread),
             neighbor: box(link.querySelector(".ct-row-text, .ctf-kid-title")),

@@ -114,14 +114,6 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.cnv-project-spin {
-  animation: cnv-project-spin 900ms linear infinite;
-}
-@keyframes cnv-project-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
 
 .cnv-project-toolbar {
   display: flex;
@@ -1447,7 +1439,6 @@ button.cnv-project-chat-card {
   .cnv-project .cnv-world[data-animate="true"] {
     transition: none;
   }
-  .cnv-project-spin,
   .cnv-project-toast,
   .cnv-project-new-chat,
   .cnv-project-chat-card[data-open="true"],

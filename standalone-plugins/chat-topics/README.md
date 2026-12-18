@@ -28,7 +28,11 @@ family collapses the branch you left; moving between a parent and its sub-chats
 keeps their shared ancestors open. Working chats appear at 60% opacity. Their
 project icon has a silver spinner around its edge. Rows without a project
 icon keep the spinner at the far right, where it counts nested chats and live
-subagents, including on Shelf.
+subagents, including on Shelf. Both shapes run at 90% speed. A rise in
+background commands, agents or workflows, or an Inbox step advancing, raises
+the speed to 105%. Another advance within four seconds raises it to 120%.
+Four quiet seconds restore the normal pace. Reduce Motion keeps the pace
+steady and the round arcs at a fixed length.
 
 A chat started with "Continue from" groups with the chat it continues. The newest
 chat in the chain keeps the row and marks how many earlier chats it continues;

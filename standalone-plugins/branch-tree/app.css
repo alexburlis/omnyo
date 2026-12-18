@@ -194,14 +194,6 @@
   outline: 2px solid var(--ring);
   outline-offset: -2px;
 }
-.bt-spin {
-  animation: bt-spin 1.2s linear infinite;
-}
-@keyframes bt-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
 .bt-list[data-compact="true"] .bt-row-branch,
 .bt-list[data-compact="true"] .bt-menu-trigger {
   opacity: 1;
@@ -212,10 +204,5 @@
     opacity: 1;
     width: 28px;
     height: 30px;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .bt-spin {
-    animation: none;
   }
 }

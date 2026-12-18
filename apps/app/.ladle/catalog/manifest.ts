@@ -397,6 +397,7 @@ const STOCK =
 export const CATALOG_EXCLUSIONS: Readonly<Record<string, string>> = {
   accordion: `${STOCK} Section.`,
   "activity-row-styles": CLASS_NAMES,
+  "spinner.css": CLASS_NAMES,
   alert: "Superseded by Notice. Six plugin files still import it.",
   "alert-dialog": `${STOCK} Confirmation.`,
   "aspect-ratio": `${STOCK} the aspect-* utilities.`,

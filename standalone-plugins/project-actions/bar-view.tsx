@@ -19,11 +19,12 @@ import type { Snapshot } from "./state";
 export type Glyph = "running" | "command" | "link" | "done" | "failed";
 
 function ActionGlyph({ kind }: { kind: Glyph }) {
+  if (kind === "running") return <span className="pa-glyph omnyo-spinner" aria-hidden="true" />;
+
   return (
     <svg className={`pa-glyph pa-glyph-${kind}`} viewBox="0 0 16 16" aria-hidden="true">
       {kind === "command" ? <path d="M5 3.5v9l7-4.5z" /> : null}
       {kind === "link" ? <path d="M5 11l6-6M6.5 5H11v4.5" /> : null}
-      {kind === "running" ? <path d="M8 2.75a5.25 5.25 0 1 1-5.25 5.25" /> : null}
       {kind === "done" ? <path d="M3.5 8.5l3 3 6-7" /> : null}
       {kind === "failed" ? <path d="M8 3.5v5.5M8 12v.25" /> : null}
     </svg>

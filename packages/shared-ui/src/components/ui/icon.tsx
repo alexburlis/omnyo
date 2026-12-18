@@ -433,6 +433,23 @@ function BuiltinIcon({
   "aria-hidden": ariaHidden,
   "aria-label": ariaLabel,
 }: IconProps) {
+  if (
+    (name === "Spinner" || name === "Loading") &&
+    /(?:^|\s)(?:motion-safe:)?animate-spin(?:\s|$)/u.test(className ?? "")
+  ) {
+    return (
+      <span
+        className={cn("inline-block size-6 shrink-0 omnyo-spinner", className)}
+        style={style}
+        aria-hidden={ariaHidden ?? (ariaLabel ? undefined : true)}
+        aria-label={ariaLabel}
+        role={ariaLabel ? "img" : undefined}
+        data-icon={name}
+        data-icon-root=""
+      />
+    );
+  }
+
   const coreIcon = CORE_ICON_LOOKUP[name];
 
   if (coreIcon !== undefined) {
