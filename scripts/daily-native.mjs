@@ -10,6 +10,7 @@ import { verifyCompanions } from "./lib/release-candidate-inputs.mjs";
 import { writeAtomicRecord } from "./lib/release-record.mjs";
 import {
   gitAt,
+  origin,
   privateDirectory,
   readJson,
   root,
@@ -37,13 +38,19 @@ async function inspect({ commit, platform }) {
     throw new Error("Run daily builds from the release Mac");
   const git = gitAt(root);
 
-  const [main, head, dirty] = await Promise.all([
+  const [main, head, dirty, remote] = await Promise.all([
     git("ls-remote", "--exit-code", "origin", "refs/heads/main"),
     git("rev-parse", "HEAD"),
     git("status", "--porcelain"),
+    git("remote", "get-url", "origin"),
   ]);
 
-  if (main.split(/\s/u)[0] !== commit || head !== commit || dirty)
+  if (
+    remote !== origin ||
+    main.split(/\s/u)[0] !== commit ||
+    head !== commit ||
+    dirty
+  )
     throw new Error("Expected clean current main");
 
   const plan = await planReleaseChannels({
@@ -51,6 +58,7 @@ async function inspect({ commit, platform }) {
     head: commit,
     platforms: platform,
     relayBase: commit,
+    publicMacBase: platform === "android" ? commit : undefined,
   });
 
   return {

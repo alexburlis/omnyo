@@ -321,3 +321,23 @@ test("a mobile release version alone does not force a compiled desktop update", 
 
   assert.equal((await repo.classify(runtime, next)).compiled, true);
 });
+
+test("delivery scripts do not change shipped bytes, runtime build scripts still do", async (t) => {
+  const repo = await createFixture(t);
+
+  const delivery = await repo.save({
+    "scripts/daily-native.mjs": "export {};",
+    "scripts/lib/hosted-bundle.mjs": "export {};",
+    "scripts/lib/release-version-inputs.mjs": "export {};",
+  });
+
+  assert.deepEqual((await repo.classify(delivery)).changedPaths, []);
+
+  const runtime = await repo.save({
+    "scripts/build-node-entry.mjs": "export {};",
+  });
+
+  const plan = await repo.classify(runtime);
+  assert.equal(plan.compiled, true);
+  assert.deepEqual(plan.changedPaths, ["scripts/build-node-entry.mjs"]);
+});

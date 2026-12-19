@@ -683,6 +683,15 @@ test("a private planner gap for release tooling still compares actual mobile inp
 
   for (const [head, unresolved, status] of [
     [toolOnly, [tool], "skip"],
+    [
+      toolOnly,
+      [
+        tool,
+        "scripts/lib/hosted-bundle.mjs",
+        "scripts/lib/release-version-inputs.mjs",
+      ],
+      "skip",
+    ],
     [withMobile, [tool], "required"],
     [withMobile, [tool, "native-baseline:ios"], "baseline-unknown"],
     [withMobile, ["scripts/unknown.mjs"], "baseline-unknown"],
@@ -1357,4 +1366,31 @@ test("Mac-only inputs and version edits leave the daily feeds untouched", async 
   );
 
   assert.equal(repo.channelMap(planned)["public-windows"].status, "deferred");
+});
+
+test("Android uses its exact stamped source even after other platforms ship", async (t) => {
+  const repo = createRepoFixture();
+  t.after(repo.cleanup);
+
+  const head = repo.save({
+    "apps/mobile/src/app.android.ts": "export const a=1;",
+  });
+
+  const plan = async (sourceCommit) =>
+    repo.channelMap(
+      await planReleaseChannels(
+        {
+          sourceDirectory: repo.root,
+          platforms: "android",
+          head,
+          publicMacBase: head,
+          relayBase: head,
+        },
+        () => JSON.stringify({ version: "1.0.344", sourceCommit }),
+      ),
+    )["public-android"];
+
+  assert.equal((await plan(head)).status, "skip");
+  assert.equal((await plan(repo.base)).status, "required");
+  assert.equal((await plan("invalid")).status, "baseline-unknown");
 });

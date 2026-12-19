@@ -42,3 +42,31 @@ export function isPureReleaseVersionBump(file, readFileAtCommit, base, head) {
     return false;
   }
 }
+
+const deliveryScripts = new Set([
+  "daily-native",
+  "deploy-hosted-release",
+  "sign-hosted",
+  "publish-companions",
+  "prepared-release",
+  "release-batch",
+  "release-candidate",
+  "release-channel-plan",
+  "lib/hosted-bundle",
+  "lib/hosted-publisher",
+  "lib/hosted-targets",
+  "lib/overlay-inputs",
+  "lib/public-hot-inputs",
+  "lib/release-candidate-channels",
+  "lib/release-candidate-inputs",
+  "lib/release-review",
+  "lib/release-codeql",
+  "lib/release-version-inputs",
+  "lib/release-version-parity",
+]);
+
+export function isDeliveryScript(path) {
+  const match = /^scripts\/(.+?)(?:\.test)?\.mjs$/u.exec(path);
+
+  return Boolean(match && deliveryScripts.has(match[1]));
+}

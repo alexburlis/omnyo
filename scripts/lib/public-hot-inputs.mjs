@@ -1,4 +1,7 @@
-import { isPureReleaseVersionBump } from "./release-version-inputs.mjs";
+import {
+  isPureReleaseVersionBump,
+  isDeliveryScript,
+} from "./release-version-inputs.mjs";
 import { execFile, execFileSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { promisify } from "node:util";
@@ -201,6 +204,7 @@ export async function classifyHotInputs({ repoRoot, baseCommit, commit }) {
       const pluginRoot = BUNDLED_ROOTS.has(root) ? root : null;
 
       return isDocsOrTests(path, pluginRoot) ||
+        (regular && isDeliveryScript(path)) ||
         (regular &&
           isPureReleaseVersionBump(
             path,

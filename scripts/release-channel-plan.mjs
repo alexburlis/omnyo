@@ -19,7 +19,10 @@ import {
   deriveAndroidVersionCode,
   parseReleaseVersion,
 } from "../packages/config/src/release-version.mjs";
-import { isPureReleaseVersionBump } from "./lib/release-version-inputs.mjs";
+import {
+  isPureReleaseVersionBump,
+  isDeliveryScript,
+} from "./lib/release-version-inputs.mjs";
 import { filterMobileChangedPaths } from "./lib/mobile-inputs.mjs";
 import { planPublicHot } from "./lib/public-hot-plan.mjs";
 import {
@@ -298,7 +301,7 @@ function matchesPublicMac(path, macDepDirs) {
 
   if (isIgnoredDocOrTest(path)) return false;
 
-  if (path === "scripts/release-channel-plan.mjs") return false;
+  if (isDeliveryScript(path)) return false;
 
   if (path === "apps/mobile/scripts/testflight-distribute.mjs") return false;
 
@@ -542,6 +545,7 @@ async function discoverYamlFeedsBaseline(
 }
 
 async function discoverPublicAndroidBaseline({
+  repository,
   downloadAsset,
   resolveReleaseCommit,
 }) {
@@ -556,6 +560,17 @@ async function discoverPublicAndroidBaseline({
         : null;
 
     if (!version) return { commit: null, version: null };
+
+    if (meta.sourceCommit !== undefined) {
+      const source = meta.sourceCommit;
+
+      const verified =
+        typeof source === "string" &&
+        /^[a-f0-9]{40}$/u.test(source) &&
+        readPackageVersionAtCommit(repository, source) === version;
+
+      return { commit: verified ? source : null, version };
+    }
 
     return {
       commit: resolveReleaseCommit(version),
@@ -601,11 +616,7 @@ function readPrivateIosComparison(
     privatePlan?.status === "blocked" &&
     Array.isArray(gaps) &&
     gaps.length > 0 &&
-    gaps.every((path) =>
-      /^scripts\/(?:lib\/(?:release-codeql|release-review|release-candidate-inputs|release-candidate-channels|hosted-targets)|release-batch|release-candidate|publish-companions|deploy-hosted-release)(?:\.test)?\.mjs$/u.test(
-        path,
-      ),
-    );
+    gaps.every(isDeliveryScript);
 
   if (
     privatePlan?.schema !== 1 ||
