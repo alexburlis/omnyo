@@ -4,7 +4,7 @@ Hand-rolled spinners (an `Icon` with `animate-spin`, a spun refresh glyph, a CSS
 
 The shared [icon renderer](../../../packages/shared-ui/src/components/ui/icon.tsx) now draws [Swell Offset](../../../packages/shared-ui/src/components/ui/spinner.css) for `Spinner` and `Loading` with `animate-spin` or its legacy `motion-safe:` variant. Static glyphs still label groups. The component API below is a proposed migration.
 
-Round spinners rotate two fixed-length arcs at 90% speed. Animate only the ring’s transform so Chromium can reuse the painted gradients. Chat Topics can briefly accelerate a running row’s spinner to 105% or 120% when work advances. [Reduce Motion](../../../DESIGN.md#motion) keeps rotation steady. Branch Tree, Canvas and Project Actions share the same animation.
+The ring rotates at 90% speed. Two offset trails grow and shrink as their gradients move behind a circular mask. Animate only transforms so the browser can reuse the painted gradients. Chat Topics can briefly accelerate a running row’s spinner to 105% or 120% when work advances. [Reduce Motion](../../../DESIGN.md#motion) keeps rotation steady. Branch Tree, Canvas and Project Actions share the same animation.
 
 This family owns a spinner that means "working on it". Two neighbours own the rest:
 
