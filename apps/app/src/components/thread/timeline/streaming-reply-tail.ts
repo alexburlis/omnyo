@@ -19,7 +19,7 @@ interface StreamingReplyTailState {
   lastArrival: number;
   observed: boolean;
   tailKey: string | null;
-  words: HTMLElement[];
+  fading: { word: HTMLElement; arrival: number }[];
 }
 
 function streamingWordOpacity(age: number): number | null {
@@ -36,25 +36,22 @@ function paintStreamingWords(
   state: StreamingReplyTailState,
   now: number,
 ): boolean {
-  let fading = false;
+  let pending = 0;
 
-  for (const word of state.words) {
-    const arrival = state.arrivals.get(
-      Number(word.getAttribute(STREAMING_WORD_ATTRIBUTE)),
-    );
-
-    const opacity =
-      arrival === undefined ? null : streamingWordOpacity(now - arrival);
+  for (const item of state.fading) {
+    const opacity = streamingWordOpacity(now - item.arrival);
 
     if (opacity === null) {
-      word.style.removeProperty("opacity");
+      item.word.style.removeProperty("opacity");
     } else {
-      fading = true;
-      word.style.opacity = opacity.toFixed(3);
+      state.fading[pending++] = item;
+      item.word.style.opacity = opacity.toFixed(3);
     }
   }
 
-  return fading;
+  state.fading.length = pending;
+
+  return pending > 0;
 }
 
 function stopStreamingWordFrame(state: StreamingReplyTailState): void {
@@ -83,31 +80,30 @@ function observeStreamingWords(
     state.tailKey = tailKey;
   }
 
-  state.words = [
-    ...container.querySelectorAll<HTMLElement>(STREAMING_WORD_SELECTOR),
-  ];
+  state.fading.length = 0;
+
+  const words = container.querySelectorAll<HTMLElement>(
+    STREAMING_WORD_SELECTOR,
+  );
 
   const now = performance.now();
   const present = new Set<number>();
 
-  for (const word of state.words) {
+  for (const word of words) {
     const ordinal = Number(word.getAttribute(STREAMING_WORD_ATTRIBUTE));
     present.add(ordinal);
 
-    if (state.arrivals.has(ordinal)) continue;
+    let arrival = state.arrivals.get(ordinal);
 
-    if (!state.observed) {
-      state.arrivals.set(ordinal, Number.NEGATIVE_INFINITY);
-      continue;
+    if (arrival === undefined) {
+      arrival = state.observed
+        ? Math.max(now, state.lastArrival + STREAMING_WORD_STAGGER_MS)
+        : Number.NEGATIVE_INFINITY;
+      state.arrivals.set(ordinal, arrival);
+      state.lastArrival = arrival;
     }
 
-    const arrival = Math.max(
-      now,
-      state.lastArrival + STREAMING_WORD_STAGGER_MS,
-    );
-
-    state.arrivals.set(ordinal, arrival);
-    state.lastArrival = arrival;
+    state.fading.push({ word, arrival });
   }
 
   for (const ordinal of state.arrivals.keys()) {
@@ -130,7 +126,7 @@ function createStreamingReplyTailState(): StreamingReplyTailState {
     lastArrival: Number.NEGATIVE_INFINITY,
     observed: false,
     tailKey: null,
-    words: [],
+    fading: [],
   };
 }
 
@@ -140,7 +136,7 @@ function resetStreamingWords(state: StreamingReplyTailState): void {
   state.lastArrival = Number.NEGATIVE_INFINITY;
   state.observed = false;
   state.tailKey = null;
-  state.words = [];
+  state.fading.length = 0;
 }
 
 export function useStreamingReplyTail(

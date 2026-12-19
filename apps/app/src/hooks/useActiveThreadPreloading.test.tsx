@@ -339,14 +339,14 @@ describe("active chat message preloading", () => {
       vi.spyOn(
         retentionPolicy,
         "selectTimelineCacheEvictions",
-      ).mockImplementation((candidates) => {
-        if (!pressureApplied && candidates.length === selectedThreads.length) {
+      ).mockImplementation((...args) => {
+        if (!pressureApplied && args[0].size === selectedThreads.length) {
           pressureApplied = true;
 
           return [selectedThreads[0]!.id];
         }
 
-        return selectEvictions(candidates);
+        return selectEvictions(...args);
       });
       vi.mocked(sdk.threads.timeline).mockImplementation(
         async ({ threadId }) => ({

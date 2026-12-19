@@ -662,6 +662,18 @@ describe("persisted display preparation", () => {
           return bytes;
         });
 
+      const originalEncodeInto = TextEncoder.prototype.encodeInto;
+
+      const encodeInto = vi
+        .spyOn(TextEncoder.prototype, "encodeInto")
+        .mockImplementation(function (this: TextEncoder, input, destination) {
+          const result = originalEncodeInto.call(this, input, destination);
+          encodedBytes += result.written;
+
+          return result;
+        });
+
+      onTestFinished(() => encodeInto.mockRestore());
       onTestFinished(() => encode.mockRestore());
 
       const startedAt = performance.now();
@@ -684,6 +696,7 @@ describe("persisted display preparation", () => {
 
       Object.assign(task.meta, { persistedDisplayPreparation: measurement });
       expect(foregroundEncodedBytes, JSON.stringify(measurement)).toBe(0);
+      expect(idleEncodedBytes).toBeGreaterThan(0);
     },
   );
 
@@ -763,8 +776,14 @@ describe("persisted display preparation", () => {
       ],
       [
         {
-          ...makeUserRow("oversized", 3),
+          ...makeUserRow("at-limit", 3),
           text: "x".repeat(THREAD_TIMELINE_DISPLAY_CACHE_MAX_THREAD_BYTES),
+        },
+      ],
+      [
+        {
+          ...makeUserRow("oversized", 4),
+          text: "x".repeat(THREAD_TIMELINE_DISPLAY_CACHE_MAX_THREAD_BYTES + 1),
         },
       ],
     ];

@@ -2026,7 +2026,11 @@ html[data-window-vibrancy]
   contain: layout style paint;
 }
 
-/* The closed drawer stays painted under the page, so its spinners rest. */
+/* Neither the hidden desktop panel nor the closed drawer needs animation
+   frames. Keep the indicators mounted and resume when shown. */
+[data-collapsible="offcanvas"]
+  > [data-sidebar="panel"]
+  :is(.omnyo-spinner, .animate-spin, .animate-pulse),
 [data-sidebar="panel"][data-vaul-drawer-direction][data-state="closed"]
   :is(.omnyo-spinner, .animate-spin, .animate-pulse) {
   animation-play-state: paused;
