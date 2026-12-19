@@ -2322,13 +2322,13 @@ describe("queued row affordances", () => {
     ).toBeGreaterThan(0);
     expect(queryByText("(empty message)")).toBeNull();
     expect(queryByText("From")).toBeNull();
-    expect(
-      container
-        .querySelector(
-          '[data-queued-message-row] [data-queued-message-wait] [data-slot="icon"], [data-queued-message-row] [data-queued-message-wait] svg',
-        )
-        ?.getAttribute("class"),
-    ).toContain("animate-spin");
+
+    const spinner = container.querySelector(
+      '[data-queued-message-row] [data-queued-message-wait] [data-icon="Spinner"]',
+    );
+
+    expect(spinner?.classList).toContain("omnyo-spinner");
+    expect(spinner?.classList).toContain("animate-spin");
   });
 
   it("names agent-only input instead of showing an empty message", () => {

@@ -1,13 +1,7 @@
-/* Swell Offset. A turn takes 1.72s at full speed. Rest at 90% without JS. */
-@property --omnyo-spinner-arc {
-  syntax: "<percentage>";
-  inherits: false;
-  initial-value: 33%;
-}
 .omnyo-spinner {
   --spinner-turn: calc(1.72s / 0.9);
-  --motion-ease-swell: cubic-bezier(0.37, 0, 0.63, 1);
   --spinner-stroke: 1.7px;
+  overflow: clip;
   display: inline-grid;
   grid-template: 100% / 100%;
   border-radius: 50%;
@@ -37,6 +31,7 @@
 .omnyo-spinner::after {
   content: "";
   grid-area: 1 / 1;
+  --omnyo-spinner-arc: 33%;
   --start: 0deg;
   background: conic-gradient(
     from var(--start),
@@ -46,33 +41,58 @@
     var(--end) 97%,
     transparent
   );
-  animation: omnyo-spinner-swell calc(var(--spinner-turn) / 4)
-    var(--motion-ease-swell) infinite alternate;
-  animation-play-state: inherit;
+  /* Older bundled styles may load later and animate the gradient stops. */
+  animation-name: none !important;
 }
 .omnyo-spinner::after {
   --start: 180deg;
-  /* The second arc starts 600ms ahead at full speed. */
-  --swell-lead: calc(-0.6s / 0.9);
-  animation-delay: var(--swell-lead);
+  --side: -1;
 }
 @keyframes omnyo-spinner-turn {
   to {
     transform: rotate(360deg);
   }
 }
-@keyframes omnyo-spinner-swell {
-  from {
-    --omnyo-spinner-arc: 14.8%;
-  }
-  to {
-    --omnyo-spinner-arc: 48.8%;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
   .omnyo-spinner::before,
   .omnyo-spinner::after {
-    animation: none;
+    width: 200%;
+    height: 200%;
+    place-self: center;
+    animation: omnyo-spinner-trail calc(var(--spinner-turn) / 4)
+      cubic-bezier(0.37, 0, 0.63, 1) infinite alternate;
+    animation-name: omnyo-spinner-trail !important;
+    animation-play-state: inherit;
+  }
+  .omnyo-spinner::after {
+    /* Lead the blue trail by 600 ms at full speed. */
+    animation-delay: calc(-0.6s / 0.9);
+  }
+}
+
+/* Keep the bright tip on the vertical axis. Skew the already painted
+   gradient behind the circular mask to vary the length of the trail.
+   The two halves move in opposite directions and need room outside the ring. */
+@keyframes omnyo-spinner-trail {
+  from {
+    transform: translateY(calc(var(--side, 1) * -0.6%)) skewY(47deg)
+      scaleY(0.91);
+  }
+  26% {
+    transform: translateY(calc(var(--side, 1) * -3.5%)) skewY(12deg)
+      scaleY(0.89);
+  }
+  50% {
+    transform: translateY(calc(var(--side, 1) * -4.2%)) skewY(-14deg)
+      scaleY(0.94);
+  }
+  74% {
+    transform: translateY(calc(var(--side, 1) * 1.6%)) skewY(-24deg)
+      scaleY(1.28);
+  }
+  to {
+    transform: translateY(calc(var(--side, 1) * 16.6%)) skewY(-21deg)
+      scaleY(2.1);
   }
 }
 @media (forced-colors: active) {
