@@ -327,6 +327,24 @@ test("delivery scripts do not change shipped bytes, runtime build scripts still 
 
   const delivery = await repo.save({
     "scripts/daily-native.mjs": "export {};",
+    "scripts/prepared-ios.mjs": "export {};",
+    "scripts/lib/mobile-inputs.mjs": "export {};",
+    "scripts/lib/pnpm-lock-scope.mjs": "export {};",
+    "scripts/lib/public-hot-plan.mjs": "export {};",
+    "scripts/lib/release-record.mjs": "export {};",
+    "scripts/lib/package-version.mjs": "export {};",
+    "scripts/lib/semver.mjs": "export {};",
+    "scripts/public-hot.mjs": "export {};",
+    "scripts/sign-public-hot.mjs": "export {};",
+    "scripts/public-mac-download.mjs": "export {};",
+    "scripts/upload-relay-public-assets.mjs": "export {};",
+    "scripts/upload-web-sourcemaps.mjs": "export {};",
+    "scripts/bump-version.mjs": "export {};",
+    "scripts/bump-plugin-sdk.mjs": "export {};",
+    "scripts/check-merge.mjs": "export {};",
+    "scripts/lib/overlay-coverage.mjs": "export {};",
+    "scripts/performance-actions/chat.mjs": "export {};",
+    "scripts/test-modes.mjs": "export {};",
     "scripts/lib/hosted-bundle.mjs": "export {};",
     "scripts/lib/release-version-inputs.mjs": "export {};",
   });
@@ -340,4 +358,10 @@ test("delivery scripts do not change shipped bytes, runtime build scripts still 
   const plan = await repo.classify(runtime);
   assert.equal(plan.compiled, true);
   assert.deepEqual(plan.changedPaths, ["scripts/build-node-entry.mjs"]);
+
+  const unknown = "scripts/unknown-builder.mjs";
+  const future = await repo.save({ [unknown]: "export {};" });
+  const uncertain = await repo.classify(future, runtime);
+  assert.equal(uncertain.compiled, true);
+  assert.deepEqual(uncertain.changedPaths, [unknown]);
 });

@@ -44,25 +44,40 @@ export function isPureReleaseVersionBump(file, readFileAtCommit, base, head) {
 }
 
 const deliveryScripts = new Set([
+  "bump-plugin-sdk",
+  "bump-version",
   "daily-native",
   "deploy-hosted-release",
-  "sign-hosted",
-  "publish-companions",
-  "prepared-release",
-  "release-batch",
-  "release-candidate",
-  "release-channel-plan",
   "lib/hosted-bundle",
   "lib/hosted-publisher",
   "lib/hosted-targets",
+  "lib/mobile-inputs",
   "lib/overlay-inputs",
+  "lib/package-version",
+  "lib/pnpm-lock-scope",
   "lib/public-hot-inputs",
+  "lib/public-hot-plan",
   "lib/release-candidate-channels",
   "lib/release-candidate-inputs",
-  "lib/release-review",
   "lib/release-codeql",
+  "lib/release-record",
+  "lib/release-review",
   "lib/release-version-inputs",
   "lib/release-version-parity",
+  "lib/semver",
+  "prepared-ios",
+  "prepared-release",
+  "public-hot",
+  "public-mac-download",
+  "publish-companions",
+  "release-batch",
+  "release-candidate",
+  "release-channel-plan",
+  "sign-hosted",
+  "sign-public-hot",
+  "upload-relay-public-assets",
+  "upload-web-sourcemaps",
+  "write-public-asset-manifest",
 ]);
 
 export function isDeliveryScript(path) {
@@ -95,8 +110,22 @@ const unpackagedChecks = new Set([
   "apps/server/scripts/watch-interest-benchmark.mjs",
   "packages/omnyo-app/scripts/smoke-boot.mjs",
   "packages/omnyo-app/scripts/smoke-tarball.mjs",
+  "scripts/check-merge.mjs",
+  "scripts/check-plugin-forks.mjs",
+  "scripts/lib/ci-plugin-forks.mjs",
+  "scripts/lib/overlay-coverage.mjs",
+  "scripts/lib/overlay-layers.mjs",
+  "scripts/lib/plugin-fork-cache.mjs",
+  "scripts/lib/plugin-fork.mjs",
+  "scripts/overlay-legacy.txt",
+  "scripts/performance.mjs",
+  "scripts/test-modes.mjs",
+  "scripts/typecheck-dev.mjs",
 ]);
 
 export function isUnpackagedCheck(path) {
-  return unpackagedChecks.has(path);
+  return (
+    unpackagedChecks.has(path) ||
+    path.startsWith("scripts/performance-actions/")
+  );
 }

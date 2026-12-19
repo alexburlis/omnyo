@@ -479,6 +479,85 @@ test("Chime WAV changes rebuild Mac and iOS even when plugin updates are hot-com
   assert.deepEqual(pluginOnly["public-hot"].changedPaths, [icon]);
 });
 
+test("iOS preparation alone skips native builds and preserves compatible UI delivery", async (t) => {
+  const repo = createRepoFixture();
+  t.after(repo.cleanup);
+  const preparation = "scripts/prepared-ios.mjs";
+  const source = readSource(preparation).toString("utf8");
+
+  const base = repo.save({
+    [preparation]: source,
+    "apps/server/src/services/system/public-hot-update.ts": "export {};",
+  });
+
+  const head = repo.save({
+    [preparation]: source + "\nexport const preparationRevision = 2;\n",
+  });
+
+  const channels = await planWithHot(repo, base, head);
+
+  const native = [
+    "public-mac",
+    "public-windows",
+    "public-linux",
+    "internal-testflight-ios",
+    "public-android",
+  ];
+
+  for (const id of [
+    ...native,
+    "public-hot",
+    "omnyo-relay",
+    "omnyo-demo",
+    "omnyo-landing",
+  ]) {
+    assert.equal(channels[id].status, "skip", id);
+    assert.deepEqual(channels[id].changedPaths, [], id);
+  }
+
+  const web = "apps/app/src/index.ts";
+
+  const mixed = await planWithHot(
+    repo,
+    base,
+    repo.save({ [web]: "export const app = 2;" }),
+    { publicLinuxBase: head },
+  );
+
+  for (const id of native) assert.equal(mixed[id].status, "skip", id);
+  assert.equal(mixed["public-hot"].status, "required");
+  assert.deepEqual(mixed["public-hot"].changedPaths, [web]);
+
+  const relay = "scripts/write-public-asset-manifest.mjs";
+
+  const relayOnly = await planWithHot(
+    repo,
+    base,
+    repo.save({
+      [web]: "export const app = 1;\n",
+      [relay]: "export const assets = 2;",
+    }),
+  );
+
+  assert.equal(relayOnly["omnyo-relay"].status, "required");
+  assert.deepEqual(relayOnly["omnyo-relay"].changedPaths, [relay]);
+
+  for (const id of native) assert.equal(relayOnly[id].status, "skip", id);
+
+  const runtime = "scripts/build-node-entry.mjs";
+
+  const compiled = await planWithHot(
+    repo,
+    base,
+    repo.save({ [runtime]: "export const build = 2;" }),
+  );
+
+  for (const id of ["public-mac", "public-windows", "public-linux"]) {
+    assert.equal(compiled[id].status, "required", id);
+    assert.deepEqual(compiled[id].changedPaths, [runtime]);
+  }
+});
+
 test("unpackaged smoke checks never select a native build or suppress compatible web changes", async (t) => {
   const repo = createRepoFixture();
   t.after(repo.cleanup);
@@ -968,7 +1047,13 @@ test("a private planner gap for release tooling still compares actual mobile inp
   t.after(repo.cleanup);
   const tool = "scripts/lib/release-codeql.mjs";
   const mobile = "apps/mobile/src/App.tsx";
-  const toolOnly = repo.save({ [tool]: "export const scan = true;" });
+  const preparation = "scripts/prepared-ios.mjs";
+
+  const toolOnly = repo.save({
+    [tool]: "export const scan = true;",
+    [preparation]: readSource(preparation),
+  });
+
   const withMobile = repo.save({ [mobile]: "export const mobile = 2;" });
 
   for (const [head, unresolved, status] of [
@@ -982,6 +1067,8 @@ test("a private planner gap for release tooling still compares actual mobile inp
       ],
       "skip",
     ],
+    [toolOnly, [preparation], "skip"],
+    [withMobile, [preparation], "required"],
     [withMobile, [tool], "required"],
     [withMobile, [tool, "native-baseline:ios"], "baseline-unknown"],
     [withMobile, ["scripts/unknown.mjs"], "baseline-unknown"],
