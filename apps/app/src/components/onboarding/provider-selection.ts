@@ -22,7 +22,7 @@ export type OnboardingProviderId = (typeof ONBOARDING_PROVIDERS)[number]["id"];
 type Plugin = { id: string; enabled: boolean };
 
 export function initialOnboardingProviderSelected({
-  id,
+  id: _id,
   replay,
   detected,
   enabled,
@@ -32,9 +32,7 @@ export function initialOnboardingProviderSelected({
   detected: readonly string[] | undefined;
   enabled: boolean;
 }): boolean {
-  return replay || detected === undefined || (id === "acp" && enabled)
-    ? enabled
-    : detected.length > 0;
+  return replay || detected === undefined ? enabled : detected.length > 0;
 }
 
 export function matchesOnboardingProvider(

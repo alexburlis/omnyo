@@ -11,6 +11,7 @@
   ],
   "scripts": {
     "build": "node scripts/build.mjs",
+    "build:dmg": "pnpm run prepare-runtime && pnpm run build && npx electron-builder --mac dmg --arm64",
     "clean": "rimraf dist release",
     "desktop:build": "pnpm run build && node scripts/run-electron-builder.mjs --mac --arm64",
     "desktop:build:linux": "pnpm run build && node scripts/run-electron-builder.mjs --linux --x64",
@@ -43,6 +44,7 @@
     "@omnyo/desktop-contract": "workspace:*",
     "@omnyo/domain": "workspace:*",
     "@omnyo/host-daemon-contract": "workspace:*",
+    "@omnyo/process-utils": "workspace:*",
     "@omnyo/sdk": "workspace:*",
     "@omnyo/server-archive": "workspace:*",
     "@omnyo/server-contract": "workspace:*",

@@ -181,7 +181,6 @@ describe("TeamChatStep", () => {
     const onToggleTeamChat = vi.fn();
     const onEnableTeamChatAndInvite = vi.fn();
     const onCopyInviteUrl = vi.fn();
-    const onToggleSlackImport = vi.fn();
     const onOpenSlackImportNow = vi.fn();
 
     render(
@@ -201,7 +200,6 @@ describe("TeamChatStep", () => {
         onWorkspaceNameChange={vi.fn()}
         onEnableTeamChatAndInvite={onEnableTeamChatAndInvite}
         onCopyInviteUrl={onCopyInviteUrl}
-        onToggleSlackImport={onToggleSlackImport}
         onOpenSlackImportNow={onOpenSlackImportNow}
       />,
     );
@@ -217,17 +215,13 @@ describe("TeamChatStep", () => {
       "https://omnyo.link/join/abc123",
     );
 
-    fireEvent.click(screen.getByRole("switch", { name: "Import from Slack" }));
-    expect(onToggleSlackImport).toHaveBeenCalledWith(true);
-
-    fireEvent.click(
-      screen.getByRole("button", { name: "Open Slack Importer" }),
-    );
+    fireEvent.click(screen.getByRole("button", { name: "Import from Slack" }));
     expect(onOpenSlackImportNow).toHaveBeenCalledTimes(1);
   });
 
-  it("prompts to set up Omnyo connect when Connect is off and hides direct Slack launch until Team Chat is enabled", () => {
+  it("prompts to set up Omnyo connect when Connect is off and keeps direct Import from Slack button", () => {
     const onToggleConnectSetup = vi.fn();
+    const onOpenSlackImportNow = vi.fn();
 
     render(
       <TeamChatStep
@@ -246,8 +240,7 @@ describe("TeamChatStep", () => {
         onWorkspaceNameChange={vi.fn()}
         onEnableTeamChatAndInvite={vi.fn()}
         onCopyInviteUrl={vi.fn()}
-        onToggleSlackImport={vi.fn()}
-        onOpenSlackImportNow={vi.fn()}
+        onOpenSlackImportNow={onOpenSlackImportNow}
       />,
     );
 
@@ -256,9 +249,8 @@ describe("TeamChatStep", () => {
         "Turn on Omnyo connect so teammates can sign in with GitHub.",
       ),
     ).toBeTruthy();
-    expect(
-      screen.queryByRole("button", { name: "Open Slack Importer" }),
-    ).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Import from Slack" }));
+    expect(onOpenSlackImportNow).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole("button", { name: "Set up Connect" }));
     expect(onToggleConnectSetup).toHaveBeenCalledTimes(1);
   });
@@ -301,15 +293,18 @@ function stepButtons() {
 }
 
 describe("OnboardingLayout stepper", () => {
-  it("lists the chats step between projects and plugins and marks it current", () => {
+  it("lists the chats step between projects and storage and marks it current", () => {
     renderLayout(true);
 
     const steps = stepButtons();
 
     expect(steps.map((step) => step.label)).toEqual([
+      "Account",
       "Agent",
+      "Interface",
       "Projects",
       "Chats",
+      "Storage",
       "Plugins",
       "Skills",
       "Devices",
@@ -326,8 +321,11 @@ describe("OnboardingLayout stepper", () => {
     renderLayout(false);
 
     expect(stepButtons().map((step) => step.label)).toEqual([
+      "Account",
       "Agent",
+      "Interface",
       "Projects",
+      "Storage",
       "Plugins",
       "Skills",
       "Devices",

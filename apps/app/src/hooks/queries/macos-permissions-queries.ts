@@ -43,9 +43,9 @@ const LAUNCH_AGENT_REPAIR_POLL_INTERVAL_MS = 1_500;
 
 const LAUNCH_AGENT_REPAIR_MAX_POLLS = 15;
 
-const SETTINGS_RECOVERY_POLL_INTERVAL_MS = 2_000;
+const SETTINGS_RECOVERY_POLL_INTERVAL_MS = 1_000;
 
-const SETTINGS_RECOVERY_MAX_POLLS = 60;
+const SETTINGS_RECOVERY_MAX_POLLS = 120;
 
 const EMPTY_MACOS_PERMISSIONS_LIST: readonly (
   | HostMacosPermissionsResponse
@@ -445,7 +445,13 @@ export function useMacosPermissionsActions({
   );
 
   const openPrivacySettings = useCallback(
-    (permission: MacosPermissionKind): void => {
+    (
+      permission: MacosPermissionKind,
+      options?: {
+        originRect?: { x: number; y: number; width: number; height: number };
+        reduceMotion?: boolean;
+      },
+    ): void => {
       if (!canOpenSettingsForPermission(permission)) {
         return;
       }
@@ -453,7 +459,7 @@ export function useMacosPermissionsActions({
       setActionError(null);
 
       if (desktopBrowser?.openMacosPrivacySettings !== undefined) {
-        desktopBrowser.openMacosPrivacySettings(permission);
+        desktopBrowser.openMacosPrivacySettings(permission, options);
         startSettingsRecoveryPoll(permission);
 
         return;
@@ -611,7 +617,19 @@ export function useMacosPermissionsActions({
     }
 
     desktopBrowser?.startMacosAppBundleDrag?.();
-  }, [canDragMacosAppBundle, desktopBrowser]);
+    startSettingsRecoveryPoll("fullDiskAccess");
+  }, [canDragMacosAppBundle, desktopBrowser, startSettingsRecoveryPoll]);
+
+  useEffect(() => {
+    const unsubscribe = desktopBrowser?.onMacosFullDiskAccessGranted?.(() => {
+      refreshHostPermissions();
+      stopSettingsPolling();
+    });
+
+    return () => {
+      unsubscribe?.();
+    };
+  }, [desktopBrowser, refreshHostPermissions, stopSettingsPolling]);
 
   const canRevealMacosAppBundle =
     desktopBrowser?.revealMacosAppBundle !== undefined;

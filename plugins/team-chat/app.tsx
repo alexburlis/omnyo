@@ -799,7 +799,7 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
                 message={channelState.error}
                 onRetry={() =>
                   void store.loadChannel(rpc, activeChannelId, { force: true })
-                  }
+                }
                 className="m-4"
               />
             ) : null}
@@ -1320,18 +1320,20 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
                           const bookmarkId = bm.id;
                           setChannelDetailsError(null);
 
-                          const tx = beginBootstrapOptimistic(rpc, (current) => ({
-                            ...current,
-                            channels: current.channels.map((ch) =>
-                              ch.id === channelId
-                                ? {
-                                    ...ch,
-                                    bookmarks: (ch.bookmarks ?? []).filter(
-                                      (b) => b.id !== bookmarkId,
-                                    ),
-                                  }
-                                : ch,
-                            ),
+                          const tx = beginBootstrapOptimistic(
+                            rpc,
+                            (current) => ({
+                              ...current,
+                              channels: current.channels.map((ch) =>
+                                ch.id === channelId
+                                  ? {
+                                      ...ch,
+                                      bookmarks: (ch.bookmarks ?? []).filter(
+                                        (b) => b.id !== bookmarkId,
+                                      ),
+                                    }
+                                  : ch,
+                              ),
                             }),
                           );
 
@@ -1662,8 +1664,8 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
                   title="Pinned messages unavailable"
                   message={pinsState.error}
                   onRetry={() =>
-                      void store.loadPins(rpc, activeChannelId, { force: true })
-                    }
+                    void store.loadPins(rpc, activeChannelId, { force: true })
+                  }
                 />
               ) : null}
               {pinsState.loading && pinnedMessages.length === 0 ? (
@@ -1722,48 +1724,48 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
                       ]}
                     >
                       <div className="space-y-1.5 rounded-xl border border-border bg-card p-3 text-xs">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-medium text-foreground">
-                          {author?.displayName ?? msg.authorUserId}
-                        </span>
-                        <span className="text-caption tabular-nums text-muted-foreground">
-                          {new Date(msg.createdAt).toLocaleString()}
-                        </span>
-                      </div>
-                      <div className="prose-sm max-w-none text-foreground">
-                        <ChatMarkdown
-                          content={msg.body || "(attachment)"}
-                          mentionHandles={mentionHandles}
-                          customEmojisByName={customEmojisByName}
-                        />
-                      </div>
-                      <div className="flex items-center justify-end gap-2 pt-1">
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="ghost"
-                          onClick={() => {
-                            setPinsOpen(false);
-                            jumpToMessage(
-                              msg.channelId,
-                              msg.id,
-                              msg.parentMessageId,
-                            );
-                          }}
-                        >
-                          Jump
-                        </Button>
-                        {!activeChannel.archivedAt ? (
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-medium text-foreground">
+                            {author?.displayName ?? msg.authorUserId}
+                          </span>
+                          <span className="text-caption tabular-nums text-muted-foreground">
+                            {new Date(msg.createdAt).toLocaleString()}
+                          </span>
+                        </div>
+                        <div className="prose-sm max-w-none text-foreground">
+                          <ChatMarkdown
+                            content={msg.body || "(attachment)"}
+                            mentionHandles={mentionHandles}
+                            customEmojisByName={customEmojisByName}
+                          />
+                        </div>
+                        <div className="flex items-center justify-end gap-2 pt-1">
                           <Button
                             type="button"
                             size="sm"
-                            variant="outline"
-                            onClick={() => handleTogglePin(msg.id, false)}
+                            variant="ghost"
+                            onClick={() => {
+                              setPinsOpen(false);
+                              jumpToMessage(
+                                msg.channelId,
+                                msg.id,
+                                msg.parentMessageId,
+                              );
+                            }}
                           >
-                            Unpin
+                            Jump
                           </Button>
-                        ) : null}
-                      </div>
+                          {!activeChannel.archivedAt ? (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              onClick={() => handleTogglePin(msg.id, false)}
+                            >
+                              Unpin
+                            </Button>
+                          ) : null}
+                        </div>
                       </div>
                     </ResourceContextMenu>
                   );
@@ -1993,6 +1995,10 @@ function TeamChatSlackImportSettingsSection() {
   );
 }
 
+function TeamChatSlackImportEmbedded() {
+  return <SlackImportView initialTab="import" hideTitle />;
+}
+
 export default definePluginApp((app) => {
   app.slots.experimental_needsYouSource({
     id: "mentions-and-dms",
@@ -2015,6 +2021,13 @@ export default definePluginApp((app) => {
     description:
       "Migrate active Slack channels, threads, attachments, and teammates into Team Chat.",
     component: TeamChatSlackImportSettingsSection,
+  });
+
+  app.slots.settingsSection({
+    id: "slack-import-embedded",
+    experimental_page: "onboarding",
+    title: "Import from Slack",
+    component: TeamChatSlackImportEmbedded,
   });
 
   app.slots.experimental_appOverlay({

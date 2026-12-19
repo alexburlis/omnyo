@@ -104,7 +104,7 @@ describe("OnboardingGate", () => {
     renderGate();
 
     expect(screen.getByRole("status").textContent).toBe("Opening Omnyo…");
-    expect(await screen.findByText("Setup guide at agent")).toBeTruthy();
+    expect(await screen.findByText("Setup guide at account")).toBeTruthy();
     expect(screen.queryByRole("status")).toBeNull();
   });
 
@@ -128,7 +128,7 @@ describe("OnboardingGate", () => {
       );
       expect(
         await screen.findByText(
-          onboardingCompletedAt ? "App shell" : "Setup guide at agent",
+          onboardingCompletedAt ? "App shell" : "Setup guide at account",
         ),
       ).toBeTruthy();
       expect(
@@ -142,7 +142,7 @@ describe("OnboardingGate", () => {
 
     renderGate();
 
-    expect(await screen.findByText("Setup guide at agent")).toBeTruthy();
+    expect(await screen.findByText("Setup guide at account")).toBeTruthy();
     expect(screen.queryByText("App shell")).toBeNull();
   });
 
@@ -159,13 +159,14 @@ describe("OnboardingGate", () => {
     configWith({ onboardingCompletedAt: null, streamerMode: true });
     renderGate();
 
-    fireEvent.click(await screen.findByText("Setup guide at agent"));
+    fireEvent.click(await screen.findByText("Setup guide at account"));
 
     expect(screen.getByText("App shell")).toBeTruthy();
     expect(mocks.mutate).toHaveBeenCalledTimes(1);
     const written = mocks.mutate.mock.calls[0]?.[0] as AppSettings;
     expect(written).toMatchObject({
       streamerMode: true,
+      onboardingProgress: null,
     });
     expect(Number.isNaN(Date.parse(written.onboardingCompletedAt ?? ""))).toBe(
       false,
@@ -176,7 +177,7 @@ describe("OnboardingGate", () => {
     configWith({ onboardingCompletedAt: null });
     renderGate();
 
-    fireEvent.click(await screen.findByText("Setup guide at agent"));
+    fireEvent.click(await screen.findByText("Setup guide at account"));
     expect(screen.getByText("App shell")).toBeTruthy();
 
     const options = mocks.mutate.mock.calls[0]?.[1] as
@@ -187,13 +188,13 @@ describe("OnboardingGate", () => {
       options?.onError?.();
     });
 
-    expect(await screen.findByText("Setup guide at agent")).toBeTruthy();
+    expect(await screen.findByText("Setup guide at account")).toBeTruthy();
   });
 
   it("shows the guide again when the completion time is cleared after a close in the same session", async () => {
     configWith({ onboardingCompletedAt: null });
     const { view } = renderGate();
-    fireEvent.click(await screen.findByText("Setup guide at agent"));
+    fireEvent.click(await screen.findByText("Setup guide at account"));
 
     configWith({ onboardingCompletedAt: COMPLETED_AT });
     view.rerender(
@@ -210,7 +211,7 @@ describe("OnboardingGate", () => {
       </OnboardingGate>,
     );
 
-    expect(await screen.findByText("Setup guide at agent")).toBeTruthy();
+    expect(await screen.findByText("Setup guide at account")).toBeTruthy();
   });
 
   it("shows progress until first-time settings load, but boots a returning browser straight into the app", () => {
@@ -277,6 +278,39 @@ describe("OnboardingGate", () => {
     expect(screen.getByTestId("path").textContent).toBe(
       "/plugins/team-chat/chat",
     );
+  });
+
+  it("restores saved onboarding progress and shows Retry instead of falling through on startup error", async () => {
+    window.localStorage.setItem(
+      "omnyo.onboarding.progress.v1",
+      JSON.stringify({
+        step: "projects",
+        completedSteps: ["account"],
+        startedAt: "2026-12-19T12:00:00.000Z",
+      }),
+    );
+
+    const refetch = vi.fn();
+    mocks.useSystemConfig.mockReturnValue({
+      data: undefined,
+      isError: true,
+      failureCount: 1,
+      refetch,
+    });
+
+    const { view } = renderGate();
+    expect(screen.queryByText("App shell")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(refetch).toHaveBeenCalledOnce();
+
+    configWith({ onboardingCompletedAt: null });
+    view.rerender(
+      <OnboardingGate>
+        <div>App shell</div>
+      </OnboardingGate>,
+    );
+
+    expect(await screen.findByText("Setup guide at projects")).toBeTruthy();
   });
 
   it("does not block a returning or already-onboarded browser while teamMe is still fetching", () => {

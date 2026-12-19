@@ -28,6 +28,7 @@ const DIRECT_HOST_SCOPED_RPC_COMMANDS: ReadonlySet<string> = new Set([
   "host.inspect_git_source",
   "host.list_branch_options",
   "host.rtk_status",
+  "host.rtk_install",
   "host.detect_provider_clis",
   "host.write_skill",
   "host.delete_skill",

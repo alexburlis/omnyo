@@ -418,8 +418,12 @@ describe("openMacosSpotlightPanel", () => {
         MACOS_SPOTLIGHT_SETTINGS_URL,
       );
       expect(win.setAlwaysOnTop).toHaveBeenCalledWith(true, "floating");
+      expect(win.setVisibleOnAllWorkspaces).toHaveBeenCalledWith(true, {
+        visibleOnFullScreen: true,
+        skipTransformProcessType: true,
+      });
       expect(win.setBounds).toHaveBeenCalledWith(
-        expect.objectContaining({ x: 12, width: 520, height: 124 }),
+        expect.objectContaining({ x: 12, width: 480, height: 112 }),
       );
       expect(
         JSON.parse(readFileSync(join(profileDir, "selected.json"), "utf8")),

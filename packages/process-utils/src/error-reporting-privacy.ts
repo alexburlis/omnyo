@@ -21,6 +21,7 @@ const operations = [
   "provider-request",
   "voice-transcription",
   "plugin",
+  "onboarding",
   "startup",
   "uncaught-exception",
   "web-runtime",
@@ -136,6 +137,7 @@ const modules = [
   "server",
   "coordinator",
   "host-daemon",
+  "desktop",
   "web",
   "@omnyo/domain",
   "@omnyo/process-utils",
@@ -482,7 +484,7 @@ export type ErrorDiagnosticContext =
   | TimelineProjectionDiagnosticContext;
 
 export interface ErrorReportIdentity {
-  service: "coordinator" | "host-daemon" | "web";
+  service: "coordinator" | "desktop" | "host-daemon" | "web";
   release?: string;
   runtimeRelease?: string;
   sourceRevision?: string;
@@ -950,6 +952,7 @@ function diagnosticSummary(context: ErrorDiagnosticContext): string {
     startup: "Process startup failed",
     "uncaught-exception": "Uncaught process failure",
     "web-runtime": "Web runtime error",
+    onboarding: "Onboarding failed",
   };
 
   const base = `${labels[context.operation]}: ${context.voiceFailureCode ?? context.failureClass}`;

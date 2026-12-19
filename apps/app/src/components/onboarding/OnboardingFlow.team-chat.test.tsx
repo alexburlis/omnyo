@@ -5,11 +5,8 @@ import {
   fireEvent,
   render,
   screen,
-  waitFor,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { appToast } from "@/components/ui/app-toast";
-import { sdk } from "@/lib/sdk";
 import { createQueryClientTestHarness } from "@/test/queryClientTestHarness";
 import { OnboardingFlow } from "./OnboardingFlow";
 
@@ -72,6 +69,13 @@ vi.mock("@/components/dialogs/ProjectPathDialog", () => ({
 
 vi.mock("@/components/plugin/PluginSettingsSections", () => ({
   PluginSettingsSections: () => <div data-testid="connect-settings" />,
+  PluginOnboardingSettingsSections: ({
+    pluginId,
+    sectionId,
+  }: {
+    pluginId: string;
+    sectionId?: string;
+  }) => <div data-testid={`embedded-${pluginId}-${sectionId ?? "default"}`} />,
 }));
 
 vi.mock("@/components/plugin/useSetPluginEnabled", () => ({
@@ -190,8 +194,19 @@ vi.mock("@/lib/usage-consent", () => ({
   }),
 }));
 
+vi.mock("@/hooks/mutations/settings-mutations", () => ({
+  useUpdateGeneralSettings: () => ({ mutate: vi.fn() }),
+}));
+
+vi.mock("@/hooks/queries/macos-permissions-queries", () => ({
+  useHostMacosPermissions: () => ({ data: undefined, refetch: vi.fn() }),
+}));
+
 vi.mock("./onboarding-telemetry", () => ({
-  recordTelemetryEvent: vi.fn(),
+  createOnboardingTelemetryBuffer: () => ({ events: [] }),
+  discardOnboardingTelemetryBuffer: vi.fn(),
+  emitBufferedOnboardingEvent: vi.fn(),
+  flushOnboardingTelemetryBuffer: vi.fn(),
 }));
 
 beforeEach(() => {
@@ -219,273 +234,8 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-it("keeps repository discovery out of Spotlight review", () => {
-  const { wrapper } = createQueryClientTestHarness();
-
-  render(
-    <OnboardingFlow initialStep="spotlight" entry="replay" onClose={vi.fn()} />,
-    { wrapper },
-  );
-
-  expect(screen.getByText("Keep Spotlight fast")).toBeTruthy();
-  expect(mocks.useHostDiscoveredRepos).not.toHaveBeenCalled();
-});
-
-describe("OnboardingFlow Git cleanup", () => {
-  const pluginId = "omnyo--storage-retention";
-  const off = { revision: 3, defaults: { branches: false, folders: false } };
-
-  const archiveOnState = {
-    policy: {
-      archiveAfterDays: 30,
-      deleteAfterDays: 90,
-      deleteStorageOnArchive: true,
-      deleteDevDataOnCheckoutRemoval: false,
-    },
-    lastRun: null,
-  };
-
-  const optIn = { name: "Enable cleanup" };
-
-  function show({ role = "owner", enabled = true, policy = off } = {}) {
-    mocks.role = role;
-    mocks.plugins.push({
-      id: pluginId,
-      name: "Storage & retention",
-      description: "Storage settings",
-      icon: "Folder",
-      enabled,
-    });
-    const gitRequest = vi.fn().mockResolvedValue(policy);
-
-    const request = vi
-      .spyOn(sdk.plugins, "callRpc")
-      .mockImplementation(async (call) => {
-        if (call.method === "state") return archiveOnState;
-
-        return gitRequest(call);
-      });
-
-    const { wrapper } = createQueryClientTestHarness();
-    const onClose = vi.fn();
-
-    render(
-      <OnboardingFlow initialStep="plugins" entry="replay" onClose={onClose} />,
-      { wrapper },
-    );
-
-    return { gitRequest, request, onClose };
-  }
-
-  afterEach(() => {
-    mocks.role = "owner";
-    mocks.plugins = mocks.plugins.filter((plugin) => plugin.id !== pluginId);
-    vi.restoreAllMocks();
-  });
-
-  it("only sends the explicit opt-in and reviewed revision, leaving overrides on the server", async () => {
-    const success = vi.spyOn(appToast, "success").mockReturnValue("saved");
-    const { gitRequest } = show();
-    const button = await screen.findByRole("button", optIn);
-
-    expect(
-      screen.getByText(/merged local branches and their clean/),
-    ).toBeTruthy();
-    expect(gitRequest).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({
-        pluginId,
-        method: "getGitRetention",
-        input: null,
-      }),
-    );
-    gitRequest.mockResolvedValueOnce({
-      revision: 4,
-      defaults: { branches: true, folders: true },
-    });
-    fireEvent.click(button);
-    await waitFor(() => expect(success).toHaveBeenCalledOnce());
-    expect(gitRequest).toHaveBeenNthCalledWith(
-      2,
-      expect.objectContaining({
-        pluginId,
-        method: "setGitRetention",
-        input: { revision: 3, change: { kind: "onboarding" } },
-      }),
-    );
-    expect(screen.queryByRole("button", optIn)).toBeNull();
-    expect(mocks.setPluginEnabled).not.toHaveBeenCalled();
-  });
-
-  it("leaves cleanup off when declined or skipped", async () => {
-    const { gitRequest, onClose } = show();
-    fireEvent.click(await screen.findByRole("button", { name: "Not now" }));
-    expect(screen.queryByRole("button", optIn)).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Skip setup" }));
-    expect(onClose).toHaveBeenCalledOnce();
-    expect(gitRequest).toHaveBeenCalledOnce();
-  });
-
-  it.each([{ role: "member" }, { role: "admin" }, { enabled: false }])(
-    "does not read or offer cleanup when unavailable %o",
-    (options) => {
-      const { gitRequest, request } = show(options);
-      expect(screen.queryByRole("button", optIn)).toBeNull();
-      expect(gitRequest).not.toHaveBeenCalled();
-      expect(request).not.toHaveBeenCalled();
-    },
-  );
-
-  it("reports a rejected opt-in and respects a concurrent partial choice", async () => {
-    const error = vi.spyOn(appToast, "error").mockReturnValue("failed");
-    const { gitRequest } = show();
-    const button = await screen.findByRole("button", optIn);
-    gitRequest
-      .mockRejectedValueOnce(new Error("Policy changed"))
-      .mockResolvedValue({
-        revision: 4,
-        defaults: { branches: false, folders: true },
-      });
-    fireEvent.click(button);
-    await waitFor(() => expect(error).toHaveBeenCalledOnce());
-    await waitFor(() => expect(gitRequest).toHaveBeenCalledTimes(3));
-    expect(gitRequest).toHaveBeenLastCalledWith(
-      expect.objectContaining({ method: "getGitRetention" }),
-    );
-    expect(screen.queryByRole("button", optIn)).toBeNull();
-  });
-});
-
-describe("OnboardingFlow Archive storage cleanup", () => {
-  const pluginId = "omnyo--storage-retention";
-  const gitOn = { revision: 3, defaults: { branches: true, folders: true } };
-
-  const initialPolicy = {
-    archiveAfterDays: 14,
-    deleteAfterDays: 60,
-    deleteStorageOnArchive: false,
-    deleteDevDataOnCheckoutRemoval: true,
-  };
-
-  const turnOn = { name: "Turn on" };
-
-  function show({
-    role = "owner",
-    enabled = true,
-    archiveState = { policy: initialPolicy, lastRun: null },
-  }: {
-    role?: string;
-    enabled?: boolean;
-    archiveState?: {
-      policy: typeof initialPolicy;
-      lastRun: null;
-    };
-  } = {}) {
-    mocks.role = role;
-    mocks.plugins.push({
-      id: pluginId,
-      name: "Storage & retention",
-      description: "Storage settings",
-      icon: "Folder",
-      enabled,
-    });
-    const archiveRequest = vi.fn().mockResolvedValue(archiveState);
-
-    const request = vi
-      .spyOn(sdk.plugins, "callRpc")
-      .mockImplementation(async (call) => {
-        if (call.method === "getGitRetention") return gitOn;
-
-        return archiveRequest(call);
-      });
-
-    const { wrapper } = createQueryClientTestHarness();
-    const onClose = vi.fn();
-
-    render(
-      <OnboardingFlow initialStep="plugins" entry="replay" onClose={onClose} />,
-      { wrapper },
-    );
-
-    return { archiveRequest, request, onClose };
-  }
-
-  afterEach(() => {
-    mocks.role = "owner";
-    mocks.plugins = mocks.plugins.filter((plugin) => plugin.id !== pluginId);
-    vi.restoreAllMocks();
-  });
-
-  it("turns on deleteStorageOnArchive and preserves existing policy fields", async () => {
-    const success = vi.spyOn(appToast, "success").mockReturnValue("saved");
-    const { archiveRequest } = show();
-    const button = await screen.findByRole("button", turnOn);
-
-    expect(
-      screen.getByText("Delete thread files when archiving?"),
-    ).toBeTruthy();
-    expect(archiveRequest).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({
-        pluginId,
-        method: "state",
-        input: null,
-      }),
-    );
-
-    archiveRequest.mockResolvedValueOnce({
-      policy: { ...initialPolicy, deleteStorageOnArchive: true },
-      lastRun: null,
-    });
-    fireEvent.click(button);
-
-    await waitFor(() => expect(success).toHaveBeenCalledOnce());
-    expect(archiveRequest).toHaveBeenNthCalledWith(
-      2,
-      expect.objectContaining({
-        pluginId,
-        method: "configure",
-        input: { ...initialPolicy, deleteStorageOnArchive: true },
-      }),
-    );
-    expect(screen.queryByRole("button", turnOn)).toBeNull();
-  });
-
-  it("leaves archive storage cleanup off when declined or skipped", async () => {
-    const { archiveRequest, onClose } = show();
-    fireEvent.click(await screen.findByRole("button", { name: "Not now" }));
-    expect(screen.queryByRole("button", turnOn)).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Skip setup" }));
-    expect(onClose).toHaveBeenCalledOnce();
-    expect(archiveRequest).toHaveBeenCalledOnce();
-  });
-
-  it.each([{ role: "member" }, { role: "admin" }, { enabled: false }])(
-    "does not read or offer archive storage cleanup when unavailable %o",
-    (options) => {
-      const { archiveRequest, request } = show(options);
-      expect(screen.queryByRole("button", turnOn)).toBeNull();
-      expect(archiveRequest).not.toHaveBeenCalled();
-      expect(request).not.toHaveBeenCalled();
-    },
-  );
-
-  it("reports an error toast if enabling archive storage cleanup fails", async () => {
-    const error = vi.spyOn(appToast, "error").mockReturnValue("failed");
-    const { archiveRequest } = show();
-    const button = await screen.findByRole("button", turnOn);
-    archiveRequest.mockRejectedValueOnce(new Error("Save failed"));
-
-    fireEvent.click(button);
-    await waitFor(() => expect(error).toHaveBeenCalledOnce());
-    await waitFor(() => expect(archiveRequest).toHaveBeenCalledTimes(3));
-    expect(archiveRequest).toHaveBeenLastCalledWith(
-      expect.objectContaining({ method: "state" }),
-    );
-    expect(screen.getByRole("button", turnOn)).toBeTruthy();
-  });
-});
-
 describe("OnboardingFlow Team Chat & Analytics steps", () => {
-  it("does not enable Team Chat or open Slack import when skipped", () => {
+  it("does not enable Team Chat or open Slack dialog when skipped", () => {
     const onClose = vi.fn();
     const { wrapper } = createQueryClientTestHarness();
 
@@ -509,7 +259,7 @@ describe("OnboardingFlow Team Chat & Analytics steps", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it("reverts provisionally enabled Team Chat and skips Slack import if user enables Slack import then clicks Skip", async () => {
+  it("opens the inline Slack importer dialog after enabling Team Chat and reverts on Skip", async () => {
     const onClose = vi.fn();
     const { wrapper } = createQueryClientTestHarness();
 
@@ -524,7 +274,7 @@ describe("OnboardingFlow Team Chat & Analytics steps", () => {
 
     await act(async () => {
       fireEvent.click(
-        screen.getByRole("switch", { name: "Import from Slack" }),
+        screen.getByRole("button", { name: "Import from Slack" }),
       );
     });
 
@@ -533,7 +283,13 @@ describe("OnboardingFlow Team Chat & Analytics steps", () => {
       "team-chat",
       true,
     );
+    expect(
+      await screen.findByTestId("embedded-team-chat-slack-import-embedded"),
+    ).toBeTruthy();
 
+    fireEvent.keyDown(document.activeElement ?? document.body, {
+      key: "Escape",
+    });
     fireEvent.click(screen.getByRole("button", { name: "Skip" }));
 
     expect(mocks.setPluginEnabled).toHaveBeenNthCalledWith(
@@ -549,7 +305,7 @@ describe("OnboardingFlow Team Chat & Analytics steps", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it("also reverts provisionally enabled Team Chat if user clicks top-right Skip setup", async () => {
+  it("also reverts provisionally enabled Team Chat when clicking Close on replay", async () => {
     const onClose = vi.fn();
     const { wrapper } = createQueryClientTestHarness();
 
@@ -572,7 +328,7 @@ describe("OnboardingFlow Team Chat & Analytics steps", () => {
       true,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Skip setup" }));
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
 
     expect(mocks.setPluginEnabled).toHaveBeenNthCalledWith(
       2,
@@ -583,38 +339,32 @@ describe("OnboardingFlow Team Chat & Analytics steps", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it("opens the Slack importer after finishing on analytics when Team Chat + Slack import are enabled", async () => {
+  it("hides header Close/Skip setup on first run and marks Slack completed via window event", async () => {
     const onClose = vi.fn();
     const { wrapper } = createQueryClientTestHarness();
 
-    const view = render(
+    render(
       <OnboardingFlow
         initialStep="team-chat"
-        entry="replay"
+        entry="first_run"
         onClose={onClose}
       />,
       { wrapper },
     );
 
+    expect(screen.queryByRole("button", { name: "Skip setup" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Close" })).toBeNull();
+
     await act(async () => {
-      fireEvent.click(
-        screen.getByRole("switch", { name: "Import from Slack" }),
-      );
+      window.dispatchEvent(new CustomEvent("omnyo:onboarding-slack-imported"));
     });
 
-    view.rerender(
-      <OnboardingFlow
-        initialStep="team-chat"
-        entry="replay"
-        onClose={onClose}
-      />,
-    );
-
+    expect(screen.getByText("Slack imported")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Continue" }));
     expect(screen.getByText("Help improve Omnyo")).toBeTruthy();
 
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Help us Improve" }));
+      fireEvent.click(screen.getByRole("button", { name: "Share & finish" }));
     });
 
     expect(mocks.chooseUsagePrivacy).toHaveBeenCalledExactlyOnceWith(
@@ -622,13 +372,7 @@ describe("OnboardingFlow Team Chat & Analytics steps", () => {
       true,
       "onboarding",
     );
-    expect(mocks.setPluginEnabled).toHaveBeenCalledExactlyOnceWith(
-      "team-chat",
-      true,
-    );
-    expect(mocks.navigate).toHaveBeenCalledWith(
-      "/plugins/team-chat/chat/import",
-    );
+    expect(mocks.navigate).not.toHaveBeenCalled();
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
@@ -646,7 +390,7 @@ describe("OnboardingFlow Team Chat & Analytics steps", () => {
     );
 
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Help us Improve" }));
+      fireEvent.click(screen.getByRole("button", { name: "Share & finish" }));
     });
 
     expect(mocks.chooseUsagePrivacy).toHaveBeenCalledExactlyOnceWith(

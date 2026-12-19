@@ -115,7 +115,28 @@
     "perMachine": false
   },
   "dmg": {
-    "sign": false
+    "sign": false,
+    "title": "Omnyo",
+    "background": "assets/dmg-background.png",
+    "icon": "assets/icon.icns",
+    "iconSize": 112,
+    "window": {
+      "width": 660,
+      "height": 400
+    },
+    "contents": [
+      {
+        "x": 185,
+        "y": 215,
+        "type": "file"
+      },
+      {
+        "x": 475,
+        "y": 215,
+        "type": "link",
+        "path": "/Applications"
+      }
+    ]
   },
   "npmRebuild": false
 }

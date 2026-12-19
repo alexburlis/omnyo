@@ -53,22 +53,35 @@ async function claudeExecutable(): Promise<string> {
 
   if (explicit) return explicit;
 
-  if (
-    process.platform !== "win32" ||
-    (await resolveExecutablePath("claude")) !== null
-  ) {
+  if ((await resolveExecutablePath("claude")) !== null) {
     return "claude";
   }
 
-  const nativePath = path.join(os.homedir(), ".local", "bin", "claude.exe");
+  const home =
+    process.platform === "win32"
+      ? process.env.USERPROFILE?.trim() || os.homedir()
+      : process.env.HOME?.trim() || os.homedir();
 
-  try {
-    await fs.access(nativePath);
+  const fallbacks =
+    process.platform === "win32"
+      ? [path.join(home, ".local", "bin", "claude.exe")]
+      : [
+          path.join(home, ".local", "bin", "claude"),
+          "/opt/homebrew/bin/claude",
+          "/usr/local/bin/claude",
+        ];
 
-    return nativePath;
-  } catch {
-    return "claude";
+  for (const candidate of fallbacks) {
+    try {
+      await fs.access(candidate);
+
+      return candidate;
+    } catch {
+      continue;
+    }
   }
+
+  return "claude";
 }
 
 function claudeInstallerCommand() {

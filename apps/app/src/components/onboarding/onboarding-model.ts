@@ -5,13 +5,24 @@ import type {
   SystemProviderState,
 } from "@omnyo/server-contract";
 
+export type OnboardingMode = "standalone" | "controller-only" | "linked-worker";
+
+export type OnboardingStepStatus =
+  | "idle"
+  | "acting"
+  | "succeeded"
+  | "error"
+  | "auto_skipped";
+
 export type OnboardingStepId =
+  | "account"
   | "agent"
+  | "interface"
   | "permissions"
-  | "spotlight"
   | "projects"
   | "chats"
   | "browser"
+  | "storage"
   | "plugins"
   | "skills"
   | "automations"
@@ -25,12 +36,14 @@ export interface OnboardingStep {
 }
 
 export const ONBOARDING_STEPS: readonly OnboardingStep[] = [
+  { id: "account", label: "Account" },
   { id: "agent", label: "Agent" },
+  { id: "interface", label: "Interface" },
   { id: "permissions", label: "Permissions" },
-  { id: "spotlight", label: "Spotlight" },
   { id: "projects", label: "Projects" },
   { id: "chats", label: "Chats" },
   { id: "browser", label: "Browser" },
+  { id: "storage", label: "Storage" },
   { id: "plugins", label: "Plugins" },
   { id: "skills", label: "Skills" },
   { id: "automations", label: "Automations" },
@@ -40,29 +53,80 @@ export const ONBOARDING_STEPS: readonly OnboardingStep[] = [
 ];
 
 export function onboardingSteps({
+  mode = "standalone",
+  accountAlreadyConnected = false,
+  fullDiskAccessGranted = false,
+  browserAlreadyConnected = false,
   macosPermissions = false,
-  macosSpotlight = false,
   browserLogins,
   chatImporterEnabled,
   automationsEnabled,
   teamChatAvailable = true,
+  signedInToAccount = false,
+  slackImported = false,
 }: {
+  mode?: OnboardingMode;
+  accountAlreadyConnected?: boolean;
+  fullDiskAccessGranted?: boolean;
+  browserAlreadyConnected?: boolean;
   macosPermissions?: boolean;
   macosSpotlight?: boolean;
   browserLogins: boolean;
   chatImporterEnabled: boolean;
   automationsEnabled: boolean;
   teamChatAvailable?: boolean;
+  signedInToAccount?: boolean;
+  slackImported?: boolean;
 }): readonly OnboardingStep[] {
-  return ONBOARDING_STEPS.filter(
-    (step) =>
-      (step.id !== "permissions" || macosPermissions) &&
-      (step.id !== "spotlight" || macosSpotlight) &&
-      (step.id !== "browser" || browserLogins) &&
-      (step.id !== "chats" || chatImporterEnabled) &&
-      (step.id !== "automations" || automationsEnabled) &&
-      (step.id !== "team-chat" || teamChatAvailable),
-  );
+  const controllerOnly = mode === "controller-only";
+  const linkedWorker = mode === "linked-worker";
+
+  return ONBOARDING_STEPS.filter((step) => {
+    if (step.id === "account" && accountAlreadyConnected) return false;
+
+    if (controllerOnly) {
+      return (
+        step.id === "account" ||
+        step.id === "interface" ||
+        step.id === "analytics"
+      );
+    }
+
+    if (
+      step.id === "permissions" &&
+      (!macosPermissions || fullDiskAccessGranted)
+    ) {
+      return false;
+    }
+
+    if (step.id === "chats" && !chatImporterEnabled) return false;
+
+    if (step.id === "browser" && (!browserLogins || browserAlreadyConnected)) {
+      return false;
+    }
+
+    if (step.id === "plugins" && linkedWorker) return false;
+
+    if (step.id === "automations" && (!automationsEnabled || linkedWorker)) {
+      return false;
+    }
+
+    if (
+      step.id === "devices" &&
+      (signedInToAccount || accountAlreadyConnected || linkedWorker)
+    ) {
+      return false;
+    }
+
+    if (
+      step.id === "team-chat" &&
+      (!teamChatAvailable || linkedWorker || slackImported)
+    ) {
+      return false;
+    }
+
+    return true;
+  });
 }
 
 export const STORAGE_RETENTION_PLUGIN_ID = "omnyo--storage-retention";
@@ -116,7 +180,6 @@ export const ONBOARDING_PLUGIN_GROUPS: readonly {
       "workspace-github",
       "tidy",
       "leftover-processes",
-      STORAGE_RETENTION_PLUGIN_ID,
       "stats",
       "omnyo--account-usage",
       "skill-discovery",

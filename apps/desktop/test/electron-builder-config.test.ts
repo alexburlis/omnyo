@@ -205,6 +205,14 @@ const electronBuilderConfigSchema = z
     dmg: z
       .object({
         sign: z.boolean(),
+        title: z.literal("Omnyo"),
+        background: z.literal("assets/dmg-background.png"),
+        iconSize: z.literal(112),
+        window: z.object({
+          width: z.literal(660),
+          height: z.literal(400),
+        }),
+        contents: z.array(z.record(z.string(), z.unknown())).length(2),
       })
       .passthrough(),
     files: z.array(electronBuilderFilePatternSchema),
@@ -909,6 +917,10 @@ describe("electron-builder signing config", () => {
     expect(config.mac).not.toHaveProperty("identity");
     expect(config.mac.notarize).toBe(false);
     expect(config.dmg.sign).toBe(false);
+    expect(config.dmg.background).toBe("assets/dmg-background.png");
+    await expect(
+      access(resolve(desktopPackageRoot, config.dmg.background)),
+    ).resolves.toBeUndefined();
   });
 
   it("keeps builds unsigned when keychain auto-discovery is explicitly disabled", async () => {

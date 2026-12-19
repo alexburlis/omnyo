@@ -11,3 +11,5 @@ export * from "./workflow-import.js";
 export * from "./menu.js";
 
 export * from "./context-menu.js";
+
+export * from "./onboarding-account.js";

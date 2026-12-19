@@ -1,8 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useAtom } from "jotai";
 import { useNavigate } from "react-router-dom";
 import { z } from "zod";
 import { getPluginPanelRoutePath } from "@/lib/route-paths";
+import { Icon } from "@omnyo/shared-ui/icon";
+import { interfaceDetailAtom } from "@/lib/interface-detail";
+import { captureOnboardingError } from "@/lib/web-error-reporting";
+import { useUpdateGeneralSettings } from "@/hooks/mutations/settings-mutations";
 import {
   findLocalPathProjectSourceForHost,
   isActiveTerminalSessionStatus,
@@ -13,11 +18,13 @@ import type {
   TerminalSession,
 } from "@omnyo/server-contract";
 import { useUsagePrivacy } from "@/components/settings/UsagePrivacyControls";
-import { readClientUsageConsent } from "@/lib/usage-consent";
 import { useMediaQuery } from "@omnyo/shared-ui/hooks/use-media-query";
 import { AddMachineDialog } from "@/components/dialogs/AddMachineDialog";
 import { ProjectPathDialog } from "@/components/dialogs/ProjectPathDialog";
-import { PluginSettingsSections } from "@/components/plugin/PluginSettingsSections";
+import {
+  PluginOnboardingSettingsSections,
+  PluginSettingsSections,
+} from "@/components/plugin/PluginSettingsSections";
 import { useSetPluginEnabled } from "@/components/plugin/useSetPluginEnabled";
 import {
   buildProviderCliIssue,
@@ -37,7 +44,9 @@ import {
   usePrimaryHost,
 } from "@/hooks/queries/host-queries";
 import { useHostMacosPermissions } from "@/hooks/queries/macos-permissions-queries";
-import { OnboardingSpotlightStep } from "./OnboardingSpotlightStep";
+import { AccountStep } from "./AccountStep";
+import { InterfaceStep } from "./InterfaceStep";
+import { StorageStep } from "./StorageStep";
 import { usePluginList } from "@/hooks/queries/plugin-settings-queries";
 import { useSidebarNavigation } from "@/hooks/queries/sidebar-navigation-query";
 import { terminalOutputTailQueryKey } from "@/hooks/queries/query-keys";
@@ -63,7 +72,6 @@ import { decodeBase64Bytes } from "@/lib/base64-bytes";
 import { copyToClipboardWithToast } from "@/lib/clipboard";
 import { sdk } from "@/lib/sdk";
 import {
-  TEAM_CHAT_PANEL_PATH,
   TEAM_CHAT_PLUGIN_ID,
   useCreateTeamInvite,
   useTeamMe,
@@ -75,12 +83,11 @@ import {
   AgentSignInGuide,
   AgentStep,
   AnalyticsStep,
-  ArchiveStorageCleanupOffer,
   AutomationsStep,
   DevicesStep,
-  GitCleanupOffer,
   OnboardingLayout,
   OnboardingPluginSections,
+  OnboardingSlackImportDialog,
   ProjectsStep,
   TeamChatStep,
   type OnboardingAgent,
@@ -111,6 +118,7 @@ import {
   STORAGE_RETENTION_PLUGIN_ID,
   starterAutomationInput,
   usesSentrySdk,
+  type OnboardingMode,
   type OnboardingStarterId,
   adjacentOnboardingStep,
   connectAccessUrl,
@@ -125,21 +133,22 @@ import {
   type OnboardingStepId,
 } from "./onboarding-model";
 import {
-  recordTelemetryEvent,
+  createOnboardingTelemetryBuffer,
+  discardOnboardingTelemetryBuffer,
+  emitBufferedOnboardingEvent,
+  flushOnboardingTelemetryBuffer,
   type OnboardingEntry,
 } from "./onboarding-telemetry";
-import { InterfaceDetailSetting } from "@/components/settings/InterfaceDetailSetting";
-import { OnboardingIntro } from "./OnboardingIntro";
 import {
-  enableArchiveStorageCleanupPolicy,
-  storageRetentionStateSchema,
-} from "../storage/ArchiveStorageCleanupBannerHost";
+  readLocalOnboardingProgress,
+  writeLocalOnboardingProgress,
+} from "./onboarding-progress";
+import { OnboardingIntro } from "./OnboardingIntro";
 import { RecommendedSkillsStep } from "./RecommendedSkillsStep";
 import {
   OnboardingStageContainer,
   type OnboardingProjectDraft,
 } from "./OnboardingStageContainer";
-import { useLeaveOnNavigation } from "./useLeaveOnNavigation";
 
 const SIGN_IN_POLL_INTERVAL_MS = 3_000;
 
@@ -314,6 +323,11 @@ type SignInFlowState =
   | { kind: "active"; signIn: SignInSession }
   | { kind: "failed"; providerId: string };
 
+const accountPoolStatusSchema = z.object({
+  enabledAccountCount: z.number().int().nonnegative(),
+  routing: z.object({ claude: z.boolean(), codex: z.boolean() }),
+});
+
 function AgentStepContainer({
   chrome,
   entry,
@@ -321,6 +335,7 @@ function AgentStepContainer({
   hostName,
   providerSelection,
   onProviderSelectionChange,
+  onEmitEvent,
   onContinue,
 }: {
   chrome: StepChrome;
@@ -332,6 +347,7 @@ function AgentStepContainer({
     id: OnboardingProviderId,
     enabled: boolean,
   ) => void;
+  onEmitEvent: (event: RecordTelemetryEventRequest) => void;
   onContinue: (ready: boolean) => void;
 }) {
   const statesQuery = useSystemProviderStates({
@@ -362,6 +378,49 @@ function AgentStepContainer({
     retry: false,
   });
 
+  const accountPoolQuery = useQuery({
+    queryKey: ["onboarding", "account-pool-status"],
+    enabled:
+      pluginListQuery.data?.plugins.some(
+        (plugin) => plugin.id === "account-pool" && plugin.enabled,
+      ) === true,
+    queryFn: ({ signal }) =>
+      sdk.plugins.callRpc({
+        pluginId: "account-pool",
+        method: "status.get",
+        input: null,
+        outputSchema: accountPoolStatusSchema,
+        signal,
+      }),
+    refetchOnWindowFocus: false,
+    staleTime: 60_000,
+    retry: false,
+  });
+
+  const poolActive =
+    accountPoolQuery.data !== undefined &&
+    (accountPoolQuery.data.enabledAccountCount > 0 ||
+      accountPoolQuery.data.routing.claude ||
+      accountPoolQuery.data.routing.codex);
+
+  const pooledProviderIds = new Set<OnboardingProviderId>();
+
+  if (poolActive && accountPoolQuery.data) {
+    if (
+      accountPoolQuery.data.routing.claude ||
+      accountPoolQuery.data.enabledAccountCount > 0
+    ) {
+      pooledProviderIds.add("claude-code");
+    }
+
+    if (
+      accountPoolQuery.data.routing.codex ||
+      accountPoolQuery.data.enabledAccountCount > 0
+    ) {
+      pooledProviderIds.add("codex");
+    }
+  }
+
   const installRunner = useProviderCliInstallRunner();
   const { isLocalDaemonHost } = useHostDaemon();
   const createTerminal = useCreateTerminal();
@@ -390,7 +449,7 @@ function AgentStepContainer({
       }
 
       signInRef.current = null;
-      recordTelemetryEvent({
+      onEmitEvent({
         name: "onboarding_sign_in",
         properties: {
           entry,
@@ -408,7 +467,7 @@ function AgentStepContainer({
       closeTerminalMutate({ mode: "force", terminalId: current.session.id });
       void refetchStates();
     },
-    [closeTerminalMutate, entry, refetchStates],
+    [closeTerminalMutate, entry, onEmitEvent, refetchStates],
   );
 
   const signInRequestRef = useRef(0);
@@ -476,7 +535,7 @@ function AgentStepContainer({
     endSignIn();
     signInRequestRef.current += 1;
     const request = signInRequestRef.current;
-    recordTelemetryEvent({
+    onEmitEvent({
       name: "onboarding_sign_in",
       properties: { entry, outcome: "started" },
     });
@@ -493,7 +552,7 @@ function AgentStepContainer({
         target: { kind: "host_path", hostId, cwd: null },
       });
     } catch (error) {
-      recordTelemetryEvent({
+      onEmitEvent({
         name: "onboarding_sign_in",
         properties: {
           entry,
@@ -513,7 +572,7 @@ function AgentStepContainer({
     }
 
     if (signInRequestRef.current !== request) {
-      recordTelemetryEvent({
+      onEmitEvent({
         name: "onboarding_sign_in",
         properties: { entry, outcome: "cancelled" },
       });
@@ -800,26 +859,102 @@ function AgentStepContainer({
         void saveProviders(true);
       }}
     >
-      <AgentStep
-        machineName={hostName}
-        agents={agents}
-        choices={choices}
-        onToggleProvider={(id, enabled) => {
-          setSetupApplied(false);
-          onProviderSelectionChange(id, enabled);
-        }}
-        onSignIn={(providerId) => void startSignIn(providerId)}
-        onInstall={startInstall}
-        onViewInstallLog={viewInstallLog}
-        onCancelSignIn={() => endSignIn()}
-        onRecheck={() => {
-          void refetchStates();
-          void cliStatusQuery.refetch();
-          void detectionQuery.refetch();
-          void pluginListQuery.refetch();
-        }}
-      />
-      <InterfaceDetailSetting />
+      <div className="flex flex-col gap-3">
+        {poolActive ? (
+          <div className="flex items-center gap-2 rounded-xl border border-success/30 bg-success/8 px-3.5 py-2.5 text-xs text-success-foreground">
+            <Icon name="CircleCheck" aria-hidden className="size-4 shrink-0" />
+            <span>
+              Account Pooler connected for{" "}
+              {[...pooledProviderIds]
+                .map((id) => (id === "claude-code" ? "Claude Code" : "Codex"))
+                .join(" and ")}
+              . No separate sign-in needed.
+            </span>
+          </div>
+        ) : null}
+        <AgentStep
+          machineName={hostName}
+          agents={
+            poolActive
+              ? (agents ?? []).map((agent) =>
+                  agent.state.status === "signIn" &&
+                  [...pooledProviderIds].some((id) =>
+                    matchesOnboardingProvider(id, agent.id),
+                  )
+                    ? {
+                        ...agent,
+                        state: {
+                          status: "ready",
+                          detail: "Ready via Account Pooler",
+                        },
+                      }
+                    : agent,
+                )
+              : agents
+          }
+          choices={choices.filter((choice) => {
+            if (poolActive) return pooledProviderIds.has(choice.id);
+
+            return (
+              choice.id !== "acp" ||
+              choice.selected ||
+              choice.agents.some((agent) => agent.state.status !== "install")
+            );
+          })}
+          onToggleProvider={(id, enabled) => {
+            setSetupApplied(false);
+            onProviderSelectionChange(id, enabled);
+          }}
+          onSignIn={(providerId) => void startSignIn(providerId)}
+          onInstall={startInstall}
+          onViewInstallLog={viewInstallLog}
+          onCancelSignIn={() => endSignIn()}
+          onRecheck={() => {
+            void refetchStates();
+            void cliStatusQuery.refetch();
+            void detectionQuery.refetch();
+            void pluginListQuery.refetch();
+          }}
+        />
+        {choices.some((choice) =>
+          poolActive
+            ? !pooledProviderIds.has(choice.id)
+            : choice.id === "acp" &&
+              !choice.selected &&
+              !choice.agents.some((agent) => agent.state.status !== "install"),
+        ) ? (
+          <details className="rounded-xl border border-border-hairline bg-surface-recessed/40 px-3 py-2">
+            <summary className="cursor-pointer select-none text-xs font-medium text-muted-foreground hover:text-foreground">
+              More agents
+            </summary>
+            <div className="pt-2.5">
+              <AgentStep
+                machineName={hostName}
+                agents={agents}
+                choices={choices.filter((choice) =>
+                  poolActive
+                    ? !pooledProviderIds.has(choice.id)
+                    : choice.id === "acp",
+                )}
+                onToggleProvider={(id, enabled) => {
+                  setSetupApplied(false);
+                  onProviderSelectionChange(id, enabled);
+                }}
+                onSignIn={(providerId) => void startSignIn(providerId)}
+                onInstall={startInstall}
+                onViewInstallLog={viewInstallLog}
+                onCancelSignIn={() => endSignIn()}
+                onRecheck={() => {
+                  void refetchStates();
+                  void cliStatusQuery.refetch();
+                  void detectionQuery.refetch();
+                  void pluginListQuery.refetch();
+                }}
+              />
+            </div>
+          </details>
+        ) : null}
+      </div>
     </OnboardingLayout>
   );
 }
@@ -1045,21 +1180,12 @@ function ProjectsStepContainer({
   );
 }
 
-const gitRetentionSchema = z.object({
-  revision: z.number().int().nonnegative(),
-  defaults: z.object({ branches: z.boolean(), folders: z.boolean() }),
-});
-
 function PluginsStepContainer({
   chrome,
-  onDismissGitCleanup,
-  onDismissArchiveStorageCleanup,
   onBack,
   onContinue,
 }: {
   chrome: StepChrome;
-  onDismissGitCleanup: (() => void) | null;
-  onDismissArchiveStorageCleanup: (() => void) | null;
   onBack: () => void;
   onContinue: () => void;
 }) {
@@ -1073,122 +1199,6 @@ function PluginsStepContainer({
 
   const installed = listQuery.data?.plugins;
 
-  const [savingCleanup, setSavingCleanup] = useState(false);
-
-  const [savingArchiveStorageCleanup, setSavingArchiveStorageCleanup] =
-    useState(false);
-
-  const owner = useTeamMe().data;
-
-  const storagePluginReady =
-    owner?.role === "owner" &&
-    !targets.has(STORAGE_RETENTION_PLUGIN_ID) &&
-    installed?.some(
-      (plugin) => plugin.id === STORAGE_RETENTION_PLUGIN_ID && plugin.enabled,
-    ) === true;
-
-  const canOfferCleanup = onDismissGitCleanup !== null && storagePluginReady;
-
-  const canOfferArchiveStorageCleanup =
-    onDismissArchiveStorageCleanup !== null && storagePluginReady;
-
-  const cleanup = useQuery({
-    queryKey: ["onboarding", "git-retention", owner?.userId],
-    enabled: canOfferCleanup,
-    gcTime: 0,
-    retry: false,
-    queryFn: ({ signal }) =>
-      sdk.plugins.callRpc({
-        pluginId: STORAGE_RETENTION_PLUGIN_ID,
-        method: "getGitRetention",
-        input: null,
-        outputSchema: gitRetentionSchema,
-        signal,
-      }),
-  });
-
-  const enableCleanup = async () => {
-    if (
-      !canOfferCleanup ||
-      !cleanup.isSuccess ||
-      cleanup.isFetching ||
-      savingCleanup
-    )
-      return;
-    setSavingCleanup(true);
-
-    try {
-      const saved = await sdk.plugins.callRpc({
-        pluginId: STORAGE_RETENTION_PLUGIN_ID,
-        method: "setGitRetention",
-        input: {
-          revision: cleanup.data.revision,
-          change: { kind: "onboarding" },
-        },
-        outputSchema: gitRetentionSchema,
-      });
-
-      if (!saved.defaults.branches || !saved.defaults.folders)
-        throw new Error("Cleanup is not fully enabled.");
-      onDismissGitCleanup();
-      appToast.success("Automatic Git cleanup is on.");
-    } catch {
-      appToast.error(
-        "Couldn't confirm Git cleanup. Check Storage & retention.",
-      );
-      void cleanup.refetch();
-    } finally {
-      setSavingCleanup(false);
-    }
-  };
-
-  const archiveStorage = useQuery({
-    queryKey: ["onboarding", "archive-storage-retention", owner?.userId],
-    enabled: canOfferArchiveStorageCleanup,
-    gcTime: 0,
-    retry: false,
-    queryFn: ({ signal }) =>
-      sdk.plugins.callRpc({
-        pluginId: STORAGE_RETENTION_PLUGIN_ID,
-        method: "state",
-        input: null,
-        outputSchema: storageRetentionStateSchema,
-        signal,
-      }),
-  });
-
-  const enableArchiveStorageCleanup = async () => {
-    const archivePolicy = archiveStorage.data?.policy;
-
-    if (
-      !canOfferArchiveStorageCleanup ||
-      !archiveStorage.isSuccess ||
-      archiveStorage.isFetching ||
-      savingArchiveStorageCleanup ||
-      !archivePolicy
-    )
-      return;
-    setSavingArchiveStorageCleanup(true);
-
-    try {
-      const saved = await enableArchiveStorageCleanupPolicy(archivePolicy);
-
-      if (!saved.policy.deleteStorageOnArchive)
-        throw new Error("Archive storage cleanup is not enabled.");
-      onDismissArchiveStorageCleanup();
-      appToast.success(
-        "Archived thread storage will be cleaned up automatically.",
-      );
-    } catch {
-      appToast.error(
-        "Couldn't update archive storage cleanup. Check Storage & retention.",
-      );
-      void archiveStorage.refetch();
-    } finally {
-      setSavingArchiveStorageCleanup(false);
-    }
-  };
-
   const groups =
     installed === undefined ? null : onboardingPluginGroups(installed);
 
@@ -1199,6 +1209,12 @@ function PluginsStepContainer({
       await setPluginEnabled(pluginId, enabled);
       await refetchList();
     } catch (error) {
+      captureOnboardingError(error, {
+        step: "plugins",
+        action: "toggle_plugin",
+        provider: pluginId,
+        failureCode: "plugin_toggle_failed",
+      });
       appToast.error(
         error instanceof Error ? error.message : "Couldn't change that plugin.",
       );
@@ -1224,10 +1240,7 @@ function PluginsStepContainer({
             description: plugin.description,
             icon: plugin.icon,
             enabled: targets.get(plugin.id) ?? plugin.enabled,
-            pending:
-              targets.has(plugin.id) ||
-              (plugin.id === STORAGE_RETENTION_PLUGIN_ID &&
-                (savingCleanup || savingArchiveStorageCleanup)),
+            pending: targets.has(plugin.id),
           })),
         }));
 
@@ -1239,49 +1252,17 @@ function PluginsStepContainer({
     <OnboardingLayout
       {...chrome}
       step="plugins"
-      title="Recommended plugins are on"
-      description="Omnyo starts with these. Turn off anything you don't want."
+      title="Recommended plugins"
+      description="Turn off anything you don't want."
       footerNote={
         sections === null || rows.length === 0
           ? null
           : `${onCount} of ${rows.length} on`
       }
       primaryLabel={allOn ? "Continue with recommended" : "Continue"}
-      primaryBusy={savingCleanup || savingArchiveStorageCleanup}
       onPrimary={onContinue}
       onBack={onBack}
     >
-      {canOfferCleanup && cleanup.isError ? (
-        <GitCleanupOffer
-          state="unavailable"
-          onRetry={() => void cleanup.refetch()}
-        />
-      ) : canOfferCleanup &&
-        cleanup.isSuccess &&
-        !cleanup.isFetching &&
-        !cleanup.data.defaults.branches &&
-        !cleanup.data.defaults.folders ? (
-        <GitCleanupOffer
-          state={savingCleanup ? "saving" : "ready"}
-          onEnable={() => void enableCleanup()}
-          onDecline={onDismissGitCleanup}
-        />
-      ) : null}
-      {canOfferArchiveStorageCleanup && archiveStorage.isError ? (
-        <ArchiveStorageCleanupOffer
-          state="unavailable"
-          onRetry={() => void archiveStorage.refetch()}
-        />
-      ) : canOfferArchiveStorageCleanup &&
-        archiveStorage.isSuccess &&
-        !archiveStorage.isFetching &&
-        archiveStorage.data?.policy?.deleteStorageOnArchive === false ? (
-        <ArchiveStorageCleanupOffer
-          state={savingArchiveStorageCleanup ? "saving" : "ready"}
-          onEnable={() => void enableArchiveStorageCleanup()}
-          onDecline={onDismissArchiveStorageCleanup}
-        />
-      ) : null}
       <OnboardingPluginSections
         sections={sections}
         compact={chrome.compact}
@@ -1336,8 +1317,13 @@ function AutomationsStepContainer({
   onBack: () => void;
   onContinue: () => void;
 }) {
-  const navigationProjects = useSidebarNavigation().data?.projects;
+  const queryClient = useQueryClient();
+  const navigation = useSidebarNavigation();
+  const navigationProjects = navigation.data?.projects;
+  const hostsQuery = useHosts();
+  const quickCreate = useQuickCreateProjectController();
   const [chosenProjectId, setChosenProjectId] = useState<string | null>(null);
+  const [chosenModel, setChosenModel] = useState<string | null>(null);
 
   const [optimisticTargets, setOptimisticTargets] = useState<
     ReadonlyMap<OnboardingStarterId, boolean>
@@ -1345,28 +1331,50 @@ function AutomationsStepContainer({
 
   const [sentryOpen, setSentryOpen] = useState(false);
 
-  const projects = (hostId === null ? [] : (navigationProjects ?? [])).flatMap(
-    (project) => {
-      const source =
-        hostId === null
-          ? undefined
-          : findLocalPathProjectSourceForHost(project.sources, hostId);
-
-      return source === undefined
-        ? []
-        : [{ id: project.id, name: project.name, path: source.path }];
-    },
+  const connectedHostIds = new Set(
+    (hostsQuery.data ?? [])
+      .filter((host) => host.status === "connected")
+      .map((host) => host.id),
   );
+
+  const projects = (navigationProjects ?? []).flatMap((project) => {
+    const preferred =
+      hostId === null
+        ? undefined
+        : findLocalPathProjectSourceForHost(project.sources, hostId);
+
+    const anyConnected =
+      preferred ??
+      project.sources.find(
+        (source) =>
+          source.type === "local_path" && connectedHostIds.has(source.hostId),
+      );
+
+    if (anyConnected === undefined || anyConnected.type !== "local_path") {
+      return [];
+    }
+
+    return [
+      {
+        id: project.id,
+        name: project.name,
+        path: anyConnected.path,
+        hostId: anyConnected.hostId,
+      },
+    ];
+  });
 
   const project =
     projects.find((entry) => entry.id === chosenProjectId) ??
     projects[0] ??
     null;
 
+  const effectiveHostId = project?.hostId ?? hostId;
+
   const statesQuery = useSystemProviderStates({
-    enabled: hostId !== null,
+    enabled: effectiveHostId !== null,
     poll: false,
-    ...(hostId === null ? {} : { hostId }),
+    ...(effectiveHostId === null ? {} : { hostId: effectiveHostId }),
   });
 
   const readyAgent =
@@ -1374,25 +1382,42 @@ function AutomationsStepContainer({
     null;
 
   const modelsQuery = useSystemExecutionOptions({
-    enabled: hostId !== null && readyAgent !== null,
-    ...(hostId === null ? {} : { hostId }),
+    enabled: effectiveHostId !== null && readyAgent !== null,
+    ...(effectiveHostId === null ? {} : { hostId: effectiveHostId }),
     ...(readyAgent === null ? {} : { providerId: readyAgent.providerId }),
   });
 
+  const modelOptions = (modelsQuery.data?.models ?? []).map((entry) => ({
+    id: entry.model,
+    label: entry.displayName || entry.model,
+  }));
+
   const defaultModel =
-    modelsQuery.data?.models.find((model) => model.isDefault)?.model ?? null;
+    chosenModel ??
+    modelsQuery.data?.models.find((model) => model.isDefault)?.model ??
+    modelsQuery.data?.models[0]?.model ??
+    null;
 
   const sentryQuery = useQuery({
-    queryKey: ["onboarding", "sentry-sdk", hostId, project?.path ?? null],
-    enabled: sentryEnabled && hostId !== null && project !== null,
+    queryKey: [
+      "onboarding",
+      "sentry-sdk",
+      effectiveHostId,
+      project?.path ?? null,
+    ],
+    enabled: sentryEnabled && effectiveHostId !== null && project !== null,
     staleTime: Infinity,
     queryFn: async ({ signal }) => {
-      if (hostId === null || project === null) return false;
+      if (effectiveHostId === null || project === null) return false;
 
       const manifests = await Promise.all(
         SENTRY_MANIFEST_FILES.map((file) =>
           sdk.files
-            .read({ hostId, path: `${project.path}/${file}`, signal })
+            .read({
+              hostId: effectiveHostId,
+              path: `${project.path}/${file}`,
+              signal,
+            })
             .then(
               (result) => ({ file, content: decodeFileContent(result) }),
               () => null,
@@ -1416,7 +1441,7 @@ function AutomationsStepContainer({
     try {
       if (enabled && existing === undefined) {
         if (
-          hostId === null ||
+          effectiveHostId === null ||
           project === null ||
           readyAgent === null ||
           defaultModel === null
@@ -1429,7 +1454,7 @@ function AutomationsStepContainer({
           input: starterAutomationInput({
             starter,
             projectId: project.id,
-            hostId,
+            hostId: effectiveHostId,
             providerId: readyAgent.providerId,
             model: defaultModel,
             timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
@@ -1455,7 +1480,17 @@ function AutomationsStepContainer({
           return next;
         });
       }
+
+      void queryClient.invalidateQueries({
+        queryKey: ["plugins", AUTOMATIONS_PLUGIN_ID],
+      });
     } catch (error) {
+      captureOnboardingError(error, {
+        step: "automations",
+        action: "toggle_starter",
+        provider: id,
+        failureCode: "automation_toggle_failed",
+      });
       appToast.error(
         error instanceof Error
           ? error.message
@@ -1490,6 +1525,8 @@ function AutomationsStepContainer({
       title="Put Omnyo to work"
       description="Each one runs on a schedule and uses your agent when it does."
       footerNote={scheduledCount === 0 ? null : `${scheduledCount} scheduled`}
+      actionComplete={scheduledCount > 0}
+      actionCompleteLabel={`${scheduledCount} scheduled`}
       primaryLabel="Continue"
       onPrimary={onContinue}
       onBack={onBack}
@@ -1498,6 +1535,11 @@ function AutomationsStepContainer({
         projects={projects}
         projectId={project?.id ?? null}
         agentName={agentName}
+        modelOptions={modelOptions}
+        selectedModel={defaultModel}
+        onSelectModel={setChosenModel}
+        onAddProjectFolder={quickCreate.openCreateDialog}
+        addingProject={quickCreate.isCreating}
         starters={ONBOARDING_STARTERS.map((starter) => ({
           id: starter.id,
           name: starter.name,
@@ -1527,6 +1569,16 @@ function AutomationsStepContainer({
         onToggleSentrySetup={() => setSentryOpen((open) => !open)}
         onToggleContentFeed={onContentFeedQueuedChange}
       />
+      <ProjectPathDialog
+        target={quickCreate.projectPathDialog.target}
+        pending={quickCreate.isCreating}
+        platform={quickCreate.platform}
+        hostId={quickCreate.hostId}
+        hostName={quickCreate.hostName}
+        hosts={quickCreate.hosts}
+        onOpenChange={quickCreate.projectPathDialog.onOpenChange}
+        onSubmit={quickCreate.submitProjectPath}
+      />
     </OnboardingLayout>
   );
 }
@@ -1535,16 +1587,23 @@ function ChatsStepContainer({
   chrome,
   onBack,
   onContinue,
-  onLeave,
   onSkip,
 }: {
   chrome: StepChrome;
   onBack: () => void;
   onContinue: () => void;
-  onLeave: () => void;
   onSkip: () => void;
 }) {
-  useLeaveOnNavigation(onLeave);
+  const [imported, setImported] = useState(false);
+
+  useEffect(() => {
+    const onImported = () => setImported(true);
+    window.addEventListener("omnyo:onboarding-chats-imported", onImported);
+
+    return () => {
+      window.removeEventListener("omnyo:onboarding-chats-imported", onImported);
+    };
+  }, []);
 
   return (
     <OnboardingLayout
@@ -1552,14 +1611,17 @@ function ChatsStepContainer({
       step="chats"
       title="Pick up where you left off"
       description="Bring your recent Codex and Claude Code chats into Omnyo."
-      primaryLabel="Continue"
-      primaryVariant="outline"
-      secondaryLabel="Skip"
-      onPrimary={onContinue}
-      onSecondary={onSkip}
+      actionComplete={imported}
+      actionCompleteLabel="Chats imported"
+      primaryLabel={imported ? "Continue" : "Skip"}
+      primaryVariant={imported ? "default" : "outline"}
+      onPrimary={imported ? onContinue : onSkip}
       onBack={onBack}
     >
-      <PluginSettingsSections pluginId={CHAT_IMPORTER_PLUGIN_ID} embedded />
+      <PluginOnboardingSettingsSections
+        pluginId={CHAT_IMPORTER_PLUGIN_ID}
+        sectionId="onboarding-import"
+      />
     </OnboardingLayout>
   );
 }
@@ -1569,19 +1631,16 @@ function DevicesStepContainer({
   hostId,
   onBack,
   onContinue,
-  onLeave,
 }: {
   chrome: StepChrome;
   hostId: string | null;
   onBack: () => void;
   onContinue: () => void;
-  onLeave: () => void;
 }) {
   const configQuery = useSystemConfig();
   const hostsQuery = useHosts();
   const [connectSetupOpen, setConnectSetupOpen] = useState(false);
   const [addMachineOpen, setAddMachineOpen] = useState(false);
-  useLeaveOnNavigation(onLeave);
 
   const otherMachineCount = (hostsQuery.data ?? []).filter(
     (host) => host.id !== hostId,
@@ -1621,9 +1680,7 @@ export function TeamChatStepContainer({
   onSlackImportQueuedChange,
   onBack,
   onContinue,
-  onFinish,
   onSkip,
-  onLeave,
 }: {
   chrome: StepChrome;
   slackImportQueued: boolean;
@@ -1631,9 +1688,7 @@ export function TeamChatStepContainer({
   onSlackImportQueuedChange: (queued: boolean) => void;
   onBack: () => void;
   onContinue: () => void;
-  onFinish: (options?: { openSlackImport?: boolean }) => void;
   onSkip: () => void;
-  onLeave: () => void;
 }) {
   const configQuery = useSystemConfig();
   const pluginsQuery = usePluginList({ enabled: true });
@@ -1650,7 +1705,16 @@ export function TeamChatStepContainer({
   const [inviteUrl, setInviteUrl] = useState<string | null>(null);
   const [teamBusy, setTeamBusy] = useState(false);
   const [teamError, setTeamError] = useState<string | null>(null);
-  useLeaveOnNavigation(onLeave);
+  const [slackDialogOpen, setSlackDialogOpen] = useState(false);
+
+  useEffect(() => {
+    const onImported = () => onSlackImportQueuedChange(true);
+    window.addEventListener("omnyo:onboarding-slack-imported", onImported);
+
+    return () => {
+      window.removeEventListener("omnyo:onboarding-slack-imported", onImported);
+    };
+  }, [onSlackImportQueuedChange]);
 
   const teamChatPlugin = (pluginsQuery.data?.plugins ?? []).find(
     (plugin) => plugin.id === TEAM_CHAT_PLUGIN_ID,
@@ -1718,35 +1782,19 @@ export function TeamChatStepContainer({
     }
   };
 
-  const handleToggleSlackImport = async (queued: boolean) => {
-    setTeamError(null);
-    onSlackImportQueuedChange(queued);
-
-    if (!queued || teamChatEnabled) return;
-
-    setTeamBusy(true);
-
-    try {
-      await ensureTeamChatEnabled();
-    } catch (error) {
-      onSlackImportQueuedChange(false);
-      setTeamError(
-        error instanceof Error ? error.message : "Couldn't enable Team Chat.",
-      );
-    } finally {
-      setTeamBusy(false);
-    }
-  };
-
   const handleOpenSlackImportNow = async () => {
     setTeamBusy(true);
     setTeamError(null);
 
     try {
       await ensureTeamChatEnabled();
-      onSlackImportQueuedChange(true);
-      onFinish({ openSlackImport: true });
+      setSlackDialogOpen(true);
     } catch (error) {
+      captureOnboardingError(error, {
+        step: "team-chat",
+        action: "open_slack_importer",
+        failureCode: "slack_open_failed",
+      });
       setTeamError(
         error instanceof Error
           ? error.message
@@ -1780,12 +1828,19 @@ export function TeamChatStepContainer({
       {...chrome}
       step="team-chat"
       title="Set up Team Chat"
-      description="Optional. Enable Team Chat to invite teammates over GitHub or import from Slack, or skip to keep Omnyo solo."
-      primaryLabel="Continue"
+      description="Optional. Invite teammates over GitHub or import from Slack."
+      actionComplete={slackImportQueued}
+      actionCompleteLabel="Slack imported"
+      primaryLabel={
+        slackImportQueued || inviteUrl !== null ? "Continue" : "Skip"
+      }
+      primaryVariant={
+        slackImportQueued || inviteUrl !== null ? "default" : "outline"
+      }
       primaryBusy={teamBusy}
-      secondaryLabel="Skip"
-      onPrimary={handleContinue}
-      onSecondary={handleSkip}
+      onPrimary={
+        slackImportQueued || inviteUrl !== null ? handleContinue : handleSkip
+      }
       onBack={onBack}
     >
       <TeamChatStep
@@ -1808,13 +1863,19 @@ export function TeamChatStepContainer({
           void handleEnableTeamChatAndInvite();
         }}
         onCopyInviteUrl={(url) => void copyToClipboardWithToast(url)}
-        onToggleSlackImport={(queued) => {
-          void handleToggleSlackImport(queued);
-        }}
         onOpenSlackImportNow={() => {
           void handleOpenSlackImportNow();
         }}
       />
+      <OnboardingSlackImportDialog
+        open={slackDialogOpen}
+        onOpenChange={setSlackDialogOpen}
+      >
+        <PluginOnboardingSettingsSections
+          pluginId={TEAM_CHAT_PLUGIN_ID}
+          sectionId="slack-import-embedded"
+        />
+      </OnboardingSlackImportDialog>
     </OnboardingLayout>
   );
 }
@@ -1822,47 +1883,83 @@ export function TeamChatStepContainer({
 function AnalyticsStepContainer({
   chrome,
   onOptInFlush,
+  onDeclineDiscard,
   onBack,
   onFinish,
 }: {
   chrome: StepChrome;
   onOptInFlush: () => void;
+  onDeclineDiscard: () => void;
   onBack: () => void;
-  onFinish: () => void;
+  onFinish: (outcome: "completed" | "skipped") => void;
 }) {
   const usage = useUsagePrivacy();
   const [pending, setPending] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
 
   const reason = usage.data?.product.reason;
   const buildDisabled = reason === "disabled" || reason === "not-configured";
 
   const handleOptIn = async () => {
+    setSaveError(null);
+
     if (!buildDisabled) {
       setPending(true);
 
       try {
         await usage.choose("product", true, "onboarding");
         onOptInFlush();
+      } catch (error) {
+        const message =
+          error instanceof Error
+            ? error.message
+            : "Could not save analytics preference.";
+
+        setSaveError(message);
+        captureOnboardingError(error, {
+          step: "analytics",
+          action: "opt_in",
+          failureCode: "consent_save_failed",
+        });
+
+        return;
       } finally {
         setPending(false);
       }
     }
 
-    onFinish();
+    onFinish("completed");
   };
 
   const handleDecline = async () => {
+    setSaveError(null);
+
     if (!buildDisabled && usage.data?.product.effective === true) {
       setPending(true);
 
       try {
         await usage.choose("product", false, "onboarding");
+      } catch (error) {
+        const message =
+          error instanceof Error
+            ? error.message
+            : "Could not save analytics preference.";
+
+        setSaveError(message);
+        captureOnboardingError(error, {
+          step: "analytics",
+          action: "decline",
+          failureCode: "consent_save_failed",
+        });
+
+        return;
       } finally {
         setPending(false);
       }
     }
 
-    onFinish();
+    onDeclineDiscard();
+    onFinish("skipped");
   };
 
   return (
@@ -1870,8 +1967,9 @@ function AnalyticsStepContainer({
       {...chrome}
       step="analytics"
       title="Help improve Omnyo"
-      description="Optional. Share usage data so we can make Omnyo better."
-      primaryLabel="Help us Improve"
+      description="Optional. Share anonymous usage data so we can make Omnyo better."
+      primaryLabel="Share & finish"
+      primaryVariant="outline"
       secondaryLabel="Not now"
       primaryBusy={pending}
       primaryDisabled={pending}
@@ -1883,7 +1981,10 @@ function AnalyticsStepContainer({
       }}
       onBack={onBack}
     >
-      <AnalyticsStep buildDisabled={buildDisabled} error={usage.error} />
+      <AnalyticsStep
+        buildDisabled={buildDisabled}
+        error={saveError ?? usage.error}
+      />
     </OnboardingLayout>
   );
 }
@@ -1915,7 +2016,28 @@ export function OnboardingFlow({
   entry: OnboardingEntry;
   onClose: () => void;
 }) {
-  const [step, setStep] = useState(initialStep);
+  const [step, setStep] = useState<OnboardingStepId>(initialStep);
+  const [mode, setMode] = useState<OnboardingMode>("standalone");
+  const [interfaceDetail, setInterfaceDetail] = useAtom(interfaceDetailAtom);
+
+  const [completedSteps, setCompletedSteps] = useState<
+    ReadonlySet<OnboardingStepId>
+  >(
+    () =>
+      new Set(
+        (readLocalOnboardingProgress()?.completedSteps ??
+          []) as OnboardingStepId[],
+      ),
+  );
+
+  const [startedAt] = useState(
+    () => readLocalOnboardingProgress()?.startedAt ?? new Date().toISOString(),
+  );
+
+  const [signedInToAccount, setSignedInToAccount] = useState(false);
+  const [accountAlreadyConnected, setAccountAlreadyConnected] = useState(false);
+  const [storageConfigured, setStorageConfigured] = useState(false);
+  const [skillLabels, setSkillLabels] = useState<readonly string[]>([]);
 
   const [providerSelection, setProviderSelection] = useState<
     Partial<Record<OnboardingProviderId, boolean>>
@@ -1940,20 +2062,66 @@ export function OnboardingFlow({
   );
 
   const [contentFeedQueued, setContentFeedQueued] = useState(false);
-  const [gitCleanupDismissed, setGitCleanupDismissed] = useState(false);
-
-  const [archiveStorageCleanupDismissed, setArchiveStorageCleanupDismissed] =
-    useState(false);
-
   const [slackImportQueued, setSlackImportQueued] = useState(false);
   const teamChatProvisionallyEnabledRef = useRef(false);
   const setPluginEnabled = useSetPluginEnabled();
+  const updateSettings = useUpdateGeneralSettings();
+  const configQuery = useSystemConfig();
   const navigate = useNavigate();
+
+  useEffect(() => {
+    const getServerMode = window.omnyoDesktop?.onboardingAccount?.getServerMode;
+
+    if (!getServerMode) return;
+    let active = true;
+    void getServerMode()
+      .then((serverMode) => {
+        if (!active) return;
+
+        if (serverMode.kind === "connect") {
+          setAccountAlreadyConnected(true);
+        }
+      })
+      .catch(() => undefined);
+
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const showStep = (next: OnboardingStepId) => {
     setPreviousStep(step);
     setStep(next);
   };
+
+  useEffect(() => {
+    if (entry !== "first_run") return;
+
+    const progress = {
+      step,
+      completedSteps: [...completedSteps],
+      startedAt,
+    };
+
+    writeLocalOnboardingProgress(progress);
+
+    const settings = configQuery.data?.generalSettings;
+
+    if (settings === undefined || settings.onboardingCompletedAt !== null) {
+      return;
+    }
+
+    const timer = setTimeout(() => {
+      updateSettings.mutate({
+        ...settings,
+        onboardingProgress: progress,
+      });
+    }, 250);
+
+    return () => clearTimeout(timer);
+
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [completedSteps, entry, startedAt, step]);
 
   const navigationProjects = useSidebarNavigation().data?.projects;
 
@@ -1985,43 +2153,21 @@ export function OnboardingFlow({
     ...(hostId === null ? {} : { hostId }),
   });
 
-  const sessionFunnelRef = useRef<{
-    started?: RecordTelemetryEventRequest;
-    agentState?: RecordTelemetryEventRequest;
-    events: RecordTelemetryEventRequest[];
-  }>({ events: [] });
+  const sessionFunnelRef = useRef(createOnboardingTelemetryBuffer());
 
   const emitOnboardingEvent = useCallback(
     (event: RecordTelemetryEventRequest) => {
-      if (!readClientUsageConsent().active) {
-        if (event.name === "onboarding_started") {
-          sessionFunnelRef.current.started = event;
-        } else if (event.name === "onboarding_agent_state") {
-          sessionFunnelRef.current.agentState = event;
-        } else {
-          sessionFunnelRef.current.events.push(event);
-        }
-      }
-
-      recordTelemetryEvent(event);
+      emitBufferedOnboardingEvent(sessionFunnelRef.current, event);
     },
     [],
   );
 
   const flushOnboardingHistory = useCallback(() => {
-    if (!readClientUsageConsent().active) return;
+    flushOnboardingTelemetryBuffer(sessionFunnelRef.current);
+  }, []);
 
-    const funnel = sessionFunnelRef.current;
-
-    if (funnel.started) recordTelemetryEvent(funnel.started);
-
-    if (funnel.agentState) recordTelemetryEvent(funnel.agentState);
-
-    for (const event of funnel.events) {
-      recordTelemetryEvent(event);
-    }
-
-    sessionFunnelRef.current = { events: [] };
+  const discardOnboardingHistory = useCallback(() => {
+    discardOnboardingTelemetryBuffer(sessionFunnelRef.current);
   }, []);
 
   const agentStates = agentStatesQuery.data?.providers;
@@ -2081,10 +2227,7 @@ export function OnboardingFlow({
   }, [emitOnboardingEvent, entry, step]);
   const finishedRef = useRef(false);
 
-  const close = (
-    outcome: "completed" | "skipped",
-    options?: { openSlackImport?: boolean },
-  ) => {
+  const close = (outcome: "completed" | "skipped") => {
     if (finishedRef.current) return;
     finishedRef.current = true;
 
@@ -2108,24 +2251,12 @@ export function OnboardingFlow({
       });
     }
 
-    recordTelemetryEvent({
+    emitOnboardingEvent({
       name: "onboarding_finished",
       properties: { outcome, entry, last_step: step },
     });
 
-    if (
-      outcome === "completed" &&
-      (options?.openSlackImport === true ||
-        (slackImportQueued && pluginEnabled(TEAM_CHAT_PLUGIN_ID)))
-    ) {
-      void navigate(
-        getPluginPanelRoutePath({
-          pluginId: TEAM_CHAT_PLUGIN_ID,
-          path: TEAM_CHAT_PANEL_PATH,
-          subPath: "import",
-        }),
-      );
-    } else if (contentFeedQueued) {
+    if (outcome === "completed" && contentFeedQueued) {
       void navigate(
         getPluginPanelRoutePath({
           pluginId: AUTOMATIONS_PLUGIN_ID,
@@ -2141,7 +2272,6 @@ export function OnboardingFlow({
   const compact = useMediaQuery("(max-width: 640px)");
   const showStage = useMediaQuery("(min-width: 1100px)");
   const [desktopInfo] = useState(getOmnyoDesktopInfo);
-  const { localHostId } = useHostDaemon();
   const [browserLogins] = useState(() => browserLoginApi(desktopInfo));
   const windowState = { isFullScreen: useDesktopIsFullScreen() };
 
@@ -2164,8 +2294,14 @@ export function OnboardingFlow({
       ? !pluginListQuery.isError
       : pluginList.some((plugin) => plugin.id === TEAM_CHAT_PLUGIN_ID);
 
+  const fdaGranted =
+    macosPermissionsQuery.data?.fullDiskAccess.status === "granted";
+
   const steps = onboardingSteps({
-    macosSpotlight: desktopInfo?.platform === "macos",
+    mode,
+    accountAlreadyConnected,
+    fullDiskAccessGranted: fdaGranted,
+    browserAlreadyConnected: browserConnected,
     macosPermissions:
       desktopInfo?.platform === "macos" ||
       macosPermissionsQuery.data?.platform === "darwin",
@@ -2173,10 +2309,13 @@ export function OnboardingFlow({
     chatImporterEnabled,
     automationsEnabled: pluginEnabled(AUTOMATIONS_PLUGIN_ID),
     teamChatAvailable,
+    signedInToAccount,
+    slackImported: slackImportQueued && step !== "team-chat",
   });
 
   const chrome: StepChrome = {
     compact,
+    entry,
     reserveMacosTrafficLights: shouldReserveMacosTrafficLights({
       desktopInfo,
       windowState,
@@ -2187,6 +2326,32 @@ export function OnboardingFlow({
     onSkipAll: () => close("skipped"),
   };
 
+  const autoSkippedRef = useRef(new Set<OnboardingStepId>());
+  useEffect(() => {
+    if (
+      steps.length === 0 ||
+      steps.some((candidate) => candidate.id === step)
+    ) {
+      return;
+    }
+
+    if (!autoSkippedRef.current.has(step)) {
+      autoSkippedRef.current.add(step);
+      emitOnboardingEvent({
+        name: "onboarding_step_auto_skipped",
+        properties: { step, entry },
+      });
+    }
+
+    const fallback =
+      adjacentOnboardingStep({ steps, step, direction: 1 }) ?? steps[0]?.id;
+
+    if (fallback !== undefined && fallback !== step) {
+      showStep(fallback);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [entry, step, steps]);
+
   const goTo = (direction: 1 | -1) => () => {
     const next = adjacentOnboardingStep({ steps, step, direction });
 
@@ -2194,6 +2359,10 @@ export function OnboardingFlow({
   };
 
   const advance = (outcome: "completed" | "skipped") => () => {
+    if (outcome === "completed") {
+      setCompletedSteps((current) => new Set(current).add(step));
+    }
+
     emitOnboardingEvent({
       name:
         outcome === "completed"
@@ -2206,6 +2375,55 @@ export function OnboardingFlow({
 
   const stepContent = () => {
     switch (step) {
+      case "account":
+        return (
+          <AccountStep
+            chrome={chrome}
+            onSignedInStandalone={() => {
+              setSignedInToAccount(true);
+              advance("completed")();
+            }}
+            onLinkedRemote={(nextMode) => {
+              setSignedInToAccount(true);
+              setAccountAlreadyConnected(true);
+              setMode(nextMode);
+              setCompletedSteps((current) => new Set(current).add("account"));
+
+              const nextSteps = onboardingSteps({
+                mode: nextMode,
+                accountAlreadyConnected: true,
+                fullDiskAccessGranted: fdaGranted,
+                browserAlreadyConnected: browserConnected,
+                macosPermissions:
+                  desktopInfo?.platform === "macos" ||
+                  macosPermissionsQuery.data?.platform === "darwin",
+                browserLogins: browserLogins !== null,
+                chatImporterEnabled,
+                automationsEnabled: pluginEnabled(AUTOMATIONS_PLUGIN_ID),
+                teamChatAvailable,
+                signedInToAccount: true,
+                slackImported: slackImportQueued,
+              });
+
+              const target = nextSteps[0]?.id ?? "interface";
+              showStep(target);
+            }}
+            onContinueStandalone={advance(
+              signedInToAccount ? "completed" : "skipped",
+            )}
+            onActionTelemetry={(action, outcome, failureCode) => {
+              emitOnboardingEvent({
+                name: "onboarding_action",
+                properties: {
+                  step: "account",
+                  action,
+                  outcome,
+                  ...(failureCode ? { failure_code: failureCode } : {}),
+                },
+              });
+            }}
+          />
+        );
       case "agent":
         return (
           <AgentStepContainer
@@ -2217,7 +2435,20 @@ export function OnboardingFlow({
             onProviderSelectionChange={(id, enabled) =>
               setProviderSelection((current) => ({ ...current, [id]: enabled }))
             }
+            onEmitEvent={emitOnboardingEvent}
             onContinue={(ready) => advance(ready ? "completed" : "skipped")()}
+          />
+        );
+      case "interface":
+        return (
+          <InterfaceStep
+            chrome={chrome}
+            value={interfaceDetail}
+            onChange={(next) => {
+              setInterfaceDetail(next);
+            }}
+            onBack={goTo(-1)}
+            onContinue={advance("completed")}
           />
         );
       case "permissions":
@@ -2228,17 +2459,6 @@ export function OnboardingFlow({
             permissions={macosPermissionsQuery.data ?? null}
             checking={macosPermissionsQuery.isFetching}
             onRecheck={handleRecheckMacosPermissions}
-            onBack={goTo(-1)}
-            onContinue={advance("completed")}
-            onSkip={advance("skipped")}
-          />
-        );
-      case "spotlight":
-        return (
-          <OnboardingSpotlightStep
-            key={localHostId}
-            chrome={chrome}
-            hostId={localHostId}
             onBack={goTo(-1)}
             onContinue={advance("completed")}
             onSkip={advance("skipped")}
@@ -2262,7 +2482,6 @@ export function OnboardingFlow({
             chrome={chrome}
             onBack={goTo(-1)}
             onContinue={advance("completed")}
-            onLeave={() => close("completed")}
             onSkip={advance("skipped")}
           />
         );
@@ -2282,18 +2501,30 @@ export function OnboardingFlow({
             onConnectedChange={setBrowserConnected}
           />
         );
+      case "storage":
+        return (
+          <StorageStep
+            chrome={chrome}
+            storagePluginEnabled={pluginEnabled(STORAGE_RETENTION_PLUGIN_ID)}
+            isMacos={desktopInfo?.platform === "macos"}
+            onOpenSpotlight={
+              desktopInfo?.platform === "macos" &&
+              window.omnyoDesktop?.browser?.openMacosSpotlightSettings
+                ? () =>
+                    window.omnyoDesktop?.browser?.openMacosSpotlightSettings?.()
+                : undefined
+            }
+            onBack={goTo(-1)}
+            onContinue={() => {
+              setStorageConfigured(true);
+              advance("completed")();
+            }}
+          />
+        );
       case "plugins":
         return (
           <PluginsStepContainer
             chrome={chrome}
-            onDismissGitCleanup={
-              gitCleanupDismissed ? null : () => setGitCleanupDismissed(true)
-            }
-            onDismissArchiveStorageCleanup={
-              archiveStorageCleanupDismissed
-                ? null
-                : () => setArchiveStorageCleanupDismissed(true)
-            }
             onBack={goTo(-1)}
             onContinue={advance("completed")}
           />
@@ -2304,7 +2535,11 @@ export function OnboardingFlow({
             chrome={chrome}
             hostId={primaryHost?.status === "connected" ? hostId : null}
             onBack={goTo(-1)}
-            onContinue={advance("completed")}
+            onContinue={() => {
+              setSkillLabels(["Poteto Mode", "RTK"]);
+              advance("completed")();
+            }}
+            onSkip={advance("skipped")}
           />
         );
       case "automations":
@@ -2332,7 +2567,6 @@ export function OnboardingFlow({
             hostId={hostId}
             onBack={goTo(-1)}
             onContinue={advance("completed")}
-            onLeave={() => close("skipped")}
           />
         );
       case "team-chat":
@@ -2344,9 +2578,7 @@ export function OnboardingFlow({
             onSlackImportQueuedChange={setSlackImportQueued}
             onBack={goTo(-1)}
             onContinue={advance("completed")}
-            onFinish={(options) => close("completed", options)}
             onSkip={advance("skipped")}
-            onLeave={() => close("skipped")}
           />
         );
       case "analytics":
@@ -2354,8 +2586,9 @@ export function OnboardingFlow({
           <AnalyticsStepContainer
             chrome={chrome}
             onOptInFlush={flushOnboardingHistory}
+            onDeclineDiscard={discardOnboardingHistory}
             onBack={goTo(-1)}
-            onFinish={() => close("completed")}
+            onFinish={(outcome) => close(outcome)}
           />
         );
     }
@@ -2369,6 +2602,12 @@ export function OnboardingFlow({
           <OnboardingStageContainer
             className="w-[46%] shrink-0"
             step={step}
+            completedSteps={completedSteps}
+            interfaceDetail={interfaceDetail}
+            fullDiskAccessGranted={fdaGranted}
+            storageConfigured={storageConfigured}
+            skillLabels={skillLabels}
+            teamChatReady={slackImportQueued}
             hostId={hostId}
             hostName={primaryHost?.name ?? null}
             projectDraft={projectDraft}

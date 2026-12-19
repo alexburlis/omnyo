@@ -190,6 +190,7 @@ import type {
   OmnyoDesktopMenuState,
   OmnyoDesktopVersionSummary,
 } from "./menu.js";
+import type { OmnyoDesktopOnboardingAccountApi } from "./onboarding-account.js";
 
 export interface OmnyoDesktopApi extends OmnyoDesktopInfo {
   showContextMenu?(
@@ -267,4 +268,5 @@ export interface OmnyoDesktopApi extends OmnyoDesktopInfo {
     files: readonly File[],
   ): Promise<readonly OmnyoDesktopNativeFileClassification[]>;
   getLocalDaemonStatus?(port: number): Promise<StatusResponse | null>;
+  onboardingAccount?: OmnyoDesktopOnboardingAccountApi;
 }

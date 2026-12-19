@@ -12,6 +12,7 @@ export {
 export { ConnectListError } from "./errors.js";
 
 export {
+  accountServersResponseSchema,
   fetchAccountServerHandles,
   listAccountServers,
   type AccountServerWithUrl,

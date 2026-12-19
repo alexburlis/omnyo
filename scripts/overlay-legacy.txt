@@ -33,7 +33,6 @@ apps/app/src/components/machines/ServerMoveOverlayView.tsx#ServerMoveOverlayView
 apps/app/src/components/new-chat-launcher/NewChatLauncherOverlay.tsx#NewChatLauncherOverlay DialogContent
 apps/app/src/components/notifications/NotificationCenter.tsx#HeaderAction TooltipContent
 apps/app/src/components/notifications/NotificationCenter.tsx#NotificationRow ContextMenuContent
-apps/app/src/components/onboarding/OnboardingViews.tsx#AutomationsStep DropdownMenuContent
 apps/app/src/components/onboarding/OnboardingViews.tsx#BrowserStep DropdownMenuContent
 apps/app/src/components/pickers/BranchPicker.tsx#BranchPicker PopoverContent
 apps/app/src/components/pickers/EnvironmentPicker.tsx#EnvironmentPickerUI PopoverContent

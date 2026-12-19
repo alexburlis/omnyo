@@ -26,6 +26,12 @@ export interface OnboardingProjectDraft {
 
 export function OnboardingStageContainer({
   step,
+  completedSteps,
+  interfaceDetail,
+  fullDiskAccessGranted,
+  storageConfigured,
+  skillLabels,
+  teamChatReady,
   hostId,
   hostName,
   projectDraft,
@@ -34,6 +40,12 @@ export function OnboardingStageContainer({
   className,
 }: {
   step: OnboardingStepId;
+  completedSteps?: ReadonlySet<OnboardingStepId>;
+  interfaceDetail?: "minimalist" | "detailed";
+  fullDiskAccessGranted?: boolean;
+  storageConfigured?: boolean;
+  skillLabels?: readonly string[];
+  teamChatReady?: boolean;
   hostId: string | null;
   hostName: string | null;
   projectDraft: readonly OnboardingProjectDraft[];
@@ -101,6 +113,12 @@ export function OnboardingStageContainer({
   return (
     <OnboardingStage
       step={step}
+      completedSteps={completedSteps}
+      interfaceDetail={interfaceDetail}
+      fullDiskAccessGranted={fullDiskAccessGranted}
+      storageConfigured={storageConfigured}
+      skillLabels={skillLabels}
+      teamChatReady={teamChatReady}
       machineName={hostName}
       agents={agents}
       projects={projects}

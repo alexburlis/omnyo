@@ -17,6 +17,10 @@ import { ProjectActionsBarView } from "../../../standalone-plugins/project-actio
 import "../../../standalone-plugins/project-actions/app.css";
 import { OptionPicker } from "../src/components/pickers/OptionPicker";
 import {
+  AutomationsStep,
+  OnboardingSlackImportDialog,
+} from "../src/components/onboarding/OnboardingViews";
+import {
   assertReachable,
   escapeAndRestore,
   nextFrame,
@@ -448,4 +452,102 @@ export async function Canvas() {
   assertReachable(opener);
 
   return [parent, { ...samples[0], medianMs: times[10], p95Ms: times[19] }];
+}
+
+export function OnboardingAutomationsProject() {
+  return (
+    <div
+      style={{
+        position: "fixed",
+        left: 28,
+        top: 10,
+        width: 320,
+        height: 120,
+        overflow: "clip",
+        transform: "translateZ(0)",
+      }}
+    >
+      <AutomationsStep
+        projects={[
+          { id: "proj_1", name: "omnyo" },
+          { id: "proj_2", name: "mailwerk" },
+        ]}
+        projectId="proj_1"
+        agentName="Claude Code"
+        starters={[]}
+        sentry={{ status: "hidden" }}
+        contentFeedQueued={false}
+        onSelectProject={() => {}}
+        onToggleStarter={() => {}}
+        onToggleSentrySetup={() => {}}
+        onToggleContentFeed={() => {}}
+      />
+    </div>
+  );
+}
+
+export function OnboardingAutomationsModel() {
+  return (
+    <div
+      style={{
+        position: "fixed",
+        left: 16,
+        right: 16,
+        top: 10,
+        bottom: 10,
+        overflow: "clip",
+        transform: "translateZ(0)",
+      }}
+    >
+      <AutomationsStep
+        projects={[{ id: "proj_1", name: "omnyo" }]}
+        projectId="proj_1"
+        agentName="Claude Code"
+        modelOptions={[
+          { id: "claude-sonnet-4-6", label: "Claude Sonnet 4.6" },
+          { id: "claude-opus-4-6", label: "Claude Opus 4.6" },
+        ]}
+        selectedModel="claude-sonnet-4-6"
+        onSelectModel={() => {}}
+        starters={[]}
+        sentry={{ status: "hidden" }}
+        contentFeedQueued={false}
+        onSelectProject={() => {}}
+        onToggleStarter={() => {}}
+        onToggleSentrySetup={() => {}}
+        onToggleContentFeed={() => {}}
+      />
+    </div>
+  );
+}
+
+export function OnboardingSlackImport() {
+  const [open, setOpen] = useState(false);
+  const triggerRef = useRef(null);
+
+  return (
+    <div style={strip}>
+      <button
+        ref={triggerRef}
+        type="button"
+        aria-label="Open Slack import"
+        onClick={() => setOpen(true)}
+      >
+        Import from Slack
+      </button>
+      <OnboardingSlackImportDialog
+        open={open}
+        onOpenChange={setOpen}
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          triggerRef.current?.focus();
+        }}
+      >
+        <div>
+          <p>Upload a Slack export archive</p>
+          <button type="button">Select export</button>
+        </div>
+      </OnboardingSlackImportDialog>
+    </div>
+  );
 }

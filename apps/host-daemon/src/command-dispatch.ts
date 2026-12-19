@@ -7,6 +7,7 @@ import {
 } from "./claude-profiles.js";
 import { prepareWorkspaceIdentityV1 } from "./command-handlers/prepare-workspace-identity-v1.js";
 import { installGlobalSkills } from "./command-handlers/install-global-skills.js";
+import { inspectRtkStatus, installRtkTool } from "./rtk-tool.js";
 import {
   resolveExecutable,
   withVcsProcessPriority,
@@ -794,13 +795,25 @@ const onlineRpcHandlers: OnlineRpcHandlerMap = {
   "host.remove_path": mutateIsolatedHostCommand,
   "host.browse_directory": readIsolatedHostCommand,
   "host.paths_exist": readIsolatedHostCommand,
-  "host.rtk_status": async (_command, options) => ({
-    installed:
-      resolveExecutable("rtk", {
-        cwd: process.cwd(),
+  "host.rtk_status": async (_command, options) =>
+    inspectRtkStatus({
+      env: options.runtimeManager.getShellEnv(),
+    }),
+  "host.rtk_install": async (command, options) =>
+    installRtkTool(
+      { configureHooks: command.configureHooks },
+      {
         env: options.runtimeManager.getShellEnv(),
-      }) !== undefined,
-  }),
+        refreshEnv: async () => {
+          await options.refreshShellEnv({
+            allowStale: false,
+            force: true,
+          });
+
+          return options.runtimeManager.getShellEnv();
+        },
+      },
+    ),
   "host.macos_permissions": async (_command, options) => ({
     ...(await inspectMacosPermissions({
       dataDir: options.dataDir,
@@ -891,32 +904,51 @@ const onlineRpcHandlers: OnlineRpcHandlerMap = {
             env.HOME?.trim() ||
             (process.platform === "win32"
               ? env.USERPROFILE?.trim() || homedir()
-              : undefined);
+              : homedir());
+
+          const fallbackPaths: string[] = [];
+
+          if (id === "claude-code" && command === "claude") {
+            if (process.platform === "win32") {
+              fallbackPaths.push(join(homeDir, ".local", "bin", "claude.exe"));
+            } else {
+              fallbackPaths.push(
+                join(homeDir, ".local", "bin", "claude"),
+                "/opt/homebrew/bin/claude",
+                "/usr/local/bin/claude",
+              );
+            }
+          } else if (id === "acp-antigravity" && command === "agy") {
+            fallbackPaths.push(
+              join(
+                homeDir,
+                ".local",
+                "bin",
+                process.platform === "win32" ? "agy.exe" : "agy",
+              ),
+            );
+          } else if (id === "acp-cursor" && command === "cursor-agent") {
+            fallbackPaths.push(
+              join(
+                homeDir,
+                ".local",
+                "bin",
+                process.platform === "win32"
+                  ? "cursor-agent.exe"
+                  : "cursor-agent",
+              ),
+            );
+          }
 
           return {
             id,
             displayName,
             installed:
               resolveExecutable(command, { cwd, env }) !== undefined ||
-              (id === "claude-code" &&
-                command === "claude" &&
-                process.platform === "win32" &&
-                resolveExecutable(
-                  join(homedir(), ".local", "bin", "claude.exe"),
-                  { cwd, env },
-                ) !== undefined) ||
-              (id === "acp-antigravity" &&
-                command === "agy" &&
-                homeDir !== undefined &&
-                resolveExecutable(
-                  join(
-                    homeDir,
-                    ".local",
-                    "bin",
-                    process.platform === "win32" ? "agy.exe" : "agy",
-                  ),
-                  { cwd, env },
-                ) !== undefined),
+              fallbackPaths.some(
+                (candidate) =>
+                  resolveExecutable(candidate, { cwd, env }) !== undefined,
+              ),
           };
         },
       ),

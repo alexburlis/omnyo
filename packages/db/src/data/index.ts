@@ -372,6 +372,7 @@ export {
   listHostsByIds,
   listNonDestroyedHostsByIds,
   listPublicHosts,
+  setHostExecutionEnabled,
   updateHost,
 } from "./hosts.js";
 

@@ -432,3 +432,42 @@ describe("system config diagnostics", () => {
     });
   });
 });
+
+it("persists onboardingProgress during first run and auto-clears it once completed", async () => {
+  await withTestHarness(async (harness) => {
+    const put = (settings: object) =>
+      harness.app.request("/api/v1/settings/general", {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(settings),
+      });
+
+    const progress = {
+      step: "projects",
+      completedSteps: ["account"],
+      startedAt: "2026-12-19T12:00:00.000Z",
+    };
+
+    expect(
+      (
+        await put({
+          ...defaultAppSettings,
+          onboardingCompletedAt: null,
+          onboardingProgress: progress,
+        })
+      ).status,
+    ).toBe(200);
+    expect(getAppSettings(harness.db).onboardingProgress).toEqual(progress);
+
+    expect(
+      (
+        await put({
+          ...defaultAppSettings,
+          onboardingCompletedAt: "2026-12-19T12:05:00.000Z",
+          onboardingProgress: progress,
+        })
+      ).status,
+    ).toBe(200);
+    expect(getAppSettings(harness.db).onboardingProgress).toBeNull();
+  });
+});

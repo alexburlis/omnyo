@@ -1901,21 +1901,28 @@ describe("dispatchCommand", () => {
     const manager = new RuntimeManager({
       createRuntime: () => createRuntime(),
       provisionWorkspace: async () => createWorkspace(),
-      shellEnv: { PATH: agentPath },
+      shellEnv: { PATH: agentPath, HOME: agentPath, USERPROFILE: agentPath },
     });
 
     const options = makeDispatchOptions({ runtimeManager: manager });
     const command = { type: "host.rtk_status" } as const;
 
-    await expect(dispatchOnlineRpcCommand(command, options)).resolves.toEqual({
-      installed: false,
-    });
-
     const executable = process.platform === "win32" ? "rtk.exe" : "rtk";
-    await fs.writeFile(path.join(agentPath, executable), "", { mode: 0o755 });
+    const rtkPath = path.join(agentPath, executable);
+
+    const before = await dispatchOnlineRpcCommand(command, options);
+    expect(before.binaryPath).not.toBe(rtkPath);
+
+    await fs.writeFile(
+      rtkPath,
+      process.platform === "win32" ? "" : '#!/bin/sh\necho "rtk 1.0.0"\n',
+      { mode: 0o755 },
+    );
 
     await expect(dispatchOnlineRpcCommand(command, options)).resolves.toEqual({
       installed: true,
+      version: "rtk 1.0.0",
+      binaryPath: rtkPath,
     });
   });
 
@@ -1925,7 +1932,7 @@ describe("dispatchCommand", () => {
     const manager = new RuntimeManager({
       createRuntime: () => createRuntime(),
       provisionWorkspace: async () => createWorkspace(),
-      shellEnv: { PATH: agentPath },
+      shellEnv: { PATH: agentPath, HOME: agentPath, USERPROFILE: agentPath },
     });
 
     const options = makeDispatchOptions({ runtimeManager: manager });

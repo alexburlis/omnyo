@@ -511,6 +511,14 @@ export function registerSystemRoutes(
         settings.onboardingCompletedAt === undefined
           ? current.onboardingCompletedAt
           : settings.onboardingCompletedAt,
+      onboardingProgress:
+        (settings.onboardingCompletedAt === undefined
+          ? current.onboardingCompletedAt
+          : settings.onboardingCompletedAt) !== null
+          ? null
+          : settings.onboardingProgress === undefined
+            ? current.onboardingProgress
+            : settings.onboardingProgress,
       showDiagnosticEvents:
         diagnosticValue === undefined ||
         (showUnhandledProviderEvents !== undefined &&

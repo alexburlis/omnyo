@@ -1,9 +1,15 @@
 import "./onboarding-brand.css";
 
-import type { CSSProperties, ReactNode } from "react";
+import { useState, type CSSProperties, type ReactNode } from "react";
 import type { ExperimentalProviderIconProps } from "@omnyo/plugin-sdk/app";
 import { Button } from "@omnyo/shared-ui/button";
 import { Checkbox } from "@omnyo/shared-ui/checkbox";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from "@omnyo/shared-ui/dialog";
 import { Input } from "@omnyo/shared-ui/input";
 import {
   DropdownMenu,
@@ -28,7 +34,8 @@ import type {
   OnboardingStepId,
   SignInGuide,
 } from "./onboarding-model";
-import { OnboardingMark } from "./OnboardingMark";
+import type { OnboardingEntry } from "./onboarding-telemetry";
+import { SuccessCheck } from "./SuccessCheck";
 import type { OnboardingProviderId } from "./provider-selection";
 import {
   ONBOARDING_PROVIDERS,
@@ -39,6 +46,7 @@ const CONTENT_COLUMN_CLASS = "mx-auto w-full max-w-[560px] px-6";
 
 export interface OnboardingStepChrome {
   compact: boolean;
+  entry?: OnboardingEntry;
   reserveMacosTrafficLights: boolean;
   steps: readonly OnboardingStep[];
   previousStep: OnboardingStepId | null;
@@ -49,6 +57,7 @@ export interface OnboardingStepChrome {
 interface OnboardingLayoutProps {
   step: OnboardingStepId;
   steps: readonly OnboardingStep[];
+  entry?: OnboardingEntry;
   compact?: boolean;
   reserveMacosTrafficLights?: boolean;
   previousStep?: OnboardingStepId | null;
@@ -56,6 +65,8 @@ interface OnboardingLayoutProps {
   description: ReactNode;
   children: ReactNode;
   footerNote?: ReactNode;
+  actionComplete?: boolean;
+  actionCompleteLabel?: string;
   primaryLabel: string;
   primaryDisabled?: boolean;
   primaryBusy?: boolean;
@@ -215,6 +226,7 @@ function OnboardingProgress({
 export function OnboardingLayout({
   step,
   steps,
+  entry = "first_run",
   compact = false,
   reserveMacosTrafficLights = false,
   previousStep = null,
@@ -222,6 +234,8 @@ export function OnboardingLayout({
   description,
   children,
   footerNote,
+  actionComplete = false,
+  actionCompleteLabel,
   primaryLabel,
   primaryDisabled = false,
   primaryBusy = false,
@@ -239,17 +253,16 @@ export function OnboardingLayout({
   return (
     <div
       data-testid="onboarding"
-      className="flex min-h-0 flex-1 flex-col bg-background text-foreground"
+      className="flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-background text-foreground"
     >
       <header
         className={cn(
-          "flex h-14 shrink-0 items-center gap-3 pr-4",
+          "flex h-12 shrink-0 items-center gap-3 pr-6",
           reserveMacosTrafficLights
             ? cn("pl-[84px]", MACOS_WINDOW_DRAG_CLASS)
-            : "pl-4",
+            : "pl-6",
         )}
       >
-        <OnboardingMark className="size-5 shrink-0 text-foreground" />
         <OnboardingProgress
           steps={steps}
           activeIndex={activeIndex}
@@ -261,51 +274,45 @@ export function OnboardingLayout({
           compact={compact}
           onSelectStep={onSelectStep}
         />
-        <Button
-          variant="ghost"
-          size="sm"
-          className={cn(
-            "-mr-3 shrink-0 text-muted-foreground",
-            MACOS_APP_REGION_NO_DRAG_CLASS,
-          )}
-          onClick={onSkipAll}
-        >
-          Skip setup
-        </Button>
+        {entry === "replay" ? (
+          <Button
+            variant="ghost"
+            size="sm"
+            className={cn(
+              "shrink-0 text-muted-foreground",
+              MACOS_APP_REGION_NO_DRAG_CLASS,
+            )}
+            onClick={onSkipAll}
+          >
+            Close
+          </Button>
+        ) : null}
       </header>
-      <div className="min-h-0 flex-1 overflow-y-auto [mask-image:linear-gradient(to_bottom,black_calc(100%-1.5rem),transparent)]">
+      <div className="flex min-h-0 flex-1 flex-col justify-center overflow-hidden">
         <div
           key={step}
           className={cn(
             CONTENT_COLUMN_CLASS,
-            "flex flex-col",
-
-            compact
-              ? "gap-6 pb-8 pt-4"
-              : "gap-8 pb-12 pt-[clamp(2.5rem,5vh,4rem)]",
+            "flex min-h-0 flex-col",
+            compact ? "gap-4 py-3" : "gap-5 py-4",
             revealStep &&
               "animate-in fade-in-0 slide-in-from-bottom-1.5 duration-(--motion-duration-base) ease-out",
           )}
         >
-          <div className="flex flex-col gap-2">
+          <div className="flex shrink-0 flex-col gap-1.5">
             <h1
               className={cn(
                 "text-balance font-semibold tracking-tight",
-                compact ? "text-2xl" : "text-display",
+                compact ? "text-xl" : "text-2xl",
               )}
             >
               {title}
             </h1>
-            <p
-              className={cn(
-                "text-pretty text-muted-foreground",
-                compact ? "text-sm" : "text-base",
-              )}
-            >
+            <p className="text-pretty text-sm text-muted-foreground">
               {description}
             </p>
           </div>
-          {children}
+          <div className="min-h-0 flex-1 overflow-y-auto pr-1">{children}</div>
         </div>
       </div>
       <footer className="shrink-0 border-t border-border-hairline">
@@ -333,7 +340,11 @@ export function OnboardingLayout({
               compact && footerNote ? "order-first basis-full" : null,
             )}
           >
-            {footerNote}
+            {actionComplete ? (
+              <SuccessCheck label={actionCompleteLabel ?? "Done"} />
+            ) : (
+              footerNote
+            )}
           </span>
           {compact && footerNote ? <span className="flex-1" /> : null}
           {secondaryLabel && onSecondary ? (
@@ -1181,6 +1192,8 @@ export function OnboardingPluginSections({
   compact?: boolean;
   onToggle: (id: string, enabled: boolean) => void;
 }) {
+  const [activeCategory, setActiveCategory] = useState<string>("all");
+
   if (sections === null) {
     return (
       <div className="flex flex-col gap-2">
@@ -1190,22 +1203,15 @@ export function OnboardingPluginSections({
         <div
           className={cn("grid gap-2", compact ? "grid-cols-1" : "grid-cols-2")}
         >
-          {Array.from({ length: 8 }, (_, index) => (
+          {Array.from({ length: 6 }, (_, index) => (
             <div
               key={index}
-              className="flex items-center gap-3 rounded-xl border border-border px-3 py-2.5"
+              className="flex items-center gap-3 rounded-xl border border-border px-3 py-2"
             >
               <span className="size-8 shrink-0 rounded-lg bg-state-hover" />
-              <span className="flex flex-1 flex-col">
-                <span className="flex h-5 items-center">
-                  <span className="h-3 w-24 rounded-sm bg-state-hover" />
-                </span>
-                <span className="flex h-4 items-center">
-                  <span className="h-2.5 w-32 max-w-full rounded-sm bg-state-hover" />
-                </span>
-                <span className="flex h-4 items-center">
-                  <span className="h-2.5 w-20 rounded-sm bg-state-hover" />
-                </span>
+              <span className="flex flex-1 flex-col gap-1">
+                <span className="h-3 w-24 rounded-sm bg-state-hover" />
+                <span className="h-2.5 w-32 max-w-full rounded-sm bg-state-hover" />
               </span>
             </div>
           ))}
@@ -1214,29 +1220,66 @@ export function OnboardingPluginSections({
     );
   }
 
+  const visibleSections =
+    activeCategory === "all"
+      ? sections
+      : sections.filter((section) => section.id === activeCategory);
+
+  const visiblePlugins = visibleSections.flatMap((section) => section.plugins);
+
   return (
-    <div className="flex flex-col gap-6">
-      {sections.map((section) => (
-        <section key={section.id} className="flex flex-col gap-2">
-          <h2 className="text-xs font-medium text-muted-foreground">
-            {section.label}
-          </h2>
-          <div
+    <div className="flex flex-col gap-3">
+      <div
+        role="tablist"
+        aria-label="Plugin categories"
+        className="flex flex-wrap items-center gap-1.5"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeCategory === "all"}
+          onClick={() => setActiveCategory("all")}
+          className={cn(
+            "rounded-full border px-2.5 py-1 text-xs font-medium transition-colors",
+            activeCategory === "all"
+              ? "border-foreground bg-foreground text-background"
+              : "border-border text-muted-foreground hover:text-foreground",
+          )}
+        >
+          All
+        </button>
+        {sections.map((section) => (
+          <button
+            key={section.id}
+            type="button"
+            role="tab"
+            aria-selected={activeCategory === section.id}
+            onClick={() => setActiveCategory(section.id)}
             className={cn(
-              "grid gap-2",
-              compact ? "grid-cols-1" : "grid-cols-2",
+              "rounded-full border px-2.5 py-1 text-xs font-medium transition-colors",
+              activeCategory === section.id
+                ? "border-foreground bg-foreground text-background"
+                : "border-border text-muted-foreground hover:text-foreground",
             )}
           >
-            {section.plugins.map((plugin) => (
-              <OnboardingPluginTile
-                key={plugin.id}
-                plugin={plugin}
-                onToggle={onToggle}
-              />
-            ))}
-          </div>
-        </section>
-      ))}
+            {section.label}
+          </button>
+        ))}
+      </div>
+      <div
+        className={cn(
+          "grid max-h-[250px] gap-2 overflow-y-auto pr-1",
+          compact ? "grid-cols-1" : "grid-cols-2",
+        )}
+      >
+        {visiblePlugins.map((plugin) => (
+          <OnboardingPluginTile
+            key={plugin.id}
+            plugin={plugin}
+            onToggle={onToggle}
+          />
+        ))}
+      </div>
     </div>
   );
 }
@@ -1264,6 +1307,11 @@ interface AutomationsStepProps {
   projects: readonly { id: string; name: string }[];
   projectId: string | null;
   agentName: string | null;
+  modelOptions?: readonly { id: string; label: string }[];
+  selectedModel?: string | null;
+  onSelectModel?: (model: string) => void;
+  onAddProjectFolder?: () => void;
+  addingProject?: boolean;
   starters: readonly OnboardingStarterCard[];
   sentry: OnboardingSentryCard;
   contentFeedQueued: boolean;
@@ -1331,6 +1379,11 @@ export function AutomationsStep({
   projects,
   projectId,
   agentName,
+  modelOptions = [],
+  selectedModel = null,
+  onSelectModel,
+  onAddProjectFolder,
+  addingProject = false,
   starters,
   sentry,
   contentFeedQueued,
@@ -1350,25 +1403,43 @@ export function AutomationsStep({
 
   return (
     <div className="flex flex-col gap-3">
-      <div className="flex items-center gap-2 text-xs text-muted-foreground">
+      <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
         <Icon name="Folder" aria-hidden className="size-3.5" />
         {project === null ? (
-          <span>No project yet</span>
+          <div className="flex flex-wrap items-center gap-2">
+            <span>Add a project folder to schedule these.</span>
+            {onAddProjectFolder ? (
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                disabled={addingProject}
+                onClick={onAddProjectFolder}
+              >
+                {addingProject ? "Adding…" : "Add project folder"}
+              </Button>
+            ) : null}
+          </div>
         ) : (
-          <span className="flex min-w-0 items-center gap-1">
+          <span className="flex min-w-0 flex-wrap items-center gap-1.5">
             <span>Runs in</span>
             {projects.length > 1 ? (
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <button
                     type="button"
+                    aria-label="Choose automation project"
                     className="flex items-center gap-0.5 rounded-sm font-medium text-foreground hover:underline focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
                   >
                     {project.name}
                     <Icon name="ChevronDown" aria-hidden className="size-3" />
                   </button>
                 </DropdownMenuTrigger>
-                <DropdownMenuContent align="start" className="w-56">
+                <DropdownMenuContent
+                  align="start"
+                  className="w-56"
+                  data-onboarding-automation-project-menu=""
+                >
                   {projects.map((entry) => (
                     <DropdownMenuItem
                       key={entry.id}
@@ -1385,6 +1456,36 @@ export function AutomationsStep({
               </span>
             )}
             {agentName === null ? null : <span>with {agentName}</span>}
+            {modelOptions.length > 1 && onSelectModel ? (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <button
+                    type="button"
+                    aria-label="Choose automation model"
+                    className="inline-flex items-center gap-0.5 rounded-full border border-border px-2 py-0.5 text-[11px] font-medium text-foreground hover:bg-state-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                  >
+                    {modelOptions.find((m) => m.id === selectedModel)?.label ??
+                      selectedModel ??
+                      "Select model"}
+                    <Icon name="ChevronDown" aria-hidden className="size-3" />
+                  </button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent
+                  align="start"
+                  className="w-56"
+                  data-onboarding-automation-model-menu=""
+                >
+                  {modelOptions.map((option) => (
+                    <DropdownMenuItem
+                      key={option.id}
+                      onSelect={() => onSelectModel(option.id)}
+                    >
+                      {option.label}
+                    </DropdownMenuItem>
+                  ))}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            ) : null}
           </span>
         )}
       </div>
@@ -1630,7 +1731,6 @@ export interface TeamChatStepProps {
   onWorkspaceNameChange: (name: string) => void;
   onEnableTeamChatAndInvite: () => void;
   onCopyInviteUrl: (url: string) => void;
-  onToggleSlackImport: (queued: boolean) => void;
   onOpenSlackImportNow: () => void;
 }
 
@@ -1650,7 +1750,6 @@ export function TeamChatStep({
   onWorkspaceNameChange,
   onEnableTeamChatAndInvite,
   onCopyInviteUrl,
-  onToggleSlackImport,
   onOpenSlackImportNow,
 }: TeamChatStepProps) {
   return (
@@ -1745,27 +1844,20 @@ export function TeamChatStep({
           title="Import from Slack"
           description="Upload a Slack Workspace Export .zip to import active channels, threads, files, and team invites."
           action={
-            <Switch
-              checked={slackImportQueued}
-              disabled={busy}
-              aria-label="Import from Slack"
-              onCheckedChange={onToggleSlackImport}
-            />
-          }
-        >
-          {teamChatEnabled ? (
-            <div className="mt-2.5">
+            slackImportQueued ? (
+              <SuccessCheck label="Imported" />
+            ) : (
               <Button
                 size="sm"
                 variant="outline"
                 disabled={busy}
                 onClick={onOpenSlackImportNow}
               >
-                Open Slack Importer
+                Import from Slack
               </Button>
-            </div>
-          ) : null}
-        </DeviceRow>
+            )
+          }
+        />
       </ul>
       {error !== null ? (
         <p className="text-xs text-destructive-text">{error}</p>
@@ -1957,5 +2049,32 @@ export function AnalyticsStep({
         </p>
       ) : null}
     </div>
+  );
+}
+
+export function OnboardingSlackImportDialog({
+  open,
+  onOpenChange,
+  onCloseAutoFocus,
+  children,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onCloseAutoFocus?: (event: Event) => void;
+  children: ReactNode;
+}) {
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent
+        data-onboarding-slack-dialog=""
+        className="max-h-[85dvh] max-w-2xl overflow-y-auto"
+        onCloseAutoFocus={onCloseAutoFocus}
+      >
+        <DialogHeader>
+          <DialogTitle>Import from Slack</DialogTitle>
+        </DialogHeader>
+        {children}
+      </DialogContent>
+    </Dialog>
   );
 }

@@ -748,7 +748,10 @@ export function openMacosSpotlightPanel({
     );
 
     win.setAlwaysOnTop(true, "floating");
-    win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+    win.setVisibleOnAllWorkspaces(true, {
+      visibleOnFullScreen: true,
+      skipTransformProcessType: true,
+    });
     win.setBounds(bottomLeftDragBounds(activeDisplay.workArea));
 
     const dragHtml = renderSpotlightDragHtml({

@@ -1,5 +1,6 @@
 import { PassThrough, type Readable } from "node:stream";
 import { spawn as spawnProcess } from "node:child_process";
+import { homedir } from "node:os";
 import { isDeepStrictEqual } from "node:util";
 import semver from "semver";
 import type {
@@ -18,6 +19,7 @@ import {
   createProcessStop,
   resolveExecutable,
   resolveWorkloadQosLaunch,
+  sanitizeInheritedChildProcessEnv,
 } from "@omnyo/process-utils";
 import {
   ExpectedCommandDispatchError,
@@ -84,15 +86,18 @@ function escapeWindowsBatchArgument(argument: string): string {
 function createProviderInstallationProcessSpawner(): ProviderInstallationProcessSpawner {
   return {
     spawn(args) {
-      const cwd = process.cwd();
+      const cwd = homedir();
       const env = args.env ?? process.env;
 
-      const command =
-        process.platform === "win32"
-          ? resolveExecutable(args.command, { cwd, env })
-          : args.command;
+      const command = resolveExecutable(args.command, { cwd, env });
 
       if (command === undefined) {
+        if (args.command === "npm") {
+          throw new Error(
+            "Node.js / npm is required to install this provider CLI. Install Node.js and try again.",
+          );
+        }
+
         throw new Error(`Executable not found: ${args.command}`);
       }
 
@@ -307,7 +312,14 @@ export function streamProviderInstallation(args: {
 function providerCliEnvFromShellEnv(
   shellEnv: NodeJS.ProcessEnv,
 ): NodeJS.ProcessEnv {
-  return shellEnv.PATH ? { ...process.env, PATH: shellEnv.PATH } : process.env;
+  const sanitized = sanitizeInheritedChildProcessEnv({
+    env: { ...process.env, ...shellEnv },
+    ...(shellEnv.PATH === undefined ? {} : { shellPath: shellEnv.PATH }),
+  });
+
+  delete sanitized.ELECTRON_RUN_AS_NODE;
+
+  return sanitized;
 }
 
 function handleProviderCliInstallEventLine(
@@ -520,6 +532,9 @@ async function executeProviderInstallationOnHost(
     if (events.some((event) => event.type === "completed" && event.success)) {
       callbacks?.onVerifying();
 
+      await options.refreshShellEnv({ allowStale: false, force: true });
+      await options.runtimeManager.invalidateProviderMaintenanceRuntime();
+
       try {
         const status =
           await options.providerInstallationStatus(maintenanceArgs);
@@ -538,10 +553,6 @@ async function executeProviderInstallationOnHost(
           message: `${command.providerId} ${command.action} exited successfully, but its installation status could not be verified.`,
         });
       }
-    }
-
-    if (events.some((event) => event.type === "completed" && event.success)) {
-      await options.runtimeManager.invalidateProviderMaintenanceRuntime();
     }
 
     return { events };

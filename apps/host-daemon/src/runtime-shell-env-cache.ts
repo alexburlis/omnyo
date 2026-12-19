@@ -14,6 +14,7 @@ export interface RuntimeShellEnvCacheOptions {
 
 export interface RuntimeShellEnvRefreshArgs {
   allowStale: boolean;
+  force?: boolean;
 }
 
 export interface RuntimeShellEnvCache {
@@ -40,14 +41,14 @@ export function createRuntimeShellEnvCache(
         };
 
   return {
-    async refresh({ allowStale }) {
+    async refresh({ allowStale, force = false }) {
       if (!resolveShellEnv) {
         return options.readShellEnv();
       }
 
       const now = options.now();
 
-      if (entry && entry.expiresAtMs > now) {
+      if (!force && entry && entry.expiresAtMs > now) {
         return allowStale && hasResolvedEnv
           ? options.readShellEnv()
           : entry.promise;

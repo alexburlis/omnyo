@@ -31,6 +31,8 @@ const eventSchema = z
         diagnostic: record.optional(),
         artifact: record.optional(),
         pluginOverlay: record.optional(),
+        pluginRequest: record.optional(),
+        onboarding: record.optional(),
         shelfMove: record.optional(),
       })
       .strict()

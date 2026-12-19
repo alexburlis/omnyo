@@ -18,11 +18,12 @@ import {
 
 const run = vi.hoisted(() => vi.fn());
 
-const currentAccess = vi.hoisted(() => vi.fn(() => "denied"));
+const currentAccess = vi.hoisted(() => vi.fn(async () => "denied"));
 
 vi.mock("./macos-permissions.js", async (original) => ({
   ...(await original<typeof import("./macos-permissions.js")>()),
   resolveFullDiskAccessStatus: currentAccess,
+  resolveFullDiskAccessStatusAsync: currentAccess,
 }));
 
 vi.mock("node:child_process", async (original) => {
@@ -244,14 +245,14 @@ it("advances without a click and closes only the isolated panel on a background 
 });
 
 it("resumes without asking again if both the service and its child have access", async () => {
-  currentAccess.mockReturnValueOnce("granted");
+  currentAccess.mockResolvedValueOnce("granted");
   run.mockReset().mockResolvedValueOnce({ stdout: "accessible" });
   expect(await guideProtectedFolders()).toBe("accessible");
   expect(run.mock.calls.map(([file]) => file)).toEqual([process.execPath]);
 });
 
 it("does not treat access in the parent alone as a verified grant", async () => {
-  currentAccess.mockReturnValueOnce("granted");
+  currentAccess.mockResolvedValueOnce("granted");
   run
     .mockReset()
     .mockResolvedValueOnce({ stdout: "" })

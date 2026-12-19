@@ -95,6 +95,12 @@ function clearLastKnownCaches(): void {
   clearCachedThreadExecutionOptions();
 }
 
+let activeBootCache: { persist(): Promise<void> } | null = null;
+
+export function persistAppBootCacheNow(): void {
+  void activeBootCache?.persist();
+}
+
 export async function startAppBootCache(
   queryClient: QueryClient,
 ): Promise<void> {
@@ -142,6 +148,7 @@ export async function startAppBootCache(
     },
   });
 
+  activeBootCache = cache;
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "hidden") void cache.persist();
   });

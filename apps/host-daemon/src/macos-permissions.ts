@@ -1,4 +1,5 @@
 import { execAbsoluteFileWithQos } from "./lib/exec-absolute-file.js";
+import { sanitizeInheritedChildProcessEnv } from "@omnyo/process-utils";
 import {
   accessSync,
   closeSync,
@@ -183,32 +184,118 @@ export function defaultIsExecutable(filePath: string): boolean {
   }
 }
 
-export function resolveFullDiskAccessStatus(
-  homeDir = homedir(),
-  probePath: (
-    targetPath: string,
-  ) => FullDiskAccessPathProbeResult = defaultProbePath,
-): MacosFullDiskAccessStatus {
-  const probeTargets = [
-    "/Library/Application Support/com.apple.TCC/TCC.db",
-    join(homeDir, "Library", "Safari"),
+const FDA_PROBE_TIMEOUT_MS = 1_500;
+
+const FDA_FRESH_CHILD_SCRIPT = `
+const fs = require("node:fs");
+const targets = JSON.parse(process.argv[1]);
+let sawDenied = false;
+for (const target of targets) {
+  try {
+    const info = fs.statSync(target);
+    if (info.isDirectory()) {
+      const dir = fs.opendirSync(target);
+      dir.closeSync();
+    } else {
+      const fd = fs.openSync(target, fs.constants.O_RDONLY);
+      fs.closeSync(fd);
+    }
+    process.stdout.write("granted");
+    process.exit(0);
+  } catch (error) {
+    const code = error && typeof error === "object" ? error.code : undefined;
+    if (code === "EPERM" || code === "EACCES") {
+      sawDenied = true;
+    }
+  }
+}
+process.stdout.write(sawDenied ? "denied" : "unknown");
+`;
+
+async function probeFullDiskAccessTargetsAsync(
+  targets: readonly string[],
+): Promise<MacosFullDiskAccessStatus> {
+  if (process.platform !== "darwin") {
+    return "unknown";
+  }
+
+  try {
+    const env = sanitizeInheritedChildProcessEnv({ env: process.env });
+    env.ELECTRON_RUN_AS_NODE = "1";
+
+    const { stdout } = await execAbsoluteFileWithQos(
+      process.execPath,
+      ["-e", FDA_FRESH_CHILD_SCRIPT, JSON.stringify(targets)],
+      {
+        encoding: "utf8",
+        env,
+        timeout: FDA_PROBE_TIMEOUT_MS,
+      },
+    );
+
+    const output = stdout.trim();
+
+    if (output === "granted" || output === "denied" || output === "unknown") {
+      return output;
+    }
+  } catch {}
+
+  let sawDenied = false;
+
+  for (const target of targets) {
+    const outcome = defaultProbePath(target);
+
+    if (outcome === "granted") return "granted";
+
+    if (outcome === "denied") sawDenied = true;
+  }
+
+  return sawDenied ? "denied" : "unknown";
+}
+
+function fullDiskAccessProbeTargets(homeDir: string): string[] {
+  return [
     join(homeDir, "Library", "Mail"),
     join(homeDir, "Library", "Messages"),
+    join(homeDir, "Library", "Safari"),
+    join(homeDir, "Library", "Application Support", "com.apple.TCC"),
+    "/Library/Application Support/com.apple.TCC/TCC.db",
   ];
+}
+
+export async function resolveFullDiskAccessStatusAsync(
+  homeDir = homedir(),
+  probePath?: (targetPath: string) => FullDiskAccessPathProbeResult,
+): Promise<MacosFullDiskAccessStatus> {
+  if (probePath !== undefined) {
+    return resolveFullDiskAccessStatus(homeDir, probePath);
+  }
+
+  return probeFullDiskAccessTargetsAsync(fullDiskAccessProbeTargets(homeDir));
+}
+
+export function resolveFullDiskAccessStatus(
+  homeDir = homedir(),
+  probePath?: (targetPath: string) => FullDiskAccessPathProbeResult,
+): MacosFullDiskAccessStatus {
+  const probeTargets = fullDiskAccessProbeTargets(homeDir);
+  const probe = probePath ?? defaultProbePath;
+
+  let sawDenied = false;
 
   for (const target of probeTargets) {
-    const outcome = probePath(target);
+    const outcome = probe(target);
 
     if (outcome === "granted") {
       return "granted";
     }
 
     if (outcome === "denied") {
-      return "denied";
+      sawDenied = true;
     }
   }
 
-  return "unknown";
+  return sawDenied ? "denied" : "unknown";
 }
 
 export function parseAncestorCommands(pid: number, psOutput: string) {
@@ -449,12 +536,14 @@ export async function inspectMacosPermissions(
   const canonicalPath = options.canonicalPath ?? defaultCanonicalPath;
   const isExecutable = options.isExecutable ?? defaultIsExecutable;
 
-  const fullDiskAccessStatus = resolveFullDiskAccessStatus(homeDir, probePath);
-
-  const [psOutput, screenRecordingStatus] = await Promise.all([
-    readPsOutput(),
-    probeScreenRecording(),
-  ]);
+  const [fullDiskAccessStatus, psOutput, screenRecordingStatus] =
+    await Promise.all([
+      options.probePath !== undefined
+        ? resolveFullDiskAccessStatus(homeDir, probePath)
+        : resolveFullDiskAccessStatusAsync(homeDir),
+      readPsOutput(),
+      probeScreenRecording(),
+    ]);
 
   const ancestorCommands = parseAncestorCommands(pid, psOutput);
 

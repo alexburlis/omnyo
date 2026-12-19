@@ -46,6 +46,37 @@ export function PluginMobileSettingsSections({
   return <PluginSettingsSectionList sections={sections} />;
 }
 
+export function PluginOnboardingSettingsSections({
+  pluginId,
+  sectionId,
+}: {
+  pluginId: string;
+  sectionId?: string;
+}) {
+  const { settingsSections } = usePluginSlots();
+
+  const onboardingSections = settingsSections.filter(
+    (section) =>
+      section.pluginId === pluginId &&
+      section.experimental_page === "onboarding" &&
+      (sectionId === undefined || section.id === sectionId),
+  );
+
+  const sections =
+    onboardingSections.length > 0
+      ? onboardingSections
+      : settingsSections.filter(
+          (section) =>
+            section.pluginId === pluginId &&
+            section.experimental_page === undefined &&
+            (sectionId === undefined || section.id === sectionId),
+        );
+
+  if (sections.length === 0) return null;
+
+  return <PluginSettingsSectionList sections={sections} embedded />;
+}
+
 function PluginSettingsSectionList({
   sections,
   embedded = false,
