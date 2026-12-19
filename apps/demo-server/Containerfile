@@ -1,41 +1,11 @@
 ARG NODE_IMAGE=docker.io/library/node@sha256:0efee1e068d21f6edcab7fa8c962fc4ecd50d4e28727bc23963379b63ee318ab
 FROM ${NODE_IMAGE} AS build
 WORKDIR /repo
-COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
-COPY patches ./patches
-COPY apps/app/package.json ./apps/app/
-COPY packages/client-core/package.json ./packages/client-core/
-COPY packages/config/package.json ./packages/config/
-COPY packages/connect-client/package.json ./packages/connect-client/
-COPY packages/desktop-contract/package.json ./packages/desktop-contract/
-COPY packages/domain/package.json ./packages/domain/
-COPY packages/host-daemon-contract/package.json ./packages/host-daemon-contract/
-COPY packages/plugin-build/package.json ./packages/plugin-build/
-COPY packages/plugin-registry/package.json ./packages/plugin-registry/
-COPY packages/plugin-sdk/package.json ./packages/plugin-sdk/
-COPY packages/process-utils/package.json ./packages/process-utils/
-COPY packages/provider-bridge-acp-next/package.json ./packages/provider-bridge-acp-next/
-COPY packages/provider-bridge-protocol/package.json ./packages/provider-bridge-protocol/
-COPY packages/sdk/package.json ./packages/sdk/
-COPY packages/server-contract/package.json ./packages/server-contract/
-COPY packages/shared-ui/package.json ./packages/shared-ui/
-COPY packages/templates/package.json ./packages/templates/
-COPY packages/test-helpers/package.json ./packages/test-helpers/
-COPY packages/thread-view/package.json ./packages/thread-view/
-COPY packages/tsconfig/package.json ./packages/tsconfig/
-COPY plugins/ask-user-question/package.json ./plugins/ask-user-question/
-COPY plugins/automations/package.json ./plugins/automations/
-COPY plugins/environment-modal-sandbox/package.json ./plugins/environment-modal-sandbox/
-COPY plugins/omnyo-guide/package.json ./plugins/omnyo-guide/
-COPY plugins/provider-pi/package.json ./plugins/provider-pi/
-COPY plugins/secrets/package.json ./plugins/secrets/
-COPY standalone-plugins/chat-topics/package.json ./standalone-plugins/chat-topics/
-RUN corepack enable && pnpm install --store-dir=/tmp/omnyo-pnpm-store --network-concurrency=4 --fetch-retries=3 --frozen-lockfile --ignore-scripts --filter omnyo --filter '@omnyo/app...' --filter 'omnyo-plugin-chat-topics...' && \
-    rm -rf /tmp/omnyo-pnpm-store
-
 # Runtime-only sources are copied into the final image below.
 COPY --exclude=apps/demo-server/server.mjs --exclude=apps/demo-server/fixtures.mjs --exclude=apps/demo-server/reviewer.mjs --exclude=apps/demo-server/reviewer.test.mjs --exclude=apps/demo-server/test.mjs . .
-RUN RAYON_NUM_THREADS=1 TOKIO_WORKER_THREADS=1 pnpm exec turbo run @omnyo/plugin-build#generate @omnyo/plugin-sdk#build --concurrency=1 --env-mode=loose && \
+RUN corepack enable && pnpm install --store-dir=/tmp/omnyo-pnpm-store --network-concurrency=4 --fetch-retries=3 --frozen-lockfile --ignore-scripts --filter omnyo --filter '@omnyo/app...' --filter 'omnyo-plugin-chat-topics...' && \
+    rm -rf /tmp/omnyo-pnpm-store && \
+    RAYON_NUM_THREADS=1 TOKIO_WORKER_THREADS=1 pnpm exec turbo run @omnyo/plugin-build#generate @omnyo/plugin-sdk#build --concurrency=1 --env-mode=loose && \
     OMNYO_WEB_SOURCE_REVISION="$(cat apps/demo-server/source-revision)" node apps/demo-server/build-app.mjs && \
     pnpm exec tsx apps/demo-server/build-thread-list.mjs && \
     find /repo -type d -name node_modules -prune -exec rm -rf -- {} + && \
