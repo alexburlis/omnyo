@@ -1,7 +1,9 @@
+import { LINT_AND_FORMAT_TOOLS } from "./release-version-inputs.mjs";
 import { posix } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
 export const MOBILE_IGNORED_DEV_DEPENDENCIES = new Set([
+  ...LINT_AND_FORMAT_TOOLS,
   "vitest",
   "eas-cli",
   "typescript",
@@ -668,6 +670,7 @@ export function createReleaseDependencyMatcher(readLock) {
         collectImporterReachability(lock, {
           entryImporters,
           devImporters: lock.importers.keys(),
+          ignoredDevDependencies: LINT_AND_FORMAT_TOOLS,
         }),
       );
     }

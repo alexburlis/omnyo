@@ -1,10 +1,30 @@
+export const LINT_AND_FORMAT_TOOLS = new Set([
+  "oxlint",
+  "@oxlint/plugins",
+  "oxfmt",
+]);
+
 const RELEASE_VERSION_MANIFESTS = new Set([
   "apps/desktop/package.json",
   "packages/omnyo-app/package.json",
 ]);
 
 export function isPureReleaseVersionBump(file, readFileAtCommit, base, head) {
-  if (!RELEASE_VERSION_MANIFESTS.has(file)) return false;
+  return (
+    RELEASE_VERSION_MANIFESTS.has(file) &&
+    isReleaseNeutralManifestChange(file, readFileAtCommit, base, head)
+  );
+}
+
+export function isReleaseNeutralManifestChange(
+  file,
+  readFileAtCommit,
+  base,
+  head,
+) {
+  const versioned = RELEASE_VERSION_MANIFESTS.has(file);
+
+  if (!versioned && file !== "package.json") return false;
 
   try {
     const [beforeRaw, afterRaw] = [
@@ -23,15 +43,28 @@ export function isPureReleaseVersionBump(file, readFileAtCommit, base, head) {
         !value ||
         typeof value !== "object" ||
         Array.isArray(value) ||
-        typeof value.version !== "string"
+        (versioned && typeof value.version !== "string")
       ) {
         return null;
       }
 
-      const copy = { ...value };
-      delete copy.version;
+      if (versioned) {
+        delete value.version;
+      } else if (Object.hasOwn(value, "devDependencies")) {
+        const dev = value.devDependencies;
 
-      return JSON.stringify(copy);
+        if (!dev || typeof dev !== "object" || Array.isArray(dev)) return null;
+
+        for (const name of LINT_AND_FORMAT_TOOLS) {
+          if (Object.hasOwn(dev, name) && typeof dev[name] !== "string")
+            return null;
+          delete dev[name];
+        }
+
+        if (!Object.keys(dev).length) delete value.devDependencies;
+      }
+
+      return JSON.stringify(value);
     };
 
     const beforeNormalized = normalize(beforeRaw);

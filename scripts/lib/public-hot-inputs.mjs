@@ -1,5 +1,5 @@
 import {
-  isPureReleaseVersionBump,
+  isReleaseNeutralManifestChange,
   isDeliveryScript,
   isUnpackagedInput,
 } from "./release-version-inputs.mjs";
@@ -366,7 +366,7 @@ export async function classifyHotInputs({ repoRoot, baseCommit, commit }) {
         (regular && !dependency(path, baseCommit, commit, "desktop")) ||
         (plainFile && (isDeliveryScript(path) || isUnpackagedInput(path))) ||
         (regular &&
-          isPureReleaseVersionBump(
+          isReleaseNeutralManifestChange(
             path,
             (rev, file) => readRevision(repoRoot, rev, file),
             baseCommit,

@@ -24,7 +24,7 @@ import {
   parseReleaseVersion,
 } from "../packages/config/src/release-version.mjs";
 import {
-  isPureReleaseVersionBump,
+  isReleaseNeutralManifestChange,
   isDeliveryScript,
   isUnpackagedInput,
 } from "./lib/release-version-inputs.mjs";
@@ -946,7 +946,7 @@ export function classifyPublicChannels({
         baseline,
         changedFilesBetween(repository, baseline, headCommit).filter(
           (path) =>
-            !isPureReleaseVersionBump(
+            !isReleaseNeutralManifestChange(
               path,
               (rev, file) => tryReadGitFile(repository, rev, file),
               baseline,

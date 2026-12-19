@@ -1759,6 +1759,95 @@ test("hot publication checks the public coordinator stamp even at the same versi
   );
 });
 
+function allBaselines(base) {
+  return {
+    publicMac: base,
+    publicLinux: base,
+    publicWindows: base,
+    ios: base,
+    publicAndroid: base,
+    landing: base,
+    demo: base,
+    relay: base,
+  };
+}
+
+test("Oxlint-only lockfile updates skip builds and preserve hot web updates", async (t) => {
+  const repo = createRepoFixture();
+  t.after(repo.cleanup);
+  const path = "pnpm-lock.yaml";
+  const original = readSource(path).toString("utf8");
+  const manifest = JSON.parse(readSource("package.json"));
+
+  const base = repo.save({
+    [path]: original,
+    "package.json": manifest,
+    "apps/server/src/services/system/public-hot-update.ts": "export {};",
+  });
+
+  const version = manifest.devDependencies["@oxlint/plugins"];
+
+  const updated = original.replace(
+    /^      (?:oxlint|'@oxlint\/plugins'):\n        specifier: .+\n        version: .+|^.*oxlint.*$/gmu,
+    (entry) => entry.replaceAll(version, "99.0.0"),
+  );
+
+  assert.notEqual(updated, original);
+  const lint = repo.save({ [path]: updated });
+  const hot = await planWithHot(repo, base, lint);
+  assert.equal(hot["public-hot"].status, "skip");
+
+  const direct = (head) =>
+    repo.channelMap(
+      repo.plan(head, { platforms: "all", baselines: allBaselines(base) }),
+    );
+
+  for (const rows of [hot, direct(lint)]) {
+    for (const id of [
+      ...nativeChannels,
+      "omnyo-landing",
+      "omnyo-demo",
+      "omnyo-relay",
+    ]) {
+      assert.equal(rows[id].status, "skip", id);
+      assert.deepEqual(rows[id].changedPaths, [], id);
+    }
+  }
+
+  manifest.devDependencies.oxlint = "^99.0.0";
+  manifest.devDependencies["@oxlint/plugins"] = "99.0.0";
+  manifest.devDependencies.oxfmt = "^99.0.0";
+  const tools = direct(repo.save({ "package.json": manifest }));
+
+  for (const id of nativeChannels) assert.equal(tools[id].status, "skip", id);
+  const web = "apps/app/src/index.ts";
+
+  const mixed = await planWithHot(
+    repo,
+    base,
+    repo.save({
+      [web]: "export const app = 2;",
+    }),
+  );
+
+  for (const id of nativeChannels) assert.equal(mixed[id].status, "skip", id);
+  assert.equal(mixed["public-hot"].status, "required");
+  assert.deepEqual(mixed["public-hot"].changedPaths, [web]);
+
+  manifest.devDependencies.esbuild = "99.0.0";
+
+  const build = await planWithHot(
+    repo,
+    base,
+    repo.save({ "package.json": manifest }),
+  );
+
+  for (const id of ["public-mac", "public-windows", "public-linux"]) {
+    assert.equal(build[id].status, "required", id);
+    assert.ok(build[id].changedPaths.includes("package.json"), id);
+  }
+});
+
 test("website-only lockfile changes select landing without native, demo, relay or hot builds", async (t) => {
   const repo = createRepoFixture();
   t.after(repo.cleanup);
@@ -1783,16 +1872,7 @@ test("website-only lockfile changes select landing without native, demo, relay o
   assert.notEqual(proposed, original);
   const website = repo.save({ [path]: proposed });
 
-  const baselines = {
-    publicMac: base,
-    publicLinux: base,
-    publicWindows: base,
-    ios: base,
-    publicAndroid: base,
-    landing: base,
-    demo: base,
-    relay: base,
-  };
+  const baselines = allBaselines(base);
 
   const direct = repo.channelMap(
     repo.plan(website, { platforms: "all", baselines }),

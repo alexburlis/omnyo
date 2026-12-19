@@ -295,3 +295,66 @@ test("lockfile scope follows transitive, optional, workspace and shared dependen
   assert.equal(affected("base", "broken").length, 5);
   assert.deepEqual(affected("base", "incomplete"), ["desktop"]);
 });
+
+test("Oxlint dev dependencies are excluded only along verification-only paths", () => {
+  const base = scopedLock
+    .replace(
+      "  .: {}",
+      `  .:
+    devDependencies:
+      oxlint:
+        specifier: 1.0.0
+        version: 1.0.0
+      esbuild:
+        specifier: 1.0.0
+        version: 1.0.0`,
+    )
+    .replace(
+      "snapshots:",
+      `snapshots:
+  oxlint@1.0.0:
+    optionalDependencies:
+      binding: 1.0.0
+  binding@1.0.0: {}
+  esbuild@1.0.0: {}`,
+    );
+
+  const format = base.replaceAll("oxlint", "oxfmt");
+
+  const shared = base.replace(
+    "esbuild@1.0.0: {}",
+    `esbuild@1.0.0:
+    dependencies:
+      binding: 1.0.0`,
+  );
+
+  const runtime = base.replace(
+    "  apps/app: {}",
+    `  apps/app:
+    dependencies:
+      oxlint:
+        specifier: 1.0.0
+        version: 1.0.0`,
+  );
+
+  const update = (lock) =>
+    lock
+      .replaceAll("binding: 1.0.0", "binding: 1.0.1")
+      .replace("binding@1.0.0", "binding@1.0.1");
+
+  for (const [lock, expected] of [
+    [base, false],
+    [format, false],
+    [shared, true],
+    [runtime, true],
+  ]) {
+    const matches = createReleaseDependencyMatcher((key) =>
+      key === "base" ? lock : update(lock),
+    );
+
+    assert.equal(
+      matches("pnpm-lock.yaml", "base", "after", "desktop"),
+      expected,
+    );
+  }
+});
