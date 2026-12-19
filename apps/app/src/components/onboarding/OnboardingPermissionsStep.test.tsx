@@ -88,8 +88,8 @@ describe("OnboardingPermissionsStep", () => {
     );
 
     expect(screen.getByText("Granted")).toBeTruthy();
-    expect(screen.getByText("Signed app")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Skip for now" })).toBeNull();
+    expect(screen.queryByText("Signed app")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Skip" })).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "Continue" }));
     expect(onContinue).toHaveBeenCalledOnce();
@@ -121,17 +121,20 @@ describe("OnboardingPermissionsStep", () => {
       />,
     );
 
-    expect(screen.getByText("Required")).toBeTruthy();
+    expect(screen.queryByText("Granted")).toBeNull();
 
     fireEvent.click(
       screen.getByRole("button", { name: "Open System Settings" }),
     );
-    expect(openMacosPrivacySettings).toHaveBeenCalledWith("fullDiskAccess");
+    expect(openMacosPrivacySettings).toHaveBeenCalledWith(
+      "fullDiskAccess",
+      expect.objectContaining({ reduceMotion: false }),
+    );
 
     window.dispatchEvent(new Event("focus"));
     expect(onRecheck).toHaveBeenCalledOnce();
 
-    fireEvent.click(screen.getByRole("button", { name: "Skip for now" }));
+    fireEvent.click(screen.getByRole("button", { name: "Skip" }));
     expect(onSkip).toHaveBeenCalledOnce();
   });
 
@@ -176,16 +179,13 @@ describe("OnboardingPermissionsStep", () => {
       />,
     );
 
-    expect(screen.getByText("Needs switch")).toBeTruthy();
     expect(
-      screen.getByText("Background service switch recommended."),
+      screen.getByText("Background service needs a quick switch."),
     ).toBeTruthy();
     expect(screen.queryByText(/migrate-macos-coordinator-tcc/u)).toBeNull();
     expect(screen.queryByText(/Copy command/u)).toBeNull();
 
-    fireEvent.click(
-      screen.getByRole("button", { name: "Fix background service" }),
-    );
+    fireEvent.click(screen.getByRole("button", { name: "Fix service" }));
 
     await waitFor(() =>
       expect(repairMacosLaunchAgent).toHaveBeenCalledWith({
@@ -308,12 +308,15 @@ describe("OnboardingPermissionsStep", () => {
       fireEvent.click(
         screen.getByRole("button", { name: "Open System Settings" }),
       );
-      expect(openMacosPrivacySettings).toHaveBeenCalledWith("fullDiskAccess");
+      expect(openMacosPrivacySettings).toHaveBeenCalledWith(
+        "fullDiskAccess",
+        expect.objectContaining({ reduceMotion: false }),
+      );
 
-      vi.advanceTimersByTime(2_000);
+      vi.advanceTimersByTime(1_000);
       expect(onRecheck).toHaveBeenCalledTimes(1);
 
-      vi.advanceTimersByTime(2_000);
+      vi.advanceTimersByTime(1_000);
       expect(onRecheck).toHaveBeenCalledTimes(2);
 
       rerender(

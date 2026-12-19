@@ -61,6 +61,7 @@ export const hostSchema = z.object({
   lifecycle: machineLifecycleSchema,
   maxPermissionMode: permissionModeSchema,
   availability: hostAvailabilitySchema,
+  executionEnabled: z.boolean().optional(),
   lastSeenAt: z.number().nullable(),
   lastRejectedProtocolVersion: z.number().int().positive().nullable(),
   runtimeVersion: z.string().min(1).nullable().optional(),

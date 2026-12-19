@@ -416,6 +416,14 @@ const ONLINE_RPC_RESPONSE_RESULT_FIXTURES: OnlineRpcResponseResultFixtures = {
     },
   },
   "host.rtk_status": { installed: false },
+  "host.rtk_install": {
+    installed: true,
+    version: "rtk 1.0.0",
+    binaryPath: "/usr/local/bin/rtk",
+    hooksConfigured: false,
+    method: "homebrew",
+    output: "ok",
+  },
   "host.macos_permissions": {
     platform: "darwin",
     checkedAt: "2026-12-09T15:00:00.000Z",
@@ -1341,6 +1349,8 @@ const INTENTIONAL_OPTIONAL_HOST_DAEMON_FIELDS: Record<string, string> = {
     "a provider-native root names a vendor-plugin marker file only when the plugin that knows that vendor layout declares one; absence means every skill-shaped directory under the root is a skill, and core names no vendor path itself.",
   "hostDaemonCommandSchema.targetPath":
     "project.clone omits targetPath when the daemon should derive its default checkout location for the project.",
+  "hostDaemonOnlineRpcCommandSchema.configureHooks":
+    "host.rtk_install omits configureHooks to use default hook configuration; false skips running rtk init -g.",
   "hostDaemonOnlineRpcCommandSchema.expectedSha256":
     "host.write_file may omit expectedSha256 for unconditional writes; a hash is the compare-and-swap guard and null means create-only.",
   "hostDaemonOnlineRpcCommandSchema.force":

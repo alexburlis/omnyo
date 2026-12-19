@@ -202,6 +202,42 @@ export const overlayRegistry = [
       [390, 480, 1],
     ],
   },
+  {
+    id: "OnboardingAutomationsProject",
+    kind: "surface",
+    sites: [
+      components +
+        "/onboarding/OnboardingViews.tsx#AutomationsStep DropdownMenuContent",
+    ],
+    selector: "[data-onboarding-automation-project-menu]",
+    text: "mailwerk",
+    minActions: 2,
+    trigger: '[aria-label="Choose automation project"]',
+  },
+  {
+    id: "OnboardingAutomationsModel",
+    kind: "surface",
+    sites: [
+      components +
+        "/onboarding/OnboardingViews.tsx#AutomationsStep DropdownMenuContent #2",
+    ],
+    selector: "[data-onboarding-automation-model-menu]",
+    text: "Claude Opus 4.6",
+    minActions: 2,
+    trigger: '[aria-label="Choose automation model"]',
+  },
+  {
+    id: "OnboardingSlackImport",
+    kind: "surface",
+    sites: [
+      components +
+        "/onboarding/OnboardingViews.tsx#OnboardingSlackImportDialog DialogContent",
+    ],
+    selector: "[data-onboarding-slack-dialog]",
+    text: "Import from Slack",
+    minActions: 1,
+    trigger: '[aria-label="Open Slack import"]',
+  },
 ];
 
 export function nativeOverlayRuns(registry = overlayRegistry) {

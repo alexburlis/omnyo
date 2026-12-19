@@ -44,12 +44,15 @@ export const initialUsageConsent = {
 } satisfies z.infer<typeof usageConsentSchema>;
 
 export const usageOnboardingStepSchema = z.enum([
+  "account",
   "agent",
+  "interface",
   "permissions",
   "spotlight",
   "projects",
   "chats",
   "browser",
+  "storage",
   "plugins",
   "skills",
   "automations",
@@ -252,7 +255,7 @@ export const productUsageEventSchema = z.discriminatedUnion("event", [
       properties: z
         .object({
           step: usageOnboardingStepSchema,
-          outcome: z.enum(["reached", "completed", "skipped"]),
+          outcome: z.enum(["reached", "completed", "skipped", "auto_skipped"]),
           entry: z.enum(["first_run", "replay"]),
         })
         .strict(),
@@ -385,6 +388,26 @@ export const productUsageEventSchema = z.discriminatedUnion("event", [
       properties: z.object({ view: productViewSchema }).strict(),
     })
     .strict(),
+  z
+    .object({
+      event: z.literal("onboarding_action"),
+      properties: z
+        .object({
+          step: usageOnboardingStepSchema,
+          action: z.string().regex(/^[a-z0-9_]{1,48}$/u),
+          outcome: z.enum(["started", "succeeded", "failed", "skipped"]),
+          target: z
+            .string()
+            .regex(/^[a-z0-9_.-]{1,48}$/u)
+            .optional(),
+          failure_code: z
+            .string()
+            .regex(/^[a-z0-9_.-]{1,48}$/u)
+            .optional(),
+        })
+        .strict(),
+    })
+    .strict(),
 ]);
 
 const reportFields = {
@@ -406,6 +429,7 @@ export const productUsageReportSchema = z.discriminatedUnion("event", [
   productUsageEventSchema.options[9].extend(reportFields),
   productUsageEventSchema.options[10].extend(reportFields),
   productUsageEventSchema.options[11].extend(reportFields),
+  productUsageEventSchema.options[12].extend(reportFields),
 ]);
 
 export const customizerFeedbackReportSchema = z

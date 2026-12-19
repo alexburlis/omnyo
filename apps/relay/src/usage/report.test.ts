@@ -131,3 +131,83 @@ it("exports latest fixed totals across UTC day and week boundaries, never raw va
     accounts.close();
   }
 });
+
+it("exports cohort-gated onboarding step, summary, and action aggregates", async () => {
+  const db = new DatabaseSync(":memory:");
+  const accounts = new Database(":memory:");
+  const now = Date.parse("2026-12-14T00:01Z");
+
+  try {
+    createUsageCollector(db, () => now);
+    db.exec(`INSERT INTO product_totals VALUES
+      ('2026-12-12','onboarding','{"step":"account","outcome":"completed","entry":"first_run"}',10,12),
+      ('2026-12-12','onboarding','{"step":"storage","outcome":"auto_skipped","entry":"first_run"}',5,6),
+      ('2026-12-12','onboarding_summary','{"kind":"finished","outcome":"completed","last_step":"analytics","entry":"first_run"}',10,10),
+      ('2026-12-12','onboarding_action','{"step":"skills","action":"install_rtk","outcome":"succeeded"}',10,11),
+      ('2026-12-12','onboarding_action','{"step":"skills","action":"install_rtk","outcome":"failed"}',3,3)`);
+    accounts.exec(
+      "CREATE TABLE user(id TEXT,created_at INTEGER,email TEXT); CREATE TABLE server(user_id TEXT,revoked_at INTEGER);",
+    );
+    const log = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+
+    const send = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(new Response(null, { status: 200 }));
+
+    await reportUsage("project", db, accounts, now, log, undefined, send);
+    const { batch } = JSON.parse(String(send.mock.calls[0]![1]?.body));
+    expect(batch).toContainEqual(
+      expect.objectContaining({
+        event: "omnyo_onboarding_day",
+        properties: expect.objectContaining({
+          day: "2026-12-12",
+          step: "account",
+          outcome: "completed",
+          entry: "first_run",
+          uses: 12,
+          contributors: 10,
+        }),
+      }),
+    );
+    expect(batch).toContainEqual(
+      expect.objectContaining({
+        event: "omnyo_onboarding_summary_day",
+        properties: expect.objectContaining({
+          day: "2026-12-12",
+          kind: "finished",
+          outcome: "completed",
+          last_step: "analytics",
+          entry: "first_run",
+          uses: 10,
+          contributors: 10,
+        }),
+      }),
+    );
+    expect(batch).toContainEqual(
+      expect.objectContaining({
+        event: "omnyo_onboarding_action_day",
+        properties: expect.objectContaining({
+          day: "2026-12-12",
+          step: "skills",
+          action: "install_rtk",
+          outcome: "succeeded",
+          uses: 11,
+          contributors: 10,
+        }),
+      }),
+    );
+    expect(batch).not.toContainEqual(
+      expect.objectContaining({
+        properties: expect.objectContaining({ step: "storage" }),
+      }),
+    );
+    expect(batch).not.toContainEqual(
+      expect.objectContaining({
+        properties: expect.objectContaining({ outcome: "failed" }),
+      }),
+    );
+  } finally {
+    db.close();
+    accounts.close();
+  }
+});

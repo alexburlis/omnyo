@@ -684,8 +684,10 @@ export function collectPluginAppRegistrations(
 
         const page = registration.experimental_page;
 
-        if (page !== undefined && page !== "mobile") {
-          throw new Error(`${kind}: experimental_page must be "mobile"`);
+        if (page !== undefined && page !== "mobile" && page !== "onboarding") {
+          throw new Error(
+            `${kind}: experimental_page must be "mobile" or "onboarding"`,
+          );
         }
 
         collected.settingsSections.push({

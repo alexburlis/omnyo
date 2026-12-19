@@ -108,6 +108,7 @@ export const UI_PREFERENCE_KEYS = [
   "modelPicker.favorites",
   "modelPicker.hiddenModels",
   "modelPicker.footerFavorites",
+  "interface.detail",
 ] as const;
 
 export type UiPreferenceKey = (typeof UI_PREFERENCE_KEYS)[number];
@@ -233,6 +234,11 @@ export const uiPreferenceDefinitions = {
     z.boolean(),
     true,
     "Whether desktop composers show model favorites as a one-click switcher; false keeps only the model button.",
+  ),
+  "interface.detail": defineUiPreference(
+    z.enum(["minimalist", "detailed"]).nullable(),
+    null,
+    "Preferred interface density selected during onboarding or Settings; null uses the device default.",
   ),
 } as const satisfies Record<UiPreferenceKey, UiPreferenceDefinition>;
 

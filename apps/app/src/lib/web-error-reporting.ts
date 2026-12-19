@@ -719,6 +719,36 @@ export function installWebErrorReporting(queryClient: QueryClient): void {
   sync();
 }
 
+export function captureOnboardingError(
+  error: unknown,
+  context: {
+    step: string;
+    action: string;
+    provider?: string;
+    failureCode?: string;
+  },
+): void {
+  if (active === null) return;
+
+  withScope((scope) => {
+    scope.setTag("service", WEB_ERROR_REPORTING_SERVICE);
+    scope.setTag("stage", context.step);
+    scope.setContext("diagnostic", {
+      operation: "onboarding",
+      stage: "execute",
+      outcome: "terminal",
+      failureClass: "internal",
+    });
+    scope.setContext("onboarding", {
+      step: context.step,
+      action: context.action,
+      ...(context.provider ? { provider: context.provider } : {}),
+      ...(context.failureCode ? { failureCode: context.failureCode } : {}),
+    });
+    active?.client.captureException(error, undefined, scope);
+  });
+}
+
 export function createRootErrorHandler<
   Info extends { componentStack?: string; errorBoundary?: unknown },
 >(

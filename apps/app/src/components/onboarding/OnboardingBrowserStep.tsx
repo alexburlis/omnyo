@@ -11,6 +11,9 @@ import {
   syncCandidates,
   type SyncCandidate,
 } from "@/components/settings/browser-import-wizard";
+import { Button } from "@omnyo/shared-ui/button";
+import { Icon } from "@omnyo/shared-ui/icon";
+import { captureOnboardingError } from "@/lib/web-error-reporting";
 import {
   BrowserStep,
   OnboardingLayout,
@@ -287,9 +290,14 @@ export function OnboardingBrowserStep({
         dispatch({ type: "connect-settled" });
         onContinue();
       })
-      .catch(() => {
+      .catch((error: unknown) => {
         if (!isMountedRef.current) return;
 
+        captureOnboardingError(error, {
+          step: "browser",
+          action: "connect_browser",
+          failureCode: "connect_failed",
+        });
         dispatch({
           type: "connect-failed",
           message: `Could not connect ${selected.browserName}.`,
@@ -311,8 +319,13 @@ export function OnboardingBrowserStep({
       .then(() => {
         if (isMountedRef.current) onSkip();
       })
-      .catch(() => {
+      .catch((error: unknown) => {
         if (isMountedRef.current) {
+          captureOnboardingError(error, {
+            step: "browser",
+            action: "skip_browser",
+            failureCode: "skip_failed",
+          });
           dispatch({
             type: "skip-failed",
             message: "Could not turn off login sync.",
@@ -321,9 +334,9 @@ export function OnboardingBrowserStep({
       });
   };
 
-  const primaryLabel =
-    selected === null || connected
-      ? "Continue"
+  const connectLabel =
+    selected === null
+      ? "Connect"
       : failedConnect
         ? "Try again"
         : chrome.compact
@@ -335,35 +348,51 @@ export function OnboardingBrowserStep({
       {...chrome}
       step="browser"
       title="Use your browser's logins"
-      description="Omnyo's browser and your agents stay signed in to the sites you use. Logins stay on this computer."
-      primaryLabel={primaryLabel}
+      description="Stay signed in to your sites. Logins stay on this computer."
+      actionComplete={connected}
+      actionCompleteLabel="Browser connected"
+      primaryLabel={connected ? "Continue" : "Skip"}
+      primaryVariant={connected ? "default" : "outline"}
       primaryBusy={pending}
       primaryDisabled={state.kind === "loading" || pending}
-      {...(selected === null || connected
-        ? {}
-        : { secondaryLabel: "Not now", onSecondary: skip })}
-      onPrimary={selected === null || connected ? onContinue : connect}
+      onPrimary={connected ? onContinue : skip}
       onBack={onBack}
     >
-      <BrowserStep
-        loading={state.kind === "loading"}
-        note={permissionNote}
-        selected={selected}
-        choices={ready?.candidates ?? []}
-        selectedIsDefault={
-          selected !== null && selected.key === ready?.recommended?.key
-        }
-        connected={connected}
-        error={
-          state.kind === "error"
-            ? "Could not check the browsers on this computer."
-            : error
-        }
-        disabled={pending}
-        onSelect={(key) => {
-          dispatch({ type: "select-source", key });
-        }}
-      />
+      <div className="flex flex-col gap-3">
+        <BrowserStep
+          loading={state.kind === "loading"}
+          note={permissionNote}
+          selected={selected}
+          choices={ready?.candidates ?? []}
+          selectedIsDefault={
+            selected !== null && selected.key === ready?.recommended?.key
+          }
+          connected={connected}
+          error={
+            state.kind === "error"
+              ? "Could not check the browsers on this computer."
+              : error
+          }
+          disabled={pending}
+          onSelect={(key) => {
+            dispatch({ type: "select-source", key });
+          }}
+        />
+        {selected !== null && !connected ? (
+          <div>
+            <Button
+              type="button"
+              disabled={pending || state.kind === "loading"}
+              onClick={connect}
+            >
+              {pending ? (
+                <Icon name="Spinner" aria-hidden className="animate-spin" />
+              ) : null}
+              {connectLabel}
+            </Button>
+          </div>
+        ) : null}
+      </div>
     </OnboardingLayout>
   );
 }

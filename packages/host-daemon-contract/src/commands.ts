@@ -2141,8 +2141,35 @@ export const hostDaemonCommandRegistry = {
   "host.rtk_status": onlineRpc(
     "host.rtk_status",
     z.object({ type: z.literal("host.rtk_status") }).strict(),
-    z.object({ installed: z.boolean() }).strict(),
+    z
+      .object({
+        installed: z.boolean(),
+        version: z.string().nullable().optional(),
+        binaryPath: z.string().nullable().optional(),
+      })
+      .strict(),
     true,
+  ),
+  "host.rtk_install": onlineRpc(
+    "host.rtk_install",
+    z
+      .object({
+        type: z.literal("host.rtk_install"),
+        configureHooks: z.boolean().optional(),
+      })
+      .strict(),
+    z
+      .object({
+        installed: z.boolean(),
+        version: z.string().nullable(),
+        binaryPath: z.string().nullable(),
+        hooksConfigured: z.boolean(),
+        method: z.enum(["homebrew", "script", "winget", "existing"]),
+        output: z.string(),
+        error: z.string().optional(),
+      })
+      .strict(),
+    false,
   ),
   "host.macos_permissions": onlineRpc(
     "host.macos_permissions",

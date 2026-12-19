@@ -30,12 +30,13 @@ import {
   type AgentSetupState,
   type OnboardingStepId,
 } from "./onboarding-model";
+import { AccountStep } from "./AccountStep";
+import { InterfaceStep } from "./InterfaceStep";
 import { OnboardingIntro } from "./OnboardingIntro";
-import { OnboardingMark } from "./OnboardingMark";
-import { OnboardingSpotlightStep } from "./OnboardingSpotlightStep";
 import { OnboardingPermissionsStep } from "./OnboardingPermissionsStep";
 import { OnboardingStage, type OnboardingStageAgent } from "./OnboardingStage";
 import { RecommendedSkillsStep } from "./RecommendedSkillsStep";
+import { StorageStep } from "./StorageStep";
 import acpLogoUrl from "../../../../../plugins/provider-acp-next/icons/acp.svg";
 import antigravityLogoUrl from "../../../../../plugins/provider-acp-next/icons/antigravity.svg";
 import cursorLogoUrl from "../../../../../plugins/provider-acp-next/icons/cursor.svg";
@@ -976,7 +977,6 @@ function TeamChatFrame({
   onToggleTeamChat = noop,
   onWorkspaceNameChange = noop,
   onEnableTeamChatAndInvite = noop,
-  onToggleSlackImport = noop,
   onSecondary,
   ...chrome
 }: StepChromeProps & {
@@ -990,7 +990,6 @@ function TeamChatFrame({
   onToggleTeamChat?: (enabled: boolean) => void;
   onWorkspaceNameChange?: (name: string) => void;
   onEnableTeamChatAndInvite?: () => void;
-  onToggleSlackImport?: (queued: boolean) => void;
 }) {
   return (
     <OnboardingLayout
@@ -1029,7 +1028,6 @@ function TeamChatFrame({
         onWorkspaceNameChange={onWorkspaceNameChange}
         onEnableTeamChatAndInvite={onEnableTeamChatAndInvite}
         onCopyInviteUrl={noop}
-        onToggleSlackImport={onToggleSlackImport}
         onOpenSlackImportNow={chrome.onPrimary ?? noop}
       />
     </OnboardingLayout>
@@ -1375,11 +1373,6 @@ function InteractiveFlowRun({
                 setTeamChatEnabled(true);
                 setInviteUrl("https://omnyo.link/join/example");
               }}
-              onToggleSlackImport={(queued) => {
-                setSlackImportQueued(queued);
-
-                if (queued) setTeamChatEnabled(true);
-              }}
               onPrimary={() => setView("analytics")}
               onSecondary={() => {
                 setTeamChatEnabled(false);
@@ -1411,7 +1404,6 @@ export function FullFirstRun() {
   if (!started) {
     return (
       <div className="flex h-dvh flex-col items-center justify-center gap-6 bg-background text-foreground">
-        <OnboardingMark className="size-12 text-foreground" />
         <Button
           size="lg"
           onClick={() => {
@@ -2138,11 +2130,9 @@ const WINDOW_STAGE_AGENTS: readonly OnboardingStageAgent[] = [
 
 function stepFrame(step: OnboardingStepId, chrome: StepChromeProps): ReactNode {
   switch (step) {
-    case "agent":
-      return <ProviderChoicesFrame {...chrome} />;
-    case "spotlight":
+    case "account":
       return (
-        <OnboardingSpotlightStep
+        <AccountStep
           chrome={{
             compact: chrome.compact ?? false,
             reserveMacosTrafficLights: false,
@@ -2151,10 +2141,46 @@ function stepFrame(step: OnboardingStepId, chrome: StepChromeProps): ReactNode {
             onSelectStep: chrome.onSelectStep ?? noop,
             onSkipAll: chrome.onSkipAll ?? noop,
           }}
-          hostId={null}
+          onSignedInStandalone={noop}
+          onLinkedRemote={noop}
+          onContinueStandalone={chrome.onPrimary ?? noop}
+          onActionTelemetry={noop}
+        />
+      );
+    case "interface":
+      return (
+        <InterfaceStep
+          chrome={{
+            compact: chrome.compact ?? false,
+            reserveMacosTrafficLights: false,
+            steps: ONBOARDING_STEPS,
+            previousStep: chrome.previousStep ?? null,
+            onSelectStep: chrome.onSelectStep ?? noop,
+            onSkipAll: chrome.onSkipAll ?? noop,
+          }}
+          value="minimalist"
+          onChange={noop}
           onBack={chrome.onBack ?? noop}
-          onContinue={noop}
-          onSkip={noop}
+          onContinue={chrome.onPrimary ?? noop}
+        />
+      );
+    case "agent":
+      return <ProviderChoicesFrame {...chrome} />;
+    case "storage":
+      return (
+        <StorageStep
+          chrome={{
+            compact: chrome.compact ?? false,
+            reserveMacosTrafficLights: false,
+            steps: ONBOARDING_STEPS,
+            previousStep: chrome.previousStep ?? null,
+            onSelectStep: chrome.onSelectStep ?? noop,
+            onSkipAll: chrome.onSkipAll ?? noop,
+          }}
+          storagePluginEnabled={false}
+          isMacos
+          onBack={chrome.onBack ?? noop}
+          onContinue={chrome.onPrimary ?? noop}
         />
       );
     case "permissions":

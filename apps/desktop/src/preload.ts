@@ -6,6 +6,7 @@ import {
   omnyoDesktopInstallUpdateOptionsSchema,
   type OmnyoDesktopInstallUpdateOptions,
   omnyoDesktopBrowserCookieSyncStatusSchema,
+  omnyoDesktopFullDiskAccessStatusSchema,
   spotlightVerificationSchema,
   omnyoDesktopBrowserEvaluateResultSchema,
   omnyoDesktopBrowserFindResultSchema,
@@ -22,6 +23,11 @@ import {
   omnyoDesktopInfoSchema,
   omnyoDesktopLocalDaemonStatusPortSchema,
   omnyoDesktopNativeFileClassificationsSchema,
+  omnyoDesktopAccountDiscoveryResultSchema,
+  omnyoDesktopConnectResultSchema,
+  omnyoDesktopConnectServerSchema,
+  omnyoDesktopLinkWorkerResultSchema,
+  omnyoDesktopServerModeSchema,
   omnyoDesktopServerChoicesSchema,
   omnyoDesktopSkillPackImportLinkSchema,
   omnyoDesktopWindowStateSchema,
@@ -101,6 +107,8 @@ import {
   OMNYO_DESKTOP_BROWSER_COOKIE_SYNC_RUN_CHANNEL,
   OMNYO_DESKTOP_BROWSER_OPEN_FULL_DISK_ACCESS_SETTINGS_CHANNEL,
   OMNYO_DESKTOP_BROWSER_OPEN_MACOS_PRIVACY_SETTINGS_CHANNEL,
+  OMNYO_DESKTOP_BROWSER_CHECK_FULL_DISK_ACCESS_CHANNEL,
+  OMNYO_DESKTOP_BROWSER_MACOS_FDA_GRANTED_CHANNEL,
   OMNYO_DESKTOP_BROWSER_VERIFY_MACOS_SPOTLIGHT_CHANNEL,
   OMNYO_DESKTOP_BROWSER_OPEN_MACOS_SPOTLIGHT_SETTINGS_CHANNEL,
   OMNYO_DESKTOP_BROWSER_START_MACOS_APP_DRAG_CHANNEL,
@@ -110,6 +118,12 @@ import {
   OMNYO_DESKTOP_BROWSER_EVALUATE_CHANNEL,
   OMNYO_DESKTOP_BROWSER_PAGE_MESSAGE_CHANNEL,
 } from "./desktop-browser-ipc.js";
+import {
+  OMNYO_DESKTOP_ONBOARDING_ACCOUNT_CONNECT_CONTROLLER_CHANNEL,
+  OMNYO_DESKTOP_ONBOARDING_ACCOUNT_CONNECT_WORKER_CHANNEL,
+  OMNYO_DESKTOP_ONBOARDING_ACCOUNT_DISCOVER_CHANNEL,
+  OMNYO_DESKTOP_ONBOARDING_ACCOUNT_SERVER_MODE_CHANNEL,
+} from "./onboarding-account-ipc.js";
 import {
   OMNYO_DESKTOP_GET_SERVER_CHOICES_CHANNEL,
   OMNYO_DESKTOP_SERVER_CHOICES_CHANGED_CHANNEL,
@@ -523,9 +537,31 @@ const omnyoBrowserApi: OmnyoDesktopBrowserApi = {
   openFullDiskAccessSettings: sendChannel(
     OMNYO_DESKTOP_BROWSER_OPEN_FULL_DISK_ACCESS_SETTINGS_CHANNEL,
   ),
-  openMacosPrivacySettings: sendChannel(
-    OMNYO_DESKTOP_BROWSER_OPEN_MACOS_PRIVACY_SETTINGS_CHANNEL,
-  ),
+  openMacosPrivacySettings: (pane, options) => {
+    ipcRenderer.send(
+      OMNYO_DESKTOP_BROWSER_OPEN_MACOS_PRIVACY_SETTINGS_CHANNEL,
+      options === undefined ? pane : { pane, ...options },
+    );
+  },
+  checkFullDiskAccess: () =>
+    invokeParsed(
+      OMNYO_DESKTOP_BROWSER_CHECK_FULL_DISK_ACCESS_CHANNEL,
+      omnyoDesktopFullDiskAccessStatusSchema,
+    ),
+  onMacosFullDiskAccessGranted: (listener) => {
+    const handler = () => {
+      listener();
+    };
+
+    ipcRenderer.on(OMNYO_DESKTOP_BROWSER_MACOS_FDA_GRANTED_CHANNEL, handler);
+
+    return () => {
+      ipcRenderer.removeListener(
+        OMNYO_DESKTOP_BROWSER_MACOS_FDA_GRANTED_CHANNEL,
+        handler,
+      );
+    };
+  },
   verifyMacosSpotlight: async (paths) => {
     if (!navigator.userActivation.isActive) return "unavailable";
 
@@ -762,6 +798,30 @@ const omnyoDesktopApi: OmnyoDesktopApi = {
     } catch {
       return null;
     }
+  },
+  onboardingAccount: {
+    signInAndDiscoverServers: () =>
+      invokeParsed(
+        OMNYO_DESKTOP_ONBOARDING_ACCOUNT_DISCOVER_CHANNEL,
+        omnyoDesktopAccountDiscoveryResultSchema,
+      ),
+    connectControllerOnly: (server) =>
+      invokeParsed(
+        OMNYO_DESKTOP_ONBOARDING_ACCOUNT_CONNECT_CONTROLLER_CHANNEL,
+        omnyoDesktopConnectResultSchema,
+        omnyoDesktopConnectServerSchema.parse(server),
+      ),
+    connectAndLinkWorker: (server) =>
+      invokeParsed(
+        OMNYO_DESKTOP_ONBOARDING_ACCOUNT_CONNECT_WORKER_CHANNEL,
+        omnyoDesktopLinkWorkerResultSchema,
+        omnyoDesktopConnectServerSchema.parse(server),
+      ),
+    getServerMode: () =>
+      invokeParsed(
+        OMNYO_DESKTOP_ONBOARDING_ACCOUNT_SERVER_MODE_CHANNEL,
+        omnyoDesktopServerModeSchema,
+      ),
   },
 };
 

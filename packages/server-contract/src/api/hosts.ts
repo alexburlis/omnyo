@@ -173,6 +173,16 @@ export type UpdateHostAvailabilityRequest = z.infer<
   typeof updateHostAvailabilityRequestSchema
 >;
 
+export const updateHostExecutionRequestSchema = z
+  .object({
+    executionEnabled: z.boolean(),
+  })
+  .strict();
+
+export type UpdateHostExecutionRequest = z.infer<
+  typeof updateHostExecutionRequestSchema
+>;
+
 export const updateHostSharingRequestSchema = z
   .object({
     audience: hostSharingAudienceSchema,
@@ -202,8 +212,19 @@ export type HostPathsExistRequest = PathsExistRequest;
 
 export type HostPathsExistResponse = PathsExistResponse;
 
+export const hostRtkInstallRequestSchema = z
+  .object({
+    configureHooks: z.boolean().optional(),
+  })
+  .strict();
+
+export type HostRtkInstallRequest = z.infer<typeof hostRtkInstallRequestSchema>;
+
 export type HostRtkStatusResponse =
   HostDaemonOnlineRpcResult<"host.rtk_status">;
+
+export type HostRtkInstallResponse =
+  HostDaemonOnlineRpcResult<"host.rtk_install">;
 
 export type {
   MacosPermissionCaughtIssue,

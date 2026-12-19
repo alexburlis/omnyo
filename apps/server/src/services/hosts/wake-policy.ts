@@ -69,6 +69,7 @@ const hostCommandWakePolicy = {
   "host.browse_directory": "work",
   "host.paths_exist": "work",
   "host.rtk_status": "never",
+  "host.rtk_install": "work",
   "host.macos_permissions": "never",
   "host.macos_permissions.repair_launch_agent": "never",
   "host.macos_permissions.open_settings": "never",

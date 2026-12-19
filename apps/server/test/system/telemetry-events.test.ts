@@ -29,6 +29,18 @@ describe("client telemetry events", () => {
           properties: { step: "browser", entry: "first_run" },
         },
         {
+          name: "onboarding_step_auto_skipped",
+          properties: { step: "permissions", entry: "first_run" },
+        },
+        {
+          name: "onboarding_action",
+          properties: {
+            step: "skills",
+            action: "install_rtk",
+            outcome: "succeeded",
+          },
+        },
+        {
           name: "onboarding_agent_state",
           properties: {
             entry: "first_run",

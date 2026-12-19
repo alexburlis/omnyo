@@ -111,6 +111,17 @@ function ChatRowResult({
   );
 }
 
+const UNAVAILABLE_BADGES: Record<
+  Exclude<PreviewChat["status"], "ready">,
+  { label: string; tone: "neutral" | "success" | "warning" }
+> = {
+  "already-imported": { label: "Imported", tone: "success" },
+  "omnyo-chat": { label: "In Omnyo", tone: "neutral" },
+  "folder-missing": { label: "Folder missing", tone: "warning" },
+  "not-a-project-folder": { label: "Outside project", tone: "neutral" },
+  "cwd-mismatch": { label: "Folder moved", tone: "warning" },
+};
+
 function ChatRow({
   chat,
   project,
@@ -165,18 +176,28 @@ function ChatRow({
             {chat.title}
           </span>
           <span className="block truncate text-xs text-muted-foreground">
-            {ready && project !== null
+            {(ready && project !== null
               ? [
                   projectLabel(project),
                   PROVIDER_LABELS[chat.providerId],
                   formatRelativeTime(chat.lastMessageAt, nowMs),
-                ].join(" · ")
+                ]
               : [
-                  chat.reason ?? "",
                   PROVIDER_LABELS[chat.providerId],
                   formatRelativeTime(chat.lastMessageAt, nowMs),
-                ].join(" · ")}
+                ]
+            )
+              .filter((part) => part.trim().length > 0)
+              .join(" · ")}
           </span>
+          {!ready && chat.reason ? (
+            <span
+              title={chat.reason}
+              className="mt-0.5 block break-words text-xs text-muted-foreground"
+            >
+              {chat.reason}
+            </span>
+          ) : null}
         </label>
         {result === undefined || result.message === null ? null : (
           <p
@@ -203,9 +224,12 @@ function ChatRow({
         ) : null}
       </div>
       {result === undefined ? (
-        ready ? null : (
-          <StatusBadge tone="neutral" className="mt-px">
-            Can’t import
+        chat.status === "ready" ? null : (
+          <StatusBadge
+            tone={UNAVAILABLE_BADGES[chat.status].tone}
+            className="mt-px shrink-0"
+          >
+            {UNAVAILABLE_BADGES[chat.status].label}
           </StatusBadge>
         )
       ) : (
@@ -226,7 +250,11 @@ function LoadingRows() {
   );
 }
 
-export function ChatImportPanel() {
+export function ChatImportPanel({
+  embedded = false,
+}: {
+  embedded?: boolean;
+} = {}) {
   const rpc = useRpc<typeof chatImportRpc>();
   const navigate = experimental_useAppNavigate();
   const [daysText, setDaysText] = useState(String(DEFAULT_DAYS));
@@ -392,6 +420,8 @@ export function ChatImportPanel() {
     const queued = batch;
     setProgress({ done: 0, total: queued.length });
 
+    let importedCount = 0;
+
     for (const [index, { chat, project }] of queued.entries()) {
       let result: ImportChatOutput;
 
@@ -415,10 +445,25 @@ export function ChatImportPanel() {
         };
       }
 
+      if (
+        result.status === "imported" ||
+        result.status === "already-imported"
+      ) {
+        importedCount += 1;
+      }
+
       if (mountedRef.current) {
         setResults((current) => new Map(current).set(chat.key, result));
         setProgress({ done: index + 1, total: queued.length });
       }
+    }
+
+    if (importedCount > 0 && typeof window !== "undefined") {
+      window.dispatchEvent(
+        new CustomEvent("omnyo:onboarding-chats-imported", {
+          detail: { importedCount },
+        }),
+      );
     }
 
     if (mountedRef.current) await relist(data);
@@ -504,6 +549,7 @@ export function ChatImportPanel() {
 
       <LiveSwitch
         hostId={hostId ?? state.data?.hostId ?? machines?.primaryHostId ?? null}
+        hideViewLink={embedded}
       />
 
       {state.status === "loading" ? <LoadingRows /> : null}
@@ -585,22 +631,69 @@ export function ChatImportPanel() {
             </div>
             <ul
               aria-label="Chats to import"
-              className="max-h-80 divide-y divide-border overflow-y-auto"
+              className={cn(
+                "divide-y divide-border overflow-y-auto",
+                embedded ? "max-h-[220px]" : "max-h-80",
+              )}
             >
-              {data.chats.map((chat) => (
-                <ChatRow
-                  key={chat.key}
-                  chat={chat}
-                  project={plan?.targets.get(chat.key) ?? null}
-                  nowMs={data.nowMs}
-                  checked={!unticked.has(chat.key)}
-                  disabled={busy || isDone(results.get(chat.key))}
-                  result={results.get(chat.key)}
-                  onCheckedChange={(checked) => setChecked(chat.key, checked)}
-                  onOpen={openThread}
-                />
-              ))}
+              {data.chats
+                .filter((chat) => chat.status === "ready")
+                .map((chat) => (
+                  <ChatRow
+                    key={chat.key}
+                    chat={chat}
+                    project={plan?.targets.get(chat.key) ?? null}
+                    nowMs={data.nowMs}
+                    checked={!unticked.has(chat.key)}
+                    disabled={busy || isDone(results.get(chat.key))}
+                    result={results.get(chat.key)}
+                    onCheckedChange={(checked) => setChecked(chat.key, checked)}
+                    onOpen={openThread}
+                  />
+                ))}
             </ul>
+            {(() => {
+              const unavailable = data.chats.filter(
+                (chat) => chat.status !== "ready",
+              );
+
+              if (unavailable.length === 0) return null;
+
+              return (
+                <details className="border-t border-border">
+                  <summary className="cursor-pointer select-none px-3 py-2 text-xs text-muted-foreground hover:text-foreground">
+                    {plural(
+                      unavailable.length,
+                      "unavailable chat",
+                      "unavailable chats",
+                    )}
+                  </summary>
+                  <ul
+                    aria-label="Unavailable chats"
+                    className={cn(
+                      "divide-y divide-border overflow-y-auto border-t border-border",
+                      embedded ? "max-h-[160px]" : "max-h-60",
+                    )}
+                  >
+                    {unavailable.map((chat) => (
+                      <ChatRow
+                        key={chat.key}
+                        chat={chat}
+                        project={plan?.targets.get(chat.key) ?? null}
+                        nowMs={data.nowMs}
+                        checked={false}
+                        disabled={busy || isDone(results.get(chat.key))}
+                        result={results.get(chat.key)}
+                        onCheckedChange={(checked) =>
+                          setChecked(chat.key, checked)
+                        }
+                        onOpen={openThread}
+                      />
+                    ))}
+                  </ul>
+                </details>
+              );
+            })()}
           </div>
           {newProjectNames.length > 0 ? (
             <p className="flex items-start gap-1.5 text-xs text-muted-foreground">

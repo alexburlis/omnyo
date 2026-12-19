@@ -171,6 +171,29 @@ describe("same-origin browser diagnostics relay", () => {
       });
 
       expect(sensitive.status).toBe(400);
+
+      const withOnboardingContexts = await harness.app.request(
+        "/api/v1/system/web-errors",
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: body({
+            contexts: {
+              pluginRequest: {
+                pluginId: "skill-discovery",
+                method: "packConfirm",
+              },
+              onboarding: {
+                step: "skills",
+                action: "install_skill",
+                failureCode: "skill_install_failed",
+              },
+            },
+          }),
+        },
+      );
+
+      expect(withOnboardingContexts.status).not.toBe(400);
     });
   });
 });

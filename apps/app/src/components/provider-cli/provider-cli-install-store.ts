@@ -428,19 +428,24 @@ function runInstall(job: ProviderCliInstallJob): void {
       ) {
         const runningThreadCount = runningThreadCountFromError(error);
 
-        const hostName =
-          job.hostName ?? resolveCachedHostName(queryClient, hostId);
+        if (
+          httpError.code === "threads_running" ||
+          (runningThreadCount !== null && runningThreadCount > 0)
+        ) {
+          const hostName =
+            job.hostName ?? resolveCachedHostName(queryClient, hostId);
 
-        setSnapshot({
-          pendingForceConfirmation: {
-            hostId,
-            hostName,
-            issue,
-            runningThreadCount,
-          },
-        });
+          setSnapshot({
+            pendingForceConfirmation: {
+              hostId,
+              hostName,
+              issue,
+              runningThreadCount,
+            },
+          });
 
-        return;
+          return;
+        }
       }
 
       const message = error instanceof Error ? error.message : String(error);

@@ -410,6 +410,32 @@ export const recordTelemetryEventRequestSchema = z.discriminatedUnion("name", [
     .strict(),
   z
     .object({
+      name: z.literal("onboarding_step_auto_skipped"),
+      properties: onboardingStepTelemetryPropertiesSchema,
+    })
+    .strict(),
+  z
+    .object({
+      name: z.literal("onboarding_action"),
+      properties: z
+        .object({
+          step: usageOnboardingStepSchema,
+          action: z.string().regex(/^[a-z0-9_]{1,48}$/u),
+          outcome: z.enum(["started", "succeeded", "failed", "skipped"]),
+          target: z
+            .string()
+            .regex(/^[a-z0-9_.-]{1,48}$/u)
+            .optional(),
+          failure_code: z
+            .string()
+            .regex(/^[a-z0-9_.-]{1,48}$/u)
+            .optional(),
+        })
+        .strict(),
+    })
+    .strict(),
+  z
+    .object({
       name: z.literal("onboarding_finished"),
       properties: z
         .object({

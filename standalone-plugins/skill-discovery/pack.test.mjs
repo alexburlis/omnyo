@@ -223,19 +223,35 @@ test("Marketplace review fetches the listed immutable Markdown and rejects a cha
   );
 });
 
-test("Marketplace provider setup cannot be imported as a standalone skill", async () => {
+test("Marketplace skills with setupUrl still support SHA-256-verified standalone install", async () => {
+  const text = fixture.skills[0].files[0].content;
+  const digest = packArtifact(text).digest;
   const setupUrl = `https://github.com/github/awesome-copilot/blob/${skill.revision}/README.md#install`;
-  const source = { kind: "marketplace", slug: skill.slug, digest: skill.sha256 };
+  const source = { kind: "marketplace", slug: skill.slug, digest };
 
   const catalog = {
     schemaVersion: 1,
-    items: [{ ...skill, publisher: "github/awesome-copilot", setupUrl }],
+    items: [{ ...skill, sha256: digest, publisher: "github/awesome-copilot", setupUrl }],
   };
 
   await assert.rejects(
-    loadPackArtifact(source, async () => Response.json(catalog)),
-    /requires the provider setup/u,
+    loadPackArtifact(source, async (url) =>
+      new URL(url).pathname.endsWith("/marketplace.json")
+        ? Response.json(catalog)
+        : new Response(text + "changed"),
+    ),
+    /SHA-256/u,
   );
+
+  const loaded = decodeSkillPack(
+    await loadPackArtifact(source, async (url) =>
+      new URL(url).pathname.endsWith("/marketplace.json")
+        ? Response.json(catalog)
+        : new Response(text),
+    ),
+  );
+
+  assert.equal(loaded.skills[0].files[0].content, text);
 });
 
 test("a workspace from another project cannot be used as the review destination", async () => {

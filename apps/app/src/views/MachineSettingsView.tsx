@@ -57,6 +57,7 @@ import {
   useRetryHostCleanup,
   useRetryHostUpdate,
   useSetHostAvailability,
+  useSetHostExecutionEnabled,
   useSuspendHost,
   useUpdateHostPermissionCeiling,
 } from "@/hooks/mutations/host-mutations";
@@ -315,6 +316,7 @@ export function MachineSettingsView() {
   const retryHostCleanup = useRetryHostCleanup();
   const updatePermissionCeiling = useUpdateHostPermissionCeiling();
   const setHostAvailability = useSetHostAvailability();
+  const setHostExecutionEnabled = useSetHostExecutionEnabled();
   const teamMeQuery = useTeamMe();
   const isOwner = teamMeQuery.data?.role === "owner" && !teamMeQuery.isLoading;
   const teamMe = teamMeQuery.data;
@@ -572,6 +574,32 @@ export function MachineSettingsView() {
                       showMutationErrorToast({
                         error,
                         fallbackMessage: `Couldn't change ${host.name}'s availability.`,
+                      });
+                    },
+                  },
+                )
+              }
+            />
+          </SettingsWithControl>
+          <SettingsWithControl
+            label="Run agents on this machine"
+            description="Turn off to keep this machine as a controller only without running local agents."
+          >
+            <Switch
+              aria-label={`Run agents on ${host.name}`}
+              checked={host.executionEnabled ?? true}
+              disabled={setHostExecutionEnabled.isPending}
+              onCheckedChange={(executionEnabled) =>
+                setHostExecutionEnabled.mutate(
+                  {
+                    hostId: host.id,
+                    executionEnabled,
+                  },
+                  {
+                    onError: (error) => {
+                      showMutationErrorToast({
+                        error,
+                        fallbackMessage: `Couldn't update agent execution for ${host.name}.`,
                       });
                     },
                   },

@@ -42,6 +42,7 @@ export interface UpdateHostInput {
   lastRejectedProtocolVersion?: number | null;
   maxPermissionMode?: PermissionMode;
   availability?: "available" | "away";
+  executionEnabled?: number;
   name?: string;
   machineProviderId?: string | null;
   phase?:
@@ -310,6 +311,9 @@ export function updateHost(
       ...(input.availability !== undefined
         ? { availability: input.availability }
         : {}),
+      ...(input.executionEnabled !== undefined
+        ? { executionEnabled: input.executionEnabled }
+        : {}),
       ...(input.lastRejectedProtocolVersion !== undefined
         ? { lastRejectedProtocolVersion: input.lastRejectedProtocolVersion }
         : {}),
@@ -353,4 +357,15 @@ export function updateHost(
   notifyHostMutation(db, notifier, existing, updated);
 
   return updated;
+}
+
+export function setHostExecutionEnabled(
+  db: DbConnection,
+  notifier: DbNotifier,
+  hostId: string,
+  executionEnabled: boolean,
+) {
+  return updateHost(db, notifier, hostId, {
+    executionEnabled: executionEnabled ? 1 : 0,
+  });
 }

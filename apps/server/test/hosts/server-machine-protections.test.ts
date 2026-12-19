@@ -93,4 +93,42 @@ describe("server machine protections", () => {
       expect(getHost(harness.db, otherMachine)?.phase).toBe("active");
       expect(getHost(harness.db, serverMachine)?.phase).toBe("creating");
     }));
+
+  it("toggles executionEnabled via PATCH /api/v1/hosts/:id/execution", () =>
+    withTestHarness(async (harness) => {
+      const serverMachine = insertProviderMachine(harness, "exec-toggle-mac");
+      seedPrimaryHost(harness.deps, serverMachine);
+
+      const disable = await harness.app.request(
+        `/api/v1/hosts/${serverMachine}/execution`,
+        {
+          method: "PATCH",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ executionEnabled: false }),
+        },
+      );
+
+      expect(disable.status).toBe(200);
+      expect(await readJson(disable)).toMatchObject({
+        id: serverMachine,
+        executionEnabled: false,
+      });
+      expect(getHost(harness.db, serverMachine)?.executionEnabled).toBe(0);
+
+      const enable = await harness.app.request(
+        `/api/v1/hosts/${serverMachine}/execution`,
+        {
+          method: "PATCH",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ executionEnabled: true }),
+        },
+      );
+
+      expect(enable.status).toBe(200);
+      expect(await readJson(enable)).toMatchObject({
+        id: serverMachine,
+        executionEnabled: true,
+      });
+      expect(getHost(harness.db, serverMachine)?.executionEnabled).toBe(1);
+    }));
 });

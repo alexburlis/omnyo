@@ -231,7 +231,10 @@ describe("provider maintenance kit", () => {
     expect(linuxCommand.args[0]).toBe("-c");
     expect(linuxCommand.args[2]).toBe("_");
     expect(linuxCommand.args[3]).toBe("https://example.test/install.sh");
-    expect(linuxCommand.args[1]).toContain('"$1"');
+    expect(linuxCommand.args[1]).toContain('curl -fsSL -o "$tmp" -- "$1"');
+    expect(linuxCommand.displayCommand).toContain(
+      'curl -fsSL -o "$tmp" -- https://example.test/install.sh',
+    );
     expect(
       downloadedInstallerCommand("https://example.test/install.sh", {
         platform: "win32",

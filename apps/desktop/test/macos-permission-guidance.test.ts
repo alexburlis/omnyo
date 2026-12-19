@@ -317,7 +317,7 @@ describe("macos permission guidance", () => {
     expect(html).toContain('data-action="reveal"');
     expect(html).not.toContain('data-action="check"');
     expect(html).toContain('data-action="dismiss"');
-    expect(html).toContain("Drag Omnyo &lt;Dev&gt; into Full Disk Access");
+    expect(html).toContain("Drop Omnyo &lt;Dev&gt; into Full Disk Access");
   });
 });
 
@@ -345,6 +345,10 @@ describe("createMacosPermissionGuidanceController", () => {
     const win = electronTestState.instances[0]!;
     expect(win.webContents.setWindowOpenHandler).toHaveBeenCalledTimes(1);
     expect(win.webContents.openHandler?.()).toEqual({ action: "deny" });
+    expect(win.setVisibleOnAllWorkspaces).toHaveBeenCalledWith(true, {
+      visibleOnFullScreen: true,
+      skipTransformProcessType: true,
+    });
 
     const externalNavEvent = { preventDefault: vi.fn() };
     win.webContents.emit(
@@ -536,7 +540,95 @@ it("removes the manual check when setup monitors access and retains Skip and Fin
   });
 
   expect(html).not.toContain('data-action="check"');
-  expect(html).toContain("automatically");
+  expect(html).toContain("Drag Omnyo into the list, then turn it on.");
   expect(html).toContain('data-action="dismiss"');
   expect(html).toContain('data-action="reveal"');
+});
+
+describe("guidance arc animation and live FDA polling", () => {
+  beforeEach(() => {
+    electronTestState.instances.length = 0;
+    electronTestState.ipcHandlers.clear();
+    electronTestState.openExternal.mockClear();
+    electronTestState.showItemInFolder.mockClear();
+  });
+
+  it("animates from originRect when reduceMotion is false and skips arc when reduceMotion is true", () => {
+    vi.useFakeTimers();
+
+    try {
+      const controller = createMacosPermissionGuidanceController({
+        preloadPath: "/tmp/preload.js",
+        iconPath: "/tmp/icon.png",
+        probeFullDiskAccess: vi.fn().mockResolvedValue("denied"),
+      });
+
+      controller.openSettingsWithGuidance("fullDiskAccess", {
+        originRect: { x: 100, y: 200, width: 120, height: 80 },
+        reduceMotion: false,
+      });
+
+      const win = electronTestState.instances[0]!;
+      win.emit("ready-to-show");
+      vi.advanceTimersByTime(450);
+      expect(win.setBounds).toHaveBeenCalled();
+      controller.dismiss();
+
+      electronTestState.instances.length = 0;
+      controller.openSettingsWithGuidance("fullDiskAccess", {
+        originRect: { x: 100, y: 200, width: 120, height: 80 },
+        reduceMotion: true,
+      });
+
+      const reducedWin = electronTestState.instances[0]!;
+      reducedWin.emit("ready-to-show");
+      vi.advanceTimersByTime(450);
+      expect(reducedWin.setBounds).not.toHaveBeenCalled();
+      controller.dismiss();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("detects live Full Disk Access grant, calls callback, and auto-closes panel", async () => {
+    vi.useFakeTimers();
+
+    try {
+      const onFullDiskAccessGranted = vi.fn();
+
+      const probeFullDiskAccess = vi
+        .fn()
+        .mockResolvedValueOnce("denied")
+        .mockResolvedValue("granted");
+
+      const controller = createMacosPermissionGuidanceController({
+        preloadPath: "/tmp/preload.js",
+        iconPath: "/tmp/icon.png",
+        onFullDiskAccessGranted,
+        probeFullDiskAccess,
+      });
+
+      controller.openSettingsWithGuidance("fullDiskAccess");
+      const win = electronTestState.instances[0]!;
+      win.emit("ready-to-show");
+
+      await vi.advanceTimersByTimeAsync(750);
+      expect(onFullDiskAccessGranted).not.toHaveBeenCalled();
+      expect(win.close).not.toHaveBeenCalled();
+
+      await vi.advanceTimersByTimeAsync(750);
+      expect(onFullDiskAccessGranted).toHaveBeenCalledTimes(1);
+
+      const grantedHtml = decodeURIComponent(
+        String(win.loadURL.mock.calls.at(-1)?.[0]),
+      );
+
+      expect(grantedHtml).toContain("Full Disk Access granted");
+
+      await vi.advanceTimersByTimeAsync(450);
+      expect(win.close).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

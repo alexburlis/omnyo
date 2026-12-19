@@ -132,7 +132,7 @@ describe("OnboardingBrowserStep", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Connect Dia" }));
     expect(await screen.findByText(/Needs Keychain access/u)).toBeDefined();
     expect(screen.getByRole("button", { name: "Try again" })).toBeDefined();
-    fireEvent.click(screen.getByRole("button", { name: "Not now" }));
+    fireEvent.click(screen.getByRole("button", { name: "Skip" }));
     await waitFor(() => expect(onSkip).toHaveBeenCalledOnce());
     expect(configureCookieSync).toHaveBeenLastCalledWith(null);
     expect(onContinue).not.toHaveBeenCalled();

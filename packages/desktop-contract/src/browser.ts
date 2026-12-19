@@ -429,6 +429,40 @@ export type OmnyoDesktopMacosPrivacyPane = z.infer<
   typeof omnyoDesktopMacosPrivacyPaneSchema
 >;
 
+export const omnyoDesktopScreenRectSchema = z
+  .object({
+    x: z.number().finite(),
+    y: z.number().finite(),
+    width: z.number().finite().positive(),
+    height: z.number().finite().positive(),
+  })
+  .strict();
+
+export type OmnyoDesktopScreenRect = z.infer<
+  typeof omnyoDesktopScreenRectSchema
+>;
+
+export const omnyoDesktopOpenMacosPrivacySettingsOptionsSchema = z
+  .object({
+    originRect: omnyoDesktopScreenRectSchema.optional(),
+    reduceMotion: z.boolean().optional(),
+  })
+  .strict();
+
+export type OmnyoDesktopOpenMacosPrivacySettingsOptions = z.infer<
+  typeof omnyoDesktopOpenMacosPrivacySettingsOptionsSchema
+>;
+
+export const omnyoDesktopFullDiskAccessStatusSchema = z.enum([
+  "granted",
+  "denied",
+  "unknown",
+]);
+
+export type OmnyoDesktopFullDiskAccessStatus = z.infer<
+  typeof omnyoDesktopFullDiskAccessStatusSchema
+>;
+
 export const omnyoDesktopMacosSpotlightDragSchema = z
   .object({
     paths: z.array(z.string().min(1)).min(1).max(256),
@@ -457,7 +491,12 @@ export interface OmnyoDesktopBrowserApi {
     request: OmnyoDesktopBrowserImportCookiesRequest,
   ): Promise<OmnyoDesktopBrowserImportCookiesResult>;
   openFullDiskAccessSettings?(): void;
-  openMacosPrivacySettings?(pane: OmnyoDesktopMacosPrivacyPane): void;
+  openMacosPrivacySettings?(
+    pane: OmnyoDesktopMacosPrivacyPane,
+    options?: OmnyoDesktopOpenMacosPrivacySettingsOptions,
+  ): void;
+  checkFullDiskAccess?(): Promise<OmnyoDesktopFullDiskAccessStatus>;
+  onMacosFullDiskAccessGranted?(listener: () => void): () => void;
   openMacosSpotlightSettings?(
     request?: OmnyoDesktopMacosSpotlightDragRequest,
   ): void;

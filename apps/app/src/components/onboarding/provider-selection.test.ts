@@ -47,7 +47,7 @@ describe("onboarding provider selection", () => {
         detected: [],
         enabled: true,
       }),
-    ).toBe(true);
+    ).toBe(false);
   });
   it("offers one ACP option alongside Claude Code and Codex", () => {
     expect(ONBOARDING_PROVIDERS.map((provider) => provider.id)).toEqual([

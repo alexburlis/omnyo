@@ -51,6 +51,12 @@ export interface OnboardingStageAutomation {
 
 export interface OnboardingStageProps {
   step: OnboardingStepId;
+  completedSteps?: ReadonlySet<OnboardingStepId>;
+  interfaceDetail?: "minimalist" | "detailed";
+  fullDiskAccessGranted?: boolean;
+  storageConfigured?: boolean;
+  skillLabels?: readonly string[];
+  teamChatReady?: boolean;
   machineName: string | null;
   agents: readonly OnboardingStageAgent[];
   projects: readonly OnboardingStageProject[];
@@ -70,19 +76,21 @@ type StageRegion =
   | "automations"
   | "devices";
 
-/** Team Chat and Analytics have no region of their own, so no region is focused for them. */
+/** Focus highlights match the active step in the progressive workspace preview. */
 const STEP_REGION: Record<OnboardingStepId, StageRegion | null> = {
+  account: "devices",
   agent: "composer",
+  interface: null,
   permissions: "devices",
-  spotlight: "devices",
   projects: "sidebar",
   chats: "sidebar",
   browser: "browser",
+  storage: "rail",
   plugins: "rail",
   skills: "composer",
   automations: "automations",
   devices: "devices",
-  "team-chat": null,
+  "team-chat": "sidebar",
   analytics: null,
 };
 
@@ -423,6 +431,12 @@ function DeviceLink({ on }: { on: boolean }) {
 
 export function OnboardingStage({
   step,
+  completedSteps,
+  interfaceDetail = "minimalist",
+  fullDiskAccessGranted = false,
+  storageConfigured = false,
+  skillLabels = [],
+  teamChatReady = false,
   machineName,
   agents,
   projects,
@@ -435,6 +449,31 @@ export function OnboardingStage({
 }: OnboardingStageProps) {
   const focus = STEP_REGION[step];
 
+  const reached = (id: OnboardingStepId): boolean =>
+    step === id || completedSteps?.has(id) === true;
+
+  const minimalist = interfaceDetail === "minimalist";
+
+  const showSidebarContent =
+    reached("projects") ||
+    reached("chats") ||
+    reached("team-chat") ||
+    projects.length > 0;
+
+  const showAgents = reached("agent") || agents.length > 0;
+  const showBrowser = reached("browser") || browserConnected;
+  const showPlugins = reached("plugins") || plugins.length > 0;
+  const showSkills = reached("skills") || skillLabels.length > 0;
+  const showAutomations = reached("automations") || scheduled.length > 0;
+  const showStorage = reached("storage") || storageConfigured;
+
+  const showDevices =
+    reached("account") ||
+    reached("permissions") ||
+    reached("devices") ||
+    remoteAccess ||
+    otherMachineCount > 0;
+
   return (
     <aside
       aria-hidden
@@ -445,106 +484,175 @@ export function OnboardingStage({
     >
       <div className="omnyo-onboarding-stage-glow pointer-events-none absolute inset-0" />
       <div className="omnyo-onboarding-stage-grid pointer-events-none absolute inset-0" />
-      <div className="relative flex w-full max-w-[40rem] flex-col items-center gap-8 px-10">
-        <div className="flex h-[27rem] w-full flex-col overflow-hidden rounded-xl border border-border bg-background shadow-xl">
+      <div className="relative flex w-full max-w-[40rem] flex-col items-center gap-6 px-10">
+        <div className="flex h-[26rem] w-full flex-col overflow-hidden rounded-xl border border-border bg-background shadow-xl">
           <div className="flex h-8 shrink-0 items-center gap-1.5 border-b border-border-hairline px-3">
             <span className="size-2.5 rounded-full bg-state-active" />
             <span className="size-2.5 rounded-full bg-state-active" />
             <span className="size-2.5 rounded-full bg-state-active" />
-            <span className="flex-1 text-center text-2xs font-medium text-muted-foreground">
+            <span className="flex flex-1 items-center justify-center gap-1.5 text-2xs font-medium text-muted-foreground">
+              <OnboardingMark className="size-3 text-foreground" />
               Omnyo
             </span>
-            <span className="w-11" />
+            <span className="w-11 text-right text-[10px] text-muted-foreground">
+              {minimalist ? "Minimal" : "Detailed"}
+            </span>
           </div>
           <div className="flex min-h-0 flex-1">
-            <div className="flex w-[38%] shrink-0 flex-col border-r border-border-hairline bg-sidebar">
+            <div
+              className={cn(
+                "flex shrink-0 flex-col border-r border-border-hairline bg-sidebar transition-[width] duration-(--motion-duration-base) ease-(--motion-ease-snappy)",
+                minimalist ? "w-[32%]" : "w-[40%]",
+              )}
+            >
               <Region
                 region="sidebar"
                 focus={focus}
                 flush
                 className="min-h-0 flex-1"
               >
-                <StageSidebar projects={projects} />
+                {showSidebarContent ? (
+                  <div className="flex flex-col">
+                    <StageSidebar projects={projects} />
+                    {teamChatReady ? (
+                      <div className="mx-3 mt-1 flex items-center gap-1.5 rounded-md bg-surface-recessed px-2 py-1 text-2xs text-foreground">
+                        <Icon
+                          name="MessageSquare"
+                          aria-hidden
+                          className="size-3"
+                        />
+                        <span>#general</span>
+                      </div>
+                    ) : null}
+                  </div>
+                ) : (
+                  <div className="flex h-full flex-col justify-center px-3 text-center text-2xs text-muted-foreground/70">
+                    Projects appear here
+                  </div>
+                )}
               </Region>
-              <Region
-                region="automations"
-                focus={focus}
-                flush
-                className="border-t border-border-hairline"
-              >
-                <StageScheduled scheduled={scheduled} />
-              </Region>
+              {showAutomations ? (
+                <Region
+                  region="automations"
+                  focus={focus}
+                  flush
+                  className="border-t border-border-hairline"
+                >
+                  <StageScheduled scheduled={scheduled} />
+                </Region>
+              ) : null}
             </div>
             <div className="flex min-w-0 flex-1 flex-col">
-              <Region
-                region="browser"
-                focus={focus}
-                className="mx-3 mt-3 rounded-lg"
-              >
-                <span className="flex h-7 items-center gap-1.5 rounded-lg border border-border-hairline bg-surface-recessed px-2 text-2xs text-muted-foreground">
-                  <Icon
-                    name={browserConnected ? "Lock" : "Globe"}
-                    aria-hidden
-                    className="size-3 shrink-0"
-                  />
-                  <span className="truncate">
-                    {browserConnected ? "Signed in to your sites" : "Browser"}
+              {showBrowser ? (
+                <Region
+                  region="browser"
+                  focus={focus}
+                  className="mx-3 mt-3 rounded-lg"
+                >
+                  <span className="flex h-7 items-center gap-1.5 rounded-lg border border-border-hairline bg-surface-recessed px-2 text-2xs text-muted-foreground">
+                    <Icon
+                      name={browserConnected ? "Lock" : "Globe"}
+                      aria-hidden
+                      className="size-3 shrink-0"
+                    />
+                    <span className="truncate">
+                      {browserConnected ? "Signed in to your sites" : "Browser"}
+                    </span>
                   </span>
-                </span>
-              </Region>
+                </Region>
+              ) : null}
               <div className="flex flex-1 flex-col items-center justify-center gap-2 px-4">
-                <OnboardingMark className="size-7 text-foreground" />
+                <OnboardingMark className="size-9 text-foreground" />
                 <span className="text-sm font-medium">
-                  What should we build?
+                  {step === "account"
+                    ? "Your coding workspace"
+                    : "What should we build?"}
                 </span>
+                {!minimalist ? (
+                  <span className="rounded-full border border-border-hairline bg-surface-recessed px-2 py-0.5 text-[10px] text-muted-foreground">
+                    Diff inspector · Tool details · Status bar
+                  </span>
+                ) : null}
+                {fullDiskAccessGranted ? (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-success/12 px-2 py-0.5 text-[10px] font-medium text-success-foreground">
+                    <Icon name="ShieldCheck" aria-hidden className="size-3" />
+                    Full Disk Access ready
+                  </span>
+                ) : null}
+                {showStorage ? (
+                  <span className="inline-flex items-center gap-1 rounded-full border border-border-hairline bg-surface-recessed px-2 py-0.5 text-[10px] text-muted-foreground">
+                    <Icon name="Trash" aria-hidden className="size-3" />
+                    Auto cleanup on
+                  </span>
+                ) : null}
               </div>
-              <Region
-                region="composer"
-                focus={focus}
-                className="m-3 rounded-lg"
-              >
-                <StageComposer agents={agents} />
-              </Region>
+              {showAgents ? (
+                <Region
+                  region="composer"
+                  focus={focus}
+                  className="m-3 rounded-lg"
+                >
+                  <div className="flex flex-col gap-1.5">
+                    {showSkills && skillLabels.length > 0 ? (
+                      <div className="flex flex-wrap gap-1 px-1">
+                        {skillLabels.map((label) => (
+                          <span
+                            key={label}
+                            className="rounded-full border border-border-hairline bg-surface-recessed px-2 py-0.5 text-[10px] font-medium text-foreground"
+                          >
+                            {label}
+                          </span>
+                        ))}
+                      </div>
+                    ) : null}
+                    <StageComposer agents={agents} />
+                  </div>
+                </Region>
+              ) : null}
             </div>
-            <Region
-              region="rail"
-              focus={focus}
-              flush
-              className="w-9 shrink-0 border-l border-border-hairline"
-            >
-              <StageRail plugins={plugins} />
-            </Region>
+            {showPlugins ? (
+              <Region
+                region="rail"
+                focus={focus}
+                flush
+                className="w-9 shrink-0 border-l border-border-hairline"
+              >
+                <StageRail plugins={plugins} />
+              </Region>
+            ) : null}
           </div>
         </div>
-        <Region
-          region="devices"
-          focus={focus}
-          className="rounded-2xl px-4 py-3"
-        >
-          <div className="flex items-center gap-2">
-            <DeviceNode
-              icon="Laptop"
-              label={machineName ?? "This computer"}
-              on
-            />
-            <DeviceLink on={remoteAccess} />
-            <DeviceNode
-              icon="Smartphone"
-              label="Phone and browser"
-              on={remoteAccess}
-            />
-            <DeviceLink on={otherMachineCount > 0} />
-            <DeviceNode
-              icon="ComputerCloud"
-              label={
-                otherMachineCount > 0
-                  ? `${otherMachineCount} more ${otherMachineCount === 1 ? "machine" : "machines"}`
-                  : "More machines"
-              }
-              on={otherMachineCount > 0}
-            />
-          </div>
-        </Region>
+        {showDevices ? (
+          <Region
+            region="devices"
+            focus={focus}
+            className="rounded-2xl px-4 py-3"
+          >
+            <div className="flex items-center gap-2">
+              <DeviceNode
+                icon="Laptop"
+                label={machineName ?? "This computer"}
+                on
+              />
+              <DeviceLink on={remoteAccess} />
+              <DeviceNode
+                icon="Smartphone"
+                label="Phone and browser"
+                on={remoteAccess}
+              />
+              <DeviceLink on={otherMachineCount > 0} />
+              <DeviceNode
+                icon="ComputerCloud"
+                label={
+                  otherMachineCount > 0
+                    ? `${otherMachineCount} more ${otherMachineCount === 1 ? "machine" : "machines"}`
+                    : "More machines"
+                }
+                on={otherMachineCount > 0}
+              />
+            </div>
+          </Region>
+        ) : null}
       </div>
     </aside>
   );

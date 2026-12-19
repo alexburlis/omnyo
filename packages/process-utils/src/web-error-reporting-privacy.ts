@@ -45,7 +45,22 @@ const pageReadMethods: Record<string, readonly string[]> = {
     "project.unseen",
     "workspace.get",
   ],
+  "omnyo--chat-importer": ["preview", "importChat", "hosts", "setLive"],
+  "chat-importer": ["preview", "importChat", "hosts", "setLive"],
+  "skill-discovery": ["list", "install", "review", "marketplace"],
+  "account-pool": ["status.get", "list"],
+  "omnyo-account": ["status", "signIn", "signOut"],
+  "omnyo--git": ["status", "cleanup"],
+  "omnyo--storage-retention": ["status", "settings", "apply"],
 };
+
+const ONBOARDING_FIELD_PATTERN = /^[a-z0-9_.-]{1,64}$/iu;
+
+function safeOnboardingField(value: unknown): string | undefined {
+  return typeof value === "string" && ONBOARDING_FIELD_PATTERN.test(value)
+    ? value
+    : undefined;
+}
 
 const sharedPluginOperations = ["resource", "stylesheet", "render", "frontend"];
 
@@ -64,6 +79,35 @@ export function scrubBrowserErrorEvent(
   identity: ErrorReportIdentity,
 ): ErrorEvent {
   const scrubbed = scrubDiagnosticErrorEvent(event, identity);
+  const onboarding = event.contexts?.onboarding;
+
+  if (onboarding && scrubbed.contexts?.diagnostic?.operation === "onboarding") {
+    const step = safeOnboardingField(onboarding.step) ?? "unknown";
+    const action = safeOnboardingField(onboarding.action) ?? "unknown";
+    const provider = safeOnboardingField(onboarding.provider);
+    const failureCode = safeOnboardingField(onboarding.failureCode);
+
+    return {
+      ...scrubbed,
+      contexts: {
+        ...scrubbed.contexts,
+        onboarding: {
+          step,
+          action,
+          ...(provider ? { provider } : {}),
+          ...(failureCode ? { failureCode } : {}),
+        },
+      },
+      fingerprint: [
+        ...(scrubbed.fingerprint ?? []),
+        "onboarding",
+        step,
+        action,
+        ...(failureCode ? [failureCode] : []),
+      ],
+    };
+  }
+
   const request = event.contexts?.pluginRequest;
 
   if (request && scrubbed.contexts?.diagnostic?.operation === "plugin") {

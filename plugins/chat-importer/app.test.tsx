@@ -161,13 +161,20 @@ function render(
 }
 
 describe("Chat import settings", () => {
-  it("registers one Import chats settings section", () => {
+  it("registers Import chats and onboarding-import settings sections", () => {
     expect(
-      app.settingsSections.map((section) => [section.id, section.title]),
-    ).toEqual([["import", "Import chats"]]);
+      app.settingsSections.map((section) => [
+        section.id,
+        section.title,
+        section.experimental_page ?? null,
+      ]),
+    ).toEqual([
+      ["import", "Import chats", null],
+      ["onboarding-import", "Import chats", "onboarding"],
+    ]);
   });
 
-  it("shows the count line, rows and a button for every ready chat", async () => {
+  it("shows the count line, specific badges, collapsed unavailable chats, and a button for every ready chat", async () => {
     const slot = render();
 
     expect(await slot.findByText("5 chats found")).toBeTruthy();
@@ -177,9 +184,11 @@ describe("Chat import settings", () => {
     expect(
       slot.getByText("New project · tool · Claude Code · 1 h ago"),
     ).toBeTruthy();
-    expect(
-      slot.getByText("Not in a project folder. · Claude Code · 1 h ago"),
-    ).toBeTruthy();
+    expect(slot.queryByText("Can’t import")).toBeNull();
+    expect(slot.getByText("2 unavailable chats")).toBeTruthy();
+    expect(slot.getByText("Outside project")).toBeTruthy();
+    expect(slot.getByText("Imported")).toBeTruthy();
+    expect(slot.getByText("Not in a project folder.")).toBeTruthy();
     expect(
       slot
         .getByRole("checkbox", { name: "Chat home" })

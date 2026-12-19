@@ -335,6 +335,7 @@ function productEvent(event: TelemetryEvent): ProductUsageEvent | null {
     case "onboarding_step_reached":
     case "onboarding_step_completed":
     case "onboarding_step_skipped":
+    case "onboarding_step_auto_skipped":
       return {
         event: "onboarding",
         properties: {
@@ -344,8 +345,15 @@ function productEvent(event: TelemetryEvent): ProductUsageEvent | null {
               ? "reached"
               : event.name === "onboarding_step_completed"
                 ? "completed"
-                : "skipped",
+                : event.name === "onboarding_step_auto_skipped"
+                  ? "auto_skipped"
+                  : "skipped",
         },
+      };
+    case "onboarding_action":
+      return {
+        event: "onboarding_action",
+        properties: event.properties,
       };
     case "new_thread_submit":
       return {
@@ -664,10 +672,10 @@ export async function createTelemetryService(
     );
   }
 
-  function drain(): void {
+  function drain(force = false): void {
     const now = Date.now();
 
-    if (now < nextDrainAt) return;
+    if (!force && now < nextDrainAt) return;
     nextDrainAt = Math.floor(now / 3_600_000) * 3_600_000 + 3_600_000;
     const items = [...pending.values()];
     pending.clear();
@@ -713,7 +721,10 @@ export async function createTelemetryService(
       actors();
       drain();
     },
-    stop: invalidate,
+    stop() {
+      drain(true);
+      pending.clear();
+    },
     setEnabled(enabled) {
       if (legacyEnabled === enabled) return;
       legacyEnabled = enabled;
@@ -813,6 +824,10 @@ export async function createTelemetryService(
         telemetryEnabled: true,
         usageConsent: consent,
       });
+
+      if (request.purpose === "product" && request.choice === "granted") {
+        drain(true);
+      }
 
       return {
         status: status(resultProof ?? proof),
@@ -1024,7 +1039,13 @@ export async function createTelemetryService(
         }
       }
 
-      if (product) captureProduct(product, request.proof);
+      if (product) {
+        captureProduct(product, request.proof);
+
+        if (event.name === "onboarding_finished") {
+          drain(true);
+        }
+      }
 
       if (event.name === "customizer_submitted") {
         captureCustomizerFeedback(event.properties, request.proof);

@@ -68,7 +68,9 @@ import {
   hostPathsExistRequestSchema,
   hostPickFolderRequestSchema,
   hostProviderCliInstallRequestSchema,
+  hostRtkInstallRequestSchema,
   updateHostAvailabilityRequestSchema,
+  updateHostExecutionRequestSchema,
   updateHostSharingRequestSchema,
   updateHostPermissionCeilingRequestSchema,
   updateHostRequestSchema,
@@ -93,6 +95,7 @@ import {
   type HostProviderCliStatusResponse,
   type HostReconnectResponse,
   type HostRetryUpdateResponse,
+  type HostRtkInstallResponse,
   type HostRtkStatusResponse,
   type HostMacosPermissionsResponse,
 } from "../api-types.js";
@@ -223,6 +226,11 @@ export const hostsRoutes = {
     jsonRequest(updateHostAvailabilityRequestSchema),
     jsonResponse<Host>(),
   ),
+  updateExecution: patchRoute(
+    "/hosts/:id/execution",
+    jsonRequest(updateHostExecutionRequestSchema),
+    jsonResponse<Host>(),
+  ),
   updateSharing: patchRoute(
     "/hosts/:id/sharing",
     jsonRequest(updateHostSharingRequestSchema),
@@ -280,6 +288,11 @@ export const hostsRoutes = {
   rtkStatus: getRoute(
     "/hosts/:id/tools/rtk",
     jsonResponse<HostRtkStatusResponse>(),
+  ),
+  rtkInstall: postRoute(
+    "/hosts/:id/tools/rtk/install",
+    jsonRequest(hostRtkInstallRequestSchema),
+    jsonResponse<HostRtkInstallResponse>(),
   ),
   macosPermissions: getRoute(
     "/hosts/:id/macos-permissions",
