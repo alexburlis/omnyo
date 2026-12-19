@@ -1,12 +1,7 @@
-/* Swell Offset. A turn takes 1.72s at full speed. Rest at 90% without JS. */
-@property --omnyo-spinner-arc {
-  syntax: "<percentage>";
-  inherits: false;
-  initial-value: 33%;
-}
+/* Keep the gradients static so the compositor can rotate the painted ring. */
 .omnyo-spinner {
   --spinner-turn: calc(1.72s / 0.9);
-  --motion-ease-swell: cubic-bezier(0.37, 0, 0.63, 1);
+  --omnyo-spinner-arc: 33%;
   --spinner-stroke: 1.7px;
   display: inline-grid;
   grid-template: 100% / 100%;
@@ -37,6 +32,8 @@
 .omnyo-spinner::after {
   content: "";
   grid-area: 1 / 1;
+  /* Older Chat Topics bundles also ship these selectors and can load last. */
+  animation-name: none !important;
   --start: 0deg;
   background: conic-gradient(
     from var(--start),
@@ -46,33 +43,13 @@
     var(--end) 97%,
     transparent
   );
-  animation: omnyo-spinner-swell calc(var(--spinner-turn) / 4)
-    var(--motion-ease-swell) infinite alternate;
-  animation-play-state: inherit;
 }
 .omnyo-spinner::after {
   --start: 180deg;
-  /* The second arc starts 600ms ahead at full speed. */
-  --swell-lead: calc(-0.6s / 0.9);
-  animation-delay: var(--swell-lead);
 }
 @keyframes omnyo-spinner-turn {
   to {
     transform: rotate(360deg);
-  }
-}
-@keyframes omnyo-spinner-swell {
-  from {
-    --omnyo-spinner-arc: 14.8%;
-  }
-  to {
-    --omnyo-spinner-arc: 48.8%;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .omnyo-spinner::before,
-  .omnyo-spinner::after {
-    animation: none;
   }
 }
 @media (forced-colors: active) {

@@ -1271,6 +1271,7 @@ html[data-window-vibrancy]
 }
 
 [data-composer-working] {
+  --composer-sweep-duration: 4s;
   position: absolute;
   inset: 0;
   border-radius: inherit;
@@ -1298,11 +1299,12 @@ html[data-window-vibrancy]
       var(--tail) 55%,
       transparent
     );
-    animation: omnyo-composer-sweep 4s linear infinite;
+    animation: omnyo-composer-sweep var(--composer-sweep-duration) linear
+      infinite;
   }
 
   [data-composer-working]::after {
-    animation-delay: -2s;
+    animation-delay: calc(var(--composer-sweep-duration) / -2);
   }
 
   :is([inert], [aria-hidden="true"]) [data-composer-working]::before,

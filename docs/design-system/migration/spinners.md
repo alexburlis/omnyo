@@ -4,7 +4,7 @@ Hand-rolled spinners (an `Icon` with `animate-spin`, a spun refresh glyph, a CSS
 
 The shared [icon renderer](../../../packages/shared-ui/src/components/ui/icon.tsx) now draws [Swell Offset](../../../packages/shared-ui/src/components/ui/spinner.css) for `Spinner` and `Loading` with `animate-spin` or its legacy `motion-safe:` variant. Static glyphs still label groups. The component API below is a proposed migration.
 
-Round spinners turn at 90% speed. Chat Topics can briefly accelerate a running row’s spinner to 105% or 120% when work advances. [Reduce Motion](../../../DESIGN.md#motion) keeps rotation steady and the arc lengths fixed. Branch Tree, Canvas and Project Actions share the same animation. The eight busy indicators previously listed by hand now have motion.
+Round spinners rotate two fixed-length arcs at 90% speed. Animate only the ring’s transform so Chromium can reuse the painted gradients. Chat Topics can briefly accelerate a running row’s spinner to 105% or 120% when work advances. [Reduce Motion](../../../DESIGN.md#motion) keeps rotation steady. Branch Tree, Canvas and Project Actions share the same animation.
 
 This family owns a spinner that means "working on it". Two neighbours own the rest:
 
@@ -187,7 +187,7 @@ A shape you know (rows, a card) is a [Skeleton](../components/skeleton.md), not 
 | Chat Topics `ct-status-spin` (`chat-topics/app.css:816`, `:1372`), `ct-spin` (`:2438`, the running run item in `project-items.tsx:284`) and State Machines `stm-brief-spin` (`state-machines/src/styles/overview.css:300`) | Running marks in list rows. Status marks. Excluded with `unless`. |
 | Chat Groups working glyph (`chat-groups/app.tsx:284`, `:368`), Chat Topics running roll (`chat-topics/app.tsx:275`) | A still `Spinner` glyph that labels a group of running chats. Status marks. |
 | [`apps/app/src/components/promptbox/AttachmentPreview.tsx`](../../../apps/app/src/components/promptbox/AttachmentPreview.tsx) lines 77, 168, 387 | The composer's own attachment chips. [Attachments](attachments.md) replaces them with `AttachmentChip`, which draws its own progress. |
-| `omnyo-working-spin` ([`app.css:1110`, `:1220`](../../../apps/app/src/app.css)) | Replaced by Swell Offset in the composer and thread status glyph. |
+| `omnyo-working-spin` | [Thread status](../../../apps/app/src/components/thread/ThreadStatusGlyph.tsx) uses the shared ring. The [composer](../../../apps/app/src/components/promptbox/FollowUpPromptBox.tsx) moves two highlights along its border. |
 | `omnyo-intro-spin` ([`onboarding-intro.css:298`](../../../apps/app/src/components/onboarding/onboarding-intro.css)) | The first-run logo intro keeps its own timeline. |
 | [`app.css:2186`](../../../apps/app/src/app.css) | Pauses `.animate-spin` in the closed phone drawer. It must keep working for `Spinner`, which keeps the `animate-spin` class. |
 

@@ -233,6 +233,45 @@ afterEach(() => {
 });
 
 describe("BottomAnchoredScrollBody", () => {
+  it.each([60, 120])("finishes following new content at %i Hz", (hz) => {
+    const frames = new Map<number, FrameRequestCallback>();
+    let id = 0;
+    vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
+      frames.set(++id, callback);
+
+      return id;
+    });
+    vi.stubGlobal("cancelAnimationFrame", (key: number) => frames.delete(key));
+    const ids = rowIds("row", 10);
+
+    const timeline = renderTimeline({
+      ids,
+      heights: uniformHeights(ids),
+      animateFollowLatest: true,
+    });
+
+    timeline.resizeRow("row-9", 101);
+    const start = timeline.viewport.scrollTop;
+    timeline.resizeRow("row-9", 125);
+
+    const tick = (time: number) => {
+      const callbacks = Array.from(frames.values());
+      frames.clear();
+      act(() => callbacks.forEach((callback) => callback(time)));
+    };
+
+    tick(0);
+    expect(timeline.viewport.scrollTop).toBeGreaterThan(start);
+    expect(timeline.viewport.scrollTop).toBeLessThan(timeline.maxScroll());
+
+    for (let frame = 1; frame < hz && frames.size; frame++) {
+      tick((frame * 1000) / hz);
+    }
+
+    expect(frames.size).toBe(0);
+    expect(timeline.viewport.scrollTop).toBe(timeline.maxScroll());
+  });
+
   it("tracks reflow without animating behind a drag or pulling a reader to the bottom", () => {
     const ids = rowIds("row", 20);
 
