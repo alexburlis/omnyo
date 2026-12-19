@@ -949,10 +949,11 @@ function FollowUpPromptBoxWithComposer({
     ? FOLLOW_UP_PROMPT_BOX_PHONE_MIN_HEIGHT
     : FOLLOW_UP_PROMPT_BOX_DEFAULT_MIN_HEIGHT;
 
-  const contextWarning =
+  const showContext =
     contextWindowUsage &&
-    calculateContextWindowUsagePercent(contextWindowUsage) >=
-      CONTEXT_WARNING_PERCENT;
+    ((!quietDesktop && !isCompactViewport) ||
+      calculateContextWindowUsagePercent(contextWindowUsage) >=
+        CONTEXT_WARNING_PERCENT);
 
   const details = useComposerThreadDetails(
     composerScope?.kind,
@@ -970,17 +971,12 @@ function FollowUpPromptBoxWithComposer({
     quietDesktop || isCompactViewport || hasPendingInteraction;
 
   const signals =
-    showMachineAbove || contextWarning ? (
+    showMachineAbove && standaloneMachineId ? (
       <div
         className="flex min-w-0 flex-wrap items-center gap-1 empty:hidden"
         data-compact-chat-status=""
       >
-        {showMachineAbove && standaloneMachineId ? (
-          <ThreadExecutionMachine hostId={standaloneMachineId} nonDefaultOnly />
-        ) : null}
-        {contextWarning ? (
-          <ThreadContextWindowIndicator usage={contextWindowUsage} />
-        ) : null}
+        <ThreadExecutionMachine hostId={standaloneMachineId} nonDefaultOnly />
       </div>
     ) : null;
 
@@ -1126,6 +1122,11 @@ function FollowUpPromptBoxWithComposer({
           attachments={attachments}
           promptActions={promptActions}
           chatMenu={chatMenu}
+          contextIndicator={
+            showContext ? (
+              <ThreadContextWindowIndicator usage={contextWindowUsage} />
+            ) : null
+          }
           submitAccessory={
             isCompactViewport ? null : (
               <>
@@ -1137,9 +1138,6 @@ function FollowUpPromptBoxWithComposer({
                 ) : null}
                 {compactBeforeSend === null && autoCompaction !== null ? (
                   <AutoCompactionChip {...autoCompaction} />
-                ) : null}
-                {!quietDesktop && !contextWarning && contextWindowUsage ? (
-                  <ThreadContextWindowIndicator usage={contextWindowUsage} />
                 ) : null}
                 {!quietDesktop && composerTerminal?.session ? (
                   <span data-promptbox-expanded-only="" className="contents">

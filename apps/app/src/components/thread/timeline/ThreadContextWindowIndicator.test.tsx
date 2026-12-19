@@ -11,31 +11,35 @@ import {
 afterEach(cleanup);
 
 it.each([
+  [42, "text-muted-foreground"],
   [75, "text-warning-text"],
   [90, "text-destructive-text"],
-] as const)(
-  "keeps %i%% context visible even in narrow windows",
-  (percent, tone) => {
-    render(
-      <CompactViewportOverrideProvider isCompactViewport>
-        <ThreadContextWindowIndicator
-          usage={{
-            usedTokens: percent,
-            modelContextWindow: 100,
-            estimated: false,
-          }}
-        />
-      </CompactViewportOverrideProvider>,
-    );
+  [95, "text-destructive-text"],
+] as const)("shows %i%% usage as a ring in narrow windows", (percent, tone) => {
+  render(
+    <CompactViewportOverrideProvider isCompactViewport>
+      <ThreadContextWindowIndicator
+        usage={{
+          usedTokens: percent,
+          modelContextWindow: 100,
+          estimated: false,
+        }}
+      />
+    </CompactViewportOverrideProvider>,
+  );
 
-    const button = screen.getByRole("button", {
-      name: `Context window ${percent}% used`,
-    });
+  const button = screen.getByRole("button", {
+    name: `Context window ${percent}% used`,
+  });
 
-    expect(button.textContent).toBe(`Context ${percent}%`);
-    expect(button.querySelector("span")?.classList.contains(tone)).toBe(true);
-  },
-);
+  expect(button.textContent).toBe("");
+  expect(
+    button
+      .querySelector("circle[stroke-dashoffset]")
+      ?.getAttribute("stroke-dashoffset"),
+  ).toBe(String(100 - percent));
+  expect(button.querySelector("svg")?.classList.contains(tone)).toBe(true);
+});
 
 it("shows details when a snapshot arrives and removes them when only aggregate usage remains", () => {
   const usage: ThreadContextWindowUsage = {
@@ -109,40 +113,6 @@ it("shows the session cost only when the provider reports one", () => {
   expect(screen.getByText(/1\.50/)).toBeTruthy();
 });
 
-it("shows the percentage and token counts on the desktop trigger and retains the compact icon", () => {
-  const usage: ThreadContextWindowUsage = {
-    usedTokens: 4200,
-    modelContextWindow: 10000,
-    estimated: false,
-  };
-
-  const { rerender } = render(
-    <CompactViewportOverrideProvider isCompactViewport={false}>
-      <ThreadContextWindowIndicator usage={usage} />
-    </CompactViewportOverrideProvider>,
-  );
-
-  const trigger = screen.getByRole("button", {
-    name: "Context window 42% used",
-  });
-
-  expect(trigger.textContent).toContain("42%");
-  expect(trigger.textContent).toContain("4k/10k");
-  expect(trigger.querySelector("svg")).toBeNull();
-  rerender(
-    <CompactViewportOverrideProvider isCompactViewport>
-      <ThreadContextWindowIndicator usage={usage} />
-    </CompactViewportOverrideProvider>,
-  );
-
-  const compactTrigger = screen.getByRole("button", {
-    name: "Context window 42% used",
-  });
-
-  expect(compactTrigger.textContent).toBe("");
-  expect(compactTrigger.querySelector("svg")).not.toBeNull();
-});
-
 it("shows native category details immediately on desktop and discloses aggregate-only usage", () => {
   const usage: ThreadContextWindowUsage = {
     usedTokens: 1000,
@@ -197,13 +167,13 @@ it("shows native category details immediately on desktop and discloses aggregate
 });
 
 it.each(["focus", "hover"])(
-  "opens the desktop context card on %s",
+  "reveals usage only in the desktop card on %s",
   (interaction) => {
-    render(
+    const { container } = render(
       <CompactViewportOverrideProvider isCompactViewport={false}>
         <ThreadContextWindowIndicator
           usage={{
-            usedTokens: 4200,
+            usedTokens: 9500,
             modelContextWindow: 10000,
             estimated: false,
           }}
@@ -212,14 +182,20 @@ it.each(["focus", "hover"])(
     );
 
     const trigger = screen.getByRole("button", {
-      name: "Context window 42% used",
+      name: "Context window 95% used",
     });
 
+    expect(trigger.textContent).toBe("");
+    expect(trigger.querySelector("svg")).toBeTruthy();
     expect(trigger.getAttribute("aria-expanded")).toBe("false");
 
     if (interaction === "focus") fireEvent.focus(trigger);
     else fireEvent.pointerEnter(trigger);
     expect(trigger.getAttribute("aria-expanded")).toBe("true");
-    expect(screen.getByText("42% used")).toBeTruthy();
+    expect(container.contains(screen.getByText("95% used"))).toBe(false);
+    expect(screen.getByText("5% left")).toBeTruthy();
+    expect(screen.getByText(/10k tokens/)).toBeTruthy();
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
   },
 );
