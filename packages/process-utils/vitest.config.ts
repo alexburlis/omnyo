@@ -9,7 +9,7 @@ export default defineWorkspaceTestConfig({
     projects: sharedWorkerProjects({
       pkgDir: import.meta.dirname,
       name: "@omnyo/process-utils",
-      include: ["test/**/*.test.ts"],
+      include: ["test/**/*.test.ts", "src/windows-host-job.test.ts"],
     }),
   },
 });

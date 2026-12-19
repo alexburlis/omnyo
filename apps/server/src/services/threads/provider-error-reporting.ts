@@ -173,6 +173,8 @@ function commandFailureClass(
 ): ErrorDiagnosticContext["failureClass"] {
   switch (commandCode) {
     case "command_timeout":
+    case "windows_job_timeout":
+    case "workspace_read_timeout":
       return "timeout";
     case "host_unavailable":
     case "provider_bridge_unavailable":

@@ -23,6 +23,10 @@ export const HOST_DAEMON_CHILD_BUNDLE_ENTRIES = Object.freeze([
     file: "omnyo-workspace-read-child.mjs",
     label: "workspace read child",
   }),
+  Object.freeze({
+    file: "omnyo-machine-monitor-child.mjs",
+    label: "machine monitor child",
+  }),
 ]);
 
 export const HOST_DAEMON_CHILD_BUNDLE_FILES = Object.freeze(

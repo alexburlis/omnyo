@@ -51,6 +51,7 @@ import {
   MachineHardwareGraphic,
   inferMachineHardwareKind,
 } from "@/components/machines/MachineHardwareGraphic";
+import { MachineHealthMonitor } from "@/components/machines/MachineHealthMonitor";
 import { MachineIcon, MachineLabel } from "@/components/machines/MachineLabel";
 import { machineLifecycleAction } from "@/components/machines/MachineLifecycleActions";
 import { MachineReconnectDialog } from "@/components/machines/MachineReconnectDialog";
@@ -1411,6 +1412,9 @@ export function MachinesSettingsSection() {
           </Button>
         }
       >
+        {isOwner && hosts && hosts.length > 0 ? (
+          <MachineHealthMonitor hosts={hosts} />
+        ) : null}
         {hosts === undefined ? (
           <div className="min-h-5">
             <DelayedLoading>

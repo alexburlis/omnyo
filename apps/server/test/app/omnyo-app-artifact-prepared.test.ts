@@ -117,6 +117,7 @@ async function fixture() {
     "omnyo-process-launcher-worker.mjs",
     "omnyo-workspace-observer-child.mjs",
     "omnyo-workspace-read-child.mjs",
+    "omnyo-machine-monitor-child.mjs",
     "omnyo-provider-bridge-worker.mjs",
     "daemon-bundle.mjs",
   ])

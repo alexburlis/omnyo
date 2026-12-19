@@ -41,6 +41,7 @@ beforeAll(async () => {
     "omnyo-process-launcher-worker.mjs",
     "omnyo-workspace-observer-child.mjs",
     "omnyo-workspace-read-child.mjs",
+    "omnyo-machine-monitor-child.mjs",
   ]) {
     await writeFile(join(bundleDir, name), "");
   }
@@ -98,6 +99,7 @@ it.each([
   ["omnyo-file-search-worker.mjs", "file search worker"],
   ["omnyo-workspace-observer-child.mjs", "workspace observer child"],
   ["omnyo-workspace-read-child.mjs", "workspace read child"],
+  ["omnyo-machine-monitor-child.mjs", "machine monitor child"],
 ])(
   "requires %s before starting the host daemon",
   async (workerName, workerLabel) => {

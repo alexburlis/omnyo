@@ -218,6 +218,7 @@ export async function startHostDaemon(
     const runtimeShellEnv = await resolveRuntimeShellEnv();
     const runtimeShellEnvResolvedAtMs = Date.now();
     app = await createHostDaemonApp({
+      monitorMachine: true,
       isolationMode,
       dataDir,
       serverUrl,
