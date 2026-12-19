@@ -37,11 +37,9 @@ import type {
 import { StatusDot } from "@omnyo/shared-ui/status-dot";
 import { useChatSelected } from "./chat-selection.tsx";
 import { AnswerCard, AnswerSent } from "./answer-card.tsx";
-import { PeekPanel, PeekRing } from "./peek.tsx";
 import { NeedsYouAction, NeedsYouFoot } from "./needs-you.tsx";
 import { rowLine, runningRows, upcomingLabel } from "../lib/feed.ts";
 import { useGlanceCards } from "../lib/glance.ts";
-import { peekModel, peekable, runningStep } from "../lib/peek.ts";
 import { openIntentFromClick } from "../lib/list-memory.ts";
 import { foldNeedsYou, needsYouTone, rootRowKey, type NeedsYouTone } from "../lib/needs-you.ts";
 import {
@@ -139,6 +137,7 @@ import {
   type RowMark,
   shelvedOnly,
   runningProgress,
+  runningStep,
   type RunningProgress,
 } from "../lib/inbox.ts";
 import {
@@ -335,7 +334,6 @@ interface FeedContext {
   answer: (item: Item, value: string | null, text: string) => void;
   answerHere: (item: Item) => void;
   skip: (item: Item) => void;
-  peekShow: (item: Item, anchor: HTMLElement) => void;
 }
 
 const keyOf = feedItemKey;
@@ -642,30 +640,6 @@ function needsYouRowButton(
   );
 }
 
-function peekRowButton(item: Item, title: string, context: FeedContext): ReactNode {
-  if (!context.touch || item.nested || !peekable(item.entry, item.section)) return null;
-
-  return (
-    <button
-      type="button"
-      className="ctf-peek-button"
-      aria-label={`Details for ${title}`}
-      aria-haspopup="dialog"
-      onPointerDown={(event) => event.stopPropagation()}
-      onClick={(event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        context.peekShow(item, event.currentTarget);
-      }}
-    >
-      <PeekRing
-        progress={item.section === "running" ? runningProgress(item.entry) : null}
-        done={item.entry.state === "finished"}
-      />
-    </button>
-  );
-}
-
 function RowMenu({
   thread,
   tag,
@@ -953,7 +927,11 @@ function ItemLink({
       aria-current={active ? "page" : undefined}
       aria-label={selected ? `${label}, selected` : label}
       aria-description={summary ?? undefined}
-      title={summary === null || peekable(item.entry, item.section) ? undefined : summary}
+      title={
+        summary !== null && (item.section === "shelf" || inboxSection(item.entry) === "need")
+          ? summary
+          : undefined
+      }
       aria-keyshortcuts={shortcut?.ariaKeyshortcuts}
       onClick={(event) =>
         openFromClick(event, (_split, openIntent) => context.open(item, openIntent))
@@ -1502,16 +1480,9 @@ function FeedRow({
               meta={card === null && item.family === null ? newReplies(entry) : null}
               lead={waitsOnYou ? needsYouRowButton(item, title, unfolded, context) : null}
               action={
-                waitsOnYou
-                  ? null
-                  : failed
-                    ? retryRowButton(
-                        item,
-                        entry.card?.failure?.threadId ?? threadId,
-                        title,
-                        context,
-                      )
-                    : peekRowButton(item, title, context)
+                !waitsOnYou && failed
+                  ? retryRowButton(item, entry.card?.failure?.threadId ?? threadId, title, context)
+                  : null
               }
             />
           </div>
@@ -1810,7 +1781,6 @@ export function InboxFeed({
 
   const glance = useGlanceCards();
   const questions = useQuestions(threads);
-  const [peek, setPeek] = useState<{ key: string; anchor: HTMLElement } | null>(null);
 
   useEffect(() => {
     if (arriving === null) return;
@@ -2903,19 +2873,6 @@ export function InboxFeed({
     if (sent.includes(true)) inbox.refresh();
   };
 
-  const peekItem =
-    touch && peek?.anchor.isConnected ? items.find((item) => item.key === peek.key) : undefined;
-
-  useEffect(() => {
-    if (peek === null) return;
-    const scroller = list.current;
-    const dismiss = () => setPeek(null);
-
-    scroller?.addEventListener("scroll", dismiss, { passive: true });
-
-    return () => scroller?.removeEventListener("scroll", dismiss);
-  }, [peek, list]);
-
   const stepOf = useCallback(
     (entry: InboxEntry) => runningStep(entry, glance.cards.get(entry.threadId) ?? null),
     [glance.cards],
@@ -2929,7 +2886,6 @@ export function InboxFeed({
     answer: (item, value, text) => void answerItem(item, value, text),
     answerHere,
     skip: (item) => void skipItem(item),
-    peekShow: (item, anchor) => setPeek({ key: item.key, anchor }),
     usage,
     tree,
     memberItems,
@@ -3234,31 +3190,6 @@ export function InboxFeed({
       {composerFor === null ? null : (
         <FocusComposer key={composerFor} threadId={composerFor} onDone={endReply} />
       )}
-      {peek !== null && peekItem !== undefined ? (
-        <PeekPanel
-          anchor={peek.anchor}
-          title={peekItem.family?.thread.displayTitle ?? peekItem.entry.title}
-          projectId={peekItem.entry.projectId}
-          model={peekModel(
-            peekItem.entry,
-            peekItem.section,
-            {
-              project: projectNames.get(peekItem.entry.projectId) ?? null,
-              host: byId.get(itemThreadId(peekItem))?.host?.name ?? null,
-              branch: byId.get(itemThreadId(peekItem))?.environment?.branchName ?? null,
-            },
-            glance.cards.get(peekItem.entry.threadId) ?? null,
-            now,
-          )}
-          at={itemActivityAt(peekItem, byId, tree)}
-          busy={pending.has(peekItem.entry.threadId)}
-          onAction={(name) => {
-            setPeek(null);
-            command(name, peekItem, true);
-          }}
-          onDismiss={() => setPeek(null)}
-        />
-      ) : null}
       <ListMotion scopeKey="inbox" className="ctf" data-feed="" data-inbox="">
         <>
           {toolbar}

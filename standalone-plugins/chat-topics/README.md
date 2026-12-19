@@ -263,9 +263,6 @@ footer capsule expands Working in place; Esc collapses it.
   while that is fresh, otherwise the server's running label. When the chat keeps
   a todo list, a done/total count ends that line and a thin bar under the row
   shows progress.
-- **Touchscreen details.** Tap the ring at the end of a row to see the chat’s
-  status, project, machine, branch and available actions. The ring fills with
-  todo progress and shows a check when the chat is finished.
 - **Shelf.** Shelved chats that no other section shows, in sidebar Shelf order.
   Drag a Shelf row in the sidebar or Inbox to move it. Each row
   ends in the same state mark as a card for its current view. The section

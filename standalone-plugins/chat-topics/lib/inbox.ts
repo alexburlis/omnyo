@@ -1,7 +1,7 @@
 import { experimental_inboxClassification } from "@omnyo/plugin-sdk";
 import type { experimental_PluginBrowserSdk } from "@omnyo/plugin-sdk/app";
 import type { DotKind } from "../components/state-dot.tsx";
-import { upcomingDay, upcomingLabel } from "./feed.ts";
+import { upcomingDay, upcomingLabel, type GlanceCard } from "./feed.ts";
 import { familyRoots } from "./family-roots.ts";
 import { cleanNeedsYouSubtitle } from "./subtitle.ts";
 import { z } from "zod";
@@ -744,6 +744,16 @@ export function runningProgress(entry: InboxEntry): RunningProgress | null {
   const { done, total } = parsed.data.progress;
 
   return { done: Math.min(done, total), total };
+}
+
+export function runningStep(entry: InboxEntry, card: GlanceCard | null): string | null {
+  if (card !== null && !card.stale && card.status === "working") {
+    const step = cleanNeedsYouSubtitle(card.sidebarSummary ?? card.headline, entry.title);
+
+    if (step !== null) return step;
+  }
+
+  return cleanNeedsYouSubtitle(entry.running?.label, entry.title);
 }
 
 const SHELF_ONLY_PRIMARIES: ReadonlySet<string> = new Set(["archive", "archive-runs", "ok"]);
