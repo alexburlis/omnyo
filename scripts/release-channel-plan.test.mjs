@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { planPublicHot } from "./lib/public-hot-plan.mjs";
 import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -1393,4 +1394,99 @@ test("Android uses its exact stamped source even after other platforms ship", as
   assert.equal((await plan(head)).status, "skip");
   assert.equal((await plan(repo.base)).status, "required");
   assert.equal((await plan("invalid")).status, "baseline-unknown");
+});
+
+test("mixed desktop and compatible web edits preserve both independent release paths", async (t) => {
+  const repo = createRepoFixture();
+  t.after(repo.cleanup);
+
+  const beforeSupport = repo.save({
+    "apps/app/src/index.ts": "export const app=0;",
+  });
+
+  const baseline = repo.save({
+    "apps/server/src/services/system/public-hot-update.ts": "export {};",
+  });
+
+  const linux = "apps/desktop/src/desktop-linux-window-options.ts";
+  const windows = "apps/desktop/src/private-windows-update-artifact.ts";
+  const web = "apps/app/src/index.ts";
+
+  const head = repo.save({
+    [linux]: "export const linux=true;",
+    [web]: "export const app=2;",
+  });
+
+  const options = {
+    sourceDirectory: repo.root,
+    platforms: "all",
+    publicMacBase: baseline,
+    publicWindowsBase: baseline,
+    publicLinuxBase: baseline,
+    publicAndroidBase: baseline,
+    iosBase: baseline,
+    relayBase: baseline,
+    landingBase: baseline,
+    demoBase: baseline,
+  };
+
+  const plan = async (head, overrides = {}, previous = null) =>
+    repo.channelMap(
+      await planReleaseChannels(
+        { ...options, head, ...overrides },
+        () => assert.fail("no external feeds"),
+        (input) => planPublicHot(input, async () => previous),
+      ),
+    );
+
+  const bootstrap = await plan(beforeSupport, {
+    publicMacBase: repo.base,
+    publicWindowsBase: repo.base,
+    publicLinuxBase: repo.base,
+    iosBase: repo.base,
+    publicAndroidBase: repo.base,
+  });
+
+  assert.equal(bootstrap["public-mac"].status, "required");
+  const mixed = await plan(head);
+  assert.equal(mixed["public-mac"].status, "skip");
+  assert.equal(mixed["public-windows"].status, "skip");
+  assert.equal(mixed["public-linux"].status, "required");
+  assert.deepEqual(mixed["public-linux"].changedPaths, [linux]);
+  assert.equal(mixed["public-hot"].status, "required");
+  assert.deepEqual(mixed["public-hot"].changedPaths, [web]);
+  const fast = await plan(head, { platforms: "mac,ios" });
+  assert.equal(fast["public-linux"].status, "deferred");
+  assert.equal(fast["public-hot"].status, "required");
+
+  const first = await planPublicHot(
+    { repoRoot: repo.root, baseCommit: baseline, commit: head },
+    async () => null,
+  );
+
+  const published = { ...first, sourceCommit: head };
+  const pending = await plan(head, {}, published);
+  assert.equal(pending["public-hot"].status, "skip");
+  assert.equal(pending["public-linux"].status, "required");
+
+  const next = repo.save({
+    [windows]: "export const win=true;",
+    [web]: "export const app=3;",
+  });
+
+  const drift = await plan(next, { publicLinuxBase: head }, published);
+  assert.equal(drift["public-linux"].status, "skip");
+  assert.equal(drift["public-mac"].status, "skip");
+  assert.deepEqual(drift["public-windows"].changedPaths, [windows]);
+  assert.deepEqual(drift["public-hot"].changedPaths, [web]);
+
+  const shared = repo.save({
+    "apps/server/src/main.ts": "export const server=1;",
+  });
+
+  const compiled = await plan(shared, { publicLinuxBase: head }, published);
+
+  for (const id of ["public-linux", "public-windows", "public-mac"])
+    assert.equal(compiled[id].status, "required");
+  assert.equal(compiled["public-hot"].status, "skip");
 });

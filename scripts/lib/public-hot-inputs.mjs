@@ -197,13 +197,31 @@ async function classifyBundledPlugin(repoRoot, commit, root, files) {
   return manifest.omnyo != null && manifest.omnyo.host === undefined;
 }
 
+export function desktopOnlyChannel(path) {
+  if (!path.startsWith("apps/desktop/")) return null;
+
+  if (/\/(?:macos-|mac-app-icon\.|macos\/)|\.darwin\./u.test(path))
+    return "public-mac";
+
+  if (/\/(?:private-windows-|windows\/)|\.win32\./u.test(path))
+    return "public-windows";
+
+  if (/\/(?:(?:desktop|private)-linux-|linux\/)|\.linux\./u.test(path))
+    return "public-linux";
+
+  return null;
+}
+
 export async function classifyHotInputs({ repoRoot, baseCommit, commit }) {
   const files = (await committedDiff(repoRoot, baseCommit, commit)).flatMap(
     ({ path, regular }) => {
       const root = path.split("/").slice(0, 2).join("/");
       const pluginRoot = BUNDLED_ROOTS.has(root) ? root : null;
 
-      return isDocsOrTests(path, pluginRoot) ||
+      const target = desktopOnlyChannel(path);
+
+      return (regular && target !== null && target !== "public-mac") ||
+        isDocsOrTests(path, pluginRoot) ||
         (regular && isDeliveryScript(path)) ||
         (regular &&
           isPureReleaseVersionBump(
@@ -252,7 +270,7 @@ export async function classifyHotInputs({ repoRoot, baseCommit, commit }) {
 
   const changedPaths = [];
   const pluginChanges = new Map();
-  let compiled = false;
+  const compiledPaths = [];
   let web = false;
 
   for (const file of files) {
@@ -263,13 +281,13 @@ export async function classifyHotInputs({ repoRoot, baseCommit, commit }) {
       inRoots(rootInputs, path) ||
       inRoots(nativePackages, path)
     ) {
-      compiled = true;
+      compiledPaths.push(path);
     } else if (pluginRoot) {
       const changes = pluginChanges.get(pluginRoot) ?? [];
       changes.push(file);
       pluginChanges.set(pluginRoot, changes);
     } else if (inRoots(packaged, path)) {
-      compiled = true;
+      compiledPaths.push(path);
     } else if (regular && isHotWebFile(path, webPackages)) {
       web = true;
     } else if (
@@ -277,7 +295,7 @@ export async function classifyHotInputs({ repoRoot, baseCommit, commit }) {
       containsPath("apps/app", path) ||
       inRoots(webPackages, path)
     ) {
-      compiled = true;
+      compiledPaths.push(path);
     } else {
       continue;
     }
@@ -287,7 +305,10 @@ export async function classifyHotInputs({ repoRoot, baseCommit, commit }) {
 
   const plugins = [];
 
-  if (!compiled && pluginChanges.size > 0) {
+  if (
+    pluginChanges.size > 0 &&
+    compiledPaths.every((path) => desktopOnlyChannel(path) !== null)
+  ) {
     await verifyBundledRegistry(repoRoot, commit);
 
     const eligibility = await Promise.all(
@@ -301,12 +322,16 @@ export async function classifyHotInputs({ repoRoot, baseCommit, commit }) {
 
     for (const { root, eligible } of eligibility) {
       if (eligible) plugins.push(root);
-      else compiled = true;
+      else
+        compiledPaths.push(...pluginChanges.get(root).map((file) => file.path));
     }
   }
 
+  const compiled = compiledPaths.length > 0;
+
   return {
     compiled,
+    ...(compiled ? { compiledPaths: compiledPaths.sort() } : {}),
     web,
     plugins: plugins.sort(),
     changedPaths: changedPaths.sort(),

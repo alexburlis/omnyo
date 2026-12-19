@@ -24,6 +24,10 @@ import {
   isDeliveryScript,
 } from "./lib/release-version-inputs.mjs";
 import { filterMobileChangedPaths } from "./lib/mobile-inputs.mjs";
+import {
+  classifyHotInputs,
+  desktopOnlyChannel,
+} from "./lib/public-hot-inputs.mjs";
 import { planPublicHot } from "./lib/public-hot-plan.mjs";
 import {
   applyReleaseVersionParity,
@@ -768,6 +772,7 @@ export function classifyPublicChannels({
   liveVersions = {},
   privatePlan = null,
   publicHot = null,
+  peerInputs = new Map(),
   platforms,
   allowExternalTestflight = false,
   allowPublicAppStore = false,
@@ -979,69 +984,53 @@ export function classifyPublicChannels({
   });
 
   const buildDesktopChannel = (details) => {
-    const applies = (path) => {
-      if (!path.startsWith("apps/desktop/")) return true;
-
-      if (/\/(?:macos-|mac-app-icon\.|macos\/)|\.darwin\./u.test(path))
-        return details.id === "public-mac";
-
-      if (/\/(?:private-windows-|windows\/)|\.win32\./u.test(path))
-        return details.id === "public-windows";
-
-      if (/\/(?:(?:desktop|private)-linux-|linux\/)|\.linux\./u.test(path))
-        return details.id === "public-linux";
-
-      return true;
-    };
+    const applies = (path) =>
+      (desktopOnlyChannel(path) ?? details.id) === details.id;
 
     const channel = buildStandardChannel({
       ...details,
       matcher: (path) => applies(path) && matchesPublicMac(path, macDepDirs),
     });
 
-    if (details.id !== "public-mac" && details.baseline !== baselines.publicMac)
-      return channel;
+    if (!details.baseline) return channel;
 
-    switch (publicHot?.kind) {
-      case "hot":
-      case "current":
-        return {
-          ...channel,
-          status: "skip",
-          changedPaths: [],
-          command: null,
-          reason:
-            "The public desktop binaries are compatible with the candidate.",
-        };
-      case "unknown":
-        return {
-          ...channel,
-          status: "baseline-unknown",
-          command: null,
-          reason: publicHot.reason,
-        };
-      case "compiled": {
-        if (!publicHot.changedPaths?.some(applies)) return channel;
+    const comparison =
+      details.baseline === baselines.publicMac
+        ? publicHot
+        : peerInputs.get(details.baseline);
 
-        const changedPaths = [
-          ...new Set([
-            ...channel.changedPaths,
-            ...publicHot.changedPaths.filter(applies),
-          ]),
-        ].sort();
+    if (!comparison || comparison.kind === "unavailable") return channel;
 
-        return {
-          ...channel,
-          status: "required",
-          changedPaths,
-          command: details.command,
-          reason: publicHot.reason,
-        };
-      }
+    if (comparison.kind === "unknown")
+      return {
+        ...channel,
+        status: "baseline-unknown",
+        command: null,
+        reason: comparison.reason,
+      };
 
-      default:
-        return channel;
-    }
+    const native = channel.changedPaths.filter(
+      (path) => desktopOnlyChannel(path) === details.id,
+    );
+
+    const compiled =
+      comparison.kind === "compiled"
+        ? (comparison.compiledPaths ?? comparison.changedPaths ?? []).filter(
+            applies,
+          )
+        : [];
+
+    const changedPaths = [...new Set([...native, ...compiled])].sort();
+
+    return {
+      ...channel,
+      status: changedPaths.length ? "required" : "skip",
+      changedPaths,
+      command: changedPaths.length ? details.command : null,
+      reason: changedPaths.length
+        ? "Native inputs changed for " + details.id + "."
+        : "No compiled inputs changed for " + details.id + ".",
+    };
   };
 
   const publicMacChannel = buildDesktopChannel({
@@ -1465,16 +1454,40 @@ export async function planReleaseChannels(
     throw new Error(`Unable to resolve candidate commit '${head}'.`);
   }
 
-  const publicHot = await resolvePublicHotPlan({
-    repository,
-    headCommit,
-    baselines,
-    liveVersions,
-    offline: Boolean(options.offline),
-    planHot,
-  });
+  const peers = new Set(
+    [
+      selected.has("public-windows") && baselines.publicWindows,
+      selected.has("public-linux") && baselines.publicLinux,
+    ].filter((base) => base && base !== baselines.publicMac),
+  );
+
+  const [publicHot, peerPlans] = await Promise.all([
+    resolvePublicHotPlan({
+      repository,
+      headCommit,
+      baselines,
+      liveVersions,
+      offline: Boolean(options.offline),
+      planHot,
+    }),
+    Promise.all(
+      [...peers].map(async (baseCommit) => {
+        const inputs = await classifyHotInputs({
+          repoRoot: repository,
+          baseCommit,
+          commit: headCommit,
+        });
+
+        return [
+          baseCommit,
+          { ...inputs, kind: inputs.compiled ? "compiled" : "current" },
+        ];
+      }),
+    ),
+  ]);
 
   return classifyPublicChannels({
+    peerInputs: new Map(peerPlans),
     repository,
     head: headCommit,
     platforms: options.platforms,
