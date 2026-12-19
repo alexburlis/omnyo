@@ -13,11 +13,9 @@ import { transitionPopover, type PopoverState } from "../lib/task-manager.ts";
 import {
   transitionAnswers,
   transitionInlineEdit,
-  transitionPeek,
   transitionSaveState,
   type AnswerFlights,
   type InlineEditState,
-  type PeekState,
   type SaveState,
 } from "../lib/ui-machines.ts";
 import { transitionShelfReorder, type ShelfReorderState } from "../lib/use-shelf-reorder.ts";
@@ -260,48 +258,6 @@ describe("PointerGesture (SM-113)", () => {
     state = transitionPointerGesture(state, { type: "MOVE", pointerId: 8, id: "b" });
     state = transitionPointerGesture(state, { type: "POINTER_UP", pointerId: 8 });
     assert.deepEqual(state, { kind: "swallow-click" });
-  });
-});
-
-describe("PeekState (SM-115)", () => {
-  it("opens after the hover delay and closes when the pointer leaves row and card", () => {
-    let state: PeekState = { kind: "closed" };
-    state = transitionPeek(state, { type: "ROW_ENTER", key: "a" });
-    assert.deepEqual(state, { kind: "pending", key: "a" });
-
-    state = transitionPeek(state, { type: "OPEN_TIMER" });
-    assert.deepEqual(state, { kind: "open", key: "a" });
-
-    state = transitionPeek(state, { type: "ROW_LEAVE" });
-    assert.deepEqual(state, { kind: "leaving", key: "a" });
-
-    state = transitionPeek(state, { type: "CARD_ENTER" });
-    assert.deepEqual(state, { kind: "open", key: "a" });
-
-    state = transitionPeek(state, { type: "CARD_LEAVE" });
-    state = transitionPeek(state, { type: "CLOSE_TIMER" });
-    assert.deepEqual(state, { kind: "closed" });
-  });
-
-  it("cancels a pending hover, ignores stale timers and swaps rows without a new delay", () => {
-    let state: PeekState = { kind: "closed" };
-    state = transitionPeek(state, { type: "ROW_ENTER", key: "a" });
-    state = transitionPeek(state, { type: "ROW_LEAVE" });
-    assert.deepEqual(state, { kind: "closed" });
-    assert.equal(transitionPeek(state, { type: "OPEN_TIMER" }), state);
-    assert.equal(transitionPeek(state, { type: "CLOSE_TIMER" }), state);
-
-    state = transitionPeek(state, { type: "SHOW", key: "a" });
-    assert.deepEqual(state, { kind: "open", key: "a" });
-    assert.equal(transitionPeek(state, { type: "SHOW", key: "a" }), state);
-
-    state = transitionPeek(state, { type: "ROW_LEAVE" });
-    state = transitionPeek(state, { type: "ROW_ENTER", key: "b" });
-    assert.deepEqual(state, { kind: "open", key: "b" });
-
-    state = transitionPeek(state, { type: "DISMISS" });
-    assert.deepEqual(state, { kind: "closed" });
-    assert.equal(transitionPeek(state, { type: "DISMISS" }), state);
   });
 });
 

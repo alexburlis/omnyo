@@ -76,29 +76,17 @@ function PeekProgress({ progress }: { progress: RunningProgress }) {
 }
 
 interface PeekPanelProps {
-  open: boolean;
   anchor: HTMLElement;
   title: string;
   projectId: string | null;
-  model: PeekModel | null;
+  model: PeekModel;
   at: number | null;
   busy: boolean;
   onAction: (command: InboxCommand) => void;
   onDismiss: () => void;
-  onEnter: () => void;
-  onLeave: () => void;
 }
 
-interface PeekProps extends Omit<PeekPanelProps, "anchor"> {
-  anchor: HTMLElement | null;
-}
-
-export function Peek({ anchor, ...panel }: PeekProps) {
-  return anchor === null ? null : <PeekPanel anchor={anchor} {...panel} />;
-}
-
-function PeekPanel({
-  open,
+export function PeekPanel({
   anchor,
   title,
   projectId,
@@ -107,80 +95,74 @@ function PeekPanel({
   busy,
   onAction,
   onDismiss,
-  onEnter,
-  onLeave,
 }: PeekPanelProps) {
   const virtual = useMemo(() => ({ current: anchor }), [anchor]);
 
   return (
     <Popover
-      open={open && model !== null}
+      open
       onOpenChange={(next) => {
         if (!next) onDismiss();
       }}
     >
       <PopoverAnchor virtualRef={virtual} />
-      {model === null ? null : (
-        <PopoverContent
-          side="right"
-          align="start"
-          sideOffset={10}
-          collisionPadding={8}
-          className="ctf-peek w-[300px] p-3"
-          mobileTitle={title}
-          mobileClassName="ctf-peek-sheet"
-          data-peek=""
-          aria-modal="false"
-          onOpenAutoFocus={(event) => event.preventDefault()}
-          onCloseAutoFocus={(event) => event.preventDefault()}
-          onPointerEnter={onEnter}
-          onPointerLeave={onLeave}
-        >
-          <header className="ctf-peek-head">
-            {projectId === null ? null : (
-              <ProjectIcon projectId={projectId} className="ctf-peek-project" />
-            )}
-            <div className="ctf-peek-heading">
-              <p className="ctf-peek-title">{title}</p>
-              <p className="ctf-peek-meta">
-                <span className="ctf-peek-state">{model.state}</span>
-                {model.meta.map((part) => (
-                  <span key={part}>{part}</span>
-                ))}
-                {at === null ? null : <RowAge at={at} verb="Last activity" />}
-              </p>
-            </div>
-          </header>
-          {model.lines.length === 0 ? null : (
-            <dl className="ctf-peek-lines">
-              {model.lines.map((line) => (
-                <div key={`${line.label ?? ""}:${line.text}`} className="ctf-peek-line">
-                  {line.label === null ? null : <dt>{line.label}</dt>}
-                  <dd>{line.text}</dd>
-                </div>
-              ))}
-            </dl>
+      <PopoverContent
+        side="right"
+        align="start"
+        sideOffset={10}
+        collisionPadding={8}
+        className="ctf-peek w-[300px] p-3"
+        mobileTitle={title}
+        mobileClassName="ctf-peek-sheet"
+        data-peek=""
+        aria-modal="false"
+        onOpenAutoFocus={(event) => event.preventDefault()}
+        onCloseAutoFocus={(event) => event.preventDefault()}
+      >
+        <header className="ctf-peek-head">
+          {projectId === null ? null : (
+            <ProjectIcon projectId={projectId} className="ctf-peek-project" />
           )}
-          {model.progress === null ? null : <PeekProgress progress={model.progress} />}
-          <footer className="ctf-peek-actions">
-            {model.actions.map((action, index) => (
-              <button
-                key={action.command}
-                type="button"
-                className="ctf-button"
-                data-primary={index === 0 ? "" : undefined}
-                data-ghost={index === 0 ? undefined : ""}
-                data-peek-action={action.command}
-                disabled={busy && action.command !== "open" && action.command !== "reply"}
-                onClick={() => onAction(action.command)}
-              >
-                <Icon name={action.icon} aria-hidden className="size-3.5" />
-                {action.label}
-              </button>
+          <div className="ctf-peek-heading">
+            <p className="ctf-peek-title">{title}</p>
+            <p className="ctf-peek-meta">
+              <span className="ctf-peek-state">{model.state}</span>
+              {model.meta.map((part) => (
+                <span key={part}>{part}</span>
+              ))}
+              {at === null ? null : <RowAge at={at} verb="Last activity" />}
+            </p>
+          </div>
+        </header>
+        {model.lines.length === 0 ? null : (
+          <dl className="ctf-peek-lines">
+            {model.lines.map((line) => (
+              <div key={`${line.label ?? ""}:${line.text}`} className="ctf-peek-line">
+                {line.label === null ? null : <dt>{line.label}</dt>}
+                <dd>{line.text}</dd>
+              </div>
             ))}
-          </footer>
-        </PopoverContent>
-      )}
+          </dl>
+        )}
+        {model.progress === null ? null : <PeekProgress progress={model.progress} />}
+        <footer className="ctf-peek-actions">
+          {model.actions.map((action, index) => (
+            <button
+              key={action.command}
+              type="button"
+              className="ctf-button"
+              data-primary={index === 0 ? "" : undefined}
+              data-ghost={index === 0 ? undefined : ""}
+              data-peek-action={action.command}
+              disabled={busy && action.command !== "open" && action.command !== "reply"}
+              onClick={() => onAction(action.command)}
+            >
+              <Icon name={action.icon} aria-hidden className="size-3.5" />
+              {action.label}
+            </button>
+          ))}
+        </footer>
+      </PopoverContent>
     </Popover>
   );
 }

@@ -572,7 +572,7 @@ describe("Waiting rows", () => {
     );
   });
 
-  it("adds condition context to the hover card", () => {
+  it("adds condition context to waiting chat details", () => {
     assert.equal(waitingCondition(row({ kind: "scheduled", returnAt: TOMORROW_NINE })), null);
     assert.equal(
       waitingCondition(row({ kind: "check", reason: "GSC final data", checkCount: 2 })),

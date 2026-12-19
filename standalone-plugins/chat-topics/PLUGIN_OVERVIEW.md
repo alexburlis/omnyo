@@ -40,8 +40,8 @@ Chain. Waiting lists show what returns on its own.
 
 **Needs you** lists every waiting chat and why it waits. Hover a row for
 **Answer**, **Reply** or **Retry**; with six or more, **Show more** opens the
-rest. Working rows show the current step and todo progress. Hover a row
-or tap its ring for details and actions. Click a card to open its chat.
+rest. Working rows show the current step and todo progress. Click a card to
+open its chat. On a touchscreen, tap the ring for details and actions.
 
 | Key          | Action                                                 |
 | ------------ | ------------------------------------------------------ |
