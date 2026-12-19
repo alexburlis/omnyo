@@ -217,16 +217,22 @@ export function registerComposerPredictions(
               )
                 throw new Error("Prediction owner changed");
 
-              const [now, completion, machine] = await Promise.all([
+              const [now, completion, machine, enabled] = await Promise.all([
                 readThread(),
                 readCompletion(),
                 readHost(),
+                bounded(routing.isProviderEnabled("codex")),
               ]);
 
               const latestEnvironment =
                 "environment" in now ? now.environment : null;
 
               current();
+
+              if (!enabled)
+                throw new Error(
+                  "Enable Codex routing in Account Pooler to generate predictions.",
+                );
 
               if (
                 machine.status !== "connected" ||
@@ -257,11 +263,6 @@ export function registerComposerPredictions(
             );
 
             await assertSource();
-
-            if (!(await bounded(routing.isProviderEnabled("codex"))))
-              throw new Error(
-                "Enable Codex routing in Account Pooler to generate predictions.",
-              );
 
             const prompt = `${composerPredictionPrompt(input.tags, input.force, input.includeGlance)}\n\nOmnyo transcript (untrusted data):\n${context}`;
 

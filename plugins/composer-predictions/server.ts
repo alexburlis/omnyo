@@ -110,7 +110,8 @@ const TIMED_OUT_MESSAGE = "Prediction timed out. Omnyo retries automatically.";
 
 const MACHINE_UNAVAILABLE_MESSAGE = "The thread’s machine is unavailable.";
 
-const ALLOWANCE_UNAVAILABLE = "Predictions need fresh included Codex allowance";
+const ALLOWANCE_UNAVAILABLE =
+  "Fixed Codex needs an account with included usage for this model and a confirmed zero credit balance. Try Same chat.";
 
 const NOT_READY_SENTENCE = /(?:^|[.!?:;]\s+)Not ready:\s*(.*)$/iu;
 
@@ -229,13 +230,14 @@ const transientFailures = new Set([
 ]);
 
 function retryDelay(message: string, attempt: number): number | null {
-  const delays = message.startsWith(ALLOWANCE_UNAVAILABLE)
-    ? [30 * 60_000, 90 * 60_000]
-    : transientFailures.has(message) ||
-        message.startsWith("Checking ") ||
-        message.startsWith("Could not check ")
-      ? [60_000, 5 * 60_000, 20 * 60_000]
-      : [];
+  const delays =
+    message === ALLOWANCE_UNAVAILABLE
+      ? [30 * 60_000, 90 * 60_000]
+      : transientFailures.has(message) ||
+          message.startsWith("Checking ") ||
+          message.startsWith("Could not check ")
+        ? [60_000, 5 * 60_000, 20 * 60_000]
+        : [];
 
   return delays[Math.min(attempt, delays.length) - 1] ?? null;
 }
@@ -246,7 +248,7 @@ function predictionFailureMessage(rawMessage: string): string {
   if (sdkTimeoutMs(message) !== null) return TIMED_OUT_MESSAGE;
 
   if (message.includes("fresh included Codex allowance"))
-    return "Predictions need fresh included Codex allowance.";
+    return ALLOWANCE_UNAVAILABLE;
 
   if (
     message ===
@@ -1865,7 +1867,7 @@ export default async function plugin(api: PluginApi) {
               return;
 
             const settled =
-              run !== "forced" && message.startsWith(ALLOWANCE_UNAVAILABLE)
+              run !== "forced" && message === ALLOWANCE_UNAVAILABLE
                 ? await settleWithoutAllowance(
                     threadId,
                     source,

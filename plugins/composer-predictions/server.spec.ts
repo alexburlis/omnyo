@@ -528,6 +528,9 @@ function reply(
 
 const ALLOWANCE_ERROR = "Predictions require fresh included Codex allowance";
 
+const ALLOWANCE_MESSAGE =
+  "Fixed Codex needs an account with included usage for this model and a confirmed zero credit balance. Try Same chat.";
+
 afterEach(() => cleanups.run());
 
 function stubIdleChats(
@@ -2009,7 +2012,7 @@ describe("prediction server public boundaries", () => {
         await vi.waitFor(async () =>
           expect(await test.state()).toMatchObject({
             status: "failed",
-            message: "Predictions need fresh included Codex allowance.",
+            message: ALLOWANCE_MESSAGE,
             archiveReadiness: null,
           }),
         );
@@ -2082,7 +2085,7 @@ describe("prediction server public boundaries", () => {
       await vi.waitFor(async () =>
         expect(await test.state()).toMatchObject({
           status: "failed",
-          message: "Predictions need fresh included Codex allowance.",
+          message: ALLOWANCE_MESSAGE,
           archiveReadiness: null,
         }),
       );
@@ -2219,7 +2222,7 @@ describe("prediction server public boundaries", () => {
           await reloaded.harness.callRpc("state", { threadId: "thr_one" }),
         ).toMatchObject({
           status: "failed",
-          message: "Predictions need fresh included Codex allowance.",
+          message: ALLOWANCE_MESSAGE,
           archiveReadiness: null,
         }),
       );
@@ -2241,7 +2244,7 @@ describe("prediction server public boundaries", () => {
       await vi.waitFor(async () =>
         expect(await test.state()).toMatchObject({
           status: "failed",
-          message: "Predictions need fresh included Codex allowance.",
+          message: ALLOWANCE_MESSAGE,
         }),
       );
     });
@@ -3069,10 +3072,7 @@ describe("prediction server public boundaries", () => {
   });
 
   it.each([
-    [
-      "Predictions require fresh included Codex allowance",
-      "Predictions need fresh included Codex allowance.",
-    ],
+    ["Predictions require fresh included Codex allowance", ALLOWANCE_MESSAGE],
     [
       "Enable Codex routing in Account Pooler to generate predictions.",
       "Enable Codex routing in Account Pooler to generate predictions.",
