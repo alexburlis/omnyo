@@ -200,6 +200,16 @@ async function classifyBundledPlugin(repoRoot, commit, root, files) {
 export function desktopOnlyChannel(path) {
   if (!path.startsWith("apps/desktop/")) return null;
 
+  if (
+    path.startsWith("apps/desktop/build/Omnyo.icon/") ||
+    path.startsWith("apps/desktop/workflow-installer/") ||
+    /^apps\/desktop\/build\/entitlements\.mac(?:\.inherit)?\.plist$/u.test(
+      path,
+    ) ||
+    /^apps\/desktop\/assets\/[^/]+\.icns$/u.test(path)
+  )
+    return "public-mac";
+
   if (/\/(?:macos-|mac-app-icon\.|macos\/)|\.darwin\./u.test(path))
     return "public-mac";
 

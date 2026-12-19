@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
 import { planPublicHot } from "./lib/public-hot-plan.mjs";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+  readFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -1489,4 +1495,92 @@ test("mixed desktop and compatible web edits preserve both independent release p
   for (const id of ["public-linux", "public-windows", "public-mac"])
     assert.equal(compiled[id].status, "required");
   assert.equal(compiled["public-hot"].status, "skip");
+});
+
+test("Mac packaging changes skip daily builds while the shared desktop PNG still ships everywhere", async (t) => {
+  const repo = createRepoFixture();
+  t.after(repo.cleanup);
+
+  const { mac, win, linux } = JSON.parse(
+    readFileSync(
+      new URL("../apps/desktop/electron-builder.config.json", import.meta.url),
+      "utf8",
+    ),
+  );
+
+  assert.equal(win.icon, linux.icon);
+  const desktop = "apps/desktop/";
+
+  const macFiles = [
+    mac.entitlements,
+    mac.entitlementsInherit,
+    mac.icon + "/icon.json",
+    mac.icon + "/Assets/ring.svg",
+    "assets/icon.icns",
+    "assets/icon-nightly.icns",
+    "workflow-installer/Installer.swift",
+  ]
+    .map((name) => desktop + name)
+    .sort();
+
+  const base = repo.save({
+    "apps/server/src/services/system/public-hot-update.ts": "export {};",
+  });
+
+  const older = repo.save({ "README.md": "another platform released" });
+
+  const head = repo.save(
+    Object.fromEntries(macFiles.map((name) => [name, "mac packaging"])),
+  );
+
+  const plan = async (head) =>
+    repo.channelMap(
+      await planReleaseChannels(
+        {
+          sourceDirectory: repo.root,
+          head,
+          platforms: "all",
+          publicMacBase: base,
+          publicWindowsBase: older,
+          publicLinuxBase: base,
+          publicAndroidBase: base,
+          iosBase: base,
+          landingBase: base,
+          demoBase: base,
+          relayBase: base,
+        },
+        () => assert.fail("no external feeds"),
+        (input) => planPublicHot(input, async () => null),
+      ),
+    );
+
+  const packaging = await plan(head);
+  assert.deepEqual(packaging["public-mac"].changedPaths, macFiles);
+
+  for (const id of [
+    "public-windows",
+    "public-linux",
+    "internal-testflight-ios",
+    "public-android",
+    "public-hot",
+  ]) {
+    assert.equal(
+      packaging[id].status,
+      "skip",
+      id + " " + packaging[id].changedPaths.join(", "),
+    );
+  }
+
+  const shared = desktop + win.icon;
+  const mixed = await plan(repo.save({ [shared]: "shared PNG" }));
+
+  for (const id of ["public-windows", "public-linux"]) {
+    assert.equal(mixed[id].status, "required");
+    assert.deepEqual(mixed[id].changedPaths, [shared]);
+  }
+
+  assert.deepEqual(
+    mixed["public-mac"].changedPaths,
+    [...macFiles, shared].sort(),
+  );
 });
