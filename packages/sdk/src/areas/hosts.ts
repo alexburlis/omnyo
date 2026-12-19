@@ -1,5 +1,5 @@
 import { hostProviderCliInstallEventSchema } from "@omnyo/server-contract";
-import type { Host, HostType } from "@omnyo/domain";
+import type { Host, HostType, MachineHealth } from "@omnyo/domain";
 import type {
   CreateHostJoinCodeResponse,
   CreateMachineRequest,
@@ -178,6 +178,7 @@ export type HostUpdateResult = Host;
 export type MachineProviderListResult = SystemMachineProvider[];
 
 export interface HostsArea {
+  health(input?: { signal?: AbortSignal }): Promise<{ hosts: MachineHealth[] }>;
   experimental_housekeeping(
     args: HostGetArgs,
   ): Promise<HostHousekeepingResponse>;
@@ -254,6 +255,13 @@ export function createHostsArea(args: CreateSdkAreaArgs): HostsArea {
   const { transport } = args;
 
   return {
+    health: (input) =>
+      transport.readJson(
+        transport.api.v1.hosts.health.$get(
+          {},
+          ...signalRequestArgs(input?.signal),
+        ),
+      ),
     experimental_housekeeping: (input) =>
       transport.readJson(
         transport.api.v1.hosts[":id"].housekeeping.$get(

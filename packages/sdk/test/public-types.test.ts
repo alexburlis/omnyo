@@ -293,6 +293,7 @@ type ExpectedFilesKey =
 type ExpectedGuideKey = "render";
 
 type ExpectedHostsKey =
+  | "health"
   | "experimental_housekeeping"
   | "convertToDirect"
   | "cloneDefaultPath"

@@ -48,6 +48,7 @@ vi.mock("@/lib/sdk", () => ({
       startMove: vi.fn(),
     },
     hosts: {
+      health: vi.fn(),
       delete: vi.fn(),
       list: vi.fn(),
       experimental_listProviders: vi.fn(),
@@ -130,14 +131,14 @@ function systemConfig(): SystemConfigResponse {
   });
 }
 
-function stubSidebarBootstrapFetch(): void {
+function stubSidebarBootstrapFetch(role = "owner"): void {
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
 
       if (url.includes("/api/v1/team/me")) {
-        return new Response(JSON.stringify({ role: "owner" }), {
+        return new Response(JSON.stringify({ role }), {
           status: 200,
           headers: { "content-type": "application/json" },
         });
@@ -295,6 +296,7 @@ function providerCliStatusResponse(): ProviderCliStatusResponse {
 beforeEach(() => {
   hostDaemon.localDaemonHostId = "host_primary";
   hostDaemon.platform = "darwin";
+  vi.mocked(sdk.hosts.health).mockResolvedValue({ hosts: [] });
   vi.mocked(sdk.hosts.experimental_listProviders).mockResolvedValue([]);
   vi.mocked(sdk.hosts.providerCliStatus).mockResolvedValue({});
   vi.mocked(sdk.providers.list).mockResolvedValue([]);
@@ -311,6 +313,41 @@ afterEach(() => {
 });
 
 describe("MachinesSettingsSection", () => {
+  it("keeps all machines in the owner's overview, including hidden sandboxes", async () => {
+    vi.mocked(sdk.system.config).mockResolvedValue(systemConfig());
+    vi.mocked(sdk.hosts.list).mockResolvedValue([
+      primaryHost,
+      sandboxHost,
+      offlineHost,
+    ]);
+    stubSidebarBootstrapFetch();
+
+    renderSection();
+
+    const monitor = await screen.findByRole("region", {
+      name: "Machine health",
+    });
+
+    expect(within(monitor).getAllByRole("button")).toHaveLength(3);
+    expect(within(monitor).getByText(sandboxHost.name)).toBeDefined();
+    expect(
+      screen.queryByRole("link", { name: `Open ${sandboxHost.name}` }),
+    ).toBeNull();
+    expect(sdk.hosts.health).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the owner's readings out of shared machine settings", async () => {
+    vi.mocked(sdk.system.config).mockResolvedValue(systemConfig());
+    vi.mocked(sdk.hosts.list).mockResolvedValue([primaryHost, deskHost]);
+    stubSidebarBootstrapFetch("member");
+
+    renderSection();
+
+    await screen.findByRole("link", { name: "Open desk" });
+    expect(screen.queryByRole("region", { name: "Machine health" })).toBeNull();
+    expect(sdk.hosts.health).not.toHaveBeenCalled();
+  });
+
   it("shows Reconnect inline on offline rows without an attention banner and removes it after reconnection", async () => {
     vi.mocked(sdk.system.config).mockResolvedValue(systemConfig());
     vi.mocked(sdk.hosts.list).mockResolvedValue([primaryHost, offlineHost]);
@@ -418,7 +455,9 @@ describe("MachinesSettingsSection", () => {
         .closest("[data-server-card]")
         ?.querySelector('[data-hardware-kind="laptop"]'),
     ).not.toBeNull();
-    expect(screen.queryByText(sandboxHost.name)).toBeNull();
+    expect(
+      screen.queryByRole("link", { name: `Open ${sandboxHost.name}` }),
+    ).toBeNull();
 
     fireEvent.click(
       screen.getByRole("button", { name: "Show cloud sandboxes (1)" }),
@@ -447,7 +486,9 @@ describe("MachinesSettingsSection", () => {
     fireEvent.click(
       screen.getByRole("button", { name: "Hide cloud sandboxes" }),
     );
-    expect(screen.queryByText(sandboxHost.name)).toBeNull();
+    expect(
+      screen.queryByRole("link", { name: `Open ${sandboxHost.name}` }),
+    ).toBeNull();
   });
 
   it("offers no reveal when every machine is already listed", async () => {
@@ -457,7 +498,7 @@ describe("MachinesSettingsSection", () => {
 
     renderSection();
 
-    await screen.findByText(primaryHost.name);
+    await screen.findByRole("link", { name: `Open ${primaryHost.name}` });
     expect(
       screen.queryByRole("button", { name: /Show cloud sandboxes/u }),
     ).toBeNull();
@@ -470,8 +511,10 @@ describe("MachinesSettingsSection", () => {
 
     renderSection();
 
-    expect(await screen.findByText("MacBook Pro")).toBeDefined();
-    expect(screen.getByText("dev-vm")).toBeDefined();
+    expect(
+      await screen.findByRole("link", { name: "Open MacBook Pro" }),
+    ).toBeDefined();
+    expect(screen.getByRole("link", { name: "Open dev-vm" })).toBeDefined();
     expect(screen.getByText("this machine")).toBeDefined();
     const serverCard = document.querySelector("[data-server-card='true']");
     expect(serverCard).not.toBeNull();
@@ -502,12 +545,12 @@ describe("MachinesSettingsSection", () => {
 
     renderSection();
 
-    const serverCard = (await screen.findByText("MacBook Pro")).closest(
-      "[data-server-card='true']",
-    ) as HTMLElement;
+    const serverCard = (
+      await screen.findByRole("link", { name: "Open MacBook Pro" })
+    ).closest("[data-server-card='true']") as HTMLElement;
 
     const localRow = screen
-      .getByText("dev-vm")
+      .getByRole("link", { name: "Open dev-vm" })
       .closest("[data-machine-row]") as HTMLElement;
 
     expect(within(serverCard).getByText("Server")).toBeDefined();
@@ -526,7 +569,7 @@ describe("MachinesSettingsSection", () => {
 
     renderSection();
 
-    await screen.findByText("MacBook Pro");
+    await screen.findByRole("link", { name: "Open MacBook Pro" });
     expect(screen.queryByText("this machine")).toBeNull();
     expect(document.querySelector("[data-server-card='true']")).not.toBeNull();
   });
@@ -543,7 +586,7 @@ describe("MachinesSettingsSection", () => {
 
     renderSection();
 
-    await screen.findByText("MacBook Pro");
+    await screen.findByRole("link", { name: "Open MacBook Pro" });
     expect(document.querySelector("[data-server-card='true']")).toBeNull();
     await openHostMenu("MacBook Pro");
     expect(
@@ -560,7 +603,7 @@ describe("MachinesSettingsSection", () => {
 
     renderSection();
 
-    await screen.findByText("MacBook Pro");
+    await screen.findByRole("link", { name: "Open MacBook Pro" });
     expect(document.querySelector("[data-server-card='true']")).not.toBeNull();
     expect(screen.queryByText("this machine")).toBeNull();
   });
@@ -576,7 +619,7 @@ describe("MachinesSettingsSection", () => {
 
     renderSection();
 
-    await screen.findByText("MacBook Pro");
+    await screen.findByRole("link", { name: "Open MacBook Pro" });
     expect(document.querySelector("[data-server-card='true']")).toBeNull();
     await openHostMenu("MacBook Pro");
     expect(
@@ -683,7 +726,7 @@ describe("MachinesSettingsSection", () => {
 
     renderSection();
 
-    await screen.findByText("dev-vm");
+    await screen.findByRole("link", { name: "Open dev-vm" });
     await openHostMenu("dev-vm");
     fireEvent.click(
       await screen.findByRole("menuitem", { name: "Retry update" }),
@@ -802,7 +845,7 @@ describe("MachinesSettingsSection", () => {
 
     renderSection();
 
-    await screen.findByText("dev-vm");
+    await screen.findByRole("link", { name: "Open dev-vm" });
     await openHostMenu("dev-vm");
     fireEvent.click(await screen.findByRole("menuitem", { name: "Rename" }));
 
@@ -826,7 +869,7 @@ describe("MachinesSettingsSection", () => {
 
     renderSection();
 
-    await screen.findByText("dev-vm");
+    await screen.findByRole("link", { name: "Open dev-vm" });
     await openHostMenu("dev-vm");
     fireEvent.click(
       await screen.findByRole("menuitem", { name: /Remove machine/ }),
@@ -866,7 +909,7 @@ describe("MachinesSettingsSection", () => {
 
     renderSection();
 
-    await screen.findByText("dev-vm");
+    await screen.findByRole("link", { name: "Open dev-vm" });
     await openHostMenu("dev-vm");
     fireEvent.click(await screen.findByRole("menuitem", { name: "Rename" }));
 
@@ -876,10 +919,14 @@ describe("MachinesSettingsSection", () => {
     fireEvent.click(screen.getByRole("button", { name: "Rename machine" }));
 
     expect(screen.queryByRole("dialog")).toBeNull();
-    expect(await screen.findByText("build box")).toBeDefined();
+    expect(
+      await screen.findByRole("link", { name: "Open build box" }),
+    ).toBeDefined();
 
     rejectRename(new Error("rename failed"));
-    expect(await screen.findByText("dev-vm")).toBeDefined();
+    expect(
+      await screen.findByRole("link", { name: "Open dev-vm" }),
+    ).toBeDefined();
 
     await openHostMenu("dev-vm");
     fireEvent.click(
@@ -891,11 +938,13 @@ describe("MachinesSettingsSection", () => {
 
     expect(screen.queryByRole("dialog")).toBeNull();
     await waitFor(() => {
-      expect(screen.queryByText("dev-vm")).toBeNull();
+      expect(screen.queryByRole("link", { name: "Open dev-vm" })).toBeNull();
     });
 
     rejectRemove(new Error("remove failed"));
-    expect(await screen.findByText("dev-vm")).toBeDefined();
+    expect(
+      await screen.findByRole("link", { name: "Open dev-vm" }),
+    ).toBeDefined();
   });
 
   it("disables removal of the server machine", async () => {
@@ -905,7 +954,7 @@ describe("MachinesSettingsSection", () => {
 
     renderSection();
 
-    await screen.findByText("MacBook Pro");
+    await screen.findByRole("link", { name: "Open MacBook Pro" });
     await openHostMenu("MacBook Pro");
 
     const removeItem = await screen.findByRole("menuitem", {
@@ -937,7 +986,7 @@ describe("MachinesSettingsSection", () => {
 
     renderSection();
 
-    await screen.findByText("desk");
+    await screen.findByRole("link", { name: "Open desk" });
     expect(
       screen.queryByRole("button", { name: "Move server here" }),
     ).toBeNull();
@@ -985,7 +1034,7 @@ describe("MachinesSettingsSection", () => {
 
     renderSection();
 
-    await screen.findByText("desk");
+    await screen.findByRole("link", { name: "Open desk" });
     await waitFor(() => {
       expect(vi.mocked(sdk.experimental_server.moveStatus)).toHaveBeenCalled();
     });
@@ -1041,7 +1090,7 @@ describe("MachinesSettingsSection", () => {
 
     renderSection();
 
-    await screen.findByText("dev-vm");
+    await screen.findByRole("link", { name: "Open dev-vm" });
 
     await openHostMenu("dev-vm");
     expect(
@@ -1112,7 +1161,7 @@ describe("MachinesSettingsSection", () => {
 
     renderSection();
 
-    await screen.findByText("dev-vm");
+    await screen.findByRole("link", { name: "Open dev-vm" });
     await openHostMenu("dev-vm");
     fireEvent.click(await screen.findByRole("menuitem", { name: "Reconnect" }));
 
@@ -1140,7 +1189,7 @@ describe("MachinesSettingsSection", () => {
 
     const { queryClient } = renderSectionWithClient();
 
-    await screen.findByText("desk");
+    await screen.findByRole("link", { name: "Open desk" });
     await waitFor(() => {
       expect(queryClient.getQueryData(serverMoveStatusQueryKey())).toEqual({
         move: preparingMove(),
@@ -1222,7 +1271,7 @@ describe("MachinesSettingsSection", () => {
 
     renderSection();
 
-    await screen.findByText("Mac mini");
+    await screen.findByRole("link", { name: "Open Mac mini" });
 
     const serverCard = document.querySelector("[data-server-card='true']");
     expect(serverCard).not.toBeNull();
@@ -1449,11 +1498,13 @@ describe("MachinesSettingsSection", () => {
     ]);
     await queryClient.invalidateQueries();
 
-    expect(await screen.findByText("studio")).toBeDefined();
-    expect(screen.queryByText("off-one")).toBeNull();
+    expect(
+      await screen.findByRole("link", { name: "Open studio" }),
+    ).toBeDefined();
+    expect(screen.queryByRole("link", { name: "Open off-one" })).toBeNull();
     fireEvent.click(
       screen.getByRole("button", { name: "Show 3 offline machines" }),
     );
-    expect(screen.getByText("off-one")).toBeDefined();
+    expect(screen.getByRole("link", { name: "Open off-one" })).toBeDefined();
   });
 });

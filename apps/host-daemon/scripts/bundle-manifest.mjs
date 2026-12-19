@@ -31,6 +31,12 @@ export const bundleTargets = [
   },
   {
     banner: NODE_ESM_REQUIRE_BANNER,
+    entryPoint: resolve(packageRoot, "src", "machine-monitor-child.ts"),
+    label: "machine monitor child",
+    outfile: resolve(packageRoot, "dist", "omnyo-machine-monitor-child.mjs"),
+  },
+  {
+    banner: NODE_ESM_REQUIRE_BANNER,
     entryPoint: resolve(packageRoot, "src", "index.ts"),
     label: "daemon",
     outfile: resolve(packageRoot, "dist", "daemon-bundle.mjs"),

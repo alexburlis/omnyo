@@ -1260,6 +1260,7 @@ export async function createThreadFromRequest(
   }
 
   if (childHostId !== null) {
+    deps.hub.machineHealth.assertCanStart(childHostId);
     await ensureHostSessionReadyForWork(deps, { hostId: childHostId });
   }
 
