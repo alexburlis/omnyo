@@ -16,7 +16,10 @@ import {
 import {
   clearPersistedThreadTimelineDisplays,
   hasThreadOpenDisplay,
+  normalizeThreadTimelineVisitedPages,
   peekPersistedThreadTimelineDisplay,
+  subscribeThreadOpenBudget,
+  THREAD_TIMELINE_PAGE_CACHE_MAX_BYTES,
   readPersistedThreadTimelineDisplay,
   rememberThreadOpenRuntimeId,
   rememberThreadTimelineRuntimeId,
@@ -48,6 +51,22 @@ function warmThread() {
 
 afterEach(() => {
   for (const client of clients.splice(0)) client.clear();
+});
+
+it("skips activity lookups for hydrated and updated chats under budget", () => {
+  const client = warmThread();
+  const response = makeThreadTimelineResponse({ runtimeId: "runtime" });
+  client.setQueryData(threadTimelineQueryKey("other"), response);
+  const lookups = vi.spyOn(client, "defaultQueryOptions");
+  const stop = subscribeThreadOpenBudget(client, vi.fn());
+
+  expect(lookups).toHaveBeenCalledTimes(1);
+  lookups.mockClear();
+  client.setQueryData(threadTimelineQueryKey("thread"), response);
+  expect(
+    lookups.mock.calls.map(([options]) => options.queryKey),
+  ).not.toContainEqual(threadTimelineQueryKey("other"));
+  stop();
 });
 
 describe("warm thread display admission", () => {
@@ -284,6 +303,33 @@ describe("persisted display writes for opened chats", () => {
       },
     };
   }
+
+  it("rejects oversized payloads before serializing them and keeps the fitting prefix", () => {
+    const first = { rows: [row("thread", "🗂")], olderCursor: null };
+
+    const large = {
+      rows: [
+        row("thread", "x".repeat(THREAD_TIMELINE_PAGE_CACHE_MAX_BYTES + 1)),
+      ],
+      olderCursor: null,
+    };
+
+    const stringify = vi.spyOn(JSON, "stringify");
+
+    try {
+      const result = normalizeThreadTimelineVisitedPages([first, large]);
+      expect(stringify.mock.calls.some(([value]) => value === large)).toBe(
+        false,
+      );
+      expect(result?.pages).toEqual([first]);
+      expect(result?.bytes).toBe(
+        new TextEncoder().encode(JSON.stringify(first)).length,
+      );
+      expect(normalizeThreadTimelineVisitedPages([large])).toBeNull();
+    } finally {
+      stringify.mockRestore();
+    }
+  });
 
   function schedule(
     threadId: string,
