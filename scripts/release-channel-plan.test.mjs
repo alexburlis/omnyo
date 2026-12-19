@@ -1759,6 +1759,120 @@ test("hot publication checks the public coordinator stamp even at the same versi
   );
 });
 
+test("website-only lockfile changes select landing without native, demo, relay or hot builds", async (t) => {
+  const repo = createRepoFixture();
+  t.after(repo.cleanup);
+  const path = "pnpm-lock.yaml";
+  const original = readSource(path).toString("utf8");
+
+  const base = repo.save({
+    [path]: original,
+    "apps/server/src/services/system/public-hot-update.ts": "export {};",
+  });
+
+  const version = JSON.parse(readSource("apps/web/package.json")).dependencies
+    .three;
+
+  const proposed = original
+    .replace(
+      "three:\n        specifier: " + version + "\n        version: " + version,
+      "three:\n        specifier: 99.0.0\n        version: 99.0.0",
+    )
+    .replaceAll("  three@" + version + ":", "  three@99.0.0:");
+
+  assert.notEqual(proposed, original);
+  const website = repo.save({ [path]: proposed });
+
+  const baselines = {
+    publicMac: base,
+    publicLinux: base,
+    publicWindows: base,
+    ios: base,
+    publicAndroid: base,
+    landing: base,
+    demo: base,
+    relay: base,
+  };
+
+  const direct = repo.channelMap(
+    repo.plan(website, { platforms: "all", baselines }),
+  );
+
+  const hot = await planWithHot(repo, base, website);
+
+  const protectedPlan = (head, paths) =>
+    repo.channelMap(
+      repo.plan(head, {
+        platforms: "all",
+        baselines: { ...baselines, ios: undefined },
+        privatePlan: privateIosPlan(head, base, paths),
+      }),
+    );
+
+  for (const rows of [hot, direct, protectedPlan(website, [path])]) {
+    assert.deepEqual(rows["omnyo-landing"].changedPaths, [path]);
+
+    for (const id of [...nativeChannels, "omnyo-demo", "omnyo-relay"]) {
+      assert.equal(rows[id].status, "skip", id);
+      assert.deepEqual(rows[id].changedPaths, []);
+    }
+  }
+
+  assert.equal(hot["public-hot"].status, "skip");
+
+  const mobile = proposed.replace(
+    /(\n  expo-notifications@[^:\n]+:\n    resolution: \{integrity: sha512-)/u,
+    "$1X",
+  );
+
+  assert.notEqual(mobile, proposed);
+  const mobileHead = repo.save({ [path]: mobile });
+  assert.deepEqual(
+    protectedPlan(mobileHead, [])["internal-testflight-ios"].changedPaths,
+    [path],
+  );
+
+  const web = "apps/app/src/index.ts";
+
+  const mixed = await planWithHot(
+    repo,
+    base,
+    repo.save({ [path]: proposed, [web]: "export const app=42;" }),
+    { publicWindowsBase: website, landingBase: website },
+  );
+
+  for (const id of [...nativeChannels, "omnyo-landing"])
+    assert.equal(mixed[id].status, "skip", id);
+  assert.equal(mixed["public-hot"].status, "required");
+  assert.deepEqual(mixed["public-hot"].changedPaths, [web]);
+  assert.equal(mixed["omnyo-relay"].route, "upload-public-assets");
+
+  const changed = proposed.replace(
+    /(\n  electron@[^:\n]+:\n    resolution: \{integrity: sha512-)/u,
+    "$1X",
+  );
+
+  assert.notEqual(changed, proposed);
+
+  const desktop = await planWithHot(
+    repo,
+    website,
+    repo.save({ [path]: changed, [web]: "export const app = 1;\n" }),
+  );
+
+  for (const id of ["public-mac", "public-windows", "public-linux"])
+    assert.deepEqual(desktop[id].changedPaths, [path]);
+
+  for (const id of [
+    "omnyo-landing",
+    "omnyo-demo",
+    "omnyo-relay",
+    "internal-testflight-ios",
+    "public-android",
+  ])
+    assert.equal(desktop[id].status, "skip", id);
+});
+
 const MOBILE_LOCKFILE_FIXTURE = `lockfileVersion: '9.0'
 
 patchedDependencies:

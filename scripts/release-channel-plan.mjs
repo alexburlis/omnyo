@@ -28,6 +28,10 @@ import {
   isDeliveryScript,
   isUnpackagedInput,
 } from "./lib/release-version-inputs.mjs";
+import {
+  createReleaseDependencyMatcher,
+  desktopBuildRoots,
+} from "./lib/pnpm-lock-scope.mjs";
 import { filterMobileChangedPaths } from "./lib/mobile-inputs.mjs";
 import {
   classifyHotInputs,
@@ -83,15 +87,6 @@ const WORKSPACE_CONTAINERS = new Set([
 ]);
 
 const PUBLIC_MAC_BUILD_ROOTS = new Set(["apps/desktop", "packages/omnyo-app"]);
-
-const PUBLIC_MAC_PACKAGED_ROOTS = [
-  ...PUBLIC_MAC_BUILD_ROOTS,
-  "apps/app",
-  "apps/server",
-  "apps/cli",
-  "apps/host-daemon",
-  "packages/bundled-plugins",
-];
 
 function git(repository, args) {
   return execFileSync("git", args, {
@@ -799,12 +794,18 @@ function readPrivateIosComparison(
     (entry) => entry.platform === "ios",
   );
 
-  const checked = (paths) => ({
-    baseline,
-    paths: toolingOnly
-      ? [...new Set([...paths, ...mobileChangesSince(baseline)])]
-      : paths,
-  });
+  const checked = (paths) => {
+    if (!toolingOnly && !changesSince(baseline).some(isBuildInfra))
+      return { baseline, paths };
+
+    const combined = new Set(paths.filter((path) => !isBuildInfra(path)));
+
+    for (const path of mobileChangesSince(baseline)) {
+      if (toolingOnly || isBuildInfra(path)) combined.add(path);
+    }
+
+    return { baseline, paths: [...combined] };
+  };
 
   if (impacts.length === 0) return checked([]);
 
@@ -935,6 +936,10 @@ export function classifyPublicChannels({
   const changedPathsByBaseline = new Map();
   const versionsByBaseline = new Map();
 
+  const dependency = createReleaseDependencyMatcher((revision) =>
+    tryReadGitFile(repository, revision, "pnpm-lock.yaml"),
+  );
+
   const changesSince = (baseline) => {
     if (!changedPathsByBaseline.has(baseline)) {
       changedPathsByBaseline.set(
@@ -972,7 +977,7 @@ export function classifyPublicChannels({
 
   const macDepDirs = resolveWorkspaceClosure(
     graph,
-    PUBLIC_MAC_PACKAGED_ROOTS,
+    desktopBuildRoots,
     PUBLIC_MAC_BUILD_ROOTS,
   );
 
@@ -1028,7 +1033,14 @@ export function classifyPublicChannels({
       };
     }
 
-    const changed = changedPaths ?? changesSince(baseline).filter(matcher);
+    const scope = DESKTOP_LOCKSTEP_CHANNEL_IDS.includes(id) ? "desktop" : id;
+
+    const changed =
+      changedPaths ??
+      changesSince(baseline).filter(
+        (path) =>
+          matcher(path) && dependency(path, baseline, headCommit, scope),
+      );
 
     return {
       id,
@@ -1279,12 +1291,17 @@ export function classifyPublicChannels({
   } else {
     const relayDiff = changesSince(relayBase);
 
-    const codeChanges = relayDiff.filter((path) =>
-      matchesRelayCode(path, relayDepDirs),
+    const codeChanges = relayDiff.filter(
+      (path) =>
+        matchesRelayCode(path, relayDepDirs) &&
+        dependency(path, relayBase, headCommit, "omnyo-relay"),
     );
 
-    const assetChanges = relayDiff.filter((path) =>
-      matchesRelayPublicAssets(path, appDepDirs),
+    const assetChanges = relayDiff.filter(
+      (path) =>
+        matchesRelayPublicAssets(path, appDepDirs) ||
+        (isBuildInfra(path) &&
+          dependency(path, relayBase, headCommit, "relay-assets")),
     );
 
     if (codeChanges.length > 0) {

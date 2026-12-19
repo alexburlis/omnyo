@@ -1,4 +1,5 @@
 import { posix } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 
 export const MOBILE_IGNORED_DEV_DEPENDENCIES = new Set([
   "vitest",
@@ -187,6 +188,10 @@ export function parsePnpmLockfile(lockfileText) {
   const overrides = new Map();
   const settings = new Map();
   const seenSections = new Set();
+  const packages = new Map();
+  const snapshotRecords = new Map();
+  const globalInputs = [];
+  let recordKey = null;
 
   let section = null;
   let pendingExplicit = null;
@@ -318,7 +323,12 @@ export function parsePnpmLockfile(lockfileText) {
       if (colon <= 0) return null;
 
       section = line.slice(0, colon);
+
+      if (seenSections.has(section)) return null;
       seenSections.add(section);
+      recordKey = null;
+
+      if (section !== "patchedDependencies") globalInputs.push(line);
       currentPatch = null;
       currentImporter = null;
       currentGroup = null;
@@ -326,6 +336,25 @@ export function parsePnpmLockfile(lockfileText) {
       currentSnapshot = null;
       currentSnapshotGroup = null;
       continue;
+    }
+
+    if (section === "packages" || section === "snapshots") {
+      const records = section === "packages" ? packages : snapshotRecords;
+
+      if (/^  [^ :]/u.test(line)) {
+        const content = line.slice(2);
+        recordKey = content.startsWith("? ")
+          ? unquoteYamlScalar(content.slice(2))
+          : splitKeyValueLine(content)?.[0];
+
+        if (!recordKey || records.has(recordKey)) return null;
+        records.set(recordKey, line);
+      } else {
+        if (!recordKey) return null;
+        records.set(recordKey, records.get(recordKey) + "\n" + line);
+      }
+    } else if (section !== "importers" && section !== "patchedDependencies") {
+      globalInputs.push(line);
     }
 
     if (!PARSED_LOCKFILE_SECTIONS.has(section)) continue;
@@ -379,7 +408,16 @@ export function parsePnpmLockfile(lockfileText) {
     return null;
   }
 
-  return { importers, snapshots, patchedDependencies, overrides, settings };
+  return {
+    importers,
+    snapshots,
+    patchedDependencies,
+    overrides,
+    settings,
+    packages,
+    snapshotRecords,
+    globalInputs,
+  };
 }
 
 /** Walk workspace and snapshot dependencies reachable from `entryImporters` inside a parsed pnpm lockfile. */
@@ -495,10 +533,17 @@ export function collectImporterReachability(
     patchedEntries.push(`${key}|${info.hash}|${info.path}`);
   }
 
+  const snapshots = [...visitedSnapshots].sort();
+
   return {
     complete,
     importers: importerRecords.sort(),
-    snapshots: [...visitedSnapshots].sort(),
+    snapshots,
+    globalInputs: parsed.globalInputs,
+    records: snapshots.map((key) => [
+      parsed.snapshotRecords.get(key),
+      parsed.packages.get(key.split("(", 1)[0]),
+    ]),
     patchPaths: [...new Set(patchPaths)].sort(),
     patchedEntries: patchedEntries.sort(),
     overrides: [...parsed.overrides.entries()]
@@ -517,27 +562,7 @@ function sameSortedArrays(left, right) {
   return true;
 }
 
-/** Determine fail-closed whether lockfile or patch edits affect `apps/mobile`. */
-export function mobileLockfileImpact(
-  beforeLockText,
-  afterLockText,
-  changedPatchPaths = [],
-) {
-  const before = collectImporterReachability(
-    parsePnpmLockfile(beforeLockText),
-    {
-      entryImporters: ["apps/mobile"],
-      devImporters: ["apps/mobile"],
-      ignoredDevDependencies: MOBILE_IGNORED_DEV_DEPENDENCIES,
-    },
-  );
-
-  const after = collectImporterReachability(parsePnpmLockfile(afterLockText), {
-    entryImporters: ["apps/mobile"],
-    devImporters: ["apps/mobile"],
-    ignoredDevDependencies: MOBILE_IGNORED_DEV_DEPENDENCIES,
-  });
-
+function lockfileImpact(before, after, changedPatchPaths) {
   if (!before?.complete || !after?.complete) {
     return {
       complete: false,
@@ -549,6 +574,8 @@ export function mobileLockfileImpact(
   const lockfileChanged =
     !sameSortedArrays(before.importers, after.importers) ||
     !sameSortedArrays(before.snapshots, after.snapshots) ||
+    !sameSortedArrays(before.globalInputs, after.globalInputs) ||
+    !isDeepStrictEqual(before.records, after.records) ||
     !sameSortedArrays(before.patchedEntries, after.patchedEntries);
 
   const reachablePatches = new Set([...before.patchPaths, ...after.patchPaths]);
@@ -561,5 +588,112 @@ export function mobileLockfileImpact(
     complete: true,
     lockfileChanged,
     affectedPatchPaths,
+  };
+}
+
+export function mobileLockfileImpact(
+  beforeLockText,
+  afterLockText,
+  changedPatchPaths = [],
+) {
+  const scope = {
+    entryImporters: ["apps/mobile"],
+    devImporters: ["apps/mobile"],
+    ignoredDevDependencies: MOBILE_IGNORED_DEV_DEPENDENCIES,
+  };
+
+  return lockfileImpact(
+    collectImporterReachability(parsePnpmLockfile(beforeLockText), scope),
+    collectImporterReachability(parsePnpmLockfile(afterLockText), scope),
+    changedPatchPaths,
+  );
+}
+
+export const desktopBuildRoots = [
+  "apps/desktop",
+  "packages/omnyo-app",
+  "apps/app",
+  "apps/server",
+  "apps/cli",
+  "apps/host-daemon",
+  "packages/bundled-plugins",
+];
+
+const releaseRoots = new Map([
+  ["desktop", desktopBuildRoots],
+  ["omnyo-landing", ["apps/web"]],
+  [
+    "omnyo-demo",
+    [
+      "apps/app",
+      "packages/plugin-build",
+      "packages/plugin-sdk",
+      "standalone-plugins/chat-topics",
+    ],
+  ],
+  ["omnyo-relay", ["apps/relay"]],
+  [
+    "relay-assets",
+    ["apps/app", "packages/plugin-registry", "packages/plugin-build"],
+  ],
+]);
+
+export function createReleaseDependencyMatcher(readLock) {
+  const revisions = new Map();
+  const impacts = new Map();
+
+  function reachability(revision, scope) {
+    if (!revisions.has(revision)) {
+      revisions.set(revision, {
+        lock: parsePnpmLockfile(readLock(revision)),
+        scopes: new Map(),
+      });
+    }
+
+    const { lock, scopes } = revisions.get(revision);
+
+    if (!lock) return null;
+
+    if (!scopes.has(scope)) {
+      const roots = releaseRoots.get(scope);
+
+      if (!roots || !lock.importers.has(roots[0])) return null;
+
+      const entryImporters = [".", ...roots].filter((path) =>
+        lock.importers.has(path),
+      );
+
+      scopes.set(
+        scope,
+        collectImporterReachability(lock, {
+          entryImporters,
+          devImporters: lock.importers.keys(),
+        }),
+      );
+    }
+
+    return scopes.get(scope);
+  }
+
+  return (path, base, head, scope) => {
+    if (path !== "pnpm-lock.yaml" && !path.startsWith("patches/")) return true;
+    const key = [base, head, scope, path].join("|");
+
+    if (!impacts.has(key)) {
+      const impact = lockfileImpact(
+        reachability(base, scope),
+        reachability(head, scope),
+        [path],
+      );
+
+      impacts.set(
+        key,
+        path === "pnpm-lock.yaml"
+          ? impact.lockfileChanged
+          : impact.affectedPatchPaths.length > 0,
+      );
+    }
+
+    return impacts.get(key);
   };
 }

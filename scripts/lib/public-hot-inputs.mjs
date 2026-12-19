@@ -7,6 +7,7 @@ import { execFile, execFileSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { isDeepStrictEqual, promisify } from "node:util";
 import { BUNDLED_PLUGINS } from "../../apps/server/src/services/plugins/builtin-registry.ts";
+import { createReleaseDependencyMatcher } from "./pnpm-lock-scope.mjs";
 import { runtimeInputPaths } from "../web-build-manifest.mjs";
 
 const execFileAsync = promisify(execFile);
@@ -239,6 +240,7 @@ const builderTools = new Map([
 function readRevision(repoRoot, revision, path) {
   return execFileSync("git", ["show", revision + ":" + path], {
     cwd: repoRoot,
+    maxBuffer: 32 * 1024 ** 2,
     encoding: "utf8",
     stdio: ["ignore", "pipe", "ignore"],
     timeout: 60_000,
@@ -344,6 +346,14 @@ export function desktopOnlyChannel(path) {
 export async function classifyHotInputs({ repoRoot, baseCommit, commit }) {
   const targetsFor = desktopTargetsForDiff(repoRoot, baseCommit, commit);
 
+  const dependency = createReleaseDependencyMatcher((revision) => {
+    try {
+      return readRevision(repoRoot, revision, "pnpm-lock.yaml");
+    } catch {
+      return null;
+    }
+  });
+
   const files = (await committedDiff(repoRoot, baseCommit, commit)).flatMap(
     ({ path, regular, plainFile }) => {
       const root = path.split("/").slice(0, 2).join("/");
@@ -353,6 +363,7 @@ export async function classifyHotInputs({ repoRoot, baseCommit, commit }) {
 
       return (regular && targets !== null && !targets.has("public-mac")) ||
         isDocsOrTests(path, pluginRoot) ||
+        (regular && !dependency(path, baseCommit, commit, "desktop")) ||
         (plainFile && (isDeliveryScript(path) || isUnpackagedInput(path))) ||
         (regular &&
           isPureReleaseVersionBump(
