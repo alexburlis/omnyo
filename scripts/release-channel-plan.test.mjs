@@ -1677,11 +1677,145 @@ test("mobile assets and plugins select only their Expo platforms", (t) => {
   );
 });
 
-test("Expo platform config edits compare each feed with its own source and preserve shared changes", (t) => {
+function expoComparison(t) {
   const repo = createRepoFixture();
   t.after(repo.cleanup);
-  const path = "apps/mobile/app.json";
-  const save = (expo) => repo.save({ [path]: { expo } });
+  const save = (expo) => repo.save({ "apps/mobile/app.json": { expo } });
+
+  const statuses = (head, iosBase, androidBase) => {
+    const rows = repo.channelMap(
+      repo.plan(head, {
+        platforms: "ios,android",
+        baselines: { ios: iosBase, publicAndroid: androidBase },
+      }),
+    );
+
+    return [
+      rows["internal-testflight-ios"].status,
+      rows["public-android"].status,
+    ];
+  };
+
+  return { save, statuses };
+}
+
+test("Expo plugin config isolates iOS build properties and Android splash overrides", (t) => {
+  const { save, statuses } = expoComparison(t);
+
+  const { expo } = JSON.parse(
+    readFileSync(new URL("../apps/mobile/app.json", import.meta.url), "utf8"),
+  );
+
+  const options = (name) => expo.plugins.find((entry) => entry[0] === name)[1];
+  const base = save(expo);
+  options("expo-build-properties").ios.enableSceneSupport = false;
+  const apple = save(expo);
+  assert.deepEqual(statuses(apple, base, base), ["required", "skip"]);
+  options("expo-splash-screen").android.dark.backgroundColor = "#203040";
+  const android = save(expo);
+  assert.deepEqual(statuses(android, apple, base), ["skip", "required"]);
+  assert.deepEqual(statuses(android, base, base), ["required", "required"]);
+  options("expo-splash-screen").dark.backgroundColor = "#101010";
+  const shared = save(expo);
+  assert.deepEqual(statuses(shared, android, android), [
+    "required",
+    "required",
+  ]);
+});
+
+test("Expo plugin options, local plugins and shared payloads preserve independent changes", (t) => {
+  const { save, statuses } = expoComparison(t);
+
+  const baseline = save({
+    plugins: [
+      "expo-image",
+      "expo-quick-actions",
+      "expo-camera",
+      "expo-secure-store",
+      "expo-router",
+      ["expo-notifications", { icon: "a.png" }],
+    ],
+  });
+
+  const ios = save({
+    plugins: [
+      ["expo-image", { disableLibdav1d: true }],
+      ["expo-quick-actions", { iosIcons: { open: "open.png" } }],
+      ["expo-camera", { cameraPermission: "Camera" }],
+      ["expo-secure-store", { faceIDPermission: false }],
+      ["expo-router", { asyncRoutes: { ios: true } }],
+      ["expo-notifications", { icon: "a.png", mode: "production" }],
+      "./plugins/with-ios-chime-sounds",
+    ],
+  });
+
+  assert.deepEqual(statuses(ios, baseline, baseline), ["required", "skip"]);
+
+  const android = save({
+    plugins: [
+      "expo-image",
+      ["expo-quick-actions", { androidIcons: { open: "open.png" } }],
+      ["expo-camera", { recordAudioAndroid: false }],
+      ["expo-secure-store", { configureAndroidBackup: false }],
+      ["expo-router", { asyncRoutes: { android: true } }],
+      ["expo-notifications", { icon: "b.png", defaultChannel: "inbox" }],
+      ["./plugins/with-android-network-security-config", { enabled: true }],
+    ],
+  });
+
+  assert.deepEqual(statuses(android, baseline, baseline), ["skip", "required"]);
+
+  const shared = save({
+    plugins: [
+      "expo-image",
+      "expo-quick-actions",
+      "expo-camera",
+      "expo-secure-store",
+      "expo-router",
+      ["expo-notifications", { icon: "a.png", sounds: ["chime.wav"] }],
+    ],
+  });
+
+  assert.deepEqual(statuses(shared, baseline, baseline), [
+    "required",
+    "required",
+  ]);
+
+  const unknown = save({
+    plugins: [
+      "expo-image",
+      "expo-quick-actions",
+      "expo-camera",
+      "expo-secure-store",
+      "expo-router",
+      ["expo-notifications", { icon: "a.png", custom: { ios: "literal" } }],
+    ],
+  });
+
+  assert.deepEqual(statuses(unknown, baseline, baseline), [
+    "required",
+    "required",
+  ]);
+
+  const reordered = save({
+    plugins: [
+      "expo-secure-store",
+      "expo-image",
+      "expo-quick-actions",
+      "expo-camera",
+      "expo-router",
+      ["expo-notifications", { icon: "a.png" }],
+    ],
+  });
+
+  assert.deepEqual(statuses(reordered, baseline, baseline), [
+    "required",
+    "required",
+  ]);
+});
+
+test("Expo platform config edits compare each feed with its own source and preserve shared changes", (t) => {
+  const { save, statuses } = expoComparison(t);
 
   const initial = {
     ios: { supportsTablet: true },
@@ -1700,20 +1834,6 @@ test("Expo platform config edits compare each feed with its own source and prese
 
   const android = save(both);
   const shared = save({ ...both, name: "New name" });
-
-  const statuses = (head, iosBase, androidBase) => {
-    const rows = repo.channelMap(
-      repo.plan(head, {
-        platforms: "ios,android",
-        baselines: { ios: iosBase, publicAndroid: androidBase },
-      }),
-    );
-
-    return [
-      rows["internal-testflight-ios"].status,
-      rows["public-android"].status,
-    ];
-  };
 
   assert.deepEqual(statuses(ios, baseline, baseline), ["required", "skip"]);
   assert.deepEqual(statuses(android, ios, baseline), ["skip", "required"]);

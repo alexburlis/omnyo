@@ -4,7 +4,11 @@ import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseArgs as parseNodeArgs, promisify } from "node:util";
+import {
+  isDeepStrictEqual,
+  parseArgs as parseNodeArgs,
+  promisify,
+} from "node:util";
 import {
   ANDROID_METADATA_NAME,
   ANDROID_RELEASE_TAG,
@@ -328,28 +332,108 @@ function mobileTarget(path) {
   );
 }
 
+const expoPluginFields = new Map([
+  ["expo-build-properties", { ios: ["ios"], android: ["android"] }],
+  [
+    "expo-splash-screen",
+    { ios: ["ios", "enableFullScreenImage_legacy"], android: ["android"] },
+  ],
+  [
+    "expo-notifications",
+    {
+      ios: ["mode", "enableBackgroundRemoteNotifications"],
+      android: ["icon", "color", "defaultChannel"],
+    },
+  ],
+  [
+    "expo-camera",
+    {
+      ios: ["cameraPermission", "microphonePermission"],
+      android: ["recordAudioAndroid"],
+    },
+  ],
+  [
+    "expo-secure-store",
+    { ios: ["faceIDPermission"], android: ["configureAndroidBackup"] },
+  ],
+  ["expo-image", { ios: ["disableLibdav1d"] }],
+  [
+    "expo-quick-actions",
+    { ios: ["iosIcons", "iosActions"], android: ["androidIcons"] },
+  ],
+  ["expo-router", { ios: ["headOrigin"] }],
+]);
+
+const isOptions = (value) =>
+  value !== null && typeof value === "object" && !Array.isArray(value);
+
+function nativePlugins(plugins, other) {
+  const result = [];
+
+  for (const entry of plugins) {
+    const [name, options] = Array.isArray(entry) ? entry : [entry];
+
+    if (typeof name !== "string") throw new Error("Invalid Expo plugin");
+
+    if (name.startsWith("./plugins/")) {
+      const path = "apps/mobile/" + name.slice(2);
+
+      if (mobileTarget(path.endsWith(".js") ? path : path + ".js") === other)
+        continue;
+    }
+
+    const fields = expoPluginFields.get(name);
+
+    if (
+      !fields ||
+      !Array.isArray(entry) ||
+      entry.length !== 2 ||
+      !isOptions(options)
+    ) {
+      result.push(entry);
+      continue;
+    }
+
+    for (const key of fields[other] ?? []) delete options[key];
+
+    if (name === "expo-router" && isOptions(options.asyncRoutes)) {
+      delete options.asyncRoutes[other];
+      delete options.asyncRoutes.web;
+
+      if (!Object.keys(options.asyncRoutes).length) delete options.asyncRoutes;
+    }
+
+    result.push(Object.keys(options).length ? entry : name);
+  }
+
+  return result;
+}
+
 function mobileInputsFor(platform, paths, repository, baseline, head) {
   return paths?.filter((path) => {
     if (path !== "apps/mobile/app.json")
       return (mobileTarget(path) ?? platform) === platform;
 
+    const other = platform === "ios" ? "android" : "ios";
+
     try {
       const manifests = [baseline, head].map((revision) => {
         const manifest = JSON.parse(tryReadGitFile(repository, revision, path));
+        const expo = manifest?.expo;
 
         if (
-          !manifest?.expo ||
-          typeof manifest.expo !== "object" ||
-          Array.isArray(manifest.expo)
+          !isOptions(expo) ||
+          (expo.plugins !== undefined && !Array.isArray(expo.plugins))
         )
           return null;
-        delete manifest.expo[platform === "ios" ? "android" : "ios"];
-        delete manifest.expo.web;
+        delete expo[other];
+        delete expo.web;
+        expo.plugins = nativePlugins(expo.plugins ?? [], other);
 
-        return JSON.stringify(manifest);
+        return manifest;
       });
 
-      return manifests.includes(null) || manifests[0] !== manifests[1];
+      return manifests.includes(null) || !isDeepStrictEqual(...manifests);
     } catch {
       return true;
     }
