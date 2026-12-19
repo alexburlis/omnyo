@@ -397,7 +397,7 @@ describe("buildPreview", () => {
       ["claude-code:old", "ready", null],
     ]);
     expect(preview.chats[0]).toMatchObject({
-      reason: "Not in a project folder.",
+      reason: expect.stringContaining("home folder"),
       project: null,
     });
     expect(preview.chats[3]?.project).toEqual({

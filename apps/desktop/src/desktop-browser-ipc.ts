@@ -93,6 +93,12 @@ export const OMNYO_DESKTOP_BROWSER_OPEN_FULL_DISK_ACCESS_SETTINGS_CHANNEL =
 export const OMNYO_DESKTOP_BROWSER_OPEN_MACOS_PRIVACY_SETTINGS_CHANNEL =
   "omnyo-desktop:browser:open-macos-privacy-settings";
 
+export const OMNYO_DESKTOP_BROWSER_CHECK_FULL_DISK_ACCESS_CHANNEL =
+  "omnyo-desktop:browser:check-full-disk-access";
+
+export const OMNYO_DESKTOP_BROWSER_MACOS_FDA_GRANTED_CHANNEL =
+  "omnyo-desktop:browser:macos-fda-granted";
+
 export const OMNYO_DESKTOP_BROWSER_VERIFY_MACOS_SPOTLIGHT_CHANNEL =
   "omnyo-desktop:browser:verify-macos-spotlight";
 

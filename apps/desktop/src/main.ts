@@ -18,7 +18,22 @@ import {
   READ_ORCA_ROLE_CHANNEL,
   WORKFLOW_IMPORT_READY_CHANNEL,
 } from "./workflow-import-ipc.js";
-import type { WorkflowImportReference } from "@omnyo/desktop-contract";
+import {
+  captureProcessError,
+  initProcessErrorReporting,
+  setProcessErrorReportingEnabled,
+} from "@omnyo/process-utils/error-reporting";
+import {
+  omnyoDesktopConnectServerSchema,
+  type WorkflowImportReference,
+} from "@omnyo/desktop-contract";
+import {
+  createOnboardingAccountController,
+  OMNYO_DESKTOP_ONBOARDING_ACCOUNT_CONNECT_CONTROLLER_CHANNEL,
+  OMNYO_DESKTOP_ONBOARDING_ACCOUNT_CONNECT_WORKER_CHANNEL,
+  OMNYO_DESKTOP_ONBOARDING_ACCOUNT_DISCOVER_CHANNEL,
+  OMNYO_DESKTOP_ONBOARDING_ACCOUNT_SERVER_MODE_CHANNEL,
+} from "./onboarding-account-ipc.js";
 import { publicBetaUpdateFeed } from "./public-beta-update.js";
 import { createPublicBetaEnvironment } from "./public-beta.js";
 import {
@@ -333,6 +348,7 @@ import { createDesktopBrowserBrokerClient } from "./desktop-browser-broker-clien
 import {
   omnyoDesktopBrowserTabRefSchema,
   omnyoDesktopMacosPrivacyPaneSchema,
+  omnyoDesktopOpenMacosPrivacySettingsOptionsSchema,
   omnyoDesktopMacosSpotlightDragSchema,
   omnyoDesktopZoomCommandSchema,
   omnyoDesktopWindowFindRequestSchema,
@@ -347,6 +363,8 @@ import {
   OMNYO_DESKTOP_BROWSER_IMPORT_COOKIES_CHANNEL,
   OMNYO_DESKTOP_BROWSER_OPEN_FULL_DISK_ACCESS_SETTINGS_CHANNEL,
   OMNYO_DESKTOP_BROWSER_OPEN_MACOS_PRIVACY_SETTINGS_CHANNEL,
+  OMNYO_DESKTOP_BROWSER_CHECK_FULL_DISK_ACCESS_CHANNEL,
+  OMNYO_DESKTOP_BROWSER_MACOS_FDA_GRANTED_CHANNEL,
   OMNYO_DESKTOP_BROWSER_VERIFY_MACOS_SPOTLIGHT_CHANNEL,
   OMNYO_DESKTOP_BROWSER_OPEN_MACOS_SPOTLIGHT_SETTINGS_CHANNEL,
   OMNYO_DESKTOP_BROWSER_START_MACOS_APP_DRAG_CHANNEL,
@@ -356,6 +374,7 @@ import {
 } from "./desktop-browser-ipc.js";
 import {
   createMacosPermissionGuidanceController,
+  probeFullDiskAccessInFreshProcess,
   type MacosPermissionGuidanceController,
 } from "./macos-permission-guidance.js";
 import { parseDesktopSystemConfig } from "./desktop-system-config.js";
@@ -1681,6 +1700,27 @@ async function refreshSystemConfig(
 
     currentAppKeybindings = config.keybindings;
 
+    const dsn = config.diagnostics?.sentryDsn?.trim();
+
+    const release =
+      config.diagnostics?.release?.trim() ||
+      process.env.OMNYO_DESKTOP_VERSION ||
+      "0.0.0";
+
+    if (dsn) {
+      initProcessErrorReporting({
+        service: "desktop",
+        dsn,
+        release,
+        homeDir: homedir(),
+        nodeEnv: process.env.NODE_ENV,
+      });
+    }
+
+    if (config.crashReportsEnabled !== undefined) {
+      setProcessErrorReportingEnabled(config.crashReportsEnabled);
+    }
+
     refreshApplicationMenu();
   } catch (error) {
     if (token !== systemConfigRefreshToken) {
@@ -1887,6 +1927,21 @@ function registerApplicationWindow(browserWindow: DesktopBrowserWindow): void {
   const nativeWindow = BrowserWindow.fromId(browserWindow.id);
 
   if (nativeWindow !== null) {
+    nativeWindow.webContents.on("render-process-gone", (_event, details) => {
+      captureProcessError(
+        new Error(`Renderer process gone: ${details.reason}`),
+        {
+          level: "fatal",
+          stage: "uncaught-exception",
+          diagnostic: {
+            operation: "web-runtime",
+            stage: "execute",
+            outcome: "terminal",
+            failureClass: "internal",
+          },
+        },
+      );
+    });
     desktopBrowserBroker?.registerWindow(nativeWindow);
     nativeWindow.webContents.on(
       "did-start-navigation",
@@ -2416,30 +2471,52 @@ async function endBotAccess(origin: string): Promise<void> {
   });
 }
 
-function openConnectSignIn(parentWindow: BrowserWindow | null): void {
-  const target = serverTargetStore?.getTarget();
+function openConnectSignIn(
+  parentWindow: BrowserWindow | null,
+  options?: {
+    accountUrl?: string;
+    title?: string;
+    returnTo?: string | null;
+    onResult?: (signedIn: boolean) => void;
+  },
+): void {
+  let targetUrl: string | null = null;
 
-  if (target?.kind !== "connect") return;
-  const targetUrl = target.server.url;
+  if (options?.accountUrl === undefined) {
+    const target = serverTargetStore?.getTarget();
+
+    if (target?.kind !== "connect") {
+      options?.onResult?.(false);
+
+      return;
+    }
+
+    targetUrl = target.server.url;
+  }
 
   if (connectSignInWindow !== null && !connectSignInWindow.isDestroyed()) {
     connectSignInWindow.focus();
+    options?.onResult?.(false);
 
     return;
   }
 
-  const accountUrl = deriveConnectBaseUrl(targetUrl);
+  const accountUrl = options?.accountUrl ?? deriveConnectBaseUrl(targetUrl!);
   const accountHost = new URL(accountUrl).hostname;
 
   const cookieName = CONNECT_ACCOUNT_SESSION_COOKIE;
 
   const signInUrl = new URL("/dashboard", accountUrl);
-  signInUrl.searchParams.set("returnTo", targetUrl);
+
+  const returnTo =
+    options?.returnTo !== undefined ? options.returnTo : targetUrl;
+
+  if (returnTo) signInUrl.searchParams.set("returnTo", returnTo);
 
   const signInWindow = new BrowserWindow({
     height: 720,
     parent: parentWindow ?? undefined,
-    title: "Reconnect Omnyo Connect",
+    title: options?.title ?? "Reconnect Omnyo Connect",
     webPreferences: {
       contextIsolation: true,
       nodeIntegration: false,
@@ -2468,9 +2545,17 @@ function openConnectSignIn(parentWindow: BrowserWindow | null): void {
     session.defaultSession.cookies.removeListener("changed", onCookieChanged);
 
     if (!signInWindow.isDestroyed()) signInWindow.close();
+
+    if (options?.onResult) {
+      options.onResult(true);
+
+      return;
+    }
+
     const currentTarget = serverTargetStore?.getTarget();
 
     if (
+      targetUrl !== null &&
       currentTarget?.kind === "connect" &&
       currentTarget.server.url === targetUrl
     ) {
@@ -2483,9 +2568,23 @@ function openConnectSignIn(parentWindow: BrowserWindow | null): void {
     session.defaultSession.cookies.removeListener("changed", onCookieChanged);
 
     if (connectSignInWindow === signInWindow) connectSignInWindow = null;
+
+    if (!completed) {
+      completed = true;
+      options?.onResult?.(false);
+    }
   });
-  void endBotAccess(new URL(targetUrl).origin)
-    .then(() => session.defaultSession.cookies.remove(accountUrl, cookieName))
+
+  const prepareSignIn =
+    targetUrl !== null
+      ? endBotAccess(new URL(targetUrl).origin).then(() =>
+          session.defaultSession.cookies.remove(accountUrl, cookieName),
+        )
+      : session.defaultSession.cookies
+          .remove(accountUrl, cookieName)
+          .catch(() => undefined);
+
+  void prepareSignIn
     .then(async () => {
       if (!signInWindow.isDestroyed()) {
         await signInWindow.loadURL(signInUrl.toString());
@@ -2497,6 +2596,10 @@ function openConnectSignIn(parentWindow: BrowserWindow | null): void {
       );
 
       if (!signInWindow.isDestroyed()) signInWindow.close();
+      else if (!completed) {
+        completed = true;
+        options?.onResult?.(false);
+      }
     });
 }
 
@@ -2667,6 +2770,12 @@ async function applyServerTarget(
     if (!loaded) {
       connectSessionRenewal?.stop();
     } else {
+      await stopOwnedRuntime();
+
+      if (!isCurrent()) {
+        return;
+      }
+
       void checkLoopbackOutboxOnRemoteLoad(target.server.url, isCurrent);
     }
   } else {
@@ -2678,6 +2787,12 @@ async function applyServerTarget(
     }
 
     if (loaded) {
+      await stopOwnedRuntime();
+
+      if (!isCurrent()) {
+        return;
+      }
+
       void checkLoopbackOutboxOnRemoteLoad(target.url, isCurrent);
     }
   }
@@ -4229,6 +4344,16 @@ async function runDesktopApp(): Promise<void> {
   macosPermissionGuidance = createMacosPermissionGuidanceController({
     preloadPath: resolvedMacosGuidancePreloadPath,
     iconPath,
+    onFullDiskAccessGranted: () => {
+      for (const win of BrowserWindow.getAllWindows()) {
+        if (
+          !win.isDestroyed() &&
+          applicationWindowWebContentsIds.has(win.webContents.id)
+        ) {
+          win.webContents.send(OMNYO_DESKTOP_BROWSER_MACOS_FDA_GRANTED_CHANNEL);
+        }
+      }
+    },
     logWarning: (message) => desktopLogger.warn(message),
   });
 
@@ -4732,12 +4857,82 @@ async function runDesktopApp(): Promise<void> {
   trustedApplicationIpc.on(
     OMNYO_DESKTOP_BROWSER_OPEN_MACOS_PRIVACY_SETTINGS_CHANNEL,
     (_event, payload: unknown) => {
-      const parsed = omnyoDesktopMacosPrivacyPaneSchema.safeParse(payload);
+      const barePane = omnyoDesktopMacosPrivacyPaneSchema.safeParse(payload);
 
-      if (!parsed.success) return;
+      if (barePane.success) {
+        macosPermissionGuidance?.openSettingsWithGuidance(barePane.data);
 
-      macosPermissionGuidance?.openSettingsWithGuidance(parsed.data);
+        return;
+      }
+
+      const withOptions = omnyoDesktopOpenMacosPrivacySettingsOptionsSchema
+        .extend({ pane: omnyoDesktopMacosPrivacyPaneSchema })
+        .safeParse(payload);
+
+      if (!withOptions.success) return;
+
+      const { pane, ...options } = withOptions.data;
+      macosPermissionGuidance?.openSettingsWithGuidance(pane, options);
     },
+  );
+  trustedApplicationIpc.handle(
+    OMNYO_DESKTOP_BROWSER_CHECK_FULL_DISK_ACCESS_CHANNEL,
+    () => probeFullDiskAccessInFreshProcess(),
+  );
+
+  const onboardingAccountController = createOnboardingAccountController({
+    builtinDataDir,
+    fetchImpl: (url, init) => net.fetch(url.toString(), init),
+    getCookies: (filter) => session.defaultSession.cookies.get(filter),
+    promptAccountSignIn: (accountBaseUrl) =>
+      new Promise<boolean>((resolvePromise) => {
+        openConnectSignIn(getFocusedApplicationWindow(), {
+          accountUrl: accountBaseUrl,
+          title: "Sign in to Omnyo",
+          returnTo: null,
+          onResult: resolvePromise,
+        });
+      }),
+    authenticateConnectTarget: (serverUrl, handle) =>
+      authenticateConnectTarget(serverUrl, handle, () => true, "account"),
+    getServerTargetStore: () => serverTargetStore,
+    applyServerTarget,
+    stopOwnedRuntime,
+    isLocalRuntimeRunning: () => currentRuntime !== null,
+    waitForShellPath: () => shellPathReady,
+  });
+
+  trustedApplicationIpc.handle(
+    OMNYO_DESKTOP_ONBOARDING_ACCOUNT_DISCOVER_CHANNEL,
+    () => onboardingAccountController.signInAndDiscoverServers(),
+  );
+  trustedApplicationIpc.handle(
+    OMNYO_DESKTOP_ONBOARDING_ACCOUNT_CONNECT_CONTROLLER_CHANNEL,
+    (_event, payload: unknown) => {
+      const parsed = omnyoDesktopConnectServerSchema.safeParse(payload);
+
+      if (!parsed.success) {
+        return { ok: false as const, error: "Invalid server selection." };
+      }
+
+      return onboardingAccountController.connectControllerOnly(parsed.data);
+    },
+  );
+  trustedApplicationIpc.handle(
+    OMNYO_DESKTOP_ONBOARDING_ACCOUNT_CONNECT_WORKER_CHANNEL,
+    (_event, payload: unknown) => {
+      const parsed = omnyoDesktopConnectServerSchema.safeParse(payload);
+
+      if (!parsed.success) {
+        return { ok: false as const, error: "Invalid server selection." };
+      }
+
+      return onboardingAccountController.connectAndLinkWorker(parsed.data);
+    },
+  );
+  trustedApplicationIpc.handle(
+    OMNYO_DESKTOP_ONBOARDING_ACCOUNT_SERVER_MODE_CHANNEL,
+    () => onboardingAccountController.getServerMode(),
   );
   trustedApplicationIpc.on(
     OMNYO_DESKTOP_BROWSER_START_MACOS_APP_DRAG_CHANNEL,

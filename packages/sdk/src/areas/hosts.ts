@@ -1,5 +1,5 @@
 import { hostProviderCliInstallEventSchema } from "@omnyo/server-contract";
-import type { Host, HostType } from "@omnyo/domain";
+import type { Host, HostType, MachineHealth } from "@omnyo/domain";
 import type {
   CreateHostJoinCodeResponse,
   CreateMachineRequest,
@@ -21,6 +21,8 @@ import type {
   HostProviderCliInstallRequest,
   HostProviderCliStatusResponse,
   HostProviderCliDetectionResponse,
+  HostRtkInstallRequest,
+  HostRtkInstallResponse,
   HostRtkStatusResponse,
   HostMacosDismissPermissionRequest,
   HostMacosDismissPermissionResponse,
@@ -39,6 +41,7 @@ import type {
   DeleteOldServerCopyResponse,
   UpdateHostRequest,
   UpdateHostAvailabilityRequest,
+  UpdateHostExecutionRequest,
   SystemMachineProvider,
 } from "@omnyo/server-contract";
 import { signalRequestArgs, type CreateSdkAreaArgs } from "./common.js";
@@ -57,6 +60,10 @@ export interface HostUpdateArgs extends UpdateHostRequest {
 }
 
 export interface HostSetAvailabilityArgs extends UpdateHostAvailabilityRequest {
+  hostId: string;
+}
+
+export interface HostSetExecutionEnabledArgs extends UpdateHostExecutionRequest {
   hostId: string;
 }
 
@@ -93,6 +100,11 @@ export interface HostPathsExistArgs extends HostPathsExistRequest {
 }
 
 export interface HostPickFolderArgs extends HostPickFolderRequest {
+  hostId: string;
+  signal?: AbortSignal;
+}
+
+export interface HostRtkInstallArgs extends HostRtkInstallRequest {
   hostId: string;
   signal?: AbortSignal;
 }
@@ -178,6 +190,7 @@ export type HostUpdateResult = Host;
 export type MachineProviderListResult = SystemMachineProvider[];
 
 export interface HostsArea {
+  health(input?: { signal?: AbortSignal }): Promise<{ hosts: MachineHealth[] }>;
   experimental_housekeeping(
     args: HostGetArgs,
   ): Promise<HostHousekeepingResponse>;
@@ -219,6 +232,7 @@ export interface HostsArea {
     args: HostGetArgs,
   ): Promise<HostProviderCliDetectionResponse>;
   rtkStatus(args: HostGetArgs): Promise<HostRtkStatusResponse>;
+  installRtk(args: HostRtkInstallArgs): Promise<HostRtkInstallResponse>;
   macosPermissions(args: HostGetArgs): Promise<HostMacosPermissionsResponse>;
   repairMacosLaunchAgent(
     args: HostMacosLaunchAgentRepairArgs,
@@ -245,6 +259,7 @@ export interface HostsArea {
   experimental_retryCleanup(args: HostActionArgs): Promise<HostActionResult>;
   retryUpdate(args: HostRetryUpdateArgs): Promise<HostRetryUpdateResult>;
   experimental_setAvailability(args: HostSetAvailabilityArgs): Promise<Host>;
+  setExecutionEnabled(args: HostSetExecutionEnabledArgs): Promise<Host>;
   experimental_suspend(args: HostActionArgs): Promise<Host>;
   experimental_reconcile(args: HostActionArgs): Promise<Host>;
   update(args: HostUpdateArgs): Promise<HostUpdateResult>;
@@ -254,6 +269,13 @@ export function createHostsArea(args: CreateSdkAreaArgs): HostsArea {
   const { transport } = args;
 
   return {
+    health: (input) =>
+      transport.readJson(
+        transport.api.v1.hosts.health.$get(
+          {},
+          ...signalRequestArgs(input?.signal),
+        ),
+      ),
     experimental_housekeeping: (input) =>
       transport.readJson(
         transport.api.v1.hosts[":id"].housekeeping.$get(
@@ -496,6 +518,21 @@ export function createHostsArea(args: CreateSdkAreaArgs): HostsArea {
         ),
       );
     },
+    async installRtk(input) {
+      return transport.readJson(
+        transport.api.v1.hosts[":id"].tools.rtk.install.$post(
+          {
+            param: { id: input.hostId },
+            json: {
+              ...(input.configureHooks !== undefined
+                ? { configureHooks: input.configureHooks }
+                : {}),
+            },
+          },
+          ...signalRequestArgs(input.signal),
+        ),
+      );
+    },
     async macosPermissions(input) {
       return transport.readJson(
         transport.api.v1.hosts[":id"]["macos-permissions"].$get(
@@ -649,6 +686,14 @@ export function createHostsArea(args: CreateSdkAreaArgs): HostsArea {
         transport.api.v1.hosts[":id"].availability.$patch({
           param: { id: input.hostId },
           json: { availability: input.availability },
+        }),
+      );
+    },
+    async setExecutionEnabled(input) {
+      return transport.readJson(
+        transport.api.v1.hosts[":id"].execution.$patch({
+          param: { id: input.hostId },
+          json: { executionEnabled: input.executionEnabled },
         }),
       );
     },

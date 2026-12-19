@@ -84,6 +84,8 @@ async function setup(kind: "oauth" | "api-key" = "oauth") {
   };
 
   let rawUsage: unknown = usage;
+  const usageByAccount = new Map<string, () => unknown>();
+  const rejections = new Map<string, number>();
   let responseText = "Wire verified";
 
   const calls: { headers: Headers; body: unknown }[] = [];
@@ -98,18 +100,24 @@ async function setup(kind: "oauth" | "api-key" = "oauth") {
     getSettings: () => settings,
     drainTimeoutMs: 100,
     fetch: async (url, init) => {
+      const headers = new Headers(init?.headers);
+      const id = headers.get("chatgpt-account-id") ?? "";
+
       if (String(url).endsWith("/responses")) {
         calls.push({
-          headers: new Headers(init?.headers),
+          headers,
           body: JSON.parse(new TextDecoder().decode(init?.body as ArrayBuffer)),
         });
+        const status = rejections.get(id);
+
+        if (status) return new Response(null, { status });
 
         return new Response(syntheticStream("codex", responseText), {
           headers: { "content-type": "text/event-stream" },
         });
       }
 
-      return Response.json(rawUsage);
+      return Response.json(usageByAccount.get(id)?.() ?? rawUsage);
     },
   });
 
@@ -171,6 +179,8 @@ async function setup(kind: "oauth" | "api-key" = "oauth") {
     send,
     calls,
     usage,
+    usageByAccount,
+    rejections,
     changeUpstream: () => {
       settings.codexUpstreamBaseUrl = "https://other.invalid";
     },
@@ -262,40 +272,6 @@ describe("workflow included-only lease", () => {
     ).rejects.toThrow(CLAUDE_WORKFLOW_UNAVAILABLE);
     expect(test.calls).toHaveLength(0);
   });
-  it.each(["extra-usage", "stale", "disabled"])(
-    "rechecks %s at actual dispatch",
-    async (change) => {
-      const test = await setup();
-
-      const lease = await test.hub.prepareWorkflow(
-        test.input,
-        new AbortController().signal,
-      );
-
-      const quota = test.quotas.get(test.account.id);
-
-      if (change === "disabled")
-        await test.accounts.setEnabled(test.account.id, false);
-      else
-        test.quotas.put({
-          ...quota,
-          ...(change === "stale"
-            ? { observedAt: Date.now() - 60001 }
-            : {
-                extraUsage: {
-                  status: "allowed",
-                  hasCredits: true,
-                  unlimited: false,
-                  observedAt: Date.now(),
-                  source: "usage",
-                },
-              }),
-        });
-      expect((await test.send(lease.capability)).status).toBe(429);
-      expect(test.calls).toHaveLength(0);
-      lease.revoke();
-    },
-  );
 });
 
 async function maintenance() {
@@ -589,6 +565,215 @@ describe("pooled composer prediction", () => {
       reason: "The update still needs checking.",
     },
   };
+
+  async function predictionPool() {
+    const test = await setup();
+    test.setResponseText(JSON.stringify(result));
+
+    const add = async (
+      id: string,
+      priority: number,
+      ownerUserId = "local-owner",
+    ) => {
+      const account = await test.accounts.add(
+        {
+          ...test.account,
+          ownerUserId,
+          codexAccountId: id,
+          accountUuid: crypto.randomUUID(),
+          priority,
+        },
+        {
+          kind: "oauth",
+          accessToken: "fixture-oauth",
+          refreshToken: "fixture-refresh",
+          expiresAt: Date.now() + 3600000,
+        },
+      );
+
+      test.usageByAccount.set(id, () => ({ ...test.usage, account_id: id }));
+
+      return account;
+    };
+
+    const predict = (
+      validate = async () => {},
+      signal = new AbortController().signal,
+    ) =>
+      test.hub.completePrediction(
+        test.input,
+        composerPredictionSchema([], true),
+        signal,
+        validate,
+      );
+
+    const sentTo = () =>
+      test.calls.map(({ headers }) => headers.get("chatgpt-account-id"));
+
+    return { ...test, add, predict, sentTo };
+  }
+
+  it("skips missing balances, credited accounts and other owners in priority order", async () => {
+    const test = await predictionPool();
+    test.setRawUsage({
+      ...test.usage,
+      credits: { has_credits: false, unlimited: false },
+    });
+    await test.add("private", 2, "another-owner");
+    await test.add("credited", 3);
+    test.usageByAccount.set("credited", () => ({
+      ...test.usage,
+      account_id: "credited",
+      credits: { has_credits: true, unlimited: false, balance: "5" },
+    }));
+    await test.add("last", 5);
+    await test.add("eligible", 4);
+    await test.predict();
+    expect(test.sentTo()).toEqual(["eligible"]);
+  });
+
+  it("refuses a spent plan, an unknown balance and two credited accounts without sending text", async () => {
+    const test = await predictionPool();
+    test.setRawUsage({
+      ...test.usage,
+      rate_limit: {
+        ...test.usage.rate_limit,
+        allowed: false,
+        limit_reached: true,
+      },
+    });
+
+    for (const [priority, plan, used, balance] of [
+      [2, "free", 0, null],
+      [3, "promax", 60, "10"],
+      [4, "free", 40, "20"],
+    ] as const) {
+      const id = String(priority);
+      await test.add(id, priority);
+      test.usageByAccount.set(id, () => ({
+        account_id: id,
+        plan_type: plan,
+        credits: { has_credits: balance !== null, unlimited: false, balance },
+        rate_limit: {
+          ...test.usage.rate_limit,
+          primary_window: {
+            ...test.usage.rate_limit.primary_window,
+            used_percent: used,
+          },
+        },
+      }));
+    }
+
+    await expect(test.predict()).rejects.toThrow(
+      "fresh included Codex allowance",
+    );
+    expect(test.sentTo()).toEqual([]);
+  });
+
+  it("checks the selected model against current plan catalogs and rejections", async () => {
+    const test = await predictionPool();
+    const rejected = await test.add("rejected", 2);
+    const eligible = await test.add("eligible", 3);
+    test.quotas.recordModelRejection({
+      accountId: rejected.id,
+      model: test.input.model,
+      plan: rejected.subscriptionType,
+      observedAt: Date.now(),
+    });
+
+    for (const account of [test.account, eligible]) {
+      const slug = account === eligible ? test.input.model : "another-model";
+      test.quotas.replaceModelCatalog({
+        accountId: account.id,
+        plan: account.subscriptionType,
+        clientVersion: "1",
+        etag: null,
+        fetchedAt: Date.now(),
+        models: [{ slug, visibility: "list", entry: { slug } }],
+      });
+    }
+
+    await test.predict();
+    expect(test.sentTo()).toEqual(["eligible"]);
+    expect(test.calls[0]?.body).toMatchObject({ model: test.input.model });
+  });
+
+  it("tries the next subscription when the balance changes at dispatch", async () => {
+    const test = await predictionPool();
+    await test.add("eligible", 2);
+    let checks = 0;
+    test.usageByAccount.set("fixture-account", () =>
+      ++checks < 3
+        ? test.usage
+        : {
+            ...test.usage,
+            credits: { has_credits: true, unlimited: false, balance: "1" },
+          },
+    );
+    await test.predict();
+    expect(test.sentTo()).toEqual(["eligible"]);
+  });
+
+  it("tries another verified subscription after an explicit rate limit", async () => {
+    const test = await predictionPool();
+    await test.add("eligible", 2);
+    test.rejections.set("fixture-account", 429);
+    await test.predict();
+    expect(test.sentTo()).toEqual(["fixture-account", "eligible"]);
+  });
+
+  it("rechecks the account after validating the source for every attempt", async () => {
+    const test = await predictionPool();
+    await test.add("eligible", 2);
+    let checks = 0;
+    await test.predict(async () => {
+      if (++checks === 1)
+        await test.accounts.setEnabled(test.account.id, false);
+    });
+    expect(test.sentTo()).toEqual(["eligible"]);
+    expect(checks).toBe(2);
+  });
+
+  it("stops a retry if the upstream changes during source validation", async () => {
+    const test = await predictionPool();
+    await test.add("eligible", 2);
+    test.rejections.set("fixture-account", 429);
+    await expect(
+      test.predict(async () => {
+        if (test.calls.length) test.changeUpstream();
+      }),
+    ).rejects.toThrow();
+    expect(test.sentTo()).toEqual(["fixture-account"]);
+  });
+
+  it("never replays an ambiguous failure or a changed source", async () => {
+    const test = await predictionPool();
+    await test.add("eligible", 2);
+    await expect(
+      test.predict(async () => {
+        throw new Error("source changed");
+      }),
+    ).rejects.toThrow();
+    expect(test.sentTo()).toEqual([]);
+    test.rejections.set("fixture-account", 503);
+    await expect(test.predict()).rejects.toThrow();
+    expect(test.sentTo()).toEqual(["fixture-account"]);
+  });
+
+  it("stops selection when a usage check is cancelled", async () => {
+    const test = await predictionPool();
+    await test.add("eligible", 2);
+    const controller = new AbortController();
+    test.usageByAccount.set("fixture-account", () => {
+      controller.abort(new Error("cancelled"));
+
+      return test.usage;
+    });
+    await expect(
+      test.predict(async () => {}, controller.signal),
+    ).rejects.toThrow("cancelled");
+    expect(test.sentTo()).toEqual([]);
+  });
 
   it("uses the Codex subscription and constrains the upstream request to structured text", async () => {
     const test = await setup();

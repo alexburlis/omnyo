@@ -41,6 +41,7 @@ import {
   InteractiveRequestRegistryError,
 } from "./interactive-request-registry.js";
 import { startEventLoopStallMonitor } from "./event-loop-stall-monitor.js";
+import { startMachineMonitor } from "./machine-monitor.js";
 import { startHostDaemonHealthMonitor } from "./host-daemon-health-monitor.js";
 import { startLocalApiServer, type LocalApiServer } from "./local-api.js";
 import type { HostDaemonLocalApiConfig } from "./local-api-config.js";
@@ -190,6 +191,7 @@ interface StartIdleProviderSessionReaperArgs {
 const OBSERVER_MEMORY_CHECK_INTERVAL_MS = 10 * 60_000;
 
 interface CreateHostDaemonAppOptions {
+  monitorMachine?: boolean;
   isolationMode?: "full" | "sandboxed";
   dataDir: string;
   serverUrl: string;
@@ -1606,6 +1608,8 @@ export async function createHostDaemonApp(
     }),
   });
 
+  let stopMonitor: (() => Promise<void>) | undefined;
+
   const daemon = createDaemon({
     identity: {
       hostId: options.hostId,
@@ -1619,6 +1623,7 @@ export async function createHostDaemonApp(
       await eventSink.flush();
     },
     shutdownRuntimes: async () => {
+      await stopMonitor?.();
       previewTransport.dispose();
       await managedPreviews.shutdown();
       await router.shutdownFilesystemMutations();
@@ -1650,6 +1655,9 @@ export async function createHostDaemonApp(
       );
       startFileChunkReader();
       await connection.start();
+
+      if (options.monitorMachine)
+        stopMonitor = startMachineMonitor(options, options.logger);
     },
   });
 

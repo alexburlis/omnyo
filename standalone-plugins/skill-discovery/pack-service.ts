@@ -159,9 +159,6 @@ export async function loadPackArtifact(
     if (item?.kind !== "skill" || item.sha256 !== source.digest)
       throw new Error("This marketplace skill changed. Open its current listing and review again.");
 
-    if (item.setupUrl !== undefined)
-      throw new Error("This skill requires the provider setup in its Marketplace listing.");
-
     const url = marketplaceMarkdownUrl(item);
 
     const reviewedId = matchReviewedSkills({ schemaVersion: 1, items: [item] }, curatedEntries)[

@@ -620,6 +620,12 @@ describe("host online RPC retry semantics", () => {
       }
 
       expect(requests).toHaveLength(1);
+      expect(harness.hub.machineHealth.read(host.id, Date.now())).toMatchObject(
+        {
+          status: "degraded",
+          reason: "Recent command timeout",
+        },
+      );
     });
   });
 

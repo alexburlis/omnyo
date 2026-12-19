@@ -40,6 +40,47 @@ afterEach(() => {
 });
 
 describe("Icon core/extended split", () => {
+  it("animates the busy ring using only compositor transforms", () => {
+    const style = document.createElement("style");
+    style.textContent = readFileSync(
+      join(sharedUiIconDir, "spinner.css"),
+      "utf8",
+    );
+    document.head.append(style);
+
+    try {
+      const keyframes = Array.from(style.sheet!.cssRules).filter(
+        (rule): rule is CSSKeyframesRule =>
+          rule.type === CSSRule.KEYFRAMES_RULE,
+      );
+
+      expect(keyframes.map((rule) => rule.name)).toEqual([
+        "omnyo-spinner-turn",
+        "omnyo-spinner-trail",
+      ]);
+
+      const trail = keyframes.find(
+        (rule) => rule.name === "omnyo-spinner-trail",
+      )!;
+
+      const transforms = Array.from(trail.cssRules, (step) =>
+        (step as CSSKeyframeRule).style.getPropertyValue("transform"),
+      );
+
+      expect(new Set(transforms).size).toBeGreaterThan(1);
+
+      const animatedProperties = keyframes.flatMap((rule) =>
+        Array.from(rule.cssRules).flatMap((step) =>
+          Array.from((step as CSSKeyframeRule).style),
+        ),
+      );
+
+      expect(new Set(animatedProperties)).toEqual(new Set(["transform"]));
+    } finally {
+      style.remove();
+    }
+  });
+
   it.each(["Loading", "Spinner"])(
     "animates only busy %s icons",
     async (name) => {

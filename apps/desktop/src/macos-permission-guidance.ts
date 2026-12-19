@@ -1,8 +1,12 @@
+import { spawn } from "node:child_process";
 import { existsSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import type {
+  OmnyoDesktopFullDiskAccessStatus,
   OmnyoDesktopMacosPrivacyPane,
+  OmnyoDesktopOpenMacosPrivacySettingsOptions,
+  OmnyoDesktopScreenRect,
   OmnyoDesktopWindowState,
 } from "@omnyo/desktop-contract";
 import { escapeHtmlText } from "@omnyo/domain/text-utils";
@@ -25,9 +29,113 @@ import {
 } from "./macos-permission-guidance-ipc.js";
 import { readSystemAccent } from "./desktop-system-accent.js";
 
-export const MACOS_GUIDANCE_PANEL_WIDTH = 520;
+export const MACOS_GUIDANCE_PANEL_WIDTH = 480;
 
-export const MACOS_GUIDANCE_PANEL_HEIGHT = 124;
+export const MACOS_GUIDANCE_PANEL_HEIGHT = 112;
+
+const FDA_POLL_INTERVAL_MS = 750;
+
+const FDA_GRANTED_CLOSE_DELAY_MS = 450;
+
+const ARC_ANIMATION_DURATION_MS = 380;
+
+const ARC_ANIMATION_FRAME_MS = 16;
+
+const FDA_FRESH_CHILD_SCRIPT = `
+const fs = require("node:fs");
+const targets = JSON.parse(process.argv[1]);
+let sawDenied = false;
+for (const target of targets) {
+  try {
+    const info = fs.statSync(target);
+    if (info.isDirectory()) {
+      const dir = fs.opendirSync(target);
+      dir.closeSync();
+    } else {
+      const fd = fs.openSync(target, fs.constants.O_RDONLY);
+      fs.closeSync(fd);
+    }
+    process.stdout.write("granted");
+    process.exit(0);
+  } catch (error) {
+    const code = error && typeof error === "object" ? error.code : undefined;
+    if (code === "EPERM" || code === "EACCES") {
+      sawDenied = true;
+    }
+  }
+}
+process.stdout.write(sawDenied ? "denied" : "unknown");
+`;
+
+export function probeFullDiskAccessInFreshProcess(
+  homeDir = homedir(),
+): Promise<OmnyoDesktopFullDiskAccessStatus> {
+  if (process.platform !== "darwin") {
+    return Promise.resolve("unknown");
+  }
+
+  const targets = [
+    path.posix.join(homeDir, "Library", "Mail"),
+    path.posix.join(homeDir, "Library", "Messages"),
+    path.posix.join(homeDir, "Library", "Safari"),
+    path.posix.join(homeDir, "Library", "Application Support", "com.apple.TCC"),
+    "/Library/Application Support/com.apple.TCC/TCC.db",
+  ];
+
+  return new Promise((resolve) => {
+    let settled = false;
+    let stdout = "";
+
+    const finish = (status: OmnyoDesktopFullDiskAccessStatus) => {
+      if (settled) return;
+      settled = true;
+      resolve(status);
+    };
+
+    try {
+      const env: NodeJS.ProcessEnv = {
+        PATH: process.env.PATH ?? "/usr/bin:/bin",
+        HOME: homeDir,
+        ELECTRON_RUN_AS_NODE: "1",
+      };
+
+      const child = spawn(
+        process.execPath,
+        ["-e", FDA_FRESH_CHILD_SCRIPT, JSON.stringify(targets)],
+        {
+          env,
+          stdio: ["ignore", "pipe", "ignore"],
+        },
+      );
+
+      const timer = setTimeout(() => {
+        try {
+          child.kill("SIGKILL");
+        } catch {}
+
+        finish("unknown");
+      }, 1_500);
+
+      child.stdout?.setEncoding("utf8");
+      child.stdout?.on("data", (chunk: string) => {
+        stdout += chunk;
+      });
+      child.once("error", () => {
+        clearTimeout(timer);
+        finish("unknown");
+      });
+      child.once("close", () => {
+        clearTimeout(timer);
+        const result = stdout.trim();
+        finish(
+          result === "granted" || result === "denied" ? result : "unknown",
+        );
+      });
+    } catch {
+      finish("unknown");
+    }
+  });
+}
 
 export const MACOS_SPOTLIGHT_SETTINGS_URL =
   "x-apple.systempreferences:com.apple.Spotlight-Settings.extension?privacy";
@@ -334,26 +442,101 @@ export const MACOS_GUIDANCE_COMMON_CSS = `
 
     .drag-tile {
       -webkit-app-region: no-drag;
-      flex: 0 0 176px;
-      height: 54px;
+      position: relative;
+      flex: 0 0 168px;
+      height: 52px;
       display: flex;
       align-items: center;
       gap: 10px;
       padding: 0 12px;
-      border-radius: 10px;
+      border-radius: 11px;
       background: color-mix(in srgb, var(--dialog-accent) 11%, transparent);
-      border: 1px solid color-mix(in srgb, var(--dialog-accent) 46%, transparent);
+      border: 1px solid color-mix(in srgb, var(--dialog-accent) 44%, transparent);
       cursor: grab;
       transition: background 120ms ease, transform 120ms ease;
     }
 
     .drag-tile:hover {
-      background: color-mix(in srgb, var(--dialog-accent) 17%, transparent);
+      background: color-mix(in srgb, var(--dialog-accent) 18%, transparent);
     }
 
     .drag-tile:active {
       cursor: grabbing;
       transform: scale(0.985);
+    }
+
+    .drag-ghost {
+      pointer-events: none;
+      position: absolute;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 0 12px;
+      border-radius: 11px;
+      border: 1px solid color-mix(in srgb, var(--dialog-accent) 32%, transparent);
+      background: light-dark(rgba(255, 255, 255, 0.72), rgba(48, 50, 58, 0.72));
+      box-shadow: 0 10px 24px rgba(0, 0, 0, 0.24);
+      opacity: 0;
+      animation: omnyo-drag-hint 2.4s cubic-bezier(0.22, 1, 0.36, 1) 0.5s infinite;
+    }
+
+    .drag-tile:hover .drag-ghost,
+    .drag-tile:active .drag-ghost {
+      animation: none;
+      opacity: 0;
+    }
+
+    @keyframes omnyo-drag-hint {
+      0%, 100% {
+        opacity: 0;
+        transform: translate(0, 0) scale(1);
+      }
+      16% {
+        opacity: 0.72;
+        transform: translate(-3px, -3px) scale(1.01);
+      }
+      58% {
+        opacity: 0.55;
+        transform: translate(-28px, -22px) scale(0.94);
+      }
+      76% {
+        opacity: 0;
+        transform: translate(-36px, -28px) scale(0.9);
+      }
+    }
+
+    .granted-card {
+      width: 100%;
+      height: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      border-radius: 14px;
+      background: light-dark(rgba(246, 253, 248, 0.98), rgba(20, 42, 30, 0.98));
+      border: 1px solid light-dark(rgba(22, 163, 74, 0.32), rgba(74, 222, 128, 0.35));
+      color: light-dark(#14532d, #dcfce7);
+      font-size: 13.5px;
+      font-weight: 600;
+    }
+
+    .granted-check {
+      width: 24px;
+      height: 24px;
+      border-radius: 999px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: light-dark(rgba(22, 163, 74, 0.14), rgba(74, 222, 128, 0.18));
+      color: light-dark(#15803d, #4ade80);
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .drag-ghost {
+        display: none;
+        animation: none;
+      }
     }
 
     .app-icon {
@@ -444,6 +627,7 @@ export function renderMacosPermissionGuidanceHtml({
   hasAppBundle = true,
   worker = false,
   watchingAccess = false,
+  granted = false,
 }: {
   pane: GuidancePane;
   displayName?: string;
@@ -452,17 +636,45 @@ export function renderMacosPermissionGuidanceHtml({
   hasAppBundle?: boolean;
   worker?: boolean;
   watchingAccess?: boolean;
+  granted?: boolean;
 }): string {
   const meta = guidanceMeta(pane);
   const safeName = escapeHtmlText(displayName);
   const safePaneLabel = escapeHtmlText(meta.label);
 
+  if (granted) {
+    return `<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:">
+  <title>Full Disk Access granted</title>
+  <style>
+    ${desktopDialogAccentCss(accent)}
+    ${MACOS_GUIDANCE_COMMON_CSS}
+  </style>
+</head>
+<body>
+  <div class="granted-card" role="status">
+    <span class="granted-check" aria-hidden="true">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M5 12l5 5L20 7" />
+      </svg>
+    </span>
+    <span>Full Disk Access granted</span>
+  </div>
+</body>
+</html>`;
+  }
+
   const safeSubtitle = escapeHtmlText(
     worker && watchingAccess
-      ? "Drag Omnyo into the list if needed, then turn it on. Setup continues automatically."
+      ? "Drag Omnyo into the list, then turn it on."
       : worker
-        ? "Drag Omnyo into the list, then turn it on. If it’s already listed, just turn it on."
-        : meta.subtitle,
+        ? "Drag Omnyo into the list, then turn it on."
+        : pane === "fullDiskAccess"
+          ? "Drop into the list and toggle on."
+          : meta.subtitle,
   );
 
   const iconMarkup = iconDataUrl.startsWith("data:image/")
@@ -474,22 +686,28 @@ export function renderMacosPermissionGuidanceHtml({
         ${iconMarkup}
         <div class="tile-meta">
           <div class="tile-name">${safeName}</div>
-          <div class="tile-hint">${pane === "spotlight" ? "Drag to the list" : "Drag this app"}</div>
+          <div class="tile-hint">${pane === "spotlight" ? "Drag to list" : "Drag to Settings"}</div>
         </div>
         <svg class="grip" width="10" height="14" viewBox="0 0 10 14" aria-hidden="true">
           <line x1="1" y1="2" x2="9" y2="2" />
           <line x1="1" y1="7" x2="9" y2="7" />
           <line x1="1" y1="12" x2="9" y2="12" />
         </svg>
+        <div class="drag-ghost" aria-hidden="true">
+          ${iconMarkup}
+          <div class="tile-meta">
+            <div class="tile-name">${safeName}</div>
+          </div>
+        </div>
       </div>`
-    : `<div class="missing-bundle">Install Omnyo in Applications to drag it into System Settings.</div>`;
+    : `<div class="missing-bundle">Move Omnyo to Applications first.</div>`;
 
   return `<!doctype html>
 <html>
 <head>
   <meta charset="utf-8">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:">
-  <title>Drag ${safeName} into ${safePaneLabel}</title>
+  <title>Drop ${safeName} into ${safePaneLabel}</title>
   <style>
     ${desktopDialogAccentCss(accent)}
     ${MACOS_GUIDANCE_COMMON_CSS}
@@ -504,7 +722,7 @@ export function renderMacosPermissionGuidanceHtml({
       </svg>
     </div>
     <div class="copy">
-      <div class="title">${worker || pane === "spotlight" ? safePaneLabel : `Drag ${safeName} into ${safePaneLabel}`}</div>
+      <div class="title">${worker || pane === "spotlight" ? safePaneLabel : `Drop ${safeName} into ${safePaneLabel}`}</div>
       <div class="subtitle">${safeSubtitle}</div>
       ${
         hasAppBundle && pane !== "spotlight"
@@ -523,7 +741,10 @@ export function renderMacosPermissionGuidanceHtml({
 }
 
 export interface MacosPermissionGuidanceController {
-  openSettingsWithGuidance(pane: OmnyoDesktopMacosPrivacyPane): void;
+  openSettingsWithGuidance(
+    pane: OmnyoDesktopMacosPrivacyPane,
+    options?: OmnyoDesktopOpenMacosPrivacySettingsOptions,
+  ): void;
   openSpotlightSettings(paths?: readonly string[]): boolean;
   startAppBundleDrag(sender: WebContents): boolean;
   startSpotlightFoldersDrag(
@@ -606,20 +827,76 @@ export function createMacosPermissionGuidanceController({
   preloadPath,
   iconPath,
   onWorkerPanelClosed,
+  onFullDiskAccessGranted,
+  probeFullDiskAccess = probeFullDiskAccessInFreshProcess,
   watchingAccess = false,
   logWarning,
 }: {
   preloadPath: string;
   iconPath: string;
   onWorkerPanelClosed?: (result: WorkerPanelResult) => void;
+  onFullDiskAccessGranted?: () => void;
+  probeFullDiskAccess?: () => Promise<OmnyoDesktopFullDiskAccessStatus>;
   watchingAccess?: boolean;
   logWarning?: (message: string) => void;
 }): MacosPermissionGuidanceController {
   let guidanceWindow: BrowserWindow | null = null;
   let panelPane: GuidancePane | null = null;
   let cleanupListeners: (() => void) | null = null;
+  let stopArcAnimation: (() => void) | null = null;
+  let stopFdaPolling: (() => void) | null = null;
 
   const loadDragIcon = () => loadMacosGuidanceIcon(iconPath);
+
+  function animateArcBounds(
+    win: BrowserWindow,
+    from: OmnyoDesktopScreenRect,
+    to: Rectangle,
+  ): void {
+    stopArcAnimation?.();
+    const startX = from.x + (from.width - to.width) / 2;
+    const startY = from.y;
+    const controlX = (startX + to.x) / 2 + (startX <= to.x ? 90 : -90);
+    const controlY = Math.min(startY, to.y) - 48;
+    const startedAt = Date.now();
+
+    const timer = setInterval(() => {
+      if (win.isDestroyed()) {
+        clearInterval(timer);
+
+        return;
+      }
+
+      const rawT = Math.min(
+        1,
+        (Date.now() - startedAt) / ARC_ANIMATION_DURATION_MS,
+      );
+
+      const t = 1 - Math.pow(1 - rawT, 3);
+
+      const inv = 1 - t;
+
+      const x = Math.round(
+        inv * inv * startX + 2 * inv * t * controlX + t * t * to.x,
+      );
+
+      const y = Math.round(
+        inv * inv * startY + 2 * inv * t * controlY + t * t * to.y,
+      );
+
+      win.setBounds({ x, y, width: to.width, height: to.height });
+
+      if (rawT >= 1) {
+        clearInterval(timer);
+        stopArcAnimation = null;
+      }
+    }, ARC_ANIMATION_FRAME_MS);
+
+    stopArcAnimation = () => {
+      clearInterval(timer);
+      stopArcAnimation = null;
+    };
+  }
 
   function startAppBundleDrag(sender: WebContents): boolean {
     if (process.platform !== "darwin") {
@@ -692,6 +969,8 @@ export function createMacosPermissionGuidanceController({
   }
 
   function dismiss(): void {
+    stopArcAnimation?.();
+    stopFdaPolling?.();
     cleanupListeners?.();
     cleanupListeners = null;
 
@@ -711,11 +990,22 @@ export function createMacosPermissionGuidanceController({
 
   function openSettingsWithGuidance(
     pane: GuidancePane,
-    paths?: readonly string[],
+    pathsOrOptions?:
+      | readonly string[]
+      | OmnyoDesktopOpenMacosPrivacySettingsOptions,
   ): void {
     if (process.platform !== "darwin") {
       return;
     }
+
+    const paths = Array.isArray(pathsOrOptions)
+      ? (pathsOrOptions as readonly string[])
+      : undefined;
+
+    const options =
+      pathsOrOptions !== undefined && !Array.isArray(pathsOrOptions)
+        ? (pathsOrOptions as OmnyoDesktopOpenMacosPrivacySettingsOptions)
+        : undefined;
 
     const meta = guidanceMeta(pane);
 
@@ -730,12 +1020,13 @@ export function createMacosPermissionGuidanceController({
       : resolveMacosAppBundleForDrag();
 
     const { dataUrl } = loadDragIcon();
+    const accent = readSystemAccent();
 
     const html = renderMacosPermissionGuidanceHtml({
       pane,
       displayName: bundle?.displayName ?? "Omnyo",
       iconDataUrl: dataUrl,
-      accent: readSystemAccent(),
+      accent,
       hasAppBundle: bundle !== null,
       worker: !!onWorkerPanelClosed,
       watchingAccess,
@@ -749,12 +1040,69 @@ export function createMacosPermissionGuidanceController({
         ),
       ]);
 
+    const startFdaWatcher = (target: BrowserWindow) => {
+      stopFdaPolling?.();
+
+      if (pane !== "fullDiskAccess" || onWorkerPanelClosed) return;
+      let checking = false;
+      let grantedHandled = false;
+
+      const timer = setInterval(() => {
+        if (checking || grantedHandled || target.isDestroyed()) return;
+        checking = true;
+        void probeFullDiskAccess()
+          .then((status) => {
+            if (
+              status !== "granted" ||
+              grantedHandled ||
+              target.isDestroyed()
+            ) {
+              return;
+            }
+
+            grantedHandled = true;
+            clearInterval(timer);
+            stopFdaPolling = null;
+            onFullDiskAccessGranted?.();
+
+            const grantedHtml = renderMacosPermissionGuidanceHtml({
+              pane,
+              displayName: bundle?.displayName ?? "Omnyo",
+              iconDataUrl: dataUrl,
+              accent,
+              granted: true,
+            });
+
+            void target.loadURL(
+              `data:text/html;charset=utf-8,${encodeURIComponent(grantedHtml)}`,
+            );
+
+            const delay = options?.reduceMotion
+              ? 0
+              : FDA_GRANTED_CLOSE_DELAY_MS;
+
+            setTimeout(() => {
+              if (guidanceWindow === target) dismiss();
+            }, delay);
+          })
+          .finally(() => {
+            checking = false;
+          });
+      }, FDA_POLL_INTERVAL_MS);
+
+      stopFdaPolling = () => {
+        clearInterval(timer);
+        stopFdaPolling = null;
+      };
+    };
+
     if (guidanceWindow !== null && !guidanceWindow.isDestroyed()) {
       positionOnActiveDisplay(guidanceWindow);
       void showPanel(guidanceWindow).catch(() =>
         logWarning?.("Could not display macOS permission guidance."),
       );
       guidanceWindow.showInactive();
+      startFdaWatcher(guidanceWindow);
 
       return;
     }
@@ -763,15 +1111,32 @@ export function createMacosPermissionGuidanceController({
     const display = screen.getDisplayNearestPoint(cursorPoint);
     const bounds = computeMacosGuidanceBounds({ workArea: display.workArea });
 
+    const targetBounds = paths
+      ? {
+          ...bounds,
+          x: display.workArea.x + 12,
+          y: display.workArea.y + display.workArea.height - bounds.height - 12,
+        }
+      : bounds;
+
+    const originRect =
+      !paths && options?.reduceMotion !== true
+        ? options?.originRect
+        : undefined;
+
+    const initialBounds = originRect
+      ? {
+          x: Math.round(
+            originRect.x + (originRect.width - targetBounds.width) / 2,
+          ),
+          y: Math.round(originRect.y),
+          width: targetBounds.width,
+          height: targetBounds.height,
+        }
+      : targetBounds;
+
     const win = new BrowserWindow({
-      ...bounds,
-      ...(paths
-        ? {
-            x: display.workArea.x + 12,
-            y:
-              display.workArea.y + display.workArea.height - bounds.height - 12,
-          }
-        : {}),
+      ...initialBounds,
       type: "panel",
       frame: false,
       transparent: true,
@@ -784,7 +1149,7 @@ export function createMacosPermissionGuidanceController({
       skipTaskbar: true,
       alwaysOnTop: true,
       show: false,
-      title: `Drag ${bundle?.displayName ?? "Omnyo"} into ${meta.label}`,
+      title: `Drop ${bundle?.displayName ?? "Omnyo"} into ${meta.label}`,
       webPreferences: {
         contextIsolation: true,
         nodeIntegration: false,
@@ -794,7 +1159,10 @@ export function createMacosPermissionGuidanceController({
     });
 
     win.setAlwaysOnTop(true, "floating");
-    win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+    win.setVisibleOnAllWorkspaces(true, {
+      visibleOnFullScreen: true,
+      skipTransformProcessType: true,
+    });
     guidanceWindow = win;
 
     win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
@@ -882,6 +1250,12 @@ export function createMacosPermissionGuidanceController({
 
       shown = true;
       win.showInactive();
+
+      if (originRect) {
+        animateArcBounds(win, originRect, targetBounds);
+      }
+
+      startFdaWatcher(win);
     };
 
     win.once("ready-to-show", showOnce);
@@ -895,6 +1269,8 @@ export function createMacosPermissionGuidanceController({
 
     win.on("closed", () => {
       clearTimeout(timeout);
+      stopArcAnimation?.();
+      stopFdaPolling?.();
       removeListeners();
 
       if (cleanupListeners === removeListeners) {

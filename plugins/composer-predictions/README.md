@@ -62,10 +62,16 @@ explicit cancellation and dismissal still stop it. Transient machine, transport,
 
 ## Account and allowance
 
-When you choose Fixed Codex, chat context from every provider, including Claude Code, goes to OpenAI using a Codex subscription connected to Account Pooler. Enable Codex routing and keep an eligible account
-in the pool. Before sending chat text, Account Pooler checks included allowance
-and an explicitly zero credit balance. If no account qualifies, Composer
-Predictions reports the allowance problem and uses its existing retry schedule.
+**Fixed Codex** sends chat context from any provider, including Claude Code,
+to OpenAI. Enable Codex routing in Account Pooler. It checks subscriptions in
+priority order and skips accounts known to lack the selected model. Before
+sending chat text, it verifies both included usage and a zero credit balance.
+An account with credits or an unknown balance can still run ordinary chats.
+
+If verification fails or Codex returns a rate limit, Account Pooler tries the
+next eligible subscription with the same model. If none qualifies, Omnyo shows
+the reason and retries on the allowance schedule. Choose **Same chat** to use
+suggestions from the current agent without a separate prediction request.
 
 The prediction uses a bounded transcript of accepted inputs and completed
 assistant messages. It excludes attachment contents and tool output, and marks

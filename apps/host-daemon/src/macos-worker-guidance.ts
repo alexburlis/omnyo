@@ -15,7 +15,7 @@ import {
 } from "./macos-worker-app.js";
 import type { SpotlightChoice } from "@omnyo/domain";
 import {
-  resolveFullDiskAccessStatus,
+  resolveFullDiskAccessStatusAsync,
   standaloneBundle,
 } from "./macos-permissions.js";
 import { openMacosPrivacySettings } from "./macos-launch-agent-repair.js";
@@ -332,7 +332,10 @@ async function guideWithFinder() {
 export async function guideProtectedFolders() {
   if (!consoleActive()) return "skipped";
 
-  if (resolveFullDiskAccessStatus() === "granted" && (await hasAccess()))
+  if (
+    (await resolveFullDiskAccessStatusAsync()) === "granted" &&
+    (await hasAccess())
+  )
     return "accessible";
 
   if (

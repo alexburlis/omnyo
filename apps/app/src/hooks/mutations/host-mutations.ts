@@ -107,6 +107,39 @@ export function useUpdateHostPermissionCeiling() {
   });
 }
 
+interface SetHostExecutionEnabledRequest {
+  hostId: string;
+  executionEnabled: boolean;
+}
+
+export function useSetHostExecutionEnabled() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    meta: {
+      showErrorToast: false,
+    },
+    mutationFn: ({
+      hostId,
+      executionEnabled,
+    }: SetHostExecutionEnabledRequest) =>
+      sdk.hosts.setExecutionEnabled({ hostId, executionEnabled }),
+    onMutate: ({ hostId, executionEnabled }) =>
+      beginHostUpdateTransaction({
+        queryClient,
+        hostId,
+        patch: { executionEnabled },
+      }),
+    onError: (_error, _variables, transaction) => {
+      rollbackHostUpdateTransaction({ queryClient, transaction });
+    },
+    onSuccess: (host) => {
+      applyHostUpdateResult({ host, queryClient });
+      invalidateHostListQueries({ queryClient });
+    },
+  });
+}
+
 interface SetHostAvailabilityRequest {
   hostId: string;
   availability: HostAvailability;

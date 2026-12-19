@@ -2168,6 +2168,7 @@ describe("omnyo-app launcher", () => {
         join(context.daemonBundleDir, "omnyo-process-launcher-worker.mjs"),
         join(context.daemonBundleDir, "omnyo-workspace-observer-child.mjs"),
         join(context.daemonBundleDir, "omnyo-workspace-read-child.mjs"),
+        join(context.daemonBundleDir, "omnyo-machine-monitor-child.mjs"),
         join(context.appDistDir, "index.html"),
       ]) {
         mkdirSync(dirname(artifact), { recursive: true });

@@ -235,18 +235,27 @@ async function resolveAcpCommandPath(
 
   if (direct !== null) return direct;
 
-  if (command === "agy" || command === "agy.exe") {
+  if (
+    command === "agy" ||
+    command === "agy.exe" ||
+    command === "cursor-agent" ||
+    command === "cursor-agent.exe"
+  ) {
     const home =
       process.platform === "win32"
         ? env.USERPROFILE?.trim() || os.homedir()
         : env.HOME?.trim() || os.homedir();
 
-    const fallback = path.join(
-      home,
-      ".local",
-      "bin",
-      process.platform === "win32" ? "agy.exe" : "agy",
-    );
+    const fileName =
+      command === "cursor-agent" || command === "cursor-agent.exe"
+        ? process.platform === "win32"
+          ? "cursor-agent.exe"
+          : "cursor-agent"
+        : process.platform === "win32"
+          ? "agy.exe"
+          : "agy";
+
+    const fallback = path.join(home, ".local", "bin", fileName);
 
     try {
       await fs.access(fallback);

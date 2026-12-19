@@ -100,7 +100,12 @@ describe("needs you", () => {
     );
 
     const feed = read("components/feed.tsx");
-    const feedReplyBlock = feed.slice(feed.indexOf('kind="reply"'), feed.indexOf("peekRowButton"));
+
+    const feedReplyBlock = feed.slice(
+      feed.indexOf('kind="reply"'),
+      feed.indexOf("function RowMenu("),
+    );
+
     assert.match(feedReplyBlock, /\bopensThread\b/u);
     assert.match(feed, /onNavigate\(\);\s*navigate\.toThread\(/u);
 

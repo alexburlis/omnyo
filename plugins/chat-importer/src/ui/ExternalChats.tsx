@@ -109,7 +109,13 @@ type SaveState =
   | { status: "idle" | "saving" }
   | { status: "failed"; message: string };
 
-export function LiveSwitch({ hostId }: { hostId: string | null }) {
+export function LiveSwitch({
+  hostId,
+  hideViewLink = false,
+}: {
+  hostId: string | null;
+  hideViewLink?: boolean;
+}) {
   const rpc = useRpc<typeof chatImportRpc>();
   const live = useLiveList();
   const [save, setSave] = useState<SaveState>({ status: "idle" });
@@ -147,13 +153,15 @@ export function LiveSwitch({ hostId }: { hostId: string | null }) {
           />
           Show live CLI chats
         </label>
-        <Button
-          size="xs"
-          variant="ghost"
-          onClick={() => navigate.toPluginPanel(CLI_PANEL)}
-        >
-          View CLI chats
-        </Button>
+        {hideViewLink ? null : (
+          <Button
+            size="xs"
+            variant="ghost"
+            onClick={() => navigate.toPluginPanel(CLI_PANEL)}
+          >
+            View CLI chats
+          </Button>
+        )}
       </div>
       <p className="text-xs text-muted-foreground">
         Show Codex and Claude Code chats active in the last hour on this

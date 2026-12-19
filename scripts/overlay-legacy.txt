@@ -33,7 +33,6 @@ apps/app/src/components/machines/ServerMoveOverlayView.tsx#ServerMoveOverlayView
 apps/app/src/components/new-chat-launcher/NewChatLauncherOverlay.tsx#NewChatLauncherOverlay DialogContent
 apps/app/src/components/notifications/NotificationCenter.tsx#HeaderAction TooltipContent
 apps/app/src/components/notifications/NotificationCenter.tsx#NotificationRow ContextMenuContent
-apps/app/src/components/onboarding/OnboardingViews.tsx#AutomationsStep DropdownMenuContent
 apps/app/src/components/onboarding/OnboardingViews.tsx#BrowserStep DropdownMenuContent
 apps/app/src/components/pickers/BranchPicker.tsx#BranchPicker PopoverContent
 apps/app/src/components/pickers/EnvironmentPicker.tsx#EnvironmentPickerUI PopoverContent
@@ -504,7 +503,6 @@ standalone-plugins/chat-topics/app.tsx#HoverHint role=tooltip
 standalone-plugins/chat-topics/components/chat-group-row.tsx#ChatGroupRow ContextMenuContent
 standalone-plugins/chat-topics/components/hint.tsx#ChipHint TooltipContent
 standalone-plugins/chat-topics/components/inbox-view-menu.tsx#InboxViewMenu ContextMenuContent
-standalone-plugins/chat-topics/components/peek.tsx#PeekPanel PopoverContent
 standalone-plugins/chat-topics/components/project-items.tsx#ItemRow ContextMenuContent
 standalone-plugins/chat-topics/components/task-manager.tsx#TaskManagerToggle PopoverContent
 standalone-plugins/chime/app.tsx#module AppOverlaySlot

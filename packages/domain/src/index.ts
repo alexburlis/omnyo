@@ -48,6 +48,8 @@ export * from "./git-checkout.js";
 
 export * from "./host-list-limits.js";
 
+export * from "./machine-health.js";
+
 export * from "./host.js";
 
 export * from "./item-presentation.js";

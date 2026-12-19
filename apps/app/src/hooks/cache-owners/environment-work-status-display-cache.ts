@@ -4,6 +4,7 @@ import {
 } from "@omnyo/server-contract";
 import { z } from "zod";
 import { getLocalStorage } from "@/lib/browser-storage";
+import { serializedByteLength } from "./serialized-byte-length";
 
 export const ENVIRONMENT_WORK_STATUS_DISPLAY_MAX_RECORDS = 32;
 
@@ -45,10 +46,6 @@ interface DisplayScope {
   environmentId: string;
   mergeBaseBranch: string | null;
   origin: string;
-}
-
-function utf8Bytes(value: unknown): number {
-  return new TextEncoder().encode(JSON.stringify(value)).byteLength;
 }
 
 function resolveDisplayScope(
@@ -104,25 +101,28 @@ function writeDisplayRecords(
     .sort((left, right) => right.savedAt - left.savedAt)
     .slice(0, ENVIRONMENT_WORK_STATUS_DISPLAY_MAX_RECORDS);
 
-  while (
-    retained.length > 0 &&
-    utf8Bytes({ version: DISPLAY_CACHE_VERSION, records: retained }) >
+  let serialized: string | undefined;
+
+  while (retained.length > 0) {
+    const candidate = JSON.stringify({
+      version: DISPLAY_CACHE_VERSION,
+      records: retained,
+    });
+
+    if (
+      serializedByteLength(candidate) <=
       ENVIRONMENT_WORK_STATUS_DISPLAY_MAX_TOTAL_BYTES
-  ) {
+    ) {
+      serialized = candidate;
+      break;
+    }
+
     retained.pop();
   }
 
   try {
-    if (retained.length === 0) {
-      storage.removeItem(DISPLAY_CACHE_STORAGE_KEY);
-
-      return;
-    }
-
-    storage.setItem(
-      DISPLAY_CACHE_STORAGE_KEY,
-      JSON.stringify({ version: DISPLAY_CACHE_VERSION, records: retained }),
-    );
+    if (serialized === undefined) storage.removeItem(DISPLAY_CACHE_STORAGE_KEY);
+    else storage.setItem(DISPLAY_CACHE_STORAGE_KEY, serialized);
   } catch {
     return;
   }
@@ -176,7 +176,8 @@ export function rememberEnvironmentWorkStatusDisplay(
   writeDisplayRecords(
     storage,
     response.outcome === "available" &&
-      utf8Bytes(record) <= ENVIRONMENT_WORK_STATUS_DISPLAY_MAX_RECORD_BYTES
+      serializedByteLength(JSON.stringify(record)) <=
+        ENVIRONMENT_WORK_STATUS_DISPLAY_MAX_RECORD_BYTES
       ? [record, ...others]
       : others,
     now,

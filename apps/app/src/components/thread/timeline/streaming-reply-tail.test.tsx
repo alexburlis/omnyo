@@ -3,10 +3,14 @@
 import { act, cleanup, render } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 import { MOTION_DURATION_MS } from "@omnyo/shared-ui/motion";
 import { RouteNavigationProvider } from "@/components/ui/app-route-anchor";
 import { ThreadTitleMentionResourcesProvider } from "@/components/thread/ThreadTitleMentions";
-import { STREAMING_WORD_LIMIT } from "@/components/ui/markdown-streaming-words";
+import {
+  STREAMING_WORD_LIMIT,
+  wrapStreamingTailWords,
+} from "@/components/ui/markdown-streaming-words";
 import { ConversationMessageContent } from "./ConversationMessageContent";
 
 let now = 1_000;
@@ -15,28 +19,30 @@ let frames: FrameRequestCallback[] = [];
 
 function assistant(text: string, streaming: boolean) {
   return (
-    <MemoryRouter>
-      <RouteNavigationProvider>
-        <ThreadTitleMentionResourcesProvider
-          sectionNamesById={new Map()}
-          projectNamesById={new Map()}
-          threadById={new Map()}
-        >
-          <ConversationMessageContent
-            role="assistant"
-            turnGit={null}
-            attachments={null}
-            id="msg_tail"
-            threadId="thr_tail"
-            turnId="turn_tail"
-            streaming={streaming}
-            showActions={false}
-            text={text}
-            timestamp={0}
-          />
-        </ThreadTitleMentionResourcesProvider>
-      </RouteNavigationProvider>
-    </MemoryRouter>
+    <TooltipProvider>
+      <MemoryRouter>
+        <RouteNavigationProvider>
+          <ThreadTitleMentionResourcesProvider
+            sectionNamesById={new Map()}
+            projectNamesById={new Map()}
+            threadById={new Map()}
+          >
+            <ConversationMessageContent
+              role="assistant"
+              turnGit={null}
+              attachments={null}
+              id="msg_tail"
+              threadId="thr_tail"
+              turnId="turn_tail"
+              streaming={streaming}
+              showActions={false}
+              text={text}
+              timestamp={0}
+            />
+          </ThreadTitleMentionResourcesProvider>
+        </RouteNavigationProvider>
+      </MemoryRouter>
+    </TooltipProvider>
   );
 }
 
@@ -158,6 +164,35 @@ describe("streamed reply tail", () => {
 
     expect(words(view.container)).toHaveLength(0);
     expect(window.requestAnimationFrame).not.toHaveBeenCalled();
+  });
+
+  it("keeps Unicode whitespace and an inline split at the fade boundary", () => {
+    const prefix = "older ".repeat(128);
+    const rest = "\u00a0" + wordList(STREAMING_WORD_LIMIT - 1);
+
+    const view = render(
+      <>
+        {wrapStreamingTailWords(
+          <p>
+            {prefix}café<strong>🫖</strong>
+            {rest}
+          </p>,
+        )}
+      </>,
+    );
+
+    const spans = words(view.container);
+    expect(view.container.textContent).toBe(prefix + "café🫖" + rest);
+    expect(
+      spans
+        .slice(0, 3)
+        .map((word) => [word.textContent, word.dataset.streamingWord]),
+    ).toEqual([
+      ["café", "128"],
+      ["🫖", "128"],
+      ["w0", "129"],
+    ]);
+    expect(spans).toHaveLength(STREAMING_WORD_LIMIT + 1);
   });
 
   it("leaves code and links unwrapped", () => {

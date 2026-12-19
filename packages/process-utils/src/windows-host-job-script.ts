@@ -73,15 +73,27 @@ public static class OmnyoHostJob {
     } finally { Marshal.FreeHGlobal(buffer); }
   }
 
-  static int Assign(uint pid) {
+  static int Assign(uint pid, long? observedAtMs = null, long deadlineMs = long.MaxValue) {
     IntPtr process = OpenProcess(Access, false, pid);
     if (process == IntPtr.Zero) return Marshal.GetLastWin32Error();
     try {
+      long created = -1;
+      if (observedAtMs.HasValue) {
+        // A timed-out provider can be gone and its PID reused when we resume.
+        // Check the handle we will actually assign, after waiting for the gate.
+        long exited, kernel, user;
+        if (!GetProcessTimes(process, out created, out exited, out kernel, out user)) return Marshal.GetLastWin32Error();
+        if (new DateTimeOffset(DateTime.FromFileTimeUtc(created)).ToUnixTimeMilliseconds() > observedAtMs.Value) return -3;
+        if (DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() >= deadlineMs) return -4;
+      }
       bool member;
-      if (IsProcessInJob(process, job, out member) && member) return 0;
-      if (!AssignProcessToJobObject(job, process)) return Marshal.GetLastWin32Error();
-      if (!IsProcessInJob(process, job, out member)) return Marshal.GetLastWin32Error();
-      return member ? 0 : -2;
+      if (!IsProcessInJob(process, job, out member) || !member) {
+        if (!AssignProcessToJobObject(job, process)) return Marshal.GetLastWin32Error();
+        if (!IsProcessInJob(process, job, out member)) return Marshal.GetLastWin32Error();
+        if (!member) return -2;
+      }
+      if (observedAtMs.HasValue) roots[pid] = created;
+      return 0;
     } finally { CloseHandle(process); }
   }
 
@@ -172,14 +184,11 @@ public static class OmnyoHostJob {
     while ((line = Console.In.ReadLine()) != null) {
       string[] parts = line.Split(' ');
       try {
-        if (parts[0] == "adopt" && parts.Length == 2) {
+        if (parts[0] == "adopt" && parts.Length == 4) {
           uint pid = UInt32.Parse(parts[1]);
-          long created = Created(pid);
+          long observedAtMs = Int64.Parse(parts[2]), deadlineMs = Int64.Parse(parts[3]);
           int code;
-          lock (gate) {
-            code = created < 0 ? -3 : Assign(pid);
-            if (code == 0) roots[pid] = created;
-          }
+          lock (gate) { code = Assign(pid, observedAtMs, deadlineMs); }
           Emit(code == 0 ? "{\"type\":\"adopted\",\"pid\":" + pid + "}" : "{\"type\":\"error\",\"pid\":" + pid + ",\"code\":" + code + "}");
         } else if (parts[0] == "status") {
           Emit(Status());

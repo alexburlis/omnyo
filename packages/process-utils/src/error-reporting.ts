@@ -45,7 +45,10 @@ export type {
   TimelineProjectionDiagnosticContext,
 } from "./error-reporting-privacy.js";
 
-export type ProcessErrorReportingService = "coordinator" | "host-daemon";
+export type ProcessErrorReportingService =
+  | "coordinator"
+  | "host-daemon"
+  | "desktop";
 
 export type ProcessErrorReportingDisabledReason =
   | "development-version"
@@ -69,6 +72,7 @@ export interface InitProcessErrorReportingArgs extends ProcessErrorReportingConf
 }
 
 export type ProcessErrorReportingStage =
+  | "onboarding"
   | "plugin"
   | "request"
   | "startup"

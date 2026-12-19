@@ -135,6 +135,7 @@ export function toHostRecord(
     },
     maxPermissionMode: row.maxPermissionMode,
     availability: row.availability,
+    executionEnabled: row.executionEnabled !== 0,
     lastSeenAt: row.lastSeenAt,
     lastRejectedProtocolVersion: row.lastRejectedProtocolVersion,
     runtimeVersion,

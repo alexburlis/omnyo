@@ -293,6 +293,7 @@ type ExpectedFilesKey =
 type ExpectedGuideKey = "render";
 
 type ExpectedHostsKey =
+  | "health"
   | "experimental_housekeeping"
   | "convertToDirect"
   | "cloneDefaultPath"
@@ -306,6 +307,7 @@ type ExpectedHostsKey =
   | "experimental_discoverRepos"
   | "get"
   | "installProviderCli"
+  | "installRtk"
   | "list"
   | "experimental_listProviders"
   | "pathsExist"
@@ -316,6 +318,7 @@ type ExpectedHostsKey =
   | "experimental_retryCleanup"
   | "retryUpdate"
   | "rtkStatus"
+  | "setExecutionEnabled"
   | "macosPermissions"
   | "repairMacosLaunchAgent"
   | "openMacosPrivacySettings"

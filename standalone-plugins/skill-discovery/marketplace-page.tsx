@@ -40,7 +40,7 @@ function Item({
   const detailUrl = `${marketplaceOrigin}${item.detailPath}`;
 
   const menuItems: ResourceOverflowMenuItem[] = [
-    ...(item.kind === "skill" && !item.setupUrl
+    ...(item.kind === "skill"
       ? [
           {
             label: reviewedId ? "Review package" : "Review Markdown",
@@ -111,18 +111,21 @@ function Item({
           </p>
         )}
         <div className="sd-marketplace-actions">
-          {item.kind === "skill" && item.setupUrl ? (
-            <UrlLink className="sd-button sd-primary" href={item.setupUrl}>
-              Setup instructions
-            </UrlLink>
-          ) : item.kind === "skill" ? (
-            <button
-              className="sd-button sd-primary"
-              type="button"
-              onClick={() => review(item.slug, item.sha256)}
-            >
-              {reviewedId ? "Review package" : "Review Markdown"}
-            </button>
+          {item.kind === "skill" ? (
+            <>
+              <button
+                className="sd-button sd-primary"
+                type="button"
+                onClick={() => review(item.slug, item.sha256)}
+              >
+                {reviewedId ? "Install package" : "Install"}
+              </button>
+              {item.setupUrl ? (
+                <UrlLink className="sd-button" href={item.setupUrl}>
+                  Full plugin docs
+                </UrlLink>
+              ) : null}
+            </>
           ) : item.kind === "workflow" ? (
             <UrlLink className="sd-button sd-primary" href={workflowImportPath(item)}>
               {item.stateMachineTemplate ? "Configure workflow" : "Review workflow"}

@@ -12,6 +12,7 @@ import {
   UNSAFE_NavigationContext as RouterNavigationContext,
 } from "react-router-dom";
 import { useSetAtom } from "jotai";
+import { persistAppBootCacheNow } from "@/lib/app-boot";
 import { interfaceDetailPreferenceAtom } from "@/lib/interface-detail";
 import { useUpdateGeneralSettings } from "@/hooks/mutations/settings-mutations";
 import { usePluginList } from "@/hooks/queries/plugin-settings-queries";
@@ -23,6 +24,14 @@ import {
   useTeamMe,
   useUpdateTeamMe,
 } from "@/lib/team";
+import { ONBOARDING_STEPS, type OnboardingStepId } from "./onboarding-model";
+import {
+  clearLocalOnboardingProgress,
+  clearOnboardingSeen,
+  readLocalOnboardingProgress,
+  readOnboardingSeen,
+  rememberOnboardingSeen,
+} from "./onboarding-progress";
 
 const OnboardingFlow = lazy(() =>
   import("./OnboardingFlow").then((module) => ({
@@ -30,35 +39,34 @@ const OnboardingFlow = lazy(() =>
   })),
 );
 
-const ONBOARDING_SEEN_STORAGE_KEY = "omnyo.onboarding.seen";
-
 const ONBOARDING_SCREEN_CLASS =
   "flex h-dvh w-full flex-col bg-background pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[var(--omnyo-effective-safe-bottom,var(--omnyo-safe-area-bottom,env(safe-area-inset-bottom)))] pl-[env(safe-area-inset-left)]";
 
-function OnboardingLoading() {
+function OnboardingLoading({
+  error,
+  onRetry,
+}: {
+  error?: boolean;
+  onRetry?: () => void;
+}) {
   return (
     <div className={ONBOARDING_SCREEN_CLASS}>
-      <p role="status" className="m-auto text-sm text-muted-foreground">
-        Opening Omnyo…
-      </p>
+      <div className="m-auto flex flex-col items-center gap-3 text-center">
+        <p role="status" className="text-sm text-muted-foreground">
+          {error ? "Could not load setup progress." : "Opening Omnyo…"}
+        </p>
+        {error && onRetry ? (
+          <button
+            type="button"
+            onClick={onRetry}
+            className="rounded-md border border-border px-3 py-1.5 text-xs font-medium text-foreground hover:bg-muted"
+          >
+            Try again
+          </button>
+        ) : null}
+      </div>
     </div>
   );
-}
-
-function readOnboardingSeen(): boolean {
-  try {
-    return window.localStorage.getItem(ONBOARDING_SEEN_STORAGE_KEY) === "1";
-  } catch {
-    return false;
-  }
-}
-
-function rememberOnboardingSeen(): void {
-  try {
-    window.localStorage.setItem(ONBOARDING_SEEN_STORAGE_KEY, "1");
-  } catch {
-    return;
-  }
 }
 
 export function OnboardingGate({ children }: { children: ReactNode }) {
@@ -71,6 +79,7 @@ export function OnboardingGate({ children }: { children: ReactNode }) {
   const routerNavigation = useContext(RouterNavigationContext);
   const [firstRunClosed, setFirstRunClosed] = useState(false);
   const [seenBefore] = useState(readOnboardingSeen);
+  const [localProgress] = useState(readLocalOnboardingProgress);
   const memberCompletedSentRef = useRef(false);
   const memberRedirectedRef = useRef(false);
 
@@ -130,7 +139,12 @@ export function OnboardingGate({ children }: { children: ReactNode }) {
       setInterfaceDetail((saved) => saved ?? "minimalist");
   }, [firstSetup, seenBefore, setInterfaceDetail]);
   useEffect(() => {
-    if (typeof completedAt === "string") rememberOnboardingSeen();
+    if (typeof completedAt === "string") {
+      clearLocalOnboardingProgress();
+      rememberOnboardingSeen();
+    } else if (completedAt === null) {
+      clearOnboardingSeen();
+    }
   }, [completedAt]);
 
   if (firstRunClosed && typeof completedAt === "string") {
@@ -141,8 +155,10 @@ export function OnboardingGate({ children }: { children: ReactNode }) {
     return children;
   }
 
+  const hasSavedProgress = localProgress !== null;
+
   const couldShowFirstRun =
-    !seenBefore &&
+    (hasSavedProgress || !seenBefore) &&
     (settings === undefined ||
       (settings.onboardingCompletedAt === null && !firstRunClosed));
 
@@ -151,6 +167,17 @@ export function OnboardingGate({ children }: { children: ReactNode }) {
   }
 
   if (settings === undefined) {
+    if (hasSavedProgress) {
+      const failed = configQuery.isError || configQuery.failureCount > 0;
+
+      return (
+        <OnboardingLoading
+          error={failed}
+          onRetry={failed ? () => void configQuery.refetch() : undefined}
+        />
+      );
+    }
+
     return seenBefore || configQuery.isError || configQuery.failureCount > 0 ? (
       children
     ) : (
@@ -162,20 +189,35 @@ export function OnboardingGate({ children }: { children: ReactNode }) {
 
   if (!firstRun) return children;
 
+  const restoredProgress = settings.onboardingProgress ?? localProgress;
+  const candidateStep = restoredProgress?.step;
+
+  const restoredStep: OnboardingStepId = ONBOARDING_STEPS.some(
+    (entry) => entry.id === candidateStep,
+  )
+    ? (candidateStep as OnboardingStepId)
+    : "account";
+
   return (
     <Suspense fallback={<OnboardingLoading />}>
       <div className={ONBOARDING_SCREEN_CLASS}>
         <OnboardingFlow
-          initialStep="agent"
-          entry={seenBefore ? "replay" : "first_run"}
+          initialStep={restoredStep}
+          entry={seenBefore && !hasSavedProgress ? "replay" : "first_run"}
           onClose={() => {
             setFirstRunClosed(true);
+            clearLocalOnboardingProgress();
+            rememberOnboardingSeen();
             updateSettings.mutate(
               {
                 ...settings,
                 onboardingCompletedAt: new Date().toISOString(),
+                onboardingProgress: null,
               },
               {
+                onSuccess: () => {
+                  persistAppBootCacheNow();
+                },
                 onError: () => {
                   setFirstRunClosed(false);
                 },

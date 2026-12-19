@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import type { GlanceCard } from "../lib/feed.ts";
 import {
   archiveRequest,
   asksWhileWorking,
@@ -25,6 +26,7 @@ import {
   inboxSection,
   rowMark,
   runningProgress,
+  runningStep,
   replyTarget,
   runEntry,
   shelfRows,
@@ -1265,5 +1267,42 @@ describe("predictRetry and predictRetryAll", () => {
       ["thr_q"],
     );
     assert.equal(all.waiting.length, 0);
+  });
+});
+
+describe("runningStep", () => {
+  const glance = (change: Partial<GlanceCard> = {}): GlanceCard => ({
+    threadId: "t1",
+    status: "working",
+    phase: "build",
+    headline: "Building the sidebar",
+    sidebarSummary: null,
+    blocker: null,
+    next: "Run the tests",
+    stale: false,
+    unseen: false,
+    updatedAt: 1_000,
+    ...change,
+  });
+
+  const running = (change: Parameters<typeof entry>[1] = {}) =>
+    entry("t1", {
+      view: "running",
+      card: null,
+      title: "Sidebar",
+      running: { label: "Editing files", progress: { done: 9, total: 4 } },
+      ...change,
+    });
+
+  it("takes the running step from a fresh working glance card, else from the run label", () => {
+    assert.equal(runningStep(running(), glance()), "Building the sidebar");
+    assert.equal(
+      runningStep(running(), glance({ sidebarSummary: "Wiring the header" })),
+      "Wiring the header",
+    );
+    assert.equal(runningStep(running(), glance({ stale: true })), "Editing files");
+    assert.equal(runningStep(running(), glance({ status: "done" })), "Editing files");
+    assert.equal(runningStep(running(), null), "Editing files");
+    assert.equal(runningStep(running({ running: null }), null), null);
   });
 });

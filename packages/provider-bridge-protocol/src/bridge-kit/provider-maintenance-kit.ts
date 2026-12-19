@@ -274,14 +274,14 @@ export function downloadedInstallerCommand(
   const script = [
     'tmp=$(mktemp "${TMPDIR:-/tmp}/provider-installation.XXXXXX")',
     "trap 'rm -f \"$tmp\"' EXIT",
-    'curl -fsSL -- "$1" -o "$tmp"',
+    'curl -fsSL -o "$tmp" -- "$1"',
     'bash "$tmp"',
   ].join(" && ");
 
   const displayCommand = [
     'tmp=$(mktemp "${TMPDIR:-/tmp}/provider-installation.XXXXXX")',
     "trap 'rm -f \"$tmp\"' EXIT",
-    `curl -fsSL -- ${formatCommand(safeUrl, [])} -o "$tmp"`,
+    `curl -fsSL -o "$tmp" -- ${formatCommand(safeUrl, [])}`,
     'bash "$tmp"',
   ].join(" && ");
 

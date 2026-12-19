@@ -1,11 +1,23 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { RelayDatabase } from "../db.js";
 import type { RelayLogger } from "../contracts.js";
-import { productFeatureSchema } from "@omnyo/domain/usage-telemetry";
+import {
+  productFeatureSchema,
+  productUsageEventSchema,
+} from "@omnyo/domain/usage-telemetry";
 import { z } from "zod";
 import { MIN_COHORT } from "./collector.js";
 
 const featureProperties = z.object({ feature: productFeatureSchema }).strict();
+
+const onboardingProperties =
+  productUsageEventSchema.options[2].shape.properties;
+
+const onboardingSummaryProperties =
+  productUsageEventSchema.options[8].shape.properties;
+
+const onboardingActionProperties =
+  productUsageEventSchema.options[12].shape.properties;
 
 const DAY = 86_400_000;
 
@@ -95,6 +107,57 @@ export async function reportUsage(
           : [];
       });
 
+    const onboardingRows = db
+      .prepare(`SELECT event,properties,subjects,count FROM product_totals
+      WHERE day=? AND event IN ('onboarding','onboarding_summary','onboarding_action') AND subjects>=? AND json_valid(properties)`)
+      .all(featureDay, MIN_COHORT)
+      .flatMap((row) => {
+        const raw = JSON.parse(String(row.properties)) as unknown;
+
+        if (row.event === "onboarding") {
+          const parsed = onboardingProperties.safeParse(raw);
+
+          return parsed.success
+            ? [
+                snapshot("omnyo_onboarding_day", {
+                  day: featureDay,
+                  ...parsed.data,
+                  uses: row.count,
+                  contributors: row.subjects,
+                }),
+              ]
+            : [];
+        }
+
+        if (row.event === "onboarding_summary") {
+          const parsed = onboardingSummaryProperties.safeParse(raw);
+
+          return parsed.success
+            ? [
+                snapshot("omnyo_onboarding_summary_day", {
+                  day: featureDay,
+                  ...parsed.data,
+                  uses: row.count,
+                  contributors: row.subjects,
+                }),
+              ]
+            : [];
+        }
+
+        const parsed = onboardingActionProperties.safeParse(raw);
+
+        return parsed.success
+          ? [
+              snapshot("omnyo_onboarding_action_day", {
+                day: featureDay,
+                ...parsed.data,
+                uses: row.count,
+                contributors: row.subjects,
+              }),
+            ]
+          : [];
+      });
+
     const connections = exclude
       ? db
           .prepare(
@@ -129,6 +192,7 @@ export async function reportUsage(
         }),
       ),
       ...features,
+      ...onboardingRows,
       ...connections.map((row) =>
         snapshot("omnyo_connect_day", {
           day: row.day,

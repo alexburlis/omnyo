@@ -20,6 +20,16 @@ const modelPermissionModesSchema = z.record(
   z.record(z.string().min(1), permissionModeSchema),
 );
 
+export const onboardingProgressSchema = z
+  .object({
+    step: z.string().min(1).max(64),
+    completedSteps: z.array(z.string().min(1).max(64)).max(32).default([]),
+    startedAt: z.string().min(1).max(64),
+  })
+  .strict();
+
+export type OnboardingProgress = z.infer<typeof onboardingProgressSchema>;
+
 export const appSettingsSchema = z
   .object({
     showKeyboardHints: z.boolean(),
@@ -64,6 +74,7 @@ export const appSettingsSchema = z
     machineGitCredentialsEnabled: z.boolean(),
     defaultMachineAccess: z.string().min(1).nullable(),
     onboardingCompletedAt: z.string().min(1).nullable(),
+    onboardingProgress: onboardingProgressSchema.nullable().default(null),
   })
   .strict();
 
@@ -95,6 +106,7 @@ export const defaultAppSettings: AppSettings = {
   defaultMachineAccess: null,
   machineGitCredentialsEnabled: true,
   onboardingCompletedAt: null,
+  onboardingProgress: null,
 };
 
 export const disabledProviderIdsSchema = z.array(z.string().min(1));
@@ -118,6 +130,7 @@ export const appSettingsUpdateSchema = z.union([
     compactExpiredCache: z.boolean().optional(),
     showUnhandledProviderEvents: z.boolean().optional(),
     onboardingCompletedAt: z.string().min(1).nullable().optional(),
+    onboardingProgress: onboardingProgressSchema.nullable().optional(),
   }),
   appSettingsSchema.omit({ showDiagnosticEvents: true }).extend({
     autoUpdateProviderClisOnStartup: z.boolean().optional(),
@@ -137,6 +150,7 @@ export const appSettingsUpdateSchema = z.union([
     compactExpiredCache: z.boolean().optional(),
     showUnhandledProviderEvents: z.boolean(),
     onboardingCompletedAt: z.string().min(1).nullable().optional(),
+    onboardingProgress: onboardingProgressSchema.nullable().optional(),
   }),
 ]);
 

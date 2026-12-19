@@ -22,7 +22,7 @@ import {
 } from "./onboarding-model";
 
 describe("onboardingSteps", () => {
-  it("puts the browser step after projects only where login sync exists", () => {
+  it("puts the browser step after chats/projects only where login sync exists", () => {
     expect(
       onboardingSteps({
         browserLogins: true,
@@ -30,9 +30,12 @@ describe("onboardingSteps", () => {
         automationsEnabled: false,
       }).map((step) => step.id),
     ).toEqual([
+      "account",
       "agent",
+      "interface",
       "projects",
       "browser",
+      "storage",
       "plugins",
       "skills",
       "devices",
@@ -46,8 +49,11 @@ describe("onboardingSteps", () => {
         automationsEnabled: false,
       }).map((step) => step.id),
     ).toEqual([
+      "account",
       "agent",
+      "interface",
       "projects",
+      "storage",
       "plugins",
       "skills",
       "devices",
@@ -56,20 +62,21 @@ describe("onboardingSteps", () => {
     ]);
   });
 
-  it("places permissions right after agent on macOS and excludes it otherwise", () => {
+  it("places permissions right after interface on macOS and excludes it when granted or non-macOS", () => {
     expect(
       onboardingSteps({
         macosPermissions: true,
-        macosSpotlight: true,
         browserLogins: false,
         chatImporterEnabled: false,
         automationsEnabled: false,
       }).map((step) => step.id),
     ).toEqual([
+      "account",
       "agent",
+      "interface",
       "permissions",
-      "spotlight",
       "projects",
+      "storage",
       "plugins",
       "skills",
       "devices",
@@ -78,18 +85,68 @@ describe("onboardingSteps", () => {
     ]);
     expect(
       onboardingSteps({
+        macosPermissions: true,
+        fullDiskAccessGranted: true,
+        browserLogins: false,
+        chatImporterEnabled: false,
+        automationsEnabled: false,
+      }).map((step) => step.id),
+    ).not.toContain("permissions");
+    expect(
+      onboardingSteps({
         macosPermissions: false,
         browserLogins: false,
         chatImporterEnabled: false,
         automationsEnabled: false,
       }).map((step) => step.id),
+    ).not.toContain("permissions");
+  });
+
+  it("auto-skips steps based on mode and existing connections", () => {
+    expect(
+      onboardingSteps({
+        mode: "controller-only",
+        macosPermissions: true,
+        browserLogins: true,
+        chatImporterEnabled: true,
+        automationsEnabled: true,
+      }).map((step) => step.id),
+    ).toEqual(["account", "interface", "analytics"]);
+
+    expect(
+      onboardingSteps({
+        mode: "linked-worker",
+        accountAlreadyConnected: true,
+        browserAlreadyConnected: true,
+        browserLogins: true,
+        chatImporterEnabled: false,
+        automationsEnabled: true,
+      }).map((step) => step.id),
     ).toEqual([
       "agent",
+      "interface",
       "projects",
+      "storage",
+      "skills",
+      "analytics",
+    ]);
+
+    expect(
+      onboardingSteps({
+        signedInToAccount: true,
+        slackImported: true,
+        browserLogins: false,
+        chatImporterEnabled: false,
+        automationsEnabled: false,
+      }).map((step) => step.id),
+    ).toEqual([
+      "account",
+      "agent",
+      "interface",
+      "projects",
+      "storage",
       "plugins",
       "skills",
-      "devices",
-      "team-chat",
       "analytics",
     ]);
   });
@@ -103,8 +160,11 @@ describe("onboardingSteps", () => {
         teamChatAvailable: false,
       }).map((step) => step.id),
     ).toEqual([
+      "account",
       "agent",
+      "interface",
       "projects",
+      "storage",
       "plugins",
       "skills",
       "devices",
@@ -613,7 +673,7 @@ describe("parseSignInOutput", () => {
 });
 
 describe("onboardingSteps with the chat importer", () => {
-  it("places chats between projects and plugins", () => {
+  it("places chats between projects and storage", () => {
     expect(
       onboardingSteps({
         browserLogins: false,
@@ -621,9 +681,12 @@ describe("onboardingSteps with the chat importer", () => {
         automationsEnabled: false,
       }).map((entry) => entry.id),
     ).toEqual([
+      "account",
       "agent",
+      "interface",
       "projects",
       "chats",
+      "storage",
       "plugins",
       "skills",
       "devices",
@@ -640,10 +703,13 @@ describe("onboardingSteps with the chat importer", () => {
         automationsEnabled: false,
       }).map((entry) => entry.id),
     ).toEqual([
+      "account",
       "agent",
+      "interface",
       "projects",
       "chats",
       "browser",
+      "storage",
       "plugins",
       "skills",
       "devices",
@@ -660,8 +726,11 @@ describe("onboardingSteps with the chat importer", () => {
         automationsEnabled: false,
       }).map((entry) => entry.id),
     ).toEqual([
+      "account",
       "agent",
+      "interface",
       "projects",
+      "storage",
       "plugins",
       "skills",
       "devices",
@@ -696,7 +765,7 @@ describe("adjacentOnboardingStep", () => {
     expect(
       adjacentOnboardingStep({
         steps: withChats,
-        step: "plugins",
+        step: "storage",
         direction: -1,
       }),
     ).toBe("chats");
@@ -709,12 +778,12 @@ describe("adjacentOnboardingStep", () => {
         step: "projects",
         direction: 1,
       }),
-    ).toBe("plugins");
+    ).toBe("storage");
 
     expect(
       adjacentOnboardingStep({
         steps: withoutChats,
-        step: "plugins",
+        step: "storage",
         direction: -1,
       }),
     ).toBe("projects");
@@ -727,7 +796,7 @@ describe("adjacentOnboardingStep", () => {
         step: "chats",
         direction: 1,
       }),
-    ).toBe("plugins");
+    ).toBe("storage");
 
     expect(
       adjacentOnboardingStep({
@@ -742,7 +811,7 @@ describe("adjacentOnboardingStep", () => {
     expect(
       adjacentOnboardingStep({
         steps: withChats,
-        step: "agent",
+        step: "account",
         direction: -1,
       }),
     ).toBeNull();
@@ -854,8 +923,11 @@ describe("automations step", () => {
       }).map((step) => step.id);
 
     expect(ids(true)).toEqual([
+      "account",
       "agent",
+      "interface",
       "projects",
+      "storage",
       "plugins",
       "skills",
       "automations",

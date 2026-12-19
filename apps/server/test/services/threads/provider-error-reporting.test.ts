@@ -489,6 +489,8 @@ it.each([
   ["provider_bridge_unavailable", "connection"],
   ["credential_rejected", "upstream-rejected"],
   ["command_failed", "internal"],
+  ["windows_job_timeout", "timeout"],
+  ["workspace_read_timeout", "timeout"],
 ] as const)(
   "maps startup command error code %s to failureClass %s",
   async (commandErrorCode, expectedFailureClass) => {

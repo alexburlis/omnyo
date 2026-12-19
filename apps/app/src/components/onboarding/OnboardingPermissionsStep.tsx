@@ -1,19 +1,15 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import type { HostMacosPermissionsResponse } from "@omnyo/server-contract";
 import { Button } from "@omnyo/shared-ui/button";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { Notice } from "@omnyo/shared-ui/notice";
-import {
-  StatusList,
-  StatusRow,
-  type StatusTone,
-} from "@omnyo/shared-ui/status-row";
 import {
   type MacosPermissionsActionClient,
   useMacosPermissionsActions,
 } from "@/hooks/queries/macos-permissions-queries";
 import { MacosAppDragTile } from "@/components/permissions/MacosAppDragTile";
 import { OnboardingLayout, type OnboardingStepChrome } from "./OnboardingViews";
+import { SuccessCheck } from "./SuccessCheck";
 
 export interface OnboardingPermissionsStepProps {
   chrome: OnboardingStepChrome;
@@ -27,46 +23,6 @@ export interface OnboardingPermissionsStepProps {
   hostsApi?: MacosPermissionsActionClient;
 }
 
-function fullDiskRowState(
-  permissions: HostMacosPermissionsResponse | null,
-  checking: boolean,
-): { tone: StatusTone; status: string; detail: string } {
-  if (permissions === null && checking) {
-    return {
-      tone: "pending",
-      status: "Checking…",
-      detail: "Checking Full Disk Access on this Mac.",
-    };
-  }
-
-  const fdaStatus = permissions?.fullDiskAccess.status ?? "unknown";
-
-  if (fdaStatus === "granted") {
-    return {
-      tone: "success",
-      status: "Granted",
-      detail:
-        "Omnyo can access protected macOS folders such as Safari and app containers.",
-    };
-  }
-
-  if (fdaStatus === "denied") {
-    return {
-      tone: "warning",
-      status: "Required",
-      detail:
-        "Turn on Full Disk Access for Omnyo in System Settings → Privacy & Security → Full Disk Access.",
-    };
-  }
-
-  return {
-    tone: "pending",
-    status: "Unverified",
-    detail:
-      "Confirm Omnyo is enabled under System Settings → Privacy & Security → Full Disk Access.",
-  };
-}
-
 export function OnboardingPermissionsStep({
   chrome,
   hostId = null,
@@ -78,6 +34,8 @@ export function OnboardingPermissionsStep({
   onSkip,
   hostsApi,
 }: OnboardingPermissionsStepProps) {
+  const dragTileRef = useRef<HTMLDivElement | null>(null);
+
   useEffect(() => {
     const handleFocus = () => {
       onRecheck();
@@ -90,9 +48,9 @@ export function OnboardingPermissionsStep({
     };
   }, [onRecheck]);
 
-  const fdaRow = fullDiskRowState(permissions, checking);
   const attribution = permissions?.launchAgentAttribution;
   const fdaStatus = permissions?.fullDiskAccess.status ?? "unknown";
+  const granted = fdaStatus === "granted";
 
   const {
     actionError,
@@ -100,12 +58,10 @@ export function OnboardingPermissionsStep({
     canOpenSettingsForPermission,
     canRepairLaunchAgent,
     canRevealMacosAppBundle,
-    dismissMacosPermissionHelper,
     openPrivacySettings,
     repairLaunchAgent,
     repairPhase,
     serviceCurrent,
-    replacedApp,
     revealMacosAppBundle,
     startMacosAppBundleDrag,
   } = useMacosPermissionsActions({
@@ -118,164 +74,107 @@ export function OnboardingPermissionsStep({
     hostsApi,
   });
 
-  useEffect(() => {
-    if (fdaStatus === "granted") {
-      dismissMacosPermissionHelper();
-    }
-  }, [dismissMacosPermissionHelper, fdaStatus]);
+  const handleOpenSettings = () => {
+    const rect = dragTileRef.current?.getBoundingClientRect();
 
-  const canOpenSettingsDirectly =
-    fdaStatus === "denied" && canOpenSettingsForPermission("fullDiskAccess");
+    const reduceMotion =
+      typeof window !== "undefined" &&
+      window.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;
+
+    const originRect = rect
+      ? {
+          x: Math.round(window.screenX + rect.left),
+          y: Math.round(window.screenY + rect.top),
+          width: Math.round(rect.width),
+          height: Math.round(rect.height),
+        }
+      : undefined;
+
+    openPrivacySettings("fullDiskAccess", { originRect, reduceMotion });
+  };
 
   const isRepairBusy =
     repairPhase === "submitting" || repairPhase === "restarting";
+
+  const showUnhealthyIdentity =
+    !serviceCurrent &&
+    (attribution?.status === "standaloneNode" ||
+      (attribution?.status === "appBundle" &&
+        attribution.plistUpdatedPendingRestart));
 
   return (
     <OnboardingLayout
       step="permissions"
       {...chrome}
-      title="Allow macOS folder access"
-      description="Let Omnyo and background agents read protected folders like app containers and Safari logins without interruptions."
-      primaryLabel={
-        canOpenSettingsDirectly ? "Open System Settings" : "Continue"
-      }
-      primaryVariant={
-        permissions?.overall === "ready" || canOpenSettingsDirectly
-          ? "default"
-          : "outline"
-      }
-      onPrimary={
-        canOpenSettingsDirectly
-          ? () => openPrivacySettings("fullDiskAccess")
-          : onContinue
-      }
-      secondaryLabel={
-        permissions?.overall === "ready" ? undefined : "Skip for now"
-      }
-      onSecondary={permissions?.overall === "ready" ? undefined : onSkip}
+      title="Allow Full Disk Access"
+      description="Lets Omnyo read project folders and agent files without macOS prompts."
+      actionComplete={granted}
+      actionCompleteLabel="Full Disk Access granted"
+      primaryLabel={granted ? "Continue" : "Skip"}
+      primaryVariant={granted ? "default" : "outline"}
+      onPrimary={granted ? onContinue : onSkip}
       onBack={onBack}
-      footerNote={
-        attribution?.status === "standaloneNode"
-          ? "Checks stay active in Settings → Machines."
-          : "macOS may ask you to reopen Omnyo after toggling Full Disk Access."
-      }
     >
-      <div className="space-y-3">
-        <StatusList label="macOS permissions">
-          <StatusRow
-            tone={fdaRow.tone}
-            title="Full Disk Access"
-            status={fdaRow.status}
-            detail={
-              replacedApp
-                ? "Restart the background service before changing permissions."
-                : fdaRow.detail
-            }
-            actions={
-              <div className="flex flex-wrap items-center gap-1.5">
-                {canOpenSettingsForPermission("fullDiskAccess") &&
-                !canOpenSettingsDirectly ? (
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant="outline"
-                    onClick={() => openPrivacySettings("fullDiskAccess")}
-                  >
+      <div className="flex flex-col gap-3">
+        <div className="flex flex-col gap-3 rounded-xl border border-border bg-card p-4">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex min-w-0 items-center gap-2.5">
+              <span
+                aria-hidden
+                className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-border-hairline bg-surface-recessed text-foreground"
+              >
+                <Icon name="ShieldCheck" aria-hidden className="size-4" />
+              </span>
+              <div className="min-w-0">
+                <p className="text-sm font-medium text-foreground">
+                  Full Disk Access
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  {granted
+                    ? "Enabled for Omnyo. Ready to continue."
+                    : "Open System Settings, drag Omnyo in, and toggle it on."}
+                </p>
+              </div>
+            </div>
+            {granted ? (
+              <SuccessCheck label="Granted" />
+            ) : (
+              <div className="flex shrink-0 items-center gap-1.5">
+                {canOpenSettingsForPermission("fullDiskAccess") ? (
+                  <Button type="button" size="sm" onClick={handleOpenSettings}>
                     Open System Settings
                   </Button>
                 ) : null}
                 <Button
                   type="button"
-                  size="xs"
+                  size="sm"
                   variant="ghost"
                   disabled={checking}
                   onClick={onRecheck}
                 >
-                  <Icon
-                    name={checking ? "Loading" : "ArrowReloadHorizontal"}
-                    aria-hidden
-                    className={checking ? "size-3 animate-spin" : "size-3"}
-                  />
-                  {checking ? "Checking…" : "Check again"}
+                  {checking ? "Checking…" : "Check"}
                 </Button>
               </div>
-            }
-          />
-          {attribution?.status === "standaloneNode" ||
-          attribution?.status === "appBundle" ? (
-            <StatusRow
-              tone={serviceCurrent ? "success" : "warning"}
-              title="Background service identity"
-              status={
-                serviceCurrent
-                  ? "Signed app"
-                  : repairPhase === "scheduled_when_idle"
-                    ? "Queued for idle"
-                    : repairPhase === "restarting"
-                      ? "Restarting…"
-                      : attribution.plistUpdatedPendingRestart
-                        ? "Restart required"
-                        : "Needs switch"
-              }
-              detail={
-                serviceCurrent
-                  ? "The background service runs through Omnyo.app."
-                  : repairPhase === "scheduled_when_idle"
-                    ? "Background service restart is queued and will run automatically once active chats finish."
-                    : attribution.plistUpdatedPendingRestart
-                      ? "Restart the service to use the installed Omnyo.app."
-                      : attribution.appBundleInstalled
-                        ? "The background service runs standalone Node directly, so macOS ignores Omnyo's grant for agent commands."
-                        : "Install Omnyo in /Applications/Omnyo.app so background agents inherit Full Disk Access."
-              }
-              actions={
-                canRepairLaunchAgent ? (
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant="outline"
-                    disabled={isRepairBusy}
-                    onClick={() =>
-                      void repairLaunchAgent(
-                        repairPhase === "scheduled_when_idle" ? "now" : "auto",
-                      )
-                    }
-                  >
-                    {isRepairBusy ? (
-                      <Icon
-                        name="Loading"
-                        aria-hidden
-                        className="size-3 animate-spin"
-                      />
-                    ) : null}
-                    {isRepairBusy
-                      ? "Restarting…"
-                      : repairPhase === "scheduled_when_idle"
-                        ? "Restart now"
-                        : attribution.plistUpdatedPendingRestart
-                          ? "Restart service"
-                          : "Fix background service"}
-                  </Button>
-                ) : undefined
-              }
-            />
+            )}
+          </div>
+
+          {!granted && canDragMacosAppBundle ? (
+            <div ref={dragTileRef}>
+              <MacosAppDragTile
+                targetLabel="Full Disk Access"
+                onStartDrag={startMacosAppBundleDrag}
+                onRevealInFinder={
+                  canRevealMacosAppBundle ? revealMacosAppBundle : undefined
+                }
+              />
+            </div>
           ) : null}
-        </StatusList>
+        </div>
 
-        {fdaStatus !== "granted" && canDragMacosAppBundle ? (
-          <MacosAppDragTile
-            targetLabel="Full Disk Access"
-            onStartDrag={startMacosAppBundleDrag}
-            onRevealInFinder={
-              canRevealMacosAppBundle ? revealMacosAppBundle : undefined
-            }
-          />
-        ) : null}
-
-        {attribution?.status === "standaloneNode" ? (
+        {showUnhealthyIdentity ? (
           <Notice
             tone="warning"
-            heading="Background service switch recommended."
+            heading="Background service needs a quick switch."
             actions={
               canRepairLaunchAgent ? (
                 <Button
@@ -293,14 +192,14 @@ export function OnboardingPermissionsStep({
                     ? "Restarting…"
                     : repairPhase === "scheduled_when_idle"
                       ? "Restart now"
-                      : "Fix now"}
+                      : "Fix service"}
                 </Button>
               ) : undefined
             }
           >
-            {attribution.canRepairInApp
-              ? "Switch the Omnyo background service under Omnyo.app right here — no Terminal commands required."
-              : "Install Omnyo in /Applications/Omnyo.app, then switch the background service here."}
+            {attribution?.status === "appBundle"
+              ? "Restart the background service to finish switching to Omnyo.app."
+              : "Switch the background service to run through Omnyo.app so it shares Full Disk Access."}
           </Notice>
         ) : null}
 

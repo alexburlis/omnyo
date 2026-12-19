@@ -96,12 +96,11 @@ export interface ChatStatusPlan {
 }
 
 const STATUS_REASONS: Record<Exclude<ChatStatus, "ready">, string> = {
-  "omnyo-chat": "This chat already runs in Omnyo.",
-  "already-imported": "Already imported.",
-  "folder-missing": "Its folder no longer exists on this machine.",
-  "not-a-project-folder": "Not in a project folder.",
-  "cwd-mismatch":
-    "Its folder changed while the chat ran, so it can't be continued here.",
+  "omnyo-chat": "Created in Omnyo",
+  "already-imported": "Already imported into Omnyo",
+  "folder-missing": "Folder no longer exists on disk",
+  "not-a-project-folder": "Session ran outside a project folder",
+  "cwd-mismatch": "Saved folder doesn't match the current project path",
 };
 
 const COPY_OF_OMNYO_CHAT_REASON = "This chat is a copy of a chat in Omnyo.";
@@ -192,8 +191,60 @@ export function chatStatus(
   return "ready";
 }
 
-export function statusReason(status: ChatStatus): string | null {
-  return status === "ready" ? null : STATUS_REASONS[status];
+function excludedFolderReason(folder: string, context: HostContext): string {
+  if (samePath(folder, context.homeDir)) {
+    return `Session ran in your home folder (${folder}) — only project folders can be imported`;
+  }
+
+  if (
+    normalizePath(folder).segments.some((segment) =>
+      OMNYO_DATA_SEGMENTS.has(segment),
+    )
+  ) {
+    return `Session ran inside Omnyo internal files (${folder})`;
+  }
+
+  if (isFilesystemRoot(folder)) {
+    return `Session ran in a root folder (${folder}) — only project folders can be imported`;
+  }
+
+  if (
+    [context.roots.codex, context.roots.claude].some(
+      (root) => root !== null && pathContains(root, folder),
+    )
+  ) {
+    return `Session ran in a CLI config folder (${folder})`;
+  }
+
+  return `Session ran outside a project folder (${folder})`;
+}
+
+export function statusReason(
+  status: ChatStatus,
+  summary?: Pick<NativeChatSummary, "cwd" | "realCwd">,
+  context?: HostContext,
+): string | null {
+  if (status === "ready") return null;
+
+  if (summary !== undefined) {
+    if (status === "folder-missing") {
+      return `Folder no longer exists on disk: ${summary.cwd}`;
+    }
+
+    if (status === "cwd-mismatch") {
+      return `Saved folder (${summary.cwd}) doesn't match the current project path`;
+    }
+
+    if (status === "not-a-project-folder" && context !== undefined) {
+      const target = isExcludedFolder(summary.cwd, context)
+        ? summary.cwd
+        : (summary.realCwd ?? summary.cwd);
+
+      return excludedFolderReason(target, context);
+    }
+  }
+
+  return STATUS_REASONS[status];
 }
 
 export function hostLocalPaths(
@@ -555,7 +606,7 @@ export function planChatStatus(
 
   return {
     status,
-    reason: statusReason(status),
+    reason: statusReason(status, summary, context),
     threadId:
       status === "omnyo-chat" || status === "already-imported"
         ? (claim?.threadId ?? null)

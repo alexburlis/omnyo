@@ -227,10 +227,11 @@ export function SlackImportView({
     }
   }, [isOwner, rpc, store]);
 
-  const loadTeamRoster = useCallback(async (requireSync: boolean) => {
-    const endpoint = requireSync
-      ? "/api/v1/team/members?requireSync=1"
-      : "/api/v1/team/members";
+  const loadTeamRoster = useCallback(
+    async (requireSync: boolean) => {
+      const endpoint = requireSync
+        ? "/api/v1/team/members?requireSync=1"
+        : "/api/v1/team/members";
 
       const controller = new AbortController();
       let timer: ReturnType<typeof setTimeout> | undefined;
@@ -241,23 +242,23 @@ export function SlackImportView({
           requireSync ? undefined : { signal: controller.signal },
         );
 
-    if (!res.ok) {
-      const payload = (await res.json().catch(() => null)) as {
-        error?: { message?: string };
-        message?: string;
-      } | null;
+        if (!res.ok) {
+          const payload = (await res.json().catch(() => null)) as {
+            error?: { message?: string };
+            message?: string;
+          } | null;
 
-      throw new Error(
-        payload?.error?.message ??
-          payload?.message ??
-          `Team sync failed (${res.status})`,
-      );
-    }
+          throw new Error(
+            payload?.error?.message ??
+              payload?.message ??
+              `Team sync failed (${res.status})`,
+          );
+        }
 
-    const data = (await res.json()) as {
-      members?: TeamMemberRosterItem[];
-      invites?: TeamInviteRosterItem[];
-    };
+        const data = (await res.json()) as {
+          members?: TeamMemberRosterItem[];
+          invites?: TeamInviteRosterItem[];
+        };
 
         return data;
       };
@@ -277,8 +278,8 @@ export function SlackImportView({
               }),
             ]);
 
-    setTeamMembers(data.members ?? []);
-    setTeamInvites(data.invites ?? []);
+        setTeamMembers(data.members ?? []);
+        setTeamInvites(data.invites ?? []);
       } catch (cause) {
         throw reportError("Load Team roster", cause);
       } finally {
@@ -329,6 +330,12 @@ export function SlackImportView({
             event.status === "failed" ||
             event.status === "cancelled"
           ) {
+            if (event.status === "completed" && typeof window !== "undefined") {
+              window.dispatchEvent(
+                new CustomEvent("omnyo:onboarding-slack-imported"),
+              );
+            }
+
             void refreshState();
             bootstrapState.invalidate();
           }
@@ -1122,764 +1129,774 @@ export function SlackImportView({
           </div>
         ) : (
           <>
-        {showUploadStep ? (
-          <div className="space-y-4 rounded-xl border border-border bg-card p-5">
-            <div className="space-y-3">
-              <div className="flex flex-wrap items-end gap-3">
-                <label className="min-w-48 flex-1 space-y-1">
-                  <span className="text-xs font-medium text-muted-foreground">
-                    Slack workspace subdomain (optional)
-                  </span>
-                  <div className="flex items-center gap-1.5">
-                    <Input
-                      value={subdomain}
-                      onChange={(e) => setSubdomain(e.target.value)}
-                      placeholder="acme"
-                      aria-label="Slack workspace subdomain"
-                    />
-                    <span className="text-xs text-muted-foreground">
-                      .slack.com
-                    </span>
+            {showUploadStep ? (
+              <div className="space-y-4 rounded-xl border border-border bg-card p-5">
+                <div className="space-y-3">
+                  <div className="flex flex-wrap items-end gap-3">
+                    <label className="min-w-48 flex-1 space-y-1">
+                      <span className="text-xs font-medium text-muted-foreground">
+                        Slack workspace subdomain (optional)
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <Input
+                          value={subdomain}
+                          onChange={(e) => setSubdomain(e.target.value)}
+                          placeholder="acme"
+                          aria-label="Slack workspace subdomain"
+                        />
+                        <span className="text-xs text-muted-foreground">
+                          .slack.com
+                        </span>
+                      </div>
+                    </label>
+                    <a
+                      href={exportUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex h-9 items-center gap-1.5 rounded-md bg-primary px-4 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary/90"
+                    >
+                      <span>Open Slack Export Page</span>
+                      <Icon name="ExternalLink" className="size-3.5" />
+                    </a>
                   </div>
-                </label>
-                <a
-                  href={exportUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex h-9 items-center gap-1.5 rounded-md bg-primary px-4 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary/90"
-                >
-                  <span>Open Slack Export Page</span>
-                  <Icon name="ExternalLink" className="size-3.5" />
-                </a>
-              </div>
 
-              <ol className="list-inside list-decimal space-y-1 text-xs text-muted-foreground">
-                <li>
-                  Sign in as a Slack Workspace Owner or Admin on Slack&apos;s
-                  Export page.
-                </li>
-                <li>
-                  Choose{" "}
-                  <span className="font-medium text-foreground">
-                    Entire history
-                  </span>{" "}
-                  (Business+ / Enterprise exports include private channels and
-                  DMs) and click{" "}
-                  <span className="font-medium text-foreground">
-                    Start Export
-                  </span>
-                  .
-                </li>
-                <li>
+                  <ol className="list-inside list-decimal space-y-1 text-xs text-muted-foreground">
+                    <li>
+                      Sign in as a Slack Workspace Owner or Admin on
+                      Slack&apos;s Export page.
+                    </li>
+                    <li>
+                      Choose{" "}
+                      <span className="font-medium text-foreground">
+                        Entire history
+                      </span>{" "}
+                      (Business+ / Enterprise exports include private channels
+                      and DMs) and click{" "}
+                      <span className="font-medium text-foreground">
+                        Start Export
+                      </span>
+                      .
+                    </li>
+                    <li>
                       Download the finished{" "}
                       <span className="font-mono">.zip</span> archive and drop
                       it below.
-                </li>
-              </ol>
-            </div>
-
-            <div
-              onDragOver={(event) => {
-                event.preventDefault();
-                setDragging(true);
-              }}
-              onDragLeave={() => setDragging(false)}
-              onDrop={(event) => {
-                event.preventDefault();
-                setDragging(false);
-                const dropped = event.dataTransfer.files[0];
-
-                if (dropped) {
-                  void handleZipFile(dropped);
-                }
-              }}
-              className={`rounded-lg border-2 border-dashed p-8 text-center transition-colors ${
-                dragging
-                  ? "border-primary bg-state-hover"
-                  : "border-border bg-background/50"
-              }`}
-            >
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept=".zip,application/zip"
-                className="hidden"
-                aria-label="Choose Slack export ZIP"
-                onChange={(event) => {
-                  const chosen = event.target.files?.[0];
-
-                  if (chosen) {
-                    void handleZipFile(chosen);
-                  }
-                }}
-              />
-              {uploading && uploadProgress ? (
-                <div className="mx-auto max-w-sm space-y-2">
-                  <p className="text-sm font-medium text-foreground">
-                    Uploading and scanning {uploadProgress.fileName}…
-                  </p>
-                  <div className="h-2 overflow-hidden rounded-full bg-muted">
-                    <div
-                      className="h-full bg-primary transition-all"
-                      style={{
-                        width: `${
-                          uploadProgress.total > 0
-                            ? Math.min(
-                                100,
-                                Math.round(
-                                  (uploadProgress.sent / uploadProgress.total) *
-                                    100,
-                                ),
-                              )
-                            : 100
-                        }%`,
-                      }}
-                    />
-                  </div>
-                  <p className="text-xs text-muted-foreground">
-                    {formatBytes(uploadProgress.sent)} of{" "}
-                    {formatBytes(uploadProgress.total)}
-                  </p>
+                    </li>
+                  </ol>
                 </div>
-              ) : (
-                <div className="space-y-2">
-                  <p className="text-sm font-medium text-foreground">
-                    Drop your Slack export .zip here
-                  </p>
-                  <p className="text-xs text-muted-foreground">
-                    Files stay strictly local on your server. Nothing is posted
-                    to Slack.
-                  </p>
-                  <div className="pt-1">
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      onClick={() => fileInputRef.current?.click()}
-                    >
-                      Choose .zip file
-                    </Button>
-                  </div>
-                </div>
-              )}
-            </div>
-          </div>
-        ) : null}
 
-        {!showUploadStep && job && job.status === "scanned" && summary ? (
-          <div className="space-y-4 rounded-xl border border-border bg-card p-5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h3 className="text-base font-semibold text-foreground">
-                  Ready to import: {summary.slackTeamName}
-                </h3>
-                <p className="mt-0.5 text-xs text-muted-foreground">
-                  Scope:{" "}
-                  <span className="font-medium text-foreground">
-                    {summary.exportScope === "full_with_private_and_dms"
-                      ? "Full workspace export (with Private channels & DMs)"
-                      : "Public channels only (Standard Slack export)"}
-                  </span>
-                </p>
-              </div>
-              <Button
-                type="button"
-                disabled={busyAction}
-                onClick={() => {
-                  void handleStartImport();
-                }}
-              >
-                Import Workspace
-              </Button>
-            </div>
+                <div
+                  onDragOver={(event) => {
+                    event.preventDefault();
+                    setDragging(true);
+                  }}
+                  onDragLeave={() => setDragging(false)}
+                  onDrop={(event) => {
+                    event.preventDefault();
+                    setDragging(false);
+                    const dropped = event.dataTransfer.files[0];
 
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-              <div className="rounded-lg border border-border bg-background p-3">
-                <p className="text-xs text-muted-foreground">Channels</p>
-                <p className="mt-1 text-base font-semibold text-foreground">
-                  {summary.publicChannelCount + summary.privateChannelCount}
-                </p>
-                <p className="text-[11px] text-muted-foreground">
-                  {summary.publicChannelCount} public ·{" "}
-                  {summary.privateChannelCount} private
-                  {(summary.archivedChannelCount ?? 0) > 0
-                    ? ` · ${summary.archivedChannelCount} archived`
-                    : ""}
-                </p>
-              </div>
-              <div className="rounded-lg border border-border bg-background p-3">
-                <p className="text-xs text-muted-foreground">Direct messages</p>
-                <p className="mt-1 text-base font-semibold text-foreground">
-                  {summary.dmCount + summary.mpimCount}
-                </p>
-                <p className="text-[11px] text-muted-foreground">
-                  {summary.mpimCount} group ·{" "}
-                  {summary.skippedEmptyOrSlackbotDmCount} empty/slackbot skipped
-                </p>
-              </div>
-              <div className="rounded-lg border border-border bg-background p-3">
-                <p className="text-xs text-muted-foreground">Messages</p>
-                <p className="mt-1 text-base font-semibold text-foreground">
-                  {summary.totalMessages.toLocaleString()}
-                </p>
-                <p className="text-[11px] text-muted-foreground">
-                  {summary.activeHumanUserCount} active teammates
-                </p>
-              </div>
-              <div className="rounded-lg border border-border bg-background p-3">
-                <p className="text-xs text-muted-foreground">Attachments</p>
-                <p className="mt-1 text-base font-semibold text-foreground">
-                  {formatBytes(summary.eligibleFileBytes)}
-                </p>
-                <p className="text-[11px] text-muted-foreground">
-                  {formatBytes(freeDiskBytes)} disk free
-                </p>
-              </div>
-            </div>
-
-            {(() => {
-              const totalBookmarks = summary.channels.reduce(
-                (acc, ch) => acc + (ch.bookmarkCount ?? 0),
-                0,
-              );
-
-              if (
-                (summary.userGroupCount ?? 0) +
-                  (summary.customEmojiCount ?? 0) +
-                  (summary.pinnedMessageCount ?? 0) +
-                  totalBookmarks +
-                  (summary.canvasCount ?? 0) +
-                  (summary.listCount ?? 0) +
-                  (summary.embeddedFileCount ?? 0) ===
-                0
-              ) {
-                return null;
-              }
-
-              return (
-                <div className="flex flex-wrap gap-2 text-[11px] text-muted-foreground">
-                  {(summary.userGroupCount ?? 0) > 0 ? (
-                    <span className="rounded border border-border px-2 py-0.5">
-                      {summary.userGroupCount} user groups
-                    </span>
-                  ) : null}
-                  {(summary.customEmojiCount ?? 0) > 0 ? (
-                    <span className="rounded border border-border px-2 py-0.5">
-                      {summary.customEmojiCount} custom emojis
-                    </span>
-                  ) : null}
-                  {(summary.pinnedMessageCount ?? 0) > 0 ? (
-                    <span className="rounded border border-border px-2 py-0.5">
-                      {summary.pinnedMessageCount} pins
-                    </span>
-                  ) : null}
-                  {totalBookmarks > 0 ? (
-                    <span className="rounded border border-border px-2 py-0.5">
-                      {totalBookmarks} bookmarks
-                    </span>
-                  ) : null}
-                  {(summary.canvasCount ?? 0) > 0 ? (
-                    <span className="rounded border border-border px-2 py-0.5">
-                      {summary.canvasCount} canvases
-                    </span>
-                  ) : null}
-                  {(summary.listCount ?? 0) > 0 ? (
-                    <span className="rounded border border-border px-2 py-0.5">
-                      {summary.listCount} lists
-                    </span>
-                  ) : null}
-                  {(summary.embeddedFileCount ?? 0) > 0 ? (
-                    <span className="rounded border border-border px-2 py-0.5">
-                      {summary.embeddedFileCount} embedded ZIP files
-                    </span>
-                  ) : null}
-                </div>
-              );
-            })()}
-
-            <details className="rounded-lg border border-border bg-background/60 p-3 text-xs">
-              <summary className="cursor-pointer font-medium text-foreground">
-                Customize import limits & channels
-              </summary>
-              <div className="mt-3 space-y-4">
-                <label className="flex cursor-pointer items-center gap-2 text-xs text-foreground">
+                    if (dropped) {
+                      void handleZipFile(dropped);
+                    }
+                  }}
+                  className={`rounded-lg border-2 border-dashed p-8 text-center transition-colors ${
+                    dragging
+                      ? "border-primary bg-state-hover"
+                      : "border-border bg-background/50"
+                  }`}
+                >
                   <input
-                    type="checkbox"
-                    checked={includeArchived}
-                    onChange={(e) => setIncludeArchived(e.target.checked)}
+                    ref={fileInputRef}
+                    type="file"
+                    accept=".zip,application/zip"
+                    className="hidden"
+                    aria-label="Choose Slack export ZIP"
+                    onChange={(event) => {
+                      const chosen = event.target.files?.[0];
+
+                      if (chosen) {
+                        void handleZipFile(chosen);
+                      }
+                    }}
                   />
-                  <span>Include archived channels (read-only)</span>
-                </label>
-                <div className="grid gap-3 sm:grid-cols-2">
-                  <label className="space-y-1">
-                    <span className="font-medium text-muted-foreground">
-                      Max attachment size per file
-                    </span>
-                    <select
-                      value={perFileCapBytes}
-                      onChange={(e) =>
+                  {uploading && uploadProgress ? (
+                    <div className="mx-auto max-w-sm space-y-2">
+                      <p className="text-sm font-medium text-foreground">
+                        Uploading and scanning {uploadProgress.fileName}…
+                      </p>
+                      <div className="h-2 overflow-hidden rounded-full bg-muted">
+                        <div
+                          className="h-full bg-primary transition-all"
+                          style={{
+                            width: `${
+                              uploadProgress.total > 0
+                                ? Math.min(
+                                    100,
+                                    Math.round(
+                                      (uploadProgress.sent /
+                                        uploadProgress.total) *
+                                        100,
+                                    ),
+                                  )
+                                : 100
+                            }%`,
+                          }}
+                        />
+                      </div>
+                      <p className="text-xs text-muted-foreground">
+                        {formatBytes(uploadProgress.sent)} of{" "}
+                        {formatBytes(uploadProgress.total)}
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      <p className="text-sm font-medium text-foreground">
+                        Drop your Slack export .zip here
+                      </p>
+                      <p className="text-xs text-muted-foreground">
+                        Files stay strictly local on your server. Nothing is
+                        posted to Slack.
+                      </p>
+                      <div className="pt-1">
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={() => fileInputRef.current?.click()}
+                        >
+                          Choose .zip file
+                        </Button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+            ) : null}
+
+            {!showUploadStep && job && job.status === "scanned" && summary ? (
+              <div className="space-y-4 rounded-xl border border-border bg-card p-5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-base font-semibold text-foreground">
+                      Ready to import: {summary.slackTeamName}
+                    </h3>
+                    <p className="mt-0.5 text-xs text-muted-foreground">
+                      Scope:{" "}
+                      <span className="font-medium text-foreground">
+                        {summary.exportScope === "full_with_private_and_dms"
+                          ? "Full workspace export (with Private channels & DMs)"
+                          : "Public channels only (Standard Slack export)"}
+                      </span>
+                    </p>
+                  </div>
+                  <Button
+                    type="button"
+                    disabled={busyAction}
+                    onClick={() => {
+                      void handleStartImport();
+                    }}
+                  >
+                    Import Workspace
+                  </Button>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                  <div className="rounded-lg border border-border bg-background p-3">
+                    <p className="text-xs text-muted-foreground">Channels</p>
+                    <p className="mt-1 text-base font-semibold text-foreground">
+                      {summary.publicChannelCount + summary.privateChannelCount}
+                    </p>
+                    <p className="text-[11px] text-muted-foreground">
+                      {summary.publicChannelCount} public ·{" "}
+                      {summary.privateChannelCount} private
+                      {(summary.archivedChannelCount ?? 0) > 0
+                        ? ` · ${summary.archivedChannelCount} archived`
+                        : ""}
+                    </p>
+                  </div>
+                  <div className="rounded-lg border border-border bg-background p-3">
+                    <p className="text-xs text-muted-foreground">
+                      Direct messages
+                    </p>
+                    <p className="mt-1 text-base font-semibold text-foreground">
+                      {summary.dmCount + summary.mpimCount}
+                    </p>
+                    <p className="text-[11px] text-muted-foreground">
+                      {summary.mpimCount} group ·{" "}
+                      {summary.skippedEmptyOrSlackbotDmCount} empty/slackbot
+                      skipped
+                    </p>
+                  </div>
+                  <div className="rounded-lg border border-border bg-background p-3">
+                    <p className="text-xs text-muted-foreground">Messages</p>
+                    <p className="mt-1 text-base font-semibold text-foreground">
+                      {summary.totalMessages.toLocaleString()}
+                    </p>
+                    <p className="text-[11px] text-muted-foreground">
+                      {summary.activeHumanUserCount} active teammates
+                    </p>
+                  </div>
+                  <div className="rounded-lg border border-border bg-background p-3">
+                    <p className="text-xs text-muted-foreground">Attachments</p>
+                    <p className="mt-1 text-base font-semibold text-foreground">
+                      {formatBytes(summary.eligibleFileBytes)}
+                    </p>
+                    <p className="text-[11px] text-muted-foreground">
+                      {formatBytes(freeDiskBytes)} disk free
+                    </p>
+                  </div>
+                </div>
+
+                {(() => {
+                  const totalBookmarks = summary.channels.reduce(
+                    (acc, ch) => acc + (ch.bookmarkCount ?? 0),
+                    0,
+                  );
+
+                  if (
+                    (summary.userGroupCount ?? 0) +
+                      (summary.customEmojiCount ?? 0) +
+                      (summary.pinnedMessageCount ?? 0) +
+                      totalBookmarks +
+                      (summary.canvasCount ?? 0) +
+                      (summary.listCount ?? 0) +
+                      (summary.embeddedFileCount ?? 0) ===
+                    0
+                  ) {
+                    return null;
+                  }
+
+                  return (
+                    <div className="flex flex-wrap gap-2 text-[11px] text-muted-foreground">
+                      {(summary.userGroupCount ?? 0) > 0 ? (
+                        <span className="rounded border border-border px-2 py-0.5">
+                          {summary.userGroupCount} user groups
+                        </span>
+                      ) : null}
+                      {(summary.customEmojiCount ?? 0) > 0 ? (
+                        <span className="rounded border border-border px-2 py-0.5">
+                          {summary.customEmojiCount} custom emojis
+                        </span>
+                      ) : null}
+                      {(summary.pinnedMessageCount ?? 0) > 0 ? (
+                        <span className="rounded border border-border px-2 py-0.5">
+                          {summary.pinnedMessageCount} pins
+                        </span>
+                      ) : null}
+                      {totalBookmarks > 0 ? (
+                        <span className="rounded border border-border px-2 py-0.5">
+                          {totalBookmarks} bookmarks
+                        </span>
+                      ) : null}
+                      {(summary.canvasCount ?? 0) > 0 ? (
+                        <span className="rounded border border-border px-2 py-0.5">
+                          {summary.canvasCount} canvases
+                        </span>
+                      ) : null}
+                      {(summary.listCount ?? 0) > 0 ? (
+                        <span className="rounded border border-border px-2 py-0.5">
+                          {summary.listCount} lists
+                        </span>
+                      ) : null}
+                      {(summary.embeddedFileCount ?? 0) > 0 ? (
+                        <span className="rounded border border-border px-2 py-0.5">
+                          {summary.embeddedFileCount} embedded ZIP files
+                        </span>
+                      ) : null}
+                    </div>
+                  );
+                })()}
+
+                <details className="rounded-lg border border-border bg-background/60 p-3 text-xs">
+                  <summary className="cursor-pointer font-medium text-foreground">
+                    Customize import limits & channels
+                  </summary>
+                  <div className="mt-3 space-y-4">
+                    <label className="flex cursor-pointer items-center gap-2 text-xs text-foreground">
+                      <input
+                        type="checkbox"
+                        checked={includeArchived}
+                        onChange={(e) => setIncludeArchived(e.target.checked)}
+                      />
+                      <span>Include archived channels (read-only)</span>
+                    </label>
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <label className="space-y-1">
+                        <span className="font-medium text-muted-foreground">
+                          Max attachment size per file
+                        </span>
+                        <select
+                          value={perFileCapBytes}
+                          onChange={(e) =>
                             setPerFileCapBytes(
                               Number.parseInt(e.target.value, 10),
                             )
-                      }
-                      className="h-9 w-full rounded-md border border-border bg-background px-2 text-xs text-foreground"
-                    >
-                      {CAP_OPTIONS.map((opt) => (
-                        <option key={opt.value} value={opt.value}>
-                          {opt.label}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <label className="space-y-1">
-                    <span className="font-medium text-muted-foreground">
-                      Total workspace attachment budget (GB, max{" "}
+                          }
+                          className="h-9 w-full rounded-md border border-border bg-background px-2 text-xs text-foreground"
+                        >
+                          {CAP_OPTIONS.map((opt) => (
+                            <option key={opt.value} value={opt.value}>
+                              {opt.label}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <label className="space-y-1">
+                        <span className="font-medium text-muted-foreground">
+                          Total workspace attachment budget (GB, max{" "}
                           {(
                             maxAllowedBudgetBytes /
                             (1024 * 1024 * 1024)
                           ).toFixed(1)}{" "}
-                      GB)
-                    </span>
-                    <Input
-                      type="number"
-                      min="0"
-                      step="0.5"
-                      value={totalBudgetGb}
-                      onChange={(e) => setTotalBudgetGb(e.target.value)}
-                    />
-                  </label>
-                </div>
+                          GB)
+                        </span>
+                        <Input
+                          type="number"
+                          min="0"
+                          step="0.5"
+                          value={totalBudgetGb}
+                          onChange={(e) => setTotalBudgetGb(e.target.value)}
+                        />
+                      </label>
+                    </div>
 
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between">
-                    <span className="font-medium text-muted-foreground">
-                      Channels to import ({summary.channels.length})
-                    </span>
-                    <button
-                      type="button"
-                      className="text-xs font-medium text-primary hover:underline"
-                      onClick={() => setSelectedChannelIds(null)}
-                    >
-                      Select all
-                    </button>
-                  </div>
-                  <div className="max-h-44 space-y-1 overflow-y-auto rounded-md border border-border p-2">
-                    {summary.channels.map((ch) => {
-                      const checked =
-                        selectedChannelIds === null ||
-                        selectedChannelIds.has(ch.slackChannelId);
-
-                      return (
-                        <label
-                          key={ch.slackChannelId}
-                          className="flex cursor-pointer items-center justify-between gap-2 rounded px-1.5 py-1 hover:bg-state-hover"
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between">
+                        <span className="font-medium text-muted-foreground">
+                          Channels to import ({summary.channels.length})
+                        </span>
+                        <button
+                          type="button"
+                          className="text-xs font-medium text-primary hover:underline"
+                          onClick={() => setSelectedChannelIds(null)}
                         >
-                          <span className="flex items-center gap-2">
-                            <input
-                              type="checkbox"
-                              checked={checked}
-                              onChange={(event) => {
-                                const current =
-                                  selectedChannelIds ??
-                                  new Set(
-                                    summary.channels.map(
-                                      (c) => c.slackChannelId,
-                                    ),
-                                  );
+                          Select all
+                        </button>
+                      </div>
+                      <div className="max-h-44 space-y-1 overflow-y-auto rounded-md border border-border p-2">
+                        {summary.channels.map((ch) => {
+                          const checked =
+                            selectedChannelIds === null ||
+                            selectedChannelIds.has(ch.slackChannelId);
 
-                                const next = new Set(current);
+                          return (
+                            <label
+                              key={ch.slackChannelId}
+                              className="flex cursor-pointer items-center justify-between gap-2 rounded px-1.5 py-1 hover:bg-state-hover"
+                            >
+                              <span className="flex items-center gap-2">
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={(event) => {
+                                    const current =
+                                      selectedChannelIds ??
+                                      new Set(
+                                        summary.channels.map(
+                                          (c) => c.slackChannelId,
+                                        ),
+                                      );
 
-                                if (event.target.checked) {
-                                  next.add(ch.slackChannelId);
-                                } else {
-                                  next.delete(ch.slackChannelId);
-                                }
+                                    const next = new Set(current);
 
-                                setSelectedChannelIds(next);
-                              }}
-                            />
-                            <span className="font-medium text-foreground">
-                              {ch.slackKind === "public" ? "#" : ""}
-                              {ch.name}
-                            </span>
-                            <span className="rounded border border-border px-1 text-[10px] text-muted-foreground">
-                              {ch.slackKind}
-                            </span>
-                            {ch.isArchived ? (
-                              <span className="rounded border border-border bg-muted px-1 text-[10px] text-muted-foreground">
-                                archived
+                                    if (event.target.checked) {
+                                      next.add(ch.slackChannelId);
+                                    } else {
+                                      next.delete(ch.slackChannelId);
+                                    }
+
+                                    setSelectedChannelIds(next);
+                                  }}
+                                />
+                                <span className="font-medium text-foreground">
+                                  {ch.slackKind === "public" ? "#" : ""}
+                                  {ch.name}
+                                </span>
+                                <span className="rounded border border-border px-1 text-[10px] text-muted-foreground">
+                                  {ch.slackKind}
+                                </span>
+                                {ch.isArchived ? (
+                                  <span className="rounded border border-border bg-muted px-1 text-[10px] text-muted-foreground">
+                                    archived
+                                  </span>
+                                ) : null}
                               </span>
-                            ) : null}
-                          </span>
-                          <span className="text-muted-foreground">
-                            {ch.messageCount} msgs
-                          </span>
-                        </label>
-                      );
-                    })}
+                              <span className="text-muted-foreground">
+                                {ch.messageCount} msgs
+                              </span>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    </div>
                   </div>
+                </details>
+              </div>
+            ) : null}
+
+            {!showUploadStep && job && job.status === "running" ? (
+              <div className="space-y-3 rounded-xl border border-border bg-card p-5">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2">
+                    <Icon
+                      name="Spinner"
+                      className="size-4 animate-spin text-primary"
+                    />
+                    <span className="text-sm font-semibold text-foreground">
+                      {liveProgress?.phase ?? "Importing workspace…"}
+                    </span>
+                  </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={busyAction}
+                    onClick={() => {
+                      void handleCancelImport();
+                    }}
+                  >
+                    Cancel
+                  </Button>
                 </div>
-              </div>
-            </details>
-          </div>
-        ) : null}
-
-        {!showUploadStep && job && job.status === "running" ? (
-          <div className="space-y-3 rounded-xl border border-border bg-card p-5">
-            <div className="flex items-center justify-between gap-3">
-              <div className="flex items-center gap-2">
-                <Icon name="Spinner" className="size-4 animate-spin text-primary" />
-                <span className="text-sm font-semibold text-foreground">
-                  {liveProgress?.phase ?? "Importing workspace…"}
-                </span>
-              </div>
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                disabled={busyAction}
-                onClick={() => {
-                  void handleCancelImport();
-                }}
-              >
-                Cancel
-              </Button>
-            </div>
-            <div className="h-2 overflow-hidden rounded-full bg-muted">
-              <div
-                className="h-full bg-primary transition-all"
-                style={{
-                  width: `${
-                    liveProgress && liveProgress.totalChannels > 0
-                      ? Math.min(
-                          100,
-                          Math.round(
-                            (liveProgress.processedChannels /
-                              liveProgress.totalChannels) *
+                <div className="h-2 overflow-hidden rounded-full bg-muted">
+                  <div
+                    className="h-full bg-primary transition-all"
+                    style={{
+                      width: `${
+                        liveProgress && liveProgress.totalChannels > 0
+                          ? Math.min(
                               100,
-                          ),
-                        )
-                      : 15
-                  }%`,
-                }}
-              />
-            </div>
-            <p className="text-xs text-muted-foreground">
-              {liveProgress?.processedChannels ?? 0}/
-              {liveProgress?.totalChannels ?? 0} channels ·{" "}
-              {liveProgress?.processedMessages ?? 0} messages ·{" "}
-              {liveProgress?.downloadedFiles ?? 0} files downloaded (
-              {liveProgress?.skippedFiles ?? 0} skipped)
-            </p>
-          </div>
-        ) : null}
-
-        {!showUploadStep &&
-        job &&
-        (job.status === "completed" ||
-          (job.status === "failed" && job.summary !== null)) ? (
-          <div className="space-y-5">
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card p-5">
-              <div>
-                <h3 className="text-base font-semibold text-foreground">
-                  {job.status === "completed"
-                    ? "Slack workspace imported"
-                    : "Import interrupted"}
-                </h3>
-                <p className="mt-1 text-xs text-muted-foreground">
-                  {liveProgress?.processedChannels ?? 0} channels ·{" "}
+                              Math.round(
+                                (liveProgress.processedChannels /
+                                  liveProgress.totalChannels) *
+                                  100,
+                              ),
+                            )
+                          : 15
+                      }%`,
+                    }}
+                  />
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  {liveProgress?.processedChannels ?? 0}/
+                  {liveProgress?.totalChannels ?? 0} channels ·{" "}
                   {liveProgress?.processedMessages ?? 0} messages ·{" "}
-                  {liveProgress?.downloadedFiles ?? 0} files imported
-                  {skippedFilesCount > 0
-                    ? ` · ${skippedFilesCount} skipped/oversized files`
-                    : ""}
+                  {liveProgress?.downloadedFiles ?? 0} files downloaded (
+                  {liveProgress?.skippedFiles ?? 0} skipped)
                 </p>
               </div>
-              {skippedFilesCount > 0 ? (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  disabled={busyAction}
-                  onClick={() => {
-                    void handleDownloadSkippedCsv();
-                  }}
-                >
-                  Download Skipped Files CSV ({skippedFilesCount})
-                </Button>
-              ) : null}
-            </div>
+            ) : null}
 
-            {humanIdentities.length > 0 ? (
-              <div className="space-y-4 rounded-xl border border-border bg-card p-5">
-                <div className="flex flex-wrap items-center justify-between gap-3">
+            {!showUploadStep &&
+            job &&
+            (job.status === "completed" ||
+              (job.status === "failed" && job.summary !== null)) ? (
+              <div className="space-y-5">
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card p-5">
                   <div>
                     <h3 className="text-base font-semibold text-foreground">
-                      Invite your Slack team ({humanIdentities.length})
+                      {job.status === "completed"
+                        ? "Slack workspace imported"
+                        : "Import interrupted"}
                     </h3>
-                    <p className="mt-0.5 text-xs text-muted-foreground">
-                      Create invite links or link existing Omnyo members so
-                      teammates automatically step into their historical
-                      channels and DMs.
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      {liveProgress?.processedChannels ?? 0} channels ·{" "}
+                      {liveProgress?.processedMessages ?? 0} messages ·{" "}
+                      {liveProgress?.downloadedFiles ?? 0} files imported
+                      {skippedFilesCount > 0
+                        ? ` · ${skippedFilesCount} skipped/oversized files`
+                        : ""}
                     </p>
                   </div>
-                  <div className="flex flex-wrap items-center gap-2">
+                  {skippedFilesCount > 0 ? (
                     <Button
                       type="button"
                       size="sm"
                       variant="outline"
                       disabled={busyAction}
                       onClick={() => {
-                        void handleRecheckJoins();
+                        void handleDownloadSkippedCsv();
                       }}
                     >
-                      Re-check Joins
+                      Download Skipped Files CSV ({skippedFilesCount})
                     </Button>
-                    {totalCreatedInviteUrls > 0 ? (
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        onClick={handleCopyAllLinks}
-                      >
-                        Copy All Invite Links ({totalCreatedInviteUrls})
-                      </Button>
-                    ) : null}
-                    <Button
-                      type="button"
-                      size="sm"
-                      disabled={busyAction || selectedInviteKeys.size === 0}
-                      onClick={() => {
-                        void handleCreateSelectedInvites();
-                      }}
-                    >
-                      Create Invite Links ({selectedInviteKeys.size})
-                    </Button>
-                  </div>
+                  ) : null}
                 </div>
 
                 {humanIdentities.length > 0 ? (
-                  <Input
-                    value={teamFilter}
-                    onChange={(e) => setTeamFilter(e.target.value)}
-                    placeholder="Filter teammates..."
-                    className="h-8 text-xs"
-                  />
-                ) : null}
+                  <div className="space-y-4 rounded-xl border border-border bg-card p-5">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <h3 className="text-base font-semibold text-foreground">
+                          Invite your Slack team ({humanIdentities.length})
+                        </h3>
+                        <p className="mt-0.5 text-xs text-muted-foreground">
+                          Create invite links or link existing Omnyo members so
+                          teammates automatically step into their historical
+                          channels and DMs.
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          disabled={busyAction}
+                          onClick={() => {
+                            void handleRecheckJoins();
+                          }}
+                        >
+                          Re-check Joins
+                        </Button>
+                        {totalCreatedInviteUrls > 0 ? (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={handleCopyAllLinks}
+                          >
+                            Copy All Invite Links ({totalCreatedInviteUrls})
+                          </Button>
+                        ) : null}
+                        <Button
+                          type="button"
+                          size="sm"
+                          disabled={busyAction || selectedInviteKeys.size === 0}
+                          onClick={() => {
+                            void handleCreateSelectedInvites();
+                          }}
+                        >
+                          Create Invite Links ({selectedInviteKeys.size})
+                        </Button>
+                      </div>
+                    </div>
 
-                <div className="divide-y divide-border rounded-lg border border-border">
-                  {filteredHumanIdentities.map((person) => {
-                    const key = `${person.slackTeamId}:${person.slackUserId}`;
-                    const checked = selectedInviteKeys.has(key);
-                    const rowBusy = busyAction || busyRowKeys.has(key);
+                    {humanIdentities.length > 0 ? (
+                      <Input
+                        value={teamFilter}
+                        onChange={(e) => setTeamFilter(e.target.value)}
+                        placeholder="Filter teammates..."
+                        className="h-8 text-xs"
+                      />
+                    ) : null}
 
-                    const invite = person.inviteId
-                      ? inviteStatusById.get(person.inviteId)
-                      : undefined;
+                    <div className="divide-y divide-border rounded-lg border border-border">
+                      {filteredHumanIdentities.map((person) => {
+                        const key = `${person.slackTeamId}:${person.slackUserId}`;
+                        const checked = selectedInviteKeys.has(key);
+                        const rowBusy = busyAction || busyRowKeys.has(key);
 
-                    const createdUrl = person.inviteId
-                      ? joinUrlsByInviteId[person.inviteId]
-                      : undefined;
+                        const invite = person.inviteId
+                          ? inviteStatusById.get(person.inviteId)
+                          : undefined;
 
-                    return (
-                      <div
-                        key={key}
-                        className="flex flex-wrap items-center justify-between gap-3 p-3 text-xs"
-                      >
-                        <label className="flex min-w-44 items-center gap-2.5">
-                          <input
-                            type="checkbox"
-                            disabled={
-                              person.claimState === "verified" ||
-                              Boolean(person.inviteId && !invite?.revokedAt)
-                            }
-                            checked={checked}
-                            onChange={(event) => {
-                              setSelectedInviteKeys((prev) => {
-                                const next = new Set(prev);
+                        const createdUrl = person.inviteId
+                          ? joinUrlsByInviteId[person.inviteId]
+                          : undefined;
 
-                                if (event.target.checked) {
-                                  next.add(key);
-                                } else {
-                                  next.delete(key);
+                        return (
+                          <div
+                            key={key}
+                            className="flex flex-wrap items-center justify-between gap-3 p-3 text-xs"
+                          >
+                            <label className="flex min-w-44 items-center gap-2.5">
+                              <input
+                                type="checkbox"
+                                disabled={
+                                  person.claimState === "verified" ||
+                                  Boolean(person.inviteId && !invite?.revokedAt)
                                 }
+                                checked={checked}
+                                onChange={(event) => {
+                                  setSelectedInviteKeys((prev) => {
+                                    const next = new Set(prev);
 
-                                return next;
-                              });
-                            }}
-                          />
-                          <div>
-                            <div className="flex items-center gap-1.5">
-                              <span className="font-semibold text-foreground">
-                                {person.displayName}
-                              </span>
-                              <span className="text-muted-foreground">
-                                @{person.slackUsername}
-                              </span>
-                              {person.claimState === "verified" ? (
-                                <span className="rounded bg-success/15 px-1.5 py-0.5 text-[10px] font-medium text-foreground">
-                                  Joined & Verified
-                                </span>
-                              ) : person.claimState === "public_only" ? (
-                                <span className="rounded border border-border px-1.5 py-0.5 text-[10px] font-medium text-foreground">
-                                  Pending Confirmation
-                                </span>
-                              ) : null}
-                            </div>
-                            <p className="text-[11px] text-muted-foreground">
-                              {person.channelCount} channels ·{" "}
-                              {person.privateChannelCount} private ·{" "}
-                              {person.dmCount} DMs
-                            </p>
-                          </div>
-                        </label>
+                                    if (event.target.checked) {
+                                      next.add(key);
+                                    } else {
+                                      next.delete(key);
+                                    }
 
-                        <div className="flex flex-wrap items-center gap-2">
-                          {person.claimState === "public_only" &&
-                          person.claimedUserId ? (
-                            <Button
-                              type="button"
-                              size="sm"
-                              disabled={rowBusy}
-                              onClick={() => {
-                                void handleLinkOrConfirm(
-                                  person,
-                                  person.claimedUserId!,
-                                );
-                              }}
-                            >
-                              Confirm private/DM access
-                            </Button>
-                          ) : null}
+                                    return next;
+                                  });
+                                }}
+                              />
+                              <div>
+                                <div className="flex items-center gap-1.5">
+                                  <span className="font-semibold text-foreground">
+                                    {person.displayName}
+                                  </span>
+                                  <span className="text-muted-foreground">
+                                    @{person.slackUsername}
+                                  </span>
+                                  {person.claimState === "verified" ? (
+                                    <span className="rounded bg-success/15 px-1.5 py-0.5 text-[10px] font-medium text-foreground">
+                                      Joined & Verified
+                                    </span>
+                                  ) : person.claimState === "public_only" ? (
+                                    <span className="rounded border border-border px-1.5 py-0.5 text-[10px] font-medium text-foreground">
+                                      Pending Confirmation
+                                    </span>
+                                  ) : null}
+                                </div>
+                                <p className="text-[11px] text-muted-foreground">
+                                  {person.channelCount} channels ·{" "}
+                                  {person.privateChannelCount} private ·{" "}
+                                  {person.dmCount} DMs
+                                </p>
+                              </div>
+                            </label>
 
-                          {person.claimState !== "verified" ? (
-                            <>
-                              {!person.inviteId || invite?.revokedAt ? (
-                                <Input
-                                  value={githubByKey[key] ?? ""}
-                                  onChange={(e) =>
-                                    setGithubByKey((prev) => ({
-                                      ...prev,
-                                      [key]: e.target.value,
-                                    }))
-                                  }
-                                  placeholder="GitHub username (optional)"
-                                  aria-label={`GitHub username for ${person.displayName}`}
-                                  className="h-8 w-44 text-xs"
-                                />
-                              ) : null}
-
-                              {createdUrl ? (
+                            <div className="flex flex-wrap items-center gap-2">
+                              {person.claimState === "public_only" &&
+                              person.claimedUserId ? (
                                 <Button
                                   type="button"
                                   size="sm"
-                                  variant="outline"
-                                  onClick={() => {
-                                    void navigator.clipboard
-                                      ?.writeText(createdUrl)
-                                      .then(() =>
-                                        setNotice(
-                                          `Copied invite link for @${person.slackUsername}.`,
-                                        ),
-                                      );
-                                  }}
-                                >
-                                  Copy link
-                                </Button>
-                              ) : person.inviteId ? (
-                                <Button
-                                  type="button"
-                                  size="sm"
-                                  variant="outline"
                                   disabled={rowBusy}
                                   onClick={() => {
-                                    void handleRegenerateInvite(person);
+                                    void handleLinkOrConfirm(
+                                      person,
+                                      person.claimedUserId!,
+                                    );
                                   }}
                                 >
-                                  Regenerate link
+                                  Confirm private/DM access
                                 </Button>
                               ) : null}
 
-                              {teamMembers.length > 0 ? (
-                                <div className="flex items-center gap-1">
-                                  <select
-                                    value={linkTargetByKey[key] ?? ""}
-                                    aria-label={`Link ${person.displayName} to existing member`}
-                                    onChange={(e) =>
-                                      setLinkTargetByKey((prev) => ({
-                                        ...prev,
-                                        [key]: e.target.value,
-                                      }))
-                                    }
-                                    className="h-8 rounded-md border border-border bg-background px-2 text-xs text-foreground"
-                                  >
-                                    <option value="">Link to member…</option>
-                                    {teamMembers.map((member) => (
-                                      <option
-                                        key={member.userId}
-                                        value={member.userId}
-                                      >
-                                        {member.displayName} (@{member.handle})
-                                      </option>
-                                    ))}
-                                  </select>
-                                  {linkTargetByKey[key] ? (
+                              {person.claimState !== "verified" ? (
+                                <>
+                                  {!person.inviteId || invite?.revokedAt ? (
+                                    <Input
+                                      value={githubByKey[key] ?? ""}
+                                      onChange={(e) =>
+                                        setGithubByKey((prev) => ({
+                                          ...prev,
+                                          [key]: e.target.value,
+                                        }))
+                                      }
+                                      placeholder="GitHub username (optional)"
+                                      aria-label={`GitHub username for ${person.displayName}`}
+                                      className="h-8 w-44 text-xs"
+                                    />
+                                  ) : null}
+
+                                  {createdUrl ? (
+                                    <Button
+                                      type="button"
+                                      size="sm"
+                                      variant="outline"
+                                      onClick={() => {
+                                        void navigator.clipboard
+                                          ?.writeText(createdUrl)
+                                          .then(() =>
+                                            setNotice(
+                                              `Copied invite link for @${person.slackUsername}.`,
+                                            ),
+                                          );
+                                      }}
+                                    >
+                                      Copy link
+                                    </Button>
+                                  ) : person.inviteId ? (
                                     <Button
                                       type="button"
                                       size="sm"
                                       variant="outline"
                                       disabled={rowBusy}
                                       onClick={() => {
-                                        void handleLinkOrConfirm(
-                                          person,
-                                          linkTargetByKey[key]!,
-                                        );
+                                        void handleRegenerateInvite(person);
                                       }}
                                     >
-                                      Link
+                                      Regenerate link
                                     </Button>
                                   ) : null}
-                                </div>
-                              ) : null}
-                            </>
-                          ) : null}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
 
-                {secondaryIdentities.length > 0 ? (
-                  <details className="rounded-lg border border-border bg-background/60 p-3 text-xs">
-                    <summary className="cursor-pointer font-medium text-muted-foreground">
-                      Bots, deactivated, and external Slack accounts (
-                      {secondaryIdentities.length})
-                    </summary>
-                    <ul className="mt-2 space-y-1 text-muted-foreground">
-                      {secondaryIdentities.map((sec) => (
-                        <li
-                          key={`${sec.slackTeamId}:${sec.slackUserId}`}
-                          className="flex items-center justify-between"
-                        >
-                          <span>
-                            {sec.displayName} (@{sec.slackUsername})
-                          </span>
-                          <span>
-                            {sec.isBot
-                              ? "Bot"
-                              : sec.isExternal
-                                ? "External"
-                                : "Deactivated"}
-                          </span>
-                        </li>
-                      ))}
-                    </ul>
-                  </details>
+                                  {teamMembers.length > 0 ? (
+                                    <div className="flex items-center gap-1">
+                                      <select
+                                        value={linkTargetByKey[key] ?? ""}
+                                        aria-label={`Link ${person.displayName} to existing member`}
+                                        onChange={(e) =>
+                                          setLinkTargetByKey((prev) => ({
+                                            ...prev,
+                                            [key]: e.target.value,
+                                          }))
+                                        }
+                                        className="h-8 rounded-md border border-border bg-background px-2 text-xs text-foreground"
+                                      >
+                                        <option value="">
+                                          Link to member…
+                                        </option>
+                                        {teamMembers.map((member) => (
+                                          <option
+                                            key={member.userId}
+                                            value={member.userId}
+                                          >
+                                            {member.displayName} (@
+                                            {member.handle})
+                                          </option>
+                                        ))}
+                                      </select>
+                                      {linkTargetByKey[key] ? (
+                                        <Button
+                                          type="button"
+                                          size="sm"
+                                          variant="outline"
+                                          disabled={rowBusy}
+                                          onClick={() => {
+                                            void handleLinkOrConfirm(
+                                              person,
+                                              linkTargetByKey[key]!,
+                                            );
+                                          }}
+                                        >
+                                          Link
+                                        </Button>
+                                      ) : null}
+                                    </div>
+                                  ) : null}
+                                </>
+                              ) : null}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    {secondaryIdentities.length > 0 ? (
+                      <details className="rounded-lg border border-border bg-background/60 p-3 text-xs">
+                        <summary className="cursor-pointer font-medium text-muted-foreground">
+                          Bots, deactivated, and external Slack accounts (
+                          {secondaryIdentities.length})
+                        </summary>
+                        <ul className="mt-2 space-y-1 text-muted-foreground">
+                          {secondaryIdentities.map((sec) => (
+                            <li
+                              key={`${sec.slackTeamId}:${sec.slackUserId}`}
+                              className="flex items-center justify-between"
+                            >
+                              <span>
+                                {sec.displayName} (@{sec.slackUsername})
+                              </span>
+                              <span>
+                                {sec.isBot
+                                  ? "Bot"
+                                  : sec.isExternal
+                                    ? "External"
+                                    : "Deactivated"}
+                              </span>
+                            </li>
+                          ))}
+                        </ul>
+                      </details>
+                    ) : null}
+                  </div>
                 ) : null}
               </div>
             ) : null}
-          </div>
-        ) : null}
           </>
         )}
       </div>

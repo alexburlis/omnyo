@@ -650,6 +650,9 @@ importers:
       '@omnyo/host-daemon-contract':
         specifier: workspace:*
         version: link:../../packages/host-daemon-contract
+      '@omnyo/process-utils':
+        specifier: workspace:*
+        version: link:../../packages/process-utils
       '@omnyo/sdk':
         specifier: workspace:*
         version: link:../../packages/sdk

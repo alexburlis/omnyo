@@ -17,6 +17,7 @@ import {
   whenForegroundThreadIdle,
 } from "@/lib/foreground-thread-priority";
 import { OmnyoHttpError, sdk } from "@/lib/sdk";
+import { serializedByteLength } from "./serialized-byte-length";
 import { selectTimelineCacheEvictions } from "./thread-timeline-retention-policy";
 import {
   allThreadDetailBootstrapQueryKeyPrefix,
@@ -262,12 +263,9 @@ function enforceThreadTimelineBudget(
   const retained = threadOpenPreloadTargetsByClient.get(queryClient);
 
   const evictions = selectTimelineCacheEvictions(
-    [...owner.entries].map(([threadId, entry]) => ({
-      threadId,
-      bytes: entry.bytes,
-      active: isThreadOpenCacheActive(queryClient, threadId),
-      retained: retained?.has(threadId) === true,
-    })),
+    owner.entries,
+    retained,
+    (threadId) => isThreadOpenCacheActive(queryClient, threadId),
   );
 
   for (const threadId of evictions) {
@@ -287,8 +285,8 @@ function enforceThreadTimelineBudget(
   }
 }
 
-function estimateTimelineRowBytes(row: TimelineRow, depth = 0): number {
-  let total = 192 + row.id.length;
+function timelineRowTextLength(row: TimelineRow): number {
+  let total = row.id.length;
 
   if ("title" in row && typeof row.title === "string") {
     total += row.title.length;
@@ -313,6 +311,25 @@ function estimateTimelineRowBytes(row: TimelineRow, depth = 0): number {
   if ("diff" in row && typeof row.diff === "string") {
     total += row.diff.length;
   }
+
+  return total;
+}
+
+function exceedsTextBudget(
+  rows: readonly TimelineRow[],
+  remaining: number,
+): boolean {
+  for (const row of rows) {
+    remaining -= timelineRowTextLength(row);
+
+    if (remaining < 0) return true;
+  }
+
+  return false;
+}
+
+function estimateTimelineRowBytes(row: TimelineRow, depth = 0): number {
+  let total = 192 + timelineRowTextLength(row);
 
   if (depth < 4) {
     if ("children" in row && Array.isArray(row.children)) {
@@ -608,7 +625,7 @@ function utf8Bytes(
     | ThreadTimelineVisitedPage
     | TimelineTurnSummaryDetailsResponse,
 ): number {
-  return new TextEncoder().encode(JSON.stringify(value)).byteLength;
+  return serializedByteLength(JSON.stringify(value));
 }
 
 function persistedDisplayScope(
@@ -849,6 +866,8 @@ function selectPersistedDisplayRows(
     const row = rows[index];
 
     if (!row || !isCompletedDisplayRow(row)) continue;
+
+    if (timelineRowTextLength(row) > maxBytes - retainedBytes) break;
     const rowBytes = utf8Bytes([row]) - 2;
     const separatorBytes = retained.length === 0 ? 0 : 1;
     const candidateBytes = retainedBytes + rowBytes + separatorBytes;
@@ -1038,12 +1057,23 @@ export function schedulePersistedThreadTimelineDisplay({
   const scope = persistedDisplayScope(origin, runtimeId, threadId);
   const previous = pendingDisplayWrites.get(scope);
 
-  if (previous) {
-    previous.candidates.delete(response);
-    previous.candidates.set(response, candidate);
+  const candidates: PendingDisplayWrite["candidates"] =
+    previous?.candidates ?? new Map();
 
-    return;
+  candidates.delete(response);
+
+  const last = response.rows.at(-1);
+
+  if (
+    last &&
+    (timelineRowTextLength(last) <=
+      THREAD_TIMELINE_DISPLAY_CACHE_MAX_THREAD_BYTES ||
+      !isCompletedDisplayRow(last))
+  ) {
+    candidates.set(response, candidate);
   }
+
+  if (previous) return;
 
   let cancelIdle: () => void = () => {};
 
@@ -1126,11 +1156,11 @@ export function schedulePersistedThreadTimelineDisplay({
   const job: PendingDisplayWrite = {
     cancel: () => {
       cancelIdle();
-      job.candidates.clear();
+      candidates.clear();
     },
     origin,
     threadId,
-    candidates: new Map([[response, candidate]]),
+    candidates,
   };
 
   pendingDisplayWrites.set(scope, job);
@@ -1334,6 +1364,10 @@ export function normalizeThreadTimelineVisitedPages(
   let bytes = 0;
 
   for (const page of pages.slice(0, THREAD_TIMELINE_PAGE_CACHE_MAX_PAGES)) {
+    if (
+      exceedsTextBudget(page.rows, THREAD_TIMELINE_PAGE_CACHE_MAX_BYTES - bytes)
+    )
+      break;
     const pageBytes = utf8Bytes(page);
 
     if (
@@ -1536,7 +1570,14 @@ export function rememberCompletedThreadTimelineDetails({
   queryClient: QueryClient;
   response: TimelineTurnSummaryDetailsResponse;
 }): void {
-  if (!isCompletedImmutableDetailResponse(response)) return;
+  if (
+    !isCompletedImmutableDetailResponse(response) ||
+    exceedsTextBudget(
+      response.rows,
+      THREAD_TIMELINE_DETAIL_CACHE_MAX_BYTES_PER_QUERY,
+    )
+  )
+    return;
   const bytes = utf8Bytes(response);
 
   if (bytes > THREAD_TIMELINE_DETAIL_CACHE_MAX_BYTES_PER_QUERY) return;

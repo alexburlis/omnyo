@@ -1229,12 +1229,12 @@ export class AccountPoolHub {
     );
   }
 
-  async workflowAccount(
+  private async workflowCandidates(
     provider: PoolProvider,
     signal: AbortSignal,
-    actorUserId = "local-owner",
+    actorUserId: string,
     pin?: Maintenance,
-  ): Promise<Account> {
+  ): Promise<Account[]> {
     if (provider === "claude") throw new Error(CLAUDE_WORKFLOW_UNAVAILABLE);
 
     if (
@@ -1246,30 +1246,43 @@ export class AccountPoolHub {
         "Workflow inference requires the local Account Pooler owner.",
       );
 
+    const eligible = (account: Account) =>
+      canUseAccount(account, actorUserId) &&
+      account.provider === provider &&
+      account.kind === "oauth" &&
+      selectedAccount(account, pin) &&
+      account.enabled;
+
     const accounts = (await this.options.accounts.listRoutable()).filter(
-      (account) =>
-        canUseAccount(account, actorUserId) &&
-        account.provider === provider &&
-        account.kind === "oauth" &&
-        selectedAccount(account, pin) &&
-        account.enabled,
+      eligible,
     );
 
     await abortable(
       this.refreshAccountsSequentiallyByProvider(accounts, 0, false, signal),
       signal,
     );
-    const current = await this.options.accounts.listRoutable();
 
-    const account = current
-      .filter(
-        (account) =>
-          canUseAccount(account, actorUserId) &&
-          account.provider === provider &&
-          selectedAccount(account, pin) &&
-          this.includedWorkflowQuota(account),
-      )
-      .sort((a, b) => a.priority - b.priority)[0];
+    return (await this.options.accounts.listRoutable())
+      .filter(eligible)
+      .sort((a, b) => a.priority - b.priority);
+  }
+
+  async workflowAccount(
+    provider: PoolProvider,
+    signal: AbortSignal,
+    actorUserId = "local-owner",
+    pin?: Maintenance,
+  ): Promise<Account> {
+    const candidates = await this.workflowCandidates(
+      provider,
+      signal,
+      actorUserId,
+      pin,
+    );
+
+    const account = candidates.find((candidate) =>
+      this.includedWorkflowQuota(candidate),
+    );
 
     if (account === undefined)
       throw new Error(
@@ -1315,6 +1328,16 @@ export class AccountPoolHub {
         throw new Error("The included route changed.");
     }
 
+    return this.createWorkflowLease(input, account, signal, actorUserId, check);
+  }
+
+  private createWorkflowLease(
+    input: PoolWorkflowInput,
+    account: Account,
+    signal: AbortSignal,
+    actorUserId: string,
+    check?: SourceCheck,
+  ) {
     signal.throwIfAborted();
 
     if (this.workflowLeases.size >= 16)
@@ -1365,81 +1388,131 @@ export class AccountPoolHub {
     actorUserId = "local-owner",
   ): Promise<string> {
     const job: PoolWorkflowInput = {
-      ...input,
+      hostId: input.hostId,
+      attemptId: input.attemptId,
+      model: input.model,
+      prompt: input.prompt,
+      timeoutMs: input.timeoutMs,
       providerId: "codex",
       maxOutputBytes: 64_000,
     };
 
-    const lease = await this.prepareWorkflow(job, signal, actorUserId).catch(
-      () => {
-        signal.throwIfAborted();
-        throw new Error("Predictions need fresh included Codex allowance.");
-      },
+    const prediction = {
+      validateSource,
+      upstream: this.options.getSettings().codexUpstreamBaseUrl,
+    };
+
+    const candidates = await this.workflowCandidates(
+      "codex",
+      signal,
+      actorUserId,
     );
 
-    try {
-      const response = await this.forwardWorkflow(
-        new Request(`http://localhost${ROUTE}${RESPONSES_ROUTE}`, {
-          method: "POST",
-          headers: {
-            "content-type": "application/json",
-            accept: "text/event-stream",
-            session_id: job.attemptId,
-          },
-          signal,
-          body: JSON.stringify({
-            model: job.model,
-            stream: true,
-            store: false,
-            instructions: WORKFLOW_SYSTEM_PROMPT,
-            reasoning: { effort: "low" },
-            text: {
-              format: {
-                type: "json_schema",
-                name: "composer_prediction",
-                schema,
-                strict: true,
-              },
-            },
-            input: [
-              {
-                type: "message",
-                role: "developer",
-                content: [{ type: "input_text", text: WORKFLOW_SYSTEM_PROMPT }],
-              },
-              {
-                type: "message",
-                role: "user",
-                content: [{ type: "input_text", text: job.prompt }],
-              },
-            ],
-          }),
-        }),
-        lease.capability,
-        "codex",
-        validateSource,
-      );
+    const excluded = this.modelExclusions(
+      candidates,
+      job.model,
+      this.markedAccountIds(candidates, job.model),
+    );
 
-      if (!response.ok) {
-        await response.body?.cancel();
-        throw new Error(
-          response.status === 429
-            ? "Predictions need fresh included Codex allowance."
-            : "Codex could not generate a reply. Retry the prediction.",
-        );
+    const request = () =>
+      new Request(`http://localhost${ROUTE}${RESPONSES_ROUTE}`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          accept: "text/event-stream",
+          session_id: job.attemptId,
+        },
+        signal,
+        body: JSON.stringify({
+          model: job.model,
+          stream: true,
+          store: false,
+          instructions: WORKFLOW_SYSTEM_PROMPT,
+          reasoning: { effort: "low" },
+          text: {
+            format: {
+              type: "json_schema",
+              name: "composer_prediction",
+              schema,
+              strict: true,
+            },
+          },
+          input: [
+            {
+              type: "message",
+              role: "developer",
+              content: [{ type: "input_text", text: WORKFLOW_SYSTEM_PROMPT }],
+            },
+            {
+              type: "message",
+              role: "user",
+              content: [{ type: "input_text", text: job.prompt }],
+            },
+          ],
+        }),
+      });
+
+    for (const account of candidates) {
+      signal.throwIfAborted();
+
+      if (excluded.has(account.id) || !this.includedWorkflowQuota(account))
+        continue;
+
+      try {
+        await this.verifyWorkflowAllowance(account, signal);
+      } catch {
+        signal.throwIfAborted();
+
+        continue;
       }
 
-      return await response.text();
-    } finally {
-      lease.revoke();
+      const lease = this.createWorkflowLease(job, account, signal, actorUserId);
+
+      try {
+        const response = await this.forwardWorkflow(
+          request(),
+          lease.capability,
+          "codex",
+          prediction,
+        );
+
+        if (response.ok) return await response.text();
+        await response.body?.cancel();
+        signal.throwIfAborted();
+
+        if (response.status !== 429)
+          throw new Error(
+            "Codex could not generate a reply. Retry the prediction.",
+          );
+      } finally {
+        lease.revoke();
+      }
     }
+
+    throw new Error("Predictions need fresh included Codex allowance.");
+  }
+
+  private async currentWorkflowAccount(lease: WorkflowLease) {
+    const account = await this.options.accounts.get(lease.account.id);
+
+    if (
+      !account ||
+      account.codexAccountId !== lease.account.codexAccountId ||
+      account.subscriptionType !== lease.account.subscriptionType ||
+      !selectedAccount(account, lease.input.maintenance) ||
+      !canUseAccount(account, lease.actorUserId) ||
+      !this.includedWorkflowQuota(account)
+    )
+      return null;
+
+    return account;
   }
 
   private async forwardWorkflow(
     request: Request,
     capability: string,
     provider: PoolProvider,
-    validateSource?: () => Promise<void>,
+    prediction?: { validateSource: () => Promise<void>; upstream: string },
   ): Promise<Response> {
     const adapter = this.adapter(provider);
     const lease = this.workflowLeases.get(capability);
@@ -1466,16 +1539,9 @@ export class AccountPoolHub {
     ]);
 
     try {
-      const account = (await this.options.accounts.listRoutable()).find(
-        (account) => account.id === lease.account.id,
-      );
+      const account = await this.currentWorkflowAccount(lease);
 
-      if (
-        account === undefined ||
-        !selectedAccount(account, lease.input.maintenance) ||
-        !canUseAccount(account, lease.actorUserId) ||
-        !this.includedWorkflowQuota(account)
-      )
+      if (!account)
         return adapter.errorResponse(
           429,
           "Included subscription allowance is unavailable.",
@@ -1488,17 +1554,9 @@ export class AccountPoolHub {
 
       signal.throwIfAborted();
 
-      const currentAccount = (await this.options.accounts.listRoutable()).find(
-        (current) => current.id === account.id,
-      );
+      const currentAccount = await this.currentWorkflowAccount(lease);
 
-      if (
-        currentAccount === undefined ||
-        !selectedAccount(currentAccount, lease.input.maintenance) ||
-        !canUseAccount(currentAccount, lease.actorUserId) ||
-        secret.kind !== "oauth" ||
-        !this.includedWorkflowQuota(currentAccount)
-      )
+      if (!currentAccount || secret.kind !== "oauth")
         return adapter.errorResponse(
           429,
           "Included subscription allowance changed.",
@@ -1512,7 +1570,7 @@ export class AccountPoolHub {
           !!lease.input.maintenance,
         );
       } catch (error) {
-        if (validateSource === undefined || signal.aborted) throw error;
+        if (!prediction || signal.aborted) throw error;
 
         return adapter.errorResponse(
           429,
@@ -1521,30 +1579,31 @@ export class AccountPoolHub {
       }
 
       const raw = await workflowRequest(request, lease.input);
-      await validateSource?.();
+      await prediction?.validateSource();
 
       if (lease.input.maintenance) {
-        const latest = (await this.options.accounts.listRoutable()).find(
-          (entry) => entry.id === account.id,
-        );
-
         if (
           !lease.check ||
-          !latest ||
-          !selectedAccount(latest, lease.input.maintenance) ||
-          !canUseAccount(latest, lease.actorUserId) ||
-          !this.includedWorkflowQuota(latest) ||
+          !(await this.currentWorkflowAccount(lease)) ||
           !this.maintenanceRouteAvailable()
         )
           return adapter.errorResponse(429, "Reviewed account unavailable.");
         await lease.check("handoff");
-
-        if (
-          !this.maintenanceRouteAvailable() ||
-          !this.includedWorkflowQuota(latest)
-        )
-          return adapter.errorResponse(429, "Included route changed.");
       }
+
+      if (
+        !(await this.currentWorkflowAccount(lease)) ||
+        (lease.input.maintenance && !this.maintenanceRouteAvailable())
+      )
+        return adapter.errorResponse(429, "Included route changed.");
+
+      if (
+        prediction &&
+        (this.options.getParentRoute() !== null ||
+          this.options.getSettings().codexUpstreamBaseUrl !==
+            prediction.upstream)
+      )
+        return adapter.errorResponse(403, "Prediction route changed.");
 
       signal.throwIfAborted();
       const headers = new Headers(request.headers);
@@ -1610,7 +1669,7 @@ export class AccountPoolHub {
 
         if (changed) this.options.onAccountsChanged();
 
-        if (validateSource !== undefined) {
+        if (prediction) {
           upstream.release();
 
           return new Response(result.text);

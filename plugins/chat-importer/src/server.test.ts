@@ -1303,7 +1303,7 @@ describe("chat importer server", () => {
       ),
     ).resolves.toMatchObject({
       status: "failed",
-      message: "Not in a project folder.",
+      message: expect.stringContaining("home folder"),
     });
     expect(host.harness.inspection.sdk.callsTo("projects.create")).toEqual([]);
   });

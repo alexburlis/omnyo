@@ -1,4 +1,4 @@
-import type { Host } from "@omnyo/domain";
+import type { Host, MachineHealth } from "@omnyo/domain";
 import {
   binaryResponse,
   deleteRoute,
@@ -68,7 +68,9 @@ import {
   hostPathsExistRequestSchema,
   hostPickFolderRequestSchema,
   hostProviderCliInstallRequestSchema,
+  hostRtkInstallRequestSchema,
   updateHostAvailabilityRequestSchema,
+  updateHostExecutionRequestSchema,
   updateHostSharingRequestSchema,
   updateHostPermissionCeilingRequestSchema,
   updateHostRequestSchema,
@@ -93,6 +95,7 @@ import {
   type HostProviderCliStatusResponse,
   type HostReconnectResponse,
   type HostRetryUpdateResponse,
+  type HostRtkInstallResponse,
   type HostRtkStatusResponse,
   type HostMacosPermissionsResponse,
 } from "../api-types.js";
@@ -199,6 +202,7 @@ export const hostsRoutes = {
     optionalQueryRequest(hostListQuerySchema),
     jsonResponse<Host[]>(),
   ),
+  health: getRoute("/hosts/health", jsonResponse<{ hosts: MachineHealth[] }>()),
   get: getRoute("/hosts/:id", jsonResponse<HostGetResponse>()),
   enrollmentCommand: getRoute(
     "/hosts/:id/enrollment-command",
@@ -221,6 +225,11 @@ export const hostsRoutes = {
   updateAvailability: patchRoute(
     "/hosts/:id/availability",
     jsonRequest(updateHostAvailabilityRequestSchema),
+    jsonResponse<Host>(),
+  ),
+  updateExecution: patchRoute(
+    "/hosts/:id/execution",
+    jsonRequest(updateHostExecutionRequestSchema),
     jsonResponse<Host>(),
   ),
   updateSharing: patchRoute(
@@ -280,6 +289,11 @@ export const hostsRoutes = {
   rtkStatus: getRoute(
     "/hosts/:id/tools/rtk",
     jsonResponse<HostRtkStatusResponse>(),
+  ),
+  rtkInstall: postRoute(
+    "/hosts/:id/tools/rtk/install",
+    jsonRequest(hostRtkInstallRequestSchema),
+    jsonResponse<HostRtkInstallResponse>(),
   ),
   macosPermissions: getRoute(
     "/hosts/:id/macos-permissions",

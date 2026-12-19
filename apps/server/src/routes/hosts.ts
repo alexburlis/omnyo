@@ -10,6 +10,8 @@ import {
   getPluginSettingsValues,
   getNonDestroyedHost,
   getPublicProjectByLocalPathSource,
+  listPublicHosts,
+  setHostExecutionEnabled,
   updateHost,
 } from "@omnyo/db";
 import {
@@ -18,7 +20,11 @@ import {
   type PublicApiSchema,
 } from "@omnyo/server-contract";
 import type { Hono } from "hono";
-import { HOST_DAEMON_PROTOCOL_VERSION } from "@omnyo/host-daemon-contract";
+import {
+  HOST_DAEMON_PROTOCOL_VERSION,
+  type HostDaemonOnlineRpcResult,
+} from "@omnyo/host-daemon-contract";
+import { captureProcessError } from "@omnyo/process-utils/error-reporting";
 import type { AppDeps, ServerAppDeps } from "../types.js";
 import {
   getProviderInstallations,
@@ -43,6 +49,7 @@ import { audienceForHost } from "../ws/audience.js";
 import {
   assertHostAllowedForCaller,
   assertNotMachineGate,
+  assertNotThreadCaller,
   canManageMachines,
   getRequestPrincipal,
   isMachineCredentialRequest,
@@ -262,6 +269,27 @@ export function registerHostRoutes(
     );
   });
 
+  get(routes.health, (context) => {
+    const { userId } = requireOwnerRole(context, "view machine health");
+    assertNotMachineGate(context, "view machine health");
+    assertNotThreadCaller(context, "view machine health");
+    context.header("Cache-Control", "no-store");
+
+    return context.json({
+      hosts: listPublicHosts(deps.db, {
+        ownerUserId: userId,
+        includeCreating: true,
+      }).map(({ id }) => {
+        const sessionId = deps.hub.getDaemonSessionIdForHost(id);
+
+        return deps.hub.machineHealth.read(
+          id,
+          sessionId ? deps.hub.getDaemonLastHeardAt(sessionId) : null,
+        );
+      }),
+    });
+  });
+
   get(routes.get, async (context) => {
     const ownerUserId = getRequestPrincipal(context).userId;
     const hostId = context.req.param("id");
@@ -392,6 +420,37 @@ export function registerHostRoutes(
       withHostSharing(
         deps,
         requireNonDestroyedHostWithStatus(deps, hostId, ownerUserId),
+      ),
+    );
+  });
+
+  patch(routes.updateExecution, (context, payload) => {
+    assertHostManagementAllowed(context);
+    const ownerUserId = machineManagementScope(getRequestPrincipal(context));
+    const hostId = context.req.param("id");
+    requireMutableHost(deps, hostId, ownerUserId);
+
+    const updated = setHostExecutionEnabled(
+      deps.db,
+      deps.hub,
+      hostId,
+      payload.executionEnabled,
+    );
+
+    if (!updated) {
+      throw new ApiError(404, "host_not_found", "Host not found");
+    }
+
+    deps.hub.notifyHost(
+      hostId,
+      ["host-connected"],
+      audienceForHost(deps.db, hostId),
+    );
+
+    return context.json(
+      withHostSharing(
+        deps,
+        requireNonDestroyedHostWithStatus(deps, updated.id, ownerUserId),
       ),
     );
   });
@@ -685,6 +744,54 @@ export function registerHostRoutes(
       timeoutMs: COMMAND_TIMEOUT_MS,
       command: { type: "host.rtk_status" },
     });
+
+    return context.json(result);
+  });
+
+  post(routes.rtkInstall, async (context, payload) => {
+    const ownerUserId = getRequestPrincipal(context).userId;
+    const hostId = context.req.param("id");
+    assertHostAllowedForCaller(context, hostId, "install host tools");
+    assertUsableHostId(deps, { hostId, ownerUserId });
+
+    const result = await callHostOnlineRpcForWork(deps, {
+      hostId,
+      timeoutMs: 180_000,
+      command: {
+        type: "host.rtk_install",
+        ...(payload.configureHooks !== undefined
+          ? { configureHooks: payload.configureHooks }
+          : {}),
+      },
+    }).catch((error: unknown) => {
+      captureProcessError(error, {
+        level: "error",
+        stage: "onboarding",
+        diagnostic: {
+          operation: "onboarding",
+          stage: "execute",
+          outcome: "terminal",
+          failureClass: "upstream-unavailable",
+        },
+      });
+      throw error;
+    });
+
+    if (!result.installed) {
+      captureProcessError(
+        new Error(result.error ?? "RTK installation failed"),
+        {
+          level: "error",
+          stage: "onboarding",
+          diagnostic: {
+            operation: "onboarding",
+            stage: "execute",
+            outcome: "terminal",
+            failureClass: "internal",
+          },
+        },
+      );
+    }
 
     return context.json(result);
   });
@@ -1024,18 +1131,39 @@ export function registerHostRoutes(
       );
     }
 
-    const result = await serializeProviderInstallation(deps, hostId, () =>
-      callHostOnlineRpcForWork(deps, {
-        hostId,
-        timeoutMs: PROVIDER_CLI_INSTALL_TIMEOUT_MS,
-        command: {
-          type: "provider.installation.run",
-          providerId: payload.provider,
-          action: payload.actionKind,
-          bridgeLaunch,
-        },
-      }),
-    );
+    const retryDeadline = Date.now() + 15_000;
+
+    let result: HostDaemonOnlineRpcResult<"provider.installation.run">;
+
+    while (true) {
+      try {
+        result = await serializeProviderInstallation(deps, hostId, () =>
+          callHostOnlineRpcForWork(deps, {
+            hostId,
+            timeoutMs: PROVIDER_CLI_INSTALL_TIMEOUT_MS,
+            command: {
+              type: "provider.installation.run",
+              providerId: payload.provider,
+              action: payload.actionKind,
+              bridgeLaunch,
+            },
+          }),
+        );
+
+        break;
+      } catch (error) {
+        if (
+          !(error instanceof ApiError) ||
+          error.body.code !== "runtime_update_busy" ||
+          listActiveThreadsForHost(deps, hostId).length > 0 ||
+          Date.now() >= retryDeadline
+        ) {
+          throw error;
+        }
+
+        await new Promise((resolve) => setTimeout(resolve, 500));
+      }
+    }
 
     if (
       result.events.some((event) => event.type === "completed" && event.success)
@@ -1048,6 +1176,26 @@ export function registerHostRoutes(
         hostId,
         payload.provider,
       );
+    } else {
+      const failedEvent = result.events.find(
+        (event) => event.type === "completed" && !event.success,
+      );
+
+      if (failedEvent) {
+        captureProcessError(
+          new Error(`Provider CLI install failed for ${payload.provider}`),
+          {
+            level: "error",
+            stage: "onboarding",
+            diagnostic: {
+              operation: "onboarding",
+              stage: "execute",
+              outcome: "terminal",
+              failureClass: "internal",
+            },
+          },
+        );
+      }
     }
 
     return new Response(providerCliInstallEventsToNdjson(result.events), {

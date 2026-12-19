@@ -12,10 +12,26 @@ const desktopKeybindingSchema = appKeybindingSchema.extend({
 
 const desktopSystemConfigSchema = z.object({
   keybindings: z.array(desktopKeybindingSchema).max(256),
+  diagnostics: z
+    .object({
+      sentryDsn: z.string().nullable().optional(),
+      release: z.string().optional(),
+    })
+    .optional(),
+  generalSettings: z
+    .object({
+      crashReportsEnabled: z.boolean().optional(),
+    })
+    .optional(),
 });
 
 interface DesktopSystemConfig {
   keybindings: AppKeybindings;
+  diagnostics?: {
+    sentryDsn?: string | null;
+    release?: string;
+  };
+  crashReportsEnabled?: boolean;
 }
 
 export function parseDesktopSystemConfig(
@@ -34,5 +50,11 @@ export function parseDesktopSystemConfig(
     keybindings.push({ ...binding, command: command.data });
   }
 
-  return { keybindings };
+  return {
+    keybindings,
+    ...(parsed.diagnostics ? { diagnostics: parsed.diagnostics } : {}),
+    ...(parsed.generalSettings?.crashReportsEnabled !== undefined
+      ? { crashReportsEnabled: parsed.generalSettings.crashReportsEnabled }
+      : {}),
+  };
 }
