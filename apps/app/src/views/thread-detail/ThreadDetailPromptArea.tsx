@@ -207,7 +207,7 @@ import {
   LiveDraftFollowUpPromptBox,
   type LiveDraftFollowUpComposerProps,
 } from "@/components/promptbox/LiveDraftFollowUpPromptBox";
-import type { ComposerWorkingState } from "@/components/promptbox/ComposerWorkingTab";
+import type { ComposerWorkingState } from "@/components/promptbox/composer-activity";
 import type { SendMessageMutationLike } from "./threadDetailMutationTypes";
 import {
   expectedPluginWait,
@@ -2904,10 +2904,6 @@ export function ThreadDetailPromptArea({
               {promptQueue}
             </>
           )
-        }
-        queueActive={
-          !pendingInteractionNode &&
-          (hasMessageList || waitingToSendEntries.length > 0)
         }
         queuedMessageCount={pendingInteractionNode ? 0 : visibleQueueCount}
         pendingInteraction={hasMobileNeedsYou ? null : pendingInteractionNode}

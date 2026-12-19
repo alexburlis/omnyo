@@ -1,3 +1,4 @@
+import { PromptStopButton } from "./PromptStopButton";
 import { shellHaptic } from "@/lib/native-shell/native-shell";
 import { useHostDaemon } from "@/hooks/useHostDaemon";
 import { useLatestRef } from "@/hooks/useLatestRef";
@@ -445,6 +446,7 @@ export interface PromptBoxSubmissionConfig {
   title?: string;
   isRunning?: boolean;
   onStop?: () => void;
+  stopHint?: ReactNode;
   onModifierSubmit?: (options?: PromptSubmitOptions) => void;
   swapSubmitActions?: boolean;
   showModifierSubmitAction?: boolean;
@@ -1430,6 +1432,7 @@ export function PromptBoxInternal({
     title: submitTitle = "Submit (Enter)",
     isRunning = false,
     onStop,
+    stopHint,
     onModifierSubmit: onDefaultModifierSubmit,
     swapSubmitActions = false,
     showModifierSubmitAction = false,
@@ -3663,13 +3666,10 @@ export function PromptBoxInternal({
   const typeaheadListboxId = useId();
   const typeaheadOptionIdPrefix = useId();
 
-  const showStop = Boolean(
-    isRunning && onStop && !canSubmit && !isAttaching && !showVoiceActionGroup,
-  );
+  const stopRun =
+    isRunning && !isAttaching && !showVoiceActionGroup ? onStop : undefined;
 
-  const showInlineStop = Boolean(
-    isRunning && onStop && canSubmit && !isAttaching && !showVoiceActionGroup,
-  );
+  const showStop = !canSubmit && stopRun !== undefined;
 
   const canStartVoiceInput =
     voice !== undefined && voice.isSupported && !isSubmitting;
@@ -4884,25 +4884,15 @@ export function PromptBoxInternal({
                     className="flex shrink-0 flex-row items-center"
                   >
                     {showStop ? (
-                      <Button
-                        data-promptbox-submit-action=""
-                        type="button"
-                        size="icon"
-                        variant="secondary"
-                        aria-label="Stop run"
-                        onClick={onStop}
-                        className={cn(
+                      <PromptStopButton
+                        onStop={stopRun}
+                        hint={stopHint}
+                        className={
                           showCompactLayout
                             ? COMPACT_PROMPT_SEND_BUTTON_CLASS
-                            : ["ml-1", COMPOSER_SEND_BUTTON_CLASS],
-                          "bg-surface-recessed text-foreground hover:bg-state-active",
-                        )}
-                      >
-                        <Icon
-                          name="Square"
-                          className="size-3.5 fill-current [&_*]:stroke-0"
-                        />
-                      </Button>
+                            : cn("ml-1", COMPOSER_SEND_BUTTON_CLASS)
+                        }
+                      />
                     ) : showVoiceAsPrimaryAction ? (
                       <VoiceInputButton
                         warning={voice?.microphoneWarning ?? null}
@@ -4923,26 +4913,17 @@ export function PromptBoxInternal({
                       </VoiceInputButton>
                     ) : (
                       <>
-                        {showInlineStop ? (
-                          <Button
-                            data-promptbox-inline-stop=""
-                            type="button"
-                            size="icon"
-                            variant="secondary"
-                            aria-label="Stop run"
-                            onClick={onStop}
-                            className={cn(
+                        {stopRun ? (
+                          <PromptStopButton
+                            inline
+                            onStop={stopRun}
+                            hint={stopHint}
+                            className={
                               showCompactLayout
                                 ? COMPACT_PROMPT_ACTION_BUTTON_CLASS
-                                : COMPOSER_TOOL_BUTTON_CLASS,
-                              "bg-surface-recessed text-foreground hover:bg-state-active",
-                            )}
-                          >
-                            <Icon
-                              name="Square"
-                              className="size-3.5 fill-current [&_*]:stroke-0"
-                            />
-                          </Button>
+                                : COMPOSER_TOOL_BUTTON_CLASS
+                            }
+                          />
                         ) : null}
                         <ComposerSendMenu
                           actions={canSubmit ? menuActions : undefined}

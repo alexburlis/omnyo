@@ -581,6 +581,7 @@ function Row({
         attachments={attachmentsBase}
         attention={null}
         stack={stack}
+        working={threadRuntimeDisplayStatus === "active" ? "timeline" : null}
         queue={queueElement}
         queuedMessageCount={storyQueuedMessages.length}
         composer={

@@ -1095,97 +1095,7 @@
   }
 }
 
-@keyframes omnyo-working-tab-in {
-  from {
-    opacity: 0;
-    transform: translateY(100%);
-  }
-}
-
-@keyframes omnyo-working-tab-out {
-  to {
-    opacity: 0;
-    transform: translateY(100%);
-  }
-}
-
-@keyframes omnyo-working-sheen {
-  0% {
-    opacity: 0;
-    transform: translateX(-100%);
-  }
-  12% {
-    opacity: 1;
-  }
-  64% {
-    opacity: 1;
-    transform: translateX(225%);
-  }
-  76%,
-  100% {
-    opacity: 0;
-    transform: translateX(225%);
-  }
-}
-
-.omnyo-working-tab {
-  background-image: linear-gradient(
-    to bottom,
-    color-mix(in oklab, var(--timeline-accent) 9%, transparent),
-    transparent 60%
-  );
-  box-shadow:
-    inset 0 0 0 0.5px var(--material-line),
-    var(--shadow-lift);
-}
-
-.omnyo-working-tab[data-state="open"] {
-  animation: omnyo-working-tab-in var(--motion-duration-slow)
-    var(--motion-ease-snappy) both;
-}
-
-.omnyo-working-tab[data-state="closed"] {
-  animation: omnyo-working-tab-out var(--motion-duration-base)
-    var(--motion-ease-in) forwards;
-}
-
-.omnyo-working-tab-sheen {
-  position: absolute;
-  inset-inline: 0.75rem;
-  top: 0;
-  height: 1px;
-  overflow: hidden;
-}
-
-.omnyo-working-tab-sheen::after {
-  content: "";
-  position: absolute;
-  inset-block: 0;
-  left: 0;
-  width: 45%;
-  background: linear-gradient(
-    90deg,
-    transparent,
-    color-mix(in oklab, var(--timeline-accent) 90%, transparent),
-    transparent
-  );
-  animation: omnyo-working-sheen 3.2s var(--motion-ease-in-out) infinite;
-  will-change: transform;
-}
-
-@keyframes omnyo-composer-glow-in {
-  from {
-    opacity: 0;
-  }
-}
-
-@keyframes omnyo-composer-glow-out {
-  to {
-    opacity: 0;
-  }
-}
-
-/* Empty plugin mounts must not reserve a grid row or replace the work label. */
+/* Empty plugin mounts must not reserve a grid row. */
 [data-composer-banner-row] {
   display: contents;
 }
@@ -1311,7 +1221,7 @@ html[data-window-vibrancy]
       margin-bottom: calc(-0.75rem - var(--composer-gap));
     }
 
-    > * > .omnyo-composer-working-frame > [data-composer-prompt-visible] {
+    > [data-composer-prompt-visible] {
       --composer-leading-radius: 0px;
     }
   }
@@ -1346,112 +1256,100 @@ html[data-window-vibrancy]
   }
 }
 
-[data-composer-working]
-  > .omnyo-composer-working-frame
-  > [data-composer-prompt-visible]::after {
+/* The activity light follows the same corners as the editor, including a
+   square queue join. Only the rim is masked, leaving the raised surface alone. */
+[data-composer-prompt-visible]:has(> [data-composer-working])::after {
   content: "";
   position: absolute;
   inset: 0;
   border-radius: inherit;
   pointer-events: none;
   box-shadow:
-    inset 0 0 0 1px color-mix(in oklab, var(--timeline-accent) 32%, transparent),
-    inset 0 18px 24px -22px
-      color-mix(in oklab, var(--timeline-accent) 45%, transparent),
-    0 -6px 26px -16px
-      color-mix(in oklab, var(--timeline-accent) 65%, transparent);
-  animation: omnyo-composer-glow-in var(--motion-duration-slow)
-    var(--motion-ease-out) both;
+    inset 0 0 0 1px color-mix(in oklab, var(--timeline-accent) 46%, transparent),
+    inset 0 0 14px color-mix(in oklab, var(--timeline-accent) 9%, transparent),
+    0 0 12px color-mix(in oklab, var(--timeline-accent) 12%, transparent);
 }
 
-@keyframes omnyo-composer-glow-pulse {
-  50% {
-    opacity: 0.6;
-  }
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  [data-composer-working="open"][data-timeline-activity]
-    > .omnyo-composer-working-frame
-    > [data-composer-prompt-visible]::after {
-    animation:
-      omnyo-composer-glow-in var(--motion-duration-slow) var(--motion-ease-out)
-        backwards,
-      omnyo-composer-glow-pulse 3.2s var(--motion-ease-in-out)
-        var(--motion-duration-slow) infinite;
-  }
-}
-
-[data-composer-working="closed"]
-  > .omnyo-composer-working-frame
-  > [data-composer-prompt-visible]::after {
-  animation: omnyo-composer-glow-out var(--motion-duration-base)
-    var(--motion-ease-in) forwards;
-}
-
-.omnyo-composer-working-sweep {
+[data-composer-working] {
   position: absolute;
-  top: 0;
-  inset-inline: 1rem;
-  height: 0.75rem;
-  overflow: hidden;
+  inset: 0;
+  border-radius: inherit;
   pointer-events: none;
-  animation: omnyo-composer-glow-in var(--motion-duration-slow)
-    var(--motion-ease-out) both;
+  overflow: hidden;
+  padding: 2px;
+  mask:
+    linear-gradient(black 0 0) content-box,
+    linear-gradient(black 0 0);
+  mask-composite: exclude;
 }
 
-[data-composer-working="closed"] .omnyo-composer-working-sweep {
-  animation: omnyo-composer-glow-out var(--motion-duration-fast)
-    var(--motion-ease-in) forwards;
+/* Two opposing highlights in the sidebar spinner's inks. Move their centers
+   in box-relative coordinates so editor growth never restarts the lap. */
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  [data-composer-working]::before,
+  [data-composer-working]::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: radial-gradient(
+      ellipse 32% 50%,
+      var(--end) 3%,
+      var(--mid) 18%,
+      var(--tail) 55%,
+      transparent
+    );
+    animation: omnyo-composer-sweep 4s linear infinite;
+  }
+
+  [data-composer-working]::after {
+    animation-delay: -2s;
+  }
+
+  :is([inert], [aria-hidden="true"]) [data-composer-working]::before,
+  :is([inert], [aria-hidden="true"]) [data-composer-working]::after {
+    animation-play-state: paused;
+  }
 }
 
-.omnyo-composer-working-sweep::after {
-  content: "";
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: 45%;
-  height: 1px;
-  background: linear-gradient(
-    90deg,
-    transparent,
-    var(--timeline-accent),
-    transparent
-  );
-  box-shadow: 0 0 10px 1px
-    color-mix(in oklab, var(--timeline-accent) 40%, transparent);
-  animation: omnyo-working-sheen 3.2s var(--motion-ease-in-out) 0.5s infinite
-    both;
-  will-change: transform;
+@keyframes omnyo-composer-sweep {
+  0%,
+  100% {
+    transform: translate(-50%, -50%) scaleX(0.55);
+  }
+  20% {
+    transform: translate(0, -50%) scaleX(1.2);
+  }
+  40% {
+    transform: translate(50%, -50%) scaleX(0.55);
+  }
+  45% {
+    transform: translate(50%, 0) scaleX(0.35);
+  }
+  50% {
+    transform: translate(50%, 50%) scaleX(0.55);
+  }
+  70% {
+    transform: translate(0, 50%) scaleX(1.2);
+  }
+  90% {
+    transform: translate(-50%, 50%) scaleX(0.55);
+  }
+  95% {
+    transform: translate(-50%, 0) scaleX(0.35);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .omnyo-working-tab[data-state] {
-    animation: none;
+  [data-composer-working] {
+    background: var(--timeline-accent);
   }
+}
 
-  .omnyo-working-tab[data-state="closed"] {
-    opacity: 0;
-  }
-
-  .omnyo-composer-working-sweep {
-    display: none;
-  }
-
-  [data-composer-working]
-    > .omnyo-composer-working-frame
-    > [data-composer-prompt-visible]::after {
-    animation: none;
-  }
-
-  [data-composer-working="closed"]
-    > .omnyo-composer-working-frame
-    > [data-composer-prompt-visible]::after {
-    opacity: 0;
-  }
-
-  .omnyo-working-tab-sheen::after {
-    animation: none;
+@media (forced-colors: active) {
+  [data-composer-working] {
+    mask: none;
+    border: 2px solid Highlight;
+    forced-color-adjust: none;
   }
 }
 

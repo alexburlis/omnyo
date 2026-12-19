@@ -62,7 +62,7 @@ import {
 } from "vitest";
 import { LazyFollowUpPromptBox } from "@/components/promptbox/LazyFollowUpPromptBox";
 import { LazyQueuedMessagesList } from "@/components/promptbox/banner/LazyQueuedMessagesList";
-import type { ComposerWorkingState } from "@/components/promptbox/ComposerWorkingTab";
+import type { ComposerWorkingState } from "@/components/promptbox/composer-activity";
 import { workflowRow } from "@/test/fixtures/thread-timeline-rows";
 import type { PromptDraftAttachment } from "@omnyo/client-core";
 import { OmnyoHttpError } from "@/lib/sdk";

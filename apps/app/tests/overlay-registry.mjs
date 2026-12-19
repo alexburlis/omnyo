@@ -83,6 +83,17 @@ export const overlayRegistry = [
     hover: ".pa-running",
   },
   {
+    id: "ComposerStop",
+    kind: "surface",
+    sites: [
+      components +
+        "/promptbox/PromptStopButton.tsx#PromptStopButton TooltipContent",
+    ],
+    selector: "[data-promptbox-stop-hint]",
+    text: "Running pnpm test",
+    hover: '[aria-label="Stop run"]',
+  },
+  {
     id: "Picker",
     kind: "surface",
     sites: [

@@ -183,7 +183,7 @@ import {
   type WorkspaceChangedFileSelection,
 } from "@/components/workspace/workspace-change-summary";
 import { FloatingThreadGoal } from "@/components/promptbox/banner/ThreadGoalCard";
-import { resolveComposerWorkingState } from "@/components/promptbox/ComposerWorkingTab";
+import { resolveComposerWorkingState } from "@/components/promptbox/composer-activity";
 import {
   ThreadCompanionHost,
   ThreadPaneTopOverlay,
