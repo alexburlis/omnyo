@@ -101,6 +101,13 @@ export async function prepareBatch(
     }
   }
 
+  return batchRequest({ target, config }, batchInput(parts));
+}
+
+export function batchRequest(
+  { target, config }: Destination,
+  input: ReturnType<typeof batchInput>,
+) {
   return {
     projectId: target.projectId,
     providerId: config.providerId,
@@ -109,6 +116,23 @@ export async function prepareBatch(
     serviceTier: config.serviceTier,
     environment: { type: "reuse" as const, environmentId: target.id },
     visibility: "visible" as const,
-    input: batchInput(parts),
+    input,
   };
+}
+
+export function sendFailureMessage(code: string | undefined): string {
+  switch (code) {
+    case "claude_profile_usage_unavailable":
+      return "Account Pooler couldn’t check Claude usage. Try sending again or choose another provider.";
+    case "claude_profile_routing_unavailable":
+      return "Account Pooler couldn’t route this chat. Try sending again or choose another provider.";
+    case "claude_profiles_exhausted":
+      return "Claude accounts have reached their limits. Wait for a reset or choose another provider.";
+    case "claude_profile_sign_in_required":
+      return "Sign in to Claude in Account Pooler or choose another provider.";
+    case "model_catalog_unavailable":
+      return "Models are unavailable. Check the connection or choose another provider.";
+    default:
+      return "Couldn’t confirm that the chat started. Check your chats before sending again.";
+  }
 }

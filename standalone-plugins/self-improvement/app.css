@@ -48,6 +48,11 @@ html[data-self-improvement-picking="reviewing"]
   pointer-events: auto;
   -webkit-app-region: no-drag;
 }
+.self-improvement-panel[data-blocked="true"]:not(
+    :has([aria-haspopup="dialog"][aria-expanded="true"])
+  ) {
+  visibility: hidden;
+}
 .self-improvement-panel[data-picking="true"] {
   width: min(310px, calc(100vw - 32px));
   padding: 6px 8px 6px 14px;
