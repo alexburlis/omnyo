@@ -93,56 +93,6 @@ export function transitionSaveState(state: SaveState, event: SaveEvent): SaveSta
   }
 }
 
-export type PeekState =
-  | { kind: "closed" }
-  | { kind: "pending"; key: string }
-  | { kind: "open"; key: string }
-  | { kind: "leaving"; key: string };
-
-export type PeekEvent =
-  | { type: "ROW_ENTER"; key: string }
-  | { type: "ROW_LEAVE" }
-  | { type: "CARD_ENTER" }
-  | { type: "CARD_LEAVE" }
-  | { type: "OPEN_TIMER" }
-  | { type: "CLOSE_TIMER" }
-  | { type: "SHOW"; key: string }
-  | { type: "DISMISS" };
-
-export function transitionPeek(state: PeekState, event: PeekEvent): PeekState {
-  switch (event.type) {
-    case "ROW_ENTER":
-      if (state.kind === "closed") return { kind: "pending", key: event.key };
-
-      if (state.kind === "pending")
-        return state.key === event.key ? state : { kind: "pending", key: event.key };
-
-      return state.kind === "open" && state.key === event.key
-        ? state
-        : { kind: "open", key: event.key };
-    case "ROW_LEAVE":
-      if (state.kind === "pending") return { kind: "closed" };
-
-      return state.kind === "open" ? { kind: "leaving", key: state.key } : state;
-    case "CARD_ENTER":
-      return state.kind === "leaving" ? { kind: "open", key: state.key } : state;
-    case "CARD_LEAVE":
-      return state.kind === "open" ? { kind: "leaving", key: state.key } : state;
-    case "OPEN_TIMER":
-      return state.kind === "pending" ? { kind: "open", key: state.key } : state;
-    case "CLOSE_TIMER":
-      return state.kind === "leaving" ? { kind: "closed" } : state;
-    case "SHOW":
-      return state.kind === "open" && state.key === event.key
-        ? state
-        : { kind: "open", key: event.key };
-    case "DISMISS":
-      return state.kind === "closed" ? state : { kind: "closed" };
-    default:
-      return assertNever(event);
-  }
-}
-
 export type AnswerOutcome = "answered" | "skipped";
 
 export type AnswerFlight =

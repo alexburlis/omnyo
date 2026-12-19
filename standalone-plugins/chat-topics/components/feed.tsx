@@ -36,7 +36,7 @@ import type {
 import { StatusDot } from "@omnyo/shared-ui/status-dot";
 import { useChatSelected } from "./chat-selection.tsx";
 import { AnswerCard, AnswerSent } from "./answer-card.tsx";
-import { Peek, PeekRing } from "./peek.tsx";
+import { PeekPanel, PeekRing } from "./peek.tsx";
 import { NeedsYouAction, NeedsYouFoot, NeedsYouStack } from "./needs-you.tsx";
 import { rowLine, runningRows, upcomingLabel } from "../lib/feed.ts";
 import { useGlanceCards } from "../lib/glance.ts";
@@ -67,7 +67,7 @@ import {
   type AnswerModel,
 } from "../lib/questions.ts";
 import { useQuestions } from "../lib/use-questions.ts";
-import { transitionPeek, type AnswerFlights } from "../lib/ui-machines.ts";
+import type { AnswerFlights } from "../lib/ui-machines.ts";
 import { chatTapOptions } from "../lib/chat-tap.ts";
 import { useThreadPrefetchHandlers } from "../lib/thread-prefetch.ts";
 import {
@@ -340,14 +340,8 @@ interface FeedContext {
   answer: (item: Item, value: string | null, text: string) => void;
   answerHere: (item: Item) => void;
   skip: (item: Item) => void;
-  peekEnter: (item: Item, anchor: HTMLElement, pointerType: string) => void;
-  peekLeave: () => void;
   peekShow: (item: Item, anchor: HTMLElement) => void;
 }
-
-const PEEK_OPEN_MS = 450;
-
-const PEEK_CLOSE_MS = 160;
 
 const keyOf = feedItemKey;
 
@@ -1439,10 +1433,6 @@ function FeedRow({
           onClick={(event) =>
             openRowFromClick(event, (_split, openIntent) => context.open(item, openIntent))
           }
-          onPointerEnter={(event) =>
-            context.peekEnter(item, event.currentTarget, event.pointerType)
-          }
-          onPointerLeave={context.peekLeave}
         >
           {changedAt === undefined ? null : (
             <span key={changedAt} aria-hidden="true" className="ctf-changed-flash" />
@@ -1820,8 +1810,7 @@ export function InboxFeed({
 
   const glance = useGlanceCards();
   const questions = useQuestions(threads);
-  const [peek, dispatchPeek] = useReducer(transitionPeek, { kind: "closed" });
-  const [peekAnchor, setPeekAnchor] = useState<HTMLElement | null>(null);
+  const [peek, setPeek] = useState<{ key: string; anchor: HTMLElement } | null>(null);
 
   useEffect(() => {
     if (arriving === null) return;
@@ -2925,67 +2914,22 @@ export function InboxFeed({
   };
 
   const peekItem =
-    peek.kind === "closed" || peek.kind === "pending"
-      ? null
-      : (items.find((item) => item.key === peek.key) ?? null);
-
-  const peekTitle = (item: Item) => item.family?.thread.displayTitle ?? item.entry.title;
-
-  const peekShown =
-    peekItem === null
-      ? null
-      : peekModel(
-          peekItem.entry,
-          peekItem.section,
-          {
-            project: projectNames.get(peekItem.entry.projectId) ?? null,
-            host: byId.get(itemThreadId(peekItem))?.host?.name ?? null,
-            branch: byId.get(itemThreadId(peekItem))?.environment?.branchName ?? null,
-          },
-          glance.cards.get(peekItem.entry.threadId) ?? null,
-          now,
-        );
-
-  const peekOpen = peekItem !== null && peekAnchor !== null && peekAnchor.isConnected;
+    touch && peek?.anchor.isConnected ? items.find((item) => item.key === peek.key) : undefined;
 
   useEffect(() => {
-    if (peek.kind !== "pending" && peek.kind !== "leaving") return;
-
-    const timer = setTimeout(
-      () => dispatchPeek({ type: peek.kind === "pending" ? "OPEN_TIMER" : "CLOSE_TIMER" }),
-      peek.kind === "pending" ? PEEK_OPEN_MS : PEEK_CLOSE_MS,
-    );
-
-    return () => clearTimeout(timer);
-  }, [peek]);
-
-  useEffect(() => {
-    if (peek.kind === "closed") return;
+    if (peek === null) return;
     const scroller = list.current;
-    const dismiss = () => dispatchPeek({ type: "DISMISS" });
+    const dismiss = () => setPeek(null);
 
     scroller?.addEventListener("scroll", dismiss, { passive: true });
 
     return () => scroller?.removeEventListener("scroll", dismiss);
-  }, [peek.kind, list]);
+  }, [peek, list]);
 
   const stepOf = useCallback(
     (entry: InboxEntry) => runningStep(entry, glance.cards.get(entry.threadId) ?? null),
     [glance.cards],
   );
-
-  const peekEnter = useCallback((item: Item, anchor: HTMLElement, pointerType: string) => {
-    if (pointerType !== "mouse" || item.nested || !peekable(item.entry, item.section)) return;
-    setPeekAnchor(anchor);
-    dispatchPeek({ type: "ROW_ENTER", key: item.key });
-  }, []);
-
-  const peekLeave = useCallback(() => dispatchPeek({ type: "ROW_LEAVE" }), []);
-
-  const peekShow = useCallback((item: Item, anchor: HTMLElement) => {
-    setPeekAnchor(anchor);
-    dispatchPeek({ type: "SHOW", key: item.key });
-  }, []);
 
   const context: FeedContext = {
     justFinished: useJustFinished(live),
@@ -2995,9 +2939,7 @@ export function InboxFeed({
     answer: (item, value, text) => void answerItem(item, value, text),
     answerHere,
     skip: (item) => void skipItem(item),
-    peekEnter,
-    peekLeave,
-    peekShow,
+    peekShow: (item, anchor) => setPeek({ key: item.key, anchor }),
     usage,
     tree,
     memberItems,
@@ -3336,23 +3278,31 @@ export function InboxFeed({
       {composerFor === null ? null : (
         <FocusComposer key={composerFor} threadId={composerFor} onDone={endReply} />
       )}
-      <Peek
-        open={peekOpen}
-        anchor={peekAnchor}
-        title={peekItem === null ? "" : peekTitle(peekItem)}
-        projectId={peekItem?.entry.projectId ?? null}
-        model={peekShown}
-        at={peekItem === null ? null : itemActivityAt(peekItem, byId, tree)}
-        busy={peekItem !== null && pending.has(peekItem.entry.threadId)}
-        onAction={(name) => {
-          dispatchPeek({ type: "DISMISS" });
-
-          if (peekItem !== null) command(name, peekItem, true);
-        }}
-        onDismiss={() => dispatchPeek({ type: "DISMISS" })}
-        onEnter={() => dispatchPeek({ type: "CARD_ENTER" })}
-        onLeave={() => dispatchPeek({ type: "CARD_LEAVE" })}
-      />
+      {peek !== null && peekItem !== undefined ? (
+        <PeekPanel
+          anchor={peek.anchor}
+          title={peekItem.family?.thread.displayTitle ?? peekItem.entry.title}
+          projectId={peekItem.entry.projectId}
+          model={peekModel(
+            peekItem.entry,
+            peekItem.section,
+            {
+              project: projectNames.get(peekItem.entry.projectId) ?? null,
+              host: byId.get(itemThreadId(peekItem))?.host?.name ?? null,
+              branch: byId.get(itemThreadId(peekItem))?.environment?.branchName ?? null,
+            },
+            glance.cards.get(peekItem.entry.threadId) ?? null,
+            now,
+          )}
+          at={itemActivityAt(peekItem, byId, tree)}
+          busy={pending.has(peekItem.entry.threadId)}
+          onAction={(name) => {
+            setPeek(null);
+            command(name, peekItem, true);
+          }}
+          onDismiss={() => setPeek(null)}
+        />
+      ) : null}
       <ListMotion scopeKey="inbox" className="ctf" data-feed="" data-inbox="">
         <>
           {toolbar}

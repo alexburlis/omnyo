@@ -2851,6 +2851,24 @@ try {
     );
     await waiting.locator('[data-feed-row="callback"]').waitFor();
     assert.equal(await toggle.getAttribute("aria-expanded"), "true");
+
+    if (process.argv.includes("--touch")) {
+      await page.evaluate(() => {
+        const fixture = globalThis.__rowInteractions;
+        fixture.compact = true;
+        fixture.render();
+      });
+      await waiting.locator('[data-feed-row="callback"] .ctf-peek-button').tap();
+      await page
+        .locator("[data-peek] .ctf-peek-line")
+        .filter({ hasText: "Deploy result" })
+        .waitFor();
+      await finishRun({
+        reportedChecks: ["Tapping the ring opens waiting chat details"],
+        digest: true,
+      });
+    }
+
     // This fixture compares list headers and row title inset; switch Needs you out of stack mode.
     await page.locator('[data-need-view="stack"]').click();
     const title = page.locator('[data-feed-row="human"] .ctf-title').first();
@@ -2913,18 +2931,17 @@ try {
       "Waiting uses the normal title inset",
     );
 
-    const tip = page.locator("[data-peek] .ctf-peek-line").filter({ hasText: "Deploy result" });
-    await waiting
-      .locator('[data-feed-row="callback"] > .ctf-row-surface > .ctf-row-main .ctf-title')
-      .hover();
-    await tip.waitFor({ timeout: 2000 });
-    assert.match(
-      await tip.textContent(),
-      /Deploy result/u,
-      "hovering a waiting chat names what it waits for",
-    );
+    for (const section of ["finished", "waiting"]) {
+      const row = page.locator(`[data-feed-section="${section}"] .ctf-row-main .ctf-title`).first();
+      await row.hover();
+      await assert.rejects(
+        page.locator("[data-peek]").waitFor({ state: "attached", timeout: 700 }),
+        { name: "TimeoutError" },
+        `Hovering a ${section} chat must not open details`,
+      );
+    }
+
     await page.mouse.move(1200, 700);
-    await tip.waitFor({ state: "detached", timeout: 2000 });
 
     const parent = waiting.locator('[data-feed-row="callback"] > .ctf-row-surface > .ctf-row-main');
     const kids = parent.locator(".ct-kids");
