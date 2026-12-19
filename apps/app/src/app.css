@@ -2,6 +2,11 @@
 @import "@/components/sidebar/lit.css";
 @import "@omnyo/shared-ui/spinner.css";
 
+:root {
+  --omnyo-chat-spinner-2x-dark: url("./assets/chat-spinner-dark.webp");
+  --omnyo-chat-spinner-2x-light: url("./assets/chat-spinner-light.webp");
+}
+
 @theme inline {
   --color-timeline-meta: var(--timeline-meta);
   --color-timeline-figure: var(--timeline-figure);

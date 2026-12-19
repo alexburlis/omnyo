@@ -48,7 +48,10 @@ export function ChatSpinner({ thread, done, project }: ChatSpinnerProps) {
     const repeated = boost.current && at - boost.current.at < QUIET_MS;
     boost.current?.stop();
 
-    const animations = ref.current.getAnimations({ subtree: true });
+    const ring = ref.current;
+    const animations = ring.getAnimations({ subtree: true });
+
+    if (!project) ring.dataset.boost = "";
 
     const setPace = (pace: number) => {
       for (const animation of animations) animation.updatePlaybackRate(pace / 90);
@@ -58,6 +61,11 @@ export function ChatSpinner({ thread, done, project }: ChatSpinnerProps) {
       window.clearTimeout(timer);
       motion.removeEventListener("change", stop);
       setPace(90);
+
+      if (!project)
+        void Promise.allSettled(animations.map((animation) => animation.ready)).then(() => {
+          if (!boost.current) delete ring.dataset.boost;
+        });
       boost.current = null;
     };
 
@@ -65,7 +73,7 @@ export function ChatSpinner({ thread, done, project }: ChatSpinnerProps) {
     motion.addEventListener("change", stop);
     boost.current = { at, stop };
     setPace(repeated ? 120 : 105);
-  }, [thread, done]);
+  }, [thread, done, project]);
 
   return (
     <span ref={ref} aria-hidden className={project ? "ctf-orbit" : "ct-dot-ring omnyo-spinner"} />
