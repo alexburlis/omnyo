@@ -297,3 +297,27 @@ test("bootstrap compiles once, then compares cumulative, already published and r
     "unknown",
   );
 });
+
+test("a mobile release version alone does not force a compiled desktop update", async (t) => {
+  const repo = await createFixture(t),
+    path = "packages/omnyo-app/package.json";
+
+  const base = await repo.save({
+    [path]: { name: "omnyo-app", version: "1.0.1" },
+  });
+
+  const next = await repo.save({
+    [path]: { name: "omnyo-app", version: "1.0.2" },
+    "apps/app/src/index.ts": "export const improved=true;",
+  });
+
+  const result = await repo.classify(next, base);
+  assert.equal(result.compiled, false);
+  assert.equal(result.web, true);
+
+  const runtime = await repo.save({
+    [path]: { name: "omnyo-app", version: "1.0.3", main: "new.cjs" },
+  });
+
+  assert.equal((await repo.classify(runtime, next)).compiled, true);
+});

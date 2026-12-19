@@ -32,7 +32,7 @@ HOST=127.0.0.1 PORT=42177 node server.mjs --review-capabilities /absolute/privat
 
 `node test.mjs` runs the existing public read-only checks plus reviewer HTTP, websocket, isolation, expiry, input-limit and submission-retry checks. Native build 99 and the exact deployed web assets need a separate end-to-end check before review access is published.
 
-This folder has no `package.json`, so it stays outside the pnpm workspace and Turbo graph. The image builds the web app and the Chat Topics plugin from the commit it releases.
+This folder has no `package.json`, so it stays outside the pnpm workspace and Turbo graph. The release Mac builds the web app and the Chat Topics plugin from the same commit.
 
 ## Run it locally
 
@@ -42,4 +42,4 @@ This folder has no `package.json`, so it stays outside the pnpm workspace and Tu
 
 ## Release
 
-The production host builds this app from source. It follows the `demo-release` branch of this repository, so a fast-forward push of that branch to a reviewed `main` commit deploys the demo. The host checks that the new tip descends from the live commit, builds the image, runs `/app/test` and switches traffic after the readiness check. The previous image stays on the host for rollback. After a release, check `https://demo.omnyohq.com` and one sample thread.
+Use the [hosted publisher](../desktop/README.md#verify-companions-and-hosted-deployments) with `--demo`. It builds and tests on the Mac and verifies the signed download before advancing `demo-release` to the approved main commit. The host checks that the new tip descends from the live commit, builds the image, runs `/app/test` and switches traffic after the readiness check. The previous image stays on the host for rollback. After a release, check `https://demo.omnyohq.com` and one sample thread.

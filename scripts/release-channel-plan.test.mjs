@@ -202,7 +202,12 @@ test("live discovery overlaps GitHub tags and stops a pair on a failed first fee
   const calls = [];
 
   const planPromise = planReleaseChannels(
-    { sourceDirectory: repo.root, relayBase: release, iosBase: release },
+    {
+      sourceDirectory: repo.root,
+      platforms: "all",
+      relayBase: release,
+      iosBase: release,
+    },
     (command, args) => {
       const tag = args[2];
       const asset = args[6];
@@ -385,8 +390,8 @@ test("apps/app edits require public-mac, omnyo-demo, and relay asset sync withou
     assert.equal(byId["omnyo-relay"].status, "required");
     assert.equal(byId["omnyo-relay"].route, "upload-public-assets");
     const mac = byId["public-mac"].command;
-    assert.match(mac, /--require-desktop-lockstep/u);
-    assert.match(mac, /--windows-receipt .*--linux-receipt/u);
+    assert.doesNotMatch(mac, /--require-desktop-lockstep/u);
+    assert.doesNotMatch(mac, /--windows-receipt|--linux-receipt/u);
     assert.match(mac, /--host-signing-overlay/u);
     assert.match(mac, /--relay-assets/u);
     assert.doesNotMatch(mac, /--require-mobile-lockstep/u);
@@ -398,7 +403,7 @@ test("apps/app edits require public-mac, omnyo-demo, and relay asset sync withou
   }
 });
 
-test("a joint release plan includes mobile proof and omits unrelated relay writes", (t) => {
+test("a joint plan leaves Mac independent of mobile work and unrelated relay writes", (t) => {
   const repo = createRepoFixture();
   t.after(repo.cleanup);
 
@@ -408,8 +413,8 @@ test("a joint release plan includes mobile proof and omits unrelated relay write
   });
 
   const mac = repo.channelMap(repo.plan(head))["public-mac"].command;
-  assert.match(mac, /--require-mobile-lockstep/u);
-  assert.match(mac, /--android-receipt .*--ios-job/u);
+  assert.doesNotMatch(mac, /--require-mobile-lockstep|--android-receipt/u);
+  assert.doesNotMatch(mac, /--ios-job/u);
   assert.doesNotMatch(mac, /--relay-assets/u);
 });
 
@@ -791,6 +796,7 @@ test("SDK guide templates trigger Mac and respect explicit private iOS evidence 
     const live = repo.plan(head, { baselines: {}, privatePlan });
 
     const offline = repo.plan(head, {
+      platforms: "all",
       baselines: {
         publicMac: repo.base,
         landing: repo.base,
@@ -833,6 +839,7 @@ function planWithDesktopFeeds(
     {
       sourceDirectory: repo.root,
       head,
+      platforms: "all",
       publicAndroidBase: repo.base,
       iosBase: repo.base,
       landingBase: repo.base,
@@ -905,8 +912,8 @@ test("aligned live desktop feeds route compatible web and plugin changes through
     assert.equal(byId[id].targetVersion, "1.0.344", id);
   }
 
-  assert.equal(plan.parity.desktop.status, "aligned");
-  assert.equal(plan.parity.mobile.status, "aligned");
+  assert.equal(plan.parity.desktop.status, "current");
+  assert.equal(plan.parity.mobile.status, "current");
   assert.equal(byId["public-hot"].status, "required");
   assert.equal(byId["public-hot"].baseline, priorHotCommit);
   assert.equal(byId["public-hot"].compiledBaseline, repo.base);
@@ -920,7 +927,7 @@ test("aligned live desktop feeds route compatible web and plugin changes through
   assert.match(formatSummaryTable(plan), /public-hot-update/u);
 });
 
-test("compatible web changes still require mobile lockstep when they change mobile inputs", async (t) => {
+test("shared mobile inputs affect both selected mobile targets", async (t) => {
   const repo = createRepoFixture();
   t.after(repo.cleanup);
 
@@ -942,8 +949,8 @@ test("compatible web changes still require mobile lockstep when they change mobi
 
   const byId = repo.channelMap(plan);
   assert.equal(byId["public-hot"].status, "required");
-  assert.equal(plan.parity.desktop.status, "aligned");
-  assert.equal(plan.parity.mobile.status, "lockstep-release-required");
+  assert.equal(plan.parity.desktop.status, "current");
+  assert.equal(plan.parity.mobile.status, "release-required");
   assert.equal(byId["public-android"].status, "required");
   assert.equal(byId["internal-testflight-ios"].status, "required");
 });
@@ -975,11 +982,11 @@ test("an already published compatible plugin change keeps desktop and hot releas
   assert.equal(byId["public-hot"].status, "skip");
   assert.equal(byId["public-hot"].baseline, pluginHead);
   assert.equal(byId["public-hot"].command, null);
-  assert.equal(plan.parity.desktop.status, "aligned");
-  assert.equal(plan.parity.mobile.status, "aligned");
+  assert.equal(plan.parity.desktop.status, "current");
+  assert.equal(plan.parity.mobile.status, "current");
 });
 
-test("verified compiled input changes still trigger desktop lockstep", async (t) => {
+test("compiled input changes reach every selected desktop", async (t) => {
   const repo = createRepoFixture();
   t.after(repo.cleanup);
 
@@ -1000,8 +1007,8 @@ test("verified compiled input changes still trigger desktop lockstep", async (t)
 
   const byId = repo.channelMap(plan);
   assert.equal(byId["public-hot"].status, "skip");
-  assert.equal(plan.parity.desktop.status, "lockstep-release-required");
-  assert.equal(plan.parity.mobile.status, "aligned");
+  assert.equal(plan.parity.desktop.status, "release-required");
+  assert.equal(plan.parity.mobile.status, "current");
 
   for (const id of ["public-mac", "public-windows", "public-linux"]) {
     assert.equal(byId[id].status, "required", id);
@@ -1009,7 +1016,7 @@ test("verified compiled input changes still trigger desktop lockstep", async (t)
   }
 });
 
-test("desktop drift skips the hot comparison and still requires compiled lockstep", async (t) => {
+test("an older Windows build does not force any rebuild", async (t) => {
   const repo = createRepoFixture();
   t.after(repo.cleanup);
 
@@ -1023,7 +1030,11 @@ test("desktop drift skips the hot comparison and still requires compiled lockste
   );
 
   assert.equal(repo.channelMap(plan)["public-hot"].status, "skip");
-  assert.equal(plan.parity.desktop.status, "drift-sync-required");
+  assert.equal(
+    repo.channelMap(plan)["public-windows"].status,
+    "baseline-unknown",
+  );
+  assert.equal(repo.channelMap(plan)["public-mac"].status, "skip");
 });
 
 test("an unchanged desktop baseline skips the hot comparison", async (t) => {
@@ -1035,8 +1046,8 @@ test("an unchanged desktop baseline skips the hot comparison", async (t) => {
   });
 
   assert.equal(repo.channelMap(plan)["public-hot"].status, "skip");
-  assert.equal(plan.parity.desktop.status, "aligned");
-  assert.equal(plan.parity.mobile.status, "aligned");
+  assert.equal(plan.parity.desktop.status, "current");
+  assert.equal(plan.parity.mobile.status, "current");
 });
 
 test("unverifiable hot state holds both update routes without claiming desktop alignment", async (t) => {
@@ -1078,7 +1089,7 @@ test("unverifiable hot state holds both update routes without claiming desktop a
   }
 });
 
-test("hot publication requires all five exact packaged source stamps even at the same version", async (t) => {
+test("hot publication checks the public coordinator stamp even at the same version", async (t) => {
   const repo = createRepoFixture();
   t.after(repo.cleanup);
   let count = 0;
@@ -1091,7 +1102,7 @@ test("hot publication requires all five exact packaged source stamps even at the
 
     return feed();
   });
-  assert.equal(count, 5);
+  assert.equal(count, 1);
   await assert.rejects(() =>
     requirePublicHotDesktopBaseline(
       repo.root,
@@ -1102,7 +1113,7 @@ test("hot publication requires all five exact packaged source stamps even at the
   count = 0;
   await assert.rejects(() =>
     requirePublicHotDesktopBaseline(repo.root, repo.base, () =>
-      ++count === 5 ? feed().replace(repo.base, "a".repeat(40)) : feed(),
+      ++count === 1 ? feed().replace(repo.base, "a".repeat(40)) : feed(),
     ),
   );
 });
@@ -1180,6 +1191,7 @@ test("mobile planning skips unrelated domain files and desktop-only patches or l
 
   const skippedPlan = repo.channelMap(
     repo.plan(nonMobileHead, {
+      platforms: "all",
       baselines: {
         publicMac: mobileBase,
         landing: mobileBase,
@@ -1200,6 +1212,7 @@ test("mobile planning skips unrelated domain files and desktop-only patches or l
 
   const domainTriggered = repo.channelMap(
     repo.plan(importedDomainHead, {
+      platforms: "all",
       baselines: {
         publicMac: nonMobileHead,
         landing: nonMobileHead,
@@ -1227,6 +1240,7 @@ test("mobile planning skips unrelated domain files and desktop-only patches or l
 
   const patchTriggered = repo.channelMap(
     repo.plan(mobilePatchHead, {
+      platforms: "all",
       baselines: {
         publicMac: importedDomainHead,
         landing: importedDomainHead,
@@ -1252,6 +1266,7 @@ test("minimal or unparseable pnpm-lock.yaml fails closed for mobile", (t) => {
 
   const channels = repo.channelMap(
     repo.plan(head, {
+      platforms: "all",
       baselines: {
         publicMac: repo.base,
         landing: repo.base,
@@ -1265,4 +1280,81 @@ test("minimal or unparseable pnpm-lock.yaml fails closed for mobile", (t) => {
 
   assert.equal(channels["internal-testflight-ios"].status, "required");
   assert.equal(channels["public-android"].status, "required");
+});
+
+test("default releases defer daily platforms and distinguish OS-only mobile files", (t) => {
+  const repo = createRepoFixture();
+  t.after(repo.cleanup);
+
+  const head = repo.save({
+    "apps/mobile/src/settings.android.ts": "export const a=1;",
+    "apps/desktop/src/main.ts": "export const x=1;",
+  });
+
+  const byId = repo.channelMap(repo.plan(head));
+  assert.equal(byId["internal-testflight-ios"].status, "skip");
+  assert.equal(byId["public-mac"].status, "required");
+
+  for (const id of ["public-linux", "public-windows", "public-android"])
+    assert.equal(byId[id].status, "deferred");
+
+  const plan = repo.channelMap(
+    repo.plan(head, {
+      platforms: "android",
+      baselines: { publicAndroid: repo.base, publicMac: repo.base },
+    }),
+  );
+
+  assert.equal(plan["public-mac"].status, "deferred");
+  assert.equal(plan["public-android"].status, "required");
+  assert.throws(() => repo.plan(head, { platforms: "ios,ios" }), /platforms/u);
+});
+
+test("Mac-only inputs and version edits leave the daily feeds untouched", async (t) => {
+  const repo = createRepoFixture();
+  t.after(repo.cleanup);
+
+  const head = repo.save({
+    "apps/desktop/src/macos-worker-panel.ts": "export const panel=true;",
+    "packages/omnyo-app/package.json": {
+      name: "omnyo-app",
+      version: "1.0.345",
+    },
+  });
+
+  const map = repo.channelMap(
+    repo.plan(head, {
+      platforms: "all",
+      baselines: {
+        publicMac: repo.base,
+        publicWindows: repo.base,
+        publicLinux: repo.base,
+        publicAndroid: repo.base,
+        ios: repo.base,
+      },
+    }),
+  );
+
+  assert.equal(map["public-mac"].status, "required");
+
+  for (const id of [
+    "public-windows",
+    "public-linux",
+    "public-android",
+    "internal-testflight-ios",
+  ])
+    assert.equal(map[id].status, "skip", id);
+
+  const planned = await planReleaseChannels(
+    {
+      sourceDirectory: repo.root,
+      head,
+      publicMacBase: head,
+      iosBase: repo.base,
+      relayBase: repo.base,
+    },
+    () => assert.fail("queried deferred feed"),
+  );
+
+  assert.equal(repo.channelMap(planned)["public-windows"].status, "deferred");
 });

@@ -1,4 +1,5 @@
-import { execFile } from "node:child_process";
+import { isPureReleaseVersionBump } from "./release-version-inputs.mjs";
+import { execFile, execFileSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { promisify } from "node:util";
 import { BUNDLED_PLUGINS } from "../../apps/server/src/services/plugins/builtin-registry.ts";
@@ -199,7 +200,19 @@ export async function classifyHotInputs({ repoRoot, baseCommit, commit }) {
       const root = path.split("/").slice(0, 2).join("/");
       const pluginRoot = BUNDLED_ROOTS.has(root) ? root : null;
 
-      return isDocsOrTests(path, pluginRoot)
+      return isDocsOrTests(path, pluginRoot) ||
+        (regular &&
+          isPureReleaseVersionBump(
+            path,
+            (rev, file) =>
+              execFileSync("git", ["show", rev + ":" + file], {
+                cwd: repoRoot,
+                encoding: "utf8",
+                stdio: ["ignore", "pipe", "ignore"],
+              }),
+            baseCommit,
+            commit,
+          ))
         ? []
         : [{ path, regular, pluginRoot }];
     },

@@ -1,3 +1,4 @@
+import { requireDailyProof } from "./daily-native.mjs";
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -116,7 +117,13 @@ async function checkMain({ commit, version }) {
 }
 
 const production = {
-  verifyCompanions,
+  async verifyCompanions(input) {
+    const groups = await verifyCompanions(input);
+
+    if (input.mode !== "verify-only") await requireDailyProof(input, groups);
+
+    return groups;
+  },
   assets,
   checkMain,
   checkGithub: (commit) => checkGithub(root, commit),

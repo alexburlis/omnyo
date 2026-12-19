@@ -277,17 +277,19 @@ test("compiled preparation and readiness bind the same companion paths and flags
   assert.deepEqual(prepare.slice(2, -4), ready.slice(2));
   assert.equal(ready[ready.indexOf("--output-dir") + 1], join(ctx.dir, "mac"));
 
-  for (const flag of [
-    "--require-mobile-lockstep",
-    "--require-desktop-lockstep",
-    "--relay-assets",
-    "/windows",
-    "/linux",
-    "/android",
-    "/job",
-  ])
+  for (const flag of ["--relay-assets", "/job"])
     assert.ok(ready.includes(flag));
   assert.ok(!ready.includes("/notary"));
+
+  for (const path of ["/android", "/windows", "/linux"])
+    assert.ok(!ready.includes(path));
+  ctx.plan.channels = [{ id: "public-windows", status: "required" }];
+  const windows = macArgs(ctx, "ready");
+  assert.ok(
+    windows.includes("/windows") &&
+      !windows.includes("/linux") &&
+      !windows.includes("/job"),
+  );
 });
 
 test("approved producer joins before receipt hashes exist and wait is prepare-only", async (t) => {
