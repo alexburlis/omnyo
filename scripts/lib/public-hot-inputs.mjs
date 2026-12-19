@@ -5,7 +5,7 @@ import {
 } from "./release-version-inputs.mjs";
 import { execFile, execFileSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
-import { promisify } from "node:util";
+import { isDeepStrictEqual, promisify } from "node:util";
 import { BUNDLED_PLUGINS } from "../../apps/server/src/services/plugins/builtin-registry.ts";
 import { runtimeInputPaths } from "../web-build-manifest.mjs";
 
@@ -199,7 +199,118 @@ async function classifyBundledPlugin(repoRoot, commit, root, files) {
   return manifest.omnyo != null && manifest.omnyo.host === undefined;
 }
 
+export function isChimeSound(path) {
+  return /^standalone-plugins\/chime\/assets\/sounds\/[^/]+\.wav$/u.test(path);
+}
+
+const builderConfig = "apps/desktop/electron-builder.config.json";
+
+const builderSections = new Map([
+  ["public-mac", ["mac", "mas", "masDev", "dmg", "pkg"]],
+  [
+    "public-windows",
+    [
+      "win",
+      "nsis",
+      "nsisWeb",
+      "portable",
+      "appx",
+      "msi",
+      "msiWrapped",
+      "squirrelWindows",
+    ],
+  ],
+  [
+    "public-linux",
+    ["linux", "appImage", "deb", "rpm", "snap", "flatpak", "pacman", "apk"],
+  ],
+]);
+
+const builderTools = new Map([
+  ["appimage", "public-linux"],
+  ["nsis", "public-windows"],
+  ["winCodeSign", "public-windows"],
+  ["wine", "public-windows"],
+]);
+
+function readRevision(repoRoot, revision, path) {
+  return execFileSync("git", ["show", revision + ":" + path], {
+    cwd: repoRoot,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "ignore"],
+    timeout: 60_000,
+  });
+}
+
+function builderTargets(repoRoot, baseCommit, commit) {
+  const targets = new Set();
+
+  try {
+    const configs = [baseCommit, commit].map((revision) =>
+      JSON.parse(readRevision(repoRoot, revision, builderConfig)),
+    );
+
+    const record = (value) =>
+      value !== null && typeof value === "object" && !Array.isArray(value);
+
+    if (!configs.every(record)) return null;
+    const [before, after] = configs;
+
+    for (const [channel, sections] of builderSections) {
+      for (const key of sections) {
+        if (!isDeepStrictEqual(before[key], after[key])) targets.add(channel);
+        delete before[key];
+        delete after[key];
+      }
+    }
+
+    const tools = configs.map((config) =>
+      config.toolsets === undefined ? {} : config.toolsets,
+    );
+
+    if (tools.every(record)) {
+      for (const [key, channel] of builderTools) {
+        if (!isDeepStrictEqual(tools[0][key], tools[1][key]))
+          targets.add(channel);
+        delete tools[0][key];
+        delete tools[1][key];
+      }
+
+      before.toolsets = tools[0];
+      after.toolsets = tools[1];
+    }
+
+    return isDeepStrictEqual(before, after) ? targets : null;
+  } catch {
+    return null;
+  }
+}
+
+export function desktopTargetsForDiff(repoRoot, baseCommit, commit) {
+  let builder;
+
+  return (path) => {
+    if (path === builderConfig) {
+      if (builder === undefined)
+        builder = builderTargets(repoRoot, baseCommit, commit);
+
+      return builder;
+    }
+
+    const channel = desktopOnlyChannel(path);
+
+    return channel ? new Set([channel]) : null;
+  };
+}
+
 export function desktopOnlyChannel(path) {
+  if (
+    isChimeSound(path) ||
+    path === "packages/omnyo-app/scripts/sign-mac-native-code.mjs" ||
+    path === "packages/omnyo-app/scripts/sign-mac-native-code.d.mts"
+  )
+    return "public-mac";
+
   if (!path.startsWith("apps/desktop/")) return null;
 
   if (
@@ -225,25 +336,22 @@ export function desktopOnlyChannel(path) {
 }
 
 export async function classifyHotInputs({ repoRoot, baseCommit, commit }) {
+  const targetsFor = desktopTargetsForDiff(repoRoot, baseCommit, commit);
+
   const files = (await committedDiff(repoRoot, baseCommit, commit)).flatMap(
     ({ path, regular }) => {
       const root = path.split("/").slice(0, 2).join("/");
       const pluginRoot = BUNDLED_ROOTS.has(root) ? root : null;
 
-      const target = desktopOnlyChannel(path);
+      const targets = targetsFor(path);
 
-      return (regular && target !== null && target !== "public-mac") ||
+      return (regular && targets !== null && !targets.has("public-mac")) ||
         isDocsOrTests(path, pluginRoot) ||
         (regular && isDeliveryScript(path)) ||
         (regular &&
           isPureReleaseVersionBump(
             path,
-            (rev, file) =>
-              execFileSync("git", ["show", rev + ":" + file], {
-                cwd: repoRoot,
-                encoding: "utf8",
-                stdio: ["ignore", "pipe", "ignore"],
-              }),
+            (rev, file) => readRevision(repoRoot, rev, file),
             baseCommit,
             commit,
           ))
@@ -289,6 +397,7 @@ export async function classifyHotInputs({ repoRoot, baseCommit, commit }) {
     const { path, regular, pluginRoot } = file;
 
     if (
+      isChimeSound(path) ||
       inRoots(COMPILED_ROOTS, path) ||
       inRoots(rootInputs, path) ||
       inRoots(nativePackages, path)
@@ -319,7 +428,7 @@ export async function classifyHotInputs({ repoRoot, baseCommit, commit }) {
 
   if (
     pluginChanges.size > 0 &&
-    compiledPaths.every((path) => desktopOnlyChannel(path) !== null)
+    compiledPaths.every((path) => targetsFor(path) !== null)
   ) {
     await verifyBundledRegistry(repoRoot, commit);
 

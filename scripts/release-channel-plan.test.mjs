@@ -47,7 +47,7 @@ function createRepoFixture() {
       mkdirSync(join(absPath, ".."), { recursive: true });
       writeFileSync(
         absPath,
-        typeof content === "string"
+        typeof content === "string" || Buffer.isBuffer(content)
           ? content
           : `${JSON.stringify(content, null, 2)}\n`,
       );
@@ -282,6 +282,203 @@ test("CLI can emit JSON and its Markdown summary from the same plan", (t) => {
   assert.equal(result.stderr, `${formatSummaryTable(plan)}\n`);
 });
 
+async function planWithHot(repo, base, head, overrides = {}) {
+  return repo.channelMap(
+    await planReleaseChannels(
+      {
+        sourceDirectory: repo.root,
+        head,
+        platforms: "all",
+        publicMacBase: base,
+        publicWindowsBase: base,
+        publicLinuxBase: base,
+        publicAndroidBase: base,
+        iosBase: base,
+        landingBase: base,
+        demoBase: base,
+        relayBase: base,
+        ...overrides,
+      },
+      () => assert.fail("no external feeds"),
+      (input) => planPublicHot(input, async () => null),
+    ),
+  );
+}
+
+const builderPath = "apps/desktop/electron-builder.config.json";
+
+const readSource = (path) =>
+  readFileSync(new URL("../" + path, import.meta.url));
+
+test("Electron Builder compares platform sections against each desktop feed", async (t) => {
+  const repo = createRepoFixture();
+  t.after(repo.cleanup);
+  const config = JSON.parse(readSource(builderPath));
+
+  const base = repo.save({
+    [builderPath]: config,
+    "apps/server/src/services/system/public-hot-update.ts": "export {};",
+  });
+
+  const mac = repo.save({
+    [builderPath]: {
+      ...config,
+      mac: { ...config.mac, minimumSystemVersion: "14.0.0" },
+    },
+  });
+
+  const desktops = ["public-mac", "public-windows", "public-linux"];
+
+  const check = (rows, required) => {
+    for (const id of desktops) {
+      assert.equal(
+        rows[id].status,
+        required.includes(id) ? "required" : "skip",
+        id,
+      );
+      assert.deepEqual(
+        rows[id].changedPaths,
+        required.includes(id) ? [builderPath] : [],
+        id,
+      );
+    }
+  };
+
+  check(
+    repo.channelMap(
+      repo.plan(mac, {
+        platforms: "all",
+        baselines: { publicMac: base, publicWindows: base, publicLinux: base },
+      }),
+    ),
+    ["public-mac"],
+  );
+  check(await planWithHot(repo, base, mac), ["public-mac"]);
+
+  const web = "apps/app/src/index.ts";
+
+  const winConfig = {
+    ...config,
+    nsis: { ...config.nsis, oneClick: false },
+    win: { ...config.win, icon: "windows.ico" },
+  };
+
+  const win = repo.save({
+    [builderPath]: winConfig,
+    [web]: "export const app=2;",
+  });
+
+  const windows = await planWithHot(repo, base, win);
+  check(windows, ["public-windows"]);
+  assert.deepEqual(windows["public-hot"].changedPaths, [web]);
+  assert.equal(windows["public-hot"].status, "required");
+
+  const linux = repo.save({
+    [builderPath]: {
+      ...winConfig,
+      linux: { ...config.linux, category: "Utility" },
+    },
+  });
+
+  check(await planWithHot(repo, base, linux), [
+    "public-windows",
+    "public-linux",
+  ]);
+  check(await planWithHot(repo, base, linux, { publicWindowsBase: win }), [
+    "public-linux",
+  ]);
+
+  const tool = repo.save({
+    [builderPath]: { ...config, toolsets: { appimage: "1.0.4" } },
+  });
+
+  check(await planWithHot(repo, base, tool), ["public-linux"]);
+  const shared = repo.save({ [builderPath]: { ...config, asar: false } });
+  check(await planWithHot(repo, base, shared), desktops);
+  const invalid = repo.save({ [builderPath]: "{" });
+  check(await planWithHot(repo, base, invalid), desktops);
+});
+
+test("Chime WAV changes rebuild Mac and iOS even when plugin updates are hot-compatible", async (t) => {
+  const repo = createRepoFixture();
+  t.after(repo.cleanup);
+  const config = JSON.parse(readSource(builderPath));
+  const { expo } = JSON.parse(readSource("apps/mobile/app.json"));
+  assert.ok(expo.plugins.includes("./plugins/with-ios-chime-sounds"));
+  const directory = "standalone-plugins/chime/assets/sounds";
+  assert.ok(
+    config.mac.extraResources.some(
+      ({ from, filter }) =>
+        from === "../../" + directory && filter.includes("*.wav"),
+    ),
+  );
+  const path = directory + "/omnyo-approval.wav";
+  const sound = readSource(path);
+  const registry = "apps/server/src/services/plugins/builtin-registry.ts";
+  const plugin = "standalone-plugins/chime/package.json";
+
+  const base = repo.save({
+    [builderPath]: config,
+    [registry]: readSource(registry),
+    [plugin]: readSource(plugin),
+    "packages/bundled-plugins/package.json": {
+      name: "@omnyo/bundled-plugins",
+      dependencies: { "omnyo-plugin-chime-local": "workspace:*" },
+    },
+    [path]: sound,
+    "apps/server/src/services/system/public-hot-update.ts": "export {};",
+  });
+
+  sound[sound.length - 1] ^= 1;
+  const head = repo.save({ [path]: sound });
+  const hot = await planWithHot(repo, base, head);
+
+  const saved = repo.channelMap(
+    repo.plan(head, {
+      platforms: "all",
+      baselines: {
+        publicMac: base,
+        publicWindows: base,
+        publicLinux: base,
+        publicAndroid: base,
+      },
+      privatePlan: privateIosPlan(head, base, []),
+    }),
+  );
+
+  for (const rows of [hot, saved]) {
+    for (const id of ["public-mac", "internal-testflight-ios"]) {
+      assert.equal(rows[id].status, "required", id);
+      assert.deepEqual(rows[id].changedPaths, [path]);
+    }
+
+    for (const id of ["public-windows", "public-linux", "public-android"])
+      assert.equal(rows[id].status, "skip", id);
+  }
+
+  assert.equal(hot["public-hot"].status, "skip");
+  const drift = await planWithHot(repo, base, head, { publicMacBase: head });
+  assert.equal(drift["public-mac"].status, "skip");
+  assert.equal(drift["internal-testflight-ios"].status, "required");
+  const reverted = repo.save({ [path]: readSource(path) });
+  const restored = await planWithHot(repo, head, reverted, { iosBase: base });
+  assert.equal(restored["public-mac"].status, "required");
+  assert.equal(restored["internal-testflight-ios"].status, "skip");
+
+  const icon = "standalone-plugins/chime/assets/icon.svg";
+
+  const pluginOnly = await planWithHot(
+    repo,
+    base,
+    repo.save({ [icon]: "<svg/>" }),
+  );
+
+  assert.equal(pluginOnly["public-mac"].status, "skip");
+  assert.equal(pluginOnly["internal-testflight-ios"].status, "skip");
+  assert.equal(pluginOnly["public-hot"].status, "required");
+  assert.deepEqual(pluginOnly["public-hot"].changedPaths, [icon]);
+});
+
 test("unpackaged smoke checks never select a native build or suppress compatible web changes", async (t) => {
   const repo = createRepoFixture();
   t.after(repo.cleanup);
@@ -316,27 +513,7 @@ test("unpackaged smoke checks never select a native build or suppress compatible
     repo.plan(smoke, { platforms: "all", baselines }),
   );
 
-  const plan = async (head) =>
-    repo.channelMap(
-      await planReleaseChannels(
-        {
-          sourceDirectory: repo.root,
-          head,
-          platforms: "all",
-          publicMacBase: base,
-          publicWindowsBase: base,
-          publicLinuxBase: base,
-          publicAndroidBase: base,
-          iosBase: base,
-          landingBase: base,
-          demoBase: base,
-          relayBase: base,
-        },
-        () => assert.fail("no external feeds"),
-        (input) => planPublicHot(input, async () => null),
-      ),
-    );
-
+  const plan = (head) => planWithHot(repo, base, head);
   const live = await plan(smoke);
   const desktops = ["public-mac", "public-windows", "public-linux"];
 
@@ -1627,6 +1804,7 @@ test("Mac packaging changes skip daily builds while the shared desktop PNG still
     "workflow-installer/Installer.swift",
   ]
     .map((name) => desktop + name)
+    .concat("packages/omnyo-app/scripts/sign-mac-native-code.mjs")
     .sort();
 
   const base = repo.save({
@@ -1639,26 +1817,8 @@ test("Mac packaging changes skip daily builds while the shared desktop PNG still
     Object.fromEntries(macFiles.map((name) => [name, "mac packaging"])),
   );
 
-  const plan = async (head) =>
-    repo.channelMap(
-      await planReleaseChannels(
-        {
-          sourceDirectory: repo.root,
-          head,
-          platforms: "all",
-          publicMacBase: base,
-          publicWindowsBase: older,
-          publicLinuxBase: base,
-          publicAndroidBase: base,
-          iosBase: base,
-          landingBase: base,
-          demoBase: base,
-          relayBase: base,
-        },
-        () => assert.fail("no external feeds"),
-        (input) => planPublicHot(input, async () => null),
-      ),
-    );
+  const plan = (head) =>
+    planWithHot(repo, base, head, { publicWindowsBase: older });
 
   const packaging = await plan(head);
   assert.deepEqual(packaging["public-mac"].changedPaths, macFiles);

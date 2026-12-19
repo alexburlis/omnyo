@@ -31,7 +31,8 @@ import {
 import { filterMobileChangedPaths } from "./lib/mobile-inputs.mjs";
 import {
   classifyHotInputs,
-  desktopOnlyChannel,
+  desktopTargetsForDiff,
+  isChimeSound,
 } from "./lib/public-hot-inputs.mjs";
 import { planPublicHot } from "./lib/public-hot-plan.mjs";
 import {
@@ -1094,6 +1095,16 @@ export function classifyPublicChannels({
 
   const linuxCommand = dailyCommand("linux");
 
+  const iosPaths = new Set(
+    privateIosComparison?.paths ?? mobileChangesSince(iosBase),
+  );
+
+  if (iosBase) {
+    for (const path of changesSince(iosBase)) {
+      if (isChimeSound(path)) iosPaths.add(path);
+    }
+  }
+
   const internalIosChannel = buildStandardChannel({
     id: "internal-testflight-ios",
     name: "Internal TestFlight iOS (owner-only)",
@@ -1106,7 +1117,7 @@ export function classifyPublicChannels({
     command: iosCommand,
     changedPaths: mobileInputsFor(
       "ios",
-      privateIosComparison?.paths ?? mobileChangesSince(iosBase),
+      [...iosPaths],
       repository,
       iosBase,
       headCommit,
@@ -1133,9 +1144,18 @@ export function classifyPublicChannels({
       "Public Android baseline unavailable (pass --public-android-base or run online).",
   });
 
+  const targetsByBaseline = new Map();
+
   const buildDesktopChannel = (details) => {
-    const applies = (path) =>
-      (desktopOnlyChannel(path) ?? details.id) === details.id;
+    if (!targetsByBaseline.has(details.baseline)) {
+      targetsByBaseline.set(
+        details.baseline,
+        desktopTargetsForDiff(repository, details.baseline, headCommit),
+      );
+    }
+
+    const targetsFor = targetsByBaseline.get(details.baseline);
+    const applies = (path) => targetsFor(path)?.has(details.id) ?? true;
 
     const channel = buildStandardChannel({
       ...details,
@@ -1160,7 +1180,7 @@ export function classifyPublicChannels({
       };
 
     const native = channel.changedPaths.filter(
-      (path) => desktopOnlyChannel(path) === details.id,
+      (path) => targetsFor(path) !== null,
     );
 
     const compiled =
