@@ -282,6 +282,112 @@ test("CLI can emit JSON and its Markdown summary from the same plan", (t) => {
   assert.equal(result.stderr, `${formatSummaryTable(plan)}\n`);
 });
 
+test("unpackaged smoke checks never select a native build or suppress compatible web changes", async (t) => {
+  const repo = createRepoFixture();
+  t.after(repo.cleanup);
+  const lifecycle = "apps/desktop/scripts/smoke-linux-appimage-lifecycle.mjs";
+
+  const source = readFileSync(
+    new URL("../" + lifecycle, import.meta.url),
+    "utf8",
+  );
+
+  const base = repo.save({
+    [lifecycle]: source,
+    "apps/server/src/services/system/public-hot-update.ts": "export {};",
+  });
+
+  const smoke = repo.save({
+    [lifecycle]: source + '\nconsole.log("Lifecycle check complete");\n',
+  });
+
+  const baselines = {
+    publicMac: base,
+    publicWindows: base,
+    publicLinux: base,
+    ios: base,
+    publicAndroid: base,
+    relay: base,
+    demo: base,
+    landing: base,
+  };
+
+  const direct = repo.channelMap(
+    repo.plan(smoke, { platforms: "all", baselines }),
+  );
+
+  const plan = async (head) =>
+    repo.channelMap(
+      await planReleaseChannels(
+        {
+          sourceDirectory: repo.root,
+          head,
+          platforms: "all",
+          publicMacBase: base,
+          publicWindowsBase: base,
+          publicLinuxBase: base,
+          publicAndroidBase: base,
+          iosBase: base,
+          landingBase: base,
+          demoBase: base,
+          relayBase: base,
+        },
+        () => assert.fail("no external feeds"),
+        (input) => planPublicHot(input, async () => null),
+      ),
+    );
+
+  const live = await plan(smoke);
+  const desktops = ["public-mac", "public-windows", "public-linux"];
+
+  for (const rows of [direct, live]) {
+    for (const id of [
+      ...desktops,
+      "internal-testflight-ios",
+      "public-android",
+    ]) {
+      assert.equal(rows[id].status, "skip", id);
+      assert.deepEqual(rows[id].changedPaths, []);
+    }
+  }
+
+  assert.equal(live["public-hot"].status, "skip");
+  const web = "apps/app/src/index.ts";
+
+  const mixed = await plan(
+    repo.save({
+      "apps/desktop/scripts/smoke-output.mjs": "export {};",
+      "apps/desktop/scripts/smoke-packaged-npm.mjs": "export {};",
+      "apps/desktop/scripts/measure-packaged-startup.mjs": "export {};",
+      "apps/desktop/workflow-installer/PublicReleaseTests.swift":
+        "precondition(true)",
+      "apps/relay/scripts/bench-upload.ts": "export {};",
+      "apps/server/scripts/dev-supervisor.mjs": "export {};",
+      "apps/server/scripts/key-store-selftest.mjs": "export {};",
+      "apps/server/scripts/desktop-browser-broker-smoke.mjs": "export {};",
+      "packages/omnyo-app/scripts/smoke-boot.mjs": "export {};",
+      "apps/relay/scripts/load-smoke.mjs": "export {};",
+      [web]: "export const app=2;",
+    }),
+  );
+
+  assert.equal(mixed["public-hot"].status, "required");
+  assert.deepEqual(mixed["public-hot"].changedPaths, [web]);
+  assert.equal(mixed["omnyo-relay"].route, "upload-public-assets");
+
+  for (const id of desktops) assert.equal(mixed[id].status, "skip", id);
+  const hook = "apps/desktop/scripts/prepare-native-modules.cjs";
+
+  const packaging = await plan(
+    repo.save({ [hook]: "module.exports = ()=>{};" }),
+  );
+
+  for (const id of desktops) {
+    assert.equal(packaging[id].status, "required", id);
+    assert.deepEqual(packaging[id].changedPaths, [hook]);
+  }
+});
+
 test("docs and tests-only diffs skip required public channels and exclude external TestFlight + App Store", () => {
   const repo = createRepoFixture();
 

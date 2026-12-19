@@ -26,6 +26,7 @@ import {
 import {
   isPureReleaseVersionBump,
   isDeliveryScript,
+  isUnpackagedCheck,
 } from "./lib/release-version-inputs.mjs";
 import { filterMobileChangedPaths } from "./lib/mobile-inputs.mjs";
 import {
@@ -151,6 +152,7 @@ function isIgnoredDocOrTest(path) {
     return false;
 
   return (
+    isUnpackagedCheck(path) ||
     /\.md$/u.test(path) ||
     /^(?:docs|tests|examples)\//u.test(path) ||
     /(?:^|\/)(?:README(?:\.(?:txt|rst))?|AGENTS\.md|DESIGN\.md|LICENSE|NOTICE)$/u.test(

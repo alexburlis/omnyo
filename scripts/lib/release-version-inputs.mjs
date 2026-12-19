@@ -70,3 +70,33 @@ export function isDeliveryScript(path) {
 
   return Boolean(match && deliveryScripts.has(match[1]));
 }
+
+const unpackagedChecks = new Set([
+  "apps/desktop/scripts/child-process-helpers.mjs",
+  "apps/desktop/scripts/measure-packaged-startup.mjs",
+  "apps/desktop/scripts/packaged-app-launch.d.mts",
+  "apps/desktop/scripts/packaged-app-launch.mjs",
+  "apps/desktop/scripts/packaged-app-paths.mjs",
+  "apps/desktop/scripts/run-electron-dev.mjs",
+  "apps/desktop/scripts/run-packaged-app.mjs",
+  "apps/desktop/scripts/smoke-browser-broker.mjs",
+  "apps/desktop/scripts/smoke-browser-cdp.mjs",
+  "apps/desktop/scripts/smoke-linux-appimage-lifecycle.mjs",
+  "apps/desktop/scripts/smoke-output.mjs",
+  "apps/desktop/scripts/smoke-packaged-app.mjs",
+  "apps/desktop/scripts/smoke-packaged-npm.mjs",
+  "apps/desktop/scripts/smoke-private-updater.mjs",
+  "apps/desktop/workflow-installer/PublicReleaseTests.swift",
+  "apps/relay/scripts/bench-upload.ts",
+  "apps/relay/scripts/load-smoke.mjs",
+  "apps/server/scripts/dev-supervisor.mjs",
+  "apps/server/scripts/key-store-selftest.mjs",
+  "apps/server/scripts/desktop-browser-broker-smoke.mjs",
+  "apps/server/scripts/watch-interest-benchmark.mjs",
+  "packages/omnyo-app/scripts/smoke-boot.mjs",
+  "packages/omnyo-app/scripts/smoke-tarball.mjs",
+]);
+
+export function isUnpackagedCheck(path) {
+  return unpackagedChecks.has(path);
+}

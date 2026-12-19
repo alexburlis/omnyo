@@ -1,6 +1,7 @@
 import {
   isPureReleaseVersionBump,
   isDeliveryScript,
+  isUnpackagedCheck,
 } from "./release-version-inputs.mjs";
 import { execFile, execFileSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
@@ -70,6 +71,7 @@ function isPackagedMarkdown(path, pluginRoot) {
 
 function isDocsOrTests(path, pluginRoot) {
   if (
+    isUnpackagedCheck(path) ||
     /^(?:docs|examples|tests)\//u.test(path) ||
     /(?:^|\/)(?:test|tests|testing|e2e|__tests__|__fixtures__|__snapshots__|\.ladle)\//u.test(
       path,
