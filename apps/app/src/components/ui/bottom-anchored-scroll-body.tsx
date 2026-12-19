@@ -330,7 +330,7 @@ export function BottomAnchoredScrollBody({
     ) => {
       const scrollArea = scrollAreaRef.current;
 
-      if (!scrollArea) return;
+      if (!scrollArea) return false;
       const previous = scrollArea.scrollTop;
 
       const scrollHeight =
@@ -347,7 +347,7 @@ export function BottomAnchoredScrollBody({
         expectedScrollTopRef.current = null;
         lastScrollTopRef.current = previous;
 
-        return;
+        return false;
       }
 
       scrollArea.scrollTop = top;
@@ -356,7 +356,10 @@ export function BottomAnchoredScrollBody({
       expectedScrollTopRef.current =
         Math.abs(applied - previous) >= 0.5 ? applied : null;
 
-      if (applied !== previous) notifyToolbarScrollEdge(scrollArea);
+      if (applied === previous) return false;
+      notifyToolbarScrollEdge(scrollArea);
+
+      return true;
     },
     [],
   );
@@ -465,32 +468,36 @@ export function BottomAnchoredScrollBody({
         return;
       }
 
-      const stepScrollHeight = scrollArea.scrollHeight;
-      const stepClientHeight = scrollArea.clientHeight;
-      const stepTarget = Math.max(0, stepScrollHeight - stepClientHeight);
-      const distance = stepTarget - scrollArea.scrollTop;
+      const current = scrollArea.scrollTop;
 
-      if (Math.abs(distance) <= 1) {
-        writeScrollTop(stepTarget, {
-          scrollHeight: stepScrollHeight,
-          clientHeight: stepClientHeight,
-        });
+      const metrics = {
+        scrollHeight: scrollArea.scrollHeight,
+        clientHeight: scrollArea.clientHeight,
+      };
 
-        return;
-      }
+      const stepTarget = Math.max(
+        0,
+        metrics.scrollHeight - metrics.clientHeight,
+      );
+
+      const distance = stepTarget - current;
 
       const elapsed =
         previousTime === null ? 16 : Math.min(64, time - previousTime);
 
+      const delta =
+        distance * (1 - Math.exp(-elapsed / FOLLOW_LATEST_TIME_CONSTANT_MS));
+
+      if (
+        Math.abs(distance) <= 1 ||
+        !writeScrollTop(current + delta, metrics)
+      ) {
+        writeScrollTop(stepTarget, metrics);
+
+        return;
+      }
+
       previousTime = time;
-      writeScrollTop(
-        scrollArea.scrollTop +
-          distance * (1 - Math.exp(-elapsed / FOLLOW_LATEST_TIME_CONSTANT_MS)),
-        {
-          scrollHeight: stepScrollHeight,
-          clientHeight: stepClientHeight,
-        },
-      );
       followFrameRef.current = window.requestAnimationFrame(step);
     };
 
