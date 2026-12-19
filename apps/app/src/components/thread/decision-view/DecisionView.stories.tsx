@@ -309,6 +309,8 @@ function promptPreviewFor(decision: DecisionRequest): string {
       return decision.title;
     case "approval":
       return decision.payload.reason ?? "Approval needed";
+    case "proposal":
+      return decision.proposal.label;
     case "prose_ask":
       return decision.needsYou.text;
   }

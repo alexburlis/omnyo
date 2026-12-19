@@ -183,7 +183,7 @@ import {
   type WorkspaceChangedFileSelection,
 } from "@/components/workspace/workspace-change-summary";
 import { FloatingThreadGoal } from "@/components/promptbox/banner/ThreadGoalCard";
-import { resolveComposerWorkingState } from "@/components/promptbox/ComposerWorkingTab";
+import { resolveComposerWorkingState } from "@/components/promptbox/composer-activity";
 import {
   ThreadCompanionHost,
   ThreadPaneTopOverlay,
@@ -212,7 +212,7 @@ import {
 } from "@/components/secondary-panel/thread-info-fixed-tab-navigation";
 import { ComposerThreadDetailsContext } from "@/components/promptbox/ComposerThreadDetailsContext";
 import {
-  ThreadComposerDetails,
+  createThreadComposerDetails,
   ThreadDetailHeader,
 } from "./ThreadDetailHeader";
 import {
@@ -3200,13 +3200,12 @@ function ThreadDetailViewContent(
     threadEnvironmentGoneStatus === null &&
     !isReadOnlyDisplay;
 
-  const chatDetails = (
-    <ThreadComposerDetails
-      threadId={thread.id}
-      checkout={threadCheckoutDisplay}
-      environmentLabel={threadEnvironmentLabel}
-    />
-  );
+  const chatDetails = createThreadComposerDetails({
+    threadId: thread.id,
+    checkout: threadCheckoutDisplay,
+    environmentLabel: threadEnvironmentLabel,
+    host: resolvedThreadEnvironmentHost,
+  });
 
   const timelineHeader = (
     <>
@@ -3280,7 +3279,7 @@ function ThreadDetailViewContent(
             onCloseAutoFocus={onCloseAutoFocus}
           />
         )}
-        details={hasComposer ? null : chatDetails}
+        details={hasComposer ? null : chatDetails.content}
         isSecondaryPanelOpen={isSecondaryPanelOpen}
         onClosePane={onRequestClose ?? undefined}
         onToggleSecondaryPanel={toggleSecondaryPanel}

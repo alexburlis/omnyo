@@ -3,6 +3,50 @@ import { Icon } from "@omnyo/shared-ui/icon";
 import { chooseOption, type Draft } from "../lib/decision-inbox.ts";
 import { ANSWER_TEXT_MAX, type ThreadQuestion } from "../lib/questions.ts";
 
+export function ProposalChecks({ checks }: { checks: readonly string[] }) {
+  if (!checks.length) return null;
+
+  return (
+    <div className="ct-proposal-checks">
+      {checks.map((check) => (
+        <pre key={check}>{check}</pre>
+      ))}
+    </div>
+  );
+}
+
+export function ProposalActions({
+  disabled,
+  onDecide,
+}: {
+  disabled: boolean;
+  onDecide: (choice: "approve" | "deny") => void;
+}) {
+  return (
+    <>
+      {(["deny", "approve"] as const).map((choice) => (
+        <button
+          type="button"
+          key={choice}
+          className={choice === "approve" ? "ct-decision-primary" : undefined}
+          disabled={disabled}
+          onKeyDown={(event) => {
+            if (event.repeat && (event.key === "Enter" || event.key === " "))
+              event.preventDefault();
+          }}
+          onClick={(event) => {
+            event.stopPropagation();
+
+            if (event.detail <= 1) onDecide(choice);
+          }}
+        >
+          {choice === "approve" ? "Approve" : "Deny"}
+        </button>
+      ))}
+    </>
+  );
+}
+
 interface DecisionFieldProps {
   item: ThreadQuestion;
   draft: Draft;

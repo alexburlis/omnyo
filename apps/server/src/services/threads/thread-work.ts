@@ -862,6 +862,7 @@ export function buildThreadWorkSummaries(
       const input = {
         id: question.id,
         label: question.question.prompt,
+        ...(question.question.options.length === 0 && { textOnly: true }),
         kind: "question" as const,
       };
 
@@ -880,6 +881,7 @@ export function buildThreadWorkSummaries(
           id: interaction.id,
           label: described.label,
           kind: described.kind,
+          ...(described.textOnly && { textOnly: true }),
         });
       } else
         evidence.waits.push({
@@ -1310,6 +1312,7 @@ const FALLBACK_PENDING_INTERACTION_LABEL =
 function describePendingInteractionRequiredInput(rawPayload: string): {
   label: string;
   kind: "permission" | "question";
+  textOnly?: boolean;
 } {
   let rawJson: unknown;
 
@@ -1359,6 +1362,9 @@ function describePendingInteractionRequiredInput(rawPayload: string): {
         prompt || FALLBACK_PENDING_INTERACTION_LABEL,
       ),
       kind: "question",
+      textOnly: payload.questions.every(
+        (question) => !question.options?.length,
+      ),
     };
   }
 

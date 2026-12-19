@@ -533,6 +533,7 @@ export function collectInboxEntries(
           revision: snooze?.questionRevision ?? 0,
           label: input.label,
           permission: input.kind === "permission",
+          ...(input.textOnly && { textOnly: true }),
           snoozedUntil: snooze?.deadline ?? null,
         };
       };

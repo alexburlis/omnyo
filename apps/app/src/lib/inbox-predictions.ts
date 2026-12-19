@@ -635,6 +635,7 @@ export function predictInboxAct(
       });
     case "ok":
     case "wait-report":
+    case "deny-proposal":
     case "accept-proposal":
     case "keep-waiting":
     case "remind-later":

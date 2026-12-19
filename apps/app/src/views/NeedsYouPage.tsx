@@ -134,7 +134,12 @@ function NeedsYouItemRow({ row }: { row: NeedsYouRow }) {
             {row.details && row.details.length > 0 ? (
               <ul className="mt-1 space-y-0.5 text-xs text-subtle-foreground">
                 {row.details.map((detail, index) => (
-                  <li key={`${index}/${detail}`}>{detail}</li>
+                  <li
+                    className="whitespace-pre-wrap wrap-anywhere"
+                    key={`${index}/${detail}`}
+                  >
+                    {detail}
+                  </li>
                 ))}
               </ul>
             ) : null}

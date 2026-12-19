@@ -18,6 +18,7 @@ import {
   predictRetry,
   predictRetryAll,
   primaryIntent,
+  proposalOf,
   primaryLabel,
   questionThreadId,
   readyToArchive,
@@ -58,6 +59,41 @@ function key(value: string, change: Partial<KeyInput> = {}): KeyInput {
 }
 
 describe("Inbox card primaries", () => {
+  it("requires an explicit decision and binds both buttons to the reviewed proposal", () => {
+    const shown = card(
+      {
+        kind: "accept-proposal",
+        proposalKind: "watch",
+        label: "Watch the logs?",
+        waitId: "w",
+        receiptId: "watch",
+        checks: ["command:machine:read logs"],
+      },
+      {
+        causes: [
+          cause("result"),
+          cause("watch", { cause: "proposal" }),
+          cause("later", { cause: "proposal" }),
+        ],
+      },
+    );
+
+    const item = entry("root", { card: shown, state: "needs-you" });
+    const proposal = proposalOf(item);
+    assert.deepEqual(proposal?.checks, ["command:machine:read logs"]);
+
+    const request = {
+      waitId: "w",
+      threadId: "root",
+      latch: item.latch,
+      displayedReceiptIds: ["watch"],
+    };
+
+    assert.deepEqual(proposal?.approve, { action: "accept-proposal", ...request });
+    assert.deepEqual(proposal?.deny, { action: "deny-proposal", ...request });
+    assert.deepEqual(primaryIntent(item, shown, true, false), { kind: "command", command: "open" });
+  });
+
   it("labels every primary with its fixed button word", () => {
     const labels: [InboxPrimary, string][] = [
       [{ kind: "answer" }, "Answer"],
@@ -68,7 +104,7 @@ describe("Inbox card primaries", () => {
           waitId: "w",
           label: "On you: overlap recurs?",
         },
-        "On you: overlap recurs?",
+        "Review approval",
       ],
       [OK, "OK"],
       [{ kind: "reply", waiterTitles: [] }, "Reply"],
@@ -572,7 +608,7 @@ describe("Waiting rows", () => {
     );
   });
 
-  it("adds condition context to the hover card", () => {
+  it("adds condition context to waiting chat details", () => {
     assert.equal(waitingCondition(row({ kind: "scheduled", returnAt: TOMORROW_NINE })), null);
     assert.equal(
       waitingCondition(row({ kind: "check", reason: "GSC final data", checkCount: 2 })),

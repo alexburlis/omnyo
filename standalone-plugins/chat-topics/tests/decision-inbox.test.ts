@@ -15,6 +15,13 @@ import {
 import type { ThreadQuestion } from "../lib/questions.ts";
 import { card, entry, question, snapshot, waiting } from "./inbox-fixtures.ts";
 
+test("keeps text-only requests answerable outside Needs you", () => {
+  const text = entry("text", { state: "blocked", card: question("q", { textOnly: true }) });
+  const groups = decisionGroups(snapshot({ inbox: [text] }));
+  assert.deepEqual(groups.need, []);
+  assert.deepEqual(groups.finished, [text]);
+});
+
 test("keeps decisions across projects in server order, including questions during work and owner waits", () => {
   const ask = entry("ask", { card: question("q") });
 

@@ -300,7 +300,11 @@ describe("shared thread work API", () => {
       expect(
         snapshot.waiting.find((entry) => entry.threadId === waiter.id),
       ).toMatchObject({ state: "waiting", reason: { kind: "wait" } });
-      expect((await read(harness, source.id)).primary.label).toBe("needs-you");
+      const sourceWork = await read(harness, source.id);
+      expect(sourceWork.primary.label).toBe("blocked");
+      expect(sourceWork.requiredInput).toMatchObject([
+        { label: "Choose the scope.", textOnly: true },
+      ]);
     });
   });
 
@@ -364,7 +368,7 @@ describe("shared thread work API", () => {
   );
 
   it.each([null, "Schedule the Round 9 comparison."])(
-    "puts an owner ask in Needs you even while it also predicts an external wait (suggestion: %s)",
+    "keeps a free-text ask open even while it also predicts an external wait (suggestion: %s)",
     async (suggestion) => {
       await withTestHarness(async (harness) => {
         const { thread } = seedThreadFixture(harness);
@@ -407,7 +411,7 @@ describe("shared thread work API", () => {
         const work = await read(harness, thread.id);
 
         expect(work.primary).toEqual({
-          label: "needs-you",
+          label: "open",
           reason: {
             code: "assessed-ask",
             text: "Decide whether to schedule the Round 9 head-to-head comparison.",
@@ -428,7 +432,7 @@ describe("shared thread work API", () => {
         expect(
           snapshot.inbox.find((entry) => entry.threadId === thread.id),
         ).toMatchObject({
-          state: "needs-you",
+          state: "finished",
           view: "inbox",
           reason: {
             kind: "ask",
@@ -437,7 +441,7 @@ describe("shared thread work API", () => {
           card: { kind: "result" },
           archiveReady: false,
         });
-        expect(snapshot.counts.needsYou).toBe(1);
+        expect(snapshot.counts.needsYou).toBe(0);
       });
     },
   );
@@ -742,7 +746,17 @@ describe("shared thread work API", () => {
 
       expect(opened.status).toBe(200);
       const work = await read(harness, thread.id);
-      expect(work.primary.label).toBe("needs-you");
+      expect(work.primary.label).toBe("blocked");
+      expect(work.requiredInput[0]?.textOnly).toBe(true);
+
+      const inbox = inboxSnapshotSchema.parse(
+        await (await harness.app.request("/api/v1/inbox")).json(),
+      );
+
+      expect(inbox.counts.needsYou).toBe(0);
+      expect(
+        inbox.inbox.find((item) => item.threadId === thread.id)?.card,
+      ).toMatchObject({ kind: "question", textOnly: true });
       expect(work.activity).toHaveLength(1);
       expect(work.requiredInput).toHaveLength(1);
       expect(work.optionalInput).toHaveLength(1);
@@ -2001,6 +2015,7 @@ describe("work of chats a chat launched or parents", () => {
         expect.objectContaining({
           label: "Which environment should I use?",
           kind: "question",
+          textOnly: true,
         }),
       ]);
     });

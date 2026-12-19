@@ -239,9 +239,8 @@ footer capsule expands Working in place; Esc collapses it.
   multi-select question shows a button that opens the chat that asked, often a
   sub-chat, and you answer there. The X beside the question skips it, or all of
   them, without an answer; clicking a card outside its controls opens the chat.
-  Hovering a Needs you row shows its kind and
-  every outstanding cause; other rows show the hover card described below. Clicking
-  a card never adds a second line: its primary, Wait and Reply sit at the top of
+  Hovering a Needs you row shows its kind and every outstanding cause.
+  The primary action, Wait and Reply sit at the top of
   the row's ⋯ menu, beside Archive and Shelve. Right-click shows the usual chat
   menu. A card whose chat is still running shows the spinner unless
   the chat needs you or is blocked. The keys
@@ -264,12 +263,9 @@ footer capsule expands Working in place; Esc collapses it.
   while that is fresh, otherwise the server's running label. When the chat keeps
   a todo list, a done/total count ends that line and a thin bar under the row
   shows progress.
-- **Hover card.** Rest the mouse on a Failed, Finished, Ready to archive, Running or
-  Waiting row to see its state, project, machine and branch, what it is doing,
-  waiting for or delivered, todo progress, and the row's actions: Open, Reply,
-  Archive, Shelve and It happened where they apply. On a touch screen, tap the
-  ring at the end of the row to open the same card as a sheet. The ring fills
-  with todo progress and shows a check when the chat is finished.
+- **Touchscreen details.** Tap the ring at the end of a row to see the chat’s
+  status, project, machine, branch and available actions. The ring fills with
+  todo progress and shows a check when the chat is finished.
 - **Shelf.** Shelved chats that no other section shows, in sidebar Shelf order.
   Drag a Shelf row in the sidebar or Inbox to move it. Each row
   ends in the same state mark as a card for its current view. The section

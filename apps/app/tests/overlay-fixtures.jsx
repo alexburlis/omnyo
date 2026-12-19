@@ -8,6 +8,7 @@ import {
 import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 import { InlineRenameEditor } from "@omnyo/shared-ui/inline-rename-editor";
 import { useRenameController } from "@omnyo/shared-ui/inline-rename";
+import { PromptStopButton } from "../src/components/promptbox/PromptStopButton";
 import { ComposerPopupHost } from "../src/components/promptbox/ComposerPopupHost";
 import { TimelineSelectionMenu } from "../src/components/thread/timeline/TimelineSelectionMenu";
 import { installPluginRuntime } from "../src/lib/plugin-frontend";
@@ -251,6 +252,20 @@ const strip = {
 
 export function Header() {
   return <ProjectHeader />;
+}
+
+export function ComposerStop() {
+  return (
+    <div style={strip}>
+      <TooltipProvider delayDuration={0}>
+        <PromptStopButton
+          className="size-7"
+          onStop={() => {}}
+          hint={<span className="block">Running pnpm test</span>}
+        />
+      </TooltipProvider>
+    </div>
+  );
 }
 
 export function Picker() {

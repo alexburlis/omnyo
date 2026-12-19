@@ -26,8 +26,6 @@ type Tone = "live" | "attention" | "blocked" | "muted";
 
 type Placement = "visible" | "above" | "below" | "hidden";
 
-type Edge = "above" | "below" | "hidden";
-
 const STYLE_ID = "needs-you-callback-links";
 
 const ROW = ".omnyo-sidebar-hover-actions-row";
@@ -35,8 +33,6 @@ const ROW = ".omnyo-sidebar-hover-actions-row";
 const ANCHOR = "a[data-sidebar-thread-id]";
 
 const SCROLL_ROOT = '[data-sidebar="content"]';
-
-const SIDEBAR_PANEL = '[data-sidebar="panel"]';
 
 const HIDDEN_SIDEBAR =
   '[inert], [hidden], [data-collapsible="offcanvas"], [data-omnyo-retention-hidden]';
@@ -63,10 +59,6 @@ const BEAD_INSET_X = 1;
 const BEAD_INSET_Y = 7;
 
 const SPINE_X = BEAD_INSET_X + BEAD_WIDTH / 2;
-
-const CHIP_HEIGHT = 22;
-
-const CHIP_GAP = 6;
 
 const PULSE_MS = 1800;
 
@@ -97,14 +89,7 @@ const PLACE_LABEL: Record<Exclude<Placement, "visible">, string> = {
   hidden: "Not in this list",
 };
 
-const EDGE_GLYPH: Record<Edge, string> = {
-  above: "↑",
-  below: "↓",
-  hidden: "↗",
-};
-
-const SCOPES =
-  ".needs-you-links-layer, .needs-you-link-card, .needs-you-link-edges";
+const SCOPES = ".needs-you-links-layer, .needs-you-link-card";
 
 export const LINKS_CSS = `
 ${ROW} {
@@ -166,51 +151,6 @@ html[${ATTR_FOCUS}="hover"] ${ROW}:not(:has(${ANCHOR}[${ATTR_RELATED}])) {
 }
 .needs-you-links-layer .nyl-pulse.settle { animation-iteration-count: ${ACTIVE_PULSES}; }
 .needs-you-links-layer .nyl-bead { fill: var(--needs-you-tone); }
-
-.needs-you-link-edges {
-  position: fixed;
-  inset: 0;
-  pointer-events: none;
-  z-index: 41;
-}
-.needs-you-link-edges[data-sidebar-owned] { position: absolute; }
-.needs-you-link-edge {
-  position: absolute;
-  pointer-events: auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  box-sizing: border-box;
-  height: ${CHIP_HEIGHT}px;
-  margin: 0;
-  padding: 0 8px 0 0;
-  border: 1px solid var(--border-hairline);
-  border-radius: 6px;
-  background: var(--popover);
-  color: var(--popover-foreground);
-  box-shadow: var(--shadow-sm);
-  font: inherit;
-  font-size: 12px;
-  line-height: 20px;
-  white-space: nowrap;
-  animation: needs-you-link-in 140ms ease-out;
-}
-.needs-you-link-edge:hover {
-  background: color-mix(in oklab, var(--needs-you-tone) 10%, var(--popover));
-}
-.needs-you-link-edge:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: 1px;
-}
-.needs-you-link-edge .nyl-glyph {
-  flex: none;
-  width: 13px;
-  text-align: center;
-  font-weight: 600;
-  color: var(--needs-you-tone);
-}
-.needs-you-link-edge .nyl-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.needs-you-link-edge .nyl-more { flex: none; color: var(--muted-foreground); }
 
 .needs-you-link-card {
   position: fixed;
@@ -322,8 +262,7 @@ body:has([data-omnyo-portaled-overlay]:is([role="dialog"], [role="menu"], [role=
 @media (prefers-reduced-motion: reduce) {
   ${ROW} { transition: none; }
   .needs-you-links-layer,
-  .needs-you-link-card,
-  .needs-you-link-edge { animation: none; }
+  .needs-you-link-card { animation: none; }
   .needs-you-links-layer .nyl-pulse { display: none; }
 }
 `;
@@ -481,7 +420,6 @@ function isOwnMutation(record: MutationRecord): boolean {
 export class CallbackLinksDecorator {
   private data: LinkData | null = null;
   private activeId: string | null = null;
-  private openThread: ((threadId: string) => void) | null = null;
   private roots: Element[] = [];
   private rowObserver: MutationObserver | null = null;
   private shellObserver: MutationObserver | null = null;
@@ -494,8 +432,6 @@ export class CallbackLinksDecorator {
   private layer: SVGSVGElement | null = null;
   private drawn: string | null = null;
   private card: HTMLDivElement | null = null;
-  private edges: HTMLDivElement | null = null;
-  private readonly chips = new Map<Edge, HTMLButtonElement>();
   private pulse: {
     key: string;
     start: number;
@@ -545,14 +481,6 @@ export class CallbackLinksDecorator {
     if (this.pointer === null) return;
     this.pointer = null;
     this.schedule();
-  };
-  private readonly onChipClick = (event: MouseEvent) => {
-    const id =
-      event.currentTarget instanceof HTMLElement
-        ? event.currentTarget.dataset.threadId
-        : undefined;
-
-    if (id !== undefined && id !== "") this.openThread?.(id);
   };
   start(): void {
     try {
@@ -610,9 +538,6 @@ export class CallbackLinksDecorator {
     if (this.activeId === threadId) return;
     this.activeId = threadId;
     this.schedule();
-  }
-  setOpenThread(open: ((threadId: string) => void) | null): void {
-    this.openThread = open;
   }
   stop(): void {
     this.stopped = true;
@@ -713,17 +638,11 @@ export class CallbackLinksDecorator {
     this.layer = null;
     this.drawn = null;
     this.hideCard();
-    this.hideEdges();
     this.pulse = null;
   }
   private hideCard(): void {
     this.card?.remove();
     this.card = null;
-  }
-  private hideEdges(): void {
-    this.edges?.remove();
-    this.edges = null;
-    this.chips.clear();
   }
   private hovered(graph: LinkGraph): {
     id: string;
@@ -782,10 +701,6 @@ export class CallbackLinksDecorator {
     this.paintMarks(trace, mode);
     const points = this.locate(trace, focus.view, focus.index);
     const spineX = this.spineX(points, focus.view);
-
-    if (mode === "active")
-      this.showEdges(data, trace, subject, focus.view, points, spineX);
-    else this.hideEdges();
 
     this.draw(trace, subject, mode, focus.view.root, points, spineX);
 
@@ -1099,120 +1014,6 @@ export class CallbackLinksDecorator {
       );
 
     layer.replaceChildren(spineGroup, pulseGroup, beadGroup);
-  }
-  /** Linked chats outside the visible list get one chip per edge of the list. */
-  private showEdges(
-    data: LinkData,
-    trace: LinkTrace,
-    subject: string,
-    view: Viewport,
-    points: Map<string, NodePoint>,
-    spineX: number,
-  ): void {
-    const groups: Record<Edge, string[]> = { above: [], below: [], hidden: [] };
-
-    for (const [id, point] of points) {
-      if (id === subject || point.placement === "visible") continue;
-      groups[point.placement].push(id);
-    }
-
-    const y = (id: string) => points.get(id)?.y ?? 0;
-    groups.above.sort((a, b) => y(b) - y(a));
-    groups.below.sort((a, b) => y(a) - y(b));
-
-    const left = Math.max(view.left + 2, spineX - 7);
-    const maxWidth = Math.max(0, view.right - left - 8);
-    const panel = view.root.closest(SIDEBAR_PANEL);
-    const panelBounds = panel?.getBoundingClientRect();
-    const originLeft = (panelBounds?.left ?? 0) + (panel?.clientLeft ?? 0);
-    const originTop = (panelBounds?.top ?? 0) + (panel?.clientTop ?? 0);
-    let topOffset = CHIP_GAP;
-    let bottomOffset = CHIP_GAP;
-    const used = new Set<Edge>();
-
-    for (const edge of ["above", "below", "hidden"] as const) {
-      const ids = groups[edge];
-      const first = ids[0];
-
-      if (first === undefined) continue;
-
-      if (
-        maxWidth < 32 ||
-        topOffset + bottomOffset + CHIP_HEIGHT > view.bottom - view.top
-      )
-        continue;
-      const chip = this.ensureChip(edge, panel);
-      used.add(edge);
-
-      const top =
-        edge === "above"
-          ? view.top + topOffset
-          : view.bottom - bottomOffset - CHIP_HEIGHT;
-
-      if (edge === "above") topOffset += CHIP_HEIGHT + 4;
-      else bottomOffset += CHIP_HEIGHT + 4;
-      const info = data.info.get(first);
-      const title = info?.title ?? first;
-      const label = chip.querySelector(".nyl-label");
-      const more = chip.querySelector(".nyl-more");
-      const glyph = chip.querySelector(".nyl-glyph");
-
-      if (label) label.textContent = title;
-
-      if (more) more.textContent = ids.length > 1 ? `+${ids.length - 1}` : "";
-
-      if (glyph) glyph.textContent = EDGE_GLYPH[edge];
-      const via = trace.nodes.get(first)?.via;
-      chip.dataset.threadId = first;
-      chip.dataset.tone = via ? toneOf(via.sourceState) : "live";
-      chip.setAttribute(
-        "aria-label",
-        `Open ${title}, linked by a callback${ids.length > 1 ? `, and ${ids.length - 1} more` : ""}`,
-      );
-      chip.title = info?.projectName ? `${title} · ${info.projectName}` : title;
-      chip.style.left = `${left - originLeft}px`;
-      chip.style.top = `${top - originTop}px`;
-      chip.style.maxWidth = `${maxWidth}px`;
-    }
-
-    for (const [edge, chip] of this.chips) {
-      if (used.has(edge)) continue;
-      chip.remove();
-      this.chips.delete(edge);
-    }
-
-    if (this.chips.size === 0) this.hideEdges();
-  }
-  private ensureChip(edge: Edge, panel: Element | null): HTMLButtonElement {
-    const owner = panel ?? document.body;
-
-    if (!this.edges?.isConnected) {
-      this.edges = document.createElement("div");
-      this.edges.className = "needs-you-link-edges";
-    }
-
-    if (this.edges.parentElement !== owner) owner.append(this.edges);
-    this.edges.toggleAttribute("data-sidebar-owned", panel !== null);
-    const existing = this.chips.get(edge);
-
-    if (existing?.isConnected) return existing;
-
-    const chip = document.createElement("button");
-    chip.type = "button";
-    chip.className = "needs-you-link-edge";
-    chip.setAttribute("data-omnyo-portaled-overlay", "");
-    chip.dataset.edge = edge;
-    chip.append(
-      html("span", "nyl-glyph"),
-      html("span", "nyl-label"),
-      html("span", "nyl-more"),
-    );
-    chip.querySelector(".nyl-glyph")?.setAttribute("aria-hidden", "true");
-    chip.addEventListener("click", this.onChipClick);
-    this.edges.appendChild(chip);
-    this.chips.set(edge, chip);
-
-    return chip;
   }
   private ensureCard(): HTMLDivElement {
     if (this.card?.isConnected) return this.card;

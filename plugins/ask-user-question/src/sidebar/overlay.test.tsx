@@ -500,55 +500,44 @@ it("keeps the open chat's chain on screen without a card, and hover takes over",
   expect(document.querySelector(".needs-you-links-layer")).toBeNull();
 });
 
-it("offers a chip that opens a linked chat scrolled out of the list", async () => {
-  const fixture = chainSidebar({ target: -120 });
-  const sidebar = document.createElement("div");
-  sidebar.dataset.sidebar = "panel";
-  fixture.root.before(sidebar);
-  sidebar.append(fixture.root);
-  const slot = renderChain("waiting");
+it.each([-120, 420, null])(
+  "keeps callback details on hover without floating shortcuts for an off-list chat at %s",
+  async (top) => {
+    const fixture = chainSidebar({ target: top ?? 0 });
 
-  try {
-    await waitFor(() =>
-      expect(
-        document.querySelector('.needs-you-link-edge[data-edge="above"]'),
-      ).not.toBeNull(),
-    );
+    if (top === null) fixture.anchors.target?.parentElement?.remove();
+    const slot = renderChain("waiting");
 
-    const chip = document.querySelector<HTMLButtonElement>(
-      '.needs-you-link-edge[data-edge="above"]',
-    );
+    try {
+      await waitFor(() => expect(beadIds()).toContain("waiting"));
+      expect(document.querySelector(".needs-you-link-edge")).toBeNull();
+      expect(document.querySelector(".needs-you-link-edges")).toBeNull();
 
-    expect(sidebar.contains(chip)).toBe(true);
-    expect(chip?.textContent).toContain("target");
-    expect(chip?.getAttribute("aria-label")).toBe(
-      "Open target, linked by a callback",
-    );
-    expect(beadIds().sort()).toEqual(["target", "waiting"]);
-    expect(
-      document
-        .querySelector(".needs-you-links-layer .nyl-spine")
-        ?.getAttribute("d"),
-    ).toBe("M 8.5 -100 L 8.5 20");
+      if (top !== null) {
+        expect(beadIds().sort()).toEqual(["target", "waiting"]);
+        expect(
+          document.querySelector(".needs-you-links-layer .nyl-spine"),
+        ).not.toBeNull();
+      }
 
-    chip?.click();
-    expect(slot.navigateCalls).toContainEqual({
-      method: "toThread",
-      threadId: "target",
-      options: { experimental_userInitiated: true },
-    });
-    sidebar.setAttribute("inert", "");
-    await waitFor(() =>
-      expect(sidebar.querySelector(".needs-you-link-edge")).toBeNull(),
-    );
-  } finally {
-    slot.unmount();
-    fixture.restore();
-    sidebar.remove();
-  }
+      const waiting = fixture.anchors.waiting;
 
-  expect(document.querySelector(".needs-you-link-edge")).toBeNull();
-});
+      if (!waiting) throw new Error("Missing waiting row");
+      fixture.setHit(waiting);
+      fireEvent.pointerOver(waiting, { pointerType: "mouse" });
+      await waitFor(() =>
+        expect(
+          document.querySelector(".needs-you-link-card")?.textContent,
+        ).toContain(
+          top === null ? "Not in this list" : top < 0 ? "Above" : "Below",
+        ),
+      );
+    } finally {
+      slot.unmount();
+      fixture.restore();
+    }
+  },
+);
 
 it("draws the connector inside the scrolled list and leaves it alone on scroll", async () => {
   const fixture = chainSidebar();

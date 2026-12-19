@@ -367,7 +367,6 @@ plugins/account-usage/components/usage-footer.tsx#FooterUsage PopoverContent
 plugins/agent-annotations/page-script.ts#installAgentAnnotations positioned layer
 plugins/agent-annotations/page-script.ts#installAgentAnnotations.openEditor role=dialog
 plugins/ask-user-question/app.tsx#module AppOverlaySlot
-plugins/ask-user-question/src/sidebar/callback-links-dom.ts#ensureChip data-omnyo-portaled-overlay
 plugins/automations/app.tsx#DeleteAutomationDialog DialogContent
 plugins/automations/app.tsx#module ComposerPopupSlot
 plugins/automations/detail-view.tsx#AutomationEnvironmentVariables TooltipContent

@@ -1,4 +1,3 @@
-import { useMinimalist } from "@/lib/interface-detail";
 import { useId, useState } from "react";
 import { Button } from "@omnyo/shared-ui/button";
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
@@ -18,7 +17,6 @@ import {
 import {
   calculateContextWindowUsagePercent,
   contextUsageTone,
-  CONTEXT_WARNING_PERCENT,
   formatCompactTokenCount,
   formatUsageCost,
 } from "./thread-context-window-usage.js";
@@ -56,7 +54,6 @@ export function ThreadContextWindowCard({
   const detailsId = useId();
   const usedPercent = calculateContextWindowUsagePercent(usage);
   const leftPercent = Math.max(0, 100 - usedPercent);
-  const visualPercent = Math.min(Math.max(usedPercent, 0), 100);
 
   const toneClass = contextUsageTone(usedPercent);
 
@@ -117,7 +114,7 @@ export function ThreadContextWindowCard({
                 toneClass,
                 details && detailsExpanded && "opacity-0",
               )}
-              style={{ width: `${visualPercent}%` }}
+              style={{ width: `${usedPercent}%` }}
             />
             {details ? (
               <ThreadContextWindowSegments
@@ -234,17 +231,7 @@ export function ThreadContextWindowIndicator({
   });
 
   const open = defaultOpen || hoverOpen;
-  const minimalist = useMinimalist();
-  const detailed = !minimalist && !isCompactViewport;
-
   const usedPercent = calculateContextWindowUsagePercent(usage);
-  const visualPercent = Math.min(Math.max(usedPercent, 0), 100);
-
-  const radius = 6.5;
-  const circumference = 2 * Math.PI * radius;
-  const warning = usedPercent >= CONTEXT_WARNING_PERCENT;
-  const dashOffset = circumference * (1 - visualPercent / 100);
-
   const toneClass = contextUsageTone(usedPercent);
 
   const titleLabel = usage.estimated ? "Estimated context" : "Context window";
@@ -257,58 +244,29 @@ export function ThreadContextWindowIndicator({
           variant="ghost"
           size="icon"
           {...triggerHoverProps}
-          className={cn(
-            COARSE_POINTER_PROMPT_ICON_ACTION_BUTTON_CLASS,
-            (detailed || warning) && "w-auto min-w-7 gap-1 px-1",
-          )}
+          className={COARSE_POINTER_PROMPT_ICON_ACTION_BUTTON_CLASS}
           aria-label={`Context window ${usedPercent}% used`}
         >
-          {!isCompactViewport || warning ? (
-            <span
-              className={cn(
-                "text-xs tabular-nums whitespace-nowrap",
-                toneClass,
-              )}
-            >
-              {warning ? <span>Context </span> : null}
-              {usedPercent}%
-              {detailed && !warning ? (
-                <span className="ml-1">
-                  {usage.estimated ? "≈" : ""}
-                  {formatCompactTokenCount(usage.usedTokens)}/
-                  {formatCompactTokenCount(usage.modelContextWindow)}
-                </span>
-              ) : null}
-            </span>
-          ) : (
-            <svg
-              viewBox="0 0 16 16"
-              className={cn("size-4", toneClass)}
-              aria-hidden="true"
-            >
-              <circle
-                cx="8"
-                cy="8"
-                r={radius}
-                fill="none"
-                strokeWidth="3"
-                className="stroke-border-hairline"
-              />
-              <circle
-                cx="8"
-                cy="8"
-                r={radius}
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="3"
-                strokeLinecap="round"
-                strokeDasharray={circumference}
-                strokeDashoffset={dashOffset}
-                transform="rotate(-90 8 8)"
-                className="transition-[stroke-dashoffset] duration-(--motion-duration-slow) ease-(--motion-ease-smooth) motion-reduce:transition-none"
-              />
-            </svg>
-          )}
+          <svg
+            viewBox="0 0 16 16"
+            className={cn("size-4", toneClass)}
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            aria-hidden="true"
+          >
+            <circle cx="8" cy="8" r="6.5" opacity="0.2" />
+            <circle
+              cx="8"
+              cy="8"
+              r="6.5"
+              pathLength="100"
+              strokeDasharray="100"
+              strokeDashoffset={100 - usedPercent}
+              transform="rotate(-90 8 8)"
+              className="transition-[stroke-dashoffset] duration-(--motion-duration-slow) ease-(--motion-ease-smooth) motion-reduce:transition-none"
+            />
+          </svg>
         </Button>
       </PopoverTrigger>
       <PopoverContent

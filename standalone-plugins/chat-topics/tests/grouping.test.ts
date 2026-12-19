@@ -365,6 +365,19 @@ describe("shared work grouping", () => {
   });
 });
 
+it("keeps a running chat with only an optional text box out of Needs you", () => {
+  const summary = work("working", {
+    optionalInput: [{ id: "q", kind: "question", label: "Any notes?", textOnly: true }],
+  });
+
+  const tree = buildTree([chat("one", "working", { work: summary })]);
+  const root = tree.roots[0];
+  assert.ok(root);
+  assert.equal(rootAttention(root).state, "run");
+  assert.equal(rootAttention(root).asking, false);
+  assert.equal(rootAttention(root).reason, "Any notes?");
+});
+
 it("keeps an optional question on a failed chat out of Needs you", () => {
   const summary = work("failed", {
     optionalInput: [{ id: "q", kind: "question", label: "Optional choice" }],

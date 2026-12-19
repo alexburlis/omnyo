@@ -1,10 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Fragment, useMemo, useRef, useState, type ReactNode } from "react";
-import type {
-  InboxActRequest,
-  InboxEntry,
-  InboxWaitKind,
-  InboxWaitView,
+import {
+  inboxProposal,
+  type InboxActRequest,
+  type InboxEntry,
+  type InboxWaitKind,
+  type InboxWaitView,
 } from "@omnyo/domain";
 import {
   beginInboxWaitActionTransaction,
@@ -60,6 +61,11 @@ const WAIT_KIND_LABEL: Record<InboxWaitKind, string> = {
 
 export type ThreadInboxNeedsYouAction =
   | NeedsYouAskAction
+  | {
+      kind: "proposal";
+      label: "Review";
+      proposal: NonNullable<ReturnType<typeof inboxProposal>>;
+    }
   | { kind: "open-chat"; label: "Open chat" };
 
 export interface ThreadInboxNeedsYou {
@@ -427,11 +433,15 @@ export function useThreadInboxReasonData(
     const otherThreadQuestion =
       entry.reason.kind === "question" && entry.reason.threadId !== threadId;
 
-    const action: ThreadInboxNeedsYouAction = otherThreadQuestion
-      ? { kind: "open-chat", label: "Open chat" }
-      : entry.reason.kind === "ask"
-        ? classifyNeedsYouAsk(entry.reason.text)
-        : { kind: "reply", label: "Reply" };
+    const proposal = inboxProposal(entry);
+
+    const action: ThreadInboxNeedsYouAction = proposal
+      ? { kind: "proposal", label: "Review", proposal }
+      : otherThreadQuestion
+        ? { kind: "open-chat", label: "Open chat" }
+        : entry.reason.kind === "ask"
+          ? classifyNeedsYouAsk(entry.reason.text)
+          : { kind: "reply", label: "Reply" };
 
     return {
       latch: entry.latch,
@@ -602,26 +612,32 @@ function NeedsYouLip({
             type="button"
             variant="ghost"
             size="xs"
-            aria-label="Open decision screen"
+            aria-label={
+              action.kind === "proposal"
+                ? "Review approval"
+                : "Open decision screen"
+            }
             disabled={sending}
             className="text-muted-foreground hover:text-foreground"
             onClick={onOpenDecision}
           >
             <Icon name="Maximize2" className="size-3" aria-hidden="true" />
-            Decision
+            {action.kind === "proposal" ? "Review" : "Decision"}
           </Button>
         ) : null}
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-xs"
-          aria-label="Dismiss"
-          disabled={sending}
-          className="text-muted-foreground hover:text-foreground"
-          onClick={onDismiss}
-        >
-          <Icon name="X" aria-hidden="true" />
-        </Button>
+        {action.kind !== "proposal" && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-xs"
+            aria-label="Dismiss"
+            disabled={sending}
+            className="text-muted-foreground hover:text-foreground"
+            onClick={onDismiss}
+          >
+            <Icon name="X" aria-hidden="true" />
+          </Button>
+        )}
       </div>
     </div>
   );

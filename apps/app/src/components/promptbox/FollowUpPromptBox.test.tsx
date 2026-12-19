@@ -22,6 +22,7 @@ import {
   FollowUpPromptBox,
   type FollowUpSubmitMode,
 } from "@/components/promptbox/FollowUpPromptBox";
+import { ComposerThreadDetailsContext } from "./ComposerThreadDetailsContext";
 import { makePluginRegistrationSet } from "@/test/fixtures/plugins";
 import { createQueryClientTestHarness } from "@/test/queryClientTestHarness";
 import { sdk } from "@/lib/sdk";
@@ -146,6 +147,7 @@ vi.mock("@/components/promptbox/PromptBoxInternal", async () => {
       promptBoxRef,
       submission,
       submitAccessory,
+      contextIndicator,
       suppressPluginComposerCustomizations,
       onCollapse,
       heightAnimationKey,
@@ -182,6 +184,7 @@ vi.mock("@/components/promptbox/PromptBoxInternal", async () => {
         disabled?: boolean;
         onModifierSubmit?: () => void;
         onStop?: () => void;
+        stopHint?: ReactNode;
         isRunning?: boolean;
         swapSubmitActions?: boolean;
         showModifierSubmitAction?: boolean;
@@ -190,6 +193,7 @@ vi.mock("@/components/promptbox/PromptBoxInternal", async () => {
         label?: string;
       };
       submitAccessory?: ReactNode;
+      contextIndicator?: ReactNode;
       suppressPluginComposerCustomizations?: boolean;
       onCollapse?: () => void;
       heightAnimationKey?: string | number;
@@ -281,10 +285,11 @@ vi.mock("@/components/promptbox/PromptBoxInternal", async () => {
               aria-label="Stop run"
               onClick={submission.onStop}
             >
-              Stop run
+              Stop run{submission.stopHint}
             </button>
           ) : null}
           {submitAccessory}
+          {contextIndicator}
           {onCollapse ? (
             <button type="button" onClick={onCollapse}>
               Collapse prompt box
@@ -548,7 +553,7 @@ describe("FollowUpPromptBox", () => {
       screen.queryByRole("button", { name: /Execution machine/ }),
     ).toBeNull();
     view.rerender(box(75, "other"));
-    expect(screen.getByText("Context window")).toBeTruthy();
+    expect(prompt.contains(screen.getByText("Context window"))).toBe(true);
     expect(
       screen.getByRole("button", { name: /Execution machine/ }),
     ).toBeTruthy();
@@ -557,11 +562,44 @@ describe("FollowUpPromptBox", () => {
     act(() => input.focus());
     expect(prompt.dataset.compact).toBe("false");
     expect(prompt.dataset.desktopControls).toBe("false");
-    expect(screen.getByText("Context window")).toBeTruthy();
+    expect(prompt.contains(screen.getByText("Context window"))).toBe(true);
     act(() => input.blur());
     await waitFor(() => expect(prompt.dataset.compact).toBe("true"));
     expect(screen.queryByText("Context window")).toBeNull();
   });
+
+  it.each([false, true])(
+    "keeps context warnings inside the prompt (compact viewport: %s)",
+    (compact) => {
+      mocks.isCompactViewport = compact;
+      const props = createFollowUpPromptBoxProps({ kind: "ready" });
+
+      const box = (percent: number) => (
+        <FollowUpPromptBox
+          {...props}
+          contextWindowUsage={{
+            ...CONTEXT_WINDOW_USAGE,
+            usedTokens: percent * 100,
+          }}
+        />
+      );
+
+      const view = render(box(74));
+      const prompt = screen.getByTestId("prompt-box");
+
+      for (const percent of [74, 75, 95, 10]) {
+        view.rerender(box(percent));
+
+        if (compact && percent < 75) {
+          expect(screen.queryByText("Context window")).toBeNull();
+        } else {
+          expect(prompt.contains(screen.getByText("Context window"))).toBe(
+            true,
+          );
+        }
+      }
+    },
+  );
 
   it("shows the empty phone composer as one row until it is used", async () => {
     mocks.isCompactViewport = true;
@@ -757,7 +795,7 @@ describe("FollowUpPromptBox", () => {
         working={{
           label: "Inspecting",
           detail: "Inspecting files",
-          thinking: false,
+          kind: "detail",
           startedAt: null,
         }}
         inlineCompanion={
@@ -771,7 +809,7 @@ describe("FollowUpPromptBox", () => {
     const bar = screen.getByTestId("glance-inline-bar");
     expect(bar.closest("[data-composer-status-tray]")).toBeNull();
     expect(bar.closest("[data-composer-status-line]")).toBeTruthy();
-    expect(container.querySelector(".omnyo-working-tab")).toBeNull();
+    expect(container.querySelector("[data-composer-working]")).toBeTruthy();
 
     const companion = bar.closest("[data-composer-companion]");
 
@@ -879,6 +917,37 @@ describe("FollowUpPromptBox", () => {
     );
     expect(onPermissionChange).toHaveBeenCalledExactlyOnceWith("auto");
   });
+
+  it.each([
+    { detailsMachine: "host_test", suppressed: false, standalone: false },
+    { detailsMachine: "host_test", suppressed: true, standalone: true },
+    { detailsMachine: "host_other", suppressed: false, standalone: true },
+    { detailsMachine: null, suppressed: false, standalone: true },
+  ])(
+    "shows a separate execution button only when needed ($detailsMachine, suppressed=$suppressed)",
+    ({ detailsMachine, suppressed, standalone }) => {
+      render(
+        <ComposerThreadDetailsContext.Provider
+          value={{
+            content: <button type="button">Chat details</button>,
+            machineId: detailsMachine,
+          }}
+        >
+          <FollowUpPromptBox
+            {...createFollowUpPromptBoxProps({ kind: "ready" })}
+            machineId="host_test"
+            pluginComposerScope={{ kind: "thread", threadId: "thr_test" }}
+            suppressPluginComposerCustomizations={suppressed}
+          />
+        </ComposerThreadDetailsContext.Provider>,
+      );
+      expect(
+        screen.queryAllByRole("button", {
+          name: "Execution machine: Studio Mac",
+        }),
+      ).toHaveLength(standalone ? 1 : 0);
+    },
+  );
 
   it("keeps desktop chat controls in the composer row", () => {
     const props = createFollowUpPromptBoxProps({ kind: "ready" });
@@ -1152,7 +1221,7 @@ describe("FollowUpPromptBox", () => {
         working={{
           label: "Working",
           detail: "Checking source",
-          thinking: false,
+          kind: "detail",
           startedAt: null,
         }}
       />,
@@ -1162,6 +1231,7 @@ describe("FollowUpPromptBox", () => {
       container.querySelector<HTMLElement>("[data-follow-up-composer]")?.hidden,
     ).toBe(true);
     expect(screen.queryByText("Suggested reply")).toBeNull();
+    expect(container.querySelector("[data-composer-working]")).toBeNull();
     expect(container.querySelector("[data-composer-status-line]")).toBeNull();
     expect(screen.getByLabelText("Follow-up prompt")).toBe(input);
     rerender(<FollowUpPromptBox {...props} />);
@@ -1264,7 +1334,93 @@ describe("FollowUpPromptBox", () => {
     ).toBe(false);
   });
 
-  it("keeps the compact composer glow without repeating timeline activity", () => {
+  it.each([false, true])(
+    "shows generic work only on the border and keeps the editor mounted (compact %s)",
+    (compact) => {
+      mocks.isCompactViewport = compact;
+
+      const props = createFollowUpPromptBoxProps({
+        kind: "queue",
+        onStop: vi.fn(),
+      });
+
+      const { container, rerender } = render(<FollowUpPromptBox {...props} />);
+      const editor = screen.getByLabelText("Follow-up prompt");
+      const frame = editor.closest("[data-follow-up-composer-anchor]");
+
+      const sweep = () =>
+        frame?.querySelector(":scope > [data-composer-working]");
+
+      expect(sweep()).toBeNull();
+
+      rerender(
+        <FollowUpPromptBox
+          {...props}
+          working={{
+            kind: "generic",
+            label: "Working",
+            detail: "Working",
+            startedAt: 1000,
+          }}
+        />,
+      );
+      expect(sweep()?.getAttribute("aria-hidden")).toBe("true");
+      expect(screen.getByText("Working").className).toContain("sr-only");
+      expect(
+        container.querySelector(
+          "[data-composer-status-line] [role=status], [data-composer-status-tray] [role=status]",
+        ),
+      ).toBeNull();
+
+      const border = sweep();
+      rerender(
+        <FollowUpPromptBox
+          {...props}
+          working="timeline"
+          queue={<div data-testid="queued" />}
+          queuedMessageCount={1}
+        />,
+      );
+      expect(sweep()).toBe(border);
+      expect(
+        screen.getByTestId("queued").closest("[data-composer-queue]")
+          ?.className,
+      ).toBe("contents");
+      expect(screen.queryByText("Working")).toBeNull();
+
+      rerender(<FollowUpPromptBox {...props} />);
+      expect(sweep()).toBeNull();
+      expect(screen.getByLabelText("Follow-up prompt")).toBe(editor);
+    },
+  );
+
+  it("keeps the full command on Stop without a visible activity row", () => {
+    const props = createFollowUpPromptBoxProps({
+      kind: "queue",
+      onStop: vi.fn(),
+    });
+
+    const detail = "Running pnpm exec turbo run typecheck --filter=@omnyo/app";
+    render(
+      <FollowUpPromptBox
+        {...props}
+        working={{
+          kind: "detail",
+          label: "Running pnpm exec",
+          detail,
+          startedAt: null,
+        }}
+      />,
+    );
+    expect(
+      screen.getByRole("button", { name: "Stop run" }).textContent,
+    ).toContain(detail);
+    expect(screen.getByText("Running pnpm exec").className).toContain(
+      "sr-only",
+    );
+  });
+
+  it("keeps the compact composer sweep without repeating timeline activity", () => {
     mocks.isCompactViewport = true;
 
     const { container } = render(
@@ -1276,7 +1432,7 @@ describe("FollowUpPromptBox", () => {
 
     expect(
       container.querySelector(
-        "[data-timeline-activity] [data-composer-prompt-visible]",
+        "[data-composer-prompt-visible] > [data-composer-working]",
       ),
     ).toBeTruthy();
     expect(
@@ -1296,7 +1452,7 @@ describe("FollowUpPromptBox", () => {
         working={{
           label: "Inspecting source",
           detail: "Inspecting source and preserving the draft",
-          thinking: false,
+          kind: "detail",
           startedAt: null,
         }}
       />,
@@ -1326,7 +1482,7 @@ describe("FollowUpPromptBox", () => {
         .closest("[data-composer-status-line]"),
     ).toBeTruthy();
     expect(toggle.textContent).toBe("");
-    expect(container.querySelector(".omnyo-working-tab")).toBeNull();
+    expect(container.querySelector("[data-composer-working]")).toBeTruthy();
     fireEvent.click(toggle);
     expect(content.parentElement?.hasAttribute("inert")).toBe(false);
     expect(screen.getByText("Plugin action")).toBeTruthy();
@@ -1825,8 +1981,8 @@ describe("FollowUpPromptBox", () => {
 
     expect(accessoryOrder).toEqual([
       expect.stringMatching(/^Compact .+ tokens before sending$/),
-      "Context window",
       "Permission mode",
+      "Context window",
     ]);
 
     expect(screen.getByRole("button", { name: "Context window" })).toBeTruthy();

@@ -2561,44 +2561,8 @@ try {
     const more = page.locator("[data-need-more]");
     const count = page.locator('[data-feed-group="need"] .ctf-heading-count');
 
-    const next = page.locator("[data-deck-next]");
-    const switchView = page.locator("[data-need-view]");
-    await next.waitFor();
-    assert.deepEqual(await shown(), ["extra-0"]);
-    assert.equal(await count.textContent(), "1 of 6");
-    await next.click();
-    assert.deepEqual(await shown(), ["extra-1"]);
-    assert.equal(await count.textContent(), "2 of 6");
-    assert.equal(await activeId(), "active");
-    const hidden = page.locator('[data-feed-group="need"] [data-sidebar-windowed-nav]');
-    assert.equal(await hidden.count(), 2);
-    assert.match(await hidden.first().getAttribute("data-sidebar-windowed-nav"), /^extra-0:/u);
-    assert.match(await hidden.last().getAttribute("data-sidebar-windowed-nav"), /^extra-2:/u);
-
-    for (let i = 1; i < waitingIds.length; i++) await next.click();
-    assert.deepEqual(await shown(), ["extra-0"]);
-    checks.push("Next cycles the stack without opening a chat or losing keyboard order");
-    const stack = page.locator(".ct-stack");
-    const answerHere = stack.getByRole("button", { name: "Answer Pick a database" });
-    await answerHere.click();
-    await page.waitForFunction(
-      () => document.activeElement?.getAttribute("data-answer-option") === "sqlite",
-    );
-    const draft = stack.getByRole("textbox", { name: "Type an answer" });
-    await draft.fill("Keep this draft");
-    await next.click();
-    assert.equal(await activeId(), "active");
-    assert.deepEqual(await shown(), ["extra-1"]);
-    await page.keyboard.press("k");
-    await page.waitForFunction(() => document.activeElement?.dataset.sidebarThreadId === "extra-0");
-    assert.equal(await draft.inputValue(), "Keep this draft");
-    assert.equal(await activeId(), "extra-0");
-    await draft.fill("");
-    await next.click();
-    await setScope({ kind: "inbox" }, "active");
-    checks.push("Answer focuses the first choice and Next and K preserve the draft");
-    await switchView.click();
     await more.waitFor();
+    assert.equal(await page.locator("[data-deck-next], [data-need-view], .ct-stack").count(), 0);
     assert.deepEqual(await shown(), waitingIds.slice(0, 4));
     assert.equal(await count.textContent(), "6", "the heading counts the folded chats too");
     assert.equal(await count.getAttribute("data-tone"), "attention");
@@ -2851,8 +2815,24 @@ try {
     );
     await waiting.locator('[data-feed-row="callback"]').waitFor();
     assert.equal(await toggle.getAttribute("aria-expanded"), "true");
-    // This fixture compares list headers and row title inset; switch Needs you out of stack mode.
-    await page.locator('[data-need-view="stack"]').click();
+
+    if (process.argv.includes("--touch")) {
+      await page.evaluate(() => {
+        const fixture = globalThis.__rowInteractions;
+        fixture.compact = true;
+        fixture.render();
+      });
+      await waiting.locator('[data-feed-row="callback"] .ctf-peek-button').tap();
+      await page
+        .locator("[data-peek] .ctf-peek-line")
+        .filter({ hasText: "Deploy result" })
+        .waitFor();
+      await finishRun({
+        reportedChecks: ["Tapping the ring opens waiting chat details"],
+        digest: true,
+      });
+    }
+
     const title = page.locator('[data-feed-row="human"] .ctf-title').first();
     await title.dblclick();
     assert.equal(await page.locator("[data-sidebar-rename-editor]").count(), 0);
@@ -2913,18 +2893,17 @@ try {
       "Waiting uses the normal title inset",
     );
 
-    const tip = page.locator("[data-peek] .ctf-peek-line").filter({ hasText: "Deploy result" });
-    await waiting
-      .locator('[data-feed-row="callback"] > .ctf-row-surface > .ctf-row-main .ctf-title')
-      .hover();
-    await tip.waitFor({ timeout: 2000 });
-    assert.match(
-      await tip.textContent(),
-      /Deploy result/u,
-      "hovering a waiting chat names what it waits for",
-    );
+    for (const section of ["finished", "waiting"]) {
+      const row = page.locator(`[data-feed-section="${section}"] .ctf-row-main .ctf-title`).first();
+      await row.hover();
+      await assert.rejects(
+        page.locator("[data-peek]").waitFor({ state: "attached", timeout: 700 }),
+        { name: "TimeoutError" },
+        `Hovering a ${section} chat must not open details`,
+      );
+    }
+
     await page.mouse.move(1200, 700);
-    await tip.waitFor({ state: "detached", timeout: 2000 });
 
     const parent = waiting.locator('[data-feed-row="callback"] > .ctf-row-surface > .ctf-row-main');
     const kids = parent.locator(".ct-kids");
@@ -3278,8 +3257,6 @@ try {
       }),
     );
     await expandRunning();
-    // This fixture checks the list's age and hover rail. The stack hides the age.
-    await page.locator('[data-need-view="stack"]').click();
 
     const finishedToggle = page.locator(
       '[data-feed-section="finished"] .ctf-shelf-toggle[aria-expanded="false"]',
@@ -3961,10 +3938,6 @@ try {
     );
 
     if ((await waitingFold.count()) > 0) await waitingFold.click();
-
-    const needStack = page.locator('[data-need-view="stack"]');
-
-    if ((await needStack.count()) > 0) await needStack.click();
 
     await assertAgeRowHoverGeometry(
       "inbox-plain",
