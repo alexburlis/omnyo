@@ -88,10 +88,14 @@ export function isDeliveryScript(path) {
   return Boolean(match && deliveryScripts.has(match[1]));
 }
 
-const unpackagedTools = new Set([
+const unpackagedInputs = new Set([
+  ".gitignore",
+  ".nvmrc",
   ".oxfmtrc.json",
   ".oxlintrc-advisory.json",
   ".oxlintrc.json",
+  ".tldrignore",
+  "NOTICE",
   "apps/desktop/scripts/child-process-helpers.mjs",
   "apps/desktop/scripts/measure-packaged-startup.mjs",
   "apps/desktop/scripts/packaged-app-launch.d.mts",
@@ -146,9 +150,12 @@ const unpackagedTools = new Set([
   "scripts/typecheck-dev.mjs",
 ]);
 
-export function isUnpackagedTool(path) {
+export function isUnpackagedInput(path) {
   return (
-    unpackagedTools.has(path) ||
+    unpackagedInputs.has(path) ||
+    /^(?:apps|packages|plugins|standalone-plugins)(?:\/[^/]+)?\/\.(?:gitignore|tldrignore)$/u.test(
+      path,
+    ) ||
     path.startsWith("tools/oxlint/") ||
     path.startsWith("scripts/performance-actions/")
   );

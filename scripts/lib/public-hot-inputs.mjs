@@ -1,7 +1,7 @@
 import {
   isPureReleaseVersionBump,
   isDeliveryScript,
-  isUnpackagedTool,
+  isUnpackagedInput,
 } from "./release-version-inputs.mjs";
 import { execFile, execFileSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
@@ -353,7 +353,7 @@ export async function classifyHotInputs({ repoRoot, baseCommit, commit }) {
 
       return (regular && targets !== null && !targets.has("public-mac")) ||
         isDocsOrTests(path, pluginRoot) ||
-        (plainFile && (isDeliveryScript(path) || isUnpackagedTool(path))) ||
+        (plainFile && (isDeliveryScript(path) || isUnpackagedInput(path))) ||
         (regular &&
           isPureReleaseVersionBump(
             path,

@@ -26,7 +26,7 @@ import {
 import {
   isPureReleaseVersionBump,
   isDeliveryScript,
-  isUnpackagedTool,
+  isUnpackagedInput,
 } from "./lib/release-version-inputs.mjs";
 import { filterMobileChangedPaths } from "./lib/mobile-inputs.mjs";
 import {
@@ -153,7 +153,7 @@ function isIgnoredDocOrTest(path) {
     return false;
 
   return (
-    isUnpackagedTool(path) ||
+    isUnpackagedInput(path) ||
     /\.md$/u.test(path) ||
     /^(?:docs|tests|examples)\//u.test(path) ||
     /(?:^|\/)(?:README(?:\.(?:txt|rst))?|AGENTS\.md|DESIGN\.md|LICENSE|NOTICE)$/u.test(
@@ -414,6 +414,8 @@ function nativePlugins(plugins, other) {
 
 function mobileInputsFor(platform, paths, repository, baseline, head) {
   return paths?.filter((path) => {
+    if (isUnpackagedInput(path)) return false;
+
     if (path !== "apps/mobile/app.json")
       return (mobileTarget(path) ?? platform) === platform;
 
@@ -444,7 +446,7 @@ function mobileInputsFor(platform, paths, repository, baseline, head) {
 }
 
 function matchesPublicMac(path, macDepDirs) {
-  if (isPackagedTemplate(path)) return true;
+  if (path === "LICENSE" || isPackagedTemplate(path)) return true;
 
   if (isIgnoredDocOrTest(path)) return false;
 
@@ -765,7 +767,7 @@ function readPrivateIosComparison(
     gaps.every(
       (path) =>
         typeof path === "string" &&
-        (isDeliveryScript(path) || isUnpackagedTool(path)),
+        (isDeliveryScript(path) || isUnpackagedInput(path)),
     );
 
   if (

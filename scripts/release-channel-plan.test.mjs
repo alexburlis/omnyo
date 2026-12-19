@@ -489,6 +489,8 @@ const nativeChannels = [
 ];
 
 for (const tool of [
+  ".gitignore",
+  ".tldrignore",
   "scripts/prepared-ios.mjs",
   "scripts/oxlint-plugin.mjs",
   "scripts/public-mac-notary.mjs",
@@ -505,9 +507,11 @@ for (const tool of [
         "apps/server/src/services/system/public-hot-update.ts": "export {};",
       });
 
-      const head = repo.save({
-        [tool]: source + "\nexport const toolRevision = 2;\n",
-      });
+      const edit = tool.endsWith("ignore")
+        ? "local-report.tmp"
+        : "export const toolRevision = 2;";
+
+      const head = repo.save({ [tool]: source + "\n" + edit + "\n" });
 
       const channels = await planWithHot(repo, base, head);
 
@@ -559,6 +563,134 @@ for (const tool of [
     },
   );
 }
+
+test("repository metadata excludes local tooling and credits but preserves the shipped license", async (t) => {
+  const repo = createRepoFixture();
+  t.after(repo.cleanup);
+
+  const base = repo.save({
+    "apps/server/src/services/system/public-hot-update.ts": "export {};",
+  });
+
+  const paths = execFileSync(
+    "git",
+    ["ls-tree", "--format=%(objecttype) %(path)", "HEAD"],
+    { cwd: new URL("../", import.meta.url), encoding: "utf8" },
+  )
+    .trim()
+    .split("\n");
+
+  const metadata = paths.flatMap((entry) => {
+    if (!entry.startsWith("blob ")) return [];
+    const path = entry.slice(5);
+
+    return [
+      "package.json",
+      "pnpm-lock.yaml",
+      "pnpm-workspace.yaml",
+      "turbo.json",
+      ".gitattributes",
+      "LICENSE",
+    ].includes(path)
+      ? []
+      : [path];
+  });
+
+  const head = repo.save(
+    Object.fromEntries(metadata.map((path) => [path, readSource(path)])),
+  );
+
+  const ignored = await planWithHot(repo, base, head);
+
+  for (const id of [...nativeChannels, "public-hot"])
+    assert.equal(
+      ignored[id].status,
+      "skip",
+      id + " " + ignored[id].changedPaths.join(", "),
+    );
+
+  const packaged = repo.save({ LICENSE: readSource("LICENSE") });
+
+  const direct = repo.channelMap(
+    repo.plan(packaged, {
+      platforms: "all",
+      baselines: { publicMac: base, publicWindows: base, publicLinux: base },
+    }),
+  );
+
+  for (const rows of [direct, await planWithHot(repo, base, packaged)]) {
+    for (const id of ["public-mac", "public-windows", "public-linux"])
+      assert.deepEqual(rows[id].changedPaths, ["LICENSE"], id);
+  }
+});
+
+test("repository and workspace ignore files skip releases while packaged files remain inputs", async (t) => {
+  const repo = createRepoFixture();
+  t.after(repo.cleanup);
+
+  const base = repo.save({
+    "apps/server/src/services/system/public-hot-update.ts": "export {};",
+  });
+
+  const ignores = execFileSync(
+    "git",
+    ["ls-files", "--", ":(glob)**/.gitignore", ":(glob)**/.tldrignore"],
+    { cwd: new URL("../", import.meta.url), encoding: "utf8" },
+  )
+    .trim()
+    .split("\n");
+
+  assert.ok(ignores.includes("apps/mobile/.gitignore"));
+  assert.ok(ignores.includes("standalone-plugins/sentry/.tldrignore"));
+
+  const head = repo.save(
+    Object.fromEntries(ignores.map((path) => [path, "local-report.tmp\n"])),
+  );
+
+  const ignored = await planWithHot(repo, base, head);
+
+  const saved = repo.channelMap(
+    repo.plan(head, {
+      platforms: "all",
+      baselines: {
+        publicMac: base,
+        publicWindows: base,
+        publicLinux: base,
+        publicAndroid: base,
+      },
+      privatePlan: privateIosPlan(head, base, ["apps/mobile/.gitignore"]),
+    }),
+  );
+
+  for (const id of nativeChannels) assert.equal(saved[id].status, "skip", id);
+
+  for (const id of [
+    ...nativeChannels,
+    "public-hot",
+    "omnyo-relay",
+    "omnyo-demo",
+    "omnyo-landing",
+  ]) {
+    assert.equal(ignored[id].status, "skip", id);
+    assert.deepEqual(ignored[id].changedPaths, [], id);
+  }
+
+  const template = "packages/templates/src/templates/example/.gitignore";
+  const packaged = repo.save({ [template]: "dist/\n" });
+
+  const direct = repo.channelMap(
+    repo.plan(packaged, {
+      platforms: "all",
+      baselines: { publicMac: base, publicWindows: base, publicLinux: base },
+    }),
+  );
+
+  for (const rows of [direct, await planWithHot(repo, base, packaged)]) {
+    for (const id of ["public-mac", "public-windows", "public-linux"]) {
+      assert.deepEqual(rows[id].changedPaths, [template], id);
+    }
+  }
+});
 
 test("tracked root scripts select only the builds that consume their output", async (t) => {
   const repo = createRepoFixture();
