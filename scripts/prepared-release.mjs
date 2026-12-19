@@ -142,16 +142,11 @@ export function parsePipeline([mode, ...args]) {
 
   if (values["wait-for-companions"]) {
     const desktop = values["windows-receipt"] || values["linux-receipt"];
-    const mobile = values["android-receipt"] || values["ios-job"];
+    const android = values["android-receipt"];
 
-    if (
-      mode !== "prepare" ||
-      (!desktop && !mobile) ||
-      (desktop && !values["require-desktop-lockstep"]) ||
-      (mobile && !values["require-mobile-lockstep"])
-    )
+    if (mode !== "prepare" || (!desktop && !android))
       throw new Error(
-        "--wait-for-companions requires prepare and the lockstep flags for all selected companions",
+        "--wait-for-companions requires prepare and a selected companion receipt",
       );
   }
 

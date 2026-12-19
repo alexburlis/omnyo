@@ -538,15 +538,28 @@ async function preview(options, e) {
 
   const release = await e.worktree(combined, async (cwd) => {
     const invoke = gitAt(cwd);
-    const beforePlan = await e.plan(cwd, combined);
+    const beforePlan = await e.plan(cwd, combined, options.platforms);
 
-    const desktop = beforePlan.channels.some(
-      (c) => c.id === "public-mac" && c.status === "required",
-    );
+    const native = (c) =>
+      [
+        "public-mac",
+        "public-windows",
+        "public-linux",
+        "internal-testflight-ios",
+        "public-android",
+      ].includes(c.id) && c.status === "required";
+
+    const selectedNative = (plan) =>
+      plan.channels
+        .filter(native)
+        .map((c) => c.id)
+        .sort();
+
+    const needsNative = beforePlan.channels.some(native);
 
     let head = combined;
 
-    if (desktop) {
+    if (needsNative) {
       const target =
         version ??
         resolveVersionArgument({
@@ -558,12 +571,12 @@ async function preview(options, e) {
         !/^\d+\.\d+\.\d+$/u.test(target) ||
         beforePlan.channels.some(
           (c) =>
-            c.id === "public-mac" &&
+            native(c) &&
             c.liveVersion &&
             compareSemver(target, c.liveVersion) <= 0,
         )
       )
-        throw new Error("Expected public desktop version");
+        throw new Error("Expected public native version");
       await bumpVersion({ repoRoot: cwd, args: [target], log: () => {} });
       await invoke(
         "add",
@@ -580,20 +593,14 @@ async function preview(options, e) {
         releaseCommitSubject(target),
       );
       await invoke("switch", "--detach", head);
-    } else if (version)
-      throw new Error("Only compiled desktop batches bump versions");
-    const plan = await e.plan(cwd, head);
+    } else if (version) throw new Error("Only native batches bump versions");
+    const plan = await e.plan(cwd, head, options.platforms);
 
-    if (
-      desktop !==
-      plan.channels.some(
-        (c) => c.id === "public-mac" && c.status === "required",
-      )
-    )
-      throw new Error("Version edit changed desktop release decision");
+    if (digest(selectedNative(beforePlan)) !== digest(selectedNative(plan)))
+      throw new Error("Version edit changed native release decisions");
     const tree = await invoke("rev-parse", head + "^{tree}");
 
-    const subject = desktop
+    const subject = needsNative
       ? releaseCommitSubject(plan.version)
       : "Integrate reviewed Omnyo changes";
 
@@ -621,6 +628,7 @@ async function preview(options, e) {
     rules,
     inventory,
     aggregateDiff,
+    platforms: options.platforms,
     report,
     steps,
     tests,
@@ -683,7 +691,7 @@ export async function batch(mode, options, e = production) {
 
   const verifyPlan = async () =>
     e.worktree(m.head, async (cwd) => {
-      if (digest(await e.plan(cwd, m.head)) !== digest(m.plan))
+      if (digest(await e.plan(cwd, m.head, m.platforms)) !== digest(m.plan))
         throw new Error("Live plan changed since batch review");
     });
 
@@ -778,6 +786,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       options: {
         out: string,
         prs: string,
+        platforms: string,
         dependencies: string,
         tests: string,
         version: string,

@@ -104,12 +104,24 @@ export async function writeJson(path, data, immutable = false) {
   }
 }
 
-export async function reviewedPlan(cwd, commit) {
+export async function reviewedPlan(cwd, commit, platforms, destinations) {
   const git = gitAt(cwd);
-  await git("fetch", "origin", "landing-release", "demo-release");
+  const includes = (id) => !destinations || destinations.includes(id);
+
+  if (includes("omnyo-landing") || includes("omnyo-demo"))
+    await git("fetch", "origin", "landing-release", "demo-release");
 
   const plan = await planReleaseChannels({
     sourceDirectory: cwd,
+    platforms,
+    relayBase: includes("omnyo-relay") ? undefined : commit,
+    publicMacBase:
+      includes("public-mac") ||
+      includes("public-hot") ||
+      includes("public-windows") ||
+      includes("public-linux")
+        ? undefined
+        : commit,
     head: commit,
   });
 
@@ -133,6 +145,11 @@ export async function reviewedPlan(cwd, commit) {
 
   const channels = required.map((id) => {
     const row = plan.channels.find((c) => c.id === id);
+
+    if (!includes(id)) return { id, status: "deferred" };
+
+    if (row?.status === "deferred" && row.optInOnly)
+      return { id, status: "deferred" };
 
     if (
       !row ||

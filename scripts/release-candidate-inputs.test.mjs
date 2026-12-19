@@ -160,8 +160,32 @@ test("binds both architectures and the Android app to the exact trusted receipts
       ["android", 3],
     ],
   );
+
+  for (const tag of ["windows", "linux", "android"]) {
+    const alone = {
+      ...input,
+      windowsReceipt: undefined,
+      linuxReceipt: undefined,
+      androidReceipt: undefined,
+      [tag + "Receipt"]: input[tag + "Receipt"],
+    };
+
+    assert.deepEqual(
+      (await verifyCompanions(alone, effects)).map((group) => group.tag),
+      [tag],
+    );
+  }
+
   await assert.rejects(
-    verifyCompanions({ ...input, linuxReceipt: undefined }, effects),
+    verifyCompanions(
+      {
+        ...input,
+        linuxReceipt: undefined,
+        windowsReceipt: undefined,
+        androidReceipt: undefined,
+      },
+      effects,
+    ),
     /selection/u,
   );
   await assert.rejects(

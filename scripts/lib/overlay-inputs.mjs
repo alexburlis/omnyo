@@ -1,14 +1,10 @@
+import { isPureReleaseVersionBump } from "./release-version-inputs.mjs";
 import { readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { sourceSites } from "./overlay-coverage.mjs";
 
 export const OVERLAY_INPUTS =
   /^(?:DESIGN\.md$|apps\/(?:app|desktop|mobile|web)\/|packages\/(?:plugin-registry|shared-ui)\/|(?:scripts|apps)\/.*overlay)|\/(?:components|ui)\/|\/app\.[cm]?[jt]s$|\.(?:[cm]?[jt]sx|s?css|html?|astro|vue|svelte)$/u;
-
-const RELEASE_VERSION_MANIFESTS = new Set([
-  "apps/desktop/package.json",
-  "packages/omnyo-app/package.json",
-]);
 
 const MERGE_INFRA_INPUTS =
   /^(?:package\.json|pnpm-lock\.yaml|turbo\.json|patches\/)|\/package\.json$/u;
@@ -53,41 +49,6 @@ export function needsOverlayChecks(
       return true;
     }
   });
-}
-
-function isPureReleaseVersionBump(file, readFileAtCommit, base, head) {
-  if (!RELEASE_VERSION_MANIFESTS.has(file)) return false;
-
-  try {
-    const [beforeRaw, afterRaw] = [
-      readFileAtCommit(base, file),
-      readFileAtCommit(head, file),
-    ];
-
-    if (typeof beforeRaw !== "string" || typeof afterRaw !== "string") {
-      return false;
-    }
-
-    const normalize = (raw) => {
-      const value = JSON.parse(raw);
-
-      if (!value || typeof value !== "object" || Array.isArray(value)) {
-        return null;
-      }
-
-      const copy = { ...value };
-      delete copy.version;
-
-      return JSON.stringify(copy);
-    };
-
-    const beforeNormalized = normalize(beforeRaw);
-    const afterNormalized = normalize(afterRaw);
-
-    return beforeNormalized !== null && beforeNormalized === afterNormalized;
-  } catch {
-    return false;
-  }
 }
 
 /** Decide whether PR changes between `base` and `head` need the live Electron `check:overlays:native` smoke check. */

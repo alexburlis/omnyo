@@ -1,3 +1,4 @@
+import { requireDailyProof } from "../daily-native.mjs";
 import { randomUUID } from "node:crypto";
 import { cp, mkdir, readFile, readdir, realpath } from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -52,21 +53,15 @@ export function macArgs(ctx, mode) {
     i.version,
     "--output-dir",
     join(dir, "mac"),
-    "--require-desktop-lockstep",
-    "--windows-receipt",
-    i.windowsReceipt,
-    "--linux-receipt",
-    i.linuxReceipt,
   ];
 
+  for (const tag of ["windows", "linux", "android"]) {
+    if (selected(ctx, "public-" + tag))
+      args.push("--" + tag + "-receipt", i[tag + "Receipt"]);
+  }
+
   if (selected(ctx, "internal-testflight-ios"))
-    args.push(
-      "--require-mobile-lockstep",
-      "--android-receipt",
-      i.androidReceipt,
-      "--ios-job",
-      i.iosJob,
-    );
+    args.push("--ios-job", i.iosJob);
 
   if (relayAssets(ctx)) args.push("--relay-assets");
 
@@ -101,7 +96,7 @@ async function ios(ctx, verifyOnly) {
   });
 }
 
-async function fingerprints(dir) {
+export async function fingerprints(dir) {
   if ((await realpath(dir)) !== dir)
     throw new Error("Expected direct staged directory");
   const files = {};
@@ -122,7 +117,7 @@ async function fingerprints(dir) {
   return files;
 }
 
-async function stage(ctx, id, directory) {
+export async function stage(ctx, id, directory) {
   const cwd = ctx.inputs.checkout;
   const pnpm = (...args) => heavy(cwd, "pnpm", args);
 
@@ -133,11 +128,24 @@ async function stage(ctx, id, directory) {
       force: false,
     });
 
-  const appEnv = { ...process.env, OMNYO_WEB_SOURCE_REVISION: ctx.commit };
+  const cleanEnv = Object.fromEntries(
+    Object.entries(process.env).filter(([name]) => !name.startsWith("VITE_")),
+  );
+
+  const appEnv = { ...cleanEnv, OMNYO_WEB_SOURCE_REVISION: ctx.commit };
   await mkdir(directory, { mode: 0o700 });
 
   if (id === "omnyo-landing") {
-    await pnpm("--filter", "@omnyo/web", "exec", "vite", "build");
+    await heavy(
+      cwd,
+      "pnpm",
+      ["--filter", "@omnyo/web", "exec", "vite", "build"],
+      {
+        ...cleanEnv,
+        VITE_OMNYO_WEBSITE_SENTRY_DSN:
+          "https://74e386708d0e3e948b81b18e2786f03f@o4510702759706624.ingest.de.sentry.io/4512400759849040",
+      },
+    );
     await copy("apps/web/dist", "dist");
     await copy("apps/web/server.mjs", "server.mjs");
     await heavy(
@@ -153,7 +161,7 @@ async function stage(ctx, id, directory) {
       "run",
       "@omnyo/plugin-build#generate",
       "@omnyo/plugin-sdk#build",
-      "--concurrency=1",
+      "--concurrency=2",
       "--env-mode=loose",
     );
     await heavy(
@@ -164,6 +172,9 @@ async function stage(ctx, id, directory) {
     );
     await pnpm("exec", "tsx", "apps/demo-server/build-thread-list.mjs");
     await copy("apps/app/dist", "public");
+
+    if ((await readWebSourceCommit(join(directory, "public"))) !== ctx.commit)
+      throw new Error("Demo web source mismatch");
 
     for (const name of ["app.js", "app.css", "app.meta.json"])
       await copy(
@@ -309,21 +320,26 @@ async function exists(path) {
 }
 
 async function companions(ctx) {
-  const mac = selected(ctx, "public-mac");
-  const android = selected(ctx, "public-android");
+  const tags = ["windows", "linux", "android"].filter((tag) =>
+    selected(ctx, "public-" + tag),
+  );
 
-  if (!mac && !android) return [];
+  if (!tags.length) return [];
   const { inputs: i, commit } = ctx;
 
-  return verifyCompanions({
+  const groups = await verifyCompanions({
     commit,
     version: i.version,
     companionsDir: i.companionsDir,
     receiptSha256: i.receiptSha256,
-    windowsReceipt: mac ? i.windowsReceipt : undefined,
-    linuxReceipt: mac ? i.linuxReceipt : undefined,
-    androidReceipt: android ? i.androidReceipt : undefined,
+    ...Object.fromEntries(
+      tags.map((tag) => [tag + "Receipt", i[tag + "Receipt"]]),
+    ),
   });
+
+  await requireDailyProof({ commit, version: i.version }, groups);
+
+  return groups;
 }
 
 const production = { heavy, ensureReleaseScan, queue, ios, stage, companions };
@@ -368,7 +384,21 @@ export async function prepareChannels(ctx, io = production) {
       await io.queue(cwd, () => io.ios(ctx, false));
   }
 
-  for (const { id } of hosted(ctx)) {
+  await stageHosted(
+    ctx,
+    hosted(ctx).map((c) => c.id),
+    io,
+  );
+}
+
+export async function stageHosted(ctx, targets, io = production) {
+  const {
+    commit,
+    dir,
+    inputs: { checkout: cwd },
+  } = ctx;
+
+  for (const id of targets) {
     const path = join(dir, id + ".json");
 
     if (await exists(path)) continue;
@@ -451,8 +481,6 @@ export async function verifyChannels(ctx) {
       expectedVersion: i.version,
       expectedCommit: commit,
       ios: proof.ios,
-      android: await readJson(i.androidReceipt),
-      requireMobileLockstep: true,
     });
   }
 

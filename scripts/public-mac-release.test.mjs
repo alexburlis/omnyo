@@ -1357,17 +1357,10 @@ test("companion parity rejects missing evidence, drift and indirect paths before
     /android-receipt/u,
   );
 
-  for (const flag of [
-    "--require-desktop-lockstep",
-    "--require-mobile-lockstep",
-  ])
-    await assert.rejects(
-      runMode(
-        "prepare",
-        deferred.filter((value) => value !== flag),
-      ),
-      /--wait-for-companions/u,
-    );
+  await assert.rejects(
+    runMode("prepare", ["--wait-for-companions", "--ios-job", "/job"]),
+    /--wait-for-companions/u,
+  );
   assert.ok(!effects.calls.some((call) => call.includes("submit")));
   deliver();
   const realpath = effects.realpath;
