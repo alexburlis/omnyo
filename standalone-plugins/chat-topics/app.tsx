@@ -36,6 +36,8 @@ import { FocusComposer, InboxFeed, openFromClick, ShelfMore } from "./components
 import { foldNeedsYou, needsYouTone, type NeedsYouTone } from "./lib/needs-you.ts";
 import { toggleNeedsYouShowAll, useNeedsYouShowAll } from "./lib/feed-store.ts";
 import { cleanNeedsYouSubtitle } from "./lib/subtitle.ts";
+import { SharedChatSpinners } from "./components/shared-chat-spinners.tsx";
+import "./components/shared-chat-spinners.css";
 import { ListMotion } from "./components/list-motion.tsx";
 import { placeHint, type HintPlacement } from "./lib/hint-placement.ts";
 import { RowRail, RowTrailing, RunContext, SubChatToggle } from "./components/row-rail.tsx";
@@ -1500,6 +1502,7 @@ function ChatList(props: PluginThreadListProps) {
           {hint === null ? null : <HoverHint hint={hint} onDismiss={endHint} />}
         </ChatSelection>
       </InboxViewMenu>
+      {status === "ready" && view !== "inbox" && items.length > 1 ? <SharedChatSpinners /> : null}
       <OverlayScrollbar target={scrollRef} topInset={toolbarHeight} />
       {taskManagerInFooter ? null : (
         <div className="ct-task-footer">
