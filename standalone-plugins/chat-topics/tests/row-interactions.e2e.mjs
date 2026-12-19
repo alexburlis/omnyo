@@ -2822,13 +2822,35 @@ try {
         fixture.compact = true;
         fixture.render();
       });
-      await waiting.locator('[data-feed-row="callback"] .ctf-peek-button').tap();
-      await page
-        .locator("[data-peek] .ctf-peek-line")
-        .filter({ hasText: "Deploy result" })
-        .waitFor();
+      await supplyInbox(
+        fixtureInbox({
+          running: [
+            inboxEntry("active", {
+              title: "Active chat",
+              view: "running",
+              card: null,
+              running: { label: "Editing files", progress: { done: 3, total: 4 } },
+            }),
+          ],
+          waiting: [
+            inboxWaiting("callback", { group: "comes-back" }),
+            inboxWaiting("pinned", { group: "on-you", waitId: "wait-2" }),
+          ],
+          inbox: [needsYou("human", "Needs input"), inboxEntry("error", { title: "Failed chat" })],
+        }),
+      );
+      await page.locator('[data-feed-row="active"] .ctf-progress').waitFor();
+      assert.equal(await page.locator(".ctf-peek-button").count(), 0);
+      assert.equal(await page.locator(".ctf-peek-ring").count(), 0);
+      assert.equal(await page.locator("[data-peek]").count(), 0);
+      assert.equal(await page.locator('[data-feed-row="active"] .ctf-orbit').count(), 1);
+      assert.equal(await page.locator('[data-feed-row="active"] .ctf-progress').count(), 1);
+      assert.equal(await page.locator('[data-feed-row="active"] .cg-row-menu').count(), 1);
+      assert.equal(await page.locator('[data-feed-row="callback"] .cg-row-menu').count(), 1);
       await finishRun({
-        reportedChecks: ["Tapping the ring opens waiting chat details"],
+        reportedChecks: [
+          "Compact touch rows omit the trailing peek ring and details button even with running todo progress",
+        ],
         digest: true,
       });
     }

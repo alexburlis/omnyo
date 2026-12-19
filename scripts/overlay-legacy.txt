@@ -504,7 +504,6 @@ standalone-plugins/chat-topics/app.tsx#HoverHint role=tooltip
 standalone-plugins/chat-topics/components/chat-group-row.tsx#ChatGroupRow ContextMenuContent
 standalone-plugins/chat-topics/components/hint.tsx#ChipHint TooltipContent
 standalone-plugins/chat-topics/components/inbox-view-menu.tsx#InboxViewMenu ContextMenuContent
-standalone-plugins/chat-topics/components/peek.tsx#PeekPanel PopoverContent
 standalone-plugins/chat-topics/components/project-items.tsx#ItemRow ContextMenuContent
 standalone-plugins/chat-topics/components/task-manager.tsx#TaskManagerToggle PopoverContent
 standalone-plugins/chime/app.tsx#module AppOverlaySlot
