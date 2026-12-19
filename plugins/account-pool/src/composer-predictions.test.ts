@@ -188,6 +188,13 @@ describe("Composer prediction RPC", () => {
     expect(test.calls).toHaveLength(0);
   });
 
+  it("rechecks Codex routing before dispatching a prediction", async () => {
+    const test = setup();
+    test.isProviderEnabled.mockResolvedValueOnce(true).mockResolvedValue(false);
+    await expect(test.request()).rejects.toThrow("Enable Codex routing");
+    expect(test.calls).toHaveLength(1);
+  });
+
   it("rejects a different caller or stale basis before using the pool", async () => {
     const test = setup();
     const input = { threadId, requestId, sourceSeq: 9, basis: "wrong" };
