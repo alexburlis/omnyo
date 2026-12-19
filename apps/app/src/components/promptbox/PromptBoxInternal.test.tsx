@@ -3743,19 +3743,21 @@ describe("PromptBoxInternal compact layout", () => {
             <PromptBoxInternal
               {...createPromptBoxProps({
                 value,
+                contextIndicator: (
+                  <ThreadContextWindowIndicator
+                    usage={{
+                      usedTokens: 9500,
+                      modelContextWindow: 10000,
+                      estimated: false,
+                    }}
+                  />
+                ),
                 blurOnPointerSubmit: true,
                 onSubmit: () => {
                   onSubmit();
                   setValue("");
                 },
               })}
-            />
-            <ThreadContextWindowIndicator
-              usage={{
-                usedTokens: 1000,
-                modelContextWindow: 10000,
-                estimated: false,
-              }}
             />
           </CompactViewportOverrideProvider>
         );
@@ -3772,9 +3774,11 @@ describe("PromptBoxInternal compact layout", () => {
       expect(document.activeElement).not.toBe(getPromptEditorElement());
 
       const donut = screen.getByRole("button", {
-        name: "Context window 10% used",
+        name: "Context window 95% used",
       });
 
+      expect(donut.closest("[data-promptbox-action-row]")).toBeTruthy();
+      expect(donut.closest("[data-composer-rail-extras]")).toBeNull();
       fireEvent.click(donut, { detail: 1 });
       expect(
         screen.queryByRole("dialog", { name: "Context window" }),

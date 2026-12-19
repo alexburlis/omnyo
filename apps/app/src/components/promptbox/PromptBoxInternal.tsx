@@ -695,6 +695,7 @@ interface PromptBoxInternalProps {
   chatMenu?: PromptBoxChatMenu;
   footerStart?: ReactNode;
   submitAccessory?: ReactNode;
+  contextIndicator?: ReactNode;
   submission?: PromptBoxSubmissionConfig;
   minHeight?: number;
   typeahead: TypeaheadConfig;
@@ -1398,6 +1399,7 @@ export function PromptBoxInternal({
   chatMenu,
   footerStart,
   submitAccessory,
+  contextIndicator,
   submission = {},
   minHeight = PROMPTBOX_MIN_HEIGHT,
   typeahead,
@@ -4848,6 +4850,7 @@ export function PromptBoxInternal({
                       </ComposerActionsSlot>
                     </ComposerRailExtras>
                   )}
+                  {contextIndicator}
                   {(!showCompactLayout || showCompactVoiceAction) &&
                   voice &&
                   !showVoiceActionGroup &&

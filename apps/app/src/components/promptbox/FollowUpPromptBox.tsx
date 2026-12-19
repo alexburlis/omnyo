@@ -948,26 +948,22 @@ function FollowUpPromptBoxWithComposer({
     ? FOLLOW_UP_PROMPT_BOX_PHONE_MIN_HEIGHT
     : FOLLOW_UP_PROMPT_BOX_DEFAULT_MIN_HEIGHT;
 
-  const contextWarning =
+  const showContext =
     contextWindowUsage &&
-    calculateContextWindowUsagePercent(contextWindowUsage) >=
-      CONTEXT_WARNING_PERCENT;
+    ((!quietDesktop && !isCompactViewport) ||
+      calculateContextWindowUsagePercent(contextWindowUsage) >=
+        CONTEXT_WARNING_PERCENT);
 
   const showMachineAbove =
     quietDesktop || isCompactViewport || hasPendingInteraction;
 
   const signals =
-    showMachineAbove || contextWarning ? (
+    showMachineAbove && machineId ? (
       <div
         className="flex min-w-0 flex-wrap items-center gap-1 empty:hidden"
         data-compact-chat-status=""
       >
-        {showMachineAbove && machineId ? (
-          <ThreadExecutionMachine hostId={machineId} nonDefaultOnly />
-        ) : null}
-        {contextWarning ? (
-          <ThreadContextWindowIndicator usage={contextWindowUsage} />
-        ) : null}
+        <ThreadExecutionMachine hostId={machineId} nonDefaultOnly />
       </div>
     ) : null;
 
@@ -1113,6 +1109,11 @@ function FollowUpPromptBoxWithComposer({
           attachments={attachments}
           promptActions={promptActions}
           chatMenu={chatMenu}
+          contextIndicator={
+            showContext ? (
+              <ThreadContextWindowIndicator usage={contextWindowUsage} />
+            ) : null
+          }
           submitAccessory={
             isCompactViewport ? null : (
               <>
@@ -1124,9 +1125,6 @@ function FollowUpPromptBoxWithComposer({
                 ) : null}
                 {compactBeforeSend === null && autoCompaction !== null ? (
                   <AutoCompactionChip {...autoCompaction} />
-                ) : null}
-                {!quietDesktop && !contextWarning && contextWindowUsage ? (
-                  <ThreadContextWindowIndicator usage={contextWindowUsage} />
                 ) : null}
                 {!quietDesktop && composerTerminal?.session ? (
                   <span data-promptbox-expanded-only="" className="contents">

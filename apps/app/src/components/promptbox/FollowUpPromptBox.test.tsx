@@ -146,6 +146,7 @@ vi.mock("@/components/promptbox/PromptBoxInternal", async () => {
       promptBoxRef,
       submission,
       submitAccessory,
+      contextIndicator,
       suppressPluginComposerCustomizations,
       onCollapse,
       heightAnimationKey,
@@ -190,6 +191,7 @@ vi.mock("@/components/promptbox/PromptBoxInternal", async () => {
         label?: string;
       };
       submitAccessory?: ReactNode;
+      contextIndicator?: ReactNode;
       suppressPluginComposerCustomizations?: boolean;
       onCollapse?: () => void;
       heightAnimationKey?: string | number;
@@ -285,6 +287,7 @@ vi.mock("@/components/promptbox/PromptBoxInternal", async () => {
             </button>
           ) : null}
           {submitAccessory}
+          {contextIndicator}
           {onCollapse ? (
             <button type="button" onClick={onCollapse}>
               Collapse prompt box
@@ -548,7 +551,7 @@ describe("FollowUpPromptBox", () => {
       screen.queryByRole("button", { name: /Execution machine/ }),
     ).toBeNull();
     view.rerender(box(75, "other"));
-    expect(screen.getByText("Context window")).toBeTruthy();
+    expect(prompt.contains(screen.getByText("Context window"))).toBe(true);
     expect(
       screen.getByRole("button", { name: /Execution machine/ }),
     ).toBeTruthy();
@@ -557,11 +560,44 @@ describe("FollowUpPromptBox", () => {
     act(() => input.focus());
     expect(prompt.dataset.compact).toBe("false");
     expect(prompt.dataset.desktopControls).toBe("false");
-    expect(screen.getByText("Context window")).toBeTruthy();
+    expect(prompt.contains(screen.getByText("Context window"))).toBe(true);
     act(() => input.blur());
     await waitFor(() => expect(prompt.dataset.compact).toBe("true"));
     expect(screen.queryByText("Context window")).toBeNull();
   });
+
+  it.each([false, true])(
+    "keeps context warnings inside the prompt (compact viewport: %s)",
+    (compact) => {
+      mocks.isCompactViewport = compact;
+      const props = createFollowUpPromptBoxProps({ kind: "ready" });
+
+      const box = (percent: number) => (
+        <FollowUpPromptBox
+          {...props}
+          contextWindowUsage={{
+            ...CONTEXT_WINDOW_USAGE,
+            usedTokens: percent * 100,
+          }}
+        />
+      );
+
+      const view = render(box(74));
+      const prompt = screen.getByTestId("prompt-box");
+
+      for (const percent of [74, 75, 95, 10]) {
+        view.rerender(box(percent));
+
+        if (compact && percent < 75) {
+          expect(screen.queryByText("Context window")).toBeNull();
+        } else {
+          expect(prompt.contains(screen.getByText("Context window"))).toBe(
+            true,
+          );
+        }
+      }
+    },
+  );
 
   it("shows the empty phone composer as one row until it is used", async () => {
     mocks.isCompactViewport = true;
@@ -1825,8 +1861,8 @@ describe("FollowUpPromptBox", () => {
 
     expect(accessoryOrder).toEqual([
       expect.stringMatching(/^Compact .+ tokens before sending$/),
-      "Context window",
       "Permission mode",
+      "Context window",
     ]);
 
     expect(screen.getByRole("button", { name: "Context window" })).toBeTruthy();
