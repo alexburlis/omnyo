@@ -247,6 +247,7 @@ describe("isolated filesystem mutator recovery", () => {
       expect(error).toBeInstanceOf(Error);
       expect(error).not.toMatchObject({ code: "mutation_outcome_unknown" });
       expect(error).toMatchObject({
+        code: "workspace_read_timeout",
         message: "Workspace reader did not become ready",
       });
       children[0]!.kill("SIGCONT");

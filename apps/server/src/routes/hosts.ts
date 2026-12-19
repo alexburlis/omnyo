@@ -10,6 +10,7 @@ import {
   getPluginSettingsValues,
   getNonDestroyedHost,
   getPublicProjectByLocalPathSource,
+  listPublicHosts,
   updateHost,
 } from "@omnyo/db";
 import {
@@ -43,6 +44,7 @@ import { audienceForHost } from "../ws/audience.js";
 import {
   assertHostAllowedForCaller,
   assertNotMachineGate,
+  assertNotThreadCaller,
   canManageMachines,
   getRequestPrincipal,
   isMachineCredentialRequest,
@@ -260,6 +262,27 @@ export function registerHostRoutes(
         }),
       ),
     );
+  });
+
+  get(routes.health, (context) => {
+    const { userId } = requireOwnerRole(context, "view machine health");
+    assertNotMachineGate(context, "view machine health");
+    assertNotThreadCaller(context, "view machine health");
+    context.header("Cache-Control", "no-store");
+
+    return context.json({
+      hosts: listPublicHosts(deps.db, {
+        ownerUserId: userId,
+        includeCreating: true,
+      }).map(({ id }) => {
+        const sessionId = deps.hub.getDaemonSessionIdForHost(id);
+
+        return deps.hub.machineHealth.read(
+          id,
+          sessionId ? deps.hub.getDaemonLastHeardAt(sessionId) : null,
+        );
+      }),
+    });
   });
 
   get(routes.get, async (context) => {

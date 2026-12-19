@@ -453,6 +453,7 @@ export async function createFixture(args: FixtureArgs = {}) {
       "omnyo-process-launcher-worker.mjs",
       "omnyo-workspace-observer-child.mjs",
       "omnyo-workspace-read-child.mjs",
+      "omnyo-machine-monitor-child.mjs",
     ]) {
       await writeFileWithDirs(
         join(packageRoot, "host-daemon", "dist", file),

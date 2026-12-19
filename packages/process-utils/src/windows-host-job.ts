@@ -15,7 +15,7 @@ export interface WindowsHostJobStatus {
 }
 
 export interface WindowsHostJob {
-  adopt(pid: number): Promise<void>;
+  adopt(pid: number, observedAtMs?: number): Promise<void>;
   close(): void;
   readonly closed: Promise<void>;
   status(): Promise<WindowsHostJobStatus>;
@@ -28,12 +28,31 @@ interface StartWindowsHostJobOptions {
   requestTimeoutMs?: number;
 }
 
+type HelperCommand =
+  | "status"
+  | "terminate"
+  | { pid: number; observedAtMs: number };
+
 type HelperMessage =
   | { type: "ready" }
   | { type: "adopted"; pid: number }
   | { type: "error"; pid?: number; code: number }
   | { type: "terminated"; count: number }
   | ({ type: "status" } & WindowsHostJobStatus);
+
+type ResponseState =
+  | { kind: "idle" }
+  | {
+      kind: "waiting";
+      timer: NodeJS.Timeout;
+      resolve: (message: HelperMessage) => void;
+      reject: (error: Error) => void;
+    }
+  | { kind: "draining" | "failed"; error: Error };
+
+class WindowsHostJobTimeoutError extends Error {
+  readonly code = "windows_job_timeout";
+}
 
 function parseHelperMessage(line: string): HelperMessage {
   const value: unknown = JSON.parse(line);
@@ -82,18 +101,18 @@ export async function startWindowsHostJob(
 
   let stderrTail = "";
 
-  const waiters: Array<{
-    resolve: (message: HelperMessage) => void;
-    reject: (error: Error) => void;
-  }> = [];
-
-  let failure: Error | undefined;
+  let response: ResponseState = { kind: "idle" };
   let queue = Promise.resolve();
 
   const fail = (error: Error): void => {
-    failure ??= error;
+    if (response.kind === "failed") return;
 
-    for (const waiter of waiters.splice(0)) waiter.reject(failure);
+    if (response.kind === "waiting") {
+      clearTimeout(response.timer);
+      response.reject(error);
+    }
+
+    response = { kind: "failed", error };
   };
 
   const closed = new Promise<void>((resolve) => {
@@ -110,7 +129,7 @@ export async function startWindowsHostJob(
   });
 
   helper.once("error", (error) => fail(error));
-  helper.stdin.on("error", () => undefined);
+  helper.stdin.on("error", fail);
   helper.stderr.on("data", (chunk: Buffer) => {
     stderrTail = (stderrTail + chunk.toString("utf8")).slice(-4_000);
   });
@@ -126,44 +145,70 @@ export async function startWindowsHostJob(
       return;
     }
 
-    waiters.shift()?.resolve(message);
+    const pending = response;
+
+    if (pending.kind === "failed") return;
+    response = { kind: "idle" };
+
+    if (pending.kind === "waiting") {
+      clearTimeout(pending.timer);
+      pending.resolve(message);
+    }
   });
 
-  const nextMessage = (timeoutMs: number): Promise<HelperMessage> => {
-    if (failure !== undefined) return Promise.reject(failure);
+  const nextMessage = (
+    deadline: number,
+    command?: HelperCommand,
+  ): Promise<HelperMessage> => {
+    if (response.kind === "draining" || response.kind === "failed") {
+      return Promise.reject(response.error);
+    }
+
+    const remaining = deadline - Date.now();
+
+    const operation =
+      typeof command === "object" ? "adopt" : (command ?? "startup");
+
+    const timeout = () =>
+      new WindowsHostJobTimeoutError(
+        `Windows host job helper did not respond in time for ${operation}`,
+      );
+
+    if (remaining <= 0) return Promise.reject(timeout());
 
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
-        const error = new Error("Windows host job helper did not respond");
-
-        fail(error);
-        helper.kill();
+        const error = timeout();
+        response = { kind: "draining", error };
         reject(error);
-      }, timeoutMs);
+      }, remaining);
 
-      waiters.push({
+      response = {
+        kind: "waiting",
+        timer,
+        reject,
         resolve: (message) => {
-          clearTimeout(timer);
-          resolve(message);
+          if (Date.now() >= deadline) reject(timeout());
+          else resolve(message);
         },
-        reject: (error) => {
-          clearTimeout(timer);
-          reject(error);
-        },
-      });
+      };
+
+      if (command !== undefined) {
+        const line =
+          typeof command === "string"
+            ? command
+            : `adopt ${command.pid} ${command.observedAtMs} ${deadline}`;
+
+        helper.stdin.write(`${line}\n`);
+      }
     });
   };
 
   const requestTimeoutMs = options.requestTimeoutMs ?? 10_000;
 
-  const request = (command: string): Promise<HelperMessage> => {
-    const result = queue.then(() => {
-      const response = nextMessage(requestTimeoutMs);
-
-      helper.stdin.write(`${command}\n`);
-
-      return response;
-    });
+  const request = (command: HelperCommand): Promise<HelperMessage> => {
+    const deadline = Date.now() + requestTimeoutMs;
+    const result = queue.then(() => nextMessage(deadline, command));
 
     queue = result.then(
       () => undefined,
@@ -173,12 +218,12 @@ export async function startWindowsHostJob(
     return result;
   };
 
-  const ready = await nextMessage(options.readyTimeoutMs ?? 60_000).catch(
-    (error: unknown) => {
-      helper.kill();
-      throw error;
-    },
-  );
+  const ready = await nextMessage(
+    Date.now() + (options.readyTimeoutMs ?? 60_000),
+  ).catch((error: unknown) => {
+    helper.kill();
+    throw error;
+  });
 
   if (ready.type !== "ready") {
     helper.kill();
@@ -186,11 +231,23 @@ export async function startWindowsHostJob(
   }
 
   return {
-    async adopt(pid) {
-      const message = await request(`adopt ${pid}`);
+    async adopt(pid, observedAtMs = Date.now()) {
+      const message = await request({ pid, observedAtMs });
 
       if (message.type !== "adopted" || message.pid !== pid) {
         const code = message.type === "error" ? message.code : "unexpected";
+
+        if (code === -3) {
+          throw new Error(
+            `Windows process ${pid} is newer than the observed process. Refusing to adopt a reused PID`,
+          );
+        }
+
+        if (code === -4) {
+          throw new WindowsHostJobTimeoutError(
+            `Windows process ${pid} adoption deadline expired`,
+          );
+        }
 
         throw new Error(
           `Could not place process ${pid} in the Omnyo host job (${code})`,
@@ -198,7 +255,11 @@ export async function startWindowsHostJob(
       }
     },
     close() {
+      if (helper.stdin.writableEnded) return;
+      fail(new Error("Windows host job helper is closed"));
       helper.stdin.end();
+      const timer = setTimeout(() => helper.kill(), requestTimeoutMs);
+      void closed.then(() => clearTimeout(timer));
     },
     closed,
     async status() {

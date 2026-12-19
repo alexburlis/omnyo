@@ -5,6 +5,7 @@ import {
   type RequestPrincipal,
 } from "../request-context.js";
 import type { ResourceKind } from "../services/authz/index.js";
+import { MachineHealthStore } from "../services/machines/health.js";
 import { ApiError } from "../errors.js";
 import { OWNER_AUDIENCE } from "./audience.js";
 import { Buffer } from "node:buffer";
@@ -296,6 +297,7 @@ type ThreadChangeListener = (
 ) => void;
 
 export class NotificationHub implements DbNotifier {
+  readonly machineHealth = new MachineHealthStore();
   readonly startedAt = Date.now();
 
   private realtimeSeq = 0;
@@ -1089,6 +1091,7 @@ export class NotificationHub implements DbNotifier {
       return;
     }
 
+    this.machineHealth.disconnected(entry.hostId, entry.lastHeardAt);
     this.daemonSessions.delete(sessionId);
     this.rejectHostOnlineRpcWaitersForSession(sessionId);
 
@@ -1362,6 +1365,7 @@ export class NotificationHub implements DbNotifier {
           sessionId,
           timeout: setTimeout(() => {
             this.deleteHostOnlineRpcWaiter(args.message.requestId, waiter);
+            this.machineHealth.command(args.hostId, "timeout");
             reject(new HostOnlineRpcTimeoutError());
           }, args.timeoutMs),
         };
@@ -1425,6 +1429,16 @@ export class NotificationHub implements DbNotifier {
     else if (waiter === undefined) return { handled: false, reason: "stale" };
 
     if (waiter !== undefined) {
+      const failedToRespond =
+        !args.message.ok &&
+        (args.message.errorCode === "command_timeout" ||
+          args.message.errorCode === "workspace_read_timeout" ||
+          args.message.errorCode === "windows_job_timeout");
+
+      this.machineHealth.command(
+        operation.hostId,
+        failedToRespond ? "timeout" : "reply",
+      );
       waiter.onTransport?.("rpc.reply");
       this.deleteHostOnlineRpcWaiter(args.message.requestId, waiter);
 

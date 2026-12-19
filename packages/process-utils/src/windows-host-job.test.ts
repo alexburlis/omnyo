@@ -103,6 +103,9 @@ describe.runIf(process.platform === "win32")("Windows host job", () => {
     );
 
     started.push(outside.pid ?? 0, root.pid ?? 0, alloc.pid ?? 0);
+    await expect(job.adopt(outside.pid ?? 0, 0)).rejects.toThrow(
+      /newer than the observed process/,
+    );
     await job.adopt(root.pid ?? 0);
     await job.adopt(alloc.pid ?? 0);
     root.stdin.write("go\n");

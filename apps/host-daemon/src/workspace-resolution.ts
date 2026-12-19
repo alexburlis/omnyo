@@ -67,6 +67,12 @@ export function workspaceResolutionFailureFromError(
 ): WorkspaceResolutionFailure {
   const { error, workspacePath } = args;
 
+  if (
+    error instanceof CommandDispatchError &&
+    error.code === "workspace_read_timeout"
+  )
+    throw error;
+
   if (isPermissionDeniedError(error)) {
     return {
       code: "permission_denied",

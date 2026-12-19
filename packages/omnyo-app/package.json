@@ -52,6 +52,7 @@
     "host-daemon/dist/omnyo-provider-bridge-worker.mjs",
     "host-daemon/dist/omnyo-workspace-observer-child.mjs",
     "host-daemon/dist/omnyo-workspace-read-child.mjs",
+    "host-daemon/dist/omnyo-machine-monitor-child.mjs",
     "host-daemon/dist/daemon-bundle.mjs",
     "server/dist",
     "README.md",

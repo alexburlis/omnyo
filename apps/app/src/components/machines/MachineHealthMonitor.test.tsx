@@ -1,0 +1,227 @@
+// @vitest-environment jsdom
+
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
+import type { MachineHealth, MachineSample } from "@omnyo/domain";
+import { makeHost } from "@omnyo/test-helpers/domain-fixtures";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { sdk } from "@/lib/sdk";
+import { createQueryClientTestHarness } from "@/test/queryClientTestHarness";
+import { MachineHealthMonitor } from "./MachineHealthMonitor";
+
+vi.mock("@/lib/sdk", () => ({ sdk: { hosts: { health: vi.fn() } } }));
+
+vi.mock("@/lib/ws", () => ({
+  wsManager: { subscribe: vi.fn(), unsubscribe: vi.fn() },
+}));
+
+const NOW = Date.parse("2026-12-19T13:00:00Z");
+
+const GB = 1024 ** 3;
+
+const host = makeHost({ id: "host_build", name: "Build", lastSeenAt: null });
+
+const sample: MachineSample = {
+  at: NOW,
+  cpuPercent: 12.5,
+  gpuPercent: 0,
+  vramUsedBytes: 4 * GB,
+  vramTotalBytes: 16 * GB,
+  memoryUsedBytes: 24 * GB,
+  memoryTotalBytes: 32 * GB,
+  memoryPressurePercent: 46,
+  swapUsedBytes: GB,
+  swapTotalBytes: null,
+  diskBusyPercent: null,
+  diskLatencyMs: 1.25,
+  diskFreeBytes: 200 * GB,
+  diskTotalBytes: 500 * GB,
+};
+
+const health: MachineHealth = {
+  hostId: host.id,
+  status: "healthy",
+  lastPingAt: NOW,
+  lastWorkerAt: NOW - 2_000,
+  lastCommandAt: null,
+  reason: null,
+  samples: [sample],
+};
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.setSystemTime(NOW);
+  vi.mocked(sdk.hosts.health).mockResolvedValue({ hosts: [health] });
+});
+
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  Reflect.deleteProperty(document, "visibilityState");
+  vi.resetAllMocks();
+});
+
+async function advance(ms: number) {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(ms);
+  });
+}
+
+async function mount() {
+  const { wrapper } = createQueryClientTestHarness();
+  const view = render(<MachineHealthMonitor hosts={[host]} />, { wrapper });
+  await advance(5);
+
+  return view;
+}
+
+function visibility(state: "hidden" | "visible") {
+  act(() => {
+    Object.defineProperty(document, "visibilityState", {
+      configurable: true,
+      value: state,
+    });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+}
+
+describe("Machine health", () => {
+  it("shows measured zero, missing readings, raw peaks and capacities in the right time window", async () => {
+    vi.mocked(sdk.hosts.health).mockResolvedValue({
+      hosts: [
+        {
+          ...health,
+          status: "busy",
+          reason: "GPU busy",
+          samples: [
+            { ...sample, at: NOW - 901_000, cpuPercent: 100 },
+            { ...sample, at: NOW - 890_000, cpuPercent: 97 },
+            { ...sample, at: NOW - 10_000, cpuPercent: 64 },
+            { ...sample, at: NOW - 5_000, cpuPercent: null },
+            sample,
+          ],
+        },
+      ],
+    });
+    await mount();
+
+    const row = screen.getByRole("button");
+    expect(within(row).getByText("Busy")).toBeDefined();
+    expect(within(row).getByText("12.5%")).toBeDefined();
+    expect(within(row).getByText("75%")).toBeDefined();
+    expect(within(row).getByText("0%")).toBeDefined();
+    expect(within(row).getByText("—")).toBeDefined();
+    expect(screen.queryByText("Peak 97%")).toBeNull();
+
+    fireEvent.click(row);
+    expect(row.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByText("GPU busy")).toBeDefined();
+    expect(screen.getByText("15-minute history")).toBeDefined();
+    expect(screen.getByText("Peak 97%")).toBeDefined();
+    expect(screen.queryByText("Peak 100%")).toBeNull();
+    expect(screen.getByText("24 GB / 32 GB")).toBeDefined();
+    expect(screen.getByText("4.0 GB / 16 GB")).toBeDefined();
+    expect(screen.getByText("1.0 GB / —")).toBeDefined();
+    expect(screen.getByText("46%")).toBeDefined();
+    expect(screen.getByText("1.25 ms")).toBeDefined();
+    expect(screen.getByText("Low 200 GB")).toBeDefined();
+    expect(screen.getByText("200 GB / 500 GB")).toBeDefined();
+    expect(screen.getByText("2s ago")).toBeDefined();
+    fireEvent.click(row);
+    expect(row.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("smooths three consecutive samples while preserving the original peak and resetting at a gap", async () => {
+    vi.mocked(sdk.hosts.health).mockResolvedValue({
+      hosts: [
+        {
+          ...health,
+          samples: [0, 0, 90, 30, null, 60].map((cpuPercent, index) => ({
+            ...sample,
+            cpuPercent,
+            at: NOW - 5000 * (5 - index),
+          })),
+        },
+      ],
+    });
+    await mount();
+    const row = screen.getByRole("button");
+    const graph = row.querySelector("svg g");
+    expect(
+      graph?.querySelector("path[fill='none']")?.getAttribute("d"),
+    ).toContain(" 67.6 ");
+    expect(
+      graph?.querySelector("path[fill='none']")?.getAttribute("d"),
+    ).toContain("M99 41.2h0");
+    expect(
+      graph?.querySelector("path[fill='currentColor']")?.getAttribute("d"),
+    ).toContain(" 14.8L");
+    fireEvent.click(row);
+    expect(screen.getByText("Peak 90%")).toBeDefined();
+  });
+
+  it("polls once per five seconds, freezes unchanged samples and resumes after the tab returns", async () => {
+    const view = await mount();
+    expect(screen.getByText("Healthy")).toBeDefined();
+    await advance(4_990);
+    expect(sdk.hosts.health).toHaveBeenCalledTimes(1);
+    await advance(10);
+    expect(sdk.hosts.health).toHaveBeenCalledTimes(2);
+    visibility("hidden");
+    await advance(20_000);
+    expect(sdk.hosts.health).toHaveBeenCalledTimes(2);
+    visibility("visible");
+    await advance(5);
+    expect(screen.getByText("Unknown")).toBeDefined();
+    expect(screen.getByText("Stale · Last seen 25s ago")).toBeDefined();
+    expect(screen.getByText("12.5%")).toBeDefined();
+
+    vi.mocked(sdk.hosts.health).mockResolvedValue({
+      hosts: [
+        {
+          ...health,
+          status: "degraded",
+          samples: [{ ...sample, at: NOW + 30_000, cpuPercent: 41 }],
+        },
+      ],
+    });
+    await advance(5_000);
+    expect(screen.getByText("41%")).toBeDefined();
+    expect(screen.getByText("Degraded")).toBeDefined();
+    expect(screen.queryByText(/Stale/)).toBeNull();
+    const calls = vi.mocked(sdk.hosts.health).mock.calls.length;
+    view.unmount();
+    await advance(10_000);
+    expect(sdk.hosts.health).toHaveBeenCalledTimes(calls);
+  });
+
+  it("distinguishes an unreachable worker from a failed refresh without losing readings", async () => {
+    vi.mocked(sdk.hosts.health)
+      .mockResolvedValueOnce({
+        hosts: [
+          {
+            ...health,
+            status: "unreachable",
+            reason: "No worker heartbeat",
+          },
+        ],
+      })
+      .mockRejectedValueOnce(new Error("network"));
+    await mount();
+    expect(screen.getByText("Unreachable")).toBeDefined();
+    expect(screen.getByText(/Last seen/)).toBeDefined();
+    await advance(5_000);
+    expect(screen.getByText(/Couldn't refresh machine health/)).toBeDefined();
+    expect(screen.getByText("Unknown")).toBeDefined();
+    expect(screen.getByText("12.5%")).toBeDefined();
+    await advance(5_000);
+    expect(screen.getByText("Healthy")).toBeDefined();
+    expect(screen.queryByText(/Couldn't refresh/)).toBeNull();
+  });
+});

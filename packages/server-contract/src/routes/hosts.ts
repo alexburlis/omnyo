@@ -1,4 +1,4 @@
-import type { Host } from "@omnyo/domain";
+import type { Host, MachineHealth } from "@omnyo/domain";
 import {
   binaryResponse,
   deleteRoute,
@@ -199,6 +199,7 @@ export const hostsRoutes = {
     optionalQueryRequest(hostListQuerySchema),
     jsonResponse<Host[]>(),
   ),
+  health: getRoute("/hosts/health", jsonResponse<{ hosts: MachineHealth[] }>()),
   get: getRoute("/hosts/:id", jsonResponse<HostGetResponse>()),
   enrollmentCommand: getRoute(
     "/hosts/:id/enrollment-command",

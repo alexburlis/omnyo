@@ -17,7 +17,9 @@ import {
   type ServerMovedErrorDetails,
 } from "@omnyo/host-daemon-contract";
 import type { Hono } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
+import { MACHINE_PING_MS, machineMetricsSchema } from "@omnyo/domain";
 import type { AppDeps } from "../types.js";
 import { HEARTBEAT_INTERVAL_MS, LEASE_TIMEOUT_MS } from "../constants.js";
 import { ApiError } from "../errors.js";
@@ -75,6 +77,41 @@ export function registerInternalSessionRoutes(
 
   const { get } = typedRoutes<HostDaemonInternalSchema>(app, {
     onValidationError: (msg) => new ApiError(400, "invalid_request", msg),
+  });
+
+  const pingSchema = z.strictObject({
+    instanceId: z.string().min(1).max(128),
+    metrics: machineMetricsSchema.nullable(),
+    ageMs: z
+      .number()
+      .int()
+      .min(0)
+      .max(2 * MACHINE_PING_MS)
+      .default(0),
+  });
+
+  app.post("/machine-health", bodyLimit({ maxSize: 4096 }), async (context) => {
+    const { hostId } = getAuthenticatedDaemon(context);
+
+    const ping = pingSchema.safeParse(
+      await context.req.json().catch(() => null),
+    );
+
+    if (!ping.success)
+      throw new ApiError(400, "invalid_request", "Invalid machine sample");
+
+    const latest = getLatestSessionForHost(deps.db, { hostId });
+
+    if (!latest || latest.instanceId !== ping.data.instanceId)
+      throw new ApiError(409, "inactive_instance", "Machine instance changed");
+    deps.hub.machineHealth.ping(
+      hostId,
+      ping.data.metrics,
+      Date.now(),
+      ping.data.ageMs,
+    );
+
+    return context.body(null, 204);
   });
 
   app.post("/session/open", async (context) => {
@@ -200,6 +237,9 @@ export function registerInternalSessionRoutes(
       heartbeatIntervalMs: HEARTBEAT_INTERVAL_MS,
       leaseTimeoutMs: LEASE_TIMEOUT_MS,
     });
+
+    if (previousSession && previousSession.instanceId !== payload.instanceId)
+      deps.hub.machineHealth.replaced(daemon.hostId);
 
     const receiptKey = {
       hostId: daemon.hostId,

@@ -41,6 +41,10 @@ const entries = [
     entryPoint: resolve(packageRoot, "src", "workspace-read-child.ts"),
     outfile: resolve(distDir, "workspace-read-child.js"),
   },
+  {
+    entryPoint: resolve(packageRoot, "src", "machine-monitor-child.ts"),
+    outfile: resolve(distDir, "machine-monitor-child.js"),
+  },
 ];
 
 await rm(distDir, { force: true, recursive: true });

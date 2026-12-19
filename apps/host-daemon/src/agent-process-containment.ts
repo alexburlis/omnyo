@@ -225,7 +225,9 @@ export function createAgentProcessContainment(
   return {
     async contain(pid) {
       try {
-        await (await job()).adopt(pid);
+        const observedAtMs = Date.now();
+        const active = await job();
+        await active.adopt(pid, observedAtMs);
       } catch (error) {
         args.logger.error(
           { err: error, pid },

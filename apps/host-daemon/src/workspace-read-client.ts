@@ -137,7 +137,8 @@ class WorkspaceReadProcess {
         request.kind === "mutate"
           ? null
           : setTimeout(() => {
-              const error = new Error(
+              const error = new ExpectedCommandDispatchError(
+                "workspace_read_timeout",
                 `Workspace ${request.kind} read timed out`,
               );
 
@@ -283,7 +284,12 @@ class WorkspaceReadProcess {
     this.phase = "starting";
     child.stderr?.resume();
     this.startupTimer = setTimeout(() => {
-      this.fail(new Error("Workspace reader did not become ready"));
+      this.fail(
+        new ExpectedCommandDispatchError(
+          "workspace_read_timeout",
+          "Workspace reader did not become ready",
+        ),
+      );
     }, STARTUP_TIMEOUT_MS);
     this.startupTimer.unref();
     child.on("message", (message: unknown) => {

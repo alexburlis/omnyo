@@ -338,6 +338,12 @@ describe("@omnyo/sdk", () => {
     ]);
   });
 
+  it("reads machine health from the owner endpoint", async () => {
+    const { queue, sdk } = createTestSdk([{ body: { hosts: [] } }]);
+    expect(await sdk.hosts.health()).toEqual({ hosts: [] });
+    expect(queue.requests).toEqual([req("GET", "/api/v1/hosts/health")]);
+  });
+
   it("requests a machine join code without a host type", async () => {
     const { queue, sdk } = createTestSdk([
       { body: { joinCode: "one", hostId: "host_1", expiresAt: 1 } },

@@ -23,6 +23,7 @@ vi.mock("node:fs", async (importOriginal) => {
     "omnyo-process-launcher-worker.mjs",
     "omnyo-workspace-observer-child.mjs",
     "omnyo-workspace-read-child.mjs",
+    "omnyo-machine-monitor-child.mjs",
     "index.js",
     "index.html",
   ]);

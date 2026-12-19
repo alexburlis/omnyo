@@ -1,10 +1,11 @@
 import { useMemo } from "react";
 import { queryOptions, skipToken, useQuery } from "@tanstack/react-query";
-import { hostSchema, type Host } from "@omnyo/domain";
+import { MACHINE_PING_MS, hostSchema, type Host } from "@omnyo/domain";
 import type {
   HostDirectoryListing,
   HostDiscoveredReposResponse,
 } from "@omnyo/server-contract";
+import { useDocumentVisible } from "@/lib/document-visibility";
 import { sdk } from "@/lib/sdk";
 import { useHostListRealtimeSubscription } from "@/hooks/useRealtimeSubscription";
 import { useSystemConfig } from "@/hooks/queries/system-queries";
@@ -13,6 +14,7 @@ import {
   hostDirectoryQueryKey,
   hostDiscoveredReposQueryKey,
   hostsQueryKey,
+  machineHealthQueryKey,
 } from "./query-keys";
 import type { QueryOptions } from "./query-helpers";
 
@@ -48,6 +50,19 @@ export function useHosts(
   return useQuery({
     ...hostsQueryOptions(includeCreating),
     enabled,
+  });
+}
+
+export function useMachineHealth() {
+  const visible = useDocumentVisible();
+
+  return useQuery({
+    queryKey: machineHealthQueryKey(),
+    queryFn: ({ signal }) => sdk.hosts.health({ signal }),
+    enabled: visible,
+    refetchInterval: MACHINE_PING_MS,
+    retry: false,
+    gcTime: 0,
   });
 }
 

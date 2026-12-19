@@ -118,6 +118,10 @@ export function hostsQueryKey(includeCreating = false) {
   return includeCreating ? (["hosts", true] as const) : (["hosts"] as const);
 }
 
+export function machineHealthQueryKey() {
+  return ["machineHealth"] as const;
+}
+
 export function terminalOutputTailQueryKey(terminalId: string) {
   return ["terminalOutputTail", terminalId] as const;
 }
