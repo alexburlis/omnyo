@@ -41,6 +41,8 @@
     "jsdom": "^26.0.0",
     "oxfmt": "^0.64.0",
     "oxlint": "^1.79.0",
+    "react": "19.2.4",
+    "react-dom": "19.2.4",
     "sonner": "^1.7.4",
     "tsx": "^4.23.1",
     "typescript": "npm:@typescript/typescript6@^6.0.2",

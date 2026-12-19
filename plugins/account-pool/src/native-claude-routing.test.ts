@@ -104,6 +104,27 @@ it("routes around an exhausted profile and shares usage readings across launches
     usedPercent.set(profileIds[1], 100);
     now = 60_000;
     await expect(select()).resolves.toEqual({ kind: "exhausted" });
+
+    now += 60_000;
+    usedPercent.set(profileIds[0], 10);
+    usage.mockClear();
+    usage
+      .mockRejectedValueOnce(new Error("usage unavailable"))
+      .mockResolvedValueOnce({
+        action: "usage",
+        usage: { status: "error", windows: [] },
+      })
+      .mockResolvedValueOnce({
+        action: "usage",
+        usage: { status: "ok", windows: [] },
+      });
+    await expect(select()).resolves.toEqual({ kind: "usage-unavailable" });
+    await expect(select()).resolves.toEqual({ kind: "usage-unavailable" });
+    await expect(select()).resolves.toEqual({
+      kind: "selected",
+      profileId: profileIds[0],
+    });
+    expect(usage).toHaveBeenCalledTimes(5);
   } finally {
     await harness.lifecycle.dispose();
   }

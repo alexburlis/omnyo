@@ -7,6 +7,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { z } from "zod";
 import { createPortal } from "react-dom";
 import {
   definePluginApp,
@@ -21,7 +22,7 @@ import {
 import { toast } from "sonner";
 import { Button } from "@omnyo/shared-ui/button";
 import { usePortalScopeProps } from "@omnyo/shared-ui/lib/portal-scope";
-import { foregroundOwnsInput } from "./overlay-ownership";
+import { foregroundOwnsInput, hasActiveChildLayer } from "./overlay-ownership";
 import { Icon } from "@omnyo/shared-ui/icon";
 import {
   MAX_STORED_SNAPSHOTS,
@@ -64,10 +65,18 @@ import {
   type RuntimeDiagnosticsCollector,
 } from "./snapshot";
 import { captureScreenshot } from "./screenshot";
-import { destination, PreparationError, prepareBatch } from "./submission";
+import {
+  batchRequest,
+  destination,
+  PreparationError,
+  prepareBatch,
+  sendFailureMessage,
+} from "./submission";
 import "./app.css";
 
 const icon = "self-improvement/improve";
+
+const launchError = z.object({ code: z.string() });
 
 let state: PickerState = { kind: "idle", notes: [] };
 
@@ -193,13 +202,6 @@ function pick(element: Element, threadId: string | null, sdk: ReturnType<typeof 
   }
 }
 
-// Popovers, the mobile model sheet and the image lightbox are body portals.
-// A layer opened above this panel owns pointer input and Escape until it closes.
-const childLayer = [
-  ".self-improvement-picker ~ [data-omnyo-portaled-overlay]",
-  ".self-improvement-picker ~ [data-radix-popper-content-wrapper] [data-omnyo-portaled-overlay]",
-].join(",");
-
 const textFields = "input, textarea, [contenteditable]:not([contenteditable='false'])";
 
 // While a comment is open, text fields on the page stay usable. "Pick next" picks them.
@@ -207,7 +209,7 @@ function selectable(target: EventTarget | null, reviewing: boolean): target is E
   return (
     target instanceof Element &&
     !target.closest("[data-self-improvement], [data-sidebar-mobile-backdrop]") &&
-    !(reviewing && (target.closest(textFields) || document.querySelector(childLayer)))
+    !(reviewing && (target.closest(textFields) || hasActiveChildLayer(document)))
   );
 }
 
@@ -271,7 +273,7 @@ function PickerLayer({ reviewing }: { reviewing: boolean }) {
           event.key !== "Escape" ||
           event.isComposing ||
           foregroundOwnsInput(document) ||
-          (reviewing && document.querySelector(childLayer))
+          (reviewing && hasActiveChildLayer(document))
         )
           return;
         event.preventDefault();
@@ -661,6 +663,23 @@ function Review({
   const target = targets.find((item) => item.id === config?.environmentId);
   const activeNote = notes.find((item) => item.id === picker.active);
   const selectedRow = useRef<HTMLButtonElement>(null);
+  const [sendError, setSendError] = useState<string | null>(null);
+
+  const prepared = useRef<{
+    notes: Note[];
+    request: Awaited<ReturnType<typeof prepareBatch>>;
+  } | null>(null);
+
+  useEffect(() => {
+    prepared.current = null;
+    setSendError(null);
+  }, [notes]);
+
+  function changeConfig(next: Config) {
+    setSendError(null);
+    onConfig(next);
+  }
+
   useEffect(() => {
     selectedRow.current?.scrollIntoView({ block: "nearest" });
   }, [picker.active]);
@@ -669,20 +688,34 @@ function Review({
 
   async function send() {
     if (!route || state !== picker || busy || action.kind !== "send") return;
+    setSendError(null);
     dispatch({ type: "send" });
     let thread: Awaited<ReturnType<typeof sdk.threads.spawn>>;
 
     try {
-      const request = await prepareBatch(notes, route, {
-        save: (snapshot) => rpc.call("saveSnapshot", snapshot),
-        upload: (args) => sdk.projects.attachments.upload(args),
-      });
+      // A rejected launch can be retried with another model in the same folder.
+      // Edits or a different destination require fresh snapshots and uploads.
+      const prior = prepared.current;
 
+      const request =
+        prior?.notes === notes &&
+        prior.request.projectId === route.target.projectId &&
+        prior.request.environment.environmentId === route.target.id
+          ? batchRequest(route, prior.request.input)
+          : await prepareBatch(notes, route, {
+              save: (snapshot) => rpc.call("saveSnapshot", snapshot),
+              upload: (args) => sdk.projects.attachments.upload(args),
+            });
+
+      prepared.current = { notes, request };
       thread = await sdk.threads.spawn(request);
     } catch (error) {
       dispatch({ type: "failed" });
-      const reason = error instanceof PreparationError ? error.message : "Couldn’t start a chat.";
-      toast.error(`${reason} Your comments are still here.`);
+      setSendError(
+        error instanceof PreparationError
+          ? error.message
+          : sendFailureMessage(launchError.safeParse(error).data?.code),
+      );
 
       return;
     }
@@ -767,8 +800,13 @@ function Review({
         disabled={!route || action.kind !== "send"}
         onSubmit={send}
         config={config}
-        onConfig={onConfig}
+        onConfig={changeConfig}
       />
+      {sendError && (
+        <p role="alert" className="px-1 text-xs text-destructive-text">
+          {sendError}
+        </p>
+      )}
       {defaults.kind === "failed" && <LoadError message={defaults.error} retry={reload} />}
       {defaults.kind === "loaded" && defaults.warning && !target && (
         <LoadError message={defaults.warning} retry={reload} />
@@ -793,7 +831,7 @@ function Review({
               aria-label="Chat folder"
               value={target?.id ?? ""}
               disabled={busy}
-              onChange={(event) => onConfig({ ...config, environmentId: event.target.value })}
+              onChange={(event) => changeConfig({ ...config, environmentId: event.target.value })}
             >
               <option disabled value="">
                 Choose a chat folder
@@ -888,8 +926,7 @@ function Overlay() {
     };
   }, []);
 
-  if (picker.kind === "idle" || blocked || scope["data-omnyo-retention-hidden"] !== undefined)
-    return null;
+  if (picker.kind === "idle" || scope["data-omnyo-retention-hidden"] !== undefined) return null;
   const { notes } = picker;
   const picking = picker.kind === "picking";
   const busy = picker.kind === "sending";
@@ -900,18 +937,24 @@ function Overlay() {
       data-self-improvement=""
       className="self-improvement-picker"
     >
-      {!busy && <PickerLayer reviewing={!picking} />}
-      {notes.map((note, index) => (
-        <PickedElementRing element={note.element} number={index + 1} key={note.id} />
-      ))}
+      {/* Keep the editor mounted while its portaled model picker or preview owns input. */}
+      {!busy && !blocked && <PickerLayer reviewing={!picking} />}
+      {!blocked &&
+        notes.map((note, index) => (
+          <PickedElementRing element={note.element} number={index + 1} key={note.id} />
+        ))}
       <section
         aria-label="Omnyo Customizer"
         {...scope}
         className="self-improvement-panel"
+        data-blocked={blocked}
         onKeyDown={(event) => {
           if (
             !busy &&
             !picking &&
+            !blocked &&
+            event.target instanceof Node &&
+            event.currentTarget.contains(event.target) &&
             !event.defaultPrevented &&
             !event.nativeEvent.isComposing &&
             event.key === "Escape"

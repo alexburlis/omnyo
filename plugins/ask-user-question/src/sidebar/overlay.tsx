@@ -1,6 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import {
-  experimental_useAppNavigate,
   experimental_useSidebarThreads,
   experimental_useVisibleAppContext,
   useSettings,
@@ -332,7 +331,6 @@ export function NeedsYouOverlay(): null {
   const { values } = useSettings();
   const sidebar = experimental_useSidebarThreads();
   const visible = experimental_useVisibleAppContext();
-  const navigate = experimental_useAppNavigate();
   const settings = useMemo(() => readSettings(values), [values]);
   const openThreadId = visible.view === "thread" ? visible.threadId : null;
 
@@ -441,11 +439,6 @@ export function NeedsYouOverlay(): null {
   useEffect(() => {
     linksRef.current?.setActiveThread(openThreadId);
   }, [openThreadId]);
-  useEffect(() => {
-    linksRef.current?.setOpenThread((threadId) =>
-      navigate.toThread(threadId, { experimental_userInitiated: true }),
-    );
-  }, [navigate]);
 
   return null;
 }

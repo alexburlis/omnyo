@@ -25,12 +25,14 @@ const contract = defineRpcContract({
 
 type RoutingDecision = z.output<(typeof contract)[typeof method]["output"]>;
 
+type UsageReading = Extract<ProviderUsage, { status: "ok" }> | null;
+
 function capacity(
-  usage: ProviderUsage | null,
+  usage: UsageReading,
   threshold: number,
   now: number,
 ): "available" | "exhausted" | "unknown" {
-  if (usage?.status !== "ok" || usage.windows.length === 0) return "unknown";
+  if (usage === null) return "unknown";
 
   const exhausted = usage.windows.some(
     ({ usedPercent, resetsAt }) =>
@@ -48,10 +50,10 @@ export function registerNativeClaudeRouting(
 ): void {
   const readings = new Map<
     string,
-    { expiresAt: number; usage: Promise<ProviderUsage | null> }
+    { expiresAt: number; usage: Promise<UsageReading> }
   >();
 
-  function read(hostId: string, profileId: string) {
+  async function read(hostId: string, profileId: string) {
     const key = `${hostId}:${profileId}`;
     const cached = readings.get(key);
 
@@ -60,13 +62,19 @@ export function registerNativeClaudeRouting(
     const usage = api.sdk.providers.claudeProfiles
       .usage({ hostId, profileId })
       .then(
-        (result) => result.usage,
+        ({ usage }) =>
+          usage.status === "ok" && usage.windows.length > 0 ? usage : null,
         () => null,
       );
 
     readings.set(key, { usage, expiresAt: now() + READINGS_MAX_AGE_MS });
 
-    return usage;
+    const result = await usage;
+
+    if (result === null && readings.get(key)?.usage === usage)
+      readings.delete(key);
+
+    return result;
   }
 
   api.rpc.register(contract, {

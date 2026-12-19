@@ -13,7 +13,7 @@ import {
 import { destination, prepareBatch } from "../submission";
 import { serializeDraft } from "../draft";
 import { selectionSvg } from "../screenshot";
-import { foregroundOwnsInput } from "../overlay-ownership";
+import { foregroundOwnsInput, hasActiveChildLayer } from "../overlay-ownership";
 
 const sampleSelection = {
   tag: "button",
@@ -500,4 +500,17 @@ test("an inline image stays in the right note, binds to its upload and uses this
   ]);
   assert.equal(request.input.filter((item) => item.type === "localImage").length, 2);
   assert.doesNotMatch(JSON.stringify(request), /draft-image:|data:image/);
+});
+
+test("only an open child layer interrupts picking and Escape", () => {
+  const { document } = new JSDOM(`
+    <div class="self-improvement-picker"></div>
+    <div data-omnyo-portaled-overlay data-state="closed" inert></div>
+    <div data-omnyo-portaled-overlay role="tooltip"></div>
+    <div data-radix-popper-content-wrapper><div id="menu" data-omnyo-portaled-overlay role="menu"></div></div>
+  `).window;
+
+  assert.equal(hasActiveChildLayer(document), true);
+  document.getElementById("menu")!.setAttribute("data-state", "closed");
+  assert.equal(hasActiveChildLayer(document), false);
 });

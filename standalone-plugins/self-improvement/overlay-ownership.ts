@@ -10,3 +10,17 @@ export function foregroundOwnsInput(document: Document): boolean {
       surface.closest(unavailable) === null && !surface.closest("[data-self-improvement]"),
   );
 }
+
+// Retained drawers and passive hints must not swallow the next pick or Escape.
+const childLayer = [
+  ".self-improvement-picker ~ [data-omnyo-portaled-overlay]",
+  ".self-improvement-picker ~ [data-radix-popper-content-wrapper] [data-omnyo-portaled-overlay]",
+].join(",");
+
+export function hasActiveChildLayer(document: Document): boolean {
+  return Array.from(document.querySelectorAll(childLayer)).some(
+    (surface) =>
+      !surface.closest(unavailable) &&
+      !surface.matches('[role="tooltip"], [data-omnyo-native-occlusion="passive"]'),
+  );
+}
