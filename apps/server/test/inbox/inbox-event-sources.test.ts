@@ -430,6 +430,62 @@ describe("source proofs and owner approval", () => {
     });
   });
 
+  it("decides one watch at a time and rejects stale decisions", async () => {
+    await withTestHarness(async (harness) => {
+      const check = vi.fn(async () => []);
+      install(trackerSource(check, { approval: "owner" }));
+      const world = seedInboxWorld(harness, "watch-review");
+      const chat = await waitingChat(world, ["tracker:T-1"]);
+      expect(
+        (await agentWait(world, chat, "second", ["tracker:T-2"])).status,
+      ).toBe(200);
+
+      const review = async () => {
+        const item = entryOf(await snapshot(world), chat.id)!;
+        const primary = item.card!.primary;
+
+        if (primary.kind !== "accept-proposal")
+          throw new Error("Missing proposal");
+        expect(primary.checks).toEqual([
+          expect.stringMatching(/^tracker:T-[12]$/u),
+        ]);
+
+        return {
+          threadId: chat.id,
+          waitId: primary.waitId,
+          latch: item.latch,
+          displayedReceiptIds: item.card!.causes.map((c) => c.receiptId),
+        };
+      };
+
+      const first = await review();
+
+      const decide = (request: typeof first, action: string) =>
+        ownerRequest(world, "/inbox/act", { ...request, action });
+
+      expect((await decide(first, "deny-proposal")).status).toBe(200);
+      expect((await decide(first, "accept-proposal")).status).toBe(409);
+      expect(
+        waitsOf(world, chat).find((w) => w.id === first.waitId),
+      ).toMatchObject({
+        status: "closed",
+        ownerAccepted: false,
+        closedReason: "owner-denied",
+      });
+      const second = await review();
+      expect(second.waitId).not.toBe(first.waitId);
+      expect((await decide(second, "accept-proposal")).status).toBe(200);
+      expect((await decide(second, "deny-proposal")).status).toBe(409);
+      expect(
+        waitsOf(world, chat).find((w) => w.id === second.waitId),
+      ).toMatchObject({ status: "live", ownerAccepted: true });
+      expect(entryOf(await snapshot(world), chat.id)?.state).not.toBe(
+        "needs-you",
+      );
+      expect(check).not.toHaveBeenCalled();
+    });
+  });
+
   it("turns an agent's wait on an owner-approved source into a watch proposal", async () => {
     await withTestHarness(async (harness) => {
       const check = vi.fn(async (targets: readonly string[]) =>

@@ -42,6 +42,10 @@ export type InboxRun = NonNullable<InboxEntry["runs"]>[number];
 
 type InboxAction = InboxCard["actions"][number];
 
+export function proposalOf(entry: InboxEntry) {
+  return experimental_inboxClassification.proposal?.(entry) ?? null;
+}
+
 export const DISPLAY_MAX = 3;
 
 export const UNDO_TOAST_MS = 10_000;
@@ -193,7 +197,7 @@ export function primaryLabel(primary: InboxPrimary, now: number, touch: boolean)
     case "answer":
       return "Answer";
     case "accept-proposal":
-      return primary.label;
+      return "Review approval";
     case "ok":
       return "OK";
     case "reply":
@@ -313,9 +317,8 @@ export function primaryIntent(
     case "answer":
       return { kind: "answer" };
     case "accept-proposal":
-      return primary.waitId === null
-        ? { kind: "command", command: "open" }
-        : { kind: "act", request: { action: "accept-proposal", ...shown, waitId: primary.waitId } };
+      // Enter and navigation open the review. Only an explicit decision can authorize a watch.
+      return { kind: "command", command: "open" };
     case "ok":
       return { kind: "act", request: { action: "ok", ...shown } };
     case "reply":
@@ -513,8 +516,10 @@ export function moveLabel(request: InboxActRequest, now: number): string {
       return `Waits until ${upcomingLabel(now, request.until)}`;
     case "wait-report":
       return `On you: ${request.event}`;
+    case "deny-proposal":
+      return "Denied";
     case "accept-proposal":
-      return "Accepted";
+      return "Approved";
     case "remind-later":
       return "Reminds you in 14 days";
     case "shelf":
@@ -796,7 +801,8 @@ export function asksWhileWorking(entry: InboxEntry): boolean {
 }
 
 export function needsYouSubtitle(entry: InboxEntry): string | null {
-  if (inboxSection(entry) !== "need") return null;
+  if (inboxSection(entry) !== "need" && entry.reason.kind !== "ask" && !entry.card?.textOnly)
+    return null;
 
   if (asksWhileWorking(entry)) {
     const raw =
@@ -948,6 +954,7 @@ export function predictAct(snapshot: InboxSnapshot, request: InboxActRequest): I
     case "ok":
     case "wait":
     case "wait-report":
+    case "deny-proposal":
     case "accept-proposal":
     case "keep-waiting":
     case "remind-later":

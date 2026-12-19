@@ -404,7 +404,7 @@ describe("shared chat work projection", () => {
     });
   });
 
-  it("puts an owner ask in Needs you instead of a predicted outside wait", () => {
+  it("keeps an owner ask open instead of a predicted outside wait", () => {
     const result = projectThreadWork(
       evidence({
         assessment: {
@@ -417,7 +417,7 @@ describe("shared chat work projection", () => {
     );
 
     expect(result.primary).toEqual({
-      label: "needs-you",
+      label: "open",
       reason: {
         code: "assessed-ask",
         text: "Run the push and reload command yourself.",
@@ -440,7 +440,7 @@ describe("shared chat work projection", () => {
       }),
     );
 
-    expect(result.primary.label).toBe("needs-you");
+    expect(result.primary.label).toBe("open");
     expect(result.archive.recommended).toBe(false);
   });
 

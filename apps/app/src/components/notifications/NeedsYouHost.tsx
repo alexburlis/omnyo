@@ -11,6 +11,7 @@ import {
 } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import {
+  inboxProposal,
   isTriageableNeedsYouEntry,
   type InboxActRequest,
   type InboxEntry,
@@ -136,6 +137,7 @@ function toInboxRow(
   queryClient: QueryClient,
 ): NeedsYouRow {
   const primary = entry.card?.primary;
+  const proposal = inboxProposal(entry);
   const target = entry.card?.failure?.threadId ?? entry.reason.threadId;
 
   const causes =
@@ -246,19 +248,26 @@ function toInboxRow(
       label: primary.kind === "answer" ? "Answer" : "Reply",
       run: open,
     });
-  } else if (
-    primary?.kind === "ok" ||
-    (primary?.kind === "accept-proposal" && primary.waitId !== null)
-  ) {
+  } else if (proposal) {
+    actions.push(
+      {
+        label: "Approve",
+        run: async () => {
+          await act(proposal.approve);
+        },
+      },
+      {
+        label: "Deny",
+        run: async () => {
+          await act(proposal.deny);
+        },
+      },
+    );
+  } else if (primary?.kind === "ok") {
     actions.push({
-      label: primary.kind === "accept-proposal" ? primary.label : "OK",
+      label: "OK",
       run: async () => {
-        const request: InboxActRequest =
-          primary.kind === "accept-proposal" && primary.waitId !== null
-            ? { ...shown, action: "accept-proposal", waitId: primary.waitId }
-            : { ...shown, action: "ok" };
-
-        const undo = await dismiss(request);
+        const undo = await dismiss({ ...shown, action: "ok" });
         appToast.message("Inbox updated", {
           undo: () => {
             void undo().catch((error: unknown) =>
@@ -276,14 +285,19 @@ function toInboxRow(
   const description = failure?.reason ?? entry.reason.text;
   const code = failure?.errorCode ?? undefined;
 
-  const rawDetails = causes.map((cause) => cause.summary).filter(Boolean);
+  const rawDetails = proposal
+    ? []
+    : causes.map((cause) => cause.summary).filter(Boolean);
 
   const descriptionKey = description
     ? normalizeFailureCompareText(description)
     : null;
 
   const seenDetails = new Set<string>();
-  const details: string[] = [];
+
+  const details: string[] = proposal
+    ? [proposal.explanation, ...proposal.checks]
+    : [];
 
   for (const detail of rawDetails) {
     if (

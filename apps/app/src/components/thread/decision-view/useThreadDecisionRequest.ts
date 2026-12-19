@@ -1,3 +1,6 @@
+import { useQueryClient } from "@tanstack/react-query";
+import { runInboxAct } from "@/lib/plugin-bound-sdk";
+import { sdk } from "@/lib/sdk";
 import { useCallback, useMemo, useState } from "react";
 import type {
   ApprovalPendingInteractionPayload,
@@ -111,7 +114,25 @@ export interface ProseAskDecisionRequest {
   dismiss: () => void;
 }
 
+type Proposal = Extract<
+  ThreadInboxNeedsYou["action"],
+  { kind: "proposal" }
+>["proposal"];
+
+interface ProposalDecisionRequest {
+  kind: "proposal";
+  key: string;
+  optional: false;
+  interactionId: null;
+  askedAt: number;
+  proposal: Proposal;
+  busy: boolean;
+  error: string | null;
+  decide: (choice: "approve" | "deny") => Promise<void>;
+}
+
 export type DecisionRequest =
+  | ProposalDecisionRequest
   | QuestionDecisionRequest
   | PlanReviewDecisionRequest
   | ApprovalDecisionRequest
@@ -200,6 +221,7 @@ export interface DecisionSummary {
 }
 
 type DecisionTarget =
+  | { kind: "proposal"; key: string; askedAt: number; proposal: Proposal }
   | { kind: "provider_question"; interaction: PendingInteraction }
   | {
       kind: "plan_review";
@@ -297,6 +319,18 @@ function useDecisionSelection(
     }
 
     if (first !== null) return null;
+
+    if (
+      proseAsk?.needsYou.action.kind === "proposal" &&
+      !nativeQuestions.some((q) => q.question.mode === "required")
+    ) {
+      return {
+        kind: "proposal",
+        key: proseAskDecisionKey(threadId, proseAsk.needsYou.latch),
+        askedAt: proseAsk.askedAt,
+        proposal: proseAsk.needsYou.action.proposal,
+      };
+    }
 
     if (nativeQuestions.length > 0) {
       const allOptional = nativeQuestions.every(
@@ -413,11 +447,21 @@ export function useThreadDecisionSummary(
         askedAt: nativeQuestionsAskedAt(target.questions),
         interactionId: null,
       };
+    case "proposal":
+      return {
+        kind: target.kind,
+        key: target.key,
+        label: "Approval",
+        optional: false,
+        prompt: target.proposal.label,
+        askedAt: target.askedAt,
+        interactionId: null,
+      };
     case "prose_ask":
       return {
         key: proseAskDecisionKey(threadId, target.needsYou.latch),
         kind: "prose_ask",
-        label: "Needs you",
+        label: "Reply",
         optional: true,
         prompt: target.needsYou.text,
         askedAt: target.askedAt,
@@ -440,6 +484,14 @@ export function useThreadDecisionRequest(
     approvalInteraction,
     target,
   } = useDecisionSelection(threadId, selectionOptions);
+
+  const queryClient = useQueryClient();
+
+  const [proposalState, setProposalState] = useState<
+    | { key: string; phase: "sending" }
+    | { key: string; phase: "error"; message: string }
+    | null
+  >(null);
 
   const native = useNativeQuestionAnswering(threadId, nativeQuestions);
 
@@ -642,6 +694,43 @@ export function useThreadDecisionRequest(
         error,
         decide: (decision, note) =>
           decideApproval(interaction, "approval", decision, note),
+      };
+    }
+
+    case "proposal": {
+      const current = proposalState?.key === target.key ? proposalState : null;
+
+      return {
+        ...target,
+        optional: false,
+        interactionId: null,
+        busy: current?.phase === "sending",
+        error: current?.phase === "error" ? current.message : null,
+        decide: async (choice) => {
+          if (current?.phase === "sending") return;
+          const request = target.proposal[choice];
+          setProposalState({ key: target.key, phase: "sending" });
+
+          try {
+            await runInboxAct({
+              queryClient,
+              request,
+              send: () => sdk.experimental_inbox.act({ request }),
+            });
+            setProposalState(null);
+            onResolved?.("proposal");
+          } catch (error) {
+            setProposalState({
+              key: target.key,
+              phase: "error",
+              message: getMutationErrorMessage({
+                error,
+                fallbackMessage:
+                  "Couldn’t confirm the decision. Check the Inbox.",
+              }),
+            });
+          }
+        },
       };
     }
 

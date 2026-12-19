@@ -182,7 +182,7 @@ describe("inbox-feed-model", () => {
 
     assert.equal(isHiddenByCoworker(claimedNeeds, claims), false);
     assert.equal(isHiddenByCoworker(claimedFailed, claims), false);
-    assert.equal(isHiddenByCoworker(claimedBlocked, claims), false);
+    assert.equal(isHiddenByCoworker(claimedBlocked, claims), true);
     assert.equal(isHiddenByCoworker(claimedWorking, claims), true);
     assert.equal(isHiddenByCoworker(claimedWaiting, claims), true);
     assert.equal(isHiddenByCoworker(claimedFinished, claims), true);
@@ -209,7 +209,7 @@ describe("inbox-feed-model", () => {
     const counts = countFeedSections(roots);
 
     assert.deepEqual(counts, {
-      need: 2,
+      need: 1,
       failed: 1,
       finished: 0,
       ready: 0,
@@ -226,7 +226,7 @@ describe("inbox-feed-model", () => {
     );
   });
 
-  it("counts shelved blocked entries only in shelf and matches root count to the section sum", () => {
+  it("keeps reply-only blockers out of Needs you and counts shelved entries only in Shelf", () => {
     const workingAsk = entry("thr_work_ask", {
       state: "working",
       view: "inbox",
@@ -270,9 +270,9 @@ describe("inbox-feed-model", () => {
     const counts = countFeedSections(roots);
 
     assert.deepEqual(counts, {
-      need: 2,
+      need: 1,
       failed: 1,
-      finished: 0,
+      finished: 1,
       ready: 0,
       run: 0,
       waiting: 0,

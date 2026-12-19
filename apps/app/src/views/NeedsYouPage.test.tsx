@@ -1083,7 +1083,7 @@ describe("Needs you", () => {
     );
   });
 
-  it("includes blocked and working root-question inbox entries under Agents waiting and routes each appropriately", async () => {
+  it("offers both watch decisions and a working choice while excluding reply-only blockers", async () => {
     const workingAsk: InboxEntry = {
       ...entry("thr_working_ask", "Confirm deploy window", "working"),
       sortAt: 300,
@@ -1122,16 +1122,32 @@ describe("Needs you", () => {
       },
     };
 
+    const watch: InboxEntry = {
+      ...entry("thr_watch", "Monitor logs", "needs-you"),
+      reason: { threadId: "thr_watch", kind: "decision", text: "Watch logs?" },
+      card: {
+        ...blocked.card!,
+        kind: "result",
+        primary: {
+          kind: "accept-proposal",
+          proposalKind: "watch",
+          label: "Watch logs?",
+          waitId: "watch-1",
+          checks: ["command:machine:read Logs", "command:machine:read logs"],
+        },
+      },
+    };
+
     inbox.snapshot = {
       revision: "rev_unified",
       generatedAt: Date.now(),
-      inbox: [workingAsk, blocked],
+      inbox: [workingAsk, blocked, watch],
       waiting: [],
       running: [],
       shelf: [],
       counts: {
         needsYou: 2,
-        inbox: 2,
+        inbox: 3,
         questions: 1,
         running: 0,
         waiting: 0,
@@ -1154,20 +1170,33 @@ describe("Needs you", () => {
       .getByText("Confirm deploy window")
       .closest("li");
 
-    const blockedRow = within(waitingSection)
-      .getByText("Approve external prerequisite")
+    expect(
+      within(waitingSection).queryByText("Approve external prerequisite"),
+    ).toBeNull();
+
+    const watchRow = within(waitingSection)
+      .getByText("Monitor logs")
       .closest("li");
 
-    if (!workingRow || !blockedRow) throw new Error("Missing expected rows");
+    if (!workingRow || !watchRow) throw new Error("Missing expected rows");
+
+    for (const name of ["Approve", "Deny"])
+      expect(within(watchRow).getByRole("button", { name })).toBeTruthy();
+
+    for (const check of [
+      "command:machine:read Logs",
+      "command:machine:read logs",
+    ])
+      expect(within(watchRow).getByText(check)).toBeTruthy();
 
     fireEvent.click(within(workingRow).getByRole("button", { name: "Open" }));
     expect(screen.getByTestId("route").textContent).toBe(
       "/projects/proj_1/threads/thr_working_ask?triage=needs-you",
     );
 
-    fireEvent.click(within(blockedRow).getByRole("button", { name: "Open" }));
+    fireEvent.click(within(watchRow).getByRole("button", { name: "Open" }));
     expect(screen.getByTestId("route").textContent).toBe(
-      "/projects/proj_1/threads/thr_blocked",
+      "/projects/proj_1/threads/thr_watch?triage=needs-you",
     );
   });
 });

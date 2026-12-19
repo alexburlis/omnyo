@@ -17,6 +17,7 @@ import type {
   ReactNode,
   RefObject,
 } from "react";
+import { ProposalActions, ProposalChecks } from "./decision-field.tsx";
 import { toast as sonnerToast } from "sonner";
 import {
   experimental_Icon as Icon,
@@ -112,6 +113,7 @@ import {
   openTarget,
   pickedDate,
   primaryIntent,
+  proposalOf,
   primaryLabel,
   replyTarget,
   reportRequest,
@@ -322,6 +324,7 @@ interface FeedContext {
   pickTag: (threadId: string, tagId: string | null) => void;
   open: (item: Item, split: boolean | ExperimentalAppOpenIntent) => void;
   primary: (item: Item, focused: boolean) => void;
+  decide: (item: Item, choice: "approve" | "deny") => void;
   command: (name: InboxCommand, item: Item, focused: boolean) => void;
   pick: (choice: ChoiceItem, item: Item) => void;
   pickWait: (item: Item, card: InboxCard, choice: WaitChoice) => void;
@@ -638,6 +641,8 @@ function needsYouRowButton(
       />
     );
   }
+
+  if (proposalOf(item.entry)) return null;
 
   return !unfolded && context.answerOf(item)?.kind === "quick" ? (
     <NeedsYouAction kind="answer" title={title} onAct={() => context.answerHere(item)} />
@@ -1189,6 +1194,7 @@ function FeedCard(props: FeedMemberProps) {
   const inNeedSection = inboxSection(entry) === "need";
   const line = waitsOnYou ? needsYouLine(item) : needsYouSubtitle(entry);
   const summary = inNeedSection ? line : cardSummary(card, context.now);
+  const proposal = proposalOf(entry);
   const answer = inNeedSection && card.kind === "question" ? context.answerOf(item) : null;
 
   const sentFlight = card.questionIds
@@ -1222,7 +1228,19 @@ function FeedCard(props: FeedMemberProps) {
         ) : null
       }
     >
-      {sentFlight?.kind === "sent" ? (
+      {proposal ? (
+        <div className="ctf-card-body ctf-proposal">
+          <strong>{proposal.label}</strong>
+          <span>{proposal.explanation}</span>
+          <ProposalChecks checks={proposal.checks} />
+          <div className="flex gap-2">
+            <ProposalActions
+              disabled={context.pending.has(entry.threadId)}
+              onDecide={(choice) => context.decide(item, choice)}
+            />
+          </div>
+        </div>
+      ) : sentFlight?.kind === "sent" ? (
         <AnswerSent outcome={sentFlight.outcome} />
       ) : answer !== null && (unfolded || !waitsOnYou) ? (
         <AnswerCard
@@ -1275,6 +1293,23 @@ function inboxMenuItems(
   const line = cardActionLine(card);
   const members = card.kind === "runs" ? entry.runs : (entry.incident?.members ?? null);
   const items = reportEventMenuItems(item, context);
+
+  if (proposalOf(entry)) {
+    for (const choice of ["approve", "deny"] as const) {
+      items.push({
+        key: "chat-topics/inbox-" + choice,
+        group: INBOX_MENU_GROUP,
+        action: {
+          label: choice === "approve" ? "Approve" : "Deny",
+          icon: choice === "approve" ? "Check" : "X",
+          disabled: busy,
+          run: () => context.decide(item, choice),
+        },
+      });
+    }
+
+    return items;
+  }
 
   if (line.primary && card.primary.kind !== "archive")
     items.push({
@@ -3021,6 +3056,19 @@ export function InboxFeed({
     pickTag,
     open: (item, open) => select(item, true, open),
     primary: (item, focused) => void primary(item, focused),
+    decide: (item, choice) => {
+      const proposal = proposalOf(item.entry);
+
+      if (!proposal || pending.has(item.entry.threadId)) return;
+
+      if (recentlyChanged(changes, item.entry.threadId, Date.now())) {
+        setNotice(CHANGED_TEXT);
+
+        return;
+      }
+
+      void send(item, proposal[choice]);
+    },
     command: (name, item, focused) => void command(name, item, focused),
     pick: (choice, item) => {
       setOverlay(null);

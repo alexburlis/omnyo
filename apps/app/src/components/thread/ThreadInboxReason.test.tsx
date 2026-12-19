@@ -234,6 +234,48 @@ describe("ThreadInboxReason", () => {
     expect(cancel.textContent).toBe("Cancel");
   });
 
+  it("opens a watch approval instead of offering a chat reply", async () => {
+    const onOpenDecision = vi.fn();
+    const onFocusComposer = vi.fn();
+    mocks.waits.mockResolvedValue({ waits: [] });
+    show(
+      entry({
+        reason: { kind: "decision", text: "Watch logs?", threadId: "root" },
+        card: {
+          kind: "result",
+          primary: {
+            kind: "accept-proposal",
+            proposalKind: "watch",
+            label: "Watch logs?",
+            waitId: "watch",
+            checks: ["command:machine:read logs"],
+          },
+          actions: [],
+          causes: [],
+          questionIds: [],
+          questionMode: null,
+          questionFrom: null,
+          snoozedQuestionUntil: null,
+          stillOnYou: null,
+          notAssessed: null,
+          failure: null,
+          since: 0,
+        },
+      }),
+      "root",
+      null,
+      { onFocusComposer, onOpenDecision },
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Review approval" }),
+    );
+    expect(onOpenDecision).toHaveBeenCalledOnce();
+    expect(onFocusComposer).not.toHaveBeenCalled();
+    expect(
+      screen.queryByRole("button", { name: /Reply|Decision|Dismiss/ }),
+    ).toBeNull();
+  });
+
   it("shows the scheduled check without the legacy archive decision", async () => {
     const nextCheckAt = 1800000000000;
     mocks.waits.mockResolvedValue({

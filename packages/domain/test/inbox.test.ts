@@ -13,6 +13,7 @@ import {
   inboxEntryNeedsAttention,
   inboxEntryNeedsYou,
   inboxEntrySection,
+  inboxProposal,
   inboxSnapshotSchema,
   isTriageableNeedsYouEntry,
   projectInboxFamily,
@@ -144,6 +145,56 @@ const failure = {
 };
 
 describe("inbox projection", () => {
+  it("keeps a text-only question answerable without flagging it, while choices still need a decision", () => {
+    const reply = { ...question("text"), textOnly: true };
+
+    const item = projectInboxFamily(
+      family({ chats: [chat({ requiredQuestions: [reply] })] }),
+    );
+
+    expect(item.card?.questionIds).toEqual(["text"]);
+    expect(inboxEntryNeedsYou(item)).toBe(false);
+
+    const mixed = projectInboxFamily(
+      family({
+        chats: [
+          chat({ requiredQuestions: [reply, question("choice", "Choose")] }),
+        ],
+      }),
+    );
+
+    expect(mixed.reason.text).toBe("Choose");
+    expect(inboxEntryNeedsYou(mixed)).toBe(true);
+
+    const optional = projectInboxFamily(
+      family({ chats: [chat({ running: true, optionalQuestions: [reply] })] }),
+    );
+
+    expect(inboxEntryNeedsYou(optional)).toBe(false);
+  });
+
+  it("keeps free-text follow-ups out of Needs you and preserves the ask", () => {
+    const item = projectInboxFamily(
+      family({
+        assessment: {
+          fresh: true,
+          availability: "available",
+          reason: "Follow up",
+          suggestion: true,
+          archiveReady: false,
+          archiveEligible: false,
+          ask: "What next?",
+          recap: null,
+        },
+      }),
+    );
+
+    expect(item.reason.text).toBe("What next?");
+    expect(item.state).not.toBe("needs-you");
+    expect(inboxEntryNeedsYou(item)).toBe(false);
+    expect(isTriageableNeedsYouEntry(item)).toBe(false);
+  });
+
   it("keeps manual blockers actionable instead of presenting a finished result", () => {
     const followUp = "Follow up here when the fixture build finishes.";
 
@@ -745,6 +796,20 @@ describe("inbox projection", () => {
     });
   });
 
+  it("offers a decision to stop a live wait even without a receipt", () => {
+    const item = projectInboxFamily(
+      family({
+        waits: [wait({ proposalKind: "stop-waiting", ownerAccepted: true })],
+      }),
+    );
+
+    expect(inboxEntryNeedsYou(item)).toBe(true);
+    expect(inboxProposal(item)).toMatchObject({
+      approve: { action: "accept-proposal", waitId: "wait-1" },
+      deny: { action: "deny-proposal", waitId: "wait-1" },
+    });
+  });
+
   it("leads with a pending agent proposal phrased as its effect", () => {
     const projected = projectInboxFamily(
       family({
@@ -781,7 +846,7 @@ describe("inbox projection", () => {
     );
 
     expect(projected).toMatchObject({
-      state: "needs-you",
+      state: "blocked",
       reason: {
         kind: "decision",
         text: "You stopped this chat · Waiter is waiting on its result",
@@ -1388,12 +1453,12 @@ describe("server-owned family state", () => {
       text: "Google's final data",
     },
     {
-      name: "9 assessed ask puts the result in Needs you",
+      name: "9 assessed ask keeps the result in Finished",
       facts: family({
         receipts: results,
         assessment: assess({ ask: "Choose a build" }),
       }),
-      state: "needs-you",
+      state: "finished",
       kind: "ask",
       text: "Choose a build",
     },
@@ -1586,9 +1651,9 @@ describe("server-owned family state", () => {
       text: "Finished, not assessed: the chat changed since its assessment",
     },
     {
-      name: "9 assessed ask needs the owner without receipts",
+      name: "9 assessed ask stays visible without receipts",
       facts: family({ assessment: assess({ ask: "Choose a build" }) }),
-      state: "needs-you",
+      state: "finished",
       kind: "ask",
       text: "Choose a build",
     },
@@ -1601,7 +1666,7 @@ describe("server-owned family state", () => {
         ],
         assessment: assess({ ask: "Run the push yourself." }),
       }),
-      state: "needs-you",
+      state: "finished",
       kind: "ask",
       text: "Run the push yourself.",
     },
@@ -1612,7 +1677,7 @@ describe("server-owned family state", () => {
         waiters: [{ threadId: "w", title: "Parent", createdBy: "agent" }],
         assessment: assess({ ask: "Choose a build" }),
       }),
-      state: "needs-you",
+      state: "finished",
       kind: "ask",
       text: "Choose a build",
     },
@@ -1710,7 +1775,7 @@ describe("server-owned family state", () => {
     );
 
     expect(projected).toMatchObject({
-      state: "needs-you",
+      state: "finished",
       reason: { kind: "ask", text: "Choose a build" },
       view: "inbox",
       card: { kind: "result", primary: { kind: "reply", waiterTitles: [] } },
@@ -1741,7 +1806,7 @@ describe("server-owned family state", () => {
     ]) {
       const projected = projectInboxFamily(facts);
 
-      expect(projected.state).toBe("needs-you");
+      expect(projected.state).toBe("finished");
       expect(projected.view).toBe("inbox");
       expect(projected.waiting).toBeNull();
       expect(projected.card).not.toBeNull();
@@ -1755,7 +1820,7 @@ describe("server-owned family state", () => {
         lastMove: null,
       });
 
-      expect(snapshot.counts.needsYou).toBe(1);
+      expect(snapshot.counts.needsYou).toBe(0);
       expect(snapshot.waiting).toHaveLength(0);
     }
   });
@@ -2174,7 +2239,7 @@ describe("newest-first inbox snapshot ordering", () => {
 });
 
 describe("canonical inbox classification and counting", () => {
-  it("classifies needs-you, blocked, and asksWhileWorking as need without counting sub-chat or badge-only working questions", () => {
+  it("classifies structured questions as need without counting sub-chat or badge-only working questions", () => {
     const needsYou = projectInboxFamily(
       family({
         rootId: "need",
@@ -2268,7 +2333,7 @@ describe("canonical inbox classification and counting", () => {
     );
 
     expect(inboxEntrySection(needsYou)).toBe("need");
-    expect(inboxEntrySection(blocked)).toBe("need");
+    expect(inboxEntrySection(blocked)).toBe("finished");
     expect(inboxEntryAsksWhileWorking(workingAsk)).toBe(true);
     expect(inboxEntrySection(workingAsk)).toBe("need");
     expect(inboxEntryAsksWhileWorking(subChatAsk)).toBe(false);
@@ -2282,13 +2347,13 @@ describe("canonical inbox classification and counting", () => {
     expect(inboxEntrySection(resting)).toBe("shelf");
 
     expect(inboxEntryNeedsYou(needsYou)).toBe(true);
-    expect(inboxEntryNeedsYou(blocked)).toBe(true);
+    expect(inboxEntryNeedsYou(blocked)).toBe(false);
     expect(inboxEntryNeedsYou(workingAsk)).toBe(true);
     expect(inboxEntryNeedsYou(failed)).toBe(false);
     expect(inboxEntryNeedsYou(subChatAsk)).toBe(false);
 
     expect(inboxEntryNeedsAttention(failed)).toBe(true);
-    expect(inboxEntryNeedsAttention(blocked)).toBe(true);
+    expect(inboxEntryNeedsAttention(blocked)).toBe(false);
     expect(inboxEntryNeedsAttention(finished)).toBe(false);
 
     expect(isTriageableNeedsYouEntry(needsYou)).toBe(true);
@@ -2314,11 +2379,11 @@ describe("canonical inbox classification and counting", () => {
       lastMove: null,
     });
 
-    expect(snapshot.counts.needsYou).toBe(3);
+    expect(snapshot.counts.needsYou).toBe(2);
     expect(computeInboxCounts(snapshot)).toEqual(snapshot.counts);
     expect(
       selectInboxNeedsYouEntries(snapshot).map((entry) => entry.threadId),
-    ).toEqual(["need", "working-ask", "blocked", "failed"]);
+    ).toEqual(["need", "working-ask", "failed"]);
     expect(
       selectInboxNeedsYouEntries(snapshot, {
         excludeThreadIds: new Set(["blocked", "failed"]),

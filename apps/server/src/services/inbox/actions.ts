@@ -946,8 +946,9 @@ export async function actOnInbox(
       return { moveId: move.id, entry: collectInboxEntry(deps, root.id, now) };
     }
 
+    case "deny-proposal":
     case "accept-proposal": {
-      const displayed = requireDisplayed(
+      const shown = requireDisplayed(
         entry,
         request.displayedReceiptIds,
         request.latch,
@@ -955,13 +956,30 @@ export async function actOnInbox(
 
       const wait = requireWaitOn(deps.db, root.id, request.waitId);
 
+      const primary = entry?.card?.primary;
+
       if (
+        primary?.kind !== "accept-proposal" ||
+        primary.waitId !== wait.id ||
+        wait.proposalKind === null ||
         wait.proposalKind === "archive" ||
         (wait.status !== "proposed" && wait.proposalKind !== "stop-waiting")
       )
         updated();
 
-      if (wait.proposalKind === "shelve") {
+      const displayed = shown.filter((id) => id === wait.proposalReceiptId);
+
+      if (
+        wait.proposalReceiptId &&
+        entry?.card?.causes.some(
+          (c) => c.receiptId === wait.proposalReceiptId,
+        ) &&
+        !displayed.length
+      )
+        updated();
+      const deny = request.action === "deny-proposal";
+
+      if (!deny && wait.proposalKind === "shelve") {
         updateWait(
           deps.db,
           wait.id,
@@ -986,7 +1004,23 @@ export async function actOnInbox(
 
       const move = deps.db.transaction(
         (tx) => {
-          if (wait.proposalKind === "stop-waiting")
+          if (deny) {
+            updateWait(
+              tx,
+              wait.id,
+              {
+                proposalKind: null,
+                ...(wait.status === "proposed"
+                  ? {
+                      status: "closed" as const,
+                      closedReason: "owner-denied",
+                      closedAt: now,
+                    }
+                  : {}),
+              },
+              now,
+            );
+          } else if (wait.proposalKind === "stop-waiting")
             updateWait(
               tx,
               wait.id,
@@ -1020,7 +1054,7 @@ export async function actOnInbox(
 
           const move = recordMove(tx, {
             rootThreadId: root.id,
-            kind: "accept-proposal",
+            kind: request.action,
             handled: displayed,
             writeSet: {
               createdWaitIds: [],

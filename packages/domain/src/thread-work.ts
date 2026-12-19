@@ -41,6 +41,7 @@ export const threadWorkInputSchema = z.object({
   id: text,
   label: displayText,
   kind: z.enum(["question", "permission"]),
+  textOnly: z.boolean().optional(),
 });
 
 export const threadWorkFailureSchema = z.object({
@@ -533,9 +534,13 @@ export function projectThreadWork(
   let reason = evidence.unknownReason ?? assessment.reason;
 
   if (evidence.requiredInput.length > 0) {
-    label = "needs-you";
+    const decision = evidence.requiredInput.find((input) => !input.textOnly);
+    label = decision ? "needs-you" : "blocked";
     code = "required-input";
-    reason = evidence.requiredInput[0]?.label ?? "Answer the pending question.";
+    reason =
+      decision?.label ??
+      evidence.requiredInput[0]?.label ??
+      "Answer the pending question.";
   } else if (evidence.activity.length > 0) {
     label = "working";
     code = "owned-work";
@@ -561,7 +566,7 @@ export function projectThreadWork(
     code = "postponed";
     reason = evidence.postponement.reason;
   } else if (ownerAsk !== null && !evidence.closed) {
-    label = "needs-you";
+    label = "open";
     code = "assessed-ask";
     reason = ownerAsk;
   } else if (externalEvent !== null) {
@@ -585,7 +590,8 @@ export function projectThreadWork(
   }
 
   const actors: ThreadWorkActor[] = [
-    ...(label === "needs-you" ||
+    ...(code === "required-input" ||
+    code === "assessed-ask" ||
     label === "failed" ||
     code === "manual-follow-up-required"
       ? [{ kind: "user", id: null, label: "You" } satisfies ThreadWorkActor]
