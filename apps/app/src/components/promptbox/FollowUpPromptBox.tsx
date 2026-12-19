@@ -109,6 +109,7 @@ import {
   type AutoCompactionOffer,
   type CompactBeforeSendOffer,
 } from "@/components/promptbox/CompactBeforeSendChip";
+import { useComposerThreadDetails } from "./ComposerThreadDetailsContext";
 import { ThreadExecutionMachine } from "./ThreadExecutionMachine";
 
 type PromptBoxWithScrollAnchorProps = ComponentProps<
@@ -953,6 +954,18 @@ function FollowUpPromptBoxWithComposer({
     calculateContextWindowUsagePercent(contextWindowUsage) >=
       CONTEXT_WARNING_PERCENT;
 
+  const details = useComposerThreadDetails(
+    composerScope?.kind,
+    quietDesktop,
+    suppressPluginComposerCustomizations,
+  );
+
+  const showsPrompt =
+    !hasPendingInteraction && !showsMobileActionRow && !isTerminalShown;
+
+  const standaloneMachineId =
+    showsPrompt && details?.machineId === machineId ? null : machineId;
+
   const showMachineAbove =
     quietDesktop || isCompactViewport || hasPendingInteraction;
 
@@ -962,8 +975,8 @@ function FollowUpPromptBoxWithComposer({
         className="flex min-w-0 flex-wrap items-center gap-1 empty:hidden"
         data-compact-chat-status=""
       >
-        {showMachineAbove && machineId ? (
-          <ThreadExecutionMachine hostId={machineId} nonDefaultOnly />
+        {showMachineAbove && standaloneMachineId ? (
+          <ThreadExecutionMachine hostId={standaloneMachineId} nonDefaultOnly />
         ) : null}
         {contextWarning ? (
           <ThreadContextWindowIndicator usage={contextWindowUsage} />
@@ -1116,8 +1129,8 @@ function FollowUpPromptBoxWithComposer({
           submitAccessory={
             isCompactViewport ? null : (
               <>
-                {!showMachineAbove && machineId ? (
-                  <ThreadExecutionMachine hostId={machineId} />
+                {!showMachineAbove && standaloneMachineId ? (
+                  <ThreadExecutionMachine hostId={standaloneMachineId} />
                 ) : null}
                 {compactBeforeSend ? (
                   <CompactBeforeSendChip {...compactBeforeSend} />
@@ -1206,9 +1219,7 @@ function FollowUpPromptBoxWithComposer({
           signals={signals}
           composerElement={composerElement}
           composerLip={composerLip}
-          showsPrompt={
-            !hasPendingInteraction && !showsMobileActionRow && !isTerminalShown
-          }
+          showsPrompt={showsPrompt}
           hasPluginComposerScope={
             composerScope !== null &&
             !suppressPluginComposerCustomizations &&

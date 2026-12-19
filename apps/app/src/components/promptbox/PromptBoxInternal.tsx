@@ -90,7 +90,7 @@ import {
   ComposerActionsSlot,
   ComposerStatusActionsSlot,
 } from "@/components/plugin/PluginComposerActions";
-import { ComposerThreadDetailsContext } from "./ComposerThreadDetailsContext";
+import { useComposerThreadDetails } from "./ComposerThreadDetailsContext";
 import { ComposerRailExtras } from "./ComposerRailExtras";
 import { useResolvedComposerEditor } from "@/components/plugin/composer-slot-hooks";
 import { PluginComposerPopup } from "@/components/plugin/PluginComposerPopup";
@@ -4382,8 +4382,6 @@ export function PromptBoxInternal({
     typeaheadListboxId,
   ]);
 
-  const threadDetails = useContext(ComposerThreadDetailsContext);
-
   const quietDesktop =
     showCompactLayout && compact.showDesktopControls === true;
 
@@ -4399,15 +4397,15 @@ export function PromptBoxInternal({
       />
     ) : null;
 
-  const showThreadDetails =
-    !quietDesktop &&
-    threadDetails != null &&
-    composerView.scope.kind === "thread" &&
-    !suppressPluginComposerCustomizations;
+  const threadDetails = useComposerThreadDetails(
+    composerView.scope.kind,
+    quietDesktop,
+    suppressPluginComposerCustomizations,
+  );
 
   const separateStatus =
     quietDesktop ||
-    (showThreadDetails &&
+    (threadDetails !== null &&
       (isCompactViewport ||
         showCompactLayout ||
         narrowActionRow ||
@@ -4415,7 +4413,7 @@ export function PromptBoxInternal({
 
   const statusActions = suppressPluginComposerCustomizations ? null : (
     <>
-      {showThreadDetails && threadDetails}
+      {threadDetails?.content}
       <ComposerStatusActionsSlot />
     </>
   );

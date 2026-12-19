@@ -1,6 +1,7 @@
 import { MobileNeedsYouHeaderButton } from "@/components/thread/mobile-needs-you";
 import { useEnvironment } from "@/hooks/queries/environment-queries";
-import { useHosts } from "@/hooks/queries/host-queries";
+import type { Host } from "@omnyo/domain";
+import type { ComposerThreadDetails } from "@/components/promptbox/ComposerThreadDetailsContext";
 import { useSidebarNavigation } from "@/hooks/queries/sidebar-navigation-query";
 import { useSystemProviders } from "@/hooks/queries/system-queries";
 import { useThread } from "@/hooks/queries/thread-queries";
@@ -517,14 +518,38 @@ interface ThreadComposerDetailsProps {
   threadId: string;
 }
 
-export function ThreadComposerDetails({
+export function createThreadComposerDetails({
   checkout,
   environmentLabel,
   threadId,
-}: ThreadComposerDetailsProps) {
+  host,
+}: ThreadComposerDetailsProps & {
+  host: Pick<Host, "id" | "name" | "status"> | null;
+}): ComposerThreadDetails {
+  const environmentName = environmentLabel ?? host?.name;
+  const machine = !checkout && host?.name === environmentName ? host : null;
+
+  return {
+    machineId: machine?.id ?? null,
+    content: (
+      <ThreadComposerDetails
+        checkout={checkout}
+        threadId={threadId}
+        environmentLabel={environmentName}
+        machineStatus={machine?.status}
+      />
+    ),
+  };
+}
+
+function ThreadComposerDetails({
+  checkout,
+  environmentLabel: environmentName,
+  threadId,
+  machineStatus,
+}: ThreadComposerDetailsProps & { machineStatus: Host["status"] | undefined }) {
   const { data: thread } = useThread(threadId);
   const { data: environment } = useEnvironment(thread?.environmentId);
-  const { data: hosts } = useHosts();
   const { data: providers } = useSystemProviders();
 
   if (!thread) return null;
@@ -533,11 +558,6 @@ export function ThreadComposerDetails({
     (provider) => provider.id === thread.providerId,
   )?.displayName;
 
-  const hostName = environment
-    ? hosts?.find((host) => host.id === environment.hostId)?.name
-    : undefined;
-
-  const environmentName = environmentLabel ?? hostName;
   const created = formatThreadCreatedAt(thread.createdAt, Date.now());
 
   const summary = checkout
@@ -550,6 +570,13 @@ export function ThreadComposerDetails({
     { key: "checkout", label: checkout?.rowLabel, value: checkout?.label },
     { key: "provider", label: "Agent", value: providerName },
     { key: "environment", label: "Environment", value: environmentName },
+    {
+      key: "connection",
+      label: "Connection",
+      value:
+        machineStatus &&
+        (machineStatus === "connected" ? "Connected" : "Disconnected"),
+    },
     { key: "path", label: "Folder", value: environment?.path },
     { key: "created", label: "Created", value: created },
   ].filter((row) => Boolean(row.value));

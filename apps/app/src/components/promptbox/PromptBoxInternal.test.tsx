@@ -3008,7 +3008,10 @@ describe("PromptBoxInternal plugin composer actions", () => {
         <CompactViewportOverrideProvider isCompactViewport={phone}>
           <PluginComposerHostProvider value={host}>
             <ComposerThreadDetailsContext.Provider
-              value={<button type="button">Chat details</button>}
+              value={{
+                content: <button type="button">Chat details</button>,
+                machineId: null,
+              }}
             >
               <PromptBoxInternal
                 {...createPromptBoxProps({

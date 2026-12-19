@@ -22,6 +22,7 @@ import {
   FollowUpPromptBox,
   type FollowUpSubmitMode,
 } from "@/components/promptbox/FollowUpPromptBox";
+import { ComposerThreadDetailsContext } from "./ComposerThreadDetailsContext";
 import { makePluginRegistrationSet } from "@/test/fixtures/plugins";
 import { createQueryClientTestHarness } from "@/test/queryClientTestHarness";
 import { sdk } from "@/lib/sdk";
@@ -879,6 +880,37 @@ describe("FollowUpPromptBox", () => {
     );
     expect(onPermissionChange).toHaveBeenCalledExactlyOnceWith("auto");
   });
+
+  it.each([
+    { detailsMachine: "host_test", suppressed: false, standalone: false },
+    { detailsMachine: "host_test", suppressed: true, standalone: true },
+    { detailsMachine: "host_other", suppressed: false, standalone: true },
+    { detailsMachine: null, suppressed: false, standalone: true },
+  ])(
+    "shows a separate execution button only when needed ($detailsMachine, suppressed=$suppressed)",
+    ({ detailsMachine, suppressed, standalone }) => {
+      render(
+        <ComposerThreadDetailsContext.Provider
+          value={{
+            content: <button type="button">Chat details</button>,
+            machineId: detailsMachine,
+          }}
+        >
+          <FollowUpPromptBox
+            {...createFollowUpPromptBoxProps({ kind: "ready" })}
+            machineId="host_test"
+            pluginComposerScope={{ kind: "thread", threadId: "thr_test" }}
+            suppressPluginComposerCustomizations={suppressed}
+          />
+        </ComposerThreadDetailsContext.Provider>,
+      );
+      expect(
+        screen.queryAllByRole("button", {
+          name: "Execution machine: Studio Mac",
+        }),
+      ).toHaveLength(standalone ? 1 : 0);
+    },
+  );
 
   it("keeps desktop chat controls in the composer row", () => {
     const props = createFollowUpPromptBoxProps({ kind: "ready" });

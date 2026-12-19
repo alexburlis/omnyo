@@ -11,7 +11,7 @@ import {
 import type { ReactNode, Ref } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
-  ThreadComposerDetails,
+  createThreadComposerDetails,
   ThreadDetailHeader,
 } from "./ThreadDetailHeader";
 import { PANE_MENU_GROUP } from "./thread-header-menu-items";
@@ -29,7 +29,6 @@ import type { ThreadDetailHeaderActionsMenuArgs } from "./ThreadDetailHeader";
 import { createQueryClientTestHarness } from "@/test/queryClientTestHarness";
 import {
   environmentQueryKey,
-  hostsQueryKey,
   sidebarNavigationQueryKey,
   threadQueryKey,
 } from "@/hooks/queries/query-keys";
@@ -217,29 +216,33 @@ describe("ThreadDetailHeader", () => {
           path: "/workspace/omnyo",
         }),
       );
-      queryHarness.queryClient.setQueryData(hostsQueryKey(), [
-        makeHost({ id: "host_meta", name: "Mac Studio" }),
-      ]);
     }
 
     function renderHeader({
       checkout,
       environmentLabel,
+      status = "connected",
     }: {
       checkout?: WorkspaceCheckoutDisplay;
       environmentLabel?: string;
+      status?: "connected" | "disconnected";
     }) {
+      const details = createThreadComposerDetails({
+        checkout,
+        environmentLabel,
+        threadId: THREAD_ID,
+        host: makeHost({ id: "host_meta", name: "Mac Studio", status }),
+      });
+
       render(
         <TooltipProvider delayDuration={0}>
           <PaneContext.Provider value={PANE_CONTEXT}>
-            <ThreadComposerDetails
-              checkout={checkout}
-              environmentLabel={environmentLabel}
-              threadId={THREAD_ID}
-            />
+            {details.content}
           </PaneContext.Provider>
         </TooltipProvider>,
       );
+
+      return details.machineId;
     }
 
     function openDetails() {
@@ -255,7 +258,12 @@ describe("ThreadDetailHeader", () => {
 
     it("shows only the branch in the bar and lists agent, environment and creation time in its popover", () => {
       seedThread();
-      renderHeader({ checkout: branchCheckout, environmentLabel: "Worktree" });
+      expect(
+        renderHeader({
+          checkout: branchCheckout,
+          environmentLabel: "Mac Studio",
+        }),
+      ).toBeNull();
 
       const chip = screen.getByTestId("thread-composer-context");
       expect(chip.textContent).toBe("omnyo/footer-move");
@@ -267,7 +275,7 @@ describe("ThreadDetailHeader", () => {
       expect(rows.slice(0, 3)).toEqual([
         ["Branch", "omnyo/footer-move"],
         ["Agent", "Codex"],
-        ["Environment", "Worktree"],
+        ["Environment", "Mac Studio"],
       ]);
       expect(rows.at(-1)?.[0]).toBe("Created");
       expect(rows[3]).toEqual(["Folder", "/workspace/omnyo"]);
@@ -297,7 +305,7 @@ describe("ThreadDetailHeader", () => {
 
     it("names the machine in the bar when there is no checkout", () => {
       seedThread();
-      renderHeader({});
+      expect(renderHeader({})).toBe("host_meta");
 
       const chip = screen.getByTestId("thread-composer-context");
       expect(chip.textContent).toBe("Mac Studio");
@@ -305,9 +313,29 @@ describe("ThreadDetailHeader", () => {
       expect(openDetails().map(([label]) => label)).toEqual([
         "Agent",
         "Environment",
+        "Connection",
         "Folder",
         "Created",
       ]);
+    });
+
+    it("includes the execution status when the environment label is the machine", () => {
+      seedThread();
+      expect(
+        renderHeader({
+          environmentLabel: "Mac Studio",
+          status: "disconnected",
+        }),
+      ).toBe("host_meta");
+      expect(openDetails()).toContainEqual(["Connection", "Disconnected"]);
+    });
+
+    it("keeps a distinct environment separate from the machine", () => {
+      seedThread();
+      expect(renderHeader({ environmentLabel: "Worktree" })).toBeNull();
+      expect(screen.getByTestId("thread-composer-context").textContent).toBe(
+        "Worktree",
+      );
     });
 
     it("copies the branch name from the popover", () => {
