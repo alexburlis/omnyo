@@ -11,10 +11,6 @@ export const STREAMING_WORD_ATTRIBUTE = "data-streaming-word";
 
 export const STREAMING_WORD_LIMIT = 16;
 
-const STREAMING_WORD_TOKEN_PATTERN = /\s+|\S+/gu;
-
-const STREAMING_WORD_WHITESPACE_PATTERN = /^\s/u;
-
 const STREAMING_WORD_BLOCK_TAGS = new Set([
   "blockquote",
   "h1",
@@ -82,15 +78,7 @@ function countStreamingWords(
   cursor: StreamingWordCursor,
 ): void {
   if (typeof node === "string" || typeof node === "number") {
-    for (const token of String(node).match(STREAMING_WORD_TOKEN_PATTERN) ??
-      []) {
-      if (STREAMING_WORD_WHITESPACE_PATTERN.test(token)) {
-        cursor.inWord = false;
-      } else if (!cursor.inWord) {
-        cursor.count += 1;
-        cursor.inWord = true;
-      }
-    }
+    wrapStreamingWordText(String(node), cursor, Infinity);
 
     return;
   }
@@ -121,45 +109,53 @@ function wrapStreamingWordText(
   cursor: StreamingWordCursor,
   firstWrapped: number,
 ): ReactNode {
-  const tokens = text.match(STREAMING_WORD_TOKEN_PATTERN) ?? [];
+  if (!text) return text;
+
+  if (cursor.inWord && /^\S/u.test(text)) cursor.count -= 1;
+
+  const words = /\S+/gu;
+  let end = 0;
+
+  while (cursor.count < firstWrapped) {
+    if (!words.test(text)) {
+      cursor.inWord = end === text.length;
+
+      return text;
+    }
+
+    cursor.count += 1;
+    end = words.lastIndex;
+  }
+
+  let match = words.exec(text);
+
+  if (!match) {
+    cursor.inWord = end === text.length;
+
+    return text;
+  }
+
   const parts: ReactNode[] = [];
-  let plain = "";
-  let wrapped = false;
+  let plainStart = 0;
 
-  for (const token of tokens) {
-    if (STREAMING_WORD_WHITESPACE_PATTERN.test(token)) {
-      cursor.inWord = false;
-      plain += token;
-      continue;
-    }
-
-    if (!cursor.inWord) {
-      cursor.count += 1;
-      cursor.inWord = true;
-    }
-
-    const ordinal = cursor.count - 1;
-
-    if (ordinal < firstWrapped) {
-      plain += token;
-      continue;
-    }
-
-    if (plain !== "") parts.push(plain);
-    plain = "";
-    wrapped = true;
+  while (match) {
+    if (plainStart < match.index)
+      parts.push(text.slice(plainStart, match.index));
+    const ordinal = cursor.count++;
     parts.push(
       createElement(
         "span",
         { key: ordinal, [STREAMING_WORD_ATTRIBUTE]: ordinal },
-        token,
+        match[0],
       ),
     );
+    plainStart = words.lastIndex;
+    match = words.exec(text);
   }
 
-  if (!wrapped) return text;
+  cursor.inWord = plainStart === text.length;
 
-  if (plain !== "") parts.push(plain);
+  if (!cursor.inWord) parts.push(text.slice(plainStart));
 
   return parts;
 }
