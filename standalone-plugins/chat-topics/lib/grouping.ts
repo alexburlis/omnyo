@@ -142,7 +142,10 @@ export function rootAttention(node: ChatNode) {
     running &&
     label !== undefined &&
     ASKING_LABELS.has(label) &&
-    (work?.requiredInput.length ?? 0) + (work?.optionalInput.length ?? 0) > 0;
+    Boolean(
+      work?.requiredInput.some((input) => !input.textOnly) ||
+      work?.optionalInput.some((input) => !input.textOnly),
+    );
 
   return {
     state: !root ? "idle" : asking ? "need" : stateOfWork(work, label),

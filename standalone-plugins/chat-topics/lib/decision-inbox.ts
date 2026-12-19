@@ -22,7 +22,8 @@ export function decisionGroups(snapshot: InboxSnapshot) {
   for (const entry of snapshot.inbox) {
     const section = inboxSection(entry);
 
-    if (entry.card?.kind === "question") groups.need.push(entry);
+    if (entry.card?.kind === "question" && entry.card.textOnly) groups.finished.push(entry);
+    else if (entry.card?.kind === "question") groups.need.push(entry);
     else if (section === "need" || section === "failed") groups[section].push(entry);
     else if ((section === "finished" || section === "ready") && !shelvedOnly(entry))
       groups[section].push(entry);

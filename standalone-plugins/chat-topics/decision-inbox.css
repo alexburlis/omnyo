@@ -257,7 +257,25 @@
   font: inherit;
   font-size: 14px;
 }
+.ct-proposal-checks {
+  max-height: 36dvh;
+  overflow: auto;
+  min-height: 0;
+}
+.ct-proposal-checks pre {
+  padding: 10px;
+  border-radius: 8px;
+  background: var(--background);
+  color: var(--foreground);
+  font: 12px/1.5 var(--font-mono, monospace);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.ct-proposal-checks pre + pre {
+  margin-top: 8px;
+}
 .ct-decision-actions {
+  flex-wrap: wrap;
   margin-top: auto;
   padding-top: 6px;
 }

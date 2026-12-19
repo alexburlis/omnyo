@@ -260,7 +260,7 @@ function ExpandedDecisionView({
   }, [request.error, request.key, threadId]);
 
   useEffect(() => {
-    if (preDecisionAssistantId !== null) {
+    if (preDecisionAssistantId !== null && request.kind !== "proposal") {
       markProseDecisionCollapsed(
         threadId,
         preDecisionAssistantId,

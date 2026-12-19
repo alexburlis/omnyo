@@ -136,11 +136,17 @@ function headerLabelFor(request: DecisionRequest): string {
   switch (request.kind) {
     case "plan_review":
       return "Plan review";
+    case "proposal":
     case "approval":
       return "Approval";
     case "question":
+      return request.questions.every(
+        (question) => question.options.length === 0,
+      )
+        ? "Reply"
+        : "Needs you";
     case "prose_ask":
-      return "Needs you";
+      return "Reply";
   }
 }
 
@@ -272,6 +278,17 @@ export function DecisionView({
           className={className}
         />
       );
+    case "proposal":
+      return (
+        <ProposalScreen
+          request={request}
+          threadTitle={threadTitle}
+          providerName={providerName}
+          triage={triage}
+          onMinimize={onMinimize}
+          className={className}
+        />
+      );
     case "prose_ask":
       return (
         <ProseAskDecisionScreen
@@ -287,6 +304,98 @@ export function DecisionView({
         />
       );
   }
+}
+
+function ProposalScreen({
+  request,
+  threadTitle,
+  providerName,
+  triage,
+  onMinimize,
+  className,
+}: {
+  request: Extract<DecisionRequest, { kind: "proposal" }>;
+  threadTitle?: string;
+  providerName: string;
+  triage: NeedsYouTriageController | null;
+  onMinimize: () => void;
+  className?: string;
+}) {
+  const { proposal } = request;
+  const narrow = useIsCompactViewport();
+
+  return (
+    <div
+      role="region"
+      aria-label="Approval"
+      data-decision-view={request.key}
+      data-decision-kind="proposal"
+      tabIndex={-1}
+      onKeyDown={(event) => {
+        if (event.key === "Escape" && !event.defaultPrevented) {
+          event.preventDefault();
+          onMinimize();
+        }
+      }}
+      className={cn(
+        "absolute inset-0 flex min-h-0 min-w-0 flex-col bg-background text-foreground focus-visible:outline-none",
+        className,
+      )}
+    >
+      <DecisionHeader
+        label="Approval"
+        threadTitle={threadTitle}
+        providerName={providerName}
+        askedAt={request.askedAt}
+        narrow={narrow}
+        hasError={request.error !== null}
+        triage={triage}
+        onMinimize={onMinimize}
+      />
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        <div className="mx-auto max-w-2xl space-y-4 px-5 py-8">
+          <h2 className="text-xl font-semibold wrap-anywhere">
+            {proposal.label}
+          </h2>
+          <p className="text-sm text-muted-foreground">
+            {proposal.explanation}
+          </p>
+          {proposal.checks.map((check) => (
+            <pre
+              key={check}
+              className="rounded-lg border border-border-hairline bg-surface-raised p-3 text-xs leading-5 whitespace-pre-wrap wrap-anywhere"
+            >
+              {check}
+            </pre>
+          ))}
+        </div>
+      </div>
+      <div className="mx-auto w-full max-w-2xl px-5 py-4">
+        {request.error && (
+          <p role="alert" className="mb-2 text-sm text-destructive">
+            {request.error}
+          </p>
+        )}
+        <div className="flex justify-end gap-3">
+          <Button
+            type="button"
+            variant="soft"
+            disabled={request.busy}
+            onClick={() => void request.decide("deny")}
+          >
+            Deny
+          </Button>
+          <Button
+            type="button"
+            disabled={request.busy}
+            onClick={() => void request.decide("approve")}
+          >
+            Approve
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
 }
 
 function DecisionHeader({
@@ -1241,7 +1350,7 @@ function ProseAskDecisionScreen({
     <div
       ref={rootRef}
       role="region"
-      aria-label="Needs you"
+      aria-label="Reply"
       data-decision-view={request.key}
       data-decision-kind="prose_ask"
       data-decision-layout={layout}

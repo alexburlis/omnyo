@@ -1768,6 +1768,27 @@
     opacity: 0;
   }
 }
+.ctf-card-body.ctf-proposal {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.ctf-proposal button {
+  flex: 1;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  cursor: pointer;
+}
+.ctf-proposal button:last-child {
+  background: var(--foreground);
+  color: var(--background);
+}
+.ctf-proposal button:disabled {
+  opacity: 0.5;
+}
 .ctf-card-body {
   display: flex;
   flex-direction: column;

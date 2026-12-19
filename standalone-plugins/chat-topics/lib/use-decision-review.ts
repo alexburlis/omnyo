@@ -108,8 +108,11 @@ export function useDecisionReview(
   async function confirm({ key, target, row, items, drafts, operation }: Submission) {
     if (
       busy.current ||
-      step.kind !== "review" ||
-      key !== step.key ||
+      (step.kind === "review"
+        ? key !== step.key
+        : step.kind !== "edit" ||
+          (operation?.request.action !== "accept-proposal" &&
+            operation?.request.action !== "deny-proposal")) ||
       latest.current !== key ||
       receipts.has(key)
     )
@@ -144,11 +147,15 @@ export function useDecisionReview(
         if (result.kind === "done")
           finish(
             "accepted",
-            operation.request.action === "archive"
-              ? "Chat archived."
-              : operation.request.action === "resume"
-                ? "Resume requested."
-                : "Result reviewed.",
+            operation.request.action === "accept-proposal"
+              ? "Approved."
+              : operation.request.action === "deny-proposal"
+                ? "Denied."
+                : operation.request.action === "archive"
+                  ? "Chat archived."
+                  : operation.request.action === "resume"
+                    ? "Resume requested."
+                    : "Result reviewed.",
           );
         else if (result.kind === "updated") changed();
         else if (result.kind === "refused") setStep({ kind: "edit", notice: result.message });

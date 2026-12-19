@@ -1046,7 +1046,7 @@ describe("inbox scenarios on the real server", () => {
       ]);
       expect(pendingSubmitCount(world, waiter.id)).toBe(0);
       expect(await entry(world, source)).toMatchObject({
-        state: "needs-you",
+        state: "blocked",
         reason: {
           kind: "decision",
           text: `${waiter.title} is waiting on this chat's result`,
@@ -1060,7 +1060,7 @@ describe("inbox scenarios on the real server", () => {
       expect(
         stallReceipts(world, source).map((receipt) => receipt.handledAt),
       ).toEqual([expect.any(Number)]);
-      expect((await entry(world, source)).state).not.toBe("needs-you");
+      expect((await entry(world, source)).state).not.toBe("blocked");
     });
   });
 
@@ -1078,7 +1078,7 @@ describe("inbox scenarios on the real server", () => {
             }),
         );
 
-        expect((await entry(world, source)).state).toBe("needs-you");
+        expect((await entry(world, source)).state).toBe("blocked");
 
         const moved = await act(
           world,
@@ -1095,7 +1095,7 @@ describe("inbox scenarios on the real server", () => {
 
         expect(moved.status).toBe(200);
         const { moveId } = (await moved.json()) as { moveId: string };
-        expect((await entry(world, source)).state).not.toBe("needs-you");
+        expect((await entry(world, source)).state).not.toBe("blocked");
 
         expect(
           (await ownerRequest(world, "/inbox/undo", { moveId })).status,
@@ -1104,7 +1104,7 @@ describe("inbox scenarios on the real server", () => {
           stallReceipts(world, source).map((receipt) => receipt.handledAt),
         ).toEqual([null]);
         expect(await entry(world, source)).toMatchObject({
-          state: "needs-you",
+          state: "blocked",
           card: { primary: { kind: "reply", waiterTitles: [waiter.title] } },
         });
       });

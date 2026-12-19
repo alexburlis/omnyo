@@ -293,6 +293,8 @@ export const inboxPrimarySchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("accept-proposal"),
     proposalKind: inboxProposalKindSchema,
+    receiptId: z.string().nullable().optional(),
+    checks: z.array(z.string()).optional(),
     waitId: z.string().nullable(),
     label: z.string(),
   }),
@@ -358,6 +360,7 @@ export const inboxCardSchema = z.object({
   primary: inboxPrimarySchema,
   actions: z.array(inboxRowActionSchema),
   questionIds: z.array(z.string()),
+  textOnly: z.boolean().optional(),
   questionMode: threadQuestionInputSchema.shape.mode.nullable(),
   questionFrom: z.string().nullable(),
   snoozedQuestionUntil: z.number().nullable(),
@@ -512,6 +515,7 @@ export interface InboxQuestionFacts {
   revision: number;
   label: string;
   permission: boolean;
+  textOnly?: boolean;
   snoozedUntil: number | null;
 }
 
@@ -809,6 +813,15 @@ function earliest(values: readonly (number | null)[]): number | null {
   return best;
 }
 
+function pendingProposal(facts: InboxFamilyFacts) {
+  return facts.waits.find(
+    (wait) =>
+      (wait.status === "proposed" || wait.proposalKind === "stop-waiting") &&
+      wait.proposalKind !== null &&
+      wait.proposalKind !== "archive",
+  );
+}
+
 function proposalLabel(wait: InboxWaitFacts): string {
   switch (wait.proposalKind) {
     case "report":
@@ -844,15 +857,19 @@ function resultPrimary(
   facts: InboxFamilyFacts,
   receipts: readonly InboxReceiptFacts[],
 ): InboxPrimary {
-  const proposal = facts.waits.find(
-    (wait) => wait.status === "proposed" && wait.proposalKind !== null,
-  );
+  const proposal = pendingProposal(facts);
 
   if (proposal)
     return {
       kind: "accept-proposal",
       proposalKind: proposal.proposalKind ?? "wait",
       waitId: proposal.id,
+      receiptId: proposal.proposalReceiptId,
+      checks: proposal.conditions.flatMap((condition) =>
+        condition.kind === "event" && condition.target
+          ? [condition.target]
+          : [],
+      ),
       label: proposalLabel(proposal),
     };
 
@@ -1025,7 +1042,11 @@ function latchOf(card: InboxCard | null, view: InboxView): string {
   return [
     view,
     card.kind,
-    JSON.stringify(card.primary),
+    JSON.stringify(
+      card.primary.kind === "accept-proposal"
+        ? { ...card.primary, checks: undefined }
+        : card.primary,
+    ),
     ...card.causes.map((cause) => cause.receiptId),
     ...card.questionIds,
     ...(card.questionMode === null ? [] : [card.questionMode]),
@@ -1113,6 +1134,9 @@ function questionEntry(
       actions:
         questionMode === "required" ? card.actions : rowActions("result"),
       questionIds: open.map(({ question }) => question.id),
+      ...(open.every(({ question }) => question.textOnly) && {
+        textOnly: true,
+      }),
       questionMode,
       questionFrom: from,
     },
@@ -1263,7 +1287,7 @@ export function decideInboxState(
 
   const recap = assessed ? facts.assessment.recap : null;
 
-  const receipts = ownerReceipts(facts);
+  const receipts = ownerReceipts(facts).sort((a, b) => a.seq - b.seq);
 
   const pendingResults = receipts.filter(
     (receipt) => receipt.cause === "result",
@@ -1295,6 +1319,7 @@ export function decideInboxState(
     optionalQuestion,
     archiveReady:
       state === "finished" &&
+      kind !== "ask" &&
       facts.shelvedAt === null &&
       assessed &&
       facts.assessment.archiveReady &&
@@ -1316,11 +1341,14 @@ export function decideInboxState(
       pendingResults: 0,
     };
 
-  const required = open.find(({ mode }) => mode === "required");
+  const required =
+    open.find(
+      ({ mode, question }) => mode === "required" && !question.textOnly,
+    ) ?? open.find(({ mode }) => mode === "required");
 
   const questionResult = ({ chat, question, mode }: (typeof open)[number]) =>
     result(
-      "needs-you",
+      open.every((item) => item.question.textOnly) ? "blocked" : "needs-you",
       "question",
       mode === "required" && !chat.isRoot
         ? `${chat.title}: ${question.label}`
@@ -1353,25 +1381,31 @@ export function decideInboxState(
     );
 
   const decision = [...receipts]
-    .sort((a, b) => b.seq - a.seq)
+    .reverse()
     .find((receipt) => !isWorkReport(facts, receipt));
 
-  if (decision) {
-    const proposal = facts.waits.find(
-      (wait) => wait.status === "proposed" && wait.proposalKind !== null,
-    );
+  const proposal = pendingProposal(facts);
 
+  if (proposal)
     return result(
       "needs-you",
       "decision",
-      proposal ? proposalLabel(proposal) : decision.summary,
-      proposal?.threadId ?? decision.threadId,
+      proposalLabel(proposal),
+      proposal.threadId,
+    );
+
+  if (decision) {
+    return result(
+      resultPrimary(facts, receipts).kind === "reply" ? "blocked" : "needs-you",
+      "decision",
+      decision.summary,
+      decision.threadId,
     );
   }
 
   const ask = ownerAsk(facts);
 
-  if (ask) return result("needs-you", "ask", ask);
+  if (ask) return result("finished", "ask", ask);
 
   const { checkingWaitId, checking } = deriveCheckingState(facts);
 
@@ -1537,9 +1571,12 @@ export function projectInboxFamily(facts: InboxFamilyFacts): InboxEntry {
     });
   }
 
-  if (open.length > 0) return questionEntry(facts, open, receipts, latestAt);
+  const proposal = pendingProposal(facts);
 
-  if (ownerAsk(facts) !== null) {
+  if (!proposal && open.length > 0)
+    return questionEntry(facts, open, receipts, latestAt);
+
+  if (proposal || ownerAsk(facts) !== null) {
     const card = baseCard(
       facts,
       cardKind(receipts),
@@ -1880,12 +1917,21 @@ export function inboxEntryAsksWhileWorking(entry: InboxEntry): boolean {
   return (
     entry.state === "working" &&
     entry.card?.kind === "question" &&
+    !entry.card.textOnly &&
     entry.card.questionFrom === null &&
     entry.reason.threadId === entry.threadId
   );
 }
 
 export function inboxEntrySection(entry: InboxEntry): InboxSectionKey {
+  if (
+    (entry.state === "needs-you" || entry.state === "blocked") &&
+    (entry.card?.textOnly ||
+      entry.reason.kind === "ask" ||
+      entry.card?.primary.kind === "reply")
+  )
+    return "finished";
+
   switch (entry.state) {
     case "failed":
       return "failed";
@@ -1915,7 +1961,7 @@ export function inboxEntryNeedsAttention(entry: InboxEntry): boolean {
 }
 
 export function isTriageableNeedsYouEntry(entry: InboxEntry): boolean {
-  return entry.state === "needs-you" || inboxEntryAsksWhileWorking(entry);
+  return entry.state !== "blocked" && inboxEntryNeedsYou(entry);
 }
 
 export function selectInboxNeedsYouEntries(
@@ -1962,7 +2008,48 @@ export function recountInboxSnapshot(snapshot: InboxSnapshot): InboxSnapshot {
   };
 }
 
+export function inboxProposal(entry: InboxEntry) {
+  const primary = entry.card?.primary;
+
+  if (
+    primary?.kind !== "accept-proposal" ||
+    primary.waitId === null ||
+    primary.proposalKind === "archive" ||
+    (primary.proposalKind === "watch" && !primary.checks?.length)
+  )
+    return null;
+
+  const cause = entry.card?.causes.find(
+    (c) => c.cause === "proposal" && c.receiptId === primary.receiptId,
+  );
+
+  const request = {
+    threadId: entry.threadId,
+    waitId: primary.waitId,
+    latch: entry.latch,
+    displayedReceiptIds: cause ? [cause.receiptId] : [],
+  };
+
+  return {
+    label: primary.label,
+    checks: primary.checks ?? [],
+    explanation:
+      primary.proposalKind === "watch"
+        ? "Omnyo can repeat these checks until the watch ends."
+        : primary.proposalKind === "report"
+          ? "Omnyo will wait for you to report when this happens."
+          : primary.proposalKind === "shelve"
+            ? "Move this chat to the Shelf."
+            : primary.proposalKind === "stop-waiting"
+              ? "Approve to stop waiting. Deny to keep the current wait."
+              : "Omnyo will wait for this event.",
+    approve: { action: "accept-proposal", ...request } as const,
+    deny: { action: "deny-proposal", ...request } as const,
+  };
+}
+
 export const inboxClassification = {
+  proposal: inboxProposal,
   sectionKeys: INBOX_SECTION_KEYS,
   asksWhileWorking: inboxEntryAsksWhileWorking,
   section: inboxEntrySection,
@@ -2089,6 +2176,11 @@ export const inboxActRequestSchema = z.discriminatedUnion("action", [
     event: z.string().trim().min(1).max(INBOX_FOR_TEXT_MAX),
   }),
   z.object({ action: z.literal("accept-proposal"), ...actWaitBase }),
+  z.object({
+    action: z.literal("deny-proposal"),
+    ...actWaitBase,
+    latch: nonEmptyString,
+  }),
   z.object({
     action: z.literal("keep-waiting"),
     ...actWaitBase,

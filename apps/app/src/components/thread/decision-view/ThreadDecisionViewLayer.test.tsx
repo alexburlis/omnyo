@@ -49,6 +49,7 @@ import {
 } from "./useThreadDecisionRequest";
 
 const mocks = vi.hoisted(() => ({
+  decide: vi.fn().mockResolvedValue({ moveId: "move", entry: null }),
   resolve: vi.fn().mockResolvedValue(undefined),
   stop: vi.fn().mockResolvedValue(undefined),
   sendMessage: vi.fn().mockResolvedValue(undefined),
@@ -58,6 +59,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("@/lib/sdk", () => ({
   sdk: {
+    experimental_inbox: { act: mocks.decide },
     experimental_attention: {
       command: vi.fn(),
       snapshot: () => new Promise(() => {}),
@@ -524,6 +526,56 @@ describe("ThreadDecisionViewLayer", () => {
     expect(decisionView()).toBeNull();
     expect(minimizedBar()).toBeNull();
   });
+
+  it.each([
+    ["Approve", "accept-proposal"],
+    ["Deny", "deny-proposal"],
+  ] as const)(
+    "shows a fullscreen proposal and sends %s without a text reply",
+    async (label, action) => {
+      const shown = {
+        threadId: THREAD_ID,
+        waitId: "watch-1",
+        latch: "latch",
+        displayedReceiptIds: ["receipt-1"],
+      };
+
+      const proposal = {
+        label: "Watch the logs?",
+        explanation: "Run these checks",
+        checks: ["command:machine:read logs", "command:machine:read events"],
+        approve: { ...shown, action: "accept-proposal" as const },
+        deny: { ...shown, action: "deny-proposal" as const },
+      };
+
+      renderLayer([], {
+        compact: label === "Deny",
+        proseAsk: {
+          askedAt: 1200,
+          needsYou: {
+            latch: "latch",
+            text: proposal.label,
+            targetThreadId: THREAD_ID,
+            targetProjectId: "proj_1",
+            action: { kind: "proposal", label: "Review", proposal },
+          },
+        },
+      });
+      expect(decisionView()?.dataset.decisionKind).toBe("proposal");
+      expect(isInert(screen.getByTestId("pane-header"))).toBe(true);
+
+      for (const check of proposal.checks)
+        expect(screen.getByText(check)).toBeTruthy();
+      expect(screen.queryByRole("textbox")).toBeNull();
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: label }));
+      });
+      expect(mocks.decide).toHaveBeenCalledExactlyOnceWith({
+        request: { ...shown, action },
+      });
+      expect(mocks.sendMessage).not.toHaveBeenCalled();
+    },
+  );
 
   it("auto-opens a blocking command approval ahead of a question in the Decision Screen", () => {
     renderLayer([nativeQuestion()], { pendingInteractions: [approval] });

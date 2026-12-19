@@ -2623,7 +2623,7 @@ export function ThreadDetailPromptArea({
 
     expandDecisionRequest(thread.id, {
       key: proseAskDecisionKey(thread.id, needsYou.latch),
-      optional: true,
+      optional: needsYou.action.kind !== "proposal",
     });
   }, [inboxReasonData.needsYou, thread.id]);
 

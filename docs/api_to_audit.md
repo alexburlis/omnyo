@@ -5821,11 +5821,12 @@ Clients show Open with an unavailable explanation until authoritative work arriv
 Unreadness and Shelf placement remain separate fields.
 
 The primary label is Needs you, Working, Blocked, Waiting, Open, External or
-Ready to archive. Needs you also covers a current assessment that names an
-action the owner must take (`assessment.ask`, reason code `assessed-ask`) when no
-recorded activity, failure, wait or postponement outranks it; the ask suppresses
-any outside event, names You as the next actor and blocks archive
-recommendation. External means a current assessment names an outside event
+Ready to archive. A current assessment with a free-text follow-up
+(`assessment.ask`, reason code `assessed-ask`) stays Open when no recorded
+activity, failure, wait or postponement outranks it. The ask suppresses any
+outside event, names You as the next actor and blocks archive recommendation.
+Required questions with only a text field stay Blocked and answerable. Only
+choices and permissions raise Needs you for required input. External means a current assessment names an outside event
 (`assessment.waitingOn`), has no ask, and no recorded evidence outranks it; such
 a chat is never archive-recommended. Required and optional input, independent activity, failures, actors,
 assessment availability and explicit postponement remain separate facts. A
@@ -5919,11 +5920,12 @@ its card with every outstanding cause and one primary, its Waiting row with a
 return time, the header counts and the owner's most recent move. Lists keep the
 order the UI renders. `act({request})` (`POST /inbox/act`) applies one owner
 action named by `request.action`: `ok`, `archive`, `wait`, `wait-report`,
-`accept-proposal`, `keep-waiting`, `remind-later`, `happened`, `shelf`,
+`accept-proposal`, `deny-proposal`, `keep-waiting`, `remind-later`, `happened`, `shelf`,
 `snooze-question`, `cancel-wait`, `resume` or `continue-with-result`. Card
-actions carry the card's `latch` and the receipt IDs it displayed; the server
-handles exactly those receipts and refuses with 409 `inbox_updated` when either
-changed. `undo({moveId})` (`POST /inbox/undo`) reverses the owner's most recent
+actions carry the card's `latch` and the receipt IDs it displayed. The server
+refuses stale actions with 409 `inbox_updated`. Proposal decisions also identify
+the reviewed `waitId` and handle just its proposal receipt. Approving a watch
+enables its listed checks. Denying it closes the request without running them. `undo({moveId})` (`POST /inbox/undo`) reverses the owner's most recent
 move while no later owner message exists.
 
 `waits`, `registerWait`, `rearmWait`, `metWait`, `doneWait` and `cancelWait`

@@ -16,11 +16,11 @@ import {
   questionKey,
   type Draft,
 } from "../lib/decision-inbox.ts";
-import { needsYouSubtitle } from "../lib/inbox.ts";
+import { needsYouSubtitle, proposalOf } from "../lib/inbox.ts";
 import { INBOX_SECTION_LABEL } from "../lib/inbox-order.ts";
 import { useInbox } from "../lib/use-inbox.ts";
 import { useDecisionQuestions, useDecisionReview } from "../lib/use-decision-review.ts";
-import { DecisionField } from "./decision-field.tsx";
+import { DecisionField, ProposalActions, ProposalChecks } from "./decision-field.tsx";
 
 type Pane = { kind: "card" } | { kind: "queue" } | { kind: "source"; target: string };
 
@@ -198,8 +198,25 @@ export function DecisionInbox() {
 
     const source = names.get(entry.projectId) ?? entry.projectId;
 
-    const label =
-      card?.questionMode === "optional" ? "Optional input" : INBOX_SECTION_LABEL[row.section];
+    const label = card?.textOnly
+      ? "Reply"
+      : card?.questionMode === "optional"
+        ? "Optional input"
+        : INBOX_SECTION_LABEL[row.section];
+
+    const proposal = proposalOf(entry);
+
+    function decide(choice: "approve" | "deny") {
+      if (!key || !row || !proposal) return;
+      void confirm({
+        key,
+        target,
+        row,
+        items,
+        drafts,
+        operation: { label: proposal.label, request: proposal[choice] },
+      });
+    }
 
     const handoff = !items.length && !operation;
     const ready = !!command || !!operation;
@@ -225,7 +242,7 @@ export function DecisionInbox() {
         data-stack={Math.min(rows.length, 3)}
       >
         <div className="ct-decision-meta">
-          <span>{reviewing ? "Review" : label}</span>
+          <span>{proposal ? "Approval" : reviewing ? "Review" : label}</span>
           <button
             type="button"
             title={title}
@@ -243,7 +260,14 @@ export function DecisionInbox() {
           <p role="status">Loading questions…</p>
         ) : (
           <>
-            {items.length > 0 ? (
+            {proposal ? (
+              <>
+                <small>{title}</small>
+                <h2>{proposal.label}</h2>
+                <p>{proposal.explanation}</p>
+                <ProposalChecks checks={proposal.checks} />
+              </>
+            ) : items.length > 0 ? (
               <>
                 <small>{title}</small>
                 {items.map((item) => {
@@ -296,15 +320,15 @@ export function DecisionInbox() {
                   Later
                 </button>
               ) : null}
-              {handoff
-                ? primary(row.section === "failed" ? "Review failure" : "Open chat", () =>
-                    open(target),
-                  )
-                : primary(
-                    reviewing ? (operation?.label ?? "Send answer") : "Review",
-                    submit,
-                    !ready,
-                  )}
+              {proposal ? (
+                <ProposalActions disabled={!key || busy} onDecide={decide} />
+              ) : handoff ? (
+                primary(row.section === "failed" ? "Review failure" : "Open chat", () =>
+                  open(target),
+                )
+              ) : (
+                primary(reviewing ? (operation?.label ?? "Send answer") : "Review", submit, !ready)
+              )}
             </div>
           </>
         )}
