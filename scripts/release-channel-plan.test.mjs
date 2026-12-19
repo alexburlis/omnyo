@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { planPublicHot } from "./lib/public-hot-plan.mjs";
 import { execFileSync, spawnSync } from "node:child_process";
 import {
+  copyFileSync,
   mkdirSync,
   mkdtempSync,
   rmSync,
@@ -9,7 +10,7 @@ import {
   readFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import {
@@ -479,62 +480,183 @@ test("Chime WAV changes rebuild Mac and iOS even when plugin updates are hot-com
   assert.deepEqual(pluginOnly["public-hot"].changedPaths, [icon]);
 });
 
-test("iOS preparation alone skips native builds and preserves compatible UI delivery", async (t) => {
+const nativeChannels = [
+  "public-mac",
+  "public-windows",
+  "public-linux",
+  "internal-testflight-ios",
+  "public-android",
+];
+
+for (const tool of [
+  "scripts/prepared-ios.mjs",
+  "scripts/oxlint-plugin.mjs",
+  "scripts/public-mac-notary.mjs",
+]) {
+  test(
+    tool + " alone skips native builds and preserves compatible UI delivery",
+    async (t) => {
+      const repo = createRepoFixture();
+      t.after(repo.cleanup);
+      const source = readSource(tool).toString("utf8");
+
+      const base = repo.save({
+        [tool]: source,
+        "apps/server/src/services/system/public-hot-update.ts": "export {};",
+      });
+
+      const head = repo.save({
+        [tool]: source + "\nexport const toolRevision = 2;\n",
+      });
+
+      const channels = await planWithHot(repo, base, head);
+
+      const baselines = {
+        publicMac: base,
+        publicWindows: base,
+        publicLinux: base,
+        publicAndroid: base,
+      };
+
+      const direct = repo.channelMap(
+        repo.plan(head, {
+          platforms: "all",
+          baselines,
+          privatePlan: {
+            ...privateIosPlan(head, base, []),
+            status: "blocked",
+            unresolved: [tool],
+          },
+        }),
+      );
+
+      for (const id of [
+        ...nativeChannels,
+        "public-hot",
+        "omnyo-relay",
+        "omnyo-demo",
+        "omnyo-landing",
+      ]) {
+        assert.equal(channels[id].status, "skip", id);
+        assert.deepEqual(channels[id].changedPaths, [], id);
+      }
+
+      for (const id of nativeChannels)
+        assert.equal(direct[id].status, "skip", id);
+      const web = "apps/app/src/index.ts";
+
+      const mixed = await planWithHot(
+        repo,
+        base,
+        repo.save({ [web]: "export const app = 2;" }),
+        { publicLinuxBase: head },
+      );
+
+      for (const id of nativeChannels)
+        assert.equal(mixed[id].status, "skip", id);
+      assert.equal(mixed["public-hot"].status, "required");
+      assert.deepEqual(mixed["public-hot"].changedPaths, [web]);
+    },
+  );
+}
+
+test("tracked root scripts select only the builds that consume their output", async (t) => {
   const repo = createRepoFixture();
   t.after(repo.cleanup);
-  const preparation = "scripts/prepared-ios.mjs";
-  const source = readSource(preparation).toString("utf8");
 
   const base = repo.save({
-    [preparation]: source,
     "apps/server/src/services/system/public-hot-update.ts": "export {};",
   });
 
-  const head = repo.save({
-    [preparation]: source + "\nexport const preparationRevision = 2;\n",
-  });
+  const paths = execFileSync(
+    "git",
+    [
+      "ls-tree",
+      "-r",
+      "--name-only",
+      "HEAD",
+      "--",
+      "scripts/",
+      "tools/oxlint/",
+      ".oxlintrc.json",
+      ".oxlintrc-advisory.json",
+      ".oxfmtrc.json",
+    ],
+    {
+      cwd: new URL("../", import.meta.url),
+      encoding: "utf8",
+    },
+  )
+    .trim()
+    .split("\n");
 
-  const channels = await planWithHot(repo, base, head);
-
-  const native = [
-    "public-mac",
-    "public-windows",
-    "public-linux",
-    "internal-testflight-ios",
-    "public-android",
-  ];
-
-  for (const id of [
-    ...native,
-    "public-hot",
-    "omnyo-relay",
-    "omnyo-demo",
-    "omnyo-landing",
-  ]) {
-    assert.equal(channels[id].status, "skip", id);
-    assert.deepEqual(channels[id].changedPaths, [], id);
+  for (const path of paths) {
+    const target = join(repo.root, path);
+    mkdirSync(dirname(target), { recursive: true });
+    copyFileSync(new URL("../" + path, import.meta.url), target);
   }
 
-  const web = "apps/app/src/index.ts";
+  const head = repo.save({});
+  const channels = await planWithHot(repo, base, head);
 
-  const mixed = await planWithHot(
-    repo,
-    base,
-    repo.save({ [web]: "export const app = 2;" }),
-    { publicLinuxBase: head },
+  const shared = [
+    "scripts/build-node-entry.mjs",
+    "scripts/build-package.mjs",
+    "scripts/build-utils.mjs",
+    "scripts/forkable-plugins.json",
+    "scripts/lib/build-cache.mjs",
+    "scripts/lib/precompress-worker.mjs",
+    "scripts/precompress-app-dist.mjs",
+    "scripts/prepare-web-sourcemaps.mjs",
+    "scripts/public-beta-collection.mjs",
+    "scripts/web-build-manifest.mjs",
+  ];
+
+  const mac = [
+    "scripts/public-mac-release.mjs",
+    "scripts/public-runtime-checkpoint.mjs",
+    "scripts/sign-host-artifact.mjs",
+  ];
+
+  const direct = repo.channelMap(
+    repo.plan(head, {
+      platforms: "all",
+      baselines: { publicMac: base, publicLinux: base, publicWindows: base },
+    }),
   );
 
-  for (const id of native) assert.equal(mixed[id].status, "skip", id);
-  assert.equal(mixed["public-hot"].status, "required");
-  assert.deepEqual(mixed["public-hot"].changedPaths, [web]);
+  for (const rows of [channels, direct]) {
+    assert.deepEqual(rows["public-windows"].changedPaths, shared);
+    assert.deepEqual(rows["public-linux"].changedPaths, shared);
+    assert.deepEqual(
+      rows["public-mac"].changedPaths,
+      [...shared, ...mac].sort(),
+    );
+  }
 
+  assert.equal(channels["internal-testflight-ios"].status, "skip");
+  assert.equal(channels["public-android"].status, "skip");
+  assert.deepEqual(channels["omnyo-relay"].changedPaths, [
+    "scripts/build-node-entry.mjs",
+    "scripts/write-public-asset-manifest.mjs",
+  ]);
+});
+
+test("relay packaging and desktop build inputs remain scoped alongside delivery changes", async (t) => {
+  const repo = createRepoFixture();
+  t.after(repo.cleanup);
+
+  const base = repo.save({
+    "apps/server/src/services/system/public-hot-update.ts": "export {};",
+  });
+
+  repo.save({ "scripts/prepared-ios.mjs": "export const revision = 2;" });
   const relay = "scripts/write-public-asset-manifest.mjs";
 
   const relayOnly = await planWithHot(
     repo,
     base,
     repo.save({
-      [web]: "export const app = 1;\n",
       [relay]: "export const assets = 2;",
     }),
   );
@@ -542,7 +664,8 @@ test("iOS preparation alone skips native builds and preserves compatible UI deli
   assert.equal(relayOnly["omnyo-relay"].status, "required");
   assert.deepEqual(relayOnly["omnyo-relay"].changedPaths, [relay]);
 
-  for (const id of native) assert.equal(relayOnly[id].status, "skip", id);
+  for (const id of nativeChannels)
+    assert.equal(relayOnly[id].status, "skip", id);
 
   const runtime = "scripts/build-node-entry.mjs";
 

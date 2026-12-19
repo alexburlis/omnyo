@@ -67,8 +67,10 @@ const deliveryScripts = new Set([
   "lib/semver",
   "prepared-ios",
   "prepared-release",
+  "private-web",
   "public-hot",
   "public-mac-download",
+  "public-mac-notary",
   "publish-companions",
   "release-batch",
   "release-candidate",
@@ -86,7 +88,10 @@ export function isDeliveryScript(path) {
   return Boolean(match && deliveryScripts.has(match[1]));
 }
 
-const unpackagedChecks = new Set([
+const unpackagedTools = new Set([
+  ".oxfmtrc.json",
+  ".oxlintrc-advisory.json",
+  ".oxlintrc.json",
   "apps/desktop/scripts/child-process-helpers.mjs",
   "apps/desktop/scripts/measure-packaged-startup.mjs",
   "apps/desktop/scripts/packaged-app-launch.d.mts",
@@ -110,22 +115,41 @@ const unpackagedChecks = new Set([
   "apps/server/scripts/watch-interest-benchmark.mjs",
   "packages/omnyo-app/scripts/smoke-boot.mjs",
   "packages/omnyo-app/scripts/smoke-tarball.mjs",
+  "scripts/build-queue.mjs",
   "scripts/check-merge.mjs",
   "scripts/check-plugin-forks.mjs",
+  "scripts/design-system-inventory.mjs",
+  "scripts/ensure-native-modules.mjs",
+  "scripts/lib/build-cache.d.mts",
   "scripts/lib/ci-plugin-forks.mjs",
   "scripts/lib/overlay-coverage.mjs",
   "scripts/lib/overlay-layers.mjs",
   "scripts/lib/plugin-fork-cache.mjs",
   "scripts/lib/plugin-fork.mjs",
+  "scripts/lib/semantic-comment.mjs",
+  "scripts/migrate-macos-coordinator-tcc.mjs",
   "scripts/overlay-legacy.txt",
+  "scripts/oxlint-plugin.mjs",
   "scripts/performance.mjs",
+  "scripts/prepare-web-sourcemaps.d.mts",
+  "scripts/private-electron-trust-probe.cjs",
+  "scripts/provider-corpus/classify-row-diff.ts",
+  "scripts/provider-corpus/snapshot-rows.sh",
+  "scripts/prune-turbo-cache.mjs",
+  "scripts/public-beta-collection.d.mts",
+  "scripts/remove-typescript-comments.mjs",
+  "scripts/run-parallel.mjs",
+  "scripts/start-omnyo-launcher.mjs",
+  "scripts/start-omnyo.mjs",
+  "scripts/sync-turbo-plugin-tasks.mjs",
   "scripts/test-modes.mjs",
   "scripts/typecheck-dev.mjs",
 ]);
 
-export function isUnpackagedCheck(path) {
+export function isUnpackagedTool(path) {
   return (
-    unpackagedChecks.has(path) ||
+    unpackagedTools.has(path) ||
+    path.startsWith("tools/oxlint/") ||
     path.startsWith("scripts/performance-actions/")
   );
 }

@@ -1,7 +1,7 @@
 import {
   isPureReleaseVersionBump,
   isDeliveryScript,
-  isUnpackagedCheck,
+  isUnpackagedTool,
 } from "./release-version-inputs.mjs";
 import { execFile, execFileSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
@@ -71,7 +71,6 @@ function isPackagedMarkdown(path, pluginRoot) {
 
 function isDocsOrTests(path, pluginRoot) {
   if (
-    isUnpackagedCheck(path) ||
     /^(?:docs|examples|tests)\//u.test(path) ||
     /(?:^|\/)(?:test|tests|testing|e2e|__tests__|__fixtures__|__snapshots__|\.ladle)\//u.test(
       path,
@@ -130,11 +129,15 @@ async function committedDiff(repoRoot, baseCommit, commit) {
       );
     }
 
-    const regular = header
-      .slice(1)
-      .every((mode) => mode === "100644" || mode === "000000");
+    const modes = header.slice(1);
 
-    files.push({ path, regular });
+    const plainFile = modes.every(
+      (mode) => mode === "100644" || mode === "100755" || mode === "000000",
+    );
+
+    const regular = plainFile && !modes.includes("100755");
+
+    files.push({ path, regular, plainFile });
   }
 
   return files;
@@ -306,6 +309,9 @@ export function desktopTargetsForDiff(repoRoot, baseCommit, commit) {
 export function desktopOnlyChannel(path) {
   if (
     isChimeSound(path) ||
+    path === "scripts/public-mac-release.mjs" ||
+    path === "scripts/public-runtime-checkpoint.mjs" ||
+    path === "scripts/sign-host-artifact.mjs" ||
     path === "packages/omnyo-app/scripts/sign-mac-native-code.mjs" ||
     path === "packages/omnyo-app/scripts/sign-mac-native-code.d.mts"
   )
@@ -339,7 +345,7 @@ export async function classifyHotInputs({ repoRoot, baseCommit, commit }) {
   const targetsFor = desktopTargetsForDiff(repoRoot, baseCommit, commit);
 
   const files = (await committedDiff(repoRoot, baseCommit, commit)).flatMap(
-    ({ path, regular }) => {
+    ({ path, regular, plainFile }) => {
       const root = path.split("/").slice(0, 2).join("/");
       const pluginRoot = BUNDLED_ROOTS.has(root) ? root : null;
 
@@ -347,7 +353,7 @@ export async function classifyHotInputs({ repoRoot, baseCommit, commit }) {
 
       return (regular && targets !== null && !targets.has("public-mac")) ||
         isDocsOrTests(path, pluginRoot) ||
-        (regular && isDeliveryScript(path)) ||
+        (plainFile && (isDeliveryScript(path) || isUnpackagedTool(path))) ||
         (regular &&
           isPureReleaseVersionBump(
             path,

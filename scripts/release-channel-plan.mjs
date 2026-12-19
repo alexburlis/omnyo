@@ -26,7 +26,7 @@ import {
 import {
   isPureReleaseVersionBump,
   isDeliveryScript,
-  isUnpackagedCheck,
+  isUnpackagedTool,
 } from "./lib/release-version-inputs.mjs";
 import { filterMobileChangedPaths } from "./lib/mobile-inputs.mjs";
 import {
@@ -153,7 +153,7 @@ function isIgnoredDocOrTest(path) {
     return false;
 
   return (
-    isUnpackagedCheck(path) ||
+    isUnpackagedTool(path) ||
     /\.md$/u.test(path) ||
     /^(?:docs|tests|examples)\//u.test(path) ||
     /(?:^|\/)(?:README(?:\.(?:txt|rst))?|AGENTS\.md|DESIGN\.md|LICENSE|NOTICE)$/u.test(
@@ -457,8 +457,7 @@ function matchesPublicMac(path, macDepDirs) {
     (path.startsWith("standalone-plugins/") &&
       !path.startsWith("standalone-plugins/test-harness/")) ||
     path === "plugins/omnyo-official.json" ||
-    /^scripts\/public-mac-[^/]+\.mjs$/u.test(path) ||
-    path === "scripts/web-build-manifest.mjs" ||
+    path.startsWith("scripts/") ||
     path === "pnpm-workspace.yaml" ||
     path === "turbo.json" ||
     path === "package.json" ||
@@ -763,7 +762,11 @@ function readPrivateIosComparison(
     privatePlan?.status === "blocked" &&
     Array.isArray(gaps) &&
     gaps.length > 0 &&
-    gaps.every(isDeliveryScript);
+    gaps.every(
+      (path) =>
+        typeof path === "string" &&
+        (isDeliveryScript(path) || isUnpackagedTool(path)),
+    );
 
   if (
     privatePlan?.schema !== 1 ||
