@@ -14,7 +14,7 @@ import type {
 } from "@omnyo/domain";
 import type { TimelineRow } from "@omnyo/server-contract";
 import type { PromptMentionLinkResolver } from "@/components/promptbox/editor/prompt-mention-link";
-import { activeTurnStartedAt } from "@/components/promptbox/ComposerWorkingTab";
+import { activeTurnStartedAt } from "@/components/promptbox/composer-activity";
 import { Button } from "@omnyo/shared-ui/button";
 import { ConversationTimeline } from "@/components/ui/conversation.js";
 import { HeightTransition } from "@/components/ui/height-transition.js";

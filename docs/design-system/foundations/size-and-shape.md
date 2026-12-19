@@ -28,7 +28,7 @@ theme that changes `--radius`. Pixel values below are at the default 8 px.
 | `--radius-md` | `rounded-md` | `calc(var(--radius) - 2px)`, 6 px | same | Buttons, fields, select triggers, tooltips, inline controls. |
 | `--radius-lg` | `rounded-lg` | `var(--radius)`, 8 px | same | Menu items, select items, segmented tracks, drop zones, title-bar buttons. |
 | `--radius-row` | `rounded-row` | `calc(var(--radius) + 2px)`, 10 px | same | Sidebar rows and rail tiles (comment in `theme.css`), `ListRow`, sidebar drop targets. |
-| `--radius-xl` | `rounded-xl` | `calc(var(--radius) + 4px)`, 12 px | same | Menus, popovers, hover cards, notices, toasts (`app.css` sets Sonner toasts to `var(--radius-xl)`), the docked working tab. |
+| `--radius-xl` | `rounded-xl` | `calc(var(--radius) + 4px)`, 12 px | same | Menus, popovers, hover cards, notices, toasts (`app.css` sets Sonner toasts to `var(--radius-xl)`). |
 | `--radius-2xl` | `rounded-2xl` | Tailwind default `1rem`, 16 px. Not derived from `--radius`. | same | Cards, dialogs, sheets, the composer, timeline and thinking boxes. |
 | `--radius-xs` | `rounded-xs` | Tailwind default `0.125rem`, 2 px | same | No catalog role. 4 uses: `model-load-error-message.tsx:69`, `:124`, `ThreadContextWindowDetails.tsx:224`, `ThreadContextWindowIndicator.tsx:187`. |
 | none | `rounded-full` | fully round (Tailwind default) | same | Pills, badges, switches, radios, avatars, dots. |

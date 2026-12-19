@@ -3468,6 +3468,24 @@ describe("PromptBoxInternal compact layout", () => {
       expect(start).toHaveBeenCalledOnce();
     }));
 
+  it.each(["", "Follow up"])(
+    "keeps activity on Stop with draft %j",
+    async (value) => {
+      const stopHint = " · Running pnpm test";
+      renderBox({
+        value,
+        submission: { isRunning: true, onStop: vi.fn(), stopHint },
+      });
+      const stop = screen.getByRole("button", { name: "Stop run" });
+      fireEvent.pointerMove(stop, { pointerType: "mouse" });
+      expect((await screen.findByRole("tooltip")).textContent).toBe(
+        "Stop run" + stopHint,
+      );
+      fireEvent.keyDown(stop, { key: "Escape" });
+      await waitFor(() => expect(screen.queryByRole("tooltip")).toBeNull());
+    },
+  );
+
   it.each([false, true])(
     "keeps voice input available beside stop while running (compact: %s)",
     (isCompact) =>
