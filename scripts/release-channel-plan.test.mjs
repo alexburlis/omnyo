@@ -1584,3 +1584,138 @@ test("Mac packaging changes skip daily builds while the shared desktop PNG still
     [...macFiles, shared].sort(),
   );
 });
+
+test("mobile assets and plugins select only their Expo platforms", (t) => {
+  const repo = createRepoFixture();
+  t.after(repo.cleanup);
+
+  const { expo } = JSON.parse(
+    readFileSync(new URL("../apps/mobile/app.json", import.meta.url), "utf8"),
+  );
+
+  const asset = (name) => "apps/mobile/" + name.slice(2);
+  const iosIcon = asset(expo.ios.icon.dark);
+  assert.equal(iosIcon, "apps/mobile/assets/ios-icon-dark.png");
+
+  const compare = (head, baseline, protectedPaths) => {
+    const plan = repo.channelMap(
+      repo.plan(head, {
+        platforms: "all",
+        baselines: {
+          publicAndroid: baseline,
+          ios: protectedPaths ? undefined : baseline,
+        },
+        privatePlan: protectedPaths
+          ? privateIosPlan(head, baseline, protectedPaths)
+          : null,
+      }),
+    );
+
+    return [plan["internal-testflight-ios"], plan["public-android"]];
+  };
+
+  const first = repo.save({ [iosIcon]: "dark icon" });
+  const [ios, android] = compare(first, repo.base);
+  assert.equal(ios.status, "required");
+  assert.deepEqual(ios.changedPaths, [iosIcon]);
+  assert.equal(android.status, "skip");
+  assert.deepEqual(android.changedPaths, []);
+
+  const androidInputs = [
+    ...Object.values(expo.android.adaptiveIcon)
+      .filter((value) => value.startsWith("./assets/"))
+      .map(asset),
+    asset(expo.plugins.find((p) => p[0] === "expo-notifications")[1].icon),
+    "apps/mobile/plugins/with-android-network-security-config.js",
+    "apps/mobile/plugins/with-android-release-signing.js",
+    "apps/mobile/plugins/with-push-consent.js",
+    "apps/mobile/plugins/with-selection-accent.js",
+    "apps/mobile/src/theme/android-overrides.css",
+  ].sort();
+
+  const iosInputs = [
+    iosIcon,
+    "apps/mobile/plugins/with-ios-chime-sounds.js",
+    "apps/mobile/plugins/with-private-ios.js",
+    "apps/mobile/plugins/with-webkit-cookie-warmup.js",
+    "apps/mobile/plugins/ios-identity-handoff/identity-binding-v1.js",
+  ].sort();
+
+  const shared = [
+    asset(expo.icon),
+    asset(expo.plugins.find((p) => p[0] === "expo-splash-screen")[1].image),
+  ];
+
+  const save = (paths) =>
+    repo.save(Object.fromEntries(paths.map((path) => [path, "changed"])));
+
+  const second = save(androidInputs);
+  const [testflight, apk] = compare(second, first, androidInputs);
+  assert.equal(testflight.status, "skip");
+  assert.deepEqual(apk.changedPaths, androidInputs);
+
+  const auxiliary = [
+    "apps/mobile/assets/android-icon-foreground-dev.png",
+    "apps/mobile/assets/icon-dev.png",
+    "apps/mobile/assets/favicon.png",
+    "apps/mobile/assets/favicon-dev.png",
+    "apps/mobile/scripts/publish-android-apk.mjs",
+    "apps/mobile/scripts/build-android-dev.sh",
+    "apps/mobile/script/ios-performance-acceptance/App/AppDelegate.swift",
+  ];
+
+  const tooling = save(auxiliary);
+
+  for (const row of compare(tooling, second, auxiliary))
+    assert.equal(row.status, "skip", row.id);
+  const mixed = save([...iosInputs, ...shared]);
+  const [bothIos, bothAndroid] = compare(mixed, repo.base);
+  assert.deepEqual(bothIos.changedPaths, [...iosInputs, ...shared].sort());
+  assert.deepEqual(
+    bothAndroid.changedPaths,
+    [...androidInputs, ...shared].sort(),
+  );
+});
+
+test("Expo platform config edits compare each feed with its own source and preserve shared changes", (t) => {
+  const repo = createRepoFixture();
+  t.after(repo.cleanup);
+  const path = "apps/mobile/app.json";
+  const save = (expo) => repo.save({ [path]: { expo } });
+
+  const initial = {
+    ios: { supportsTablet: true },
+    android: { permissions: [] },
+    name: "Omnyo",
+  };
+
+  const baseline = save(initial);
+  const apple = { ...initial, ios: { supportsTablet: false } };
+  const ios = save(apple);
+
+  const both = {
+    ...apple,
+    android: { permissions: ["android.permission.RECORD_AUDIO"] },
+  };
+
+  const android = save(both);
+  const shared = save({ ...both, name: "New name" });
+
+  const statuses = (head, iosBase, androidBase) => {
+    const rows = repo.channelMap(
+      repo.plan(head, {
+        platforms: "ios,android",
+        baselines: { ios: iosBase, publicAndroid: androidBase },
+      }),
+    );
+
+    return [
+      rows["internal-testflight-ios"].status,
+      rows["public-android"].status,
+    ];
+  };
+
+  assert.deepEqual(statuses(ios, baseline, baseline), ["required", "skip"]);
+  assert.deepEqual(statuses(android, ios, baseline), ["skip", "required"]);
+  assert.deepEqual(statuses(shared, ios, android), ["required", "required"]);
+});

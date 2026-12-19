@@ -293,12 +293,68 @@ function isBuildInfra(path) {
   return /^(?:patches\/|pnpm-lock\.yaml$)/u.test(path);
 }
 
-const androidOnly = (path) =>
-  /^apps\/mobile\/android\//u.test(path) ||
-  /\.android\.[cm]?[jt]sx?$/u.test(path);
+const mobileTargets = new Map([
+  ["plugins/with-private-ios.js", "ios"],
+  ["plugins/with-webkit-cookie-warmup.js", "ios"],
+  ["plugins/with-push-consent.js", "android"],
+  ["plugins/with-selection-accent.js", "android"],
+  ["src/theme/android-overrides.css", "android"],
+  ["scripts/build-android-local.sh", "android"],
+  ["scripts/build-android-dev.sh", "dev"],
+  ["scripts/publish-android-apk.mjs", "distribution"],
+  ["scripts/testflight-distribute.mjs", "distribution"],
+  ["assets/android-icon-foreground-dev.png", "dev"],
+  ["assets/icon-dev.png", "dev"],
+  ["assets/favicon-dev.png", "web"],
+  ["assets/favicon.png", "web"],
+]);
 
-const iosOnly = (path) =>
-  /^apps\/mobile\/ios\//u.test(path) || /\.ios\.[cm]?[jt]sx?$/u.test(path);
+function mobileTarget(path) {
+  const suffix = /\.(android|ios)\.[cm]?[jt]sx?$/u.exec(path);
+
+  if (suffix) return suffix[1];
+
+  if (!path.startsWith("apps/mobile/")) return null;
+  const relative = path.slice("apps/mobile/".length);
+
+  if (relative.startsWith("plugins/ios-identity-handoff/")) return "ios";
+
+  if (relative.startsWith("script/ios-performance-acceptance/")) return "test";
+
+  return (
+    mobileTargets.get(relative) ??
+    /^(?:assets\/|plugins\/with-)?(android|ios)(?:-|\/)/u.exec(relative)?.[1] ??
+    null
+  );
+}
+
+function mobileInputsFor(platform, paths, repository, baseline, head) {
+  return paths?.filter((path) => {
+    if (path !== "apps/mobile/app.json")
+      return (mobileTarget(path) ?? platform) === platform;
+
+    try {
+      const manifests = [baseline, head].map((revision) => {
+        const manifest = JSON.parse(tryReadGitFile(repository, revision, path));
+
+        if (
+          !manifest?.expo ||
+          typeof manifest.expo !== "object" ||
+          Array.isArray(manifest.expo)
+        )
+          return null;
+        delete manifest.expo[platform === "ios" ? "android" : "ios"];
+        delete manifest.expo.web;
+
+        return JSON.stringify(manifest);
+      });
+
+      return manifests.includes(null) || manifests[0] !== manifests[1];
+    } catch {
+      return true;
+    }
+  });
+}
 
 function matchesPublicMac(path, macDepDirs) {
   if (isPackagedTemplate(path)) return true;
@@ -962,9 +1018,13 @@ export function classifyPublicChannels({
         ? privatePlan.nativeBaselines.ios.version
         : null),
     command: iosCommand,
-    changedPaths: (
-      privateIosComparison?.paths ?? mobileChangesSince(iosBase)
-    )?.filter((path) => !androidOnly(path)),
+    changedPaths: mobileInputsFor(
+      "ios",
+      privateIosComparison?.paths ?? mobileChangesSince(iosBase),
+      repository,
+      iosBase,
+      headCommit,
+    ),
     baselineHint: hasExplicitIosBase
       ? "The explicit internal TestFlight iOS baseline did not resolve to a commit."
       : "No verified internal TestFlight iOS comparison for this candidate (pass --ios-base or a matching --private-plan).",
@@ -976,8 +1036,12 @@ export function classifyPublicChannels({
     baseline: androidBase,
     liveVersion: liveVersions.publicAndroid ?? null,
     command: androidCommand + dailyCommand("android"),
-    changedPaths: mobileChangesSince(androidBase)?.filter(
-      (path) => !iosOnly(path),
+    changedPaths: mobileInputsFor(
+      "android",
+      mobileChangesSince(androidBase),
+      repository,
+      androidBase,
+      headCommit,
     ),
     baselineHint:
       "Public Android baseline unavailable (pass --public-android-base or run online).",
