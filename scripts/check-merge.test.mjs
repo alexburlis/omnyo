@@ -10,24 +10,23 @@ function fixture({
   fail,
   change,
   dirty = false,
+  whileWaiting = {},
+  timers,
   changedFiles = ["apps/app/src/Dialog.tsx"],
   blobs = {},
 } = {}) {
   const commands = [];
-  let checks = 0;
+  const admissions = [];
+  const checks = [];
+  const githubInQueue = [];
 
-  async function run(tool, args) {
+  async function run(tool, args, admitted = false) {
     commands.push([tool, ...args]);
-    const changed = checks > 0;
+    const changed = checks.length > 0;
 
-    if (tool === "pnpm") {
-      if (fail === args[1]) throw new Error("Failed " + fail);
-      checks++;
+    if (tool === "gh" && args[1] === "view") {
+      githubInQueue.push(admitted);
 
-      return "";
-    }
-
-    if (tool === "gh" && args[1] === "view")
       return JSON.stringify({
         headRefOid: head,
         baseRefOid: base,
@@ -35,11 +34,17 @@ function fixture({
         isDraft: false,
         state: "OPEN",
         ...(changed ? change : {}),
+        ...(admitted ? whileWaiting.pr : {}),
       });
+    }
 
-    if (args[0] === "rev-parse") return head;
+    if (args[0] === "rev-parse")
+      return admitted ? (whileWaiting.head ?? head) : head;
 
-    if (args[0] === "status") return dirty && changed ? " M edited.tsx" : "";
+    if (args[0] === "status")
+      return (admitted && whileWaiting.dirty) || (dirty && changed)
+        ? " M edited.tsx"
+        : "";
 
     if (args[0] === "merge-base") {
       if (fail === "behind") throw new Error("Missing main changes");
@@ -60,7 +65,41 @@ function fixture({
     throw new Error("Unexpected command");
   }
 
-  return { run, commands };
+  async function queue(options, verify) {
+    admissions.push(options);
+
+    if (fail === "wait") throw new Error("Wait expired");
+
+    const waitedMs = 360_000;
+    timers?.tick(waitedMs);
+
+    return verify({
+      waitedMs,
+      async runCommand(tool, args, { timeoutMs }) {
+        if (tool !== "pnpm")
+          return { code: 0, stdout: await run(tool, args, true) };
+
+        commands.push([tool, ...args]);
+        checks.push({ script: args[1], start: Date.now(), timeoutMs });
+        await Promise.resolve();
+        timers?.tick(299_999);
+
+        if (fail === "execution") throw new Error("Execution expired");
+
+        if (fail === "signal") return { code: null, signal: "SIGTERM" };
+
+        return { code: args[1] === fail ? 1 : 0 };
+      },
+    });
+  }
+
+  return {
+    verify: (args = ["204"]) => checkMerge(args, run, queue),
+    commands,
+    admissions,
+    checks,
+    githubInQueue,
+  };
 }
 
 test("UI, desktop, overlay, or dependency PRs run both check:overlays and check:overlays:native", async () => {
@@ -71,7 +110,7 @@ test("UI, desktop, overlay, or dependency PRs run both check:overlays and check:
     ["DESIGN.md"],
   ]) {
     const f = fixture({ changedFiles });
-    assert.deepEqual(await checkMerge(["204"], f.run), {
+    assert.deepEqual(await f.verify(), {
       pr: "204",
       head,
       base,
@@ -93,6 +132,7 @@ test("UI, desktop, overlay, or dependency PRs run both check:overlays and check:
       f.commands.filter(([tool]) => tool !== "git"),
       [
         read,
+        read,
         ["pnpm", "run", "check:overlays"],
         ["pnpm", "run", "check:overlays:native"],
         read,
@@ -100,7 +140,7 @@ test("UI, desktop, overlay, or dependency PRs run both check:overlays and check:
     );
     assert.deepEqual(
       f.commands.filter(([, op]) => op === "merge-base"),
-      Array(2).fill(["git", "merge-base", "--is-ancestor", base, head]),
+      Array(3).fill(["git", "merge-base", "--is-ancestor", base, head]),
     );
   }
 });
@@ -153,7 +193,7 @@ test("backend, relay, docs, or plain release version-bump PRs skip check:overlay
     },
   ]) {
     const f = fixture(options);
-    assert.deepEqual(await checkMerge(["204"], f.run), {
+    assert.deepEqual(await f.verify(), {
       pr: "204",
       head,
       base,
@@ -180,14 +220,55 @@ test("rejects failed checks, dirty worktrees, stale heads and changes to main", 
     { change: { state: "CLOSED" } },
   ]) {
     const f = fixture(options);
-    await assert.rejects(checkMerge(["204"], f.run));
+    await assert.rejects(f.verify());
+  }
+});
+
+test("one normal admission after a six-minute wait gives each overlay five full minutes", async (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 0 });
+  const f = fixture({ timers: t.mock.timers });
+  await f.verify();
+  assert.equal(f.admissions.length, 1);
+  const [request] = f.admissions;
+  assert.equal(request.priority ?? "normal", "normal");
+  assert.equal(request.taskClass, "merge");
+  assert.equal(request.supersedeScope ?? null, null);
+  assert.deepEqual(f.githubInQueue, [false, true, false]);
+  assert.deepEqual(f.checks, [
+    { script: "check:overlays", start: 360_000, timeoutMs: 300_000 },
+    { script: "check:overlays:native", start: 659_999, timeoutMs: 300_000 },
+  ]);
+});
+
+test("changes while waiting invalidate the snapshot before either overlay starts", async () => {
+  const moved = "c".repeat(40);
+
+  for (const whileWaiting of [
+    { dirty: true },
+    { head: moved },
+    { pr: { headRefOid: moved } },
+    { head: moved, pr: { headRefOid: moved } },
+    { pr: { baseRefOid: moved } },
+    { pr: { isDraft: true } },
+  ]) {
+    const f = fixture({ whileWaiting });
+    await assert.rejects(f.verify(), /clean checkout|changed|open, ready/u);
+    assert.deepEqual(f.checks, []);
+  }
+});
+
+test("an expired wait starts nothing and an interrupted static check stops the sequence", async () => {
+  for (const fail of ["wait", "execution", "signal", "check:overlays"]) {
+    const f = fixture({ fail });
+    await assert.rejects(f.verify(), /expired|failed/u);
+    assert.equal(f.checks.length, fail === "wait" ? 0 : 1);
   }
 });
 
 test("only accepts a pull request number", async () => {
   for (const args of [[], ["--help"], ["204", "extra"]]) {
     const f = fixture();
-    await assert.rejects(checkMerge(args, f.run), /Usage/u);
+    await assert.rejects(f.verify(args), /Usage/u);
     assert.deepEqual(f.commands, []);
   }
 });

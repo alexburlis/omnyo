@@ -282,7 +282,15 @@ test("scope inspection cannot supersede active validation", () => {
     assert.ok(!queue.includes("--supersede"));
   }
 
-  assert.ok(typecheckQueueArgs([]).includes("--supersede"));
+  const opts = typecheckQueueArgs(["--base", "HEAD"]);
+  assert.ok(opts.includes("--dev-wait"));
+  assert.equal(opts[opts.indexOf("--task-class") + 1], "typecheck");
+  assert.ok(opts.includes("--supersede"));
+  assert.ok(
+    typecheckQueueArgs(["--base", "invalid-verification-ref"]).includes(
+      "--no-supersede",
+    ),
+  );
 
   for (const invalid of [["--dryrun"], ["--base"], ["--base", "--dry-run"]])
     assert.throws(() => typecheckQueueArgs(invalid));
@@ -364,4 +372,23 @@ test("invalid graph runs full checks without stale prerequisites", (t) => {
   );
   assert.ok(!f.lastTypecheck().includes("--only"));
   assert.match(f.output.join("\n"), /checked unrelated/u);
+});
+
+test("typecheck supersession separates base filters, checkout and changed inputs", (t) => {
+  const first = fixture(t);
+  const second = fixture(t);
+
+  function scope(root, base = "HEAD") {
+    const flags = typecheckQueueArgs(["--base", base], root);
+    assert.ok(flags.includes("--supersede"));
+
+    return flags[flags.indexOf("--supersede") + 1];
+  }
+
+  const initial = scope(first.root);
+  assert.equal(initial, scope(first.root));
+  assert.notEqual(initial, scope(second.root));
+  assert.notEqual(initial, scope(first.root, "HEAD~0"));
+  first.write("packages/library/src/index.ts", "export const value = 99;");
+  assert.notEqual(initial, scope(first.root));
 });

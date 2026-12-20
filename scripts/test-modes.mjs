@@ -1,11 +1,11 @@
 #!/usr/bin/env node
-import { spawn } from "node:child_process";
 import { mkdir, open, readFile, realpath, rm, stat } from "node:fs/promises";
 import { availableParallelism } from "node:os";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { withBuildQueue } from "./build-queue.mjs";
+import { fingerprint, sourceSnapshot } from "./lib/verification-inputs.mjs";
 
 let root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -19,42 +19,53 @@ const usage = `Development: pnpm test --package @omnyo/app -- src/path/example.t
              pnpm test:dev --package @omnyo/server -- test/example.test.ts -t "behavior"
 Major release: pnpm test:full
 Development requires existing test files in one package. It never runs the full suite.
+Admission waits up to 120 minutes in development and 30 minutes in full mode.
 Deadlines: development tests 15s; preparation commands 60s; full 180s. A timeout fails with incomplete coverage.
 Optional --report-file PATH saves an exclusive execution receipt containing the Vitest result.
 Optional --workspace PATH verifies an isolated source checkout with this runner.
 Development checks stable Turbo prerequisites, then always executes the selected test fresh.
 Optional --force forces full-mode execution; development accepts it for compatibility.`;
 
-let activeChild;
+export function testQueueOptions(mode, root, values, positionals) {
+  const options = { label: "test:" + mode, cwd: root, supersedeScope: null };
 
-const queueAbortController = new AbortController();
+  if (mode === "full") return { ...options, taskClass: "test-full" };
+  options.waitPolicy = "development";
+  options.taskClass = "test";
 
-function signalTree(child, signal) {
-  if (!child?.pid) return;
+  // INVARIANT: A report has an independent caller. Never cancel it, even for an identical selection.
+  if (
+    !values["report-file"] &&
+    values.package &&
+    positionals.length &&
+    positionals.every(
+      (path) =>
+        /\.(?:test|spec)\.[cm]?[jt]sx?$/u.test(path) &&
+        !path.split(/[\\/]/u).includes(".."),
+    )
+  ) {
+    const snapshot = sourceSnapshot(root);
 
-  try {
-    if (process.platform === "win32") {
-      const killer = spawn(
-        "taskkill",
-        ["/PID", String(child.pid), "/T", "/F"],
-        {
-          stdio: "ignore",
-        },
+    if (!snapshot) return options;
+    options.inputSnapshot = snapshot;
+
+    const files = [
+      ...new Set(positionals.map((file) => resolve(root, file))),
+    ].sort();
+
+    options.supersedeScope =
+      "test:dev:" +
+      fingerprint(
+        root,
+        snapshot,
+        values.package,
+        files,
+        values.testNamePattern ?? null,
+        Boolean(values.force),
       );
-
-      killer.on("error", () => {});
-    } else {
-      process.kill(-child.pid, signal);
-    }
-  } catch (error) {
-    if (error.code !== "ESRCH") throw error;
   }
-}
 
-async function stopTree(child) {
-  signalTree(child, "SIGTERM");
-  await new Promise((done) => setTimeout(done, 250));
-  signalTree(child, "SIGKILL");
+  return options;
 }
 
 function invocation(commandArgs) {
@@ -69,7 +80,8 @@ function invocation(commandArgs) {
     : ["pnpm", ...commandArgs];
 }
 
-async function run(
+async function runTestCommand(
+  ticket,
   commandArgs,
   capture = false,
   showFailure = false,
@@ -81,62 +93,24 @@ async function run(
     throw new Error("Deadline exceeded; coverage is incomplete.");
   const [executable, ...argv] = invocation(commandArgs);
 
-  const child = spawn(executable, argv, {
+  const { code, signal, stdout } = await ticket.runCommand(executable, argv, {
     cwd: root,
-    detached: process.platform !== "win32",
+    timeoutMs: remaining - 1000,
     stdio: capture ? ["ignore", "pipe", "inherit"] : "inherit",
   });
 
-  activeChild = child;
-  let stdout = "";
-  let timedOut = false;
-  let stopping;
+  if (code !== 0 || signal) {
+    if (showFailure && stdout) process.stdout.write(stdout);
 
-  if (capture)
-    child.stdout.setEncoding("utf8").on("data", (chunk) => {
-      stdout += chunk;
-    });
+    const error = new Error(
+      "pnpm exited " + (signal ?? code) + ". Tests did not pass.",
+    );
 
-  const timeout = setTimeout(() => {
-    timedOut = true;
-    stopping = stopTree(child);
-    stopping.catch(() => {});
-  }, remaining - 1000);
-
-  try {
-    const code = await new Promise((done, reject) => {
-      child.once("error", reject);
-      child.once("close", (exitCode, signal) =>
-        done(exitCode ?? (signal ? 1 : 0)),
-      );
-    });
-
-    if (stopping) await stopping;
-
-    if (timedOut) {
-      if (capture) process.stdout.write(stdout);
-
-      const error = new Error(
-        "Deadline exceeded; owned test processes terminated; coverage is incomplete.",
-      );
-
-      error.timedOut = true;
-      error.stdout = stdout;
-      throw error;
-    }
-
-    if (code !== 0) {
-      if (showFailure) process.stdout.write(stdout);
-      const error = new Error(`pnpm exited ${code}; tests did not pass.`);
-      error.stdout = stdout;
-      throw error;
-    }
-
-    return stdout;
-  } finally {
-    clearTimeout(timeout);
-    activeChild = undefined;
+    error.stdout = stdout;
+    throw error;
   }
+
+  return stdout ?? "";
 }
 
 async function selectedFile(input, pkgRoot) {
@@ -219,13 +193,9 @@ async function main() {
   }
 
   await withBuildQueue(
-    {
-      label: `test:${mode}`,
-      supersedeScope: `${root}:test:${mode}`,
-      cwd: root,
-      signal: queueAbortController.signal,
-    },
-    async () => {
+    testQueueOptions(mode, root, values, positionals),
+    async (ticket) => {
+      const run = runTestCommand.bind(null, ticket);
       started = performance.now();
 
       const graph =
@@ -498,6 +468,8 @@ async function main() {
           }
         } catch (error) {
           output = error.stdout ?? "";
+
+          if (error.timedOut && output) process.stdout.write(output);
           failure = error;
         }
 
@@ -563,9 +535,15 @@ async function main() {
 
         if (failure) throw failure;
 
-        if (mode === "dev" && result.executedTests === 0) {
+        if (
+          mode === "dev" &&
+          (!Number.isSafeInteger(result.executedTests) ||
+            result.executedTests <= 0 ||
+            fileReport?.numFailedTests !== 0 ||
+            fileReport?.success !== true)
+        ) {
           throw new Error(
-            "No tests executed; skipped or empty selections do not pass.",
+            "Missing or invalid results. Skipped or empty selections do not pass.",
           );
         }
 
@@ -614,25 +592,19 @@ async function main() {
   );
 }
 
-for (const signal of ["SIGINT", "SIGTERM"]) {
-  process.once(signal, () => {
-    const exitCode = signal === "SIGINT" ? 130 : 143;
-    process.exitCode = exitCode;
-    queueAbortController.abort();
-    const fallbackTimer = setTimeout(() => process.exit(exitCode), 1500);
-    fallbackTimer.unref();
-    void stopTree(activeChild);
+if (
+  process.argv[1] &&
+  (await realpath(process.argv[1])) === fileURLToPath(import.meta.url)
+) {
+  main().catch((error) => {
+    console.error(`Test mode failed: ${error.message}`);
+    console.error(
+      JSON.stringify({
+        mode,
+        status: "failed",
+        elapsedMs: Math.round(performance.now() - started),
+      }),
+    );
+    process.exitCode = 1;
   });
 }
-
-main().catch((error) => {
-  console.error(`Test mode failed: ${error.message}`);
-  console.error(
-    JSON.stringify({
-      mode,
-      status: "failed",
-      elapsedMs: Math.round(performance.now() - started),
-    }),
-  );
-  process.exitCode = 1;
-});

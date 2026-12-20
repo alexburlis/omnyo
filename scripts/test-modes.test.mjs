@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import {
   chmod,
   copyFile,
@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
+import { testQueueOptions } from "./test-modes.mjs";
 
 const source = dirname(fileURLToPath(import.meta.url));
 
@@ -26,6 +27,9 @@ async function fixture(t, outcome = "passed") {
     "scripts/test-modes.mjs",
     "scripts/build-queue.mjs",
     "scripts/lib/build-cache.mjs",
+    "scripts/lib/queue-command.mjs",
+    "scripts/lib/queue-estimate.mjs",
+    "scripts/lib/verification-inputs.mjs",
     "packages/process-utils/src/storage-admission.mjs",
     "plugins/storage-retention/src/storage-pressure.mjs",
   ]) {
@@ -71,6 +75,7 @@ if (outcome === "termination-denied") {
 } else {
 const status = outcome === "failed" ? "failed" : "passed";
 const report = {success: status === "passed",numPassedTests:["passed","discovery-unavailable"].includes(outcome) ? 2 : 0,numFailedTests:status === "failed" ? 1 : 0,testResults:[{name:path.join(root,"packages/example/test/contract.test.mjs"),status,assertionResults:outcome === "empty" ? [] : Array.from({length:outcome === "passed"?2:1},(_,index)=>({fullName:"public behavior "+index,status,failureMessages:status === "failed" ? ["real failure"] : []}))}]};
+if (outcome === "missing-count") delete report.numPassedTests;
 const output = args.find(a=>a.startsWith("--outputFile.json="));
 if(output){const target=output.split("=").slice(1).join("=");const actual=path.isAbsolute(target)?target:path.join(root,"packages/example",target);fs.mkdirSync(path.dirname(actual),{recursive:true});fs.writeFileSync(actual,JSON.stringify(report));} else console.log(JSON.stringify(report));
 if (outcome === "failed" && args.includes("--reporter=default")) console.error("public behavior 0: real failure");
@@ -432,4 +437,73 @@ test("failed prerequisite refuses actual selected test execution", async (t) => 
   const report = JSON.parse(await readFile(f.report, "utf8"));
   assert.equal(report.status, "failed");
   assert.equal(report.executedTests, 0);
+});
+
+test("a successful process still fails for an incomplete execution report", async (t) => {
+  const f = await fixture(t, "missing-count");
+  const run = await f.run(["--report-file", f.report]);
+  assert.equal(run.code, 1);
+  const report = JSON.parse(await readFile(f.report, "utf8"));
+  assert.equal(report.status, "failed");
+  assert.equal(report.reason, "execution-incomplete");
+});
+
+test("development supersedes only an equivalent selection without a separate receipt", async (t) => {
+  const f = await fixture(t);
+
+  const git = (...args) =>
+    execFileSync("git", args, { cwd: f.root, timeout: 10000 });
+
+  git("init", "-q");
+  git(
+    "-c",
+    "core.hooksPath=.no-hooks",
+    "-c",
+    "user.name=Fixture",
+    "-c",
+    "user.email=fixture@example.invalid",
+    "commit",
+    "--allow-empty",
+    "-qm",
+    "Fixture",
+    "--no-gpg-sign",
+  );
+  const values = { package: "@fixture/example", testNamePattern: "first" };
+  const files = ["test/contract.test.mjs", "test/other.test.mjs"];
+  const other = join(f.root, "packages/example", files[1]);
+  await writeFile(other, "export {};");
+
+  const selection = (overrides = {}, paths = files, root = f.root) =>
+    testQueueOptions("dev", root, { ...values, ...overrides }, paths);
+
+  const scope = selection().supersedeScope;
+  assert.ok(scope);
+  assert.equal(selection().waitPolicy, "development");
+  assert.equal(selection().taskClass, "test");
+  assert.equal(
+    selection({}, [files[1], "./" + files[0]]).supersedeScope,
+    scope,
+  );
+  assert.notEqual(
+    selection({ package: "@fixture/other" }).supersedeScope,
+    scope,
+  );
+  assert.notEqual(
+    selection({ testNamePattern: "second" }).supersedeScope,
+    scope,
+  );
+  assert.notEqual(selection({ force: true }).supersedeScope, scope);
+  assert.notEqual(selection({}, files, "/other").supersedeScope, scope);
+  assert.notEqual(selection({}, [files[0]]).supersedeScope, scope);
+  assert.equal(
+    selection({ "report-file": "receipt.json" }).supersedeScope,
+    null,
+  );
+  assert.equal(selection({}, ["../a.test.ts"]).supersedeScope, null);
+  await writeFile(other, "export const changed = true;");
+  assert.notEqual(selection().supersedeScope, scope);
+  const full = testQueueOptions("full", f.root, {}, []);
+  assert.equal(full.waitPolicy, undefined);
+  assert.equal(full.taskClass, "test-full");
+  assert.equal(full.supersedeScope, null);
 });

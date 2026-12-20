@@ -3,6 +3,7 @@ import { readFileSync, realpathSync } from "node:fs";
 import { basename, join, posix } from "node:path";
 import ts from "typescript";
 import { needsOverlayChecks } from "./lib/overlay-inputs.mjs";
+import { fingerprint, sourceSnapshot } from "./lib/verification-inputs.mjs";
 import { runBuildQueueCli } from "./build-queue.mjs";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -17,7 +18,7 @@ staged, unstaged and unignored new files. Unknown coverage runs the full check.
 Runs both overlay checks for possible overlay changes. Run selected behavior
 tests separately with pnpm test:dev. Use pnpm typecheck for broad verification.
 Native overlay checks require a display. On headless Linux, use xvfb-run -a.
-Keep the queue ticket while waiting. The default admission deadline is 30 minutes.
+Development admission waits up to 120 minutes.
 --dry-run reports scope without running generators, checks or tests.`;
 
 const workspaceSource =
@@ -539,17 +540,38 @@ export function typecheckDev(args, root = defaultRoot, run = makeRunner(root)) {
   }
 }
 
-export function typecheckQueueArgs(args) {
+function selectionIdentity(base, root) {
+  try {
+    const snapshot = sourceSnapshot(root, base);
+
+    return snapshot
+      ? "typecheck:dev:" + fingerprint(root, base, snapshot)
+      : null;
+  } catch {
+    // INVARIANT: Unknown scope requires the existing full verification fallback.
+    return null;
+  }
+}
+
+export function typecheckQueueArgs(args, root = realpathSync(defaultRoot)) {
   const values = parseTypecheckArgs(args);
-  const inspect = values["dry-run"] || values.help;
+
+  const scope =
+    values["dry-run"] || values.help
+      ? null
+      : selectionIdentity(values.base, root);
 
   return [
     "--label",
     "typecheck:dev",
-    ...(inspect ? ["--no-supersede"] : ["--supersede", "auto"]),
+    "--dev-wait",
+    "--task-class",
+    "typecheck",
+    ...(scope ? ["--supersede", scope] : ["--no-supersede"]),
     "--",
     process.execPath,
     fileURLToPath(import.meta.url),
+    ...(scope ? ["--check-selection", scope] : []),
     ...args,
   ];
 }
@@ -563,7 +585,16 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       !args.some((arg) => arg === "--help" || arg === "-h")
     )
       await runBuildQueueCli(typecheckQueueArgs(args.slice(1)));
-    else typecheckDev(args[0] === "--queue" ? args.slice(1) : args);
+    else if (args[0] === "--check-selection") {
+      const flags = args.slice(2);
+      const { base } = parseTypecheckArgs(flags);
+
+      if (selectionIdentity(base, realpathSync(defaultRoot)) !== args[1])
+        throw new Error(
+          "Typecheck inputs changed while waiting. Submit again.",
+        );
+      typecheckDev(flags);
+    } else typecheckDev(args[0] === "--queue" ? args.slice(1) : args);
   } catch (error) {
     console.error(error.message);
     process.exitCode = 1;
