@@ -696,6 +696,7 @@ interface PromptBoxInternalProps {
   plusMenu?: PromptBoxPlusMenu;
   chatMenu?: PromptBoxChatMenu;
   footerStart?: ReactNode;
+  statusAccessory?: ReactNode;
   submitAccessory?: ReactNode;
   contextIndicator?: ReactNode;
   submission?: PromptBoxSubmissionConfig;
@@ -1400,6 +1401,7 @@ export function PromptBoxInternal({
   plusMenu = "inline",
   chatMenu,
   footerStart,
+  statusAccessory = null,
   submitAccessory,
   contextIndicator,
   submission = {},
@@ -4406,6 +4408,7 @@ export function PromptBoxInternal({
   );
 
   const separateStatus =
+    statusAccessory !== null ||
     quietDesktop ||
     (threadDetails !== null &&
       (isCompactViewport ||
@@ -4413,9 +4416,12 @@ export function PromptBoxInternal({
         narrowActionRow ||
         stackStatus));
 
-  const statusActions = suppressPluginComposerCustomizations ? null : (
+  const statusActions = suppressPluginComposerCustomizations ? (
+    statusAccessory
+  ) : (
     <>
       {threadDetails?.content}
+      {statusAccessory}
       <ComposerStatusActionsSlot />
     </>
   );

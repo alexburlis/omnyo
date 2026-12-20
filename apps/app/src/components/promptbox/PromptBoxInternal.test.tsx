@@ -3019,6 +3019,9 @@ describe("PromptBoxInternal plugin composer actions", () => {
                     isCompact: compact,
                     showDesktopControls: compact && !phone,
                   },
+                  statusAccessory: compact ? (
+                    <button type="button">5080</button>
+                  ) : null,
                   attachments: { items: [], onAttachFiles: vi.fn() },
                 })}
               />
@@ -3028,6 +3031,14 @@ describe("PromptBoxInternal plugin composer actions", () => {
         { router: true },
       );
       const changes = screen.getByRole("button", { name: "3 files" });
+
+      if (compact) {
+        const row = changes.closest("[data-composer-thread-status]");
+        expect(row?.closest("[data-promptbox]")).toBeTruthy();
+        const machine = screen.getByRole("button", { name: "5080" });
+        expect(machine.parentElement).toBe(row);
+        expect(machine.nextElementSibling?.contains(changes)).toBe(true);
+      }
 
       if (compact && !phone) {
         expect(
@@ -3049,6 +3060,22 @@ describe("PromptBoxInternal plugin composer actions", () => {
         expect(details.closest("[data-composer-thread-status]")).not.toBeNull();
     },
   );
+
+  it("shows machine status without plugins or a file count", () => {
+    renderBox({
+      compact: { isCompact: true },
+      suppressPluginComposerCustomizations: true,
+      statusAccessory: (
+        <button type="button">Build machine with a long name</button>
+      ),
+    });
+    const machine = screen.getByRole("button", { name: /Build machine/ });
+    expect(
+      machine
+        .closest("[data-composer-thread-status]")
+        ?.closest("[data-promptbox]"),
+    ).toBeTruthy();
+  });
 
   it("makes the editor read-only while locked and restores it on unlock", async () => {
     function LockAction() {

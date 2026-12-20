@@ -147,6 +147,7 @@ vi.mock("@/components/promptbox/PromptBoxInternal", async () => {
       blurOnPointerSubmit,
       promptBoxRef,
       submission,
+      statusAccessory,
       submitAccessory,
       contextIndicator,
       suppressPluginComposerCustomizations,
@@ -193,6 +194,7 @@ vi.mock("@/components/promptbox/PromptBoxInternal", async () => {
         icon?: string;
         label?: string;
       };
+      statusAccessory?: ReactNode;
       submitAccessory?: ReactNode;
       contextIndicator?: ReactNode;
       suppressPluginComposerCustomizations?: boolean;
@@ -224,6 +226,7 @@ vi.mock("@/components/promptbox/PromptBoxInternal", async () => {
           }
         >
           {modeHeader}
+          <div data-composer-thread-status="">{statusAccessory}</div>
           {chatMenu ? (
             <PromptBoxActionsMenu onAction={() => {}} chat={chatMenu} />
           ) : null}
@@ -362,7 +365,10 @@ vi.mock("@/hooks/queries/host-queries", async (importOriginal) => ({
   ...(await importOriginal<object>()),
   usePrimaryHost: () => ({ id: "host_test" }),
   useHosts: () => ({
-    data: [{ id: "host_test", name: "Studio Mac", status: "connected" }],
+    data: [
+      { id: "host_test", name: "Studio Mac", status: "connected" },
+      { id: "other", name: "5080", status: "connected" },
+    ],
     isPending: false,
   }),
 }));
@@ -607,9 +613,13 @@ describe("FollowUpPromptBox", () => {
     ).toBeNull();
     view.rerender(box(75, "other"));
     expect(prompt.contains(screen.getByText("Context window"))).toBe(true);
-    expect(
-      screen.getByRole("button", { name: /Execution machine/ }),
-    ).toBeTruthy();
+
+    const machine = screen.getByRole("button", {
+      name: "Execution machine: 5080",
+    });
+
+    expect(machine.closest("[data-promptbox]")).toBe(prompt);
+    expect(machine.closest("[data-composer-thread-status]")).toBeTruthy();
     view.rerender(box(74));
     const input = screen.getByRole("textbox", { name: "Follow-up prompt" });
     act(() => input.focus());
@@ -653,6 +663,32 @@ describe("FollowUpPromptBox", () => {
       }
     },
   );
+
+  it("keeps the phone machine inside the prompt even without plugin status", async () => {
+    mocks.isCompactViewport = true;
+    const props = createFollowUpPromptBoxProps({ kind: "ready" });
+
+    if (props.composer === null) throw new Error("Missing composer");
+    props.composer.message = "";
+    render(
+      <FollowUpPromptBox
+        {...props}
+        machineId="other"
+        suppressPluginComposerCustomizations
+      />,
+    );
+
+    const machine = screen.getByRole("button", {
+      name: "Execution machine: 5080",
+    });
+
+    expect(machine.closest("[data-promptbox]")).toBe(
+      screen.getByTestId("prompt-box"),
+    );
+    fireEvent.click(machine);
+    expect(await screen.findByText(/Connected\. This chat runs/)).toBeTruthy();
+    expect(screen.getByTestId("prompt-box").dataset.compact).toBe("true");
+  });
 
   it("shows the empty phone composer as one row until it is used", async () => {
     mocks.isCompactViewport = true;
@@ -1230,6 +1266,7 @@ describe("FollowUpPromptBox", () => {
           ...props.composer!,
           submitMode: { kind: "blocked", reason: "pending-interaction" },
         }}
+        machineId="other"
         stack={<div data-testid="pending-stack">Plan mode</div>}
         pendingInteraction={
           <div data-testid="pending-interaction">Allow file write?</div>
@@ -1241,6 +1278,10 @@ describe("FollowUpPromptBox", () => {
     expect(screen.getByLabelText("Follow-up prompt")).toBe(input);
     expect(input.value).toBe("Draft typed before the approval");
     expect(composerShell?.hidden).toBe(true);
+    expect(
+      screen.getByRole("button", { name: "Execution machine: 5080" }),
+    ).toBeTruthy();
+    expect(screen.getAllByLabelText("Execution machine: 5080")).toHaveLength(1);
     const interaction = screen.getByTestId("pending-interaction");
     const stackItem = screen.getByTestId("pending-stack");
     expect(
