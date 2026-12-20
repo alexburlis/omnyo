@@ -2,6 +2,7 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { ServiceTier } from "@omnyo/domain";
+import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 import { ModelSpeedControl, type ModelSpeed } from "./ModelSpeedControl";
 
 afterEach(cleanup);
@@ -28,6 +29,7 @@ function renderSpeed(
       speed={speed({ ...overrides, onChange })}
       className=""
     />,
+    { wrapper: TooltipProvider },
   );
 }
 

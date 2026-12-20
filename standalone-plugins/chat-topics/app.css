@@ -637,13 +637,6 @@
   --muted-foreground: var(--muted-foreground-on-fill);
   --subtle-foreground: var(--subtle-foreground-on-fill);
 }
-.ct-row[data-active="true"] {
-  background: var(--rail-thumb, var(--sidebar-accent, var(--accent)));
-  box-shadow: var(--rail-thumb-shadow, none);
-
-  --muted-foreground: var(--muted-foreground-on-fill);
-  --subtle-foreground: var(--subtle-foreground-on-fill);
-}
 .ct-row[data-open-in-pane],
 .ctf-kid-row[data-open-in-pane],
 .ctf-row[data-open-in-pane] > .ctf-row-surface {
@@ -1352,10 +1345,15 @@
 .ctf-row[data-active="true"] {
   opacity: 1;
 }
+/* Feed rows contain paint for scrolling. Keep selection entirely inside the row. */
+.ct-row[data-active="true"],
 .ctf-row[data-active="true"] > .ctf-row-surface,
 .ctf-kid-row[data-active="true"] {
-  background: var(--rail-thumb, var(--sidebar-accent, var(--ctf-fill)));
-  box-shadow: var(--rail-thumb-shadow, none);
+  background: var(--sidebar-selected, var(--sidebar-accent, var(--accent)));
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
+  --ctf-label2: var(--muted-foreground);
+  --ctf-label3: var(--subtle-foreground);
 }
 .ctf-row-main {
   display: flex;

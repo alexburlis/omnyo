@@ -93,7 +93,7 @@ export const FAVORITE_BAR_ICON_SEGMENT_CLASS_NAME = cn(
 
 const SPEED_SEGMENT_CLASS_NAME = cn(
   FAVORITE_BAR_ICON_SEGMENT_CLASS_NAME,
-  "aria-pressed:text-foreground disabled:cursor-default disabled:opacity-60",
+  "disabled:cursor-default disabled:opacity-60",
 );
 
 export interface FavoriteKeepActivation {

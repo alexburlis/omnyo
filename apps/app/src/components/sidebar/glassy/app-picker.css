@@ -1,23 +1,20 @@
 /* Adapted from Glassy UI, registry/glassyui/styles/liquid.css (693a049).
    The host owns the portal, blur preference, motion and accent. See LICENSE. */
 .picker-title {
-  transition: background var(--motion-duration-fast) var(--motion-ease-standard);
+  transition: background-color var(--motion-duration-fast)
+    var(--motion-ease-standard);
 }
-.picker-title:is(:hover, [data-state="open"]) {
-  background:
-    linear-gradient(165deg, var(--state-hover), transparent),
-    var(--surface-recessed);
-  box-shadow:
-    inset 0 1px 0 #ffffff35,
-    inset 0 0 0 1px var(--border-hairline),
-    0 2px 6px #0001;
+.picker-title:hover {
+  background-color: var(--state-hover);
+}
+.picker-title[data-state="open"] {
+  background-color: var(--state-active);
 }
 .picker-title[data-state="open"] svg {
   transform: rotate(180deg);
 }
 
 .app-picker.lg-popover-content {
-  --rim: inset 0 1px 0 #ffffff25, inset 0 0 0 1px var(--border-hairline);
   --lg-control-surface: color-mix(in oklab, var(--canvas) 48%, transparent);
   --lg-control-surface-hover: color-mix(
     in oklab,
@@ -30,7 +27,7 @@
   background:
     linear-gradient(150deg, #ffffff12, transparent 58%), var(--lg-slab-tint);
   backdrop-filter: var(--material-raised-filter);
-  box-shadow: var(--rim), var(--material-shadow-raised);
+  box-shadow: var(--material-shadow-raised);
 }
 .app-picker .picker-header {
   display: flex;
@@ -108,7 +105,8 @@
   background:
     linear-gradient(160deg, #ffffff10, transparent 70%), var(--surface-recessed);
   box-shadow:
-    var(--rim),
+    inset 0 1px 0 #ffffff25,
+    inset 0 0 0 1px var(--border-hairline),
     0 2px 5px #0000000a;
 }
 .app-picker .picker-row {
@@ -270,7 +268,6 @@
 }
 .app-picker .picker-actions button:last-child {
   background: var(--state-hover);
-  box-shadow: var(--rim);
 }
 .app-picker .picker-actions button:last-child:hover {
   background: var(--state-active);
