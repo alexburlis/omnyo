@@ -1680,13 +1680,13 @@ export class SentryAutoSolve {
               providerId: firstProvider.id,
             });
 
-            const firstModel = catalog.models[0];
+            const preferred = catalog.models.find((model) => model.isDefault) ?? catalog.models[0];
 
-            if (firstModel) {
+            if (!catalog.modelLoadError && preferred) {
               defaultExecution = {
                 providerId: firstProvider.id,
-                model: firstModel.id,
-                reasoningLevel: firstModel.supportedReasoningEfforts[0]?.reasoningEffort ?? "high",
+                model: preferred.id,
+                reasoningLevel: preferred.defaultReasoningEffort,
               };
             }
           }

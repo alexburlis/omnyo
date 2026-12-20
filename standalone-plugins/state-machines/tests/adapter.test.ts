@@ -404,6 +404,109 @@ describe("Omnyo action adapter boundaries", () => {
     expect(calls[1]?.[0]).not.toHaveProperty("model");
   });
 
+  it.each([
+    ["catalog", "model catalog", { code: "timeout", providerId: "codex", detail: null }],
+    ["model", "selected model", null],
+    ["effort", "reasoning level", null],
+  ] as const)(
+    "rejects an unavailable %s before dispatch",
+    async (failure, reason, modelLoadError) => {
+      const { host, adapter } = makeAdapter({
+        threads: { list: () => [] },
+        providers: {
+          ...codexProviders(),
+          models: () => ({
+            modelLoadError,
+            models:
+              failure === "model"
+                ? []
+                : [
+                    {
+                      id: "model",
+                      model: "model",
+                      supportedReasoningEfforts: [
+                        { reasoningEffort: failure === "effort" ? "low" : "high" },
+                      ],
+                    },
+                  ],
+          }),
+        },
+      });
+
+      const request = { ...agentInvocation(), threadId: null };
+      const result = await adapter.start(request);
+      expect(result).toMatchObject({
+        status: "quiescent",
+        reason: expect.stringContaining(reason),
+        result: { type: "failed", payload: { stage: "agent-preflight" } },
+        retrySafe: false,
+      });
+      expect(host.harness.sdk.callsTo("threads.spawn")).toHaveLength(0);
+      await adapter.retire!({ ...request, candidate: result.result });
+      expect(host.harness.sdk.callsTo("threads.archive")).toHaveLength(0);
+    },
+  );
+
+  it("reports a rejected catalog request before starting any worker", async () => {
+    const { host, adapter } = makeAdapter({
+      providers: {
+        ...codexProviders(),
+        models: () => {
+          throw new Error("transport");
+        },
+      },
+    });
+
+    const result = await adapter.start({ ...agentInvocation(), threadId: null });
+    expect(result).toMatchObject({
+      status: "quiescent",
+      result: { type: "failed" },
+      reason: expect.stringContaining("capability lookup failed"),
+      retrySafe: false,
+    });
+    expect(host.harness.sdk.callsTo("threads.spawn")).toHaveLength(0);
+  });
+
+  it("keeps a lost spawn uncertain and requires a binding and unambiguous worker metadata", async () => {
+    const request = { ...agentInvocation(), threadId: null };
+    let conflict = false;
+
+    const { host, adapter } = makeAdapter({
+      providers: codexProviders(),
+      threads: {
+        spawn: () => {
+          throw new Error("Lost spawn response");
+        },
+        list: (input) =>
+          conflict && input?.archived
+            ? [
+                makeThreadResponse({
+                  id: "thr_conflict",
+                  projectId: request.projectId,
+                  originPluginId: "state-machines",
+                }),
+              ]
+            : [],
+        experimental_listPluginMetadata: () => ({
+          threads: [
+            {
+              threadId: "thr_conflict",
+              metadata: { ...workerMetadata(request), generation: request.generation + 1 },
+            },
+          ],
+        }),
+      },
+    });
+
+    await expect(adapter.inspect(request)).rejects.toThrow();
+    await expect(adapter.start(request)).rejects.toThrow("Lost spawn response");
+    await expect(adapter.inspect(request)).resolves.toMatchObject({ status: "not-found" });
+    await expect(adapter.retire!(request)).rejects.toThrow("INVOCATION_UNCERTAIN");
+    conflict = true;
+    await expect(adapter.inspect(request)).rejects.toThrow("SCOPE_MISMATCH");
+    expect(host.harness.sdk.callsTo("threads.spawn")).toHaveLength(1);
+  });
+
   it("adopts an exact archived worker after a lost spawn response without spawning again", async () => {
     const request = agentInvocation();
     request.threadId = null;
@@ -419,7 +522,9 @@ describe("Omnyo action adapter boundaries", () => {
       threads: {
         list: (input) => (input?.archived ? [thread] : []),
         get: () => thread,
-        getPluginMetadata: () => workerMetadata(request),
+        experimental_listPluginMetadata: () => ({
+          threads: [{ threadId: thread.id, metadata: workerMetadata(request) }],
+        }),
         timeline: () => ({ activeWorkflows: [], activeBackgroundCommands: [] }),
         interactions: { list: () => [] },
         events: { list: () => [{ type: "turn/completed" }] },

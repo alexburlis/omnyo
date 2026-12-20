@@ -102,27 +102,25 @@ function SentryAutoSolveSetup({
     if (preferred) onEnvironmentChange(preferred.environmentId);
   }, [environmentId, environments.data, onEnvironmentChange]);
 
-  const firstProvider = providers.providers.find((item) => item.available);
+  const firstProvider = providers.providers.find(
+    (item) => item.available && !item.capabilities.interactiveOnly,
+  );
 
   useEffect(() => {
-    if (execution !== null || !firstProvider) return;
+    if (execution !== null || !firstProvider || !environmentId) return;
     let cancelled = false;
 
     void sdk.providers
-      .models(
-        environmentId !== null
-          ? { environmentId, providerId: firstProvider.id }
-          : { providerId: firstProvider.id },
-      )
+      .models({ environmentId, providerId: firstProvider.id })
       .then((catalog) => {
-        if (cancelled) return;
-        const firstModel = catalog.models[0];
+        if (cancelled || catalog.modelLoadError) return;
+        const preferred = catalog.models.find((model) => model.isDefault) ?? catalog.models[0];
 
-        if (firstModel) {
+        if (preferred) {
           onExecutionChange({
             providerId: firstProvider.id,
-            model: firstModel.id,
-            reasoningLevel: firstModel.supportedReasoningEfforts[0]?.reasoningEffort ?? "high",
+            model: preferred.id,
+            reasoningLevel: preferred.defaultReasoningEffort,
           });
         }
       })
