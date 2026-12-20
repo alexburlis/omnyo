@@ -10,6 +10,14 @@ The dashboard reserves card, chart, table and control geometry while loading and
 
 Stats retains Omnyo's primary stylesheet for the frontend generation and waits inside the panel before rendering the dashboard. Delayed CSS does not show an unstyled page or block unrelated host UI. CSS failure surfaces through Omnyo's panel error boundary; no duplicate stylesheet, extra request or polling is added.
 
+## Prompt cache
+
+Expand **Prompt cache** in Overview to check how much of the selected input came from cache. Reuse divides total reads by total input across measured main turns. Codex input already includes cache reads. Claude input adds both cache reads and creation to uncached input, and only reads count as reused. Stats skips ambiguous Claude counters. These measurements cover up to 30 days of newly collected usage updates. Upgrading preserves existing totals and cursors.
+
+A sharp drop requires two comparable updates in one provider stream, each with at least 4,096 input tokens. Reuse must start at 80% or higher and fall by at least 40 percentage points. Stats counts compaction, model changes and elapsed provider-reported cache lifetimes alongside those drops. Several signals can coincide. A drop can also have no recorded explanation.
+
+When available, **Account Pooler** shows a separate owner-only sample across routed Codex sessions over the last 30 days. It ignores dashboard filters. This view counts changes of account, model, instructions and tool definitions near drops. It reads local measurements on demand and never sends test prompts. Neither report establishes a cause or a dollar saving.
+
 ## Agent control and execution roles
 
 **Chat control** describes who owns the Omnyo chat lifecycle. **Execution role** describes the measured execution scope inside that chat. Provider-native subagents can execute inside a main chat, so these two views remain separate. Agent lifecycle ownership classifies subagent chats; independent chats and user forks without an agent owner remain main. A sidebar parent alone does not prove control: ambiguous chats receive one bounded creation-author check. Missing provenance stays Unknown; failed checks remain visible and can be retried with Refresh. Existing mixed main/native history retains Unknown execution role instead of being replayed or guessed.

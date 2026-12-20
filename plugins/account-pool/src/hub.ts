@@ -45,6 +45,7 @@ import {
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import {
   codexRejectionRequestDiagnostic,
+  type CacheContext,
   type CodexMeasurement,
 } from "./request-body.js";
 import {
@@ -2634,6 +2635,7 @@ export class AccountPoolHub {
               secret,
               adapter,
               parsed.measurement,
+              parsed.cacheContext,
             );
           } catch (error) {
             if (pacing !== null) {
@@ -3593,6 +3595,7 @@ export class AccountPoolHub {
     secret: AccountSecret,
     adapter: ProviderAdapter,
     metadata?: CodexMeasurement | null,
+    cacheContext?: CacheContext,
   ): Promise<UpstreamResult> {
     this.increment(account.id);
 
@@ -3607,6 +3610,7 @@ export class AccountPoolHub {
             body,
             request.headers,
             metadata,
+            cacheContext,
           )
         : null;
 

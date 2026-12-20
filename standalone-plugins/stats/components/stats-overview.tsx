@@ -1,5 +1,6 @@
 import type { Dimension, Group, Report } from "../contract";
 import { Button } from "@omnyo/shared-ui/button";
+import { PromptCache } from "./prompt-cache";
 import { StatsChart } from "./stats-chart";
 import { StatsFabric } from "./stats-fabric";
 import {
@@ -210,6 +211,7 @@ export function StatsOverview({
           </div>
         </div>
       </section>
+      <PromptCache report={report} />
       <p className="stats-range-caption">
         {timestamp(report.from)} – {timestamp(report.to)} · Total tok/s divides recorded output by
         elapsed wall time. Model tok/s estimates effective model time from measured turns. Output

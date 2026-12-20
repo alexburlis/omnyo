@@ -2,21 +2,30 @@ import { zstdDecompressSync } from "node:zlib";
 import { randomUUID } from "node:crypto";
 import type Database from "better-sqlite3";
 import { defineRpcContract } from "@omnyo/plugin-sdk";
-import {
-  experimental_telemetryReportSchema,
-  type ExperimentalTelemetryReport,
-} from "@omnyo/plugin-sdk/provider-usage";
+import { experimental_telemetryReportSchema } from "@omnyo/plugin-sdk/provider-usage";
 import { z } from "zod";
 import type { AccountQuota } from "./contracts.js";
 import {
   codexMeasurementSchema as requestSchema,
   MAX_DECODED_CODEX_BODY_BYTES,
+  type CacheContext,
   type CodexMeasurement,
 } from "./request-body.js";
 
-export const telemetryReportSchema = experimental_telemetryReportSchema;
+export const telemetryReportSchema = experimental_telemetryReportSchema.extend({
+  promptCache: z
+    .object({
+      comparisons: z.number(),
+      drops: z.number(),
+      account: z.number(),
+      instructions: z.number(),
+      tools: z.number(),
+      model: z.number(),
+    })
+    .optional(),
+});
 
-export type TelemetryReport = ExperimentalTelemetryReport;
+export type TelemetryReport = z.infer<typeof telemetryReportSchema>;
 
 export const telemetryRpcContract = defineRpcContract({
   "experimental_telemetry.v1.report": {
@@ -52,7 +61,27 @@ const terminalSchema = z.object({
   }),
 });
 
+const comparisonSchema = z.object({
+  drop: z.boolean(),
+  account: z.boolean(),
+  instructions: z.boolean(),
+  tools: z.boolean(),
+  model: z.boolean(),
+});
+
+type Baseline = { id: string } & (
+  | { kind: "pending" }
+  | {
+      kind: "measured";
+      account: string;
+      model: string;
+      context: CacheContext;
+      ratio: number;
+    }
+);
+
 const resultSchema = z.object({
+  comparison: comparisonSchema.optional(),
   status: z.string(),
   reportedModel: z.string().max(200).nullable(),
   servedTier: z.string().max(80).nullable(),
@@ -95,6 +124,7 @@ function median(values: number[]): number | null {
 }
 
 export class PoolTelemetry {
+  private readonly cache = new Map<string, Baseline>();
   private errors = 0;
   private lastPrune = 0;
   constructor(
@@ -151,6 +181,7 @@ export class PoolTelemetry {
     body: Uint8Array,
     headers: Headers,
     parsed?: CodexMeasurement | null,
+    context?: CacheContext,
   ): { wrap: (response: Response) => Response; failed: () => void } | null {
     const encoding = headers.get("content-encoding");
 
@@ -183,6 +214,16 @@ export class PoolTelemetry {
     const id = randomUUID(),
       started = this.now();
 
+    const previous = context ? this.cache.get(context.session) : undefined;
+
+    if (context) {
+      this.cache.delete(context.session);
+      this.cache.set(context.session, { id, kind: "pending" });
+
+      if (this.cache.size > 512)
+        this.cache.delete(this.cache.keys().next().value!);
+    }
+
     let first: number | null = null,
       done = false,
       buffer = "",
@@ -200,7 +241,52 @@ export class PoolTelemetry {
       const ended = this.now();
       const usage = event?.response.usage;
 
+      let comparison: z.infer<typeof comparisonSchema> | undefined;
+      const read = usage?.input_tokens_details?.cached_tokens;
+
+      if (context && this.cache.get(context.session)?.id === id) {
+        this.cache.delete(context.session);
+
+        if (
+          status === "completed" &&
+          usage &&
+          read != null &&
+          read <= usage.input_tokens &&
+          usage.input_tokens >= 4096
+        ) {
+          const ratio = read / usage.input_tokens;
+          const model = event?.response.model ?? metadata.model;
+          this.cache.set(context.session, {
+            id,
+            kind: "measured",
+            account,
+            model,
+            context,
+            ratio,
+          });
+
+          if (previous?.kind === "measured") {
+            const changed = (a: string | null, b: string | null) =>
+              a !== null && b !== null && a !== b;
+
+            comparison = {
+              drop:
+                previous.ratio >= 0.8 &&
+                previous.ratio - ratio >= 0.4 - Number.EPSILON,
+              account: account !== previous.account,
+              model: model !== previous.model,
+              tools: changed(previous.context.tools, context.tools),
+              instructions: changed(
+                previous.context.instructions,
+                context.instructions,
+              ),
+            };
+          }
+        }
+      }
+
       const result = {
+        comparison,
         status,
         reportedModel: event?.response.model ?? null,
         servedTier: event?.response.service_tier ?? null,
@@ -356,11 +442,36 @@ export class PoolTelemetry {
       TelemetryReport["rows"][number] & { speeds: number[]; firsts: number[] }
     >();
 
+    const promptCache = {
+      comparisons: 0,
+      drops: 0,
+      account: 0,
+      model: 0,
+      instructions: 0,
+      tools: 0,
+    };
+
     for (const m of measurements) {
       const meta = requestSchema.parse(JSON.parse(m.metadata));
 
       const r =
         m.result === null ? null : resultSchema.parse(JSON.parse(m.result));
+
+      if (r?.comparison) {
+        promptCache.comparisons++;
+
+        if (r.comparison.drop) {
+          promptCache.drops++;
+
+          for (const field of [
+            "account",
+            "model",
+            "instructions",
+            "tools",
+          ] as const)
+            if (r.comparison[field]) promptCache[field]++;
+        }
+      }
 
       const key = JSON.stringify([
         m.account,
@@ -572,6 +683,7 @@ export class PoolTelemetry {
       from,
       to,
       collectionErrors: this.errors,
+      ...(accountId === null ? { promptCache } : {}),
       truncated:
         measurements.length >= 50001 ||
         observations.length > 600 ||

@@ -22,6 +22,10 @@ Pooled requests wait through short rate limits once. Longer limits return Retry-
 
 Claude sign-ins stay on each machine. The server holds pooled credentials and issues machine-scoped hub tokens. Connection diagnostics exclude credentials and request contents.
 
+## Prompt cache measurements
+
+Stats can show an owner-only summary of reuse drops for routed Codex requests. The pool compares measured requests with the same native session identifier. It keeps at most 512 session entries in memory, using digests to compare the session identifier, instructions and tool definitions. It skips unidentifiable requests and bodies larger than 8 MiB for this comparison. The existing 30-day usage records store only change flags for these comparisons. The report indicates which changes coincided with drops. It does not change routing or send extra requests.
+
 ## Predictions and reset credits
 
 Composer Predictions uses a pooled Codex subscription.

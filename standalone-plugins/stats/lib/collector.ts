@@ -33,6 +33,8 @@ const types: readonly [EventRow["type"], ...EventRow["type"][]] = [
   "turn/started",
   "turn/completed",
   "thread/tokenUsage/updated",
+  "thread/compacted",
+  "thread/context/cleared",
   "provider/modelFallback",
   "item/started",
   "item/completed",
