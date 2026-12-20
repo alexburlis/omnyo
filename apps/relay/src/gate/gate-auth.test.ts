@@ -465,6 +465,7 @@ describe("same-origin and framing", () => {
     });
 
     expect(native.kind).toBe("open");
+    expect(native.socket?.extensions).toBe("");
 
     const echoed = await new Promise<string>((resolve) => {
       native.socket?.once("message", (data) => resolve(String(data)));
@@ -486,6 +487,78 @@ describe("same-origin and framing", () => {
 
     expect(sameOrigin.kind).toBe("open");
     sameOrigin.socket?.close();
+  });
+
+  it("reduces metered realtime bytes without changing messages or counting them twice", async () => {
+    const machine = h.addMachine(alice.id, null);
+
+    const output = Array.from(
+      { length: 600 },
+      (_, i) =>
+        `PASS src/features/feature-${i}/integration.test.ts (${(i % 17) + 1} tests) ${(i * 31) % 1000}ms\r\n`,
+    ).join("");
+
+    const payload = JSON.stringify({
+      type: "terminal.output",
+      terminalId: "terminal-1",
+      chunk: { seq: 1, dataBase64: Buffer.from(output).toString("base64") },
+    });
+
+    const totals = [];
+
+    for (let run = 0; run < 5; run++) {
+      for (const compress of [false, true]) {
+        const { socket } = await openWs(h.port, {
+          host: ALICE_HOST,
+          path: "/internal/ws",
+          headers: { "x-omnyo-connect-machine": machine.credential },
+          perMessageDeflate: compress,
+        });
+
+        if (!socket) throw new Error("Realtime upgrade failed");
+
+        try {
+          h.gate.sweep();
+          const before = h.deps.egress.usage(alice.id).bytes;
+
+          const echoed = await new Promise<string>((resolve, reject) => {
+            socket.once("error", reject);
+            socket.once("message", (data) => resolve(String(data)));
+            socket.send(payload);
+          });
+
+          expect(echoed).toBe(payload);
+          h.gate.sweep();
+          const after = h.deps.egress.usage(alice.id).bytes;
+          h.gate.sweep();
+          expect(h.deps.egress.usage(alice.id).bytes).toBe(after);
+          totals.push(after - before);
+        } finally {
+          await new Promise<void>((resolve) => {
+            socket.once("close", () => resolve());
+            socket.close();
+          });
+        }
+      }
+    }
+
+    if (process.env.OMNYO_REPORT_WIRE_BYTES === "1") {
+      process.stdout.write(
+        JSON.stringify({ payloadBytes: payload.length, echoBytes: totals }) +
+          "\n",
+      );
+    }
+
+    expect(
+      Math.min(...totals.filter((_, i) => i % 2 === 0)),
+    ).toBeGreaterThanOrEqual(2 * payload.length);
+    expect(Math.max(...totals.filter((_, i) => i % 2 === 1))).toBeLessThan(
+      payload.length,
+    );
+    const { bytes, breakdown } = h.deps.egress.usage(alice.id);
+    expect(breakdown["worker.up"]).toBeGreaterThan(0);
+    expect(breakdown["worker.down"]).toBeGreaterThan(0);
+    expect(Object.values(breakdown).reduce((a, b) => a + b, 0)).toEqual(bytes);
   });
 
   it("adds framing headers to cookie-authenticated responses and strips Clear-Site-Data", async () => {
@@ -902,7 +975,10 @@ describe("previews, installers and cookie hygiene", () => {
       headers: { cookie },
     });
 
-    expect(h.deps.egress.usage(alice.id).bytes).toBe(2001);
+    expect(h.deps.egress.usage(alice.id)).toMatchObject({
+      bytes: 2001,
+      breakdown: { "app.up": 1000, "app.down": 1001 },
+    });
   });
 });
 
@@ -1242,6 +1318,7 @@ describe("path canonicalization and internal denylist", () => {
     });
 
     expect(validWs.kind).toBe("open");
+    expect(validWs.socket?.extensions).toBe("permessage-deflate");
     validWs.socket?.close();
   });
 });

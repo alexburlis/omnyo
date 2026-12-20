@@ -203,6 +203,17 @@ describe("anonymous preview traffic", () => {
     expect((await deviceCall("/api/v1/status")).status).toBe(200);
     expect(harnessed.deps.egress.usage(owner.id).bytes).toBe(2);
 
+    expect(
+      (
+        await deviceCall(
+          "/api/v1/plugins/account-pool/http/v1/models?client_version=1",
+        )
+      ).status,
+    ).toBe(200);
+    expect(harnessed.deps.egress.usage(owner.id).breakdown).toEqual({
+      "machine.down": 2,
+      "models.down": 2,
+    });
     expect((await deviceCall("/api/v1/big")).status).toBe(200);
     expect(harnessed.deps.egress.isOverCap(owner.id)).toBe(true);
     expect((await deviceCall("/api/v1/status")).status).toBe(429);
