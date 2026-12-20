@@ -12,7 +12,7 @@ export function SettingsAccountHeader() {
     <AccountContextMenu mode="settings-header">
       <Link
         to="/settings/team"
-        className="flex items-center gap-3 p-3"
+        className="flex items-center gap-3 rounded-row p-3 hover:bg-state-hover focus-visible:bg-state-active focus-visible:outline-none"
         data-testid="settings-account-header"
       >
         <AccountAvatar size="header" />
