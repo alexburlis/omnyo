@@ -2356,6 +2356,7 @@ try {
     const withSteps = (done) =>
       fixtureInbox({
         revision: "spinner-" + done,
+        inbox: [],
         running: [
           inboxEntry("active", {
             title: "Active chat",
@@ -2363,6 +2364,16 @@ try {
             card: null,
             running: { label: "Checking", progress: { done, total: 5 } },
           }),
+          ...(done > 0
+            ? [
+                inboxEntry("pinned", {
+                  title: "Late chat",
+                  view: "running",
+                  card: null,
+                  running: { label: "Checking" },
+                }),
+              ]
+            : []),
         ],
         waiting: [],
       });
@@ -2439,15 +2450,31 @@ try {
       await page.evaluate((snapshot) => {
         const fixture = globalThis.__rowInteractions;
         fixture.deliverInbox(snapshot);
-        fixture.patch("active", {});
+        fixture.patch("pinned", { status: "active", runtimeStatus: "active" });
       }, withSteps(done));
-      await expectPace(border, done === 1 ? 105 : 120, 1);
+      await expectPace(border, 90, 1);
+      await page.waitForFunction(
+        () => {
+          const rings = ["active", "pinned"].map(
+            (id) =>
+              document
+                .querySelector(`[data-feed-row="${id}"] .ctf-orbit`)
+                ?.getAnimations({ subtree: true })[0],
+          );
+
+          const [first, late] = rings.map((ring) => ring?.effect.getComputedTiming().progress);
+
+          return first != null && late != null && Math.abs(first - late) < 0.0001;
+        },
+        undefined,
+        { timeout: 3000 },
+      );
     }
 
     await page.emulateMedia({ reducedMotion: "reduce" });
     await expectPace(border, 90, 1);
     await page.emulateMedia({ reducedMotion: "no-preference" });
-    checks.push("Inbox steps accelerate the rim and Reduce Motion cancels a boost");
+    checks.push("Late project rings stay in phase through progress updates");
     await parent.hover({ position: { x: 30, y: 10 } });
     const toggle = parent.locator(".ct-kids");
 
@@ -2462,6 +2489,7 @@ try {
       (snapshot) => {
         const fixture = globalThis.__rowInteractions;
         fixture.patch("callback", { status: "idle", runtimeStatus: "idle", parentThreadId: null });
+        fixture.patch("pinned", { status: "idle", runtimeStatus: "idle" });
         fixture.patch("active", { status: "idle", runtimeStatus: "idle" });
         fixture.deliverInbox(snapshot);
       },

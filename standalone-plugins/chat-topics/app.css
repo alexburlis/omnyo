@@ -76,9 +76,11 @@
   padding: 6px 0;
   background: var(--sidebar, var(--background));
 }
-[data-sidebar="panel"][data-vaul-drawer-direction][data-state="closed"] .omnyo-spinner,
-[data-sidebar="panel"][data-vaul-drawer-direction][data-state="closed"] .ctf-orbit::before {
+[data-sidebar="panel"][data-vaul-drawer-direction][data-state="closed"] .omnyo-spinner {
   animation-play-state: paused;
+}
+[data-sidebar="panel"][data-vaul-drawer-direction][data-state="closed"] .ctf-orbit::before {
+  animation: none;
 }
 [data-sidebar="panel"][data-vaul-drawer-direction] .ct-toolbar {
   background: color-mix(in oklab, var(--sidebar, var(--background)) 88%, transparent);
@@ -1368,9 +1370,6 @@
   height: 18px;
   border-radius: 5px;
 }
-.ctf-section > :nth-child(even) {
-  --ct-orbit-delay: -0.933s;
-}
 .ctf-orbit {
   position: absolute;
   inset: -4px;
@@ -1397,8 +1396,7 @@
     light-dark(#965732, #edc8a9) 94%,
     light-dark(#834b2b, #fff5df)
   );
-  animation: ct-status-spin 2s linear(0, 0.147, 0.28, 0.41, 0.516, 0.627, 0.736, 0.865, 1)
-    var(--ct-orbit-delay, 0s) infinite;
+  animation: ct-status-spin 2s linear(0, 0.147, 0.28, 0.41, 0.516, 0.627, 0.736, 0.865, 1) infinite;
 }
 
 .ctf-orbit-done {
