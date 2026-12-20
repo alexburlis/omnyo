@@ -79,10 +79,9 @@ await withChromiumPage(
 
     if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click();
     const rows = await running.locator(directRows).count();
-    assert.ok(
-      rows > 0 && rows <= 5,
-      "The five most recent running chats are direct rows in one global list",
-    );
+    assert.ok(rows > 0);
+    assert.equal(rows, Number(await toggle.locator(".ctf-heading-count").textContent()));
+    assert.equal(await running.locator("[data-more-running]").count(), 0);
     assert.equal(
       await toggle.locator(".ctf-heading-count .ct-dot").count(),
       0,
@@ -111,26 +110,6 @@ await withChromiumPage(
     assert.equal(await running.locator("[data-feed-row]").count(), 0, "Working collapses");
     await toggle.click();
     assert.equal(await running.locator(directRows).count(), rows, "Working expands");
-    const more = running.locator("[data-more-running]");
-
-    if (await more.count()) {
-      const remaining = Number((await more.textContent()).match(/^([0-9]+)/u)?.[1]);
-      assert.ok(remaining > 0, "The reveal row names the remaining running chats");
-      await more.click();
-      assert.equal(
-        await running.locator(directRows).count(),
-        rows + remaining,
-        "The session reveal shows every running chat",
-      );
-      await toggle.click();
-      await toggle.click();
-      assert.equal(
-        await running.locator(directRows).count(),
-        rows + remaining,
-        "The reveal survives collapsing the section",
-      );
-    }
-
     await toggle.scrollIntoViewIfNeeded();
 
     if (process.env.OMNYO_TEST_SCREENSHOT)

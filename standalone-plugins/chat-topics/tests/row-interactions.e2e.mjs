@@ -727,6 +727,11 @@ try {
       },
       requests: [],
       shelfMoves: [],
+      shelfRequests: 0,
+      setShelfPages(pages) {
+        state = { ...state, experimental_shelved: pages };
+        emitThreads();
+      },
       splitPointerDowns: [],
       shortcuts: {},
       diagnostics: [],
@@ -1625,6 +1630,11 @@ try {
     await finishRun();
   }
 
+  const frame = () =>
+    page.evaluate(
+      () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+    );
+
   if (shelfOnly) {
     await page.evaluate(() => {
       const fixture = globalThis.__rowInteractions;
@@ -1663,8 +1673,51 @@ try {
       nextThreadId: "callback",
     });
     assert.deepEqual(await order(), ["pinned", "callback"]);
+    await shelf.click();
+    await page.evaluate(() => {
+      const fixture = globalThis.__rowInteractions;
+
+      const pages = {
+        status: "ready",
+        hasNextPage: true,
+        isFetchingNextPage: false,
+        isFetchNextPageError: false,
+        async fetchNextPage() {
+          fixture.shelfRequests += 1;
+
+          if (fixture.shelfRequests === 1) {
+            fixture.setShelfPages({ ...pages, isFetchNextPageError: true });
+
+            return;
+          }
+
+          fixture.setShelfPages({ ...pages, hasNextPage: false });
+          fixture.patch("human", {
+            status: "idle",
+            indicator: null,
+            hasPendingInteraction: false,
+            experimental_shelvedAt: 12,
+            experimental_shelfSortKey: "a3",
+          });
+        },
+      };
+
+      fixture.setShelfPages(pages);
+    });
+    await frame();
+    const requests = () => page.evaluate(() => globalThis.__rowInteractions.shelfRequests);
+    assert.equal(await requests(), 0);
+    await shelf.click();
+    const retry = page.getByRole("button", { name: "Retry loading" });
+    await retry.waitFor({ timeout: 3000 });
+    assert.equal(await requests(), 1);
+    await retry.click();
+    await rows.nth(2).waitFor({ timeout: 3000 });
+    assert.deepEqual(await order(), ["pinned", "callback", "human"]);
+    assert.equal(await requests(), 2);
     await finishRun({
       reportedChecks: [
+        "Opening Shelf loads the next page automatically and keeps failures retryable",
         "Dragging a Shelf row sends the expected neighbors and moves it above the target",
       ],
       digest: true,
@@ -2019,11 +2072,6 @@ try {
   const row = (id) => page.locator(`[data-sidebar-thread-id="${id}"]`).locator("xpath=..");
   const input = page.getByRole("textbox", { name: "Chat title" });
   const requestCount = () => page.evaluate(() => globalThis.__rowInteractions.requests.length);
-
-  const frame = () =>
-    page.evaluate(
-      () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
-    );
 
   const edit = async () => {
     await row("active").locator(".ct-row-title").dblclick();
@@ -2746,26 +2794,15 @@ try {
 
     const rows = page.locator("[data-needs-you]");
     const shown = () => rows.evaluateAll((all) => all.map((one) => one.dataset.feedRow));
-    const more = page.locator("[data-need-more]");
     const count = page.locator('[data-feed-group="need"] .ctf-heading-count');
 
-    await more.waitFor();
+    await rows.first().waitFor();
     assert.equal(await page.locator("[data-deck-next], [data-need-view], .ct-stack").count(), 0);
-    assert.deepEqual(await shown(), waitingIds.slice(0, 4));
-    assert.equal(await count.textContent(), "6", "the heading counts the folded chats too");
-    assert.equal(await count.getAttribute("data-tone"), "attention");
-    assert.equal(await more.textContent(), "Show 2 more");
-    assert.equal(
-      await page.locator('[data-feed-group="need"] [data-sidebar-windowed-nav]').count(),
-      1,
-      "shortcuts still reach the folded chats",
-    );
-    await more.click();
     assert.deepEqual(await shown(), waitingIds);
-    assert.equal(await more.getAttribute("aria-expanded"), "true");
-    await more.click();
-    assert.deepEqual(await shown(), waitingIds.slice(0, 4));
-    checks.push("six waiting chats show four rows, and the rest open and close on demand");
+    assert.equal(await count.textContent(), "6");
+    assert.equal(await count.getAttribute("data-tone"), "attention");
+    assert.equal(await page.locator("[data-need-more]").count(), 0);
+    checks.push("all six waiting chats appear immediately");
 
     const questionRow = page.locator('[data-feed-row="extra-0"]');
     const answerCard = questionRow.locator("[data-answer-card]");
@@ -2833,7 +2870,7 @@ try {
 
     await page.locator('[data-needs-you][data-feed-row="human"]').waitFor();
     assert.deepEqual(await shown(), waitingIds);
-    checks.push("moving past the last shown row with J shows the next folded row");
+    checks.push("J reaches waiting chats beyond the fourth row");
 
     await setScope({ kind: "project", projectId: "row-fixture-project" }, "active");
     await page.locator(".ct-list").waitFor();
@@ -2857,10 +2894,10 @@ try {
         ),
       );
 
-    const folded = await projectIds();
+    const waiting = await projectIds();
 
-    assert.equal(folded.length, 4, "a project folds its waiting chats on its own");
-    const last = folded.at(-1);
+    assert.deepEqual([...waiting].sort(), [...waitingIds, "error"].sort());
+    const last = waiting.at(-1);
 
     await setActive(last);
     await patchThread("active", {
@@ -3516,8 +3553,24 @@ try {
       "Project Working starts expanded",
     );
     await row("active").waitFor({ state: "visible" });
+    const runningIds = ["active", ...Array.from({ length: 6 }, (_, index) => `extra-${index}`)];
+    await page.evaluate(() => globalThis.__rowInteractions.append(6));
     await setScope({ kind: "inbox" }, null);
-    await supplyInbox(fixtureInbox());
+    await supplyInbox(
+      fixtureInbox({
+        running: runningIds.map((id) => inboxEntry(id, { title: id, view: "running", card: null })),
+      }),
+    );
+
+    const assertAllRunning = async () => {
+      const shown = await page
+        .locator('[data-feed-section="run"] [data-feed-row]')
+        .evaluateAll((rows) => rows.map((row) => row.dataset.feedRow));
+
+      assert.deepEqual(shown.sort(), [...runningIds].sort());
+      assert.equal(await page.locator("[data-more-running]").count(), 0);
+    };
+
     const running = page.locator("[data-feed-running]");
     await running.waitFor({ state: "visible" });
     assert.equal(
@@ -3529,6 +3582,7 @@ try {
     await regular.waitFor();
     assert.equal(await page.getByRole("button", { name: "Inbox", exact: true }).count(), 0);
     await page.locator('[data-feed-section="run"] [data-feed-row="active"]').waitFor();
+    await assertAllRunning();
     assert.equal(await regular.isVisible(), true, "Working opens alongside the other groups");
     await page.locator('[data-feed-section="inbox"] [data-feed-row="human"]').waitFor();
 
@@ -3546,6 +3600,7 @@ try {
     await running.click();
     assert.equal(await running.getAttribute("aria-expanded"), "true");
     await page.locator('[data-feed-section="run"] [data-feed-row="active"]').waitFor();
+    await assertAllRunning();
     checks.push("Working starts open and can fold and open again alongside the other groups");
 
     if (runningOnly) await finishRun();
