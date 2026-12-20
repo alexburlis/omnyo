@@ -1,3 +1,4 @@
+import { InterfaceOptions } from "@/components/settings/InterfaceOptions";
 import type { ReactNode } from "react";
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import {
@@ -94,6 +95,7 @@ export function AccountContextMenu({
           >
             {isSettingsActive ? "Close Settings" : "Open Settings"}
           </ActionMenuItem>
+          <InterfaceOptions group="Sidebar" surface={surface} />
           <ActionMenuSub surface={surface}>
             <ActionMenuSubTrigger surface={surface} icon="SlidersHorizontal">
               Settings sections

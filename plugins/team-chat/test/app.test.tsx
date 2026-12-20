@@ -147,6 +147,42 @@ describe("plugins/team-chat app", () => {
     vi.restoreAllMocks();
   });
 
+  it("shows our own presence and clears it when the last user disconnects", async () => {
+    const loaded = await loadPluginApp(() => import("../app.js"));
+
+    const Presence = loaded.sidebarFooterCards.find(
+      (card) => card.id === "presence",
+    )!.component;
+
+    function Harness() {
+      return (
+        <>
+          <TeamChatRealtimeOverlay />
+          <Presence experimental_placement="footer" />
+        </>
+      );
+    }
+
+    const slot = renderSlot(
+      { component: Harness },
+      {},
+      {
+        rpc: {
+          bootstrap: () => makeBootstrap({ onlineUserIds: ["local-owner"] }),
+        },
+      },
+    );
+
+    expect(await screen.findByLabelText("Online in Team Chat")).toBeDefined();
+    await slot.emitRealtime("chat", { type: "presence", onlineUserIds: [] });
+    expect(screen.getByLabelText("Offline in Team Chat")).toBeDefined();
+    await slot.emitRealtime("chat", {
+      type: "presence",
+      onlineUserIds: ["user-alice"],
+    });
+    expect(screen.getByLabelText("Offline in Team Chat")).toBeDefined();
+  });
+
   it("registers primary rail placement, badge hook, sidebar, realtime overlay, Mod+Shift+M, and ⌘K palette provider", async () => {
     const loaded = await loadPluginApp(() => import("../app.js"));
     const chatPanel = loaded.navPanels.find((p) => p.id === "chat");

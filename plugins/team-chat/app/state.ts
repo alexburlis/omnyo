@@ -6,7 +6,6 @@ import {
   useLayoutEffect,
   useMemo,
   useRef,
-  useState,
   useSyncExternalStore,
 } from "react";
 import {
@@ -65,9 +64,9 @@ export interface TeamMeSummary {
 
 const chatListeners = new Set<(event: ChatRealtimeEvent) => void>();
 
-const onlineListeners = new Set<(ids: readonly string[]) => void>();
+const onlineListeners = new Set<() => void>();
 
-let currentOnlineUserIds: readonly string[] = [];
+let currentOnlineUserIds: readonly string[] | undefined;
 
 let openChatNavigator: (() => void) | null = null;
 
@@ -75,26 +74,29 @@ export function setOnlineUserIds(ids: readonly string[]) {
   currentOnlineUserIds = ids;
 
   for (const listener of onlineListeners) {
-    listener(currentOnlineUserIds);
+    listener();
   }
+}
+
+function subscribeOnline(listener: () => void) {
+  onlineListeners.add(listener);
+
+  return () => {
+    onlineListeners.delete(listener);
+  };
+}
+
+function onlineSnapshot() {
+  return currentOnlineUserIds;
 }
 
 export function useOnlineUserIds(
   fallback: readonly string[] = [],
 ): readonly string[] {
-  const [ids, setIds] = useState<readonly string[]>(() =>
-    currentOnlineUserIds.length > 0 ? currentOnlineUserIds : fallback,
+  return (
+    useSyncExternalStore(subscribeOnline, onlineSnapshot, onlineSnapshot) ??
+    fallback
   );
-
-  useEffect(() => {
-    onlineListeners.add(setIds);
-
-    return () => {
-      onlineListeners.delete(setIds);
-    };
-  }, []);
-
-  return ids.length > 0 ? ids : fallback;
 }
 
 export function subscribeChatRealtimeEvent(
@@ -214,12 +216,6 @@ export function useTeamChatBootstrap() {
     bootstrapState.error,
     bootstrapState.invalidate,
   ]);
-
-  useEffect(() => {
-    if (bootstrapState.data?.onlineUserIds) {
-      setOnlineUserIds(bootstrapState.data.onlineUserIds);
-    }
-  }, [bootstrapState.data?.onlineUserIds]);
 
   const storeSnapshot = useSyncExternalStore(
     store.subscribeBootstrap,

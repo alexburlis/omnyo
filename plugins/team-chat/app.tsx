@@ -7,6 +7,7 @@ import {
   experimental_Icon as Icon,
   experimental_useAppNavigate,
   useRpc,
+  useRealtimeConnectionState,
   type ExperimentalPluginPaletteItem,
   type PluginNavPanelProps,
 } from "@omnyo/plugin-sdk/app";
@@ -1999,7 +2000,34 @@ function TeamChatSlackImportEmbedded() {
   return <SlackImportView initialTab="import" hideTitle />;
 }
 
+function ChatPresence() {
+  const { data, error } = useTeamChatBootstrap();
+  const connection = useRealtimeConnectionState();
+  const ids = useOnlineUserIds(data?.onlineUserIds);
+  const known = connection === "connected" && data && !error;
+  const online = known && ids.includes(data.currentUserId);
+
+  const label = !known
+    ? "Chat status unavailable"
+    : online
+      ? "Online in Team Chat"
+      : "Offline in Team Chat";
+
+  return (
+    <span
+      role="img"
+      aria-label={label}
+      title={label}
+      className={`mr-1 size-2 shrink-0 rounded-full ${online ? "bg-success" : known ? "border border-muted-foreground" : "bg-muted-foreground/50"}`}
+    />
+  );
+}
+
 export default definePluginApp((app) => {
+  app.slots.experimental_sidebarFooterCard({
+    id: "presence",
+    component: ChatPresence,
+  });
   app.slots.experimental_needsYouSource({
     id: "mentions-and-dms",
     useItems: useTeamNeedsYouItems,

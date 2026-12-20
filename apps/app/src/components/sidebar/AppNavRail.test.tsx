@@ -189,7 +189,10 @@ vi.mock("@/hooks/queries/system-queries", () => ({
 
 vi.mock("@/hooks/useMachineAttention", () => ({
   useMachineAttention: () => ({
-    label: mocks.machineAttentionLabel,
+    label: mocks.acknowledgeMachines.mock.calls.length
+      ? null
+      : mocks.machineAttentionLabel,
+    issueLabel: mocks.machineAttentionLabel,
     acknowledge: mocks.acknowledgeMachines,
   }),
 }));
@@ -557,6 +560,49 @@ afterEach(() => {
 });
 
 describe("AppNavRail", () => {
+  it("keeps usage, installed chat presence and machine problems visible in Minimalist", () => {
+    localStorage.setItem("omnyo.interfaceDetail", "minimalist");
+    mocks.machineAttentionLabel = "Mac is offline";
+    mocks.acknowledgeMachines();
+    setPluginSlotRegistrations(
+      "team-chat",
+      registrationSet({
+        sidebarFooterCards: [
+          { id: "presence", component: () => <span>Online in Team Chat</span> },
+        ],
+      }),
+    );
+    setPluginSlotRegistrations(
+      "omnyo--account-usage",
+      registrationSet({
+        sidebarFooterCards: [
+          { id: "usage", component: () => <span>Usage bar</span> },
+        ],
+      }),
+    );
+    renderRail(THREAD_PATH);
+    const footer = within(screen.getByTestId("sidebar-footer-bar"));
+    expect(footer.getByText("Usage bar")).toBeDefined();
+    expect(footer.getByText("Online in Team Chat")).toBeDefined();
+    expect(
+      footer.getByRole("button", { name: "Mac is offline" }),
+    ).toBeDefined();
+  });
+
+  it("opens customization from the collapsed Apps and tools button", async () => {
+    localStorage.setItem("omnyo.interfaceDetail", "minimalist");
+    renderRail(THREAD_PATH);
+    fireEvent.contextMenu(
+      screen.getByRole("button", { name: /Apps and tools/ }),
+      { button: 2 },
+    );
+    const menu = await screen.findByRole("menu", { name: "App strip options" });
+    expect(menu.textContent).toContain("Sidebar details");
+    fireEvent.click(within(menu).getByText("Customize apps"));
+    expect(await screen.findByTestId("nav-rail-customize")).toBeDefined();
+    expect(rail().querySelector("nav")?.hidden).toBe(false);
+  });
+
   it("keeps desktop navigation one click away in Minimalist", () => {
     localStorage.setItem("omnyo.interfaceDetail", "minimalist");
     renderRail(THREAD_PATH);

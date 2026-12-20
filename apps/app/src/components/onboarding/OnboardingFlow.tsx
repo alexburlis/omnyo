@@ -1,11 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useAtom } from "jotai";
+import { useAtom, useAtomValue, useSetAtom } from "jotai";
 import { useNavigate } from "react-router-dom";
 import { z } from "zod";
 import { getPluginPanelRoutePath } from "@/lib/route-paths";
 import { Icon } from "@omnyo/shared-ui/icon";
-import { interfaceDetailAtom } from "@/lib/interface-detail";
+import {
+  interfaceDetailAtom,
+  customizedAtom,
+  pendingPresetAtom,
+} from "@/lib/interface-detail";
 import { captureOnboardingError } from "@/lib/web-error-reporting";
 import { useUpdateGeneralSettings } from "@/hooks/mutations/settings-mutations";
 import {
@@ -2018,6 +2022,8 @@ export function OnboardingFlow({
 }) {
   const [step, setStep] = useState<OnboardingStepId>(initialStep);
   const [mode, setMode] = useState<OnboardingMode>("standalone");
+  const customized = useAtomValue(customizedAtom);
+  const requestPreset = useSetAtom(pendingPresetAtom);
   const [interfaceDetail, setInterfaceDetail] = useAtom(interfaceDetailAtom);
 
   const [completedSteps, setCompletedSteps] = useState<
@@ -2445,7 +2451,8 @@ export function OnboardingFlow({
             chrome={chrome}
             value={interfaceDetail}
             onChange={(next) => {
-              setInterfaceDetail(next);
+              if (customized) requestPreset(next);
+              else setInterfaceDetail(next);
             }}
             onBack={goTo(-1)}
             onContinue={advance("completed")}

@@ -42,7 +42,7 @@ import {
   groupUnattendedTurns,
   splitTurnGroupRows,
 } from "./timeline-turn-groups";
-import { useMinimalist } from "@/lib/interface-detail";
+import { useInterfaceOption } from "@/lib/interface-detail";
 import { collectLiveTimelineExpansionRowIds } from "./timeline-live-expansion";
 import {
   isFailedTimelineWork,
@@ -2644,7 +2644,7 @@ function TimelineExpandableRowView({
   const leadingIconStyle = leadingIconStyleForRow(row);
 
   const foldedTurn = isFoldedTurnRow(row) ? row : null;
-  const minimalist = useMinimalist();
+  const limitLiveExpansion = !useInterfaceOption("liveSteps");
   const ledgerRow = isTimelineLedgerRow(row);
 
   const isSummary =
@@ -2789,7 +2789,7 @@ function TimelineExpandableRowView({
           : undefined
       }
       autoExpanded={
-        (minimalist
+        (limitLiveExpansion
           ? (isSummary || liveAutoExpandedRowIds.has(row.id)) &&
             needsLiveDetail(row)
           : liveAutoExpandedRowIds.has(row.id)) ||
@@ -2916,26 +2916,26 @@ function applyMiddleFoldToItems(
   items: readonly TimelineRowsListItem[],
   expandedFoldKeys: ReadonlySet<string>,
   searchExpandedRowIds: ReadonlySet<string>,
-  minimalist: boolean,
+  foldRoutineSteps: boolean,
 ): TimelineRowsListItem[] {
   const result: TimelineRowsListItem[] = [];
   let run: TimelineRowListItem[] = [];
 
   const flushRun = () => {
-    if (run.length < (minimalist ? 2 : MIDDLE_FOLD_MIN_RUN)) {
+    if (run.length < (foldRoutineSteps ? 2 : MIDDLE_FOLD_MIN_RUN)) {
       result.push(...run);
       run = [];
 
       return;
     }
 
-    const head = minimalist ? [] : run.slice(0, MIDDLE_FOLD_HEAD_COUNT);
+    const head = foldRoutineSteps ? [] : run.slice(0, MIDDLE_FOLD_HEAD_COUNT);
 
-    const hidden = minimalist
+    const hidden = foldRoutineSteps
       ? run
       : run.slice(MIDDLE_FOLD_HEAD_COUNT, -MIDDLE_FOLD_TAIL_COUNT);
 
-    const tail = minimalist ? [] : run.slice(-MIDDLE_FOLD_TAIL_COUNT);
+    const tail = foldRoutineSteps ? [] : run.slice(-MIDDLE_FOLD_TAIL_COUNT);
     const first = run[0]!;
     const firstHidden = hidden[0]!;
     const foldKey = `middle-fold:${first.row.id}:${firstHidden.row.id}`;
@@ -2954,7 +2954,7 @@ function applyMiddleFoldToItems(
       {
         kind: "middle-fold",
         id: foldKey,
-        label: minimalist
+        label: foldRoutineSteps
           ? summary.breakdown || `${summary.count} actions`
           : summary.label,
         count: summary.count,
@@ -2969,7 +2969,7 @@ function applyMiddleFoldToItems(
     if (
       item.kind === "row" &&
       isMiddleFoldableLedgerRow(item.row, searchExpandedRowIds) &&
-      (!minimalist ||
+      (!foldRoutineSteps ||
         ("status" in item.row &&
           item.row.status === "completed" &&
           item.row.kind !== "system" &&
@@ -3277,7 +3277,7 @@ function TimelineRowsList({
     scopeActive,
   );
 
-  const minimalist = useMinimalist();
+  const foldRoutineSteps = !useInterfaceOption("stepGroups");
 
   const [expandedFoldKeys, setExpandedFoldKeys] = useState<ReadonlySet<string>>(
     () => new Set(),
@@ -3312,10 +3312,10 @@ function TimelineRowsList({
           base,
           expandedFoldKeys,
           stableSearchExpandedRowIds,
-          minimalist,
+          foldRoutineSteps,
         );
   }, [
-    minimalist,
+    foldRoutineSteps,
     displayRows,
     expandedFoldKeys,
     isTopLevelList,
