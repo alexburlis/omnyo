@@ -26,8 +26,11 @@
   --timeline-rail: color-mix(in oklch, var(--ink) 15%, var(--canvas));
 }
 
-[data-interface-detail="detailed"] {
-  --omnyo-detailed-inline: inline;
+[data-git-number="true"] {
+  --omnyo-git-number: inline;
+}
+[data-git-status="true"] {
+  --omnyo-git-status: inline;
 }
 
 @layer base {

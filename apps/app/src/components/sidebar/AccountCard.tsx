@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { INSET_FOCUS_RING_CLASS } from "@omnyo/shared-ui/focus-ring";
-import { useMinimalist } from "@/lib/interface-detail";
+import { useInterfaceOption } from "@/lib/interface-detail";
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { Icon } from "@omnyo/shared-ui/icon";
 import {
@@ -94,7 +94,8 @@ export function AccountCard({
   const settingsShortcut = useAppCommandShortcut("settings.open");
   const reportBug = useReportBug();
   const isCompactViewport = useIsCompactViewport();
-  const minimalist = useMinimalist();
+  const usageInCard = !useInterfaceOption("usage");
+  const feedbackInCard = !useInterfaceOption("feedback");
   const footerPreferences = useSidebarFooterPreferences("footer");
 
   const [openDisclosureKey, setOpenDisclosureKey] = useState<string | null>(
@@ -165,14 +166,18 @@ export function AccountCard({
       </div>
 
       {}
-      {isCompactViewport || minimalist ? (
+      {isCompactViewport || feedbackInCard || usageInCard ? (
         <div className="flex h-11 items-center gap-1 px-1.5">
           <FooterStatusLine fadePx={12}>
-            <PluginSidebarFooterCards placement="status" />
+            <PluginSidebarFooterCards
+              placement={isCompactViewport || usageInCard ? "status" : "footer"}
+            />
           </FooterStatusLine>
-          <span className="contents" onClick={onClose}>
-            <PluginSidebarFooterCards placement="feedback" />
-          </span>
+          {isCompactViewport || feedbackInCard ? (
+            <span className="contents" onClick={onClose}>
+              <PluginSidebarFooterCards placement="feedback" />
+            </span>
+          ) : null}
         </div>
       ) : (
         <div className="px-1.5 py-1.5 empty:hidden">

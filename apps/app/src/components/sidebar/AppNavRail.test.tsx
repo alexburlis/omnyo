@@ -584,6 +584,20 @@ describe("AppNavRail", () => {
     ).toBeDefined();
   });
 
+  it("opens customization from the collapsed Apps and tools button", async () => {
+    localStorage.setItem("omnyo.interfaceDetail", "minimalist");
+    renderRail(THREAD_PATH);
+    fireEvent.contextMenu(
+      screen.getByRole("button", { name: /Apps and tools/ }),
+      { button: 2 },
+    );
+    const menu = await screen.findByRole("menu", { name: "App strip options" });
+    expect(menu.textContent).toContain("Sidebar details");
+    fireEvent.click(within(menu).getByText("Customize apps"));
+    expect(await screen.findByTestId("nav-rail-customize")).toBeDefined();
+    expect(rail().querySelector("nav")?.hidden).toBe(false);
+  });
+
   it("keeps desktop navigation one click away in Minimalist", () => {
     localStorage.setItem("omnyo.interfaceDetail", "minimalist");
     renderRail(THREAD_PATH);

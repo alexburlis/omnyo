@@ -135,15 +135,15 @@
   white-space: nowrap;
   text-overflow: ellipsis;
 }
-[data-interface-detail="detailed"] .ct-run-context {
+[data-chat-context="true"] .ct-run-context {
   display: block;
 }
-[data-interface-detail="minimalist"]
+[data-chat-age="false"]
   :is(.ct-row, .ctf-row, .ctf-kid-row):is([data-state="idle"], [data-state="done"]):not(
     [data-needs-you]
   )
   .ct-age-slot,
-[data-interface-detail="minimalist"]
+[data-chat-step="false"]
   .ctf-row[data-state="run"]:not([data-needs-you])
   > .ctf-row-surface
   > .ctf-row-detail[data-run-step]:not(:has(button, a)) {

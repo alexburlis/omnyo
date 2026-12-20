@@ -1,4 +1,4 @@
-import { useMinimalist } from "@/lib/interface-detail";
+import { useInterfaceOption } from "@/lib/interface-detail";
 import { useNavigate } from "react-router-dom";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { NavAction } from "@omnyo/shared-ui/nav-strip";
@@ -22,7 +22,9 @@ export function SidebarFooterBar({
   settingsToggleRoutePath: string;
 }) {
   const isChatOnlyMember = useIsChatOnlyMember();
-  const minimalist = useMinimalist();
+  const presence = useInterfaceOption("presence");
+  const usage = useInterfaceOption("usage");
+  const feedback = useInterfaceOption("feedback");
 
   return (
     <div
@@ -34,18 +36,16 @@ export function SidebarFooterBar({
         settingsToggleRoutePath={settingsToggleRoutePath}
         hasUpdatesButton={!isChatOnlyMember}
       />
-      <PluginSidebarFooterCards placement="presence" />
+      {presence ? <PluginSidebarFooterCards placement="presence" /> : null}
       <FooterStatusLine fadePx={12}>
-        {isChatOnlyMember ? null : (
+        {isChatOnlyMember || !usage ? null : (
           <PluginSidebarFooterCards placement="usage" />
         )}
       </FooterStatusLine>
       {isChatOnlyMember ? null : (
         <>
-          {minimalist ? null : (
-            <PluginSidebarFooterCards placement="feedback" />
-          )}
-          <UpdatesAndMachinesButtons minimalist={minimalist} />
+          {!feedback ? null : <PluginSidebarFooterCards placement="feedback" />}
+          <UpdatesAndMachinesButtons />
         </>
       )}
       <SettingsButton
@@ -93,7 +93,8 @@ function SettingsButton({
 }
 
 /** Updates show only when one is waiting; Machines gets a dot when one needs attention. */
-function UpdatesAndMachinesButtons({ minimalist }: { minimalist: boolean }) {
+function UpdatesAndMachinesButtons() {
+  const hideHealthyMachines = !useInterfaceOption("machines");
   const navigate = useNavigate();
 
   const {
@@ -103,7 +104,7 @@ function UpdatesAndMachinesButtons({ minimalist }: { minimalist: boolean }) {
     staleProviders,
   } = useUpdateAttention();
 
-  const machineLabel = minimalist
+  const machineLabel = hideHealthyMachines
     ? machineAttention.issueLabel
     : machineAttention.label;
 
@@ -121,7 +122,7 @@ function UpdatesAndMachinesButtons({ minimalist }: { minimalist: boolean }) {
           onClick={() => void navigate(getSettingsRoutePath("updates"))}
         />
       )}
-      {!minimalist || hasAttention ? (
+      {!hideHealthyMachines || hasAttention ? (
         <NavAction
           icon={<Icon name="Laptop" aria-hidden="true" />}
           tooltipSide="top"

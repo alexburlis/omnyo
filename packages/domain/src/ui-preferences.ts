@@ -109,6 +109,7 @@ export const UI_PREFERENCE_KEYS = [
   "modelPicker.hiddenModels",
   "modelPicker.footerFavorites",
   "interface.detail",
+  "interface.options",
 ] as const;
 
 export type UiPreferenceKey = (typeof UI_PREFERENCE_KEYS)[number];
@@ -234,6 +235,39 @@ export const uiPreferenceDefinitions = {
     z.boolean(),
     true,
     "Whether desktop composers show model favorites as a one-click switcher; false keeps only the model button.",
+  ),
+  "interface.options": defineUiPreference(
+    z.partialRecord(
+      z.enum([
+        "usage",
+        "presence",
+        "autoFocus",
+        "contextUsage",
+        "idleDetails",
+        "idleTerminal",
+        "apps",
+        "machines",
+        "feedback",
+        "header",
+        "composer",
+        "machineName",
+        "workingTime",
+        "liveSteps",
+        "stepGroups",
+        "stepTime",
+        "turnTime",
+        "changes",
+        "completedAt",
+        "chatAge",
+        "chatContext",
+        "chatStep",
+        "gitNumber",
+        "gitStatus",
+      ]),
+      z.boolean(),
+    ),
+    {},
+    "Individual interface choices that override the selected preset.",
   ),
   "interface.detail": defineUiPreference(
     z.enum(["minimalist", "detailed"]).nullable(),

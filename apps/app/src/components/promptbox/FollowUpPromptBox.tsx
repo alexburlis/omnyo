@@ -1,4 +1,4 @@
-import { useMinimalist } from "@/lib/interface-detail";
+import { useInterfaceOption } from "@/lib/interface-detail";
 import {
   calculateContextWindowUsagePercent,
   CONTEXT_WARNING_PERCENT,
@@ -450,9 +450,14 @@ function FollowUpPromptBoxWithComposer({
   const pressesControlRef = useRef(false);
   const sectionPressCleanupRef = useRef<(() => void) | null>(null);
 
-  const minimalist = useMinimalist();
-  const foldsWhenIdle = isCompactViewport || minimalist;
-  const [autoFocus] = useState(!minimalist || isCompactViewport);
+  const foldComposer = !useInterfaceOption("composer");
+  const showWorkingTime = useInterfaceOption("workingTime");
+  const foldsWhenIdle = isCompactViewport || foldComposer;
+  const focusOnOpen = useInterfaceOption("autoFocus");
+  const showContextUsage = useInterfaceOption("contextUsage");
+  const showMachineName = useInterfaceOption("machineName");
+  const idleTerminal = useInterfaceOption("idleTerminal");
+  const [autoFocus] = useState(focusOnOpen || isCompactViewport);
   const [composerActive, setComposerActive] = useState(false);
   const [statusTrayOpenState, setStatusTrayOpenState] = useState(false);
   const [composerStateKey, setComposerStateKey] = useState(collapseResetKey);
@@ -495,7 +500,7 @@ function FollowUpPromptBoxWithComposer({
     !execution.handoff?.active &&
     !composer.isFollowUpSubmitting;
 
-  const quietDesktop = minimalist && !isCompactViewport && isComposerCompact;
+  const quietDesktop = foldComposer && !isCompactViewport && isComposerCompact;
 
   const compactConfig = useMemo(
     () =>
@@ -944,7 +949,7 @@ function FollowUpPromptBoxWithComposer({
 
   const showContext =
     contextWindowUsage &&
-    ((!quietDesktop && !isCompactViewport) ||
+    (((!quietDesktop || showContextUsage) && !isCompactViewport) ||
       calculateContextWindowUsagePercent(contextWindowUsage) >=
         CONTEXT_WARNING_PERCENT);
 
@@ -969,7 +974,10 @@ function FollowUpPromptBoxWithComposer({
         className="flex min-w-0 flex-wrap items-center gap-1 empty:hidden"
         data-compact-chat-status=""
       >
-        <ThreadExecutionMachine hostId={standaloneMachineId} nonDefaultOnly />
+        <ThreadExecutionMachine
+          hostId={standaloneMachineId}
+          nonDefaultOnly={!quietDesktop || !showMachineName}
+        />
       </div>
     ) : null;
 
@@ -1075,7 +1083,7 @@ function FollowUpPromptBoxWithComposer({
                   stopHint:
                     working && working !== "timeline" ? (
                       <>
-                        {!minimalist && working.startedAt !== null ? (
+                        {showWorkingTime && working.startedAt !== null ? (
                           <span className="ml-1 tabular-nums empty:hidden">
                             <LiveDurationText startedAt={working.startedAt} />
                           </span>
@@ -1145,8 +1153,12 @@ function FollowUpPromptBoxWithComposer({
                 {compactBeforeSend === null && autoCompaction !== null ? (
                   <AutoCompactionChip {...autoCompaction} />
                 ) : null}
-                {!quietDesktop && composerTerminal?.session ? (
-                  <span data-promptbox-expanded-only="" className="contents">
+                {(!quietDesktop || idleTerminal) &&
+                composerTerminal?.session ? (
+                  <span
+                    data-promptbox-expanded-only={quietDesktop ? undefined : ""}
+                    className="contents"
+                  >
                     <ComposerTerminalToggleButton
                       onToggle={composerTerminal.toggle}
                     />
@@ -1312,7 +1324,7 @@ function DefaultFollowUpComposer({
   queue,
   statusTray,
 }: DefaultFollowUpComposerProps) {
-  const minimalist = useMinimalist();
+  const hideWorkingTime = !useInterfaceOption("workingTime");
 
   const working =
     activity && activity !== "timeline" && activity.kind === "detail"
@@ -1390,7 +1402,8 @@ function DefaultFollowUpComposer({
                         <span className="min-w-0 truncate">
                           {working.label}
                         </span>
-                        {minimalist || working.startedAt === null ? null : (
+                        {hideWorkingTime ||
+                        working.startedAt === null ? null : (
                           <span
                             aria-hidden="true"
                             className="shrink-0 tabular-nums"

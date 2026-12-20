@@ -1,3 +1,4 @@
+import { InterfaceOptions } from "@/components/settings/InterfaceOptions";
 import { MobileNeedsYouHeaderButton } from "@/components/thread/mobile-needs-you";
 import { useEnvironment } from "@/hooks/queries/environment-queries";
 import type { Host } from "@omnyo/domain";
@@ -70,7 +71,7 @@ import { useTeamMe } from "@/lib/team";
 
 import { CHROME_SUBTLE_ICON_BUTTON_FOREGROUND_CLASS } from "@omnyo/shared-ui/chrome-style-tokens";
 import { COARSE_POINTER_ICON_SIZE_CLASS } from "@omnyo/shared-ui/coarse-pointer-sizing";
-import { useMinimalist } from "@/lib/interface-detail";
+import { useInterfaceOption } from "@/lib/interface-detail";
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { usePointerCoarse } from "@omnyo/shared-ui/hooks/use-pointer-coarse";
 import { CONTEXT_INACTIVE_TEXT_CLASS } from "@omnyo/shared-ui/context-selection";
@@ -191,12 +192,12 @@ export function ThreadDetailHeader({
     NARROW_HEADER_MAX_WIDTH,
   );
 
-  const minimalist = useMinimalist();
+  const collapseActions = !useInterfaceOption("header");
 
   const usesResponsiveActionOverflow =
     isCompactViewport ||
     isNarrowHeader ||
-    (minimalist && !hasMultipleTabs && actionsMenu !== null);
+    (collapseActions && !hasMultipleTabs && actionsMenu !== null);
 
   const handleTitlePointerDown = (event: ReactPointerEvent) => {
     if (isEditing || !beginPaneDrag || event.button !== 0) {
@@ -339,6 +340,8 @@ export function ThreadDetailHeader({
             Rename
           </ContextMenuItem>
         ) : null}
+        <InterfaceOptions group="Workspace" surface="context" />
+        <InterfaceOptions group="Timeline" surface="context" />
         <PaneHeaderMenuItems
           surface="context"
           onRequestClose={onClosePane}

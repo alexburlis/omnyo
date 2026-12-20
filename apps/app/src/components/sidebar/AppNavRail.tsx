@@ -1,3 +1,4 @@
+import { InterfaceOptions } from "@/components/settings/InterfaceOptions";
 import { useOpenBesideLabel } from "./usePaneContentSplitDrag";
 import { useMemo, useRef, useState } from "react";
 import { WindowLeftColumnTopRow } from "@/components/layout/WindowTopRowControls";
@@ -113,7 +114,10 @@ import { useRailPluginBadges } from "./useRailPluginBadges";
 import { RailToolsLauncher } from "./RailToolsLauncher";
 import { useRailToolPins } from "./useRailToolPins";
 import { useRailToolFold } from "./useRailToolFold";
-import { useMinimalist } from "@/lib/interface-detail";
+import {
+  appStripDisclosedAtom,
+  useInterfaceOption,
+} from "@/lib/interface-detail";
 import { useIsChatListShown } from "./chatListShown";
 
 export interface NavRailCustomizeState {
@@ -683,9 +687,9 @@ export function AppNavRail({
       : "Settings"
     : (toolsById.get(activeItemId ?? "")?.label ?? spaceLabel);
 
-  const minimalist = useMinimalist();
-  const [disclosed, setDisclosed] = useState(false);
-  const collapsible = minimalist && !isCompactViewport && !isChatOnlyMember;
+  const foldApps = !useInterfaceOption("apps");
+  const [disclosed, setDisclosed] = useAtom(appStripDisclosedAtom);
+  const collapsible = foldApps && !isCompactViewport && !isChatOnlyMember;
   const collapsed = collapsible && !isArranging && !disclosed;
 
   const attention = aggregateRailBadges([
@@ -832,7 +836,7 @@ export function AppNavRail({
         shouldOpen={(event) =>
           isContainerContextMenuTarget(
             event.target,
-            'button, a, [role="button"], [role="link"]',
+            'button:not([data-app-disclosure]), a, [role="button"], [role="link"]',
           )
         }
       >
@@ -848,6 +852,7 @@ export function AppNavRail({
             <button
               type="button"
               className="flex h-7 w-full items-center gap-2 rounded-md px-2 text-xs font-medium text-muted-foreground hover:bg-state-hover hover:text-foreground"
+              data-app-disclosure=""
               aria-expanded={!collapsed}
               disabled={isArranging}
               aria-label={["Apps and tools", railBadgeLabel(attention)]
@@ -1027,6 +1032,7 @@ export function AppNavRail({
               <Icon name="MessageSquarePlus" aria-hidden="true" />
               New chat
             </ContextMenuItem>
+            <InterfaceOptions group="Sidebar" surface="context" />
             <ContextMenuItem onSelect={() => customize.onOpenChange(true)}>
               <Icon name="SlidersHorizontal" aria-hidden="true" />
               Customize apps
