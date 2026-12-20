@@ -727,6 +727,7 @@ function migrateNextCompletedEventOutput(
         insertPreparedRetainedEventOutput(tx, {
           eventId: candidate.id,
           output: retainedOutput,
+          threadId: candidate.thread_id,
         });
       }
 

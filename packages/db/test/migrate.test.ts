@@ -7,6 +7,7 @@ import {
   createConnection,
   createProject,
   createThread,
+  deleteArchivedRetainedEventOutputs,
   getAppKeybindingOverrides,
   getAppSettings,
   migrate,
@@ -3182,4 +3183,68 @@ describe("environment and thread startup ownership migration", () => {
       });
     },
   );
+
+  it("backfills retained_event_outputs.thread_id and creates the thread lookup index in 0192", () => {
+    withDb(createMigratedConnection(), (db) => {
+      const host = upsertHost(db, noopNotifier, { name: "local" });
+
+      const { project } = createProject(db, noopNotifier, {
+        name: "retained-output-migration-project",
+        source: {
+          type: "local_path",
+          hostId: host.id,
+          path: "/inert/retained-output-migration",
+        },
+      });
+
+      const thread = createThread(db, noopNotifier, {
+        projectId: project.id,
+        providerId: "codex",
+      });
+
+      runSql(
+        db,
+        `INSERT INTO events (id, thread_id, scope_kind, sequence, type, data, created_at)
+         VALUES (?, ?, 'thread', 1, 'item/completed', '{}', 1234)`,
+        "evt-archived-backfill",
+        thread.id,
+      );
+      runSql(
+        db,
+        `UPDATE threads SET archived_at = 1000 WHERE id = ?`,
+        thread.id,
+      );
+      dropIndexes(db, ["retained_event_outputs_thread_event_idx"]);
+      dropColumnIfPresent(db, "retained_event_outputs", "thread_id");
+      runSql(
+        db,
+        `INSERT INTO retained_event_outputs (event_id, output_path, value, expires_at)
+         VALUES (?, 'aggregatedOutput', '"hello"', 9999999999999)`,
+        "evt-archived-backfill",
+      );
+
+      runMigration(db, "0192_retained_event_outputs_thread_idx.sql");
+
+      expect(readIndexNames(db, "retained_event_outputs")).toContain(
+        "retained_event_outputs_thread_event_idx",
+      );
+      expect(
+        getRow<{ thread_id: string | null }>(
+          db,
+          "SELECT thread_id FROM retained_event_outputs WHERE event_id = 'evt-archived-backfill'",
+        ),
+      ).toEqual({ thread_id: thread.id });
+
+      expect(
+        deleteArchivedRetainedEventOutputs(db, {
+          archivedBefore: 2000,
+          limit: 10,
+        }),
+      ).toEqual({
+        deleted: 1,
+        deletedBytes: 7,
+        threadIds: [thread.id],
+      });
+    });
+  });
 });

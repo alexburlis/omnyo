@@ -103,6 +103,7 @@ function fixture(kind: SweepKind, sizes: readonly number[]) {
         db.insert(retainedEventOutputs)
           .values({
             eventId: id,
+            threadId: thread.id,
             outputPath: "aggregatedOutput",
             value: JSON.stringify(output(size)),
             expiresAt: NOW - 1,
@@ -419,6 +420,7 @@ describe("retained output transaction batches", () => {
           .insert(retainedEventOutputs)
           .values({
             eventId: id,
+            threadId,
             outputPath: "aggregatedOutput",
             value: JSON.stringify("x".repeat(16)),
             expiresAt: NOW + COMPLETED_EVENT_OUTPUT_RETENTION_MS,
@@ -450,6 +452,36 @@ describe("retained output transaction batches", () => {
           .sort(),
       ).toEqual(["active-event", "recent-archived-event"]);
     } finally {
+      f.db.$client.close();
+    }
+  });
+
+  it("stops the expiry sweep early when elapsed wall-clock time exceeds the sweep budget", async () => {
+    const f = fixture("expiry", [1, 1, 1, 1, 1]);
+    let elapsed = 0;
+
+    const clock = vi
+      .spyOn(performance, "now")
+      .mockImplementation(() => elapsed);
+
+    f.db.$client.function("advance_sweep_clock", () => {
+      elapsed += 150;
+    });
+    f.db.$client
+      .exec(`CREATE TRIGGER slow_expiry_budget AFTER DELETE ON retained_event_outputs
+      BEGIN SELECT advance_sweep_clock(); END`);
+
+    try {
+      await f.run();
+
+      const remaining = f.db
+        .select({ eventId: retainedEventOutputs.eventId })
+        .from(retainedEventOutputs)
+        .all();
+
+      expect(remaining).toHaveLength(3);
+    } finally {
+      clock.mockRestore();
       f.db.$client.close();
     }
   });

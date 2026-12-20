@@ -119,6 +119,8 @@ const COMPLETED_EVENT_OUTPUT_MIGRATION_MAX_ADVANCES_PER_SWEEP = 64;
 
 const RETAINED_EVENT_OUTPUT_EXPIRY_MAX_ADVANCES_PER_SWEEP = 256;
 
+const RETAINED_EVENT_OUTPUT_EXPIRY_ELAPSED_BUDGET_MS = 250;
+
 const RETAINED_EVENT_OUTPUT_EXPIRY_BATCH_SIZE = 1;
 
 const RETENTION_TRANSACTION_MAX_ADVANCES = 8;
@@ -652,6 +654,7 @@ export async function runRetainedEventOutputExpirySweep(
   now: number,
 ): Promise<void> {
   const changedThreadIds = new Set<string>();
+  const sweepStartedAt = performance.now();
   let phase: "expired" | "archived" = "expired";
 
   try {
@@ -705,7 +708,12 @@ export async function runRetainedEventOutputExpirySweep(
 
       for (const threadId of batch.threadIds) changedThreadIds.add(threadId);
 
-      if (batch.complete) break;
+      if (
+        batch.complete ||
+        performance.now() - sweepStartedAt >=
+          RETAINED_EVENT_OUTPUT_EXPIRY_ELAPSED_BUDGET_MS
+      )
+        break;
 
       await new Promise<void>((resolve) => setImmediate(resolve));
     }
