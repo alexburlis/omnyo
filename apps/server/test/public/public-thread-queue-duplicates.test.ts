@@ -3,6 +3,10 @@ import { sendMessageResponseSchema } from "@omnyo/server-contract";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { setServerUpdateDraining } from "../../src/services/system/server-update-drain.js";
+import {
+  reportQueuedCommandSuccess,
+  waitForQueuedCommand,
+} from "../helpers/commands.js";
 import { readJson } from "../helpers/json.js";
 import {
   seedEnvironment,
@@ -97,6 +101,7 @@ async function createQueuedMessage(
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
         input: textInput(text),
+        messageSource: { kind: "user" },
         model: "gpt-5",
         permissionMode: "full",
         reasoningLevel: "medium",
@@ -155,6 +160,45 @@ describe("duplicate queued messages", () => {
         "Finish the release",
         "Also check the feed",
       ]);
+    });
+  });
+
+  it("does not collapse a fresh composer send into the same text paused by Stop", async () => {
+    await withTestHarness(async (harness) => {
+      const threadId = seedConnectedThread(harness, "active");
+      const held = await createQueuedMessage(harness, threadId, "Next step");
+
+      const stopping = harness.app.request(`/api/v1/threads/${threadId}/stop`, {
+        method: "POST",
+      });
+
+      const stop = await waitForQueuedCommand(
+        harness,
+        ({ command }) =>
+          command.type === "thread.stop" && command.threadId === threadId,
+      );
+
+      const fresh = await createQueuedMessage(harness, threadId, "Next step");
+      expect(await createQueuedMessage(harness, threadId, "Next step")).toBe(
+        fresh,
+      );
+      await reportQueuedCommandSuccess(harness, stop, {
+        providerCheckpointId: null,
+      });
+      expect((await stopping).status).toBe(200);
+      expect(fresh).not.toBe(held);
+
+      const turn = await waitForQueuedCommand(
+        harness,
+        ({ command }) =>
+          command.type === "turn.submit" && command.threadId === threadId,
+      );
+
+      expect(turn.command).toMatchObject({ input: [{ text: "Next step" }] });
+      expect(
+        listQueuedThreadMessages(harness.db, threadId).map((row) => row.id),
+      ).toEqual([held]);
+      await reportQueuedCommandSuccess(harness, turn, { trace: { spans: [] } });
     });
   });
 
