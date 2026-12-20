@@ -4,6 +4,7 @@ import {
   createPaneNode,
   getActiveContent,
   listPanes,
+  paneContentRoute,
   type PaneNode,
   type SplitLayout,
 } from "@/lib/split-layout";
@@ -81,6 +82,7 @@ import {
   getPluginDetailRoutePath,
   getThreadRoutePath,
   isPluginsRoutePath,
+  PLUGINS_ROUTE_PATH,
   SETTINGS_ROUTE_PATH,
 } from "@/lib/route-paths";
 import { makePluginRegistrationSet as registrationSet } from "@/test/fixtures/plugins";
@@ -876,9 +878,64 @@ describe("AppNavRail", () => {
     expect(sidebarScopeId()).toBe("inbox");
   });
 
+  it.each([
+    [SETTINGS_ROUTE_PATH, "false"],
+    [PLUGINS_ROUTE_PATH, "false"],
+    ["/needs-you", "true"],
+  ])("returns to the open Team channel from %s", (path, selected) => {
+    registerSpacePanels();
+    const channel = "/plugins/team-chat/chat/c/release";
+    renderRail(channel, {
+      splitLayout: {
+        version: 2,
+        root: createPaneNode("team", {
+          kind: "plugin-panel",
+          pluginId: "team-chat",
+          panelPath: "chat",
+          subPath: "c/release",
+        }),
+        focusedPaneId: "team",
+      },
+    });
+
+    act(() => void mocks.navigate(path));
+    expect(railButton("Team").getAttribute("aria-selected")).toBe(selected);
+    fireEvent.click(railButton("Team"));
+    expect(pathname()).toBe(channel);
+  });
+
+  it("clears the app selection in Settings and restores the focused chat in one click", () => {
+    const layout = splitFixture(2);
+
+    const thread = paneContentRoute(
+      getActiveContent(listPanes(layout.root)[0]!),
+    );
+
+    const { store } = renderRail(thread, { splitLayout: layout });
+
+    openSettings();
+    expect(pathname()).toBe(SETTINGS_ROUTE_PATH);
+    expect(railButton("Chats").getAttribute("aria-selected")).toBe("false");
+
+    fireEvent.click(railButton("Chats"));
+    expect(pathname()).toBe(thread);
+    expect(railButton("Chats").getAttribute("aria-selected")).toBe("true");
+    expect(store.get(splitLayoutAtom)).toStrictEqual(layout);
+  });
+
   it("returns Chats to the last thread after settings navigation closes the compact sidebar", () => {
     vi.useFakeTimers();
-    renderRail(THREAD_PATH, { isCompactViewport: true, useLayout: true });
+    const layout = splitFixture();
+
+    const thread = paneContentRoute(
+      getActiveContent(listPanes(layout.root)[0]!),
+    );
+
+    renderRail(thread, {
+      isCompactViewport: true,
+      useLayout: true,
+      splitLayout: layout,
+    });
     fireEvent.click(screen.getByRole("button", { name: "Toggle Sidebar" }));
     act(() => vi.advanceTimersByTime(MOTION_SPRING.drawer.durationMs));
 
@@ -890,14 +947,17 @@ describe("AppNavRail", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Toggle Sidebar" }));
     act(() => vi.advanceTimersByTime(MOTION_SPRING.drawer.durationMs));
+    expect(railButton("Chats").getAttribute("aria-selected")).toBe("false");
     fireEvent.click(railButton("Chats"));
 
-    expect(pathname()).toBe(THREAD_PATH);
+    expect(pathname()).toBe(thread);
+    expect(railButton("Chats").getAttribute("aria-selected")).toBe("true");
     expect(currentRailLabels()).toEqual(["Chats"]);
   });
 
   it("opens Chats to a new chat when the session started outside the thread list", () => {
     renderRail(SETTINGS_ROUTE_PATH);
+    expect(railButton("Chats").getAttribute("aria-selected")).toBe("false");
 
     expect(pathname()).toBe(SETTINGS_ROUTE_PATH);
     fireEvent.click(railButton("Chats"));

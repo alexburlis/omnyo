@@ -419,10 +419,10 @@ export function AppNavRail({
   const toolsById = new Map(toolItems.map((item) => [item.id, item]));
   const pinned = pinnedKeys.flatMap((id) => toolsById.get(id) ?? []);
 
-  /** Agents is the all-projects view; an open project lights its own tile. */
+  const routeSpace = isAppMode ? sidebarSpaceForPath(currentPathname) : null;
+
   const isHomeActive =
-    sidebarSpaceForPath(currentPathname) === "agents" &&
-    isAppMode &&
+    routeSpace === "agents" &&
     getPluginPanelRoutePluginId(currentPathname) === null &&
     (activeItemId === null || activeItemId === NEW_THREAD_NAVIGATION_ITEM_ID);
 
@@ -468,8 +468,12 @@ export function AppNavRail({
         focusedPane !== null &&
         sidebarSpaceForPaneContent(getActiveContent(focusedPane)) === space
       ) {
-        if (!isThreadListShowing) setSidebarOpen(true);
-        scrollVisibleSidebarToTop();
+        if (routeSpace !== space) {
+          openSpace(space);
+        } else {
+          if (!isThreadListShowing) setSidebarOpen(true);
+          scrollVisibleSidebarToTop();
+        }
 
         return;
       }
@@ -642,7 +646,9 @@ export function AppNavRail({
   );
 
   const focusedPane =
-    layout === null ? null : findPane(layout.root, layout.focusedPaneId);
+    !isAppMode || layout === null
+      ? null
+      : findPane(layout.root, layout.focusedPaneId);
 
   const focusedPaneContent =
     focusedPane === null ? null : getActiveContent(focusedPane);
@@ -652,7 +658,6 @@ export function AppNavRail({
       ? null
       : sidebarSpaceForPaneContent(focusedPaneContent);
 
-  const routeSpace = isAppMode ? sidebarSpaceForPath(currentPathname) : null;
   const resolvedSpace = focusedPaneSpace ?? routeSpace;
 
   const [lastShownSpace, setLastShownSpace] = useState<SidebarSpace>(
@@ -934,7 +939,7 @@ export function AppNavRail({
                     label={space.label}
                     item={space.item}
                     agentsActive={isHomeActive}
-                    isShowing={raisedSpace === space.id}
+                    isShowing={isAppMode && raisedSpace === space.id}
                     openInPaneNumbers={
                       openInPaneNumbersBySpace.get(space.id) ?? []
                     }
