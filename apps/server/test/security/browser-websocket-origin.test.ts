@@ -1,6 +1,9 @@
+import { createTerminalSession } from "@omnyo/db";
+import { INBOX_CALLER_THREAD_HEADER } from "@omnyo/domain";
 import { createNodeOmnyoSdk } from "@omnyo/sdk/node";
 import { afterEach, describe, expect, it } from "vitest";
 import WebSocket from "ws";
+import { seedThreadFixture } from "../helpers/seed.js";
 import {
   startTestServer,
   type RunningTestServer,
@@ -90,6 +93,56 @@ afterEach(async () => {
 });
 
 describe("browser WebSocket origin boundary", () => {
+  it("keeps interactive attach outside a thread's remote command grant", async () => {
+    server = await startTestServer();
+    const source = seedThreadFixture(server, { session: { id: "host_local" } });
+
+    const target = seedThreadFixture(server, {
+      session: { id: "host_worker" },
+    });
+
+    server.config.crossHostTerminalGrants = [
+      {
+        threadId: source.thread.id,
+        sourceHostId: source.host.id,
+        targetHostId: target.host.id,
+      },
+    ];
+
+    const command = createTerminalSession(server.db, {
+      hostId: target.host.id,
+      daemonSessionId: target.session.id,
+      threadId: source.thread.id,
+      environmentId: null,
+      singleCommand: true,
+      status: "running",
+      initialCwd: "/home/worker",
+      cols: 80,
+      rows: 24,
+      title: "Command",
+    });
+
+    const headers = {
+      "x-omnyo-local-token": server.localAuthToken,
+      [INBOX_CALLER_THREAD_HEADER]: source.thread.id,
+    };
+
+    const read = await fetch(
+      `${server.baseUrl}/api/v1/terminals/${command.id}`,
+      { headers },
+    );
+
+    expect(read.status).toBe(200);
+    expect(await read.json()).toMatchObject({ id: command.id });
+    await expect(
+      rejectedWebSocketStatus(
+        websocketUrl(server.baseUrl, `/ws/terminals/${command.id}`),
+        undefined,
+        headers,
+      ),
+    ).resolves.toBe(403);
+  });
+
   it("rejects hostile browser origins on realtime and terminal sockets", async () => {
     server = await startTestServer();
     const realtimeUrl = websocketUrl(server.baseUrl, "/ws");

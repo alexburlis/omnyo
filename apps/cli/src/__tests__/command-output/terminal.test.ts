@@ -1,7 +1,13 @@
 import { Buffer } from "node:buffer";
 import { Readable } from "node:stream";
 import { describe, expect, it, vi } from "vitest";
-import { TERMINAL_DATA_MAX_BYTES } from "@omnyo/domain";
+import {
+  INBOX_CALLER_AUTOMATION_HEADER,
+  INBOX_CALLER_AUTOMATION_RUN_HEADER,
+  INBOX_CALLER_THREAD_HEADER,
+  TERMINAL_DATA_MAX_BYTES,
+} from "@omnyo/domain";
+import * as nodeWebsocket from "@omnyo/sdk/node-websocket";
 import {
   collectLogLines,
   collectLogPayloads,
@@ -54,6 +60,40 @@ describe("omnyo terminal command output", () => {
 
   const register: CommandRegistrar = (program) =>
     registerTerminalCommands(program, () => "http://server");
+
+  it("keeps authentication and the current caller on terminal attach", async () => {
+    vi.stubEnv("OMNYO_THREAD_ID", " thr_agent ");
+    vi.stubEnv("OMNYO_AUTOMATION_ID", "auto_nightly");
+    vi.stubEnv("OMNYO_AUTOMATION_RUN_ID", "run_7");
+    vi.stubEnv(
+      "OMNYO_SERVER_HEADERS",
+      JSON.stringify({
+        authorization: "Bearer fixture",
+        [INBOX_CALLER_THREAD_HEADER.toUpperCase()]: "thr_stale",
+      }),
+    );
+
+    const connect = vi.fn(() => {
+      throw new Error("Stopped before opening the socket");
+    });
+
+    const factory = vi
+      .spyOn(nodeWebsocket, "createNodeWebsocketFactory")
+      .mockReturnValueOnce(connect);
+
+    await expect(
+      runCommand(["terminal", "attach", "term-1"], register),
+    ).rejects.toThrow("process.exit:1");
+    expect(connect).toHaveBeenCalledWith("ws://server/ws/terminals/term-1");
+    expect(factory).toHaveBeenCalledWith({
+      headers: {
+        authorization: "Bearer fixture",
+        [INBOX_CALLER_THREAD_HEADER]: "thr_agent",
+        [INBOX_CALLER_AUTOMATION_HEADER]: "auto_nightly",
+        [INBOX_CALLER_AUTOMATION_RUN_HEADER]: "run_7",
+      },
+    });
+  });
 
   it("does not document scope selectors on send", async () => {
     const sendHelp = await getHelpOutput(["terminal", "send"], register);
@@ -142,6 +182,40 @@ describe("omnyo terminal command output", () => {
           mode: "argv",
           argv: ["C:\\Program Files\\tool.exe", "hello world", "it's"],
         },
+      }),
+    });
+  });
+
+  it("keeps the explicit host, cwd and command when called from a chat", async () => {
+    vi.stubEnv("OMNYO_THREAD_ID", "thr_build");
+    const cwd = "/home/worker";
+
+    const { spies } = await runCliCase({
+      args: [
+        "terminal",
+        "create",
+        "--host",
+        "host-1",
+        "--cwd",
+        cwd,
+        "--command",
+        "id",
+      ],
+      register,
+      api: {
+        "v1.hosts.$get": [makeHost()],
+        "v1.terminals.$post": makeTerminalSession({
+          threadId: "thr_build",
+          environmentId: null,
+          initialCwd: cwd,
+        }),
+      },
+    });
+
+    expect(spies["v1.terminals.$post"]).toHaveBeenCalledWith({
+      json: expect.objectContaining({
+        start: { mode: "command", command: "id" },
+        target: { kind: "host_path", hostId: "host-1", cwd },
       }),
     });
   });

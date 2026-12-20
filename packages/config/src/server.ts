@@ -25,6 +25,7 @@ import {
   OMNYO_EXTERNAL_URL_ENV,
   OMNYO_INHERITED_SKILLS_ROOTS_ENV,
   OMNYO_CROSS_HOST_ALLOWED_CALLER_HOSTS_ENV,
+  OMNYO_CROSS_HOST_TERMINAL_GRANTS_ENV,
   OMNYO_USAGE_COLLECTOR_URL_ENV,
   OMNYO_USAGE_COUNT_REGION_ENV,
   OMNYO_LOCAL_AUTH_TOKEN_ENV,
@@ -46,6 +47,7 @@ import {
   PUBLIC_BETA_COLLECTION_DISABLED,
   DEFAULT_OMNYO_SERVER_BIND_HOST,
   DEFAULT_OMNYO_TELEMETRY,
+  parseCrossHostTerminalGrants,
   parseServerBindHost,
   type ServerBindHost,
 } from "./env-vars.js";
@@ -70,6 +72,9 @@ export interface ServerConfig
   OMNYO_HOST_DAEMON_PORT: number;
   OMNYO_INHERITED_SKILLS_ROOTS: string[];
   OMNYO_CROSS_HOST_ALLOWED_CALLER_HOSTS: string[];
+  OMNYO_CROSS_HOST_TERMINAL_GRANTS: ReturnType<
+    typeof parseCrossHostTerminalGrants
+  >;
   OMNYO_USAGE_COLLECTOR_URL?: string;
   OMNYO_USAGE_COUNT_REGION?: string;
   OMNYO_SENTRY_DSN: string;
@@ -86,7 +91,7 @@ export interface ServerConfig
 
 type LoadServerConfigArgs = LoadCommonConfigArgs;
 
-export { parseServerBindHost };
+export { parseCrossHostTerminalGrants, parseServerBindHost };
 
 export type { ServerBindHost };
 
@@ -173,6 +178,12 @@ export function loadServerConfig(
       context: loader.context,
       defaultValue: [],
       definition: OMNYO_CROSS_HOST_ALLOWED_CALLER_HOSTS_ENV,
+      env: loader.env,
+    }),
+    OMNYO_CROSS_HOST_TERMINAL_GRANTS: readEnvVarWithDefault({
+      context: loader.context,
+      defaultValue: [],
+      definition: OMNYO_CROSS_HOST_TERMINAL_GRANTS_ENV,
       env: loader.env,
     }),
     OMNYO_SENTRY_DSN: PUBLIC_BETA_COLLECTION_DISABLED

@@ -14,6 +14,7 @@ import {
 import { audienceForThread } from "../ws/audience.js";
 import type { AppDeps } from "../types.js";
 import { requirePublicThread } from "../services/lib/entity-lookup.js";
+import { hasRemoteCommandAccess } from "../services/terminals/remote-command-grant.js";
 import { interactiveOnlyProviderError } from "../services/threads/interactive-only-provider.js";
 import { actOnInbox, undoInboxMove } from "../services/inbox/actions.js";
 import {
@@ -402,8 +403,14 @@ export function registerInboxRoutes(app: Hono, deps: AppDeps): void {
         by: input.by,
         resume: input.resume,
         after: input.after,
-        assertTerminalHostAllowed: (hostId) =>
-          assertHostAllowedForCaller(context, hostId, "wait for a terminal"),
+        assertTerminalHostAllowed: (terminal) => {
+          if (!hasRemoteCommandAccess(context, deps, terminal))
+            assertHostAllowedForCaller(
+              context,
+              terminal.hostId,
+              "wait for a terminal",
+            );
+        },
       },
       requestInboxActor(context),
       now,

@@ -105,7 +105,7 @@ export interface RegisterWaitArgs {
   by: InboxWaitRegisterRequest["by"];
   resume: string | null;
   after: string | null;
-  assertTerminalHostAllowed?: (hostId: string) => void;
+  assertTerminalHostAllowed?: (terminal: TerminalSessionRow) => void;
 }
 
 const HOST_RECONNECT_PREFIX = "host-reconnect:";
@@ -718,7 +718,7 @@ export function registerWait(
         if (terminal === null)
           invalid("The terminal must be a command terminal in this chat.");
 
-        args.assertTerminalHostAllowed?.(terminal.hostId);
+        args.assertTerminalHostAllowed?.(terminal);
       }
 
       for (const sourceId of args.chats) {
