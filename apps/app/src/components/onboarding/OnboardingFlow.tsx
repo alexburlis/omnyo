@@ -336,6 +336,7 @@ function AgentStepContainer({
   providerSelection,
   onProviderSelectionChange,
   onEmitEvent,
+  onBack,
   onContinue,
 }: {
   chrome: StepChrome;
@@ -348,6 +349,7 @@ function AgentStepContainer({
     enabled: boolean,
   ) => void;
   onEmitEvent: (event: RecordTelemetryEventRequest) => void;
+  onBack?: () => void;
   onContinue: (ready: boolean) => void;
 }) {
   const statesQuery = useSystemProviderStates({
@@ -443,7 +445,11 @@ function AgentStepContainer({
       const current = signInRef.current;
 
       if (current === null) {
-        if (outcome === "cancelled") setSignInFlow({ kind: "idle" });
+        if (outcome === "cancelled") {
+          setSignInFlow((prev) =>
+            prev.kind === "idle" ? prev : { kind: "idle" },
+          );
+        }
 
         return;
       }
@@ -676,6 +682,26 @@ function AgentStepContainer({
           };
         });
 
+  const effectiveAgents: OnboardingAgent[] | null =
+    agents === null
+      ? null
+      : poolActive
+        ? agents.map((agent) =>
+            agent.state.status === "signIn" &&
+            [...pooledProviderIds].some((id) =>
+              matchesOnboardingProvider(id, agent.id),
+            )
+              ? {
+                  ...agent,
+                  state: {
+                    status: "ready",
+                    detail: "Ready via Account Pooler",
+                  },
+                }
+              : agent,
+          )
+        : agents;
+
   const installedPlugins = pluginListQuery.data?.plugins;
   const checkingProviders = hostId !== null && detectionQuery.isPending;
 
@@ -732,7 +758,7 @@ function AgentStepContainer({
         id: definition.id,
         logoUrl: plugin?.compactIconUrl ?? plugin?.logoUrl ?? null,
       },
-      agents: (agents ?? []).filter((agent) =>
+      agents: (effectiveAgents ?? []).filter((agent) =>
         matchesOnboardingProvider(definition.id, agent.id),
       ),
     };
@@ -740,7 +766,14 @@ function AgentStepContainer({
 
   const selectedAgentReady = (providerStates: typeof states) =>
     providerStates?.some((state) => {
-      if (state.status !== "ready") return false;
+      const readyViaPool =
+        poolActive &&
+        (state.status === "unauthenticated" || state.status === "expired") &&
+        [...pooledProviderIds].some((id) =>
+          matchesOnboardingProvider(id, state.providerId),
+        );
+
+      if (state.status !== "ready" && !readyViaPool) return false;
 
       const choice = choices.find((item) =>
         matchesOnboardingProvider(item.id, state.providerId),
@@ -847,10 +880,18 @@ function AgentStepContainer({
           choices.some((choice) => choice.selected))
       }
       primaryBusy={savingProviders}
+      onBack={onBack}
       onPrimary={() => void saveProviders()}
-      secondaryLabel={setupApplied || loadError ? "Skip for now" : undefined}
+      secondaryLabel={
+        setupApplied ||
+        loadError ||
+        installedPlugins === undefined ||
+        checkingProviders
+          ? "Skip for now"
+          : undefined
+      }
       onSecondary={() => {
-        if (installedPlugins === undefined) {
+        if (installedPlugins === undefined || checkingProviders) {
           onContinue(false);
 
           return;
@@ -874,24 +915,7 @@ function AgentStepContainer({
         ) : null}
         <AgentStep
           machineName={hostName}
-          agents={
-            poolActive
-              ? (agents ?? []).map((agent) =>
-                  agent.state.status === "signIn" &&
-                  [...pooledProviderIds].some((id) =>
-                    matchesOnboardingProvider(id, agent.id),
-                  )
-                    ? {
-                        ...agent,
-                        state: {
-                          status: "ready",
-                          detail: "Ready via Account Pooler",
-                        },
-                      }
-                    : agent,
-                )
-              : agents
-          }
+          agents={effectiveAgents}
           choices={choices.filter((choice) => {
             if (poolActive) return pooledProviderIds.has(choice.id);
 
@@ -930,7 +954,7 @@ function AgentStepContainer({
             <div className="pt-2.5">
               <AgentStep
                 machineName={hostName}
-                agents={agents}
+                agents={effectiveAgents}
                 choices={choices.filter((choice) =>
                   poolActive
                     ? !pooledProviderIds.has(choice.id)
@@ -971,7 +995,7 @@ function ProjectsStepContainer({
   chrome: StepChrome;
   hostId: string | null;
   projectIdsAtOpen: ReadonlySet<string> | null;
-  onBack: () => void;
+  onBack?: () => void;
   onContinue: () => void;
   onSkip: () => void;
   onDraftChange: (draft: readonly OnboardingProjectDraft[]) => void;
@@ -1186,7 +1210,7 @@ function PluginsStepContainer({
   onContinue,
 }: {
   chrome: StepChrome;
-  onBack: () => void;
+  onBack?: () => void;
   onContinue: () => void;
 }) {
   const listQuery = usePluginList({ enabled: true, full: true });
@@ -1300,6 +1324,7 @@ function AutomationsStepContainer({
   scheduled,
   contentFeedQueued,
   sentryEnabled,
+  accountPoolEnabled,
   onScheduledChange,
   onContentFeedQueuedChange,
   onBack,
@@ -1310,11 +1335,12 @@ function AutomationsStepContainer({
   scheduled: ScheduledStarters;
   contentFeedQueued: boolean;
   sentryEnabled: boolean;
+  accountPoolEnabled: boolean;
   onScheduledChange: (
     update: (current: ScheduledStarters) => ScheduledStarters,
   ) => void;
   onContentFeedQueuedChange: (queued: boolean) => void;
-  onBack: () => void;
+  onBack?: () => void;
   onContinue: () => void;
 }) {
   const queryClient = useQueryClient();
@@ -1377,9 +1403,56 @@ function AutomationsStepContainer({
     ...(effectiveHostId === null ? {} : { hostId: effectiveHostId }),
   });
 
+  const accountPoolQuery = useQuery({
+    queryKey: ["onboarding", "account-pool-status"],
+    enabled: accountPoolEnabled,
+    queryFn: ({ signal }) =>
+      sdk.plugins.callRpc({
+        pluginId: "account-pool",
+        method: "status.get",
+        input: null,
+        outputSchema: accountPoolStatusSchema,
+        signal,
+      }),
+    refetchOnWindowFocus: false,
+    staleTime: 60_000,
+    retry: false,
+  });
+
+  const poolActive =
+    accountPoolQuery.data !== undefined &&
+    (accountPoolQuery.data.enabledAccountCount > 0 ||
+      accountPoolQuery.data.routing.claude ||
+      accountPoolQuery.data.routing.codex);
+
+  const pooledProviderIds = new Set<OnboardingProviderId>();
+
+  if (poolActive && accountPoolQuery.data) {
+    if (
+      accountPoolQuery.data.routing.claude ||
+      accountPoolQuery.data.enabledAccountCount > 0
+    ) {
+      pooledProviderIds.add("claude-code");
+    }
+
+    if (
+      accountPoolQuery.data.routing.codex ||
+      accountPoolQuery.data.enabledAccountCount > 0
+    ) {
+      pooledProviderIds.add("codex");
+    }
+  }
+
   const readyAgent =
-    statesQuery.data?.providers.find((state) => state.status === "ready") ??
-    null;
+    statesQuery.data?.providers.find(
+      (state) =>
+        state.status === "ready" ||
+        (poolActive &&
+          (state.status === "unauthenticated" || state.status === "expired") &&
+          [...pooledProviderIds].some((id) =>
+            matchesOnboardingProvider(id, state.providerId),
+          )),
+    ) ?? null;
 
   const modelsQuery = useSystemExecutionOptions({
     enabled: effectiveHostId !== null && readyAgent !== null,
@@ -1590,7 +1663,7 @@ function ChatsStepContainer({
   onSkip,
 }: {
   chrome: StepChrome;
-  onBack: () => void;
+  onBack?: () => void;
   onContinue: () => void;
   onSkip: () => void;
 }) {
@@ -1634,7 +1707,7 @@ function DevicesStepContainer({
 }: {
   chrome: StepChrome;
   hostId: string | null;
-  onBack: () => void;
+  onBack?: () => void;
   onContinue: () => void;
 }) {
   const configQuery = useSystemConfig();
@@ -1676,17 +1749,25 @@ function DevicesStepContainer({
 export function TeamChatStepContainer({
   chrome,
   slackImportQueued,
+  inviteUrl: inviteUrlProp,
+  explicitlyEnabled: explicitlyEnabledProp,
   provisionallyEnabledRef,
   onSlackImportQueuedChange,
+  onInviteUrlChange,
+  onExplicitlyEnabledChange,
   onBack,
   onContinue,
   onSkip,
 }: {
   chrome: StepChrome;
   slackImportQueued: boolean;
+  inviteUrl?: string | null;
+  explicitlyEnabled?: boolean;
   provisionallyEnabledRef: { current: boolean };
   onSlackImportQueuedChange: (queued: boolean) => void;
-  onBack: () => void;
+  onInviteUrlChange?: (url: string | null) => void;
+  onExplicitlyEnabledChange?: (enabled: boolean) => void;
+  onBack?: () => void;
   onContinue: () => void;
   onSkip: () => void;
 }) {
@@ -1702,7 +1783,15 @@ export function TeamChatStepContainer({
     null,
   );
 
-  const [inviteUrl, setInviteUrl] = useState<string | null>(null);
+  const [localInviteUrl, setLocalInviteUrl] = useState<string | null>(null);
+  const [localExplicitlyEnabled, setLocalExplicitlyEnabled] = useState(false);
+  const inviteUrl = inviteUrlProp ?? localInviteUrl;
+  const setInviteUrl = onInviteUrlChange ?? setLocalInviteUrl;
+  const explicitlyEnabled = explicitlyEnabledProp ?? localExplicitlyEnabled;
+
+  const setExplicitlyEnabled =
+    onExplicitlyEnabledChange ?? setLocalExplicitlyEnabled;
+
   const [teamBusy, setTeamBusy] = useState(false);
   const [teamError, setTeamError] = useState<string | null>(null);
   const [slackDialogOpen, setSlackDialogOpen] = useState(false);
@@ -1738,10 +1827,16 @@ export function TeamChatStepContainer({
     setTeamError(null);
 
     try {
-      if (enabled && !teamChatEnabled) {
-        provisionallyEnabledRef.current = true;
-      } else if (!enabled) {
+      if (enabled) {
+        if (!teamChatEnabled) {
+          provisionallyEnabledRef.current = true;
+        }
+
+        setExplicitlyEnabled(true);
+      } else {
         provisionallyEnabledRef.current = false;
+        setExplicitlyEnabled(false);
+        setInviteUrl(null);
         onSlackImportQueuedChange(false);
       }
 
@@ -1807,6 +1902,8 @@ export function TeamChatStepContainer({
 
   const handleSkip = () => {
     setTeamError(null);
+    setExplicitlyEnabled(false);
+    setInviteUrl(null);
     onSlackImportQueuedChange(false);
 
     if (provisionallyEnabledRef.current) {
@@ -1823,6 +1920,9 @@ export function TeamChatStepContainer({
     onContinue();
   };
 
+  const readyToContinue =
+    slackImportQueued || inviteUrl !== null || explicitlyEnabled;
+
   return (
     <OnboardingLayout
       {...chrome}
@@ -1831,16 +1931,10 @@ export function TeamChatStepContainer({
       description="Optional. Invite teammates over GitHub or import from Slack."
       actionComplete={slackImportQueued}
       actionCompleteLabel="Slack imported"
-      primaryLabel={
-        slackImportQueued || inviteUrl !== null ? "Continue" : "Skip"
-      }
-      primaryVariant={
-        slackImportQueued || inviteUrl !== null ? "default" : "outline"
-      }
+      primaryLabel={readyToContinue ? "Continue" : "Skip"}
+      primaryVariant={readyToContinue ? "default" : "outline"}
       primaryBusy={teamBusy}
-      onPrimary={
-        slackImportQueued || inviteUrl !== null ? handleContinue : handleSkip
-      }
+      onPrimary={readyToContinue ? handleContinue : handleSkip}
       onBack={onBack}
     >
       <TeamChatStep
@@ -1890,7 +1984,7 @@ function AnalyticsStepContainer({
   chrome: StepChrome;
   onOptInFlush: () => void;
   onDeclineDiscard: () => void;
-  onBack: () => void;
+  onBack?: () => void;
   onFinish: (outcome: "completed" | "skipped") => void;
 }) {
   const usage = useUsagePrivacy();
@@ -1932,6 +2026,13 @@ function AnalyticsStepContainer({
   };
 
   const handleDecline = async () => {
+    if (saveError !== null) {
+      onDeclineDiscard();
+      onFinish("skipped");
+
+      return;
+    }
+
     setSaveError(null);
 
     if (!buildDisabled && usage.data?.product.effective === true) {
@@ -1970,7 +2071,7 @@ function AnalyticsStepContainer({
       description="Optional. Share anonymous usage data so we can make Omnyo better."
       primaryLabel="Share & finish"
       primaryVariant="outline"
-      secondaryLabel="Not now"
+      secondaryLabel={saveError !== null ? "Finish anyway" : "Not now"}
       primaryBusy={pending}
       primaryDisabled={pending}
       onPrimary={() => {
@@ -2063,6 +2164,14 @@ export function OnboardingFlow({
 
   const [contentFeedQueued, setContentFeedQueued] = useState(false);
   const [slackImportQueued, setSlackImportQueued] = useState(false);
+
+  const [teamChatInviteUrl, setTeamChatInviteUrl] = useState<string | null>(
+    null,
+  );
+
+  const [teamChatExplicitlyEnabled, setTeamChatExplicitlyEnabled] =
+    useState(false);
+
   const teamChatProvisionallyEnabledRef = useRef(false);
   const setPluginEnabled = useSetPluginEnabled();
   const updateSettings = useUpdateGeneralSettings();
@@ -2227,36 +2336,45 @@ export function OnboardingFlow({
   }, [emitOnboardingEvent, entry, step]);
   const finishedRef = useRef(false);
 
-  const close = (outcome: "completed" | "skipped") => {
+  const close = (
+    outcome: "completed" | "skipped",
+    options: { aborted?: boolean } = {},
+  ) => {
     if (finishedRef.current) return;
     finishedRef.current = true;
+    const aborted = options.aborted === true;
 
-    if (outcome === "skipped") {
+    if (aborted) {
       setSlackImportQueued(false);
+      setTeamChatInviteUrl(null);
+      setTeamChatExplicitlyEnabled(false);
 
       if (teamChatProvisionallyEnabledRef.current) {
         teamChatProvisionallyEnabledRef.current = false;
         void setPluginEnabled(TEAM_CHAT_PLUGIN_ID, false);
       }
-
-      emitOnboardingEvent({
-        name: "onboarding_step_skipped",
-        properties: { step, entry },
-      });
     } else {
       teamChatProvisionallyEnabledRef.current = false;
-      emitOnboardingEvent({
-        name: "onboarding_step_completed",
-        properties: { step, entry },
-      });
     }
 
     emitOnboardingEvent({
-      name: "onboarding_finished",
-      properties: { outcome, entry, last_step: step },
+      name:
+        outcome === "completed"
+          ? "onboarding_step_completed"
+          : "onboarding_step_skipped",
+      properties: { step, entry },
     });
 
-    if (outcome === "completed" && contentFeedQueued) {
+    emitOnboardingEvent({
+      name: "onboarding_finished",
+      properties: {
+        outcome: aborted ? "skipped" : "completed",
+        entry,
+        last_step: step,
+      },
+    });
+
+    if (!aborted && contentFeedQueued) {
       void navigate(
         getPluginPanelRoutePath({
           pluginId: AUTOMATIONS_PLUGIN_ID,
@@ -2300,8 +2418,12 @@ export function OnboardingFlow({
   const steps = onboardingSteps({
     mode,
     accountAlreadyConnected,
-    fullDiskAccessGranted: fdaGranted,
-    browserAlreadyConnected: browserConnected,
+    fullDiskAccessGranted:
+      fdaGranted &&
+      step !== "permissions" &&
+      !completedSteps.has("permissions"),
+    browserAlreadyConnected:
+      browserConnected && step !== "browser" && !completedSteps.has("browser"),
     macosPermissions:
       desktopInfo?.platform === "macos" ||
       macosPermissionsQuery.data?.platform === "darwin",
@@ -2323,7 +2445,7 @@ export function OnboardingFlow({
     steps,
     previousStep,
     onSelectStep: showStep,
-    onSkipAll: () => close("skipped"),
+    onSkipAll: () => close("skipped", { aborted: true }),
   };
 
   const autoSkippedRef = useRef(new Set<OnboardingStepId>());
@@ -2352,6 +2474,17 @@ export function OnboardingFlow({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [entry, step, steps]);
 
+  const previousVisibleStep = adjacentOnboardingStep({
+    steps,
+    step,
+    direction: -1,
+  });
+
+  const handleBack =
+    previousVisibleStep !== null
+      ? () => showStep(previousVisibleStep)
+      : undefined;
+
   const goTo = (direction: 1 | -1) => () => {
     const next = adjacentOnboardingStep({ steps, step, direction });
 
@@ -2379,6 +2512,7 @@ export function OnboardingFlow({
         return (
           <AccountStep
             chrome={chrome}
+            onGitHubSignedIn={() => setSignedInToAccount(true)}
             onSignedInStandalone={() => {
               setSignedInToAccount(true);
               advance("completed")();
@@ -2436,6 +2570,7 @@ export function OnboardingFlow({
               setProviderSelection((current) => ({ ...current, [id]: enabled }))
             }
             onEmitEvent={emitOnboardingEvent}
+            onBack={handleBack}
             onContinue={(ready) => advance(ready ? "completed" : "skipped")()}
           />
         );
@@ -2447,7 +2582,7 @@ export function OnboardingFlow({
             onChange={(next) => {
               setInterfaceDetail(next);
             }}
-            onBack={goTo(-1)}
+            onBack={handleBack}
             onContinue={advance("completed")}
           />
         );
@@ -2459,7 +2594,7 @@ export function OnboardingFlow({
             permissions={macosPermissionsQuery.data ?? null}
             checking={macosPermissionsQuery.isFetching}
             onRecheck={handleRecheckMacosPermissions}
-            onBack={goTo(-1)}
+            onBack={handleBack}
             onContinue={advance("completed")}
             onSkip={advance("skipped")}
           />
@@ -2470,7 +2605,7 @@ export function OnboardingFlow({
             chrome={chrome}
             hostId={hostId}
             projectIdsAtOpen={projectIdsAtOpen}
-            onBack={goTo(-1)}
+            onBack={handleBack}
             onContinue={advance("completed")}
             onSkip={advance("skipped")}
             onDraftChange={setProjectDraft}
@@ -2480,7 +2615,7 @@ export function OnboardingFlow({
         return (
           <ChatsStepContainer
             chrome={chrome}
-            onBack={goTo(-1)}
+            onBack={handleBack}
             onContinue={advance("completed")}
             onSkip={advance("skipped")}
           />
@@ -2495,7 +2630,7 @@ export function OnboardingFlow({
                 ? "If macOS asks, choose Always Allow so Omnyo stays in sync."
                 : null
             }
-            onBack={goTo(-1)}
+            onBack={handleBack}
             onContinue={advance("completed")}
             onSkip={advance("skipped")}
             onConnectedChange={setBrowserConnected}
@@ -2514,9 +2649,13 @@ export function OnboardingFlow({
                     window.omnyoDesktop?.browser?.openMacosSpotlightSettings?.()
                 : undefined
             }
-            onBack={goTo(-1)}
+            onBack={handleBack}
+            onSkip={advance("skipped")}
             onContinue={() => {
-              setStorageConfigured(true);
+              if (pluginEnabled(STORAGE_RETENTION_PLUGIN_ID)) {
+                setStorageConfigured(true);
+              }
+
               advance("completed")();
             }}
           />
@@ -2525,7 +2664,7 @@ export function OnboardingFlow({
         return (
           <PluginsStepContainer
             chrome={chrome}
-            onBack={goTo(-1)}
+            onBack={handleBack}
             onContinue={advance("completed")}
           />
         );
@@ -2534,7 +2673,7 @@ export function OnboardingFlow({
           <RecommendedSkillsStep
             chrome={chrome}
             hostId={primaryHost?.status === "connected" ? hostId : null}
-            onBack={goTo(-1)}
+            onBack={handleBack ?? (() => undefined)}
             onContinue={() => {
               setSkillLabels(["Poteto Mode", "RTK"]);
               advance("completed")();
@@ -2550,9 +2689,10 @@ export function OnboardingFlow({
             scheduled={scheduledStarters}
             contentFeedQueued={contentFeedQueued}
             sentryEnabled={pluginEnabled(SENTRY_PLUGIN_ID)}
+            accountPoolEnabled={pluginEnabled("account-pool")}
             onScheduledChange={setScheduledStarters}
             onContentFeedQueuedChange={setContentFeedQueued}
-            onBack={goTo(-1)}
+            onBack={handleBack}
             onContinue={advance(
               Object.keys(scheduledStarters).length > 0 || contentFeedQueued
                 ? "completed"
@@ -2565,7 +2705,7 @@ export function OnboardingFlow({
           <DevicesStepContainer
             chrome={chrome}
             hostId={hostId}
-            onBack={goTo(-1)}
+            onBack={handleBack}
             onContinue={advance("completed")}
           />
         );
@@ -2574,9 +2714,13 @@ export function OnboardingFlow({
           <TeamChatStepContainer
             chrome={chrome}
             slackImportQueued={slackImportQueued}
+            inviteUrl={teamChatInviteUrl}
+            explicitlyEnabled={teamChatExplicitlyEnabled}
             provisionallyEnabledRef={teamChatProvisionallyEnabledRef}
             onSlackImportQueuedChange={setSlackImportQueued}
-            onBack={goTo(-1)}
+            onInviteUrlChange={setTeamChatInviteUrl}
+            onExplicitlyEnabledChange={setTeamChatExplicitlyEnabled}
+            onBack={handleBack}
             onContinue={advance("completed")}
             onSkip={advance("skipped")}
           />
@@ -2587,8 +2731,8 @@ export function OnboardingFlow({
             chrome={chrome}
             onOptInFlush={flushOnboardingHistory}
             onDeclineDiscard={discardOnboardingHistory}
-            onBack={goTo(-1)}
-            onFinish={(outcome) => close(outcome)}
+            onBack={handleBack}
+            onFinish={(outcome) => close(outcome, { aborted: false })}
           />
         );
     }
@@ -2607,7 +2751,11 @@ export function OnboardingFlow({
             fullDiskAccessGranted={fdaGranted}
             storageConfigured={storageConfigured}
             skillLabels={skillLabels}
-            teamChatReady={slackImportQueued}
+            teamChatReady={
+              slackImportQueued ||
+              teamChatInviteUrl !== null ||
+              teamChatExplicitlyEnabled
+            }
             hostId={hostId}
             hostName={primaryHost?.name ?? null}
             projectDraft={projectDraft}

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { OmnyoDesktopConnectServer } from "@omnyo/desktop-contract";
 import { Button } from "@omnyo/shared-ui/button";
 import { Icon } from "@omnyo/shared-ui/icon";
@@ -18,12 +18,14 @@ type AccountPhase =
 
 export function AccountStep({
   chrome,
+  onGitHubSignedIn,
   onSignedInStandalone,
   onLinkedRemote,
   onContinueStandalone,
   onActionTelemetry,
 }: {
   chrome: OnboardingStepChrome;
+  onGitHubSignedIn?: () => void;
   onSignedInStandalone: () => void;
   onLinkedRemote: (
     mode: "controller-only" | "linked-worker",
@@ -38,6 +40,14 @@ export function AccountStep({
 }) {
   const [phase, setPhase] = useState<AccountPhase>({ kind: "idle" });
   const [selectedHandle, setSelectedHandle] = useState<string | null>(null);
+  const isMountedRef = useRef(true);
+  useEffect(() => {
+    isMountedRef.current = true;
+
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
   const desktopAccount = window.omnyoDesktop?.onboardingAccount;
 
   const selectedServer =
@@ -60,6 +70,8 @@ export function AccountStep({
 
     try {
       const result = await desktopAccount.signInAndDiscoverServers();
+
+      if (!isMountedRef.current) return;
 
       if (result.cancelled) {
         setPhase({ kind: "idle" });
@@ -84,6 +96,7 @@ export function AccountStep({
       }
 
       onActionTelemetry("github_signin", "succeeded");
+      onGitHubSignedIn?.();
 
       if (result.servers.length > 0) {
         setSelectedHandle(result.servers[0]?.handle ?? null);
@@ -95,6 +108,8 @@ export function AccountStep({
       setPhase({ kind: "linked", mode: "standalone", serverName: null });
       onSignedInStandalone();
     } catch (error) {
+      if (!isMountedRef.current) return;
+
       const message =
         error instanceof Error
           ? error.message
@@ -124,6 +139,8 @@ export function AccountStep({
           ? await desktopAccount.connectControllerOnly(server)
           : await desktopAccount.connectAndLinkWorker(server);
 
+      if (!isMountedRef.current) return;
+
       if (!result.ok) {
         setPhase({ kind: "error", message: result.error });
         onActionTelemetry(mode, "failed", "link_failed");
@@ -140,6 +157,8 @@ export function AccountStep({
       setPhase({ kind: "linked", mode, serverName: server.name });
       onLinkedRemote(mode, server.name);
     } catch (error) {
+      if (!isMountedRef.current) return;
+
       const message =
         error instanceof Error
           ? error.message
@@ -170,7 +189,9 @@ export function AccountStep({
       description={
         phase.kind === "choose-mode"
           ? `Sync settings, models, and plugins from ${selectedServer?.name ?? "your main machine"}.`
-          : "Sign in with GitHub to sync with your existing Omnyo devices, or set up this Mac standalone."
+          : phase.kind === "linking"
+            ? "Connecting to your workspace…"
+            : "Sign in with GitHub to sync with your existing Omnyo devices, or set up this Mac standalone."
       }
       primaryLabel={completed ? "Continue" : "Skip"}
       primaryVariant={completed ? "default" : "outline"}
@@ -251,6 +272,19 @@ export function AccountStep({
               </button>
             </div>
           </div>
+        ) : phase.kind === "linking" ? (
+          <div className="flex items-center gap-2.5 rounded-xl border border-border bg-card px-4 py-3.5 text-sm text-muted-foreground">
+            <Icon
+              name="Spinner"
+              aria-hidden
+              className="size-4 shrink-0 animate-spin"
+            />
+            <span>
+              {phase.mode === "controller-only"
+                ? "Connecting as controller…"
+                : "Linking this machine as a worker…"}
+            </span>
+          </div>
         ) : completed ? (
           <div className="rounded-xl border border-border bg-card px-4 py-3.5">
             <SuccessCheck
@@ -280,11 +314,12 @@ export function AccountStep({
             </Button>
             <button
               type="button"
+              disabled={busy}
               onClick={() => {
                 onActionTelemetry("standalone", "skipped");
                 onContinueStandalone();
               }}
-              className="text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+              className="text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline disabled:pointer-events-none disabled:opacity-50"
             >
               Set up this Mac standalone
             </button>
