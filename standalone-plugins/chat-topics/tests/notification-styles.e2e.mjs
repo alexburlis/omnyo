@@ -151,6 +151,11 @@ try {
   await assertUnreadGutter(page, "main > .ct-row", [".ct-row-title"]);
   await page.locator("main").evaluate(
     (main, markup) => {
+      // The desktop sidebar supplies raised navigation styles alongside the list selection.
+      main.style.setProperty("--rail-thumb", "#36383d");
+      main.style.setProperty("--rail-thumb-shadow", "inset 0 1px #fff3, 0 2px 6px #0003");
+      main.style.setProperty("--sidebar-selected", "#ffffff1a");
+
       const feed = document.createElement("aside");
 
       feed.className = "ctf";

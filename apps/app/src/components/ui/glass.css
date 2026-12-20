@@ -5,54 +5,37 @@
   :root,
   .light,
   .dark {
-    --glass-light: color-mix(in oklab, white 80%, var(--timeline-accent));
-    --glass-glint: color-mix(in oklab, var(--glass-light) 70%, transparent);
+    --glass-bolt-highlight: color-mix(
+      in oklab,
+      currentColor 28%,
+      var(--canvas)
+    );
+    --glass-bolt-tint: color-mix(
+      in oklab,
+      currentColor 58%,
+      var(--timeline-accent)
+    );
     --glass-reflection: color-mix(
       in oklab,
-      var(--timeline-accent) 9%,
+      var(--timeline-accent) 5%,
       transparent
     );
-    --glass-edge:
-      inset 0 1px var(--glass-glint),
-      inset 0 0 0 1px color-mix(in oklab, var(--ink) 9%, transparent),
-      inset 0 -1px color-mix(in oklab, var(--ink) 7%, transparent);
-    --glass-raised-shadow: var(--glass-edge), var(--material-shadow-raised);
-    --glass-float-shadow: var(--glass-edge), var(--material-shadow-float);
     --glass-face:
       radial-gradient(
         ellipse 75% 4rem at 5% 0%,
         var(--glass-reflection),
         transparent
       ),
-      linear-gradient(155deg, rgb(255 255 255 / 5%), transparent 48%),
-      radial-gradient(
-        ellipse 43% 2.75rem at 95% 100%,
-        var(--glass-reflection),
-        transparent
-      );
-    --glass-control: linear-gradient(
-      165deg,
-      rgb(255 255 255 / 22%),
-      transparent 44%,
-      rgb(0 0 0 / 6%) 85%,
-      rgb(255 255 255 / 12%)
-    );
-  }
-
-  .dark {
-    --glass-glint: color-mix(in oklab, var(--glass-light) 21%, transparent);
-    --glass-reflection: color-mix(
-      in oklab,
-      var(--timeline-accent) 8%,
-      transparent
-    );
+      linear-gradient(rgb(255 255 255 / 3%), transparent 4rem);
   }
 
   @layer components {
+    /* Material shadows already include the hairline and top highlight.
+       Keep the light on the container, leaving its controls to paint their
+       own hover, selection and keyboard focus. */
     .omnyo-glass-panel,
+    [data-thread-header-pane-actions],
     [data-follow-up-composer-anchor][data-composer-prompt-visible] {
-      --material-shadow-raised: var(--glass-raised-shadow);
-      --material-shadow-float: var(--glass-float-shadow);
       background-image: var(--glass-face);
     }
 
@@ -64,51 +47,17 @@
       );
     }
 
-    .omnyo-lit-sidebar
-      :is(
-        [data-slot="nav-strip-thumb"],
-        [data-slot="nav-action"][aria-current="page"],
-        .rail-avatar
-      ),
-    .omnyo-glass-button:enabled,
-    [data-promptbox-send-menu],
-    .omnyo-glass-lens {
-      background-image: var(--glass-control);
-    }
-
     [data-thread-header-pane-actions] {
       border-radius: var(--radius-xl);
       background-color: var(--surface-raised);
-      background-image: var(--glass-face);
-      box-shadow: var(--glass-edge);
     }
 
-    :is(
-        [data-thread-header-pane-actions],
-        [data-thread-header-workflow-actions],
-        [data-promptbox-standard-actions],
-        [data-sidebar-header-actions]
-      )
-      button:enabled:is(
-        :hover,
-        [aria-expanded="true"],
-        [aria-pressed="true"]
-      ):not(:focus-visible, [data-promptbox-submit-group] *) {
-      background-image: var(--glass-control);
-      box-shadow: var(--glass-edge);
+    /* A vertical wash stays even on both round buttons and wide pills. */
+    .omnyo-glass-button:enabled,
+    [data-promptbox-send-menu]:has([data-promptbox-submit-action]:enabled),
+    .omnyo-glass-lens {
+      background-image: linear-gradient(rgb(255 255 255 / 7%), transparent);
     }
-  }
-
-  .omnyo-lit-sidebar
-    .omnyo-sidebar-selected-row:not(
-      [data-sidebar-touch-armed="true"],
-      :focus-visible
-    ) {
-    box-shadow: var(--glass-edge);
-  }
-
-  [data-promptbox-send-menu] {
-    box-shadow: var(--glass-edge);
   }
 
   /* A split send button is one capsule, including its menu trigger. */

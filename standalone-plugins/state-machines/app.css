@@ -5,3 +5,20 @@
 @import "./src/styles/attention.css";
 @import "./src/styles/graph.css";
 @import "./src/styles/overview.css";
+
+/* Match the host's text contrast on filled run, outline and inspector rows. */
+:where(
+  .stm-run-toggle:hover,
+  .stm-run-chat:hover,
+  .stm-outline-state:hover,
+  .stm-outline-transition:hover,
+  .stm-next-row:hover
+) {
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
+}
+
+:where(.stm-outline--selected, .stm-next-row:active) {
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--muted-foreground-on-fill);
+}

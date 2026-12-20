@@ -2,7 +2,12 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { ServiceTier } from "@omnyo/domain";
-import { ModelSpeedControl, type ModelSpeed } from "./ModelSpeedControl";
+import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
+import {
+  MODEL_SPEED_BUTTON_CLASS_NAME,
+  ModelSpeedControl,
+  type ModelSpeed,
+} from "./ModelSpeedControl";
 
 afterEach(cleanup);
 
@@ -26,8 +31,9 @@ function renderSpeed(
   return render(
     <ModelSpeedControl
       speed={speed({ ...overrides, onChange })}
-      className=""
+      className={MODEL_SPEED_BUTTON_CLASS_NAME}
     />,
+    { wrapper: TooltipProvider },
   );
 }
 
@@ -47,7 +53,7 @@ it("toggles the primary tier from one button without a menu", () => {
   view.rerender(
     <ModelSpeedControl
       speed={speed({ value: "fast", onChange })}
-      className=""
+      className={MODEL_SPEED_BUTTON_CLASS_NAME}
     />,
   );
   expect(
@@ -86,7 +92,7 @@ it("offers Fast first and otherwise the first tier the model has", () => {
   view.rerender(
     <ModelSpeedControl
       speed={speed({ options: [ultrafast], onChange })}
-      className=""
+      className={MODEL_SPEED_BUTTON_CLASS_NAME}
     />,
   );
   fireEvent.click(
@@ -105,7 +111,19 @@ it.each(["default", "ultrafast"])(
       pressed: value === "ultrafast",
     });
 
-    expect(button.querySelectorAll("svg")).toHaveLength(2);
+    const bolts = button.querySelectorAll<SVGElement>('[data-icon="Zap"]');
+    expect(bolts).toHaveLength(2);
+    expect(button.className).not.toContain("bg-");
+
+    for (const bolt of bolts) {
+      if (value === "default") {
+        expect(bolt.style.fill).toBe("");
+      } else {
+        const id = bolt.style.fill.match(/url\(#(.+?)\)/u)?.[1];
+        expect(id).toBeTruthy();
+        expect(button.contains(document.getElementById(id ?? ""))).toBe(true);
+      }
+    }
   },
 );
 
@@ -127,7 +145,7 @@ it("steps from Fast to Ultrafast before returning to the default tier", () => {
   view.rerender(
     <ModelSpeedControl
       speed={speed({ options: [fast, ultrafast], value: "fast", onChange })}
-      className=""
+      className={MODEL_SPEED_BUTTON_CLASS_NAME}
     />,
   );
   fireEvent.click(
@@ -142,7 +160,7 @@ it("steps from Fast to Ultrafast before returning to the default tier", () => {
         value: "ultrafast",
         onChange,
       })}
-      className=""
+      className={MODEL_SPEED_BUTTON_CLASS_NAME}
     />,
   );
   expect(
@@ -171,7 +189,7 @@ it("describes what the faster tier does, preferring the provider's own words", (
         options: [{ ...fast, description: "1.5x speed" }],
         value: "default",
       })}
-      className=""
+      className={MODEL_SPEED_BUTTON_CLASS_NAME}
     />,
   );
   expect(
