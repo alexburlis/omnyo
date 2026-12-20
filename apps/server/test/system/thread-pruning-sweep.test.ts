@@ -21,6 +21,7 @@ import { describe, expect, it, vi } from "vitest";
 import { OWNER_AUDIENCE } from "../../src/ws/audience.js";
 import {
   COMPLETED_EVENT_OUTPUT_RETENTION_MS,
+  THREAD_PRUNING_POLICIES,
   getThreadHistoryState,
   historySourceIdentity,
   historyCachePath,
@@ -117,7 +118,13 @@ describe("thread pruning batch size", () => {
     ["shrinks in proportion to the overrun", 64, 64, 50, 32],
     ["never drops below the minimum", 64, 64, 10_000, 16],
     ["grows by a quarter while advances stay fast", 16, 16, 5, 20],
-    ["never grows above the sweep batch size", 60, 60, 5, 64],
+    [
+      "never grows above the sweep batch size",
+      THREAD_PRUNING_SWEEP_BATCH_SIZE - 4,
+      THREAD_PRUNING_SWEEP_BATCH_SIZE - 4,
+      5,
+      THREAD_PRUNING_SWEEP_BATCH_SIZE,
+    ],
     ["keeps its size when nothing was scanned", 40, 0, 500, 40],
   ])("%s", (_label, current, scanned, elapsedMs, expected) => {
     expect(nextThreadPruningBatchSize(current, scanned, elapsedMs)).toBe(
@@ -381,9 +388,11 @@ describe("thread pruning sweep", () => {
         (call) => call[1] === "Thread pruning policy advanced",
       );
 
-      expect(steps.length).toBeLessThanOrEqual(64);
+      expect(steps.length).toBeLessThanOrEqual(
+        THREAD_PRUNING_SWEEP_LIMITS.maxAdvances,
+      );
       expect(harness.db.select().from(threadPruningCursors).all()).toHaveLength(
-        4,
+        THREAD_PRUNING_POLICIES.length,
       );
       const before = getNextThreadPruningPolicy(harness.db, new Set());
       expect(before).not.toBeNull();
