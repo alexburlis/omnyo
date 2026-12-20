@@ -57,6 +57,7 @@ import {
   purgeThreadOpenHistoryCache,
 } from "@/hooks/cache-owners/thread-open-cache-owner";
 import {
+  mountedOlderRangeFromPage,
   mountedRangeFromPage,
   prependMountedHistoryPage,
   reconcileMountedHistory,
@@ -974,20 +975,23 @@ export function useThreadTimelineController({
           return current;
         }
 
-        const ranges = prependMountedHistoryPage(
-          current.ranges,
-          mountedRangeFromPage(response, `older:${request.cursor.anchorId}`),
+        const latest = current.latestTimeline ?? latestTimeline;
+
+        const page = mountedOlderRangeFromPage(
+          response,
+          `older:${request.cursor.anchorId}`,
+          latest,
         );
 
         return {
           ...current,
           runtimeId: request.runtimeId ?? current.runtimeId,
           ...loadedFromMountedRanges(
-            ranges,
-            current.latestTimeline ?? latestTimeline,
+            prependMountedHistoryPage(current.ranges, page),
+            latest,
             surfaceKey,
             prependOlderTimelineRows({
-              olderRows: response.rows,
+              olderRows: page.rows,
               loadedRows: current.loaded.rows,
             }),
           ),

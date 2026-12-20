@@ -1,5 +1,7 @@
 import { LOCAL_TIMELINE_HISTORY_READY } from "./useInitialTimelineWindow";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useDocumentVisible } from "@/lib/document-visibility";
+import { isEditableKeyboardTarget } from "@/lib/app-keybindings";
 import { useThreadInitialLoadRevealed } from "@/components/thread/ThreadInitialLoad";
 import { useBottomAnchoredScrollActions } from "@/components/ui/bottom-anchored-scroll-body.js";
 
@@ -29,6 +31,7 @@ export function useAutoLoadOlderRows({
   onLoadOlderRows,
 }: UseAutoLoadOlderRowsArgs): AutoLoadOlderRows {
   const bottomAnchor = useBottomAnchoredScrollActions();
+  const visible = useDocumentVisible();
   const isInitialLoadRevealed = useThreadInitialLoadRevealed();
   const getScrollElement = bottomAnchor?.getScrollElement;
   const [autoLoadFailed, setAutoLoadFailed] = useState(false);
@@ -65,6 +68,7 @@ export function useAutoLoadOlderRows({
     const scrollElement = getScrollElement?.();
 
     if (
+      !visible ||
       !isInitialLoadRevealed ||
       !isAutoLoadEnabled ||
       isLoadingOlderTimelineRows ||
@@ -76,14 +80,26 @@ export function useAutoLoadOlderRows({
     const hasLocalHistory = () =>
       scrollElement.querySelector("[data-initial-history-pending]") !== null;
 
-    if (
-      !hasLocalHistory() &&
-      scrollElement.scrollHeight <= scrollElement.clientHeight
-    ) {
-      startLoad();
+    const fillViewport = () => {
+      if (
+        scrollElement.clientHeight > 0 &&
+        scrollElement.scrollHeight <= scrollElement.clientHeight &&
+        !hasLocalHistory()
+      )
+        startLoad();
+    };
 
-      return;
-    }
+    fillViewport();
+
+    const observer =
+      typeof ResizeObserver === "undefined"
+        ? null
+        : new ResizeObserver(fillViewport);
+
+    observer?.observe(scrollElement);
+    const content = scrollElement.firstElementChild;
+
+    if (content) observer?.observe(content);
 
     let lastScrollTop = scrollElement.scrollTop;
 
@@ -92,36 +108,92 @@ export function useAutoLoadOlderRows({
       const movedUp = scrollTop < lastScrollTop;
       lastScrollTop = scrollTop;
 
-      if (movedUp && isNearTop(scrollElement) && !hasLocalHistory())
-        startLoad();
-    };
-
-    const onWheel = (event: WheelEvent) => {
       if (
-        event.deltaY < 0 &&
-        scrollElement.scrollTop <= 0 &&
+        movedUp &&
+        scrollElement.clientHeight > 0 &&
+        isNearTop(scrollElement) &&
         !hasLocalHistory()
       )
         startLoad();
     };
 
-    const onLocalReady = () => {
+    // INVARIANT: At the top, wheel, key and touch inputs might produce no scroll event.
+    const requestAtTop = (event: Event) => {
       if (
-        !hasLocalHistory() &&
-        scrollElement.scrollHeight <= scrollElement.clientHeight
+        scrollElement.clientHeight === 0 ||
+        scrollElement.scrollTop > 0 ||
+        event.defaultPrevented
       )
-        startLoad();
+        return;
+
+      if (
+        event.target instanceof Element &&
+        event.target.closest("[data-detail-scroll-area], [data-scroll-footer]")
+      )
+        return;
+
+      if (!hasLocalHistory()) startLoad();
     };
 
-    scrollElement.addEventListener(LOCAL_TIMELINE_HISTORY_READY, onLocalReady);
+    const onWheel = (event: WheelEvent) => {
+      if (event.deltaY < 0 && !event.ctrlKey) requestAtTop(event);
+    };
+
+    const onKey = (event: KeyboardEvent) => {
+      if (
+        ["Home", "PageUp", "ArrowUp"].includes(event.key) &&
+        !isEditableKeyboardTarget(event.target)
+      )
+        requestAtTop(event);
+    };
+
+    const onBodyKey = (event: KeyboardEvent) => {
+      if (event.target === document.body) onKey(event);
+    };
+
+    let touchStart: number | undefined;
+
+    const onTouchStart = (event: TouchEvent) => {
+      touchStart =
+        event.touches.length === 1 ? event.touches[0]?.clientY : undefined;
+    };
+
+    const onTouchMove = (event: TouchEvent) => {
+      if (touchStart === undefined) return;
+      const y = event.touches[0]?.clientY;
+
+      if (event.touches.length !== 1 || y === undefined) {
+        touchStart = undefined;
+
+        return;
+      }
+
+      if (Math.abs(y - touchStart) < 6) return;
+
+      if (y > touchStart) requestAtTop(event);
+      touchStart = undefined;
+    };
+
+    scrollElement.addEventListener(LOCAL_TIMELINE_HISTORY_READY, fillViewport);
+    scrollElement.addEventListener("touchstart", onTouchStart, {
+      passive: true,
+    });
+    scrollElement.addEventListener("touchmove", onTouchMove, { passive: true });
+    scrollElement.addEventListener("keydown", onKey);
+    document.addEventListener("keydown", onBodyKey);
     scrollElement.addEventListener("scroll", onScroll, { passive: true });
     scrollElement.addEventListener("wheel", onWheel, { passive: true });
 
     return () => {
       scrollElement.removeEventListener(
         LOCAL_TIMELINE_HISTORY_READY,
-        onLocalReady,
+        fillViewport,
       );
+      observer?.disconnect();
+      scrollElement.removeEventListener("touchstart", onTouchStart);
+      scrollElement.removeEventListener("touchmove", onTouchMove);
+      scrollElement.removeEventListener("keydown", onKey);
+      document.removeEventListener("keydown", onBodyKey);
       scrollElement.removeEventListener("scroll", onScroll);
       scrollElement.removeEventListener("wheel", onWheel);
     };
@@ -132,6 +204,7 @@ export function useAutoLoadOlderRows({
     isLoadingOlderTimelineRows,
     settledLoads,
     startLoad,
+    visible,
   ]);
 
   return { isAutoLoadEnabled, loadOlderRows };

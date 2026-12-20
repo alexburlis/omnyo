@@ -146,12 +146,14 @@ describe("ThreadTimelineRows row containment", () => {
       <MemoryRouter>
         <QueryClientProvider client={client}>
           <TooltipProvider>
-            <ThreadTimelineRows
-              threadId="thr_main"
-              timelineRows={rows}
-              hasPagedHistory={paged}
-              workspaceRootPath={undefined}
-            />
+            <div className="thread-scrollbar">
+              <ThreadTimelineRows
+                threadId="thr_main"
+                timelineRows={rows}
+                hasPagedHistory={paged}
+                workspaceRootPath={undefined}
+              />
+            </div>
           </TooltipProvider>
         </QueryClientProvider>
       </MemoryRouter>
@@ -169,6 +171,30 @@ describe("ThreadTimelineRows row containment", () => {
     expect(row.textContent).not.toContain("message 20");
     act(() => report(row, true));
     expect(row.textContent).toContain("message 20");
+
+    const viewport =
+      view.container.querySelector<HTMLElement>(".thread-scrollbar")!;
+
+    const far = rowWrapper(view.container, "old-80");
+    act(() => {
+      report(row, false);
+      report(far, false);
+    });
+    const measure = vi.fn(() => new DOMRect(0, 0, 500, 500));
+    viewport.getBoundingClientRect = measure;
+
+    for (const [index, item] of rows.entries()) {
+      rowWrapper(view.container, item.id).getBoundingClientRect = () =>
+        new DOMRect(0, index * 112 - viewport.scrollTop, 500, 112);
+    }
+
+    fireEvent.scroll(viewport, { target: { scrollTop: 16 } });
+    expect(measure).not.toHaveBeenCalled();
+    fireEvent.scroll(viewport, { target: { scrollTop: 2240 } });
+    expect(row.textContent).toContain("message 20");
+    expect(far.querySelector("[data-history-spacer]")).toBeTruthy();
+    fireEvent.scroll(viewport, { target: { scrollTop: 8960 } });
+    expect(far.textContent).toContain("message 80");
   });
 
   it("never applies CSS content-visibility or guessed intrinsic heights to timeline rows", async () => {

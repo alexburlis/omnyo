@@ -5,6 +5,7 @@ import { act, cleanup, renderHook } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { BottomAnchorContext } from "@/components/ui/bottom-anchored-scroll-body.js";
 import type { BottomAnchorContextValue } from "@/components/ui/bottom-anchored-scroll-body.js";
+import { installControlledResizeObserver } from "@/test/mocks/browser-apis";
 import { useAutoLoadOlderRows } from "./useAutoLoadOlderRows.js";
 
 interface ScrollGeometry {
@@ -74,6 +75,7 @@ function renderAutoLoad(args: {
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 describe("useAutoLoadOlderRows", () => {
@@ -255,6 +257,144 @@ describe("useAutoLoadOlderRows", () => {
       scroll.element.dispatchEvent(new WheelEvent("wheel", { deltaY: -40 }));
     });
     expect(onLoadOlderRows).toHaveBeenCalledTimes(1);
+  });
+
+  it("fills a previously hidden or enlarged viewport only when visible and underfilled", () => {
+    const resize = installControlledResizeObserver();
+
+    const scroll = createScrollElement({
+      clientHeight: 0,
+      scrollHeight: 0,
+      scrollTop: 0,
+    });
+
+    const onLoadOlderRows = vi.fn();
+    renderAutoLoad({
+      anchor: createBottomAnchor(scroll.element),
+      onLoadOlderRows,
+    });
+    act(resize.triggerObserved);
+    expect(onLoadOlderRows).not.toHaveBeenCalled();
+    scroll.state.clientHeight = 500;
+    scroll.state.scrollHeight = 700;
+    act(resize.triggerObserved);
+    expect(onLoadOlderRows).not.toHaveBeenCalled();
+    scroll.state.clientHeight = 800;
+    act(resize.triggerObserved);
+    expect(onLoadOlderRows).toHaveBeenCalledOnce();
+  });
+
+  it("refills when a long reply collapses in a fixed viewport", () => {
+    const resize = installControlledResizeObserver();
+
+    const scroll = createScrollElement({
+      clientHeight: 800,
+      scrollHeight: 1500,
+      scrollTop: 0,
+    });
+
+    const content = document.createElement("div");
+    scroll.element.append(content);
+    const onLoadOlderRows = vi.fn();
+    renderAutoLoad({
+      anchor: createBottomAnchor(scroll.element),
+      onLoadOlderRows,
+    });
+    expect(onLoadOlderRows).not.toHaveBeenCalled();
+    scroll.state.scrollHeight = 800;
+    expect(resize.observed.has(content)).toBe(true);
+    act(resize.triggerObserved);
+    expect(onLoadOlderRows).toHaveBeenCalledOnce();
+  });
+
+  it("accepts PageUp from body focus and ignores other panels", () => {
+    const scroll = createScrollElement({
+      clientHeight: 800,
+      scrollHeight: 2000,
+      scrollTop: 0,
+    });
+
+    const onLoadOlderRows = vi.fn();
+    renderAutoLoad({
+      anchor: createBottomAnchor(scroll.element),
+      onLoadOlderRows,
+    });
+
+    const pageUp = () =>
+      new KeyboardEvent("keydown", { key: "PageUp", bubbles: true });
+
+    const panel = document.createElement("div");
+    document.body.append(panel);
+    panel.dispatchEvent(pageUp());
+    panel.remove();
+    expect(onLoadOlderRows).not.toHaveBeenCalled();
+    act(() => {
+      document.body.dispatchEvent(pageUp());
+    });
+    expect(onLoadOlderRows).toHaveBeenCalledOnce();
+  });
+
+  it("accepts a pull at the top even if the browser cannot scroll any farther", () => {
+    const scroll = createScrollElement({
+      clientHeight: 800,
+      scrollHeight: 2000,
+      scrollTop: 0,
+    });
+
+    const onLoadOlderRows = vi.fn();
+    renderAutoLoad({
+      anchor: createBottomAnchor(scroll.element),
+      onLoadOlderRows,
+    });
+
+    const touch = (type: string, y: number) =>
+      act(() => {
+        scroll.element.dispatchEvent(
+          Object.assign(new Event(type), { touches: [{ clientY: y }] }),
+        );
+      });
+
+    touch("touchstart", 120);
+    touch("touchmove", 118);
+    touch("touchmove", 122);
+    expect(onLoadOlderRows).not.toHaveBeenCalled();
+    touch("touchmove", 140);
+    touch("touchmove", 180);
+    expect(onLoadOlderRows).toHaveBeenCalledOnce();
+  });
+
+  it("leaves nested output and footer gestures alone and respects PageUp at the top", () => {
+    const scroll = createScrollElement({
+      clientHeight: 800,
+      scrollHeight: 2000,
+      scrollTop: 0,
+    });
+
+    const onLoadOlderRows = vi.fn();
+    renderAutoLoad({
+      anchor: createBottomAnchor(scroll.element),
+      onLoadOlderRows,
+    });
+
+    for (const attr of ["data-detail-scroll-area", "data-scroll-footer"]) {
+      const child = document.createElement("div");
+      child.setAttribute(attr, "");
+      scroll.element.append(child);
+      child.dispatchEvent(
+        new WheelEvent("wheel", { bubbles: true, deltaY: -10 }),
+      );
+      child.dispatchEvent(
+        new KeyboardEvent("keydown", { bubbles: true, key: "PageUp" }),
+      );
+    }
+
+    expect(onLoadOlderRows).not.toHaveBeenCalled();
+    act(() => {
+      scroll.element.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "PageUp" }),
+      );
+    });
+    expect(onLoadOlderRows).toHaveBeenCalledOnce();
   });
 
   it("stays manual with no bottom anchor to keep the reading position", () => {
