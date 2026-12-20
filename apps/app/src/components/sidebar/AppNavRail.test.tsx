@@ -91,7 +91,7 @@ import {
   makeSidebarBootstrapResponse,
 } from "@/test/fixtures/projects";
 import { SidebarUpdatesBadge } from "./SidebarUpdatesBadge";
-import { AppNavRail } from "./AppNavRail";
+import { AppNavRail, type AppBrowser } from "./AppNavRail";
 import { SidebarFooterBar } from "./SidebarFooterBar";
 import { SidebarVisibilityCustomize } from "./SidebarVisibilityControls";
 import { SidebarNavigationModelProvider } from "./SidebarNavigationModel";
@@ -148,11 +148,21 @@ vi.mock("@/components/sidebar/AppSidebar", () => ({
   AppSidebar: ({
     renderRail,
   }: {
-    renderRail: (customize: {
-      isOpen: boolean;
-      onOpenChange: () => void;
-    }) => ReactNode;
-  }) => <>{renderRail({ isOpen: false, onOpenChange: () => {} })}</>,
+    renderRail: (
+      customize: {
+        isOpen: boolean;
+        onOpenChange: () => void;
+      },
+      browser: AppBrowser,
+    ) => ReactNode;
+  }) => (
+    <>
+      {renderRail(
+        { isOpen: false, onOpenChange: () => {} },
+        { mode: "closed", setMode: () => {} },
+      )}
+    </>
+  ),
 }));
 
 vi.mock("@/components/settings/SettingsSidebar", () => ({
@@ -268,6 +278,7 @@ function RailHarness({
   const { appRoutePath, settingsRoutePath } = useAppSettingsRouteMemory();
   const settingsToggleRoutePath = isSettings ? appRoutePath : settingsRoutePath;
   const isAppMode = !isSettings && !isPluginsRoutePath(location.pathname);
+  const [mode, setMode] = useState<AppBrowser["mode"]>("closed");
   const [isCustomizing, setCustomizing] = useState(false);
   const navigate = useNavigate();
 
@@ -297,6 +308,7 @@ function RailHarness({
       ) : (
         <>
           <AppNavRail
+            browser={{ mode, setMode }}
             isAppMode={isAppMode}
             customize={{ isOpen: isCustomizing, onOpenChange: setCustomizing }}
           />
@@ -998,7 +1010,7 @@ describe("App strip", () => {
     const open = async () => {
       fireEvent.click(within(title).getByRole("button", { name: /All apps/ }));
 
-      return screen.findByRole("combobox", { name: "Find an app" });
+      return screen.findByRole("combobox", { name: "Search apps" });
     };
 
     const search = await open();
@@ -1027,28 +1039,29 @@ describe("App strip", () => {
         .getAllByRole("button", { name: /^Pin / })
         .map((b) => b.getAttribute("aria-label"));
 
-    const pins = pinLabels();
-    expect(pins).toEqual([
-      "Pin Chats",
-      "Pin Bots",
-      "Pin Tasks",
-      "Pin Canvas",
-      "Pin Docs",
-      "Pin Tools",
-      "Pin Skills",
-      "Pin Team",
-    ]);
+    expect(pinLabels()).toEqual(["Pin Skills", "Pin Team"]);
+    const pins = [...railLabels().map((name) => "Pin " + name), ...pinLabels()];
+    expect(picker.closest('[role="dialog"]')).toBeNull();
     fireEvent.click(within(picker).getByRole("button", { name: "Pin Team" }));
     expect(railLabels().at(-1)).toBe("Team");
+    expect(pinLabels()).toEqual(["Pin Skills"]);
     const search = within(picker).getByRole("combobox");
+    expect(document.activeElement).toBe(search);
     fireEvent.change(search, { target: { value: "chats" } });
+    expect(
+      within(picker)
+        .getByRole("button", { name: "Pin Chats" })
+        .getAttribute("aria-pressed"),
+    ).toBe("true");
     fireEvent.keyDown(search, { key: "Enter", altKey: true });
     expect(railLabels()).not.toContain("Chats");
     expect(pathname()).toBe(THREAD_PATH);
-    fireEvent.click(
-      within(picker).getByRole("button", { name: "Customize apps" }),
+    fireEvent.keyDown(search, { key: "Escape" });
+    expect(screen.queryByTestId("nav-rail-app-switcher")).toBeNull();
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: /All apps/ }),
     );
-    const editor = await screen.findByTestId("nav-rail-customize");
+    const editor = await openCustomize();
     expect(
       within(editor)
         .getAllByRole("switch")
@@ -1057,12 +1070,34 @@ describe("App strip", () => {
     ).toEqual(pins.sort());
   });
 
+  it("edits the actual strip and makes an unpinned app available immediately", () => {
+    registerSpacePanels();
+    renderRail(THREAD_PATH, { useDefaultPins: true });
+    const title = screen.getByRole("button", { name: /All apps/ });
+    fireEvent.click(title);
+    const picker = screen.getByTestId("nav-rail-app-switcher");
+    fireEvent.click(within(picker).getByRole("button", { name: "Edit pins" }));
+    fireEvent.click(screen.getByRole("button", { name: "Unpin Chats" }));
+    fireEvent.click(within(picker).getByRole("button", { name: "Done" }));
+    fireEvent.click(within(picker).getByRole("button", { name: "Pin Chats" }));
+    expect(railLabels().at(-1)).toBe("Chats");
+    fireEvent.click(within(picker).getByRole("button", { name: "Close" }));
+    expect(title.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(title);
+    fireEvent.click(railButton("Tasks"));
+    expect(screen.queryByTestId("nav-rail-app-switcher")).toBeNull();
+    expect(title.textContent).toBe("Tasks");
+  });
+
   it("can pin the launcher and browse its tools without leaving All apps", async () => {
     renderRail(THREAD_PATH, { useDefaultPins: true });
     fireEvent.click(screen.getByRole("button", { name: /All apps/ }));
     const picker = await screen.findByTestId("nav-rail-app-switcher");
     fireEvent.click(within(picker).getByRole("button", { name: "Pin Tools" }));
     expect(railLabels()).toContain("Tools");
+    fireEvent.change(within(picker).getByRole("combobox"), {
+      target: { value: "tools" },
+    });
     fireEvent.click(within(picker).getByRole("button", { name: "Tools" }));
     expect(
       within(picker).getByRole("combobox", { name: "Find a tool" }),
@@ -1071,7 +1106,9 @@ describe("App strip", () => {
     fireEvent.click(
       within(picker).getByRole("button", { name: "Back to all apps" }),
     );
-    expect(within(picker).getByRole("button", { name: "Chats" })).toBeTruthy();
+    expect(
+      within(picker).getByRole("combobox", { name: "Search apps" }),
+    ).toBeTruthy();
   });
 
   it("puts the five apps first, then pinned tools, with Tools last", () => {
@@ -1490,11 +1527,7 @@ describe("Rail plugin lifecycle", () => {
       "GitHub",
     ]);
     fireEvent.click(screen.getByRole("button", { name: /All apps/ }));
-    fireEvent.click(
-      await screen.findByRole("button", { name: "Customize apps" }),
-    );
-    const editor = await screen.findByTestId("nav-rail-customize");
-    fireEvent.click(within(editor).getByRole("switch", { name: "Pin Tools" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Pin Tools" }));
     expect(railLabels().at(-1)).toBe("Tools");
   });
   it("keeps a remembered pinned tile disabled until the live panel registers", () => {

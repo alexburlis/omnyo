@@ -65,7 +65,7 @@ import {
 import { attachListMemoryScroll } from "./listMemory";
 import { useSidebarFooterState } from "./SidebarFooterState";
 import { LazySidebarFooterCustomize } from "./LazySidebarFooterCustomize";
-import { type NavRailCustomizeState } from "./AppNavRail";
+import type { NavRailCustomizeState, AppBrowser } from "./AppNavRail";
 import { useIsChatOnlyMember, useTeamMe } from "@/lib/team";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { Button } from "@omnyo/shared-ui/button";
@@ -75,7 +75,10 @@ interface AppSidebarProps {
   onResetSidebarWidth?: () => void;
   isResizing: boolean;
   isBodyHidden: boolean;
-  renderRail: (customize: NavRailCustomizeState) => ReactNode;
+  renderRail: (
+    customize: NavRailCustomizeState,
+    browser: AppBrowser,
+  ) => ReactNode;
   alternateBody: ReactNode;
   /** False in Settings and Plugins, which have nothing to search or start. */
   isAppMode: boolean;
@@ -110,7 +113,7 @@ export function AppSidebar({
   onResizeMouseDown,
   onResetSidebarWidth,
   isResizing,
-  isBodyHidden,
+  isBodyHidden: showingAlternate,
   renderRail,
   alternateBody,
   isAppMode,
@@ -135,6 +138,12 @@ export function AppSidebar({
   const closeOnMobile = useCloseMobileSidebar();
   const isCompactViewport = useIsSidebarCompactViewport();
 
+  const [mode, setMode] = useState<AppBrowser["mode"]>("closed");
+
+  const browsingApps =
+    mode !== "closed" && !isCompactViewport && !isChatOnlyMember;
+
+  const isBodyHidden = showingAlternate || browsingApps;
   const footer = useSidebarFooterState();
 
   const {
@@ -169,10 +178,10 @@ export function AppSidebar({
   useSidebarScopeFollowsLocation();
 
   useLayoutEffect(() => {
-    if (isBodyHidden) return;
+    if (showingAlternate) return;
 
     return attachListMemoryScroll(scrollRef.current, agentsMemoryKey);
-  }, [agentsMemoryKey, isBodyHidden]);
+  }, [agentsMemoryKey, showingAlternate]);
 
   const handleNewChat = useCallback(() => {
     closeOnMobile();
@@ -287,10 +296,13 @@ export function AppSidebar({
     hideThreadShortcuts();
   }, [hideThreadShortcuts, isAppCommandModifierHeld, showThreadShortcuts]);
 
-  const appStrip = renderRail({
-    isOpen: isNavigationCustomizing,
-    onOpenChange: setNavigationCustomizing,
-  });
+  const appStrip = renderRail(
+    {
+      isOpen: isNavigationCustomizing,
+      onOpenChange: setNavigationCustomizing,
+    },
+    { mode, setMode },
+  );
 
   const headerActions = isCompactViewport ? (
     <SidebarHeaderActions
@@ -427,7 +439,15 @@ export function AppSidebar({
             )}
           >
             {isCompactViewport ? null : appStrip}
-            <div className="flex min-h-0 flex-1">
+            {browsingApps && (
+              <SidebarResizeHandle
+                testId="apps-resize-handle"
+                isResizing={isResizing}
+                onMouseDown={onResizeMouseDown}
+                onResetWidth={onResetSidebarWidth}
+              />
+            )}
+            <div hidden={browsingApps} className="flex min-h-0 flex-1">
               <div
                 data-testid="app-sidebar-body"
                 hidden={isBodyHidden}

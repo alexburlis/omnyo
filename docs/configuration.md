@@ -1706,10 +1706,12 @@ another plugin. The SDK exposes the same setting through `uiPreferences`.
 The desktop sidebar starts with the window controls and a strip of shortcuts.
 By default, the strip shows Inbox, Chats, Bots, Team, Tasks, Canvas and GitHub
 when available. The icons adjust to the sidebar width and wrap onto extra rows.
-Click the title above the strip to search **All apps**. **Pinned** follows the
-order on your strip. Hover over a tile and click **−** to unpin it. Find it
-again under **Available** and click **+** to put it back. Use the arrow keys
-to move between apps and Alt+Enter to toggle a pin. Plugins without a
+Click the title above the strip to browse apps in the sidebar. **Available**
+lists unpinned apps. Click **+** to add one. Choose **Edit pins** to drag
+shortcuts into order or click **−** to return one to **Available**.
+Search includes pinned apps. Use Up and Down to move through results and
+Alt+Enter to toggle a pin. Press Escape or click **Close** to return to the
+previous list. Plugins without a
 navigation panel are managed in **Plugins** and have no shortcut.
 
 Right-click an icon to adjust the size of all icons. Choose Small, Default or

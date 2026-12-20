@@ -236,7 +236,14 @@ function Harness() {
       onResizeMouseDown={() => {}}
       isResizing={false}
       isBodyHidden={false}
-      renderRail={() => null}
+      renderRail={(_, { mode, setMode }) => (
+        <button
+          type="button"
+          onClick={() => setMode(mode === "closed" ? "browse" : "closed")}
+        >
+          Toggle apps
+        </button>
+      )}
       alternateBody={null}
       isAppMode
       isSettingsActive={false}
@@ -339,6 +346,22 @@ afterEach(() => {
 });
 
 describe("AppSidebar", () => {
+  it("keeps the previous list in place while browsing apps and suspends its shortcuts", () => {
+    renderSidebarAtThread(["thr_a", "thr_b"]);
+    const body = screen.getByTestId("app-sidebar-body");
+    const list = screen.getByTestId("thread-list");
+    const toggle = screen.getByRole("button", { name: "Toggle apps" });
+    list.scrollTop = 137;
+    fireEvent.click(toggle);
+    expect(body.hidden).toBe(true);
+    expect(runCommand("thread.next")).toBe(false);
+    expect(screen.getByTestId("apps-resize-handle")).toBeDefined();
+    fireEvent.click(toggle);
+    expect(body.hidden).toBe(false);
+    expect(screen.getByTestId("thread-list")).toBe(list);
+    expect(list.scrollTop).toBe(137);
+  });
+
   it("mounts plugin cards in the sidebar outside the scrolling thread list", () => {
     renderSidebarAtThread(["thr_a"]);
 
