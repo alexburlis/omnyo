@@ -1,17 +1,19 @@
 import { useOpenBesideLabel } from "./usePaneContentSplitDrag";
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState, type CSSProperties } from "react";
 import { WindowLeftColumnTopRow } from "@/components/layout/WindowTopRowControls";
 import {
   RAIL_JUMP_APP_COMMAND_IDS,
   SPACE_OPEN_APP_COMMAND_IDS,
 } from "@omnyo/domain";
-import { DndContext, type DragEndEvent } from "@dnd-kit/core";
 import {
-  SortableContext,
-  horizontalListSortingStrategy,
-} from "@dnd-kit/sortable";
+  DndContext,
+  pointerWithin,
+  useDroppable,
+  type DragEndEvent,
+} from "@dnd-kit/core";
+import { SortableContext, rectSortingStrategy } from "@dnd-kit/sortable";
 import { useLocation, useNavigate } from "react-router-dom";
-import { useAtom, useAtomValue, useStore } from "jotai";
+import { useAtomValue, useStore } from "jotai";
 import {
   ContextMenu,
   ContextMenuContent,
@@ -23,7 +25,12 @@ import {
 import { Icon } from "@omnyo/shared-ui/icon";
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { cn } from "@omnyo/shared-ui/lib/utils";
-import { NavAction, NavBadgeMark, NavStrip } from "@omnyo/shared-ui/nav-strip";
+import {
+  NavAction,
+  NavBadgeMark,
+  NavStrip,
+  NavStripItem,
+} from "@omnyo/shared-ui/nav-strip";
 import { truncateMenuLabel } from "@omnyo/shared-ui/menu-styles";
 import {
   Popover,
@@ -99,8 +106,11 @@ import type { ExperimentalPluginNavPanelBadge } from "@omnyo/plugin-sdk";
 import {
   BUILT_IN_SIDEBAR_NAVIGATION_KEYS,
   INBOX_NAVIGATION_ITEM_ID,
+  isRailToolKey,
 } from "@/components/plugin/pluginNavSidebarOrder";
-import { railHiddenSpacesAtom } from "@/components/plugin/pluginNavSidebarAtoms";
+import { RailIconSize, railScaleAtom } from "./RailIconSize";
+import "./app-rail.css";
+import type { SidebarVisibilityItem } from "@omnyo/shared-ui/sidebar-visibility-customize";
 import { RailToolContextMenuItems } from "./rail-context-menus";
 import { RailSpaceTile, spaceIconName } from "./RailSpaceTile";
 import {
@@ -111,9 +121,8 @@ import {
   railToolBadge,
 } from "./rail-badge-data";
 import { useRailPluginBadges } from "./useRailPluginBadges";
-import { RailToolsLauncher } from "./RailToolsLauncher";
-import { useRailToolPins } from "./useRailToolPins";
-import { useRailToolFold } from "./useRailToolFold";
+import { RailToolsLauncher, type RailEntry } from "./RailToolsLauncher";
+import { useRailItems } from "./useRailItems";
 import { useMinimalist } from "@/lib/interface-detail";
 import { useIsChatListShown } from "./chatListShown";
 
@@ -177,23 +186,29 @@ function RailItem({
         : {};
 
   return (
-    <ContextMenu>
+    <ContextMenu nativeMenu={false}>
       <ContextMenuTrigger asChild>
         <span className="flex" data-nav-rail-item={item.id}>
-          <NavAction
-            icon={<SidebarNavigationIcon icon={item.icon} className="size-5" />}
-            label={item.label}
+          <NavStripItem
+            icon={
+              <SidebarNavigationIcon
+                icon={item.icon}
+                className="rail-tool-glyph"
+              />
+            }
+            label=""
             aria-label={nameWithBadge}
             tooltip={nameWithBadge}
             badge={railToolBadge(badge)}
-            active={item.id === activeItemId}
+            selected={item.id === activeItemId}
+            aria-current={item.id === activeItemId ? "page" : undefined}
             disabled={item.isDisabled}
             aria-busy={item.isLoading || undefined}
             aria-keyshortcuts={item.shortcut?.ariaKeyShortcuts}
             {...sidebarNavigationItemCommandProps(item)}
             className={cn(
               item.isLoading && "opacity-60",
-              item.id === activeItemId && "omnyo-rim",
+              "[&>[data-slot=nav-badge]]:absolute [&>[data-slot=nav-badge]]:top-px [&>[data-slot=nav-badge]]:-right-px",
             )}
             {...split.splitProps}
             onPointerEnter={intent.onPointerEnter}
@@ -222,6 +237,7 @@ function RailItem({
             ? `${item.label} panel options`
             : `${item.label} options`,
         )}
+        scrollable
         onCloseAutoFocus={onMenuCloseAutoFocus}
       >
         <RailToolContextMenuItems
@@ -247,6 +263,7 @@ function RailItem({
               : undefined
           }
         />
+        <RailIconSize />
       </ContextMenuContent>
     </ContextMenu>
   );
@@ -261,11 +278,11 @@ function ArrangeableRailItem({
   index,
   onMove,
 }: {
-  item: SidebarNavigationItem;
+  item: SidebarVisibilityItem;
   index: number;
   onMove: (direction: -1 | 1) => void;
 }) {
-  const { dragBindings, setNodeRef, style } = useSidebarSortable({
+  const { dragBindings, setNodeRef, style, isOver } = useSidebarSortable({
     id: item.id,
     disabled: false,
   });
@@ -280,14 +297,19 @@ function ArrangeableRailItem({
     <span
       ref={setNodeRef}
       style={style}
-      className="flex"
+      className={cn(
+        "flex rounded-(--nav-strip-item-radius)",
+        isOver &&
+          !dragBindings.isDragging &&
+          "bg-primary/10 ring-1 ring-inset ring-primary/40",
+      )}
       data-nav-rail-item={item.id}
       data-nav-rail-arranging="true"
     >
       <NavAction
         ref={dragBindings.setActivatorNodeRef}
-        icon={<SidebarNavigationIcon icon={item.icon} className="size-5" />}
-        label={item.label}
+        icon={item.icon}
+        label={item.title}
         tooltip={null}
         {...pointerListeners}
         aria-keyshortcuts={RAIL_REORDER_KEY_SHORTCUTS}
@@ -313,50 +335,45 @@ function ArrangeableRailItems({
   items,
   onMove,
 }: {
-  items: readonly SidebarNavigationItem[];
-  onMove: (id: string, beforeId: string) => void;
+  items: readonly SidebarVisibilityItem[];
+  onMove: (id: string, target: string) => void;
 }) {
-  const railOrder = items;
-
-  const { dndContextProps } = useSidebarReorderDnd({
-    onDragEnd: (event: DragEndEvent) => {
-      if (
-        typeof event.active.id !== "string" ||
-        typeof event.over?.id !== "string"
-      )
-        return;
-      onMove(event.active.id, event.over.id);
-    },
-    touchSensor: SidebarTouchSensor,
-  });
+  const { setNodeRef, isOver } = useDroppable({ id: "rail-end" });
 
   return (
-    <DndContext {...dndContextProps}>
+    <>
       <SortableContext
-        items={railOrder.map((item) => item.id)}
-        strategy={horizontalListSortingStrategy}
+        items={items.map((item) => item.id)}
+        strategy={rectSortingStrategy}
       >
-        {railOrder.map((item, index) => (
+        {items.map((item, index) => (
           <ArrangeableRailItem
             key={item.id}
             item={item}
             index={index}
             onMove={(direction) => {
-              const neighbor = railOrder[index + direction];
+              const neighbor = items[index + direction];
 
               if (neighbor) onMove(item.id, neighbor.id);
             }}
           />
         ))}
       </SortableContext>
-    </DndContext>
+      {items.length === 0 ? (
+        <span
+          ref={setNodeRef}
+          className={cn(
+            "col-span-full justify-center py-2 text-xs text-muted-foreground",
+            isOver && "bg-state-active",
+          )}
+        >
+          Drop apps here
+        </span>
+      ) : null}
+    </>
   );
 }
 
-/**
- * The app strip: one row under the window controls on desktop, the tab bar at
- * the foot of the drawer on phones.
- */
 export function AppNavRail({
   isAppMode,
   customize,
@@ -391,34 +408,17 @@ export function AppNavRail({
   const locationProject = useLocationProject();
   const navPanelChrome = usePluginNavPanelChrome();
 
-  const [hiddenSpaces, setHiddenSpaces] = useAtom(railHiddenSpacesAtom);
+  const size = useAtomValue(railScaleAtom);
+  const { keys, togglePin, movePin } = useRailItems();
   const { badges, observers } = useRailPluginBadges(navPanelChrome);
-
-  const spaceKeys = [
-    INBOX_NAVIGATION_ITEM_ID,
-    BUILT_IN_SIDEBAR_NAVIGATION_KEYS.automations,
-    "automations/automations",
-    "team-chat/chat",
-    "tasks/tasks",
-    CANVAS_NAVIGATION_ITEM_ID,
-  ];
 
   const toolItems = items.filter(
     (item) =>
-      item.action.kind === "open-plugin-panel" && !spaceKeys.includes(item.id),
-  );
-
-  const primaryToolKeys = getPrimaryPluginNavPanels(navPanelChrome)
-    .map(({ chrome }) => `${chrome.pluginId}/${chrome.id}`)
-    .filter((id) => !spaceKeys.includes(id));
-
-  const { pinnedKeys, togglePin, movePin } = useRailToolPins(
-    toolItems,
-    primaryToolKeys,
+      item.action.kind === "open-plugin-panel" && isRailToolKey(item.id),
   );
 
   const toolsById = new Map(toolItems.map((item) => [item.id, item]));
-  const pinned = pinnedKeys.flatMap((id) => toolsById.get(id) ?? []);
+  const pinnedKeys = keys.filter((id) => toolsById.has(id));
 
   const routeSpace = isAppMode ? sidebarSpaceForPath(currentPathname) : null;
 
@@ -621,7 +621,7 @@ export function AppNavRail({
           key: BUILT_IN_SIDEBAR_NAVIGATION_KEYS.automations,
         },
         { id: "team", label: "Team", key: "team-chat/chat" },
-        { id: "work", label: "Work", key: "tasks/tasks" },
+        { id: "work", label: "Tasks", key: "tasks/tasks" },
         { id: "canvas", label: "Canvas", key: CANVAS_NAVIGATION_ITEM_ID },
       ] as const
     ).flatMap((space) => {
@@ -640,10 +640,65 @@ export function AppNavRail({
     }),
   ];
 
-  const spaces = availableSpaces.filter(
-    ({ id }) =>
-      (id !== "team" && id !== "canvas") || !hiddenSpaces.includes(id),
+  const spacesById = new Map<string, (typeof availableSpaces)[number]>(
+    availableSpaces.map((space) => [space.id, space]),
   );
+
+  const spaces = isChatOnlyMember
+    ? availableSpaces
+    : keys.flatMap((id) => spacesById.get(id) ?? []);
+
+  const entries: RailEntry[] = [
+    ...availableSpaces.map(({ id, label, item }): RailEntry => ({
+      kind: "space",
+      disabled: !!(item?.isDisabled || item?.isLoading),
+      open: () => handleOpenSpace(id),
+      id,
+      title: label,
+      icon: <Icon name={spaceIconName(id)} aria-hidden />,
+    })),
+    ...toolItems.map((item): RailEntry => ({
+      kind: "tool",
+      pluginId: item.pluginId,
+      disabled: item.isDisabled || item.isLoading,
+      id: item.id,
+      title: item.label,
+      icon: (
+        <SidebarNavigationIcon icon={item.icon} className="rail-tool-glyph" />
+      ),
+    })),
+    ...(isCompactViewport
+      ? []
+      : [
+          {
+            kind: "launcher" as const,
+            id: "tools",
+            title: "Tools",
+            icon: <Icon name="Toolbox" aria-hidden />,
+          },
+        ]),
+  ];
+
+  const byId = new Map(entries.map((entry) => [entry.id, entry]));
+  const visibleEntries = keys.flatMap((id) => byId.get(id) ?? []);
+  const showLauncher = isCompactViewport || keys.includes("tools");
+
+  const { dndContextProps, onClickCapture } = useSidebarReorderDnd({
+    axis: "free",
+    touchSensor: SidebarTouchSensor,
+    collisionDetection: pointerWithin,
+    onDragEnd: ({ active, over }: DragEndEvent) => {
+      if (!over || typeof active.id !== "string" || typeof over.id !== "string")
+        return;
+      const id = active.id.replace(/^list:/, "");
+
+      if (over.id === "rail-list") {
+        if (keys.includes(id)) togglePin(id);
+      } else if (over.id === "rail-end") {
+        if (!keys.includes(id)) togglePin(id);
+      } else movePin(id, over.id);
+    },
+  });
 
   const focusedPane =
     !isAppMode || layout === null
@@ -686,7 +741,7 @@ export function AppNavRail({
     ? activeItemId === PLUGINS_NAVIGATION_ITEM_ID
       ? "Plugins"
       : "Settings"
-    : (toolsById.get(activeItemId ?? "")?.label ?? spaceLabel);
+    : (toolsById.get(activeItemId ?? "")?.label ?? spaceLabel ?? "Apps");
 
   const minimalist = useMinimalist();
   const [disclosed, setDisclosed] = useState(false);
@@ -700,18 +755,9 @@ export function AppNavRail({
 
   const mark = railSpaceBadge(attention);
 
-  const visibleCount = useRailToolFold({
-    stripRef,
-    launcherRef: moreButtonRef,
-    appCount: spaces.length,
-    totalPinned: pinned.length,
-  });
-
-  const visible = pinned.slice(0, isCompactViewport ? 0 : visibleCount);
-
-  const foldedBadge = aggregateRailBadges(
-    pinned.slice(visible.length).flatMap((item) => badges.get(item.id) ?? []),
-  );
+  const foldedBadge = isCompactViewport
+    ? aggregateRailBadges(pinnedKeys.flatMap((id) => badges.get(id) ?? []))
+    : undefined;
 
   const openInPaneNumbersBySpace = useMemo(() => {
     const map = new Map<SidebarSpace, number[]>();
@@ -755,7 +801,17 @@ export function AppNavRail({
       `button[data-rail-space="${id}"]`,
     );
 
-    if (!target || target.disabled) return false;
+    if (!target) {
+      const space = id && spacesById.get(id);
+
+      if (!space || space.item?.isDisabled || space.item?.isLoading)
+        return false;
+      handleOpenSpace(space.id);
+
+      return true;
+    }
+
+    if (target.disabled) return false;
     target.click();
 
     return true;
@@ -782,8 +838,8 @@ export function AppNavRail({
   };
 
   const launcherProps = {
-    tools: toolItems,
-    pinnedKeys,
+    entries,
+    pinnedKeys: keys,
     badges,
     scopeLabel:
       sidebarScope.kind === "inbox"
@@ -805,12 +861,52 @@ export function AppNavRail({
     },
   };
 
-  const raisedSpace = visible.some((item) => item.id === activeItemId)
-    ? null
-    : (resolvedSpace ?? shownSpace);
+  const raisedSpace = pinnedKeys.includes(activeItemId ?? "") ? null : (resolvedSpace ?? shownSpace);
+
+  const renderSpace = (space: (typeof availableSpaces)[number]) => (
+    <RailSpaceTile
+      key={space.id}
+      onCustomize={isChatOnlyMember ? undefined : requestCustomize}
+      onUnpin={isChatOnlyMember ? undefined : () => togglePin(space.id)}
+      onMenuCloseAutoFocus={handleMenuCloseAutoFocus}
+      id={space.id}
+      label={space.label}
+      item={space.item}
+      agentsActive={isHomeActive}
+      isShowing={isAppMode && raisedSpace === space.id}
+      openInPaneNumbers={openInPaneNumbersBySpace.get(space.id) ?? []}
+      badge={
+        space.id === "agents"
+          ? isChatListShown
+            ? undefined
+            : railAttentionBadge(scopedCounts)
+          : space.id === "team"
+            ? badges.get("team-chat/chat")
+            : space.id === "bots"
+              ? badges.get("automations/automations")
+              : space.id === "work"
+                ? badges.get("tasks/tasks")
+                : undefined
+      }
+      onOpenSpace={handleOpenSpace}
+      onOpenComposer={space.id === "agents" && sidebarScope.kind === "project" ? () => setRootComposeProjectId(sidebarScope.projectId) : undefined}
+      rememberedRoute={sidebarSpaceRoute(space.id, spaceRoutes, sidebarScope)}
+    />
+  );
+
+  const launcher = (
+    <RailToolsLauncher
+      key="tools"
+      {...launcherProps}
+      onReveal={collapsed ? () => setDisclosed(true) : undefined}
+      triggerBadge={foldedBadge}
+      buttonRef={moreButtonRef}
+      onUnpin={isCompactViewport ? undefined : () => togglePin("tools")}
+    />
+  );
 
   return (
-    <ContextMenu>
+    <ContextMenu nativeMenu={false}>
       {isCompactViewport ? null : (
         <WindowLeftColumnTopRow
           title={
@@ -819,16 +915,9 @@ export function AppNavRail({
             ) : (
               <RailToolsLauncher
                 {...launcherProps}
-                switcher={{
-                  title,
-                  apps: availableSpaces.map(({ id, label, item }) => ({
-                    id,
-                    label,
-                    icon: spaceIconName(id),
-                    disabled: !!(item?.isDisabled || item?.isLoading),
-                    open: () => handleOpenSpace(id),
-                  })),
-                }}
+                buttonRef={showLauncher ? undefined : moreButtonRef}
+                handlesShortcut={!showLauncher}
+                switcherTitle={title}
               />
             )
           }
@@ -879,154 +968,126 @@ export function AppNavRail({
               open={customize.isOpen}
               onOpenChange={customize.onOpenChange}
             >
-              <NavStrip
-                ref={stripRef}
-                label="Apps"
-                className={
-                  isCompactViewport
-                    ? undefined
-                    : cn(
-                        "[&_[role=tablist]>span]:min-w-6! [&_[role=tablist]>span]:shrink!",
-                        "[&_[data-slot=nav-action]]:size-8.5 [&_[data-icon-root]]:size-5",
-                      )
-                }
-                variant={isCompactViewport ? "captioned" : "inline"}
-                trailing={
-                  isChatOnlyMember ? undefined : (
-                    <PopoverAnchor asChild>
-                      <div
-                        ref={destinationsRef}
-                        data-testid="nav-rail-destinations"
-                        data-arranging={isArranging || undefined}
-                        className={cn(
-                          "flex items-center gap-0.5",
-                          isCompactViewport && "w-full [&>*]:flex-1",
-                        )}
-                      >
-                        {isArranging ? (
-                          <ArrangeableRailItems
-                            items={visible}
-                            onMove={movePin}
-                          />
-                        ) : (
-                          visible.map((item) => (
-                            <RailItem
-                              key={item.id}
-                              item={item}
-                              badge={badges.get(item.id)}
-                              onUnpin={() => togglePin(item.id)}
-                              onCustomize={requestCustomize}
-                              onMenuCloseAutoFocus={handleMenuCloseAutoFocus}
-                            />
-                          ))
-                        )}
-                        <RailToolsLauncher
-                          onReveal={
-                            collapsed ? () => setDisclosed(true) : undefined
-                          }
-                          {...launcherProps}
-                          triggerBadge={foldedBadge}
-                          buttonRef={moreButtonRef}
-                          arranging={isArranging}
+              <DndContext {...dndContextProps}>
+                <PopoverAnchor asChild>
+                  <div
+                    ref={destinationsRef}
+                    data-testid="nav-rail-destinations"
+                    onClickCapture={onClickCapture}
+                    data-arranging={isArranging || undefined}
+                    style={
+                      {
+                        "--rail-glyph": `${size / 5}px`,
+                        "--rail-count": isChatOnlyMember
+                          ? spaces.length
+                          : visibleEntries.length || 4,
+                      } as CSSProperties
+                    }
+                  >
+                    <NavStrip
+                      ref={stripRef}
+                      label="Apps"
+                      className={
+                        isCompactViewport ? undefined : "omnyo-app-rail"
+                      }
+                      variant={isCompactViewport ? "captioned" : "inline"}
+                      trailing={
+                        isCompactViewport && !isChatOnlyMember
+                          ? launcher
+                          : undefined
+                      }
+                    >
+                      {isCompactViewport || isChatOnlyMember ? (
+                        spaces.map(renderSpace)
+                      ) : isArranging ? (
+                        <ArrangeableRailItems
+                          items={visibleEntries}
+                          onMove={movePin}
                         />
-                      </div>
-                    </PopoverAnchor>
-                  )
-                }
-              >
-                {spaces.map((space) => (
-                  <RailSpaceTile
-                    key={space.id}
-                    id={space.id}
-                    label={space.label}
-                    item={space.item}
-                    agentsActive={isHomeActive}
-                    isShowing={isAppMode && raisedSpace === space.id}
-                    openInPaneNumbers={
-                      openInPaneNumbersBySpace.get(space.id) ?? []
-                    }
-                    badge={
-                      space.id === "agents"
-                        ? isChatListShown
-                          ? undefined
-                          : railAttentionBadge(scopedCounts)
-                        : space.id === "team"
-                          ? badges.get("team-chat/chat")
-                          : space.id === "bots"
-                            ? badges.get("automations/automations")
-                            : space.id === "work"
-                              ? badges.get("tasks/tasks")
-                              : undefined
-                    }
-                    onOpenSpace={handleOpenSpace}
-                    onOpenComposer={
-                      space.id === "agents" && sidebarScope.kind === "project"
-                        ? () => setRootComposeProjectId(sidebarScope.projectId)
-                        : undefined
-                    }
-                    rememberedRoute={sidebarSpaceRoute(
-                      space.id,
-                      spaceRoutes,
-                      sidebarScope,
-                    )}
-                  />
-                ))}
-              </NavStrip>
-              {isChatOnlyMember ? null : (
-                <PopoverContent
-                  side="bottom"
-                  align="end"
-                  sideOffset={8}
-                  aria-label="Customize apps"
-                  mobileTitle="Customize apps"
-                  data-testid="nav-rail-customize"
-                  className="flex max-h-(--radix-popover-content-available-height) flex-col p-1.5 md:w-60"
-                  onInteractOutside={(event) => {
-                    if (
-                      event.target instanceof Node &&
-                      destinationsRef.current?.contains(event.target)
-                    )
+                      ) : visibleEntries.length === 0 ? (
+                        <button
+                          type="button"
+                          className="col-span-full flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs text-muted-foreground hover:bg-state-hover"
+                          onClick={() => customize.onOpenChange(true)}
+                        >
+                          <Icon name="Plus" className="size-4" aria-hidden />
+                          Add apps
+                        </button>
+                      ) : (
+                        visibleEntries.map(({ id }) => {
+                          if (id === "tools") return launcher;
+                          const space = spacesById.get(id);
+
+                          if (space) return renderSpace(space);
+                          const item = toolsById.get(id);
+
+                          return (
+                            item && (
+                              <RailItem
+                                key={id}
+                                item={item}
+                                badge={badges.get(id)}
+                                onUnpin={() => togglePin(id)}
+                                onCustomize={requestCustomize}
+                                onMenuCloseAutoFocus={handleMenuCloseAutoFocus}
+                              />
+                            )
+                          );
+                        })
+                      )}
+                    </NavStrip>
+                  </div>
+                </PopoverAnchor>
+                {isChatOnlyMember ? null : (
+                  <PopoverContent
+                    side="bottom"
+                    align="end"
+                    sideOffset={8}
+                    aria-label="Customize apps"
+                    mobileTitle="Customize apps"
+                    data-testid="nav-rail-customize"
+                    className="flex max-h-(--radix-popover-content-available-height) flex-col p-1.5 md:w-60"
+                    onInteractOutside={(event) => {
+                      if (
+                        event.target instanceof Node &&
+                        destinationsRef.current?.contains(event.target)
+                      )
+                        event.preventDefault();
+                    }}
+                    onCloseAutoFocus={(event) => {
                       event.preventDefault();
-                  }}
-                  onCloseAutoFocus={(event) => {
-                    event.preventDefault();
-                    moreButtonRef.current?.focus();
-                  }}
-                >
-                  <SidebarNavigationCustomize
-                    reorderInList={isCompactViewport}
-                    tools={toolItems}
-                    pinnedKeys={pinnedKeys}
-                    onTogglePin={togglePin}
-                    onMovePin={movePin}
-                    spaces={[
-                      ...(items.some((item) => item.id === "team-chat/chat")
-                        ? [{ id: "team", label: "Team" }]
-                        : []),
-                      ...(!isChatOnlyMember &&
-                      items.some(
-                        (item) => item.id === CANVAS_NAVIGATION_ITEM_ID,
-                      )
-                        ? [{ id: "canvas", label: "Canvas" }]
-                        : []),
-                    ]}
-                    hiddenSpaces={hiddenSpaces}
-                    onToggleSpace={(id) =>
-                      setHiddenSpaces((current) =>
-                        current.includes(id)
-                          ? current.filter((key) => key !== id)
-                          : [...current, id],
-                      )
-                    }
-                    onClose={() => customize.onOpenChange(false)}
-                  />
-                </PopoverContent>
-              )}
+                      moreButtonRef.current?.focus();
+                    }}
+                  >
+                    <SidebarNavigationCustomize
+                      reorderInList={isCompactViewport}
+                      items={[
+                        ...visibleEntries,
+                        ...entries.filter((item) => !keys.includes(item.id)),
+                      ]}
+                      pinnedKeys={keys}
+                      onTogglePin={togglePin}
+                      onMovePin={movePin}
+                      onActivate={(id, beside) => {
+                        const space = spacesById.get(id);
+
+                        if (space) handleOpenSpace(space.id);
+                        else actions.activate(id, { openInSplit: beside });
+                      }}
+                      onClose={() => customize.onOpenChange(false)}
+                    />
+                  </PopoverContent>
+                )}
+              </DndContext>
             </Popover>
           </nav>
         </div>
       </ContextMenuTrigger>
-      <ContextMenuContent size="compact" aria-label="App strip options">
+      <ContextMenuContent
+        scrollable
+        size="compact"
+        aria-label="App strip options"
+      >
         {!isChatOnlyMember ? (
           <>
             <ContextMenuItem
@@ -1060,6 +1121,7 @@ export function AppNavRail({
           <Icon name="Settings" aria-hidden="true" />
           Settings
         </ContextMenuItem>
+        {!isCompactViewport && <RailIconSize />}
       </ContextMenuContent>
     </ContextMenu>
   );

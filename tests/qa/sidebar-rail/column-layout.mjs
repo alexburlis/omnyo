@@ -40,7 +40,7 @@ export function assertColumnLayout(measurement, { compact }) {
 
   if (apps.width < list.width * 0.8 || apps.height > apps.width)
     failures.push(
-      `The app strip is ${apps.width}x${apps.height}px instead of one row across the column`,
+      `The app strip is ${apps.width}x${apps.height}px outside the expected column proportions`,
     );
 
   if (compact ? apps.y < list.bottom - 1 : apps.bottom > list.y + 1)

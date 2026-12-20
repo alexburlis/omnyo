@@ -25,11 +25,6 @@ export const DEFAULT_BUILT_IN_SIDEBAR_NAVIGATION_ORDER = [
   BUILT_IN_SIDEBAR_NAVIGATION_KEYS.automations,
 ] as const;
 
-export const DEFAULT_PINNED_TOOL_KEYS = [
-  "workspace-github/github",
-  "sentry/sentry",
-] as const;
-
 export const INBOX_NAVIGATION_ITEM_ID = "chat-topics/inbox";
 
 const NON_TOOL_KEYS = new Set([
@@ -50,18 +45,10 @@ export function isRailToolKey(key: string): boolean {
 
 export function defaultPinnedToolKeys(
   storedVisible: readonly string[] | null,
-  primaryToolKeys: readonly string[],
 ): string[] {
-  if (storedVisible !== null) {
-    return [...new Set(storedVisible.filter(isRailToolKey))].slice(0, 3);
-  }
-
-  return [
-    ...new Set([
-      ...DEFAULT_PINNED_TOOL_KEYS,
-      ...primaryToolKeys.filter(isRailToolKey),
-    ]),
-  ];
+  return storedVisible === null
+    ? ["workspace-github/github"]
+    : [...new Set(storedVisible.filter(isRailToolKey))];
 }
 
 export function seedSkillsNavigationPreference(
