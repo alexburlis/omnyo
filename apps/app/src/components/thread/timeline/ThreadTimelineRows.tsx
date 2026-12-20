@@ -470,6 +470,8 @@ const MaintenanceRunOutcomesContext = createContext<
 
 const UNREAD_DIVIDER_RETRACT_DELAY_MS = 2_500;
 
+const CompactSummaryContext = createContext(false);
+
 const TimelineSearchExpansionContext =
   createContext<ReadonlySet<string>>(EMPTY_ROW_ID_SET);
 
@@ -2620,25 +2622,6 @@ function TimelineExpandableRowView({
 
   const searchExpandedRowIds = useContext(TimelineSearchExpansionContext);
 
-  const renderBody = useCallback(
-    () => (
-      <TimelineExpandableBody
-        activeLatestBundleId={activeLatestBundleId}
-        scopeActive={scopeActive && row.status === "pending"}
-        row={row}
-        compactActivityIntents={compactActivityIntents}
-        showAssistantMessageActions={showAssistantMessageActions}
-      />
-    ),
-    [
-      activeLatestBundleId,
-      compactActivityIntents,
-      row,
-      scopeActive,
-      showAssistantMessageActions,
-    ],
-  );
-
   const leadingIcon = leadingIconForRow(row);
   const leadingIconUrl = useLeadingIconUrlForRow(row);
   const leadingIconStyle = leadingIconStyleForRow(row);
@@ -2661,18 +2644,67 @@ function TimelineExpandableRowView({
     [row],
   );
 
-  const displayTitle = useMemo(
-    () =>
-      result === null
-        ? title
-        : {
-            ...title,
-            decorations: title.decorations.filter(
-              (decoration) => decoration.kind !== "status",
-            ),
-          },
-    [result, title],
+  const compactSummary =
+    minimalist &&
+    isSummary &&
+    !row.children.some(
+      (child) =>
+        child.status === "pending" ||
+        ("approvalStatus" in child && child.approvalStatus !== null) ||
+        (child.status !== "interrupted" &&
+          !isFailedTimelineWork(child) &&
+          needsLiveDetail(child)),
+    );
+
+  const displayTitle = useMemo(() => {
+    if (compactSummary) {
+      const { breakdown } = summarizeMiddleFoldedRows([row]);
+
+      return {
+        ...title,
+        plain: breakdown,
+        segments: [
+          { text: breakdown, em: false, shimmer: false, truncate: true },
+        ],
+      };
+    }
+
+    return result === null
+      ? title
+      : {
+          ...title,
+          decorations: title.decorations.filter(
+            (decoration) => decoration.kind !== "status",
+          ),
+        };
+  }, [compactSummary, result, row, title]);
+
+  const renderBody = useCallback(
+    () => (
+      <CompactSummaryContext.Provider value={compactSummary}>
+        <TimelineExpandableBody
+          activeLatestBundleId={activeLatestBundleId}
+          scopeActive={scopeActive && row.status === "pending"}
+          row={row}
+          compactActivityIntents={compactActivityIntents}
+          showAssistantMessageActions={showAssistantMessageActions}
+        />
+      </CompactSummaryContext.Provider>
+    ),
+    [
+      compactSummary,
+      activeLatestBundleId,
+      compactActivityIntents,
+      row,
+      scopeActive,
+      showAssistantMessageActions,
+    ],
   );
+
+  const inCompactSummary = useContext(CompactSummaryContext);
+
+  const collapseDetails =
+    compactSummary || (inCompactSummary && isFailedTimelineWork(row));
 
   const visibleResult =
     result !== null &&
@@ -2721,6 +2753,7 @@ function TimelineExpandableRowView({
       }
       title={displayTitle}
       chevronAlwaysVisible={
+        collapseDetails ||
         foldedTurn !== null ||
         (row.kind === "system" && row.systemKind === "error")
       }
@@ -2789,12 +2822,13 @@ function TimelineExpandableRowView({
           : undefined
       }
       autoExpanded={
-        (minimalist
-          ? (isSummary || liveAutoExpandedRowIds.has(row.id)) &&
-            needsLiveDetail(row)
-          : liveAutoExpandedRowIds.has(row.id)) ||
         initialAutoExpandedRowIds.has(row.id) ||
-        holdsFailedExpansion(row)
+        (!collapseDetails &&
+          (holdsFailedExpansion(row) ||
+            (minimalist
+              ? (isSummary || liveAutoExpandedRowIds.has(row.id)) &&
+                needsLiveDetail(row)
+              : liveAutoExpandedRowIds.has(row.id))))
       }
       forceExpanded={searchExpandedRowIds.has(row.id)}
       onTitleAction={onTitleAction}
