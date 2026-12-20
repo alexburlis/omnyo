@@ -5,6 +5,11 @@ import {
   getActiveContent,
   listPanes,
   MAX_PANES,
+  openTab,
+  deserializeSplitLayout,
+  serializeSplitLayout,
+  paneContentForPathname,
+  paneContentRoute,
   splitPane,
 } from "@/lib/split-layout";
 import type { SplitLayout } from "@/lib/split-layout";
@@ -44,6 +49,21 @@ function eightPaneLayout(): SplitLayout {
 }
 
 describe("mixed page navigation", () => {
+  it("preserves separate picker tabs across navigation and restore", () => {
+    const first = { kind: "chat-picker", pickerId: "first" } as const;
+    const second = { kind: "chat-picker", pickerId: "second" } as const;
+    const initial = openTab(twoPaneLayout(), "pane-1", first);
+    const layout = openTab(initial, "pane-1", second);
+    expect(listPanes(layout.root)[0]?.tabs).toHaveLength(3);
+    expect(focusedPaneRoute(layout)).toBe("/new-tab/second");
+    expect(paneContentForPathname(paneContentRoute(first))).toEqual(first);
+    const restored = deserializeSplitLayout(serializeSplitLayout(layout));
+    expect(restored).toEqual(layout);
+    const focused = reconcileLayoutForContent(restored, first);
+    expect(focusedPaneRoute(focused)).toBe("/new-tab/first");
+    expect(listPanes(focused.root)[0]?.tabs).toHaveLength(3);
+  });
+
   it("keeps New chat as a singleton and focuses its existing pane", () => {
     const withCompose = splitPane(twoPaneLayout(), "pane-2", "bottom", {
       kind: "new-thread",

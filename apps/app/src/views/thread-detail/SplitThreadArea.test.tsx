@@ -23,6 +23,12 @@ import {
 } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
+import { makeThreadListEntry } from "@omnyo/test-helpers/domain-fixtures";
+import { sidebarNavigationQueryKey } from "@/hooks/queries/query-keys";
+import {
+  makeProjectWithThreadsResponse,
+  makeSidebarBootstrapResponse,
+} from "@/test/fixtures/projects";
 import { PERSONAL_PROJECT_ID } from "@omnyo/domain";
 import type { OmnyoDesktopInfo } from "@omnyo/desktop-contract";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -40,6 +46,7 @@ import { wsManager } from "@/lib/ws";
 import {
   createPaneNode,
   getActiveContent,
+  openTab,
   listPanes,
   movePane,
   serializeSplitLayout,
@@ -77,6 +84,7 @@ import {
 import { SplitThreadArea } from "./SplitThreadArea";
 import {
   applyThreadOpenToLayout,
+  createSinglePaneContentLayout,
   paneContentForPathname,
 } from "./splitThreadNavigation";
 import { makePluginRegistrationSet } from "@/test/fixtures/plugins";
@@ -162,7 +170,14 @@ vi.mock("@omnyo/shared-ui/hooks/use-compact-viewport", () => ({
   useIsCompactViewport: () => viewportState.compact,
 }));
 
-vi.mock("@/hooks/queries/thread-queries", () => ({
+vi.mock("@/hooks/queries/thread-queries", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/hooks/queries/thread-queries")>()),
+  useThreadSearch: ({ query }: { query: string }) => ({
+    debouncedQuery: query.trim(),
+    isLoading: false,
+    isError: false,
+    isDebouncing: false,
+  }),
   prefetchThreadOpen: vi.fn(),
   useThread: (id: string) => {
     const entry = threadStore.get(id);
@@ -180,9 +195,12 @@ vi.mock("@/hooks/queries/thread-queries", () => ({
   },
 }));
 
+const dispatch = vi.hoisted(() => vi.fn(() => true));
+
 vi.mock("@/components/commands/AppCommandProvider", async () =>
   (await import("@/test/mocks/app-commands")).createAppCommandMock({
     handlers: commandHandlers,
+    dispatch,
   }),
 );
 
@@ -683,13 +701,7 @@ function RouteAwareSplitArea() {
 
   return (
     <SplitThreadArea
-      routeContent={
-        location.pathname === "/"
-          ? newThreadContent
-          : location.pathname.startsWith("/plugins/")
-            ? docsContent
-            : undefined
-      }
+      routeContent={paneContentForPathname(location.pathname) ?? undefined}
     />
   );
 }
@@ -791,6 +803,7 @@ beforeEach(() => {
   sidebarState.showing = true;
   sidebarState.framed = false;
   commandHandlers.clear();
+  dispatch.mockClear();
   paneContextRenders.clear();
   timelineProbe.active = false;
   timelineProbe.calls.clear();
@@ -3516,6 +3529,147 @@ describe("SplitThreadArea", () => {
     expect(screen.getByTestId("pane-thr-a")).toBe(paneBefore);
     expect(paneBefore.dataset.focused).toBe("true");
     expect(paneBefore.style.display).not.toBe("none");
+  });
+
+  function openPicker() {
+    queryClient.setQueryData(
+      sidebarNavigationQueryKey(),
+      makeSidebarBootstrapResponse({
+        personalProject: makeProjectWithThreadsResponse({
+          id: PERSONAL_PROJECT_ID,
+          threads: [
+            makeThreadListEntry({
+              id: "thr-a",
+              projectId: PERSONAL_PROJECT_ID,
+              title: "Original chat",
+              updatedAt: 10,
+            }),
+            makeThreadListEntry({
+              id: "thr-b",
+              projectId: PERSONAL_PROJECT_ID,
+              title: "Second chat",
+              updatedAt: 20,
+            }),
+          ],
+        }),
+      }),
+    );
+
+    const store = renderSplitArea({
+      path: threadPath("thr-a"),
+      routeAwareContent: true,
+    });
+
+    act(() => {
+      commandHandlers.get("pane.tab.new")?.();
+    });
+
+    return store;
+  }
+
+  it("keeps the compose tab when opening consecutive picker tabs", async () => {
+    const store = renderSplitArea({ path: "/", routeAwareContent: true });
+    await screen.findByTestId("root-compose-view");
+    act(() => {
+      commandHandlers.get("pane.tab.new")?.();
+    });
+    const first = await screen.findByRole("combobox", { name: "Search chats" });
+    fireEvent.change(first, { target: { value: "First" } });
+    act(() => {
+      commandHandlers.get("pane.tab.new")?.();
+    });
+
+    const second = await screen.findByRole("combobox", {
+      name: "Search chats",
+    });
+
+    expect(second).not.toBe(first);
+    expect(document.activeElement).toBe(second);
+    const pane = listPanes(store.get(splitLayoutAtom)!.root)[0]!;
+    expect(pane.tabs.map((tab) => tab.content.kind)).toEqual([
+      "new-thread",
+      "chat-picker",
+      "chat-picker",
+    ]);
+    expect(pane.tabs[1]?.content).not.toEqual(pane.tabs[2]?.content);
+  });
+
+  it("opens a focused picker and replaces only its tab with the selected chat", async () => {
+    const store = openPicker();
+    await screen.findByText("Recent chats");
+    const input = screen.getByRole("combobox", { name: "Search chats" });
+    expect(document.activeElement).toBe(input);
+    expect(screen.queryByTestId("root-compose-view")).toBeNull();
+    expect(screen.getAllByRole("option")[0]?.textContent).toContain(
+      "Second chat",
+    );
+    const before = listPanes(store.get(splitLayoutAtom)!.root)[0]!;
+    expect(getActiveContent(before).kind).toBe("chat-picker");
+    expect(before.tabs).toHaveLength(2);
+    fireEvent.change(input, { target: { value: "Second" } });
+    expect(screen.getAllByRole("option")).toHaveLength(1);
+    fireEvent.keyDown(input, { key: "Enter" });
+    await screen.findByTestId("pane-thr-b");
+    const after = listPanes(store.get(splitLayoutAtom)!.root)[0]!;
+    expect(after.activeTabId).toBe(before.activeTabId);
+    expect(after.tabs.map((tab) => tab.content)).toEqual([
+      threadContent("thr-a"),
+      threadContent("thr-b"),
+    ]);
+    expect(screen.getByTestId("location").textContent).toBe(
+      threadPath("thr-b"),
+    );
+  });
+
+  it("returns to an open chat without duplicating it or leaving a blank picker", async () => {
+    const store = openPicker();
+    fireEvent.click(
+      await screen.findByRole("option", { name: /Original chat/ }),
+    );
+    await screen.findByTestId("pane-thr-a");
+    const pane = listPanes(store.get(splitLayoutAtom)!.root)[0]!;
+    expect(pane.tabs).toHaveLength(1);
+    expect(getActiveContent(pane)).toEqual(threadContent("thr-a"));
+  });
+
+  it("closes just the picker after the window narrows", async () => {
+    viewportState.compact = true;
+
+    const layout = openTab(
+      createSinglePaneContentLayout(threadContent("thr-a")),
+      "pane-1",
+      { kind: "chat-picker", pickerId: "narrow" },
+    );
+
+    const store = renderSplitArea({
+      path: "/new-tab/narrow",
+      routeAwareContent: true,
+      layout,
+    });
+
+    const input = await screen.findByRole("combobox", { name: "Search chats" });
+    fireEvent.keyDown(input, { key: "Escape" });
+    await screen.findByTestId("pane-thr-a");
+    expect(listPanes(store.get(splitLayoutAtom)!.root)[0]?.tabs).toHaveLength(
+      1,
+    );
+  });
+
+  it("offers New chat explicitly and uses Escape to clear, then close", async () => {
+    const store = openPicker();
+    fireEvent.click(await screen.findByRole("button", { name: "New chat" }));
+    expect(dispatch).toHaveBeenCalledWith("thread.new", null);
+    const input = screen.getByRole("combobox", { name: "Search chats" });
+    fireEvent.change(input, { target: { value: "Second" } });
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(screen.getAllByRole("option")).toHaveLength(2);
+    fireEvent.keyDown(input, { key: "Backspace" });
+    expect(screen.getByRole("combobox", { name: "Search chats" })).toBe(input);
+    fireEvent.keyDown(input, { key: "Escape" });
+    await screen.findByTestId("pane-thr-a");
+    expect(listPanes(store.get(splitLayoutAtom)!.root)[0]?.tabs).toHaveLength(
+      1,
+    );
   });
 
   it("walks pane.tab.close through tab -> pane -> New chat and reopens via pane.tab.reopen", async () => {

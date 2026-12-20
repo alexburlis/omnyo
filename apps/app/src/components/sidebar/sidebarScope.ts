@@ -290,7 +290,8 @@ export function sidebarSpaceForPath(path: string): SidebarSpace | null {
     if (pathname === base || pathname.startsWith(`${base}/`)) return space;
   }
 
-  return pathname === "/" || /^\/(?:projects|threads)(?:\/|$)/u.test(pathname)
+  return pathname === "/" ||
+    /^\/(?:projects|threads|new-tab)(?:\/|$)/u.test(pathname)
     ? "agents"
     : null;
 }
@@ -298,7 +299,11 @@ export function sidebarSpaceForPath(path: string): SidebarSpace | null {
 export function sidebarSpaceForPaneContent(
   content: PaneContent,
 ): SidebarSpace | null {
-  if (content.kind === "thread" || content.kind === "new-thread") {
+  if (
+    content.kind === "thread" ||
+    content.kind === "new-thread" ||
+    content.kind === "chat-picker"
+  ) {
     return "agents";
   }
 

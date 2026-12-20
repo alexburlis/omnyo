@@ -671,7 +671,6 @@ export function AppLayout({ children }: AppLayoutProps) {
       otherModalOpen: hasOpenModal(),
       compact: isCompactViewport,
       pathname: location.pathname,
-      layout: store.get(splitLayoutAtom),
     });
 
     if (entry.kind === "ignore") return false;
@@ -770,6 +769,11 @@ export function AppLayout({ children }: AppLayoutProps) {
 
   const pluginPanel = pluginPanelEntry?.panel ?? undefined;
 
+  const routePaneContent = useMemo(
+    () => paneContentForPathname(location.pathname),
+    [location.pathname],
+  );
+
   const resolvedAppList = useMemo<
     | { kind: "agents" }
     | { kind: "plugin"; sidebar: ActivePluginPageSidebar }
@@ -782,8 +786,6 @@ export function AppLayout({ children }: AppLayoutProps) {
     ) {
       return { kind: "keep" };
     }
-
-    const routePaneContent = paneContentForPathname(location.pathname);
 
     const reconciledSplitLayout =
       routePaneContent !== null
@@ -803,7 +805,8 @@ export function AppLayout({ children }: AppLayoutProps) {
     if (focusedContent !== null) {
       if (
         focusedContent.kind === "thread" ||
-        focusedContent.kind === "new-thread"
+        focusedContent.kind === "new-thread" ||
+        focusedContent.kind === "chat-picker"
       ) {
         return { kind: "agents" };
       }
@@ -845,6 +848,7 @@ export function AppLayout({ children }: AppLayoutProps) {
 
     return { kind: "agents" };
   }, [
+    routePaneContent,
     isGlobalSettingsView,
     isPluginsWorkspace,
     location.pathname,
@@ -940,6 +944,7 @@ export function AppLayout({ children }: AppLayoutProps) {
   const showHeader =
     !isThreadView &&
     !isRootView &&
+    routePaneContent?.kind !== "chat-picker" &&
     pluginPanelMatch === null &&
     location.pathname !== NEEDS_YOU_ROUTE_PATH;
 
@@ -1045,6 +1050,8 @@ export function AppLayout({ children }: AppLayoutProps) {
   const scopedProject = useSidebarScopedProject();
 
   const pageDocumentTitle = (() => {
+    if (routePaneContent?.kind === "chat-picker") return "New tab";
+
     if (isThreadView) {
       return threadDisplayTitle;
     }

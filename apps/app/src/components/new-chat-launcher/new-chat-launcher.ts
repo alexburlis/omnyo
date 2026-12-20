@@ -1,11 +1,7 @@
 import { atom } from "jotai";
 import { getPendingChatSnapshot } from "@/lib/pending-chat-creations";
-import { findPaneByContent, type SplitLayout } from "@/lib/split-layout";
 import { getRootComposeRoutePath } from "@/lib/route-paths";
-import {
-  focusedPaneRoute,
-  paneContentForPathname,
-} from "@/views/thread-detail/splitThreadNavigation";
+import { paneContentForPathname } from "@/views/thread-detail/splitThreadNavigation";
 
 export const NEW_CHAT_LAUNCHER_WIDTH_CLASS = "max-w-[620px]";
 
@@ -56,13 +52,11 @@ export function resolveNewChatEntry({
   otherModalOpen,
   compact,
   pathname,
-  layout,
 }: {
   launcher: NewChatLauncherState;
   otherModalOpen: boolean;
   compact: boolean;
   pathname: string;
-  layout: SplitLayout | null;
 }): NewChatEntry {
   if (compact) return { kind: "show-page" };
 
@@ -70,13 +64,7 @@ export function resolveNewChatEntry({
 
   if (otherModalOpen) return { kind: "ignore" };
 
-  const visibleLayout =
-    layout !== null && focusedPaneRoute(layout) === pathname ? layout : null;
-
-  const showsNewChat =
-    pathname === getRootComposeRoutePath() ||
-    (visibleLayout !== null &&
-      findPaneByContent(visibleLayout.root, { kind: "new-thread" }) !== null);
-
-  return showsNewChat ? { kind: "show-page" } : { kind: "open-launcher" };
+  return pathname === getRootComposeRoutePath()
+    ? { kind: "show-page" }
+    : { kind: "open-launcher" };
 }

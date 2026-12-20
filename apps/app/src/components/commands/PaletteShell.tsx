@@ -15,6 +15,7 @@ export const PALETTE_SECTION_LABEL_CLASS =
   "px-2 py-1 text-xs font-normal leading-5 text-subtle-foreground";
 
 interface PaletteShellProps {
+  autoFocus?: boolean;
   activeDescendantId?: string;
   children: ReactNode;
   inputDescription: string;
@@ -32,6 +33,7 @@ interface PaletteShellProps {
 }
 
 export function PaletteShell({
+  autoFocus = true,
   activeDescendantId,
   children,
   inputDescription,
@@ -71,7 +73,7 @@ export function PaletteShell({
         {modeChip === undefined ? null : <PaletteModeChip {...modeChip} />}
         <input
           ref={inputRef}
-          autoFocus
+          autoFocus={autoFocus}
           role="combobox"
           aria-expanded
           aria-controls={listId}

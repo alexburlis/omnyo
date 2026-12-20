@@ -38,6 +38,7 @@ function NavigationControls() {
 
   return (
     <>
+      <button onClick={() => navigate("/new-tab/first")}>picker</button>
       <button onClick={() => navigate("/")}>compose</button>
       <button onClick={() => navigate("/plugins/docs/docs/work/today.md")}>
         plugin
@@ -64,6 +65,9 @@ describe("SplitWorkspaceRoute", () => {
     );
 
     expect(screen.getByTestId("route-content").textContent).toBe("new-thread");
+
+    fireEvent.click(screen.getByRole("button", { name: "picker" }));
+    expect(screen.getByTestId("route-content").textContent).toBe("chat-picker");
 
     fireEvent.click(screen.getByRole("button", { name: "plugin" }));
     expect(screen.getByTestId("route-content").textContent).toBe(

@@ -8,6 +8,10 @@ export type PaneContent =
       kind: "new-thread";
     }
   | {
+      kind: "chat-picker";
+      pickerId: string;
+    }
+  | {
       kind: "plugin-panel";
       pluginId: string;
       panelPath: string;

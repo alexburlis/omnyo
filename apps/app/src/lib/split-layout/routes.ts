@@ -1,7 +1,8 @@
 import { PERSONAL_PROJECT_ID } from "@omnyo/domain";
-import { matchPath } from "react-router-dom";
+import { generatePath, matchPath } from "react-router-dom";
 import {
   APP_ROOT_ROUTE_PATH,
+  CHAT_PICKER_ROUTE_PATH,
   getPluginDetailRoutePath,
   getPluginPanelRoutePath,
   getRootComposeRoutePath,
@@ -24,6 +25,10 @@ export function paneContentRoute(content: PaneContent): string {
     return getRootComposeRoutePath();
   }
 
+  if (content.kind === "chat-picker") {
+    return generatePath(CHAT_PICKER_ROUTE_PATH, { pickerId: content.pickerId });
+  }
+
   if (content.kind === "plugin-detail") {
     return getPluginDetailRoutePath({ pluginId: content.pluginId });
   }
@@ -38,6 +43,12 @@ export function paneContentRoute(content: PaneContent): string {
 export function paneContentForPathname(pathname: string): PaneContent | null {
   if (pathname === APP_ROOT_ROUTE_PATH) {
     return { kind: "new-thread" };
+  }
+
+  const picker = matchPath(CHAT_PICKER_ROUTE_PATH, pathname);
+
+  if (picker?.params.pickerId) {
+    return { kind: "chat-picker", pickerId: picker.params.pickerId };
   }
 
   const thread = matchPath(
