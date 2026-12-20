@@ -389,7 +389,25 @@ async function readAvailableWorkspace<
   }
 
   try {
-    return await readWorkspaceCommand(command, options);
+    const result = await readWorkspaceCommand(command, options);
+
+    if (
+      command.type === "workspace.status" &&
+      result.outcome === "available" &&
+      "workspaceStatus" in result &&
+      !options.sharedRun
+    ) {
+      return {
+        ...result,
+        workspaceStatus: options.runtimeManager.edits.review(
+          command.environmentId,
+          command.workspaceContext.workspacePath,
+          result.workspaceStatus,
+        ),
+      };
+    }
+
+    return result;
   } catch (error) {
     return parseHostDaemonOnlineRpcResultForCommand(command, {
       outcome: "unavailable",

@@ -1,3 +1,4 @@
+import { EditCoordination } from "./edit-coordination.js";
 import { ExpectedCommandDispatchError } from "./command-errors.js";
 import { mkdir, realpath } from "node:fs/promises";
 import path from "node:path";
@@ -286,6 +287,7 @@ function providerProcessEnvFromShellEnv(
 }
 
 export class RuntimeManager {
+  readonly edits = new EditCoordination();
   forkForSharedRun(args: {
     dataDir: string;
     workspacePath: string;
@@ -1782,6 +1784,14 @@ export class RuntimeManager {
     const workspaceWriteRoots =
       await workspace.getAdditionalWorkspaceWriteRoots();
 
+    const repository = workspace.isWorktree
+      ? (workspaceWriteRoots.find(
+          (root) => path.basename(root) === "objects",
+        ) ?? null)
+      : workspace.isGitRepo
+        ? path.join(workspace.path, ".git", "objects")
+        : null;
+
     const additionalWorkspaceWriteRoots = this.runtimeWorkspaceWriteRoots({
       threadStorageRootPath: this.options.threadStorageRootPath,
       workspaceRoots: workspaceWriteRoots,
@@ -1801,6 +1811,7 @@ export class RuntimeManager {
       bridgeBundleDir: this.options.bridgeBundleDir,
       containProviderProcess: this.options.containProviderProcess,
       onEvent: (event) => {
+        this.edits.observe(args.environmentId, repository, event);
         this.options.onEvent?.({
           environmentId: args.environmentId,
           event,

@@ -160,6 +160,54 @@ describe("claude tool-use translation (delta path)", () => {
     );
   });
 
+  it.each(["src/app.ts", "another.ts"])(
+    "anchors only the matching completed edit for %s",
+    (filePath) => {
+      const h = createClaudeDeltaHarness();
+      h.translate(assistantText("Edit"));
+      h.translate(
+        toolUse("edit", "Edit", {
+          file_path: "src/app.ts",
+          old_string: "before",
+          new_string: "after",
+        }),
+      );
+
+      const done = h
+        .translate({
+          ...toolResult("edit", "done"),
+          tool_use_result: {
+            filePath,
+            originalFile: "never copied",
+            structuredPatch: [
+              {
+                oldStart: 7,
+                oldLines: 2,
+                newStart: 7,
+                newLines: 2,
+                lines: [" context", "-before", "+after"],
+              },
+            ],
+          },
+        })
+        .find((e) => e.type === "item/completed");
+
+      expect(done?.item).toMatchObject({
+        type: "fileChange",
+        status: "completed",
+        changes: [
+          expect.objectContaining({
+            diff:
+              filePath === "src/app.ts"
+                ? "@@ -7,2 +7,2 @@\n context\n-before\n+after\n"
+                : expect.not.stringContaining("@@"),
+          }),
+        ],
+      });
+      expect(JSON.stringify(done)).not.toContain("never copied");
+    },
+  );
+
   it("marks content-only Write tool uses as add changes", () => {
     const h = createClaudeDeltaHarness();
 
