@@ -1,3 +1,4 @@
+import { useComposerSuggestion } from "@/lib/composer-suggestions";
 import { useMinimalist } from "@/lib/interface-detail";
 import {
   calculateContextWindowUsagePercent,
@@ -488,7 +489,17 @@ function FollowUpPromptBoxWithComposer({
     isFollowUpSubmittingRef.current = composer.isFollowUpSubmitting;
   }, [composer.isFollowUpSubmitting, isComposerEmpty]);
 
+  const inlineSuggestion = useComposerSuggestion(
+    minimalist &&
+      !isCompactViewport &&
+      !suppressSuggestion &&
+      voice.state === "idle"
+      ? (pluginComposerHost?.textEffectKey ?? null)
+      : null,
+  );
+
   const isComposerCompact =
+    inlineSuggestion === null &&
     foldsWhenIdle &&
     !composerActive &&
     isComposerEmpty &&
