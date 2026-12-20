@@ -1,4 +1,9 @@
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useState, type RefObject } from "react";
+import {
+  useResolvedComposerPopups,
+  findSkillSearchPopup,
+} from "@/components/plugin/composer-slot-hooks";
+import { RoomSkillPicker } from "./RoomSkillPicker";
 import { PERSONAL_PROJECT_ID } from "@omnyo/domain";
 import { buildProviderPromptActionProps } from "@omnyo/client-core";
 import type { ExperimentalVoiceInputTextareaProps } from "@omnyo/plugin-sdk";
@@ -9,13 +14,31 @@ import { buildThreadMentionSuggestions } from "@/hooks/threadMentionSuggestions"
 import { useCommandSuggestions } from "@/hooks/useCommandSuggestions";
 import { useRouteState } from "@/hooks/useRouteState";
 
-type Props = NonNullable<
+export type ChatSuggestionsProps = NonNullable<
   ExperimentalVoiceInputTextareaProps["chatSuggestions"]
->;
+> & {
+  anchor: RefObject<HTMLElement | null>;
+  onInsert(text: string): void;
+};
 
 /** Room messages insert only the selected reference, without the chat title or contents. */
-export function ChatSuggestions({ token, onResults }: Props) {
+export function ChatSuggestions({
+  token,
+  onResults,
+  anchor,
+  onInsert,
+}: ChatSuggestionsProps) {
   const { threadId, projectId } = useRouteState();
+
+  const [phase, setPhase] = useState<"suggestions" | "finder" | "dismissed">(
+    "suggestions",
+  );
+
+  const popups = useResolvedComposerPopups(
+    token.startsWith("/") ? (threadId ? "thread" : "new-thread") : null,
+  );
+
+  const finder = findSkillSearchPopup(popups);
   const query = token.slice(1);
   const links = token.startsWith("@");
   const candidates = useThreadMentionCandidates({ enabled: links });
@@ -24,6 +47,7 @@ export function ChatSuggestions({ token, onResults }: Props) {
   const {
     projectId: project,
     environmentId,
+    providerId,
     provider,
   } = useComposerTarget(
     threadId ? { threadId } : { projectId: projectId ?? PERSONAL_PROJECT_ID },
@@ -73,8 +97,18 @@ export function ChatSuggestions({ token, onResults }: Props) {
             hint: item.description || "Skill",
           }));
 
-    onResults({ token, items });
+    if (phase === "suggestions") {
+      onResults({
+        token,
+        items,
+        ...(finder ? { findSkills: () => setPhase("finder") } : {}),
+      });
+    } else {
+      onResults({ token, items: [] });
+    }
   }, [
+    finder,
+    phase,
     candidates.data,
     commands.suggestions,
     environmentId,
@@ -86,5 +120,16 @@ export function ChatSuggestions({ token, onResults }: Props) {
     token,
   ]);
 
-  return null;
+  return phase === "finder" && finder ? (
+    <RoomSkillPicker
+      anchor={anchor}
+      query={query}
+      contribution={finder}
+      projectId={project}
+      threadId={threadId}
+      providerId={providerId}
+      onInsert={onInsert}
+      onClose={() => setPhase("dismissed")}
+    />
+  ) : null;
 }

@@ -9,9 +9,9 @@ import { prepareVoiceInput, transcribeVoiceInput } from "@/lib/api";
 import { WaveformVisualizer } from "./WaveformVisualizer";
 import { VoiceInputButton } from "./VoiceInputButton";
 
-const ChatSuggestions = defineSplit<
-  NonNullable<ExperimentalVoiceInputTextareaProps["chatSuggestions"]>
->({
+import type { ChatSuggestionsProps } from "./ChatSuggestions";
+
+const ChatSuggestions = defineSplit<ChatSuggestionsProps>({
   id: "textarea-chat-suggestions",
   load: () => import("./ChatSuggestions").then((m) => m.ChatSuggestions),
   loading: () => null,
@@ -32,6 +32,7 @@ export function VoiceInputTextarea({
   className,
   ...props
 }: ExperimentalVoiceInputTextareaProps) {
+  const anchor = useRef<HTMLDivElement>(null);
   const mountedRef = useRef(true);
   const latestRef = useRef({ value, onValueChange, onVoiceInputActiveChange });
   useEffect(() => {
@@ -82,12 +83,27 @@ export function VoiceInputTextarea({
 
   return (
     <div
+      ref={anchor}
       className="relative"
       data-voice-input-idle={
         voice.isSupported && !voice.isListening ? "" : undefined
       }
     >
-      {chatSuggestions && <ChatSuggestions {...chatSuggestions} />}
+      {chatSuggestions && (
+        <ChatSuggestions
+          key={chatSuggestions.token}
+          {...chatSuggestions}
+          anchor={anchor}
+          onInsert={(text) => {
+            if (value.endsWith(chatSuggestions.token))
+              onValueChange(
+                value.slice(0, -chatSuggestions.token.length) +
+                  text.trimEnd() +
+                  " ",
+              );
+          }}
+        />
+      )}
       <textarea
         {...props}
         value={value}

@@ -438,8 +438,23 @@ export const MessageComposer = memo(function MessageComposer({
   const autocomplete = useMemo(() => {
     const matches = results && results.token === token ? results.items : [];
 
-    if (token && !token.startsWith("@"))
-      return matches.length ? { prefix: token[0]!, items: matches } : null;
+    if (token && !token.startsWith("@")) {
+      const items =
+        results?.token === token && results.findSkills
+          ? [
+              ...matches,
+              {
+                kind: "find-skills",
+                token: "find-skills",
+                label: "Find skills",
+                hint: "",
+              },
+            ]
+          : matches;
+
+      return items.length ? { prefix: token[0]!, items } : null;
+    }
+
     const mentionMatch = /(?:^|\s)@([\p{L}\p{N}._-]*)$/u.exec(body);
 
     if (mentionMatch) {
@@ -545,6 +560,12 @@ export const MessageComposer = memo(function MessageComposer({
   ]);
 
   const applyAutocomplete = (token: string, prefix: string, kind: string) => {
+    if (kind === "find-skills") {
+      results?.findSkills?.();
+
+      return;
+    }
+
     if (kind === "bot") {
       updateBody("");
       bots.setScreen({ kind: "conversation", id: token });

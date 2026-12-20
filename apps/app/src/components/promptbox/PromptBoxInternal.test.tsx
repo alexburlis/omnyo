@@ -21,6 +21,7 @@ import { createQueryClientTestHarness } from "@/test/queryClientTestHarness";
 import { ThreadQuestionFormHost } from "@/components/thread/user-questions/ThreadQuestionFormHost";
 import { QuestionForm } from "@omnyo/shared-ui/question-form";
 import { ChatSuggestions } from "./ChatSuggestions";
+import { VoiceInputTextarea } from "./VoiceInputTextarea";
 import { PluginImageComposer } from "@/components/plugin/PluginImageComposer";
 import type { ExperimentalImageComposerDraft } from "@omnyo/plugin-sdk";
 import { buildMessageClipboardHtml } from "../../lib/message-clipboard";
@@ -5831,7 +5832,12 @@ describe("PromptBoxInternal prompt actions", () => {
         <MemoryRouter
           initialEntries={["/projects/proj_question/threads/" + threadId]}
         >
-          <ChatSuggestions token={token} onResults={onResults} />
+          <ChatSuggestions
+            token={token}
+            onResults={onResults}
+            anchor={createRef()}
+            onInsert={vi.fn()}
+          />
         </MemoryRouter>
       );
     }
@@ -5900,7 +5906,7 @@ describe("PromptBoxInternal prompt actions", () => {
     return { editor, submit, save };
   }
 
-  it("targets Find skills at the answer and carries the search query", async () => {
+  function registerSkillSearch() {
     function Find({ initialSkillQuery }: { initialSkillQuery?: string }) {
       const composer = useComposer();
 
@@ -5928,6 +5934,46 @@ describe("PromptBoxInternal prompt actions", () => {
         },
       ]),
     );
+  }
+
+  it("opens Find skills for a room message and inserts only into that message", async () => {
+    registerSkillSearch();
+    const { queryClient, threadId } = createReplyHarness();
+    const onChange = vi.fn();
+    const results = vi.fn();
+    render(
+      <MemoryRouter
+        initialEntries={["/projects/proj_question/threads/" + threadId]}
+      >
+        <VoiceInputTextarea
+          value="please run /safe"
+          onValueChange={onChange}
+          chatSuggestions={{ token: "/safe", onResults: results }}
+        />
+      </MemoryRouter>,
+      { queryClient },
+    );
+
+    await waitFor(
+      () =>
+        expect(results).toHaveBeenCalledWith(
+          expect.objectContaining({
+            token: "/safe",
+            findSkills: expect.any(Function),
+          }),
+        ),
+      { timeout: 10000 },
+    );
+    act(() => results.mock.calls.at(-1)?.[0].findSkills());
+    fireEvent.click(await screen.findByRole("button", { name: "Insert safe" }));
+    expect(onChange).toHaveBeenCalledExactlyOnceWith(
+      "please run /safe-cleanup ",
+    );
+    expect(screen.queryByRole("button", { name: "Insert safe" })).toBeNull();
+  });
+
+  it("targets Find skills at the answer and carries the search query", async () => {
+    registerSkillSearch();
     const { editor, submit } = await renderAnswer();
     act(() => {
       editor.focus();

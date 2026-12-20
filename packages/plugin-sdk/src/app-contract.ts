@@ -236,6 +236,7 @@ export interface ExperimentalVoiceInputTextareaProps extends Omit<
     token: string;
     onResults(results: {
       token: string;
+      findSkills?: () => void;
       items: {
         kind: "thread" | "skill";
         token: string;

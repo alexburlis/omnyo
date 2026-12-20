@@ -23,7 +23,10 @@ import {
   type TypeaheadTrigger,
 } from "@omnyo/client-core";
 import { canLoadMoreCommandResults } from "@/components/promptbox/mentions/mention-menu-scroll";
-import { useResolvedComposerPopups } from "@/components/plugin/composer-slot-hooks";
+import {
+  findSkillSearchPopup,
+  useResolvedComposerPopups,
+} from "@/components/plugin/composer-slot-hooks";
 import {
   withAttachmentMentionSuggestions,
   type AttachmentMentionSuggestion,
@@ -427,10 +430,7 @@ export function useComposerTypeaheadMenu({
 
   const popups = useResolvedComposerPopups(composerScopeKind);
 
-  const skillSearchPopup = popups.find(
-    ({ pluginId, popup }) =>
-      pluginId === "skill-discovery" && popup.id === "find-skills",
-  );
+  const skillSearchPopup = findSkillSearchPopup(popups);
 
   const canFindSkills =
     activeTrigger?.kind === "command" &&
