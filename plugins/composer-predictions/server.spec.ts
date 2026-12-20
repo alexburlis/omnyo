@@ -1746,6 +1746,7 @@ describe("prediction server public boundaries", () => {
               evidence: "The configuration checks passed.",
             },
             suggestedReply: "Please show me the configuration diff.",
+            alternateReply: "Which setting matters most?",
           },
           { threadId: "thr_one" },
         ),
@@ -1761,6 +1762,21 @@ describe("prediction server public boundaries", () => {
         text: changed ? null : "Please show me the configuration diff.",
         sameChat: true,
       });
+
+      if (!changed) {
+        const force = () =>
+          test.harness.callRpc("request", { threadId: "thr_one", force: true });
+
+        await expect(force()).resolves.toMatchObject({
+          forced: true,
+          text: "Which setting matters most?",
+        });
+        await expect(force()).resolves.toMatchObject({
+          forced: true,
+          text: "Please show me the configuration diff.",
+        });
+      }
+
       expect(poolCalls(test)).toEqual([]);
     },
   );
@@ -1821,6 +1837,8 @@ describe("prediction server public boundaries", () => {
         const submitted = test.harness.callAgentTool(
           "report_chat_outcome",
           {
+            suggestedReply: "Show me the verification details.",
+            alternateReply: "Which checks are still pending?",
             report:
               scenario === "open"
                 ? {
@@ -1913,6 +1931,8 @@ describe("prediction server public boundaries", () => {
         test.harness.callAgentTool(
           "report_chat_outcome",
           {
+            suggestedReply: "Show me the verification details.",
+            alternateReply: "Which checks are still pending?",
             report: {
               status: "complete",
               outcome: "x".repeat(141),
@@ -3431,6 +3451,97 @@ describe("prediction server public boundaries", () => {
   describe("forced suggestions", () => {
     const force = (test: Awaited<ReturnType<typeof setup>>) =>
       test.harness.callRpc("request", { threadId: "thr_one", force: true });
+
+    it("restores a draft from a matching legacy Same chat verdict but respects dismissal", async () => {
+      const test = await setup({});
+      await test.api.storage.kv.set("prediction:v1:thr_one", {
+        sourceSeq: 41,
+        provider: "same-chat",
+        state: {
+          threadId: "thr_one",
+          basis: test.source.thread.work?.basis,
+          generation: 1,
+          assessmentVersion: ASSESSMENT_VERSION,
+          status: "ready",
+          text: null,
+          sameChat: true,
+          message: null,
+          noSuggestionReason:
+            "The agent did not suggest a reply during this turn.",
+          archiveReadiness: {
+            ready: true,
+            recap: "Compared the options.",
+            reason: "Checked the costs.",
+          },
+        },
+      });
+      const restored = await test.state();
+      expect(restored).toMatchObject({
+        text: expect.stringContaining("Compared the options."),
+        noSuggestionReason: null,
+      });
+      await test.harness.callRpc("dismiss", {
+        threadId: "thr_one",
+        generation: restored.generation,
+      });
+      expect(await test.request()).toMatchObject({
+        status: "none",
+        text: null,
+      });
+      expect(poolCalls(test)).toHaveLength(0);
+    });
+
+    it("forces only the reply in Same chat without replacing the agent's verdict", async () => {
+      const test = await setup({});
+      test.source.glance = { enabled: true };
+      test.source.reportEvents = {
+        started: [],
+        accepted: [],
+        requests: [
+          {
+            seq: 30,
+            type: "client/turn/requested",
+            data: { requestId: "request_one" },
+          },
+        ],
+      };
+      await test.api.storage.kv.set("completion-report:v1:thr_one", {
+        turnId: "turn_one",
+        requestSeq: 30,
+        report: {
+          status: "complete",
+          outcome: "Checked the settings.",
+          evidence: "Settings match.",
+        },
+      });
+      const initial = await test.request();
+      expect(initial).toMatchObject({
+        sameChat: true,
+        text: expect.stringContaining("Checked the settings."),
+        archiveReadiness: { ready: true },
+      });
+      await expect(force(test)).resolves.toMatchObject({
+        status: "ready",
+        text: expect.stringContaining("Settings match."),
+        sameChat: true,
+        forced: true,
+        archiveReadiness: initial.archiveReadiness,
+      });
+      expect(poolCalls(test)).toHaveLength(0);
+    });
+
+    it("offers a local progress question when a job owns the next step", async () => {
+      const test = await setup({});
+      test.source.activity.activeBackgroundCommandCount = 1;
+      expect(await test.request()).toMatchObject({ text: null });
+      await expect(force(test)).resolves.toMatchObject({
+        status: "ready",
+        forced: true,
+        sameChat: true,
+        text: expect.stringContaining("progress"),
+      });
+      expect(poolCalls(test)).toHaveLength(0);
+    });
 
     it("sends force only on a forced request while other work owns the next step", async () => {
       const test = await setup();

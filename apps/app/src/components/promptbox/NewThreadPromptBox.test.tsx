@@ -23,7 +23,6 @@ vi.mock("@/components/promptbox/dock/NewChatDock", async (importOriginal) => ({
     typeof import("@/components/promptbox/dock/NewChatDock")
   >()),
   NewChatDock: () => <div data-testid="launcher-dock" />,
-  NewChatStageDock: () => <div data-testid="stage-dock" />,
 }));
 
 vi.mock("@/components/sidebar/ProjectFace", async (importOriginal) => ({
@@ -43,10 +42,8 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-describe("NewThreadPromptBoxUI stage input type", () => {
-  const STAGE_LINE_HEIGHT = "leading-(--text-lead--line-height)";
-
-  function renderDocked(dockLayout: "launcher" | "stage") {
+describe("NewThreadPromptBoxUI desktop composer", () => {
+  it("keeps the project icon and dock together with the standard editor type", () => {
     render(
       <QueryClientProvider client={new QueryClient()}>
         <TooltipProvider>
@@ -98,7 +95,6 @@ describe("NewThreadPromptBoxUI stage input type", () => {
               rankedProjectIds: [],
               select: vi.fn(),
             }}
-            dockLayout={dockLayout}
             execution={{
               catalog: { providers: [], verified: true, modelOptions: [] },
               provider: {},
@@ -126,30 +122,9 @@ describe("NewThreadPromptBoxUI stage input type", () => {
 
     if (!(shell instanceof HTMLElement)) throw new Error("Composer missing");
 
-    return shell.className.split(/\s+/u);
-  }
-
-  it("sets the home stage input at the lead size and its 24px line height", () => {
-    const classes = renderDocked("stage");
-
-    expect(screen.getByTestId("stage-dock")).toBeTruthy();
-    expect(classes).toContain("[&_[data-promptbox-editor-scroll]]:text-lead");
-    expect(classes).toContain(
-      `[&_[data-promptbox-editor-scroll]]:${STAGE_LINE_HEIGHT}`,
-    );
-    expect(classes).toContain(
-      `[&_[data-promptbox-editor-scroll]_.ProseMirror]:${STAGE_LINE_HEIGHT}`,
-    );
-    expect(classes).toContain(
-      `[&_[data-promptbox-suggestion]]:${STAGE_LINE_HEIGHT}`,
-    );
-  });
-
-  it("leaves the launcher composer at its own type", () => {
-    const classes = renderDocked("launcher");
-
-    expect(screen.getByTestId("launcher-dock")).toBeTruthy();
-    expect(classes.some((name) => name.includes("text-lead"))).toBe(false);
+    expect(screen.getByTestId("project-icon")).toBeTruthy();
+    expect(shell.contains(screen.getByTestId("launcher-dock"))).toBe(true);
+    expect(shell.className).not.toContain("text-lead");
   });
 });
 

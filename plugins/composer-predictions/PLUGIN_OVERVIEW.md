@@ -1,8 +1,9 @@
 **Experimental. We’re unaware of account bans from using this plugin. Provider terms do not clearly address every use of these features. Use at your own risk.**
 
 Choose **Prediction provider** in the plugin settings. **Same chat** is the
-default. The current agent can suggest a reply during its normal turn, and
-Omnyo shows the saved draft after the turn finishes. **Fixed Codex via Account
+default. The agent drafts two replies during its normal turn. **Suggest another reply**
+switches between them. For older chats, Omnyo can suggest a question locally
+from the outcome or offer a clarification question if no report exists. **Fixed Codex via Account
 Pooler** sends bounded chat context to OpenAI, including from Claude chats, and
 supports on-demand regeneration. It requires eligible included Codex allowance.
 Turn off **Composer predictions** to stop showing suggestions.

@@ -17,14 +17,10 @@ import type { ComposerView } from "@omnyo/plugin-sdk";
 import type { ComposerTextEffectSource } from "@/lib/composer-text-effects";
 import { ComposerBannersSlot } from "@/components/plugin/PluginComposerBanners";
 import { ComposerBannerStack } from "./ComposerBannerStack";
-import {
-  NewChatDock,
-  NewChatStageDock,
-} from "@/components/promptbox/dock/NewChatDock";
+import { NewChatDock } from "@/components/promptbox/dock/NewChatDock";
 import type { NewChatDockConfig } from "@/components/promptbox/dock/new-chat-where";
 import { ProjectIcon } from "@/components/sidebar/ProjectFace";
 import { PERSONAL_PROJECT_ID } from "@omnyo/domain";
-import { cn } from "@omnyo/shared-ui/lib/utils";
 import {
   type PluginComposerHost,
   usePluginComposerViewModel,
@@ -77,17 +73,6 @@ import { useSystemMachineProviders } from "@/hooks/queries/machine-provider-quer
 import { useHostDaemon } from "@/hooks/useHostDaemon";
 
 const NEW_THREAD_PROMPT_BOX_MIN_HEIGHT = 80;
-
-const STAGE_PROMPT_BOX_MIN_HEIGHT = 56;
-
-const STAGE_INPUT_CLASS = [
-  "[&_[data-promptbox-editor-scroll]]:text-lead",
-  "[&_[data-promptbox-editor-scroll]]:leading-(--text-lead--line-height)",
-  "[&_[data-promptbox-editor-scroll]_.ProseMirror]:leading-(--text-lead--line-height)",
-  "[&_[data-promptbox-suggestion]]:leading-(--text-lead--line-height)",
-].join(" ");
-
-export type NewThreadDockLayout = "launcher" | "stage";
 
 export interface NewThreadEnvironmentConfig {
   value: string;
@@ -164,8 +149,6 @@ interface NewThreadPromptBoxUIProps {
   project?: NewThreadProjectConfig;
   execution: ExecutionControlsProps;
   dock?: NewChatDockConfig;
-  dockLayout?: NewThreadDockLayout;
-  projectShelf?: HTMLElement | null;
   promptBoxRef?: RefObject<PromptBoxHandle | null>;
 }
 
@@ -196,8 +179,6 @@ export const NewThreadPromptBoxUI = memo(function NewThreadPromptBoxUI({
   project,
   execution,
   dock,
-  dockLayout,
-  projectShelf,
   promptBoxRef: externalPromptBoxRef,
 }: NewThreadPromptBoxUIProps) {
   const localPromptBoxRef = useRef<PromptBoxHandle>(null);
@@ -261,8 +242,6 @@ export const NewThreadPromptBoxUI = memo(function NewThreadPromptBoxUI({
           project={project}
           execution={execution}
           dock={dock}
-          dockLayout={dockLayout}
-          projectShelf={projectShelf}
           voice={voice}
           onComposerLayoutChange={setComposerLayout}
           onFocusCommand={controller.focus}
@@ -304,15 +283,12 @@ const DefaultNewThreadComposer = memo(function DefaultNewThreadComposer({
   project,
   execution,
   dock,
-  dockLayout = "launcher",
-  projectShelf = null,
   voice,
   onComposerLayoutChange,
   onFocusCommand,
 }: DefaultNewThreadComposerProps) {
   const isProjectlessPrompt = project?.value === null;
   const docked = dock !== undefined && project !== undefined;
-  const staged = docked && dockLayout === "stage";
 
   const placeholder =
     placeholderOverride ?? getNewThreadPromptPlaceholder(isProjectlessPrompt);
@@ -342,25 +318,6 @@ const DefaultNewThreadComposer = memo(function DefaultNewThreadComposer({
         }
       : null;
 
-  const stageDock =
-    staged && dock !== undefined && project !== undefined ? (
-      <NewChatStageDock
-        dock={dock}
-        project={project}
-        environment={modeConfig.environment}
-        worktree={modeConfig.worktree}
-        favorites={<ExecutionControls {...execution} presentation="bar" />}
-        approvals={approvals}
-        sessionOptionsControl={modeConfig.sessionOptionsControl}
-        environmentProviderInputsSlot={modeConfig.environmentProviderInputsSlot}
-        machineProviderInputsSlot={modeConfig.machineProviderInputsSlot}
-        promptActions={promptActions}
-        canAttach={attachments.onAttachFiles !== undefined}
-        promptBoxRef={promptBoxRef}
-        shelf={projectShelf}
-      />
-    ) : null;
-
   const permissionControls = (
     <div className="flex shrink-0 items-center gap-2">
       {modeConfig.sessionOptionsControl}
@@ -381,7 +338,7 @@ const DefaultNewThreadComposer = memo(function DefaultNewThreadComposer({
       data-app-composer=""
       data-app-composer-role="primary"
       data-promptbox-shell=""
-      className={cn("w-full", staged && STAGE_INPUT_CLASS)}
+      className="w-full"
     >
       <ComposerBannerStack className="max-h-none overflow-visible after:content-['']">
         <ComposerBannersSlot ownerPlacement="before">
@@ -413,15 +370,11 @@ const DefaultNewThreadComposer = memo(function DefaultNewThreadComposer({
         onFocusCommand={onFocusCommand}
         editorLayout="root-compose"
         surface={docked ? "flat" : "raised"}
-        minHeight={
-          staged
-            ? STAGE_PROMPT_BOX_MIN_HEIGHT
-            : NEW_THREAD_PROMPT_BOX_MIN_HEIGHT
-        }
+        minHeight={NEW_THREAD_PROMPT_BOX_MIN_HEIGHT}
         placeholder={placeholder}
         header={modeConfig.header}
         leading={
-          docked && !staged ? (
+          docked ? (
             <ProjectIcon
               projectId={project?.value ?? PERSONAL_PROJECT_ID}
               className="size-5.5 rounded-md"
@@ -429,15 +382,9 @@ const DefaultNewThreadComposer = memo(function DefaultNewThreadComposer({
           ) : undefined
         }
         plusMenu={docked ? "none" : "inline"}
-        footerStart={
-          staged ? (
-            stageDock
-          ) : docked ? undefined : (
-            <ExecutionControls {...execution} />
-          )
-        }
+        footerStart={docked ? undefined : <ExecutionControls {...execution} />}
       />
-      {staged ? null : dock !== undefined && project !== undefined ? (
+      {docked ? (
         <NewChatDock
           dock={dock}
           project={project}
