@@ -9,6 +9,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import { setComposerSuggestion } from "@/lib/composer-suggestions";
 import { Provider } from "jotai";
 import type { ReactElement, ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -520,6 +521,58 @@ describe("FollowUpPromptBox", () => {
         );
       });
       expect(promptBox.dataset.minHeight).toBe("40");
+    }
+  });
+
+  it("opens the inline Minimalist editor for a suggestion before focus and folds on dismissal", () => {
+    const props = createFollowUpPromptBoxProps({ kind: "ready" });
+
+    if (props.composer === null) throw new Error("Missing composer");
+    props.composer.message = "";
+    const draft = { text: "", mentions: [], attachments: [] };
+    const key = "thread:thr_test";
+
+    const publish = (shown: boolean) =>
+      act(() =>
+        setComposerSuggestion(
+          key,
+          "predictions",
+          shown
+            ? { status: "ready", text: "Check the changes", onDismiss: vi.fn() }
+            : null,
+          "test",
+          0,
+        ),
+      );
+
+    localStorage.setItem("omnyo.interfaceDetail", "minimalist");
+
+    try {
+      render(
+        <Provider>
+          <FollowUpPromptBox
+            {...props}
+            pluginComposerHost={{
+              scope: { kind: "thread", threadId: "thr_test" },
+              textEffectKey: key,
+              getCurrent: () => draft,
+              subscribeDraft: () => () => {},
+              setDraft: vi.fn(),
+              focus: vi.fn(),
+            }}
+          />
+        </Provider>,
+      );
+      const prompt = screen.getByTestId("prompt-box");
+      expect(prompt.dataset.compact).toBe("true");
+      publish(true);
+      expect(prompt.dataset.compact).toBe("false");
+      expect(prompt.closest("[data-follow-up-composer-expanded]")).toBeTruthy();
+      publish(false);
+      expect(prompt.dataset.compact).toBe("true");
+    } finally {
+      publish(false);
+      localStorage.removeItem("omnyo.interfaceDetail");
     }
   });
 
