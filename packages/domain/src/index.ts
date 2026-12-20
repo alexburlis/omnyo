@@ -140,6 +140,8 @@ export * from "./thread-events.js";
 
 export * from "./thread-git-diff.js";
 
+export * from "./edit-hunks.js";
+
 export * from "./started-on-behalf-of.js";
 
 export * from "./thread-create-origin.js";

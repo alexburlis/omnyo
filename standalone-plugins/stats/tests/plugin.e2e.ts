@@ -1670,6 +1670,71 @@ try {
   assert.equal((await report({ range: "all", filters: { chat: "retiring" } })).counters.output, 1);
   checkpoints.push("a finished chat's new events are read before the discovery backlog");
 
+  const diagnostic = "cache-diagnostic";
+  threads.push(idleThread(diagnostic));
+  begin(diagnostic, "warm", base, "model-a", "low", "default");
+  const warm = counter(10000, 100, 10100, 9500);
+  usage(diagnostic, "warm", base + 1000, warm);
+  usage(diagnostic, "warm", base + 1200, warm);
+  complete(diagnostic, "warm", base + 1500);
+  await refreshCollector();
+  await reloadCollector();
+  append(diagnostic, base + 1600, null, {
+    type: "thread/compacted",
+    data: { providerThreadId: "session-" + diagnostic },
+  });
+  begin(diagnostic, "cold", base + 2000, "model-b", "low", "default");
+  usage(
+    diagnostic,
+    "cold",
+    base + 3000,
+    counter(20000, 200, 20200, 10000),
+    counter(10000, 100, 10100, 500),
+  );
+  complete(diagnostic, "cold", base + 4000);
+  const claude = "claude-cache-diagnostic";
+  threads.push(idleThread(claude, { providerId: "claude-code" }));
+  begin(claude, "cache-create", base, "model-c", "low", "default");
+  usage(claude, "cache-create", base + 1000, counter(1000, 100, 10100, 9000, 7500, 1500));
+  complete(claude, "cache-create", base + 2000);
+  await refreshCollector();
+  await refreshCollector();
+  const diagnosticReport = await report({ filters: { chat: diagnostic } });
+  assert.deepEqual(diagnosticReport.promptCache?.providers, [
+    {
+      provider: "codex",
+      input: 20000,
+      read: 10000,
+      samples: 2,
+      comparisons: 1,
+      drops: 1,
+      compacted: 1,
+      modelChanged: 1,
+      pastTtl: 0,
+    },
+  ]);
+  assert.deepEqual((await report({ filters: { chat: claude } })).promptCache?.providers, [
+    {
+      provider: "claude-code",
+      input: 10000,
+      read: 7500,
+      samples: 1,
+      comparisons: 0,
+      drops: 0,
+      compacted: 0,
+      modelChanged: 0,
+      pastTtl: 0,
+    },
+  ]);
+  assert.equal(
+    (await report({ filters: { chat: diagnostic, model: "model-b" } })).promptCache?.providers[0]
+      ?.read,
+    500,
+  );
+  checkpoints.push(
+    "cache normalization, duplicate suppression, model and compaction signals across reload, and cohort filtering",
+  );
+
   const evidenceDir = process.env.OMNYO_THREAD_STORAGE;
 
   if (evidenceDir) {

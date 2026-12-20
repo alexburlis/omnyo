@@ -4,7 +4,12 @@ import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Workspace } from "../../src/workspace/workspace.js";
 import { runGit } from "../../src/workspace/git.js";
-import type { RawDiffFileStat, WorkspaceDiffTarget } from "@omnyo/domain";
+import {
+  competingEdits,
+  editHunks,
+  type RawDiffFileStat,
+  type WorkspaceDiffTarget,
+} from "@omnyo/domain";
 
 const tempDirs: string[] = [];
 
@@ -155,6 +160,61 @@ afterEach(async () => {
 });
 
 describe("Workspace.diffFiles", () => {
+  it("compares committed and uncommitted edits in linked worktrees against the same merge base", async () => {
+    const repo = await initRepo();
+    const peerPath = await makeTempDir("omnyo-review-");
+    const file = "src/quota.ts";
+    await write(repo, file, "before\nlimit = 120\nafter\n");
+    await commitAll(repo, "base");
+    await runGit(["worktree", "add", "-b", "peer", peerPath], { cwd: repo });
+    await write(repo, file, "before\nlimit = 90\nafter\n");
+    await commitAll(repo, "local change");
+    const local = new Workspace(repo, { isGitRepo: true });
+    const peer = new Workspace(peerPath, { isGitRepo: true, isWorktree: true });
+    const common = await fs.realpath(path.join(repo, ".git", "objects"));
+    expect(await peer.getAdditionalWorkspaceWriteRoots()).toContain(common);
+    const head = await runGit(["rev-parse", "HEAD"], { cwd: repo });
+
+    const edits = async (ws: Workspace, mergeBaseBranch: string) => {
+      const [entry] = await ws.diffPatch({
+        target: { type: "all", mergeBaseBranch },
+        paths: [file],
+        maxBytesPerFile: 65536,
+      });
+
+      expect(entry.truncated).toBe(false);
+
+      return editHunks(entry.patch);
+    };
+
+    for (const [contents, expected] of [
+      ["changed\nlimit = 120\nafter\n", false],
+      ["before\nlimit = 90\nafter\n", false],
+      ["before\nlimit = 75\nafter\n", true],
+    ] as const) {
+      await write(peerPath, file, contents);
+
+      const stats = await peer.diffFiles({
+        target: { type: "all", mergeBaseBranch: head.stdout.trim() },
+        maxFiles: 12,
+      });
+
+      expect(stats.files.map((row) => row.path)).toEqual([file]);
+      expect(stats.mergeBaseRef).toBeTruthy();
+
+      const [ours, theirs] = await Promise.all([
+        edits(local, stats.mergeBaseRef!),
+        edits(peer, stats.mergeBaseRef!),
+      ]);
+
+      expect(ours).toHaveLength(1);
+      expect(theirs).toHaveLength(1);
+      expect(competingEdits(ours[0], theirs[0])).toBe(expected);
+      expect(await fs.readFile(path.join(peerPath, file), "utf8")).toEqual(
+        contents,
+      );
+    }
+  });
   it("reports staged and untracked files before the initial commit", async () => {
     const repoPath = await initRepo();
     await write(repoPath, "staged.txt", "staged pending\n");

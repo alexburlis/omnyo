@@ -12,6 +12,7 @@ import {
   PageShellFooter,
   threadPageFrameClassName,
 } from "@/components/ui/page-shell.js";
+import { EditReview } from "./EditReview";
 import { useThreadGit } from "./ThreadGitContext";
 import { useThreadInspector } from "./thread-inspector-context";
 import { resolveReplacement } from "@/lib/plugin-slot-resolvers";
@@ -212,6 +213,11 @@ function ThreadDetailSecondaryContentBody({
             onToggleConversationCollapse={onToggleMainCollapse}
             resizablePanelId={resizablePanelId}
             metadataContent={metadataContent}
+            editReview={
+              metadata.workspaceStatus?.editReview ? (
+                <EditReview status={metadata.workspaceStatus} />
+              ) : null
+            }
           />
         )}
       />

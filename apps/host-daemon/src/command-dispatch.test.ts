@@ -1,6 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import type { AgentRuntime } from "@omnyo/agent-runtime";
+import type { AgentRuntime, AgentRuntimeOptions } from "@omnyo/agent-runtime";
+import { turnScope } from "@omnyo/domain";
 import type {
   HostDaemonInjectedSkillSource,
   ProviderCliInstallEvent,
@@ -435,6 +436,68 @@ async function runSuccessfulClaudeCodeUpdateVerification(args: {
 }
 
 describe("dispatchCommand", () => {
+  it("delivers an edit advisory through an ordinary turn without starting extra turns or mutating the user input", async () => {
+    const runtime = createRuntime();
+    const create = vi.fn((_options: AgentRuntimeOptions) => runtime);
+
+    const manager = new RuntimeManager({
+      createRuntime: create,
+      provisionWorkspace: async () => createWorkspace(),
+    });
+
+    const options = dispatchOpts(manager);
+
+    for (const threadId of ["thread-1", "thread-2"]) {
+      await dispatchCommand(createThreadStartCmd({ threadId }), options);
+
+      const event = {
+        threadId,
+        providerThreadId: "provider",
+        scope: turnScope(threadId),
+      };
+
+      const emit = create.mock.calls.at(-1)![0].onEvent;
+      emit({ ...event, type: "turn/started" });
+      emit({
+        ...event,
+        type: "item/completed",
+        item: {
+          type: "fileChange",
+          id: "edit",
+          approvalStatus: null,
+          status: "completed",
+          changes: [
+            {
+              path: "file.ts",
+              kind: "update",
+              diff: "@@ -1 +1 @@\n-old\n+" + threadId + "\n",
+            },
+          ],
+        },
+      });
+    }
+
+    expect(runtime.runTurn).not.toHaveBeenCalled();
+    expect(runtime.steerTurn).not.toHaveBeenCalled();
+    const command = createTurnSubmitCommand({ mode: "start" });
+    const original = structuredClone(command.input);
+    await dispatchCommand(command, options);
+    expect(runtime.runTurn).toHaveBeenCalledTimes(1);
+    expect(runtime.runTurn).toHaveBeenCalledWith(
+      expect.objectContaining({
+        input: [
+          ...original,
+          expect.objectContaining({
+            visibility: "agent-only",
+            text: expect.stringContaining("file.ts"),
+          }),
+        ],
+        instructions: "Be concise.",
+      }),
+    );
+    expect(command.input).toEqual(original);
+  });
+
   it("steers an auto submit when the active turn appears after the server snapshot", async () => {
     const { manager, runtime } = makeManager();
 

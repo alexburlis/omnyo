@@ -43,6 +43,82 @@ const terminal = JSON.stringify({
 });
 
 describe("pool telemetry", () => {
+  it("counts coincident changes only for comparable same-session drops without retaining inputs or digests", async () => {
+    const { db, telemetry } = setup();
+
+    async function measure(
+      session: string,
+      account: string,
+      cached: number | null,
+      change: string,
+    ) {
+      const headers = new Headers({ "thread-id": session });
+
+      const body = new TextEncoder().encode(
+        JSON.stringify({
+          model: "model",
+          instructions: "private-rule-" + change,
+          tools: [{ name: "private-tool-" + change }],
+        }),
+      );
+
+      const parsed = parseCodexRequestBody(body, headers);
+
+      const observer = telemetry.start(
+        account,
+        body,
+        headers,
+        parsed.measurement,
+        parsed.cacheContext,
+      )!;
+
+      const event = {
+        type: "response.completed",
+        response: {
+          usage: {
+            input_tokens: 10000,
+            output_tokens: 100,
+            input_tokens_details: { cached_tokens: cached },
+          },
+        },
+      };
+
+      const data = "data: " + JSON.stringify(event) + "\n\n";
+      expect(
+        await observer
+          .wrap(
+            new Response(data, {
+              headers: { "content-type": "text/event-stream" },
+            }),
+          )
+          .text(),
+      ).toBe(data);
+      expect(
+        JSON.stringify(db.prepare("SELECT * FROM pool_measurements").all()),
+      ).not.toContain(parsed.cacheContext!.session);
+    }
+
+    await measure("private-session", "a", 9500, "one");
+    await measure("private-other", "b", 100, "two");
+    await measure("private-session", "b", 100, "two");
+    await measure("private-session", "b", 9500, "two");
+    await measure("private-session", "b", null, "two");
+    await measure("private-session", "b", 100, "two");
+    expect(telemetry.report(null).promptCache).toEqual({
+      comparisons: 2,
+      drops: 1,
+      account: 1,
+      instructions: 1,
+      tools: 1,
+      model: 0,
+    });
+    expect(telemetry.report("b").promptCache).toBeUndefined();
+    expect(
+      JSON.stringify(db.prepare("SELECT * FROM pool_measurements").all()),
+    ).not.toContain("private-");
+    db.close();
+  });
+
   it.each(["identity", "zstd"])(
     "uses only validated routing metadata for %s without parsing the request again",
     (encoding) => {

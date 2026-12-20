@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { zstdDecompressSync } from "node:zlib";
 import { z } from "zod";
 import type { ModelFamily } from "./contracts.js";
@@ -71,7 +72,37 @@ export const codexMeasurementSchema = z.object({
 
 export type CodexMeasurement = z.infer<typeof codexMeasurementSchema>;
 
+export interface CacheContext {
+  session: string;
+  instructions: string | null;
+  tools: string | null;
+}
+
+function cacheContext(
+  request: Record<string, unknown>,
+  session: string,
+): CacheContext | undefined {
+  const hash = (value: string) =>
+    createHash("sha256").update(value).digest("hex");
+
+  try {
+    return {
+      session: hash(session),
+      instructions:
+        typeof request.instructions === "string"
+          ? hash(request.instructions)
+          : null,
+      tools: Array.isArray(request.tools)
+        ? hash(JSON.stringify(request.tools))
+        : null,
+    };
+  } catch {
+    return undefined;
+  }
+}
+
 export interface ParsedCodexRequestBody extends ParsedRequestBody {
+  cacheContext?: CacheContext;
   measurement: CodexMeasurement | null;
   model: string | null;
   serviceTier: string | null;
@@ -396,6 +427,13 @@ export function parseCodexRequestBody(
   return {
     family: "other",
     measurement: measurement.success ? measurement.data : null,
+    ...(sessionId &&
+    measurement.success &&
+    request &&
+    decoded &&
+    decoded.byteLength <= MAX_DIAGNOSTIC_CODEX_BODY_BYTES
+      ? { cacheContext: cacheContext(request, sessionId) }
+      : {}),
     serviceTier: affinityIdentifier(request?.service_tier),
     model:
       typeof request?.model === "string" && request.model.trim() !== ""

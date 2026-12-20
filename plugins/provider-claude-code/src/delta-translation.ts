@@ -1,5 +1,5 @@
 import { isAbsolute } from "node:path";
-import type { z } from "zod";
+import { z } from "zod";
 import {
   type DeltaItemShape,
   type DeltaNoTurnFallback,
@@ -95,10 +95,58 @@ const THINKING_STREAM_KEY = "thinking";
 
 const PLAN_STEPS_CHANNEL = "planSteps";
 
+const editResult = z.object({
+  filePath: z.string(),
+  structuredPatch: z
+    .array(
+      z.object({
+        oldStart: z.int().nonnegative(),
+        oldLines: z.int().nonnegative(),
+        newStart: z.int().nonnegative(),
+        newLines: z.int().nonnegative(),
+        lines: z.array(z.string().regex(/^[ +\\-][^\r\n]*$/u)),
+      }),
+    )
+    .min(1)
+    .max(128),
+});
+
 function terminalToolShape(
   shape: DeltaItemShape,
   outputText: string | undefined,
+  result: unknown,
 ): DeltaItemShape {
+  if (
+    shape.type === "fileChange" &&
+    shape.changes.length === 1 &&
+    shape.changes[0]?.kind === "update"
+  ) {
+    const change = shape.changes[0];
+    const parsed = editResult.safeParse(result);
+
+    if (parsed.success && parsed.data.filePath === change.path) {
+      const lines: string[] = [];
+
+      for (const patch of parsed.data.structuredPatch) {
+        const { oldStart, oldLines, newStart, newLines } = patch;
+
+        if (
+          patch.lines.filter((l) => !l.startsWith("+")).length !== oldLines ||
+          patch.lines.filter((l) => !l.startsWith("-")).length !== newLines
+        )
+          return shape;
+        lines.push(`@@ -${oldStart},${oldLines} +${newStart},${newLines} @@`);
+
+        for (const line of patch.lines) lines.push(line);
+      }
+
+      const diff = lines.join("\n") + "\n";
+
+      if (diff.length <= 256 * 1024)
+        return { ...shape, changes: [{ ...change, diff }] };
+    }
+  }
+
   if (shape.type === "delegation" && outputText !== undefined) {
     const summary = stripClaudeAgentOutputMetadata(outputText);
 
@@ -1302,7 +1350,13 @@ export function createClaudeDeltaTranslator(
         key,
         status,
         ...terminalCloseFields(base.shape, outputText, result.isError),
-        item: terminalToolShape(base.shape, outputText),
+        item: terminalToolShape(
+          base.shape,
+          outputText,
+          result.isError
+            ? undefined
+            : (envelopeToolUseResult ?? result.toolUseResult),
+        ),
         presentation: base.presentation,
       });
 
