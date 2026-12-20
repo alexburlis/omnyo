@@ -19,10 +19,12 @@ import {
 import { and, eq, isNull, inArray, sql } from "drizzle-orm";
 import { sweepMachineLifecycles } from "../machines/provider-orchestration.js";
 import {
+  ARCHIVED_EVENT_OUTPUT_RETENTION_MS,
   CLOSED_SESSION_ROW_RETENTION_MS,
   DATABASE_INCREMENTAL_VACUUM_MAX_PAGES,
   DATABASE_INCREMENTAL_VACUUM_MIN_FREELIST_PAGES,
   DEFAULT_CLOSED_SESSION_PRUNE_BATCH_SIZE,
+  deleteArchivedRetainedEventOutputs,
   deleteExpiredRetainedEventOutputs,
   dropDeferredLegacyTables,
   getDatabaseAutoVacuumMode,
@@ -650,6 +652,7 @@ export async function runRetainedEventOutputExpirySweep(
   now: number,
 ): Promise<void> {
   const changedThreadIds = new Set<string>();
+  let phase: "expired" | "archived" = "expired";
 
   try {
     for (
@@ -660,19 +663,40 @@ export async function runRetainedEventOutputExpirySweep(
         deps.db,
         RETAINED_EVENT_OUTPUT_EXPIRY_MAX_ADVANCES_PER_SWEEP - advance,
         () => {
-          const result = runEventLoopWorkSync(
-            "sweep:retained-event-output-expiry:delete",
+          if (phase === "expired") {
+            const result = runEventLoopWorkSync(
+              "sweep:retained-event-output-expiry:delete",
+              () =>
+                deleteExpiredRetainedEventOutputs(deps.db, {
+                  expiredAtOrBefore: now,
+                  limit: RETAINED_EVENT_OUTPUT_EXPIRY_BATCH_SIZE,
+                }),
+            );
+
+            if (result.deleted > 0) {
+              return {
+                bytes: result.deletedBytes,
+                complete: false,
+                threadIds: result.threadIds,
+              };
+            }
+
+            phase = "archived";
+          }
+
+          const archived = runEventLoopWorkSync(
+            "sweep:retained-event-output-expiry:delete-archived",
             () =>
-              deleteExpiredRetainedEventOutputs(deps.db, {
-                expiredAtOrBefore: now,
+              deleteArchivedRetainedEventOutputs(deps.db, {
+                archivedBefore: now - ARCHIVED_EVENT_OUTPUT_RETENTION_MS,
                 limit: RETAINED_EVENT_OUTPUT_EXPIRY_BATCH_SIZE,
               }),
           );
 
           return {
-            bytes: result.deletedBytes,
-            complete: result.deleted === 0,
-            threadIds: result.threadIds,
+            bytes: archived.deletedBytes,
+            complete: archived.deleted === 0,
+            threadIds: archived.threadIds,
           };
         },
       );
@@ -682,6 +706,7 @@ export async function runRetainedEventOutputExpirySweep(
       for (const threadId of batch.threadIds) changedThreadIds.add(threadId);
 
       if (batch.complete) break;
+
       await new Promise<void>((resolve) => setImmediate(resolve));
     }
   } finally {

@@ -20,7 +20,11 @@ import {
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { promisify } from "node:util";
-import { inspectDirectoryProcesses } from "./directory-process-inspection.js";
+import {
+  createDirectoryProcessInspectionSession,
+  inspectDirectoryProcesses,
+  type DirectoryProcessInspectionSession,
+} from "./directory-process-inspection.js";
 import {
   assertStorageAdmission,
   type StorageAdmission,
@@ -142,10 +146,22 @@ function syncDirectory(path: string): void {
   }
 }
 
+let cachedBootIdentity: string | null = null;
+
 async function bootIdentity(): Promise<string | null> {
+  if (cachedBootIdentity !== null) return cachedBootIdentity;
+
   try {
-    if (process.platform === "linux")
-      return readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
+    if (process.platform === "linux") {
+      const value = readFileSync(
+        "/proc/sys/kernel/random/boot_id",
+        "utf8",
+      ).trim();
+
+      if (value.length > 0) cachedBootIdentity = value;
+
+      return value || null;
+    }
 
     if (process.platform === "darwin") {
       const launch = resolveWorkloadQosLaunch({
@@ -164,7 +180,14 @@ async function bootIdentity(): Promise<string | null> {
         /\{\s*sec\s*=\s*(\d+),\s*usec\s*=\s*(\d+)\s*\}/u,
       );
 
-      return match === null ? null : `${match[1]}:${match[2]}`;
+      if (match !== null) {
+        const value = `${match[1]}:${match[2]}`;
+        cachedBootIdentity = value;
+
+        return value;
+      }
+
+      return null;
     }
   } catch {}
 
@@ -569,8 +592,54 @@ export async function createPluginProcessTempAllocation(
   };
 }
 
+function isMissingPathError(error: unknown): boolean {
+  return error instanceof Error && "code" in error && error.code === "ENOENT";
+}
+
+function closeoutAbsentTempDir(
+  journal: Journal,
+  registry: string,
+  reason: string,
+): ProcessPrivateTempInspection {
+  if (!sameIdentity(identity(registry), journal.registry))
+    throw new Error("Process temporary storage physical identity changed");
+  identity(join(registry, "closed"));
+  const path = join(registry, `${journal.allocationId}.json`);
+  const removingPath = join(registry, `${journal.allocationId}.removing`);
+  renameSync(path, removingPath);
+  syncDirectory(registry);
+
+  try {
+    lstatSync(journal.tempDir);
+    renameSync(removingPath, path);
+    syncDirectory(registry);
+
+    return inspection(journal, "held", "process-temporary-payload-changed");
+  } catch (error) {
+    if (!isMissingPathError(error)) {
+      renameSync(removingPath, path);
+      syncDirectory(registry);
+      throw error;
+    }
+  }
+
+  const result = { ...inspection(journal, "removed", reason), sizeBytes: 0 };
+  durableWrite(join(registry, "closed", `${journal.allocationId}.json`), {
+    ...journal,
+    result,
+    closedAt: new Date().toISOString(),
+  });
+  rmSync(removingPath);
+  syncDirectory(registry);
+
+  return result;
+}
+
 export async function inspectProcessPrivateTemps(
-  options: RegistryOptions & { budgetSeconds?: number } = {},
+  options: RegistryOptions & {
+    budgetSeconds?: number;
+    maxRecoverable?: number;
+  } = {},
 ): Promise<ProcessPrivateTempInspection[]> {
   const budgetSeconds = options.budgetSeconds ?? 30;
 
@@ -580,23 +649,33 @@ export async function inspectProcessPrivateTemps(
     budgetSeconds > 60
   )
     throw new Error("Invalid process temporary inspection budget");
+  const maxRecoverable = options.maxRecoverable;
+
+  if (
+    maxRecoverable !== undefined &&
+    (!Number.isSafeInteger(maxRecoverable) || maxRecoverable < 0)
+  )
+    throw new Error("Invalid process temporary inspection recovery limit");
   const deadline = Date.now() + budgetSeconds * 1_000;
   const registry = registryPath(options);
 
   if (!existsSync(registry)) return [];
   identity(registry);
   const results: ProcessPrivateTempInspection[] = [];
+  const inspectSession = createDirectoryProcessInspectionSession();
+  let recoverableCount = 0;
 
   for (const file of readdirSync(registry)
     .filter((name) => /^[0-9a-f-]{36}\.(?:json|removing)$/u.test(name))
     .sort()) {
+    if (maxRecoverable !== undefined && recoverableCount >= maxRecoverable)
+      break;
     let journal: Journal;
 
     try {
       journal = readJournal(join(registry, file));
     } catch (error) {
-      if (error instanceof Error && "code" in error && error.code === "ENOENT")
-        continue;
+      if (isMissingPathError(error)) continue;
       throw error;
     }
 
@@ -612,7 +691,19 @@ export async function inspectProcessPrivateTemps(
     }
 
     try {
-      validate(journal, registry);
+      if (!sameIdentity(identity(registry), journal.registry))
+        throw new Error("Process temporary storage physical identity changed");
+
+      let tempAbsent = false;
+
+      try {
+        lstatSync(journal.tempDir);
+      } catch (error) {
+        if (isMissingPathError(error)) tempAbsent = true;
+        else throw error;
+      }
+
+      if (!tempAbsent) validate(journal, registry);
 
       if (Date.now() >= deadline) {
         results.push(
@@ -627,10 +718,37 @@ export async function inspectProcessPrivateTemps(
 
       const state = await ownerState(journal.owner);
 
+      if (tempAbsent) {
+        if (state === "stopped") {
+          recoverableCount += 1;
+          results.push({
+            ...inspection(
+              journal,
+              "recoverable",
+              "temp-directory-already-absent",
+            ),
+            sizeBytes: 0,
+          });
+        } else {
+          results.push(
+            inspection(
+              journal,
+              state === "active" ? "active" : "held",
+              state === "active"
+                ? "recorded-generation-active"
+                : "process-identity-unknown",
+            ),
+          );
+        }
+
+        continue;
+      }
+
       if (state === "stopped") {
         const consumers = await inspectPrivateTempConsumers(
           journal.tempDir,
           deadline,
+          inspectSession,
         );
 
         if (consumers !== null) {
@@ -639,6 +757,7 @@ export async function inspectProcessPrivateTemps(
         }
       }
 
+      if (state === "stopped") recoverableCount += 1;
       results.push(
         inspection(
           journal,
@@ -671,6 +790,7 @@ export async function inspectProcessPrivateTemps(
 async function inspectPrivateTempConsumers(
   directory: string,
   deadline: number,
+  session?: DirectoryProcessInspectionSession,
 ): Promise<string | null> {
   const remaining = deadline - Date.now();
 
@@ -679,6 +799,7 @@ async function inspectPrivateTempConsumers(
   const result = await inspectDirectoryProcesses(
     directory,
     AbortSignal.timeout(Math.max(1, Math.min(5_000, remaining))),
+    session === undefined ? undefined : { session },
   );
 
   return result.kind === "idle" ? null : result.message;
@@ -771,8 +892,10 @@ export async function recoverProcessPrivateTemps(
   const results = await inspectProcessPrivateTemps({
     ...options,
     budgetSeconds: limit === 0 ? budgetSeconds : budgetSeconds / 2,
+    maxRecoverable: limit > 0 ? limit : undefined,
   });
 
+  const recoverySession = createDirectoryProcessInspectionSession();
   let recovered = 0;
   let removedBytes = 0;
 
@@ -791,6 +914,18 @@ export async function recoverProcessPrivateTemps(
 
       if ((await ownerState(journal.owner)) !== "stopped") {
         output.push(inspection(journal, "held", "process-identity-changed"));
+        continue;
+      }
+
+      if (result.reason === "temp-directory-already-absent") {
+        const closed = closeoutAbsentTempDir(
+          journal,
+          registry,
+          "temp-directory-already-absent",
+        );
+
+        if (closed.status === "removed") recovered += 1;
+        output.push(closed);
         continue;
       }
 
@@ -828,6 +963,7 @@ export async function recoverProcessPrivateTemps(
       const consumers = await inspectPrivateTempConsumers(
         journal.tempDir,
         deadline,
+        recoverySession,
       );
 
       if (consumers !== null) {

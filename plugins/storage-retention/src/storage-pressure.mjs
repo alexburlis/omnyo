@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
-import { lstatSync, realpathSync, statfsSync } from "node:fs";
+import { lstatSync, readdirSync, realpathSync, statfsSync } from "node:fs";
 import { readFile, lstat, mkdir } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join, resolve, sep } from "node:path";
 import { promisify } from "node:util";
 
 const fields = [
@@ -12,6 +12,10 @@ const fields = [
   "vmInstallationBytes",
   "swapHeadroomBytes",
 ];
+
+const USAGE_SCAN_MAX_MS = 250;
+
+const USAGE_SCAN_MAX_ENTRIES = 25_000;
 
 export const NON_BUILD_QUEUE_MAX_BYTES = 256 * 1024 * 1024;
 
@@ -157,6 +161,214 @@ function measure(directory) {
   return { device: stat.dev, available: bavail * bsize };
 }
 
+function claimKey(claim) {
+  return `${claim.job}\0${claim.token}\0${claim.directory}`;
+}
+
+function isSimpleJobSegment(job) {
+  return (
+    typeof job === "string" &&
+    job.length > 0 &&
+    job !== "." &&
+    job !== ".." &&
+    !job.includes("/") &&
+    !job.includes("\\")
+  );
+}
+
+function resolveClaimUsageDirectory(claim) {
+  if (
+    typeof claim.usage_directory === "string" &&
+    claim.usage_directory.length > 0
+  )
+    return claim.usage_directory;
+
+  if (!isSimpleJobSegment(claim.job)) return null;
+
+  try {
+    const marker = lstatSync(join(claim.directory, ".managed-cleanup.json"));
+
+    if (!marker.isFile() || marker.isSymbolicLink()) return null;
+    const realRoot = realpathSync(claim.directory);
+
+    for (const entry of readdirSync(claim.directory, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      const candidate = join(claim.directory, entry.name, claim.job);
+
+      try {
+        const st = lstatSync(candidate);
+
+        if (!st.isDirectory() || st.isSymbolicLink()) continue;
+        const realCandidate = realpathSync(candidate);
+
+        if (realCandidate.startsWith(realRoot + sep)) return realCandidate;
+      } catch (error) {
+        if (error.code === "ENOENT" || error.code === "ENOTDIR") continue;
+      }
+    }
+  } catch (error) {
+    if (error.code === "ENOENT" || error.code === "ENOTDIR") return null;
+  }
+
+  return null;
+}
+
+function measureDirectoryAllocatedBytes(
+  directory,
+  { maxMs = USAGE_SCAN_MAX_MS, maxEntries = USAGE_SCAN_MAX_ENTRIES } = {},
+) {
+  let rootStat;
+
+  try {
+    rootStat = lstatSync(directory, { bigint: true });
+  } catch (error) {
+    if (
+      error.code === "ENOENT" ||
+      error.code === "ENOTDIR" ||
+      error.code === "EACCES" ||
+      error.code === "EPERM"
+    )
+      return 0n;
+    throw error;
+  }
+
+  if (!rootStat.isDirectory() || rootStat.isSymbolicLink()) return 0n;
+
+  const rootDev = rootStat.dev;
+  const deadline = Date.now() + maxMs;
+  const seen = new Set();
+  const stack = [directory];
+  let entries = 0;
+  let bytes = 0n;
+
+  while (stack.length > 0 && entries < maxEntries && Date.now() < deadline) {
+    const current = stack.pop();
+    let st;
+
+    try {
+      st = lstatSync(current, { bigint: true });
+    } catch (error) {
+      if (
+        error.code === "ENOENT" ||
+        error.code === "ENOTDIR" ||
+        error.code === "EACCES" ||
+        error.code === "EPERM"
+      )
+        continue;
+      throw error;
+    }
+
+    if (st.isSymbolicLink() || st.dev !== rootDev) continue;
+    entries += 1;
+
+    if (st.isDirectory()) {
+      let children;
+
+      try {
+        children = readdirSync(current);
+      } catch (error) {
+        if (
+          error.code === "ENOENT" ||
+          error.code === "ENOTDIR" ||
+          error.code === "EACCES" ||
+          error.code === "EPERM"
+        )
+          continue;
+        throw error;
+      }
+
+      for (const name of children) stack.push(join(current, name));
+    } else if (st.isFile()) {
+      const id = `${st.dev}:${st.ino}`;
+
+      if (seen.has(id)) continue;
+      seen.add(id);
+      bytes +=
+        process.platform !== "win32" &&
+        typeof st.blocks === "bigint" &&
+        st.blocks >= 0n
+          ? st.blocks * 512n
+          : st.size;
+    }
+  }
+
+  return bytes;
+}
+
+function ensureClaimsSchema(db) {
+  db.exec(`CREATE TABLE IF NOT EXISTS claims(
+        job TEXT NOT NULL, token TEXT NOT NULL, directory TEXT NOT NULL,
+        bytes INTEGER NOT NULL CHECK(bytes>0), floor INTEGER NOT NULL CHECK(floor>=0),
+        usage_directory TEXT,
+        baseline_bytes INTEGER NOT NULL DEFAULT 0
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS runners(job TEXT PRIMARY KEY,pid INTEGER NOT NULL, child INTEGER) STRICT;`);
+
+  const cols = new Set(
+    db
+      .prepare("PRAGMA table_info(claims)")
+      .all()
+      .map((row) => row.name),
+  );
+
+  if (!cols.has("usage_directory"))
+    db.exec("ALTER TABLE claims ADD COLUMN usage_directory TEXT");
+
+  if (!cols.has("baseline_bytes"))
+    db.exec(
+      "ALTER TABLE claims ADD COLUMN baseline_bytes INTEGER NOT NULL DEFAULT 0",
+    );
+}
+
+async function readClaimSnapshots(home, job) {
+  const dbPath = join(home, ".omnyo", "storage-reservations.sqlite");
+
+  try {
+    lstatSync(dbPath);
+  } catch (error) {
+    if (error.code === "ENOENT") return [];
+    throw error;
+  }
+
+  const { DatabaseSync } = await import("node:sqlite");
+  const db = new DatabaseSync(dbPath, { readOnly: true });
+
+  try {
+    db.exec("PRAGMA busy_timeout=500;");
+
+    const table = db
+      .prepare(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name='claims'",
+      )
+      .get();
+
+    if (!table) return [];
+
+    const cols = new Set(
+      db
+        .prepare("PRAGMA table_info(claims)")
+        .all()
+        .map((row) => row.name),
+    );
+
+    const usageExpr = cols.has("usage_directory")
+      ? "usage_directory"
+      : "NULL AS usage_directory";
+
+    const baselineExpr = cols.has("baseline_bytes")
+      ? "baseline_bytes"
+      : "0 AS baseline_bytes";
+
+    return db
+      .prepare(
+        `SELECT job, token, directory, bytes, floor, ${usageExpr}, ${baselineExpr} FROM claims WHERE job<>?`,
+      )
+      .all(job);
+  } finally {
+    db.close();
+  }
+}
+
 async function transaction(home, run) {
   const { DatabaseSync } = await import("node:sqlite");
   await mkdir(join(home, ".omnyo"), { recursive: true, mode: 0o700 });
@@ -166,13 +378,8 @@ async function transaction(home, run) {
   );
 
   try {
-    db.exec(`PRAGMA busy_timeout=2000;
-      BEGIN IMMEDIATE;
-      CREATE TABLE IF NOT EXISTS claims(
-        job TEXT NOT NULL, token TEXT NOT NULL, directory TEXT NOT NULL,
-        bytes INTEGER NOT NULL CHECK(bytes>0), floor INTEGER NOT NULL CHECK(floor>=0)
-      ) STRICT;
-      CREATE TABLE IF NOT EXISTS runners(job TEXT PRIMARY KEY,pid INTEGER NOT NULL, child INTEGER) STRICT;`);
+    db.exec("PRAGMA busy_timeout=2000; BEGIN IMMEDIATE;");
+    ensureClaimsSchema(db);
     const result = run(db);
     db.exec("COMMIT");
 
@@ -250,11 +457,24 @@ export async function reserveStorage(home, job, directory, storage) {
       ? Math.min(config.buildExpectedBytes, NON_BUILD_QUEUE_MAX_BYTES)
       : config.buildExpectedBytes;
 
+  const usageDirectory =
+    typeof storage.usageDirectory === "string" &&
+    storage.usageDirectory.length > 0
+      ? storage.usageDirectory
+      : null;
+
+  const baselineBytes =
+    Number.isSafeInteger(storage.baselineBytes) && storage.baselineBytes > 0
+      ? storage.baselineBytes
+      : 0;
+
   const claims = [
     {
       directory: realpathSync(directory),
       bytes: storage.budgetBytes ?? defaultBudgetBytes,
       floor,
+      usageDirectory,
+      baselineBytes,
     },
   ];
 
@@ -263,6 +483,8 @@ export async function reserveStorage(home, job, directory, storage) {
       directory: realpathSync(tmpdir()),
       bytes: config.vmInstallationBytes,
       floor,
+      usageDirectory: null,
+      baselineBytes: 0,
     });
 
   const resolvedHome = realpathSync(home);
@@ -278,6 +500,54 @@ export async function reserveStorage(home, job, directory, storage) {
           },
         ]
       : claims;
+
+  const preRead = await readClaimSnapshots(home, job);
+  const availBeforeByDir = new Map();
+
+  for (const dir of new Set([
+    ...capacityRequests.map((claim) => claim.directory),
+    ...preRead.map((claim) => claim.directory),
+  ])) {
+    try {
+      availBeforeByDir.set(dir, measure(dir));
+    } catch (error) {
+      if (error.code !== "ENOENT" && error.code !== "ENOTDIR") throw error;
+    }
+  }
+
+  const effectiveByKey = new Map();
+
+  for (const claim of preRead) {
+    const usageDir = resolveClaimUsageDirectory(claim);
+
+    if (usageDir === null) continue;
+    const observed = measureDirectoryAllocatedBytes(usageDir);
+
+    const baseline = BigInt(
+      Number.isSafeInteger(claim.baseline_bytes) && claim.baseline_bytes > 0
+        ? claim.baseline_bytes
+        : 0,
+    );
+
+    const consumed = observed > baseline ? observed - baseline : 0n;
+    const rawBytes = BigInt(claim.bytes);
+    const effective = rawBytes > consumed ? rawBytes - consumed : 0n;
+    effectiveByKey.set(claimKey(claim), effective);
+  }
+
+  const measureSafe = (dir) => {
+    const cur = measure(dir);
+    const before = availBeforeByDir.get(dir);
+
+    if (
+      before &&
+      before.device === cur.device &&
+      before.available < cur.available
+    )
+      return { device: cur.device, available: before.available };
+
+    return cur;
+  };
 
   const token = randomUUID();
 
@@ -305,12 +575,30 @@ export async function reserveStorage(home, job, directory, storage) {
       );
     const prior = db.prepare("SELECT * FROM claims WHERE job=?").all(job);
     const active = db.prepare("SELECT * FROM claims WHERE job<>?").all(job);
-    checkCapacity(active, capacityRequests, measure);
+
+    const effectiveActive = active.map((row) => {
+      const eff = effectiveByKey.get(claimKey(row));
+
+      return eff === undefined ? row : { ...row, bytes: eff };
+    });
+
+    checkCapacity(effectiveActive, capacityRequests, measureSafe);
     db.prepare("DELETE FROM claims WHERE job=?").run(job);
-    const add = db.prepare("INSERT INTO claims VALUES(?,?,?,?,?)");
+
+    const add = db.prepare(
+      "INSERT INTO claims(job, token, directory, bytes, floor, usage_directory, baseline_bytes) VALUES(?,?,?,?,?,?,?)",
+    );
 
     for (const claim of claims)
-      add.run(job, token, claim.directory, claim.bytes, claim.floor);
+      add.run(
+        job,
+        token,
+        claim.directory,
+        claim.bytes,
+        claim.floor,
+        claim.usageDirectory,
+        claim.baselineBytes,
+      );
 
     return prior;
   });
@@ -324,10 +612,21 @@ export async function reserveStorage(home, job, directory, storage) {
       if (removed.changes) {
         if (!previous.length)
           db.prepare("DELETE FROM runners WHERE job=?").run(job);
-        const add = db.prepare("INSERT INTO claims VALUES(?,?,?,?,?)");
+
+        const add = db.prepare(
+          "INSERT INTO claims(job, token, directory, bytes, floor, usage_directory, baseline_bytes) VALUES(?,?,?,?,?,?,?)",
+        );
 
         for (const row of previous)
-          add.run(job, row.token, row.directory, row.bytes, row.floor);
+          add.run(
+            job,
+            row.token,
+            row.directory,
+            row.bytes,
+            row.floor,
+            row.usage_directory ?? null,
+            row.baseline_bytes ?? 0,
+          );
       }
     });
 }

@@ -32,7 +32,11 @@ import {
 } from "../../src/data/events.js";
 import { advanceLiveEventPruning } from "../../src/data/resolved-item-pruning.js";
 import { getThreadHistoryState } from "../../src/data/timeline-history-epoch.js";
-import { THREAD_CONTEXT_CLEAR_OPERATION, turnScope } from "@omnyo/domain";
+import {
+  THREAD_CONTEXT_CLEAR_OPERATION,
+  threadEventSchema,
+  turnScope,
+} from "@omnyo/domain";
 import {
   createDbTestFixture,
   type DbTestSetup,
@@ -327,15 +331,17 @@ describe("thread pruning", () => {
         }
       }
 
-      expect(policies.slice(0, 8)).toEqual([
+      expect(policies.slice(0, 10)).toEqual([
         "rate-limits",
         "usage",
         "turn-diffs",
         "resolved-items",
+        "superseded-starts",
         "rate-limits",
         "usage",
         "turn-diffs",
         "resolved-items",
+        "superseded-starts",
       ]);
       expect(sequences(f)).toEqual([1, 200, 201]);
       expect(
@@ -1378,6 +1384,205 @@ describe("thread pruning", () => {
       expect(f.db.select().from(threadPruningCursors).all()).toHaveLength(1);
       cycle(f, "turn-diffs");
       expect(f.db.select().from(threadPruningCursors).all()).toHaveLength(2);
+    } finally {
+      f.db.$client.close();
+    }
+  });
+
+  it("compacts superseded item/started payloads into valid schema objects idempotently", () => {
+    const f = setup();
+
+    try {
+      const longCommand = `echo ${"a".repeat(800)}`;
+      const longDiff = `+${"x".repeat(800)}`;
+
+      f.db.transaction(() => {
+        f.db
+          .insert(events)
+          .values([
+            {
+              id: "evt_cmd_start",
+              threadId: f.thread.id,
+              scopeKind: "turn",
+              turnId: "turn_1",
+              sequence: 1,
+              type: "item/started",
+              itemId: "cmd_1",
+              itemKind: "commandExecution",
+              data: JSON.stringify({
+                item: {
+                  type: "commandExecution",
+                  id: "cmd_1",
+                  command: longCommand,
+                  cwd: "/repo",
+                  status: "pending",
+                  approvalStatus: null,
+                  aggregatedOutput: "o".repeat(500),
+                },
+              }),
+              createdAt: 1,
+            },
+            {
+              id: "evt_cmd_done",
+              threadId: f.thread.id,
+              scopeKind: "turn",
+              turnId: "turn_1",
+              sequence: 2,
+              type: "item/completed",
+              itemId: "cmd_1",
+              itemKind: "commandExecution",
+              data: JSON.stringify({
+                item: {
+                  type: "commandExecution",
+                  id: "cmd_1",
+                  command: longCommand,
+                  cwd: "/repo",
+                  status: "completed",
+                  approvalStatus: null,
+                  aggregatedOutput: "done",
+                },
+              }),
+              createdAt: 2,
+            },
+            {
+              id: "evt_fc_start",
+              threadId: f.thread.id,
+              scopeKind: "turn",
+              turnId: "turn_1",
+              sequence: 3,
+              type: "item/started",
+              itemId: "fc_1",
+              itemKind: "fileChange",
+              data: JSON.stringify({
+                item: {
+                  type: "fileChange",
+                  id: "fc_1",
+                  changes: [
+                    { path: "src/a.ts", kind: "update", diff: longDiff },
+                  ],
+                  status: "pending",
+                  approvalStatus: null,
+                },
+              }),
+              createdAt: 3,
+            },
+            {
+              id: "evt_fc_done",
+              threadId: f.thread.id,
+              scopeKind: "turn",
+              turnId: "turn_1",
+              sequence: 4,
+              type: "item/completed",
+              itemId: "fc_1",
+              itemKind: "fileChange",
+              data: JSON.stringify({
+                item: {
+                  type: "fileChange",
+                  id: "fc_1",
+                  changes: [
+                    { path: "src/a.ts", kind: "update", diff: longDiff },
+                  ],
+                  status: "completed",
+                  approvalStatus: null,
+                },
+              }),
+              createdAt: 4,
+            },
+          ])
+          .run();
+      });
+
+      markThreadPruningWork(f.db, [f.thread.id]);
+      const first = cycle(f, "superseded-starts");
+      expect(first.reduce((sum, r) => sum + r.removed, 0)).toBe(2);
+      expect(first.reduce((sum, r) => sum + r.removedBytes, 0)).toBeGreaterThan(
+        1_000,
+      );
+
+      for (const id of ["evt_cmd_start", "evt_fc_start"]) {
+        const row = f.db.select().from(events).where(eq(events.id, id)).get();
+
+        const parsed = threadEventSchema.parse({
+          type: row!.type,
+          threadId: f.thread.id,
+          providerThreadId: "prov_1",
+          scope: turnScope("turn_1"),
+          ...JSON.parse(row!.data),
+        });
+
+        expect(parsed.type).toBe("item/started");
+      }
+
+      markThreadPruningWork(f.db, [f.thread.id]);
+      const second = cycle(f, "superseded-starts");
+      expect(second.reduce((sum, r) => sum + r.removed, 0)).toBe(0);
+    } finally {
+      f.db.$client.close();
+    }
+  });
+
+  it("backfills pre-existing threads for superseded-starts on first global discovery", () => {
+    const f = setup();
+
+    try {
+      const longCommand = `echo ${"b".repeat(800)}`;
+
+      f.db
+        .insert(events)
+        .values([
+          {
+            id: "evt_backfill_start",
+            threadId: f.thread.id,
+            scopeKind: "turn",
+            turnId: "turn_bf",
+            sequence: 1,
+            type: "item/started",
+            itemId: "cmd_bf",
+            itemKind: "commandExecution",
+            data: JSON.stringify({
+              item: {
+                type: "commandExecution",
+                id: "cmd_bf",
+                command: longCommand,
+                cwd: "/repo",
+                status: "pending",
+                approvalStatus: null,
+              },
+            }),
+            createdAt: 1,
+          },
+          {
+            id: "evt_backfill_done",
+            threadId: f.thread.id,
+            scopeKind: "turn",
+            turnId: "turn_bf",
+            sequence: 2,
+            type: "item/completed",
+            itemId: "cmd_bf",
+            itemKind: "commandExecution",
+            data: JSON.stringify({
+              item: {
+                type: "commandExecution",
+                id: "cmd_bf",
+                command: longCommand,
+                cwd: "/repo",
+                status: "completed",
+                approvalStatus: null,
+                aggregatedOutput: "ok",
+              },
+            }),
+            createdAt: 2,
+          },
+        ])
+        .run();
+
+      expect(f.db.select().from(threadPruningWork).all()).toEqual([]);
+      expect(getNextThreadPruningPolicy(f.db, new Set())).toBe(
+        "superseded-starts",
+      );
+      const compacted = cycle(f, "superseded-starts");
+      expect(compacted.reduce((sum, r) => sum + r.removed, 0)).toBe(1);
+      expect(getNextThreadPruningPolicy(f.db, new Set())).toBeNull();
     } finally {
       f.db.$client.close();
     }

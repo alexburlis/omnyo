@@ -123,6 +123,8 @@ function pruneResolvedItemCandidates(
   const rows = args.candidates;
   const probe = args.probe;
   const discarded: string[] = [];
+  const completionMemo = new Map<string, string | null>();
+  const earliestMemo = new Map<string, number>();
   let remaining = args.limit;
   let sequence = 0;
   let processed = 0;
@@ -175,6 +177,11 @@ function pruneResolvedItemCandidates(
 
     let finished = !relevant || candidate.itemId === null;
 
+    const memoKey =
+      !finished && args.kind === "deltas"
+        ? `${candidate.turnId}\0${candidate.type}\0${candidate.itemId}\0${candidate.parentToolCallId ?? ""}`
+        : null;
+
     if (
       !finished &&
       args.kind === "deltas" &&
@@ -193,6 +200,31 @@ function pruneResolvedItemCandidates(
         probe.probePhase = 0;
         probe.probeSequence = 0;
         probe.probeWitnessId = null;
+      } else if (memoKey !== null && probe.probeWitnessId !== null) {
+        completionMemo.set(memoKey, probe.probeWitnessId);
+      }
+    }
+
+    if (memoKey !== null && !finished && probe.probePhase === 0) {
+      if (completionMemo.has(memoKey)) {
+        const cachedWitness = completionMemo.get(memoKey) ?? null;
+
+        if (cachedWitness === null) {
+          finished = true;
+        } else {
+          probe.probePhase = 1;
+          probe.probeSequence = 0;
+          probe.probeWitnessId = cachedWitness;
+        }
+      }
+    }
+
+    if (memoKey !== null && !finished && probe.probePhase === 1) {
+      const earliest = earliestMemo.get(memoKey);
+
+      if (earliest !== undefined && earliest < candidate.sequence) {
+        discarded.push(candidate.id);
+        finished = true;
       }
     }
 
@@ -215,18 +247,54 @@ function pruneResolvedItemCandidates(
 
       if (match) {
         if (args.kind === "background" || probe.probePhase === 1) {
+          if (memoKey !== null) {
+            const prev = earliestMemo.get(memoKey);
+            earliestMemo.set(
+              memoKey,
+              prev === undefined
+                ? match.sequence
+                : Math.min(prev, match.sequence),
+            );
+          }
+
           discarded.push(candidate.id);
           finished = true;
         } else {
+          if (memoKey !== null) completionMemo.set(memoKey, match.id);
           probe.probePhase = 1;
           probe.probeSequence = 0;
           probe.probeWitnessId = match.id;
+
+          if (memoKey !== null) {
+            const earliest = earliestMemo.get(memoKey);
+
+            if (earliest !== undefined && earliest < candidate.sequence) {
+              discarded.push(candidate.id);
+              finished = true;
+            }
+          }
         }
       } else if (support.length < limit) {
         if (args.kind === "background" && probe.probePhase === 0) {
           probe.probePhase = 1;
           probe.probeSequence = 0;
-        } else finished = true;
+        } else {
+          if (memoKey !== null) {
+            if (probe.probePhase === 0) {
+              completionMemo.set(memoKey, null);
+            } else {
+              const prev = earliestMemo.get(memoKey);
+              earliestMemo.set(
+                memoKey,
+                prev === undefined
+                  ? candidate.sequence
+                  : Math.min(prev, candidate.sequence),
+              );
+            }
+          }
+
+          finished = true;
+        }
       } else {
         const last = support.at(-1);
 

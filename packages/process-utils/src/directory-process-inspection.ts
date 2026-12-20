@@ -9,43 +9,61 @@ export type DirectoryProcessInspection =
   | { kind: "busy"; message: string }
   | { kind: "unknown"; message: string };
 
+export interface DirectoryProcessInspectionSession {
+  readonly ttlMs: number;
+  entries: Array<{ pid: string; normalizedPath: string }> | null;
+  capturedAt: number | null;
+}
+
+export function createDirectoryProcessInspectionSession(
+  ttlMs = 2_000,
+): DirectoryProcessInspectionSession {
+  return { ttlMs, entries: null, capturedAt: null };
+}
+
 export type DirectoryProcessInspector = (
   directory: string,
   signal?: AbortSignal,
-  options?: { timeoutMs: number },
+  options?: {
+    timeoutMs?: number;
+    session?: DirectoryProcessInspectionSession;
+  },
 ) => Promise<DirectoryProcessInspection>;
 
 const MAX_OUTPUT_BYTES = 8 * 1024 * 1024;
 
 const INSPECTION_TIMEOUT_MS = 5000;
 
+function normalizeLsofPath(candidate: string): string {
+  return candidate.endsWith(" (deleted)") ? candidate.slice(0, -10) : candidate;
+}
+
 function isInside(directory: string, candidate: string) {
-  const normalized = candidate.endsWith(" (deleted)")
-    ? candidate.slice(0, -10)
-    : candidate;
+  const normalized = normalizeLsofPath(candidate);
 
   return (
     normalized === directory || normalized.startsWith(`${directory}${path.sep}`)
   );
 }
 
-export function parseDirectoryLsof(
-  output: Buffer,
-  directory: string,
-): DirectoryProcessInspection {
+type ParsedMacLsof =
+  | { ok: false; message: string }
+  | { ok: true; entries: Array<{ pid: string; normalizedPath: string }> };
+
+function parseMacLsofEntries(output: Buffer): ParsedMacLsof {
   if (
     output.length === 0 ||
     output.length > MAX_OUTPUT_BYTES ||
     !output.subarray(-2).equals(Buffer.from([0, 10]))
   )
     return {
-      kind: "unknown",
+      ok: false,
       message: "The native process table was empty, incomplete or oversized.",
     };
   let pid: string | null = null;
   let descriptor = false;
   let sawName = false;
-  const names: string[] = [];
+  const entries: Array<{ pid: string; normalizedPath: string }> = [];
 
   for (const raw of output.toString("utf8").split("\0")) {
     const field = raw.replace(/^\n/, "");
@@ -59,20 +77,32 @@ export function parseDirectoryLsof(
       descriptor = true;
     } else if (field.startsWith("n") && pid !== null && descriptor) {
       sawName = true;
-
-      if (isInside(directory, field.slice(1))) names.push(pid);
+      entries.push({ pid, normalizedPath: normalizeLsofPath(field.slice(1)) });
     } else
       return {
-        kind: "unknown",
+        ok: false,
         message: "The native process table contained a malformed field.",
       };
   }
 
   if (!sawName)
     return {
-      kind: "unknown",
+      ok: false,
       message: "The native process table contained no file names.",
     };
+
+  return { ok: true, entries };
+}
+
+function matchMacLsofEntries(
+  entries: ReadonlyArray<{ pid: string; normalizedPath: string }>,
+  directory: string,
+): DirectoryProcessInspection {
+  const names: string[] = [];
+
+  for (const entry of entries) {
+    if (isInside(directory, entry.normalizedPath)) names.push(entry.pid);
+  }
 
   return names.length
     ? {
@@ -82,11 +112,34 @@ export function parseDirectoryLsof(
     : { kind: "idle" };
 }
 
+export function parseDirectoryLsof(
+  output: Buffer,
+  directory: string,
+): DirectoryProcessInspection {
+  const parsed = parseMacLsofEntries(output);
+
+  if (!parsed.ok) return { kind: "unknown", message: parsed.message };
+
+  return matchMacLsofEntries(parsed.entries, directory);
+}
+
 async function inspectMac(
   directory: string,
   signal: AbortSignal | undefined,
   timeoutMs: number,
+  session?: DirectoryProcessInspectionSession,
 ): Promise<DirectoryProcessInspection> {
+  if (
+    session !== undefined &&
+    session.entries !== null &&
+    session.capturedAt !== null
+  ) {
+    const age = Date.now() - session.capturedAt;
+
+    if (age >= 0 && age < session.ttlMs)
+      return matchMacLsofEntries(session.entries, directory);
+  }
+
   const uid = process.getuid?.();
 
   if (uid === undefined)
@@ -147,7 +200,20 @@ async function inspectMac(
           message:
             failure ?? "Native process inspection returned warnings or failed.",
         });
-      else resolve(parseDirectoryLsof(Buffer.concat(output), directory));
+      else {
+        const parsed = parseMacLsofEntries(Buffer.concat(output));
+
+        if (!parsed.ok) {
+          resolve({ kind: "unknown", message: parsed.message });
+        } else {
+          if (session !== undefined) {
+            session.entries = parsed.entries;
+            session.capturedAt = Date.now();
+          }
+
+          resolve(matchMacLsofEntries(parsed.entries, directory));
+        }
+      }
     });
   });
 }
@@ -309,11 +375,13 @@ export const inspectDirectoryProcesses: DirectoryProcessInspector = (
 ) => {
   if (process.platform === "darwin") {
     const timeoutMs =
-      options && Number.isFinite(options.timeoutMs)
+      options &&
+      options.timeoutMs !== undefined &&
+      Number.isFinite(options.timeoutMs)
         ? Math.min(Math.max(options.timeoutMs, INSPECTION_TIMEOUT_MS), 30_000)
         : INSPECTION_TIMEOUT_MS;
 
-    return inspectMac(directory, signal, timeoutMs);
+    return inspectMac(directory, signal, timeoutMs, options?.session);
   }
 
   if (process.platform === "linux") return inspectLinux(directory, signal);
