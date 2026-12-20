@@ -1,7 +1,7 @@
 import { defineConfig } from "vitest/config";
 
 export default defineConfig({
-  resolve: { tsconfigPaths: true },
+  resolve: { tsconfigPaths: true, conditions: ["source"] },
   test: {
     experimental: { fsModuleCache: true },
     unstubGlobals: true,

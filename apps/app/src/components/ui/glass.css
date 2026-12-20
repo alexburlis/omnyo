@@ -1,0 +1,141 @@
+/* Reflect the surrounding palette in the surface paint. The sidebar keeps
+   the system material. No masks or live backdrop reads on the scrolling rows,
+   composer, inspector or header. */
+@media (forced-colors: none) and (prefers-contrast: no-preference) and (not (prefers-reduced-transparency: reduce)) {
+  :root,
+  .light,
+  .dark {
+    --glass-light: color-mix(in oklab, white 80%, var(--timeline-accent));
+    --glass-glint: color-mix(in oklab, var(--glass-light) 70%, transparent);
+    --glass-reflection: color-mix(
+      in oklab,
+      var(--timeline-accent) 9%,
+      transparent
+    );
+    --glass-edge:
+      inset 0 1px var(--glass-glint),
+      inset 0 0 0 1px color-mix(in oklab, var(--ink) 9%, transparent),
+      inset 0 -1px color-mix(in oklab, var(--ink) 7%, transparent);
+    --glass-raised-shadow: var(--glass-edge), var(--material-shadow-raised);
+    --glass-float-shadow: var(--glass-edge), var(--material-shadow-float);
+    --glass-face:
+      radial-gradient(
+        ellipse 75% 4rem at 5% 0%,
+        var(--glass-reflection),
+        transparent
+      ),
+      linear-gradient(155deg, rgb(255 255 255 / 5%), transparent 48%),
+      radial-gradient(
+        ellipse 43% 2.75rem at 95% 100%,
+        var(--glass-reflection),
+        transparent
+      );
+    --glass-control: linear-gradient(
+      165deg,
+      rgb(255 255 255 / 22%),
+      transparent 44%,
+      rgb(0 0 0 / 6%) 85%,
+      rgb(255 255 255 / 12%)
+    );
+  }
+
+  .dark {
+    --glass-glint: color-mix(in oklab, var(--glass-light) 21%, transparent);
+    --glass-reflection: color-mix(
+      in oklab,
+      var(--timeline-accent) 8%,
+      transparent
+    );
+  }
+
+  @layer components {
+    .omnyo-glass-panel,
+    [data-follow-up-composer-anchor][data-composer-prompt-visible] {
+      --material-shadow-raised: var(--glass-raised-shadow);
+      --material-shadow-float: var(--glass-float-shadow);
+      background-image: var(--glass-face);
+    }
+
+    /* Leave the workspace itself flat. Only the inspector's top catches light. */
+    [data-right-panel][data-thread-inspector] {
+      background-image: linear-gradient(
+        var(--glass-reflection),
+        transparent 3rem
+      );
+    }
+
+    .omnyo-lit-sidebar
+      :is(
+        [data-slot="nav-strip-thumb"],
+        [data-slot="nav-action"][aria-current="page"],
+        .rail-avatar
+      ),
+    .omnyo-glass-button:enabled,
+    [data-promptbox-send-menu],
+    .omnyo-glass-lens {
+      background-image: var(--glass-control);
+    }
+
+    [data-thread-header-pane-actions] {
+      border-radius: var(--radius-xl);
+      background-color: var(--surface-raised);
+      background-image: var(--glass-face);
+      box-shadow: var(--glass-edge);
+    }
+
+    :is(
+        [data-thread-header-pane-actions],
+        [data-thread-header-workflow-actions],
+        [data-promptbox-standard-actions],
+        [data-sidebar-header-actions]
+      )
+      button:enabled:is(
+        :hover,
+        [aria-expanded="true"],
+        [aria-pressed="true"]
+      ):not(:focus-visible, [data-promptbox-submit-group] *) {
+      background-image: var(--glass-control);
+      box-shadow: var(--glass-edge);
+    }
+  }
+
+  .omnyo-lit-sidebar
+    .omnyo-sidebar-selected-row:not(
+      [data-sidebar-touch-armed="true"],
+      :focus-visible
+    ) {
+    box-shadow: var(--glass-edge);
+  }
+
+  [data-promptbox-send-menu] {
+    box-shadow: var(--glass-edge);
+  }
+
+  /* A split send button is one capsule, including its menu trigger. */
+  [data-promptbox-send-menu] [data-promptbox-submit-action] {
+    background-image: none;
+    &:not(:focus-visible) {
+      box-shadow: none;
+    }
+  }
+
+  /* Refraction is confined to the already frosted floating pill during
+     interaction. Its backdrop moves with the timeline. */
+  @supports (-webkit-app-region: drag) {
+    @media (prefers-reduced-motion: no-preference) {
+      .omnyo-glass-lens:is(:hover, :focus-visible) {
+        background-color: color-mix(in oklab, var(--canvas) 82%, transparent);
+        backdrop-filter: blur(2px) var(--latest-lens) saturate(130%);
+      }
+    }
+  }
+}
+
+@media (prefers-reduced-transparency: reduce),
+  (prefers-contrast: more),
+  (forced-colors: active) {
+  .omnyo-glass-lens {
+    background-color: var(--canvas);
+    backdrop-filter: none;
+  }
+}

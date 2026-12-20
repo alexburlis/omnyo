@@ -160,8 +160,8 @@ const VIEW_FIXTURE_ANCHORS: Record<string, readonly FixtureAnchor[]> = {
     },
     {
       file: "apps/app/src/components/secondary-panel/ThreadMetadataCard.tsx",
-      mustContain: ['appearance="flat"'],
-      because: "The Info panel uses a flat metadata card.",
+      mustContain: ["<DetailCard", 'appearance="flat"'],
+      because: "The Info panel's metadata wrapper owns its flat appearance.",
     },
     {
       file: "apps/app/src/components/secondary-panel/ThreadMetadataContent.tsx",
@@ -265,13 +265,20 @@ const VIEW_FIXTURE_ANCHORS: Record<string, readonly FixtureAnchor[]> = {
         "data-split-pane-id",
         "data-focused",
         "data-pane-focus-scrim",
-        "data-pane-inactive-content",
-        'isInactiveSplitBody && "opacity-[0.82]"',
-        "z-20 bg-transparent",
+        'className="pointer-events-none absolute inset-0 z-20 bg-transparent"',
         "<SplitDivider",
       ],
       because:
-        "The Split projection keeps Omnyo's pane identity, focus state, divider, and inactive content opacity.",
+        "The Split projection keeps pane focus, the transparent scrim and the divider.",
+    },
+    {
+      file: "apps/app/src/views/thread-detail/ThreadDetailSecondaryContent.tsx",
+      mustContain: [
+        "data-pane-inactive-content",
+        'isInactiveSplitBody && "opacity-[0.82]"',
+      ],
+      because:
+        "An inactive split dims the chat body and keeps the header at full contrast.",
     },
   ],
   settings: [

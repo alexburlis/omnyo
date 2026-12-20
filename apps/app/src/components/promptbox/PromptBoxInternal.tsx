@@ -4507,7 +4507,7 @@ export function PromptBoxInternal({
         className={cn(
           "group/promptbox relative w-full rounded-2xl",
           surface === "raised" &&
-            "bg-(--material-raised) shadow-(--material-shadow-raised)",
+            "omnyo-glass-panel bg-(--material-raised) shadow-(--material-shadow-raised)",
           showCompactLayout && "overflow-hidden",
         )}
       >

@@ -277,7 +277,7 @@ describe("Theme Preview", () => {
         expect(control.getAttribute("role")).toBe("combobox");
         expect(control.className).toContain("outline-none");
         expect(control.className).toContain("focus-visible:outline-2");
-        expect(control.className).toContain("focus-visible:outline-ring/35");
+        expect(control.className).toContain("focus-visible:border-ring");
       } finally {
         width.mockRestore();
       }
@@ -441,6 +441,7 @@ describe("Theme Preview", () => {
           "[data-pane-inactive-content]",
         )?.style.opacity,
       ).toBe("0.82");
+      expect(splitPanes[1]?.querySelector(".omnyo-glass-panel")).not.toBeNull();
 
       cleanup();
       renderPreview(rpc, "settings");
@@ -1118,6 +1119,24 @@ describe("Theme Preview", () => {
     );
 
     if (!trigger) throw new Error("Hover card trigger was not rendered");
+
+    const width = vi
+      .spyOn(HTMLElement.prototype, "clientWidth", "get")
+      .mockReturnValue(1280);
+
+    const height = vi
+      .spyOn(HTMLElement.prototype, "clientHeight", "get")
+      .mockReturnValue(900);
+
+    const bounds = vi
+      .spyOn(trigger, "getBoundingClientRect")
+      .mockReturnValue(new DOMRect(80, 80, 120, 32));
+
+    onTestFinished(() => {
+      bounds.mockRestore();
+      width.mockRestore();
+      height.mockRestore();
+    });
 
     expect(trigger.getAttribute("data-state")).toBe("closed");
 

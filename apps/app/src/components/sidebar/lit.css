@@ -11,6 +11,7 @@
 
   --rail-thumb: var(--canvas);
   --rail-thumb-shadow:
+    var(--glass-edge, inset 0 0 transparent),
     inset 0 -1px 0 0 color-mix(in oklab, var(--ink) 4%, transparent),
     0 0 0 0.5px color-mix(in oklab, var(--ink) 11%, transparent),
     0 1px 1px 0 color-mix(in oklab, var(--lit-shade) 45%, transparent),
@@ -34,6 +35,7 @@
 
   --rail-thumb: color-mix(in oklch, var(--ink) 15%, var(--canvas));
   --rail-thumb-shadow:
+    var(--glass-edge, inset 0 0 transparent),
     inset 0 0.5px 0 0 color-mix(in oklab, var(--lit-light) 22%, transparent),
     inset 0 -0.5px 0 0 color-mix(in oklab, var(--lit-shade) 50%, transparent),
     0 0 0 0.5px color-mix(in oklab, var(--lit-shade) 70%, transparent),
