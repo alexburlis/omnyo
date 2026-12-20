@@ -595,7 +595,7 @@ describe("buildFavoriteBars", () => {
     });
 
     expect(groupsText(all)).toBe(
-      "6.1-Sol: Low* High Max | Opus 5.5: High Max Ultra! | gemini-3-pro: High!",
+      "6.1-Sol: Low* High Max | Opus 5.5: High Max Ultra! | Gemini 3 Pro: High!",
     );
     expect(unavailableReasons(all)).toEqual([
       "Opus 5.5 has no Ultra",

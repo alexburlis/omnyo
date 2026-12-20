@@ -1,4 +1,5 @@
 import {
+  Fragment,
   useId,
   useLayoutEffect,
   useRef,
@@ -44,6 +45,12 @@ import {
   type FavoritePick,
   type FavoriteRow,
 } from "./favorite-bars";
+import {
+  ModelPickerCliInstall,
+  matchesCliSearch,
+} from "./ModelPickerCliInstall";
+import type { PickerCliInstall } from "./useModelPickerCatalogs";
+import type { ModelFavoriteChipItem } from "./model-favorites";
 import { favoriteUnavailableReason } from "./model-favorites";
 import {
   formatModelLoadErrorSummary,
@@ -89,6 +96,13 @@ export interface ModelPickerMatrixFavorites {
 }
 
 export interface ModelPickerMatrixProps {
+  cli?: {
+    installs: ReadonlyMap<string, PickerCliInstall>;
+    allowOtherProviders: boolean;
+    selectedProviderId: string;
+    searchQuery: string;
+    favoriteItems: readonly ModelFavoriteChipItem[];
+  };
   listRef: RefObject<HTMLDivElement | null>;
   gridId: string;
   optionId: (index: number) => string;
@@ -216,6 +230,7 @@ function matrixLayout(
 }
 
 export function ModelPickerMatrix({
+  cli,
   listRef,
   gridId,
   optionId,
@@ -239,6 +254,31 @@ export function ModelPickerMatrix({
   onToggleFavorite,
   onPointerNavigation,
 }: ModelPickerMatrixProps) {
+  const installs = editing ? undefined : cli?.installs;
+
+  const extraInstalls =
+    !cli || !installs || allModels !== null
+      ? []
+      : [...installs.values()].filter(
+          (install) =>
+            (cli.allowOtherProviders ||
+              install.issue.provider === cli.selectedProviderId) &&
+            !groups.some(
+              (group) => group.providerId === install.issue.provider,
+            ) &&
+            matchesCliSearch(install, cli.searchQuery, cli.favoriteItems),
+        );
+
+  const installFor = (provider: string) => {
+    const install = installs?.get(provider);
+
+    return install ? <ModelPickerCliInstall install={install} /> : null;
+  };
+
+  const lastFavoriteByProvider = new Map(
+    favorites?.rows.map((row) => [row.providerId, row]),
+  );
+
   const isCompactViewport = useIsCompactViewport();
   const pointerCoarse = usePointerCoarse();
   const pendingMenuTargetRef = useRef<FavoriteMenuTarget | null>(null);
@@ -371,18 +411,22 @@ export function ModelPickerMatrix({
           favorites={favorites}
           compact={layout.compact}
           renderRow={(row, reasonId) => (
-            <FavoriteMatrixRow
-              key={row.key}
-              row={row}
-              domId={domIdFor(row.key)}
-              layout={layout}
-              columns={columns}
-              highlighted={cursorOn(row.key)}
-              ringed={cursorOn(row.key)}
-              reasonId={reasonId}
-              favorites={favorites}
-              claimMenu={claimMenu}
-            />
+            <Fragment key={row.key}>
+              <FavoriteMatrixRow
+                row={row}
+                domId={domIdFor(row.key)}
+                layout={layout}
+                columns={columns}
+                highlighted={cursorOn(row.key)}
+                ringed={cursorOn(row.key)}
+                reasonId={reasonId}
+                favorites={favorites}
+                claimMenu={claimMenu}
+              />
+              {lastFavoriteByProvider.get(row.providerId) === row
+                ? installFor(row.providerId)
+                : null}
+            </Fragment>
           )}
         />
       )}
@@ -409,16 +453,22 @@ export function ModelPickerMatrix({
           {group.notice === null ? null : (
             <MatrixGroupNotice notice={group.notice} />
           )}
-          <MatrixGroupBody
-            group={group}
-            renderRow={renderRow}
-            moreDomId={domIdFor(modelPickerMoreKey(group.providerId))}
-            moreHighlighted={cursorOn(modelPickerMoreKey(group.providerId))}
-            onToggleMore={onToggleMore}
-          />
+          {installFor(group.providerId)}
+          {!installs?.has(group.providerId) || group.body.kind === "rows" ? (
+            <MatrixGroupBody
+              group={group}
+              renderRow={renderRow}
+              moreDomId={domIdFor(modelPickerMoreKey(group.providerId))}
+              moreHighlighted={cursorOn(modelPickerMoreKey(group.providerId))}
+              onToggleMore={onToggleMore}
+            />
+          ) : null}
         </div>
       ))}
-      {isSearching && groups.length === 0 ? (
+      {extraInstalls.map((install) => (
+        <ModelPickerCliInstall key={install.issue.provider} install={install} />
+      ))}
+      {isSearching && groups.length === 0 && extraInstalls.length === 0 ? (
         <div
           onContextMenu={keepNativeContextMenu}
           className={cn(

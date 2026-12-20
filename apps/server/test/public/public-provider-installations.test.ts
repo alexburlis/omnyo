@@ -584,6 +584,29 @@ describe("public provider installation routes", () => {
         hostId: host.id,
         sessionId: session.id,
         handle: (request) => {
+          if (
+            request.command.type === "provider.installation.status" &&
+            request.command.providerId === "installable-agent" &&
+            !installed
+          ) {
+            return {
+              ok: true as const,
+              result: {
+                ...installationStatus("installable-agent"),
+                installed: false,
+                executablePath: null,
+                currentVersion: null,
+                installSource: "notInstalled" as const,
+                needsUpdate: false,
+                installAction: {
+                  kind: "install" as const,
+                  label: "Install" as const,
+                  command: "agent install",
+                },
+              },
+            };
+          }
+
           if (request.command.type === "provider.installation.run") {
             installed = true;
           }
@@ -622,11 +645,26 @@ describe("public provider installation routes", () => {
             request.command.providerId === "installable-agent",
         );
 
+      const readStatus = async () => {
+        const response = await harness.app.request(
+          `${API}/hosts/${host.id}/provider-clis/status`,
+        );
+
+        expect(response.status).toBe(200);
+
+        return (await readJson(response)) as ProviderCliStatusResponse;
+      };
+
       expect(await listProviderIds()).not.toContain("installable-agent");
+      expect((await readStatus())["installable-agent"]).toMatchObject({
+        installed: false,
+        installAction: { kind: "install" },
+      });
       const installResponse = await installProvider();
       expect(installResponse.status).toBe(200);
       expect(await installResponse.text()).toContain('"success":true');
       expect(await listProviderIds()).toContain("installable-agent");
+      expect((await readStatus())["installable-agent"]?.installed).toBe(true);
       expect(providerHealthRequests()).toHaveLength(2);
     });
   });

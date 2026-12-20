@@ -343,7 +343,7 @@ describe("ModelPickerSettings", () => {
     );
     expect(store.get(modelPickerFavoritesAtom)).toEqual([openCodeFavorite]);
 
-    fireEvent.click(levelToggle("Favorite big-pickle at Medium"));
+    fireEvent.click(levelToggle("Favorite Big Pickle at Medium"));
     expect(store.get(modelPickerFavoritesAtom)).toEqual([]);
     expect(
       screen.getByText(
