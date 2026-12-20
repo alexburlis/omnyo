@@ -551,7 +551,7 @@ export interface InboxChatFacts {
   requiredQuestions: InboxQuestionFacts[];
   optionalQuestions: InboxQuestionFacts[];
   failure: InboxFailureFacts | null;
-  hostEpisode: { hostName: string; deadline: number } | null;
+  hostEpisode: { hostName: string | null } | null;
   coverageGap: string | null;
 }
 
@@ -837,6 +837,23 @@ function proposalLabel(wait: InboxWaitFacts): string {
   }
 }
 
+function hasOngoingWork(facts: InboxFamilyFacts): boolean {
+  return (
+    facts.chats.some((chat) => chat.running || chat.hostEpisode !== null) ||
+    liveWaits(facts).length > 0
+  );
+}
+
+function hostWaitReason(facts: InboxFamilyFacts): string | null {
+  const host = facts.chats.find(
+    (chat) => chat.hostEpisode !== null,
+  )?.hostEpisode;
+
+  return host
+    ? `Waiting for ${host.hostName?.trim() || "the execution machine"} to reconnect.`
+    : null;
+}
+
 function thenWaits(facts: InboxFamilyFacts): string | null {
   const waits = liveWaits(facts);
 
@@ -850,7 +867,10 @@ function thenWaits(facts: InboxFamilyFacts): string | null {
 
   const running = facts.chats.find((chat) => chat.running);
 
-  return running?.runningLabel ?? (running ? "Work continues" : null);
+  return (
+    running?.runningLabel ??
+    (running ? "Work continues" : hostWaitReason(facts))
+  );
 }
 
 function resultPrimary(
@@ -902,10 +922,7 @@ function resultPrimary(
   if (late?.waitId)
     return { kind: "continue-with-result", waitId: late.waitId };
 
-  const continues =
-    liveWaits(facts).length > 0 || facts.chats.some((chat) => chat.running);
-
-  if (continues) return { kind: "ok", thenWaits: thenWaits(facts) };
+  if (hasOngoingWork(facts)) return { kind: "ok", thenWaits: thenWaits(facts) };
 
   const owed = receipts.some(isChatStallReceipt)
     ? distinctWaiters(facts.waiters)
@@ -1013,8 +1030,7 @@ function ownerAsk(facts: InboxFamilyFacts): string | null {
 
   if (
     !ask ||
-    facts.chats.some((chat) => chat.running || chat.hostEpisode !== null) ||
-    liveWaits(facts).length > 0 ||
+    hasOngoingWork(facts) ||
     heldFailure(facts) !== null ||
     snoozedQuestion(facts) !== null
   )
@@ -1185,7 +1201,7 @@ function waitingRow(
   const report = waits.find((wait) => wait.kind === "report");
   const held = heldFailure(facts);
   const snoozed = snoozedQuestion(facts);
-  const host = facts.chats.find((chat) => chat.hostEpisode !== null);
+  const hostReason = hostWaitReason(facts);
 
   const checking =
     checkingWaitId === null
@@ -1207,7 +1223,7 @@ function waitingRow(
     primaryWait === null &&
     held === null &&
     snoozed === null &&
-    host === undefined
+    hostReason === null
   )
     return null;
 
@@ -1215,7 +1231,6 @@ function waitingRow(
     ...waits.map(waitReturnAt),
     ...sends.map(waitReturnAt),
     snoozed?.question.snoozedUntil ?? null,
-    host?.hostEpisode?.deadline ?? null,
     held?.retryAt ?? held?.decisionDeadline ?? null,
   ]);
 
@@ -1225,22 +1240,20 @@ function waitingRow(
       .map((wait) => wait.nextCheckAt),
   );
 
-  const reason =
-    primaryWait?.forText ??
-    (held
+  const reason = primaryWait
+    ? hostReason && !report && !checking
+      ? `${hostReason} ${primaryWait.forText}`
+      : primaryWait.forText
+    : held
       ? `Retrying: ${held.reason}`
-      : host?.hostEpisode
-        ? `Can't reach ${host.hostEpisode.hostName}`
-        : snoozed
-          ? snoozed.question.label
-          : "Waiting");
+      : (hostReason ?? snoozed?.question.label ?? "Waiting");
 
   const kind: InboxWaitingKind =
     primaryWait !== null
       ? WAITING_KIND[primaryWait.kind]
       : held
         ? "retry"
-        : host?.hostEpisode
+        : hostReason !== null
           ? "event"
           : "scheduled";
 
@@ -1446,7 +1459,7 @@ export function decideInboxState(
   const deliver = () => result("waiting", "deliver", deliverReason(facts));
 
   if (receipts.length > 0) {
-    const continues = liveWaits(facts).length > 0 || running !== undefined;
+    const continues = hasOngoingWork(facts);
 
     if (owesDelivery && !continues) return deliver();
 
@@ -1626,7 +1639,8 @@ export function projectInboxFamily(facts: InboxFamilyFacts): InboxEntry {
       ((!running && !working) || checking) &&
       primary.kind === "ok" &&
       receipts.every((receipt) => receipt.cause === "result") &&
-      liveWaits(facts).some((wait) => wait.kind !== "report")
+      (hostWaitReason(facts) !== null ||
+        liveWaits(facts).some((wait) => wait.kind !== "report"))
     ) {
       const row = waitingRow(facts, checkingWaitId);
 

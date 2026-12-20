@@ -700,7 +700,8 @@ export function waitingSubtitle(entry: InboxEntry, grouped: boolean): string | n
   const reason = cleanNeedsYouSubtitle(waitingCondition(row) ?? row.reason, entry.title);
   const category = WAITING_LANE_LABEL[lane];
 
-  if (grouped || (lane === "check" && row.checking)) return reason === category ? null : reason;
+  if (grouped || (lane === "check" && row.checking) || (lane === "event" && row.waitId === null))
+    return reason === category ? null : reason;
 
   return reason && reason !== category ? `${category} · ${reason}` : category;
 }
