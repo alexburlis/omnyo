@@ -47,6 +47,9 @@ import type { ModelPickerSelection } from "./model-picker-selection";
 import {
   MODEL_SPEED_BUTTON_CLASS_NAME,
   ModelSpeedControl,
+  ModelSpeedIcon,
+  SpeedBolt,
+  speedDisplay,
   type ModelSpeed,
 } from "./ModelSpeedControl";
 import type { FavoritesStore } from "./useModelFavorites";
@@ -86,13 +89,18 @@ const UNPINNED_SEGMENT_CLASS_NAME =
 export const FAVORITE_SEGMENTS_CLASS_NAME =
   "flex items-center gap-px rounded-lg bg-muted p-0.5";
 
-export const FAVORITE_BAR_ICON_SEGMENT_CLASS_NAME = cn(
+const ICON_SEGMENT_CLASS_NAME = cn(
   SEGMENT_CLASS_NAME,
-  "px-1 text-subtle-foreground hover:text-foreground data-[state=open]:bg-state-active data-[state=open]:text-foreground data-[state=open]:shadow-xs",
+  "px-1 text-subtle-foreground hover:text-foreground",
+);
+
+export const FAVORITE_BAR_ICON_SEGMENT_CLASS_NAME = cn(
+  ICON_SEGMENT_CLASS_NAME,
+  "data-[state=open]:bg-state-active data-[state=open]:text-foreground data-[state=open]:shadow-xs",
 );
 
 const SPEED_SEGMENT_CLASS_NAME = cn(
-  FAVORITE_BAR_ICON_SEGMENT_CLASS_NAME,
+  ICON_SEGMENT_CLASS_NAME,
   "disabled:cursor-default disabled:opacity-60",
 );
 
@@ -506,6 +514,7 @@ function FittedTrack<Group extends FittedGroup>({
   const rootRef = useRef<HTMLDivElement>(null);
   const measureRef = useRef<HTMLDivElement>(null);
   const widths = useTrackWidths(rootRef, measureRef);
+  const measuredTier = speed === null ? undefined : speedDisplay(speed).shown;
   const [shown, setShown] = useState<ShownGroups | null>(null);
 
   const { bar, all } = build({
@@ -552,9 +561,9 @@ function FittedTrack<Group extends FittedGroup>({
                 data-favorite-track-end=""
                 className="flex shrink-0 items-center gap-px"
               >
-                {speed === null ? null : (
-                  <span className={FAVORITE_BAR_ICON_SEGMENT_CLASS_NAME}>
-                    <Icon name="Zap" aria-hidden className="size-3.5" />
+                {measuredTier === undefined ? null : (
+                  <span className={SPEED_SEGMENT_CLASS_NAME}>
+                    <ModelSpeedIcon tier={measuredTier.id} active={false} />
                   </span>
                 )}
                 <span className={FAVORITE_BAR_ICON_SEGMENT_CLASS_NAME}>
@@ -1009,11 +1018,7 @@ function SegmentText({
           aria-label={`${tierLabel} mode`}
           className="inline-flex shrink-0"
         >
-          <Icon
-            name="Zap"
-            aria-hidden
-            className="size-3 shrink-0 fill-current"
-          />
+          <SpeedBolt className="size-3" />
         </span>
       )}
     </>

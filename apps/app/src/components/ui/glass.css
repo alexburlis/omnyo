@@ -5,6 +5,16 @@
   :root,
   .light,
   .dark {
+    --glass-bolt-highlight: color-mix(
+      in oklab,
+      currentColor 28%,
+      var(--canvas)
+    );
+    --glass-bolt-tint: color-mix(
+      in oklab,
+      currentColor 58%,
+      var(--timeline-accent)
+    );
     --glass-reflection: color-mix(
       in oklab,
       var(--timeline-accent) 5%,

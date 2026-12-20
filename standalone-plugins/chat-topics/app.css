@@ -1894,6 +1894,35 @@
 .ctf-row-detail[data-run-step] {
   color: var(--ctf-label2);
 }
+/* Keep the title and progress bar full width. Only the two optional
+   descriptions share a line, so either can still use the full row alone. */
+[data-chat-context="true"]:not([data-chat-step="false"])
+  .ctf-row[data-state="run"]:not([data-needs-you])
+  > .ctf-row-surface:has(> .ctf-row-main + [data-run-step]):has(> .ct-run-context) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) fit-content(45%);
+
+  > * {
+    grid-column: 1 / -1;
+  }
+  > .ctf-row-main > .ctf-row-link {
+    padding-block: 4px 5px;
+  }
+  > [data-run-step] {
+    grid-area: 2 / 1;
+    min-width: 0;
+  }
+  > .ct-run-context {
+    grid-area: 2 / 2;
+    margin-top: -4px;
+    padding-inline-start: 0;
+    gap: 6px;
+  }
+  .ct-run-agent {
+    flex: 0 1 auto;
+    max-width: none;
+  }
+}
 .ctf-progress-count {
   flex-shrink: 0;
   margin-inline-start: auto;
