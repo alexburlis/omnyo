@@ -29,3 +29,15 @@ export function reserveBuild(
   job: string,
   options?: { build?: boolean },
 ): Promise<null | (() => Promise<void>)>;
+
+export function checkWorkloadStorage<
+  T extends {
+    directory: string;
+    expectedBytes?: number;
+    minimumFreeBytes?: number;
+  },
+>(
+  request: T,
+  byteAdmission: (input: T) => Promise<unknown>,
+  home?: string,
+): Promise<void>;

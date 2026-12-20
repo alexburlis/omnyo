@@ -26,9 +26,17 @@ import {
 import {
   withBuildReservation,
   reserveBuild,
+  checkWorkloadStorage,
 } from "../plugins/storage-retention/src/storage-pressure.mjs";
 
 const execFileAsync = promisify(execFile);
+
+async function checkBuildSpace(cwd) {
+  await checkWorkloadStorage(
+    { directory: await realpath(cwd) },
+    ({ directory }) => assertBuildStorageAdmission(directory),
+  );
+}
 
 const PRIORITY_RANK = {
   release: 0,
@@ -618,7 +626,7 @@ export async function withBuildQueue(options, fn) {
 
   const cwd = resolve(opts.cwd ?? process.cwd());
 
-  if (opts.build) await assertBuildStorageAdmission(cwd);
+  if (opts.build) await checkBuildSpace(cwd);
 
   if (process.env.OMNYO_BUILD_QUEUE_BYPASS === "1") {
     return callback({
@@ -859,7 +867,7 @@ export async function withBuildQueue(options, fn) {
       );
     }
 
-    if (opts.build) await assertBuildStorageAdmission(cwd);
+    if (opts.build) await checkBuildSpace(cwd);
     process.env.OMNYO_BUILD_QUEUE_HELD = ticketId;
 
     return await callback({

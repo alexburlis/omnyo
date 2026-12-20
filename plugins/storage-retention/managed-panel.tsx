@@ -6,6 +6,8 @@ import { Notice } from "@/components/ui/notice";
 import { Switch } from "@/components/ui/switch";
 import {
   budgetScopeFields,
+  countedQuarantine,
+  missingQuarantine,
   MANAGED_HOLDING_MS,
   type ManagedAdminRequest,
   type ManagedAllocation,
@@ -88,7 +90,9 @@ function phaseLabel(item: ManagedAllocation) {
     case "quarantine-intent":
       return "Quarantine needs reconciliation";
     case "quarantined":
-      return "Quarantined";
+      return missingQuarantine(item)
+        ? "Missing quarantine folder"
+        : "Quarantined";
     case "restore-intent":
       return "Restore needs reconciliation";
     case "purge-intent":
@@ -232,7 +236,7 @@ export function ManagedCleanupPanel({ hostId }: { hostId: string | null }) {
   const ready = items.filter(canPurge).length;
 
   const quarantinedBytes = items
-    .filter((item) => item.phase === "quarantined")
+    .filter(countedQuarantine)
     .reduce((total, item) => total + (item.snapshot?.logicalBytes ?? 0), 0);
 
   const removedBytes = items.reduce(
@@ -489,7 +493,7 @@ export function ManagedCleanupPanel({ hostId }: { hostId: string | null }) {
                   <span className="tabular-nums text-foreground">
                     {bytes(quarantinedBytes)}
                   </span>{" "}
-                  logical bytes; still on disk.
+                  in logical bytes. Unverified folders count as still on disk.
                 </p>
                 <p>
                   Permanently removed:{" "}
@@ -688,7 +692,7 @@ export function ManagedCleanupPanel({ hostId }: { hostId: string | null }) {
                           ))}
                         </ul>
                       )}
-                      {item.phase === "quarantined" &&
+                      {countedQuarantine(item) &&
                         item.quarantinedAt !== null && (
                           <p className="text-xs text-muted-foreground">
                             Restore is available while these files remain.
@@ -704,7 +708,7 @@ export function ManagedCleanupPanel({ hostId }: { hostId: string | null }) {
                               : " Automatic expiry is off."}
                           </p>
                         )}
-                      {exact !== null && (
+                      {exact !== null && !missingQuarantine(item) && (
                         <div className="flex flex-wrap gap-2">
                           {["proposed", "quarantined"].includes(item.phase) &&
                             item.grant !== null &&

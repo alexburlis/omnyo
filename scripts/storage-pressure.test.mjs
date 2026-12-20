@@ -16,6 +16,7 @@ import { fileURLToPath } from "node:url";
 import {
   checkCapacity,
   checkMemoryPressure,
+  checkWorkloadStorage,
   finishReservation,
   reserveStorage,
 } from "../plugins/storage-retention/src/storage-pressure.mjs";
@@ -81,6 +82,189 @@ test("independent processes cannot both claim the same free space", async (t) =>
   await finishReservation(home, jobs[results.indexOf("admitted")]);
   assert.equal(await reserve("job-c"), "admitted");
   await finishReservation(home, "job-c");
+});
+
+test("percentage guard uses current space on each affected device, not projected reservations", () => {
+  const prior = [
+    { directory: "work", bytes: 13_296_870_912, floor: 32_000_000_000 },
+  ];
+
+  const job = [{ directory: "work", bytes: 0, floor: 0 }];
+
+  const meter = (available) => () => ({
+    device: 1,
+    total: 1_000_000_000_000n,
+    available,
+  });
+
+  checkCapacity(prior, job, meter(49_110_761_472n), 3);
+  checkCapacity(prior, job, meter(30_000_000_001n), 3);
+
+  for (const available of [30_000_000_000n, 29_999_999_999n]) {
+    assert.throws(() => checkCapacity([], job, meter(available), 3), {
+      code: "STORAGE_PRESSURE",
+      message: /3%/,
+    });
+  }
+
+  assert.throws(() => checkCapacity([], job, meter(49_110_761_472n), 5), /5%/);
+  const external = { ...job[0], directory: "temp" };
+  assert.throws(
+    () =>
+      checkCapacity(
+        [],
+        [...job, external],
+        (dir) => ({
+          device: dir,
+          total: 100n,
+          available: dir === "temp" ? 2n : 90n,
+        }),
+        3,
+      ),
+    /3%/,
+  );
+  assert.throws(
+    () =>
+      checkCapacity(
+        [],
+        job,
+        () => ({ device: 1, total: 0n, available: 2n }),
+        3,
+      ),
+    /capacity/,
+  );
+});
+
+test("changing the percentage applies to queue and scratch despite legacy byte settings", async (t) => {
+  const { home, file } = await fixture(t);
+  const { queued, env } = isolatedQueue(home);
+  const guard = join(env.OMNYO_DATA_DIR, "storage-guard.json");
+
+  const legacy = {
+    minimumFreeBytes: Number.MAX_SAFE_INTEGER - 1024,
+    buildExpectedBytes: 512,
+  };
+
+  await writeFile(
+    join(env.OMNYO_DATA_DIR, "storage-admission.json"),
+    JSON.stringify(legacy),
+  );
+  await writeFile(
+    file,
+    JSON.stringify({
+      ...legacy,
+      vmInstallationBytes: 1024,
+      swapHeadroomBytes: 0,
+    }),
+  );
+  await writeFile(guard, JSON.stringify({ minimumFreePercent: 1 }));
+  assert.equal((await queued(["--build"])).stdout.trim(), "started");
+
+  const request = {
+    role: "verification",
+    budgetBytes: 512,
+    minimumFreeBytes: 512,
+  };
+
+  const release = await reserveStorage(home, "job", home, request);
+  await release?.();
+  await assert.rejects(
+    reserveStorage(home, "huge", home, {
+      ...request,
+      budgetBytes: Number.MAX_SAFE_INTEGER - 1024,
+    }),
+    /fit|allocation|available/,
+  );
+
+  for (const bad of [0, -1, 100, "3", null]) {
+    await writeFile(guard, JSON.stringify({ minimumFreePercent: bad }));
+    await assert.rejects(queued([]), {
+      stdout: "",
+      stderr: /storage-guard.json/,
+    });
+    await assert.rejects(
+      reserveStorage(home, "job", home, request),
+      /storage-guard.json/,
+    );
+  }
+});
+
+test("a standalone guard defaults to 3%, validates both files and preserves explicit scratch requirements", async (t) => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "guard-")));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const home = join(root, ".omnyo");
+  await mkdir(home);
+  const guard = join(home, "storage-guard.json");
+
+  const explicit = {
+    directory: root,
+    expectedBytes: 1024,
+    minimumFreeBytes: 512,
+  };
+
+  const legacy = () => assert.fail("legacy byte floor ran");
+  await writeFile(guard, "{}");
+  const { blocks, bsize, bavail } = await statfs(root, { bigint: true });
+
+  if (bavail * 100n > blocks * 3n) {
+    await checkWorkloadStorage(explicit, legacy, root);
+    await assert.rejects(
+      checkWorkloadStorage(
+        { ...explicit, minimumFreeBytes: Number.MAX_SAFE_INTEGER - 1024 },
+        legacy,
+        root,
+      ),
+      /allocation/,
+    );
+  } else {
+    await assert.rejects(checkWorkloadStorage(explicit, legacy, root), /3%/);
+  }
+
+  assert.ok(bsize > 0n);
+  const { env, queued } = isolatedQueue(root);
+  env.OMNYO_DATA_DIR = join(root, "data");
+  await mkdir(env.OMNYO_DATA_DIR);
+  const other = join(env.OMNYO_DATA_DIR, "storage-guard.json");
+  await writeFile(other, '{"minimumFreePercent":99}');
+
+  if (bavail * 100n <= blocks * 99n)
+    await assert.rejects(queued([]), { stderr: /99%/ });
+  await writeFile(other, '{"minimumFreePercent":"bad"}');
+  await assert.rejects(queued([]), { stderr: /storage-guard.json/ });
+});
+
+test("writes to an extended reservation ledger and restores prior metadata on rollback", async (t) => {
+  const { DatabaseSync } = await import("node:sqlite");
+  const { home } = await fixture(t);
+  const request = { role: "build", minimumFreeBytes: 0, budgetBytes: 512 };
+  await reserveStorage(home, "prior", home, request);
+
+  const db = new DatabaseSync(
+    join(home, ".omnyo", "storage-reservations.sqlite"),
+  );
+
+  try {
+    db.exec(`ALTER TABLE claims ADD COLUMN usage_directory TEXT;
+      ALTER TABLE claims ADD COLUMN baseline_bytes INTEGER NOT NULL DEFAULT 0;
+      UPDATE claims SET usage_directory = 'prior-dir', baseline_bytes = 12;`);
+    const rows = () => db.prepare("SELECT * FROM claims ORDER BY job").all();
+    const before = rows();
+
+    const rollback = await reserveStorage(home, "prior", home, {
+      ...request,
+      budgetBytes: 1024,
+    });
+
+    assert.equal(rows()[0].bytes, 1024);
+    await rollback();
+    assert.deepEqual(rows(), before);
+    const release = await reserveStorage(home, "next", home, request);
+    assert.equal(rows().length, 2);
+    await release();
+    assert.deepEqual(rows(), before);
+  } finally {
+    db.close();
+  }
 });
 
 test("queued commands share claims with scratch, reserve VM staging and release after failure", async (t) => {

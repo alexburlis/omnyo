@@ -3,6 +3,8 @@ import type { PluginAgentToolContext, PluginApi } from "@omnyo/plugin-sdk";
 import { z } from "zod";
 import {
   defaultManagedPolicy,
+  countedQuarantine,
+  missingQuarantine,
   MANAGED_HOLDING_MS,
   managedAdminRequestSchema,
   managedHostContract,
@@ -392,6 +394,8 @@ function allocationKey(item: Pick<ManagedAllocation, "hostId" | "id">) {
 }
 
 function reservedBytes(item: ManagedAllocation) {
+  if (missingQuarantine(item)) return 0;
+
   switch (item.phase) {
     case "quarantined":
     case "quarantine-intent":
@@ -1614,8 +1618,7 @@ export function createManagedService(
       eligibleCount: items.filter(
         (item) => item.grant !== null && item.phase === "proposed",
       ).length,
-      quarantinedCount: items.filter((item) => item.phase === "quarantined")
-        .length,
+      quarantinedCount: items.filter(countedQuarantine).length,
     };
   }
 
@@ -1729,13 +1732,12 @@ export function createManagedService(
           affectedCount: items.length,
           eligibleCount: items.filter(
             (item) =>
-              item.phase === "quarantined" &&
+              countedQuarantine(item) &&
               item.grant !== null &&
               item.quarantinedAt !== null &&
               item.quarantinedAt + MANAGED_HOLDING_MS <= now(),
           ).length,
-          quarantinedCount: items.filter((item) => item.phase === "quarantined")
-            .length,
+          quarantinedCount: items.filter(countedQuarantine).length,
         };
 
         if (parsed.action === "purge-preview")
@@ -2095,6 +2097,7 @@ export function createManagedService(
       .filter(
         (item) =>
           item.phase !== "removed" &&
+          !missingQuarantine(item) &&
           (idleOwner === undefined ||
             (item.ownerThreadId === idleOwner &&
               item.grant?.kind === "native-release" &&
@@ -2338,7 +2341,8 @@ export function createManagedService(
     const resolved = new Set(results.keys());
 
     for (const item of state.allocations)
-      if (item.phase === "removed") resolved.add(allocationKey(item));
+      if (item.phase === "removed" || missingQuarantine(item))
+        resolved.add(allocationKey(item));
 
     const pending = previous.failures.filter(
       ({ hostId, allocationId }) =>

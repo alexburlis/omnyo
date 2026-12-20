@@ -3281,3 +3281,52 @@ it("keeps receipts within the SDK byte limit by prioritizing failures over ordin
     visible.allocations.every((x) => x.hold?.message.includes("pinned")),
   ).toBe(true);
 });
+
+it("only charges present quarantines and counts a returning folder again", async () => {
+  const f = await fixture();
+  await f.configure({
+    mode: "owner-approved",
+    automaticExpiry: false,
+    quarantineBudgetBytes: 5,
+    budgetScope: "machine",
+  });
+
+  async function add(key: string) {
+    const item = await f.allocate("keep-until-released", OWNER, key);
+    await fs.writeFile(path.join(item.path, "output"), "12345");
+    await f.release(item);
+    const state = await f.service.reconcile();
+
+    return state.allocations.find((x) => x.id === item.id)!;
+  }
+
+  const first = await add("first");
+  expect(first.phase).toBe("quarantined");
+  const container = path.dirname(first.path);
+  await fs.rename(container, container + ".aside");
+
+  const missing = (await f.native.managedList()).find(
+    (x) => x.id === first.id,
+  )!;
+
+  expect(missing.hold?.code).toBe("quarantine-missing");
+  expect(missing.snapshot).toEqual(first.snapshot);
+  expect(missing.removedLogicalBytes).toBe(0);
+  const second = await add("second");
+  expect(second.phase).toBe("quarantined");
+  await fs.rename(container + ".aside", container);
+  await fs.rename(
+    path.dirname(second.path),
+    path.dirname(second.path) + ".aside",
+  );
+
+  const returned = (await f.native.managedList()).find(
+    (x) => x.id === first.id,
+  )!;
+
+  expect(returned.hold).toBeNull();
+  expect((await add("third")).hold?.message).toContain("budget is full");
+  expect(await fs.readFile(path.join(first.path, "output"), "utf8")).toBe(
+    "12345",
+  );
+});

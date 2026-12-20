@@ -108,6 +108,23 @@ function fixture(
   };
 }
 
+it("excludes missing quarantine folders without offering removal or reporting recovery", async () => {
+  const { open, page } = fixture([
+    quarantine({
+      hold: { code: "quarantine-missing", message: "Folder missing", at: 1 },
+    }),
+  ]);
+
+  await open();
+  expect(page.getByText(/Quarantined:/).textContent).toContain("0 B");
+  expect(page.getByText(/Permanently removed:/).textContent).toContain("0 B");
+  expect(page.getByText(/Missing quarantine folder/)).toBeTruthy();
+  expect(page.queryByRole("button", { name: "Restore files" })).toBeNull();
+  expect(
+    page.queryByRole("button", { name: "Permanently remove files" }),
+  ).toBeNull();
+});
+
 it("counts held paths separately from eligible quarantine", async () => {
   const { open, page } = fixture([
     allocation({

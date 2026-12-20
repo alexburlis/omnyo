@@ -46,6 +46,49 @@ async function pressureFixture(fault?: Parameters<typeof managedFixture>[0]) {
   return { f, request, budgetBytes };
 }
 
+it("applies the percentage guard to scratch creation and extension and keeps the VM staging check", async () => {
+  const { f, request, budgetBytes } = await pressureFixture();
+  const directory = join(f.home, ".omnyo");
+  await writeFile(
+    join(directory, "storage-admission.json"),
+    JSON.stringify({
+      minimumFreeBytes: Number.MAX_SAFE_INTEGER - 1,
+      buildExpectedBytes: 1,
+    }),
+  );
+  await writeFile(
+    join(directory, "storage-guard.json"),
+    JSON.stringify({ minimumFreePercent: 1 }),
+  );
+  const space = await statfs(f.home);
+
+  if (space.bavail * 100 <= space.blocks) {
+    await expect(f.host.managedAllocate(request)).rejects.toThrow(/1%/);
+
+    return;
+  }
+
+  const first = await f.host.managedAllocate(request);
+  await expect(
+    f.host.managedOwnerDecision({
+      ...managedExact(first),
+      actorThreadId: TEST_OWNER,
+      decision: {
+        action: "budget-extend",
+        budgetBytes: budgetBytes + 1,
+        reason: "Extend within available space",
+      },
+    }),
+  ).resolves.toMatchObject({ storage: { budgetBytes: budgetBytes + 1 } });
+  await expect(
+    f.host.managedAllocate({
+      ...request,
+      requestKey: "vm",
+      storage: { ...request.storage, role: "vm-install" },
+    }),
+  ).rejects.toMatchObject({ code: "STORAGE_PRESSURE" });
+});
+
 it("keeps a budget across restart, replaces it on extension and returns it after closeout", async () => {
   const { f, request, budgetBytes } = await pressureFixture();
   const first = await f.host.managedAllocate(request);
