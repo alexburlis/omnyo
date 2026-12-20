@@ -152,14 +152,120 @@ function pluginId(directory) {
   return plugin.pluginId;
 }
 
-export function composeHotManifest(plan, web, plugins) {
+export async function readPureJsRuntimeFiles(packageRoot) {
+  const roots = ["server/dist", "host-daemon/dist", "dist"];
+
+  const files = [];
+  let total = 0;
+
+  async function visit(relPrefix) {
+    const absDir = join(packageRoot, relPrefix);
+    let entries;
+
+    try {
+      entries = (await readdir(absDir)).sort();
+    } catch (error) {
+      if (error?.code === "ENOENT") return;
+      throw error;
+    }
+
+    for (const name of entries) {
+      const rel = relPrefix ? relPrefix + "/" + name : name;
+
+      if (
+        name === "node_modules" ||
+        name === ".git" ||
+        name === "builtin-plugins" ||
+        name === "plugin-sdk" ||
+        name === "stall-resource-sampler" ||
+        name === "OmnyoLocalVoice" ||
+        name === "host-artifact.tgz" ||
+        name === "host-artifact-signature.json" ||
+        name === "host-artifact.json" ||
+        name === "runtime-identity.json" ||
+        name.endsWith(".map") ||
+        name.endsWith(".d.ts") ||
+        /\.(?:node|dylib|so|dll|exe|framework|xcframework)$/iu.test(name) ||
+        name.includes("\\")
+      ) {
+        continue;
+      }
+
+      const absolute = join(packageRoot, rel);
+      const info = await lstat(absolute);
+
+      if (info.isSymbolicLink()) {
+        throw new Error("Unsafe hot runtime symlink " + rel);
+      }
+
+      if (info.isDirectory()) {
+        await visit(rel);
+        continue;
+      }
+
+      if (!info.isFile()) continue;
+      total += info.size;
+
+      if (total > 96 * 1024 * 1024 || files.length >= 4096) {
+        throw new Error("Hot runtime overlay exceeds size or file count limit");
+      }
+
+      const bytes = await readFile(absolute);
+      files.push({
+        path: rel,
+        sha256: hotDigest(bytes),
+        base64: bytes.toString("base64"),
+      });
+    }
+  }
+
+  for (const relRoot of roots) {
+    await visit(relRoot);
+  }
+
+  return files;
+}
+
+export async function packageHotRuntime(plan, out, packageRoot) {
+  const pkg = await json(join(packageRoot, "package.json"));
+  const hostDesc = await json(join(packageRoot, "dist", "host-artifact.json"));
+  const files = await readPureJsRuntimeFiles(packageRoot);
+
+  if (
+    !files.some((f) => f.path === "server/dist/index.js") ||
+    !files.some((f) => f.path === "host-daemon/dist/daemon-bundle.mjs")
+  ) {
+    throw new Error(
+      "Hot runtime overlay is missing required server or daemon entrypoints",
+    );
+  }
+
+  const asset = await writeHotAsset(out, plan.commit, {
+    version: pkg.version,
+    protocolVersion: hostDesc.protocolVersion,
+    files,
+  });
+
+  return {
+    ...asset,
+    nodeAbi: process.versions.modules,
+    protocolVersion: hostDesc.protocolVersion,
+    runtimeCompatHash: plan.runtimeCompatHash,
+  };
+}
+
+export function composeHotManifest(plan, web, plugins, runtime = null) {
   const previous = plan.previous;
   const byId = new Map(previous?.plugins.map((plugin) => [plugin.id, plugin]));
 
   for (const plugin of plugins) byId.set(plugin.id, plugin);
 
-  return publicHotManifest.parse({
-    schema: 1,
+  const retainedRuntime =
+    runtime ?? (previous?.schema === 2 ? previous.runtime : null);
+
+  const useV2 = retainedRuntime !== null || previous?.schema === 2;
+
+  const base = {
     baseCommit: plan.baseCommit,
     sourceCommit: plan.commit,
     sequence: plan.sequence,
@@ -167,7 +273,13 @@ export function composeHotManifest(plan, web, plugins) {
     compatibilityHash: plan.compatibilityHash,
     web: web ?? previous?.web ?? null,
     plugins: [...byId.values()].sort((a, b) => a.id.localeCompare(b.id, "en")),
-  });
+  };
+
+  return publicHotManifest.parse(
+    useV2
+      ? { schema: 2, ...base, runtime: retainedRuntime }
+      : { schema: 1, ...base },
+  );
 }
 
 export async function packageWeb(plan, out, distDirectory) {
@@ -199,11 +311,29 @@ export async function packageWeb(plan, out, distDirectory) {
 async function prepare(plan, out) {
   const plugins = [];
   let web = null;
+  let runtime = null;
 
   if (plan.web) {
     await build("exec", "turbo", "run", "topo", "--filter=@omnyo/app");
     await build("--filter", "@omnyo/app", "run", "build");
     web = await packageWeb(plan, out, join(root, "apps", "app", "dist"));
+  }
+
+  if (plan.runtime) {
+    await build(
+      "exec",
+      "turbo",
+      "run",
+      "build",
+      "--filter=@omnyo/server",
+      "--filter=@omnyo/host-daemon",
+      "--filter=omnyo-app",
+    );
+    runtime = await packageHotRuntime(
+      plan,
+      out,
+      join(root, "packages", "omnyo-app"),
+    );
   }
 
   if (plan.plugins.length) {
@@ -236,7 +366,7 @@ async function prepare(plan, out) {
     }
   }
 
-  const manifest = composeHotManifest(plan, web, plugins);
+  const manifest = composeHotManifest(plan, web, plugins, runtime);
   await requireMain(plan.commit);
   await writeFile(
     join(out, "manifest.json"),
@@ -256,11 +386,21 @@ export function validatePrepared(plan, input, approval) {
   );
 
   const web = plan.web ? manifest.web : null;
-  const changed = [...plugins, ...(web ? [web] : [])];
-  const expected = composeHotManifest(plan, web, plugins);
+
+  const runtime =
+    plan.runtime && manifest.schema === 2 ? manifest.runtime : null;
+
+  const changed = [
+    ...plugins,
+    ...(web ? [web] : []),
+    ...(runtime ? [runtime] : []),
+  ];
+
+  const expected = composeHotManifest(plan, web, plugins, runtime);
 
   if (
     (plan.web && !web) ||
+    (plan.runtime && !runtime) ||
     plugins.length !== expectedIds.size ||
     changed.some((ref) => ref.sourceCommit !== plan.commit) ||
     !hotMessage(expected).equals(hotMessage(manifest)) ||

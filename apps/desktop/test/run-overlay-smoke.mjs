@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -66,6 +66,22 @@ try {
 
   const env = { ...process.env };
   delete env.ELECTRON_RUN_AS_NODE;
+
+  if (!env.ELECTRON_CACHE?.trim()) {
+    try {
+      const commonDir = execFileSync(
+        "git",
+        ["rev-parse", "--path-format=absolute", "--git-common-dir"],
+        { cwd: desktop, encoding: "utf8" },
+      ).trim();
+
+      if (commonDir) {
+        const electronCacheDir = join(commonDir, "omnyo-cache", "electron");
+        await mkdir(electronCacheDir, { recursive: true });
+        env.ELECTRON_CACHE = electronCacheDir;
+      }
+    } catch {}
+  }
 
   const child = spawn(
     electron,
