@@ -128,8 +128,13 @@ function useDrawerKeyboardInset(
   }, [open, panelRef]);
 }
 
-export function useResponsiveOverlayBehavior() {
-  const presentation = useIsCompactViewport() ? "drawer" : "floating";
+type OverlayPresentation = "floating" | "responsive-on-open";
+
+export function useResponsiveOverlayBehavior(observeViewport = true) {
+  const presentation = useIsCompactViewport(observeViewport)
+    ? "drawer"
+    : "floating";
+
   const isPointerCoarse = usePointerCoarse();
 
   return {
@@ -142,13 +147,18 @@ export function useResponsiveRoot(
   controlledOpen: boolean | undefined,
   controlledOnChange: ((open: boolean) => void) | undefined,
   defaultOpen: boolean = false,
-  presentationOverride?: "floating",
+  presentationOverride?: OverlayPresentation,
 ): ResponsiveOverlayContextValue {
-  const { presentation } = useResponsiveOverlayBehavior();
-  const isCompactViewport = (presentationOverride ?? presentation) === "drawer";
   const [internalOpen, setInternalOpen] = React.useState(defaultOpen);
   const isControlled = controlledOpen !== undefined;
   const open = isControlled ? controlledOpen : internalOpen;
+
+  const { presentation } = useResponsiveOverlayBehavior(
+    open || presentationOverride !== "responsive-on-open",
+  );
+
+  const isCompactViewport =
+    presentationOverride !== "floating" && presentation === "drawer";
 
   const onOpenChange = React.useCallback(
     (next: boolean) => {
@@ -404,7 +414,7 @@ export function createResponsiveOverlayRoot<
     defaultOpen,
     presentation,
     ...props
-  }: T & { presentation?: "floating" }) {
+  }: T & { presentation?: OverlayPresentation }) {
     const ctx = useResponsiveRoot(
       controlledOpen,
       controlledOnChange,

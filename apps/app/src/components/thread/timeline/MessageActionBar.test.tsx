@@ -27,6 +27,7 @@ import {
   formatShortMessageTime,
   MessageActionBar,
   MessageColumnWidthContext,
+  MessageTimestamp,
 } from "./MessageActionBar";
 import { createMeasuredWidthSource } from "@/lib/measured-width-source";
 import { TimelineStepRailContext } from "./timeline-step-rail";
@@ -521,6 +522,40 @@ describe("MessageActionBar", () => {
       "Fork into new chat",
     ]);
   });
+
+  it.each([false, true])(
+    "keeps closed timestamp triggers mounted when compact mode starts at %s",
+    (compact) => {
+      const viewport = Object.assign(new EventTarget(), { matches: compact });
+      vi.stubGlobal("matchMedia", (query: string) =>
+        query === COMPACT_VIEWPORT_QUERY
+          ? viewport
+          : Object.assign(new EventTarget(), { matches: false }),
+      );
+      render(<MessageTimestamp timestamp={TIMESTAMP} />);
+      const button = screen.getByRole("button", { name: /^Sent / });
+
+      const resize = (matches: boolean) => {
+        act(() => {
+          viewport.matches = matches;
+          viewport.dispatchEvent(new Event("change"));
+        });
+      };
+
+      resize(!compact);
+      expect(screen.getByRole("button", { name: /^Sent / })).toBe(button);
+      fireEvent.click(button);
+
+      const isDrawer = () =>
+        screen
+          .getByRole("dialog")
+          .hasAttribute("data-persistent-drawer-content");
+
+      expect(isDrawer()).toBe(!compact);
+      resize(compact);
+      expect(isDrawer()).toBe(compact);
+    },
+  );
 
   it("opens the exact sent time from the timestamp", () => {
     render(
