@@ -38,6 +38,7 @@ import { ThreadPendingInteractionBanners } from "./ThreadPendingInteractionBanne
 import { MobilePendingInteractionProvider } from "./MobilePendingInteraction";
 import { CompactViewportOverrideProvider } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { makePluginRegistrationSet as registrationSet } from "@/test/fixtures/plugins";
+import { makeThreadResponse } from "@/test/fixtures/thread-responses";
 import { BottomAnchorContext } from "@/components/ui/bottom-anchored-scroll-body";
 
 const mocks = vi.hoisted(() => ({
@@ -72,8 +73,15 @@ vi.mock("@/hooks/mutations/thread-interaction-mutations", () => ({
   }),
 }));
 
-vi.mock("@/lib/sdk", () => ({
-  sdk: { threads: { interactions: { respond: vi.fn(), cancel: vi.fn() } } },
+vi.mock("@/lib/sdk", async () => ({
+  OmnyoHttpError: (await import("@omnyo/sdk/browser")).OmnyoHttpError,
+  sdk: {
+    threads: {
+      get: async ({ threadId }: { threadId: string }) =>
+        makeThreadResponse({ id: threadId }),
+      interactions: { respond: vi.fn(), cancel: vi.fn() },
+    },
+  },
 }));
 
 const planReview: PendingInteraction = {

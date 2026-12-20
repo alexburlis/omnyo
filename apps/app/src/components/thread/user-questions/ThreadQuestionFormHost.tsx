@@ -1,3 +1,5 @@
+import { NoteEditor } from "../decision-view/LazyReplyComposer";
+import { saveQuestionNoteImage } from "@/lib/question-note-image";
 import { VoiceInputTextarea } from "@/components/promptbox/VoiceInputTextarea";
 import { isEditableKeyboardTarget } from "@/lib/app-keybindings";
 import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
@@ -12,10 +14,12 @@ import {
 import { useOptionalPaneContext } from "@/views/thread-detail/PaneContext";
 
 export function ThreadQuestionFormHost({
+  threadId,
   children,
   active = true,
   submitHint,
 }: {
+  threadId?: string;
   children: ReactNode;
   active?: boolean;
   submitHint?: ReactNode;
@@ -40,6 +44,13 @@ export function ThreadQuestionFormHost({
 
   const value = useMemo(
     () => ({
+      note: threadId
+        ? {
+            threadId,
+            Editor: NoteEditor,
+            saveImage: (file: File) => saveQuestionNoteImage(threadId, file),
+          }
+        : undefined,
       shortcuts: new Map(
         QUESTION_SELECT_APP_COMMAND_IDS.flatMap((command, index) => {
           const binding = bindings.get(command);
@@ -50,7 +61,7 @@ export function ThreadQuestionFormHost({
       registerChoiceHandler,
       submitHint,
     }),
-    [bindings, registerChoiceHandler, submitHint],
+    [bindings, registerChoiceHandler, submitHint, threadId],
   );
 
   const enabled = active && isFocusedPane && hasHandler;

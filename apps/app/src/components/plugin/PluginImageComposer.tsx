@@ -1,29 +1,13 @@
-import { useLayoutEffect, useState } from "react";
+import { useLayoutEffect, useState, useMemo, useRef } from "react";
 import type {
   ExperimentalImageComposerDraft,
   ExperimentalImageComposerProps,
 } from "@omnyo/plugin-sdk";
-import {
-  EMPTY_ORDERED_MENTION_SUGGESTIONS,
-  type PromptDraftAttachment,
-} from "@omnyo/client-core";
-import {
-  INERT_TYPEAHEAD_COMMAND_CONFIG,
-  PromptBoxInternal,
-  type TypeaheadConfig,
-} from "@/components/promptbox/PromptBoxInternal";
-
-const typeahead: TypeaheadConfig = {
-  mention: {
-    triggers: [],
-    results: EMPTY_ORDERED_MENTION_SUGGESTIONS,
-    isLoading: false,
-    isRefreshing: false,
-    isError: false,
-    onQueryChange: () => {},
-  },
-  command: INERT_TYPEAHEAD_COMMAND_CONFIG,
-};
+import type { PromptDraftAttachment } from "@omnyo/client-core";
+import { PERSONAL_PROJECT_ID } from "@omnyo/domain";
+import { useRouteState } from "@/hooks/useRouteState";
+import { ScopedPromptBox } from "@/components/promptbox/ScopedPromptBox";
+import type { PromptBoxHandle } from "@/components/promptbox/PromptBoxInternal";
 
 type DraftImage = ExperimentalImageComposerDraft["images"][number];
 
@@ -73,13 +57,31 @@ export function PluginImageComposer({
   submitTitle,
   busy,
   submitDisabled,
+  target,
 }: ExperimentalImageComposerProps) {
   const imagePreviews = usePreviews(value.images);
+  const editorRef = useRef<PromptBoxHandle>(null);
+  const route = useRouteState();
+
+  const draft = useMemo(
+    () => ({
+      text: value.text,
+      mentions: value.mentions,
+      attachments: value.images,
+    }),
+    [value.images, value.mentions, value.text],
+  );
 
   return (
-    <PromptBoxInternal
-      value={value.text}
-      mentionRanges={value.mentions}
+    <ScopedPromptBox
+      draft={draft}
+      editorRef={editorRef}
+      target={
+        target ??
+        (route.threadId
+          ? { threadId: route.threadId }
+          : { projectId: route.projectId ?? PERSONAL_PROJECT_ID })
+      }
       onChange={(text, mentions) =>
         onChange((current) => ({ ...current, text, mentions }))
       }
@@ -90,11 +92,6 @@ export function PluginImageComposer({
         isSubmitting: busy,
         disabled: submitDisabled,
       }}
-      typeahead={typeahead}
-      mentionMenuPlacement="top"
-      plusMenu="attachments"
-      suppressPluginComposerCustomizations
-      suppressSuggestion
       footerStart={controls}
       attachments={{
         items: value.images,

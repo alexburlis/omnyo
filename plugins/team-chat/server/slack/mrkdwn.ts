@@ -633,7 +633,7 @@ function convertMarkdownSegmentToSlack(
   );
 
   out = out.replace(
-    /(^|[\s(>])@([a-zA-Z0-9._-]{1,48})/gu,
+    /(^|[\s(>])@(?!thread:thr_[\w-])([a-zA-Z0-9._-]{1,48})/gu,
     (full, prefix: string, rawToken: string) => {
       const lower = rawToken.toLowerCase();
 

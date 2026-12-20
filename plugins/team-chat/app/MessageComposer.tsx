@@ -9,6 +9,7 @@ import {
   useState,
 } from "react";
 import {
+  type ExperimentalVoiceInputTextareaProps,
   experimental_Icon as Icon,
   experimental_VoiceInputTextarea as VoiceInputTextarea,
   useRpc,
@@ -38,6 +39,12 @@ import { COMMON_PICKER_EMOJIS } from "./picker-emojis";
 import { formatBytes } from "./types";
 import { teamChatImageThumbUrl } from "./image-urls";
 import { uploadAttachmentChunked, type UploadProgress } from "./upload";
+
+type ChatResults = Parameters<
+  NonNullable<
+    ExperimentalVoiceInputTextareaProps["chatSuggestions"]
+  >["onResults"]
+>[0];
 
 interface MessageComposerProps {
   botUserId?: string;
@@ -425,8 +432,15 @@ export const MessageComposer = memo(function MessageComposer({
     [channels],
   );
 
+  const [results, setResults] = useState<ChatResults>();
+  const token = /(?:^|\s)([@/$][\p{L}\p{N}._-]*)$/u.exec(body)?.[1];
+
   const autocomplete = useMemo(() => {
-    const mentionMatch = /(?:^|\s)@([a-zA-Z0-9._-]*)$/u.exec(body);
+    const matches = results && results.token === token ? results.items : [];
+
+    if (token && !token.startsWith("@"))
+      return matches.length ? { prefix: token[0]!, items: matches } : null;
+    const mentionMatch = /(?:^|\s)@([\p{L}\p{N}._-]*)$/u.exec(body);
 
     if (mentionMatch) {
       const q = mentionMatch[1]!.toLowerCase();
@@ -494,6 +508,7 @@ export const MessageComposer = memo(function MessageComposer({
             label: `${p.displayName}`,
             hint: `@${p.handle}`,
           })),
+        ...matches,
       ];
 
       return items.length > 0 ? { prefix: "@", items } : null;
@@ -520,6 +535,8 @@ export const MessageComposer = memo(function MessageComposer({
     return null;
   }, [
     body,
+    results,
+    token,
     indexedChannels,
     indexedProfiles,
     indexedUserGroups,
@@ -536,9 +553,9 @@ export const MessageComposer = memo(function MessageComposer({
     }
 
     const pattern =
-      prefix === "@" ? /(@[a-zA-Z0-9._-]*)$/u : /(#[a-zA-Z0-9._-]*)$/u;
+      prefix === "#" ? /(#[a-zA-Z0-9._-]*)$/u : /([@/$][\p{L}\p{N}._-]*)$/u;
 
-    updateBody(body.replace(pattern, `${token} `));
+    updateBody(body.replace(pattern, () => `${token} `));
   };
 
   const startFileUpload = useCallback(
@@ -1163,6 +1180,11 @@ export const MessageComposer = memo(function MessageComposer({
       <VoiceInputTextarea
         ref={textareaRef}
         value={body}
+        chatSuggestions={
+          token && !autocompleteDismissed
+            ? { token, onResults: setResults }
+            : undefined
+        }
         onValueChange={updateBody}
         onVoiceInputActiveChange={setVoiceActive}
         placeholder={placeholder}

@@ -61,6 +61,7 @@ async function prepareChange(note: Note, number: number, projectId: string, serv
 
   return {
     comment: note.comment,
+    mentions: note.mentions?.filter(({ resource }) => resource.kind !== "attachment"),
     anchors: (note.mentions ?? []).flatMap(({ start, end, resource }) => {
       if (resource.kind !== "attachment") return [];
 

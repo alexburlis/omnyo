@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { experimental_Icon as Icon } from "@omnyo/plugin-sdk/app";
+import { experimental_Icon as Icon, experimental_useQuestionFormHost } from "@omnyo/plugin-sdk/app";
 import { ANSWER_TEXT_MAX, answerText, type AnswerModel } from "../lib/questions.ts";
 import type { AnswerFlight, AnswerOutcome } from "../lib/ui-machines.ts";
 
@@ -63,7 +63,10 @@ function AnswerError({ flight }: { flight: AnswerFlight | null }) {
 export function AnswerCard({ model, flight, keys, onAnswer, onSkip, onOpen }: AnswerCardProps) {
   const questionId = model.kind === "quick" ? model.question.id : null;
   const [text, setText] = useState(() => drafts.get(questionId ?? "") ?? "");
+  const { AnswerEditor } = experimental_useQuestionFormHost();
+  const [editing, setEditing] = useState(false);
   const sending = flight?.kind === "sending";
+  const blocked = sending || editing || text.length > ANSWER_TEXT_MAX;
 
   if (model.kind === "open")
     return (
@@ -98,6 +101,7 @@ export function AnswerCard({ model, flight, keys, onAnswer, onSkip, onOpen }: An
   const typed = answerText(text) !== null;
 
   const send = (value: string | null) => {
+    if (blocked) return;
     drafts.delete(model.question.id);
     onAnswer(value, text);
   };
@@ -108,7 +112,7 @@ export function AnswerCard({ model, flight, keys, onAnswer, onSkip, onOpen }: An
       data-answer-card="quick"
       aria-busy={sending || undefined}
     >
-      <AnswerHead prompt={model.prompt} count={1} sending={sending} onSkip={onSkip} />
+      <AnswerHead prompt={model.prompt} count={1} sending={sending || editing} onSkip={onSkip} />
       {model.options.length === 0 ? null : (
         <div className="ctf-answer-options" role="group" aria-label="Answers">
           {model.options.map((option) => (
@@ -120,7 +124,7 @@ export function AnswerCard({ model, flight, keys, onAnswer, onSkip, onOpen }: An
               data-recommended={option.recommended ? "" : undefined}
               aria-keyshortcuts={keys ? String(option.digit) : undefined}
               title={option.description ?? option.label}
-              disabled={sending}
+              disabled={blocked}
               onClick={() => send(option.value)}
             >
               {keys ? <kbd>{option.digit}</kbd> : null}
@@ -130,38 +134,60 @@ export function AnswerCard({ model, flight, keys, onAnswer, onSkip, onOpen }: An
         </div>
       )}
       {model.freeText ? (
-        <form
-          className="ctf-answer-reply"
-          onSubmit={(event) => {
-            event.preventDefault();
-
-            if (typed && !sending) send(null);
-          }}
-        >
-          <input
-            type="text"
-            className="ctf-input"
-            aria-label="Type an answer"
-            placeholder={model.options.length === 0 ? "Type your answer…" : "Or type an answer…"}
-            value={text}
-            maxLength={ANSWER_TEXT_MAX}
-            disabled={sending}
-            enterKeyHint="send"
-            onChange={(event) => {
-              setText(event.target.value);
-              drafts.set(model.question.id, event.target.value);
-            }}
-          />
+        <div className="ctf-answer-reply">
+          {AnswerEditor ? (
+            <div className="min-w-0 flex-1">
+              <AnswerEditor
+                threadId={model.threadId}
+                label="Type an answer"
+                placeholder={
+                  model.options.length === 0 ? "Type your answer…" : "Or type an answer…"
+                }
+                value={text}
+                onChange={(next) => {
+                  setText(next);
+                  drafts.set(model.question.id, next);
+                }}
+                disabled={sending}
+                onBusyChange={setEditing}
+                onSubmit={() => {
+                  if (typed) send(null);
+                }}
+              />
+              {text.length > ANSWER_TEXT_MAX && (
+                <p role="alert">Limit your answer to {ANSWER_TEXT_MAX} characters.</p>
+              )}
+            </div>
+          ) : (
+            <input
+              type="text"
+              className="ctf-input"
+              aria-label="Type an answer"
+              placeholder={model.options.length === 0 ? "Type your answer…" : "Or type an answer…"}
+              value={text}
+              maxLength={ANSWER_TEXT_MAX}
+              disabled={sending}
+              enterKeyHint="send"
+              onKeyDown={(event) => {
+                if (event.key === "Enter" && !event.nativeEvent.isComposing && typed) send(null);
+              }}
+              onChange={(event) => {
+                setText(event.target.value);
+                drafts.set(model.question.id, event.target.value);
+              }}
+            />
+          )}
           <button
-            type="submit"
+            type="button"
+            onClick={() => send(null)}
             className="ctf-answer-send"
             aria-label="Send answer"
             title="Send answer"
-            disabled={!typed || sending}
+            disabled={!typed || blocked}
           >
             <Icon name="ArrowUp" aria-hidden className="size-3.5" />
           </button>
-        </form>
+        </div>
       ) : null}
       <AnswerError flight={flight} />
     </div>

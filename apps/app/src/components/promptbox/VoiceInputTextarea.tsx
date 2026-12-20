@@ -1,12 +1,21 @@
 import { useEffect, useRef } from "react";
+import type { ExperimentalVoiceInputTextareaProps } from "@omnyo/plugin-sdk";
+import { defineSplit } from "@/lib/define-split";
 import { Button } from "@omnyo/shared-ui/button";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { cn } from "@omnyo/shared-ui/lib/utils";
-import type { VoiceInputTextareaProps } from "@omnyo/shared-ui/voice-input-textarea";
 import { useVoiceInput } from "@/hooks/useVoiceInput";
 import { prepareVoiceInput, transcribeVoiceInput } from "@/lib/api";
 import { WaveformVisualizer } from "./WaveformVisualizer";
 import { VoiceInputButton } from "./VoiceInputButton";
+
+const ChatSuggestions = defineSplit<
+  NonNullable<ExperimentalVoiceInputTextareaProps["chatSuggestions"]>
+>({
+  id: "textarea-chat-suggestions",
+  load: () => import("./ChatSuggestions").then((m) => m.ChatSuggestions),
+  loading: () => null,
+});
 
 function appendTranscript(value: string, transcript: string): string {
   return value && !/\s$/.test(value)
@@ -18,10 +27,11 @@ export function VoiceInputTextarea({
   value,
   onValueChange,
   onVoiceInputActiveChange,
+  chatSuggestions,
   disabled,
   className,
   ...props
-}: VoiceInputTextareaProps) {
+}: ExperimentalVoiceInputTextareaProps) {
   const mountedRef = useRef(true);
   const latestRef = useRef({ value, onValueChange, onVoiceInputActiveChange });
   useEffect(() => {
@@ -77,6 +87,7 @@ export function VoiceInputTextarea({
         voice.isSupported && !voice.isListening ? "" : undefined
       }
     >
+      {chatSuggestions && <ChatSuggestions {...chatSuggestions} />}
       <textarea
         {...props}
         value={value}

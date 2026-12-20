@@ -9,10 +9,7 @@ import { Icon } from "@omnyo/shared-ui/icon";
 import { StatusDot } from "@omnyo/shared-ui/status-dot";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import { CONTROL_HOVER_TRANSITION } from "@omnyo/shared-ui/motion";
-import {
-  FIELD_FOCUS_RING_CLASS,
-  FOCUS_RING_CLASS,
-} from "@omnyo/shared-ui/focus-ring";
+import { FOCUS_RING_CLASS } from "@omnyo/shared-ui/focus-ring";
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import {
   QuestionFormActions,
@@ -23,7 +20,12 @@ import {
   QuestionStepper,
   type QuestionFormController,
 } from "@omnyo/shared-ui/question-form";
-import { VoiceInputTextarea } from "@omnyo/shared-ui/voice-input-textarea";
+import { DecisionMessageComposer } from "./LazyReplyComposer";
+import {
+  emptyPromptDraftState,
+  type PromptDraftState,
+} from "@omnyo/client-core";
+import { isPromptDraftInputEmpty } from "@/hooks/usePromptDraftStorage";
 import {
   QuestionPendingStatus,
   useAppQuestionFormController,
@@ -785,7 +787,10 @@ function ApprovalOrPlanDecisionScreen({
           : null,
     );
 
-  const [note, setNote] = useState(() => initialDraft?.note ?? "");
+  const [note, setNote] = useState(
+    () => initialDraft?.note ?? emptyPromptDraftState(),
+  );
+
   const [voiceBusy, setVoiceBusy] = useState(false);
 
   const updateSelected = (next: PendingInteractionApprovalDecision | null) => {
@@ -793,7 +798,7 @@ function ApprovalOrPlanDecisionScreen({
     writeApprovalDecisionDraft(request.key, { selected: next, note });
   };
 
-  const updateNote = (next: string) => {
+  const updateNote = (next: PromptDraftState) => {
     setNote(next);
     writeApprovalDecisionDraft(request.key, { selected, note: next });
   };
@@ -999,36 +1004,22 @@ function ApprovalOrPlanDecisionScreen({
           );
         })}
       </div>
-      <VoiceInputTextarea
-        aria-label="Optional steering note"
-        value={note}
-        rows={1}
+      <DecisionMessageComposer
+        threadId={threadId}
+        draftKey={request.key}
+        label="Optional steering note"
+        draft={note}
+        onChange={updateNote}
         disabled={request.busy}
+        onVoiceBusy={setVoiceBusy}
+        onSubmit={() => {
+          if (effectiveSelected !== null) submitDecision(effectiveSelected);
+        }}
         placeholder={
           subjectKind === "plan"
             ? "Optional steering note or requested changes…"
             : "Optional note if denying or amending…"
         }
-        onValueChange={updateNote}
-        onVoiceInputActiveChange={setVoiceBusy}
-        onKeyDown={(event) => {
-          if (
-            event.nativeEvent.isComposing ||
-            event.key !== "Enter" ||
-            (!event.metaKey && !event.ctrlKey)
-          ) {
-            return;
-          }
-
-          if (effectiveSelected === null) return;
-          event.preventDefault();
-          submitDecision(effectiveSelected);
-        }}
-        className={cn(
-          "block min-h-[38px] max-h-[160px] w-full resize-none overflow-y-auto rounded-xl border border-(--material-line) bg-surface-recessed px-3 py-2 text-sm leading-5 text-foreground placeholder:text-muted-foreground focus-visible:bg-background",
-          FIELD_FOCUS_RING_CLASS,
-          CONTROL_HOVER_TRANSITION,
-        )}
       />
       {request.error ? <AnswerNotSentAlert message={request.error} /> : null}
     </div>
@@ -1153,8 +1144,8 @@ function ProseAskDecisionScreen({
   const hasQuickAction = action.kind === "approve" || action.kind === "manual";
   const initialDraft = readProseAskDraft(request.key);
 
-  const [replyText, setReplyText] = useState(
-    () => initialDraft?.replyText ?? "",
+  const [reply, setReply] = useState(
+    () => initialDraft?.reply ?? emptyPromptDraftState(),
   );
 
   const [useQuickAction, setUseQuickAction] = useState(() =>
@@ -1163,27 +1154,22 @@ function ProseAskDecisionScreen({
 
   const [voiceBusy, setVoiceBusy] = useState(false);
 
-  const trimmedReply = replyText.trim();
+  const hasReply = !isPromptDraftInputEmpty(reply);
   const isQuickActionSelected = hasQuickAction && useQuickAction;
-  const canSend = trimmedReply.length > 0 || isQuickActionSelected;
+  const canSend = hasReply || isQuickActionSelected;
 
   const effectivePayload = isQuickActionSelected
-    ? action.exactReply
-    : trimmedReply;
+    ? { ...emptyPromptDraftState(), text: action.exactReply }
+    : reply;
 
   const submitLabel = isQuickActionSelected ? action.label : "Send reply";
 
-  const updateReplyText = (next: string) => {
-    setReplyText(next);
-
-    const nextUseQuickAction = next.trim().length > 0 ? false : useQuickAction;
-
-    if (next.trim().length > 0 && useQuickAction) {
-      setUseQuickAction(false);
-    }
-
+  const updateReply = (next: PromptDraftState) => {
+    setReply(next);
+    const nextUseQuickAction = isPromptDraftInputEmpty(next) && useQuickAction;
+    setUseQuickAction(nextUseQuickAction);
     writeProseAskDraft(request.key, {
-      replyText: next,
+      reply: next,
       useQuickAction: nextUseQuickAction,
     });
   };
@@ -1191,7 +1177,7 @@ function ProseAskDecisionScreen({
   const selectQuickAction = () => {
     if (!hasQuickAction) return;
     setUseQuickAction(true);
-    writeProseAskDraft(request.key, { replyText, useQuickAction: true });
+    writeProseAskDraft(request.key, { reply, useQuickAction: true });
   };
 
   const handleSend = () => {
@@ -1268,33 +1254,18 @@ function ProseAskDecisionScreen({
           </span>
         </button>
       ) : null}
-      <VoiceInputTextarea
-        aria-label="Reply"
-        value={replyText}
-        rows={hasQuickAction ? 2 : 3}
+      <DecisionMessageComposer
+        threadId={threadId}
+        draftKey={request.key}
+        label="Reply"
+        draft={reply}
+        onChange={updateReply}
         disabled={request.busy}
+        onVoiceBusy={setVoiceBusy}
+        onSubmit={handleSend}
         placeholder={
           hasQuickAction ? "Or write your own reply…" : "Write your reply…"
         }
-        onValueChange={updateReplyText}
-        onVoiceInputActiveChange={setVoiceBusy}
-        onKeyDown={(event) => {
-          if (
-            event.nativeEvent.isComposing ||
-            event.key !== "Enter" ||
-            (!event.metaKey && !event.ctrlKey)
-          ) {
-            return;
-          }
-
-          event.preventDefault();
-          handleSend();
-        }}
-        className={cn(
-          "block min-h-[54px] max-h-[200px] w-full resize-none overflow-y-auto rounded-xl border border-(--material-line) bg-surface-recessed px-3 py-2 text-sm leading-5 text-foreground placeholder:text-muted-foreground focus-visible:bg-background",
-          FIELD_FOCUS_RING_CLASS,
-          CONTROL_HOVER_TRANSITION,
-        )}
       />
       {request.error ? <AnswerNotSentAlert message={request.error} /> : null}
     </div>

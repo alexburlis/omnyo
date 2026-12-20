@@ -326,3 +326,56 @@ test("batchInput appends a compact snapshot pointer without dumping full snapsho
   );
   host.remove();
 });
+
+test("batchInput keeps skill and chat mentions aligned across inline images", () => {
+  const host = mount("<main><button>Send</button></main>");
+  const selected = captureSelection(find(host, "button"), "/threads/t", "t");
+  const comment = "/safe [Img1] @thread:thr_release";
+
+  const [before, image, after] = batchInput([
+    {
+      comment,
+      selection: selected,
+      imagePaths: ["/screen.png"],
+      snapshot: { id: "snap_abc123def456", capturedAt: "2026-12-10T10:30:00.000Z" },
+      anchors: [{ start: 6, end: 12, path: "/screen.png", label: "Img1" }],
+      mentions: [
+        {
+          start: 0,
+          end: 5,
+          resource: {
+            kind: "command",
+            trigger: "/",
+            name: "safe",
+            source: "skill",
+            origin: "user",
+            label: "safe",
+            argumentHint: null,
+          },
+        },
+        {
+          start: 13,
+          end: comment.length,
+          resource: {
+            kind: "thread",
+            threadId: "thr_release",
+            projectId: "proj",
+            label: "Release",
+          },
+        },
+      ],
+    },
+  ]);
+
+  assert(before?.type === "text" && after?.type === "text");
+  assert.equal(image?.type, "localImage");
+  assert.deepEqual(
+    before.mentions.map((m) => before.text.slice(m.start, m.end)),
+    ["/safe", "[Img1]"],
+  );
+  assert.deepEqual(
+    after.mentions.map((m) => after.text.slice(m.start, m.end)),
+    ["@thread:thr_release"],
+  );
+  host.remove();
+});

@@ -132,6 +132,7 @@ function NativeQuestionFlow({
       label="Needs your answer"
       title={formQuestions[0]?.prompt}
       questionForm
+      threadId={threadId}
       headerBadge={
         <span className="shrink-0 whitespace-nowrap text-xs font-normal tabular-nums text-subtle-foreground">
           {badge}
