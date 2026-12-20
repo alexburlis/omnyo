@@ -60,6 +60,26 @@ describe("SettingsSidebarContent phone settings", () => {
       screen.getByTestId("settings-account-header").getAttribute("href"),
     ).toBe("/settings/team");
   });
+  it("keeps the current page distinct from hover across Settings links", () => {
+    renderSidebar();
+    const general = screen.getByRole("link", { name: "General" });
+    const plugin = screen.getByRole("link", { name: "Linear" });
+    expect(general.getAttribute("aria-current")).toBe("page");
+    expect(general.classList).toContain("aria-[current=page]:bg-state-active");
+
+    for (const row of [general, plugin]) {
+      expect(row.hasAttribute("data-section-nav")).toBe(true);
+    }
+
+    for (const link of [
+      general,
+      plugin,
+      screen.getByTestId("settings-account-header"),
+      screen.getByTestId("settings-version-overview"),
+    ]) {
+      expect(link.classList).toContain("hover:bg-state-hover");
+    }
+  });
   it("shows the version and update status above the sections", () => {
     renderSidebar();
 
@@ -85,6 +105,8 @@ describe("SettingsSidebarContent phone settings", () => {
 
     const general = screen.getByRole("link", { name: "General" });
 
+    expect(row.hasAttribute("data-section-nav")).toBe(true);
+    expect(row.classList).toContain("hover:bg-state-hover");
     expect(row.dataset.testid).toBe("settings-nav-native-device");
     expect(
       label.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING,
