@@ -411,6 +411,11 @@ describe("Theme Preview", () => {
 
       expect(within(newThread).getByText("Ask anything…")).toBeDefined();
       expect(within(newThread).queryByRole("button")).toBeNull();
+      expect(within(newThread).getByText("claude-fable-5")).toBeDefined();
+      expect(within(newThread).getByText("More")).toBeDefined();
+      expect(within(newThread).getByText("Mac Pro")).toBeDefined();
+      expect(within(newThread).getByText("main")).toBeDefined();
+      expect(within(newThread).getByText("New worktree")).toBeDefined();
 
       cleanup();
       renderPreview(rpc, "split");
@@ -431,7 +436,15 @@ describe("Theme Preview", () => {
       expect(
         splitPanes[1]?.querySelector<HTMLElement>("[data-pane-focus-scrim]")
           ?.style.background,
-      ).toContain("30%");
+      ).toBe("transparent");
+      expect(
+        splitPanes[0]?.querySelector("[data-pane-inactive-content]"),
+      ).toBeNull();
+      expect(
+        splitPanes[1]?.querySelector<HTMLElement>(
+          "[data-pane-inactive-content]",
+        )?.style.opacity,
+      ).toBe("0.82");
 
       cleanup();
       renderPreview(rpc, "settings");

@@ -471,6 +471,18 @@ export const DEFAULT_APP_KEYBINDINGS: AppDefaultKeybindings = [
       none: ["modalOpen"],
     },
   ),
+  ...macArrowBindings(
+    "newChat.previousProject",
+    "ArrowLeft",
+    { mod: true, shift: true },
+    composerWithoutModal,
+  ),
+  ...macArrowBindings(
+    "newChat.nextProject",
+    "ArrowRight",
+    { mod: true, shift: true },
+    composerWithoutModal,
+  ),
   binding(
     "modelPicker.toggle",
     "m",

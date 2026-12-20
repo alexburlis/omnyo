@@ -1,5 +1,6 @@
 @import "@/components/ui/theme.css";
 @import "@/components/sidebar/lit.css";
+@import "@/components/new-chat-launcher/new-chat.css";
 @import "@omnyo/shared-ui/spinner.css";
 
 :root {

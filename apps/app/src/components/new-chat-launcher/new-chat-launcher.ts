@@ -10,7 +10,7 @@ import {
 export const NEW_CHAT_LAUNCHER_WIDTH_CLASS = "max-w-[620px]";
 
 export const NEW_CHAT_LAUNCHER_PANEL_CLASS =
-  "border-0 bg-(--material-raised) shadow-(--material-shadow-raised) backdrop-blur-xl sm:rounded-2xl";
+  "new-chat-glass rounded-[1.375rem] border-0 bg-(--material-raised) shadow-(--material-shadow-raised)";
 
 export interface NewChatLauncherState {
   open: boolean;

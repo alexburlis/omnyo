@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  adjacentProject,
   dockCells,
   rankLauncherProjects,
   type RankableProject,
@@ -110,27 +111,37 @@ describe("dockCells", () => {
     "glassyui",
     "Stratoclash",
     "prim",
+    "hardware",
   ];
 
-  it("shows the first five ranked projects, with nothing extra on More while the pick has a cell", () => {
+  it("shows the first seven ranked projects, with nothing extra on More while the pick has a cell", () => {
     expect(dockCells(ranked, "sledge")).toEqual({
-      cells: ["omnyo", "paraspeech", "sledge", "gameslike", "glassyui"],
+      cells: ranked.slice(0, 7),
       moreShows: null,
     });
   });
 
-  it("keeps the five cells and shows a pick beyond them on More", () => {
-    expect(dockCells(ranked, "Stratoclash")).toEqual({
-      cells: ["omnyo", "paraspeech", "sledge", "gameslike", "glassyui"],
-      moreShows: { kind: "project", projectId: "Stratoclash" },
+  it("keeps the seven cells and shows a pick beyond them on More", () => {
+    expect(dockCells(ranked, "hardware")).toEqual({
+      cells: ranked.slice(0, 7),
+      moreShows: { kind: "project", projectId: "hardware" },
     });
+  });
+
+  it("cycles through hidden projects and wraps in both directions", () => {
+    expect(adjacentProject(ranked, "prim", 1)).toBe("hardware");
+    expect(adjacentProject(ranked, "hardware", 1)).toBe("omnyo");
+    expect(adjacentProject(ranked, "omnyo", -1)).toBe("hardware");
+    expect(adjacentProject(ranked, null, 1)).toBe("omnyo");
+    expect(adjacentProject(ranked, null, -1)).toBe("hardware");
+    expect(adjacentProject([], null, 1)).toBeUndefined();
   });
 
   it("shows No project on More", () => {
     expect(dockCells(ranked, null).moreShows).toEqual({ kind: "no-project" });
   });
 
-  it("shows one cell per project when there are fewer than five", () => {
+  it("shows one cell per project when there are fewer than seven", () => {
     expect(dockCells(["omnyo", "prim"], "prim")).toEqual({
       cells: ["omnyo", "prim"],
       moreShows: null,

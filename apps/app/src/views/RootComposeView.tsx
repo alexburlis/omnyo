@@ -45,6 +45,10 @@ import { preloadThreadSecondaryPanel } from "@/components/secondary-panel/lazySe
 import { EmptyStatePanel } from "@omnyo/shared-ui/empty-state";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { PageShell } from "@/components/ui/page-shell.js";
+import {
+  NEW_CHAT_LAUNCHER_WIDTH_CLASS,
+  NEW_CHAT_LAUNCHER_PANEL_CLASS,
+} from "@/components/new-chat-launcher/new-chat-launcher";
 import { LauncherComposer } from "@/components/new-chat-launcher/LauncherComposer";
 import { LazyLauncherComposer } from "@/components/new-chat-launcher/LazyLauncherComposer";
 
@@ -63,8 +67,6 @@ import {
   HomeStatusCards,
 } from "./home-orientation/HomeOrientation";
 import {
-  HOME_COMPOSER_PANEL_CLASS,
-  HOME_PROJECT_SHELF_CLASS,
   HOME_STAGE_BOTTOM_AREA_CLASS,
   HOME_STAGE_TOP_SPACER_CLASS,
   HOME_STAGE_WIDTH_CLASS,
@@ -426,7 +428,6 @@ function RootComposeSurface({
   const [, setPlacement] = useRootComposePlacement();
   const isPointerCoarse = usePointerCoarse();
   const createProject = useQuickCreateProjectConfig("show-new-chat");
-  const [projectShelf, setProjectShelf] = useState<HTMLDivElement | null>(null);
 
   const {
     projectId,
@@ -1217,8 +1218,7 @@ function RootComposeSurface({
     allowNoProject: true,
     createProject,
     onRequestMachineSetup: machineSetup.request,
-    selectionLayout: isCompactViewport ? "footer" : "stage",
-    projectShelf,
+    selectionLayout: isCompactViewport ? "footer" : "dock",
   });
 
   const notices = (
@@ -1241,14 +1241,12 @@ function RootComposeSurface({
       >
         <HomeGreeting layout="stage" />
         {notices}
-        <div ref={sendSourceRef} className={HOME_COMPOSER_PANEL_CLASS}>
+        <div
+          ref={sendSourceRef}
+          className={`mx-auto w-full p-2 ${NEW_CHAT_LAUNCHER_WIDTH_CLASS} ${NEW_CHAT_LAUNCHER_PANEL_CLASS}`}
+        >
           {renderedPromptBox}
         </div>
-        <div
-          ref={setProjectShelf}
-          data-home-project-shelf=""
-          className={HOME_PROJECT_SHELF_CLASS}
-        />
       </div>
       <div
         className={`mx-auto w-full ${HOME_STAGE_WIDTH_CLASS} ${HOME_STAGE_BOTTOM_AREA_CLASS}`}
