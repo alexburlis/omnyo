@@ -1,6 +1,6 @@
 ---
 name: glance
-description: Update or inspect the Glance live card for a Omnyo chat, which answers the chat's goal, where it stands and what is next, with deliverables and execution-linked proof under Details.
+description: Update or inspect the Glance live card for an Omnyo chat, which answers the chat's goal, where it stands and what is next, with visible deliverables and execution-linked proof.
 ---
 
 # Glance
@@ -41,25 +41,17 @@ release scope` or `The agent runs the device check`. Omit it once the chat is
   options or answer controls in a card. Set `needs-you` while the native form
   awaits an answer, and use `next` to name who answers it.
 
-Everything else sits under one closed **Details** toggle: at most three `facts`
-that do not repeat the rows, `deliverables`, `proof` and the changes since the
-reader last looked. Commands, run results and file paths belong in `proof` and
+The open card shows up to three `facts`, plus `deliverables` and `proof`.
+Keep each claim short. Avoid repeating the main rows. Commands, run results and file paths belong in `proof` and
 `deliverables`, never in the rows. Write each row so it reads well on a phone:
 short, concrete, no jargon, one point per row. Never join unrelated outcomes
 with `·` or `and`.
 
-The title-bar pill and the side card beside the chat show only a summary: the
-chat title as **About**, `goal` as **Started**, then `headline` as **Toward**
-while the chat is under way, or **Result** once it ends. A done result shows
-`sidebarSummary` (else `headline`) in green; a blocked result shows `blocker` in
-red. Write `headline` so it reads as what the chat is working toward, and use
-`blocked` with a blocker when the chat ends without the requested outcome. The
-status mark is a blue arc while working, a grey check when done and a red ring with a cross when blocked or failed.
-
-The phone composer card keeps all rows. Working and done cards start minimized to one line: the status pill, the Now
-line (or `sidebarSummary` when done), a **Ready to archive** pill when the
-optional Tidy plugin recommends archiving, and the update time. Attention statuses open on each new
-revision.
+The side card, title-bar popover and expanded phone card show `headline` as
+**Now** during work and **Result** on completion. Use `blocked` with a blocker
+when the chat ends without the requested outcome. On phones, working and done
+cards start minimized. A completed card can use `sidebarSummary` for that line.
+Attention statuses open on each new revision.
 
 The card marks itself **Chat moved on** when a later turn starts without
 updating it. Update the card in the same turn so that the reader never sees an

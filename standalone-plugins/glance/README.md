@@ -3,8 +3,9 @@
 Glance keeps an agent-written card beside each chat that answers three
 questions at a glance: **Goal** (what the chat was asked to do), **Now** (where it
 stands) and **Next** (who acts next, or **Ready to archive** once Tidy marks the
-chat). Facts, deliverables, proof and recent changes sit under one closed Details
-toggle. The Glance navigation page groups cards and supports Lines and Cards
+chat). When work finishes, **Result** replaces **Now**. The open card shows
+facts, links and evidence directly. Long output scrolls within the card.
+The Glance navigation page groups cards and supports Lines and Cards
 views. It makes no model calls and creates no provider accounts or services.
 
 Glance is the chat's single status card. When Omnyo's
@@ -28,7 +29,7 @@ ready. Composer Predictions shows only suggested replies.
 
 Without the server work status, current runtime work, native input, queue and
 callback state determine the displayed status. A saved working report becomes Idle when the chat has no current producer;
-a goal or plan alone does not mean work is running. Details retain the saved
+a goal or plan alone does not mean work is running. The card retains the saved
 headline and next step under Last reported. Unavailable current activity displays
 Unknown instead of treating a saved working report as live.
 
@@ -38,23 +39,10 @@ On Omnyo hosts with thread companions, the card is the **Glance** companion. Its
 title bar button, a list icon, turns the side card on and off. Omnyo chooses the
 place and animates each move:
 
-- **Beside the chat.** While the side card is on and the pane has room next to
-  the chat column, a 288px card floats at the top right. It is strictly a
-  summary: the status chip, the server's current reason when it adds something,
-  then **About** (the chat title), **Started** (`goal`) and either **Toward**
-  (`headline`, while the chat is under way) or **Result** (when it ended). A done
-  result is green with a check (`sidebarSummary`, else `headline`); a blocked or
-  failed result is red with a cross (the blocker or failure reason). Next,
-  phase, freshness, Details and Archive stay out of it; Archive lives above the
-  composer.
-- **In the title bar.** Otherwise a compact pill shows the status dot and a
-  short status label such as Working, Waiting or Needs you; an idle chat shows
-  the dot alone. The result, current reason or Toward line is the pill's tooltip
-  and screen-reader text. The mark is a blue arc while the chat works, a
-  dashed grey ring while it waits, a grey check when done, a red ring with a
-  cross when blocked or failed and an amber dot when it needs you. Only a chat that needs you tints the pill. Clicking it
-  opens the same summary below the title bar; Escape or a click outside closes
-  it.
+- **Beside the chat.** A 288px card sits 16px from the pane’s right edge
+  when the chat column leaves room. Close it to leave a compact Chat card button.
+- **In the title bar.** In narrower panes, the status pill opens the same
+  card. Press Escape or click outside to dismiss it.
 - **Loops.** While Pursue runs a loop on the chat, the pill adds a repeat icon
   with the time to the next check, and the side card and opened pill show a Loop
   section with the prompt, Edit and Stop loop.
@@ -95,8 +83,8 @@ and its revisions intact. The images remain retained until their last owning
 thread is deleted.
 
 The Cards overview projects at most two image references per chat. It fetches
-images only when their previews become visible; chat details load them when
-expanded. Images open in Omnyo's shared image viewer. Reads use the owning project's
+images only when their previews become visible; the chat card loads them when
+open. Images open in Omnyo's shared image viewer. Reads use the owning project's
 authenticated attachment endpoint and never mark a card seen. Bytes stay out of
 card storage, and temporary image URLs are revoked when their view closes.
 The tool and CLI use the same card schema; `omnyo glance list --json` includes
@@ -202,13 +190,13 @@ Omnyo's own optimistic archive action: the chat leaves the sidebar and the next 
 opens immediately, the server confirms in the background, and Omnyo's Undo toast
 follows. Nothing animates. If Omnyo rolls the archive back, the chat returns and
 Omnyo shows its error toast. Continuing work removes the completion treatment.
-Completed cards with a `sidebarSummary` show that summary instead of the
-headline. Open, it shows the status pill with a four-step phase strip, then the
-Goal, Now and Next rows. A blocked card shows its blocker in red in the Next row.
-A done card without a `next` states Tidy's answer: **Not marked ready to archive
-yet**, or **Archive status unavailable** when Tidy cannot be read. The Details
-toggle, closed by default, shows the facts, files, proof and the changes since
-you last looked. The status row toggles between the two states.
+A minimized completed card uses `sidebarSummary` when available. Open the
+card to read the full headline under **Result**. A single link without a
+preview or description appears with the result. Other files and links have
+their own section. The card shows the evidence claim, reference, command
+and available execution details together. A blocked card shows its blocker
+in red. A completed card without a next step shows archive readiness when
+Tidy provides it.
 
 Glance reads Tidy's presentation of Omnyo's current work summary, live, just like
 the Inbox. Core combines a source-bound completion assessment with current

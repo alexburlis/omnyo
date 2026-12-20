@@ -192,7 +192,13 @@ function AsideCard({
 
   if (collapsed)
     return (
-      <Button size="sm" variant="soft" aria-expanded={false} onClick={onToggle}>
+      <Button
+        className="ml-auto flex"
+        size="sm"
+        variant="soft"
+        aria-expanded={false}
+        onClick={onToggle}
+      >
         <Icon name="ChevronDown" className="size-3.5" aria-hidden />
         Chat card
       </Button>
@@ -207,7 +213,7 @@ function AsideCard({
         onToggle();
       }}
       data-glance-companion="aside"
-      className="flex max-h-[calc(100dvh-9rem)] min-h-0 w-full flex-col overflow-hidden rounded-2xl border border-border-hairline bg-(--material-raised) text-sm shadow-(--material-shadow-raised) backdrop-blur-xl"
+      className="flex max-h-[calc(min(100dvh,100cqh)-9rem)] min-h-0 w-full flex-col overflow-hidden rounded-2xl border border-border-hairline bg-(--material-raised) text-sm shadow-(--material-shadow-raised) backdrop-blur-xl"
     >
       <CompanionSurface
         threadId={threadId}
