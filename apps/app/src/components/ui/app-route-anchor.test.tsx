@@ -13,6 +13,12 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ThreadDetailPromptArea } from "@/views/thread-detail/LazyThreadDetailPromptArea";
 import { isForegroundThreadOpenBusy } from "@/lib/foreground-thread-priority";
 import { PluginContext } from "@/components/plugin/plugin-context";
+import * as threadQueries from "@/hooks/queries/thread-queries";
+import {
+  focusThreadViewScope,
+  keepThreadView,
+  releaseThreadViewScope,
+} from "@/lib/kept-thread-views";
 import { experimental_useAppNavigate } from "@/lib/plugin-sdk-hooks";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
@@ -128,7 +134,7 @@ function ProgrammaticNavigation() {
 }
 
 describe("RouteAnchor transition navigation", () => {
-  it("swaps the route in a later commit than the tap and signals pending in between", () => {
+  it("swaps the route in a later commit than the tap and signals pending in between", async () => {
     const shell = installNativeShellForTest();
     samples.length = 0;
     optimisticSamples.length = 0;
@@ -144,10 +150,12 @@ describe("RouteAnchor transition navigation", () => {
       { isPending: false, pathname: "/threads/thr-old" },
     ]);
 
-    act(() => {
-      fireEvent.click(screen.getByRole("link", { name: "open thr-new" }));
-      fireEvent.click(screen.getByRole("link", { name: "open thr-new" }));
-    });
+    const link = screen.getByRole("link", { name: "open thr-new" });
+
+    fireEvent.click(link);
+    // INVARIANT: The native shell deduplicates all haptics from the same tap.
+    await Promise.resolve();
+    fireEvent.click(link);
     expect(shell.messages()).toEqual([
       { type: "haptic", kind: "impact-light" },
       { type: "haptic", kind: "impact-light" },
@@ -285,6 +293,53 @@ describe("RouteAnchor transition navigation", () => {
       expect(samples.at(-1)).toEqual({ isPending: false, pathname });
       expect(samples.some((sample) => sample.isPending)).toBe(false);
     } finally {
+      client.clear();
+    }
+  });
+
+  it("starts data and editor loads immediately for a retained search result without a timeline", () => {
+    const client = new QueryClient();
+    const threadId = "thr-search";
+    const projectId = "project";
+    const pathname = `/projects/${projectId}/threads/${threadId}`;
+
+    const prefetch = vi
+      .spyOn(threadQueries, "prefetchThreadOpen")
+      .mockResolvedValue(undefined);
+
+    const isLoaded = vi
+      .spyOn(ThreadDetailPromptArea, "isLoaded")
+      .mockReturnValue(false);
+
+    const preload = vi
+      .spyOn(ThreadDetailPromptArea, "preload")
+      .mockResolvedValue(undefined);
+
+    try {
+      focusThreadViewScope("search");
+      keepThreadView({ projectId, threadId });
+      samples.length = 0;
+      render(
+        <QueryClientProvider client={client}>
+          <MemoryRouter initialEntries={["/threads/thr-old"]}>
+            <RouteNavigationProvider>
+              <NavigationSampler />
+              <RouteAnchor href={pathname}>Open search result</RouteAnchor>
+            </RouteNavigationProvider>
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+
+      fireEvent.click(screen.getByRole("link", { name: "Open search result" }));
+      expect(samples.at(-1)).toEqual({ isPending: false, pathname });
+      expect(samples.some((sample) => sample.isPending)).toBe(false);
+      expect(prefetch).toHaveBeenCalledExactlyOnceWith(client, threadId);
+      expect(preload).toHaveBeenCalledOnce();
+    } finally {
+      prefetch.mockRestore();
+      isLoaded.mockRestore();
+      preload.mockRestore();
+      releaseThreadViewScope("search");
       client.clear();
     }
   });

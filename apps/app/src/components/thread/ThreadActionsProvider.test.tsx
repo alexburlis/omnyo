@@ -6,6 +6,7 @@ import {
   cleanup,
   fireEvent,
   render,
+  renderHook,
   screen,
   within,
 } from "@testing-library/react";
@@ -27,6 +28,7 @@ import { getCachedSidebarNavigationThreads } from "@/hooks/cache-owners/query-ca
 import { createQueryNotificationScheduler } from "@/test/queryNotificationScheduler";
 import { appToast } from "@/components/ui/app-toast";
 import { sdk } from "@/lib/sdk";
+import { createAppQueryClient } from "@/lib/query-client";
 import {
   AppCommandProvider,
   useAppCommandRunner,
@@ -125,11 +127,6 @@ vi.mock("@/hooks/mutations/thread-state-mutations", async (importOriginal) => {
     useMarkThreadUnread: () => ({ mutate: mocks.mutation }),
     usePinThread: () => ({ mutate: mocks.mutation }),
     useUnpinThread: () => ({ mutate: mocks.mutation }),
-    useUpdateThread: () => ({
-      isPending: false,
-      mutate: mocks.mutation,
-      mutateAsync: mocks.mutation,
-    }),
   };
 });
 
@@ -143,6 +140,7 @@ vi.mock("@/lib/sdk", async (importOriginal) => ({
       shelve: vi.fn(),
       unarchive: vi.fn(),
       unshelve: vi.fn(),
+      update: vi.fn(),
     },
   },
 }));
@@ -1036,11 +1034,34 @@ describe("ThreadActionsProvider delete and rename dialogs", () => {
     expect(mocks.navigate).toHaveBeenLastCalledWith(originalRoute);
   });
 
+  it("shows a failed inline rename once and removes the failed edit from history", async () => {
+    queryClient = createAppQueryClient();
+    const thread = makeThreadListEntry(makeThread());
+    seedSidebar([thread]);
+    vi.mocked(sdk.threads.update).mockRejectedValueOnce(
+      new Error("Rename rejected"),
+    );
+
+    const { result } = renderHook(() => useThreadActions(), {
+      wrapper: ({ children }) => providerTree(children),
+    });
+
+    await act(async () => {
+      await expect(
+        result.current.renameThreadAsync(thread.id, "Renamed"),
+      ).rejects.toThrow("Rename rejected");
+    });
+
+    expect(appToast.error).toHaveBeenCalledTimes(1);
+    expect(getCachedSidebarNavigationThreads(queryClient)).toEqual([thread]);
+    expect(dispatchCommand("edit.undo")).toBe(false);
+  });
+
   it("closes the rename dialog as soon as the rename is sent", async () => {
     const thread = makeThreadListEntry(makeThread());
     seedSidebar([thread]);
     let rejectRename!: () => void;
-    mocks.mutation.mockImplementationOnce(
+    vi.mocked(sdk.threads.update).mockImplementationOnce(
       () =>
         new Promise((_resolve, reject) => {
           rejectRename = () => reject(new Error("Rename failed"));
@@ -1053,10 +1074,12 @@ describe("ThreadActionsProvider delete and rename dialogs", () => {
 
     act(() => mocks.renameDialog?.onRename(thread.id, { title: "Renamed" }));
     expect(mocks.renameDialog?.target).toBeNull();
-    expect(mocks.mutation).toHaveBeenCalledWith({
-      id: thread.id,
-      title: "Renamed",
-    });
+    await vi.waitFor(() =>
+      expect(sdk.threads.update).toHaveBeenCalledWith({
+        threadId: thread.id,
+        title: "Renamed",
+      }),
+    );
 
     await act(async () => rejectRename());
     expect(dispatchCommand("edit.undo")).toBe(false);

@@ -28,6 +28,7 @@ import type {
   SendQueuedMessageRequest,
   SendQueuedMessageResponse,
   ThreadQueuedMessageListResponse,
+  ThreadResponse,
   UpdateQueuedMessageRequest,
 } from "@omnyo/server-contract";
 import type { AppCreateThreadRequest } from "@omnyo/client-core";
@@ -300,6 +301,30 @@ async function deleteThreadQueuedMessageOrConfirmMissing({
   }
 }
 
+export function applyCreatedThread({
+  queryClient,
+  request,
+  thread,
+}: {
+  queryClient: QueryClient;
+  request: AppCreateThreadRequest;
+  thread: ThreadResponse;
+}): void {
+  if (thread.queuedMessageCount > 0) {
+    void prefetchThreadQueuedMessages({
+      queryClient,
+      threadId: thread.id,
+      load: (signal) =>
+        sdk.threads.queuedMessages.list({
+          threadId: thread.id,
+          signal,
+        }),
+    });
+  }
+
+  applyCreateThreadResult({ queryClient, request, thread });
+}
+
 export function useCreateThread(options?: { showErrorToast?: boolean }) {
   const queryClient = useQueryClient();
 
@@ -337,9 +362,9 @@ export function useCreateThread(options?: { showErrorToast?: boolean }) {
           thread,
         });
 
-        if (accepted !== null) {
-          return sdk.threads.get({ threadId: accepted.threadId });
-        }
+        // INVARIANT: A failed detail read cannot undo a durable send receipt.
+        if (accepted !== null)
+          return { id: accepted.threadId, pendingDetails: request };
       }
 
       return sdk.threads.spawn(thread);
@@ -354,23 +379,8 @@ export function useCreateThread(options?: { showErrorToast?: boolean }) {
         composerDraftFromPromptDraft(promptInputToDraft(variables.input)),
       );
 
-      if (thread.queuedMessageCount > 0) {
-        void prefetchThreadQueuedMessages({
-          queryClient,
-          threadId: thread.id,
-          load: (signal) =>
-            sdk.threads.queuedMessages.list({
-              threadId: thread.id,
-              signal,
-            }),
-        });
-      }
-
-      applyCreateThreadResult({
-        queryClient,
-        request: variables,
-        thread,
-      });
+      if (!("pendingDetails" in thread))
+        applyCreatedThread({ queryClient, request: variables, thread });
     },
   });
 }

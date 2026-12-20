@@ -177,11 +177,10 @@ describe("thread runtime mutations", () => {
     vi.mocked(createThreadThroughOutbox).mockResolvedValue({
       threadId: "thread-1",
     });
-    vi.mocked(sdk.threads.get).mockResolvedValue(makeThreadResponse());
     const { result } = renderHook(() => useCreateThread(), { wrapper });
 
     await act(async () => {
-      await result.current.mutateAsync({
+      const accepted = await result.current.mutateAsync({
         projectId: "project-1",
         environment: { type: "project-default" },
         providerId: "claude-code",
@@ -190,6 +189,11 @@ describe("thread runtime mutations", () => {
         claudeProfile: { kind: "profile", profileId },
         input: [{ type: "text", text: "Continue the work", mentions: [] }],
         outbox: { pendingChatId: "pending-profile", onStaged },
+      });
+
+      expect(accepted).toMatchObject({
+        id: "thread-1",
+        pendingDetails: { projectId: "project-1", originKind: "handoff" },
       });
     });
 
@@ -203,6 +207,7 @@ describe("thread runtime mutations", () => {
         }),
       }),
     );
+    expect(sdk.threads.get).not.toHaveBeenCalled();
     expect(sdk.threads.spawn).not.toHaveBeenCalled();
   });
 

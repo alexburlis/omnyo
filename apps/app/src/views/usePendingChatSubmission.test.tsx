@@ -11,6 +11,12 @@ import {
 } from "@/components/promptbox/usePendingAttachmentUploads";
 import type { NewThreadComposerSubmission } from "@/components/promptbox/NewThreadComposer";
 import { getPromptDraftAccessor } from "@/hooks/usePromptDraftStorage";
+import {
+  threadDetailBootstrapQueryKey,
+  threadQueryKey,
+  threadTimelineQueryKey,
+} from "@/hooks/queries/query-keys";
+import { prefetchThreadOpen } from "@/hooks/queries/thread-queries";
 import { useRootComposePlacement } from "@/lib/root-compose-selection";
 import { DEFAULT_THREAD_CREATION_PLACEMENT } from "@/lib/thread-creation-placement";
 import { getPendingChatSnapshot } from "@/lib/pending-chat-creations";
@@ -21,6 +27,7 @@ import { usePendingChatSubmission } from "./usePendingChatSubmission";
 
 const mocks = vi.hoisted(() => ({
   create: vi.fn(),
+  applyCreatedThread: vi.fn(),
   send: vi.fn(),
   navigate: vi.fn(),
   onUnopenedFailure: vi.fn(),
@@ -29,6 +36,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("@/hooks/mutations/thread-runtime-mutations", () => ({
+  applyCreatedThread: mocks.applyCreatedThread,
   useCreateThread: () => ({ mutateAsync: mocks.create }),
   useSendThreadMessage: () => ({ mutateAsync: mocks.send }),
 }));
@@ -94,6 +102,65 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("usePendingChatSubmission", () => {
+  it.each(["ready", "open-failed"])(
+    "keeps a durable receipt accepted when the real route is %s",
+    async (status) => {
+      const thread = makeThreadResponse({
+        id: "accepted-chat",
+        projectId: REQUEST.projectId,
+      });
+
+      const loaded = createDeferredPromise<void>();
+      mocks.create.mockResolvedValueOnce({
+        id: thread.id,
+        pendingDetails: REQUEST,
+      });
+      vi.mocked(prefetchThreadOpen).mockImplementationOnce(
+        async (client, id) => {
+          await loaded.promise;
+
+          if (status === "open-failed") return;
+          client.setQueryData(threadDetailBootstrapQueryKey(id), thread);
+          client.setQueryData(threadQueryKey(id), thread);
+          client.setQueryData(threadTimelineQueryKey(id), { rows: [] });
+        },
+      );
+
+      const { result } = renderSubmission();
+      await act(async () => result.current.handleSubmit(REQUEST));
+      const pendingId = mocks.navigate.mock.calls[0]?.[0].threadId;
+      expect(getPendingChatSnapshot(pendingId)).toMatchObject({
+        realThreadId: thread.id,
+        status: "opening",
+        messages: [{ status: "accepted" }],
+      });
+      expect(prefetchThreadOpen).toHaveBeenCalledExactlyOnceWith(
+        expect.anything(),
+        thread.id,
+        true,
+      );
+      await act(async () => loaded.resolve());
+      expect(getPendingChatSnapshot(pendingId)).toMatchObject({
+        realThreadId: thread.id,
+        status,
+        messages: [{ status: "accepted" }],
+      });
+
+      if (status === "ready") {
+        expect(mocks.applyCreatedThread).toHaveBeenCalledExactlyOnceWith({
+          queryClient: expect.anything(),
+          request: REQUEST,
+          thread,
+        });
+      } else {
+        expect(mocks.applyCreatedThread).not.toHaveBeenCalled();
+      }
+
+      expect(mocks.create).toHaveBeenCalledOnce();
+      expect(mocks.onUnopenedFailure).not.toHaveBeenCalled();
+    },
+  );
+
   it("recovers unsent pending text and files after creation fails while its view is unmounted", async () => {
     const remote = createDeferredPromise<ThreadResponse>();
     const upload = createDeferredPromise<PromptDraftAttachment>();

@@ -1,4 +1,5 @@
-import type { QueryClient } from "@tanstack/react-query";
+import { hashKey, type QueryClient } from "@tanstack/react-query";
+import { threadTimelineQueryKey } from "./queries/query-keys";
 import type { PluginSignal } from "@omnyo/server-contract";
 import { getCachedDispatchReadinessQueryKeys } from "./cache-owners/dispatch-readiness-cache-owner";
 import { assertNever } from "@omnyo/domain/core-ui";
@@ -38,6 +39,7 @@ import {
   REALTIME_PROJECT_CHANGE_REGISTRY,
   REALTIME_SYSTEM_CHANGE_REGISTRY,
   REALTIME_THREAD_CHANGE_REGISTRY,
+  isSequencedReplyDelta,
   partitionThreadChangesByFlushPriority,
 } from "./cache-owners/realtime-cache-registry";
 
@@ -450,6 +452,8 @@ export function createRealtimeCacheEffects({
     else invalidateQueryKeysWithoutRefetch({ queryClient, queryKeys });
   };
 
+  // INVARIANT: Only the first visible delta in a burst can bypass the debounce.
+  const lastReplyAt = new WeakMap<object, number>();
   const threadChangeState = createThreadChangeState();
   const deferredNonThreadChanges = createDeferredNonThreadChanges();
 
@@ -614,6 +618,37 @@ export function createRealtimeCacheEffects({
             recordThreadChange(threadChangeState, message);
             invalidationScheduler.flush();
             break;
+          }
+
+          if (
+            documentVisible &&
+            message.id &&
+            message.changes.length === 1 &&
+            message.changes[0] === "events-appended" &&
+            isSequencedReplyDelta(
+              message.metadata?.eventTypes,
+              message.metadata?.timelineSequence,
+            )
+          ) {
+            const query = queryClient
+              .getQueryCache()
+              .get(hashKey(threadTimelineQueryKey(message.id)));
+
+            if (query?.isActive()) {
+              const now = Date.now();
+              const gap = now - (lastReplyAt.get(query) ?? -Infinity);
+              lastReplyAt.set(query, now);
+
+              if (gap >= INVALIDATION_MAX_WAIT_MS) {
+                applyImmediateThreadChanges({
+                  changes: message.changes,
+                  id: message.id,
+                  metadata: message.metadata,
+                  queryClient,
+                });
+                break;
+              }
+            }
           }
 
           const { debounced, immediate } =
