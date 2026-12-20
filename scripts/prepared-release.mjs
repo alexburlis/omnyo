@@ -18,6 +18,8 @@ import {
   ensureReleaseScan,
   checkGithub,
 } from "./lib/release-codeql.mjs";
+import { needsNativeOverlayForMerge } from "./lib/overlay-inputs.mjs";
+import { mapLimit } from "./lib/build-cache.mjs";
 
 const targetMs = 120_000;
 
@@ -245,6 +247,90 @@ export async function afterMerge(effects, pr, head) {
   throw new Error("Release PR did not merge within 30 minutes");
 }
 
+const CHECK_CONCURRENCY = 3;
+
+async function shouldSkipNativeOverlaySmoke(root, effects, headCommit) {
+  try {
+    const base = (
+      await effects.git([
+        "log",
+        "-n",
+        "1",
+        "--grep=^Release Omnyo ",
+        "--format=%H",
+        `${headCommit}~1`,
+      ])
+    ).trim();
+
+    if (!base) return false;
+
+    const diffRaw = await effects.git([
+      "diff",
+      "--no-ext-diff",
+      "--no-renames",
+      "--name-only",
+      "-z",
+      base,
+      headCommit,
+      "--",
+    ]);
+
+    const files = diffRaw ? diffRaw.split("\0").filter(Boolean) : [];
+    const blobs = new Map();
+
+    for (const revision of [base, headCommit]) {
+      for (const file of files) {
+        if (
+          /^(?:apps\/desktop|packages\/omnyo-app)\/package\.json$/u.test(
+            file,
+          ) ||
+          /\.[cm]?[jt]s$/u.test(file)
+        ) {
+          try {
+            blobs.set(
+              `${revision}:${file}`,
+              await effects.git(["show", `${revision}:${file}`]),
+            );
+          } catch {
+            blobs.set(`${revision}:${file}`, null);
+          }
+        }
+      }
+    }
+
+    return !needsNativeOverlayForMerge({
+      files,
+      base,
+      head: headCommit,
+      readFileAtCommit: (revision, file) => blobs.get(`${revision}:${file}`),
+    });
+  } catch {
+    return false;
+  }
+}
+
+export async function runChecksInParallel({
+  checkList = checks,
+  concurrency = CHECK_CONCURRENCY,
+  runCheck,
+  now = () => Date.now(),
+}) {
+  const startedAt = now();
+  const timings = new Array(checkList.length);
+
+  await mapLimit(
+    checkList.map((args, index) => ({ args, index })),
+    concurrency,
+    async ({ args, index }) => {
+      const checkStart = now();
+      await runCheck(args, index);
+      timings[index] = { args: args.join(" "), ms: now() - checkStart };
+    },
+  );
+
+  return { totalMs: now() - startedAt, timings };
+}
+
 function production(root) {
   const effects = createRealEffects({ root });
 
@@ -280,21 +366,80 @@ function production(root) {
       )
         throw new Error("Expected a direct owner-only release directory");
     },
-    async verifyLocally(directory) {
+    async verifyLocally(directory, context = {}) {
       const prefix = "checks-" + Date.now() + "-";
 
-      for (const [index, args] of checks.entries()) {
-        effects.log("Checking " + args.join(" "));
-        await effects.exec(
-          {
-            argv: ["pnpm", ...args],
-            cwd: root,
-            env: {},
-            timeoutMs: 30 * 60_000,
-          },
-          { logFile: join(directory, prefix + index + ".log") },
-        );
-      }
+      const skipNativeOverlay =
+        context.sourceCommit &&
+        (await shouldSkipNativeOverlaySmoke(
+          root,
+          effects,
+          context.sourceCommit,
+        ));
+
+      const startedAt = Date.now();
+      const timings = new Array(checks.length);
+
+      const runOne = async (index) => {
+        const args = checks[index];
+        const checkStart = Date.now();
+        const isScriptTests = args.length === 1 && args[0] === "test:scripts";
+        const logFile = join(directory, prefix + index + ".log");
+
+        if (isScriptTests && skipNativeOverlay) {
+          effects.log(
+            "Checking test:scripts (static overlay + script tests; skipping unchanged native overlay smoke)",
+          );
+          await effects.exec(
+            {
+              argv: [
+                "sh",
+                "-c",
+                "pnpm run check:overlays && node --test scripts/*.test.mjs scripts/performance-actions/*.test.mjs",
+              ],
+              cwd: root,
+              env: {},
+              timeoutMs: 30 * 60_000,
+            },
+            { logFile },
+          );
+        } else {
+          effects.log("Checking " + args.join(" "));
+          await effects.exec(
+            {
+              argv: ["pnpm", ...args],
+              cwd: root,
+              env: {},
+              timeoutMs: 30 * 60_000,
+            },
+            { logFile },
+          );
+        }
+
+        timings[index] = { args: args.join(" "), ms: Date.now() - checkStart };
+      };
+
+      const runLane = async (indices) => {
+        for (const index of indices) {
+          await runOne(index);
+        }
+      };
+
+      await Promise.all([
+        runLane([3, 2, 1]),
+        runLane([4]),
+        runLane([0, 5, 6, 7]),
+      ]);
+
+      const totalMs = Date.now() - startedAt;
+
+      effects.log(
+        JSON.stringify({
+          checksTotalMs: totalMs,
+          skipNativeOverlay: Boolean(skipNativeOverlay),
+          checkTimings: timings,
+        }),
+      );
     },
     queue: (work) => withReleaseQueue(root, "release:checks", work),
   };
@@ -502,7 +647,7 @@ export async function runPipeline({
           try {
             return await effects.queue(async () => {
               const ios = await verifyIos(false);
-              await effects.verifyLocally(directory);
+              await effects.verifyLocally(directory, { sourceCommit });
 
               return ios;
             });

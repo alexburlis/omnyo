@@ -88,7 +88,7 @@ function fixture() {
     }),
   };
 
-  const manifest: PublicHotManifest = {
+  const manifest: Extract<PublicHotManifest, { schema: 1 }> = {
     schema: 1,
     sequence: 2,
     slot: 0,
@@ -99,7 +99,9 @@ function fixture() {
     plugins: [],
   };
 
-  function publish(changes: Partial<PublicHotManifest> = {}) {
+  function publish(
+    changes: Partial<Extract<PublicHotManifest, { schema: 1 }>> = {},
+  ) {
     const next = { ...manifest, ...changes };
 
     const signature = sign(null, hotMessage(next), privateKey).toString(

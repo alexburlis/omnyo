@@ -19,25 +19,57 @@ const BUNDLED_ROOTS = new Set(
   BUNDLED_PLUGINS.map(({ repoDir = "plugins", name }) => repoDir + "/" + name),
 );
 
-const COMPILED_ROOTS = new Set([
+const ALWAYS_COMPILED_ROOTS = new Set([
   "apps/desktop",
+  "packages/desktop-contract",
+  "plugins/omnyo-official.json",
+]);
+
+const HOT_RUNTIME_ROOTS = new Set([
   "apps/server",
   "apps/host-daemon",
   "apps/cli",
-  "packages/bundled-plugins",
-  "packages/desktop-contract",
+  "packages/db",
+  "packages/domain",
+  "packages/config",
+  "packages/server-contract",
   "packages/host-daemon-contract",
+  "packages/process-utils",
+  "packages/sdk",
+  "packages/provider-bridge-protocol",
   "packages/omnyo-app",
-  "packages/plugin-build",
+  "packages/templates/src/templates",
   "packages/plugin-registry",
   "packages/plugin-sdk",
-  "packages/provider-bridge-protocol",
-  "packages/sdk",
-  "packages/server-contract",
-  "packages/tsconfig",
-  "packages/templates/src/templates",
-  "plugins/omnyo-official.json",
+  "packages/plugin-build",
+  "packages/bundled-plugins",
 ]);
+
+const HOT_RUNTIME_FILE =
+  /\.(?:[cm]?[jt]sx?|sql|css|html|json|md|txt|svg|png|jpe?g|gif|webp|ico|webmanifest|woff2?|ttf|wav|mp3|ogg)$/iu;
+
+const NATIVE_SOURCE_OR_BINARY =
+  /\.(?:c|cc|cpp|cxx|h|hpp|m|mm|swift|rs|go|gyp|gypi|node|dylib|so|dll|exe|framework|xcframework)$/iu;
+
+const RUNTIME_MANIFEST_OR_CONFIG =
+  /(?:^|\/)(?:package\.json|tsconfig[^/]*\.json|[^/]+\.config\.[^/]+|binding\.gyp|Cargo\.toml)$/u;
+
+const HOT_RUNTIME_CONSUMER_PATH =
+  "packages/omnyo-app/src/app-update/public-hot-runtime.ts";
+
+function isHotRuntimeFile(path, regular) {
+  if (!regular) return false;
+
+  if (NATIVE_SOURCE_OR_BINARY.test(path)) return false;
+
+  if (RUNTIME_MANIFEST_OR_CONFIG.test(path)) return false;
+
+  if (/(?:^|\/)(?:native|node_modules|\.bundled-runtime)(?:\/|$)/u.test(path)) {
+    return false;
+  }
+
+  return HOT_RUNTIME_FILE.test(path);
+}
 
 const HOT_FILE =
   /\.(?:[cm]?[jt]sx?|css|html|json|svg|png|jpe?g|gif|webp|ico|webmanifest|woff2?|ttf|wav|mp3|ogg)$/iu;
@@ -193,7 +225,12 @@ async function classifyBundledPlugin(repoRoot, commit, root, files) {
   return manifest.omnyo != null && manifest.omnyo.host === undefined;
 }
 
-export async function classifyHotInputs({ repoRoot, baseCommit, commit }) {
+export async function classifyHotInputs({
+  repoRoot,
+  baseCommit,
+  commit,
+  allowHotRuntime = false,
+}) {
   const files = (await committedDiff(repoRoot, baseCommit, commit)).flatMap(
     ({ path, regular }) => {
       const root = path.split("/").slice(0, 2).join("/");
@@ -208,6 +245,7 @@ export async function classifyHotInputs({ repoRoot, baseCommit, commit }) {
   if (files.length === 0) {
     return {
       compiled: false,
+      runtime: false,
       web: false,
       plugins: [],
       changedPaths: [],
@@ -236,15 +274,28 @@ export async function classifyHotInputs({ repoRoot, baseCommit, commit }) {
   const changedPaths = [];
   const pluginChanges = new Map();
   let compiled = false;
+  let runtime = false;
   let web = false;
 
   for (const file of files) {
     const { path, regular, pluginRoot } = file;
 
     if (
-      inRoots(COMPILED_ROOTS, path) ||
+      inRoots(ALWAYS_COMPILED_ROOTS, path) ||
       inRoots(rootInputs, path) ||
-      inRoots(nativePackages, path)
+      containsPath("packages/tsconfig", path) ||
+      path === HOT_RUNTIME_CONSUMER_PATH
+    ) {
+      compiled = true;
+    } else if (allowHotRuntime && inRoots(HOT_RUNTIME_ROOTS, path)) {
+      if (isHotRuntimeFile(path, regular)) {
+        runtime = true;
+      } else {
+        compiled = true;
+      }
+    } else if (
+      inRoots(nativePackages, path) ||
+      inRoots(HOT_RUNTIME_ROOTS, path)
     ) {
       compiled = true;
     } else if (pluginRoot) {
@@ -290,13 +341,16 @@ export async function classifyHotInputs({ repoRoot, baseCommit, commit }) {
 
   return {
     compiled,
+    runtime: !compiled && runtime,
     web,
     plugins: plugins.sort(),
     changedPaths: changedPaths.sort(),
     reason: compiled
       ? "Compiled desktop, runtime, or plugin compatibility inputs changed."
-      : changedPaths.length > 0
-        ? "Compatible web or bundled plugin inputs changed."
-        : "No public desktop or hot-update inputs changed.",
+      : runtime
+        ? "Compatible pure-JS runtime, web, or bundled plugin inputs changed."
+        : changedPaths.length > 0
+          ? "Compatible web or bundled plugin inputs changed."
+          : "No public desktop or hot-update inputs changed.",
   };
 }

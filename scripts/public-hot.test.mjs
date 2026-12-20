@@ -304,3 +304,54 @@ test("inconsistent signed pointer and release listings stop publication", async 
     /pointer state changed/u,
   );
 });
+
+test("schema 2 manifest signs, verifies, retains runtime overlay, and keeps schema 1 valid", () => {
+  const { privateKey, publicKey } = generateKeyPairSync("ed25519");
+  const pem = privateKey.export({ format: "pem", type: "pkcs8" });
+
+  const runtime = {
+    sourceCommit: plan.commit,
+    digest: "4".repeat(64),
+    size: 1024,
+    nodeAbi: "137",
+    protocolVersion: 274,
+    runtimeCompatHash: "5".repeat(64),
+  };
+
+  const v2 = composeHotManifest({ ...plan, runtime: true }, null, [], runtime);
+
+  assert.equal(v2.schema, 2);
+  assert.deepEqual(v2.runtime, runtime);
+  assert.ok(
+    hotMessage(v2).toString("utf8").startsWith("omnyo-public-hot-v2\n"),
+  );
+  assert.ok(
+    hotMessage(manifest).toString("utf8").startsWith("omnyo-public-hot-v1\n"),
+  );
+
+  const v2Approval = hotDigest(hotMessage(v2));
+  const signedV2 = signPublicHot(v2, v2Approval, pem, [publicKey]);
+  assert.deepEqual(
+    verifyHotManifest(signedV2, plan.baseCommit, [publicKey]),
+    v2,
+  );
+
+  const validated = validatePrepared(
+    { ...plan, web: false, runtime: true, plugins: [] },
+    v2,
+    v2Approval,
+  );
+
+  assert.deepEqual(validated.changed, [runtime]);
+
+  const retained = composeHotManifest(
+    { ...plan, sequence: 2, previous: v2, web: true, runtime: false },
+    web,
+    [],
+    null,
+  );
+
+  assert.equal(retained.schema, 2);
+  assert.deepEqual(retained.runtime, runtime);
+  assert.deepEqual(retained.web, web);
+});
