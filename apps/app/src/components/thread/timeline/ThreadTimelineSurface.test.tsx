@@ -25,6 +25,7 @@ afterEach(() => {
 describe("ThreadTimelineSurface load-older control", () => {
   it("resumes auto-loading after a context boundary replaces a timeline whose older page failed", async () => {
     const scrollElement = document.createElement("div");
+    Object.defineProperty(scrollElement, "clientHeight", { value: 500 });
     vi.spyOn(scrollElement, "getBoundingClientRect").mockReturnValue(
       new DOMRect(0, 0, 100, 500),
     );

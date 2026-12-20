@@ -2,7 +2,7 @@
 
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { teamMeQueryKey } from "@/lib/team";
+import { DEFAULT_SOLO_TEAM_ME, teamMeQueryKey } from "@/lib/team";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
@@ -50,7 +50,7 @@ function renderSidebar(activePluginId: string | null = null, owner = false) {
   );
   if (!owner) return render(sidebar);
   const client = new QueryClient({defaultOptions:{ queries:{ staleTime: Infinity, retry: false } }});
-  client.setQueryData(teamMeQueryKey(), { role: "owner" });
+  client.setQueryData(teamMeQueryKey(), { ...DEFAULT_SOLO_TEAM_ME, role: "owner" });
   return render(<QueryClientProvider client={client}>{sidebar}</QueryClientProvider>);
 }
 
