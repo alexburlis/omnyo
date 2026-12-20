@@ -11,7 +11,9 @@ import {
 } from "@omnyo/plugin-sdk/app";
 import { toast } from "sonner";
 import {
+  clearQualifier,
   matchesQuery,
+  matchesState,
   parseQuery,
   parseSubPath,
   routeToSubPath,
@@ -195,12 +197,14 @@ function PanelHeader() {
     statusError === null &&
     status !== null &&
     status.ghOk &&
-    status.lastSyncedAt !== null;
+    status.lastSyncedAt !== null &&
+    status.warnings.length === 0 &&
+    status.notices.length === 0;
 
   const label =
-    statusError !== null && status === null
+    statusError !== null
       ? "Sync status unavailable"
-      : failure !== null && status === null
+      : failure !== null
         ? "Refresh failed"
         : status === null
           ? "Loading…"
@@ -212,7 +216,7 @@ function PanelHeader() {
                 : "GitHub sign-in required"
               : status.lastSyncedAt === null
                 ? "Waiting for first sync"
-                : `Synced ${relativeTime(status.lastSyncedAt)}`;
+                : `${healthy ? "Synced" : "Partial sync"} ${relativeTime(status.lastSyncedAt)}`;
 
   return (
     <>
@@ -295,7 +299,7 @@ function InspectorSummary({
       groups: ["issues"],
       icon: "Circle",
       tone: "text-subtle-foreground",
-      text: `${sum(["issues"])} open issues you created`,
+      text: `${sum(["issues"])} open issues`,
     },
   ];
 
@@ -454,19 +458,25 @@ type PanelDialog =
 
 function GithubPanel({ subPath }: PluginNavPanelProps) {
   const { projectId } = experimental_useScope();
+  const appNavigate = experimental_useAppNavigate();
   const [route, navigate] = useSubPathRoute(subPath);
   const { status, error: statusError } = useStatus();
   const { items, error: itemsError, reload } = useItems();
   const { login: viewer, failed: viewerFailed } = useViewer();
   const { links, failed: linksFailed } = useLinks();
 
-  const [view, setView] = usePersistentState<WorkViewId>(
+  const [preferredView, setView] = usePersistentState<WorkViewId>(
     `${STORAGE_PREFIX}:view`,
     parseView,
-    "launchpad",
+    "open",
   );
 
-  const [type, setType] = usePersistentState<WorkType>(`${STORAGE_PREFIX}:type`, parseType, "all");
+  const [preferredType, setType] = usePersistentState<WorkType>(
+    `${STORAGE_PREFIX}:type`,
+    parseType,
+    "all",
+  );
+
   const [query, setQuery] = usePersistentState<string>(`${STORAGE_PREFIX}:filter`, parseText, "");
 
   const [repoSelection, setScope] = usePersistentState<string[]>(
@@ -513,6 +523,18 @@ function GithubPanel({ subPath }: PluginNavPanelProps) {
   const activeKey = routeKey(route);
 
   const parsed = useMemo(() => parseQuery(query), [query]);
+  const type = parsed.kind ?? preferredType;
+  const [oldestFirst, setOldestFirst] = useState(false);
+  const closedQuery = parsed.states.includes("CLOSED") || parsed.states.includes("MERGED");
+
+  const view = closedQuery
+    ? "closed"
+    : parsed.states.includes("OPEN") && preferredView === "closed"
+      ? "open"
+      : preferredView;
+
+  // Count both sides of the tabs even when the query selects one.
+  const filters = useMemo(() => ({ ...parsed, kind: undefined, states: [] }), [parsed]);
 
   const triaged = useMemo<TriagedItem[] | null>(
     () => items?.map((item) => ({ item, triage: triage(item, viewer) })) ?? null,
@@ -525,9 +547,9 @@ function GithubPanel({ subPath }: PluginNavPanelProps) {
         (entry) =>
           (projectId === null || projectRepos.has(entry.item.repo.toLowerCase())) &&
           (scope.length === 0 || scope.includes(entry.item.repo.toLowerCase())) &&
-          matchesQuery(entry.item, parsed, viewer),
+          matchesQuery(entry.item, filters, viewer),
       ) ?? [],
-    [triaged, scope, parsed, viewer, projectId, projectRepos],
+    [triaged, scope, filters, viewer, projectId, projectRepos],
   );
 
   const typed = useMemo(
@@ -555,12 +577,25 @@ function GithubPanel({ subPath }: PluginNavPanelProps) {
     };
   }, [scoped, view]);
 
-  const sections = useMemo(
-    () => groupTriaged(typed.filter((entry) => inView(view, entry))),
-    [typed, view],
+  const matching = useMemo(
+    () => typed.filter((entry) => inView(view, entry) && matchesState(entry.item, parsed.states)),
+    [typed, view, parsed.states],
   );
 
-  const orderedRows = useMemo(() => sections.flatMap((section) => section.rows), [sections]);
+  const sections = useMemo(
+    () => (view === "launchpad" ? groupTriaged(matching) : []),
+    [view, matching],
+  );
+
+  const orderedRows = useMemo(() => {
+    if (view === "launchpad") return sections.flatMap((section) => section.rows);
+
+    return [...matching].sort(({ item: a }, { item: b }) => {
+      const byDate = (b.createdAt ?? b.updatedAt).localeCompare(a.createdAt ?? a.updatedAt);
+
+      return (oldestFirst ? -1 : 1) * (byDate || b.number - a.number);
+    });
+  }, [sections, view, matching, oldestFirst]);
 
   const groupCounts = useMemo(() => {
     const counts = new Map<TriageGroupId, number>();
@@ -603,17 +638,20 @@ function GithubPanel({ subPath }: PluginNavPanelProps) {
         sameScope(saved.scope, scope),
     )?.id ?? null;
 
-  const canSave =
-    query.trim().length > 0 || scope.length > 0 || type !== "all" || view !== "launchpad";
+  const canSave = query.trim().length > 0 || scope.length > 0 || type !== "all" || view !== "open";
+
+  const selectTab = (next: WorkViewId) => {
+    if (parsed.states.length) setQuery(clearQualifier(query, "state"));
+    setView(next);
+  };
 
   const selectView = (next: WorkViewId) => {
     if (activeSaved !== null) {
       setType("all");
       setQuery("");
       setScope([]);
-    }
-
-    setView(next);
+      setView(next);
+    } else selectTab(next);
   };
 
   const applySaved = (saved: SavedView) => {
@@ -781,15 +819,26 @@ function GithubPanel({ subPath }: PluginNavPanelProps) {
     return status.warnings;
   }, [status]);
 
-  const incomplete = syncIncomplete(status, statusError !== null, scope);
-  const filtered = projectId !== null || query.trim().length > 0 || scope.length > 0;
+  const incomplete = syncIncomplete(status, statusError !== null || itemsError !== null, scope);
+  const filtered = query.trim().length > 0 || scope.length > 0;
 
   const trackedRepos = (status?.repos ?? []).filter(
     (repo) => projectId === null || repo.projectId === projectId,
   );
 
+  const visibleRepos = trackedRepos.filter(({ repo }) => {
+    const key = repo.toLowerCase();
+
+    return (
+      (!scope.length || scope.includes(key)) && (!parsed.repos.length || parsed.repos.includes(key))
+    );
+  });
+
+  const singleRepo = visibleRepos.length === 1 ? visibleRepos[0]!.repo : null;
+
   const selected = items?.find((item) => itemKey(item) === activeKey) ?? null;
   const inspecting = route.view !== "list";
+  const showInspector = inspecting || view === "launchpad";
   const showGitHubAppBanner = useWorkspaceGitHubAppDisconnected(status);
 
   const relatedPulls =
@@ -831,6 +880,29 @@ function GithubPanel({ subPath }: PluginNavPanelProps) {
         title="No tracked repositories"
         message="Add an Omnyo project with a GitHub checkout, or add owner/repo under Settings → Plugins → GitHub → Extra repositories."
       />
+    ) : incomplete ? (
+      <div className="flex flex-col items-center gap-2">
+        <EmptyState
+          icon="CircleDashed"
+          title="Nothing here in the cache"
+          message="Sync coverage is incomplete, so this view may be missing items."
+        />
+        <Button size="sm" variant="outline" disabled={syncing} onClick={refresh}>
+          {syncing ? "Syncing…" : "Refresh now"}
+        </Button>
+        {filtered && (
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => {
+              setScope([]);
+              setQuery("");
+            }}
+          >
+            Clear filters
+          </Button>
+        )}
+      </div>
     ) : filtered ? (
       <div className="flex flex-col items-center gap-3 px-6 py-12 text-center">
         <p className="text-sm font-medium text-foreground">Nothing matches</p>
@@ -850,7 +922,7 @@ function GithubPanel({ subPath }: PluginNavPanelProps) {
           Clear filters
         </Button>
       </div>
-    ) : type === "issue" && view === "launchpad" ? (
+    ) : type === "issue" && view !== "closed" && viewer && !viewer.endsWith("[bot]") ? (
       <EmptyState
         icon="Circle"
         title="No open issues you created"
@@ -873,22 +945,11 @@ function GithubPanel({ subPath }: PluginNavPanelProps) {
     ) : view === "closed" ? (
       <EmptyState icon="Archive" message="Nothing closed or merged in the recent sync window." />
     ) : (
-      <div className="flex flex-col items-center">
-        <EmptyState
-          icon="CircleCheck"
-          title={incomplete ? "Nothing here in the cache" : "You’re all caught up"}
-          message={
-            incomplete
-              ? "Sync coverage is incomplete, so this view may be missing items."
-              : "Nothing open needs you right now."
-          }
-        />
-        {incomplete ? (
-          <Button size="sm" variant="outline" disabled={syncing} onClick={refresh}>
-            {syncing ? "Syncing…" : "Refresh now"}
-          </Button>
-        ) : null}
-      </div>
+      <EmptyState
+        icon="CircleCheck"
+        title="You’re all caught up"
+        message="Nothing open needs you right now."
+      />
     );
 
   let inspector: React.ReactNode;
@@ -918,32 +979,22 @@ function GithubPanel({ subPath }: PluginNavPanelProps) {
     inspector = (
       <NewIssueForm
         repos={trackedRepos}
-        defaultRepo={
-          scope.length === 1
-            ? (trackedRepos.find((entry) => entry.repo.toLowerCase() === scope[0])?.repo ?? null)
-            : parsed.repos.length === 1
-              ? (trackedRepos.find((entry) => entry.repo.toLowerCase() === parsed.repos[0])?.repo ??
-                null)
-              : null
-        }
+        defaultRepo={singleRepo}
         onCreated={(repo, number) =>
           navigate(number === null ? { view: "list" } : { view: "issue", repo, number })
         }
         onCancel={() => navigate({ view: "list" })}
       />
     );
-  } else {
+  } else if (view === "launchpad") {
     inspector = (
       <InspectorSummary
         counts={groupCounts}
-        onReveal={(groups) => {
-          if (view !== "launchpad") setView("launchpad");
-          revealGroups(groups);
-        }}
+        onReveal={revealGroups}
         lastSyncedAt={status?.lastSyncedAt ?? null}
       />
     );
-  }
+  } else inspector = null;
 
   const toggleScope = (repo: string) => {
     const key = repo.toLowerCase();
@@ -965,9 +1016,16 @@ function GithubPanel({ subPath }: PluginNavPanelProps) {
           {projectName}
         </span>
       ) : null}
-      <div className="grid min-h-0 flex-1 grid-cols-1 @[60rem]/wgh:grid-cols-[minmax(0,1fr)_26rem] @[76rem]/wgh:grid-cols-[12.5rem_minmax(0,1fr)_28rem]">
+      <div
+        className={cn(
+          "grid min-h-0 flex-1 grid-cols-1",
+          showInspector
+            ? "@[60rem]/wgh:grid-cols-[minmax(0,1fr)_26rem] @[76rem]/wgh:grid-cols-[12.5rem_minmax(0,1fr)_28rem]"
+            : "@[76rem]/wgh:grid-cols-[12.5rem_minmax(0,1fr)]",
+        )}
+      >
         <aside
-          aria-label="Launchpad navigation"
+          aria-label="GitHub navigation"
           className="hidden min-h-0 flex-col gap-2 overflow-y-auto border-r border-border-seam bg-sidebar pt-2 @[76rem]/wgh:flex"
         >
           <h2 className="flex h-7 items-center px-4 text-2xs font-semibold uppercase tracking-wider text-subtle-foreground">
@@ -1009,19 +1067,63 @@ function GithubPanel({ subPath }: PluginNavPanelProps) {
         <div
           ref={listColumnRef}
           className={cn(
-            "@container/wgh-list flex min-h-0 min-w-0 flex-col",
+            "@container/wgh-list mx-auto flex min-h-0 w-full min-w-0 max-w-6xl flex-col",
             inspecting && "hidden @[60rem]/wgh:flex",
           )}
         >
-          <div className="flex shrink-0 flex-col gap-2 border-b border-border-seam px-3 py-2">
+          <div className="flex max-h-[60%] shrink-0 flex-col gap-2 overflow-y-auto px-3 pt-2 [&>*]:shrink-0">
+            <div className="flex flex-wrap items-center justify-between gap-x-3 border-b border-border-seam">
+              <TypeSegments
+                value={type}
+                counts={typeCounts}
+                onChange={(next) => {
+                  if (parsed.kind) setQuery(clearQualifier(query, "kind"));
+                  setType(next);
+                }}
+              />
+              <Button
+                size="sm"
+                variant="outline"
+                className="mb-1 shrink-0"
+                aria-label="New issue"
+                disabled={!status?.ghOk || trackedRepos.length === 0}
+                onClick={() => navigate({ view: "new" })}
+              >
+                <Icon name="Plus" aria-hidden="true" className="size-4" />
+                <span className="hidden @[26rem]/wgh-list:inline">New issue</span>
+              </Button>
+            </div>
             {showGitHubAppBanner ? <GitHubAppDisconnectedBanner /> : null}
             <SyncNotice
               warnings={warnings}
               notices={status?.notices ?? emptyList}
-              error={statusError}
+              error={
+                statusError ??
+                (items !== null && itemsError ? "Could not reload cached items." : null)
+              }
               loaded={status !== null}
             />
-            <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+              <h2 className="min-w-0 text-lg font-semibold tracking-tight text-foreground">
+                {type === "pr"
+                  ? "All pull requests"
+                  : type === "issue"
+                    ? "All issues"
+                    : "Issues and pull requests"}
+              </h2>
+              {singleRepo && type !== "issue" && (
+                <Button
+                  size="sm"
+                  className="ml-auto bg-success text-white hover:bg-success/90"
+                  onClick={() => {
+                    if (!appNavigate.openUrl(`https://github.com/${singleRepo}/compare`))
+                      toast.error("Could not open GitHub.");
+                  }}
+                >
+                  New pull request
+                  <Icon name="ArrowUpRight" aria-hidden="true" className="size-3.5" />
+                </Button>
+              )}
               <div className="w-36 shrink-0 @[76rem]/wgh:hidden">
                 <Select
                   value={activeSaved === null ? view : `saved:${activeSaved}`}
@@ -1049,6 +1151,8 @@ function GithubPanel({ subPath }: PluginNavPanelProps) {
                   </SelectContent>
                 </Select>
               </div>
+            </div>
+            <div className="flex items-center gap-2">
               <SearchField
                 value={query}
                 onChange={setQuery}
@@ -1056,17 +1160,6 @@ function GithubPanel({ subPath }: PluginNavPanelProps) {
                 viewer={viewer}
                 inputRef={inputRef}
               />
-              <TypeSegments value={type} counts={typeCounts} onChange={setType} />
-              <Button
-                size="icon"
-                variant="ghost"
-                className="size-7 shrink-0 text-muted-foreground"
-                aria-label="New issue"
-                disabled={!status?.ghOk || trackedRepos.length === 0}
-                onClick={() => navigate({ view: "new" })}
-              >
-                <Icon name="Plus" aria-hidden="true" className="size-4" />
-              </Button>
             </div>
             {scope.length > 0 || viewerFailed || linksFailed ? (
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-subtle-foreground">
@@ -1088,8 +1181,53 @@ function GithubPanel({ subPath }: PluginNavPanelProps) {
               </div>
             ) : null}
           </div>
+          <div className="mt-3 flex shrink-0 flex-wrap items-center gap-3 border-y border-border bg-surface-recessed px-3 py-2 text-sm">
+            {(["open", "closed"] as const).map((tab) => {
+              const selected = (view === "closed") === (tab === "closed");
+
+              return (
+                <button
+                  key={tab}
+                  type="button"
+                  aria-pressed={selected}
+                  onClick={() => selectTab(tab)}
+                  className={cn(
+                    "flex items-center gap-1.5 rounded px-1 py-0.5 hover:text-foreground",
+                    selected ? "font-semibold text-foreground" : "text-muted-foreground",
+                  )}
+                >
+                  <Icon
+                    name={
+                      tab === "closed" ? "Check" : type === "issue" ? "Circle" : "GitPullRequest"
+                    }
+                    aria-hidden="true"
+                    className="size-4"
+                  />
+                  {tab === "open" ? "Open" : "Closed"}
+                  <span className="rounded-full bg-state-active px-1.5 text-xs tabular-nums">
+                    {viewCounts.get(tab)}
+                  </span>
+                </button>
+              );
+            })}
+            {view !== "launchpad" && (
+              <button
+                type="button"
+                onClick={() => setOldestFirst((value) => !value)}
+                className="ml-auto flex items-center gap-1 rounded px-1 py-0.5 text-xs text-muted-foreground hover:text-foreground"
+              >
+                <Icon
+                  name={oldestFirst ? "ArrowUp" : "ArrowDown"}
+                  aria-hidden="true"
+                  className="size-3.5"
+                />
+                {oldestFirst ? "Oldest" : "Newest"}
+              </button>
+            )}
+          </div>
           <WorkList
             sections={sections}
+            flatRows={view === "launchpad" ? null : orderedRows}
             activeKey={activeKey}
             collapsed={collapsed}
             links={links}
@@ -1119,32 +1257,34 @@ function GithubPanel({ subPath }: PluginNavPanelProps) {
           />
         </div>
 
-        <div
-          className={cn(
-            "min-h-0 min-w-0 overflow-y-auto border-border-seam @[60rem]/wgh:border-l",
-            inspecting ? "block" : "hidden @[60rem]/wgh:block",
-          )}
-          aria-label="Inspector"
-          role="region"
-          ref={inspectorRef}
-          tabIndex={-1}
-        >
-          {status?.mentionDraftsEnabled && (route.view === "pull" || route.view === "issue") && (
-            <MentionInspector
-              key={activeKey}
-              target={{
-                repo: route.repo,
-                kind: route.view === "pull" ? "pr" : "issue",
-                number: route.number,
-              }}
-              refresh={refresh}
-            />
-          )}
-          {status?.botDraftsEnabled && route.view === "pull" && (
-            <BotDraftInspector key={activeKey} repo={route.repo} number={route.number} />
-          )}
-          {inspector}
-        </div>
+        {showInspector && (
+          <div
+            className={cn(
+              "min-h-0 min-w-0 overflow-y-auto border-border-seam @[60rem]/wgh:border-l",
+              inspecting ? "block" : "hidden @[60rem]/wgh:block",
+            )}
+            aria-label="Inspector"
+            role="region"
+            ref={inspectorRef}
+            tabIndex={-1}
+          >
+            {status?.mentionDraftsEnabled && (route.view === "pull" || route.view === "issue") && (
+              <MentionInspector
+                key={activeKey}
+                target={{
+                  repo: route.repo,
+                  kind: route.view === "pull" ? "pr" : "issue",
+                  number: route.number,
+                }}
+                refresh={refresh}
+              />
+            )}
+            {status?.botDraftsEnabled && route.view === "pull" && (
+              <BotDraftInspector key={activeKey} repo={route.repo} number={route.number} />
+            )}
+            {inspector}
+          </div>
+        )}
       </div>
 
       <ShortcutSheet

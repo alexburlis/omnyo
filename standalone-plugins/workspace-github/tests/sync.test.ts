@@ -346,23 +346,41 @@ it("applies exponential repo backoff (5m, 15m, 1h, 6h) with single warn per erro
   }
 });
 
-it("short-circuits remaining repos after 2 consecutive GitHub App read failures and resets backoff on app status change", async () => {
-  const scratch = mkdtempSync(join(tmpdir(), "workspace-github-app-breaker-"));
-  const readModeFile = join(scratch, "mode");
-  writeFileSync(readModeFile, "fail");
+it.each([
+  { failure: "bad gateway", synced: 0 },
+  { failure: "HTTP 403: Forbidden", synced: 2 },
+  { failure: "HTTP 404: Not Found", synced: 2 },
+  { failure: "unknown failure with private data", synced: 2 },
+  { failure: "HTTP 429: Too Many Requests", synced: 0 },
+  {
+    failure: "gh: Resource not accessible by integration (repository.openPrs.nodes.0.commits)",
+    synced: 4,
+  },
+])(
+  "isolates repository errors and stops only on service failures or throttling ($failure)",
+  async ({ failure, synced }) => {
+    const scratch = mkdtempSync(join(tmpdir(), "workspace-github-app-breaker-"));
+    const readModeFile = join(scratch, "mode");
+    writeFileSync(readModeFile, "fail");
 
-  const attemptedRepos: string[] = [];
+    const attemptedRepos: string[] = [];
 
-  const restore = installFakeGh(
-    scratch,
-    `
+    const restore = installFakeGh(
+      scratch,
+      `
       const mode = fs.readFileSync(${JSON.stringify(readModeFile)}, "utf8");
       if (args[0] === "api" && args[1] === "graphql") {
         const name = args.find((a) => a.startsWith("name="))?.slice(5);
         const owner = args.find((a) => a.startsWith("owner="))?.slice(6);
         const repo = owner + "/" + name;
-        fs.appendFileSync(${JSON.stringify(join(scratch, "calls.log"))}, repo + "\\n");
-        if (mode === "fail") { err("bad gateway"); process.exit(1); }
+        if (args.some(arg => arg.startsWith("viewer="))) process.exit(1);
+        if (mode === "fail" && ["one","two"].includes(name) && args.some(arg => arg.includes("statusCheckRollup"))) {
+          out('{"title":"HTTP 429"}');
+
+          err(${JSON.stringify(failure)});
+          process.exit(1);
+        }
+        err("a harmless CLI warning");
         out(JSON.stringify({
           data: {
             repository: {
@@ -371,72 +389,107 @@ it("short-circuits remaining repos after 2 consecutive GitHub App read failures 
               viewerPermission: "WRITE",
               openIssues: { nodes: [] },
               closedIssues: { nodes: [] },
-              openPrs: { nodes: [] },
+              openPrs: { nodes: [{
+                number: 7, title: "Readable", state:"OPEN", isDraft:false,
+                author:{__typename:"User",login:"octocat"}, labels:{nodes:[]}, assignees:{nodes:[]},
+                url:"https://github.com/"+repo+"/pull/7",body:"",updatedAt:"2026-10-10T00:00:00Z",
+              }] },
               closedPrs: { nodes: [] },
             },
           },
         }));
       }
     `,
-  );
+    );
 
-  let appRepos = ["acme/one", "acme/two", "acme/three", "acme/four"];
+    let appRepos = ["acme/one", "acme/two", "acme/three", "acme/four"];
 
-  const { api, harness } = createFakePluginHost({
-    settings: { connection: "app", extraRepos: "acme/one,acme/two,acme/three,acme/four" },
-    sdk: {
-      projects: { list: async () => [] },
-      plugins: { getSettings: async () => ({ ok: true, schema: {}, values: {} }) },
-    },
-  });
-
-  Object.defineProperty(api.server, "experimental_githubApp", {
-    configurable: true,
-    value: {
-      status: async () => ({
-        connected: true,
-        repositories: appRepos,
-        appSlug: "acme-bot",
-        personalFallbackAllowed: false,
-      }),
-      issue: async ({ repository }: { repository: string }) => {
-        attemptedRepos.push(repository);
-
-        return {
-          token: "tok_test",
-          expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
-          appId: "42",
-          appSlug: "acme-bot",
-        };
+    const { api, harness } = createFakePluginHost({
+      settings: { connection: "app", extraRepos: "acme/one,acme/two,acme/three,acme/four" },
+      sdk: {
+        projects: { list: async () => [] },
+        plugins: { getSettings: async () => ({ ok: true, schema: {}, values: {} }) },
       },
-    },
-  });
+    });
 
-  let service: ReturnType<typeof harness.behavior.runService> | null = null;
+    Object.defineProperty(api.server, "experimental_githubApp", {
+      configurable: true,
+      value: {
+        status: async () => ({
+          connected: true,
+          repositories: appRepos,
+          appSlug: "acme-bot",
+          personalFallbackAllowed: false,
+        }),
+        issue: async ({ repository }: { repository: string }) => {
+          attemptedRepos.push(repository);
 
-  try {
-    await plugin(api);
+          return {
+            token: "tok_test",
+            expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+            appId: "42",
+            appSlug: "acme-bot",
+          };
+        },
+      },
+    });
 
-    // Run 1: acme/one and acme/two both throw "GitHub App read failed" -> acme/three & acme/four are short-circuited!
-    await expect(harness.behavior.callRpc("refresh", null)).rejects.toThrow("sync failed");
-    expect(attemptedRepos).toEqual(["acme/one", "acme/two"]);
+    let service: ReturnType<typeof harness.behavior.runService> | null = null;
 
-    // Now fix gh reads and change GitHub App installation repositories -> resets backoff for acme/one & acme/two.
-    writeFileSync(readModeFile, "ok");
-    appRepos = ["acme/one", "acme/two", "acme/three", "acme/four", "acme/five"];
+    try {
+      await plugin(api);
 
-    attemptedRepos.length = 0;
-    service = harness.behavior.runService("sync");
-    await expect.poll(() => attemptedRepos.length, { timeout: 10_000 }).toBe(4);
-    service.controller.abort();
-    await service.done;
+      const first = harness.behavior.callRpc("refresh", null);
 
-    expect(attemptedRepos).toEqual(["acme/one", "acme/two", "acme/three", "acme/four"]);
-  } finally {
-    service?.controller.abort();
-    await service?.done;
-    await harness.lifecycle.dispose();
-    restore();
-    rmSync(scratch, { recursive: true, force: true });
-  }
-});
+      if (!synced) await expect(first).rejects.toThrow("sync failed");
+      else await expect(first).resolves.toEqual({ repos: synced, items: synced });
+      const failingRepos = ["acme/one", "acme/two"];
+
+      const expected =
+        synced === 4 ? [...failingRepos, ...appRepos] : synced ? [...appRepos] : failingRepos;
+
+      expect([...attemptedRepos].sort()).toEqual(expected.sort());
+      const status = await harness.behavior.callRpc("status", null);
+      expect(JSON.stringify(status)).not.toContain("private data");
+      expect(await harness.behavior.callRpc("counts", null)).toMatchObject({
+        prs: synced,
+        stale: true,
+      });
+
+      if (synced) {
+        expect(await harness.behavior.callRpc("listItems", { repo: "acme/four" })).toMatchObject({
+          items: [{ number: 7, title: "Readable" }],
+        });
+      }
+
+      expect(status).toMatchObject({
+        warnings: expect.arrayContaining([expect.stringContaining("acme/one")]),
+      });
+
+      if (!synced) expect(JSON.stringify(status)).toContain("2 repositories");
+
+      if (synced === 4)
+        expect(JSON.stringify(status)).toContain("Checks and review status are unavailable");
+
+      // A changed installation should clear repository cooldowns.
+      writeFileSync(readModeFile, "ok");
+      appRepos = ["acme/one", "acme/two", "acme/three", "acme/four", "acme/five"];
+
+      attemptedRepos.length = 0;
+      service = harness.behavior.runService("sync");
+      await expect
+        .poll(() => harness.behavior.callRpc("counts", null), { timeout: 10_000 })
+        .toMatchObject({ stale: false, prs: 4, needsReview: null });
+      service.controller.abort();
+      await service.done;
+
+      expect(attemptedRepos).toEqual(["acme/one", "acme/two", "acme/three", "acme/four"]);
+    } finally {
+      service?.controller.abort();
+      await service?.done;
+      await harness.lifecycle.dispose();
+      restore();
+      rmSync(scratch, { recursive: true, force: true });
+    }
+  },
+);
