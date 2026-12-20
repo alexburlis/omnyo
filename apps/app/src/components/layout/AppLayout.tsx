@@ -33,6 +33,8 @@ import {
   SidebarProvider,
   SidebarTrigger,
   useIsMobileSidebarOpen,
+  useIsSidebarShowing,
+  useSidebarActions,
 } from "@/components/ui/sidebar.js";
 import {
   resolveThreadTitleDisplayText,
@@ -117,6 +119,7 @@ import {
   isProjectlessProjectId,
   PLUGIN_PANEL_ROUTE_PATH,
   SETTINGS_ROUTE_PATH,
+  SETTINGS_SECTION_ROUTE_PATH,
 } from "@/lib/route-paths";
 import { useQuickCreateProjectController } from "@/hooks/useQuickCreateProject";
 import { IframeDragGuardOverlay } from "@/lib/iframe-drag-guard";
@@ -284,13 +287,6 @@ function SidebarStateBridge({ framed, children }: SidebarStateBridgeProps) {
     [setOpen],
   );
 
-  useDesktopMenuTitle("sidebar.toggle", open ? "Hide Sidebar" : "Show Sidebar");
-  useAppCommandHandler("sidebar.toggle", () => {
-    handleOpenChange(!open);
-
-    return true;
-  });
-
   return (
     <SidebarProvider
       width={`${sidebarLiveWidth ?? sidebarWidth}px`}
@@ -300,9 +296,27 @@ function SidebarStateBridge({ framed, children }: SidebarStateBridgeProps) {
       open={open}
       onOpenChange={handleOpenChange}
     >
+      <SidebarToggleCommand />
       {children}
     </SidebarProvider>
   );
+}
+
+function SidebarToggleCommand() {
+  const { toggleSidebar } = useSidebarActions();
+  const showing = useIsSidebarShowing();
+
+  useDesktopMenuTitle(
+    "sidebar.toggle",
+    showing ? "Hide Sidebar" : "Show Sidebar",
+  );
+  useAppCommandHandler("sidebar.toggle", () => {
+    toggleSidebar();
+
+    return true;
+  });
+
+  return null;
 }
 
 function resetSidebarResizeDocumentState(): void {
@@ -496,7 +510,7 @@ function AppHeader({
 
   const isSettingsSection =
     isCompactViewport &&
-    location.pathname.startsWith(`${SETTINGS_ROUTE_PATH}/`);
+    matchPath(`${SETTINGS_SECTION_ROUTE_PATH}/*`, location.pathname) !== null;
 
   const headerBreadcrumbs = meta.breadcrumbs;
 

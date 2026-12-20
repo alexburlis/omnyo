@@ -174,6 +174,7 @@ afterEach(() => {
   mocks.providers = [];
   vi.restoreAllMocks();
   window.localStorage.clear();
+  window.sessionStorage.removeItem("omnyo.sidebar.scope");
   delete window.omnyoDesktop;
 });
 

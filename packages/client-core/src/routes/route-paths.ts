@@ -229,17 +229,17 @@ export function getPluginPanelRoutePath({
 }: PluginPanelRoutePathArgs): string {
   const root = `/plugins/${encodeURIComponent(pluginId)}/${encodeURIComponent(path)}`;
 
-  if (subPath === undefined || subPath === "") {
-    return root;
-  }
+  const encoded = encodePluginPanelSubPath(subPath);
 
-  const encoded = subPath
+  return encoded.length > 0 ? `${root}/${encoded}` : root;
+}
+
+export function encodePluginPanelSubPath(subPath = ""): string {
+  return subPath
     .split("/")
     .filter((segment) => segment.length > 0)
     .map((segment) => encodeURIComponent(segment))
     .join("/");
-
-  return encoded.length > 0 ? `${root}/${encoded}` : root;
 }
 
 export function getThreadRoutePath(args: ThreadRoutePathArgs): string {

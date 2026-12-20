@@ -124,7 +124,6 @@ import {
 } from "@/lib/split-layout/openPaneContentInSplit";
 import { preloadThreadComposer } from "@/views/thread-detail/LazyThreadDetailPromptArea";
 import { paneContentForPathname } from "@/views/thread-detail/splitThreadNavigation";
-import { stripRoutePathSuffix } from "@omnyo/client-core/route-paths";
 import { useServerConnectionState } from "@/hooks/useServerConnectionState";
 import { wsManager } from "@/lib/ws";
 import { pluginSdkSettingsQueryKey } from "@/hooks/queries/query-keys";
@@ -806,7 +805,7 @@ function useExperimentalAppNavigate(): experimental_AppNavigate {
       options?: { replace?: boolean; open?: "here" | "tab" | "beside" },
     ) => {
       const intent = options?.open ?? "here";
-      const content = paneContentForPathname(stripRoutePathSuffix(route));
+      const content = paneContentForPathname(route);
 
       if (content !== null && !isCompact) {
         if (intent === "beside") {

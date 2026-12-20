@@ -106,6 +106,7 @@ function renderList(replacement: ThreadListReplacement, isVisible = true) {
 
 beforeEach(() => {
   localStorage.clear();
+  sessionStorage.removeItem("omnyo.sidebar.scope");
   resetPluginFrontendBootStateForTest();
   toast.error.mockClear();
 });

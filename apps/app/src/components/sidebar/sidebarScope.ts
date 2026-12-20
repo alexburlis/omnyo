@@ -17,6 +17,7 @@ import {
 } from "@/lib/browser-storage";
 import { getRestoredHistorySnapshotLocationKey } from "@/lib/app-route-history";
 import {
+  isSettingsRedirectPath,
   PLUGIN_PANEL_ROUTE_PATH,
   PROJECTLESS_THREAD_DETAIL_ROUTE_PATH,
   THREAD_DETAIL_ROUTE_PATH,
@@ -38,8 +39,19 @@ export type SidebarScope = z.infer<typeof sidebarScopeSchema>;
 
 export const INBOX_SIDEBAR_SCOPE: SidebarScope = { kind: "inbox" };
 
-function isSidebarScope(value: unknown): value is SidebarScope {
-  return sidebarScopeSchema.safeParse(value).success;
+function parseSidebarScope(
+  storedValue: string | null,
+  initialValue: SidebarScope,
+): SidebarScope {
+  if (storedValue === null) return initialValue;
+
+  try {
+    return (
+      sidebarScopeSchema.safeParse(JSON.parse(storedValue)).data ?? initialValue
+    );
+  } catch {
+    return initialValue;
+  }
 }
 
 function isSameSidebarScope(left: SidebarScope, right: SidebarScope): boolean {
@@ -53,7 +65,10 @@ function isSameSidebarScope(left: SidebarScope, right: SidebarScope): boolean {
 const storedSidebarScopeAtom = atomWithStorage<SidebarScope>(
   SIDEBAR_SCOPE_STORAGE_KEY,
   INBOX_SIDEBAR_SCOPE,
-  createJsonLocalStorage(isSidebarScope),
+  createTabScopedStorage<SidebarScope>(
+    { parse: parseSidebarScope, serialize: JSON.stringify },
+    { persistInitialValue: true },
+  ),
   { getOnInit: true },
 );
 
@@ -187,6 +202,7 @@ export function resolveLocationProject({
   }
 
   if (matchPath(PROJECT_ROUTE_PATH, pathname) !== null) {
+    if (isSettingsRedirectPath(pathname)) return null;
     const { projectId } = route;
 
     return projectId !== undefined && catalogHasProject(catalog, projectId)
@@ -290,35 +306,38 @@ export function sidebarSpaceForPath(path: string): SidebarSpace | null {
     if (pathname === base || pathname.startsWith(`${base}/`)) return space;
   }
 
-  return pathname === "/" || /^\/(?:projects|threads)(?:\/|$)/u.test(pathname)
-    ? "agents"
-    : null;
+  return pathname === "/" || routeThreadId(pathname) !== null ? "agents" : null;
 }
 
 export function sidebarSpaceForPaneContent(
   content: PaneContent,
+  scope: SidebarScope = INBOX_SIDEBAR_SCOPE,
+  composeProjectId?: string,
 ): SidebarSpace | null {
   if (content.kind === "thread" || content.kind === "new-thread") {
-    return "agents";
+    const projectId =
+      content.kind === "thread" ? content.projectId : composeProjectId;
+
+    return scope.kind === "inbox" || projectId === scope.projectId
+      ? "agents"
+      : null;
   }
 
   if (content.kind === "plugin-panel") {
-    return sidebarSpaceForPath(paneContentRoute(content));
+    const route = paneContentRoute(content);
+    const space = sidebarSpaceForPath(route);
+
+    if (
+      space === "canvas" &&
+      sidebarSpaceRoute(space, { canvas: route }, scope) !== route
+    ) {
+      return null;
+    }
+
+    return space;
   }
 
   return null;
-}
-
-function isSpaceRoutes(value: unknown): value is SidebarSpaceRoutes {
-  if (typeof value !== "object" || value === null || Array.isArray(value))
-    return false;
-
-  return Object.entries(value).every(
-    ([space, path]) =>
-      Object.hasOwn(SPACE_BASE_ROUTES, space) &&
-      typeof path === "string" &&
-      sidebarSpaceForPath(path) === space,
-  );
 }
 
 function parseSpaceRoutes(
@@ -330,7 +349,19 @@ function parseSpaceRoutes(
   try {
     const parsed: unknown = JSON.parse(storedValue);
 
-    return isSpaceRoutes(parsed) ? parsed : initialValue;
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed))
+      return initialValue;
+
+    const routes: SidebarSpaceRoutes = {};
+
+    for (const [key, path] of Object.entries(parsed)) {
+      if (typeof path !== "string") continue;
+      const space = sidebarSpaceForPath(path);
+
+      if (space !== null && space === key) routes[space] = path;
+    }
+
+    return routes;
   } catch {
     return initialValue;
   }

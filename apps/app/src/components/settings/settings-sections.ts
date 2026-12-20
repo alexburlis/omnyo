@@ -38,8 +38,9 @@ export function isSettingsSectionId(value: string): value is SettingsSectionId {
 
 export function getSettingsSectionRoutePath(
   sectionId: SettingsSectionId,
+  isCompactViewport = false,
 ): string {
-  return sectionId === "general"
+  return sectionId === "general" && !isCompactViewport
     ? SETTINGS_ROUTE_PATH
     : getSettingsRoutePath(sectionId);
 }

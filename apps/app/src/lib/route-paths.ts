@@ -1,6 +1,9 @@
 import { matchPath } from "react-router-dom";
 import {
   getSettingsMachineRoutePath,
+  LEGACY_PROJECT_SETTINGS_ROUTE_PATH,
+  PROJECT_ARCHIVED_ROUTE_PATH,
+  PROJECTLESS_ARCHIVED_ROUTE_PATH,
   PLUGIN_DETAIL_ROUTE_PATH,
   PLUGINS_ROUTE_PATH,
   PLUGIN_PANEL_ROUTE_PATH,
@@ -93,6 +96,15 @@ export const SKILLS_PANEL = {
 
 export function getPluginPanelRoutePluginId(pathname: string): string | null {
   return matchPath(PLUGIN_PANEL_ROUTE_PATH, pathname)?.params.pluginId ?? null;
+}
+
+/** These legacy URLs immediately redirect into Settings. */
+export function isSettingsRedirectPath(pathname: string): boolean {
+  return (
+    matchPath(LEGACY_PROJECT_SETTINGS_ROUTE_PATH, pathname) !== null ||
+    matchPath(PROJECT_ARCHIVED_ROUTE_PATH, pathname) !== null ||
+    matchPath(PROJECTLESS_ARCHIVED_ROUTE_PATH, pathname) !== null
+  );
 }
 
 interface IsRoutePathArgs {

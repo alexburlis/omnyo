@@ -3,9 +3,9 @@ import { matchPath, useLocation } from "react-router-dom";
 import {
   getRootComposeRoutePath,
   getSettingsRoutePath,
+  isSettingsRedirectPath,
   isToolsRoutePath,
   SETTINGS_ROUTE_PATH,
-  LEGACY_PROJECT_SETTINGS_ROUTE_PATH,
 } from "@/lib/route-paths";
 import {
   TEAM_CHAT_PLUGIN_ID,
@@ -31,7 +31,7 @@ function getLocationRoutePath(location: {
 function isSettingsRoutePath(pathname: string): boolean {
   return (
     matchPath(`${SETTINGS_ROUTE_PATH}/*`, pathname) !== null ||
-    matchPath(LEGACY_PROJECT_SETTINGS_ROUTE_PATH, pathname) !== null
+    isSettingsRedirectPath(pathname)
   );
 }
 

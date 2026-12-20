@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 
 import { Suspense, useEffect } from "react";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useNavigate } from "react-router-dom";
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { PaneContent } from "@/lib/split-layout";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { paneContentRoute, type PaneContent } from "@/lib/split-layout";
 import SplitWorkspaceRoute from "./SplitWorkspaceRoute";
 
 const workspaceLifecycle = vi.hoisted(() => ({ mounts: 0, unmounts: 0 }));
@@ -19,7 +19,14 @@ vi.mock("./thread-detail/SplitThreadArea", () => ({
       };
     }, []);
 
-    return <output data-testid="route-content">{routeContent.kind}</output>;
+    return (
+      <output
+        data-testid="route-content"
+        data-target={paneContentRoute(routeContent)}
+      >
+        {routeContent.kind}
+      </output>
+    );
   },
 }));
 
@@ -48,6 +55,8 @@ function NavigationControls() {
 }
 
 describe("SplitWorkspaceRoute", () => {
+  afterEach(cleanup);
+
   beforeEach(() => {
     workspaceLifecycle.mounts = 0;
     workspaceLifecycle.unmounts = 0;
@@ -73,6 +82,24 @@ describe("SplitWorkspaceRoute", () => {
     fireEvent.click(screen.getByRole("button", { name: "thread" }));
     expect(screen.getByTestId("route-content").textContent).toBe("thread");
     expect(workspaceLifecycle).toEqual({ mounts: 1, unmounts: 0 });
+  });
+
+  it.each([
+    "/plugins/tasks/tasks/work/all%3Flayout%3Dlist%26who%3Dme%26item%3DOMN-1",
+    "/plugins/team-chat/chat/c/release?msg=msg_test#reply",
+    "/projects/project-1/threads/thread-1?triage=needs-you",
+    "/threads/thread-2?msg=21#event-21",
+    "/plugins/docs/docs/100%25%20done.md#summary",
+  ])("preserves the full pane destination for %s", (path) => {
+    render(
+      <MemoryRouter initialEntries={[path]}>
+        <SplitWorkspaceRoute />
+      </MemoryRouter>,
+    );
+
+    expect(
+      screen.getByTestId("route-content").getAttribute("data-target"),
+    ).toBe(path);
   });
 
   it("passes the plugin id from the full-window detail URL to PluginsView", async () => {

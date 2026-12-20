@@ -143,7 +143,14 @@ export function isSameExactPaneContent(
   }
 
   if (candidate.kind === "plugin-panel" && content.kind === "plugin-panel") {
-    return (candidate.subPath ?? "") === (content.subPath ?? "");
+    return (
+      (candidate.subPath ?? "") === (content.subPath ?? "") &&
+      candidate.routeSuffix === content.routeSuffix
+    );
+  }
+
+  if (candidate.kind === "thread" && content.kind === "thread") {
+    return candidate.routeSuffix === content.routeSuffix;
   }
 
   return true;
