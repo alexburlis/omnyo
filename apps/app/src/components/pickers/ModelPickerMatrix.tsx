@@ -45,6 +45,7 @@ import {
   type FavoriteRow,
 } from "./favorite-bars";
 import { favoriteUnavailableReason } from "./model-favorites";
+import { SpeedBolt } from "./ModelSpeedControl";
 import {
   formatModelLoadErrorSummary,
   formatModelLoadErrorTitle,
@@ -1184,7 +1185,7 @@ function FavoriteMatrixRow({
       </span>
       {row.tierLabel === null ? null : (
         <span className="flex shrink-0 items-center gap-0.5 text-subtle-foreground">
-          <Icon name="Zap" aria-hidden className="size-3 fill-current" />
+          <SpeedBolt className="size-3" />
           {row.tierLabel}
         </span>
       )}

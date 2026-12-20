@@ -108,9 +108,9 @@ everything else, with waiting chats and then chats that are ready to archive at
 its end. External chats have only an outside
 event left that nobody in the chat can speed up, such as App Store review; the
 row reads "Awaiting" and names that event. Every view reads the same server-owned work
-summary. The row shows its recorded reason, except that a running chat shows
-only its title; a required answer can coexist with independent work. Optional
-input does not force Needs you.
+summary. The row shows its recorded reason. A running chat in Projects shows
+its title and any enabled run context. A required answer can coexist with
+independent work. Optional input does not force Needs you.
 Family badges use the same shared priority and identify the sub-chat supplying
 their reason. Each chat retains its own work summary.
 
@@ -258,10 +258,11 @@ footer capsule expands Working in place; Esc collapses it.
 - **Row chips.** A stack chip with a number shows and hides the chat's subchats;
   an arrow chip marks a chat that continues an earlier one, and "Earlier chat"
   marks the earlier one. Hover a chip to read what it means.
-- **Working.** A second line shows the chat's current step: its Glance summary
-  while that is fresh, otherwise the server's running label. When the chat keeps
-  a todo list, a done/total count ends that line and a thin bar under the row
-  shows progress.
+- **Working.** The current step shares a line with the provider, branch and
+  remote machine. You can hide the step and the run context independently.
+  The step uses a fresh Glance summary when available and the server's running
+  label otherwise. For chats with a todo list, a count beside the step and a
+  thin bar below it show progress.
 - **Shelf.** Shelved chats that no other section shows, in sidebar Shelf order.
   Drag a Shelf row in the sidebar or Inbox to move it. Each row
   ends in the same state mark as a card for its current view. The section

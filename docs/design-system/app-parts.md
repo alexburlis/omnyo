@@ -407,7 +407,7 @@ of being hidden behind a disclosure".
 | `copyLabel` | `string` | `"Copy error"` | `aria-label` of the copy button |
 | `className` | `string` | | Placement on the outer box |
 
-It draws `rounded-md border border-border/70 bg-surface-sunken` around a
+It draws `rounded-md border border-border/70 bg-surface-recessed` around a
 `<pre>`: `max-h-40` (160 px) with its own scroll, `font-mono text-2xs
 leading-4 text-foreground/85`, `whitespace-pre-wrap`, `wrap-anywhere`,
 `select-text`, padding 6 px vertical, 10 px left and 32 px right. The app

@@ -93,7 +93,7 @@ black at higher alpha, because a grey shadow does not show on the dark canvas.
 | --- | --- | --- | --- | --- |
 | `--rail-track` | none (`bg-(--rail-track)`) | ink 6% α | `color-mix(in oklab, black 32%, transparent)` | The sunken track of `NavStrip` and the phone tab bar (`SidebarBottomBar`) |
 | `--rail-thumb` | none (`bg-(--rail-thumb)`) | `var(--canvas)` | ink 14% | The raised pill in that track |
-| `--rail-thumb-shadow` | none | `0 1px 2px 0` ink 8% α, `0 0 0 0.5px` ink 8% α | `0 1px 3px 0` black 45%, `inset 0 0.5px 0 0` ink 14% α, `0 0 0 0.5px` ink 10% α | A thumb drawn in plain plugin CSS (`chat-topics/app.css:575`, `:1313`). Its 0.5 px ring stands in for the rim, because `.omnyo-rim` lives in `app.css` and is not in the plugin theme (`plugin-theme.generated.ts` maps only `--shadow-thumb`). In TSX use `shadow-thumb` with `omnyo-rim`. |
+| `--rail-thumb-shadow` | none | `0 1px 2px 0` ink 8% α, `0 0 0 0.5px` ink 8% α | `0 1px 3px 0` black 45%, `inset 0 0.5px 0 0` ink 14% α, `0 0 0 0.5px` ink 10% α | Use for raised navigation controls in plain CSS. In TSX, pair `shadow-thumb` with `omnyo-rim`. Selected chat rows use the flat `--sidebar-selected` fill so scrolling lists cannot clip their shadows. |
 | `--rim-light` | none | `linear-gradient(to bottom right, ink 7% α, ink 10% α 38% 62%, ink 18% α)` | `linear-gradient(to bottom right, ink 34% α, ink 9% α 38% 62%, ink 19% α)` | The lit edge drawn by `.omnyo-rim` |
 
 `.omnyo-rim` (`app.css` line 2090) paints `--rim-light` on an `::after` layer

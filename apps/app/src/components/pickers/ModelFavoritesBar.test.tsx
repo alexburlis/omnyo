@@ -280,6 +280,30 @@ it("expands the current model and collapses every other favorite into one chip",
   });
 });
 
+it("measures both Ultrafast bolts and leaves the toggle unfilled", () => {
+  const speed = {
+    ...FAST,
+    options: [...FAST.options, { id: "ultrafast", label: "Ultrafast" }],
+    value: "ultrafast",
+  };
+
+  const { container } = render(
+    <ModelFavoritesBar
+      {...barProps("footer", vi.fn(), vi.fn(), FAVORITES, speed)}
+    />,
+  );
+
+  const button = screen.getByRole("button", {
+    name: "Ultrafast mode, faster responses",
+  });
+
+  expect(button.className).not.toContain("bg-");
+  expect(button.querySelectorAll('[data-icon="Zap"]')).toHaveLength(2);
+  expect(
+    container.querySelectorAll('[data-favorite-track-end] [data-icon="Zap"]'),
+  ).toHaveLength(2);
+});
+
 it("keeps a chip with no ready pick from applying and names the first pick's reason", () => {
   const onPick = vi.fn();
   render(

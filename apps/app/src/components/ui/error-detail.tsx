@@ -19,7 +19,7 @@ export function ErrorDetail({
     <div
       data-error-detail=""
       className={cn(
-        "group/error-detail relative min-w-0 rounded-md border border-border/70 bg-surface-sunken",
+        "group/error-detail relative min-w-0 rounded-md border border-border/70 bg-surface-recessed",
         className,
       )}
     >

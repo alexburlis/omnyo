@@ -3317,7 +3317,8 @@ try {
   if (process.argv.includes("--run-context-only")) {
     await page.evaluate(() => {
       const fixture = globalThis.__rowInteractions;
-      document.documentElement.dataset.interfaceDetail = "minimalist";
+      document.documentElement.dataset.chatContext = "false";
+      document.documentElement.dataset.chatStep = "true";
       document.querySelector('main[data-omnyo-plugin="chat-topics"]').style.width = "280px";
       fixture.patch("active", {
         providerId: "codex",
@@ -3329,7 +3330,7 @@ try {
     const context = page.locator('[data-sidebar-thread-id="active"] .ct-run-context');
     await context.waitFor({ state: "attached" });
     assert.equal(await context.isVisible(), false);
-    await page.evaluate(() => (document.documentElement.dataset.interfaceDetail = "detailed"));
+    await page.evaluate(() => (document.documentElement.dataset.chatContext = "true"));
     await context.waitFor();
     assert.equal(await context.getAttribute("title"), "Codex · main");
     const logo = context.locator('[data-provider="agent/codex"]');
@@ -3354,18 +3355,88 @@ try {
       "Build Mac",
     ]);
     await setScope({ kind: "inbox" });
-    await supplyInbox(fixtureInbox());
+    await supplyInbox(
+      fixtureInbox({
+        running: [
+          inboxEntry("active", {
+            title: "Active chat",
+            view: "running",
+            card: null,
+            running: { label: "Checking the available projects", progress: { done: 2, total: 5 } },
+          }),
+        ],
+      }),
+    );
     await expandRunning();
     const inbox = page.locator('[data-feed-row="active"] .ct-run-context');
     await inbox.waitFor();
     assert.equal(await inbox.getAttribute("title"), "Codex · main · Build Mac");
+    const surface = page.locator('[data-feed-row="active"] > .ctf-row-surface');
+    const step = surface.locator(":scope > [data-run-step]");
+
+    for (const width of [200, 280, 360]) {
+      await page.locator('main[data-omnyo-plugin="chat-topics"]').evaluate((root, w) => {
+        root.style.width = w + "px";
+      }, width);
+
+      for (const [chatContext, chatStep] of [
+        [true, true],
+        [true, false],
+        [false, false],
+        [false, true],
+      ]) {
+        await page.evaluate(
+          ([context, step]) => {
+            document.documentElement.dataset.chatContext = String(context);
+            document.documentElement.dataset.chatStep = String(step);
+          },
+          [chatContext, chatStep],
+        );
+        assert.equal(await inbox.isVisible(), chatContext);
+        assert.equal(await step.isVisible(), chatStep);
+
+        const bounds = await surface.evaluate((row) => {
+          const box = (selector) => row.querySelector(selector).getBoundingClientRect().toJSON();
+
+          return {
+            title: box(".ctf-title"),
+            label: box(".ctf-row-detail-text"),
+            step: box("[data-run-step]"),
+            context: box(".ct-run-context"),
+            progress: box(".ctf-progress"),
+            width: row.clientWidth,
+            overflow: row.scrollWidth > row.clientWidth,
+          };
+        });
+
+        assert.equal(bounds.overflow, false);
+
+        if (chatStep) assert.equal(bounds.label.left, bounds.title.left);
+
+        if (chatContext && chatStep) {
+          assert.ok(
+            Math.abs(bounds.step.top - bounds.context.top) <= 1,
+            "step and context share one line",
+          );
+          assert.ok(
+            bounds.step.right <= bounds.context.left,
+            "the current step fits beside context",
+          );
+          assert.ok(bounds.progress.top >= bounds.step.bottom - 3, "progress stays below both");
+        }
+
+        assert.ok(bounds.progress.width >= bounds.width - 47, "progress spans the content width");
+      }
+    }
+
+    await page.evaluate(() => (document.documentElement.dataset.chatContext = "true"));
     await patchThread("active", { environment: null });
     await inbox.locator('[data-icon="GitBranch"]').waitFor({ state: "detached" });
     assert.equal(await inbox.getAttribute("title"), "Codex · Build Mac");
-    await page.evaluate(() => (document.documentElement.dataset.interfaceDetail = "minimalist"));
+    await page.evaluate(() => (document.documentElement.dataset.chatContext = "false"));
     assert.equal(await inbox.isVisible(), false);
     checks.push(
-      "Detailed shows provider, stable branch and remote machine in Projects and Inbox. Minimalist hides the row.",
+      "Working chats share one line for step and context, with independent visibility settings.",
     );
     await finishRun();
   }

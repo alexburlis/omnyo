@@ -1,13 +1,11 @@
+import { useId } from "react";
 import {
   DEFAULT_SERVICE_TIER,
   type ProviderOptionDescriptor,
   type ServiceTier,
 } from "@omnyo/domain";
 import { Icon } from "@omnyo/shared-ui/icon";
-import {
-  CONTROL_PRESS_FEEDBACK,
-  CONTROL_PRESS_TRANSITION,
-} from "@omnyo/shared-ui/motion";
+import { CONTROL_PRESS_TRANSITION } from "@omnyo/shared-ui/motion";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import {
   Tooltip,
@@ -19,9 +17,8 @@ const GENERIC_SPEED_DESCRIPTION =
   "Asks the provider for its faster service tier, which usually costs more per request.";
 
 export const MODEL_SPEED_BUTTON_CLASS_NAME = cn(
-  "inline-flex size-8 shrink-0 items-center justify-center rounded-md text-subtle-foreground outline-none hover:bg-state-hover hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring aria-pressed:text-foreground disabled:pointer-events-none disabled:opacity-50",
+  "inline-flex size-8 shrink-0 items-center justify-center rounded-md text-subtle-foreground outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50",
   CONTROL_PRESS_TRANSITION,
-  CONTROL_PRESS_FEEDBACK,
 );
 
 export interface ModelSpeed {
@@ -32,23 +29,67 @@ export interface ModelSpeed {
 
 const FAST_SERVICE_TIER = "fast";
 
-function speedTiers<Tier extends Pick<ProviderOptionDescriptor, "id">>(
-  options: readonly Tier[],
-): Tier[] {
-  return [
+export function speedDisplay({ options, value }: ModelSpeed) {
+  const tiers = [
     ...options.filter((option) => option.id === FAST_SERVICE_TIER),
     ...options.filter((option) => option.id !== FAST_SERVICE_TIER),
   ];
-}
 
-export function nextServiceTier(
-  options: readonly Pick<ProviderOptionDescriptor, "id">[],
-  value: ServiceTier | undefined,
-): ServiceTier {
-  const tiers = speedTiers(options);
   const index = tiers.findIndex((option) => option.id === value);
 
-  return tiers[index + 1]?.id ?? DEFAULT_SERVICE_TIER;
+  return {
+    shown: tiers[Math.max(index, 0)],
+    active: index !== -1,
+    next: tiers[index + 1],
+  };
+}
+
+export function SpeedBolt({
+  className,
+  active = true,
+}: {
+  className: string;
+  active?: boolean;
+}) {
+  const id = useId();
+
+  return (
+    <>
+      {active && (
+        <svg
+          aria-hidden
+          width="0"
+          height="0"
+          className="pointer-events-none absolute"
+        >
+          <defs>
+            <linearGradient id={id} x1="30%" y1="0%" x2="70%" y2="100%">
+              <stop offset="0%" stopColor="currentColor" />
+              <stop
+                offset="36%"
+                stopColor="var(--glass-bolt-highlight, currentColor)"
+              />
+              <stop
+                offset="46%"
+                stopColor="var(--glass-bolt-tint, currentColor)"
+              />
+              <stop offset="82%" stopColor="currentColor" />
+              <stop
+                offset="100%"
+                stopColor="var(--glass-bolt-highlight, currentColor)"
+              />
+            </linearGradient>
+          </defs>
+        </svg>
+      )}
+      <Icon
+        name="Zap"
+        aria-hidden
+        className={cn("shrink-0", className)}
+        style={active ? { fill: `url(#${id}) currentColor` } : undefined}
+      />
+    </>
+  );
 }
 
 export function ModelSpeedIcon({
@@ -58,41 +99,34 @@ export function ModelSpeedIcon({
   tier: ServiceTier;
   active: boolean;
 }) {
-  const boltClassName = cn("size-3.5 shrink-0", active && "fill-current");
-
   return (
-    <>
-      <Icon name="Zap" aria-hidden className={boltClassName} />
+    <span className="inline-flex shrink-0">
+      <SpeedBolt className="size-4" active={active} />
       {tier === "ultrafast" && (
-        <Icon name="Zap" aria-hidden className={cn("-ms-1.5", boltClassName)} />
+        <SpeedBolt className="-ms-1.5 size-4" active={active} />
       )}
-    </>
+    </span>
   );
 }
 
 export function ModelSpeedControl({
-  speed: { options, value, onChange },
+  speed,
   className,
 }: {
   speed: ModelSpeed;
   className: string;
 }) {
-  const tiers = speedTiers(options);
-  const index = tiers.findIndex((option) => option.id === value);
-  const shown = tiers[Math.max(index, 0)];
+  const { shown, active, next } = speedDisplay(speed);
 
   if (shown === undefined) return null;
 
   const label = `${shown.label} mode`;
 
-  const next = tiers[index + 1];
-
-  const action =
-    index === -1
-      ? `Turn on ${label}`
-      : next === undefined
-        ? `Turn off ${label}`
-        : `Switch to ${next.label} mode`;
+  const action = !active
+    ? `Turn on ${label}`
+    : next === undefined
+      ? `Turn off ${label}`
+      : `Switch to ${next.label} mode`;
 
   const description = shown.description ?? GENERIC_SPEED_DESCRIPTION;
 
@@ -101,15 +135,18 @@ export function ModelSpeedControl({
       <TooltipTrigger asChild>
         <button
           type="button"
-          data-speed-tier={index === -1 ? DEFAULT_SERVICE_TIER : shown.id}
+          data-speed-tier={!active ? DEFAULT_SERVICE_TIER : shown.id}
           aria-label={`${label}, faster responses`}
-          aria-pressed={index !== -1}
+          aria-pressed={active}
           aria-description={description}
           onMouseDown={(event) => event.preventDefault()}
-          onClick={() => onChange(nextServiceTier(options, value))}
-          className={className}
+          onClick={() => speed.onChange(next?.id ?? DEFAULT_SERVICE_TIER)}
+          className={cn(
+            "aria-pressed:text-foreground motion-safe:active:scale-95",
+            className,
+          )}
         >
-          <ModelSpeedIcon tier={shown.id} active={index !== -1} />
+          <ModelSpeedIcon tier={shown.id} active={active} />
         </button>
       </TooltipTrigger>
       <TooltipContent>

@@ -40,6 +40,7 @@ import {
   resolveFavoriteAvailability,
   type ModelFavoriteChipItem,
 } from "@/components/pickers/model-favorites";
+import { SpeedBolt } from "@/components/pickers/ModelSpeedControl";
 import {
   compareModelPickerLevels,
   modelPickerColumns,
@@ -451,7 +452,7 @@ function FavoriteModelRow({
         <span className="min-w-0 truncate">{row.modelLabel}</span>
         {row.tierLabel === null ? null : (
           <span className="flex shrink-0 items-center gap-0.5 text-xs text-subtle-foreground">
-            <Icon name="Zap" aria-hidden className="size-3 fill-current" />
+            <SpeedBolt className="size-3" />
             {row.tierLabel}
           </span>
         )}
