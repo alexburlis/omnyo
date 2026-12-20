@@ -145,6 +145,21 @@ describe("streamed reply tail", () => {
     );
   });
 
+  it("does not accumulate a backlog of invisible words across rapid bursts", () => {
+    reduceMotion(false);
+    const view = render(assistant(wordList(1), true));
+
+    for (let count = 17; count <= 65; count += 16) {
+      view.rerender(assistant(wordList(count), true));
+      runFrames(16);
+    }
+
+    runFrames(MOTION_DURATION_MS.base / 2);
+    expect(Number(opacityOf(view.container, "w64"))).toBeGreaterThan(0.5);
+    runFrames(MOTION_DURATION_MS.base);
+    expect(frames).toHaveLength(0);
+  });
+
   it("settles to plain text when streaming ends", () => {
     reduceMotion(false);
     const view = render(assistant(wordList(4), true));

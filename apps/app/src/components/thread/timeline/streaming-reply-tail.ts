@@ -77,6 +77,7 @@ function observeStreamingWords(
 ): void {
   if (state.tailKey !== tailKey) {
     state.arrivals.clear();
+    state.lastArrival = Number.NEGATIVE_INFINITY;
     state.tailKey = tailKey;
   }
 
@@ -97,7 +98,10 @@ function observeStreamingWords(
 
     if (arrival === undefined) {
       arrival = state.observed
-        ? Math.max(now, state.lastArrival + STREAMING_WORD_STAGGER_MS)
+        ? Math.min(
+            now + STREAMING_WORD_FADE_MS / 4,
+            Math.max(now, state.lastArrival + STREAMING_WORD_STAGGER_MS),
+          )
         : Number.NEGATIVE_INFINITY;
       state.arrivals.set(ordinal, arrival);
       state.lastArrival = arrival;

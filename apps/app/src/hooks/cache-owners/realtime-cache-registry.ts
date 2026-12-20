@@ -32,7 +32,10 @@ import {
 } from "./query-cache";
 import { bumpDiffPatchFreshnessGeneration } from "./environment-diff-patch-cache-owner";
 import { invalidateSystemExecutionOptions } from "./system-cache-effects";
-import { markThreadTimelineUnseenEvents } from "./thread-timeline-unseen-events";
+import {
+  hasThreadTimelineUnseenEvents,
+  markThreadTimelineUnseenEvents,
+} from "./thread-timeline-unseen-events";
 import { purgeThreadOpenHistoryCache } from "./thread-open-cache-owner";
 import {
   getCachedThreadLists,
@@ -112,9 +115,14 @@ interface TimelineInvalidationQueryKeysArgs {
   queryKeys: readonly QueryKey[];
 }
 
-const trailingActiveRefetchUnsubscribers = new WeakMap<
+interface TrailingRefetch {
+  cancel: () => void;
+  replyThreadId: string | undefined;
+}
+
+const trailingActiveRefetches = new WeakMap<
   QueryClient,
-  Map<string, () => void>
+  Map<string, TrailingRefetch>
 >();
 
 interface ThrottledActiveRefetchEntry {
@@ -243,18 +251,26 @@ function scheduleTrailingActiveRefetch(
   queryKey: QueryKey,
   exact: boolean,
   includeInactive = false,
+  replyThreadId?: string,
 ): void {
   const scheduleKey = timelineInvalidationKey(queryKey);
-  let unsubscribers = trailingActiveRefetchUnsubscribers.get(queryClient);
+  let pendingRefetches = trailingActiveRefetches.get(queryClient);
 
-  if (!unsubscribers) {
-    unsubscribers = new Map();
-    trailingActiveRefetchUnsubscribers.set(queryClient, unsubscribers);
+  if (!pendingRefetches) {
+    pendingRefetches = new Map();
+    trailingActiveRefetches.set(queryClient, pendingRefetches);
   }
 
-  if (unsubscribers.has(scheduleKey)) {
-    if (!includeInactive) return;
-    unsubscribers.get(scheduleKey)?.();
+  const pending = pendingRefetches.get(scheduleKey);
+
+  if (pending) {
+    if (!includeInactive) {
+      if (replyThreadId === undefined) pending.replyThreadId = undefined;
+
+      return;
+    }
+
+    pending.cancel();
   }
 
   const waitingSince = Date.now();
@@ -265,7 +281,6 @@ function scheduleTrailingActiveRefetch(
     }
 
     unsubscribe();
-    unsubscribers.delete(scheduleKey);
 
     if (includeInactive)
       void queryClient.invalidateQueries({
@@ -273,10 +288,21 @@ function scheduleTrailingActiveRefetch(
         queryKey,
         refetchType: "none",
       });
-    const delayMs = resolveTrailingRefetchDelayMs(Date.now() - waitingSince);
+
+    const delayMs =
+      entry.replyThreadId === undefined
+        ? resolveTrailingRefetchDelayMs(Date.now() - waitingSince)
+        : 0;
 
     const timer = setTimeout(() => {
-      unsubscribers.delete(scheduleKey);
+      pendingRefetches.delete(scheduleKey);
+
+      if (
+        entry.replyThreadId !== undefined &&
+        !hasThreadTimelineUnseenEvents(queryClient, entry.replyThreadId)
+      )
+        return;
+
       void queryClient
         .refetchQueries(
           { exact, queryKey, type: "active" },
@@ -285,30 +311,29 @@ function scheduleTrailingActiveRefetch(
         .catch(() => {});
     }, delayMs);
 
-    unsubscribers.set(scheduleKey, () => {
-      clearTimeout(timer);
-    });
+    entry.cancel = () => clearTimeout(timer);
   });
 
-  unsubscribers.set(scheduleKey, unsubscribe);
+  const entry: TrailingRefetch = { cancel: unsubscribe, replyThreadId };
+  pendingRefetches.set(scheduleKey, entry);
 }
 
 function cancelTrailingActiveRefetch(
   queryClient: QueryClient,
   queryKey: QueryKey,
 ): void {
-  const unsubscribers = trailingActiveRefetchUnsubscribers.get(queryClient);
+  const pendingRefetches = trailingActiveRefetches.get(queryClient);
 
-  if (!unsubscribers) {
+  if (!pendingRefetches) {
     return;
   }
 
   const scheduleKey = timelineInvalidationKey(queryKey);
-  unsubscribers.get(scheduleKey)?.();
-  unsubscribers.delete(scheduleKey);
+  pendingRefetches.get(scheduleKey)?.cancel();
+  pendingRefetches.delete(scheduleKey);
 
-  if (unsubscribers.size === 0) {
-    trailingActiveRefetchUnsubscribers.delete(queryClient);
+  if (pendingRefetches.size === 0) {
+    trailingActiveRefetches.delete(queryClient);
   }
 }
 
@@ -328,7 +353,11 @@ export function invalidateQueryKeysWithoutCancelingActiveFetches({
   queryClient,
   queryKeys,
   includeInactive = false,
-}: TimelineInvalidationQueryKeysArgs & { includeInactive?: boolean }): void {
+  replyThreadId,
+}: TimelineInvalidationQueryKeysArgs & {
+  includeInactive?: boolean;
+  replyThreadId?: string;
+}): void {
   for (const queryKey of queryKeys) {
     const hadActiveFetch = hasFetchingQueries(
       queryClient,
@@ -345,6 +374,7 @@ export function invalidateQueryKeysWithoutCancelingActiveFetches({
         queryKey,
         false,
         includeInactive,
+        replyThreadId,
       );
     }
   }
@@ -375,17 +405,15 @@ export function disposeTrailingActiveRefetches(queryClient: QueryClient): void {
     throttledActiveRefetchEntries.delete(queryClient);
   }
 
-  const unsubscribers = trailingActiveRefetchUnsubscribers.get(queryClient);
+  const pendingRefetches = trailingActiveRefetches.get(queryClient);
 
-  if (!unsubscribers) {
+  if (!pendingRefetches) {
     return;
   }
 
-  for (const unsubscribe of unsubscribers.values()) {
-    unsubscribe();
-  }
+  for (const entry of pendingRefetches.values()) entry.cancel();
 
-  trailingActiveRefetchUnsubscribers.delete(queryClient);
+  trailingActiveRefetches.delete(queryClient);
 }
 
 export const REALTIME_THREAD_CHANGE_REGISTRY = {
@@ -425,7 +453,7 @@ export const REALTIME_THREAD_CHANGE_REGISTRY = {
       dirtyThreadListQueriesForBackgroundActivity,
       dirtyThreadDetailQueriesForBackgroundActivity,
       dirtyThreadSearchQueriesForCompletedTurn,
-      dirtyThreadTimelineQueries,
+      (context) => dirtyThreadTimelineQueries(context, true),
       dirtyThreadPullRequestQueryForCompletedTurn,
       dirtyThreadTurnRequestQueries,
     ],
@@ -1154,12 +1182,26 @@ function dirtyInactiveThreadTimelineQueries(
   dirtyThreadTimelineQueries(context);
 }
 
-function dirtyThreadTimelineQueries({
-  eventTypes,
-  timelineSequence,
-  queryClient,
-  threadId,
-}: ThreadRealtimeDirtyContext): void {
+export function isSequencedReplyDelta(
+  eventTypes: readonly ThreadEventType[] | undefined,
+  timelineSequence: number | undefined,
+): boolean {
+  return (
+    timelineSequence !== undefined &&
+    eventTypes?.length === 1 &&
+    eventTypes[0] === "item/agentMessage/delta"
+  );
+}
+
+function dirtyThreadTimelineQueries(
+  {
+    eventTypes,
+    timelineSequence,
+    queryClient,
+    threadId,
+  }: ThreadRealtimeDirtyContext,
+  appended = false,
+): void {
   const timelineQueryKeys = getThreadTimelineWindowInvalidationQueryKeys({
     threadId,
   });
@@ -1202,9 +1244,21 @@ function dirtyThreadTimelineQueries({
     return;
   }
 
+  const replyThreadId =
+    appended && isSequencedReplyDelta(eventTypes, timelineSequence)
+      ? threadId
+      : undefined;
+
+  if (
+    replyThreadId !== undefined &&
+    !hasThreadTimelineUnseenEvents(queryClient, replyThreadId)
+  )
+    return;
+
   invalidateQueryKeysWithoutCancelingActiveFetches({
     queryClient,
     queryKeys: timelineQueryKeys,
+    replyThreadId,
   });
 
   if (turnMayHaveCompleted) {

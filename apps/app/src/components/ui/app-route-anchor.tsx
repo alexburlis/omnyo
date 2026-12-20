@@ -229,18 +229,18 @@ export function RouteNavigationProvider({
 
       const kept = isThreadViewKept(target.threadId);
 
+      // INVARIANT: Search can retain a view before its conversation has loaded.
       const ready =
-        kept ||
-        (queryClient !== undefined &&
-          hasThreadOpenDisplay(queryClient, target.projectId, target.threadId));
+        queryClient !== undefined &&
+        hasThreadOpenDisplay(queryClient, target.projectId, target.threadId);
 
       if (!ready && queryClient !== undefined) {
         void prefetchThreadOpen(queryClient, target.threadId);
       }
 
-      if (!kept) preloadThreadComposer(target.threadId);
+      if (!kept || !ready) preloadThreadComposer(target.threadId);
 
-      if (ready || isCompact || fromHome) {
+      if (kept || ready || isCompact || fromHome) {
         const release = beginForegroundThreadOpen(nextPathname);
 
         const finish = () => {

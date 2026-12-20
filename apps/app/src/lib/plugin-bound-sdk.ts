@@ -54,6 +54,8 @@ import {
   settleThreadListMembershipMutation,
   settleUnarchiveThreadTransaction,
   invalidateThreadMetadataBatch,
+  isThreadRename,
+  runThreadRename,
   rollbackThreadMetadataBatchTransaction,
   applyThreadReadStateResult,
   beginThreadReadStateTransaction,
@@ -183,10 +185,20 @@ function createOptimisticThreadMutationBatcher(
     });
 
   return {
-    update: (args) =>
-      hasThreadMetadataUpdate(args)
+    update: (args) => {
+      if (isThreadRename(args)) {
+        return runThreadRename({
+          queryClient,
+          threadId: args.threadId,
+          title: args.title,
+          send: () => sdk.threads.update(args),
+        });
+      }
+
+      return hasThreadMetadataUpdate(args)
         ? enqueue("update", args)
-        : sdk.threads.update(args),
+        : sdk.threads.update(args);
+    },
     pin: (args) => enqueue("pin", args),
     unpin: (args) => enqueue("unpin", args),
   };

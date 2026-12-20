@@ -1707,6 +1707,96 @@ describe("createRealtimeCacheEffects", () => {
     expect(invalidated(threadKey)).toBe(true);
   });
 
+  it.each([true, false])(
+    "starts a visible reply immediately and coalesces in-flight deltas (caught up: %s)",
+    async (caughtUp) => {
+      vi.useFakeTimers();
+
+      const { emitThread, watchDeferred, seed } =
+        createRealtimeEffectsTestContext();
+
+      seed([[K.timeline(), { rows: [], maxSeq: 1 }]]);
+      const { queryFn, resolvers, signals } = watchDeferred(K.timeline());
+
+      const delta = (timelineSequence: number) =>
+        emitThread("thr_1", ["events-appended"], {
+          eventTypes: ["item/agentMessage/delta"],
+          timelineSequence,
+        });
+
+      delta(2);
+      expect(queryFn).toHaveBeenCalledTimes(1);
+
+      for (let seq = 3; seq <= 20; seq++) delta(seq);
+      await vi.advanceTimersByTimeAsync(250);
+      expect(queryFn).toHaveBeenCalledTimes(1);
+      expect(signals[0]?.aborted).toBe(false);
+
+      resolvers[0]?.({ rows: [], maxSeq: caughtUp ? 20 : 10 });
+      await vi.advanceTimersByTimeAsync(1);
+      expect(queryFn).toHaveBeenCalledTimes(caughtUp ? 1 : 2);
+      resolvers[1]?.({ rows: [], maxSeq: 20 });
+      await vi.advanceTimersByTimeAsync(1500);
+      delta(20);
+      await vi.advanceTimersByTimeAsync(500);
+      expect(queryFn).toHaveBeenCalledTimes(caughtUp ? 1 : 2);
+    },
+  );
+
+  it("keeps a non-reply invalidation even if an in-flight read covers the last word", async () => {
+    vi.useFakeTimers();
+
+    const { emitThread, watchDeferred, seed } =
+      createRealtimeEffectsTestContext();
+
+    seed([[K.timeline(), { rows: [], maxSeq: 1 }]]);
+    const { queryFn, resolvers } = watchDeferred(K.timeline());
+
+    for (const timelineSequence of [2, 3]) {
+      emitThread("thr_1", ["events-appended"], {
+        eventTypes: ["item/agentMessage/delta"],
+        timelineSequence,
+      });
+    }
+
+    await vi.advanceTimersByTimeAsync(50);
+    emitThread("thr_1", ["events-appended"], { eventTypes: ["system/error"] });
+    await vi.advanceTimersByTimeAsync(50);
+
+    resolvers[0]?.({ rows: [], maxSeq: 3 });
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(queryFn).toHaveBeenCalledTimes(2);
+    resolvers[1]?.(EMPTY_TIMELINE);
+  });
+
+  it("keeps background replies off the foreground fast path and drops pending work on disposal", async () => {
+    vi.useFakeTimers();
+    const visibility = createFakeVisibility();
+
+    const { effects, emitThread, seed, watchDeferred } =
+      createRealtimeEffectsTestContext(visibility);
+
+    seed([[K.timeline(), { rows: [], maxSeq: 1 }]]);
+    const { queryFn, resolvers } = watchDeferred(K.timeline());
+    visibility.setVisible(false);
+    emitThread("thr_1", ["events-appended"], {
+      eventTypes: ["item/agentMessage/delta"],
+      timelineSequence: 2,
+    });
+    expect(queryFn).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(50);
+    expect(queryFn).toHaveBeenCalledTimes(1);
+    emitThread("thr_1", ["events-appended"], {
+      eventTypes: ["item/agentMessage/delta"],
+      timelineSequence: 3,
+    });
+    await vi.advanceTimersByTimeAsync(50);
+    effects.dispose();
+    resolvers[0]?.({ rows: [], maxSeq: 2 });
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(queryFn).toHaveBeenCalledTimes(1);
+  });
+
   it("does not cancel active timeline refetches for repeated event invalidations", async () => {
     vi.useFakeTimers();
     const { emitThread, watchDeferred } = createRealtimeEffectsTestContext();

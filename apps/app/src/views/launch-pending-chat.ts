@@ -1,7 +1,10 @@
 import type { QueryClient } from "@tanstack/react-query";
+import type { AppCreateThreadRequest } from "@omnyo/client-core";
 import type { ThreadResponse } from "@omnyo/server-contract";
+import { applyCreatedThread } from "@/hooks/mutations/thread-runtime-mutations";
 import {
   threadDetailBootstrapQueryKey,
+  threadQueryKey,
   threadTimelineQueryKey,
 } from "@/hooks/queries/query-keys";
 import { prefetchThreadOpen } from "@/hooks/queries/thread-queries";
@@ -17,15 +20,28 @@ import { PendingThreadChat } from "@/views/thread-detail/PendingThreadChat";
 export async function preparePendingChat(
   queryClient: QueryClient,
   threadId: string,
+  pendingDetails?: AppCreateThreadRequest,
 ): Promise<void> {
   await Promise.all([
     prefetchThreadOpen(queryClient, threadId, true),
     LazyThreadDetailView.preload(),
   ]);
 
-  if (
+  const detailLoaded =
     queryClient.getQueryState(threadDetailBootstrapQueryKey(threadId))
-      ?.status !== "success" ||
+      ?.status === "success";
+
+  if (pendingDetails && detailLoaded) {
+    const thread = queryClient.getQueryData<ThreadResponse>(
+      threadQueryKey(threadId),
+    );
+
+    if (!thread) throw new Error("The new chat details are unavailable.");
+    applyCreatedThread({ queryClient, request: pendingDetails, thread });
+  }
+
+  if (
+    !detailLoaded ||
     queryClient.getQueryState(threadTimelineQueryKey(threadId))?.status !==
       "success"
   ) {
@@ -55,7 +71,7 @@ export async function launchPendingChat<
   onOpen?: (threadId: string) => void;
   captureTypeAhead?: boolean;
   onFailure?: (error: unknown) => void;
-}): Promise<ThreadResponse> {
+}): Promise<Pick<ThreadResponse, "id">> {
   const pending = createPendingChat({
     request,
     ...(onDurablyStaged === undefined ? {} : { onDurablyStaged }),
@@ -63,7 +79,8 @@ export async function launchPendingChat<
     create,
     send,
     renderer: PendingThreadChat,
-    prepare: (threadId) => preparePendingChat(queryClient, threadId),
+    prepare: (threadId, pendingDetails) =>
+      preparePendingChat(queryClient, threadId, pendingDetails),
   });
 
   if (onOpen) {

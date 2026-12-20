@@ -1,15 +1,17 @@
 import { useEffect } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import type { ThreadOpenSplit } from "@omnyo/server-contract";
 import { useLatestRef } from "@/hooks/useLatestRef";
 import { getOmnyoDesktopInfo } from "@/lib/omnyo-desktop";
 import type { ThreadRoutePathArgs } from "@/lib/route-paths";
-import { sdk } from "@/lib/sdk";
+import { resolveThreadOpenProject } from "./queries/thread-queries";
 
 export function useDesktopOpenThread(args: {
   threads: readonly { id: string; projectId: string }[];
   openThread: (thread: ThreadRoutePathArgs, split: ThreadOpenSplit) => void;
   navigate: (path: string) => unknown;
 }): void {
+  const queryClient = useQueryClient();
   const threadsRef = useLatestRef(args.threads);
   const { navigate, openThread } = args;
 
@@ -18,22 +20,30 @@ export function useDesktopOpenThread(args: {
 
     if (!desktop?.onOpenThread) return;
 
-    return desktop.onOpenThread((threadId) => {
+    let cancelPendingOpen: (() => void) | undefined;
+
+    const unsubscribe = desktop.onOpenThread((threadId) => {
+      cancelPendingOpen?.();
+
       const listed = threadsRef.current.find(
         (thread) => thread.id === threadId,
       );
 
-      if (listed !== undefined) {
-        openThread({ projectId: listed.projectId, threadId }, "replace");
-
-        return;
-      }
-
-      void sdk.threads.get({ threadId }).then(
-        (thread) =>
-          openThread({ projectId: thread.projectId, threadId }, "replace"),
-        () => navigate(`/threads/${encodeURIComponent(threadId)}`),
+      cancelPendingOpen = resolveThreadOpenProject(
+        queryClient,
+        threadId,
+        (projectId) => {
+          if (projectId === undefined)
+            navigate(`/threads/${encodeURIComponent(threadId)}`);
+          else openThread({ projectId, threadId }, "replace");
+        },
+        listed?.projectId,
       );
     });
-  }, [navigate, openThread, threadsRef]);
+
+    return () => {
+      cancelPendingOpen?.();
+      unsubscribe();
+    };
+  }, [navigate, openThread, queryClient, threadsRef]);
 }

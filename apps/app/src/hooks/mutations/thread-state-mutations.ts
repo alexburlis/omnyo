@@ -3,7 +3,6 @@ import {
   useQueryClient,
   type QueryClient,
 } from "@tanstack/react-query";
-import type { ThreadListEntry } from "@omnyo/domain";
 import type {
   ThreadArchiveAllResponse,
   ThreadResponse,
@@ -24,7 +23,9 @@ import {
   beginThreadMetadataTransaction,
   beginUnarchiveThreadTransaction,
   beginUnpinThreadTransaction,
-  getCachedThreadTreeIds,
+  isThreadRename,
+  readCachedLiveThreadTree,
+  runThreadRename,
   rollbackArchiveThreadsTransaction,
   rollbackDeleteThreadTransaction,
   rollbackRestoreThreadEnvironmentTransaction,
@@ -79,36 +80,13 @@ interface CachedChildThreadCounts {
   unarchivedDescendantCount: number;
 }
 
-function readCachedLiveThreadTree(
-  queryClient: QueryClient,
-  matchesRoot: (entry: ThreadListEntry) => boolean,
-): ThreadListEntry[] {
-  const entries = new Map<string, ThreadListEntry>();
-
-  const treeIds = getCachedThreadTreeIds({
-    queryClient,
-    matchesRoot: (entry) => {
-      entries.set(entry.id, entry);
-
-      return matchesRoot(entry);
-    },
-  });
-
-  return [...treeIds].flatMap((id) => {
-    const entry = entries.get(id);
-
-    return entry === undefined || entry.deletedAt !== null ? [] : [entry];
-  });
-}
-
 export function readCachedChildThreadCounts(
   queryClient: QueryClient,
   threadId: string,
 ): CachedChildThreadCounts {
-  const descendants = readCachedLiveThreadTree(
-    queryClient,
-    (entry) => entry.id === threadId,
-  ).filter((entry) => entry.id !== threadId);
+  const descendants = readCachedLiveThreadTree(queryClient, threadId).filter(
+    (entry) => entry.id !== threadId,
+  );
 
   return {
     childThreadCount: descendants.filter(
@@ -154,15 +132,23 @@ export function useUpdateThread(options?: UpdateThreadMutationOptions) {
         ? { lifecycleOperation: options.lifecycleOperation }
         : {}),
     },
-    mutationFn: ({ id, ...request }: UpdateThreadMutationRequest) =>
-      sdk.threads.update({ threadId: id, ...request }),
-    onMutate: ({
-      groupId,
-      parentThreadId,
-      sectionId,
-      id,
-      title,
-    }): ThreadListMutationTransaction | undefined => {
+    mutationFn: (variables) => {
+      const { id, ...request } = variables;
+      const send = () => sdk.threads.update({ threadId: id, ...request });
+
+      return isThreadRename(variables)
+        ? runThreadRename({
+            queryClient,
+            threadId: id,
+            title: variables.title,
+            send,
+          })
+        : send();
+    },
+    onMutate: (variables) => {
+      if (isThreadRename(variables)) return undefined;
+      const { groupId, parentThreadId, sectionId, id, title } = variables;
+
       if (
         title === undefined &&
         sectionId === undefined &&
@@ -188,8 +174,9 @@ export function useUpdateThread(options?: UpdateThreadMutationOptions) {
         transaction: context,
       });
     },
-    onSuccess: (thread) => {
-      applyThreadUpdateResult({ queryClient, thread });
+    onSuccess: (thread, variables) => {
+      if (!isThreadRename(variables))
+        applyThreadUpdateResult({ queryClient, thread });
     },
     onSettled: (_data, _error, _variables, context) => {
       settleThreadPatchTransaction(context);
@@ -359,10 +346,7 @@ export async function unarchiveThreadsInOrder({
   for (const threadId of threadIds) {
     steps.push({
       threadId,
-      transaction: await beginUnarchiveThreadTransaction({
-        queryClient,
-        threadId,
-      }),
+      transaction: beginUnarchiveThreadTransaction({ queryClient, threadId }),
     });
   }
 
@@ -376,17 +360,19 @@ export async function unarchiveThreadsInOrder({
       if (result === null) return;
       confirmedIds = result;
 
-      for (const threadId of confirmedIds) {
-        const transaction = await beginUnarchiveThreadTransaction({
-          queryClient,
-          threadId,
-        });
+      // INVARIANT: Each restored chat has one hold until the server confirms the undo.
+      const started = new Set(threadIds);
 
-        if (steps.some((step) => step.threadId === threadId)) {
-          settleThreadPatchTransaction(transaction);
-        } else {
-          steps.push({ threadId, transaction });
-        }
+      for (const threadId of confirmedIds) {
+        if (started.has(threadId)) continue;
+        steps.push({
+          threadId,
+          transaction: beginUnarchiveThreadTransaction({
+            queryClient,
+            threadId,
+          }),
+        });
+        started.add(threadId);
       }
 
       steps.sort(

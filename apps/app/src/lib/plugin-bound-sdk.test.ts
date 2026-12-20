@@ -425,6 +425,34 @@ describe("bindSdkToPlugin", () => {
     expect(threadSections.create).toHaveBeenCalledWith({ name: "Later" });
   });
 
+  it("preserves a concurrent archive when a plugin rename fails", async () => {
+    const { sdk, queryClient, threads } = makeSdk();
+    const bound = bindSdkToPlugin(sdk, "thread-list", queryClient);
+    const edit = deferred<ReturnType<typeof makeThreadResponse>>();
+    threads.update.mockReturnValueOnce(edit.promise);
+    const key = threadQueryKey("thr_1");
+    const original = makeThreadWithRuntime({ id: "thr_1", title: "Original" });
+    queryClient.setQueryData(key, original);
+
+    const rename = bound.threads.update({ threadId: "thr_1", title: "Edited" });
+    await vi.waitFor(() =>
+      expect(queryClient.getQueryData<typeof original>(key)?.title).toBe(
+        "Edited",
+      ),
+    );
+    queryClient.setQueryData(key, {
+      ...original,
+      title: "Edited",
+      archivedAt: 42,
+    });
+    edit.reject(new Error("Rename rejected"));
+    await expect(rename).rejects.toThrow("Rename rejected");
+    expect(queryClient.getQueryData(key)).toEqual({
+      ...original,
+      archivedAt: 42,
+    });
+  });
+
   it("batches synchronous plugin thread metadata updates into one optimistic transaction", async () => {
     const { sdk, queryClient, threads } = makeSdk();
 
