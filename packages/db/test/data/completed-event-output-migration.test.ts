@@ -492,7 +492,9 @@ describe("completed event output migration", () => {
       db: setupResult.db,
       eventId: "evt_multibyte_below_threshold",
       itemKind: "commandExecution",
-      output: "é".repeat(20_000),
+      output: "é".repeat(
+        Math.floor(COMPLETED_EVENT_OUTPUT_TRUNCATION_THRESHOLD_CHARS * 0.7),
+      ),
       outputPath: "aggregatedOutput",
       sequence: 1,
       threadId: setupResult.thread.id,
@@ -502,7 +504,9 @@ describe("completed event output migration", () => {
       db: setupResult.db,
       eventId: "evt_after_multibyte",
       itemKind: "commandExecution",
-      output: "a".repeat(40_000),
+      output: "a".repeat(
+        COMPLETED_EVENT_OUTPUT_TRUNCATION_THRESHOLD_CHARS + 1_000,
+      ),
       outputPath: "aggregatedOutput",
       sequence: 2,
       threadId: setupResult.thread.id,

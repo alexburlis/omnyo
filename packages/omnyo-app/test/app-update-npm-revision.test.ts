@@ -2,6 +2,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
   realpathSync,
   rmSync,
   writeFileSync,
@@ -14,11 +15,16 @@ import {
   publicationReceiptPath,
   runtimePublicationTreeDigest,
 } from "../../process-utils/src/publication-retention.mjs";
-import { formatAppUpdateVersionsDir } from "@omnyo/config/app-update";
+import {
+  formatAppUpdateVersionsDir,
+  mutateAppUpdateState,
+} from "@omnyo/config/app-update";
 import {
   formatNpmRevisionPackageRoot,
   NPM_REVISION_REQUIRED_FILES,
+  processArgsReferenceDir,
   pruneNpmRevisions,
+  PUBLIC_RELEASE_MARKER_FILE_NAME,
 } from "../src/app-update/npm-revision.js";
 
 const scratchDirs: string[] = [];
@@ -296,5 +302,185 @@ describe("pruneNpmRevisions", () => {
 
     expect(outcome.removed).toEqual([version]);
     expect(existsSync(installDir)).toBe(false);
+  });
+
+  it("prunes superseded public releases while keeping current, rollback, bootstrap, newer, and legacy entries", async () => {
+    const dataDir = scratchDir();
+
+    const installPublic = (version: string) => {
+      const packageRoot = formatNpmRevisionPackageRoot(dataDir, version);
+      writePackage(packageRoot, version);
+      writeFileSync(
+        join(
+          formatAppUpdateVersionsDir(dataDir),
+          version,
+          PUBLIC_RELEASE_MARKER_FILE_NAME,
+        ),
+        JSON.stringify({
+          schema: 1,
+          channel: "public-beta",
+          version,
+          sha512: "c2hhNTEy",
+          stagedAt: "2026-12-19T12:00:00.000Z",
+        }),
+      );
+
+      return packageRoot;
+    };
+
+    const bootstrapRoot = installPublic("1.0.358");
+    installPublic("1.0.366");
+    installPublic("1.0.370");
+    const rollbackRoot = installPublic("1.0.373");
+    const currentRoot = installPublic("1.0.374");
+    installPublic("1.0.375");
+    writePackage(formatNpmRevisionPackageRoot(dataDir, "1.0.360"), "1.0.360");
+
+    await mutateAppUpdateState(dataDir, (state) => ({
+      ...state,
+      current: {
+        kind: "npm",
+        nodeAbi: process.versions.modules,
+        version: "1.0.374",
+        packageRoot: currentRoot,
+      },
+      lastResult: {
+        acknowledged: true,
+        errorCode: null,
+        finishedAt: "2026-12-19T15:16:26.694Z",
+        from: { kind: "npm", version: "1.0.373", packageRoot: rollbackRoot },
+        id: "pub-1",
+        logTail: [],
+        message: null,
+        outcome: "updated",
+        phase: null,
+        to: { kind: "npm", version: "1.0.374", packageRoot: currentRoot },
+      },
+    }));
+
+    const outcome = await pruneNpmRevisions({
+      bootstrapEntryPath: join(bootstrapRoot, "dist", "omnyo-app.js"),
+      dataDir,
+      hasActiveProcessInDir: async () => false,
+      keepPackageRoots: [currentRoot],
+    });
+
+    expect(outcome.removed).toEqual(["1.0.366", "1.0.370"]);
+    expect(outcome.held).toEqual(
+      expect.arrayContaining([
+        {
+          entry: "1.0.358",
+          reason:
+            "current, rollback, bootstrap, approved offer or recovery binding",
+        },
+        {
+          entry: "1.0.360",
+          reason: "legacy runtime has no producer ownership",
+        },
+        {
+          entry: "1.0.375",
+          reason: "public runtime is not superseded by an active version",
+        },
+      ]),
+    );
+    expect(readdirSync(formatAppUpdateVersionsDir(dataDir)).sort()).toEqual([
+      "1.0.358",
+      "1.0.360",
+      "1.0.373",
+      "1.0.374",
+      "1.0.375",
+    ]);
+
+    const journal = JSON.parse(
+      readFileSync(join(dataDir, "app-version-retention.json"), "utf8"),
+    ) as { kind: string; status: string; entry: string };
+
+    expect(journal).toMatchObject({
+      kind: "public-release",
+      status: "complete",
+      entry: "1.0.370",
+    });
+  });
+
+  it("holds superseded public releases when active process checks report live or unknown", async () => {
+    const dataDir = scratchDir();
+
+    const installPublic = (version: string) => {
+      const packageRoot = formatNpmRevisionPackageRoot(dataDir, version);
+      writePackage(packageRoot, version);
+      writeFileSync(
+        join(
+          formatAppUpdateVersionsDir(dataDir),
+          version,
+          PUBLIC_RELEASE_MARKER_FILE_NAME,
+        ),
+        JSON.stringify({
+          schema: 1,
+          channel: "public-beta",
+          version,
+          sha512: "c2hhNTEy",
+          stagedAt: "2026-12-19T12:00:00.000Z",
+        }),
+      );
+
+      return packageRoot;
+    };
+
+    installPublic("1.0.366");
+
+    const liveDir = realpathSync(
+      join(formatAppUpdateVersionsDir(dataDir), "1.0.366"),
+    );
+
+    installPublic("1.0.367");
+    const currentRoot = installPublic("1.0.374");
+
+    const outcome = await pruneNpmRevisions({
+      bootstrapEntryPath: join(dataDir, "bundled", "dist", "omnyo-app.js"),
+      dataDir,
+      hasActiveProcessInDir: async (dir) =>
+        dir === liveDir ? true : "unknown",
+      keepPackageRoots: [currentRoot],
+    });
+
+    expect(outcome.removed).toEqual([]);
+    expect(outcome.held).toEqual(
+      expect.arrayContaining([
+        {
+          entry: "1.0.366",
+          reason: "superseded public runtime still has live processes",
+        },
+        {
+          entry: "1.0.367",
+          reason: "active process check unavailable",
+        },
+      ]),
+    );
+    expect(existsSync(liveDir)).toBe(true);
+    expect(
+      existsSync(join(formatAppUpdateVersionsDir(dataDir), "1.0.367")),
+    ).toBe(true);
+  });
+
+  it("matches process args with exact directory boundaries", () => {
+    const target = "/Users/alex/.omnyo/app-versions/1.0.37";
+    expect(
+      processArgsReferenceDir(
+        "node /Users/alex/.omnyo/app-versions/1.0.374/node_modules/omnyo-app/dist/omnyo-app.js",
+        target,
+      ),
+    ).toBe(false);
+    expect(
+      processArgsReferenceDir(
+        "node /Users/alex/.omnyo/app-versions/1.0.37/node_modules/omnyo-app/dist/omnyo-app.js",
+        target,
+      ),
+    ).toBe(true);
+    expect(
+      processArgsReferenceDir(
+        'node "/Users/alex/.omnyo/app-versions/1.0.37"',
+        target,
+      ),
+    ).toBe(true);
   });
 });

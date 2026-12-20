@@ -19,7 +19,10 @@ function pendingWorkQuery(db: DbQueryConnection) {
 function policyWorkQuery(db: DbQueryConnection) {
   return db
     .insert(threadPruningWork)
-    .values({ policy: placeholder("policy"), threadId: placeholder("threadId") })
+    .values({
+      policy: placeholder("policy"),
+      threadId: placeholder("threadId"),
+    })
     .onConflictDoUpdate({
       target: [threadPruningWork.policy, threadPruningWork.threadId],
       set: { revision: sql`${threadPruningWork.revision} + 1` },
@@ -68,7 +71,8 @@ export function drainPendingThreadPruningWork(
   for (const { threadId } of pending) {
     db.run(sql`INSERT INTO thread_pruning_work (policy, thread_id)
       VALUES ('rate-limits', ${threadId}), ('usage', ${threadId}),
-        ('turn-diffs', ${threadId}), ('resolved-items', ${threadId})
+        ('turn-diffs', ${threadId}), ('resolved-items', ${threadId}),
+        ('superseded-starts', ${threadId})
       ON CONFLICT (policy, thread_id) DO UPDATE SET revision = revision + 1`);
     db.run(sql`DELETE FROM thread_pruning_work
       WHERE policy = ${THREAD_PRUNING_PENDING_POLICY} AND thread_id = ${threadId}`);
