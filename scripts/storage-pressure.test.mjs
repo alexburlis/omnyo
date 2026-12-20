@@ -368,6 +368,217 @@ test("enforces swapHeadroomBytes once per home volume across concurrent jobs and
   await finishReservation(root, "legacy-1");
 });
 
+test("subtracts allocated bytes inside explicit usageDirectory without double-counting", async (t) => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "usage-dir-")));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const { bavail, bsize } = await statfs(root);
+  const avail = Number(bavail * bsize);
+  const budget = 20_000_000;
+  const written = 12_000_000;
+  const headroom = 26_000_000;
+  const floor = Math.max(1, avail - headroom);
+  await mkdir(join(root, ".omnyo"));
+  await writeFile(
+    join(root, ".omnyo", "storage-pressure.json"),
+    JSON.stringify({
+      minimumFreeBytes: floor,
+      buildExpectedBytes: 1,
+      vmInstallationBytes: 1,
+      swapHeadroomBytes: 0,
+    }),
+  );
+
+  const usageDir = join(root, "owned-usage");
+  await mkdir(usageDir);
+
+  const releaseA = await reserveStorage(root, "job-a", root, {
+    role: "verification",
+    budgetBytes: budget,
+    minimumFreeBytes: 0,
+    usageDirectory: usageDir,
+  });
+
+  await writeFile(join(usageDir, "artifact.bin"), new Uint8Array(written));
+
+  const releaseB = await reserveStorage(root, "job-b", root, {
+    role: "build",
+    budgetBytes: 4_000_000,
+    minimumFreeBytes: 0,
+  });
+
+  await releaseB();
+
+  await assert.rejects(
+    reserveStorage(root, "job-c", root, {
+      role: "build",
+      budgetBytes: 10_000_000,
+      minimumFreeBytes: 0,
+    }),
+    { code: "STORAGE_PRESSURE" },
+  );
+
+  await releaseA();
+});
+
+test("migrates legacy 5-column claims table and subtracts managed-cleanup container usage", async (t) => {
+  const { DatabaseSync } = await import("node:sqlite");
+  const root = await realpath(await mkdtemp(join(tmpdir(), "legacy-managed-")));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const scratchRoot = join(root, "managed-root");
+  const container = join(scratchRoot, "thr_owner", "legacy-job-1");
+  await mkdir(join(container, "payload"), { recursive: true });
+  await writeFile(join(scratchRoot, ".managed-cleanup.json"), "{}");
+  const written = 15_000_000;
+  await writeFile(
+    join(container, "payload", "blob.bin"),
+    new Uint8Array(written),
+  );
+
+  const { bavail, bsize } = await statfs(root);
+  const avail = Number(bavail * bsize);
+  const budget = 20_000_000;
+  const floor = Math.max(1, avail - 14_000_000);
+  await mkdir(join(root, ".omnyo"));
+  await writeFile(
+    join(root, ".omnyo", "storage-pressure.json"),
+    JSON.stringify({
+      minimumFreeBytes: floor,
+      buildExpectedBytes: 1,
+      vmInstallationBytes: 1,
+      swapHeadroomBytes: 0,
+    }),
+  );
+
+  const db = new DatabaseSync(
+    join(root, ".omnyo", "storage-reservations.sqlite"),
+  );
+
+  db.exec(`CREATE TABLE IF NOT EXISTS claims(
+    job TEXT NOT NULL, token TEXT NOT NULL, directory TEXT NOT NULL,
+    bytes INTEGER NOT NULL CHECK(bytes>0), floor INTEGER NOT NULL CHECK(floor>=0)
+  ) STRICT;
+  CREATE TABLE IF NOT EXISTS runners(job TEXT PRIMARY KEY,pid INTEGER NOT NULL, child INTEGER) STRICT;`);
+  db.prepare("INSERT INTO claims VALUES(?,?,?,?,?)").run(
+    "legacy-job-1",
+    "tok-legacy",
+    scratchRoot,
+    budget,
+    floor,
+  );
+  db.close();
+
+  const release = await reserveStorage(root, "job-next", root, {
+    role: "build",
+    budgetBytes: 7_000_000,
+    minimumFreeBytes: 0,
+  });
+
+  const dbAfter = new DatabaseSync(
+    join(root, ".omnyo", "storage-reservations.sqlite"),
+  );
+
+  const cols = dbAfter
+    .prepare("PRAGMA table_info(claims)")
+    .all()
+    .map((r) => r.name);
+
+  dbAfter.close();
+
+  assert.ok(cols.includes("usage_directory"));
+  assert.ok(cols.includes("baseline_bytes"));
+  await release();
+  await finishReservation(root, "legacy-job-1");
+});
+
+test("baselineBytes prevents double-subtracting pre-existing bytes on reuse", async (t) => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "baseline-bytes-")));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const usageDir = join(root, "reuse-dir");
+  await mkdir(usageDir);
+  const existing = 10_000_000;
+  await writeFile(join(usageDir, "existing.bin"), new Uint8Array(existing));
+
+  const { bavail, bsize } = await statfs(root);
+  const avail = Number(bavail * bsize);
+  const remainingBudget = 10_000_000;
+  const floor = Math.max(1, avail - 16_000_000);
+  await mkdir(join(root, ".omnyo"));
+  await writeFile(
+    join(root, ".omnyo", "storage-pressure.json"),
+    JSON.stringify({
+      minimumFreeBytes: floor,
+      buildExpectedBytes: 1,
+      vmInstallationBytes: 1,
+      swapHeadroomBytes: 0,
+    }),
+  );
+
+  const releaseA = await reserveStorage(root, "job-reuse", root, {
+    role: "verification",
+    budgetBytes: remainingBudget,
+    minimumFreeBytes: 0,
+    usageDirectory: usageDir,
+    baselineBytes: existing,
+  });
+
+  await assert.rejects(
+    reserveStorage(root, "job-over", root, {
+      role: "build",
+      budgetBytes: 8_000_000,
+      minimumFreeBytes: 0,
+    }),
+    { code: "STORAGE_PRESSURE" },
+  );
+
+  await writeFile(join(usageDir, "extra.bin"), new Uint8Array(6_000_000));
+
+  const releaseB = await reserveStorage(root, "job-fits", root, {
+    role: "build",
+    budgetBytes: 4_000_000,
+    minimumFreeBytes: 0,
+  });
+
+  await releaseB();
+
+  await releaseA();
+});
+
+test("does not subtract unrelated files in plain directory claims without usageDirectory", async (t) => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "plain-dir-")));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await writeFile(join(root, "unrelated.bin"), new Uint8Array(20_000_000));
+  const { bavail, bsize } = await statfs(root);
+  const avail = Number(bavail * bsize);
+  const floor = Math.max(1, avail - 15_000_000);
+  await mkdir(join(root, ".omnyo"));
+  await writeFile(
+    join(root, ".omnyo", "storage-pressure.json"),
+    JSON.stringify({
+      minimumFreeBytes: floor,
+      buildExpectedBytes: 1,
+      vmInstallationBytes: 1,
+      swapHeadroomBytes: 0,
+    }),
+  );
+
+  const releaseA = await reserveStorage(root, "plain-a", root, {
+    role: "build",
+    budgetBytes: 10_000_000,
+    minimumFreeBytes: 0,
+  });
+
+  await assert.rejects(
+    reserveStorage(root, "plain-b", root, {
+      role: "build",
+      budgetBytes: 7_000_000,
+      minimumFreeBytes: 0,
+    }),
+    { code: "STORAGE_PRESSURE" },
+  );
+
+  await releaseA();
+});
+
 test("reserves a bounded check budget for non-build queue commands while keeping build reserves for builds", async (t) => {
   const { home, file } = await fixture(t);
   const { queued } = isolatedQueue(home);
