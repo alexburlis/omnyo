@@ -1080,12 +1080,13 @@ describe("Glance user journeys", () => {
     expect(within(screen.getByLabelText("Facts")).getByText("12 passed")).toBeTruthy();
     expect(slot.inspection.composer.submits).toEqual([]);
     expect(slot.inspection.composer.text).toBe("Existing draft");
-    expect(
-      screen.getByText("12 tests passed").closest("details")?.querySelector("summary")?.textContent,
-    ).toContain("$ pnpm test");
-    fireEvent.click(screen.getByText("$ pnpm test"));
+    const evidence = screen.getByRole("region", { name: "Evidence" });
+    expect(evidence.querySelector("details")).toBeNull();
+    expect(within(evidence).getByText("12 tests passed")).toBeTruthy();
+    expect(within(evidence).getByText("pnpm test")).toBeTruthy();
+    expect(within(evidence).getByText("components/card.tsx")).toBeTruthy();
     expect(screen.getByText("Event 42 · completed · Exit 0")).toBeTruthy();
-    expect(screen.getByText("Not linked")).toBeTruthy();
+    expect(screen.queryByText("Not linked")).toBeNull();
     expect(screen.getByText("[Preview \\[desktop\\]](</Users/me/Preview One.html>)")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Reply" })).toBeTruthy();
     minimize();
@@ -1355,6 +1356,7 @@ describe("Glance user journeys", () => {
     await screen.findByText("Private .52 installed · all targets");
     expect(screen.queryByText("Private .52 is installed on every requested target")).toBeNull();
     fireEvent.click(cardToggle());
+    expect(screen.getByText("Result")).toBeTruthy();
     expect(screen.getByText("Private .52 is installed on every requested target")).toBeTruthy();
     expect(screen.queryByText("Private .52 installed · all targets")).toBeNull();
   });
@@ -2240,6 +2242,7 @@ describe("Glance user journeys", () => {
     expect(within(card).getByRole("img", { name: "Phase: Test, step 3 of 4" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Chat card" })).toBeNull();
     expect(within(card).queryByRole("button", { name: /^Details/u })).toBeNull();
+    expect(within(card).getByText("12 tests passed").closest("details")).toBeNull();
     vi.useFakeTimers();
     visibility.mockReturnValue("visible");
     fireEvent(document, new Event("visibilitychange"));
@@ -2274,6 +2277,26 @@ describe("Glance user journeys", () => {
     expect(screen.getByText("Done")).toBeTruthy();
     expect(screen.getByText("· 4 of 4")).toBeTruthy();
     expect(screen.queryByRole("group", { name: "Ready to archive" })).toBeNull();
+  });
+
+  it("keeps a single completed link with the result above open evidence", async () => {
+    const { data, rpc, view } = fixtures();
+    data.view = {
+      ...view,
+      card: cardSchema.parse({
+        status: "done",
+        phase: "done",
+        headline: "Preview ready",
+        deliverables: [{ title: "Preview", href: "/preview.html" }],
+        proof: view.card.proof,
+      }),
+    };
+    renderPlacement("aside", rpc);
+    const result = await screen.findByRole("heading", { name: "Result" });
+    const link = screen.getByRole("region", { name: "Deliverables" });
+    expect(result.closest("section")?.contains(link)).toBe(true);
+    expect(screen.queryByRole("heading", { name: "Deliverables" })).toBeNull();
+    expect(screen.getByText("12 tests passed").closest("details")).toBeNull();
   });
 
   it("marks the title bar as running, done or failed", async () => {
@@ -2353,6 +2376,7 @@ describe("Glance user journeys", () => {
     expect(within(popover).getByText("Sam selects the release scope")).toBeTruthy();
     expect(within(popover).getByText("12 passed")).toBeTruthy();
     expect(within(popover).queryByRole("button", { name: /^Details/u })).toBeNull();
+    expect(within(popover).getByText("12 tests passed").closest("details")).toBeNull();
     await act(() => vi.advanceTimersByTimeAsync(2000));
     expect(slot.inspection.rpcCalls.find((call) => call.method === "card.markSeen")?.input).toEqual(
       { threadId: "thr_one", revision: 2, conversationSeq: 55 },
@@ -2560,6 +2584,7 @@ describe("Glance user journeys", () => {
     const { data, rpc, view } = fixtures();
     data.view = {
       ...view,
+      proofs: [],
       staleSince: Date.now(),
       card: cardSchema.parse({
         goal: "Build a crystal clear status card",
@@ -2606,6 +2631,7 @@ describe("Glance user journeys", () => {
     expect(screen.getByText("Run plugin verification")).toBeTruthy();
     expect(screen.getByText("18/18")).toBeTruthy();
     expect(screen.getByText("Glance renders cleanly")).toBeTruthy();
+    expect(screen.getByText("Not linked")).toBeTruthy();
   });
 });
 

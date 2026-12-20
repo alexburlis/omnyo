@@ -61,7 +61,7 @@ Choose phase investigate, build, test, ship or done. Set status to working durin
 
 Reserve done for full delivery and verification. Only the owner may narrow scope. Partial attempts, refusals, stopped runs and handoffs do not complete a larger task. Omit next when done. Include one result-first sidebarSummary (≤55 characters, hard limit 64) only when done. Done does not grant archive readiness.
 
-Details may include up to three facts distinct from the rows, linked deliverables and proof (inspected, hypothesis or reproduced). For reproduced, give this chat’s exact command and eventSeq if ambiguous. A link proves execution only. Check status and exit code against the claim. Never invent evidence or include secrets or raw private history. See the glance skill for schema and examples.`;
+The card shows up to three facts distinct from the rows, linked deliverables and proof (inspected, hypothesis or reproduced). For reproduced, give this chat’s exact command and eventSeq if ambiguous. A link proves execution only. Check status and exit code against the claim. Never invent evidence or include secrets or raw private history. See the glance skill for schema and examples.`;
 
 const devServerInstructions = `For every dev server the user will open, read omnyo guide previews, then use omnyo preview register with this chat, the exact verified argv, working directory and fixed loopback URL, followed by omnyo preview restart. Then run omnyo glance servers --remember <preview-id> to attach the returned binding to this chat, including a saved recipe reused from another chat. Running servers appear inline in the composer bar and in the Dev servers shelf with Open and Restart controls. When the server needs credentials, launch it through the project's existing script or launcher that loads them. Never store secrets in recipe arguments or infer a launch command from an old URL. Return a named Markdown preview link after readiness is verified.`;
 
@@ -148,7 +148,7 @@ export default function plugin(api: PluginApi): void {
   api.agents.registerTool({
     name: toolNames.set,
     description:
-      "Update this chat's live card: Goal (the original request), Now (where it stands) and Next (who acts), with facts, deliverables and proof under Details. Decisions belong to Omnyo’s native composer form.",
+      "Update this chat's live card: Goal (the original request), Now (where it stands) and Next (who acts), with visible facts, deliverables and proof. Decisions belong to Omnyo’s native composer form.",
     parameters: cardSchema,
     presentation: {
       label: { pending: "Updating the chat card", completed: "Updated the chat card" },

@@ -265,9 +265,7 @@ export function ThreadPaneTopOverlay({
             top: goalShown
               ? GOAL_PILL_CLEARANCE_PX
               : THREAD_COMPANION_ASIDE_GEOMETRY.inset,
-            right:
-              THREAD_COMPANION_ASIDE_GEOMETRY.edgeReserve +
-              THREAD_COMPANION_ASIDE_GEOMETRY.inset,
+            right: THREAD_COMPANION_ASIDE_GEOMETRY.inset,
             width: THREAD_COMPANION_ASIDE_GEOMETRY.cardWidth,
           }}
         />

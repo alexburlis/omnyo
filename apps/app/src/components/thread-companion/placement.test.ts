@@ -23,13 +23,13 @@ describe("resolveThreadCompanionPlacement", () => {
 describe("asideFitsBesideChat", () => {
   it.each([
     { paneWidth: 1200, previouslyFits: false, fits: false },
-    { paneWidth: 1488, previouslyFits: false, fits: false },
-    { paneWidth: 1511, previouslyFits: false, fits: false },
-    { paneWidth: 1512, previouslyFits: false, fits: true },
+    { paneWidth: 1424, previouslyFits: false, fits: false },
+    { paneWidth: 1447, previouslyFits: false, fits: false },
+    { paneWidth: 1448, previouslyFits: false, fits: true },
     { paneWidth: 2000, previouslyFits: false, fits: true },
-    { paneWidth: 1488, previouslyFits: true, fits: true },
-    { paneWidth: 1464, previouslyFits: true, fits: true },
-    { paneWidth: 1463, previouslyFits: true, fits: false },
+    { paneWidth: 1424, previouslyFits: true, fits: true },
+    { paneWidth: 1400, previouslyFits: true, fits: true },
+    { paneWidth: 1399, previouslyFits: true, fits: false },
     { paneWidth: 1200, previouslyFits: true, fits: false },
   ])(
     "width=$paneWidth previouslyFits=$previouslyFits -> $fits",
@@ -40,10 +40,10 @@ describe("asideFitsBesideChat", () => {
 });
 
 it("sizes the aside against the saved chat width and excludes full width", () => {
-  expect(asideFitsBesideChat(1587, false, 836)).toBe(false);
-  expect(asideFitsBesideChat(1588, false, 836)).toBe(true);
-  expect(asideFitsBesideChat(1539, true, 836)).toBe(false);
-  expect(asideFitsBesideChat(1540, true, 836)).toBe(true);
-  expect(asideFitsBesideChat(1872, false, 1120)).toBe(true);
+  expect(asideFitsBesideChat(1523, false, 836)).toBe(false);
+  expect(asideFitsBesideChat(1524, false, 836)).toBe(true);
+  expect(asideFitsBesideChat(1475, true, 836)).toBe(false);
+  expect(asideFitsBesideChat(1476, true, 836)).toBe(true);
+  expect(asideFitsBesideChat(1808, false, 1120)).toBe(true);
   expect(asideFitsBesideChat(3000, true, "full")).toBe(false);
 });
