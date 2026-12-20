@@ -591,6 +591,7 @@ describe("AppNavRail", () => {
 
   it("opens customization from the collapsed Apps and tools button", async () => {
     localStorage.setItem("omnyo.interfaceDetail", "minimalist");
+    localStorage.setItem("omnyo.interfaceOptions", JSON.stringify({ apps: false }));
     renderRail(THREAD_PATH);
     fireEvent.contextMenu(
       screen.getByRole("button", { name: /Apps and tools/ }),
@@ -605,6 +606,7 @@ describe("AppNavRail", () => {
 
   it("keeps desktop navigation one click away in Minimalist", () => {
     localStorage.setItem("omnyo.interfaceDetail", "minimalist");
+    localStorage.setItem("omnyo.interfaceOptions", JSON.stringify({ apps: false }));
     renderRail(THREAD_PATH);
     localStorage.removeItem("omnyo.interfaceDetail");
     expect(screen.queryByTestId("rail-machines-button")).toBeNull();
@@ -618,6 +620,25 @@ describe("AppNavRail", () => {
     ).toBeTruthy();
     expect(apps.getAttribute("aria-expanded")).toBe("true");
   });
+  it.each([THREAD_PATH, SETTINGS_ROUTE_PATH])(
+    "keeps apps and tools visible in Minimalist on %s",
+    (path) => {
+      localStorage.setItem("omnyo.interfaceDetail", "minimalist");
+      renderRail(path);
+      expect(screen.queryByTestId("rail-machines-button")).toBeNull();
+
+      const nav = screen.getByRole("navigation", {
+        name: "Primary navigation",
+      });
+
+      expect(within(nav).getByRole("button", { name: /^Tools/ })).toBeTruthy();
+      expect(railLabels()).toEqual(railLabelsWith(["Docs", "Skills"]));
+      expect(
+        screen.queryByRole("button", { name: /Apps and tools/ }),
+      ).toBeNull();
+    },
+  );
+
   it.each([
     ["1.0.2", "1.0.3", "Desktop 1.0.2 is ready"],
     [null, "1.0.3", "Desktop 1.0.3 is ready"],

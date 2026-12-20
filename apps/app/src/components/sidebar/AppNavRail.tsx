@@ -14,7 +14,7 @@ import {
 } from "@dnd-kit/core";
 import { SortableContext, rectSortingStrategy } from "@dnd-kit/sortable";
 import { useLocation, useNavigate } from "react-router-dom";
-import { useAtomValue, useStore } from "jotai";
+import { useAtom, useAtomValue, useStore } from "jotai";
 import {
   ContextMenu,
   ContextMenuContent,
