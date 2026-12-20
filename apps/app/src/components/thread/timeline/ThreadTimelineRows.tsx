@@ -10,6 +10,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -24,7 +25,10 @@ import {
 } from "./TimelineTurnActivityLine";
 import { hideBannerPendingTimelineRows } from "./single-ask";
 import type { PendingInteraction, ThreadQuestion } from "@omnyo/domain";
-import { CONTROL_HOVER_TRANSITION } from "@omnyo/shared-ui/motion";
+import {
+  CONTROL_HOVER_TRANSITION,
+  REVEALED_CONTENT_MOTION,
+} from "@omnyo/shared-ui/motion";
 import {
   selectCollapsedDecisionProseIds,
   useCachedThreadNativeQuestions,
@@ -3050,81 +3054,61 @@ function rowArrivalKey(row: ThreadTimelineViewRow): string {
   return clientRequestId === null ? row.id : `request:${clientRequestId}`;
 }
 
-const LIVE_ROW_ENTRANCE_CLASS_NAME =
-  "animate-in fade-in-0 slide-in-from-bottom-1 duration-(--motion-duration-base) ease-out [animation-fill-mode:backwards]";
-
-const LIVE_ROW_ENTRANCE_STAGGER_MS = 45;
-
-const LIVE_ROW_ENTRANCE_MAX_STAGGER_STEPS = 5;
-
-interface RowArrival {
-  kind: "sent" | "live";
-  order: number;
-}
+type RowArrival = "sent" | "live";
 
 const NO_ROW_ARRIVALS: ReadonlyMap<string, RowArrival> = new Map();
 
-function latestSourceSeq(rows: readonly ThreadTimelineViewRow[]): number {
-  return rows.reduce(
-    (latest, row) => Math.max(latest, row.sourceSeqEnd),
-    Number.NEGATIVE_INFINITY,
-  );
-}
-
 function useArrivedRowIds(
   rows: readonly ThreadTimelineViewRow[],
-  enabled: boolean,
-  animateLiveRows: boolean,
+  isTopLevel: boolean,
+  active: boolean,
 ): ReadonlyMap<string, RowArrival> {
-  const [tracker, setTracker] = useState(() => ({
-    known: new Set(rows.map(rowArrivalKey)),
-    latestSeq: latestSourceSeq(rows),
-    arrived: NO_ROW_ARRIVALS,
-  }));
+  const [arrived, setArrived] = useState(NO_ROW_ARRIVALS);
 
-  if (enabled && rows.length > 0) {
-    const unseen = rows.filter((row) => !tracker.known.has(rowArrivalKey(row)));
+  const tracker = useRef({
+    known: new Set<string>(),
+    latestSeq: Number.NEGATIVE_INFINITY,
+    active: false,
+  });
 
-    if (unseen.length > 0) {
-      let lastKnownIndex = -1;
+  useLayoutEffect(() => {
+    const previous = tracker.current;
+    // INVARIANT: The final answer can arrive in the same update that ends the turn.
+    const live = active || previous.active;
 
-      rows.forEach((row, index) => {
-        if (tracker.known.has(rowArrivalKey(row))) lastKnownIndex = index;
-      });
+    if (!isTopLevel && !live) return;
 
-      const arrivals =
-        tracker.known.size === 0
-          ? []
-          : unseen.flatMap((row): [string, RowArrival["kind"]][] => {
-              if (rows.indexOf(row) <= lastKnownIndex) return [];
+    const { known, latestSeq } = previous;
 
-              if (isUserAuthoredConversationRow(row)) return [[row.id, "sent"]];
+    let lastKnownIndex = -1;
 
-              return animateLiveRows && row.sourceSeqStart > tracker.latestSeq
-                ? [[row.id, "live"]]
-                : [];
-            });
+    rows.forEach((row, index) => {
+      const key = rowArrivalKey(row);
 
-      const arrived: ReadonlyMap<string, RowArrival> =
-        arrivals.length === 0
-          ? tracker.arrived
-          : new Map([
-              ...tracker.arrived,
-              ...arrivals.map(([id, kind], order): [string, RowArrival] => [
-                id,
-                { kind, order },
-              ]),
-            ]);
+      if (known.has(key)) lastKnownIndex = index;
+      else known.add(key);
+      previous.latestSeq = Math.max(previous.latestSeq, row.sourceSeqEnd);
+    });
+    previous.active = active;
 
-      setTracker({
-        known: new Set([...tracker.known, ...unseen.map(rowArrivalKey)]),
-        latestSeq: Math.max(tracker.latestSeq, latestSourceSeq(rows)),
-        arrived,
-      });
+    if (lastKnownIndex < 0 || lastKnownIndex === rows.length - 1) return;
+    let next: Map<string, RowArrival> | undefined;
+
+    for (const row of rows.slice(lastKnownIndex + 1)) {
+      if (row.kind === "system" && row.systemKind === "error") continue;
+
+      const sent = isUserAuthoredConversationRow(row);
+
+      if (!sent && (!live || row.sourceSeqEnd <= latestSeq)) continue;
+
+      next ??= new Map(arrived);
+      next.set(row.id, sent ? "sent" : "live");
     }
-  }
 
-  return enabled ? tracker.arrived : NO_ROW_ARRIVALS;
+    if (next) setArrived(next);
+  }, [active, arrived, isTopLevel, rows]);
+
+  return arrived;
 }
 
 function TimelineRowItemWrapper({
@@ -3160,26 +3144,19 @@ function TimelineRowItemWrapper({
           stepSpacingSteps === undefined &&
           "mt-2",
         rail.className,
-        entering?.kind === "sent" && SENT_USER_ROW_ENTRANCE_CLASS_NAME,
-        entering?.kind === "live" && LIVE_ROW_ENTRANCE_CLASS_NAME,
+        entering === "sent" && SENT_USER_ROW_ENTRANCE_CLASS_NAME,
+        entering === "live" && REVEALED_CONTENT_MOTION,
+        entering === "live" && "ease-out motion-reduce:animate-none",
       )}
-      style={{
-        ...(stepSpacingSteps !== undefined
+      style={
+        stepSpacingSteps !== undefined
           ? stepSpacingSteps === 0
             ? undefined
             : { marginTop: `calc(var(--spacing) * ${stepSpacingSteps})` }
           : isTopLevel
             ? timelineRowRhythmStyle(rail.joinsPrevious ? null : rhythm)
-            : undefined),
-        ...(entering?.kind === "live" && entering.order > 0
-          ? {
-              animationDelay: `${
-                Math.min(entering.order, LIVE_ROW_ENTRANCE_MAX_STAGGER_STEPS) *
-                LIVE_ROW_ENTRANCE_STAGGER_MS
-              }ms`,
-            }
-          : undefined),
-      }}
+            : undefined
+      }
     >
       <TimelineStepRailContext.Provider value={rail.step}>
         {children}
@@ -3273,7 +3250,7 @@ function TimelineRowsList({
 
   const arrivedRows = useArrivedRowIds(
     displayRows,
-    isTopLevelList || scopeActive,
+    isTopLevelList,
     scopeActive,
   );
 

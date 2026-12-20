@@ -1263,7 +1263,8 @@ html[data-window-vibrancy]
 
 /* The activity light follows the same corners as the editor, including a
    square queue join. Only the rim is masked, leaving the raised surface alone. */
-[data-composer-prompt-visible]:has(> [data-composer-working])::after {
+[data-composer-prompt-visible]::after {
+  opacity: 0;
   content: "";
   position: absolute;
   inset: 0;
@@ -1273,6 +1274,16 @@ html[data-window-vibrancy]
     inset 0 0 0 1px color-mix(in oklab, var(--timeline-accent) 46%, transparent),
     inset 0 0 14px color-mix(in oklab, var(--timeline-accent) 9%, transparent),
     0 0 12px color-mix(in oklab, var(--timeline-accent) 12%, transparent);
+}
+
+[data-composer-prompt-visible]:has(> [data-composer-working])::after {
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  [data-composer-prompt-visible]::after {
+    transition: opacity var(--motion-duration-fast) var(--motion-ease-out);
+  }
 }
 
 [data-composer-working] {

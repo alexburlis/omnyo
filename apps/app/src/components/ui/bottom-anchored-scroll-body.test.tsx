@@ -233,7 +233,7 @@ afterEach(() => {
 });
 
 describe("BottomAnchoredScrollBody", () => {
-  it.each([60, 120])("finishes following new content at %i Hz", (hz) => {
+  it.each([60, 120])("follows without a final jump at %i Hz", (hz) => {
     const frames = new Map<number, FrameRequestCallback>();
     let id = 0;
     vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
@@ -250,7 +250,6 @@ describe("BottomAnchoredScrollBody", () => {
       animateFollowLatest: true,
     });
 
-    timeline.resizeRow("row-9", 101);
     const start = timeline.viewport.scrollTop;
     timeline.resizeRow("row-9", 125);
 
@@ -265,10 +264,49 @@ describe("BottomAnchoredScrollBody", () => {
     expect(timeline.viewport.scrollTop).toBeLessThan(timeline.maxScroll());
 
     for (let frame = 1; frame < hz && frames.size; frame++) {
+      const previous = timeline.viewport.scrollTop;
       tick((frame * 1000) / hz);
+      expect(timeline.viewport.scrollTop).toBeGreaterThanOrEqual(previous);
+
+      if (timeline.maxScroll() - previous <= 6) {
+        expect(timeline.viewport.scrollTop - previous).toBeLessThanOrEqual(1.1);
+      }
     }
 
     expect(frames.size).toBe(0);
+    expect(timeline.viewport.scrollTop).toBe(timeline.maxScroll());
+  });
+
+  it("stops a moving follow immediately when the reader scrolls up", () => {
+    const ids = rowIds("row", 10);
+
+    const timeline = renderTimeline({
+      ids,
+      heights: uniformHeights(ids),
+      animateFollowLatest: true,
+    });
+
+    const cancel = vi.spyOn(window, "cancelAnimationFrame");
+    timeline.resizeRow("row-9", 160);
+    timeline.userScrollTo(300);
+    expect(cancel).toHaveBeenCalled();
+    timeline.resizeRow("row-9", 200);
+    expect(timeline.viewport.scrollTop).toBe(300);
+    expect(anchorApi?.isAtBottom).toBe(false);
+  });
+
+  it("follows without easing when motion is reduced", () => {
+    stubMatchMedia((query) => query.includes("prefers-reduced-motion"));
+    const ids = rowIds("row", 10);
+
+    const timeline = renderTimeline({
+      ids,
+      heights: uniformHeights(ids),
+      animateFollowLatest: true,
+    });
+
+    timeline.resizeRow("row-9", 104);
+    timeline.resizeRow("row-9", 160);
     expect(timeline.viewport.scrollTop).toBe(timeline.maxScroll());
   });
 

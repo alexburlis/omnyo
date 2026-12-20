@@ -50,7 +50,11 @@ import {
   resolveComposerCommandScope,
 } from "@/lib/composer-command-ownership";
 import { useOptionalPaneContext } from "@/views/thread-detail/PaneContext";
-import { MOTION_DURATION_MS } from "@omnyo/shared-ui/motion";
+import {
+  MOTION_DURATION_MS,
+  REVEALED_CONTENT_MOTION,
+  useChangedSinceMount,
+} from "@omnyo/shared-ui/motion";
 import { glidePromptBoxHeight } from "./prompt-box-height-glide";
 import { COMPOSER_TOOL_BUTTON_CLASS } from "./composer-tool-button";
 import { ComposerBannersSlot } from "@/components/plugin/PluginComposerBanners";
@@ -1319,6 +1323,9 @@ function DefaultFollowUpComposer({
       ? activity
       : null;
 
+  const workStarted = useChangedSinceMount(Boolean(activity));
+  const activityChanged = useChangedSinceMount(working?.label);
+
   const announceActivity =
     activity && activity !== "timeline" && (!statusTray || !working);
 
@@ -1387,7 +1394,14 @@ function DefaultFollowUpComposer({
                         title={working.detail}
                         className="flex min-w-0 flex-1 items-center gap-1.5 px-2 text-xs text-muted-foreground"
                       >
-                        <span className="min-w-0 truncate">
+                        <span
+                          key={working.label}
+                          className={cn(
+                            "min-w-0 truncate",
+                            activityChanged && REVEALED_CONTENT_MOTION,
+                            "motion-reduce:animate-none",
+                          )}
+                        >
                           {working.label}
                         </span>
                         {minimalist || working.startedAt === null ? null : (
@@ -1414,7 +1428,14 @@ function DefaultFollowUpComposer({
                     role="status"
                     className="flex min-w-0 items-start gap-1.5 px-2 text-xs text-muted-foreground"
                   >
-                    <span className="min-w-0 wrap-anywhere">
+                    <span
+                      key={working.detail}
+                      className={cn(
+                        "min-w-0 wrap-anywhere",
+                        activityChanged && REVEALED_CONTENT_MOTION,
+                        "motion-reduce:animate-none",
+                      )}
+                    >
                       {working.detail}
                     </span>
                     {statusTray.open && working.startedAt !== null ? (
@@ -1459,7 +1480,11 @@ function DefaultFollowUpComposer({
               <span
                 aria-hidden="true"
                 data-composer-working=""
-                className="omnyo-swell-colors"
+                className={cn(
+                  "omnyo-swell-colors",
+                  workStarted && REVEALED_CONTENT_MOTION,
+                  "motion-reduce:animate-none",
+                )}
               />
             ) : null}
             {showsPrompt && announceActivity ? (

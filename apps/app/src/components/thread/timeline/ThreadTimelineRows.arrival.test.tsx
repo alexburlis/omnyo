@@ -55,7 +55,7 @@ function sentRow(
   });
 }
 
-const LIVE_ENTRANCE_CLASS = "[animation-fill-mode:backwards]";
+const LIVE_ENTRANCE_CLASS = "fade-in-0";
 
 function timeline(
   queryClient: QueryClient,
@@ -170,7 +170,96 @@ describe("ThreadTimelineRows sent message arrival", () => {
     ).toBe(false);
   });
 
-  it("rises new live rows into view without replaying a re-keyed row", () => {
+  it("fades work in place and still fades the answer delivered with completion", () => {
+    const client = new QueryClient();
+    const view = render(timeline(client, historyRows, "active"));
+
+    const work = commandRow({
+      id: "work",
+      command: "ls",
+      sourceSeqStart: 3,
+      sourceSeqEnd: 3,
+      threadId: "thr_main",
+    });
+
+    view.rerender(timeline(client, [...historyRows, work], "active"));
+    const classes = rowWrapper(view.container, work.id)?.classList;
+    expect(classes?.contains(LIVE_ENTRANCE_CLASS)).toBe(true);
+    expect(classes?.contains(ENTRANCE_CLASS)).toBe(false);
+    expect(classes?.contains("motion-reduce:animate-none")).toBe(true);
+
+    const answer = conversationRow({
+      id: "answer",
+      role: "assistant",
+      text: "Done.",
+      sourceSeqStart: 4,
+      sourceSeqEnd: 4,
+      threadId: "thr_main",
+    });
+
+    view.rerender(timeline(client, [...historyRows, work, answer], "idle"));
+    expect(
+      rowWrapper(view.container, answer.id)?.classList.contains(
+        LIVE_ENTRANCE_CLASS,
+      ),
+    ).toBe(true);
+    expect(
+      rowWrapper(view.container, "assistant_history")?.classList.contains(
+        LIVE_ENTRANCE_CLASS,
+      ),
+    ).toBe(false);
+  });
+
+  it("keeps prepended work still and skips older events re-keyed after a stream", () => {
+    const client = new QueryClient();
+    const view = render(timeline(client, historyRows, "active"));
+
+    const older = commandRow({
+      id: "older",
+      command: "ls",
+      seq: 0,
+      threadId: "thr_main",
+    });
+
+    view.rerender(timeline(client, [older, ...historyRows], "active"));
+    expect(
+      rowWrapper(view.container, older.id)?.classList.contains(
+        LIVE_ENTRANCE_CLASS,
+      ),
+    ).toBe(false);
+
+    const growing = conversationRow({
+      id: "assistant_history",
+      role: "assistant",
+      text: "More text",
+      sourceSeqStart: 2,
+      sourceSeqEnd: 5,
+      threadId: "thr_main",
+    });
+
+    view.rerender(
+      timeline(client, [older, historyRows[0]!, growing], "active"),
+    );
+
+    const rekeyed = conversationRow({
+      id: "same_answer",
+      role: "assistant",
+      text: "More text",
+      seq: 5,
+      threadId: "thr_main",
+    });
+
+    view.rerender(
+      timeline(client, [older, historyRows[0]!, rekeyed], "active"),
+    );
+    expect(
+      rowWrapper(view.container, rekeyed.id)?.classList.contains(
+        LIVE_ENTRANCE_CLASS,
+      ),
+    ).toBe(false);
+  });
+
+  it("fades new live rows without replaying a re-keyed row", () => {
     const queryClient = new QueryClient();
 
     const work = commandRow({
