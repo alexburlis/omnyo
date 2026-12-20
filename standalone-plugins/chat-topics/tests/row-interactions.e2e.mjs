@@ -2366,6 +2366,7 @@ try {
     const withSteps = (done) =>
       fixtureInbox({
         revision: "spinner-" + done,
+        inbox: [],
         running: [
           inboxEntry("active", {
             title: "Active chat",
@@ -2373,6 +2374,16 @@ try {
             card: null,
             running: { label: "Checking", progress: { done, total: 5 } },
           }),
+          ...(done > 0
+            ? [
+                inboxEntry("pinned", {
+                  title: "Late chat",
+                  view: "running",
+                  card: null,
+                  running: { label: "Checking" },
+                }),
+              ]
+            : []),
         ],
         waiting: [],
       });
@@ -2407,6 +2418,10 @@ try {
           clearsTitle: x + width < title.getBoundingClientRect().left,
           width,
           height,
+          gradient: getComputedStyle(rim, "::before").backgroundImage.startsWith("conic-gradient("),
+          timing: getComputedStyle(rim, "::before").animationTimingFunction,
+          thickness: getComputedStyle(rim).paddingTop,
+          opacity: getComputedStyle(rim).opacity,
           icon: getComputedStyle(icon).opacity,
           title: getComputedStyle(title).opacity,
           moving: angle() !== before,
@@ -2418,8 +2433,12 @@ try {
     const expected = {
       centered: true,
       clearsTitle: true,
-      width: 26,
-      height: 26,
+      width: 23,
+      height: 23,
+      gradient: true,
+      timing: "linear",
+      thickness: "1.02px",
+      opacity: "0.68",
       icon: "0.6",
       title: "0.6",
       moving: true,
@@ -2449,15 +2468,31 @@ try {
       await page.evaluate((snapshot) => {
         const fixture = globalThis.__rowInteractions;
         fixture.deliverInbox(snapshot);
-        fixture.patch("active", {});
+        fixture.patch("pinned", { status: "active", runtimeStatus: "active" });
       }, withSteps(done));
-      await expectPace(border, done === 1 ? 105 : 120, 1);
+      await expectPace(border, 90, 1);
+      await page.waitForFunction(
+        () => {
+          const rings = ["active", "pinned"].map(
+            (id) =>
+              document
+                .querySelector(`[data-feed-row="${id}"] .ctf-orbit`)
+                ?.getAnimations({ subtree: true })[0],
+          );
+
+          const [first, late] = rings.map((ring) => ring?.effect.getComputedTiming().progress);
+
+          return first != null && late != null && Math.abs(first - late) < 0.0001;
+        },
+        undefined,
+        { timeout: 3000 },
+      );
     }
 
     await page.emulateMedia({ reducedMotion: "reduce" });
     await expectPace(border, 90, 1);
     await page.emulateMedia({ reducedMotion: "no-preference" });
-    checks.push("Inbox steps accelerate the rim and Reduce Motion cancels a boost");
+    checks.push("Late project rings stay in phase through progress updates");
     await parent.hover({ position: { x: 30, y: 10 } });
     const toggle = parent.locator(".ct-kids");
 
@@ -2472,6 +2507,7 @@ try {
       (snapshot) => {
         const fixture = globalThis.__rowInteractions;
         fixture.patch("callback", { status: "idle", runtimeStatus: "idle", parentThreadId: null });
+        fixture.patch("pinned", { status: "idle", runtimeStatus: "idle" });
         fixture.patch("active", { status: "idle", runtimeStatus: "idle" });
         fixture.deliverInbox(snapshot);
       },
