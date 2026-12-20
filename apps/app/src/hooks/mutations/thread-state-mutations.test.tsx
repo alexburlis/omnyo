@@ -2,6 +2,7 @@
 
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import type { ThreadListEntry, ThreadWithRuntime } from "@omnyo/domain";
+import { createDeferredPromise } from "@omnyo/test-helpers";
 import { makeThreadWithRuntime as makeThreadWithRuntimeFixture } from "@omnyo/test-helpers/domain-fixtures";
 import type {
   SidebarBootstrapResponse,
@@ -164,6 +165,127 @@ describe("thread state mutations", () => {
       });
     },
   );
+
+  it.each([
+    { firstSaved: true, secondSaved: false, expected: "First" },
+    { firstSaved: false, secondSaved: false, expected: "Original" },
+    { firstSaved: false, secondSaved: true, expected: "Second" },
+  ])(
+    "keeps the newest pending name and restores only the accepted title ($firstSaved, $secondSaved)",
+    async ({ firstSaved, secondSaved, expected }) => {
+      const { queryClient, wrapper } = createQueryClientTestHarness();
+      const thread = makeThreadWithRuntime({ title: "Original" });
+      const entry = makeThreadListEntry(thread);
+      const detailKey = threadQueryKey(thread.id);
+      const sidebarKey = sidebarNavigationQueryKey();
+      const listKey = threadListQueryKey({ archived: false });
+      queryClient.setQueryData(detailKey, thread);
+      queryClient.setQueryData(sidebarKey, makeSidebarNavigation([entry]));
+      queryClient.setQueryData(listKey, [entry]);
+      const first = createDeferredPromise<ThreadResponse>();
+      const second = createDeferredPromise<ThreadResponse>();
+      vi.mocked(sdk.threads.update)
+        .mockReturnValueOnce(first.promise)
+        .mockReturnValueOnce(second.promise);
+
+      const { result } = renderHook(() => useUpdateThread(), { wrapper });
+
+      const detail = () =>
+        queryClient.getQueryData<ThreadWithRuntime>(detailKey);
+
+      act(() => {
+        result.current.mutate({ id: thread.id, title: "First" });
+        result.current.mutate({ id: thread.id, title: "Second" });
+      });
+      await waitFor(() => expect(detail()?.title).toBe("Second"));
+      expect(sdk.threads.update).toHaveBeenCalledTimes(1);
+
+      if (firstSaved) first.resolve(makeThreadResponse({ title: "First" }));
+      else first.reject(new Error("First rename failed"));
+
+      await waitFor(() => expect(sdk.threads.update).toHaveBeenCalledTimes(2));
+      expect(detail()?.title).toBe("Second");
+
+      const sibling = makeThreadListEntry({
+        id: "sibling",
+        title: "Added later",
+      });
+
+      const updated = { ...entry, title: "Second", lastReadAt: 99 };
+      queryClient.setQueryData(detailKey, {
+        ...thread,
+        title: "Second",
+        lastReadAt: 99,
+      });
+      queryClient.setQueryData(listKey, [updated, sibling]);
+      queryClient.setQueryData(
+        sidebarKey,
+        makeSidebarNavigation([updated, sibling]),
+      );
+
+      if (secondSaved) second.resolve(makeThreadResponse({ title: "Second" }));
+      else second.reject(new Error("Second rename failed"));
+
+      await waitFor(() =>
+        expect(result.current.status).toBe(secondSaved ? "success" : "error"),
+      );
+      expect(detail()).toMatchObject({ title: expected, lastReadAt: 99 });
+      const rows = [{ ...updated, title: expected }, sibling];
+      expect(queryClient.getQueryData(listKey)).toEqual(rows);
+      expect(
+        queryClient.getQueryData<SidebarBootstrapResponse>(sidebarKey)
+          ?.projects[0]?.threads,
+      ).toEqual(rows);
+    },
+  );
+
+  it("keeps Undo visible through stale reads after the archive confirms", async () => {
+    const { queryClient } = createQueryClientTestHarness();
+    const root = makeThreadListEntry({ id: "root", archivedAt: 5 });
+
+    const child = makeThreadListEntry({
+      id: "child",
+      parentThreadId: root.id,
+      archivedAt: 5,
+    });
+
+    const sidebarKey = sidebarNavigationQueryKey();
+    queryClient.setQueryData(sidebarKey, makeSidebarNavigation([]));
+    queryClient.setQueryData(threadListQueryKey({ archived: true }), [
+      root,
+      child,
+    ]);
+
+    const request = createDeferredPromise<{ ok: true }>();
+    vi.mocked(sdk.threads.unarchive)
+      .mockReturnValueOnce(request.promise)
+      .mockResolvedValueOnce({ ok: true });
+
+    const undo = unarchiveThreadsInOrder({
+      queryClient,
+      threadIds: [root.id],
+      beforeRequest: Promise.resolve([root.id, child.id]),
+    });
+
+    await waitFor(() => expect(sdk.threads.unarchive).toHaveBeenCalledTimes(1));
+    await queryClient.fetchQuery({
+      queryKey: sidebarKey,
+      queryFn: async () => makeSidebarNavigation([]),
+      staleTime: 0,
+    });
+    expect(
+      queryClient
+        .getQueryData<SidebarBootstrapResponse>(sidebarKey)
+        ?.projects[0]?.threads.map(({ id }) => id),
+    ).toEqual([root.id, child.id]);
+
+    request.resolve({ ok: true });
+    await undo;
+    expect(vi.mocked(sdk.threads.unarchive).mock.calls).toEqual([
+      [{ threadId: root.id }],
+      [{ threadId: child.id }],
+    ]);
+  });
 
   it("shows every unarchived thread at once and rolls back only the failed and unsent ones", async () => {
     const { queryClient } = createQueryClientTestHarness();

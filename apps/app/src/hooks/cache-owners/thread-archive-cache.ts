@@ -11,10 +11,7 @@ import {
   threadsQueryKey,
 } from "../queries/query-keys";
 import { patchCachedQueryData } from "./cache-effect-utils";
-import {
-  applyToCachedSidebarNavigationThreads,
-  getCachedSidebarNavigationThreads,
-} from "./query-cache";
+import { applyToCachedSidebarNavigationThreads } from "./query-cache";
 import {
   applyToCachedThreadLists,
   getCachedThreadLists,
@@ -27,11 +24,6 @@ type CachedLiveThreadMatcher = (thread: ThreadListEntry) => boolean;
 export interface CachedThreadSnapshot {
   id: string;
   thread: ThreadWithRuntime | undefined;
-}
-
-interface CachedLiveThreadIdsMatchingArgs {
-  matchesThread: CachedLiveThreadMatcher;
-  queryClient: QueryClient;
 }
 
 interface CachedThreadSnapshotsArgs {
@@ -48,31 +40,6 @@ interface OptimisticallyArchiveThreadsArgs {
 interface RemoveLiveThreadsFromCachedListsArgs {
   matchesThread: CachedLiveThreadMatcher;
   queryClient: QueryClient;
-}
-
-export function getCachedLiveThreadIdsMatching({
-  matchesThread,
-  queryClient,
-}: CachedLiveThreadIdsMatchingArgs): string[] {
-  const threadIds = new Set<string>();
-
-  for (const { data } of getCachedThreadLists(queryClient, {
-    queryKey: threadsQueryKey(),
-  })) {
-    for (const thread of iterateThreadListCacheEntries(data)) {
-      if (thread.archivedAt === null && matchesThread(thread)) {
-        threadIds.add(thread.id);
-      }
-    }
-  }
-
-  for (const thread of getCachedSidebarNavigationThreads(queryClient)) {
-    if (thread.archivedAt === null && matchesThread(thread)) {
-      threadIds.add(thread.id);
-    }
-  }
-
-  return Array.from(threadIds);
 }
 
 export function getCachedThreadSnapshots({

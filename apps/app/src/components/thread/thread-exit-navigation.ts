@@ -16,6 +16,7 @@ import {
 export function getThreadExitNavigation(
   queryClient: QueryClient,
   thread: Pick<Thread, "id" | "projectId">,
+  viewedThreadId: string | undefined,
 ) {
   const cached = new Map(
     getCachedSidebarNavigationThreads(queryClient).map((entry) => [
@@ -44,6 +45,10 @@ export function getThreadExitNavigation(
 
   for (const id of familyIds) {
     for (const childId of children.get(id) ?? []) familyIds.add(childId);
+  }
+
+  if (viewedThreadId === undefined || !familyIds.has(viewedThreadId)) {
+    return { familyIds: [...familyIds], destination: null };
   }
 
   const inboxTargets = getInboxThreadNavigationTargets(document.body);
