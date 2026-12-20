@@ -104,6 +104,53 @@ describe("timeline ledger summaries", () => {
     expect(button.closest(".opacity-40")).toBeNull();
   });
 
+  it.each([true, false])(
+    "keeps Minimalist failures behind counts (closed step %s)",
+    (closed) => {
+      localStorage.setItem("omnyo.interfaceDetail", "minimalist");
+
+      const rows = [
+        commandRow({
+          id: "bad",
+          command: "pnpm build",
+          status: "error",
+          exitCode: 2,
+          output: "build failed",
+          sourceSeqStart: 1,
+        }),
+        commandRow({ id: "next", command: "git status", sourceSeqStart: 2 }),
+        ...(closed
+          ? [
+              conversationRow({
+                id: "answer",
+                role: "assistant",
+                text: "Done",
+                sourceSeqStart: 3,
+              }),
+            ]
+          : []),
+      ];
+
+      const { container } = render(<Provider>{rowsView(rows)}</Provider>);
+      localStorage.removeItem("omnyo.interfaceDetail");
+
+      const summary = screen.getByRole("button", { name: /2 commands/ });
+      expect(summary.textContent).toContain("1 failed");
+      expect(summary.textContent).not.toContain("pnpm build");
+      expect(summary.getAttribute("aria-expanded")).toBe("false");
+      fireEvent.click(summary);
+
+      const command = container.querySelector<HTMLButtonElement>(
+        '[data-timeline-row-id="bad"] button[aria-expanded]',
+      );
+
+      expect(command?.getAttribute("aria-expanded")).toBe("false");
+      expect(command?.textContent).toContain("exit 2");
+      fireEvent.click(command!);
+      expect(command?.getAttribute("aria-expanded")).toBe("true");
+    },
+  );
+
   it("puts the summed step duration in the figure column", () => {
     const rows = [
       commandRow({ id: "test-1", command: "pnpm test", sourceSeqStart: 1 }),
