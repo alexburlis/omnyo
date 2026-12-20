@@ -91,6 +91,7 @@ describe("route path helpers", () => {
     ["/extensions/plugins", false],
     ["/tools/automations", false],
     ["/archived", false],
+    ["/new-tab/first", true],
     ["/projects/proj_standard/archived", false],
     ["/projects/proj_standard/settings", false],
     ["/plugins", false],

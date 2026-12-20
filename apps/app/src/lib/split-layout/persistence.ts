@@ -30,6 +30,9 @@ const paneContentSchema: z.ZodType<PaneContent> = z.discriminatedUnion("kind", [
     .strict(),
   z.object({ kind: z.literal("new-thread") }).strict(),
   z
+    .object({ kind: z.literal("chat-picker"), pickerId: z.string().min(1) })
+    .strict(),
+  z
     .object({
       kind: z.literal("plugin-panel"),
       pluginId: z.string().min(1),

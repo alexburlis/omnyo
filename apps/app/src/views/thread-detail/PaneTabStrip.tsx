@@ -221,6 +221,13 @@ function presentPaneTab(
       };
     }
 
+    case "chat-picker":
+      return {
+        title: "New tab",
+        leading: neutralIcon("Search"),
+        urgency: null,
+      };
+
     case "new-thread":
       return {
         title: "New chat",

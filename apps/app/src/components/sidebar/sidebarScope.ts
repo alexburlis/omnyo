@@ -306,7 +306,7 @@ export function sidebarSpaceForPath(path: string): SidebarSpace | null {
     if (pathname === base || pathname.startsWith(`${base}/`)) return space;
   }
 
-  return pathname === "/" || routeThreadId(pathname) !== null ? "agents" : null;
+  return pathname === "/" || /^\/new-tab(?:\/|$)/u.test(pathname) || routeThreadId(pathname) !== null ? "agents" : null;
 }
 
 export function sidebarSpaceForPaneContent(
@@ -314,6 +314,7 @@ export function sidebarSpaceForPaneContent(
   scope: SidebarScope = INBOX_SIDEBAR_SCOPE,
   composeProjectId?: string,
 ): SidebarSpace | null {
+  if (content.kind === "chat-picker") return "agents";
   if (content.kind === "thread" || content.kind === "new-thread") {
     const projectId =
       content.kind === "thread" ? content.projectId : composeProjectId;

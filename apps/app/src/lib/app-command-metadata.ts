@@ -265,7 +265,7 @@ export const APP_COMMAND_GROUPS: readonly AppCommandGroup[] = [
       command(
         "pane.tab.new",
         "New pane tab",
-        "Open New chat in a new tab in the focused pane.",
+        "Choose a chat in a new tab in the focused pane.",
       ),
       command(
         "pane.tab.close",

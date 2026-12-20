@@ -112,6 +112,13 @@ export function isSamePaneContent(
 ): boolean {
   if (content.kind === "new-thread") return candidate.kind === "new-thread";
 
+  if (content.kind === "chat-picker") {
+    return (
+      candidate.kind === "chat-picker" &&
+      candidate.pickerId === content.pickerId
+    );
+  }
+
   if (content.kind === "thread") {
     return (
       candidate.kind === "thread" &&

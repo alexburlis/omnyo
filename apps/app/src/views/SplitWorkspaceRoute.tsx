@@ -86,6 +86,7 @@ export default function SplitWorkspaceRoute() {
     isChatOnlyMember &&
     (routeContent === null ||
       routeContent.kind === "new-thread" ||
+      routeContent.kind === "chat-picker" ||
       routeContent.kind === "thread")
   ) {
     return (
