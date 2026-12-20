@@ -439,6 +439,12 @@ try {
         },
         pluginSdkApp: {
           experimental_Icon: IconStub,
+          experimental_ProviderIcon: ({ providerKind, provider, className }) =>
+            react.createElement("span", {
+              className,
+              "data-provider": providerKind + "/" + provider.id,
+              "data-logo": provider.logoUrl,
+            }),
           experimental_ResponsiveDrawerShell: ({ open, srLabel, children }) =>
             open
               ? react.createElement("div", { role: "dialog", "aria-label": srLabel }, children)
@@ -1042,7 +1048,10 @@ try {
         return view;
       },
       experimental_useProjectSidebarItems: () => [],
-      experimental_useProviders: () => ({ status: "ready", providers: [] }),
+      experimental_useProviders: () => ({
+        status: "ready",
+        providers: [{ id: "codex", displayName: "Codex", logoUrl: "/codex.svg" }],
+      }),
       definePluginApp: (setup) => setup,
       experimental_threadIndicators: {
         strongest: (values) => values.find((value) => value !== null) ?? null,
@@ -1185,6 +1194,7 @@ try {
                   activeThreadId: fixture.active,
                   activeProjectId: base.projectId,
                   experimental_scope: fixture.scope,
+                  experimental_localHostId: fixture.localHostId,
                   isCompactViewport: fixture.compact,
                   searchQuery: "",
                   onNavigate: () => {},
@@ -3223,6 +3233,62 @@ try {
 
     if (process.env.OMNYO_TEST_SCREENSHOT)
       await page.screenshot({ path: process.env.OMNYO_TEST_SCREENSHOT });
+    await finishRun();
+  }
+
+  if (process.argv.includes("--run-context-only")) {
+    await page.evaluate(() => {
+      const fixture = globalThis.__rowInteractions;
+      document.documentElement.dataset.interfaceDetail = "minimalist";
+      document.querySelector('main[data-omnyo-plugin="chat-topics"]').style.width = "280px";
+      fixture.patch("active", {
+        providerId: "codex",
+        host: { id: "local", name: "Mac Pro" },
+        environment: { branchName: "main" },
+      });
+      fixture.render();
+    });
+    const context = page.locator('[data-sidebar-thread-id="active"] .ct-run-context');
+    await context.waitFor({ state: "attached" });
+    assert.equal(await context.isVisible(), false);
+    await page.evaluate(() => (document.documentElement.dataset.interfaceDetail = "detailed"));
+    await context.waitFor();
+    assert.equal(await context.getAttribute("title"), "Codex · main");
+    const logo = context.locator('[data-provider="agent/codex"]');
+    assert.equal(await logo.getAttribute("data-logo"), "/codex.svg");
+    const git = context.locator('[data-icon="GitBranch"]');
+    const left = () => Promise.all([logo, git].map((icon) => icon.evaluate((el) => el.offsetLeft)));
+    const local = await left();
+    await page.evaluate(() => {
+      const fixture = globalThis.__rowInteractions;
+      fixture.localHostId = "local";
+      fixture.render();
+    });
+    await patchThread("active", { host: { id: "local", name: "Renamed Mac" } });
+    assert.equal(await context.getAttribute("title"), "Codex · main");
+    await patchThread("active", { host: { id: "remote", name: "Build Mac" } });
+    await context.getByText("Build Mac", { exact: true }).waitFor();
+    assert.equal(await context.getAttribute("title"), "Codex · main · Build Mac");
+    assert.deepEqual(await left(), local);
+    assert.deepEqual(await context.locator(":scope > span").allTextContents(), [
+      "Codex",
+      "main",
+      "Build Mac",
+    ]);
+    await setScope({ kind: "inbox" });
+    await supplyInbox(fixtureInbox());
+    await expandRunning();
+    const inbox = page.locator('[data-feed-row="active"] .ct-run-context');
+    await inbox.waitFor();
+    assert.equal(await inbox.getAttribute("title"), "Codex · main · Build Mac");
+    await patchThread("active", { environment: null });
+    await inbox.locator('[data-icon="GitBranch"]').waitFor({ state: "detached" });
+    assert.equal(await inbox.getAttribute("title"), "Codex · Build Mac");
+    await page.evaluate(() => (document.documentElement.dataset.interfaceDetail = "minimalist"));
+    assert.equal(await inbox.isVisible(), false);
+    checks.push(
+      "Detailed shows provider, stable branch and remote machine in Projects and Inbox. Minimalist hides the row.",
+    );
     await finishRun();
   }
 

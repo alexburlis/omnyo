@@ -40,7 +40,13 @@ import { SharedChatSpinners } from "./components/shared-chat-spinners.tsx";
 import "./components/shared-chat-spinners.css";
 import { ListMotion } from "./components/list-motion.tsx";
 import { placeHint, type HintPlacement } from "./lib/hint-placement.ts";
-import { RowRail, RowTrailing, RunContext, SubChatToggle } from "./components/row-rail.tsx";
+import {
+  ViewerHostIdContext,
+  RowRail,
+  RowTrailing,
+  RunContext,
+  SubChatToggle,
+} from "./components/row-rail.tsx";
 import { OnYouChip } from "./components/on-you-chip.tsx";
 import { DOT_LABEL, StateDot, nodeDot, rootDot, type DotKind } from "./components/state-dot.tsx";
 import { InboxSectionSettings } from "./components/inbox-settings.tsx";
@@ -1537,7 +1543,11 @@ export default definePluginApp((app) => {
     id: "topics",
     title: "Chats by state",
     description: "Each project's chats sorted by state, plus an Inbox of chats that need you.",
-    component: ChatList,
+    component: (props) => (
+      <ViewerHostIdContext value={props.experimental_localHostId ?? null}>
+        <ChatList {...props} />
+      </ViewerHostIdContext>
+    ),
   });
   app.slots.settingsSection({
     id: "tags",
