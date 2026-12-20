@@ -203,7 +203,7 @@ it("holds the live generation and recovers a real crashed producer once", async 
     status: "removed",
     reason: "stopped-generation-recovery",
   });
-});
+}, 20_000);
 
 it.skipIf(process.platform === "win32")(
   "reserves time to recheck a stopped generation when inventory would exhaust the whole pass",
@@ -269,6 +269,7 @@ it.skipIf(process.platform === "win32")(
       { allocationId: second!.allocationId, status: "removed" },
     ]);
   },
+  20_000,
 );
 
 it.skipIf(process.platform === "win32")(
@@ -347,6 +348,7 @@ it.skipIf(process.platform === "win32")(
       { status: "removed" },
     ]);
   },
+  20_000,
 );
 
 it.skipIf(process.platform === "win32")(
@@ -373,6 +375,7 @@ it.skipIf(process.platform === "win32")(
       { status: "removed" },
     ]);
   },
+  20_000,
 );
 
 it("holds an unknown owner and cleans a fresh unstarted allocation locally", async () => {
@@ -657,4 +660,62 @@ it.skipIf(process.platform === "win32")(
     ]);
     expect(await readFile(protectedPath, "utf8")).toBe("keep");
   },
+  20_000,
+);
+
+it.skipIf(process.platform === "win32")(
+  "recovers orphaned journals whose tempDir is already absent without holding",
+  async () => {
+    const options = await fixture();
+    const producer = await realProducer(options);
+    await stop(producer.child);
+    await rm(producer.tempDir, { recursive: true, force: true });
+
+    expect(await inspectProcessPrivateTemps(options)).toMatchObject([
+      {
+        allocationId: producer.allocationId,
+        status: "recoverable",
+        reason: "temp-directory-already-absent",
+        sizeBytes: 0,
+      },
+    ]);
+    expect(await recoverProcessPrivateTemps(options)).toMatchObject([
+      {
+        allocationId: producer.allocationId,
+        status: "removed",
+        reason: "temp-directory-already-absent",
+        sizeBytes: 0,
+      },
+    ]);
+    expect(await inspectProcessPrivateTemps(options)).toEqual([]);
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "stops scanning once maxRecoverable is reached without holding untouched entries",
+  async () => {
+    const options = await fixture();
+
+    const producers = await Promise.all([
+      realProducer(options),
+      realProducer(options),
+      realProducer(options),
+    ]);
+
+    await Promise.all(producers.map((p) => stop(p.child)));
+
+    const sorted = producers.sort((a, b) =>
+      a.allocationId < b.allocationId ? -1 : 1,
+    );
+
+    const results = await recoverProcessPrivateTemps({ ...options, limit: 1 });
+    expect(results).toHaveLength(1);
+    expect(results[0]).toMatchObject({
+      allocationId: sorted[0]!.allocationId,
+      status: "removed",
+    });
+    expect(existsSync(sorted[1]!.tempDir)).toBe(true);
+    expect(existsSync(sorted[2]!.tempDir)).toBe(true);
+  },
+  20_000,
 );

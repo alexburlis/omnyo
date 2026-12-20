@@ -506,6 +506,7 @@ export {
 
 export {
   canHydrateRetainedEventOutputRowsWithinDataByteLimit,
+  deleteArchivedRetainedEventOutputs,
   deleteExpiredRetainedEventOutputs,
   hydrateRetainedEventOutputRows,
   hydrateRetainedEventOutputRowsWithinDataByteLimit,
@@ -514,6 +515,7 @@ export {
 } from "./retained-event-outputs.js";
 
 export {
+  ARCHIVED_EVENT_OUTPUT_RETENTION_MS,
   COMPLETED_EVENT_OUTPUT_RETENTION_MS,
   RETAINED_EVENT_OUTPUT_TARGETS,
 } from "../retained-event-output.js";

@@ -1,4 +1,5 @@
-import { and, eq, gt, inArray, lte, sql } from "drizzle-orm";
+import { zstdCompressSync, zstdDecompressSync } from "node:zlib";
+import { and, eq, gt, inArray, isNotNull, lte, sql } from "drizzle-orm";
 import {
   parseLegacyImageGenerationCompletion,
   type ThreadEventItemType,
@@ -15,7 +16,7 @@ import {
   type RetainedEventOutputPath,
   type RetainedEventOutputTarget,
 } from "../retained-event-output.js";
-import { events, retainedEventOutputs } from "../schema.js";
+import { events, retainedEventOutputs, threads } from "../schema.js";
 import { queryInSqliteVariableBatches } from "./sqlite-variable-batches.js";
 
 const COMPLETED_EVENT_OUTPUT_TRUNCATION_MARKER =
@@ -227,6 +228,29 @@ export function prepareLegacyImageGenerationOutputData(args: {
   });
 }
 
+const RETAINED_OUTPUT_COMPRESSION_MIN_CHARS = 512;
+
+const RETAINED_OUTPUT_ZSTD_ENCODING = "zstd-b64";
+
+function encodeRetainedOutputValue(value: string): string {
+  const rawJson = JSON.stringify(value);
+
+  if (rawJson.length < RETAINED_OUTPUT_COMPRESSION_MIN_CHARS) {
+    return rawJson;
+  }
+
+  const rawBytes = Buffer.byteLength(rawJson, "utf8");
+  const compressed = zstdCompressSync(Buffer.from(rawJson, "utf8"));
+
+  const envelope = JSON.stringify({
+    __omnyoEncoding: RETAINED_OUTPUT_ZSTD_ENCODING,
+    jsonBytes: rawBytes,
+    data: compressed.toString("base64"),
+  });
+
+  return Buffer.byteLength(envelope, "utf8") < rawBytes ? envelope : rawJson;
+}
+
 export function insertPreparedRetainedEventOutput(
   db: DbQueryConnection,
   args: InsertPreparedRetainedEventOutputArgs,
@@ -236,7 +260,7 @@ export function insertPreparedRetainedEventOutput(
       eventId: args.eventId,
       expiresAt: args.output.expiresAt,
       outputPath: args.output.outputPath,
-      value: JSON.stringify(args.output.value),
+      value: encodeRetainedOutputValue(args.output.value),
     })
     .onConflictDoNothing()
     .run();
@@ -261,11 +285,27 @@ export function copyRetainedEventOutput(
 function decodeRetainedOutputValue(encodedValue: string): string {
   const value: unknown = JSON.parse(encodedValue);
 
-  if (typeof value !== "string") {
-    throw new Error("Retained output value is not an encoded string");
+  if (typeof value === "string") {
+    return value;
   }
 
-  return value;
+  if (
+    isJsonObject(value) &&
+    value.__omnyoEncoding === RETAINED_OUTPUT_ZSTD_ENCODING &&
+    typeof value.data === "string"
+  ) {
+    const decompressed = zstdDecompressSync(
+      Buffer.from(value.data, "base64"),
+    ).toString("utf8");
+
+    const decoded: unknown = JSON.parse(decompressed);
+
+    if (typeof decoded === "string") {
+      return decoded;
+    }
+  }
+
+  throw new Error("Retained output value is not an encoded string");
 }
 
 function hydratableOutputItem(
@@ -386,7 +426,7 @@ function listRetainedEventOutputSizes(
         .select({
           eventId: retainedEventOutputs.eventId,
           outputPath: retainedEventOutputs.outputPath,
-          valueBytes: sql<number>`octet_length(${retainedEventOutputs.value})`,
+          valueBytes: sql<number>`CASE WHEN substr(${retainedEventOutputs.value}, 1, 1) = '{' AND json_valid(${retainedEventOutputs.value}) AND json_extract(${retainedEventOutputs.value}, '$.__omnyoEncoding') = 'zstd-b64' THEN CAST(COALESCE(json_extract(${retainedEventOutputs.value}, '$.jsonBytes'), octet_length(${retainedEventOutputs.value})) AS INTEGER) ELSE octet_length(${retainedEventOutputs.value}) END`,
         })
         .from(retainedEventOutputs)
         .where(
@@ -527,6 +567,56 @@ export function deleteExpiredRetainedEventOutputs(
     .innerJoin(events, eq(events.id, retainedEventOutputs.eventId))
     .where(lte(retainedEventOutputs.expiresAt, args.expiredAtOrBefore))
     .orderBy(retainedEventOutputs.expiresAt, retainedEventOutputs.eventId)
+    .limit(args.limit)
+    .all();
+
+  if (rows.length === 0) {
+    return { deleted: 0, deletedBytes: 0, threadIds: [] };
+  }
+
+  const eventIds = rows.map((row) => row.eventId);
+
+  const result = db
+    .delete(retainedEventOutputs)
+    .where(inArray(retainedEventOutputs.eventId, eventIds))
+    .run();
+
+  return {
+    deleted: result.changes,
+    deletedBytes: rows.reduce((total, row) => total + row.valueBytes, 0),
+    threadIds: [...new Set(rows.map((row) => row.threadId))],
+  };
+}
+
+export interface DeleteArchivedRetainedEventOutputsArgs {
+  archivedBefore: number;
+  limit: number;
+}
+
+export function deleteArchivedRetainedEventOutputs(
+  db: DbQueryConnection,
+  args: DeleteArchivedRetainedEventOutputsArgs,
+): DeleteExpiredRetainedEventOutputsResult {
+  if (args.limit <= 0) {
+    return { deleted: 0, deletedBytes: 0, threadIds: [] };
+  }
+
+  const rows = db
+    .select({
+      eventId: retainedEventOutputs.eventId,
+      threadId: events.threadId,
+      valueBytes: sql<number>`octet_length(${retainedEventOutputs.value})`,
+    })
+    .from(retainedEventOutputs)
+    .innerJoin(events, eq(events.id, retainedEventOutputs.eventId))
+    .innerJoin(threads, eq(threads.id, events.threadId))
+    .where(
+      and(
+        isNotNull(threads.archivedAt),
+        lte(threads.archivedAt, args.archivedBefore),
+      ),
+    )
+    .orderBy(threads.archivedAt, retainedEventOutputs.eventId)
     .limit(args.limit)
     .all();
 
