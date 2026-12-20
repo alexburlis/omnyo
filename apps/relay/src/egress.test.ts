@@ -66,6 +66,32 @@ describe("egress counter", () => {
     expect(restarted.usage("u1").bytes).toBe(0);
   });
 
+  it("keeps used bytes when a higher monthly allowance restores access", () => {
+    const options = {
+      sqlite: database.sqlite,
+      now: () => Date.UTC(2026, 11, 20),
+    };
+
+    const previous = createEgressCounter({
+      ...options,
+      capBytes: 100_000_000_000,
+    });
+
+    previous.add("u1", 100_000_000_001);
+    previous.flush();
+    expect(previous.isOverCap("u1")).toBe(true);
+
+    const raised = createEgressCounter({
+      ...options,
+      capBytes: 150_000_000_000,
+    });
+
+    expect(raised.usage("u1").bytes).toBe(100_000_000_001);
+    expect(raised.isOverCap("u1")).toBe(false);
+    raised.add("u1", 50_000_000_000);
+    expect(raised.isOverCap("u1")).toBe(true);
+  });
+
   it("skips rows for users that no longer exist", () => {
     const counter = createEgressCounter({
       sqlite: database.sqlite,

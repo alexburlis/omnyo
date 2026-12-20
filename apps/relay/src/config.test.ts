@@ -62,7 +62,7 @@ describe("parseRelayConfig", () => {
     const config = parseRelayConfig(xffEnv);
     expect(config.edge).toEqual({ clientIpSource: "xff-rightmost" });
     expect(config.appUrl).toBe("https://relay.example");
-    expect(config.userEgressBytesPerMonth).toBe(100_000_000_000);
+    expect(config.userEgressBytesPerMonth).toBe(150_000_000_000);
     expect(config.maxBufferedBytes).toBe(192 * 1024 * 1024);
     expect(config.installerBytesPerLabelPerDay).toBe(200 * 1024 * 1024);
     expect(config.previewBytesPerLabelPerDay).toBe(1024 * 1024 * 1024);
