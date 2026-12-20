@@ -130,13 +130,29 @@
 }
 .ct-run-context {
   display: none;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
   overflow: hidden;
   color: var(--muted-foreground);
   white-space: nowrap;
-  text-overflow: ellipsis;
 }
 [data-interface-detail="detailed"] .ct-run-context {
-  display: block;
+  display: flex;
+}
+.ct-run-agent,
+.ct-run-branch {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+}
+.ct-run-agent {
+  flex: none;
+  max-width: 45%;
+}
+.ct-run-context > .truncate {
+  max-width: 40%;
 }
 [data-interface-detail="minimalist"]
   :is(.ct-row, .ctf-row, .ctf-kid-row):is([data-state="idle"], [data-state="done"]):not(

@@ -10,6 +10,7 @@ import { useOptimisticPathname } from "@/components/ui/app-route-anchor";
 import { useIsSidebarCompactViewport } from "@/components/ui/sidebar.js";
 import { uiPreferencesQueryKey } from "@/hooks/queries/query-keys";
 import { paneContentForPathname } from "@/views/thread-detail/splitThreadNavigation";
+import { useHostDaemon } from "@/hooks/useHostDaemon";
 import { useRouteState } from "@/hooks/useRouteState";
 import { appToast } from "@/components/ui/app-toast";
 import { formatErrorForDisplay } from "@/lib/http-error";
@@ -61,6 +62,7 @@ export function PluginThreadList({
 
   const isCompactViewport = useIsSidebarCompactViewport();
   const scope = useSidebarScope();
+  const { localDaemonHostId } = useHostDaemon();
   const bootSettled = usePluginFrontendsSettled();
   const queryClient = useQueryClient();
   const [attempt, setAttempt] = useState(0);
@@ -166,6 +168,7 @@ export function PluginThreadList({
           activeProjectId={effectiveActiveProjectId}
           isCompactViewport={isCompactViewport}
           experimental_scope={scope}
+          experimental_localHostId={localDaemonHostId}
           onNavigate={onNavigate}
           searchQuery=""
         />

@@ -3552,6 +3552,11 @@ renders in the same footer row.
 
 **Kept experimental (2026-08-22).** examples only; no shipped consumer has tested the arbitration/fallback model or the accessibility contract.
 
+**Viewing machine (2026-12-20).** `PluginThreadListProps.experimental_localHostId`
+identifies the local daemon on the device displaying the sidebar. Chat Topics
+shows the execution machine last in Detailed mode when its ID differs from
+the viewer's. A missing or null ID leaves the machine hidden.
+
 **Scope prop (2026-10-22).** `PluginThreadListProps.experimental_scope`
 (`PluginSidebarScope`: `{ kind: "inbox" }` or
 `{ kind: "project", projectId }`) passes the navigation rail's selection to

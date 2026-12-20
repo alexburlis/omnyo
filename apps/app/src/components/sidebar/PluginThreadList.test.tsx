@@ -31,6 +31,10 @@ import type { ThreadListReplacement } from "./threadListProvider";
 
 const toast = vi.hoisted(() => ({ error: vi.fn() }));
 
+vi.mock("@/hooks/useHostDaemon", () => ({
+  useHostDaemon: () => ({ localDaemonHostId: "viewer" }),
+}));
+
 vi.mock("@/components/ui/app-toast", () => ({ appToast: toast }));
 
 function pluginReplacement(
@@ -158,6 +162,7 @@ describe("PluginThreadList", () => {
       activeProjectId: null,
       isCompactViewport: false,
       experimental_scope: { kind: "inbox" },
+      experimental_localHostId: "viewer",
       searchQuery: "",
     });
     expect("Original" in (seen[0] ?? {})).toBe(false);

@@ -1,7 +1,8 @@
-import { useSyncExternalStore } from "react";
+import { createContext, useContext, useSyncExternalStore } from "react";
 import type { ReactNode } from "react";
 import {
   experimental_Icon as Icon,
+  experimental_ProviderIcon as ProviderIcon,
   experimental_useProviders,
   type PluginSidebarThread,
 } from "@omnyo/plugin-sdk/app";
@@ -46,20 +47,39 @@ function useMinute() {
   return useSyncExternalStore(subscribe, () => now);
 }
 
+export const ViewerHostIdContext = createContext<string | null>(null);
+
 export function RunContext({ thread }: { thread: PluginSidebarThread }) {
   const { providers } = experimental_useProviders();
 
-  const agent =
-    providers.find((provider) => provider.id === thread.providerId)?.displayName ??
-    thread.providerId;
+  const localHostId = useContext(ViewerHostIdContext);
+  const provider = providers.find((item) => item.id === thread.providerId);
+  const agent = provider?.displayName ?? thread.providerId;
+  const branch = thread.environment?.branchName;
 
-  const label = [agent, thread.host?.name, thread.environment?.branchName]
-    .filter(Boolean)
-    .join(" · ");
+  const machine =
+    localHostId && thread.host && thread.host.id !== localHostId ? thread.host.name : null;
+
+  const label = [agent, branch, machine].filter(Boolean).join(" · ");
 
   return (
     <span className="ct-run-context text-2xs" title={label}>
-      {label}
+      <span className="ct-run-agent">
+        <ProviderIcon
+          providerKind="agent"
+          provider={provider ?? { id: thread.providerId }}
+          className="size-3"
+          aria-hidden
+        />
+        <span className="truncate">{agent}</span>
+      </span>
+      {branch ? (
+        <span className="ct-run-branch">
+          <Icon name="GitBranch" className="size-3 shrink-0" aria-hidden />
+          <span className="truncate">{branch}</span>
+        </span>
+      ) : null}
+      {machine ? <span className="truncate">{machine}</span> : null}
     </span>
   );
 }
