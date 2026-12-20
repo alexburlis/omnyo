@@ -1645,6 +1645,103 @@ try {
       () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
     );
 
+  if (process.argv.includes("--unread-only")) {
+    const check = async (id, unread) => {
+      const row = page.locator(`[data-sidebar-thread-id="${id}"]`);
+      await row.waitFor();
+      const dot = row.locator(":scope > .ct-unread-dot");
+      await dot.waitFor({ state: unread ? "visible" : "detached" });
+      assert.equal(await row.getAttribute("data-unread"), String(unread), id);
+      assert.equal(
+        (await row.getAttribute("aria-label"))?.includes("Unread result") ?? false,
+        unread,
+        id,
+      );
+      const title = row.locator(".ct-row-title, .ctf-title, .ctf-kid-title");
+      assert.equal(
+        await title.evaluate((el) => getComputedStyle(el).fontWeight === "650"),
+        unread,
+        id,
+      );
+
+      if (unread) {
+        assert.ok(
+          await dot.evaluate((el) => {
+            const box = el.getBoundingClientRect();
+
+            const lead = el.parentElement
+              .querySelector(":scope > :not(.ct-unread-dot)")
+              .getBoundingClientRect();
+
+            return (
+              box.width >= 6 &&
+              box.right <= lead.left &&
+              box.left >= el.parentElement.getBoundingClientRect().left
+            );
+          }),
+          `${id}: unread dot fits in the leading gutter`,
+        );
+      }
+    };
+
+    await setActive(null);
+    await page.evaluate(() => {
+      const fixture = globalThis.__rowInteractions;
+      document.querySelector("main[data-omnyo-plugin] > div").style.width = "240px";
+      fixture.append(2);
+      fixture.patch("extra-0", { parentThreadId: "active", isUnread: true });
+      fixture.patch("extra-1", { experimental_shelvedAt: 10, isUnread: true });
+      fixture.patch("callback", { status: "idle", isUnread: true });
+
+      for (const id of ["active", "human", "error", "pinned"])
+        fixture.patch(id, { isUnread: true });
+    });
+
+    for (const id of ["human", "error", "callback", "pinned", "extra-1"]) await check(id, true);
+    await check("active", false);
+    await patchThread("active", { status: "idle" });
+    await check("active", true);
+    await setActive("active");
+    await patchThread("active", { isUnread: false });
+    await check("active", false);
+    await patchThread("active", { isUnread: true });
+    await check("active", true);
+    assert.equal(
+      await page.locator('[data-sidebar-thread-id="active"]').getAttribute("aria-current"),
+      "page",
+    );
+    await setActive(null);
+    await patchThread("active", { status: "active" });
+    await check("active", false);
+    checks.push(
+      "Project, pinned and Shelf chats show unread results, hidden during work and cleared on read",
+    );
+
+    await setScope({ kind: "inbox" });
+    await supplyInbox(fixtureInbox());
+    await expandRunning();
+
+    for (const section of ["finished", "waiting"]) {
+      const toggle = page.locator(
+        `[data-feed-section="${section}"] .ctf-shelf-toggle[aria-expanded="false"]`,
+      );
+
+      if (await toggle.count()) await toggle.click();
+    }
+
+    await check("active", false);
+
+    for (const id of ["human", "callback", "pinned"]) await check(id, true);
+    await toggleFeedChildren(page.locator('[data-feed-row="active"]'));
+    await check("extra-0", true);
+    await patchThread("extra-0", { isUnread: false });
+    await check("extra-0", false);
+    await patchThread("human", { isUnread: false });
+    await check("human", false);
+    checks.push("Inbox and expanded subchats follow each chat's own read state");
+    await finishRun({ digest: true });
+  }
+
   if (shelfOnly) {
     await page.evaluate(() => {
       const fixture = globalThis.__rowInteractions;
@@ -5329,8 +5426,7 @@ try {
         assert.ok(Math.abs(row.digits.x - row.dot.x) < 1, `${row.id}: count sits in the ring`);
         assert.ok(Math.abs(row.digits.y - row.dot.y) < 1, `${row.id}: count sits in the ring`);
 
-        if (row.unread !== null)
-          assert.ok(row.unread.right <= row.dot.x - 7.5, `${row.id}: unread dot clears the ring`);
+        assert.equal(row.unread, null, `${row.id}: working rows hide the unread dot`);
       }
     };
 

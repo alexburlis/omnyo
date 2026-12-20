@@ -45,6 +45,7 @@ export async function assertNotificationMarkers(page, list) {
             asking: row.dataset.asking === "true",
             unread,
             linkUnread: link.dataset.unread === "true",
+            marked: link.querySelector(":scope > .ct-unread-dot") !== null,
             interactive,
             height: row.getBoundingClientRect().height,
             meta: row.querySelector(".ct-row-meta, .ct-row-meta-text") !== null,
@@ -90,17 +91,18 @@ export async function assertNotificationMarkers(page, list) {
       assert.equal(row.meta, false, `${row.id}: the row has no description line`);
       assert.ok(row.height <= 34, `${row.id}: one line per chat`);
       assert.equal(row.unread, row.linkUnread, `${row.id}: row and link agree on unread`);
+      assert.equal(row.marked, row.unread, `${row.id}: only unread rows have an unread dot`);
+
+      if (row.state === "run") assert.equal(row.unread, false, `${row.id}: working hides unread`);
       assert.equal(row.shadow, "none", `${row.id}: no edge bar or outline`);
 
       if (row.active) {
         const [red, green, blue, alpha] = row.background;
 
-        assert.equal(row.unread, false, `${row.id}: the open chat counts as read`);
         assert.ok(
           alpha > 0 && Math.max(red, green, blue) - Math.min(red, green, blue) <= 8,
           `${row.id}: the open chat has the soft neutral accent fill`,
         );
-        assert.notEqual(row.titleWeight, "650", `${row.id}: bold is reserved for unread chats`);
       } else if (!row.interactive && row.asking)
         assert.ok(
           row.background[3] > 0,
@@ -109,7 +111,9 @@ export async function assertNotificationMarkers(page, list) {
       else if (!row.interactive)
         assert.equal(row.background[3], 0, `${row.id}: a resting row that is not open has no fill`);
 
-      if (row.unread) {
+      if (!row.unread)
+        assert.notEqual(row.titleWeight, "650", `${row.id}: bold is reserved for unread chats`);
+      else {
         assert.equal(row.titleWeight, "650", `${row.id}: an unread title is bold`);
 
         if (row.state !== "run")

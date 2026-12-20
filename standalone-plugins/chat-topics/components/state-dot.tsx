@@ -43,6 +43,16 @@ export function rootDot(node: ChatNode): DotKind {
   return rootAttention(node).asking ? "need" : nodeDot(node);
 }
 
+export function UnreadDot() {
+  return <span className="ct-unread-dot" aria-hidden />;
+}
+
+export function chatRowLabel(title: string, unread: boolean, selected: boolean): string {
+  const label = unread ? `${title}. Unread result` : title;
+
+  return selected ? `${label}, selected` : label;
+}
+
 interface StateDotProps {
   kind: DotKind;
   label: string | null;
