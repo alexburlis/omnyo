@@ -1372,9 +1372,10 @@
 }
 .ctf-orbit {
   position: absolute;
-  inset: -4px;
-  padding: 1.5px;
-  border-radius: 9px;
+  inset: -2.5px;
+  padding: 1.275px;
+  border-radius: 7.5px;
+  opacity: 0.85;
   pointer-events: none;
   mask:
     linear-gradient(black 0 0) content-box,
