@@ -561,8 +561,11 @@ describe("pooled composer prediction", () => {
     suggestion: "Check the update.",
     noSuggestionReason: null,
     archiveReadiness: {
-      ready: false,
+      kind: "open",
       reason: "The update still needs checking.",
+      waitingOn: null,
+      ask: null,
+      recap: null,
     },
   };
 

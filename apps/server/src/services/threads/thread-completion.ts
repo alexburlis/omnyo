@@ -16,6 +16,7 @@ const outcomeReceiptSchema = z.object({
   report: z.discriminatedUnion("status", [
     z.object({
       status: z.literal("complete"),
+      kind: z.enum(["action", "informational"]).optional(),
       outcome: reportText,
       evidence: reportText,
     }),
@@ -92,7 +93,10 @@ const predictionReceiptSchema = z.object({
     basis: z.string(),
     status: z.literal("ready"),
     sameChat: z.literal(true).optional(),
-    archiveReadiness: z.object({ ready: z.literal(true) }),
+    archiveReadiness: z.object({
+      ready: z.literal(true),
+      kind: z.literal("action"),
+    }),
   }),
 });
 

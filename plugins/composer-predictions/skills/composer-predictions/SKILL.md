@@ -66,7 +66,8 @@ subscription connected. Use Composer Predictions settings to choose the provider
 and the fixed model (default `gpt-6.1-sol`).
 
 The same prediction call returns an advisory archive-readiness verdict and a short
-reason. Ready means the whole requested outcome is delivered with proportionate
+reason. Only verified implementations and completed operational actions qualify for archive recommendations. Answers, investigations, reviews, recommendations, plans and drafts are informational even when fully delivered.
+Ready also requires that the whole requested outcome is delivered with proportionate
 evidence and no material obligation remains. Earlier commitments and later
 corrections still count. A finished plan, audit, draft, preparation step or bounded
 handoff does not wait for unrequested implementation or a possible next project.
@@ -79,6 +80,8 @@ part of the requested finish line; a requested submission is complete after
 verified submission. Decisions, approvals, access or work still owed by the user
 or agent are not external waits. This advice never authorizes implementation or
 archives a chat.
+
+For a completed request, use `kind: "action"` for a verified change or operation and `kind: "informational"` for a delivered answer. An older completion without a kind cannot recommend archiving.
 
 In **Same chat** mode, agents use `report_chat_outcome` before writing their final reply text to record a CTO-glanceable outcome phrase and
 brief verification reason (aim <= 80 characters each, without commit SHAs, file
@@ -107,7 +110,7 @@ show “This prediction did not record why it omitted a reply.” without reques
 new inference. A suggestion, new turn or dismissal clears the omission reason.
 
 The `status` and `request` CLI commands and RPCs expose `archiveReadiness`
-(`ready`, `reason` and `waitingOn`, the external event or null); it is null before a successful prediction. A new turn or queued work clears both assessments. Open work withholds the
+(`ready`, optional `kind`, `reason` and `waitingOn`, the external event or null); it is null before a successful prediction. A new turn or queued work clears both assessments. Open work withholds the
 recommendation in core without touching the stored verdict or suggestion. Background inference remains serial and checks the same allowance as manual predictions. A chat that just finished is admitted at once and shows as checking while it waits for the inference slot, ahead of background sweeps, with the latest finished chat first; the four-minute deadline starts when its inference starts.
 
 When Chat Topics is enabled, the same prediction call also picks the one

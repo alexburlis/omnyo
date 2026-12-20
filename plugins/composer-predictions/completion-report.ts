@@ -19,7 +19,7 @@ const evidenceText = z
   .min(1)
   .max(140)
   .describe(
-    "Why it is safe to archive — one terse plain-English verification phrase (aim <= 80 chars, max 140), e.g. 'Live on web and macOS' or 'Tests and build passed'. No SHAs, file paths, commands, version dumps, HTTP codes, or URLs.",
+    "How the result was verified — one terse plain-English verification phrase (aim <= 80 chars, max 140), e.g. 'Live on web and macOS' or 'Tests and build passed'. No SHAs, file paths, commands, version dumps, HTTP codes, or URLs.",
   );
 
 const blockerText = z
@@ -46,6 +46,11 @@ const reportSchema = z.discriminatedUnion("status", [
   z
     .object({
       status: z.literal("complete"),
+      kind: z
+        .enum(["action", "informational"])
+        .describe(
+          "Use action only for a verified requested implementation or operational change. Answers, investigations, recommendations, reviews, plans and drafts are informational.",
+        ),
       outcome: outcomeText,
       evidence: evidenceText,
     })
@@ -63,6 +68,7 @@ const storedReportSchema = z.discriminatedUnion("status", [
   z
     .object({
       status: z.literal("complete"),
+      kind: z.enum(["action", "informational"]).optional(),
       outcome: storedText,
       evidence: storedText,
     })
@@ -121,7 +127,7 @@ export function registerCompletionReports(
     description:
       "Record this chat's outcome separately from the reply for Omnyo's archive assessment.",
     instructions:
-      "In a separate tool call before writing your final reply text (never in the same message as or after your final reply), record a CTO-glanceable outcome (what the chat did) and brief verification reason (why it is ready to archive), or the material blocker and next step. Use the fewest plain words (aim <= 80 chars each): no commit SHAs, file paths, URLs, commands, HTTP codes, version dumps, or raw logs. Use the tool for bookkeeping and answer the user normally. Keep private content and credentials out of the report.",
+      "In a separate tool call before writing your final reply text (never in the same message as or after your final reply), report complete with the outcome and verification, or open with the material blocker and next step. For complete, use kind action only if this request actually implemented and verified a change or performed a requested operation. Use informational for answers, read-only investigations, reviews, recommendations, plans and drafts, even when tools were used or an earlier request changed something. A later request to implement the advice can qualify as action. Partial or unverified work stays open. Use the fewest plain words (aim <= 80 chars each): no commit SHAs, file paths, URLs, commands, HTTP codes, version dumps, or raw logs. Use the tool for bookkeeping and answer the user normally. Keep private content and credentials out of the report.",
     presentation: { suppress: true },
     parameters: z.strictObject({
       report: reportSchema,
@@ -251,7 +257,8 @@ export function registerCompletionReports(
         readiness:
           report.status === "complete"
             ? {
-                ready: true,
+                ready: report.kind === "action",
+                ...(report.kind && { kind: report.kind }),
                 reason: report.evidence,
                 recap: report.outcome,
                 waitingOn: null,

@@ -4,17 +4,24 @@ import { z } from "zod";
 const archiveReadinessSchema = z
   .object({
     ready: z.boolean(),
+    kind: z.enum(["action", "informational"]).optional(),
     reason: z.string().trim().min(1).max(1000),
     waitingOn: z.string().trim().min(1).max(120).nullable().default(null),
     ask: z.string().trim().min(1).max(200).nullable().default(null),
     recap: z.string().trim().min(1).max(400).nullable().default(null),
   })
-  .strict();
+  .strict()
+  .transform((value) => ({
+    ...value,
+    ready: value.ready && value.kind === "action",
+  }));
 
 export function archiveVerdictLabel(
   readiness: z.infer<typeof archiveReadinessSchema>,
 ): string {
   if (readiness.ready) return "Likely ready to archive";
+
+  if (readiness.kind === "informational") return "Information delivered";
 
   return readiness.waitingOn === null
     ? "More work remains"

@@ -169,7 +169,12 @@ function reconcilePredictedGlanceCard(
   card: PredictedGlanceCard,
   archiveReadiness: PredictionState["archiveReadiness"],
 ): PredictedGlanceCard {
-  if (card.status !== "done" || archiveReadiness?.ready !== false) return card;
+  if (
+    card.status !== "done" ||
+    archiveReadiness?.ready !== false ||
+    archiveReadiness.kind === "informational"
+  )
+    return card;
 
   const cleaned = (archiveReadiness.ask ?? archiveReadiness.reason)
     .replace(/\p{Cc}+/gu, " ")
