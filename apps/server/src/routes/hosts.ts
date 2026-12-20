@@ -79,7 +79,6 @@ import {
   callHostRetryableOnlineRpc,
 } from "../services/hosts/online-rpc.js";
 import {
-  clearPendingMacosLaunchAgentRepair,
   countBlockingActiveThreadsForMacosRepair,
   dismissCaughtMacosPermission,
   isMacosLaunchAgentRepairPending,
@@ -808,13 +807,7 @@ export function registerHostRoutes(
       command: { type: "host.macos_permissions" },
     });
 
-    if (
-      result.launchAgentAttribution.status === "appBundle" &&
-      !result.launchAgentAttribution.plistUpdatedPendingRestart
-    ) {
-      clearPendingMacosLaunchAgentRepair(deps.db, hostId);
-    }
-
+    // INVARIANT: Only the idle repair path can verify whether a queued restart is still needed.
     const caughtIssues = reconcileCaughtMacosPermissions(
       deps.db,
       hostId,
