@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { readRunningRowsLimit, setRunningExpanded, setRunningShowAll } from "../lib/feed-store.ts";
+import { setRunningExpanded } from "../lib/feed-store.ts";
 
-it("reveals all Running rows for the session without storing a lasting preference", () => {
+it("persists only whether Running is expanded", () => {
   const stored = new Map<string, string>();
   Object.assign(globalThis, {
     window: {
@@ -14,16 +14,12 @@ it("reveals all Running rows for the session without storing a lasting preferenc
   });
 
   try {
-    assert.equal(readRunningRowsLimit(), 5);
-    setRunningShowAll(true);
-    assert.equal(readRunningRowsLimit(), Infinity);
-    assert.deepEqual([...stored.keys()], []);
+    const key = "chat-topics:inbox-running-open";
     setRunningExpanded(false);
+    assert.deepEqual([...stored], [[key, "false"]]);
     setRunningExpanded(true);
-    assert.equal(readRunningRowsLimit(), Infinity);
-    assert.deepEqual([...stored.keys()], ["chat-topics:inbox-running-open"]);
+    assert.deepEqual([...stored], [[key, "true"]]);
   } finally {
-    setRunningShowAll(false);
     Reflect.deleteProperty(globalThis, "window");
   }
 });
