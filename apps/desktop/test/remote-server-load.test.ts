@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  activateRemoteServer,
   loadRemoteServerPage,
   type LoadRemoteServerPageArgs,
 } from "../src/remote-server-load.js";
@@ -50,6 +51,49 @@ function createHarness(
     ...overrides,
   };
 }
+
+describe("activateRemoteServer", () => {
+  it("keeps the existing runtime when the remote page fails to load", async () => {
+    const args = {
+      ...createHarness(),
+      onPageLoaded: vi.fn(async () => {}),
+      stopOwnedRuntime: vi.fn(async () => {}),
+      startRemoteSystemConfigSync: vi.fn(),
+    };
+
+    await expect(activateRemoteServer(args)).resolves.toBe(false);
+    expect(args.onPageLoaded).not.toHaveBeenCalled();
+    expect(args.stopOwnedRuntime).not.toHaveBeenCalled();
+    expect(args.startRemoteSystemConfigSync).not.toHaveBeenCalled();
+  });
+
+  it.each(["page setup", "runtime shutdown"])(
+    "does not start notifications for a server superseded during %s",
+    async (stage) => {
+      let current = true;
+
+      const args = {
+        ...createHarness({
+          isCurrent: () => current,
+          loadUrl: async () => {},
+        }),
+        async onPageLoaded() {
+          if (stage === "page setup") current = false;
+        },
+        stopOwnedRuntime: vi.fn(async () => {
+          current = false;
+        }),
+        startRemoteSystemConfigSync: vi.fn(),
+      };
+
+      await expect(activateRemoteServer(args)).resolves.toBe(false);
+      expect(args.stopOwnedRuntime).toHaveBeenCalledTimes(
+        stage === "page setup" ? 0 : 1,
+      );
+      expect(args.startRemoteSystemConfigSync).not.toHaveBeenCalled();
+    },
+  );
+});
 
 describe("loadRemoteServerPage", () => {
   it("turns an unreachable host into a named error view with the way out", async () => {

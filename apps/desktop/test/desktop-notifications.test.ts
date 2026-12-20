@@ -8,6 +8,7 @@ import {
   macNotificationAudio,
   startDesktopNotifications,
 } from "../src/desktop-notifications.js";
+import { activateRemoteServer } from "../src/remote-server-load.js";
 
 class TestNotification extends EventEmitter {
   show = vi.fn(() => this.emit("show"));
@@ -272,7 +273,7 @@ describe("desktop notification owner", () => {
     }
   });
 
-  it("reports computer activity when connected and when the screen locks", async () => {
+  it("reports activity, heartbeats and screen locks after switching to a custom server", async () => {
     const reports: unknown[] = [];
 
     const server = createServer(async (request, response) => {
@@ -301,22 +302,53 @@ describe("desktop notification owner", () => {
       throw new Error("Missing port");
     const args = options();
 
-    const owner = startDesktopNotifications({
-      ...args,
-      serverUrl: `http://127.0.0.1:${address.port}`,
-      clientId: "desktop-test-owner",
-      fetchImpl: fetch,
-      getCookie: async () => "",
-      readPresence: () => ({ idleSeconds: 7, locked: false }),
-    });
+    const desktop: {
+      notifications?: ReturnType<typeof startDesktopNotifications>;
+    } = {};
+
+    let idleSeconds = 7;
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
 
     try {
+      const loaded = await activateRemoteServer({
+        serverUrl: `http://127.0.0.1:${address.port}`,
+        isCurrent: () => true,
+        loadUrl: vi.fn(async () => {}),
+        loadStartupError: vi.fn(async () => {}),
+        logWarning: vi.fn(),
+        onPageLoaded: vi.fn(async () => {}),
+        async stopOwnedRuntime() {
+          desktop.notifications?.stop();
+          delete desktop.notifications;
+        },
+        startRemoteSystemConfigSync(serverUrl) {
+          desktop.notifications = startDesktopNotifications({
+            ...args,
+            serverUrl,
+            clientId: "desktop-test-owner",
+            fetchImpl: fetch,
+            getCookie: async () => "",
+            readPresence: () => ({ idleSeconds, locked: false }),
+          });
+        },
+      });
+
+      expect(loaded).toBe(true);
       await vi.waitFor(() =>
         expect(reports).toEqual([
           { clientId: "desktop-test-owner", idleSeconds: 7, locked: false },
         ]),
       );
-      owner.reportPresence({ idleSeconds: 9, locked: true });
+      idleSeconds = 0;
+      vi.advanceTimersByTime(30_000);
+      await vi.waitFor(() =>
+        expect(reports.at(-1)).toEqual({
+          clientId: "desktop-test-owner",
+          idleSeconds: 0,
+          locked: false,
+        }),
+      );
+      desktop.notifications?.reportPresence({ idleSeconds: 9, locked: true });
       await vi.waitFor(() =>
         expect(reports.at(-1)).toEqual({
           clientId: "desktop-test-owner",
@@ -326,7 +358,8 @@ describe("desktop notification owner", () => {
       );
       expect(args.onError).not.toHaveBeenCalled();
     } finally {
-      owner.stop();
+      desktop.notifications?.stop();
+      vi.useRealTimers();
 
       for (const client of websocket.clients) client.terminate();
       await new Promise<void>((resolve) => websocket.close(() => resolve()));
