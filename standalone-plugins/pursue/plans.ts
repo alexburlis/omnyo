@@ -33,6 +33,8 @@ const recordSchema = z.object({
   projectId: z.string(),
   environmentId: z.string(),
   hostId: z.string(),
+  // hostId and environmentId identify the original plan. Only cross-machine runs have a target.
+  target: z.object({ hostId: z.string(), path: z.string().nullable() }).optional(),
   path: z.string(),
   sha256: z.string(),
   objective: z.string(),
@@ -56,19 +58,7 @@ type PlanRunLifecycle =
   | { kind: "started-uninitialized"; threadId: string }
   | { kind: "ready"; threadId: string };
 
-type PlanRunBase = {
-  key: string;
-  sourceThreadId: string;
-  projectId: string;
-  environmentId: string;
-  hostId: string;
-  path: string;
-  sha256: string;
-  objective: string;
-  selection: Selection;
-  requestId: string;
-  createdAt: string;
-};
+type PlanRunBase = Omit<StoredRunRecord, "goalInitialized" | "threadId" | "phase">;
 
 type PlanRun = PlanRunBase & { lifecycle: PlanRunLifecycle };
 
@@ -373,15 +363,24 @@ export function planObjective(path: string) {
 }
 
 function executionPrompt(record: PlanRun) {
+  const location = record.target
+    ? "Run the work in this chat’s selected workspace. The plan stays on source machine " +
+      JSON.stringify(record.hostId) +
+      ". Use omnyo file read --host <source-machine-id> --json <path> to read it and omnyo file write --host <source-machine-id> --expected-sha256 <current-hash> --stdin <path> for progress updates. Pass the original path as one literal argument."
+    : "";
+
   return [
     `Execute the implementation or experiment described in this saved plan: ${JSON.stringify(record.path)}.`,
     `Plan SHA-256 at selection: ${record.sha256}. Source conversation: @thread:${record.sourceThreadId}.`,
+    location,
     "Read the entire plan and the current workspace instructions before acting. Verify the selected SHA-256; if the file changed, stop and report that a refreshed selection is required. Update the plan's progress and retain the evidence required by its execution acceptance criteria.",
     "This is an execution request. A scope paragraph recording the earlier planning-only turn is historical context; distinguish it from the proposed implementation phases and execution acceptance. Merely checking that the document exists or is implementation-ready does not complete this request.",
     "The Execute click authorizes starting implementation within current authority. It does not approve new provider spend, paid features, purchases, new accounts, publication, deployment, data deletion or other effects beyond existing explicit authority. Preserve every budget and approval gate in the plan and current instructions.",
     "Work until the implementation and its execution acceptance are complete. Do not replace the requested work with a new plan or a to-do list.",
     "Goals checks this run independently. If only the user or an external approval can unblock the next required action, clear this run's goal with `omnyo pursue goal clear`, report the exact gate and next actor, and stop. Never iterate against missing authority or credentials.",
-  ].join("\n\n");
+  ]
+    .filter(Boolean)
+    .join("\n\n");
 }
 
 export function createPlanService(api: PluginApi, installGoal: GoalInstaller) {
@@ -468,8 +467,7 @@ export function createPlanService(api: PluginApi, installGoal: GoalInstaller) {
   }
 
   async function existingRecord(plan: { key: string; hostId: string; path: string }) {
-    const current = await readRecord(plan.key);
-    const records = await readLegacyRecords();
+    const [current, records] = await Promise.all([readRecord(plan.key), readLegacyRecords()]);
     const identity = fileIdentity(plan.hostId, plan.path);
 
     const matches = records.filter(
@@ -560,7 +558,44 @@ export function createPlanService(api: PluginApi, installGoal: GoalInstaller) {
     };
   }
 
-  async function selectionFor(thread: Thread, environmentId: string) {
+  async function planMachines(projectId: string, sourceHostId: string) {
+    const [project, hosts] = await Promise.all([
+      api.sdk.projects.get({ projectId }),
+      api.sdk.hosts.list(),
+    ]);
+
+    return hosts.map((host) => {
+      const path = project.sources.find((source) => source.hostId === host.id)?.path ?? null;
+      let unavailable: string | null = null;
+
+      if (host.status !== "connected" || host.lifecycle.phase !== "active") unavailable = "Offline";
+      else if (host.executionEnabled === false) unavailable = "Execution disabled";
+      else if (host.id !== sourceHostId && project.kind !== "personal" && !path)
+        unavailable = "Project not set up";
+
+      return {
+        hostId: host.id,
+        name: host.name,
+        unavailable,
+        path: project.kind === "personal" ? null : path,
+      };
+    });
+  }
+
+  async function resolveTarget(projectId: string, sourceHostId: string, targetHostId?: string) {
+    if (targetHostId === undefined || targetHostId === sourceHostId) return undefined;
+    const choices = await planMachines(projectId, sourceHostId);
+    const target = choices.find((item) => item.hostId === targetHostId);
+
+    if (!target || target.unavailable)
+      throw new Error(
+        "The selected machine is unavailable for this project. Refresh and choose a machine.",
+      );
+
+    return { hostId: target.hostId, path: target.path };
+  }
+
+  async function selectionFor(thread: Thread, environmentId: string, includeMachines = false) {
     const config = await defaults();
 
     const [current, catalog] = await Promise.all([
@@ -588,7 +623,8 @@ export function createPlanService(api: PluginApi, installGoal: GoalInstaller) {
             serviceTier: "default",
           };
 
-    if (catalog.modelLoadError)
+    // Keep the machine selector available when only the source catalog failed.
+    if (catalog.modelLoadError && !includeMachines)
       throw new Error("The model catalog is unavailable. Try again when the provider is ready.");
 
     try {
@@ -625,8 +661,11 @@ export function createPlanService(api: PluginApi, installGoal: GoalInstaller) {
     await locked(key.data.planExecutionKey, async () => {
       const record = await readRecord(key.data.planExecutionKey);
 
-      if (record === null || !ownedBy(record, thread))
+      if (record === null || !(await ownedBy(record, thread)))
         throw new Error("The execution thread does not match its saved plan.");
+
+      // A new checkout may still be provisioning at thread.created. The idle hook retries setup.
+      if (thread.environmentId === null) return;
 
       switch (record.lifecycle.kind) {
         case "ready":
@@ -650,11 +689,22 @@ export function createPlanService(api: PluginApi, installGoal: GoalInstaller) {
     });
   }
 
-  function ownedBy(record: PlanRunBase, thread: Thread) {
+  async function ownedBy(record: PlanRunBase, thread: Thread) {
+    if (record.projectId !== thread.projectId || thread.parentThreadId !== record.sourceThreadId)
+      return false;
+
+    if (!record.target) return thread.environmentId === record.environmentId;
+
+    if (thread.environmentId === null) return true;
+    const environment = await api.sdk.environments.get({ environmentId: thread.environmentId });
+
     return (
-      record.projectId === thread.projectId &&
-      thread.parentThreadId === record.sourceThreadId &&
-      thread.environmentId === record.environmentId
+      environment.projectId === record.projectId &&
+      environment.hostId === record.target.hostId &&
+      (record.target.path === null ||
+        (environment.path !== null &&
+          fileIdentity(environment.hostId, environment.path) ===
+            fileIdentity(record.target.hostId, record.target.path)))
     );
   }
 
@@ -811,7 +861,7 @@ export function createPlanService(api: PluginApi, installGoal: GoalInstaller) {
     };
   }
 
-  async function preview(reference: PlanReference) {
+  async function preview(reference: PlanReference & { includeMachines?: boolean }) {
     const plan = await readPlan(reference);
 
     if (plan === null) return { kind: "not-plan" as const };
@@ -831,6 +881,15 @@ export function createPlanService(api: PluginApi, installGoal: GoalInstaller) {
         };
     }
 
+    const actionable = record === null && execution.kind === "actionable";
+
+    const [defaults, choices] = await Promise.all([
+      actionable ? selectionFor(plan.thread, plan.environmentId, reference.includeMachines) : null,
+      actionable && reference.includeMachines
+        ? planMachines(plan.thread.projectId, plan.hostId)
+        : null,
+    ]);
+
     return {
       kind: "plan" as const,
       title: plan.title,
@@ -839,11 +898,19 @@ export function createPlanService(api: PluginApi, installGoal: GoalInstaller) {
       state: plan.state,
       execution,
       environmentId: plan.environmentId,
-      ...(record !== null
-        ? { selection: record.selection, selectionIssue: null }
-        : execution.kind === "actionable"
-          ? await selectionFor(plan.thread, plan.environmentId)
-          : { selection: null, selectionIssue: null }),
+      machines:
+        choices === null
+          ? undefined
+          : {
+              sourceHostId: plan.hostId,
+              choices: choices.map(({ hostId, name, unavailable }) => ({
+                hostId,
+                name,
+                unavailable,
+              })),
+            },
+      selection: record?.selection ?? defaults?.selection ?? null,
+      selectionIssue: defaults?.selectionIssue ?? null,
       run,
     };
   }
@@ -867,12 +934,17 @@ export function createPlanService(api: PluginApi, installGoal: GoalInstaller) {
         "The plan changed. Refresh the card and review the current file before executing.",
       );
 
-    const [catalog, current] = await Promise.all([
-      api.sdk.providers.models({
-        providerId: input.selection.providerId,
-        environmentId: plan.environmentId,
-      }),
+    const destination = resolveTarget(plan.thread.projectId, plan.hostId, input.targetHostId);
+
+    const [target, current, catalog] = await Promise.all([
+      destination,
       api.sdk.threads.defaultExecutionOptions({ threadId: plan.thread.id }),
+      destination.then((machine) =>
+        api.sdk.providers.models({
+          providerId: input.selection.providerId,
+          ...(machine ? { hostId: machine.hostId } : { environmentId: plan.environmentId }),
+        }),
+      ),
     ]);
 
     const selection = validateSelection(catalog, input.selection);
@@ -890,9 +962,12 @@ export function createPlanService(api: PluginApi, installGoal: GoalInstaller) {
         projectId: plan.thread.projectId,
         environmentId: plan.environmentId,
         hostId: plan.hostId,
+        target,
         path: plan.path,
         sha256: plan.sha256,
-        objective: planObjective(plan.path),
+        objective: planObjective(
+          target ? plan.path + " on source machine " + plan.hostId : plan.path,
+        ),
         selection,
         requestId: input.requestId,
         createdAt: new Date().toISOString(),
@@ -910,7 +985,17 @@ export function createPlanService(api: PluginApi, installGoal: GoalInstaller) {
       const child = await api.sdk.threads.spawn({
         projectId: plan.thread.projectId,
         parentThreadId: plan.thread.id,
-        environment: { type: "reuse", environmentId: plan.environmentId },
+        environment: target
+          ? {
+              type: "host",
+              hostId: target.hostId,
+              machineChoice: "explicit",
+              workspace:
+                target.path === null
+                  ? { type: "personal" }
+                  : { type: "unmanaged", path: target.path },
+            }
+          : { type: "reuse", environmentId: plan.environmentId },
         ...selection,
         permissionMode: current.permissionMode,
         title: `Execute: ${plan.title}`.slice(0, 200),
@@ -918,7 +1003,7 @@ export function createPlanService(api: PluginApi, installGoal: GoalInstaller) {
         pluginMetadata: { planExecutionKey: plan.key },
       });
 
-      if (!ownedBy(reservation.record, child))
+      if (!(await ownedBy(reservation.record, child)))
         throw new Error("The execution thread does not match its saved plan.");
 
       const started = await locked(plan.key, async () => {

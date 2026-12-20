@@ -48,6 +48,17 @@ export const runSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("pending"), message: z.string() }).strict(),
 ]);
 
+const machinesSchema = z.object({
+  sourceHostId: z.string().min(1),
+  choices: z.array(
+    z.object({
+      hostId: z.string().min(1),
+      name: z.string(),
+      unavailable: z.string().nullable(),
+    }),
+  ),
+});
+
 export const previewSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("not-plan") }).strict(),
   z
@@ -59,6 +70,7 @@ export const previewSchema = z.discriminatedUnion("kind", [
       state: z.string(),
       execution: executionSchema,
       environmentId: z.string(),
+      machines: machinesSchema.optional(),
       selection: selectionSchema.nullable(),
       selectionIssue: z.string().nullable(),
       run: runSchema.nullable(),
@@ -71,6 +83,7 @@ export type PlanPreview = z.infer<typeof previewSchema>;
 export const executeSchema = referenceSchema
   .extend({
     environmentId: z.string().min(1),
+    targetHostId: z.string().min(1).optional(),
     sha256: z.string().regex(/^[a-f0-9]{64}$/u),
     selection: selectionSchema,
     requestId: z.string().min(1).max(200),
@@ -107,7 +120,10 @@ export const planRpcContract = defineRpcContract({
     input: z.object({ sourceThreadId: z.string().min(1) }).strict(),
     output: planRunsSchema,
   },
-  pursue_plan_preview: { input: referenceSchema, output: previewSchema },
+  pursue_plan_preview: {
+    input: referenceSchema.extend({ includeMachines: z.boolean().optional() }),
+    output: previewSchema,
+  },
   pursue_plan_execute: { input: executeSchema, output: runSchema },
   pursue_plan_defaults: { input: z.null(), output: defaultsSchema },
   pursue_plan_save_defaults: { input: defaultsSchema, output: defaultsSchema },

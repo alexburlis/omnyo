@@ -129,10 +129,90 @@ describe("PlanAction", () => {
 
     expect(executeCalls).toHaveLength(1);
     expect(executeCalls[0]?.sha256).toBe(sha);
+    expect(executeCalls[0]?.targetHostId).toBeUndefined();
     expect(slot.inspection.navigateCalls).toEqual([
       { method: "toThread", threadId: "run-thread-1" },
     ]);
     expect(screen.getByRole("button", { name: "Open run" })).toBeTruthy();
+  });
+
+  it("uses the chosen machine for models and execution while keeping the source workspace", async () => {
+    const preview = makePlanPreview("e".repeat(64), "/plans/machine.md");
+    let available = true;
+    const executeCalls: ExecutePlan[] = [];
+    const execution = createDeferred<ReturnType<typeof makeStartedResult>>();
+
+    renderSlot(
+      { component: PlanAction },
+      { href: "/plans/machine.md", sourceThreadId: "thread-machine" },
+      {
+        sdk: {
+          plugins: {
+            callRpc: async ({ method, input, outputSchema }) => {
+              if (method === "pursue_plan_preview") {
+                expect(input).toMatchObject({ includeMachines: true });
+
+                return outputSchema.parse({
+                  ...preview,
+                  machines: {
+                    sourceHostId: "source",
+                    choices: [
+                      { hostId: "source", name: "Original", unavailable: null },
+                      {
+                        hostId: "target",
+                        name: "Builder",
+                        unavailable: available ? null : "Offline",
+                      },
+                      { hostId: "away", name: "Laptop", unavailable: "Offline" },
+                    ],
+                  },
+                });
+              }
+
+              executeCalls.push(executeSchema.parse(input));
+
+              return outputSchema.parse(await execution.promise);
+            },
+          },
+        },
+      },
+    );
+    await flushMicrotasks();
+
+    const picker = screen.getByRole("combobox", { name: "Execution machine" });
+    const model = () => screen.getByTestId("omnyo-provider-model-picker");
+
+    expect(picker).toMatchObject({ value: "source" });
+    expect(screen.getByRole("option", { name: /Laptop.*Offline/u })).toMatchObject({
+      disabled: true,
+    });
+    expect(model().dataset.routingId).toBe("env-1");
+    fireEvent.change(picker, { target: { value: "target" } });
+    expect(model().dataset.routingKind).toBe("host");
+    expect(model().dataset.routingId).toBe("target");
+    available = false;
+    await act(async () => {
+      vi.advanceTimersByTime(5100);
+      window.dispatchEvent(new Event("focus"));
+    });
+    expect(picker).toMatchObject({ value: "target" });
+    expect(screen.getByRole("button", { name: "Execute" })).toMatchObject({ disabled: true });
+    expect(executeCalls).toHaveLength(0);
+    available = true;
+    await act(async () => {
+      vi.advanceTimersByTime(5100);
+      window.dispatchEvent(new Event("focus"));
+    });
+    fireEvent.change(picker, { target: { value: "source" } });
+    expect(model().dataset.routingId).toBe("env-1");
+    fireEvent.change(picker, { target: { value: "target" } });
+    fireEvent.click(screen.getByRole("button", { name: "Execute" }));
+    expect(picker).toMatchObject({ disabled: true });
+    expect(executeCalls).toHaveLength(1);
+    expect(executeCalls[0]).toMatchObject({ environmentId: "env-1", targetHostId: "target" });
+    execution.resolve(makeStartedResult());
+    await flushMicrotasks();
+    expect(screen.queryByRole("combobox", { name: "Execution machine" })).toBeNull();
   });
 
   it("shares one preview across cards and coalesces realtime bursts", async () => {
@@ -756,6 +836,15 @@ describe("transitionExecuteState", () => {
       key: { sha256: "sha-a", requestId: "req-1" },
     });
     expect(counter).toBe(1);
+
+    const retriedDifferentMachine = transitionExecuteState(dismissed, {
+      type: "START",
+      sha256: "sha-a",
+      targetHostId: "other",
+      createRequestId: () => "new-machine",
+    });
+
+    expect(retriedDifferentMachine).toMatchObject({ key: { requestId: "new-machine" } });
 
     const retriedDifferentSha = transitionExecuteState(dismissed, {
       type: "START",

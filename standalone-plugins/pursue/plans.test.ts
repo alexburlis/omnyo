@@ -2,7 +2,12 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { posix, win32 } from "node:path";
 import { test, type TestContext } from "node:test";
-import { createFakePluginHost, makeThreadResponse } from "@omnyo/plugin-sdk/testing";
+import {
+  createFakePluginHost,
+  makeThreadResponse,
+  makeHostResponse,
+  makeProjectResponse,
+} from "@omnyo/plugin-sdk/testing";
 import plugin from "./server.ts";
 import { z } from "zod";
 import type { PluginApi } from "@omnyo/plugin-sdk";
@@ -52,6 +57,10 @@ function fixture(t: TestContext) {
     content: document,
     environmentId: "env_source",
     hostId: "host_remote",
+    target: makeHostResponse({ id: "host_target", name: "Build machine" }),
+    targetEnvironmentHost: "host_target",
+    personal: false,
+    provisioning: false,
     root: "/workspace",
     model: "current-model",
     efforts: ["medium", "high", "ultra"],
@@ -147,7 +156,12 @@ function fixture(t: TestContext) {
             id: `thr_execution_${state.spawnCount}`,
             projectId: "proj_test",
             parentThreadId: input.parentThreadId,
-            environmentId: state.environmentId,
+            environmentId:
+              input.environment?.type === "host"
+                ? state.provisioning
+                  ? null
+                  : "env_target"
+                : state.environmentId,
             providerId: input.providerId,
             originPluginId: "pursue",
             status: "idle",
@@ -175,13 +189,39 @@ function fixture(t: TestContext) {
           throw new Error("Unexpected continuation");
         },
       },
+      projects: {
+        get: async ({ projectId }) => ({
+          ...makeProjectResponse({ id: projectId, kind: state.personal ? "personal" : "standard" }),
+          sources: state.personal
+            ? []
+            : [
+                {
+                  id: "source_target",
+                  projectId,
+                  type: "local_path",
+                  path: "/checkout",
+                  hostId: state.target.id,
+                  isDefault: false,
+                  createdAt: 0,
+                  updatedAt: 0,
+                },
+              ],
+        }),
+      },
+      hosts: {
+        list: async () => [
+          makeHostResponse({ id: state.hostId, name: "Source" }),
+          state.target,
+          makeHostResponse({ id: "host_unmapped", name: "Other" }),
+        ],
+      },
       environments: {
-        get: async () => ({
-          id: state.environmentId,
+        get: async ({ environmentId }) => ({
+          id: environmentId,
           name: null,
           projectId: "proj_test",
-          hostId: state.hostId,
-          path: state.root,
+          hostId: environmentId === "env_target" ? state.targetEnvironmentHost : state.hostId,
+          path: environmentId === "env_target" ? "/checkout" : state.root,
           isGitRepo: false,
           isWorktree: false,
           branchName: null,
@@ -551,6 +591,14 @@ test("unavailable and failed catalogs never select a stand-in model", async (t) 
   f.state.unavailable = false;
   f.state.brokenCatalog = true;
   await assert.rejects(() => executable(f), /catalog is unavailable/u);
+  const card = await f.plans.preview({ ...f.reference, includeMachines: true });
+  assert.equal(card.kind, "plan");
+
+  if (card.kind === "plan") {
+    assert.match(card.selectionIssue ?? "", /catalog is unavailable/u);
+    assert.ok(card.machines?.choices.some((item) => item.hostId === "host_target"));
+  }
+
   assert.equal(f.state.spawnCount, 0);
 });
 
@@ -645,6 +693,108 @@ for (const spawnError of ["none", "before"]) {
     assert.equal(f.state.spawnCount, 1);
   });
 }
+
+test("the Execute card lists project machines and routes the model and run to the choice", async (t) => {
+  const f = fixture(t);
+  await plugin(f.host.api);
+  const rpc = f.host.harness.behavior;
+
+  const preview = await rpc.callRpc("pursue_plan_preview", {
+    ...f.reference,
+    includeMachines: true,
+  });
+
+  assert.equal(preview.kind, "plan");
+
+  if (preview.kind !== "plan") throw new Error("Expected plan");
+  assert.deepEqual(preview.machines, {
+    sourceHostId: "host_remote",
+    choices: [
+      { hostId: "host_remote", name: "Source", unavailable: null },
+      { hostId: "host_target", name: "Build machine", unavailable: null },
+      { hostId: "host_unmapped", name: "Other", unavailable: "Project not set up" },
+    ],
+  });
+  const input = { ...(await executable(f)), targetHostId: "host_target" };
+  const result = await rpc.callRpc("pursue_plan_execute", input);
+  assert.equal(result.kind, "started");
+  const calls = f.host.harness.inspection.sdk;
+  assert.deepEqual(calls.callsTo("providers.models").at(-1)?.[0], {
+    providerId: "codex",
+    hostId: "host_target",
+  });
+  assert.deepEqual(calls.callsTo("files.read").at(-1)?.[0], {
+    hostId: "host_remote",
+    path: "/workspace/docs/renamed.md",
+    rootPath: "/workspace",
+  });
+
+  const child = z
+    .object({ environment: z.unknown(), prompt: z.string(), permissionMode: z.string() })
+    .parse(calls.callsTo("threads.spawn")[0][0]);
+
+  assert.deepEqual(child.environment, {
+    type: "host",
+    hostId: "host_target",
+    machineChoice: "explicit",
+    workspace: { type: "unmanaged", path: "/checkout" },
+  });
+  assert.equal(child.permissionMode, "accept-edits");
+  assert.match(child.prompt, /host_remote/u);
+  assert.match(child.prompt, /omnyo file read --host/u);
+  assert.ok(child.prompt.includes(input.sha256));
+  assert.deepEqual(await f.plans.execute({ ...input, targetHostId: undefined }), result);
+  assert.equal(f.state.spawnCount, 1);
+});
+
+test("rejects stale machine choices and missing target models before reserving a run", async (t) => {
+  const f = fixture(t);
+  const input = { ...(await executable(f)), targetHostId: "host_target" };
+
+  for (const targetHostId of ["host_deleted", "host_unmapped"]) {
+    await assert.rejects(
+      () => f.plans.execute({ ...input, targetHostId }),
+      /machine is unavailable/u,
+    );
+  }
+
+  f.state.target.status = "disconnected";
+  await assert.rejects(() => f.plans.execute(input), /machine is unavailable/u);
+  f.state.target.status = "connected";
+  f.state.target.executionEnabled = false;
+  await assert.rejects(() => f.plans.execute(input), /machine is unavailable/u);
+  f.state.target.executionEnabled = true;
+  f.state.unavailable = true;
+  await assert.rejects(() => f.plans.execute(input), /model is unavailable/u);
+  assert.equal(f.state.spawnCount, 0);
+  assert.deepEqual(await f.host.api.storage.kv.list("plan-run:"), []);
+});
+
+test("remote runs wait for the intended workspace before installing a goal", async (t) => {
+  const f = fixture(t);
+  f.state.provisioning = true;
+  f.state.personal = true;
+  const input = { ...(await executable(f)), targetHostId: "host_target" };
+  const result = await f.plans.execute(input);
+  assert.equal(result.kind, "started");
+  const child = f.children.get("thr_execution_1");
+  assert.ok(child);
+  const sent = f.host.harness.inspection.sdk.callsTo("threads.spawn")[0][0];
+  assert.deepEqual(z.object({ environment: z.unknown() }).parse(sent).environment, {
+    type: "host",
+    hostId: "host_target",
+    machineChoice: "explicit",
+    workspace: { type: "personal" },
+  });
+  await f.plans.initialize(child);
+  assert.deepEqual(f.installed, []);
+  child.environmentId = "env_target";
+  f.state.targetEnvironmentHost = "host_unmapped";
+  await assert.rejects(() => f.plans.initialize(child), /does not match/u);
+  f.state.targetEnvironmentHost = "host_target";
+  await f.plans.initialize(child);
+  assert.deepEqual(f.installed, [child.id]);
+});
 
 test("parallel clicks and retries share one dedicated run with inherited permission and bounded authority", async (t) => {
   const f = fixture(t);

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
+  experimental_Icon as Icon,
   experimental_ProviderModelPicker as ProviderModelPicker,
   experimental_useAppNavigate,
   useSdk,
@@ -54,6 +55,7 @@ export interface SyncTransition {
 
 export interface ExecuteKey {
   sha256: string;
+  targetHostId?: string;
   requestId: string;
 }
 
@@ -63,7 +65,7 @@ export type ExecuteState =
   | { kind: "failed"; message: string; lastKey: ExecuteKey };
 
 export type ExecuteEvent =
-  | { type: "START"; sha256: string; createRequestId: () => string }
+  | { type: "START"; sha256: string; targetHostId?: string; createRequestId: () => string }
   | { type: "SUCCEED" }
   | { type: "FAIL"; message: string }
   | { type: "DISMISS" };
@@ -209,9 +211,15 @@ export function transitionExecuteState(state: ExecuteState, event: ExecuteEvent)
       switch (event.type) {
         case "START": {
           const key =
-            state.lastKey !== null && state.lastKey.sha256 === event.sha256
+            state.lastKey !== null &&
+            state.lastKey.sha256 === event.sha256 &&
+            state.lastKey.targetHostId === event.targetHostId
               ? state.lastKey
-              : { sha256: event.sha256, requestId: event.createRequestId() };
+              : {
+                  sha256: event.sha256,
+                  targetHostId: event.targetHostId,
+                  requestId: event.createRequestId(),
+                };
 
           return { kind: "starting", key };
         }
@@ -401,6 +409,7 @@ export function PlanAction({ href, sourceThreadId }: { href: string; sourceThrea
   const navigate = experimental_useAppNavigate();
   const key = `${sourceThreadId}\n${href}`;
   const reference = useMemo(() => ({ sourceThreadId, href }), [sourceThreadId, href]);
+  const [targetHostId, setTargetHostId] = useState<string>();
   const [choice, setChoice] = useState<Selection | null>(null);
   const [executeState, setExecuteState] = useState<ExecuteState>({ kind: "idle", lastKey: null });
   const executeStateRef = useRef<ExecuteState>(executeState);
@@ -429,7 +438,7 @@ export function PlanAction({ href, sourceThreadId }: { href: string; sourceThrea
       sdk.plugins.callRpc({
         pluginId: "pursue",
         method: "pursue_plan_preview",
-        input,
+        input: { ...input, includeMachines: true },
         outputSchema: previewSchema,
       }),
     [sdk],
@@ -515,7 +524,15 @@ export function PlanAction({ href, sourceThreadId }: { href: string; sourceThrea
   const plan = snapshot.plan;
   const run = plan.run;
   const selection = choice ?? plan.selection;
-  const selectionIssue = choice === null ? plan.selectionIssue : null;
+  const machines = plan.machines;
+  const hostId = targetHostId ?? machines?.sourceHostId;
+  const machine = machines?.choices.find((item) => item.hostId === hostId);
+  const remote = hostId !== machines?.sourceHostId;
+
+  const selectionIssue =
+    hostId && !machine
+      ? "Machine unavailable. Choose another machine."
+      : (machine?.unavailable ?? (choice === null && !remote ? plan.selectionIssue : null));
 
   const execution = plan.execution ?? {
     kind: "blocked",
@@ -539,11 +556,12 @@ export function PlanAction({ href, sourceThreadId }: { href: string; sourceThrea
       return;
     }
 
-    if (!actionable || selection === null) return;
+    if (!actionable || selection === null || selectionIssue !== null) return;
 
     const next = dispatchExecute({
       type: "START",
       sha256: plan.sha256,
+      targetHostId,
       createRequestId: () => crypto.randomUUID(),
     });
 
@@ -556,10 +574,9 @@ export function PlanAction({ href, sourceThreadId }: { href: string; sourceThrea
         input: {
           sourceThreadId,
           href,
-          sha256: plan.sha256,
+          ...next.key,
           environmentId: plan.environmentId,
           selection,
-          requestId: next.key.requestId,
         },
         outputSchema: runSchema,
       });
@@ -590,9 +607,47 @@ export function PlanAction({ href, sourceThreadId }: { href: string; sourceThrea
 
   return (
     <div className="omnyo-inline-file__actions" data-plan-action="true" aria-label="Plan execution">
+      {actionable && machines ? (
+        <label
+          className="omnyo-inline-file__machine"
+          title={machine ? "Run on " + machine.name : "Choose a machine"}
+        >
+          <Icon name="Laptop" aria-hidden="true" />
+          {remote ? <span aria-hidden="true">{machine?.name ?? "Unavailable"}</span> : null}
+          <Icon name="ChevronDown" aria-hidden="true" />
+          <select
+            aria-label="Execution machine"
+            disabled={starting}
+            value={hostId}
+            onChange={(event) => {
+              if (executeStateRef.current.kind === "starting") return;
+              const next = event.currentTarget.value;
+              setTargetHostId(next === machines.sourceHostId ? undefined : next);
+            }}
+          >
+            {!machine ? (
+              <option value={hostId} disabled>
+                Unavailable
+              </option>
+            ) : null}
+            {machines.choices.map((item) => (
+              <option key={item.hostId} value={item.hostId} disabled={item.unavailable !== null}>
+                {item.name}
+                {item.hostId === machines.sourceHostId ? " (this chat)" : ""}
+                {item.unavailable ? " · " + item.unavailable : ""}
+              </option>
+            ))}
+          </select>
+        </label>
+      ) : null}
       {actionable && selection !== null ? (
         <ProviderModelPicker
-          routing={{ kind: "environment", environmentId: plan.environmentId }}
+          key={hostId}
+          routing={
+            remote && targetHostId
+              ? { kind: "host", hostId: targetHostId }
+              : { kind: "environment", environmentId: plan.environmentId }
+          }
           value={selection}
           onChange={(next) => {
             if (executeStateRef.current.kind !== "starting") setChoice(next);
