@@ -3560,14 +3560,15 @@ describe("prediction server public boundaries", () => {
         requestSeq: 30,
         report: {
           status: "complete",
-          outcome: "Checked the settings.",
+          kind: "action",
+          outcome: "Saved the settings.",
           evidence: "Settings match.",
         },
       });
       const initial = await test.request();
       expect(initial).toMatchObject({
         sameChat: true,
-        text: expect.stringContaining("Checked the settings."),
+        text: expect.stringContaining("Saved the settings."),
         archiveReadiness: { ready: true },
       });
       await expect(force(test)).resolves.toMatchObject({

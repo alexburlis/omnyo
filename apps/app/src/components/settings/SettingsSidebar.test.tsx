@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { teamMeQueryKey } from "@/lib/team";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
@@ -27,8 +29,8 @@ const configurablePlugin = {
   label: "Linear",
 };
 
-function renderSidebar(activePluginId: string | null = null) {
-  return render(
+function renderSidebar(activePluginId: string | null = null, owner = false) {
+  const sidebar = (
     <MemoryRouter>
       <TooltipProvider>
         <SidebarProvider>
@@ -44,8 +46,12 @@ function renderSidebar(activePluginId: string | null = null) {
           />
         </SidebarProvider>
       </TooltipProvider>
-    </MemoryRouter>,
+    </MemoryRouter>
   );
+  if (!owner) return render(sidebar);
+  const client = new QueryClient({defaultOptions:{ queries:{ staleTime: Infinity, retry: false } }});
+  client.setQueryData(teamMeQueryKey(), { role: "owner" });
+  return render(<QueryClientProvider client={client}>{sidebar}</QueryClientProvider>);
 }
 
 afterEach(() => {
@@ -61,7 +67,7 @@ describe("SettingsSidebarContent phone settings", () => {
     ).toBe("/settings/team");
   });
   it("keeps the current page distinct from hover across Settings links", () => {
-    renderSidebar();
+    renderSidebar(null, true);
     const general = screen.getByRole("link", { name: "General" });
     const plugin = screen.getByRole("link", { name: "Linear" });
     expect(general.getAttribute("aria-current")).toBe("page");
@@ -86,6 +92,7 @@ describe("SettingsSidebarContent phone settings", () => {
     const overview = screen.getByTestId("settings-version-overview");
     const general = screen.getByRole("link", { name: "General" });
 
+    expect(overview.hasAttribute("href")).toBe(false);
     expect(overview.textContent).toContain("Updates blocked");
     expect(overview.textContent).toContain("Publish a fresh runtime.");
     expect(

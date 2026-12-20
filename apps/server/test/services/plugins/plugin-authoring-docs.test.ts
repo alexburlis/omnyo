@@ -432,6 +432,7 @@ const FRONTEND_SLOT_PROP_FIELDS = {
     "activeProjectId",
     "isCompactViewport",
     "experimental_scope",
+    "experimental_localHostId",
     "onNavigate",
     "searchQuery",
   ],

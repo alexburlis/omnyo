@@ -4,6 +4,8 @@ const nativeHost = vi.hoisted(() => ({ localHostId: "host-local" }));
 // oxlint-disable-next-line anti-slop/no-module-mocking
 vi.mock("@/hooks/useHostDaemon", () => ({ useHostDaemon: () => nativeHost }));
 
+import { createStore } from "jotai";
+import { interfaceDetailPreferenceAtom } from "@/lib/interface-detail";
 import { PluginImageComposer } from "@/components/plugin/PluginImageComposer";
 import type { ExperimentalImageComposerDraft } from "@omnyo/plugin-sdk";
 import { buildMessageClipboardHtml } from "../../lib/message-clipboard";
@@ -3004,6 +3006,9 @@ describe("PromptBoxInternal plugin composer actions", () => {
         { textEffectKey: "promptbox-status" },
       );
 
+      const store = createStore();
+      store.set(interfaceDetailPreferenceAtom, compact && !phone ? "minimalist" : "detailed");
+
       render(
         <CompactViewportOverrideProvider isCompactViewport={phone}>
           <PluginComposerHostProvider value={host}>
@@ -3028,7 +3033,7 @@ describe("PromptBoxInternal plugin composer actions", () => {
             </ComposerThreadDetailsContext.Provider>
           </PluginComposerHostProvider>
         </CompactViewportOverrideProvider>,
-        { router: true },
+        { router: true, store },
       );
       const changes = screen.getByRole("button", { name: "3 files" });
 

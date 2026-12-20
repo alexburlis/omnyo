@@ -16,7 +16,7 @@ Account Pooler routes new Claude chats to signed-in profiles with quota and rout
 
 Anthropic and OpenAI bill requests served by their API keys. The Codex pool uses available subscription quota before paid API keys.
 
-The default 98% threshold favors accounts below it. Available subscription quota still takes priority over paid fallback. Existing conversations keep their included-quota pin while the provider permits it. Usable subscription allowance takes precedence over reported Claude extra usage or Codex credits. Exhausted accounts are checked before fallback. Codex spending caps allow plan windows and block credits; workspace hard stops block both. The pool never enables extra usage, buys credits, alters limits, or treats reported credit balances as current billing activity.
+The pool favors accounts below 98% by default. It checks exhausted accounts before fallback and keeps existing pins while allowed. Included quota takes priority over Claude extra usage or Codex credits. Codex spending caps allow plan windows and block credits; workspace hard stops block both. The pool never enables extra usage, buys credits, alters limits, or treats reported credit balances as current billing activity.
 
 Pooled requests wait through short rate limits once. Longer limits return Retry-After to pinned conversations while new ones advance. Server, overload and connection errors retry a pinned account twice, then fail over. Model-family limits detour without moving the main pin. A new account is kept after it succeeds. Pins expire after 30 idle minutes; at most 4,096 stay.
 
@@ -24,7 +24,7 @@ Claude sign-ins stay on each machine. The server holds pooled credentials and is
 
 ## Prompt cache measurements
 
-Stats can show an owner-only summary of reuse drops for routed Codex requests. The pool compares measured requests with the same native session identifier. It keeps at most 512 session entries in memory, using digests to compare the session identifier, instructions and tool definitions. It skips unidentifiable requests and bodies larger than 8 MiB for this comparison. The existing 30-day usage records store only change flags for these comparisons. The report indicates which changes coincided with drops. It does not change routing or send extra requests.
+Owners can see which changes coincided with lower Codex cache reuse in Stats. The pool compares session, instruction and tool digests in memory for up to 512 sessions. It skips unidentified requests and bodies over 8 MiB. Only change flags enter the 30-day usage records. Measurement leaves routing unchanged and sends no extra requests.
 
 ## Predictions and reset credits
 
@@ -32,7 +32,7 @@ Composer Predictions uses a pooled Codex subscription.
 The coordinator verifies included allowance and a zero credit balance before
 submitting the transcript. Cancellation and source changes stop the request.
 
-Account Usage can inspect reset credits for a selected enabled Codex OAuth account. Redemption requires the user's explicit confirmation and consumes an existing credit. An uncertain manual retry keeps the same account, credit and request ID. There is no purchase flow.
+In Account Usage, select an enabled Codex OAuth account to inspect reset credits. Confirm to redeem one existing credit. Manual retries after an uncertain result keep the same account, credit and request ID.
 
 ## Nested servers
 
@@ -48,4 +48,4 @@ Provider Retry uses pool recovery times. Run `omnyo provider-retry status` or `o
 
 ## Credits
 
-Maintained and extended by Omnyo, based on the [account-pool plugin in bb](https://github.com/get-bb/bb/tree/main/plugins/account-pool). Thank you to Michael Yong and the bb contributors for the original work. The upstream code is [MIT licensed](https://github.com/get-bb/bb/blob/main/LICENSE), copyright (c) 2026 Michael Yong.
+Omnyo extends the [account-pool plugin in bb](https://github.com/get-bb/bb/tree/main/plugins/account-pool). The original by Michael Yong and the bb contributors is [MIT licensed](https://github.com/get-bb/bb/blob/main/LICENSE), copyright (c) 2026 Michael Yong.

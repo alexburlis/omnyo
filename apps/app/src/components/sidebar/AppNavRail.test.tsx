@@ -1117,11 +1117,11 @@ function registerAllSpaces() {
 }
 
 const spaceRoots = {
-  Chats: "/",
   Inbox: "/plugins/chat-topics/inbox",
+  Chats: "/",
   Bots: "/plugins/automations/automations",
   Team: "/plugins/team-chat/chat",
-  Work: "/plugins/tasks/tasks",
+  Tasks: "/plugins/tasks/tasks",
   Canvas: "/plugins/canvas/p",
 };
 
@@ -1134,7 +1134,7 @@ const deepLinks: Record<SpaceLabel, string> = {
   Inbox: spaceRoots.Inbox,
   Bots: `${spaceRoots.Bots}/browse`,
   Team: `${spaceRoots.Team}/c/release`,
-  Work: `${spaceRoots.Work}/work/all%3Flayout%3Dlist%26who%3Dme%26item%3DOMN-1`,
+  Tasks: `${spaceRoots.Tasks}/work/all%3Flayout%3Dlist%26who%3Dme%26item%3DOMN-1`,
   Canvas: `${spaceRoots.Canvas}/proj_one`,
 };
 
@@ -1255,7 +1255,7 @@ describe("workspace navigation", () => {
           syncWorkspace: true,
         });
 
-        const commands = ["Chats", "Bots", "Team", "Work", "Canvas"] as const;
+        const commands = ["Chats", "Bots", "Team", "Tasks", "Canvas"] as const;
 
         for (let step = 1; step <= 64; step++) {
           const action = choose([
@@ -1431,7 +1431,7 @@ describe("workspace navigation", () => {
     it.each([
       ["Team", `${deepLinks.Team}?msg=msg_test`],
       ["Chats", `${THREAD_PATH}?triage=needs-you`],
-      ["Work", deepLinks.Work],
+      ["Tasks", deepLinks.Tasks],
     ] as const)("preserves the full %s target on return", (space, path) => {
       const { store } = renderRail(path, { syncWorkspace: true });
       const other = space === "Chats" ? "Team" : "Chats";
@@ -1711,7 +1711,7 @@ describe("App strip", () => {
     expect(document.activeElement).toBe(railButton("Docs"));
   });
 
-  it("restricts team-only members to Team and Work without a running indicator", () => {
+  it("restricts team-only members to Team and Tasks without a running indicator", () => {
     registerSpacePanels();
     renderRail("/plugins/team-chat/chat", { teamRole: "member" });
     expect(railLabels()).toEqual(["Team", "Tasks"]);

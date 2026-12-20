@@ -156,23 +156,23 @@ it("keeps the illustrated choices, View command and other windows in sync", asyn
 
     const apps = "Keep the app strip expanded";
     const timing = "Show individual step timing";
-    expect(option(apps).checked).toBe(false);
-    fireEvent.click(option(apps));
     expect(option(apps).checked).toBe(true);
+    fireEvent.click(option(apps));
+    expect(option(apps).checked).toBe(false);
     expect(option(timing).checked).toBe(false);
     fireEvent.click(option("Show running chat context"));
     expect(document.documentElement.dataset.chatContext).toBe("true");
     expect(document.documentElement.dataset.chatAge).toBe("false");
     fireEvent.click(mode("Minimalist"));
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-    expect(option(apps).checked).toBe(true);
+    expect(option(apps).checked).toBe(false);
     view.unmount();
     render(controls);
     expect(mode("Minimalist").checked).toBe(true);
-    expect(option(apps).checked).toBe(true);
+    expect(option(apps).checked).toBe(false);
     fireEvent.click(mode("Minimalist"));
     fireEvent.click(screen.getByRole("button", { name: "Apply Minimalist" }));
-    expect(option(apps).checked).toBe(false);
+    expect(option(apps).checked).toBe(true);
     expect(document.documentElement.dataset.chatContext).toBe("false");
     localStorage.setItem(key, "detailed");
     fireEvent(
