@@ -311,7 +311,10 @@ may support only some modes. Unsupported choices fail rather than expand access.
   row, the open app's list and a footer.
 - The desktop strip defaults to Inbox, Chats, Bots, Team, Tasks, Canvas and
   GitHub when available. It keeps existing pins and hidden choices. Extra
-  icons wrap into new rows. Click the title to search all apps and tools.
+  icons wrap into new rows.
+- Click the title above the strip to search **All apps**. Unpinned shortcuts
+  appear under **Available**. Click the pin or press Alt+Enter to put one back.
+  Plugins without a navigation panel have no shortcut.
 - Right-click any icon to change icon size or choose **Customize apps**.
   Drag to reorder, or use Alt+Left and Alt+Right. Drag between the list
   and strip to pin or unpin. You can also switch each shortcut on or off.

@@ -1676,12 +1676,12 @@ client wrote first, so a stale window cannot silently clobber a newer value.
 | `sidebar.hiddenGroups`               | Projects hidden in the project list (`project:<id>`); also a legacy import source for the Thread list plugin     |
 | `sidebar.footerOrder`                | Footer action order                                                                                              |
 | `sidebar.hiddenFooterItems`          | Footer actions moved into More, plus `pinned:<key>` built-in actions added to the footer                         |
-| `sidebar.railItems`                  | Visible shortcut IDs in display order, or `null` to use existing pins or installed defaults                       |
+| `sidebar.railItems`                  | Visible shortcut IDs in display order, or `null` to use existing pins or installed defaults                      |
 | `sidebar.railIconSize`               | Desktop icon size from 75 to 125 percent (default 100)                                                           |
 | `sidebar.pinnedTools`                | Previous tool pins, used until the strip is customized                                                           |
 | `sidebar.hiddenSpaces`               | Previously hidden Team or Canvas shortcuts                                                                       |
-| `sidebar.pluginPanelOrder`           | Legacy navigation order                                                                                         |
-| `sidebar.visiblePluginPanels`        | Legacy panel visibility used to seed pins                                                                       |
+| `sidebar.pluginPanelOrder`           | Legacy navigation order                                                                                          |
+| `sidebar.visiblePluginPanels`        | Legacy panel visibility used to seed pins                                                                        |
 | `sidebar.threadListProvider`         | Plugin key or `__automatic__` (default)                                                                          |
 | `infoPanel.collapsedSections`        | Collapsed thread Info panel sections (`commits`, `uncommittedChanges`, `childThreads`, `forks`, `threadStorage`) |
 | `modelPicker.favorites`              | Ordered favorite provider, model, reasoning, and tier objects ([Model picker](#model-picker))                    |
@@ -1706,7 +1706,10 @@ another plugin. The SDK exposes the same setting through `uiPreferences`.
 The desktop sidebar starts with the window controls and a strip of shortcuts.
 By default, the strip shows Inbox, Chats, Bots, Team, Tasks, Canvas and GitHub
 when available. The icons adjust to the sidebar width and wrap onto extra rows.
-Click the title above the strip to find any app or tool.
+Click the title above the strip to search **All apps**. **Pinned** follows the
+order on your strip. Unpinned shortcuts appear under **Available**. Click the
+pin beside a shortcut or press Alt+Enter to toggle it. Plugins without a
+navigation panel are managed in **Plugins** and have no shortcut.
 
 Right-click an icon to adjust the size of all icons. Choose Small, Default or
 Large, or drag the slider for a size in between. Choose **Customize apps** to

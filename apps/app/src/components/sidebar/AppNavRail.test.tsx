@@ -1013,6 +1013,67 @@ describe("App strip", () => {
     expect(railButton("Tasks").getAttribute("aria-selected")).not.toBe("true");
   });
 
+  it("lists exactly the customizable destinations with their current pins in the title picker", async () => {
+    registerSpacePanels();
+    renderRail(THREAD_PATH, {
+      hiddenSpaces: ["team"],
+      pinnedKeys: ["garden/docs"],
+    });
+    fireEvent.click(screen.getByRole("button", { name: /All apps/ }));
+    const picker = await screen.findByTestId("nav-rail-app-switcher");
+
+    const pinLabels = () =>
+      within(picker)
+        .getAllByRole("button", { name: /^Pin / })
+        .map((b) => b.getAttribute("aria-label"));
+
+    const pins = pinLabels();
+    expect(pins).toEqual([
+      "Pin Chats",
+      "Pin Bots",
+      "Pin Tasks",
+      "Pin Canvas",
+      "Pin Docs",
+      "Pin Tools",
+      "Pin Skills",
+      "Pin Team",
+    ]);
+    fireEvent.click(within(picker).getByRole("button", { name: "Pin Team" }));
+    expect(railLabels().at(-1)).toBe("Team");
+    const search = within(picker).getByRole("combobox");
+    fireEvent.change(search, { target: { value: "chats" } });
+    fireEvent.keyDown(search, { key: "Enter", altKey: true });
+    expect(railLabels()).not.toContain("Chats");
+    expect(pathname()).toBe(THREAD_PATH);
+    fireEvent.click(
+      within(picker).getByRole("button", { name: "Customize apps" }),
+    );
+    const editor = await screen.findByTestId("nav-rail-customize");
+    expect(
+      within(editor)
+        .getAllByRole("switch")
+        .map((b) => b.getAttribute("aria-label"))
+        .sort(),
+    ).toEqual(pins.sort());
+  });
+
+  it("can pin the launcher and browse its tools without leaving All apps", async () => {
+    renderRail(THREAD_PATH, { useDefaultPins: true });
+    fireEvent.click(screen.getByRole("button", { name: /All apps/ }));
+    const picker = await screen.findByTestId("nav-rail-app-switcher");
+    fireEvent.click(within(picker).getByRole("button", { name: "Pin Tools" }));
+    expect(railLabels()).toContain("Tools");
+    fireEvent.click(within(picker).getByRole("button", { name: "Tools" }));
+    expect(
+      within(picker).getByRole("combobox", { name: "Find a tool" }),
+    ).toBeTruthy();
+    expect(within(picker).queryByRole("button", { name: "Chats" })).toBeNull();
+    fireEvent.click(
+      within(picker).getByRole("button", { name: "Back to all apps" }),
+    );
+    expect(within(picker).getByRole("button", { name: "Chats" })).toBeTruthy();
+  });
+
   it("puts the five apps first, then pinned tools, with Tools last", () => {
     registerSpacePanels();
     renderRail("/");

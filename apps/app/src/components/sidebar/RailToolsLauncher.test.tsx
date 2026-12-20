@@ -9,25 +9,10 @@ import {
 } from "@testing-library/react";
 import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { RailToolsLauncher } from "./RailToolsLauncher";
-import type { SidebarNavigationItem } from "./sidebarNavigationItems";
+import { RailToolsLauncher, type RailEntry } from "./RailToolsLauncher";
 
-function tool(
-  id: string,
-  label: string,
-  disabled = false,
-): SidebarNavigationItem {
-  return {
-    id,
-    label,
-    isVisible: true,
-    isDisabled: disabled,
-    isLoading: false,
-    icon: { kind: "host", name: "extensions" },
-    action: { kind: "open-plugin-panel", pluginId: id, panelId: "view" },
-    pluginId: id,
-    shortcut: null,
-  };
+function tool(id: string, label: string, disabled = false): RailEntry {
+  return { id, title: label, kind: "tool", disabled, pluginId: id };
 }
 
 function openTools() {
@@ -40,7 +25,7 @@ function openTools() {
     <TooltipProvider>
       <RailToolsLauncher
         pinnedKeys={["github"]}
-        tools={[
+        entries={[
           tool("sentry", "Sentry"),
           tool("git", "Disabled tool", true),
           tool("github", "GitHub"),
@@ -73,7 +58,7 @@ describe("Tools launcher", () => {
   it("puts pinned tools first and describes available counts in the results", () => {
     openTools();
     const pinned = screen.getByRole("rowgroup", { name: "Pinned" });
-    const more = screen.getByRole("rowgroup", { name: "More tools" });
+    const more = screen.getByRole("rowgroup", { name: "Available" });
     expect(within(pinned).getByRole("button", { name: "GitHub" })).toBeTruthy();
     expect(
       within(pinned)

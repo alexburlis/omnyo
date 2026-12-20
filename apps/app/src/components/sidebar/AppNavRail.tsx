@@ -120,7 +120,7 @@ import {
   railToolBadge,
 } from "./rail-badge-data";
 import { useRailPluginBadges } from "./useRailPluginBadges";
-import { RailToolsLauncher } from "./RailToolsLauncher";
+import { RailToolsLauncher, type RailEntry } from "./RailToolsLauncher";
 import { useRailItems } from "./useRailItems";
 import { useMinimalist } from "@/lib/interface-detail";
 import { useIsChatListShown } from "./chatListShown";
@@ -644,13 +644,19 @@ export function AppNavRail({
     ? availableSpaces
     : keys.flatMap((id) => spacesById.get(id) ?? []);
 
-  const entries: SidebarVisibilityItem[] = [
-    ...availableSpaces.map(({ id, label }) => ({
+  const entries: RailEntry[] = [
+    ...availableSpaces.map(({ id, label, item }): RailEntry => ({
+      kind: "space",
+      disabled: !!(item?.isDisabled || item?.isLoading),
+      open: () => handleOpenSpace(id),
       id,
       title: label,
       icon: <Icon name={spaceIconName(id)} aria-hidden />,
     })),
-    ...toolItems.map((item) => ({
+    ...toolItems.map((item): RailEntry => ({
+      kind: "tool",
+      pluginId: item.pluginId,
+      disabled: item.isDisabled || item.isLoading,
       id: item.id,
       title: item.label,
       icon: (
@@ -661,6 +667,7 @@ export function AppNavRail({
       ? []
       : [
           {
+            kind: "launcher" as const,
             id: "tools",
             title: "Tools",
             icon: <Icon name="Toolbox" aria-hidden />,
@@ -822,8 +829,8 @@ export function AppNavRail({
   };
 
   const launcherProps = {
-    tools: toolItems,
-    pinnedKeys,
+    entries,
+    pinnedKeys: keys,
     badges,
     scopeLabel:
       sidebarScope.kind === "inbox"
@@ -904,16 +911,7 @@ export function AppNavRail({
                 {...launcherProps}
                 buttonRef={showLauncher ? undefined : moreButtonRef}
                 handlesShortcut={!showLauncher}
-                switcher={{
-                  title,
-                  apps: availableSpaces.map(({ id, label, item }) => ({
-                    id,
-                    label,
-                    icon: spaceIconName(id),
-                    disabled: !!(item?.isDisabled || item?.isLoading),
-                    open: () => handleOpenSpace(id),
-                  })),
-                }}
+                switcherTitle={title}
               />
             )
           }
