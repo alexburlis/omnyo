@@ -431,8 +431,13 @@ export async function finishReservation(home, job) {
 }
 
 export function checkMemoryPressure(level) {
-  if (level.trim() !== "1")
-    throw pressure("macOS memory pressure is elevated or unknown");
+  const value = level.trim();
+
+  if (value === "1") return;
+  const error = pressure("macOS memory pressure is elevated or unknown");
+  error.memoryPressure =
+    value === "2" || value === "4" ? "elevated" : "unknown";
+  throw error;
 }
 
 export async function reserveStorage(home, job, directory, storage) {

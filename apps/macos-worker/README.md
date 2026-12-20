@@ -44,8 +44,8 @@ Run `/Applications/OmnyoWorker.app/Contents/MacOS/Omnyo detach host_…` as the 
 On a Mac with Xcode, use a fresh absolute output directory and run these commands from the repository root. Tests use an isolated machine profile and an official signed Node.js binary on `PATH`.
 
 ```sh
-node scripts/build-queue.mjs --label worker-tests -- bash apps/macos-worker/test.sh "$out/tests"
-node scripts/build-queue.mjs --label worker-build -- bash apps/macos-worker/build.sh "$out/build"
+node scripts/build-queue.mjs --build --label worker-tests -- bash apps/macos-worker/test.sh "$out/tests"
+node scripts/build-queue.mjs --build --label worker-build -- bash apps/macos-worker/build.sh "$out/build"
 ```
 
 The build produces a universal app with an ad hoc signature for development. For distribution, pass the Developer ID Application identity as the second argument to `build.sh`. Notarize the archive, staple the app, repack it and verify the downloaded app with Gatekeeper before distributing it.

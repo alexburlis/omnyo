@@ -779,3 +779,104 @@ test(
     }
   },
 );
+
+test(
+  "memory refusal keeps the original ticket without holding a lock or replaying a child",
+  { ...watchdog, skip: process.platform !== "darwin" },
+  async (t) => {
+    const { root, dir, launch, until } = await fixture(t);
+    await mkdir(join(root, ".omnyo"));
+    await writeFile(
+      join(root, ".omnyo", "storage-pressure.json"),
+      JSON.stringify({
+        minimumFreeBytes: 1,
+        buildExpectedBytes: 1,
+        vmInstallationBytes: 1,
+        swapHeadroomBytes: 1,
+      }),
+    );
+    const shim = join(root, "probe.mjs");
+    await writeFile(
+      shim,
+      `
+        import cp from "node:child_process";
+        import { syncBuiltinESMExports } from "node:module";
+        const original = cp.execFile;
+        let n = 0;
+        cp.execFile = (file, ...args) => {
+          if (file !== "/usr/sbin/sysctl") return original(file, ...args);
+          const level = process.env.LEVELS[n++] ?? "4";
+          console.error("probe=" + level);
+          args.at(-1)(null, { stdout: level, stderr: "" });
+        };
+        syncBuiltinESMExports();
+      `,
+    );
+
+    const submit = (levels, ...flags) =>
+      launch(
+        [
+          "--import",
+          shim,
+          queue,
+          "--label",
+          "pressure-test",
+          ...flags,
+          "--",
+          process.execPath,
+          "-e",
+          "console.log('child-start')",
+        ],
+        { LEVELS: levels },
+      );
+
+    const job = submit("21");
+    await until(job, () => job.log.includes("memory retry"));
+    assert.equal(existsSync(join(dir, "lock")), false);
+    assert.equal((await readdir(join(dir, "tickets"))).length, 1);
+    const result = await job.result;
+    assert.equal(result.code, 0, result.log);
+    assert.equal(result.log.match(/child-start/g)?.length, 1);
+    assert.equal(result.log.match(/probe=/g)?.length, 2);
+
+    for (const params of [
+      ["x1"],
+      ["41", "--timeout-ms", "600"],
+      ["21", "--priority", "release"],
+    ]) {
+      const failed = await submit(...params).result;
+      assert.notEqual(failed.code, 0, failed.log);
+      assert.doesNotMatch(failed.log, /child-start/);
+      assert.equal(failed.log.match(/probe=/g)?.length, 1, failed.log);
+    }
+
+    assert.equal(existsSync(join(dir, "lock")), false);
+    const cancelled = submit("21");
+    await until(cancelled, () => cancelled.log.includes("memory retry"));
+    cancelled.child.kill("SIGTERM");
+    const stopped = await cancelled.result;
+    assert.notEqual(stopped.code, 0, stopped.log);
+    assert.doesNotMatch(stopped.log, /child-start/);
+
+    const afterStart = await launch([
+      "--input-type=module",
+      "-e",
+      `
+      import {withBuildQueue} from ${JSON.stringify(new URL("build-queue.mjs", import.meta.url).href)};
+      await withBuildQueue(async () => {
+        console.log("started-once");
+        throw Object.assign(new Error("task failed"), {code:"STORAGE_PRESSURE", memoryPressure:"elevated"});
+      });
+    `,
+    ]).result;
+
+    assert.notEqual(afterStart.code, 0);
+    assert.equal(
+      afterStart.log.match(/^started-once$/gm)?.length,
+      1,
+      afterStart.log,
+    );
+    assert.doesNotMatch(afterStart.log, /memory retry/);
+    assert.deepEqual(await readdir(join(dir, "tickets")), []);
+  },
+);
