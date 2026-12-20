@@ -106,14 +106,12 @@ import {
   aggregateRailBadges,
   railAttentionBadge,
   railBadgeLabel,
-  railSpaceBadge,
   railToolBadge,
 } from "./rail-badge-data";
 import { useRailPluginBadges } from "./useRailPluginBadges";
 import { RailToolsLauncher } from "./RailToolsLauncher";
 import { useRailToolPins } from "./useRailToolPins";
 import { useRailToolFold } from "./useRailToolFold";
-import { useMinimalist } from "@/lib/interface-detail";
 import { useIsChatListShown } from "./chatListShown";
 
 export interface NavRailCustomizeState {
@@ -683,18 +681,6 @@ export function AppNavRail({
       : "Settings"
     : (toolsById.get(activeItemId ?? "")?.label ?? spaceLabel);
 
-  const minimalist = useMinimalist();
-  const [disclosed, setDisclosed] = useState(false);
-  const collapsible = minimalist && !isCompactViewport && !isChatOnlyMember;
-  const collapsed = collapsible && !isArranging && !disclosed;
-
-  const attention = aggregateRailBadges([
-    ...badges.values(),
-    isChatListShown ? undefined : railAttentionBadge(scopedCounts),
-  ]);
-
-  const mark = railSpaceBadge(attention);
-
   const visibleCount = useRailToolFold({
     stripRef,
     launcherRef: moreButtonRef,
@@ -790,10 +776,7 @@ export function AppNavRail({
       }),
     onOpenPlugins: () =>
       actions.activate(PLUGINS_NAVIGATION_ITEM_ID, { openInSplit: false }),
-    onCustomize: () => {
-      if (collapsed) setDisclosed(true);
-      customize.onOpenChange(true);
-    },
+    onCustomize: () => customize.onOpenChange(true),
   };
 
   const raisedSpace = isCompactViewport
@@ -844,30 +827,7 @@ export function AppNavRail({
           )}
         >
           {observers}
-          {collapsible ? (
-            <button
-              type="button"
-              className="flex h-7 w-full items-center gap-2 rounded-md px-2 text-xs font-medium text-muted-foreground hover:bg-state-hover hover:text-foreground"
-              aria-expanded={!collapsed}
-              disabled={isArranging}
-              aria-label={["Apps and tools", railBadgeLabel(attention)]
-                .filter(Boolean)
-                .join(" · ")}
-              onClick={() => setDisclosed(!disclosed)}
-            >
-              <Icon name="Layers" className="size-4" aria-hidden />
-              Apps and tools
-              <Icon
-                name={collapsed ? "ChevronRight" : "ChevronDown"}
-                className="size-3"
-                aria-hidden
-              />
-              {collapsed && mark ? (
-                <NavBadgeMark className="ml-auto" badge={mark} />
-              ) : null}
-            </button>
-          ) : null}
-          <nav aria-label="Primary navigation" hidden={collapsed}>
+          <nav aria-label="Primary navigation">
             <Popover
               open={customize.isOpen}
               onOpenChange={customize.onOpenChange}
@@ -914,9 +874,6 @@ export function AppNavRail({
                           ))
                         )}
                         <RailToolsLauncher
-                          onReveal={
-                            collapsed ? () => setDisclosed(true) : undefined
-                          }
                           {...launcherProps}
                           triggerBadge={foldedBadge}
                           buttonRef={moreButtonRef}
