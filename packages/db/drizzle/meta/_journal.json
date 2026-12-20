@@ -1345,6 +1345,13 @@
       "when": 1797585944903,
       "tag": "0191_terminal_exit_waits",
       "breakpoints": true
+    },
+    {
+      "idx": 192,
+      "version": "6",
+      "when": 1797777527892,
+      "tag": "0192_retained_event_outputs_thread_idx",
+      "breakpoints": true
     }
   ]
 }

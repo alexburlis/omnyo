@@ -662,6 +662,7 @@ function insertStoredEventRow(
     insertPreparedRetainedEventOutput(db, {
       eventId: id,
       output: prepared.retainedOutput,
+      threadId: args.threadId,
     });
   }
 
@@ -1367,6 +1368,7 @@ export function copyStoredThreadEventsInTransaction(
       copiedAt: now,
       sourceEventId: row.id,
       targetEventId: insertResult.id,
+      targetThreadId: args.targetThreadId,
     });
 
     const event = parseDaemonThreadEvent({

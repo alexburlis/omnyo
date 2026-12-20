@@ -1,5 +1,5 @@
 import { zstdCompressSync, zstdDecompressSync } from "node:zlib";
-import { and, eq, gt, inArray, isNotNull, lte, sql } from "drizzle-orm";
+import { and, eq, gt, inArray, lte, sql } from "drizzle-orm";
 import {
   parseLegacyImageGenerationCompletion,
   type ThreadEventItemType,
@@ -16,7 +16,7 @@ import {
   type RetainedEventOutputPath,
   type RetainedEventOutputTarget,
 } from "../retained-event-output.js";
-import { events, retainedEventOutputs, threads } from "../schema.js";
+import { events, retainedEventOutputs } from "../schema.js";
 import { queryInSqliteVariableBatches } from "./sqlite-variable-batches.js";
 
 const COMPLETED_EVENT_OUTPUT_TRUNCATION_MARKER =
@@ -49,12 +49,14 @@ interface PrepareCompletedEventOutputDataArgs {
 interface InsertPreparedRetainedEventOutputArgs {
   eventId: string;
   output: PreparedRetainedEventOutput;
+  threadId: string;
 }
 
 interface CopyRetainedEventOutputArgs {
   copiedAt: number;
   sourceEventId: string;
   targetEventId: string;
+  targetThreadId: string;
 }
 
 interface HydratableStoredEventRow {
@@ -260,6 +262,7 @@ export function insertPreparedRetainedEventOutput(
       eventId: args.eventId,
       expiresAt: args.output.expiresAt,
       outputPath: args.output.outputPath,
+      threadId: args.threadId,
       value: encodeRetainedOutputValue(args.output.value),
     })
     .onConflictDoNothing()
@@ -271,9 +274,10 @@ export function copyRetainedEventOutput(
   args: CopyRetainedEventOutputArgs,
 ): void {
   db.run(sql`INSERT INTO retained_event_outputs
-    (event_id, output_path, value, expires_at)
+    (event_id, thread_id, output_path, value, expires_at)
     SELECT
       ${args.targetEventId},
+      ${args.targetThreadId},
       output_path,
       value,
       expires_at
@@ -601,24 +605,23 @@ export function deleteArchivedRetainedEventOutputs(
     return { deleted: 0, deletedBytes: 0, threadIds: [] };
   }
 
-  const rows = db
-    .select({
-      eventId: retainedEventOutputs.eventId,
-      threadId: events.threadId,
-      valueBytes: sql<number>`octet_length(${retainedEventOutputs.value})`,
-    })
-    .from(retainedEventOutputs)
-    .innerJoin(events, eq(events.id, retainedEventOutputs.eventId))
-    .innerJoin(threads, eq(threads.id, events.threadId))
-    .where(
-      and(
-        isNotNull(threads.archivedAt),
-        lte(threads.archivedAt, args.archivedBefore),
-      ),
-    )
-    .orderBy(threads.archivedAt, retainedEventOutputs.eventId)
-    .limit(args.limit)
-    .all();
+  const rows = db.all<{
+    eventId: string;
+    threadId: string;
+    valueBytes: number;
+  }>(sql`
+    SELECT
+      r.event_id AS eventId,
+      r.thread_id AS threadId,
+      octet_length(r.value) AS valueBytes
+    FROM threads AS t INDEXED BY threads_archived_status_idx
+    CROSS JOIN retained_event_outputs AS r INDEXED BY retained_event_outputs_thread_event_idx
+      ON r.thread_id = t.id
+    WHERE t.archived_at IS NOT NULL
+      AND t.archived_at <= ${args.archivedBefore}
+    ORDER BY t.archived_at, r.event_id
+    LIMIT ${args.limit}
+  `);
 
   if (rows.length === 0) {
     return { deleted: 0, deletedBytes: 0, threadIds: [] };
