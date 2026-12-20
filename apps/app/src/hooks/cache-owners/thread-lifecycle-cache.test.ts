@@ -171,6 +171,46 @@ describe("sidebar archive cache", () => {
     ).toEqual([neighbor, { ...archived, archivedAt: null }]);
   });
 
+  it("archives a detail-only root and its listed children before the sidebar loads", () => {
+    const queryClient = new QueryClient();
+    const root = makeThreadWithRuntime({ id: "root", projectId: "project-1" });
+
+    const child = makeThreadListEntry({
+      id: "child",
+      parentThreadId: root.id,
+      projectId: root.projectId,
+    });
+
+    const archivedKey = archivedThreadsListQueryKey({});
+    const rootKey = threadQueryKey(root.id);
+    queryClient.setQueryData(rootKey, root);
+    queryClient.setQueryData(
+      sidebarNavigationQueryKey(),
+      projectNavigation([child]),
+    );
+    queryClient.setQueryData(archivedKey, { pages: [[]], pageParams: [0] });
+
+    const transaction = beginArchiveThreadAndChildrenTransaction({
+      queryClient,
+      threadId: root.id,
+    });
+
+    expect(transaction.archivedThreadIds).toEqual([root.id, child.id]);
+    expect(queryClient.getQueryData<typeof root>(rootKey)?.archivedAt).toEqual(
+      expect.any(Number),
+    );
+    expect(navigationThreads(queryClient)).toEqual([]);
+    expect(pageIds(queryClient, archivedKey)?.sort()).toEqual([
+      child.id,
+      root.id,
+    ]);
+
+    rollbackArchiveThreadsTransaction({ queryClient, transaction });
+    expect(queryClient.getQueryData(rootKey)).toEqual(root);
+    expect(navigationThreads(queryClient)).toEqual([child]);
+    expect(pageIds(queryClient, archivedKey)).toEqual([]);
+  });
+
   it("shows a just-archived chat at the top of matching archived lists until rollback", async () => {
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false, gcTime: Infinity } },

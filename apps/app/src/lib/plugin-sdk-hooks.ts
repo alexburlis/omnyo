@@ -112,7 +112,6 @@ import { useRouteState } from "@/hooks/useRouteState";
 import { useStore } from "jotai";
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { getThreadConversationCollapsedAtom } from "@/components/secondary-panel/threadSecondaryPanelAtoms";
-import { lookupCachedThread } from "@/lib/thread-cache-resolution";
 import { useVisibleAppContext } from "./visible-app-context";
 import { useChatOpenHaptic } from "./visible-chat-haptics";
 import { isCompactSidebarClosePaintPending } from "@/components/ui/sidebar-mobile-drawer-visibility";
@@ -130,6 +129,7 @@ import { wsManager } from "@/lib/ws";
 import { pluginSdkSettingsQueryKey } from "@/hooks/queries/query-keys";
 import {
   prefetchThreadOpen,
+  resolveThreadOpenProject,
   useThread,
   useThreadPluginBootstrap,
 } from "@/hooks/queries/thread-queries";
@@ -641,6 +641,9 @@ function useExperimentalAppNavigate(): experimental_AppNavigate {
   const playChatOpenHaptic = useChatOpenHaptic();
   const foregroundReleaseRef = useRef<(() => void) | null>(null);
   const pendingCompactRouteFrameRef = useRef<number | null>(null);
+  const cancelPendingOpen = useRef<(() => void) | undefined>(undefined);
+
+  useEffect(() => () => cancelPendingOpen.current?.(), [location.key]);
 
   useEffect(
     () => () => {
@@ -733,7 +736,13 @@ function useExperimentalAppNavigate(): experimental_AppNavigate {
 
       const openIntent = options?.open ?? (options?.split ? "beside" : "here");
 
-      const open = (projectId: string) => {
+      const open = (projectId: string | undefined) => {
+        if (projectId === undefined) {
+          navigateThreadRoute(`/threads/${encodeURIComponent(threadId)}`);
+
+          return;
+        }
+
         store.set(getThreadConversationCollapsedAtom(threadId), false);
         const route = getThreadRoutePath({ projectId, threadId });
 
@@ -766,18 +775,12 @@ function useExperimentalAppNavigate(): experimental_AppNavigate {
         navigateThreadRoute(route);
       };
 
-      const cached = lookupCachedThread(queryClient, threadId);
-
-      if (cached !== null) {
-        open(cached.projectId);
-
-        return;
-      }
-
-      void sdk.threads
-        .get({ threadId })
-        .then((thread) => open(thread.projectId))
-        .catch(() => navigateThreadRoute(`/threads/${threadId}`));
+      cancelPendingOpen.current?.();
+      cancelPendingOpen.current = resolveThreadOpenProject(
+        queryClient,
+        threadId,
+        open,
+      );
     },
     [
       isCompact,

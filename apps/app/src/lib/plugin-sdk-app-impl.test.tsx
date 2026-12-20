@@ -520,6 +520,13 @@ describe("plugin SDK navigation components", () => {
     expect(preload).not.toHaveBeenCalled();
     fireEvent.click(link);
     expect(preload).toHaveBeenCalledOnce();
+    expect(getThread).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        threadId: "thr_sidebar",
+        include: "environment,host",
+      }),
+    );
+    expect(timeline).toHaveBeenCalledOnce();
   });
 
   it("plays chat tap feedback before loading the chat and leaves programmatic opens quiet", () => {

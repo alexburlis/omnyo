@@ -48,6 +48,33 @@ export function isTimelineScrollSnapshot(
   );
 }
 
+export function findFirstVisibleRow<T extends Element>(
+  rows: ArrayLike<T>,
+  viewportTop: number,
+): { element: T; top: number } | null {
+  let low = 0;
+  let high = rows.length - 1;
+  let found: { element: T; top: number } | null = null;
+
+  while (low <= high) {
+    const index = low + Math.floor((high - low) / 2);
+    const row = rows[index];
+
+    if (!row) break;
+
+    const rect = row.getBoundingClientRect();
+
+    if (rect.bottom <= viewportTop + 1) {
+      low = index + 1;
+    } else {
+      found = { element: row, top: rect.top };
+      high = index - 1;
+    }
+  }
+
+  return found;
+}
+
 export function anchorScrollSnapshot({
   rowId,
   descendantIndex,
@@ -103,13 +130,14 @@ export function findTimelineRow(
 }
 
 /**
- * The element an anchor names: the row's nth reading anchor, else the row
- * itself when it no longer has that many; null while the row is not rendered.
+ * Saved snapshots fall back to the row. Live readers have separate row and
+ * descendant offsets, so they need to know when the descendant disappeared.
  */
 export function resolveAnchorElement(
   scrollArea: HTMLElement,
   rowId: string,
   descendantIndex: number | null,
+  missingDescendant: "row" | "none" = "row",
 ): HTMLElement | null {
   const row = findTimelineRow(scrollArea, rowId);
 
@@ -118,6 +146,6 @@ export function resolveAnchorElement(
   return (
     row.querySelectorAll<HTMLElement>(READING_ANCHOR_SELECTOR)[
       descendantIndex
-    ] ?? row
+    ] ?? (missingDescendant === "row" ? row : null)
   );
 }

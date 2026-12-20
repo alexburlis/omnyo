@@ -11,7 +11,11 @@ import { OmnyoHttpError, sdk } from "@/lib/sdk";
 import { threadTimelineQueryKey } from "@/hooks/queries/query-keys";
 import { clearPersistedThreadTimelineDisplays } from "@/hooks/cache-owners/thread-open-cache-owner";
 import { createQueryClientTestHarness } from "@/test/queryClientTestHarness";
-import { conversationRow } from "@/test/fixtures/thread-timeline-rows";
+import {
+  conversationRow,
+  toolRow,
+  turnRow,
+} from "@/test/fixtures/thread-timeline-rows";
 import { makeThreadTimelineResponse } from "@/test/fixtures/thread-responses";
 import { createQueryNotificationScheduler } from "@/test/queryNotificationScheduler";
 import { useThreadTimelineController } from "./useThreadTimelineController";
@@ -92,6 +96,7 @@ function durableSnapshot(maxSeq: number): string {
 function latestPage(
   rows: ThreadTimelineResponse["rows"],
   maxSeq: number,
+  timelinePage?: Partial<ThreadTimelineResponse["timelinePage"]>,
 ): ThreadTimelineResponse {
   return {
     runtimeId: "runtime-test-1",
@@ -102,12 +107,191 @@ function latestPage(
         historySnapshot: durableSnapshot(maxSeq),
         hasOlderRows: true,
         olderCursor: { anchorId: `window-10@${maxSeq}`, anchorSeq: 10 },
+        ...timelinePage,
       },
     }),
   };
 }
 
 describe("useThreadTimelineController realtime history", () => {
+  const prompt = conversationRow({ role: "user", seq: 10, text: "Check it" });
+  const work = toolRow({ seq: 12 });
+  const answer = conversationRow({ id: "answer", seq: 13, text: "Done" });
+  const summary = turnRow({ seq: 11, sourceSeqEnd: 14, summaryCount: 2 });
+  const complete = { hasOlderRows: false, olderCursor: null };
+  const key = threadTimelineQueryKey("thread-1");
+
+  it.each(["full", "paged", "split", "nested"] as const)(
+    "replaces live work with its completed summary in server order (%s)",
+    async (kind) => {
+      const { queryClient, wrapper } = createQueryClientTestHarness({
+        queries: { staleTime: Infinity },
+      });
+
+      const previous =
+        kind === "split"
+          ? [
+              conversationRow({
+                id: "previous",
+                seq: 2,
+                turnId: "previous-turn",
+                text: "Ready",
+              }),
+            ]
+          : [];
+
+      const page =
+        kind === "full"
+          ? complete
+          : kind === "split"
+            ? {
+                contentPage: { anchorSeq: 1, start: 1, end: 2, total: 2 },
+                olderCursor: { anchorId: "before-partial", anchorSeq: 1 },
+                olderRowsSourceSeqEnd: 1,
+              }
+            : undefined;
+
+      const live = [
+        ...previous,
+        prompt,
+        ...(kind === "nested"
+          ? [
+              turnRow({
+                id: "expanded",
+                seq: 11,
+                children: [streamingRow, work],
+              }),
+            ]
+          : [streamingRow, work]),
+        answer,
+      ];
+
+      queryClient.setQueryData(key, latestPage(live, 13, page));
+
+      const { result } = renderHook(
+        () => useThreadTimelineController({ threadId: "thread-1" }),
+        { wrapper },
+      );
+
+      if (kind !== "full") {
+        vi.mocked(sdk.threads.timeline).mockResolvedValueOnce(
+          latestPage([olderRow], 13, { kind: "older", ...complete }),
+        );
+        await act(async () => result.current.loadOlderTimelineRows());
+      }
+
+      const history = kind === "full" ? [] : [olderRow];
+      expect(result.current.timelineRows).toEqual([...history, ...live]);
+      const completed = [...previous, prompt, summary, answer];
+      act(() => {
+        queryClient.setQueryData(key, latestPage(completed, 14, page));
+      });
+      await waitFor(() => {
+        expect(result.current.timelineRows).toEqual([...history, ...completed]);
+      });
+      expect(result.current.hasOlderTimelineRows).toBe(false);
+    },
+  );
+
+  it("does not restore folded work when an older part of the live turn arrives late", async () => {
+    const { queryClient, wrapper } = createQueryClientTestHarness({
+      queries: { staleTime: Infinity },
+    });
+
+    queryClient.setQueryData(
+      key,
+      latestPage([work, answer], 13, {
+        contentPage: { anchorSeq: 10, start: 2, end: 4, total: 4 },
+      }),
+    );
+    const pending = createDeferredPromise<ThreadTimelineResponse>();
+    vi.mocked(sdk.threads.timeline)
+      .mockReturnValueOnce(pending.promise)
+      .mockResolvedValueOnce(
+        latestPage([olderRow], 13, { kind: "older", ...complete }),
+      );
+
+    const { result } = renderHook(
+      () => useThreadTimelineController({ threadId: "thread-1" }),
+      { wrapper },
+    );
+
+    let request: Promise<void> = Promise.resolve();
+    act(() => {
+      request = result.current.loadOlderTimelineRows();
+    });
+    expect(sdk.threads.timeline).toHaveBeenCalledOnce();
+    const completed = [prompt, summary, answer];
+    act(() => {
+      queryClient.setQueryData(key, latestPage(completed, 14));
+    });
+    await waitFor(() => expect(result.current.timelineRows).toEqual(completed));
+    pending.resolve(
+      latestPage([prompt, streamingRow], 13, {
+        kind: "older",
+        olderCursor: { anchorId: "before-prompt", anchorSeq: 10 },
+      }),
+    );
+    await act(async () => request);
+    expect(result.current.timelineRows).toEqual(completed);
+
+    const next = conversationRow({
+      id: "next",
+      seq: 15,
+      role: "user",
+      text: "Next",
+    });
+
+    act(() => {
+      queryClient.setQueryData(
+        key,
+        latestPage([next], 15, {
+          olderCursor: { anchorId: "before-next", anchorSeq: 15 },
+        }),
+      );
+    });
+    await waitFor(() =>
+      expect(result.current.timelineRows).toEqual([...completed, next]),
+    );
+    await act(async () => result.current.loadOlderTimelineRows());
+    expect(sdk.threads.timeline).toHaveBeenLastCalledWith(
+      expect.objectContaining({ beforeAnchorId: "before-prompt" }),
+    );
+    expect(result.current.timelineRows).toEqual([olderRow, ...completed, next]);
+    expect(result.current.hasOlderTimelineRows).toBe(false);
+  });
+
+  it("retains omitted rows and nested siblings when the head covers only part of a segment", async () => {
+    const { queryClient, wrapper } = createQueryClientTestHarness({
+      queries: { staleTime: Infinity },
+    });
+
+    const first = turnRow({ children: [streamingRow, work], sourceSeqEnd: 12 });
+    const next = turnRow({ children: [work, answer], sourceSeqEnd: 13 });
+    queryClient.setQueryData(key, latestPage([prompt, first], 12));
+
+    const { result } = renderHook(
+      () => useThreadTimelineController({ threadId: "thread-1" }),
+      { wrapper },
+    );
+
+    act(() => {
+      queryClient.setQueryData(
+        key,
+        latestPage([next], 13, {
+          contentPage: { anchorSeq: 10, start: 2, end: 4, total: 4 },
+          olderRowsSourceSeqEnd: 11,
+        }),
+      );
+    });
+    await waitFor(() => {
+      expect(result.current.timelineRows).toEqual([
+        prompt,
+        { ...next, children: [streamingRow, work, answer] },
+      ]);
+    });
+  });
+
   it("recovers an invalidated timeline read without duplicate or missing rows", async () => {
     vi.mocked(sdk.threads.timeline)
       .mockRejectedValueOnce(

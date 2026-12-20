@@ -1,8 +1,12 @@
 import { useEffect, useState, type RefObject } from "react";
+import { flushSync } from "react-dom";
+import { findFirstVisibleRow } from "@/components/ui/bottom-anchored-scroll-snapshot";
 
 type ObservedHeights = ReadonlyMap<string, number | null>;
 
 const HISTORY_LEADING_ROWS = 6;
+
+const HISTORY_MARGIN = 1200;
 
 export function historyRowSpacerHeight(
   rowId: string,
@@ -30,6 +34,52 @@ export function useHistoryRowWindow(
     }
 
     let active = true;
+    const root = list.closest<HTMLElement>(".thread-scrollbar");
+
+    const apply = (changes: ObservedHeights) => {
+      setHeights((current) => {
+        let next: Map<string, number | null> | undefined;
+
+        for (const [id, height] of changes) {
+          if ((current?.get(id) ?? null) === height) continue;
+          next ??= new Map(current);
+
+          if (height === null) next.delete(id);
+          else next.set(id, height);
+        }
+
+        return next ?? current;
+      });
+    };
+
+    // INVARIANT: IntersectionObserver runs after paint. A jump past its margin
+
+    let lastTop = root?.scrollTop ?? 0;
+
+    const onScroll = () => {
+      if (!root) return;
+      const top = root.scrollTop;
+      const distance = Math.abs(top - lastTop);
+      lastTop = top;
+
+      if (distance < HISTORY_MARGIN / 2) return;
+
+      const rect = root.getBoundingClientRect();
+      let row = findFirstVisibleRow(list.children, rect.top)?.element ?? null;
+      const restore = new Map<string, null>();
+
+      while (row && row.getBoundingClientRect().top < rect.bottom) {
+        const id = row.getAttribute("data-timeline-row-id");
+
+        if (id && row.firstElementChild?.hasAttribute("data-history-spacer"))
+          restore.set(id, null);
+        row = row.nextElementSibling;
+      }
+
+      if (restore.size > 0) flushSync(() => apply(restore));
+    };
+
+    root?.addEventListener("scroll", onScroll, { passive: true });
 
     const observer = new IntersectionObserver(
       (entries) => {
@@ -40,7 +90,7 @@ export function useHistoryRowWindow(
           const row = entry.target;
           const id = row.getAttribute("data-timeline-row-id");
 
-          if (!id) continue;
+          if (!id || row.parentElement !== list) continue;
 
           if (entry.isIntersecting) {
             changes.set(id, null);
@@ -56,20 +106,9 @@ export function useHistoryRowWindow(
           }
         }
 
-        setHeights((current) => {
-          let next: Map<string, number | null> | undefined;
-
-          for (const [id, height] of changes) {
-            if (current?.get(id) === height) continue;
-            next ??= new Map(current);
-
-            next.set(id, height);
-          }
-
-          return next ?? current;
-        });
+        apply(changes);
       },
-      { root: list.closest(".thread-scrollbar"), rootMargin: "1200px 0px" },
+      { root, rootMargin: `${HISTORY_MARGIN}px 0px` },
     );
 
     for (const row of list.children) {
@@ -95,6 +134,7 @@ export function useHistoryRowWindow(
     mutations.observe(list, { childList: true });
 
     return () => {
+      root?.removeEventListener("scroll", onScroll);
       mutations.disconnect();
       active = false;
       observer.disconnect();
