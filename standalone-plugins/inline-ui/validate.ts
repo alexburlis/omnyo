@@ -79,7 +79,7 @@ const DIRECTIVE_TYPO_MAP: ReadonlyMap<string, InlineUiBlockKind> = new Map([
   ["badge", "inline-badge"],
 ]);
 
-const ALLOWED_ATTRIBUTES: ReadonlyMap<InlineUiBlockKind, ReadonlySet<string>> = new Map([
+export const ALLOWED_ATTRIBUTES: ReadonlyMap<InlineUiBlockKind, ReadonlySet<string>> = new Map([
   [
     "status-table",
     new Set(["label", "columns", "labels", "values", "tones", "details", "note", "rows"]),
