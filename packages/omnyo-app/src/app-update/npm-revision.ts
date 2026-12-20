@@ -1,3 +1,4 @@
+import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import {
@@ -12,9 +13,11 @@ import {
 } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join, normalize, sep } from "node:path";
+import { promisify } from "node:util";
 import {
   compareReleaseVersions,
   parseReleaseVersion,
+  RELEASE_VERSION_PATTERN,
 } from "@omnyo/config/release-version";
 import { z } from "zod";
 import {
@@ -379,9 +382,109 @@ async function saveNpmRetentionJournal(
   }
 }
 
+export const PUBLIC_RELEASE_MARKER_FILE_NAME = ".public-release.json";
+
+export const publicReleaseMarkerSchema = z
+  .object({
+    schema: z.literal(1),
+    channel: z.literal("public-beta"),
+    version: z.string().regex(RELEASE_VERSION_PATTERN),
+    sha512: z.string().min(1),
+    stagedAt: z.string().min(1),
+  })
+  .strict();
+
+const execFileAsync = promisify(execFile);
+
+export function processArgsReferenceDir(
+  argsLine: string,
+  dir: string,
+): boolean {
+  const normalizedDir = normalize(dir).replace(
+    new RegExp(`${sep.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")}+$`, "u"),
+    "",
+  );
+
+  if (normalizedDir.length === 0) return false;
+  let fromIndex = 0;
+
+  while (true) {
+    const matchIndex = argsLine.indexOf(normalizedDir, fromIndex);
+
+    if (matchIndex === -1) return false;
+    const prevChar = matchIndex === 0 ? undefined : argsLine[matchIndex - 1];
+    const nextChar = argsLine[matchIndex + normalizedDir.length];
+
+    const startsAtBoundary =
+      prevChar === undefined || /[\s"'=:]/u.test(prevChar);
+
+    const endsAtBoundary =
+      nextChar === undefined || nextChar === sep || /[\s"']/u.test(nextChar);
+
+    if (startsAtBoundary && endsAtBoundary) return true;
+    fromIndex = matchIndex + 1;
+  }
+}
+
+function createActiveProcessChecker(): (
+  installDir: string,
+) => Promise<boolean | "unknown"> {
+  let psLinesPromise: Promise<string[] | null> | null = null;
+
+  const readPsLines = (): Promise<string[] | null> => {
+    if (psLinesPromise !== null) return psLinesPromise;
+
+    psLinesPromise = (async () => {
+      if (process.platform === "win32") return null;
+
+      try {
+        const { stdout } = await execFileAsync(
+          "/bin/ps",
+          ["-axo", "pid=,args="],
+          {
+            env: { ...process.env, LC_ALL: "C" },
+            encoding: "utf8",
+            maxBuffer: 16 * 1024 * 1024,
+            timeout: 5_000,
+          },
+        );
+
+        return stdout.split(/\r?\n/u).filter((line) => line.trim().length > 0);
+      } catch {
+        return null;
+      }
+    })();
+
+    return psLinesPromise;
+  };
+
+  return async (installDir) => {
+    const lines = await readPsLines();
+
+    if (lines === null) return "unknown";
+
+    const candidates = new Set<string>([normalize(installDir)]);
+
+    try {
+      candidates.add(normalize(await realpath(installDir)));
+    } catch (error) {
+      if (!missingFile(error)) return "unknown";
+    }
+
+    for (const line of lines) {
+      for (const candidate of candidates) {
+        if (processArgsReferenceDir(line, candidate)) return true;
+      }
+    }
+
+    return false;
+  };
+}
+
 type PruneNpmRevisionsArgs = {
   bootstrapEntryPath: string;
   dataDir: string;
+  hasActiveProcessInDir?: (installDir: string) => Promise<boolean | "unknown">;
   keepPackageRoots: readonly string[];
 };
 
@@ -442,6 +545,16 @@ async function pruneLockedRevisions(
   if (offer.kind === "invalid") throw new Error(offer.message);
   const bindings = JSON.stringify({ state, offer });
   const protectedRoots = [...args.keepPackageRoots];
+  const protectedVersions: string[] = [];
+
+  const checkActiveProcess =
+    args.hasActiveProcessInDir ?? createActiveProcessChecker();
+
+  const addProtectedVersion = (version: string | null | undefined) => {
+    if (version && parseReleaseVersion(version) !== null) {
+      protectedVersions.push(version);
+    }
+  };
 
   for (const revision of [
     state.current,
@@ -450,8 +563,23 @@ async function pruneLockedRevisions(
     state.lastResult?.from,
     state.lastResult?.to,
   ]) {
-    if (revision?.kind === "npm") protectedRoots.push(revision.packageRoot);
+    if (revision?.kind === "npm") {
+      protectedRoots.push(revision.packageRoot);
+      addProtectedVersion(revision.version);
+    }
   }
+
+  for (const root of args.keepPackageRoots) {
+    addProtectedVersion(readPackageVersion(root));
+  }
+
+  const highestProtectedVersion = protectedVersions.reduce<string | null>(
+    (best, version) =>
+      best === null || compareReleaseVersions(version, best) > 0
+        ? version
+        : best,
+    null,
+  );
 
   if (offer.kind === "available")
     protectedRoots.push(
@@ -494,7 +622,113 @@ async function pruneLockedRevisions(
     });
 
     if (marker === null) {
-      hold("legacy runtime has no producer ownership");
+      const publicMarkerRaw = await readFile(
+        join(installDir, PUBLIC_RELEASE_MARKER_FILE_NAME),
+        "utf8",
+      ).catch((error: unknown) => {
+        if (
+          error instanceof Error &&
+          "code" in error &&
+          error.code === "ENOENT"
+        )
+          return null;
+        throw error;
+      });
+
+      if (publicMarkerRaw === null) {
+        hold("legacy runtime has no producer ownership");
+        continue;
+      }
+
+      let publicMarkerJson: unknown;
+
+      try {
+        publicMarkerJson = JSON.parse(publicMarkerRaw);
+      } catch {
+        hold("public runtime metadata is invalid or incomplete");
+        continue;
+      }
+
+      const parsedPublic =
+        publicReleaseMarkerSchema.safeParse(publicMarkerJson);
+
+      if (
+        !parsedPublic.success ||
+        parsedPublic.data.version !== entry ||
+        !isUsableNpmRevision({ kind: "npm", version: entry, packageRoot })
+      ) {
+        hold("public runtime metadata is invalid or incomplete");
+        continue;
+      }
+
+      if (
+        highestProtectedVersion === null ||
+        compareReleaseVersions(entry, highestProtectedVersion) >= 0
+      ) {
+        hold("public runtime is not superseded by an active version");
+        continue;
+      }
+
+      const active = await checkActiveProcess(installDir);
+
+      if (active === true) {
+        hold("superseded public runtime still has live processes");
+        continue;
+      }
+
+      if (active === "unknown") {
+        hold("active process check unavailable");
+        continue;
+      }
+
+      const fresh = JSON.stringify({
+        state: await readAppUpdateState(args.dataDir),
+        offer: await readPrivateServerUpdateManifest(args.dataDir),
+      });
+
+      if (fresh !== bindings)
+        throw new Error(
+          "Runtime retention bindings changed; retry after the update settles.",
+        );
+
+      if (
+        (await readFile(
+          join(installDir, PUBLIC_RELEASE_MARKER_FILE_NAME),
+          "utf8",
+        )) !== publicMarkerRaw
+      )
+        throw new Error("Public runtime ownership changed before removal.");
+
+      const journal = {
+        schema: 1,
+        owner: "omnyo-runtime-retention",
+        kind: "public-release",
+        status: "removing",
+        entry,
+        packageRoot,
+        markerSha256: createHash("sha256")
+          .update(publicMarkerRaw)
+          .digest("hex"),
+        bindingsSha256: createHash("sha256").update(bindings).digest("hex"),
+      };
+
+      await saveNpmRetentionJournal(args.dataDir, journal);
+
+      try {
+        await rm(installDir, { recursive: true });
+        await saveNpmRetentionJournal(args.dataDir, {
+          ...journal,
+          status: "complete",
+        });
+      } catch (error) {
+        await saveNpmRetentionJournal(args.dataDir, {
+          ...journal,
+          status: "ambiguous",
+        });
+        throw error;
+      }
+
+      removed.push(entry);
       continue;
     }
 

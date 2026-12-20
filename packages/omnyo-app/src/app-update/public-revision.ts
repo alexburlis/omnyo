@@ -12,7 +12,6 @@ import {
 import { join } from "node:path";
 import { promisify } from "node:util";
 import semver from "semver";
-import { z } from "zod";
 import {
   formatAppUpdateVersionsDir,
   isPublicServerUpdateConfigEnabledSync,
@@ -31,6 +30,8 @@ import {
   formatNpmRevisionInstallDir,
   formatNpmRevisionPackageRoot,
   isUsableNpmRevision,
+  PUBLIC_RELEASE_MARKER_FILE_NAME,
+  publicReleaseMarkerSchema,
   readNpmRevisionSourceCommit,
 } from "./npm-revision.js";
 
@@ -40,23 +41,11 @@ export const PUBLIC_MAC_APP_ID = "dev.omnyo.beta";
 
 export const PUBLIC_MAC_TEAM_ID = "Z7T4C33A35";
 
-const PUBLIC_RELEASE_MARKER_FILE_NAME = ".public-release.json";
-
 const MAX_PUBLIC_FEED_BYTES = 32 * 1024;
 
 const MAX_PUBLIC_ZIP_BYTES = 1024 * 1024 * 1024;
 
 const SAFE_ZIP_FILE_NAME_PATTERN = /^[A-Za-z0-9._-]+\.zip$/u;
-
-const publicReleaseMarkerSchema = z
-  .object({
-    schema: z.literal(1),
-    channel: z.literal("public-beta"),
-    version: z.string().regex(RELEASE_VERSION_PATTERN),
-    sha512: z.string().min(1),
-    stagedAt: z.string().min(1),
-  })
-  .strict();
 
 export type PublicAppUpdateTarget = Extract<
   AppUpdateTarget,
