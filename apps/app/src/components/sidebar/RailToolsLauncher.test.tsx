@@ -11,7 +11,6 @@ import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { RailToolsLauncher } from "./RailToolsLauncher";
 import type { SidebarNavigationItem } from "./sidebarNavigationItems";
-import { visibleRailToolCount } from "./useRailToolFold";
 
 function tool(
   id: string,
@@ -123,24 +122,5 @@ describe("Tools launcher", () => {
     const { onOpenPlugins } = openTools();
     fireEvent.click(screen.getByRole("button", { name: "Plugins…" }));
     expect(onOpenPlugins).toHaveBeenCalledOnce();
-  });
-});
-
-describe("pinned tool folding", () => {
-  const fit = (stripWidth: number) =>
-    visibleRailToolCount({
-      stripWidth,
-      appsWidth: 200,
-      toolWidth: 28,
-      totalPinned: 3,
-    });
-
-  it("keeps room for the launcher and shows only tools that fit whole", () => {
-    expect(fit(180)).toBe(0);
-    expect(fit(230)).toBe(0);
-    expect(fit(259)).toBe(0);
-    expect(fit(260)).toBe(1);
-    expect(fit(320)).toBe(3);
-    expect(fit(900)).toBe(3);
   });
 });

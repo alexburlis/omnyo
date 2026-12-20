@@ -35,8 +35,8 @@ Use `omnyo settings ui reset sidebar.threadListProvider` to restore Automatic, o
 `omnyo settings ui set sidebar.threadListProvider <plugin-id>/<slot-id>` to select
 another plugin. The SDK exposes the same setting through `uiPreferences`.
 
-`sidebar.pluginPanelOrder` and `sidebar.visiblePluginPanels` order and show or
-order and hide app strip destinations (see Sidebar layout below).
+Use `sidebar.railItems` to set the visible shortcuts in order and
+`sidebar.railIconSize` to set desktop icon size (75–125 percent, default 100).
 
 - The server keeps a keyed, revisioned registry of sidebar preferences
   (`sidebar.hiddenGroups`, which hides projects in the project list,
@@ -309,12 +309,12 @@ may support only some modes. Unsupported choices fail rather than expand access.
 
 - The desktop sidebar is one column: window controls, the app strip, the project
   row, the open app's list and a footer.
-- The app strip holds Chats, Bots, Team, Work and Canvas, then pinned tools, then
-  Tools, which lists every other destination. Pinned tools fold into Tools when
-  space runs out.
-- Right-click the strip and choose Customize apps to show or hide Team and Canvas
-  and to pin or reorder tools. `sidebar.pluginPanelOrder` and
-  `sidebar.visiblePluginPanels` seed the pinned tools and their order.
+- The desktop strip defaults to Inbox, Chats, Bots, Team, Tasks, Canvas and
+  GitHub when available. It keeps existing pins and hidden choices. Extra
+  icons wrap into new rows. Click the title to search all apps and tools.
+- Right-click any icon to change icon size or choose **Customize apps**.
+  Drag to reorder, or use Alt+Left and Alt+Right. Drag between the list
+  and strip to pin or unpin. You can also switch each shortcut on or off.
 - New chat sits in the project row and cannot be hidden.
 - The footer holds the account, usage, updates, machines and Settings. Hiding the
   sidebar hides the whole column.

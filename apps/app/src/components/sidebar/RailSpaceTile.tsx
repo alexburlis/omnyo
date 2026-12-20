@@ -36,7 +36,8 @@ import {
 import { truncateMenuLabel } from "@omnyo/shared-ui/menu-styles";
 import { useAppCommandShortcuts } from "@/components/commands/AppCommandProvider";
 import { appCommandTarget } from "@/lib/app-command-targets";
-import { RailSpaceContextMenuItems } from "./rail-context-menus";
+import { RailIconSize } from "./RailIconSize";
+import { RailToolContextMenuItems } from "./rail-context-menus";
 import {
   railBadgeCount,
   railBadgeHasMark,
@@ -73,6 +74,9 @@ export function RailSpaceTile({
   openInPaneNumbers = [],
   badge,
   onOpenSpace,
+  onUnpin,
+  onCustomize,
+  onMenuCloseAutoFocus,
   rememberedRoute,
 }: {
   id: SidebarSpace;
@@ -83,6 +87,9 @@ export function RailSpaceTile({
   openInPaneNumbers?: readonly number[];
   badge?: ExperimentalPluginNavPanelBadge;
   onOpenSpace: (space: SidebarSpace) => void;
+  onUnpin?: () => void;
+  onCustomize?: () => void;
+  onMenuCloseAutoFocus: (event: Event) => void;
   rememberedRoute: string;
 }) {
   const { pathname } = useLocation();
@@ -172,7 +179,7 @@ export function RailSpaceTile({
   };
 
   return (
-    <ContextMenu>
+    <ContextMenu nativeMenu={isCompactViewport}>
       <ContextMenuTrigger asChild>
         <span role="none">
           <NavStripItem
@@ -212,19 +219,26 @@ export function RailSpaceTile({
         </span>
       </ContextMenuTrigger>
       <ContextMenuContent
+        scrollable
+        onCloseAutoFocus={onMenuCloseAutoFocus}
         size="default"
         aria-label={truncateMenuLabel(`${label} panel options`)}
       >
-        <RailSpaceContextMenuItems
-          besideDisabled={
+        <RailToolContextMenuItems
+          showOpenBeside
+          onCustomize={onCustomize}
+          onTogglePin={onUnpin}
+          togglePinLabel="Unpin"
+          openBesideDisabled={
             isCompactViewport || item?.isDisabled || item?.isLoading
           }
-          besideLabel={besideLabel}
+          openBesideLabel={besideLabel}
           onOpenBeside={() => open("beside")}
           onViewDetails={
             item && isOwner ? () => actions.openDetails(item.id) : undefined
           }
         />
+        {!isCompactViewport && <RailIconSize />}
       </ContextMenuContent>
     </ContextMenu>
   );

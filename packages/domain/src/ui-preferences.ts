@@ -103,6 +103,8 @@ export const UI_PREFERENCE_KEYS = [
   "sidebar.visiblePluginPanels",
   "sidebar.pinnedTools",
   "sidebar.hiddenSpaces",
+  "sidebar.railItems",
+  "sidebar.railIconSize",
   "sidebar.threadListProvider",
   "infoPanel.collapsedSections",
   "modelPicker.favorites",
@@ -198,6 +200,18 @@ export const uiPreferenceDefinitions = {
     uiPreferenceStringListSchema.nullable(),
     null,
     "Ordered tool panel keys pinned to the rail. Null uses the rail defaults.",
+  ),
+  "sidebar.railItems": defineUiPreference(
+    uiPreferenceStringListSchema
+      .transform((keys) => [...new Set(keys)])
+      .nullable(),
+    null,
+    "Visible app IDs and tool panel keys in display order. Null uses existing pins or installed defaults.",
+  ),
+  "sidebar.railIconSize": defineUiPreference(
+    z.number().int().min(75).max(125),
+    100,
+    "Preferred sidebar icon size as a percentage of the default.",
   ),
   "sidebar.hiddenSpaces": defineUiPreference(
     z

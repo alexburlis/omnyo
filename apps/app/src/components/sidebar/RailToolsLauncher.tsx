@@ -19,6 +19,7 @@ import { truncateMenuLabel } from "@omnyo/shared-ui/menu-styles";
 import { Input } from "@omnyo/shared-ui/input";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import { NavAction } from "@omnyo/shared-ui/nav-strip";
+import { RailIconSize } from "./RailIconSize";
 import { RailToolContextMenuItems } from "./rail-context-menus";
 import {
   Popover,
@@ -66,7 +67,8 @@ interface RailToolsLauncherProps {
   onOpenPlugins: () => void;
   onCustomize: () => void;
   buttonRef?: React.Ref<HTMLButtonElement>;
-  arranging?: boolean;
+  handlesShortcut?: boolean;
+  onUnpin?: () => void;
   onReveal?: () => void;
 }
 
@@ -82,7 +84,8 @@ export function RailToolsLauncher({
   onOpenPlugins,
   onCustomize,
   buttonRef,
-  arranging = false,
+  handlesShortcut,
+  onUnpin,
   onReveal,
 }: RailToolsLauncherProps) {
   const [open, setOpen] = useState(false);
@@ -115,7 +118,7 @@ export function RailToolsLauncher({
       return true;
     },
     0,
-    !switcher,
+    handlesShortcut ?? !switcher,
   );
 
   const search = query.trim().toLocaleLowerCase();
@@ -335,6 +338,7 @@ export function RailToolsLauncher({
               MACOS_APP_REGION_NO_DRAG_CLASS,
               "flex h-7 min-w-0 items-center gap-0.5 rounded-lg px-0.5 hover:bg-state-hover data-[state=open]:bg-state-active",
             )}
+            ref={buttonRef}
             aria-label={`${switcher.title} · All apps`}
           >
             <span className="truncate" title={switcher.title}>
@@ -348,7 +352,7 @@ export function RailToolsLauncher({
           </button>
         </PopoverTrigger>
       ) : (
-        <ContextMenu>
+        <ContextMenu nativeMenu={isCompact}>
           <ContextMenuTrigger asChild>
             <span className="flex min-w-0">
               <PopoverTrigger asChild>
@@ -361,13 +365,13 @@ export function RailToolsLauncher({
                   badge={railToolBadge(triggerBadge)}
                   data-nav-rail-tools=""
                   aria-keyshortcuts={shortcut?.ariaKeyshortcuts}
-                  className={arranging ? "omnyo-rail-wiggle" : undefined}
                   {...appCommandTarget("tools.open")}
                 />
               </PopoverTrigger>
             </span>
           </ContextMenuTrigger>
           <ContextMenuContent
+            scrollable
             size="compact"
             aria-label="Tools launcher options"
           >
@@ -380,10 +384,17 @@ export function RailToolsLauncher({
               Plugins…
             </ContextMenuItem>
             <ContextMenuSeparator />
+            {onUnpin && (
+              <ContextMenuItem onSelect={onUnpin}>
+                <Icon name="PinOff" aria-hidden />
+                Unpin
+              </ContextMenuItem>
+            )}
             <ContextMenuItem onSelect={onCustomize}>
               <Icon name="SlidersHorizontal" aria-hidden="true" />
               Customize apps
             </ContextMenuItem>
+            {!isCompact && <RailIconSize />}
           </ContextMenuContent>
         </ContextMenu>
       )}
