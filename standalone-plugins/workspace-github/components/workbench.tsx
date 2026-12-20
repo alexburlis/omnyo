@@ -28,7 +28,6 @@ import {
 } from "../limits.js";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import {
-  Age,
   Avatar,
   ChecksGlyph,
   DiffBar,
@@ -37,7 +36,6 @@ import {
   Kbd,
   LabelPill,
   laneClass,
-  RepoTag,
   StateGlyph,
 } from "./glyphs.js";
 import { StateChangeDialog } from "./item-actions.js";
@@ -66,6 +64,7 @@ import { Icon } from "@omnyo/shared-ui/icon";
 import { Popover, PopoverAnchor, PopoverContent } from "@omnyo/shared-ui/popover";
 
 export const workViews = [
+  { id: "open", label: "Open", icon: "GitPullRequest" },
   { id: "launchpad", label: "Launchpad", icon: "Layers" },
   { id: "closed", label: "Recently closed", icon: "Archive" },
 ] as const satisfies readonly { id: string; label: string; icon: string }[];
@@ -179,7 +178,7 @@ export function RailViews({
           <div>
             <RailButton
               icon={entry.icon}
-              label={entry.label}
+              label={entry.id === "open" ? "All open" : entry.label}
               count={counts.get(entry.id) ?? 0}
               selected={activeSaved === null && entry.id === view}
               onSelect={() => onSelect(entry.id)}
@@ -435,10 +434,10 @@ export function SearchField({
   };
 
   return (
-    <div className="relative order-last min-w-0 flex-1 basis-full @[40rem]/wgh-list:order-none @[40rem]/wgh-list:basis-0">
+    <div className="relative min-w-0 flex-1">
       <Popover open={showing} onOpenChange={setOpen} presentation="floating">
         <PopoverAnchor asChild>
-          <div className="flex h-7 items-center gap-1.5 rounded-md border border-border bg-surface-recessed pl-2 pr-1 focus-within:ring-1 focus-within:ring-ring">
+          <div className="flex h-9 items-center gap-2 rounded-md border border-border bg-background px-3 focus-within:ring-1 focus-within:ring-ring">
             <Icon
               name="Search"
               aria-hidden="true"
@@ -453,10 +452,10 @@ export function SearchField({
               aria-controls={showing ? listId : undefined}
               aria-activedescendant={showing ? `${listId}-${active}` : undefined}
               value={value}
-              placeholder="Filter by title, #number, repo:, author:, label:"
+              placeholder="Search by title, #number, is:pr, author: or label:"
               spellCheck={false}
               autoComplete="off"
-              className="h-full min-w-0 flex-1 bg-transparent text-xs text-foreground placeholder:text-subtle-foreground focus:outline-none"
+              className="h-full min-w-0 flex-1 bg-transparent text-sm text-foreground placeholder:text-subtle-foreground focus:outline-none"
               onChange={(event) => {
                 onChange(event.target.value);
                 setOpen(true);
@@ -563,7 +562,7 @@ export function TypeSegments({
 }) {
   const options: { id: WorkType; label: string }[] = [
     { id: "all", label: "All" },
-    { id: "pr", label: "PRs" },
+    { id: "pr", label: "Pull requests" },
     { id: "issue", label: "Issues" },
   ];
 
@@ -571,7 +570,7 @@ export function TypeSegments({
     <div
       role="group"
       aria-label="Item type"
-      className="flex h-7 shrink-0 items-center gap-px rounded-md border border-border bg-surface-recessed p-0.5"
+      className="flex min-w-0 items-center gap-1 overflow-x-auto"
     >
       {options.map((option) => (
         <button
@@ -580,14 +579,23 @@ export function TypeSegments({
           aria-pressed={option.id === value}
           onClick={() => onChange(option.id)}
           className={cn(
-            "flex h-full items-center gap-1.5 rounded px-2 text-xs focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
+            "flex h-9 shrink-0 items-center gap-1.5 border-b-2 px-2 text-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
             option.id === value
-              ? "bg-state-active text-foreground"
-              : "text-muted-foreground hover:text-foreground",
+              ? "border-timeline-accent font-semibold text-foreground"
+              : "border-transparent text-muted-foreground hover:text-foreground",
           )}
         >
+          {option.id === "all" ? null : (
+            <Icon
+              name={option.id === "pr" ? "GitPullRequest" : "Circle"}
+              aria-hidden="true"
+              className="hidden size-4 @[26rem]/wgh-list:block"
+            />
+          )}
           {option.label}
-          <span className="tabular-nums text-subtle-foreground">{counts[option.id]}</span>
+          <span className="rounded-full bg-state-active px-1.5 text-xs tabular-nums">
+            {counts[option.id]}
+          </span>
         </button>
       ))}
     </div>
@@ -615,7 +623,7 @@ function groupSubtitle(section: TriageSection): string | null {
       : null;
   }
 
-  if (section.id === "issues") return "opened by you";
+  if (section.id === "issues") return null;
 
   if (section.id === "unknown") return "GitHub has not computed mergeability yet";
 
@@ -626,6 +634,7 @@ function groupSubtitle(section: TriageSection): string | null {
 
 export function WorkList({
   sections,
+  flatRows,
   activeKey,
   collapsed,
   links,
@@ -639,6 +648,7 @@ export function WorkList({
   listRef,
 }: {
   sections: TriageSection[];
+  flatRows: TriagedItem[] | null;
   activeKey: string | null;
   collapsed: string[];
   links: LinksMap;
@@ -654,20 +664,31 @@ export function WorkList({
   const [expanded, setExpanded] = useState<string[]>([]);
   const headingId = useId();
 
-  const visibleRows = useMemo(
+  const [limit, setLimit] = useState(50);
+
+  const groups = useMemo(
     () =>
-      sections.flatMap((section) => {
-        if (collapsed.includes(section.id)) return [];
+      sections.map((section) => {
+        const isCollapsed = collapsed.includes(section.id);
 
         const showAll =
           expanded.includes(section.id) ||
           section.rows.length <= GROUP_PREVIEW + 2 ||
           section.rows.findIndex((row) => itemKey(row.item) === activeKey) >= GROUP_PREVIEW;
 
-        return showAll ? section.rows : section.rows.slice(0, GROUP_PREVIEW);
+        const rows = showAll ? section.rows : section.rows.slice(0, GROUP_PREVIEW);
+
+        return { section, rows, isCollapsed, showAll };
       }),
     [sections, collapsed, expanded, activeKey],
   );
+
+  const visibleRows = useMemo(() => {
+    if (flatRows === null) return groups.flatMap((group) => (group.isCollapsed ? [] : group.rows));
+    const selected = flatRows.findIndex((row) => itemKey(row.item) === activeKey);
+
+    return flatRows.slice(0, Math.max(limit, selected + 1));
+  }, [flatRows, groups, limit, activeKey]);
 
   const focusRow = useCallback(
     (key: string) => {
@@ -720,7 +741,7 @@ export function WorkList({
     }
   };
 
-  if (sections.length === 0) {
+  if ((flatRows ?? sections).length === 0) {
     return (
       <div
         ref={listRef}
@@ -743,6 +764,19 @@ export function WorkList({
         ? null
         : itemKey(visibleRows[0].item);
 
+  const renderRow = (row: TriagedItem) => (
+    <WorkRow
+      key={itemKey(row.item)}
+      entry={row}
+      active={itemKey(row.item) === activeKey}
+      tabbable={itemKey(row.item) === tabbableKey}
+      links={links[itemKey(row.item)]}
+      viewer={viewer}
+      onSelect={() => onSelect(row.item)}
+      onOpen={() => onOpen(row.item)}
+    />
+  );
+
   return (
     <div
       ref={listRef}
@@ -754,17 +788,28 @@ export function WorkList({
       <h2 id={headingId} className="sr-only">
         {heading}
       </h2>
-      {sections.map((section, index) => {
-        const isCollapsed = collapsed.includes(section.id);
+      {flatRows === null ? null : (
+        <>
+          <ul>{visibleRows.map(renderRow)}</ul>
+          {visibleRows.length < flatRows.length && (
+            <Button
+              className="w-full"
+              variant="ghost"
+              onClick={() => {
+                const next = flatRows[visibleRows.length];
+                setLimit(visibleRows.length + 50);
+
+                if (next) focusRow(itemKey(next.item));
+              }}
+            >
+              Show more ({flatRows.length - visibleRows.length} remaining)
+            </Button>
+          )}
+        </>
+      )}
+      {groups.map(({ section, rows, isCollapsed, showAll }, index) => {
         const tone = GROUP_TONE[section.tone];
         const subtitle = groupSubtitle(section);
-
-        const showAll =
-          expanded.includes(section.id) ||
-          section.rows.length <= GROUP_PREVIEW + 2 ||
-          section.rows.findIndex((row) => itemKey(row.item) === activeKey) >= GROUP_PREVIEW;
-
-        const rows = showAll ? section.rows : section.rows.slice(0, GROUP_PREVIEW);
         const groupHeadingId = `wgh-group-${section.id}`;
 
         return (
@@ -834,18 +879,7 @@ export function WorkList({
             </h3>
             {isCollapsed ? null : (
               <ul>
-                {rows.map((row) => (
-                  <WorkRow
-                    key={itemKey(row.item)}
-                    entry={row}
-                    active={itemKey(row.item) === activeKey}
-                    tabbable={itemKey(row.item) === tabbableKey}
-                    links={links[itemKey(row.item)]}
-                    viewer={viewer}
-                    onSelect={() => onSelect(row.item)}
-                    onOpen={() => onOpen(row.item)}
-                  />
-                ))}
+                {rows.map(renderRow)}
                 {showAll ? null : (
                   <li>
                     <button
@@ -987,10 +1021,15 @@ function WorkRow({
       }
     >
       <li
-        className="wgh-row grid h-8 grid-cols-[1rem_minmax(0,1fr)_auto] items-center gap-x-2 pl-4 pr-3"
+        className="wgh-row grid grid-cols-[1rem_minmax(0,1fr)_auto] items-start gap-x-2.5 border-b border-border-seam px-3 @[36rem]/wgh-list:px-4"
         data-selected={active}
       >
-        <StateGlyph kind={item.kind} state={item.state} draft={itemIsDraft(item)} />
+        <StateGlyph
+          className="mt-3.5"
+          kind={item.kind}
+          state={item.state}
+          draft={itemIsDraft(item)}
+        />
         <button
           type="button"
           data-row-key={key}
@@ -1007,52 +1046,51 @@ function WorkRow({
               navigate.openUrl(item.url);
             }
           }}
-          className="flex h-8 min-w-0 items-center gap-1.5 text-left text-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+          className="group/row flex min-w-0 flex-col gap-1 py-3 text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
         >
-          <span
-            className={cn(
-              "min-w-0 truncate",
-              active ? "font-medium text-foreground" : "text-foreground",
-              item.state !== "OPEN" && "text-muted-foreground",
-            )}
-          >
-            {item.title}
-          </span>
-          <span className="shrink-0 text-xs tabular-nums text-subtle-foreground">
-            #{item.number}
-          </span>
-          {item.kind === "pr" && itemIsDraft(item) ? <DraftPill /> : null}
-          {assignment ? (
-            <span className="shrink-0 text-xs text-muted-foreground" role="status">
-              {assignment === "assigning" ? "Assigning…" : "Unassigning…"}
+          <span className="flex w-full min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+            <span className="min-w-0 text-sm font-semibold leading-5 text-foreground [overflow-wrap:anywhere] group-hover/row:text-timeline-accent">
+              {item.title}
             </span>
-          ) : null}
-          {pill === null ? null : <LabelPill label={pill} />}
-          {showReason ? (
-            <span className="hidden min-w-0 shrink truncate text-xs text-muted-foreground @[40rem]/wgh-list:inline">
-              {triage.reason}
-            </span>
-          ) : null}
-        </button>
-        <span className="flex items-center gap-3">
-          <RepoTag
-            repo={item.repo}
-            className="hidden w-24 @[24rem]/wgh-list:flex @[40rem]/wgh-list:w-32"
-          />
-          {item.kind === "pr" && open ? (
-            <span className="hidden w-4 justify-center @[36rem]/wgh-list:flex">
-              <ChecksGlyph checks={item.checks} />
-            </span>
-          ) : (
-            <span className="hidden w-4 @[36rem]/wgh-list:block" />
-          )}
-          <span className="hidden w-12 @[44rem]/wgh-list:flex">
-            {item.additions !== undefined && item.deletions !== undefined ? (
-              <DiffBar additions={item.additions} deletions={item.deletions} />
+            {item.kind === "pr" && itemIsDraft(item) ? <DraftPill /> : null}
+            {pill === null ? null : <LabelPill label={pill} />}
+            {assignment ? (
+              <span className="text-xs text-muted-foreground" role="status">
+                {assignment === "assigning" ? "Assigning…" : "Unassigning…"}
+              </span>
             ) : null}
           </span>
-          <Avatar login={item.author} className="hidden @[44rem]/wgh-list:block" />
-          <Age iso={item.updatedAt} className="w-7 text-right" />
+          <span className="flex w-full min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-xs leading-4 text-muted-foreground [overflow-wrap:anywhere]">
+            <span className="tabular-nums">#{item.number}</span>
+            <span aria-hidden="true">·</span>
+            <span title={item.repo}>{item.repo}</span>
+            <span aria-hidden="true">·</span>
+            <span>
+              {item.author.replace(/^app\//u, "") || "Unknown author"} ·{" "}
+              {item.createdAt ? "opened" : "updated"}{" "}
+              <time
+                dateTime={item.createdAt ?? item.updatedAt}
+                title={absoluteTime(item.createdAt ?? item.updatedAt)}
+              >
+                {relativeTime(item.createdAt ?? item.updatedAt)}
+              </time>
+            </span>
+            {showReason && <span className="text-warning-text">{triage.reason}</span>}
+          </span>
+        </button>
+        <span className="mt-3.5 flex items-center gap-3">
+          {item.kind === "pr" && open && item.checks && <ChecksGlyph checks={item.checks} />}
+          {item.additions !== undefined && item.deletions !== undefined ? (
+            <span className="hidden w-12 @[44rem]/wgh-list:flex">
+              <DiffBar additions={item.additions} deletions={item.deletions} />
+            </span>
+          ) : null}
+          {item.comments ? (
+            <span className="hidden items-center gap-1 text-xs tabular-nums text-muted-foreground @[30rem]/wgh-list:flex">
+              <Icon name="MessageSquare" aria-label="Comments" className="size-3.5" />
+              {item.comments}
+            </span>
+          ) : null}
         </span>
         <div className="wgh-row-actions" onClick={(event) => event.stopPropagation()}>
           {links === undefined || links.length === 0 ? null : (
@@ -1192,7 +1230,7 @@ export function ShortcutSheet({
       <DialogContent className="max-w-sm">
         <DialogHeader>
           <DialogTitle>Keyboard shortcuts</DialogTitle>
-          <DialogDescription>Work through the Launchpad without the mouse.</DialogDescription>
+          <DialogDescription>Navigate the list without the mouse.</DialogDescription>
         </DialogHeader>
         <dl className="flex flex-col gap-1.5">
           {shortcuts.map((entry) => (
@@ -1270,8 +1308,7 @@ export function StatusBar({
             <div className="flex flex-col gap-1.5 px-2 pb-2 text-xs text-muted-foreground">
               <p>
                 Per repository: up to {PR_PAGE} open and {CLOSED_PR_PAGE} recently closed pull
-                requests, and up to {ISSUE_PAGE} open and {CLOSED_ISSUE_PAGE} closed issues you
-                created.
+                requests, and up to {ISSUE_PAGE} open and {CLOSED_ISSUE_PAGE} closed issues.
               </p>
               <p>
                 {lastSyncedAt === null

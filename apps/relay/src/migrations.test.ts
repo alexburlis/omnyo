@@ -51,6 +51,7 @@ const RELAY_LOCAL_TAGS = [
   "0011_relay_github_app",
   "0012_relay_github_stream",
   "0013_relay_mobile_auth",
+  "0014_relay_traffic_breakdown",
 ];
 
 const RELAY_TABLES = [

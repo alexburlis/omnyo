@@ -18,7 +18,10 @@ import {
   threadsQueryKey,
   threadStartMachinesQueryKey,
 } from "../queries/query-keys";
-import { patchCachedQueryData } from "./cache-effect-utils";
+import {
+  patchCachedQueryData,
+  setQueryDataOverInFlightFetch,
+} from "./cache-effect-utils";
 import { removeEnvironmentScopedQueries } from "./environment-cache-effects";
 import {
   invalidateThreadDeleteQueries,
@@ -44,7 +47,6 @@ import {
   type CachedThreadListSnapshot,
 } from "./thread-list-cache-data";
 import {
-  getCachedLiveThreadIdsMatching,
   getCachedThreadDetailListEntry,
   getCachedThreadSnapshots,
   insertArchivedEntriesIntoCachedLists,
@@ -139,7 +141,7 @@ interface ArchiveThreadAndChildrenTransactionArgs {
 }
 
 interface ArchiveMatchingThreadsTransactionArgs {
-  matchesThread: (thread: ThreadListEntry) => boolean;
+  root: string | ((thread: ThreadListEntry) => boolean);
   queryClient: QueryClient;
 }
 
@@ -534,7 +536,9 @@ export function rollbackThreadReadStateTransaction({
 function findThreadMetadataInCache(
   queryClient: QueryClient,
   threadId: string,
-): Pick<ThreadWithRuntime, "parentThreadId" | "sectionId"> | undefined {
+):
+  | Pick<ThreadWithRuntime, "parentThreadId" | "sectionId" | "title">
+  | undefined {
   const thread = queryClient.getQueryData<ThreadWithRuntime>(
     threadQueryKey(threadId),
   );
@@ -556,6 +560,108 @@ function findThreadMetadataInCache(
   }
 
   return undefined;
+}
+
+interface ThreadRenameQueue {
+  confirmed: string | null | undefined;
+  tail: Promise<ThreadResponse | void>;
+}
+
+const renameQueues = new WeakMap<QueryClient, Map<string, ThreadRenameQueue>>();
+
+export function isThreadRename(update: {
+  title?: string | null | undefined;
+}): update is { title: string | null } {
+  return (
+    update.title !== undefined &&
+    Object.keys(update).every(
+      (key) =>
+        key === "id" ||
+        key === "threadId" ||
+        key === "title" ||
+        key === "signal",
+    )
+  );
+}
+
+/** Show each edit immediately and serialize saves per chat so rollback can use the last accepted title. */
+export function runThreadRename({
+  queryClient,
+  threadId,
+  title,
+  send,
+}: ThreadIdCacheArgs & {
+  title: string | null;
+  send: () => Promise<ThreadResponse>;
+}): Promise<ThreadResponse> {
+  const queues =
+    renameQueues.get(queryClient) ?? new Map<string, ThreadRenameQueue>();
+
+  renameQueues.set(queryClient, queues);
+
+  const queue: ThreadRenameQueue = queues.get(threadId) ?? {
+    confirmed: findThreadMetadataInCache(queryClient, threadId)?.title,
+    tail: Promise.resolve(),
+  };
+
+  queues.set(threadId, queue);
+
+  const transaction = beginThreadMetadataTransaction({
+    queryClient,
+    threadId,
+    title,
+  });
+
+  const write: Promise<ThreadResponse> = queue.tail
+    .then(send, send)
+    .then(
+      (thread) => {
+        queue.confirmed = thread.title;
+
+        return thread;
+      },
+      (error: unknown) => {
+        transaction.inboxPrediction?.discard();
+        throw error;
+      },
+    )
+    .finally(() => {
+      transaction.releasePendingPatches();
+
+      if (queue.tail !== write) return;
+      queues.delete(threadId);
+
+      // INVARIANT: Rolling back a rename must preserve concurrent edits to other fields.
+      const confirmed = queue.confirmed;
+
+      const reconcile = <T extends Pick<ThreadWithRuntime, "id" | "title">>(
+        current: T,
+      ): T =>
+        current.id === threadId &&
+        current.title === title &&
+        confirmed !== undefined &&
+        confirmed !== title
+          ? { ...current, title: confirmed }
+          : current;
+
+      setQueryDataOverInFlightFetch<ThreadWithRuntime>(
+        queryClient,
+        threadQueryKey(threadId),
+        (current) => current && reconcile(current),
+      );
+      void queryClient.cancelQueries({ queryKey: threadsQueryKey() });
+      void queryClient.cancelQueries({ queryKey: sidebarNavigationQueryKey() });
+
+      if (confirmed !== title)
+        applyToCachedThreadListsAndSidebarNavigation(queryClient, (list) =>
+          list.map(reconcile),
+        );
+      invalidateThreadListQueries({ queryClient });
+    });
+
+  queue.tail = write;
+
+  return write;
 }
 
 function resolveThreadMetadataPatch(
@@ -805,30 +911,6 @@ const archivedListEntries = new WeakMap<
   Map<string, ThreadListEntry>
 >();
 
-function rememberArchivedListEntries(
-  queryClient: QueryClient,
-  threadIds: readonly string[],
-): ThreadListEntry[] {
-  const wanted = new Set(threadIds);
-  const found = new Map<string, ThreadListEntry>();
-  const remembered = archivedListEntries.get(queryClient) ?? new Map();
-  archivedListEntries.set(queryClient, remembered);
-
-  for (const entry of [
-    ...getCachedSidebarNavigationThreads(queryClient),
-    ...getCachedThreadLists(queryClient, {
-      queryKey: threadsQueryKey(),
-    }).flatMap(({ data }) => [...iterateThreadListCacheEntries(data)]),
-  ]) {
-    if (wanted.has(entry.id) && !found.has(entry.id))
-      found.set(entry.id, entry);
-  }
-
-  for (const [threadId, entry] of found) remembered.set(threadId, entry);
-
-  return [...found.values()];
-}
-
 const archivedInboxRows = new WeakMap<QueryClient, Map<string, InboxRows>>();
 
 function rememberArchivedInboxRows(
@@ -939,13 +1021,18 @@ export async function settleUnarchiveThreadTransaction({
 }
 
 function beginArchiveMatchingThreadsTransaction({
-  matchesThread,
+  root,
   queryClient,
 }: ArchiveMatchingThreadsTransactionArgs): ArchiveThreadsTransaction {
-  const archivedThreadIds = getCachedLiveThreadIdsMatching({
-    matchesThread,
-    queryClient,
-  });
+  void queryClient.cancelQueries({ queryKey: threadsQueryKey() });
+  void queryClient.cancelQueries({ queryKey: sidebarNavigationQueryKey() });
+
+  const liveEntries = readCachedLiveThreadTree(queryClient, root).filter(
+    (entry) => entry.archivedAt === null,
+  );
+
+  const archivedThreadIds = liveEntries.map((entry) => entry.id);
+  const archivedIds = new Set(archivedThreadIds);
 
   for (const threadId of archivedThreadIds) {
     void queryClient.cancelQueries({ queryKey: threadQueryKey(threadId) });
@@ -965,10 +1052,15 @@ function beginArchiveMatchingThreadsTransaction({
 
   const archivedAt = Date.now();
 
-  const archivedEntries = rememberArchivedListEntries(
-    queryClient,
-    archivedThreadIds,
-  ).map((entry) => ({ ...entry, archivedAt }));
+  const remembered = archivedListEntries.get(queryClient) ?? new Map();
+  archivedListEntries.set(queryClient, remembered);
+
+  for (const entry of liveEntries) remembered.set(entry.id, entry);
+
+  const archivedEntries = liveEntries.map((entry) => ({
+    ...entry,
+    archivedAt,
+  }));
 
   rememberArchivedInboxRows(queryClient, archivedThreadIds);
   optimisticallyArchiveThreads({
@@ -977,7 +1069,7 @@ function beginArchiveMatchingThreadsTransaction({
     threadIds: archivedThreadIds,
   });
   removeLiveThreadsFromCachedLists({
-    matchesThread,
+    matchesThread: (thread) => archivedIds.has(thread.id),
     queryClient,
   });
   insertArchivedEntriesIntoCachedLists({
@@ -1015,14 +1107,40 @@ function getCachedThreadEntries(queryClient: QueryClient): ThreadListEntry[] {
   ];
 }
 
-export function getCachedThreadTreeIds({
-  queryClient,
-  matchesRoot,
-}: {
-  queryClient: QueryClient;
-  matchesRoot: (thread: ThreadListEntry) => boolean;
-}): Set<string> {
-  const threads = getCachedThreadEntries(queryClient);
+export function readCachedLiveThreadTree(
+  queryClient: QueryClient,
+  root: ArchiveMatchingThreadsTransactionArgs["root"],
+): ThreadListEntry[] {
+  const entries = new Map<string, ThreadListEntry>();
+
+  for (const entry of getCachedThreadEntries(queryClient)) {
+    if (entries.get(entry.id)?.archivedAt !== null)
+      entries.set(entry.id, entry);
+  }
+
+  // INVARIANT: A deep link can load the chat and its children before the sidebar.
+  if (typeof root === "string" && !entries.has(root)) {
+    const detail = getCachedThreadDetailListEntry(queryClient, root);
+
+    if (detail) entries.set(root, detail);
+  }
+
+  const treeIds = getCachedThreadTreeIds(
+    entries.values(),
+    typeof root === "string" ? (entry) => entry.id === root : root,
+  );
+
+  return [...treeIds].flatMap((id) => {
+    const entry = entries.get(id);
+
+    return entry === undefined || entry.deletedAt !== null ? [] : [entry];
+  });
+}
+
+function getCachedThreadTreeIds(
+  threads: Iterable<ThreadListEntry>,
+  matchesRoot: (thread: ThreadListEntry) => boolean,
+): Set<string> {
   const childrenByParent = new Map<string, string[]>();
   const threadIds = new Set<string>();
 
@@ -1048,11 +1166,10 @@ function getCachedThreadFamilyIds(
   queryClient: QueryClient,
   threadId: string,
 ): Set<string> {
+  const entries = getCachedThreadEntries(queryClient);
+
   const parentIds = new Map(
-    getCachedThreadEntries(queryClient).map((thread) => [
-      thread.id,
-      thread.parentThreadId,
-    ]),
+    entries.map((thread) => [thread.id, thread.parentThreadId]),
   );
 
   const lineage = new Set([threadId]);
@@ -1067,10 +1184,10 @@ function getCachedThreadFamilyIds(
     rootId = parentId;
   }
 
-  const familyIds = getCachedThreadTreeIds({
-    queryClient,
-    matchesRoot: (thread) => thread.id === rootId,
-  });
+  const familyIds = getCachedThreadTreeIds(
+    entries,
+    (thread) => thread.id === rootId,
+  );
 
   familyIds.add(threadId);
 
@@ -1196,17 +1313,9 @@ export function beginArchiveThreadAndChildrenTransaction({
   queryClient,
   threadId,
 }: ArchiveThreadAndChildrenTransactionArgs): ArchiveThreadsTransaction {
-  void queryClient.cancelQueries({ queryKey: threadsQueryKey() });
-  void queryClient.cancelQueries({ queryKey: sidebarNavigationQueryKey() });
-
-  const threadIds = getCachedThreadTreeIds({
-    queryClient,
-    matchesRoot: (thread) => thread.id === threadId,
-  });
-
   return beginArchiveMatchingThreadsTransaction({
     queryClient,
-    matchesThread: (thread) => threadIds.has(thread.id),
+    root: threadId,
   });
 }
 
@@ -1217,18 +1326,10 @@ export function beginArchiveEnvironmentThreadsTransaction({
   queryClient: QueryClient;
   environmentId: string;
 }): ArchiveThreadsTransaction {
-  void queryClient.cancelQueries({ queryKey: threadsQueryKey() });
-  void queryClient.cancelQueries({ queryKey: sidebarNavigationQueryKey() });
-
-  const threadIds = getCachedThreadTreeIds({
-    queryClient,
-    matchesRoot: (thread) =>
-      thread.environmentId === environmentId && thread.archivedAt === null,
-  });
-
   return beginArchiveMatchingThreadsTransaction({
     queryClient,
-    matchesThread: (thread) => threadIds.has(thread.id),
+    root: (thread) =>
+      thread.environmentId === environmentId && thread.archivedAt === null,
   });
 }
 
@@ -1334,10 +1435,10 @@ export function beginDeleteThreadTransaction({
     snapshotCachedSidebarNavigation(queryClient);
 
   const threadIds = [
-    ...getCachedThreadTreeIds({
-      queryClient,
-      matchesRoot: (thread) => thread.id === threadId,
-    }),
+    ...getCachedThreadTreeIds(
+      getCachedThreadEntries(queryClient),
+      (thread) => thread.id === threadId,
+    ),
   ];
 
   if (!threadIds.includes(threadId)) threadIds.push(threadId);

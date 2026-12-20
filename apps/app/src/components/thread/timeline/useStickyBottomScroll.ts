@@ -8,6 +8,8 @@ import {
   type UIEventHandler,
   type WheelEventHandler,
 } from "react";
+import { prefersReducedMotion } from "@omnyo/shared-ui/motion";
+import { useScrollFollow } from "@/components/ui/use-scroll-follow";
 
 interface StickyBottomScrollBinding<TElement extends HTMLElement> {
   contentRef: RefObject<HTMLDivElement | null>;
@@ -43,6 +45,8 @@ export function useStickyBottomScroll<TElement extends HTMLElement>({
   const userScrollIntentUntilRef = useRef(0);
   const wasStreamingRef = useRef(streaming);
   const maxScrollOffsetRef = useRef(0);
+  const lastWrittenTopRef = useRef<number | null>(null);
+  const { startFollow, cancelFollow } = useScrollFollow();
 
   const refreshMaxScrollOffset = useCallback((element: TElement): number => {
     const nextOffset = getMaxScrollOffset(element);
@@ -87,8 +91,33 @@ export function useStickyBottomScroll<TElement extends HTMLElement>({
       return;
     }
 
-    element.scrollTop = refreshMaxScrollOffset(element);
-  }, [contentKey, refreshMaxScrollOffset, streaming]);
+    const target = refreshMaxScrollOffset(element);
+
+    const write = (top: number) => {
+      element.scrollTop = top;
+      lastWrittenTopRef.current = element.scrollTop;
+    };
+
+    if (
+      !wasStreaming ||
+      element.scrollTop === 0 ||
+      target <= element.scrollTop ||
+      prefersReducedMotion()
+    ) {
+      cancelFollow();
+      write(target);
+
+      return;
+    }
+
+    startFollow(element, () => maxScrollOffsetRef.current, write);
+  }, [
+    cancelFollow,
+    contentKey,
+    refreshMaxScrollOffset,
+    startFollow,
+    streaming,
+  ]);
 
   const markUserScrollIntent = useCallback(() => {
     userScrollIntentUntilRef.current =
@@ -103,24 +132,31 @@ export function useStickyBottomScroll<TElement extends HTMLElement>({
     pointerScrollIntentRef.current = false;
   }, []);
 
-  const onScroll = useCallback<UIEventHandler<TElement>>((event) => {
-    if (
-      maxScrollOffsetRef.current - event.currentTarget.scrollTop <=
-      STICKY_BOTTOM_THRESHOLD_PX
-    ) {
-      shouldStickToBottomRef.current = true;
+  const onScroll = useCallback<UIEventHandler<TElement>>(
+    (event) => {
+      const top = event.currentTarget.scrollTop;
 
-      return;
-    }
+      if (top === lastWrittenTopRef.current) return;
+      lastWrittenTopRef.current = null;
 
-    const hasUserScrollIntent =
-      pointerScrollIntentRef.current ||
-      window.performance.now() <= userScrollIntentUntilRef.current;
+      if (maxScrollOffsetRef.current - top <= STICKY_BOTTOM_THRESHOLD_PX) {
+        cancelFollow();
+        shouldStickToBottomRef.current = true;
 
-    if (hasUserScrollIntent) {
-      shouldStickToBottomRef.current = false;
-    }
-  }, []);
+        return;
+      }
+
+      const hasUserScrollIntent =
+        pointerScrollIntentRef.current ||
+        window.performance.now() <= userScrollIntentUntilRef.current;
+
+      if (hasUserScrollIntent) {
+        cancelFollow();
+        shouldStickToBottomRef.current = false;
+      }
+    },
+    [cancelFollow],
+  );
 
   useEffect(() => {
     if (!streaming) {

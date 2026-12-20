@@ -119,6 +119,7 @@ it("stores a completion assessment after consecutive admission timeouts without 
               promptVersion: "desktop-v1",
               archiveReadiness: {
                 ready: true,
+                kind: "action",
                 reason: "The requested work and verification are complete.",
                 waitingOn: null,
               },

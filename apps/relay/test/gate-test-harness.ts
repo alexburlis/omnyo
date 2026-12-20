@@ -631,6 +631,7 @@ export function openWs(
     path: string;
     headers?: Record<string, string>;
     protocols?: string[];
+    perMessageDeflate?: boolean;
   },
 ): Promise<WsResult> {
   return new Promise((resolve, reject) => {
@@ -638,6 +639,7 @@ export function openWs(
       `ws://127.0.0.1:${port}${options.path}`,
       options.protocols ?? [],
       {
+        perMessageDeflate: options.perMessageDeflate ?? true,
         headers: {
           host: options.host,
           "x-forwarded-for": "198.51.100.7",

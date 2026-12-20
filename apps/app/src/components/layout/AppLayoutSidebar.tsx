@@ -6,7 +6,10 @@ import {
 } from "react";
 import { AppNavRail } from "@/components/sidebar/AppNavRail";
 import { AppSidebar } from "@/components/sidebar/AppSidebar";
-import { SidebarHeaderActionsProvider } from "@/components/sidebar/SidebarHeaderActions";
+import {
+  SidebarHeaderActionsProvider,
+  useSidebarHeaderActions,
+} from "@/components/sidebar/SidebarHeaderActions";
 import { SidebarFooterStateProvider } from "@/components/sidebar/SidebarFooterState";
 import { SettingsSidebar } from "@/components/settings/SettingsSidebar";
 import { ResourceSidebar } from "@/components/tools/ResourceSidebar";
@@ -61,6 +64,7 @@ interface ListCacheState {
 }
 
 function PluginPageSidebarBody({
+  isActive,
   panel,
   subPath,
   scrollMemoryKey,
@@ -68,6 +72,7 @@ function PluginPageSidebarBody({
   onResetSidebarWidth,
   isResizing,
 }: {
+  isActive: boolean;
   panel: PluginNavPanelSlot;
   subPath: string;
   scrollMemoryKey: string;
@@ -76,27 +81,30 @@ function PluginPageSidebarBody({
   isResizing: boolean;
 }) {
   const closeOnMobile = useCloseMobileSidebar();
+  const headerActions = useSidebarHeaderActions();
   const SidebarComponent = panel.experimental_sidebar;
 
   if (!SidebarComponent) return null;
 
   return (
-    <SectionSidebar
-      testIdPrefix={`plugin-${panel.pluginId}`}
-      scrollMemoryKey={scrollMemoryKey}
-      isResizing={isResizing}
-      onResizeMouseDown={onResizeMouseDown}
-      onResetSidebarWidth={onResetSidebarWidth}
-    >
-      <PluginSlotMount
-        pluginId={panel.pluginId}
-        slotKind="navPanelSidebar"
-        slotId={panel.id}
-        crashResetKey={String(panel.generation)}
+    <SidebarHeaderActionsProvider value={isActive ? headerActions : null}>
+      <SectionSidebar
+        testIdPrefix={`plugin-${panel.pluginId}`}
+        scrollMemoryKey={scrollMemoryKey}
+        isResizing={isResizing}
+        onResizeMouseDown={onResizeMouseDown}
+        onResetSidebarWidth={onResetSidebarWidth}
       >
-        <SidebarComponent subPath={subPath} onNavigate={closeOnMobile} />
-      </PluginSlotMount>
-    </SectionSidebar>
+        <PluginSlotMount
+          pluginId={panel.pluginId}
+          slotKind="navPanelSidebar"
+          slotId={panel.id}
+          crashResetKey={String(panel.generation)}
+        >
+          <SidebarComponent subPath={subPath} onNavigate={closeOnMobile} />
+        </PluginSlotMount>
+      </SectionSidebar>
+    </SidebarHeaderActionsProvider>
   );
 }
 
@@ -187,30 +195,37 @@ export const AppLayoutSidebar = memo(function AppLayoutSidebar({
         isSettingsActive={mode === "settings"}
         settingsToggleRoutePath={settingsToggleRoutePath}
         alternateBody={
-          mode === "settings" ? (
-            <SettingsSidebar
-              onResizeMouseDown={onResizeMouseDown}
-              onResetSidebarWidth={onResetSidebarWidth}
-              isResizing={isResizing}
-            />
-          ) : mode === "plugins" ? (
-            <ResourceSidebar
-              key={mode}
-              workspace={mode}
-              onResizeMouseDown={onResizeMouseDown}
-              onResetSidebarWidth={onResetSidebarWidth}
-              isResizing={isResizing}
-            />
-          ) : cachedPluginList.length > 0 ? (
-            <>
-              {cachedPluginList.map((entry) => {
-                const isActive =
-                  showingPluginSidebar && entry.key === activeCacheKey;
+          <>
+            {mode === "settings" ? (
+              <SettingsSidebar
+                onResizeMouseDown={onResizeMouseDown}
+                onResetSidebarWidth={onResetSidebarWidth}
+                isResizing={isResizing}
+              />
+            ) : mode === "plugins" ? (
+              <ResourceSidebar
+                key={mode}
+                workspace={mode}
+                onResizeMouseDown={onResizeMouseDown}
+                onResetSidebarWidth={onResetSidebarWidth}
+                isResizing={isResizing}
+              />
+            ) : null}
+            {cachedPluginList.map((entry) => {
+              const isActive =
+                showingPluginSidebar && entry.key === activeCacheKey;
 
-                const body = (
+              return (
+                <div
+                  key={entry.key}
+                  data-cached-list-key={entry.key}
+                  className="flex min-h-0 min-w-0 flex-1 flex-col"
+                  style={isActive ? undefined : { display: "none" }}
+                >
                   <Activity mode={isActive ? "visible" : "hidden"}>
                     <ThreadActionSurfaceVisibility visible={isActive}>
                       <PluginPageSidebarBody
+                        isActive={isActive}
                         panel={entry.pluginSidebar.panel}
                         subPath={entry.pluginSidebar.subPath}
                         scrollMemoryKey={entry.key}
@@ -220,30 +235,10 @@ export const AppLayoutSidebar = memo(function AppLayoutSidebar({
                       />
                     </ThreadActionSurfaceVisibility>
                   </Activity>
-                );
-
-                return isActive ? (
-                  <div
-                    key={entry.key}
-                    data-cached-list-key={entry.key}
-                    className="flex min-h-0 min-w-0 flex-1 flex-col"
-                  >
-                    {body}
-                  </div>
-                ) : (
-                  <div
-                    key={entry.key}
-                    data-cached-list-key={entry.key}
-                    style={{ display: "none" }}
-                  >
-                    <SidebarHeaderActionsProvider value={null}>
-                      {body}
-                    </SidebarHeaderActionsProvider>
-                  </div>
-                );
-              })}
-            </>
-          ) : null
+                </div>
+              );
+            })}
+          </>
         }
       />
     </SidebarFooterStateProvider>

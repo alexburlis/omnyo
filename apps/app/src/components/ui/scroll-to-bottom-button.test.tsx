@@ -32,6 +32,29 @@ describe("timeline and overlay materials", () => {
     expect(button.querySelector(".animate-shine-icon")).not.toBeNull();
   });
 
+  it("scopes the lens to each visible pane and drops it at the bottom", () => {
+    const pair = (firstVisible: boolean) => (
+      <>
+        <ScrollToBottomButton visible={firstVisible} onClick={() => {}} />
+        <ScrollToBottomButton visible onClick={() => {}} />
+      </>
+    );
+
+    const view = render(pair(true));
+    const filters = view.container.querySelectorAll("filter");
+    expect(filters).toHaveLength(2);
+    expect(filters[0]?.id).not.toBe(filters[1]?.id);
+    view.getAllByRole("button").forEach((button, index) => {
+      expect(button.style.getPropertyValue("--latest-lens")).toBe(
+        `url("#${filters[index]?.id}")`,
+      );
+      expect(filters[index]?.querySelector("feDisplacementMap")).not.toBeNull();
+    });
+    view.rerender(pair(false));
+    expect(view.container.querySelectorAll("filter")).toHaveLength(1);
+    expect(view.container.querySelector("filter")).toBe(filters[1]);
+  });
+
   it("stops the shimmer and hides the button while it is not shown", () => {
     const view = render(
       <ScrollToBottomButton visible={false} active onClick={() => {}} />,

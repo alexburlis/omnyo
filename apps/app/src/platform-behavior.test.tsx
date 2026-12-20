@@ -98,9 +98,9 @@ describe("desktop platform behavior", () => {
   });
 });
 
-it("removes only macOS sidebar hover fill while preserving menu-open feedback", () => {
+it("keeps section navigation and open menus out of macOS sidebar hover suppression", () => {
   const hoverRule = behavior.match(
-    /html\[data-desktop-platform="macos"\]\s*\.omnyo-sidebar-interactive-row:hover:not\(:has\(\[data-state="open"\]\)\)\s*\{([^}]+)\}/,
+    /html\[data-desktop-platform="macos"\]\s*\.omnyo-sidebar-interactive-row:hover:not\(\s*\[data-section-nav\],\s*:has\(\[data-state="open"\]\)\s*\)\s*\{([^}]+)\}/,
   );
 
   expect(hoverRule?.[1]).toContain("background-color: transparent");

@@ -35,6 +35,7 @@ import {
 import {
   formatNpmRevisionPackageRoot,
   NPM_REVISION_REQUIRED_FILES,
+  PUBLIC_RELEASE_MARKER_FILE_NAME,
 } from "../src/app-update/npm-revision.js";
 import type { RunCommand } from "../src/app-update/run-command.js";
 
@@ -929,6 +930,64 @@ describe("launcher app update controller in private mode", () => {
       "1.1.0+private.1",
       "1.2.0+private.1",
     ]);
+  });
+
+  it("automatically prunes superseded public runtimes onFullStackReady while keeping bootstrap, rollback, and current", async () => {
+    const dataDir = scratchDir();
+
+    const installPublic = (version: string) => {
+      const packageRoot = formatNpmRevisionPackageRoot(dataDir, version);
+      stagePackage({ packageRoot, version });
+      writeFileSync(
+        join(
+          formatAppUpdateVersionsDir(dataDir),
+          version,
+          PUBLIC_RELEASE_MARKER_FILE_NAME,
+        ),
+        JSON.stringify({
+          schema: 1,
+          channel: "public-beta",
+          version,
+          sha512: "c2hhNTEy",
+          stagedAt: "2026-12-19T12:00:00.000Z",
+        }),
+      );
+
+      return { kind: "npm" as const, packageRoot, version };
+    };
+
+    const bootstrap = installPublic("1.0.358");
+    installPublic("1.0.366");
+    const rollback = installPublic("1.0.373");
+    const current = installPublic("1.0.374");
+
+    await mutateAppUpdateState(dataDir, (state) => ({
+      ...state,
+      pending: {
+        from: rollback,
+        id: "public-update-1",
+        requestedAt: "2026-12-19T15:00:00.000Z",
+        to: current,
+      },
+    }));
+
+    holdShimLock(dataDir, bootstrap.packageRoot);
+
+    const controller = createController({
+      current,
+      dataDir,
+      mode: "public",
+    });
+
+    controller.attachServer(new FakeServerPort());
+
+    await controller.onFullStackReady();
+
+    expect(
+      readdirSync(formatAppUpdateVersionsDir(dataDir))
+        .filter((entry) => entry !== ".publication-lock")
+        .sort(),
+    ).toEqual(["1.0.358", "1.0.373", "1.0.374"]);
   });
 
   it("keeps waiting past a minute while the server drains, then restarts", async () => {

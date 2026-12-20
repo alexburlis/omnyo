@@ -28,7 +28,7 @@ const caller = {
 const outcome = {
   noSuggestionReason: null,
   text: "Run the live check.",
-  promptVersion: "omnyo-codex-pool-1",
+  promptVersion: "omnyo-codex-pool-2",
   archiveReadiness: {
     ready: false,
     reason: "Verification remains.",
@@ -134,7 +134,13 @@ function setup(
       return JSON.stringify({
         suggestion: outcome.text,
         noSuggestionReason: null,
-        archiveReadiness: outcome.archiveReadiness,
+        archiveReadiness: {
+          kind: "open",
+          reason: outcome.archiveReadiness.reason,
+          waitingOn: null,
+          ask: null,
+          recap: null,
+        },
         ...(options.glance === undefined ? {} : { glance: options.glance }),
       });
     },

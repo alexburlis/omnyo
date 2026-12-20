@@ -3,25 +3,29 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { SETTINGS_NAV_SECTIONS } from "@/components/settings/settings-sections";
 import { AccountAvatar } from "./AccountAvatar";
 import { AccountContextMenu } from "./AccountContextMenu";
 
-const connection = vi.hoisted(
-  (): { failed: number; problem: boolean; avatar: string | null } => ({
-    failed: 0,
-    problem: false,
-    avatar: null,
-  }),
-);
+const connection = vi.hoisted(() => ({
+  role: "owner" as "owner" | "member" | "admin",
+  failed: 0,
+  problem: false,
+  avatar: null as string | null,
+}));
 
 vi.mock("@/components/commands/AppCommandProvider", () => ({
   useAppCommandShortcut: () => null,
 }));
 
-vi.mock("@/lib/team", () => ({
-  DEFAULT_SOLO_TEAM_ME: { displayName: "Ada Lovelace", avatarUrl: null },
+vi.mock("@/lib/team", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/team")>()),
   useTeamMe: () => ({
-    data: { displayName: "Ada Lovelace", avatarUrl: connection.avatar },
+    data: {
+      displayName: "Ada Lovelace",
+      avatarUrl: connection.avatar,
+      role: connection.role,
+    },
   }),
 }));
 
@@ -38,6 +42,7 @@ function Location() {
 
 afterEach(() => {
   cleanup();
+  connection.role = "owner";
   connection.failed = 0;
   connection.problem = false;
   connection.avatar = null;
@@ -62,6 +67,60 @@ function mountCornerMenu() {
 }
 
 describe("AccountAvatar and AccountContextMenu", () => {
+  it.each([
+    {
+      role: "member",
+      target: "Machines",
+      path: "/settings/machines",
+      sections: ["appearance", "machines", "team"],
+    },
+    {
+      role: "admin",
+      target: "Providers",
+      path: "/settings/providers",
+      sections: ["providers", "appearance", "machines", "team"],
+    },
+    {
+      role: "owner",
+      target: "Projects",
+      path: "/settings/projects",
+      sections: [
+        "general",
+        "providers",
+        "appearance",
+        "keyboard",
+        "projects",
+        "machines",
+        "team",
+        "updates",
+        "plugins",
+      ],
+    },
+  ] as const)(
+    "offers only available $role shortcuts",
+    async ({ role, target, path, sections }) => {
+      connection.role = role;
+      mountCornerMenu();
+      fireEvent.contextMenu(
+        screen.getByRole("button", { name: "Account corner" }),
+        { button: 2 },
+      );
+      fireEvent.keyDown(
+        await screen.findByRole("menuitem", { name: /Settings sections/ }),
+        { key: "ArrowRight" },
+      );
+      const destination = await screen.findByRole("menuitem", { name: target });
+
+      const available = SETTINGS_NAV_SECTIONS.filter(
+        ({ label }) => screen.queryByRole("menuitem", { name: label }) !== null,
+      );
+
+      expect(available.map(({ id }) => id)).toEqual(sections);
+      fireEvent.click(destination);
+      expect(screen.getByTestId("location").textContent).toBe(path);
+    },
+  );
+
   it.each(["macos", "windows", "linux"])(
     "opens Settings in the current window on %s and ignores a legacy Settings window API",
     async (platform) => {

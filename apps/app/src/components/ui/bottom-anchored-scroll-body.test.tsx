@@ -233,7 +233,7 @@ afterEach(() => {
 });
 
 describe("BottomAnchoredScrollBody", () => {
-  it.each([60, 120])("finishes following new content at %i Hz", (hz) => {
+  it.each([60, 120])("follows without a final jump at %i Hz", (hz) => {
     const frames = new Map<number, FrameRequestCallback>();
     let id = 0;
     vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
@@ -250,7 +250,6 @@ describe("BottomAnchoredScrollBody", () => {
       animateFollowLatest: true,
     });
 
-    timeline.resizeRow("row-9", 101);
     const start = timeline.viewport.scrollTop;
     timeline.resizeRow("row-9", 125);
 
@@ -265,10 +264,49 @@ describe("BottomAnchoredScrollBody", () => {
     expect(timeline.viewport.scrollTop).toBeLessThan(timeline.maxScroll());
 
     for (let frame = 1; frame < hz && frames.size; frame++) {
+      const previous = timeline.viewport.scrollTop;
       tick((frame * 1000) / hz);
+      expect(timeline.viewport.scrollTop).toBeGreaterThanOrEqual(previous);
+
+      if (timeline.maxScroll() - previous <= 6) {
+        expect(timeline.viewport.scrollTop - previous).toBeLessThanOrEqual(1.1);
+      }
     }
 
     expect(frames.size).toBe(0);
+    expect(timeline.viewport.scrollTop).toBe(timeline.maxScroll());
+  });
+
+  it("stops a moving follow immediately when the reader scrolls up", () => {
+    const ids = rowIds("row", 10);
+
+    const timeline = renderTimeline({
+      ids,
+      heights: uniformHeights(ids),
+      animateFollowLatest: true,
+    });
+
+    const cancel = vi.spyOn(window, "cancelAnimationFrame");
+    timeline.resizeRow("row-9", 160);
+    timeline.userScrollTo(300);
+    expect(cancel).toHaveBeenCalled();
+    timeline.resizeRow("row-9", 200);
+    expect(timeline.viewport.scrollTop).toBe(300);
+    expect(anchorApi?.isAtBottom).toBe(false);
+  });
+
+  it("follows without easing when motion is reduced", () => {
+    stubMatchMedia((query) => query.includes("prefers-reduced-motion"));
+    const ids = rowIds("row", 10);
+
+    const timeline = renderTimeline({
+      ids,
+      heights: uniformHeights(ids),
+      animateFollowLatest: true,
+    });
+
+    timeline.resizeRow("row-9", 104);
+    timeline.resizeRow("row-9", 160);
     expect(timeline.viewport.scrollTop).toBe(timeline.maxScroll());
   });
 
@@ -296,6 +334,31 @@ describe("BottomAnchoredScrollBody", () => {
     resizeViewport(viewport, 700);
     expect(timeline.rowTop("row-6")).toBe(anchor);
     expect(anchorApi?.isAtBottom).toBe(false);
+  });
+
+  it("finds a message after a visible divider without enumerating the timeline on each scroll", () => {
+    const ids = rowIds("row", 128);
+    const timeline = renderTimeline({ ids, heights: uniformHeights(ids, 100) });
+
+    const row = timeline.viewport.querySelector(
+      '[data-timeline-row-id="row-61"]',
+    )!;
+
+    const divider = document.createElement("div");
+    divider.getBoundingClientRect = () =>
+      new DOMRect(0, 6100 - timeline.viewport.scrollTop, 100, 100);
+    row.replaceWith(divider);
+    const scan = vi.spyOn(timeline.viewport, "querySelectorAll");
+    timeline.userScrollTo(6200);
+    timeline.userScrollTo(6190);
+    expect(
+      scan.mock.calls.filter(([selector]) =>
+        selector.includes("data-timeline-row-id"),
+      ),
+    ).toHaveLength(0);
+    const top = timeline.rowTop("row-62");
+    timeline.resizeRow("row-12", 200);
+    expect(timeline.rowTop("row-62")).toBe(top);
   });
 
   it("measures distant rows once per width change burst and restores on interaction, idle or unmount", () => {
@@ -429,16 +492,24 @@ describe("BottomAnchoredScrollBody", () => {
     try {
       const ids = rowIds("row", 20);
       const timeline = renderTimeline({ ids, heights: uniformHeights(ids) });
+
+      const anchor = timeline.viewport.querySelector(
+        '[data-timeline-row-id="row-12"]',
+      )!;
+
+      const measure = vi.mocked(anchor.getBoundingClientRect).mockClear();
       const scans = vi.spyOn(timeline.viewport, "querySelectorAll");
 
       timeline.userScrollTo(1_230);
       expect(anchorApi?.isAtBottom).toBe(false);
-      expect(scans).toHaveBeenCalled();
-      scans.mockClear();
+      expect(measure).toHaveBeenCalledOnce();
+      expect(scans).not.toHaveBeenCalled();
+      measure.mockClear();
       act(() => {
         vi.advanceTimersByTime(250);
       });
       expect(scans).not.toHaveBeenCalled();
+      expect(measure).not.toHaveBeenCalled();
       timeline.resizeRow("row-0", 180);
       expect(timeline.rowTop("row-12")).toBe(-30);
     } finally {
@@ -462,6 +533,55 @@ describe("BottomAnchoredScrollBody", () => {
 
     expect(timeline.rowTop("row-12")).toBe(before);
   });
+
+  it("pins a late history page immediately after returning to a streaming tail", () => {
+    const ids = rowIds("row", 20);
+    const older = rowIds("older", 30);
+
+    const timeline = renderTimeline({
+      ids,
+      heights: uniformHeights([...older, ...ids]),
+      animateFollowLatest: true,
+    });
+
+    timeline.userScrollTo(100);
+    timeline.userScrollTo(timeline.maxScroll());
+    const before = timeline.rowTop("row-19");
+    timeline.setRows([...older, ...ids]);
+    expect(timeline.rowTop("row-19")).toBe(before);
+    expect(timeline.viewport.scrollTop).toBe(timeline.maxScroll());
+    expect(anchorApi?.isAtBottom).toBe(true);
+  });
+
+  it.each(["scroll", "resize"])(
+    "keeps the first upward gesture when a history page and reply land together (%s first)",
+    (first) => {
+      const ids = rowIds("row", 20);
+      const older = rowIds("older", 10);
+      const heights = uniformHeights([...older, ...ids]);
+
+      const timeline = renderTimeline({
+        ids,
+        heights,
+        animateFollowLatest: true,
+      });
+
+      const { viewport } = timeline;
+      const before = timeline.rowTop("row-15");
+
+      viewport.dispatchEvent(new WheelEvent("wheel", { deltaY: -80 }));
+      viewport.scrollTop -= 80;
+      heights.set("row-19", 350);
+      timeline.commitRows([...older, ...ids]);
+
+      if (first === "scroll") timeline.deliverScrollEvent();
+      relayout();
+      expect(timeline.rowTop("row-15")).toBe(before + 80);
+      timeline.deliverScrollEvent();
+      expect(timeline.rowTop("row-15")).toBe(before + 80);
+      expect(anchorApi?.isAtBottom).toBe(false);
+    },
+  );
 
   it("keeps the visible message still when the reader scrolls before a prepend is observed", () => {
     const ids = rowIds("row", 20);
@@ -543,6 +663,31 @@ describe("BottomAnchoredScrollBody", () => {
     expect(anchorApi?.isAtBottom).toBe(true);
     expect(timeline.viewport.scrollTop).toBe(timeline.maxScroll());
   });
+
+  it.each(["scroll", "resize"])(
+    "preserves the reading gap when shrinking earlier rows clamps the viewport (%s first)",
+    (first) => {
+      const ids = rowIds("row", 20);
+      const heights = uniformHeights(ids);
+      heights.set("row-0", 300);
+      const timeline = renderTimeline({ ids, heights });
+      timeline.userScrollTo(timeline.maxScroll() - 50);
+      const before = timeline.rowTop("row-15");
+
+      heights.set("row-0", 100);
+      timeline.clampToContent();
+
+      if (first === "scroll") timeline.deliverScrollEvent();
+      relayout();
+      timeline.deliverScrollEvent();
+
+      expect(timeline.rowTop("row-15")).toBe(before);
+      expect(timeline.viewport.scrollTop).toBe(timeline.maxScroll() - 50);
+      expect(anchorApi?.isAtBottom).toBe(false);
+      timeline.resizeRow("row-19", 350);
+      expect(timeline.rowTop("row-15")).toBe(before);
+    },
+  );
 
   it("keeps following when the footer shrinks and regrows before the browser reports the clamp", () => {
     const ids = rowIds("row", 20);
@@ -656,6 +801,42 @@ describe("BottomAnchoredScrollBody", () => {
 
     expect(anchorApi?.isAtBottom).toBe(false);
   });
+
+  it.each(["resize", "animation"])(
+    "honors upward movement before its scroll event during %s",
+    (source) => {
+      const frames: FrameRequestCallback[] = [];
+      vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) =>
+        frames.push(callback),
+      );
+      const ids = rowIds("row", 20);
+
+      const timeline = renderTimeline({
+        ids,
+        heights: uniformHeights(ids),
+        animateFollowLatest: source === "animation",
+      });
+
+      if (source === "animation") timeline.resizeRow("row-19", 350);
+      const { viewport } = timeline;
+      const target = viewport.scrollTop - 80;
+      viewport.dispatchEvent(new WheelEvent("wheel", { deltaY: -80 }));
+      viewport.scrollTop = target;
+
+      if (source === "animation") {
+        expect(frames).toHaveLength(1);
+        act(() => frames.shift()?.(16));
+      } else {
+        timeline.resizeRow("row-19", 350);
+      }
+
+      timeline.deliverScrollEvent();
+      expect(viewport.scrollTop).toBe(target);
+      expect(anchorApi?.isAtBottom).toBe(false);
+      act(() => anchorApi?.scrollToBottom());
+      expect(viewport.scrollTop).toBe(timeline.maxScroll());
+    },
+  );
 
   it("keeps following after a layout scroll without reader input", () => {
     const ids = rowIds("row", 20);
@@ -1000,6 +1181,30 @@ describe("BottomAnchoredScrollBody", () => {
     timeline.resizeRow("answer", 2_040);
 
     expect(timeline.viewport.scrollTop).toBe(1_150);
+  });
+
+  it("uses the row baseline when its reading paragraph vanishes during prepend", () => {
+    const timeline = renderTimeline({
+      ids: ["answer"],
+      heights: new Map([
+        ["answer", 2_000],
+        ["older", 1_000],
+      ]),
+    });
+
+    const row = timeline.viewport.querySelector("[data-timeline-row-id]");
+    const paragraph = document.createElement("p");
+    row?.append(paragraph);
+    vi.spyOn(paragraph, "getBoundingClientRect").mockImplementation(
+      () => new DOMRect(0, 700 - timeline.viewport.scrollTop, 100, 200),
+    );
+    timeline.userScrollTo(800);
+    const before = timeline.rowTop("answer");
+
+    paragraph.remove();
+    timeline.setRows(["older", "answer"]);
+    expect(timeline.rowTop("answer")).toBe(before);
+    expect(timeline.viewport.scrollTop).toBe(1_800);
   });
 
   it("ignores layout-change anchor adjustments when scrollHeight and clientHeight did not change", () => {

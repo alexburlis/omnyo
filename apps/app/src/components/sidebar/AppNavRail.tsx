@@ -1,3 +1,4 @@
+import { InterfaceOptions } from "@/components/settings/InterfaceOptions";
 import { useOpenBesideLabel } from "./usePaneContentSplitDrag";
 import { MACOS_APP_REGION_NO_DRAG_CLASS } from "@/lib/omnyo-desktop";
 import {
@@ -20,7 +21,7 @@ import {
 } from "@dnd-kit/core";
 import { SortableContext, rectSortingStrategy } from "@dnd-kit/sortable";
 import { useLocation, useNavigate } from "react-router-dom";
-import { useAtomValue, useStore } from "jotai";
+import { useAtom, useAtomValue, useStore } from "jotai";
 import {
   ContextMenu,
   ContextMenuContent,
@@ -62,7 +63,7 @@ import {
   getRootComposeRoutePath,
   SETTINGS_ROUTE_PATH,
 } from "@/lib/route-paths";
-import { useSetRootComposeProjectId } from "@/lib/root-compose-selection";
+import { useRootComposeProjectId } from "@/lib/root-compose-selection";
 import { usePluginNavPanelChrome } from "@/lib/plugin-nav-panel-chrome";
 import { useProjectRailCatalog } from "./project-rail-catalog";
 import {
@@ -86,6 +87,7 @@ import {
   listPanes,
   paneContentRoute,
   setFocus,
+  type PaneContent,
 } from "@/lib/split-layout";
 import { SidebarNavigationCustomize } from "./SidebarNavigationCustomize";
 import {
@@ -129,7 +131,10 @@ import {
 import { useRailPluginBadges } from "./useRailPluginBadges";
 import { RailToolsLauncher, type RailEntry } from "./RailToolsLauncher";
 import { useRailItems } from "./useRailItems";
-import { useMinimalist } from "@/lib/interface-detail";
+import {
+  appStripDisclosedAtom,
+  useInterfaceOption,
+} from "@/lib/interface-detail";
 import { useIsChatListShown } from "./chatListShown";
 
 export interface AppBrowser {
@@ -432,7 +437,7 @@ export function AppNavRail({
   const sidebarScope = useSidebarScope();
   const spaceRoutes = useSidebarSpaceRoutes();
   const projectHomeRoute = useSidebarProjectRoutes();
-  const setRootComposeProjectId = useSetRootComposeProjectId();
+  const [composeProjectId, setRootComposeProjectId] = useRootComposeProjectId();
   const setSidebarScope = useSetSidebarScope();
   const locationProject = useLocationProject();
   const navPanelChrome = usePluginNavPanelChrome();
@@ -449,10 +454,10 @@ export function AppNavRail({
   const toolsById = new Map(toolItems.map((item) => [item.id, item]));
   const pinnedKeys = keys.filter((id) => toolsById.has(id));
 
-  /** Agents is the all-projects view; an open project lights its own tile. */
+  const routeSpace = isAppMode ? sidebarSpaceForPath(currentPathname) : null;
+
   const isHomeActive =
-    sidebarSpaceForPath(currentPathname) === "agents" &&
-    isAppMode &&
+    routeSpace === "agents" &&
     getPluginPanelRoutePluginId(currentPathname) === null &&
     (activeItemId === null || activeItemId === NEW_THREAD_NAVIGATION_ITEM_ID);
 
@@ -508,15 +513,20 @@ export function AppNavRail({
   const handleOpenSpace = (space: SidebarSpace) => {
     const layout = store.get(splitLayoutAtom);
 
+    const matchesSpace = (content: PaneContent) =>
+      sidebarSpaceForPaneContent(content, sidebarScope, composeProjectId) ===
+      space;
+
     if (layout !== null) {
       const focusedPane = findPane(layout.root, layout.focusedPaneId);
 
-      if (
-        focusedPane !== null &&
-        sidebarSpaceForPaneContent(getActiveContent(focusedPane)) === space
-      ) {
-        if (!isThreadListShowing) setSidebarOpen(true);
-        scrollVisibleSidebarToTop();
+      if (focusedPane !== null && matchesSpace(getActiveContent(focusedPane))) {
+        if (routeSpace !== space) {
+          openSpace(space);
+        } else {
+          if (!isThreadListShowing) setSidebarOpen(true);
+          scrollVisibleSidebarToTop();
+        }
 
         return;
       }
@@ -526,7 +536,7 @@ export function AppNavRail({
       const activeElsewhere = panes.find(
         (pane) =>
           pane.paneId !== layout.focusedPaneId &&
-          sidebarSpaceForPaneContent(getActiveContent(pane)) === space,
+          matchesSpace(getActiveContent(pane)),
       );
 
       if (activeElsewhere !== undefined) {
@@ -551,9 +561,7 @@ export function AppNavRail({
 
       for (const pane of orderedPanes) {
         const backgroundTab = pane.tabs.find(
-          (tab) =>
-            tab.tabId !== pane.activeTabId &&
-            sidebarSpaceForPaneContent(tab.content) === space,
+          (tab) => tab.tabId !== pane.activeTabId && matchesSpace(tab.content),
         );
 
         if (backgroundTab !== undefined) {
@@ -744,7 +752,9 @@ export function AppNavRail({
   });
 
   const focusedPane =
-    layout === null ? null : findPane(layout.root, layout.focusedPaneId);
+    !isAppMode || layout === null
+      ? null
+      : findPane(layout.root, layout.focusedPaneId);
 
   const focusedPaneContent =
     focusedPane === null ? null : getActiveContent(focusedPane);
@@ -754,7 +764,6 @@ export function AppNavRail({
       ? null
       : sidebarSpaceForPaneContent(focusedPaneContent);
 
-  const routeSpace = isAppMode ? sidebarSpaceForPath(currentPathname) : null;
   const resolvedSpace = focusedPaneSpace ?? routeSpace;
 
   const [lastShownSpace, setLastShownSpace] = useState<SidebarSpace>(
@@ -785,9 +794,9 @@ export function AppNavRail({
       : "Settings"
     : (toolsById.get(activeItemId ?? "")?.label ?? spaceLabel ?? "Apps");
 
-  const minimalist = useMinimalist();
-  const [disclosed, setDisclosed] = useState(false);
-  const collapsible = minimalist && !isCompactViewport && !isChatOnlyMember;
+  const foldApps = !useInterfaceOption("apps");
+  const [disclosed, setDisclosed] = useAtom(appStripDisclosedAtom);
+  const collapsible = foldApps && !isCompactViewport && !isChatOnlyMember;
   const collapsed = collapsible && !isArranging && !disclosed && !browsing;
 
   const attention = aggregateRailBadges([
@@ -819,7 +828,11 @@ export function AppNavRail({
           continue;
         }
 
-        const tabSpace = sidebarSpaceForPaneContent(tab.content);
+        const tabSpace = sidebarSpaceForPaneContent(
+          tab.content,
+          sidebarScope,
+          composeProjectId,
+        );
 
         if (tabSpace === null) continue;
         const numbers = map.get(tabSpace);
@@ -830,7 +843,7 @@ export function AppNavRail({
     });
 
     return map;
-  }, [layout]);
+  }, [composeProjectId, layout, sidebarScope]);
 
   useIndexedAppCommandHandlers(SPACE_OPEN_APP_COMMAND_IDS, (index) => {
     const id = SPACE_OPEN_APP_COMMAND_IDS[index]?.slice("space.open.".length);
@@ -899,11 +912,9 @@ export function AppNavRail({
     },
   };
 
-  const raisedSpace = isCompactViewport
-    ? shownSpace
-    : pinnedKeys.includes(activeItemId ?? "")
-      ? null
-      : (resolvedSpace ?? shownSpace);
+  const raisedSpace = pinnedKeys.includes(activeItemId ?? "")
+    ? null
+    : (resolvedSpace ?? shownSpace);
 
   const renderSpace = (space: (typeof availableSpaces)[number]) => (
     <RailSpaceTile
@@ -915,7 +926,7 @@ export function AppNavRail({
       label={space.label}
       item={space.item}
       agentsActive={isHomeActive}
-      isShowing={raisedSpace === space.id}
+      isShowing={isAppMode && raisedSpace === space.id}
       openInPaneNumbers={openInPaneNumbersBySpace.get(space.id) ?? []}
       badge={
         space.id === "agents"
@@ -931,6 +942,11 @@ export function AppNavRail({
                 : undefined
       }
       onOpenSpace={handleOpenSpace}
+      onOpenComposer={
+        space.id === "agents" && sidebarScope.kind === "project"
+          ? () => setRootComposeProjectId(sidebarScope.projectId)
+          : undefined
+      }
       rememberedRoute={sidebarSpaceRoute(space.id, spaceRoutes, sidebarScope)}
     />
   );
@@ -989,7 +1005,7 @@ export function AppNavRail({
         shouldOpen={(event) =>
           isContainerContextMenuTarget(
             event.target,
-            'button, a, [role="button"], [role="link"]',
+            'button:not([data-app-disclosure]), a, [role="button"], [role="link"]',
           )
         }
       >
@@ -1005,6 +1021,7 @@ export function AppNavRail({
             <button
               type="button"
               className="flex h-7 w-full items-center gap-2 rounded-md px-2 text-xs font-medium text-muted-foreground hover:bg-state-hover hover:text-foreground"
+              data-app-disclosure=""
               aria-expanded={!collapsed}
               disabled={isArranging || browsing}
               aria-label={["Apps and tools", railBadgeLabel(attention)]
@@ -1194,6 +1211,7 @@ export function AppNavRail({
               <Icon name="MessageSquarePlus" aria-hidden="true" />
               New chat
             </ContextMenuItem>
+            <InterfaceOptions group="Sidebar" surface="context" />
             <ContextMenuItem onSelect={() => customize.onOpenChange(true)}>
               <Icon name="SlidersHorizontal" aria-hidden="true" />
               Customize apps

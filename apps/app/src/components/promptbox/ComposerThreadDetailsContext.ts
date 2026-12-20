@@ -1,4 +1,5 @@
 import type { PluginComposerScope } from "@omnyo/plugin-sdk";
+import { useInterfaceOption } from "@/lib/interface-detail";
 import { createContext, useContext, type ReactNode } from "react";
 
 export interface ComposerThreadDetails {
@@ -16,7 +17,9 @@ export function useComposerThreadDetails(
 ) {
   const details = useContext(ComposerThreadDetailsContext);
 
-  return scopeKind === "thread" && !quietDesktop && !suppressed
+  const idleDetails = useInterfaceOption("idleDetails");
+
+  return scopeKind === "thread" && (!quietDesktop || idleDetails) && !suppressed
     ? details
     : null;
 }

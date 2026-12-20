@@ -8,6 +8,7 @@ import {
 import react from "@vitejs/plugin-react";
 import { forkablePluginPaths } from "./vite-forkable-plugin-paths.js";
 import { sharedUiEnvSeam } from "./vite-shared-ui-seam.js";
+import { transformWithReactCompiler } from "./vite-react-compiler-worker.mjs";
 
 const cli = /^vitest(?:\.[cm]?js)?$/.test(path.basename(process.argv[1] ?? ""))
   ? parseCLI(["vitest", ...process.argv.slice(2)])
@@ -54,6 +55,18 @@ export default defineWorkspaceTestConfig({
   plugins: [
     forkablePluginPaths(path.resolve(__dirname, "./src")),
     sharedUiEnvSeam(),
+    {
+      name: "rail-badge-react-compiler",
+      enforce: "pre",
+      transform: {
+        filter: { id: /\/useRailPluginBadges\.tsx$/ },
+        handler(code, id) {
+          const outcome = transformWithReactCompiler(code, id);
+
+          return outcome.noop ? null : outcome.result;
+        },
+      },
+    },
     react(),
   ],
   resolve: {

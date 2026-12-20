@@ -166,7 +166,23 @@ export type RelayRateLimiters = Readonly<
   Record<RelayRateLimitName, RateLimiter>
 >;
 
+export type TrafficSource =
+  | "app"
+  | "machine"
+  | "installer"
+  | "shared"
+  | "models"
+  | "provider"
+  | "realtime"
+  | "worker"
+  | "socket";
+
+export type TrafficBucket = `${TrafficSource}.${"up" | "down"}` | "unknown";
+
+export type TrafficBreakdown = Partial<Record<TrafficBucket, number>>;
+
 export interface EgressUsage {
+  breakdown: TrafficBreakdown;
   userId: string;
   month: string;
   bytes: number;
@@ -175,7 +191,7 @@ export interface EgressUsage {
 }
 
 export interface EgressCounter {
-  add(userId: string, bytes: number): void;
+  add(userId: string, bytes: number, bucket?: TrafficBucket): void;
   isOverCap(userId: string): boolean;
   usage(userId: string): EgressUsage;
   flush(): void;

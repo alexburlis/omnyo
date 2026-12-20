@@ -49,7 +49,7 @@ export function SettingsSidebarContent({
   const archivedSection = sections.find((section) => section.id === "archived");
 
   const renderSection = (section: SettingsNavSection) => {
-    const to = getSettingsSectionRoutePath(section.id);
+    const to = getSettingsSectionRoutePath(section.id, isCompactViewport);
 
     return (
       <SectionSidebarRow

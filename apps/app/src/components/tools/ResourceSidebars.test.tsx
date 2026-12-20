@@ -3,6 +3,7 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it } from "vitest";
+import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 import { SidebarProvider } from "@/components/ui/sidebar";
 import { ResourceSidebar } from "./ResourceSidebar";
 import type { ToolsSectionId } from "./tools-navigation";
@@ -12,13 +13,15 @@ afterEach(cleanup);
 function renderSidebarAt(workspace: ToolsSectionId, path: string) {
   return render(
     <MemoryRouter initialEntries={[path]}>
-      <SidebarProvider>
-        <ResourceSidebar
-          workspace={workspace}
-          isResizing={false}
-          onResizeMouseDown={() => {}}
-        />
-      </SidebarProvider>
+      <TooltipProvider>
+        <SidebarProvider>
+          <ResourceSidebar
+            workspace={workspace}
+            isResizing={false}
+            onResizeMouseDown={() => {}}
+          />
+        </SidebarProvider>
+      </TooltipProvider>
     </MemoryRouter>,
   );
 }

@@ -1303,15 +1303,42 @@ function MarkdownBlockquote({
 }
 
 function MarkdownTable({ children }: MarkdownTableProps) {
-  const contained = useContext(MarkdownTablesContainedContext);
-  const breakoutRef = useMarkdownTableContentWidthVariable(contained);
+  const timeline = useContext(MarkdownTablesContainedContext);
+  const breakoutRef = useMarkdownTableContentWidthVariable(timeline);
+
+  const region = (
+    <div
+      role="region"
+      aria-label="Table (scroll horizontally for more columns)"
+      tabIndex={0}
+      className="w-max max-w-full overflow-x-auto overscroll-x-contain rounded-2xl border border-border-hairline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      style={
+        timeline
+          ? undefined
+          : {
+              minWidth: `min(var(${MARKDOWN_CONTENT_WIDTH_VARIABLE}, 100%), 100%)`,
+            }
+      }
+    >
+      <table
+        className={cn(
+          "min-w-full border-collapse break-normal [overflow-wrap:normal]",
+          timeline
+            ? "table-auto text-sm leading-relaxed [&_a]:[overflow-wrap:normal] [&_code]:whitespace-nowrap [&_tbody>tr:nth-child(even)]:bg-surface-recessed/50 [&_tbody>tr:hover]:bg-state-hover [&_tbody>tr:last-child>td]:border-b-0"
+            : "w-max",
+        )}
+      >
+        {children}
+      </table>
+    </div>
+  );
 
   return (
     <div
       ref={breakoutRef}
       className="my-2 flex min-w-0 justify-center"
       style={
-        contained
+        timeline
           ? undefined
           : {
               width: MARKDOWN_TABLE_BREAKOUT_WIDTH,
@@ -1319,32 +1346,18 @@ function MarkdownTable({ children }: MarkdownTableProps) {
             }
       }
     >
-      <div
-        role="region"
-        aria-label="Table (scroll horizontally for more columns)"
-        tabIndex={0}
-        className={cn(
-          "w-max max-w-full overflow-x-auto overscroll-x-contain focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-          "rounded-2xl border border-border-hairline",
-          contained && "w-full",
-        )}
-        style={{
-          minWidth: contained
-            ? "100%"
-            : `min(var(${MARKDOWN_CONTENT_WIDTH_VARIABLE}, 100%), 100%)`,
-        }}
-      >
-        <table
-          className={cn(
-            "min-w-full border-collapse break-normal [overflow-wrap:normal]",
-            contained ? "w-full table-auto" : "w-max",
-            contained &&
-              "text-sm leading-relaxed [&_tbody>tr:nth-child(even)]:bg-surface-recessed/50 [&_tbody>tr:hover]:bg-state-hover [&_tbody>tr:last-child>td]:border-b-0",
-          )}
+      {timeline ? (
+        <div
+          className="w-max min-w-full shrink-0"
+          style={{
+            maxWidth: `min(100cqw - 2rem, var(${MARKDOWN_TABLE_BREAKOUT_LIMIT_VARIABLE}, 100%))`,
+          }}
         >
-          {children}
-        </table>
-      </div>
+          {region}
+        </div>
+      ) : (
+        region
+      )}
     </div>
   );
 }
@@ -1357,18 +1370,16 @@ function MarkdownTableHeader({
   children,
   "data-markdown-numeric": numeric,
 }: MarkdownTableHeaderProps) {
-  const contained = useContext(MarkdownTablesContainedContext);
+  const timeline = useContext(MarkdownTablesContainedContext);
 
   return (
     <th
       className={cn(
-        "border-b px-3 py-2 text-left align-top font-medium",
-        contained
-          ? "min-w-24 whitespace-normal border-border-seam text-xs font-semibold text-foreground [overflow-wrap:anywhere]"
-          : "whitespace-nowrap border-border",
-        contained &&
-          numeric !== undefined &&
-          "min-w-20 text-right tabular-nums",
+        "whitespace-nowrap border-b px-3 py-2 text-left align-top font-medium",
+        timeline
+          ? "border-border-seam text-xs font-semibold text-foreground"
+          : "border-border",
+        timeline && numeric !== undefined && "text-right tabular-nums",
       )}
     >
       {children}
@@ -1380,18 +1391,16 @@ function MarkdownTableCell({
   children,
   "data-markdown-numeric": numeric,
 }: MarkdownTableCellProps) {
-  const contained = useContext(MarkdownTablesContainedContext);
+  const timeline = useContext(MarkdownTablesContainedContext);
 
   return (
     <td
       className={cn(
         "max-w-[28rem] border-b px-3 py-2 align-top",
-        contained
-          ? "min-w-24 border-border-seam [overflow-wrap:anywhere]"
-          : "border-border",
-        contained &&
+        timeline ? "border-border-seam" : "border-border",
+        timeline &&
           numeric !== undefined &&
-          "min-w-20 text-right tabular-nums",
+          "whitespace-nowrap text-right tabular-nums",
       )}
     >
       {children}
@@ -2234,15 +2243,22 @@ function observeMarkdownTableGeometry(
   };
 }
 
-function useMarkdownTableContentWidthVariable(contained: boolean) {
+function useMarkdownTableContentWidthVariable(timeline: boolean) {
   const breakoutRef = useRef<HTMLDivElement>(null);
 
   useLayoutEffect(() => {
-    if (contained) return;
     const breakout = breakoutRef.current;
     const content = breakout?.closest<HTMLElement>("[data-markdown-preview]");
 
     if (!breakout || !content) {
+      return;
+    }
+
+    if (
+      timeline &&
+      (breakout.parentElement !== content ||
+        !content.hasAttribute("data-assistant-markdown"))
+    ) {
       return;
     }
 
@@ -2263,7 +2279,7 @@ function useMarkdownTableContentWidthVariable(contained: boolean) {
     }
 
     return observeMarkdownTableGeometry(registration);
-  }, [contained]);
+  }, [timeline]);
 
   return breakoutRef;
 }
@@ -2974,6 +2990,9 @@ function MarkdownPreviewComponent({
     <>
       <div
         data-markdown-preview=""
+        data-assistant-markdown={
+          timeline && streamingTailOwner !== undefined ? "" : undefined
+        }
         className={cn(
           "max-w-none break-words text-sm leading-relaxed text-foreground",
           className,

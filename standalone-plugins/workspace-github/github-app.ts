@@ -16,6 +16,7 @@ import {
   type TestedPatch,
 } from "./bot-draft-contract.js";
 import { inspectDraft } from "./bot-draft-readback.js";
+import { appReadFailure } from "./gh-failure.js";
 import { discoveryContract } from "./host-contract.js";
 import { branchListArgs, gitRetentionArgs } from "./git-retention.js";
 import { WatchHold } from "./bot-checks.js";
@@ -379,13 +380,22 @@ export abstract class GitHubPublisher {
     const directory = await mkdtemp(join(tmpdir(), "omnyo-github-read-"));
 
     try {
-      const result = await this.runCommand("gh", args, directory, 30_000, signal, {
-        ...childEnvironment(),
-        GH_CONFIG_DIR: directory,
-        GH_TOKEN: credential.token,
-      });
+      const result = await this.runCommand(
+        "gh",
+        args,
+        directory,
+        30_000,
+        signal,
+        {
+          ...childEnvironment(),
+          GH_CONFIG_DIR: directory,
+          GH_TOKEN: credential.token,
+        },
+        "separate",
+      );
 
-      if (result.exitCode !== 0) throw new Error("GitHub App read failed");
+      if (result.exitCode !== 0)
+        throw appReadFailure(result.stderr ?? "", args[1] === "graphql" ? result.output : "");
 
       return result.output;
     } finally {

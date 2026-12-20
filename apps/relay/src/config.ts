@@ -9,7 +9,7 @@ export const CLIENT_IP_SOURCES = ["proxy-protocol", "xff-rightmost"] as const;
 
 export type ClientIpSourceMode = (typeof CLIENT_IP_SOURCES)[number];
 
-export const DEFAULT_USER_EGRESS_GB_PER_MONTH = 100;
+export const DEFAULT_USER_EGRESS_GB_PER_MONTH = 150;
 
 export const DEFAULT_MAX_BUFFERED_MB = 192;
 

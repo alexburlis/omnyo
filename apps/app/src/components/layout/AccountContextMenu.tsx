@@ -1,5 +1,6 @@
+import { InterfaceOptions } from "@/components/settings/InterfaceOptions";
 import type { ReactNode } from "react";
-import { useNavigate } from "react-router-dom";
+import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import {
   ActionMenuItem,
   ActionMenuLabel,
@@ -27,7 +28,9 @@ import {
 import { copyToClipboardWithToast } from "@/lib/clipboard";
 import { getOmnyoDesktopInfo } from "@/lib/omnyo-desktop";
 import { SETTINGS_ROUTE_PATH } from "@/lib/route-paths";
+import { isMemberAllowedSettingsSection } from "@/lib/team";
 import { useAccountConnection } from "./AccountAvatar";
+import { useAccountNavigation } from "./useAccountNavigation";
 
 const QUICK_SETTINGS_SECTION_IDS: readonly SettingsSectionId[] = [
   "general",
@@ -63,7 +66,8 @@ export function AccountContextMenu({
   settingsToggleRoutePath = SETTINGS_ROUTE_PATH,
   mode = "corner",
 }: AccountContextMenuProps) {
-  const navigate = useNavigate();
+  const navigate = useAccountNavigation();
+  const isCompactViewport = useIsCompactViewport();
   const { data, host, label } = useAccountConnection();
   const themePreference = useThemePreference();
   const settingsShortcut = useAppCommandShortcut("settings.open");
@@ -71,8 +75,10 @@ export function AccountContextMenu({
 
   const headerLabel = truncateMenuLabel(`${data.displayName} · ${label}`);
 
-  const sections = SETTINGS_NAV_SECTIONS.filter((section) =>
-    QUICK_SETTINGS_SECTION_IDS.includes(section.id),
+  const sections = SETTINGS_NAV_SECTIONS.filter(
+    ({ id }) =>
+      QUICK_SETTINGS_SECTION_IDS.includes(id) &&
+      (data.role === "owner" || isMemberAllowedSettingsSection(id, data.role)),
   );
 
   const renderItems = (surface: ActionMenuSurface) => (
@@ -85,10 +91,11 @@ export function AccountContextMenu({
             surface={surface}
             icon="Settings"
             shortcut={settingsShortcut?.label}
-            onSelect={() => void navigate(settingsToggleRoutePath)}
+            onSelect={() => navigate(settingsToggleRoutePath)}
           >
             {isSettingsActive ? "Close Settings" : "Open Settings"}
           </ActionMenuItem>
+          <InterfaceOptions group="Sidebar" surface={surface} />
           <ActionMenuSub surface={surface}>
             <ActionMenuSubTrigger surface={surface} icon="SlidersHorizontal">
               Settings sections
@@ -100,7 +107,12 @@ export function AccountContextMenu({
                   surface={surface}
                   icon={section.icon}
                   onSelect={() =>
-                    void navigate(getSettingsSectionRoutePath(section.id))
+                    navigate(
+                      getSettingsSectionRoutePath(
+                        section.id,
+                        isCompactViewport,
+                      ),
+                    )
                   }
                 >
                   {section.label}
@@ -113,7 +125,7 @@ export function AccountContextMenu({
         <ActionMenuItem
           surface={surface}
           icon="Users"
-          onSelect={() => void navigate("/settings/team")}
+          onSelect={() => navigate("/settings/team")}
         >
           Team settings
         </ActionMenuItem>

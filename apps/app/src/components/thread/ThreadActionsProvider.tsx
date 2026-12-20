@@ -203,8 +203,15 @@ export function ThreadActionsProvider({
   const pinThread = usePinThread();
   const unpinThread = useUnpinThread();
   const deleteThread = useDeleteThread({ showErrorToast: false });
-  const updateThread = useUpdateThread();
-  const inlineRenameThread = useUpdateThread({ showErrorToast: false });
+
+  const updateThread = useUpdateThread({
+    errorMessage: "Failed to rename thread.",
+  });
+
+  const { mutateAsync: replayRename } = useUpdateThread({
+    showErrorToast: false,
+  });
+
   const threadActionContextAbortRef = useRef<AbortController | null>(null);
 
   const { mutateAsync: archiveThreadAndChildrenMutateAsync } =
@@ -217,7 +224,6 @@ export function ThreadActionsProvider({
   const { mutate: unpinMutate } = unpinThread;
   const { mutateAsync: deleteMutateAsync } = deleteThread;
   const { mutateAsync: updateMutateAsync } = updateThread;
-  const { mutateAsync: inlineRenameMutateAsync } = inlineRenameThread;
 
   const renameDialog = useDialogState<ThreadRenameDialogTarget>();
   const deleteDialog = useDialogState<ThreadDeleteDialogTarget>();
@@ -283,13 +289,10 @@ export function ThreadActionsProvider({
               : renamed.current;
 
           if (applied === null) return;
-          await inlineRenameMutateAsync({
-            id: previous.id,
-            title: previousTitle,
-          });
+          await replayRename({ id: previous.id, title: previousTitle });
         },
         redo: async () => {
-          await inlineRenameMutateAsync({ id: previous.id, title });
+          await replayRename({ id: previous.id, title });
         },
       };
 
@@ -298,27 +301,30 @@ export function ThreadActionsProvider({
         if (applied === null) history.forget(entry);
       });
     },
-    [history, inlineRenameMutateAsync],
+    [history, replayRename],
   );
 
   const renameThreadAsync = useCallback(
-    async (threadId: string, title: string) => {
+    (threadId: string, title: string) => {
       const previous = lookupCachedThread(queryClient, threadId);
-      const renaming = inlineRenameMutateAsync({ id: threadId, title });
+
+      const renaming = updateMutateAsync({ id: threadId, title }).then(
+        () => undefined,
+      );
+
       recordRename(previous, title, renaming);
-      await renaming;
+
+      return renaming;
     },
-    [inlineRenameMutateAsync, queryClient, recordRename],
+    [queryClient, recordRename, updateMutateAsync],
   );
 
   const submitRename = useCallback(
     (threadId: string, payload: ThreadRenameDialogPayload) => {
-      const previous = lookupCachedThread(queryClient, threadId);
-      const renaming = updateMutateAsync({ id: threadId, ...payload });
+      void renameThreadAsync(threadId, payload.title);
       closeRenameDialog();
-      recordRename(previous, payload.title, renaming);
     },
-    [closeRenameDialog, queryClient, recordRename, updateMutateAsync],
+    [closeRenameDialog, renameThreadAsync],
   );
 
   const openDeletionPreview = useCallback(
@@ -371,6 +377,7 @@ export function ThreadActionsProvider({
       const { familyIds, destination: nextRoute } = getThreadExitNavigation(
         queryClient,
         thread,
+        viewedThreadIdRef.current,
       );
 
       const previousRoute = viewedRouteRef.current;

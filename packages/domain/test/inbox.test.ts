@@ -479,6 +479,60 @@ describe("inbox projection", () => {
     ]);
   });
 
+  it("keeps a machine wait visible with an earlier result and preserves live family work", () => {
+    const reason = "Waiting for Build PC to reconnect.";
+    const offline = chat({ hostEpisode: { hostName: "Build PC" } });
+
+    const waiting = projectInboxFamily(
+      family({ chats: [offline], receipts: [receipt("progress", 1)] }),
+    );
+
+    expect(waiting).toMatchObject({
+      view: "waiting",
+      state: "waiting",
+      pendingResults: 1,
+      waiting: { reason, waitId: null, returnAt: null, guaranteed: false },
+    });
+
+    const active = chat({
+      threadId: "child",
+      isRoot: false,
+      running: true,
+      working: true,
+    });
+
+    expect(projectInboxFamily(family({ chats: [offline, active] })).state).toBe(
+      "working",
+    );
+    expect(
+      projectInboxFamily(
+        family({
+          chats: [
+            chat({
+              ...offline,
+              requiredQuestions: [question("q", "Proceed?")],
+            }),
+          ],
+        }),
+      ).state,
+    ).toBe("needs-you");
+  });
+
+  it("names the machine alongside a pending check without losing the check", () => {
+    const offline = chat({ hostEpisode: { hostName: "Build PC" } });
+    const check = wait({ forText: "Build result" });
+
+    const projected = projectInboxFamily(
+      family({ chats: [offline], waits: [check] }),
+    );
+
+    expect(projected.waiting).toMatchObject({
+      kind: "check",
+      waitId: check.id,
+      reason: "Waiting for Build PC to reconnect. Build result",
+    });
+  });
+
   it("never puts an unscheduled waitingLabel without a real wait into Waiting", () => {
     for (const receipts of [[], [receipt("r1", 1)]]) {
       const projected = projectInboxFamily(

@@ -342,6 +342,14 @@ export async function startThread(
 
     markTurnSubmitTraceSpan("runtime.ready");
 
+    if (!options.sharedRun && !command.executionContext)
+      options.runtimeManager.edits.register(
+        command.threadId,
+        command.projectId,
+        command.environmentId,
+        entry.path,
+      );
+
     const result = await entry.runtime.startThread({
       onBridgePhase: markTurnSubmitTraceSpan,
       bridgeLaunch,
@@ -636,6 +644,22 @@ export async function submitTurn(
       entry,
       options,
     });
+
+    if (!options.sharedRun && !command.resumeContext.executionContext) {
+      const edits = options.runtimeManager.edits;
+      edits.register(
+        command.threadId,
+        command.resumeContext.projectId,
+        command.environmentId,
+        entry.path,
+      );
+      stagedCommand.input = edits.input(
+        command.threadId,
+        command.requestId,
+        staged.input,
+      );
+    }
+
     await deliverSubmittedTurn(stagedCommand, entry);
   } catch (error) {
     if (!isUnconfirmedSubmitError(error)) {

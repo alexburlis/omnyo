@@ -1,6 +1,12 @@
 // @vitest-environment jsdom
 
 import type { ReactNode } from "react";
+import { MemoryRouter } from "react-router-dom";
+import {
+  DEFAULT_APP_KEYBINDINGS,
+  applyAppKeybindingOverrides,
+} from "@omnyo/domain";
+import { AppCommandProvider } from "@/components/commands/AppCommandProvider";
 import {
   act,
   cleanup,
@@ -25,12 +31,35 @@ import {
 } from "@/test/fixtures/new-chat";
 import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 import { createQueryClientTestHarness } from "@/test/queryClientTestHarness";
-import {
-  NewChatDock,
-  NewChatStageDock,
-  type NewChatDockProps,
-} from "./NewChatDock";
+import { NewChatDock, type NewChatDockProps } from "./NewChatDock";
 import type { NewChatWhere } from "./new-chat-where";
+
+const bindings = vi.hoisted(() => ({ custom: false }));
+
+vi.mock("@/hooks/queries/system-queries", () => ({
+  useSystemConfig: () => ({
+    data: {
+      keybindings: applyAppKeybindingOverrides(
+        DEFAULT_APP_KEYBINDINGS,
+        bindings.custom
+          ? [
+              {
+                command: "newChat.nextProject",
+                shortcut: {
+                  key: "p",
+                  mod: true,
+                  meta: false,
+                  alt: false,
+                  control: false,
+                  shift: true,
+                },
+              },
+            ]
+          : [],
+      ),
+    },
+  }),
+}));
 
 vi.mock("@/lib/sdk", () => ({
   sdk: { plugins: { callRpc: vi.fn() } },
@@ -40,26 +69,6 @@ vi.mock("@/components/sidebar/ProjectFace", () => ({
   ProjectIcon: ({ projectId }: { projectId: string }) => (
     <span data-project-icon={projectId} />
   ),
-  ProjectFace: ({
-    project,
-    variant,
-  }: {
-    project: { id: string };
-    variant: string;
-  }) => <span data-project-face={project.id} data-variant={variant} />,
-  useConnectedHostIds: () => new Set<string>(),
-}));
-
-vi.mock("@/hooks/queries/sidebar-navigation-query", () => ({
-  useSidebarNavigation: () => ({
-    data: {
-      personalProject: { id: "personal" },
-      projects: [
-        { id: "proj_omnyo", name: "omnyo" },
-        { id: "proj_stratoclash", name: "Stratoclash" },
-      ],
-    },
-  }),
 }));
 
 vi.mock("@/hooks/queries/project-queries", () => ({
@@ -100,6 +109,9 @@ const launcherEnvironment: ReuseThreadOption = {
 function renderDock({
   project = omnyoProject,
   projectless = false,
+  locked = false,
+  compact = false,
+  machines = hosts,
   where = {
     machine: { kind: "host", hostId: MAC },
     workspace: { kind: "checkout" },
@@ -109,6 +121,9 @@ function renderDock({
 }: {
   project?: typeof omnyoProject;
   projectless?: boolean;
+  locked?: boolean;
+  compact?: boolean;
+  machines?: typeof hosts;
   where?: NewChatWhere;
   select?: (
     selection: ExperimentalComposerSelection,
@@ -119,12 +134,14 @@ function renderDock({
   const onProjectChange = vi.fn();
 
   const props: NewChatDockProps = {
-    dock: {
-      where,
-      defaultThreadMachineId: MAC,
-      rankedProjectIds: [omnyoProject.id, stratoclash.id],
-      select,
-    },
+    dock: compact
+      ? undefined
+      : {
+          where,
+          defaultThreadMachineId: MAC,
+          rankedProjectIds: [omnyoProject.id, stratoclash.id],
+          select,
+        },
     project: {
       projects: [omnyoProject, stratoclash].map(({ id, name }) => ({
         id,
@@ -133,55 +150,42 @@ function renderDock({
       value: projectless ? null : project.id,
       onChange: onProjectChange,
       allowNoProject: true,
+      disabled: locked,
     },
     environment: {
       value: "",
       sources: project.sources,
       host: null,
       isLocal: false,
-      machines: { hosts, localDaemonHostId: MAC, primaryHostId: MAC },
+      machines: { hosts: machines, localDaemonHostId: MAC, primaryHostId: MAC },
       providers: NEW_CHAT_ENVIRONMENT_PROVIDERS,
       providersByHostId: newChatProvidersByHostId({
-        hosts,
+        hosts: machines,
         sources: project.sources,
       }),
       inputsControlProviderIds: NEW_CHAT_INPUTS_CONTROL_PROVIDER_IDS,
       onRequestMachineSetup: vi.fn(),
     },
     worktree: { options: worktreeOptions, value: null, onChange: vi.fn() },
-    favorites: <div data-testid="favorites-bar" />,
-    approvals: null,
-    sessionOptionsControl: null,
+    children: <textarea aria-label="New prompt" defaultValue="Keep my draft" />,
     environmentProviderInputsSlot: null,
     machineProviderInputsSlot: null,
-    promptActions: undefined,
-    canAttach: false,
-    promptBoxRef: { current: null },
   };
 
   render(<NewChatDock {...props} />, {
     wrapper: ({ children }: { children: ReactNode }) =>
-      wrapper({ children: <TooltipProvider>{children}</TooltipProvider> }),
+      wrapper({
+        children: (
+          <MemoryRouter>
+            <AppCommandProvider>
+              <TooltipProvider>{children}</TooltipProvider>
+            </AppCommandProvider>
+          </MemoryRouter>
+        ),
+      }),
   });
 
   return { onProjectChange, select, props };
-}
-
-function renderStage(options: Parameters<typeof renderDock>[0] = {}) {
-  const { props, onProjectChange, select } = renderDock(options);
-  cleanup();
-
-  const shelf = document.createElement("div");
-  document.body.append(shelf);
-
-  const { wrapper } = createQueryClientTestHarness();
-
-  render(<NewChatStageDock {...props} shelf={shelf} />, {
-    wrapper: ({ children }: { children: ReactNode }) =>
-      wrapper({ children: <TooltipProvider>{children}</TooltipProvider> }),
-  });
-
-  return { shelf, onProjectChange, select };
 }
 
 beforeEach(() => {
@@ -191,10 +195,82 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
+  bindings.custom = false;
+  vi.restoreAllMocks();
   vi.clearAllMocks();
 });
 
 describe("NewChatDock", () => {
+  it.each([
+    ["ArrowLeft", stratoclash.id],
+    ["ArrowRight", omnyoProject.id],
+  ])(
+    "handles Cmd+Shift+%s inside the new prompt without moving focus",
+    (key, expected) => {
+      vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+      const { onProjectChange } = renderDock({ projectless: true });
+      const editor = screen.getByRole("textbox", { name: "New prompt" });
+      editor.focus();
+      expect(
+        fireEvent.keyDown(editor, { key, metaKey: true, shiftKey: true }),
+      ).toBe(false);
+      expect(onProjectChange).toHaveBeenCalledExactlyOnceWith(expected);
+      expect(document.activeElement).toBe(editor);
+      expect((editor as HTMLTextAreaElement).value).toBe("Keep my draft");
+    },
+  );
+
+  it("ignores unrelated editing, composition, repeats and targets outside the new chat", () => {
+    vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+    const { onProjectChange } = renderDock();
+    const editor = screen.getByRole("textbox", { name: "New prompt" });
+    const chord = { key: "ArrowRight", metaKey: true, shiftKey: true };
+    fireEvent.keyDown(editor, { ...chord, shiftKey: false });
+    fireEvent.keyDown(editor, { ...chord, isComposing: true });
+    fireEvent.keyDown(editor, { ...chord, repeat: true });
+    fireEvent.keyDown(document.body, chord);
+    expect(onProjectChange).not.toHaveBeenCalled();
+  });
+
+  it("honors a remapped shortcut without claiming the old one", () => {
+    vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+    bindings.custom = true;
+    const { onProjectChange } = renderDock();
+    const editor = screen.getByRole("textbox");
+    expect(
+      fireEvent.keyDown(editor, {
+        key: "ArrowRight",
+        metaKey: true,
+        shiftKey: true,
+      }),
+    ).toBe(true);
+    fireEvent.keyDown(editor, { key: "p", metaKey: true, shiftKey: true });
+    expect(onProjectChange).toHaveBeenCalledExactlyOnceWith(stratoclash.id);
+  });
+
+  it("cycles compact new chats without adding a tile row", () => {
+    vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+    const { onProjectChange } = renderDock({ compact: true });
+    fireEvent.keyDown(screen.getByRole("textbox"), {
+      key: "ArrowRight",
+      metaKey: true,
+      shiftKey: true,
+    });
+    expect(onProjectChange).toHaveBeenCalledExactlyOnceWith(stratoclash.id);
+    expect(screen.queryByRole("group", { name: "Projects" })).toBeNull();
+  });
+
+  it("respects locked projects on the keyboard", () => {
+    vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+    const { onProjectChange } = renderDock({ locked: true });
+    fireEvent.keyDown(screen.getByRole("textbox"), {
+      key: "ArrowLeft",
+      metaKey: true,
+      shiftKey: true,
+    });
+    expect(onProjectChange).not.toHaveBeenCalled();
+  });
+
   it("changes the project from a dock cell", () => {
     const { onProjectChange } = renderDock();
 
@@ -203,25 +279,21 @@ describe("NewChatDock", () => {
     expect(onProjectChange).toHaveBeenCalledExactlyOnceWith(stratoclash.id);
   });
 
-  it("puts the favorites above one line that names the machine and workspace", () => {
+  it("keeps the machine tiles between the project tiles and branch controls", () => {
     renderDock();
-
-    const favorites = document.querySelector("[data-new-chat-favorites]");
-    const where = document.querySelector("[data-new-chat-where]");
-    const machine = screen.getByRole("button", { name: "Machine: Mac Pro" });
-
+    const projects = screen.getByRole("group", { name: "Projects" });
+    const machines = screen.getByRole("group", { name: "Machines" });
+    const workspace = screen.getByRole("button", { name: "Start in: main" });
+    expect(projects.compareDocumentPosition(machines)).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    );
+    expect(machines.compareDocumentPosition(workspace)).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    );
     expect(
-      favorites?.querySelector('[data-testid="favorites-bar"]'),
-    ).not.toBeNull();
-    expect(
-      favorites?.compareDocumentPosition(where as Node) ??
-        Node.DOCUMENT_POSITION_PRECEDING,
-    ).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
-    expect(machine.textContent).toBe("Mac Pro");
-    expect(machine.closest("[data-new-chat-where]")).toBe(where);
-    expect(
-      within(where as HTMLElement).getByRole("button", {
-        name: "Start in: main",
+      within(machines).getByRole("button", {
+        name: "Machine: Mac Pro",
+        pressed: true,
       }),
     ).toBeTruthy();
   });
@@ -290,18 +362,27 @@ describe("NewChatDock", () => {
     ).not.toBeNull();
   });
 
-  it("lists an offline machine as unavailable with its age", async () => {
-    renderDock();
-
-    fireEvent.pointerDown(
-      screen.getByRole("button", { name: "Machine: Mac Pro" }),
-      { button: 0 },
+  it("disables an offline tile and explains how long it has been offline", () => {
+    const { select } = renderDock();
+    const offline = screen.getByRole("button", { name: "Machine: 5080" });
+    expect(offline.hasAttribute("disabled")).toBe(true);
+    expect(offline.getAttribute("aria-description")).toContain(
+      "Offline · last seen 3d ago",
     );
+    fireEvent.click(offline);
+    expect(select).not.toHaveBeenCalled();
+  });
 
-    const offline = await screen.findByRole("menuitem", { name: /5080/ });
-
-    expect(offline.getAttribute("aria-disabled")).toBe("true");
-    expect(offline.textContent).toContain("Offline · last seen 3d ago");
+  it("routes an unconfigured machine to setup instead of starting there", () => {
+    const { select, props } = renderDock();
+    const machine = screen.getByRole("button", { name: "Machine: Mac Air" });
+    fireEvent.click(machine);
+    expect(
+      props.environment.onRequestMachineSetup,
+    ).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ id: NEW_CHAT_HOST_IDS.macAir }),
+    );
+    expect(select).not.toHaveBeenCalled();
   });
 
   it("explains why Stratoclash runs on the 3090", () => {
@@ -344,93 +425,48 @@ describe("NewChatDock", () => {
 
     expect(onProjectChange).toHaveBeenCalledExactlyOnceWith(stratoclash.id);
   });
-});
 
-describe("NewChatStageDock", () => {
-  afterEach(() => {
-    cleanup();
-    document.body.replaceChildren();
+  it("keeps the active machine visible and switchable in overflow", async () => {
+    const [host] = hosts;
+
+    if (!host) throw new Error("Missing host fixture");
+
+    const machines = Array.from({ length: 10 }, (_, index) => ({
+      ...host,
+      id: `machine-${index}`,
+      name: `Host ${index}`,
+      status: "connected" as const,
+    }));
+
+    const { select } = renderDock({
+      machines,
+      projectless: true,
+      where: {
+        machine: { kind: "host", hostId: "machine-8" },
+        workspace: { kind: "personal" },
+      },
+    });
+
+    const more = screen.getByRole("button", {
+      name: "More machines: Host 8",
+      pressed: true,
+    });
+
+    fireEvent.pointerDown(more, { button: 0 });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Host 9" }));
+    expect(select).toHaveBeenCalledExactlyOnceWith({
+      environment: expect.objectContaining({ hostId: "machine-9" }),
+    });
   });
 
-  it("keeps plus, machine and workspace in the card and the favorites under it", () => {
-    const { shelf } = renderStage();
-
-    const row = document.querySelector("[data-new-chat-controls]");
-
-    expect(row).not.toBeNull();
-    expect(row?.querySelector('[data-testid="favorites-bar"]')).toBeNull();
-    expect(
-      shelf.querySelector(
-        '[data-new-chat-favorites] [data-testid="favorites-bar"]',
-      ),
-    ).not.toBeNull();
-    expect(
-      row?.querySelector('[aria-label="Machine: Mac Pro"]'),
-    ).not.toBeNull();
-    expect(row?.querySelector('[aria-label="Start in: main"]')).not.toBeNull();
-    expect(screen.queryByRole("button", { name: "New worktree" })).toBeNull();
-  });
-
-  it("moves the project tiles out of the card onto rail plates in the shelf", () => {
-    const { shelf, onProjectChange } = renderStage();
-
-    const projects = shelf.querySelector(
-      '[role="group"][aria-label="Projects"]',
-    );
-
-    expect(projects).not.toBeNull();
-    expect(
-      document.querySelector("[data-new-chat-controls] [aria-label=Projects]"),
-    ).toBeNull();
-    expect(
-      shelf
-        .querySelector('[data-project-face="proj_omnyo"]')
-        ?.getAttribute("data-variant"),
-    ).toBe("tile");
-
-    const selected = screen.getByRole("button", { name: "omnyo" });
-
-    expect(selected.getAttribute("aria-pressed")).toBe("true");
-    expect(selected.className).not.toContain("bg-state-active");
-
-    fireEvent.click(screen.getByRole("button", { name: "Stratoclash" }));
-
-    expect(onProjectChange).toHaveBeenCalledExactlyOnceWith(stratoclash.id);
-  });
-
-  it("shows the machine as an icon that lists every machine and marks the chosen one", async () => {
-    renderStage({ projectless: true });
-
-    const machine = screen.getByRole("button", { name: "Machine: Mac Pro" });
-
-    expect(machine.textContent).toBe("");
+  it("changes machines directly from the projectless picker", () => {
+    const { select } = renderDock({ projectless: true });
     expect(screen.queryByText("Personal workspace")).toBeNull();
-
-    fireEvent.pointerDown(machine, { button: 0 });
-
-    const chosen = await screen.findByRole("menuitem", { name: /Mac Pro/ });
-
-    expect(chosen.querySelector('[data-icon="Check"]')).not.toBeNull();
-    expect(
-      screen
-        .getByRole("menuitem", { name: /3090/ })
-        .querySelector('[data-icon="Check"]'),
-    ).toBeNull();
-  });
-
-  it("opens the folded workspace menu from the machine picker", async () => {
-    vi.mocked(sdk.plugins.callRpc).mockResolvedValue({ worktrees: [] });
-    renderStage();
-
-    fireEvent.pointerDown(
-      screen.getByRole("button", { name: "Machine: Mac Pro" }),
-      { button: 0 },
+    fireEvent.click(
+      screen.getByRole("button", { name: "Machine: 3090", pressed: false }),
     );
-
-    fireEvent.click(await screen.findByRole("menuitem", { name: "Start in…" }));
-
-    expect(
-      await screen.findByRole("dialog", { name: "Start in" }),
-    ).not.toBeNull();
+    expect(select).toHaveBeenCalledExactlyOnceWith({
+      environment: expect.objectContaining({ type: "host", hostId: RTX3090 }),
+    });
   });
 });

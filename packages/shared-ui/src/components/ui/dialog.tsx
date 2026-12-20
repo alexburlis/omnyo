@@ -335,7 +335,7 @@ const DialogContent = React.forwardRef<HTMLDivElement, DialogContentProps>(
             queueMicrotask(() => onAfterCloseAutoFocus?.());
           }}
           className={cn(
-            "fixed left-[50%] top-[50%] z-50 grid max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] max-w-lg grid-cols-[minmax(0,1fr)] translate-x-[-50%] translate-y-[-50%] gap-4 overflow-y-auto rounded-2xl bg-surface-elevated p-6 shadow-(--material-shadow-float) outline-none forced-colors:border forced-colors:border-border",
+            "omnyo-glass-panel fixed left-[50%] top-[50%] z-50 grid max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] max-w-lg grid-cols-[minmax(0,1fr)] translate-x-[-50%] translate-y-[-50%] gap-4 overflow-y-auto rounded-2xl bg-surface-elevated p-6 shadow-(--material-shadow-float) outline-none forced-colors:border forced-colors:border-border",
             !hideCloseButton && "[&_[data-slot=dialog-title]]:pr-6",
             MODAL_CONTENT_MOTION,
             className,

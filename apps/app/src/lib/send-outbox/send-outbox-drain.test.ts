@@ -589,6 +589,55 @@ describe("send outbox drain", () => {
     }
   });
 
+  it.each(["lock", "read"])(
+    "recovers from a rejected local %s without stranding later sends",
+    async (failure) => {
+      vi.useFakeTimers();
+      const store = createMemoryStore();
+      const transport = createFakeServer();
+      const first = await store.stage(message("thr-a", "first"));
+      let attempts = 0;
+
+      if (failure === "read")
+        vi.spyOn(store, "list").mockRejectedValueOnce(new Error("read failed"));
+
+      const drainer = createSendOutboxDrainer({
+        classify,
+        onDelivered: vi.fn(),
+        store,
+        transport,
+        withDrainLock: async (work) => {
+          attempts += 1;
+
+          if (failure === "lock" && attempts === 1)
+            throw new Error("lock failed");
+
+          return work();
+        },
+      });
+
+      try {
+        drainer.wake();
+        await vi.advanceTimersByTimeAsync(999);
+        expect(attempts).toBe(1);
+        expect(store.entries).toEqual([first]);
+        expect(transport.requests).toHaveLength(0);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(attempts).toBe(2);
+        const second = await store.stage(message("thr-a", "second"));
+        drainer.wake();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(
+          transport.requests.map((request) => request.submissionId),
+        ).toEqual([first.submissionId, second.submissionId]);
+        expect(store.entries).toEqual([]);
+      } finally {
+        drainer.dispose();
+        vi.useRealTimers();
+      }
+    },
+  );
+
   it("ignores wake calls and skips scheduling retries after dispose", async () => {
     vi.useFakeTimers();
 

@@ -1,3 +1,5 @@
+import { createRandomUuid } from "@/lib/random-uuid";
+import { ChatPickerTab } from "./ChatPickerTab";
 import { useDesktopMenuTitle } from "@/components/commands/AppCommandProvider";
 import { appToast } from "@/components/ui/app-toast";
 import { getRestoredHistorySnapshotLocationKey } from "@/lib/app-route-history";
@@ -922,7 +924,11 @@ function SplitThreadAreaContent({ routeContent }: SplitThreadAreaProps) {
       const current = store.get(splitLayoutAtom);
 
       if (current === null) return;
-      const next = openTab(current, paneId, { kind: "new-thread" });
+
+      const next = openTab(current, paneId, {
+        kind: "chat-picker",
+        pickerId: createRandomUuid(),
+      });
 
       if (next === current) return;
       store.set(splitLayoutAtom, next);
@@ -1283,7 +1289,9 @@ function SplitThreadAreaContent({ routeContent }: SplitThreadAreaProps) {
         onRequestClose={
           content.kind === "new-thread"
             ? null
-            : () => closePane(layout.focusedPaneId)
+            : content.kind === "chat-picker"
+              ? () => closePaneTab(layout.focusedPaneId)
+              : () => closePane(layout.focusedPaneId)
         }
         onNavigateInPane={navigateInPane}
       />
@@ -1994,7 +2002,11 @@ function StandalonePaneContent({
     [content, onNavigateInPane, paneId],
   );
 
-  if (content.kind === "thread" || content.kind === "new-thread") {
+  if (
+    content.kind === "thread" ||
+    content.kind === "new-thread" ||
+    content.kind === "chat-picker"
+  ) {
     return (
       <DefaultPaneContextProvider
         onRequestClose={requestClose}
@@ -2002,6 +2014,8 @@ function StandalonePaneContent({
       >
         {content.kind === "thread" ? (
           <ThreadDetailView surface="page" />
+        ) : content.kind === "chat-picker" ? (
+          <ChatPickerTab key={content.pickerId} content={content} />
         ) : (
           <RootComposeView />
         )}
@@ -2130,7 +2144,11 @@ function NonThreadPaneContent({
 
   const label =
     panelChrome?.title ??
-    (content.kind === "plugin-detail" ? "Extension" : "New chat");
+    (content.kind === "plugin-detail"
+      ? "Extension"
+      : content.kind === "chat-picker"
+        ? "New tab"
+        : "New chat");
 
   const handlePointerDown = (event: ReactPointerEvent) => {
     if (
@@ -2144,7 +2162,9 @@ function NonThreadPaneContent({
   };
 
   const closeIconName =
-    content.kind === "new-thread" ? "CloseThreadPane" : "ClosePluginPane";
+    content.kind === "new-thread" || content.kind === "chat-picker"
+      ? "CloseThreadPane"
+      : "ClosePluginPane";
 
   const paneControls = (
     <div
@@ -2174,7 +2194,9 @@ function NonThreadPaneContent({
     <div
       className={cn(
         "flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden",
-        !isBoundedPane && content.kind === "new-thread" && "-m-4 md:-m-5",
+        !isBoundedPane &&
+          (content.kind === "new-thread" || content.kind === "chat-picker") &&
+          "-m-4 md:-m-5",
         content.kind === "plugin-detail" && "@container/pane-host",
       )}
     >
@@ -2252,9 +2274,7 @@ function NonThreadPaneContent({
                           CONTEXT_INACTIVE_TEXT_CLASS,
                       )}
                     >
-                      {content.kind === "plugin-detail"
-                        ? "Extension"
-                        : "New chat"}
+                      {label}
                     </p>
                   )}
                 </div>
@@ -2278,6 +2298,8 @@ function NonThreadPaneContent({
       >
         {content.kind === "new-thread" ? (
           <RootComposeView />
+        ) : content.kind === "chat-picker" ? (
+          <ChatPickerTab key={content.pickerId} content={content} />
         ) : content.kind === "plugin-detail" ? (
           <LazyPluginDetailPaneView pluginId={content.pluginId} />
         ) : (

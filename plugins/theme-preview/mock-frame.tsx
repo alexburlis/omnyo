@@ -384,16 +384,17 @@ function Composer({
 }) {
   return (
     <div
+      className="omnyo-glass-panel"
       style={{
         borderRadius: R_BUBBLE,
-        background: v("background", v("canvas")),
+        backgroundColor: v("material-raised", v("background", v("canvas"))),
         padding: "12px 12px 10px",
         display: "flex",
         flexDirection: "column",
         gap: 12,
         boxShadow: focused
           ? `inset 0 0 0 1px ${v("ring")}, 0 0 0 3px color-mix(in srgb, ${v("ring")} 25%, transparent)`
-          : `inset 0 0 0 1px ${v("border")}`,
+          : v("material-shadow-raised", `inset 0 0 0 1px ${v("border")}`),
       }}
     >
       <div
@@ -422,96 +423,52 @@ function Composer({
   );
 }
 
-const LAUNCHER_PROJECTS = ["omnyo", "glassy", "mailwerk", "sledge"] as const;
+const LAUNCHER_PROJECTS = [
+  "omnyo",
+  "glassy",
+  "mailwerk",
+  "sledge",
+  "web",
+  "studio",
+  "notes",
+  "More",
+];
 
-const LAUNCHER_FAVORITES = [
-  { model: "Fable 5", picks: ["High", "Max"], current: "High" },
-  { model: "Opus 5.5", picks: ["High"], current: null },
-] as const;
+function LauncherTiles({ machines = false }: { machines?: boolean }) {
+  const names = machines ? ["Mac Pro", "Server"] : LAUNCHER_PROJECTS;
 
-function LauncherPanel({ focused = false }: { focused?: boolean }) {
   return (
     <div
-      data-tp-new-chat-launcher=""
       style={{
-        width: "100%",
-        maxWidth: 620,
-        margin: "0 auto",
-        borderRadius: R_BUBBLE,
-        background: v("material-raised", v("background", v("canvas"))),
-        boxShadow: v(
-          "material-shadow-raised",
-          `inset 0 0 0 0.5px ${v("border")}`,
-        ),
-        padding: 8,
         display: "flex",
-        flexDirection: "column",
+        flexWrap: "wrap",
+        justifyContent: "center",
+        gap: 4,
       }}
     >
-      <div
-        style={{
-          borderRadius: R_BUBBLE,
-          padding: "12px 12px 10px",
-          display: "flex",
-          alignItems: "flex-start",
-          gap: 10,
-          boxShadow: focused
-            ? `inset 0 0 0 1px ${v("ring")}, 0 0 0 3px color-mix(in srgb, ${v("ring")} 25%, transparent)`
-            : "none",
-        }}
-      >
-        <span
-          style={{
-            width: 20,
-            height: 20,
-            borderRadius: 6,
-            flex: "none",
-            background: v("file-accent", v("muted")),
-          }}
-        />
+      {names.map((name, index) => (
         <div
-          className="text-sm"
-          style={{ flex: 1, minHeight: 44, color: v("muted-foreground") }}
-        >
-          Ask anything…
-        </div>
-        <div
+          key={name}
+          className="text-2xs"
           style={{
-            alignSelf: "flex-end",
+            width: machines ? 60 : 68,
+            aspectRatio: "1",
             display: "flex",
+            flexDirection: "column",
+            justifyContent: "center",
             alignItems: "center",
-            gap: 6,
+            gap: 4,
+            borderRadius: 12,
+            background: index === 0 ? v("state-active") : "transparent",
+            color: index === 0 ? v("foreground") : v("muted-foreground"),
           }}
         >
-          <Icon name="Mic" className="size-4 shrink-0" />
-          <SendButton size={30} />
-        </div>
-      </div>
-      <div
-        style={{
-          display: "flex",
-          justifyContent: "center",
-          gap: 4,
-          padding: "12px 14px 6px",
-        }}
-      >
-        {LAUNCHER_PROJECTS.map((name, index) => (
-          <div
-            key={name}
-            className="text-2xs"
-            style={{
-              width: "calc((100% - 1.25rem) / 6)",
-              minWidth: 0,
-              display: "flex",
-              flexDirection: "column",
-              alignItems: "center",
-              gap: 6,
-              borderRadius: 12,
-              padding: "8px 2px 6px",
-              background: index === 0 ? v("state-active") : "transparent",
-              color: index === 0 ? v("foreground") : v("muted-foreground"),
-            }}
-          >
+          {machines ? (
+            <Icon
+              name={index === 0 ? "Laptop" : "ComputerCloud"}
+              className="size-5"
+            />
+          ) : (
             <span
               style={{
                 width: 32,
@@ -524,133 +481,60 @@ function LauncherPanel({ focused = false }: { focused?: boolean }) {
                 fontWeight: 600,
               }}
             >
-              {name.slice(0, 1).toUpperCase()}
+              {name === "More" ? (
+                <Icon name="ChevronDown" className="size-4" />
+              ) : (
+                name.slice(0, 1).toUpperCase()
+              )}
             </span>
-            {name}
-          </div>
-        ))}
-      </div>
-      <div
-        style={{
-          display: "flex",
-          justifyContent: "center",
-          padding: "6px 14px 8px",
-        }}
-      >
-        <div
-          style={{
-            position: "relative",
-            display: "inline-flex",
-            alignItems: "flex-end",
-            padding: "0 4px",
-          }}
-        >
-          <span
-            style={{
-              position: "absolute",
-              left: 0,
-              right: 0,
-              bottom: 0,
-              height: 36,
-              borderRadius: 8,
-              background: v("muted"),
-            }}
-          />
-          {LAUNCHER_FAVORITES.map((group, groupIndex) => (
-            <div
-              key={group.model}
-              style={{
-                position: "relative",
-                display: "flex",
-                flexDirection: "column",
-                marginLeft: groupIndex === 0 ? 0 : 8,
-              }}
-            >
-              <span
-                className="text-2xs"
-                style={{
-                  padding: "0 10px 2px",
-                  fontWeight: 500,
-                  color:
-                    group.current === null
-                      ? v("subtle-foreground")
-                      : v("foreground"),
-                }}
-              >
-                {group.model}
-              </span>
-              <div
-                style={{
-                  height: 36,
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 1,
-                }}
-              >
-                {group.picks.map((pick) => (
-                  <span
-                    key={pick}
-                    className="text-xs"
-                    style={{
-                      height: 28,
-                      display: "grid",
-                      placeItems: "center",
-                      padding: "0 10px",
-                      borderRadius: 6,
-                      ...(pick === group.current
-                        ? {
-                            background: v("background"),
-                            color: v("foreground"),
-                            fontWeight: 500,
-                            boxShadow: v(
-                              "shadow-xs",
-                              "0 1px 2px rgba(0,0,0,.08)",
-                            ),
-                          }
-                        : { color: v("muted-foreground") }),
-                    }}
-                  >
-                    {pick}
-                  </span>
-                ))}
-              </div>
-            </div>
-          ))}
+          )}
+          {name}
         </div>
-      </div>
+      ))}
+    </div>
+  );
+}
+
+function LauncherPanel({ focused = false }: { focused?: boolean }) {
+  return (
+    <div
+      data-tp-new-chat-launcher=""
+      className="new-chat-glass"
+      style={{
+        width: "100%",
+        maxWidth: 620,
+        margin: "0 auto",
+        borderRadius: 22,
+        backgroundColor: v("material-raised", v("background", v("canvas"))),
+        boxShadow: v(
+          "material-shadow-raised",
+          `inset 0 0 0 0.5px ${v("border")}`,
+        ),
+        padding: 8,
+        display: "flex",
+        flexDirection: "column",
+        gap: 6,
+      }}
+    >
+      <Composer focused={focused} empty />
+      <LauncherTiles />
+      <LauncherTiles machines />
       <div
         className="text-xs"
         style={{
           display: "flex",
           justifyContent: "center",
           alignItems: "center",
-          gap: 2,
-          padding: "0 14px 12px",
+          gap: 6,
+          height: 30,
           color: v("muted-foreground"),
         }}
       >
-        {(
-          [
-            ["Laptop", "Mac Pro"],
-            ["GitBranch", "main"],
-            ["Plus", "New worktree"],
-          ] as const
-        ).map(([icon, label]) => (
-          <span
-            key={label}
-            style={{
-              height: 30,
-              display: "inline-flex",
-              alignItems: "center",
-              gap: 6,
-              padding: "0 10px",
-              borderRadius: 8,
-            }}
-          >
-            <Icon name={icon} className="size-3.5" />
-            {label}
-          </span>
-        ))}
+        <Icon name="GitBranch" className="size-3.5" />
+        <span>main</span>
+        <Icon name="ChevronDown" className="size-3" />
+        <Icon name="GitBranch" className="ml-3 size-3.5" />
+        <span>New worktree</span>
       </div>
     </div>
   );
@@ -851,6 +735,7 @@ function Thread({
   story?: "blacklight" | "specimen";
 }) {
   const pad = mobile ? 16 : narrow ? 20 : 30;
+  const bodyOpacity = active ? undefined : 0.82;
   const canvasColor = v("canvas", v("background"));
 
   return (
@@ -915,7 +800,9 @@ function Thread({
           )}
           {showToc ? <ThreadTocFixture /> : null}
           <div
+            data-pane-inactive-content={active ? undefined : ""}
             style={{
+              opacity: bodyOpacity,
               flex: 1,
               overflow: "hidden",
               position: "relative",
@@ -1044,7 +931,13 @@ function Thread({
               )}
             </div>
           </div>
-          <div style={{ padding: `12px ${pad}px 18px`, flex: "none" }}>
+          <div
+            style={{
+              padding: `12px ${pad}px 18px`,
+              flex: "none",
+              opacity: bodyOpacity,
+            }}
+          >
             <Composer focused={active} mobile={mobile} />
           </div>
         </>
@@ -1390,7 +1283,18 @@ function SplitPaneFixture({
         overflow: "hidden",
       }}
     >
-      {children}
+      <div
+        data-pane-inactive-content={focused ? undefined : ""}
+        style={{
+          display: "flex",
+          flex: 1,
+          minWidth: 0,
+          minHeight: 0,
+          opacity: focused ? 1 : 0.82,
+        }}
+      >
+        {children}
+      </div>
       <div
         data-pane-focus-scrim=""
         aria-hidden
@@ -1399,9 +1303,7 @@ function SplitPaneFixture({
           position: "absolute",
           inset: 0,
           zIndex: 20,
-          background: focused
-            ? "transparent"
-            : `color-mix(in oklab, ${v("background", v("canvas"))} 30%, transparent)`,
+          background: "transparent",
         }}
       />
     </div>

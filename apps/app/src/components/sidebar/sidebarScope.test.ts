@@ -20,6 +20,7 @@ import {
   useSidebarScope,
   useSidebarScopeFollowsLocation,
   type SidebarScope,
+  sidebarSpaceForPaneContent,
   sidebarSpaceForPath,
   scopedWindowTitle,
   sidebarSpaceRoute,
@@ -138,6 +139,39 @@ describe("sidebar scope", () => {
     });
   });
 
+  it.each([undefined, "proj_app"])(
+    "keeps the window's initial scope (%s) when another window changes projects",
+    (projectId) => {
+      const initial: SidebarScope = projectId
+        ? { kind: "project", projectId }
+        : { kind: "inbox" };
+
+      if (projectId) storeScope(initial);
+      const view = renderScope("/projects/proj_app/threads/thr_app", true);
+      const other: SidebarScope = { kind: "project", projectId: "proj_web" };
+
+      act(() => {
+        storeScope(other);
+        window.dispatchEvent(
+          new StorageEvent("storage", {
+            key: STORAGE_KEY,
+            newValue: JSON.stringify(other),
+            storageArea: localStorage,
+          }),
+        );
+      });
+
+      expect(view.result.current.scope).toEqual(initial);
+      view.unmount();
+      const reloaded = renderScope("/settings");
+      expect(reloaded.result.current.scope).toEqual(initial);
+      reloaded.unmount();
+
+      sessionStorage.clear();
+      expect(renderScope("/settings").result.current.scope).toEqual(other);
+    },
+  );
+
   it.each([
     "not json",
     JSON.stringify({ kind: "project" }),
@@ -216,7 +250,7 @@ describe("resolving the project a location shows", () => {
     },
     {
       name: "a project route",
-      pathname: "/projects/proj_web/archived",
+      pathname: "/projects/proj_web",
       route: { threadId: undefined, projectId: "proj_web" },
       expected: { key: "project:proj_web", projectId: "proj_web" },
     },
@@ -325,6 +359,12 @@ describe("following the location", () => {
     act(() => {
       void result.current.navigate("/projects/proj_empty/archived");
     });
+    expect(result.current.scope).toEqual({
+      kind: "project",
+      projectId: "proj_web",
+    });
+
+    act(() => void result.current.navigate("/projects/proj_empty"));
     expect(result.current.scope).toEqual({
       kind: "project",
       projectId: "proj_empty",
@@ -546,6 +586,86 @@ describe("following the active chat", () => {
 });
 
 describe("space route memory", () => {
+  it("only reuses chat, composer and canvas panes for the selected project", () => {
+    const app = { kind: "project", projectId: "proj_app" } as const;
+    const web = { kind: "project", projectId: "proj_web" } as const;
+
+    const chat = {
+      kind: "thread",
+      threadId: "thr_app",
+      projectId: "proj_app",
+    } as const;
+
+    const composer = { kind: "new-thread" } as const;
+
+    const canvas = {
+      kind: "plugin-panel",
+      pluginId: "canvas",
+      panelPath: "p",
+      subPath: "proj_app/v/view_board",
+    } as const;
+
+    for (const pane of [chat, composer, canvas]) {
+      const space = pane === canvas ? "canvas" : "agents";
+      expect(sidebarSpaceForPaneContent(pane)).toBe(space);
+      expect(sidebarSpaceForPaneContent(pane, app, "proj_app")).toBe(space);
+      expect(sidebarSpaceForPaneContent(pane, web, "proj_app")).toBeNull();
+    }
+
+    expect(
+      sidebarSpaceForPaneContent({ ...canvas, subPath: "proj_app_extra" }, app),
+    ).toBeNull();
+    expect(
+      sidebarSpaceForPaneContent(
+        {
+          ...canvas,
+          pluginId: "team-chat",
+          panelPath: "chat",
+          subPath: "c/release",
+        },
+        web,
+      ),
+    ).toBe("team");
+  });
+
+  it.each([
+    "/projects/proj_web/settings",
+    "/projects/proj_web/archived?sectionId=work",
+    "/archived",
+  ])("keeps the current project and chat across %s", (redirect) => {
+    const chat = "/projects/proj_app/threads/thr_app#msg=13";
+    storeScope({ kind: "project", projectId: "proj_app" });
+    const { result } = renderScope(chat, true);
+
+    act(() => void result.current.navigate(redirect));
+    act(() => void result.current.navigate("/settings/archived"));
+
+    expect(result.current.scope).toEqual({
+      kind: "project",
+      projectId: "proj_app",
+    });
+    expect(result.current.spaceRoutes.agents).toBe(chat);
+    expect(result.current.projectHome("proj_app")).toBe(chat);
+  });
+
+  it.each([
+    "/projects/proj_app/settings",
+    "/projects/proj_app/archived?sectionId=old#focus",
+    "/archived",
+  ])(
+    "drops a saved Chats redirect %s without losing other spaces",
+    (agents) => {
+      const key = "omnyo.sidebar.spaceRoutes";
+      const team = "/plugins/team-chat/chat/c/release";
+      sessionStorage.setItem(key, JSON.stringify({ agents, team }));
+      const { result } = renderScope("/settings");
+      expect(result.current.spaceRoutes).toEqual({ team });
+      expect(JSON.parse(sessionStorage.getItem(key) ?? "null")).toEqual({
+        team,
+      });
+    },
+  );
+
   it("remembers each bounded space without letting Settings or Needs you replace it", () => {
     const { result } = renderScope("/projects/proj_app/threads/thr_app");
     act(() => {

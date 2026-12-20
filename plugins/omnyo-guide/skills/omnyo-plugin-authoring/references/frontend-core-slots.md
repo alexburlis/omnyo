@@ -491,6 +491,8 @@ interface PluginThreadListProps {
   /** The navigation rail's selection. Absent on hosts without a project
       rail; treat absence like the inbox. */
   experimental_scope?: PluginSidebarScope;
+  /** Local daemon on the viewing device, if known. */
+  experimental_localHostId?: string | null;
   /** Closes the mobile drawer. Always call it after opening a thread. */
   onNavigate: () => void;
 }

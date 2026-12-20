@@ -10,6 +10,7 @@ import {
   prepareWorktree,
   publishPr,
 } from "./git-auto-solve.js";
+import { classifyGhFailure } from "./gh-failure.js";
 import { investigationHost } from "./investigation-host.js";
 import { discoveryContract, draftSignals } from "./host-contract.js";
 import { PersonalGitHubPublisher } from "./personal-publisher.js";
@@ -41,28 +42,20 @@ let ghPath: string | null = null;
 function ghFailureMessage(error: ExecFileException, stderr: string): string {
   if (error.killed) return "GitHub CLI timed out.";
 
-  if (/rate limit|abuse detection/i.test(stderr))
-    return "GitHub rate limit reached. Try again after the limit resets.";
-
-  if (/no oauth token|not logged in|HTTP 401|bad credentials|authentication failed/i.test(stderr))
-    return "GitHub authentication failed. Sign in again with gh auth login.";
-
-  if (
-    /HTTP 403|resource not accessible|permission denied|must have .* access|not permitted|does not have permission/i.test(
-      stderr,
-    )
-  )
-    return "GitHub denied this action. Check repository permissions and token scopes.";
-
-  if (/HTTP 404|could not resolve to an? (?:repository|issue|pullrequest)/i.test(stderr))
-    return "GitHub could not find this repository or item, or your account cannot access it.";
-
-  if (
-    /dial tcp|no such host|connection refused|network is unreachable|TLS handshake|i\/o timeout/i.test(
-      stderr,
-    )
-  )
-    return "GitHub could not be reached. Check the network connection.";
+  switch (classifyGhFailure(stderr)) {
+    case "throttled":
+      return "GitHub rate limit reached. Try again after the limit resets.";
+    case "authentication":
+      return "GitHub authentication failed. Sign in again with gh auth login.";
+    case "permission":
+      return "GitHub denied this action. Check repository permissions and token scopes.";
+    case "missing":
+      return "GitHub could not find this repository or item, or your account cannot access it.";
+    case "unavailable":
+      return "GitHub could not be reached. Check the network connection.";
+    case "unknown":
+      break;
+  }
 
   if (error.code === "ENOENT") return `GitHub CLI was not found. ${GH_HINT}`;
 

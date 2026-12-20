@@ -11,6 +11,7 @@ import {
   syncCandidates,
   type SyncCandidate,
 } from "@/components/settings/browser-import-wizard";
+import { appToast } from "@/components/ui/app-toast";
 import { Button } from "@omnyo/shared-ui/button";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { captureOnboardingError } from "@/lib/web-error-reporting";
@@ -77,7 +78,10 @@ type OnboardingBrowserStepAction =
   | { type: "select-source"; key: string }
   | { type: "connect-started" }
   | { type: "connect-failed"; message: string }
-  | { type: "connect-settled" }
+  | {
+      type: "connect-settled";
+      syncing?: OmnyoDesktopBrowserCookieSyncStatus["source"];
+    }
   | { type: "skip-started" }
   | { type: "skip-failed"; message: string };
 
@@ -151,10 +155,11 @@ function onboardingBrowserReducer(
 
       return {
         ...state,
+        syncing: action.syncing ?? state.syncing,
         activity: {
           kind: "idle",
           error: null,
-          failedConnect: state.activity.failedConnect,
+          failedConnect: false,
         },
       };
 
@@ -199,7 +204,7 @@ export function OnboardingBrowserStep({
   chrome: OnboardingStepChrome;
   browser: BrowserLoginApi;
   permissionNote: string | null;
-  onBack: () => void;
+  onBack?: () => void;
   onContinue: () => void;
   onSkip: () => void;
   onConnectedChange: (connected: boolean) => void;
@@ -287,7 +292,11 @@ export function OnboardingBrowserStep({
           return;
         }
 
-        dispatch({ type: "connect-settled" });
+        dispatch({
+          type: "connect-settled",
+          syncing: status.source ?? selected.source,
+        });
+        onConnectedChange(true);
         onContinue();
       })
       .catch((error: unknown) => {
@@ -306,13 +315,19 @@ export function OnboardingBrowserStep({
   };
 
   const skip = () => {
+    if (state.kind !== "ready") {
+      onSkip();
+
+      return;
+    }
+
     if (!failedConnect) {
       onSkip();
 
       return;
     }
 
-    if (state.kind !== "ready" || pending) return;
+    if (pending) return;
     dispatch({ type: "skip-started" });
     browser
       .configureCookieSync(null)
@@ -326,10 +341,14 @@ export function OnboardingBrowserStep({
             action: "skip_browser",
             failureCode: "skip_failed",
           });
+          appToast.error(
+            "Could not turn off login sync. You can change it later in Settings.",
+          );
           dispatch({
             type: "skip-failed",
             message: "Could not turn off login sync.",
           });
+          onSkip();
         }
       });
   };
@@ -354,7 +373,7 @@ export function OnboardingBrowserStep({
       primaryLabel={connected ? "Continue" : "Skip"}
       primaryVariant={connected ? "default" : "outline"}
       primaryBusy={pending}
-      primaryDisabled={state.kind === "loading" || pending}
+      primaryDisabled={pending}
       onPrimary={connected ? onContinue : skip}
       onBack={onBack}
     >

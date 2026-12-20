@@ -7,6 +7,7 @@ import { useStickyBottomScroll } from "./useStickyBottomScroll";
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -78,7 +79,46 @@ describe("useStickyBottomScroll", () => {
     expect(scrollTop).toBe(20);
   });
 
+  it("eases growing output, follows the latest target, and releases it on scroll", () => {
+    vi.useFakeTimers();
+
+    const { getByTestId, rerender } = render(
+      <StickyScrollProbe contentKey="first" />,
+    );
+
+    const scroll = getByTestId("scroll");
+    let height = 120;
+    Object.defineProperties(scroll, {
+      scrollHeight: { get: () => height },
+      clientHeight: { get: () => 20 },
+    });
+
+    const grow = (value: number) => {
+      height = value;
+      rerender(<StickyScrollProbe contentKey={String(value)} />);
+    };
+
+    grow(120);
+    expect(scroll.scrollTop).toBe(100);
+    grow(144);
+    grow(168);
+    expect(vi.getTimerCount()).toBe(1);
+    vi.advanceTimersToNextFrame();
+    expect(scroll.scrollTop).toBeGreaterThan(100);
+    expect(scroll.scrollTop).toBeLessThan(148);
+    vi.advanceTimersByTime(800);
+    expect(scroll.scrollTop).toBe(148);
+    grow(190);
+    fireEvent.wheel(scroll, { deltaY: -10 });
+    scroll.scrollTop = 130;
+    fireEvent.scroll(scroll);
+    expect(vi.getTimerCount()).toBe(0);
+    grow(215);
+    expect(scroll.scrollTop).toBe(130);
+  });
+
   it("refreshes the cached maximum when only the content grows", () => {
+    vi.useFakeTimers();
     const resizeObserver = installControlledResizeObserver();
 
     const { getByTestId, rerender } = render(
@@ -134,6 +174,7 @@ describe("useStickyBottomScroll", () => {
     fireEvent.scroll(scroll);
     scrollHeight = 260;
     rerender(<StickyScrollProbe contentKey="fourth" />);
+    vi.advanceTimersByTime(800);
     expect(scrollTop).toBe(240);
   });
 });

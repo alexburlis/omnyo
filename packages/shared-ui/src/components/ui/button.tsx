@@ -11,7 +11,7 @@ const buttonVariants = cva(
   {
     variants: {
       variant: {
-        default: `bg-control-primary text-control-primary-foreground shadow-control-primary hover:bg-control-primary-hover ${CONTROL_PRESS_FEEDBACK}`,
+        default: `omnyo-glass-button bg-control-primary text-control-primary-foreground shadow-control-primary hover:bg-control-primary-hover ${CONTROL_PRESS_FEEDBACK}`,
         destructive: `bg-destructive text-destructive-foreground shadow-control hover:bg-destructive/90 ${CONTROL_PRESS_FEEDBACK}`,
         outline: `border border-border bg-surface-raised text-foreground shadow-control hover:border-input hover:bg-state-hover hover:text-foreground ${CONTROL_PRESS_FEEDBACK}`,
         secondary: `bg-secondary text-secondary-foreground hover:bg-muted ${CONTROL_PRESS_FEEDBACK}`,

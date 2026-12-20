@@ -1,6 +1,14 @@
 import { useLayoutEffect } from "react";
 import { useAtom } from "jotai";
-import { interfaceDetailAtom } from "@/lib/interface-detail";
+import {
+  ConfirmDeleteDialog,
+  ConfirmDeleteDialogContent,
+} from "@omnyo/shared-ui/confirm-delete-dialog";
+import {
+  interfaceDetailAtom,
+  pendingPresetAtom,
+  useInterfaceOption,
+} from "@/lib/interface-detail";
 import {
   useAppCommandHandler,
   useDesktopMenuTitle,
@@ -8,13 +16,19 @@ import {
 
 export function InterfaceDetailCommand() {
   const [detail, setDetail] = useAtom(interfaceDetailAtom);
+  const [pending, request] = useAtom(pendingPresetAtom);
+  const chatAge = useInterfaceOption("chatAge");
+  const chatContext = useInterfaceOption("chatContext");
+  const chatStep = useInterfaceOption("chatStep");
+  const gitNumber = useInterfaceOption("gitNumber");
+  const gitStatus = useInterfaceOption("gitStatus");
   const minimalist = detail === "minimalist";
   useDesktopMenuTitle(
     "interfaceDetail.toggle",
     minimalist ? "Switch to Detailed UI" : "Switch to Minimalist UI",
   );
   useAppCommandHandler("interfaceDetail.toggle", () => {
-    setDetail(minimalist ? "detailed" : "minimalist");
+    request(minimalist ? "detailed" : "minimalist");
 
     return true;
   });
@@ -22,11 +36,44 @@ export function InterfaceDetailCommand() {
   useLayoutEffect(() => {
     const root = document.documentElement;
     root.dataset.interfaceDetail = detail;
+    root.dataset.chatAge = String(chatAge);
+    root.dataset.chatContext = String(chatContext);
+    root.dataset.chatStep = String(chatStep);
+    root.dataset.gitNumber = String(gitNumber);
+    root.dataset.gitStatus = String(gitStatus);
 
     return () => {
       delete root.dataset.interfaceDetail;
+      delete root.dataset.chatAge;
+      delete root.dataset.chatContext;
+      delete root.dataset.chatStep;
+      delete root.dataset.gitNumber;
+      delete root.dataset.gitStatus;
     };
-  }, [detail]);
+  }, [detail, chatAge, chatContext, chatStep, gitNumber, gitStatus]);
 
-  return null;
+  if (!pending) return null;
+  const title = pending === "minimalist" ? "Minimalist" : "Detailed";
+
+  return (
+    <ConfirmDeleteDialog
+      open
+      onOpenChange={(open) => {
+        if (!open) request(null);
+      }}
+    >
+      <ConfirmDeleteDialogContent
+        title={`Apply the ${title} preset?`}
+        description="This replaces your custom sidebar, workspace, composer and timeline details. Your theme, pinned apps and app order stay the same."
+        confirmLabel={`Apply ${title}`}
+        intent="deliberate"
+        pending={false}
+        onCancel={() => request(null)}
+        onConfirm={() => {
+          setDetail(pending);
+          request(null);
+        }}
+      />
+    </ConfirmDeleteDialog>
+  );
 }

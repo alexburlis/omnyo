@@ -1,5 +1,5 @@
 import { cn } from "@omnyo/shared-ui/lib/utils";
-import { useMinimalist } from "@/lib/interface-detail";
+import { useInterfaceOption } from "@/lib/interface-detail";
 import { useSecondTick } from "@/hooks/useSecondTick";
 import {
   formatTimelineFigureDuration,
@@ -25,9 +25,9 @@ export function TimelineRowFigure({
 }) {
   const inline = useTimelineStepRail()?.role === "work";
 
-  const minimalist = useMinimalist();
+  const hideTiming = !useInterfaceOption("stepTime");
 
-  if (timing === null || minimalist) return null;
+  if (timing === null || hideTiming) return null;
 
   return (
     <>

@@ -206,11 +206,18 @@ function openPullRequest(git: ReadyThreadGit) {
     : null;
 }
 
-const detailedOnly = { display: "var(--omnyo-detailed-inline, none)" } as const;
+const numberStyle = { display: "var(--omnyo-git-number, none)" } as const;
+
+const statusStyle = { display: "var(--omnyo-git-status, none)" } as const;
 
 function ReadyGitChip({ git }: { git: ReadyThreadGit }) {
   const { workingTree } = git;
   const pullRequest = toPullRequest(openPullRequest(git));
+
+  const hideableNumber =
+    workingTree.fileCount > 0 && pullRequest?.tone !== "danger"
+      ? numberStyle
+      : undefined;
 
   return (
     <ChangesPopover
@@ -245,18 +252,13 @@ function ReadyGitChip({ git }: { git: ReadyThreadGit }) {
                   ? "truncate text-destructive-text"
                   : "truncate"
               }
-              style={
-                workingTree.fileCount > 0 && pullRequest.tone !== "danger"
-                  ? detailedOnly
-                  : undefined
-              }
             >
-              PR #{pullRequest.number}
+              <span style={hideableNumber}>PR #{pullRequest.number}</span>
               <span
-                style={pullRequest.tone !== "danger" ? detailedOnly : undefined}
+                style={pullRequest.tone !== "danger" ? statusStyle : undefined}
               >
-                {" "}
-                · {pullRequest.statusLabel}
+                <span style={hideableNumber}> · </span>
+                {pullRequest.statusLabel}
               </span>
             </span>
           ) : null}

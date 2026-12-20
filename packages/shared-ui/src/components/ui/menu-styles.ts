@@ -3,7 +3,7 @@ import { INSET_FOCUS_RING_CLASS } from "./focus-ring.js";
 import { LIST_HOVER_TRANSITION } from "./motion.js";
 
 export const MENU_CONTENT_BASE_CLASS =
-  "min-w-28 overflow-hidden rounded-xl bg-(--material-raised) p-[5px] text-popover-foreground shadow-(--material-shadow-raised) [backdrop-filter:var(--material-raised-filter)]";
+  "omnyo-glass-panel min-w-28 overflow-hidden rounded-xl bg-(--material-raised) p-[5px] text-popover-foreground shadow-(--material-shadow-raised) [backdrop-filter:var(--material-raised-filter)]";
 
 export const MENU_CONTENT_SIZE_CLASSES = {
   auto: "",

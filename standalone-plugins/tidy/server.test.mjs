@@ -179,6 +179,10 @@ test("contributes evidence-bearing completion reports without treating omission 
   assert.doesNotMatch(instructions, /(?:Completed|Not ready):/u);
   assert.match(instructions, /readiness remains unassessed/u);
   assert.match(instructions, /honor their output format/u);
+  assert.match(
+    instructions,
+    /Answers, investigations, reviews, recommendations, plans and drafts are informational/u,
+  );
   assert.match(instructions, /Only the user can accept a narrower finish line/u);
   assert.match(
     instructions,

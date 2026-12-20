@@ -235,6 +235,59 @@ describe("MarkdownPreview", () => {
     expect(observed.size).toBe(1);
   });
 
+  it("uses the available pane only for top-level assistant tables", () => {
+    const { notifyResize, observed } = mockResizeObserverDeliveries();
+
+    const table =
+      "| Sev | Issue | Count |\n| - | - | - |\n| P0 | `StorageStep` failed | 1,628 |";
+
+    const { container } = render(
+      <div style={{ overflowX: "hidden" }}>
+        <MarkdownTablesContainedContext.Provider value>
+          <MarkdownPreview
+            content={table + "\n\n> " + table.replaceAll("\n", "\n> ")}
+            incrementalBlocks
+            streamingTailOwner="thread:message:turn"
+          />
+          <MarkdownPreview content={table} />
+        </MarkdownTablesContainedContext.Provider>
+      </div>,
+    );
+
+    const [reply, quote, bubble] = screen.getAllByRole("region");
+    expect(observed.size).toBe(2);
+    const clip = requireElement(container, "div");
+    const content = requireElement(container, "[data-markdown-preview]");
+    Object.defineProperty(clip, "clientWidth", {
+      value: 1600,
+      configurable: true,
+    });
+    Object.defineProperty(content, "clientWidth", { value: 800 });
+    vi.spyOn(content, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(400, 0, 800, 100),
+    );
+    notifyResize();
+
+    const width = (region: HTMLElement) =>
+      region.parentElement?.parentElement?.style.getPropertyValue(
+        "--md-table-breakout-max",
+      );
+
+    expect(width(reply)).toBe("1600px");
+    expect(width(quote)).toBe("");
+    expect(width(bubble)).toBe("");
+    Object.defineProperty(clip, "clientWidth", { value: 1200 });
+    notifyResize();
+    expect(width(reply)).toBe("800px");
+    expect(reply.classList.contains("overflow-x-auto")).toBe(true);
+    expect(reply.querySelector("td")?.className).not.toMatch(
+      /min-w-|overflow-wrap:anywhere/u,
+    );
+    expect(reply.querySelector("td:last-child")?.className).toContain(
+      "whitespace-nowrap",
+    );
+  });
+
   it("right-aligns only numeric columns of chat tables", () => {
     const table = [
       "| Machine | Chats | Version |",

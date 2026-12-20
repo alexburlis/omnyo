@@ -2,6 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { lstat } from "node:fs/promises";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { childEnvironment, hasPositiveCheckRollup, runMarker } from "../git-auto-solve.js";
+import { appReadFailure } from "../gh-failure.js";
 import { GitHubAppAccess, githubAppProvider, type GitHubAppTokenProvider } from "../github-app.js";
 import { branchListArgs, gitRetentionArgs } from "../git-retention.js";
 
@@ -327,6 +328,28 @@ it("does not infer a personal fallback when the trusted provider is absent", asy
 
   expect(await app.status()).toMatchObject({ connected: false, personalFallbackAllowed: false });
   await expect(app.read(["api", "repos/sample/repo"], runId)).rejects.toThrow("not authorized");
+});
+
+it("only retries optional GraphQL fields and never trusts repository text as diagnostics", () => {
+  const restricted = { type: "FORBIDDEN", path: ["repository", "openPrs", "nodes", 0, "commits"] };
+  const required = { type: "FORBIDDEN", path: ["repository", "openIssues"] };
+
+  const denied = (errors: { type: string; path?: (string | number)[] }[]) =>
+    appReadFailure(
+      "gh: Resource not accessible by integration",
+      JSON.stringify({
+        data: { title: "HTTP 429 private title" },
+        errors,
+      }),
+    );
+
+  expect(denied([restricted])).toMatchObject({ kind: "permission", fieldDenied: true });
+  expect(denied([restricted, required])).toMatchObject({ kind: "permission", fieldDenied: false });
+  expect(denied([restricted, { type: "RATE_LIMITED" }])).toMatchObject({
+    kind: "throttled",
+    fieldDenied: false,
+  });
+  expect(denied([required]).message).not.toContain("private title");
 });
 
 it("uses the narrow read operation only for fixed retention queries", async () => {

@@ -352,6 +352,7 @@ export interface ThreadSecondaryPanelProps {
   requestedMergeBaseBranch?: string;
   environmentId?: string;
   metadataContent: ReactNode;
+  editReview?: ReactNode;
   tabs: readonly SecondaryPanelRenderableTab[];
   fixedTabs: readonly SecondaryPanelFixedTab[];
   onTabReorder: SecondaryPanelTabReorderHandler;
@@ -465,6 +466,7 @@ function ThreadSecondaryPanelContent({
   requestedMergeBaseBranch,
   environmentId,
   metadataContent,
+  editReview,
   tabs,
   fixedTabs,
   onTabReorder,
@@ -1423,19 +1425,24 @@ function ThreadSecondaryPanelContent({
               <GitDiffLoadingSkeleton />
             )
           ) : isSurfaceDiffActive ? (
-            <GitDiffTabContent
-              environmentId={environmentId}
-              target={gitDiffTarget}
-              isPanelOpen={isOpen}
-              gitDiffPresentation={gitDiffPresentation}
-              fileFilter={gitDiffFileFilter ?? ""}
-              onClearPendingGitDiffIntent={onClearPendingGitDiffIntent}
-              onOpenFileInEditor={onOpenFileInEditor}
-              onOpenFilePreview={onOpenFilePreview}
-              onSelectionAddToChat={onSelectionAddToChat}
-              pendingGitDiffScrollPath={pendingGitDiffScrollPath}
-              workspaceRootPath={workspaceRootPath}
-            />
+            <>
+              {isOpen && gitDiffTarget && gitDiffTarget.type !== "commit"
+                ? editReview
+                : null}
+              <GitDiffTabContent
+                environmentId={environmentId}
+                target={gitDiffTarget}
+                isPanelOpen={isOpen}
+                gitDiffPresentation={gitDiffPresentation}
+                fileFilter={gitDiffFileFilter ?? ""}
+                onClearPendingGitDiffIntent={onClearPendingGitDiffIntent}
+                onOpenFileInEditor={onOpenFileInEditor}
+                onOpenFilePreview={onOpenFilePreview}
+                onSelectionAddToChat={onSelectionAddToChat}
+                pendingGitDiffScrollPath={pendingGitDiffScrollPath}
+                workspaceRootPath={workspaceRootPath}
+              />
+            </>
           ) : activeSurfaceFixedTab?.tab.kind === "thread-info" ? (
             <div className="flex min-h-0 flex-1 flex-col">
               {metadataContent}

@@ -194,6 +194,7 @@ export function childEnvironment(platform: NodeJS.Platform = process.platform): 
 type CommandExecution = {
   exitCode: number | null;
   output: string;
+  stderr?: string;
 };
 
 export async function execute(
@@ -203,6 +204,7 @@ export async function execute(
   timeoutMs: number,
   signal?: AbortSignal,
   environment?: NodeJS.ProcessEnv,
+  streams: "combined" | "separate" = "combined",
 ): Promise<CommandExecution> {
   signal?.throwIfAborted();
 
@@ -214,7 +216,8 @@ export async function execute(
       stdio: ["ignore", "pipe", "pipe"],
     });
 
-    let output = "";
+    const output: Buffer[] = [];
+    const stderr: Buffer[] = [];
     let bytes = 0;
     let settled = false;
     let failedReason: string | null = null;
@@ -239,7 +242,7 @@ export async function execute(
 
     const onAbort = () => abortRun("Local operation cancelled");
 
-    const collect = (chunk: Buffer) => {
+    const collect = (chunk: Buffer, diagnostic = false) => {
       bytes += chunk.byteLength;
 
       if (bytes > 4 * 1024 * 1024) {
@@ -248,11 +251,11 @@ export async function execute(
         return;
       }
 
-      output += chunk.toString("utf8");
+      (diagnostic ? stderr : output).push(chunk);
     };
 
     child.stdout.on("data", collect);
-    child.stderr.on("data", collect);
+    child.stderr.on("data", (chunk: Buffer) => collect(chunk, streams === "separate"));
     signal?.addEventListener("abort", onAbort, { once: true });
 
     if (signal?.aborted) onAbort();
@@ -274,7 +277,11 @@ export async function execute(
         return;
       }
 
-      resolvePromise({ exitCode: code, output });
+      resolvePromise({
+        exitCode: code,
+        output: Buffer.concat(output).toString("utf8"),
+        ...(streams === "separate" && { stderr: Buffer.concat(stderr).toString("utf8") }),
+      });
     });
   });
 }

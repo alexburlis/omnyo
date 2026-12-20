@@ -1,3 +1,4 @@
+import { cacheBaseline, measureCache } from "./prompt-cache.ts";
 import type { PluginApi } from "@omnyo/plugin-sdk";
 import { z } from "zod";
 import {
@@ -46,6 +47,7 @@ const turnSchema = z.object({
 });
 
 export const stateSchema = z.object({
+  cache: cacheBaseline.optional(),
   version: z.literal(2),
   cohort: cohortSchema,
   turn: turnSchema.nullable(),
@@ -103,6 +105,7 @@ export type ActiveTurn =
     };
 
 export interface State {
+  cache?: z.infer<typeof cacheBaseline>;
   version: 2;
   cohort: Cohort;
   turn: ActiveTurn | null;
@@ -205,6 +208,7 @@ export function encodeStateV2(state: State): PersistedStateV2 {
     cohort: state.cohort,
     turn: state.turn ? encodeTurnV2(state.turn) : null,
     requests,
+    cache: state.cache,
     native: state.native,
     context: state.context,
   };
@@ -238,6 +242,7 @@ export function decodeStateV2(raw: PersistedStateV2): State {
     cohort: raw.cohort,
     turn: raw.turn ? decodeTurnV2(raw.turn) : null,
     requests,
+    cache: raw.cache,
     native: raw.native,
     context: raw.context,
   };
@@ -448,6 +453,14 @@ export function fold(
       break;
     }
 
+    case "thread/compacted":
+      if (state.cache) state.cache.compacted = true;
+      break;
+
+    case "thread/context/cleared":
+      delete state.cache;
+      break;
+
     case "thread/tokenUsage/updated": {
       const total = usage(row.data.tokenUsage.total);
       const last = usage(row.data.tokenUsage.last);
@@ -518,8 +531,26 @@ export function fold(
             : "unknown",
       };
 
-      if (keys.some((key) => delta[key] > 0) || unknown)
-        add(parts, cohort, row.createdAt, counters);
+      if (keys.some((key) => delta[key] > 0) || unknown) {
+        const cache =
+          scope?.key === "main" && (delta.input > 0 || delta.cached > 0)
+            ? measureCache(state, cohort, delta, {
+                at: row.createdAt,
+                stream,
+                comparable:
+                  !unknown &&
+                  (!reset || baseline === null) &&
+                  delta.input === last.input &&
+                  delta.cached === last.cached,
+                readReported:
+                  row.data.tokenUsage.last.cacheReadInputTokens !== undefined &&
+                  row.data.tokenUsage.total.cacheReadInputTokens !== undefined,
+                ttlMs: row.data.tokenUsage.promptCacheTtlMs,
+              })
+            : undefined;
+
+        part(parts, cohort).observations.push({ at: row.createdAt, counters, cache });
+      }
 
       if (state.turn && ownsTurn) {
         state.turn.output += delta.output;

@@ -148,6 +148,7 @@ animation or delay, including while you hover the list or a menu is open.
 The first layout waits for the core thread snapshot. Tidy is not a work-status
 source, so disabling its sidebar marker does not change grouping.
 
+Expanded sections show every chat. Project Shelves load additional pages automatically.
 Working starts open in the global Inbox, and its heading counts the running
 chats after you fold it. Shelf is the last section by default, and its titles use the same
 color as other rows. Running chats form one list across projects, with a project icon on each row. Click the heading
@@ -189,10 +190,8 @@ section's count marks the group, red when everything in it failed. Resting rows
 end in their age, or a red mark for a failed chat. Hover a row or reach it with
 the keyboard and its one action takes that place: Answer, Reply or Retry. On a
 touch screen the action is always there as an icon. Questions come first, then
-failures, in the order Omnyo gives. Up to five rows show; with six or more, four
-show and "Show N more" opens the rest. The chat you have open, or reach with the
-keyboard, always stays in view with the rows above it. With two or more failed chats, the line under
-the rows offers Retry for all of them; when the section is folded, its heading
+failures, in the order Omnyo gives. With two or more failed chats, the line
+under the rows offers Retry for all of them. When the section is folded, its heading
 does.
 
 Coworkers (state machines and other bots) live in the Bots space, not here. Chats

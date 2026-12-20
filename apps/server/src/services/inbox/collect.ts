@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { and, eq, inArray, isNotNull, isNull, or } from "drizzle-orm";
 import {
+  listHostsByIds,
   listThreadsWithPendingInteractionState,
   queuedThreadMessages,
   threadPluginMetadata,
@@ -244,6 +245,20 @@ export function collectInboxEntries(
     ),
   );
 
+  const disconnectedHostIds = new Set<string>();
+
+  for (const entry of entries.values()) {
+    if (
+      entry.runtime.displayStatus === "waiting-for-host" &&
+      entry.environmentHostId !== null
+    )
+      disconnectedHostIds.add(entry.environmentHostId);
+  }
+
+  const disconnectedHosts = new Map(
+    listHostsByIds(db, [...disconnectedHostIds]).map((host) => [host.id, host]),
+  );
+
   const receipts = listOutstandingReceipts(
     db,
     roots.map((root) => root.id),
@@ -485,21 +500,35 @@ export function collectInboxEntries(
       const mark = marksByThread.get(member.id)?.[0];
       const producer = producersByThread.get(member.id)?.[0];
 
+      const runtime = entry?.runtime.displayStatus ?? member.status;
+
+      const host = entry?.environmentHostId
+        ? disconnectedHosts.get(entry.environmentHostId)
+        : undefined;
+
+      const hostEpisode =
+        runtime === "waiting-for-host"
+          ? {
+              hostName:
+                host?.ownerUserId === root.ownerUserId ? host.name : null,
+            }
+          : null;
+
+      const liveTurn =
+        runtime === "starting" ||
+        runtime === "active" ||
+        runtime === "stopping";
+
       const working =
-        member.status === "starting" ||
-        member.status === "active" ||
-        member.status === "stopping" ||
-        (failure === undefined && (work?.activity.length ?? 0) > 0);
+        liveTurn || (failure === undefined && (work?.activity.length ?? 0) > 0);
 
       const running =
-        working || (failure === undefined && producer !== undefined);
+        working ||
+        (hostEpisode === null &&
+          failure === undefined &&
+          producer !== undefined);
 
-      const turn =
-        member.status === "starting" ||
-        member.status === "active" ||
-        member.status === "stopping"
-          ? readTurnProgress(db, member.id)
-          : null;
+      const turn = liveTurn ? readTurnProgress(db, member.id) : null;
 
       const turnHasOwnerInput =
         mark !== undefined &&
@@ -567,7 +596,7 @@ export function collectInboxEntries(
                 ownerQueued.length - scheduled,
                 scheduled,
               ),
-        hostEpisode: null,
+        hostEpisode,
         coverageGap: null,
       };
     });

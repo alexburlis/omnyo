@@ -112,6 +112,13 @@ export function isSamePaneContent(
 ): boolean {
   if (content.kind === "new-thread") return candidate.kind === "new-thread";
 
+  if (content.kind === "chat-picker") {
+    return (
+      candidate.kind === "chat-picker" &&
+      candidate.pickerId === content.pickerId
+    );
+  }
+
   if (content.kind === "thread") {
     return (
       candidate.kind === "thread" &&
@@ -143,7 +150,14 @@ export function isSameExactPaneContent(
   }
 
   if (candidate.kind === "plugin-panel" && content.kind === "plugin-panel") {
-    return (candidate.subPath ?? "") === (content.subPath ?? "");
+    return (
+      (candidate.subPath ?? "") === (content.subPath ?? "") &&
+      candidate.routeSuffix === content.routeSuffix
+    );
+  }
+
+  if (candidate.kind === "thread" && content.kind === "thread") {
+    return candidate.routeSuffix === content.routeSuffix;
   }
 
   return true;

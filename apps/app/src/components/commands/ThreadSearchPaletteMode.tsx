@@ -75,6 +75,7 @@ import {
 import { windowPaletteThreadSearchText } from "@/lib/command-palette/palette-thread-search-window";
 import { PaletteThreadViewMenu } from "./PaletteThreadViewMenu";
 import {
+  CHAT_PICKER_INPUT,
   PaletteStatusMessage,
   THREAD_SEARCH_INPUT,
   threadSearchModeChip,
@@ -96,17 +97,23 @@ function optionKey(option: ThreadSearchOption): string {
   return option.row?.id ?? `more:${option.lifecycle}`;
 }
 
+export interface ThreadSearchProps {
+  query: string;
+  onQueryChange: (query: string) => void;
+  onExit: () => void;
+  onChoose: (open: () => void, row: PaletteThreadSearchRow) => void;
+  picker?: { isFocused: boolean; onNewChat: () => void };
+}
+
 export function ThreadSearchPaletteMode({
   query,
   onQueryChange: setQuery,
   onExit,
-  runAndClose,
-}: {
-  query: string;
-  onQueryChange: (query: string) => void;
-  onExit: () => void;
-  runAndClose: (run: () => void) => void;
-}) {
+  onChoose,
+  picker,
+}: ThreadSearchProps) {
+  const inTab = picker !== undefined;
+  const input = inTab ? CHAT_PICKER_INPUT : THREAD_SEARCH_INPUT;
   const listId = useId();
   const optionIdPrefix = useId();
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -122,12 +129,23 @@ export function ThreadSearchPaletteMode({
     paletteThreadLifecyclesAtom,
   );
 
-  const lifecycles = useMemo(
-    () => normalizeThreadLifecycleFilter(selectedLifecycles),
-    [selectedLifecycles],
+  const trimmedQuery = query.trim();
+  const searchable = hasThreadSearchableQuery(trimmedQuery);
+  const searchArchived = inTab && searchable;
+
+  const lifecycles = useMemo<ThreadArchiveFilter[]>(
+    () =>
+      inTab
+        ? searchArchived
+          ? ["active", "archived"]
+          : ["active"]
+        : normalizeThreadLifecycleFilter(selectedLifecycles),
+    [inTab, searchArchived, selectedLifecycles],
   );
 
-  const [sort, setSort] = useAtom(paletteThreadSortAtom);
+  const [preferredSort, setSort] = useAtom(paletteThreadSortAtom);
+
+  const sort = inTab ? "relevance" : preferredSort;
 
   const [sortDirection, setSortDirection] = useAtom(
     paletteThreadSortDirectionAtom,
@@ -157,13 +175,10 @@ export function ThreadSearchPaletteMode({
   const [now] = useState(() => Date.now());
   const navigation = useSidebarNavigation();
   const threadSearch = useThreadSearch({ active: true, query });
-  const trimmedQuery = query.trim();
 
   const archived = usePaletteRecentArchivedThreads({
     enabled: trimmedQuery.length === 0 && lifecycles.includes("archived"),
   });
-
-  const searchable = hasThreadSearchableQuery(trimmedQuery);
 
   const searchResultsAreCurrent =
     !searchable || threadSearch.debouncedQuery === trimmedQuery;
@@ -336,6 +351,7 @@ export function ThreadSearchPaletteMode({
   }, [intentProjectId, intentThreadId]);
 
   const splitAvailable =
+    !inTab &&
     !isCompact &&
     splitLayout !== null &&
     countPanes(splitLayout.root) < MAX_PANES;
@@ -375,7 +391,7 @@ export function ThreadSearchPaletteMode({
         return;
       }
 
-      runAndClose(() => {
+      onChoose(() => {
         const state =
           row.messageSeq === null
             ? undefined
@@ -403,18 +419,18 @@ export function ThreadSearchPaletteMode({
             projectId: row.projectId,
             threadId: row.threadId,
           }),
-          { state },
+          inTab ? { state, replace: true } : { state },
         );
-      });
+      }, row);
     },
-    [activate, isCompact, navigate, playChatOpenHaptic, runAndClose, store],
+    [activate, isCompact, navigate, playChatOpenHaptic, onChoose, inTab, store],
   );
 
   const handleInputKeyDown = useCallback(
     (event: ReactKeyboardEvent<HTMLInputElement>) => {
       if (event.nativeEvent.isComposing) return;
 
-      if (event.key === "Backspace" && query.length === 0) {
+      if (!inTab && event.key === "Backspace" && query.length === 0) {
         event.preventDefault();
         event.stopPropagation();
         onExit();
@@ -459,10 +475,22 @@ export function ThreadSearchPaletteMode({
 
         if (option === undefined) return;
         event.preventDefault();
-        selectOption(option, activeIndex, event.metaKey || event.ctrlKey);
+        selectOption(
+          option,
+          activeIndex,
+          !inTab && (event.metaKey || event.ctrlKey),
+        );
       }
     },
-    [activeIndex, highlightOption, onExit, options, query.length, selectOption],
+    [
+      activeIndex,
+      highlightOption,
+      inTab,
+      onExit,
+      options,
+      query.length,
+      selectOption,
+    ],
   );
 
   const focusInputAfterMenuClose = (event: Event) => {
@@ -495,33 +523,48 @@ export function ThreadSearchPaletteMode({
 
   return (
     <PaletteShell
+      autoFocus={picker?.isFocused ?? true}
       activeDescendantId={activeDescendantId}
       inputDescription={
-        canSplit
-          ? `Use ${splitModifier}+Enter to open in split. Use Escape to return to commands.`
-          : "Use Escape to return to commands."
+        inTab
+          ? "Use the arrow keys to choose a chat and Enter to open it. Escape clears the search or closes the tab."
+          : canSplit
+            ? `Use ${splitModifier}+Enter to open in split. Use Escape to return to commands.`
+            : "Use Escape to return to commands."
       }
-      inputLabel={THREAD_SEARCH_INPUT.label}
+      inputLabel={input.label}
       inputAccessory={
-        <div className="max-w-[45%] shrink-0">
-          <PaletteThreadViewMenu
-            lifecycles={lifecycles}
-            onLifecyclesChange={setLifecycles}
-            sort={sort}
-            sortDirection={sortDirection}
-            onSortChange={(nextSort, nextDirection) => {
-              setSort(nextSort);
-              setSortDirection(nextDirection);
-            }}
-            onCloseAutoFocus={focusInputAfterMenuClose}
-          />
-        </div>
+        picker ? (
+          <Button
+            type="button"
+            variant="soft"
+            size="sm"
+            onClick={picker.onNewChat}
+          >
+            <Icon name="Plus" className="size-3.5" aria-hidden />
+            New chat
+          </Button>
+        ) : (
+          <div className="max-w-[45%] shrink-0">
+            <PaletteThreadViewMenu
+              lifecycles={lifecycles}
+              onLifecyclesChange={setLifecycles}
+              sort={sort}
+              sortDirection={sortDirection}
+              onSortChange={(nextSort, nextDirection) => {
+                setSort(nextSort);
+                setSortDirection(nextDirection);
+              }}
+              onCloseAutoFocus={focusInputAfterMenuClose}
+            />
+          </div>
+        )
       }
       inputRef={inputRef}
       listId={listId}
-      listLabel="Threads"
+      listLabel={inTab ? "Chats" : "Threads"}
       listRef={listRef}
-      modeChip={threadSearchModeChip(onExit, isCompact)}
+      modeChip={inTab ? undefined : threadSearchModeChip(onExit, isCompact)}
       onInputChange={(value) => {
         setQuery(value);
         setHighlightedIndex(0);
@@ -532,7 +575,7 @@ export function ThreadSearchPaletteMode({
         if (listRef.current !== null) listRef.current.scrollTop = 0;
       }}
       onInputKeyDown={handleInputKeyDown}
-      placeholder={THREAD_SEARCH_INPUT.placeholder}
+      placeholder={input.placeholder}
       value={query}
     >
       {emptyMessage === null ? (
@@ -551,7 +594,7 @@ export function ThreadSearchPaletteMode({
               className="not-last:mb-2"
             >
               <div id={labelId} className={PALETTE_SECTION_LABEL_CLASS}>
-                {label}
+                {inTab && result.isRecent ? "Recent chats" : label}
               </div>
               {options.map((option, index) =>
                 option.lifecycle !== lifecycle ? null : (

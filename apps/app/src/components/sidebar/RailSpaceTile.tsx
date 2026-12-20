@@ -74,6 +74,7 @@ export function RailSpaceTile({
   openInPaneNumbers = [],
   badge,
   onOpenSpace,
+  onOpenComposer,
   onUnpin,
   onCustomize,
   onMenuCloseAutoFocus,
@@ -87,6 +88,7 @@ export function RailSpaceTile({
   openInPaneNumbers?: readonly number[];
   badge?: ExperimentalPluginNavPanelBadge;
   onOpenSpace: (space: SidebarSpace) => void;
+  onOpenComposer?: () => void;
   onUnpin?: () => void;
   onCustomize?: () => void;
   onMenuCloseAutoFocus: (event: Event) => void;
@@ -113,7 +115,10 @@ export function RailSpaceTile({
     content: railSpacePaneContent(id, rememberedRoute),
     enabled: item === undefined || (!item.isDisabled && !item.isLoading),
     label,
-    onNavigate: closeOnMobile,
+    onNavigate: () => {
+      onOpenComposer?.();
+      closeOnMobile();
+    },
   });
 
   const preloadAgents = () => {

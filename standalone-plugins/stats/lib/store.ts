@@ -5,6 +5,7 @@ import {
   dimensions,
   facetDimensions,
   emptyCounters,
+  type CacheMetrics,
   type ActiveCohort,
   type ChatInfo,
   type Cohort,
@@ -322,6 +323,7 @@ export class StatsStore {
   private readonly addMinute;
   private readonly addDay;
   private readonly insertObservation;
+  private readonly insertCache;
   private readonly insertSpeed;
   private readonly saveCursor;
   private readonly setMeta;
@@ -366,6 +368,7 @@ export class StatsStore {
       `ALTER TABLE cohorts_roles RENAME TO cohorts`,
       `ALTER TABLE chats ADD COLUMN chatRole TEXT NOT NULL DEFAULT 'unknown'`,
       `ALTER TABLE chats ADD COLUMN roleChecked INTEGER NOT NULL DEFAULT 0`,
+      `CREATE TABLE cache_minutes(at INTEGER NOT NULL,cohortId INTEGER NOT NULL,input INTEGER NOT NULL,read INTEGER NOT NULL,samples INTEGER NOT NULL,comparisons INTEGER NOT NULL,drops INTEGER NOT NULL,compacted INTEGER NOT NULL,modelChanged INTEGER NOT NULL,pastTtl INTEGER NOT NULL,PRIMARY KEY(at,cohortId)) WITHOUT ROWID`,
     ]);
     this.insertCohort = this.db.prepare<SqlParameter[]>(
       "INSERT OR IGNORE INTO cohorts(machine,project,chat,provider,model,effort,mode,account,agentRole) VALUES(?,?,?,?,?,?,?,?,?)",
@@ -378,6 +381,9 @@ export class StatsStore {
     );
     this.addMinute = this.bucketStatement("minute_buckets");
     this.addDay = this.bucketStatement("daily_buckets");
+    this.insertCache = this.db.prepare<SqlParameter[]>(
+      `INSERT INTO cache_minutes VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(at,cohortId) DO UPDATE SET input=input+excluded.input,read=read+excluded.read,samples=samples+excluded.samples,comparisons=comparisons+excluded.comparisons,drops=drops+excluded.drops,compacted=compacted+excluded.compacted,modelChanged=modelChanged+excluded.modelChanged,pastTtl=pastTtl+excluded.pastTtl`,
+    );
     this.insertObservation = this.db.prepare<SqlParameter[]>(
       "INSERT INTO observations(at,cohortId,output) VALUES(?,?,?)",
     );
@@ -493,6 +499,22 @@ export class StatsStore {
 
           if (observation.at >= floor(now - RECENT_DAYS * DAY, MINUTE))
             this.addMinute.run(floor(observation.at, MINUTE), id, ...values, 0, 0);
+
+          const cache = observation.cache;
+
+          if (cache && observation.at >= floor(now - RECENT_DAYS * DAY, MINUTE))
+            this.insertCache.run(
+              floor(observation.at, MINUTE),
+              id,
+              cache.input,
+              cache.read,
+              cache.samples,
+              cache.comparisons,
+              cache.drops,
+              cache.compacted,
+              cache.modelChanged,
+              cache.pastTtl,
+            );
 
           if (observation.at >= now - DAY && observation.counters.output > 0)
             this.insertObservation.run(observation.at, id, observation.counters.output);
@@ -970,6 +992,14 @@ export class StatsStore {
 
     const values = new Map(bucketRows.map((row) => [row.at, row]));
     const coverage = new Map(coverageRows.map((row) => [row.at, row]));
+    const cacheFrom = Math.max(window.from, floor(summary.asOf - RECENT_DAYS * DAY, MINUTE));
+
+    const providers = this.db
+      .prepare<SqlParameter[], CacheMetrics & { provider: string }>(
+        `SELECT c.provider,SUM(b.input) AS input,SUM(b.read) AS read,SUM(b.samples) AS samples,SUM(b.comparisons) AS comparisons,SUM(b.drops) AS drops,SUM(b.compacted) AS compacted,SUM(b.modelChanged) AS modelChanged,SUM(b.pastTtl) AS pastTtl FROM cache_minutes b JOIN cohorts c ON b.cohortId=c.id LEFT JOIN chats h ON h.id=c.chat WHERE ${query.where} AND b.at>=? AND b.at<=? GROUP BY c.provider ORDER BY c.provider`,
+      )
+      .all(...query.parameters, cacheFrom, window.to);
+
     const filtered = dimensions.some((dimension) => input.filters[dimension] !== undefined);
     const series: Point[] = [];
 
@@ -1013,6 +1043,7 @@ export class StatsStore {
       summary,
       health,
       medianWindowDays: RECENT_DAYS,
+      promptCache: { from: cacheFrom, providers },
     };
   }
 
@@ -1047,10 +1078,15 @@ export class StatsStore {
         ["observations", "at", at - DAY],
         ["coverage", "end", at - DAY],
         ["speed_samples", "at", at - RECENT_DAYS * DAY],
+        ["cache_minutes", "at", floor(at - RECENT_DAYS * DAY, MINUTE)],
         ["minute_buckets", "at", floor(at - RECENT_DAYS * DAY, MINUTE)],
       ] as const) {
         const selectedColumns =
-          table === "coverage" ? "start,end" : table === "minute_buckets" ? "at,cohortId" : "id";
+          table === "coverage"
+            ? "start,end"
+            : table === "minute_buckets" || table === "cache_minutes"
+              ? "at,cohortId"
+              : "id";
 
         const identity = selectedColumns.includes(",") ? `(${selectedColumns})` : selectedColumns;
 

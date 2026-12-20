@@ -1212,13 +1212,14 @@ export function createManagedHost(options: ManagedHostOptions) {
       });
       signal?.throwIfAborted();
       const id = randomUUID();
+      const owner = path.join(rootFor(installation), input.ownerThreadId);
+      const container = path.join(owner, id);
 
-      const rollback = await reserveStorage(
-        home,
-        id,
-        rootFor(installation),
-        input.storage,
-      );
+      const rollback = await reserveStorage(home, id, rootFor(installation), {
+        ...input.storage,
+        usageDirectory: container,
+        baselineBytes: 0,
+      });
 
       try {
         await atomicWrite(requestFile, {
@@ -1228,10 +1229,8 @@ export function createManagedHost(options: ManagedHostOptions) {
           requestDigest: digest(input),
         });
         signal?.throwIfAborted();
-        const owner = path.join(rootFor(installation), input.ownerThreadId);
         await fs.mkdir(owner, { recursive: true, mode: 0o700 });
         const ownerIdentity = await directoryIdentity(owner);
-        const container = path.join(owner, id);
         await fs.mkdir(container, { mode: 0o700 });
         await fs.mkdir(path.join(container, "payload"), { mode: 0o700 });
         await options.fault?.("after-allocation-payload", id);
@@ -1642,11 +1641,19 @@ export function createManagedHost(options: ManagedHostOptions) {
           ? 0
           : Math.max(1, manifest.storage.budgetBytes - existingBytes);
 
+      const container = path.join(
+        rootFor(installation),
+        manifest.ownerThreadId,
+        manifest.id,
+      );
+
       const rollback =
         beginsWork && manifest.storage
           ? await reserveStorage(home, manifest.id, rootFor(installation), {
               ...manifest.storage,
               budgetBytes: remainingBudgetBytes,
+              usageDirectory: container,
+              baselineBytes: existingBytes,
             })
           : null;
 

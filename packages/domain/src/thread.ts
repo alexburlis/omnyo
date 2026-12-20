@@ -141,6 +141,23 @@ const workspaceMergeBaseSchema = workspaceChangeStatsSchema.extend({
 export type WorkspaceMergeBase = z.infer<typeof workspaceMergeBaseSchema>;
 
 export const workspaceStatusSchema = z.object({
+  /** Ephemeral hints only. File content stays behind the normal authorized diff reads. */
+  editReview: z
+    .object({
+      environmentId: z.string(),
+      peers: z.array(z.string()).max(4),
+      shared: z
+        .array(
+          z.object({
+            path: z.string(),
+            line: z.number().int().positive(),
+            revision: z.string(),
+            addedDigest: z.string(),
+          }),
+        )
+        .max(8),
+    })
+    .optional(),
   workingTree: workspaceWorkingTreeSchema,
   checkout: gitCheckoutRefSchema,
   branch: workspaceBranchSchema,

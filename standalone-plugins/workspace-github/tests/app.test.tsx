@@ -208,9 +208,38 @@ async function changeValue(element: Element, value: string) {
   });
 }
 
+it("starts with full-width newest rows and follows GitHub type and state searches", async () => {
+  await withPanel("", {}, async (slot) => {
+    await slot.findByText("Update tailwind");
+    expect(slot.queryByRole("region", { name: "Inspector" })).toBeNull();
+
+    const rows = () => [
+      ...slot.getByTestId("github-workbench").querySelectorAll<HTMLButtonElement>("[data-row-key]"),
+    ];
+
+    expect(rows()[0]?.dataset.rowKey).toBe("pr:acme/widgets#1");
+    expect(rows()[0]?.textContent).toContain("#1");
+    expect(rows()[0]?.textContent).toContain("octocat");
+    await click(slot.getByRole("button", { name: "Newest" }));
+    expect(rows()[0]?.dataset.rowKey).toBe("pr:acme/tools#2");
+    const search = slot.getByRole("combobox", { name: "Filter work" });
+    await changeValue(search, "is:pr state:open");
+    expect(rows()).toHaveLength(5);
+    expect(slot.queryByText("Fix crash")).toBeNull();
+    await changeValue(search, "is:issue is:open");
+    expect(rows().map((row) => row.dataset.rowKey)).toEqual(["issue:acme/tools#6"]);
+    await changeValue(search, "is:pr is:closed");
+    expect(rows().map((row) => row.dataset.rowKey)).toEqual(["pr:acme/widgets#7"]);
+    await click(slot.getByRole("button", { name: /^Open\s*5$/u }));
+    expect(rows()).toHaveLength(5);
+    expect(search).toHaveProperty("value", "is:pr");
+  });
+}, 30_000);
+
 it("lists issues and pull requests in one attention-ordered view and keeps history separate", async () => {
   await withPanel("pulls", {}, async (slot) => {
     await slot.findByText("Update tailwind");
+    await click(slot.getByRole("button", { name: /^Launchpad\s*6$/u }));
     const list = slot.getByRole("region", { name: "Launchpad · 6 items" });
 
     const titles = within(list)
@@ -242,7 +271,7 @@ it("lists issues and pull requests in one attention-ordered view and keeps histo
     expect(within(views).queryByRole("button", { name: /Ready to merge/u })).toBeNull();
     expect(within(views).queryByRole("button", { name: /Blocked/u })).toBeNull();
     const types = slot.getByRole("group", { name: "Item type" });
-    expect(within(types).getByRole("button", { name: /^PRs\s*5$/u })).toBeTruthy();
+    expect(within(types).getByRole("button", { name: /^Pull requests\s*5$/u })).toBeTruthy();
 
     await click(within(types).getByRole("button", { name: /^Issues\s*1$/u }));
     expect(slot.queryByText("Update tailwind")).toBeNull();
@@ -263,7 +292,13 @@ it("scopes by repository and filter text, remembers the scope and offers a reset
     const repos = slot.getByRole("region", { name: "Repositories" });
     const tools = within(repos).getByRole("button", { name: /tools\s*3/u });
 
+    expect(slot.queryByRole("button", { name: "New pull request" })).toBeNull();
     await click(tools);
+    await click(slot.getByRole("button", { name: "New pull request" }));
+    expect(slot.inspection.navigateCalls.at(-1)).toEqual({
+      method: "openUrl",
+      url: "https://github.com/acme/tools/compare",
+    });
     expect(tools.getAttribute("aria-pressed")).toBe("true");
     expect(slot.queryByText("Update tailwind")).toBeNull();
     expect(slot.getByText("Bump undici")).toBeTruthy();
@@ -290,6 +325,7 @@ it("inspects a selected item beside the list, steps with j and closes with Escap
   const slot = renderSlot(app.navPanels[0]!, { subPath: "" }, { rpc: rpc() });
 
   try {
+    await click(await slot.findByRole("button", { name: /^Launchpad\s*6$/u }));
     const row = await slot.findByRole("button", { name: /Update nextjs/u });
 
     await act(async () => {
@@ -422,6 +458,28 @@ it("shows retained PR details immediately on reopen while a new read is still pe
   }
 }, 30_000);
 
+it("groups paused repositories and shows a local retry time only in details", async () => {
+  await withPanel(
+    "",
+    {
+      status: () => ({
+        ...status,
+        warnings: [
+          "Sync paused for acme/tools until 2026-12-20T14:33:10.975Z; any displayed rows are from the previous sync.",
+        ],
+      }),
+    },
+    async (slot) => {
+      const summary = await slot.findByRole("button", { name: /Sync issues/u });
+      expect(slot.queryByText(/2026-12-20T/u)).toBeNull();
+      await click(summary);
+      const paused = slot.getByRole("region", { name: "Paused repositories" });
+      expect(paused.textContent).toContain("acme/tools");
+      expect(paused.textContent).not.toContain("T14:");
+    },
+  );
+});
+
 it("batches equivalent sync problems, remembers dismissal, and reopens for changed failures", async () => {
   window.localStorage.clear();
   window.sessionStorage.clear();
@@ -546,8 +604,8 @@ it("keeps menu keys out of list navigation and explains when the type filter hid
 
     const types = slot.getByRole("group", { name: "Item type" });
 
-    await click(within(types).getByRole("button", { name: /^PRs\s*\d+$/u }));
-    expect(slot.getByText("No pull requests in Launchpad")).toBeTruthy();
+    await click(within(types).getByRole("button", { name: /^Pull requests\s*\d+$/u }));
+    expect(slot.getByText("No pull requests in Open")).toBeTruthy();
     await click(slot.getByRole("button", { name: "Show all types" }));
     expect(slot.getByText("Fix crash")).toBeTruthy();
   } finally {
@@ -643,6 +701,7 @@ it("merges the ready group in one confirmed batch and skips pull requests GitHub
     },
     async (slot) => {
       await slot.findByText("Update tailwind");
+      await click(slot.getByRole("button", { name: /^Launchpad\s*6$/u }));
       await click(slot.getByRole("button", { name: "Merge all 2…" }));
       const dialog = await slot.findByRole("dialog", { name: "Merge ready pull requests" });
 
@@ -742,7 +801,7 @@ it("shows Draft / Draft PR indicators only on draft PRs without cluttering non-d
     },
     async (slot) => {
       await slot.findByText("Update tailwind");
-      const list = slot.getByRole("region", { name: "Launchpad · 6 items" });
+      const list = slot.getByRole("region", { name: "Open · 6 items" });
 
       const draftRowButton = within(list)
         .getAllByRole("button")

@@ -76,9 +76,11 @@
   padding: 6px 0;
   background: var(--sidebar, var(--background));
 }
-[data-sidebar="panel"][data-vaul-drawer-direction][data-state="closed"] .omnyo-spinner,
-[data-sidebar="panel"][data-vaul-drawer-direction][data-state="closed"] .ctf-orbit::before {
+[data-sidebar="panel"][data-vaul-drawer-direction][data-state="closed"] .omnyo-spinner {
   animation-play-state: paused;
+}
+[data-sidebar="panel"][data-vaul-drawer-direction][data-state="closed"] .ctf-orbit::before {
+  animation: none;
 }
 [data-sidebar="panel"][data-vaul-drawer-direction] .ct-toolbar {
   background: color-mix(in oklab, var(--sidebar, var(--background)) 88%, transparent);
@@ -130,20 +132,36 @@
 }
 .ct-run-context {
   display: none;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
   overflow: hidden;
   color: var(--muted-foreground);
   white-space: nowrap;
-  text-overflow: ellipsis;
 }
-[data-interface-detail="detailed"] .ct-run-context {
-  display: block;
+[data-chat-context="true"] .ct-run-context {
+  display: flex;
 }
-[data-interface-detail="minimalist"]
+.ct-run-agent,
+.ct-run-branch {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+}
+.ct-run-agent {
+  flex: none;
+  max-width: 45%;
+}
+.ct-run-context > .truncate {
+  max-width: 40%;
+}
+[data-chat-age="false"]
   :is(.ct-row, .ctf-row, .ctf-kid-row):is([data-state="idle"], [data-state="done"]):not(
     [data-needs-you]
   )
   .ct-age-slot,
-[data-interface-detail="minimalist"]
+[data-chat-step="false"]
   .ctf-row[data-state="run"]:not([data-needs-you])
   > .ctf-row-surface
   > .ctf-row-detail[data-run-step]:not(:has(button, a)) {
@@ -435,7 +453,7 @@
 .ct-project:hover,
 .ct-section:hover,
 .ct-roll-item:hover,
-.ct-more:hover,
+.ct-more:hover:not(:disabled),
 .ct-tags-add:hover:not(:disabled) {
   background: var(--accent);
 
@@ -1368,14 +1386,12 @@
   height: 18px;
   border-radius: 5px;
 }
-.ctf-section > :nth-child(even) {
-  --ct-orbit-delay: -0.933s;
-}
 .ctf-orbit {
   position: absolute;
-  inset: -4px;
-  padding: 1.5px;
-  border-radius: 9px;
+  inset: -2.5px;
+  padding: 1.02px;
+  border-radius: 7.5px;
+  opacity: 0.68;
   pointer-events: none;
   mask:
     linear-gradient(black 0 0) content-box,
@@ -1387,18 +1403,20 @@
   position: absolute;
   inset: -25%;
   background: conic-gradient(
-    from -18deg,
+    from -18deg in oklab,
     light-dark(#834b2b, #fff5df),
-    light-dark(#834b2bd9, #fff5dfd9) 1%,
-    light-dark(#834b2b26, #fff5df26) 4%,
-    transparent 5% 44%,
-    light-dark(#51596855, #81899b55) 62%,
-    light-dark(#505663, #babdc5) 81%,
-    light-dark(#965732, #edc8a9) 94%,
+    light-dark(#834b2bd9, #fff5dfd9) 0.833%,
+    light-dark(#834b2b80, #fff5df80) 2.083%,
+    light-dark(#834b2b26, #fff5df26) 3.333%,
+    transparent 4.167% 53.333%,
+    light-dark(#51596816, #81899b16) 60.833%,
+    light-dark(#51596855, #81899b55) 68.333%,
+    light-dark(#505663d3, #babdc5d3) 78.889%,
+    light-dark(#505663, #babdc5) 84.167%,
+    light-dark(#965732, #edc8a9) 95%,
     light-dark(#834b2b, #fff5df)
   );
-  animation: ct-status-spin 2s linear(0, 0.147, 0.28, 0.41, 0.516, 0.627, 0.736, 0.865, 1)
-    var(--ct-orbit-delay, 0s) infinite;
+  animation: ct-status-spin 2s linear infinite;
 }
 
 .ctf-orbit-done {
@@ -2161,11 +2179,6 @@
   white-space: nowrap;
   text-overflow: ellipsis;
   color: var(--muted-foreground);
-}
-.ctf-more-running {
-  margin: 2px 10px 4px 36px;
-  padding-block: 4px;
-  color: var(--subtle-foreground);
 }
 
 .ct-items-heading {

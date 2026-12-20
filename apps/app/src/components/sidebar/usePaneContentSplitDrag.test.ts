@@ -13,6 +13,7 @@ import {
   createPaneNode,
   getActiveContent,
   listPanes,
+  paneContentRoute,
   type PaneNode,
 } from "@/lib/split-layout";
 import { splitLayoutAtom } from "@/lib/split-layout/atoms";
@@ -53,6 +54,7 @@ function setup({
   compact = false,
   registered = true,
   includeWork = false,
+  workSubPath = "board",
 } = {}) {
   const store = createStore();
 
@@ -95,7 +97,11 @@ function setup({
     );
   }
 
-  const work = { title: "Work board", panelPath: "tasks", subPath: "board" };
+  const work = {
+    title: "Work board",
+    panelPath: "tasks",
+    subPath: workSubPath,
+  };
 
   if (includeWork) {
     setPluginSlotRegistrations(
@@ -185,6 +191,27 @@ it("opens a plugin row's exact subpath beside the focused chat", () => {
 
   expect(focusedPane ? getActiveContent(focusedPane) : undefined).toEqual(
     target,
+  );
+});
+
+it("encodes programmatic Work filters exactly once for a plugin drag", () => {
+  const { read } = setup({
+    includeWork: true,
+    workSubPath: "work/all?layout=list&who=me&item=OMN-1",
+  });
+
+  const button = screen.getByRole("button", { name: "Open Work board beside" });
+  fireEvent(
+    button,
+    new MouseEvent("pointerdown", { bubbles: true, button: 0 }),
+  );
+  const config = begin.mock.lastCall?.[0];
+
+  if (!config) throw new Error("Expected split drag setup");
+  act(() => config.onDrop({ paneId: "pane-1", zone: "right" }));
+  const content = getActiveContent(read().panes[1]!);
+  expect(paneContentRoute(content)).toBe(
+    "/plugins/tasks/tasks/work/all%3Flayout%3Dlist%26who%3Dme%26item%3DOMN-1",
   );
 });
 

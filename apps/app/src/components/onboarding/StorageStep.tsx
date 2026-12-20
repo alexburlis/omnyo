@@ -28,19 +28,23 @@ export function StorageStep({
   isMacos,
   onOpenSpotlight,
   onBack,
+  onSkip,
   onContinue,
 }: {
   chrome: OnboardingStepChrome;
   storagePluginEnabled: boolean;
   isMacos: boolean;
   onOpenSpotlight?: () => void;
-  onBack: () => void;
+  onBack?: () => void;
+  onSkip?: () => void;
   onContinue: () => void;
 }) {
   const owner = useTeamMe().data;
   const [gitCleanupOn, setGitCleanupOn] = useState(true);
   const [archiveCleanupOn, setArchiveCleanupOn] = useState(true);
   const [spotlightOn, setSpotlightOn] = useState(true);
+  const [gitSaved, setGitSaved] = useState(false);
+  const [archiveSaved, setArchiveSaved] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -77,39 +81,60 @@ export function StorageStep({
       }),
   });
 
+  const loadingDefaults =
+    canConfigure && (gitRetention.isPending || archiveState.isPending);
+
   const handleContinue = async () => {
     setError(null);
     setSaving(true);
 
     try {
-      if (canConfigure && gitCleanupOn && gitRetention.isSuccess) {
-        if (
-          !gitRetention.data.defaults.branches ||
-          !gitRetention.data.defaults.folders
-        ) {
-          await sdk.plugins.callRpc({
-            pluginId: STORAGE_RETENTION_PLUGIN_ID,
-            method: "setGitRetention",
-            input: {
-              revision: gitRetention.data.revision,
-              change: { kind: "onboarding" },
-            },
-            outputSchema: gitRetentionSchema,
-          });
-        }
-      }
+      if (canConfigure) {
+        if (gitCleanupOn && !gitSaved) {
+          const gitData =
+            gitRetention.data ?? (await gitRetention.refetch()).data;
 
-      if (
-        canConfigure &&
-        archiveCleanupOn &&
-        archiveState.isSuccess &&
-        archiveState.data.policy.deleteStorageOnArchive === false
-      ) {
-        await enableArchiveStorageCleanupPolicy(
-          archiveState.data.policy as Parameters<
-            typeof enableArchiveStorageCleanupPolicy
-          >[0],
-        );
+          if (gitData === undefined) {
+            throw new Error("Could not load Git cleanup settings.");
+          }
+
+          if (!gitData.defaults.branches || !gitData.defaults.folders) {
+            await sdk.plugins.callRpc({
+              pluginId: STORAGE_RETENTION_PLUGIN_ID,
+              method: "setGitRetention",
+              input: {
+                revision: gitData.revision,
+                change: { kind: "onboarding" },
+              },
+              outputSchema: gitRetentionSchema,
+            });
+            setGitSaved(true);
+            void gitRetention.refetch();
+          } else {
+            setGitSaved(true);
+          }
+        }
+
+        if (archiveCleanupOn && !archiveSaved) {
+          const archiveData =
+            archiveState.data ?? (await archiveState.refetch()).data;
+
+          if (archiveData === undefined) {
+            throw new Error("Could not load archive cleanup settings.");
+          }
+
+          if (archiveData.policy.deleteStorageOnArchive === false) {
+            await enableArchiveStorageCleanupPolicy(
+              archiveData.policy as Parameters<
+                typeof enableArchiveStorageCleanupPolicy
+              >[0],
+            );
+            setArchiveSaved(true);
+            void archiveState.refetch();
+          } else {
+            setArchiveSaved(true);
+          }
+        }
       }
 
       if (isMacos && spotlightOn && onOpenSpotlight) {
@@ -139,8 +164,17 @@ export function StorageStep({
       step="storage"
       title="Storage & cleanup"
       description="Recommended defaults are turned on so agent worktrees and caches never bloat your disk."
-      primaryLabel={saving ? "Saving…" : "Continue"}
+      primaryLabel={
+        saving ? "Saving…" : loadingDefaults ? "Loading…" : "Continue"
+      }
+      primaryDisabled={loadingDefaults}
       primaryBusy={saving}
+      secondaryLabel={
+        onSkip && (error !== null || loadingDefaults) ? "Skip" : undefined
+      }
+      onSecondary={
+        onSkip && (error !== null || loadingDefaults) ? onSkip : undefined
+      }
       onPrimary={() => void handleContinue()}
       onBack={onBack}
       footerNote={
@@ -166,7 +200,7 @@ export function StorageStep({
           <Switch
             aria-label="Git worktree and stale branch cleanup"
             checked={gitCleanupOn}
-            disabled={saving}
+            disabled={saving || !canConfigure}
             onCheckedChange={setGitCleanupOn}
           />
         </div>
@@ -188,7 +222,7 @@ export function StorageStep({
           <Switch
             aria-label="Archive and scratch storage cleanup"
             checked={archiveCleanupOn}
-            disabled={saving}
+            disabled={saving || !canConfigure}
             onCheckedChange={setArchiveCleanupOn}
           />
         </div>
@@ -217,6 +251,12 @@ export function StorageStep({
           </div>
         ) : null}
       </div>
+      {!canConfigure ? (
+        <p className="text-xs text-muted-foreground">
+          Cleanup defaults require workspace owner access with Storage &amp;
+          retention enabled.
+        </p>
+      ) : null}
       {error ? (
         <p role="alert" className="text-xs text-destructive-text">
           {error}

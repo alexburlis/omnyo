@@ -4,7 +4,10 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { inspectDirectoryProcesses } from "../src/directory-process-inspection.js";
+import {
+  createDirectoryProcessInspectionSession,
+  inspectDirectoryProcesses,
+} from "../src/directory-process-inspection.js";
 
 const directories: string[] = [];
 
@@ -94,6 +97,33 @@ describe.skipIf(process.platform !== "win32")(
       expect(await inspectDirectoryProcesses(directory)).toMatchObject({
         kind: "unknown",
       });
+    });
+  },
+);
+
+describe.skipIf(process.platform !== "darwin")(
+  "macOS session inspection caching",
+  () => {
+    it("reuses one lsof snapshot across multiple directory checks within TTL", async () => {
+      const directory = await fixture();
+      const sibling = await fixture();
+      const session = createDirectoryProcessInspectionSession(5_000);
+      expect(session.capturedAt).toBeNull();
+      expect(
+        await inspectDirectoryProcesses(directory, undefined, { session }),
+      ).toEqual({
+        kind: "idle",
+      });
+      const firstCapture = session.capturedAt;
+      expect(firstCapture).not.toBeNull();
+      expect(session.entries?.length ?? 0).toBeGreaterThan(0);
+
+      expect(
+        await inspectDirectoryProcesses(sibling, undefined, { session }),
+      ).toEqual({
+        kind: "idle",
+      });
+      expect(session.capturedAt).toBe(firstCapture);
     });
   },
 );

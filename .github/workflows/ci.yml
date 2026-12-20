@@ -67,6 +67,11 @@ jobs:
       - name: Native overlay geometry and root script tests
         run: xvfb-run -a pnpm test:scripts
 
+      - name: Database query plan and retention sweep regressions
+        run: |
+          pnpm --filter @omnyo/db exec vitest run test/query-plans.test.ts test/migration-journal.test.ts test/data/retained-event-outputs.test.ts
+          pnpm --filter @omnyo/server exec vitest run test/services/retained-output-sweeps.test.ts
+
       - name: Prune Turbo cache
         if: always()
         run: node scripts/prune-turbo-cache.mjs --dir .turbo/cache --keep-run-summaries .turbo/runs

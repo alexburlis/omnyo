@@ -4,6 +4,8 @@ import {
   createPaneNode,
   getActiveContent,
   listPanes,
+  paneContentRoute,
+  paneContentForUrl,
   type PaneNode,
   type SplitLayout,
 } from "@/lib/split-layout";
@@ -25,7 +27,12 @@ import {
   within,
 } from "@testing-library/react";
 import { useEffect, useState, type ReactNode } from "react";
-import { createStore, Provider } from "jotai";
+import { createStore, Provider, useStore } from "jotai";
+import { useRootComposeProjectId } from "@/lib/root-compose-selection";
+import {
+  focusedPaneRoute,
+  reconcileLayoutForContent,
+} from "@/views/thread-detail/splitThreadNavigation";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { TeamMeResponse } from "@omnyo/server-contract";
 import { teamMeQueryKey } from "@/hooks/cache-owners/team-cache-owner";
@@ -83,6 +90,7 @@ import {
   getPluginDetailRoutePath,
   getThreadRoutePath,
   isPluginsRoutePath,
+  PLUGINS_ROUTE_PATH,
   SETTINGS_ROUTE_PATH,
 } from "@/lib/route-paths";
 import { makePluginRegistrationSet as registrationSet } from "@/test/fixtures/plugins";
@@ -191,7 +199,10 @@ vi.mock("@/hooks/queries/system-queries", () => ({
 
 vi.mock("@/hooks/useMachineAttention", () => ({
   useMachineAttention: () => ({
-    label: mocks.machineAttentionLabel,
+    label: mocks.acknowledgeMachines.mock.calls.length
+      ? null
+      : mocks.machineAttentionLabel,
+    issueLabel: mocks.machineAttentionLabel,
     acknowledge: mocks.acknowledgeMachines,
   }),
 }));
@@ -260,6 +271,29 @@ const ALL_KEYS = [
 ];
 
 const DOCS_PATH = getPluginPanelRoutePath({ pluginId: "garden", path: "docs" });
+
+function WorkspaceProbe() {
+  const store = useStore();
+  const { pathname, search, hash } = useLocation();
+  const route = pathname + search + hash;
+  const [project] = useRootComposeProjectId();
+  useEffect(() => {
+    const content = paneContentForUrl(route);
+
+    if (content && content.kind !== "plugin-detail") {
+      store.set(splitLayoutAtom, (layout) =>
+        reconcileLayoutForContent(layout, content),
+      );
+    }
+  }, [store, route]);
+
+  return (
+    <>
+      <output data-testid="full-route">{route}</output>
+      <output data-testid="compose-project">{project}</output>
+    </>
+  );
+}
 
 function RailHarness({
   useLayout = false,
@@ -345,6 +379,7 @@ function renderRail(
     useLayout?: boolean;
     includeListHeader?: boolean;
     splitLayout?: SplitLayout;
+    syncWorkspace?: boolean;
     nativeBridge?: ContextType<typeof NativeMenuBridgeContext>;
     teamRole?: TeamMeResponse["role"];
   } = {},
@@ -401,6 +436,7 @@ function renderRail(
                       <ChatListShownMark />
                     </ChatListVisibleContext>
                   )}
+                  {options.syncWorkspace ? <WorkspaceProbe /> : null}
                   <RailHarness
                     useLayout={options.useLayout}
                     includeListHeader={options.includeListHeader}
@@ -534,8 +570,59 @@ afterEach(() => {
 });
 
 describe("AppNavRail", () => {
+  it("keeps usage, installed chat presence and machine problems visible in Minimalist", () => {
+    localStorage.setItem("omnyo.interfaceDetail", "minimalist");
+    mocks.machineAttentionLabel = "Mac is offline";
+    mocks.acknowledgeMachines();
+    setPluginSlotRegistrations(
+      "team-chat",
+      registrationSet({
+        sidebarFooterCards: [
+          { id: "presence", component: () => <span>Online in Team Chat</span> },
+        ],
+      }),
+    );
+    setPluginSlotRegistrations(
+      "omnyo--account-usage",
+      registrationSet({
+        sidebarFooterCards: [
+          { id: "usage", component: () => <span>Usage bar</span> },
+        ],
+      }),
+    );
+    renderRail(THREAD_PATH);
+    const footer = within(screen.getByTestId("sidebar-footer-bar"));
+    expect(footer.getByText("Usage bar")).toBeDefined();
+    expect(footer.getByText("Online in Team Chat")).toBeDefined();
+    expect(
+      footer.getByRole("button", { name: "Mac is offline" }),
+    ).toBeDefined();
+  });
+
+  it("opens customization from the collapsed Apps and tools button", async () => {
+    localStorage.setItem("omnyo.interfaceDetail", "minimalist");
+    localStorage.setItem(
+      "omnyo.interfaceOptions",
+      JSON.stringify({ apps: false }),
+    );
+    renderRail(THREAD_PATH);
+    fireEvent.contextMenu(
+      screen.getByRole("button", { name: /Apps and tools/ }),
+      { button: 2 },
+    );
+    const menu = await screen.findByRole("menu", { name: "App strip options" });
+    expect(menu.textContent).toContain("Sidebar details");
+    fireEvent.click(within(menu).getByText("Customize apps"));
+    expect(await screen.findByTestId("nav-rail-customize")).toBeDefined();
+    expect(rail().querySelector("nav")?.hidden).toBe(false);
+  });
+
   it("keeps desktop navigation one click away in Minimalist", () => {
     localStorage.setItem("omnyo.interfaceDetail", "minimalist");
+    localStorage.setItem(
+      "omnyo.interfaceOptions",
+      JSON.stringify({ apps: false }),
+    );
     renderRail(THREAD_PATH);
     localStorage.removeItem("omnyo.interfaceDetail");
     expect(screen.queryByTestId("rail-machines-button")).toBeNull();
@@ -549,6 +636,25 @@ describe("AppNavRail", () => {
     ).toBeTruthy();
     expect(apps.getAttribute("aria-expanded")).toBe("true");
   });
+  it.each([THREAD_PATH, SETTINGS_ROUTE_PATH])(
+    "keeps apps and tools visible in Minimalist on %s",
+    (path) => {
+      localStorage.setItem("omnyo.interfaceDetail", "minimalist");
+      renderRail(path);
+      expect(screen.queryByTestId("rail-machines-button")).toBeNull();
+
+      const nav = screen.getByRole("navigation", {
+        name: "Primary navigation",
+      });
+
+      expect(within(nav).getByRole("button", { name: /^Tools/ })).toBeTruthy();
+      expect(railLabels()).toEqual(railLabelsWith(["Docs", "Skills"]));
+      expect(
+        screen.queryByRole("button", { name: /Apps and tools/ }),
+      ).toBeNull();
+    },
+  );
+
   it.each([
     ["1.0.2", "1.0.3", "Desktop 1.0.2 is ready"],
     [null, "1.0.3", "Desktop 1.0.3 is ready"],
@@ -858,9 +964,64 @@ describe("AppNavRail", () => {
     expect(sidebarScopeId()).toBe("inbox");
   });
 
+  it.each([
+    [SETTINGS_ROUTE_PATH, "false"],
+    [PLUGINS_ROUTE_PATH, "false"],
+    ["/needs-you", "true"],
+  ])("returns to the open Team channel from %s", (path, selected) => {
+    registerSpacePanels();
+    const channel = "/plugins/team-chat/chat/c/release";
+    renderRail(channel, {
+      splitLayout: {
+        version: 2,
+        root: createPaneNode("team", {
+          kind: "plugin-panel",
+          pluginId: "team-chat",
+          panelPath: "chat",
+          subPath: "c/release",
+        }),
+        focusedPaneId: "team",
+      },
+    });
+
+    act(() => void mocks.navigate(path));
+    expect(railButton("Team").getAttribute("aria-selected")).toBe(selected);
+    fireEvent.click(railButton("Team"));
+    expect(pathname()).toBe(channel);
+  });
+
+  it("clears the app selection in Settings and restores the focused chat in one click", () => {
+    const layout = splitFixture(2);
+
+    const thread = paneContentRoute(
+      getActiveContent(listPanes(layout.root)[0]!),
+    );
+
+    const { store } = renderRail(thread, { splitLayout: layout });
+
+    openSettings();
+    expect(pathname()).toBe(SETTINGS_ROUTE_PATH);
+    expect(railButton("Chats").getAttribute("aria-selected")).toBe("false");
+
+    fireEvent.click(railButton("Chats"));
+    expect(pathname()).toBe(thread);
+    expect(railButton("Chats").getAttribute("aria-selected")).toBe("true");
+    expect(store.get(splitLayoutAtom)).toStrictEqual(layout);
+  });
+
   it("returns Chats to the last thread after settings navigation closes the compact sidebar", () => {
     vi.useFakeTimers();
-    renderRail(THREAD_PATH, { isCompactViewport: true, useLayout: true });
+    const layout = splitFixture();
+
+    const thread = paneContentRoute(
+      getActiveContent(listPanes(layout.root)[0]!),
+    );
+
+    renderRail(thread, {
+      isCompactViewport: true,
+      useLayout: true,
+      splitLayout: layout,
+    });
     fireEvent.click(screen.getByRole("button", { name: "Toggle Sidebar" }));
     act(() => vi.advanceTimersByTime(MOTION_SPRING.drawer.durationMs));
 
@@ -872,14 +1033,17 @@ describe("AppNavRail", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Toggle Sidebar" }));
     act(() => vi.advanceTimersByTime(MOTION_SPRING.drawer.durationMs));
+    expect(railButton("Chats").getAttribute("aria-selected")).toBe("false");
     fireEvent.click(railButton("Chats"));
 
-    expect(pathname()).toBe(THREAD_PATH);
+    expect(pathname()).toBe(thread);
+    expect(railButton("Chats").getAttribute("aria-selected")).toBe("true");
     expect(currentRailLabels()).toEqual(["Chats"]);
   });
 
   it("opens Chats to a new chat when the session started outside the thread list", () => {
     renderRail(SETTINGS_ROUTE_PATH);
+    expect(railButton("Chats").getAttribute("aria-selected")).toBe("false");
 
     expect(pathname()).toBe(SETTINGS_ROUTE_PATH);
     fireEvent.click(railButton("Chats"));
@@ -950,6 +1114,367 @@ function registerSpacePanels() {
   }
 }
 
+function registerAllSpaces() {
+  registerSpacePanels();
+  setPluginSlotRegistrations(
+    "chat-topics",
+    registrationSet({
+      navPanels: [
+        {
+          id: "inbox",
+          title: "Inbox",
+          path: "inbox",
+          icon: "Mail",
+          component: () => null,
+        },
+      ],
+    }),
+  );
+}
+
+const spaceRoots = {
+  Inbox: "/plugins/chat-topics/inbox",
+  Chats: "/",
+  Bots: "/plugins/automations/automations",
+  Team: "/plugins/team-chat/chat",
+  Tasks: "/plugins/tasks/tasks",
+  Canvas: "/plugins/canvas/p",
+};
+
+type SpaceLabel = keyof typeof spaceRoots;
+
+const spaces = Object.keys(spaceRoots) as SpaceLabel[];
+
+const deepLinks: Record<SpaceLabel, string> = {
+  Chats: THREAD_PATH,
+  Inbox: spaceRoots.Inbox,
+  Bots: `${spaceRoots.Bots}/browse`,
+  Team: `${spaceRoots.Team}/c/release`,
+  Tasks: `${spaceRoots.Tasks}/work/all%3Flayout%3Dlist%26who%3Dme%26item%3DOMN-1`,
+  Canvas: `${spaceRoots.Canvas}/proj_one`,
+};
+
+const detours = [
+  "/settings",
+  "/settings/general",
+  "/settings/machines/h1",
+  "/settings/projects/proj_one",
+  "/settings/plugins/example",
+  "/plugins",
+  "/plugins/example",
+  "/needs-you",
+];
+
+function goTo(path: string) {
+  act(() => void mocks.navigate(path));
+}
+
+function checkNavigation(
+  store: ReturnType<typeof createStore>,
+  message: string,
+  expected: {
+    path: string;
+    space: SpaceLabel | null;
+    focused?: string;
+    scope?: string;
+  },
+) {
+  const layout = store.get(splitLayoutAtom);
+
+  const selected = Array.from(
+    rail().querySelectorAll('[data-rail-space][aria-selected="true"]'),
+    (button) => button.getAttribute("aria-label")?.split(" · ")[0],
+  );
+
+  expect(
+    {
+      path: screen.getByTestId("full-route").textContent,
+      selected,
+      current: currentRailLabels(),
+      focused: layout && focusedPaneRoute(layout),
+      scope: sidebarScopeId(),
+    },
+    message,
+  ).toEqual({
+    path: expected.path,
+    selected: expected.space ? [expected.space] : [],
+    current:
+      expected.space && expected.path !== "/needs-you" ? [expected.space] : [],
+    focused: expected.focused ?? expected.path,
+    scope: expected.scope ?? "inbox",
+  });
+}
+
+describe("workspace navigation", () => {
+  beforeEach(registerAllSpaces);
+
+  describe.each([false, true])("compact=%s", (isCompactViewport) => {
+    it.each(spaces)(
+      "opens every space from %s directly and through secondary pages",
+      (start) => {
+        const initial = deepLinks[start];
+
+        const { store } = renderRail(initial, {
+          isCompactViewport,
+          syncWorkspace: true,
+        });
+
+        const renderedSpaces = Array.from(
+          rail().querySelectorAll("[data-rail-space]"),
+          (tile) => tile.getAttribute("aria-label")?.split(" · ")[0],
+        );
+
+        expect(renderedSpaces).toEqual(spaces);
+
+        for (const via of [null, ...detours]) {
+          for (const end of spaces) {
+            const message = `${start} → ${via ?? "direct"} → ${end}`;
+            goTo(initial);
+            checkNavigation(store, message, { path: initial, space: start });
+
+            if (via) {
+              goTo(via);
+              checkNavigation(store, message, {
+                path: via,
+                space: via === "/needs-you" ? start : null,
+                focused: initial,
+              });
+            }
+
+            fireEvent.click(railButton(end));
+            checkNavigation(store, message, {
+              path: start === end ? initial : spaceRoots[end],
+              space: end,
+            });
+          }
+        }
+      },
+      45000,
+    );
+
+    it.each([1729, 8675309])(
+      "remembers each space throughout a mixed sequence (seed %i)",
+      (seed) => {
+        let state = seed;
+
+        function choose<T>(values: readonly T[]): T {
+          state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+
+          return values[Math.floor((state / 2 ** 32) * values.length)]!;
+        }
+
+        const remembered = { ...spaceRoots, Chats: THREAD_PATH };
+        let active: SpaceLabel = "Chats";
+
+        const { store } = renderRail(THREAD_PATH, {
+          isCompactViewport,
+          syncWorkspace: true,
+        });
+
+        const commands = ["Chats", "Bots", "Team", "Tasks", "Canvas"] as const;
+
+        for (let step = 1; step <= 64; step++) {
+          const action = choose([
+            "link",
+            "detour",
+            "click",
+            "command",
+          ] as const);
+
+          const message = `seed ${seed}, step ${step}, ${action} from ${active}`;
+
+          if (action === "detour") {
+            const path = choose(detours);
+            goTo(path);
+            checkNavigation(store, message, {
+              path,
+              space: path === "/needs-you" ? active : null,
+              focused: remembered[active],
+            });
+            continue;
+          }
+
+          if (action === "command") {
+            const target = choose(commands);
+            act(() => {
+              expect(mocks.spaceOpen(commands.indexOf(target)), message).toBe(
+                true,
+              );
+            });
+            active = target;
+          } else {
+            active = choose(spaces);
+
+            if (action === "link") {
+              remembered[active] = choose([
+                deepLinks[active],
+                spaceRoots[active],
+              ]);
+              goTo(remembered[active]);
+            } else {
+              fireEvent.click(railButton(active));
+            }
+          }
+
+          checkNavigation(store, message, {
+            path: remembered[active],
+            space: active,
+          });
+        }
+      },
+      30000,
+    );
+
+    it.each(spaces)(
+      "keeps %s reachable after Back and Forward through Settings",
+      (space) => {
+        const path = deepLinks[space];
+
+        const { store } = renderRail(path, {
+          isCompactViewport,
+          syncWorkspace: true,
+        });
+
+        const settings = {
+          path: "/settings/appearance",
+          space: null,
+          focused: path,
+        };
+
+        goTo(settings.path);
+        checkNavigation(store, "open settings", settings);
+        act(() => void mocks.navigate(-1));
+        checkNavigation(store, "back", { path, space });
+        act(() => void mocks.navigate(1));
+        checkNavigation(store, "forward", settings);
+        fireEvent.click(railButton(space));
+        checkNavigation(store, "return", { path, space });
+      },
+    );
+
+    it.each(["Team", "Canvas"] as const)(
+      "does not select Chats on a hidden %s deep link",
+      (space) => {
+        const { store } = renderRail(THREAD_PATH, {
+          isCompactViewport,
+          syncWorkspace: true,
+          hiddenSpaces: [space === "Team" ? "team" : "canvas"],
+        });
+
+        goTo(deepLinks[space]);
+        checkNavigation(store, space, { path: deepLinks[space], space: null });
+        fireEvent.click(railButton("Chats"));
+        checkNavigation(store, space, { path: THREAD_PATH, space: "Chats" });
+      },
+    );
+  });
+
+  it.each(["here", "tab", "beside"])(
+    "composes in the selected project when opening Chats %s",
+    (intent) => {
+      const { store } = renderRail("/", { syncWorkspace: true });
+      act(() => {
+        expect(mocks.railJump(0)).toBe(true);
+      });
+      expect(screen.getByTestId("compose-project").textContent).toBe(
+        "proj_one",
+      );
+      fireEvent.click(railButton("Team"));
+      act(() => {
+        expect(mocks.railJump(1)).toBe(true);
+      });
+      checkNavigation(store, intent, {
+        path: spaceRoots.Team,
+        space: "Team",
+        scope: "proj_empty",
+      });
+      fireEvent.click(railButton("Chats"), {
+        altKey: intent === "tab",
+        metaKey: intent === "beside",
+      });
+      checkNavigation(store, intent, {
+        path: "/",
+        space: "Chats",
+        scope: "proj_empty",
+      });
+      expect(screen.getByTestId("compose-project").textContent).toBe(
+        "proj_empty",
+      );
+    },
+  );
+
+  describe.each(["here", "tab", "beside"])("open %s", (intent) => {
+    it.each(["Chats", "Canvas"] as const)(
+      "keeps a project switch when reopening %s",
+      async (space) => {
+        window.localStorage.setItem(
+          "omnyo.sidebar.scope",
+          JSON.stringify({ kind: "project", projectId: "proj_one" }),
+        );
+
+        const { store } = renderRail(deepLinks[space], {
+          syncWorkspace: true,
+          includeListHeader: true,
+        });
+
+        fireEvent.click(railButton("Team"), {
+          altKey: intent === "tab",
+          metaKey: intent === "beside",
+        });
+        const switcher = screen.getByTestId("sidebar-project-switcher");
+        fireEvent.pointerDown(switcher, { button: 0, ctrlKey: false });
+        fireEvent.click(switcher);
+        fireEvent.click(
+          await screen.findByRole("menuitem", { name: /Empty/u }),
+        );
+        checkNavigation(store, intent, {
+          path: spaceRoots.Team,
+          space: "Team",
+          scope: "proj_empty",
+        });
+
+        const path =
+          space === "Chats" ? "/" : `${spaceRoots.Canvas}/proj_empty`;
+
+        for (const via of ["direct", "repeat", "settings"]) {
+          if (via === "settings") openSettings();
+          fireEvent.click(railButton(space));
+          checkNavigation(store, via, { path, space, scope: "proj_empty" });
+        }
+      },
+    );
+
+    it.each([
+      ["Team", `${deepLinks.Team}?msg=msg_test`],
+      ["Chats", `${THREAD_PATH}?triage=needs-you`],
+      ["Tasks", deepLinks.Tasks],
+    ] as const)("preserves the full %s target on return", (space, path) => {
+      const { store } = renderRail(path, { syncWorkspace: true });
+      const other = space === "Chats" ? "Team" : "Chats";
+      fireEvent.click(railButton(other), {
+        altKey: intent === "tab",
+        metaKey: intent === "beside",
+      });
+      checkNavigation(store, intent, { path: spaceRoots[other], space: other });
+      fireEvent.click(railButton(space));
+      checkNavigation(store, intent, { path, space });
+    });
+
+    it("opens Team on a cold Settings page without a prior workspace", () => {
+      const { store } = renderRail(SETTINGS_ROUTE_PATH, {
+        syncWorkspace: true,
+      });
+
+      expect(store.get(splitLayoutAtom)).toBeNull();
+      fireEvent.click(railButton("Team"), {
+        altKey: intent === "tab",
+        metaKey: intent === "beside",
+      });
+      checkNavigation(store, intent, { path: spaceRoots.Team, space: "Team" });
+    });
+  });
+});
+
 async function openCustomize() {
   fireEvent.click(railButton("Tools"));
   fireEvent.click(
@@ -961,21 +1486,7 @@ async function openCustomize() {
 
 describe("App strip", () => {
   it("opens the cross-project Inbox beside Chats without taking the Bots shortcut", () => {
-    registerSpacePanels();
-    setPluginSlotRegistrations(
-      "chat-topics",
-      registrationSet({
-        navPanels: [
-          {
-            id: "inbox",
-            title: "Inbox",
-            path: "inbox",
-            icon: "Mail",
-            component: () => null,
-          },
-        ],
-      }),
-    );
+    registerAllSpaces();
     renderRail(THREAD_PATH);
     expect(railLabels().slice(0, 3)).toEqual(["Inbox", "Chats", "Bots"]);
     expect(railButton("Inbox").hasAttribute("data-app-command")).toBe(false);
@@ -1241,7 +1752,7 @@ describe("App strip", () => {
     expect(document.activeElement).toBe(railButton("Docs"));
   });
 
-  it("restricts team-only members to Team and Work without a running indicator", () => {
+  it("restricts team-only members to Team and Tasks without a running indicator", () => {
     registerSpacePanels();
     renderRail("/plugins/team-chat/chat", { teamRole: "member" });
     expect(railLabels()).toEqual(["Team", "Tasks"]);
@@ -1849,13 +2360,21 @@ describe("Rail account card and hover outline", () => {
     expect(pathname()).toBe("/settings/machines");
   });
 
-  it("marks the avatar for an update only where no Updates button stands beside it", () => {
-    renderRail("/", { teamRole: "member" });
-    expect(screen.queryByRole("button", { name: "View updates" })).toBeNull();
-    expect(
-      screen.getByTestId("rail-account-dot").getAttribute("data-tone"),
-    ).toBe("notice");
-  });
+  it.each(["member", "admin"] as const)(
+    "keeps update notices without restricted actions for a %s",
+    async (teamRole) => {
+      renderRail("/", { teamRole });
+      expect(screen.queryByRole("button", { name: "View updates" })).toBeNull();
+      expect(
+        screen.getByTestId("rail-account-dot").getAttribute("data-tone"),
+      ).toBe("notice");
+      fireEvent.click(screen.getByTestId("rail-account-button"));
+      const card = await screen.findByTestId("account-card");
+      expect(
+        within(card).getByText("Server update available").closest("button"),
+      ).toBeNull();
+    },
+  );
 
   it("shows a red avatar dot and connection error when disconnected", async () => {
     mocks.connectionProblem = { label: "Reconnecting…" };
@@ -1949,7 +2468,7 @@ describe("space Open beside", () => {
         kind: "plugin-panel",
         pluginId: "tasks",
         panelPath: "tasks",
-        subPath: "project_1?view=board",
+        subPath: "project_1%3Fview%3Dboard",
       },
     },
     {

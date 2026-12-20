@@ -143,10 +143,37 @@ async function statusTableRows(section, rows) {
   return bodyRows;
 }
 
-async function statusValueColors(section) {
-  return section
-    .locator(".omnyo-inline-status__value")
-    .evaluateAll((values) => values.map((value) => getComputedStyle(value).color));
+async function assertStatusMarkers(section, tones) {
+  const markers = await section.locator(".omnyo-inline-status__value").evaluateAll((values) =>
+    values.map((value) => {
+      const dot = getComputedStyle(value, "::before");
+
+      return {
+        tone: value.closest("td").dataset.tone,
+        color: dot.display === "none" ? null : dot.backgroundColor,
+        visible: dot.content !== "none" && parseFloat(dot.width) > 0 && parseFloat(dot.height) > 0,
+      };
+    }),
+  );
+
+  assert.deepEqual(
+    markers.map((marker) => marker.tone),
+    tones,
+  );
+
+  for (const marker of markers) {
+    if (marker.tone === "neutral") {
+      assert.equal(marker.color, null, "Neutral status must omit its dot");
+    } else {
+      assert.ok(marker.visible && marker.color, `Missing ${marker.tone} status dot`);
+      assert.notEqual(marker.color, "rgba(0, 0, 0, 0)", `Transparent ${marker.tone} status dot`);
+    }
+  }
+
+  const colors = markers.map((marker) => marker.color);
+  assert.equal(new Set(colors).size, tones.length, `Status markers must be distinct: ${colors}`);
+
+  return colors;
 }
 
 async function fileCardSource(section, expected) {
@@ -558,13 +585,7 @@ try {
         await expect(status.getByRole("columnheader", { name: "Drop" })).toBeVisible();
         await expect(status.getByRole("columnheader", { name: "New behavior" })).toBeVisible();
 
-        const statusColors = await statusValueColors(status);
-
-        assert.equal(
-          new Set(statusColors).size,
-          3,
-          `Status tones are not distinct: ${statusColors}`,
-        );
+        await assertStatusMarkers(status, ["negative", "positive", "info"]);
 
         const file = page.locator('[data-native-block="file"]');
         await fileCardSource(file, {
@@ -1180,7 +1201,7 @@ try {
   proof.screenshots.push("plan-card-desktop.png");
 
   await page.getByLabel("Fixture case", { exact: true }).selectOption("status-tones");
-  await check("status table shows all six tones with distinct colors by meaning", async () => {
+  await check("status table shows five distinct dots and leaves neutral unmarked", async () => {
     const section = page.locator('[data-native-case="status-tones"]');
 
     await statusTableRows(section, [
@@ -1192,9 +1213,15 @@ try {
       ["Muted row", "Skipped"],
     ]);
 
-    const colors = await statusValueColors(section);
+    const colors = await assertStatusMarkers(section, [
+      "neutral",
+      "positive",
+      "warning",
+      "negative",
+      "info",
+      "muted",
+    ]);
 
-    assert.equal(new Set(colors).size, 6, `Status tones are not distinct: ${colors}`);
     await expect(section.locator("thead")).toHaveCount(0);
     await expect(section.locator("figcaption")).toHaveCount(0);
     await noOverflow();

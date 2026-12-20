@@ -466,8 +466,9 @@ export function seedChatCompletionReport(
       requestSeq,
       report: {
         status: "complete",
-        outcome: "The requested plan is delivered.",
-        evidence: "The plan's acceptance checks passed.",
+        kind: "action",
+        outcome: "The requested fix is implemented.",
+        evidence: "The regression check passed.",
       },
     }),
   );

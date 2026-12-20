@@ -204,3 +204,63 @@ it("releases active reservation on keep and counts only unconsumed budget headro
   expect(claim!.bytes).toBeLessThanOrEqual(budgetBytes - written.byteLength);
   expect(claim!.bytes).toBeGreaterThan(0);
 });
+
+it("does not double-count written managed scratch bytes against subsequent allocations", async () => {
+  const f = await managedFixture();
+  onTestFinished(f.cleanup);
+  const space = await statfs(f.home);
+  const available = Number(space.bavail * space.bsize);
+  const budgetBytes = 2_000_000;
+  const writtenBytes = 1_200_000;
+  const config = join(f.home, ".omnyo");
+  await mkdir(config);
+  vi.stubEnv("OMNYO_DATA_DIR", config);
+  onTestFinished(() => {
+    vi.unstubAllEnvs();
+  });
+  await writeFile(
+    join(config, "storage-pressure.json"),
+    JSON.stringify({
+      minimumFreeBytes: Math.max(1, available - 2_600_000),
+      buildExpectedBytes: 1,
+      vmInstallationBytes: Number.MAX_SAFE_INTEGER,
+      swapHeadroomBytes: 0,
+    }),
+  );
+
+  const first = await f.host.managedAllocate({
+    hostId: TEST_HOST,
+    ownerThreadId: TEST_OWNER,
+    projectId: null,
+    requestKey: "first-written",
+    purpose: "Writes 60% of budget",
+    disposition: "disposable-when-owner-ends",
+    storage: { ...TEST_STORAGE, role: "build", budgetBytes },
+  });
+
+  await writeFile(join(first.path, "blob.bin"), new Uint8Array(writtenBytes));
+
+  const second = await f.host.managedAllocate({
+    hostId: TEST_HOST,
+    ownerThreadId: TEST_OWNER,
+    projectId: null,
+    requestKey: "second-fits",
+    purpose: "Fits remaining headroom without double-counting",
+    disposition: "disposable-when-owner-ends",
+    storage: { ...TEST_STORAGE, role: "build", budgetBytes: 400_000 },
+  });
+
+  expect(second.phase).toBe("allocated");
+
+  await expect(
+    f.host.managedAllocate({
+      hostId: TEST_HOST,
+      ownerThreadId: TEST_OWNER,
+      projectId: null,
+      requestKey: "third-exceeds",
+      purpose: "Exceeds actual remaining headroom",
+      disposition: "disposable-when-owner-ends",
+      storage: { ...TEST_STORAGE, role: "build", budgetBytes: 800_000 },
+    }),
+  ).rejects.toMatchObject({ code: "STORAGE_PRESSURE" });
+});

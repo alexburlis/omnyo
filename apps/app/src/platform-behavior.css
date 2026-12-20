@@ -97,7 +97,10 @@ html[data-desktop-platform]
 }
 
 html[data-desktop-platform="macos"]
-  .omnyo-sidebar-interactive-row:hover:not(:has([data-state="open"])) {
+  .omnyo-sidebar-interactive-row:hover:not(
+    [data-section-nav],
+    :has([data-state="open"])
+  ) {
   background-color: transparent;
   color: inherit;
 }

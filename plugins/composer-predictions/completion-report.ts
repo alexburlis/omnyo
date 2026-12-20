@@ -19,7 +19,7 @@ const evidenceText = z
   .min(1)
   .max(140)
   .describe(
-    "Why it is safe to archive — one terse plain-English verification phrase (aim <= 80 chars, max 140), e.g. 'Live on web and macOS' or 'Tests and build passed'. No SHAs, file paths, commands, version dumps, HTTP codes, or URLs.",
+    "How the result was verified — one terse plain-English verification phrase (aim <= 80 chars, max 140), e.g. 'Live on web and macOS' or 'Tests and build passed'. No SHAs, file paths, commands, version dumps, HTTP codes, or URLs.",
   );
 
 const blockerText = z
@@ -46,6 +46,11 @@ const reportSchema = z.discriminatedUnion("status", [
   z
     .object({
       status: z.literal("complete"),
+      kind: z
+        .enum(["action", "informational"])
+        .describe(
+          "Use action only for a verified requested implementation or operational change. Answers, investigations, recommendations, reviews, plans and drafts are informational.",
+        ),
       outcome: outcomeText,
       evidence: evidenceText,
     })
@@ -63,6 +68,7 @@ const storedReportSchema = z.discriminatedUnion("status", [
   z
     .object({
       status: z.literal("complete"),
+      kind: z.enum(["action", "informational"]).optional(),
       outcome: storedText,
       evidence: storedText,
     })
@@ -81,6 +87,7 @@ const receiptSchema = z.object({
   requestSeq: z.number().int().positive(),
   report: storedReportSchema,
   suggestedReply: suggestedReplySchema.optional(),
+  alternateReply: suggestedReplySchema.optional(),
 });
 
 const toolName = "report_chat_outcome";
@@ -93,6 +100,51 @@ type CompletedTurn = Extract<ThreadEvent, { type: "turn/completed" }>;
 
 function key(threadId: string) {
   return `completion-report:v1:${threadId}`;
+}
+
+export function sameChatReply(
+  readiness: PredictionState["archiveReadiness"],
+  report: {
+    suggestedReply: string | null;
+    alternateReply: string | null;
+  } | null,
+  owned: boolean,
+  force?: { previous: string | null },
+): string | null {
+  if (owned && !force) return null;
+
+  const drafts = owned
+    ? [
+        "What progress has the current work made?",
+        "What are we waiting for, and how will we know when it finishes?",
+      ]
+    : [
+        report?.suggestedReply,
+        report?.alternateReply,
+        readiness?.recap
+          ? readiness.ready
+            ? `You reported “${readiness.recap}” How can I verify that?`
+            : `You proposed “${readiness.recap}” What needs to happen first?`
+          : null,
+        readiness
+          ? readiness.ready
+            ? `What does this check cover, and what remains unverified? “${readiness.reason}”`
+            : `What are my options for resolving this blocker? “${readiness.reason}”`
+          : null,
+      ];
+
+  const next = drafts.find((draft) => draft && draft !== force?.previous);
+
+  if (next) return next;
+
+  if (!force) return null;
+
+  const clarify =
+    "What assumptions in your last answer could change the conclusion?";
+
+  return force.previous === clarify
+    ? "How can I verify your last answer?"
+    : clarify;
 }
 
 export function registerCompletionReports(
@@ -121,13 +173,17 @@ export function registerCompletionReports(
     description:
       "Record this chat's outcome separately from the reply for Omnyo's archive assessment.",
     instructions:
-      "In a separate tool call before writing your final reply text (never in the same message as or after your final reply), record a CTO-glanceable outcome (what the chat did) and brief verification reason (why it is ready to archive), or the material blocker and next step. Use the fewest plain words (aim <= 80 chars each): no commit SHAs, file paths, URLs, commands, HTTP codes, version dumps, or raw logs. Use the tool for bookkeeping and answer the user normally. Keep private content and credentials out of the report.",
+      "In a separate tool call before writing your final reply text (never in the same message as or after your final reply), report complete with the outcome and verification, or open with the material blocker and next step. For complete, use kind action only if this request actually implemented and verified a change or performed a requested operation. Use informational for answers, read-only investigations, reviews, recommendations, plans and drafts, even when tools were used or an earlier request changed something. A later request to implement the advice can qualify as action. Partial or unverified work stays open. Use the fewest plain words (aim <= 80 chars each): no commit SHAs, file paths, URLs, commands, HTTP codes, version dumps, or raw logs. Use the tool for bookkeeping and answer the user normally. Keep private content and credentials out of the report.",
     presentation: { suppress: true },
     parameters: z.strictObject({
       report: reportSchema,
-      suggestedReply: suggestedReplySchema.optional(),
+      suggestedReply: suggestedReplySchema,
+      alternateReply: suggestedReplySchema,
     }),
-    async execute({ report, suggestedReply }, { threadId, signal }) {
+    async execute(
+      { report, suggestedReply, alternateReply },
+      { threadId, signal },
+    ) {
       const [started, completed, [accepted], request] = await Promise.all([
         api.sdk.threads.events.list({
           threadId,
@@ -183,9 +239,7 @@ export function registerCompletionReports(
         turnId: turn,
         requestSeq: request.seq,
         report,
-        ...(usesSameChat() && suggestedReply !== undefined
-          ? { suggestedReply }
-          : {}),
+        ...(usesSameChat() ? { suggestedReply, alternateReply } : {}),
       });
 
       return JSON.stringify({ ok: true });
@@ -203,7 +257,7 @@ export function registerCompletionReports(
       ...(active
         ? {
             instructions:
-              "When reporting this turn's outcome with report_chat_outcome, include suggestedReply if a useful next user message is clear. Write it in the user's voice for them to review. Keep it within the agreed scope and leave out credentials and private details. The suggestion is a draft.",
+              "When reporting this turn's outcome with report_chat_outcome, include suggestedReply and a distinct alternateReply, even when work is complete. Draft specific next messages in the user's voice for review. For finished work, suggest a useful check or clarification grounded in the result. Do not invent consent, repeat the request, or restart paused work. Keep it within the agreed scope and leave out credentials and private details. These are drafts only.",
           }
         : {}),
     };
@@ -217,6 +271,7 @@ export function registerCompletionReports(
     ): Promise<{
       readiness: NonNullable<PredictionState["archiveReadiness"]>;
       suggestedReply: string | null;
+      alternateReply: string | null;
     } | null> {
       if (
         completed.scope.kind !== "turn" ||
@@ -248,10 +303,12 @@ export function registerCompletionReports(
 
       return {
         suggestedReply: receipt.suggestedReply ?? null,
+        alternateReply: receipt.alternateReply ?? null,
         readiness:
           report.status === "complete"
             ? {
-                ready: true,
+                ready: report.kind === "action",
+                ...(report.kind && { kind: report.kind }),
                 reason: report.evidence,
                 recap: report.outcome,
                 waitingOn: null,

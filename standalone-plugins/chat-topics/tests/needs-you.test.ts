@@ -1,82 +1,14 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
-import { foldNeedsYou, needsYouTone, rootRowKey, windowedNav } from "../lib/needs-you.ts";
-
-const rows = (count: number) => Array.from({ length: count }, (_, index) => index + 1);
-
-const noneOpen = () => false;
+import { needsYouTone } from "../lib/needs-you.ts";
 
 describe("needs you", () => {
-  it("shows every waiting chat until a fold would hide at least two", () => {
-    for (const count of [0, 3, 4, 5])
-      assert.deepEqual(foldNeedsYou(rows(count), false, noneOpen), {
-        shown: rows(count),
-        hidden: [],
-        toggle: null,
-      });
-  });
-
-  it("keeps the first four and folds the rest", () => {
-    assert.deepEqual(foldNeedsYou(rows(6), false, noneOpen), {
-      shown: [1, 2, 3, 4],
-      hidden: [5, 6],
-      toggle: "more",
-    });
-  });
-
-  it("shows all of them when unfolded and offers to fold them again", () => {
-    assert.deepEqual(foldNeedsYou(rows(9), true, noneOpen), {
-      shown: rows(9),
-      hidden: [],
-      toggle: "fewer",
-    });
-  });
-
-  it("never folds the open chat, wherever new arrivals push it", () => {
-    assert.deepEqual(
-      foldNeedsYou(rows(9), false, (row) => row === 6),
-      { shown: rows(6), hidden: [7, 8, 9], toggle: "more" },
-    );
-    assert.deepEqual(
-      foldNeedsYou(rows(9), false, (row) => row === 2),
-      { shown: rows(4), hidden: [5, 6, 7, 8, 9], toggle: "more" },
-    );
-    assert.deepEqual(
-      foldNeedsYou(rows(9), true, (row) => row === 8),
-      { shown: rows(9), hidden: [], toggle: null },
-    );
-  });
-
   it("marks the heading once, as failed only when nothing else waits", () => {
     assert.equal(needsYouTone(0, 0), null);
     assert.equal(needsYouTone(3, 0), "attention");
     assert.equal(needsYouTone(3, 2), "attention");
     assert.equal(needsYouTone(2, 2), "failed");
-  });
-
-  it("finds the chat that owns a focused sub-chat row", () => {
-    const items = [
-      { key: "a", nested: false },
-      { key: "a1", nested: true },
-      { key: "b", nested: false },
-    ];
-
-    assert.equal(rootRowKey(items, "a1"), "a");
-    assert.equal(rootRowKey(items, "b"), "b");
-    assert.equal(rootRowKey(items, "gone"), null);
-    assert.equal(rootRowKey(items, null), null);
-  });
-
-  it("lists the folded chats for keyboard navigation", () => {
-    assert.equal(
-      windowedNav([
-        { threadId: "t1", projectId: "p1" },
-        { threadId: "t2", projectId: "p2" },
-      ]),
-      "t1:p1 t2:p2",
-    );
-    assert.equal(windowedNav([]), undefined);
   });
 
   it("opts thread-opening needs-you and answer actions into instant touch tap haptics and dismisses drawer before navigation", () => {

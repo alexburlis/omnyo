@@ -439,6 +439,12 @@ try {
         },
         pluginSdkApp: {
           experimental_Icon: IconStub,
+          experimental_ProviderIcon: ({ providerKind, provider, className }) =>
+            react.createElement("span", {
+              className,
+              "data-provider": providerKind + "/" + provider.id,
+              "data-logo": provider.logoUrl,
+            }),
           experimental_ResponsiveDrawerShell: ({ open, srLabel, children }) =>
             open
               ? react.createElement("div", { role: "dialog", "aria-label": srLabel }, children)
@@ -727,6 +733,11 @@ try {
       },
       requests: [],
       shelfMoves: [],
+      shelfRequests: 0,
+      setShelfPages(pages) {
+        state = { ...state, experimental_shelved: pages };
+        emitThreads();
+      },
       splitPointerDowns: [],
       shortcuts: {},
       diagnostics: [],
@@ -1042,7 +1053,10 @@ try {
         return view;
       },
       experimental_useProjectSidebarItems: () => [],
-      experimental_useProviders: () => ({ status: "ready", providers: [] }),
+      experimental_useProviders: () => ({
+        status: "ready",
+        providers: [{ id: "codex", displayName: "Codex", logoUrl: "/codex.svg" }],
+      }),
       definePluginApp: (setup) => setup,
       experimental_threadIndicators: {
         strongest: (values) => values.find((value) => value !== null) ?? null,
@@ -1185,6 +1199,7 @@ try {
                   activeThreadId: fixture.active,
                   activeProjectId: base.projectId,
                   experimental_scope: fixture.scope,
+                  experimental_localHostId: fixture.localHostId,
                   isCompactViewport: fixture.compact,
                   searchQuery: "",
                   onNavigate: () => {},
@@ -1625,6 +1640,11 @@ try {
     await finishRun();
   }
 
+  const frame = () =>
+    page.evaluate(
+      () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+    );
+
   if (shelfOnly) {
     await page.evaluate(() => {
       const fixture = globalThis.__rowInteractions;
@@ -1663,8 +1683,51 @@ try {
       nextThreadId: "callback",
     });
     assert.deepEqual(await order(), ["pinned", "callback"]);
+    await shelf.click();
+    await page.evaluate(() => {
+      const fixture = globalThis.__rowInteractions;
+
+      const pages = {
+        status: "ready",
+        hasNextPage: true,
+        isFetchingNextPage: false,
+        isFetchNextPageError: false,
+        async fetchNextPage() {
+          fixture.shelfRequests += 1;
+
+          if (fixture.shelfRequests === 1) {
+            fixture.setShelfPages({ ...pages, isFetchNextPageError: true });
+
+            return;
+          }
+
+          fixture.setShelfPages({ ...pages, hasNextPage: false });
+          fixture.patch("human", {
+            status: "idle",
+            indicator: null,
+            hasPendingInteraction: false,
+            experimental_shelvedAt: 12,
+            experimental_shelfSortKey: "a3",
+          });
+        },
+      };
+
+      fixture.setShelfPages(pages);
+    });
+    await frame();
+    const requests = () => page.evaluate(() => globalThis.__rowInteractions.shelfRequests);
+    assert.equal(await requests(), 0);
+    await shelf.click();
+    const retry = page.getByRole("button", { name: "Retry loading" });
+    await retry.waitFor({ timeout: 3000 });
+    assert.equal(await requests(), 1);
+    await retry.click();
+    await rows.nth(2).waitFor({ timeout: 3000 });
+    assert.deepEqual(await order(), ["pinned", "callback", "human"]);
+    assert.equal(await requests(), 2);
     await finishRun({
       reportedChecks: [
+        "Opening Shelf loads the next page automatically and keeps failures retryable",
         "Dragging a Shelf row sends the expected neighbors and moves it above the target",
       ],
       digest: true,
@@ -2020,11 +2083,6 @@ try {
   const input = page.getByRole("textbox", { name: "Chat title" });
   const requestCount = () => page.evaluate(() => globalThis.__rowInteractions.requests.length);
 
-  const frame = () =>
-    page.evaluate(
-      () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
-    );
-
   const edit = async () => {
     await row("active").locator(".ct-row-title").dblclick();
     await input.waitFor();
@@ -2356,6 +2414,7 @@ try {
     const withSteps = (done) =>
       fixtureInbox({
         revision: "spinner-" + done,
+        inbox: [],
         running: [
           inboxEntry("active", {
             title: "Active chat",
@@ -2363,6 +2422,16 @@ try {
             card: null,
             running: { label: "Checking", progress: { done, total: 5 } },
           }),
+          ...(done > 0
+            ? [
+                inboxEntry("pinned", {
+                  title: "Late chat",
+                  view: "running",
+                  card: null,
+                  running: { label: "Checking" },
+                }),
+              ]
+            : []),
         ],
         waiting: [],
       });
@@ -2372,6 +2441,8 @@ try {
     const parent = row("active");
     const orbit = parent.locator(".ctf-row-project > .ctf-orbit");
     await orbit.waitFor();
+    const progress = page.locator('[data-feed-row="active"]').getByRole("progressbar");
+    assert.equal(await progress.count(), 0, "A new plan has no empty progress bar");
     await page.evaluate(() => {
       document.documentElement.dataset.windowVibrancy = "sidebar";
     });
@@ -2397,6 +2468,10 @@ try {
           clearsTitle: x + width < title.getBoundingClientRect().left,
           width,
           height,
+          gradient: getComputedStyle(rim, "::before").backgroundImage.startsWith("conic-gradient("),
+          timing: getComputedStyle(rim, "::before").animationTimingFunction,
+          thickness: getComputedStyle(rim).paddingTop,
+          opacity: getComputedStyle(rim).opacity,
           icon: getComputedStyle(icon).opacity,
           title: getComputedStyle(title).opacity,
           moving: angle() !== before,
@@ -2408,8 +2483,12 @@ try {
     const expected = {
       centered: true,
       clearsTitle: true,
-      width: 26,
-      height: 26,
+      width: 23,
+      height: 23,
+      gradient: true,
+      timing: "linear",
+      thickness: "1.02px",
+      opacity: "0.68",
       icon: "0.6",
       title: "0.6",
       moving: true,
@@ -2439,15 +2518,34 @@ try {
       await page.evaluate((snapshot) => {
         const fixture = globalThis.__rowInteractions;
         fixture.deliverInbox(snapshot);
-        fixture.patch("active", {});
+        fixture.patch("pinned", { status: "active", runtimeStatus: "active" });
       }, withSteps(done));
-      await expectPace(border, done === 1 ? 105 : 120, 1);
+      await expectPace(border, 90, 1);
+      await page.waitForFunction(
+        () => {
+          const rings = ["active", "pinned"].map(
+            (id) =>
+              document
+                .querySelector(`[data-feed-row="${id}"] .ctf-orbit`)
+                ?.getAnimations({ subtree: true })[0],
+          );
+
+          const [first, late] = rings.map((ring) => ring?.effect.getComputedTiming().progress);
+
+          return first != null && late != null && Math.abs(first - late) < 0.0001;
+        },
+        undefined,
+        { timeout: 3000 },
+      );
+      assert.equal(await progress.getAttribute("aria-valuenow"), String(done));
     }
+
+    checks.push("The progress bar appears with the first completed step and tracks later steps");
 
     await page.emulateMedia({ reducedMotion: "reduce" });
     await expectPace(border, 90, 1);
     await page.emulateMedia({ reducedMotion: "no-preference" });
-    checks.push("Inbox steps accelerate the rim and Reduce Motion cancels a boost");
+    checks.push("Late project rings stay in phase through progress updates");
     await parent.hover({ position: { x: 30, y: 10 } });
     const toggle = parent.locator(".ct-kids");
 
@@ -2462,6 +2560,7 @@ try {
       (snapshot) => {
         const fixture = globalThis.__rowInteractions;
         fixture.patch("callback", { status: "idle", runtimeStatus: "idle", parentThreadId: null });
+        fixture.patch("pinned", { status: "idle", runtimeStatus: "idle" });
         fixture.patch("active", { status: "idle", runtimeStatus: "idle" });
         fixture.deliverInbox(snapshot);
       },
@@ -2746,26 +2845,15 @@ try {
 
     const rows = page.locator("[data-needs-you]");
     const shown = () => rows.evaluateAll((all) => all.map((one) => one.dataset.feedRow));
-    const more = page.locator("[data-need-more]");
     const count = page.locator('[data-feed-group="need"] .ctf-heading-count');
 
-    await more.waitFor();
+    await rows.first().waitFor();
     assert.equal(await page.locator("[data-deck-next], [data-need-view], .ct-stack").count(), 0);
-    assert.deepEqual(await shown(), waitingIds.slice(0, 4));
-    assert.equal(await count.textContent(), "6", "the heading counts the folded chats too");
-    assert.equal(await count.getAttribute("data-tone"), "attention");
-    assert.equal(await more.textContent(), "Show 2 more");
-    assert.equal(
-      await page.locator('[data-feed-group="need"] [data-sidebar-windowed-nav]').count(),
-      1,
-      "shortcuts still reach the folded chats",
-    );
-    await more.click();
     assert.deepEqual(await shown(), waitingIds);
-    assert.equal(await more.getAttribute("aria-expanded"), "true");
-    await more.click();
-    assert.deepEqual(await shown(), waitingIds.slice(0, 4));
-    checks.push("six waiting chats show four rows, and the rest open and close on demand");
+    assert.equal(await count.textContent(), "6");
+    assert.equal(await count.getAttribute("data-tone"), "attention");
+    assert.equal(await page.locator("[data-need-more]").count(), 0);
+    checks.push("all six waiting chats appear immediately");
 
     const questionRow = page.locator('[data-feed-row="extra-0"]');
     const answerCard = questionRow.locator("[data-answer-card]");
@@ -2833,7 +2921,7 @@ try {
 
     await page.locator('[data-needs-you][data-feed-row="human"]').waitFor();
     assert.deepEqual(await shown(), waitingIds);
-    checks.push("moving past the last shown row with J shows the next folded row");
+    checks.push("J reaches waiting chats beyond the fourth row");
 
     await setScope({ kind: "project", projectId: "row-fixture-project" }, "active");
     await page.locator(".ct-list").waitFor();
@@ -2857,10 +2945,10 @@ try {
         ),
       );
 
-    const folded = await projectIds();
+    const waiting = await projectIds();
 
-    assert.equal(folded.length, 4, "a project folds its waiting chats on its own");
-    const last = folded.at(-1);
+    assert.deepEqual([...waiting].sort(), [...waitingIds, "error"].sort());
+    const last = waiting.at(-1);
 
     await setActive(last);
     await patchThread("active", {
@@ -3226,6 +3314,62 @@ try {
     await finishRun();
   }
 
+  if (process.argv.includes("--run-context-only")) {
+    await page.evaluate(() => {
+      const fixture = globalThis.__rowInteractions;
+      document.documentElement.dataset.interfaceDetail = "minimalist";
+      document.querySelector('main[data-omnyo-plugin="chat-topics"]').style.width = "280px";
+      fixture.patch("active", {
+        providerId: "codex",
+        host: { id: "local", name: "Mac Pro" },
+        environment: { branchName: "main" },
+      });
+      fixture.render();
+    });
+    const context = page.locator('[data-sidebar-thread-id="active"] .ct-run-context');
+    await context.waitFor({ state: "attached" });
+    assert.equal(await context.isVisible(), false);
+    await page.evaluate(() => (document.documentElement.dataset.interfaceDetail = "detailed"));
+    await context.waitFor();
+    assert.equal(await context.getAttribute("title"), "Codex · main");
+    const logo = context.locator('[data-provider="agent/codex"]');
+    assert.equal(await logo.getAttribute("data-logo"), "/codex.svg");
+    const git = context.locator('[data-icon="GitBranch"]');
+    const left = () => Promise.all([logo, git].map((icon) => icon.evaluate((el) => el.offsetLeft)));
+    const local = await left();
+    await page.evaluate(() => {
+      const fixture = globalThis.__rowInteractions;
+      fixture.localHostId = "local";
+      fixture.render();
+    });
+    await patchThread("active", { host: { id: "local", name: "Renamed Mac" } });
+    assert.equal(await context.getAttribute("title"), "Codex · main");
+    await patchThread("active", { host: { id: "remote", name: "Build Mac" } });
+    await context.getByText("Build Mac", { exact: true }).waitFor();
+    assert.equal(await context.getAttribute("title"), "Codex · main · Build Mac");
+    assert.deepEqual(await left(), local);
+    assert.deepEqual(await context.locator(":scope > span").allTextContents(), [
+      "Codex",
+      "main",
+      "Build Mac",
+    ]);
+    await setScope({ kind: "inbox" });
+    await supplyInbox(fixtureInbox());
+    await expandRunning();
+    const inbox = page.locator('[data-feed-row="active"] .ct-run-context');
+    await inbox.waitFor();
+    assert.equal(await inbox.getAttribute("title"), "Codex · main · Build Mac");
+    await patchThread("active", { environment: null });
+    await inbox.locator('[data-icon="GitBranch"]').waitFor({ state: "detached" });
+    assert.equal(await inbox.getAttribute("title"), "Codex · Build Mac");
+    await page.evaluate(() => (document.documentElement.dataset.interfaceDetail = "minimalist"));
+    assert.equal(await inbox.isVisible(), false);
+    checks.push(
+      "Detailed shows provider, stable branch and remote machine in Projects and Inbox. Minimalist hides the row.",
+    );
+    await finishRun();
+  }
+
   if (runningTitleOnly) {
     await setScope({ kind: "inbox" });
     await supplyInbox(
@@ -3516,8 +3660,24 @@ try {
       "Project Working starts expanded",
     );
     await row("active").waitFor({ state: "visible" });
+    const runningIds = ["active", ...Array.from({ length: 6 }, (_, index) => `extra-${index}`)];
+    await page.evaluate(() => globalThis.__rowInteractions.append(6));
     await setScope({ kind: "inbox" }, null);
-    await supplyInbox(fixtureInbox());
+    await supplyInbox(
+      fixtureInbox({
+        running: runningIds.map((id) => inboxEntry(id, { title: id, view: "running", card: null })),
+      }),
+    );
+
+    const assertAllRunning = async () => {
+      const shown = await page
+        .locator('[data-feed-section="run"] [data-feed-row]')
+        .evaluateAll((rows) => rows.map((row) => row.dataset.feedRow));
+
+      assert.deepEqual(shown.sort(), [...runningIds].sort());
+      assert.equal(await page.locator("[data-more-running]").count(), 0);
+    };
+
     const running = page.locator("[data-feed-running]");
     await running.waitFor({ state: "visible" });
     assert.equal(
@@ -3529,6 +3689,7 @@ try {
     await regular.waitFor();
     assert.equal(await page.getByRole("button", { name: "Inbox", exact: true }).count(), 0);
     await page.locator('[data-feed-section="run"] [data-feed-row="active"]').waitFor();
+    await assertAllRunning();
     assert.equal(await regular.isVisible(), true, "Working opens alongside the other groups");
     await page.locator('[data-feed-section="inbox"] [data-feed-row="human"]').waitFor();
 
@@ -3546,6 +3707,7 @@ try {
     await running.click();
     assert.equal(await running.getAttribute("aria-expanded"), "true");
     await page.locator('[data-feed-section="run"] [data-feed-row="active"]').waitFor();
+    await assertAllRunning();
     checks.push("Working starts open and can fold and open again alongside the other groups");
 
     if (runningOnly) await finishRun();

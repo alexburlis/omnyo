@@ -1,4 +1,4 @@
-import { useMinimalist } from "@/lib/interface-detail";
+import { useInterfaceOption } from "@/lib/interface-detail";
 import { useNavigate } from "react-router-dom";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { NavAction } from "@omnyo/shared-ui/nav-strip";
@@ -8,7 +8,11 @@ import { FooterStatusLine } from "@/components/plugin/FooterStatusLine";
 import { PluginSidebarFooterCards } from "@/components/plugin/PluginSidebarFooterCards";
 import { appCommandTarget } from "@/lib/app-command-targets";
 import { getSettingsRoutePath } from "@/lib/route-paths";
-import { useIsChatOnlyMember } from "@/lib/team";
+import {
+  DEFAULT_SOLO_TEAM_ME,
+  useIsChatOnlyMember,
+  useTeamMe,
+} from "@/lib/team";
 import { getSettingsRouteIntent } from "@/views/settings-view-split";
 import { useUpdateAttention } from "./accountAttention";
 import { RailAccountButton } from "./RailAccountButton";
@@ -22,7 +26,12 @@ export function SidebarFooterBar({
   settingsToggleRoutePath: string;
 }) {
   const isChatOnlyMember = useIsChatOnlyMember();
-  const minimalist = useMinimalist();
+  const presence = useInterfaceOption("presence");
+  const usage = useInterfaceOption("usage");
+  const feedback = useInterfaceOption("feedback");
+
+  const canOpenUpdates =
+    (useTeamMe().data ?? DEFAULT_SOLO_TEAM_ME).role === "owner";
 
   return (
     <div
@@ -32,19 +41,18 @@ export function SidebarFooterBar({
       <RailAccountButton
         isSettingsActive={isSettingsActive}
         settingsToggleRoutePath={settingsToggleRoutePath}
-        hasUpdatesButton={!isChatOnlyMember}
+        hasUpdatesButton={canOpenUpdates}
       />
+      {presence ? <PluginSidebarFooterCards placement="presence" /> : null}
       <FooterStatusLine fadePx={12}>
-        {isChatOnlyMember || minimalist ? null : (
+        {isChatOnlyMember || !usage ? null : (
           <PluginSidebarFooterCards placement="usage" />
         )}
       </FooterStatusLine>
       {isChatOnlyMember ? null : (
         <>
-          {minimalist ? null : (
-            <PluginSidebarFooterCards placement="feedback" />
-          )}
-          <UpdatesAndMachinesButtons minimalist={minimalist} />
+          {!feedback ? null : <PluginSidebarFooterCards placement="feedback" />}
+          <UpdatesAndMachinesButtons canOpenUpdates={canOpenUpdates} />
         </>
       )}
       <SettingsButton
@@ -92,7 +100,12 @@ function SettingsButton({
 }
 
 /** Updates show only when one is waiting; Machines gets a dot when one needs attention. */
-function UpdatesAndMachinesButtons({ minimalist }: { minimalist: boolean }) {
+function UpdatesAndMachinesButtons({
+  canOpenUpdates,
+}: {
+  canOpenUpdates: boolean;
+}) {
+  const hideHealthyMachines = !useInterfaceOption("machines");
   const navigate = useNavigate();
 
   const {
@@ -102,25 +115,30 @@ function UpdatesAndMachinesButtons({ minimalist }: { minimalist: boolean }) {
     staleProviders,
   } = useUpdateAttention();
 
-  const hasAttention = machineAttention.label !== null;
+  const machineLabel = hideHealthyMachines
+    ? machineAttention.issueLabel
+    : machineAttention.label;
+
+  const hasAttention = machineLabel !== null;
 
   return (
     <>
-      {(desktopUpdateReady ||
-        omnyoUpdateAvailable ||
-        staleProviders.length > 0) && (
-        <NavAction
-          icon={<Icon name="Download" aria-hidden="true" />}
-          tooltipSide="top"
-          label="View updates"
-          onClick={() => void navigate(getSettingsRoutePath("updates"))}
-        />
-      )}
-      {!minimalist || hasAttention ? (
+      {canOpenUpdates &&
+        (desktopUpdateReady ||
+          omnyoUpdateAvailable ||
+          staleProviders.length > 0) && (
+          <NavAction
+            icon={<Icon name="Download" aria-hidden="true" />}
+            tooltipSide="top"
+            label="View updates"
+            onClick={() => void navigate(getSettingsRoutePath("updates"))}
+          />
+        )}
+      {!hideHealthyMachines || hasAttention ? (
         <NavAction
           icon={<Icon name="Laptop" aria-hidden="true" />}
           tooltipSide="top"
-          label={machineAttention.label ?? "Machines"}
+          label={machineLabel ?? "Machines"}
           badge={hasAttention ? { tone: "neutral" } : undefined}
           data-testid="rail-machines-button"
           onClick={() => {

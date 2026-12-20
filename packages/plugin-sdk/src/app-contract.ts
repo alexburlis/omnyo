@@ -262,6 +262,8 @@ export interface PluginThreadListProps {
    * user opens elsewhere. Hosts without a project rail omit it.
    */
   experimental_scope?: PluginSidebarScope;
+  /** The viewing device's local daemon host ID, or null when unknown. */
+  experimental_localHostId?: string | null;
   /**
    * Call after the user opens a thread. It closes the mobile sidebar drawer.
    */

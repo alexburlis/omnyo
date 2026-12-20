@@ -112,6 +112,7 @@ export const rpcContract = defineRpcContract({
 
 const COMPLETION_INSTRUCTIONS = [
   "Before every final response, assess whether the whole requested outcome is delivered with proportionate evidence and no material obligation from that request remains. Include earlier commitments, corrections and explicit user-approved scope changes. Only the user can accept a narrower finish line; do not silently substitute a substep, local trial or handoff for the requested outcome.",
+  "Only verified implementations and completed operational actions qualify for archive recommendations. Answers, investigations, reviews, recommendations, plans and drafts are informational even when fully delivered.",
   "A plan, audit, draft, preparation step or handoff is complete only when that bounded deliverable is the user's requested outcome or the user explicitly accepts the changed scope. Once that request is verified, optional polish, speculative follow-up and unrequested later stages do not keep it open.",
   "A provider refusal, partial trial, failed attempt, stopped run or delegated handoff leaves a larger requested outcome unfinished. Report completed parts as progress while the requested outcome remains unmet.",
   "Anything your final response reports as still open, unfixed, unresolved or remaining keeps the chat open, including a defect or stale state you found during this chat's work. Fix it within existing authority before responding, or report the remaining obligation.",

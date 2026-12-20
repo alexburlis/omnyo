@@ -3,14 +3,17 @@ name: composer-predictions
 description: Inspect or request the next-message suggestion in a completed Codex, Claude Code or other provider thread.
 ---
 
-**Same chat** uses a suggestion from the current agent’s normal turn.
+**Same chat** reads two drafts from the current agent’s normal turn.
+`--force` switches drafts locally. For older chats it can build a question from
+the saved assessment, ask for clarification or request a progress update.
+It never calls Account Pooler in this mode.
 **Fixed Codex** checks pooled Codex subscriptions in priority order for every
 chat provider, including Claude Code. It skips known model mismatches and tries
 the next account after a failed allowance check or HTTP 429. Each account needs
 verified included usage and a confirmed zero credit balance. An account marked
 ready for ordinary chats may still fail this check.
 
-The server predicts the next message and archive readiness in the background after successful turns on every provider, including already-read chats. Opening a chat shows the prepared state in the first paint from the conversation bootstrap and never requests inference; the source-validated cache keeps only the latest result per chat and survives reloads and restarts, so unchanged chats are not regenerated. A prediction takes several seconds after the turn ends, so the push-notifications plugin holds a finished-turn notification while the prediction is checking, for at most 30 seconds, and opening the chat from that notification shows the ready suggestion. Transient machine, transport, readiness and timeout failures retry automatically after 1, 5 and 20 minutes, and an unavailable machine is retried again when it reconnects; exhausted allowance retries after 30 and 90 minutes; configuration, model and version failures wait for an explicit Retry. Typing preserves pending results, ready suggestions and errors. The suggestion fills the empty prompt box at its full width as muted text above a "Suggested reply" caption; Send sends it in one click without focusing the box. After a click in the box it stays as a lighter shadow with the same controls, Insert or Tab in the empty box inserts it as an editable draft, Cmd+Z undoes the insert, and typing hides it. Running turns, submission, dismissal and navigation suppress stale suggestions.
+In Fixed Codex mode, the server predicts the next message and archive readiness in the background after successful turns on every provider, including already-read chats. Opening a chat shows the prepared state in the first paint from the conversation bootstrap and never requests inference; the source-validated cache keeps only the latest result per chat and survives reloads and restarts, so unchanged chats are not regenerated. A prediction takes several seconds after the turn ends, so the push-notifications plugin holds a finished-turn notification while the prediction is checking, for at most 30 seconds, and opening the chat from that notification shows the ready suggestion. Transient machine, transport, readiness and timeout failures retry automatically after 1, 5 and 20 minutes, and an unavailable machine is retried again when it reconnects; exhausted allowance retries after 30 and 90 minutes; configuration, model and version failures wait for an explicit Retry. Typing preserves pending results, ready suggestions and errors. The suggestion fills the empty prompt box at its full width as muted text above a "Suggested reply" caption; Send sends it in one click without focusing the box. After a click in the box it stays as a lighter shadow with the same controls, Insert or Tab in the empty box inserts it as an editable draft, Cmd+Z undoes the insert, and typing hides it. Running turns, submission, dismissal and navigation suppress stale suggestions.
 
 Inspect the cached state without requesting model work:
 
@@ -51,7 +54,7 @@ Explicitly request a suggestion and wait for the result:
 omnyo composer-predictions request <thread-id> --json
 ```
 
-`request` reuses the stored prediction while the latest completed turn is unchanged. Omnyo's automatic compaction of an idle chat before its prompt cache expires is not a new turn and keeps the stored prediction. The work basis identifies the conversation, so a verdict stays valid while jobs and other obligations change; core vetoes the recommendation live while they are open. Add `--fresh` to run inference again for that same turn, for example to compare results after a prompt change. The RPC equivalent is `request` with `fresh: true`. Each fresh request uses allowance.
+`request` reuses the stored prediction while the latest completed turn is unchanged. Omnyo's automatic compaction of an idle chat before its prompt cache expires is not a new turn and keeps the stored prediction. The work basis identifies the conversation, so a verdict stays valid while jobs and other obligations change; core vetoes the recommendation live while they are open. In Fixed Codex mode, add `--fresh` to run inference again for that same turn, for example to compare results after a prompt change. The RPC equivalent is `request` with `fresh: true`. Each fresh request uses allowance.
 
 In Fixed Codex mode, a finished chat, where no job, callback, loop or child chat owns the next step, always gets a reply: completed work, a pending decision or an approval the assistant awaits never leaves it empty. A finished chat's stored result without a reply is predicted again; a dismissal is kept. Force a reply while other work owns the next step:
 
@@ -59,14 +62,15 @@ In Fixed Codex mode, a finished chat, where no job, callback, loop or child chat
 omnyo composer-predictions request <thread-id> --force --json
 ```
 
-`--force` runs inference now and requires a reply, so a loop, job or other chat owning the next step no longer causes an omission. The model still will not repeat the latest request unchanged. Running, queued and waiting chats refuse a forced request and report why. The RPC equivalent is `request` with `force: true`; `--force` and `--fresh` cannot be combined. In the app, the same action is Suggest another reply on a suggestion, Suggest anyway on an omitted reply, the Suggest a reply button beside Send while nothing is suggested, and the Suggest a reply command. Each forced request uses allowance. It needs an Account Pooler that accepts `force`; an older one fails with “Update Account Pooler to suggest a reply on demand.” while ordinary predictions keep working.
+In Fixed Codex mode, `--force` runs inference now and requires a reply, so a loop, job or other chat owning the next step no longer causes an omission. The model still will not repeat the latest request unchanged. Running, queued and waiting chats refuse a forced request and report why. The RPC equivalent is `request` with `force: true`; `--force` and `--fresh` cannot be combined. In the app, the same action is Suggest another reply on a suggestion, Suggest anyway on an omitted reply, the Suggest a reply button beside Send while nothing is suggested, and the Suggest a reply command. Each forced request uses allowance. It needs an Account Pooler that accepts `force`; an older one fails with “Update Account Pooler to suggest a reply on demand.” while ordinary predictions keep working.
 
 For Fixed Codex, enable Codex routing in Account Pooler and keep an eligible
 subscription connected. Use Composer Predictions settings to choose the provider
 and the fixed model (default `gpt-6.1-sol`).
 
 The same prediction call returns an advisory archive-readiness verdict and a short
-reason. Ready means the whole requested outcome is delivered with proportionate
+reason. Only verified implementations and completed operational actions qualify for archive recommendations. Answers, investigations, reviews, recommendations, plans and drafts are informational even when fully delivered.
+Ready also requires that the whole requested outcome is delivered with proportionate
 evidence and no material obligation remains. Earlier commitments and later
 corrections still count. A finished plan, audit, draft, preparation step or bounded
 handoff does not wait for unrequested implementation or a possible next project.
@@ -80,11 +84,13 @@ verified submission. Decisions, approvals, access or work still owed by the user
 or agent are not external waits. This advice never authorizes implementation or
 archives a chat.
 
+For a completed request, use `kind: "action"` for a verified change or operation and `kind: "informational"` for a delivered answer. An older completion without a kind cannot recommend archiving.
+
 In **Same chat** mode, agents use `report_chat_outcome` before writing their final reply text to record a CTO-glanceable outcome phrase and
 brief verification reason (aim <= 80 characters each, without commit SHAs, file
 paths, URLs, commands, HTTP codes, or raw logs), or a blocker and next step,
-outside the visible reply, and include `suggestedReply` when a
-useful next user message is clear. Omnyo stores this draft and reads it after
+outside the visible reply, and include `suggestedReply` and a distinct
+`alternateReply`. Omnyo stores the drafts and reads them after
 the turn. In **Fixed Codex** mode, `report_chat_outcome` is omitted and readiness/Glance updates run out of band after the turn. Answer the user normally. Reports apply only to the matching input
 and successful turn. A reported blocker overrides a positive prediction. Older
 replies with explicit `Not ready:` reports can still keep a chat open.
@@ -107,7 +113,7 @@ show “This prediction did not record why it omitted a reply.” without reques
 new inference. A suggestion, new turn or dismissal clears the omission reason.
 
 The `status` and `request` CLI commands and RPCs expose `archiveReadiness`
-(`ready`, `reason` and `waitingOn`, the external event or null); it is null before a successful prediction. A new turn or queued work clears both assessments. Open work withholds the
+(`ready`, optional `kind`, `reason` and `waitingOn`, the external event or null); it is null before a successful prediction. A new turn or queued work clears both assessments. Open work withholds the
 recommendation in core without touching the stored verdict or suggestion. Background inference remains serial and checks the same allowance as manual predictions. A chat that just finished is admitted at once and shows as checking while it waits for the inference slot, ahead of background sweeps, with the latest finished chat first; the four-minute deadline starts when its inference starts.
 
 When Chat Topics is enabled, the same prediction call also picks the one

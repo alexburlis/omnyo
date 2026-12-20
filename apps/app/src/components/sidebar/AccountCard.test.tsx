@@ -8,7 +8,9 @@ import {
   removeNativeShellForTest,
 } from "@/test/native-shell-test-utils";
 import { renderWithProviders } from "@/test/renderWithProviders";
+import { Sidebar, SidebarProvider } from "@/components/ui/sidebar";
 import { AccountCard } from "./AccountCard";
+import { RailAccountButton } from "./RailAccountButton";
 
 const useAccountAttentionMock = vi.hoisted(() => vi.fn());
 
@@ -32,6 +34,13 @@ vi.mock("@/lib/plugin-slots", () => ({
   usePluginSlots: () => ({ sidebarFooterItems: [] }),
 }));
 
+vi.mock("@/components/layout/AccountAvatar", () => ({
+  useAccountConnection: () => ({
+    data: { displayName: "Alex", role: "owner" },
+    label: "Connected",
+  }),
+}));
+
 vi.mock("@/hooks/useTheme", () => ({
   setPreferredTheme: vi.fn(),
   useThemePreference: () => "system",
@@ -51,7 +60,7 @@ function makeAccountAttention(updateNowState: "offer" | "updating" | "none") {
   return {
     account: {
       connection: "connected",
-      data: { displayName: "Alex", avatarUrl: null },
+      data: { displayName: "Alex", avatarUrl: null, role: "owner" },
       label: "Connected",
     },
     inventory: {
@@ -78,6 +87,49 @@ afterEach(() => {
 });
 
 describe("AccountCard", () => {
+  it.each(
+    ["/threads/one", "/settings", "/settings/appearance"].flatMap((from) => {
+      const togglePath = from.startsWith("/settings") ? "/" : "/settings";
+
+      return [
+        {
+          from,
+          togglePath,
+          action: "Server update available",
+          to: "/settings/updates",
+        },
+        { from, togglePath, action: "Settings", to: togglePath },
+        { from, togglePath, action: "Mobile app", to: "/settings/mobile" },
+      ];
+    }),
+  )(
+    "dismisses the compact drawer when choosing $action from $from",
+    async ({ from, togglePath, action, to }) => {
+      installNativeShellForTest({ profileMode: "connect" });
+      useAccountAttentionMock.mockReturnValue(makeAccountAttention("offer"));
+
+      renderWithProviders(
+        <SidebarProvider defaultOpenMobile>
+          <Sidebar>
+            <RailAccountButton settingsToggleRoutePath={togglePath} />
+          </Sidebar>
+          <LocationReadout />
+        </SidebarProvider>,
+        { compactViewport: true, router: { initialEntries: [from] } },
+      );
+
+      const backdrop = screen.getByTestId("sidebar-mobile-backdrop");
+      expect(backdrop.dataset.state).toBe("open");
+      fireEvent.click(screen.getByTestId("rail-account-button"));
+      fireEvent.click(await screen.findByText(action));
+      expect(screen.getByTestId("location-pathname").textContent).toBe(to);
+      expect(backdrop.dataset.state).toBe("closed");
+      expect(
+        screen.getByTestId("rail-account-button").getAttribute("aria-expanded"),
+      ).toBe("false");
+    },
+  );
+
   it("routes Connect mobile taps on Server update available to /settings/updates instead of opening UpdateOmnyoNowDialog", () => {
     installNativeShellForTest({ profileMode: "connect" });
     useAccountAttentionMock.mockReturnValue(makeAccountAttention("offer"));
