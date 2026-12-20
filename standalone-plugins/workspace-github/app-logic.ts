@@ -59,6 +59,7 @@ export function routeToSubPath(route: Route): string {
 }
 
 interface ParsedQuery {
+  kind?: Item["kind"];
   states: string[];
   assignees: string[];
   authors: string[];
@@ -105,7 +106,11 @@ export function parseQuery(query: string): ParsedQuery {
 
     if (idx > 0 && value.length === 0) continue;
 
-    if (key === "is" || key === "state") {
+    const kind = value.toLowerCase();
+
+    if ((key === "is" || key === "type") && (kind === "pr" || kind === "issue")) {
+      parsed.kind = kind;
+    } else if (key === "is" || key === "state") {
       parsed.states.push(STATE_VALUES.get(value.toLowerCase()) ?? value.toUpperCase());
     } else if (key === "assignee") {
       parsed.assignees.push(value.toLowerCase());
@@ -127,14 +132,30 @@ export function parseQuery(query: string): ParsedQuery {
   return parsed;
 }
 
+export function clearQualifier(query: string, field: "kind" | "state"): string {
+  const pattern =
+    field === "kind"
+      ? /^(?:is|type):"?(?:issue|pr)"?$/iu
+      : /^(?:is|state):"?(?:open|closed|merged|all)"?$/iu;
+
+  return tokenizeQuery(query)
+    .filter((token) => !pattern.test(token))
+    .join(" ");
+}
+
+export function matchesState(item: Item, states: string[]): boolean {
+  return (
+    states.length === 0 ||
+    states.includes("ALL") ||
+    states.includes(item.state) ||
+    (item.state === "MERGED" && states.includes("CLOSED"))
+  );
+}
+
 export function matchesQuery(item: Item, query: ParsedQuery, viewer: string | null): boolean {
-  if (
-    query.states.length > 0 &&
-    !query.states.includes("ALL") &&
-    !query.states.includes(item.state)
-  ) {
-    return false;
-  }
+  if (query.kind && query.kind !== item.kind) return false;
+
+  if (!matchesState(item, query.states)) return false;
 
   if (query.assignees.length > 0) {
     const wanted = query.assignees.map((login) =>
@@ -191,6 +212,8 @@ export interface Suggestion {
 }
 
 const QUALIFIER_KEYS: Array<{ key: string; hint: string }> = [
+  { key: "is:", hint: "pr, issue, open, closed, merged" },
+  { key: "state:", hint: "open or closed" },
   { key: "repo:", hint: "in repository" },
   { key: "author:", hint: "opened by, or @me" },
   { key: "label:", hint: "has label" },
@@ -224,7 +247,7 @@ export function buildSuggestions(
   const matches = (value: string) => value.toLowerCase().includes(partial);
 
   if (key === "is" || key === "state") {
-    const states = ["open", "closed", "merged", "all"];
+    const states = [...(key === "is" ? ["pr", "issue"] : []), "open", "closed", "merged", "all"];
 
     return states.flatMap((state) =>
       matches(state)
@@ -234,7 +257,7 @@ export function buildSuggestions(
               label: state,
               icon: {
                 kind: "state",
-                itemKind: "pr",
+                itemKind: state === "issue" ? "issue" : "pr",
                 state: STATE_VALUES.get(state) ?? "OPEN",
               },
             },
