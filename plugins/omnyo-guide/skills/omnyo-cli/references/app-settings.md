@@ -313,7 +313,7 @@ may support only some modes. Unsupported choices fail rather than expand access.
   GitHub when available. It keeps existing pins and hidden choices. Extra
   icons wrap into new rows.
 - Click the title above the strip to search **All apps**. Unpinned shortcuts
-  appear under **Available**. Click the pin or press Alt+Enter to put one back.
+  appear under **Available**. Click **+** or press Alt+Enter to put one back.
   Plugins without a navigation panel have no shortcut.
 - Right-click any icon to change icon size or choose **Customize apps**.
   Drag to reorder, or use Alt+Left and Alt+Right. Drag between the list

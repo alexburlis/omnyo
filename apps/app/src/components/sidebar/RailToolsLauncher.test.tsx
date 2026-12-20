@@ -69,6 +69,49 @@ describe("Tools launcher", () => {
     expect(screen.getByText("All projects")).toBeTruthy();
   });
 
+  it("moves by position until typing switches the dock to search results", () => {
+    const onTogglePin = vi.fn();
+    render(
+      <TooltipProvider>
+        <RailToolsLauncher
+          entries={["A", "B", "C", "D", "E", "F", "G", "H", "I"].map((id) =>
+            tool(id, "App " + id),
+          )}
+          pinnedKeys={["A", "B", "C", "D", "E", "F"]}
+          scopeLabel="All projects"
+          onTogglePin={onTogglePin}
+          onOpenTool={vi.fn()}
+          onOpenPlugins={vi.fn()}
+          onCustomize={vi.fn()}
+        />
+      </TooltipProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Tools" }));
+    const search = screen.getByRole("combobox");
+
+    function move(key: string) {
+      fireEvent.keyDown(search, { key });
+
+      return document.getElementById(
+        search.getAttribute("aria-activedescendant")!,
+      )?.textContent;
+    }
+
+    expect(move("ArrowRight")).toBe("App B");
+    expect(move("ArrowDown")).toBe("App F");
+    expect(move("ArrowDown")).toBe("App H");
+    expect(move("ArrowDown")).toBe("App I");
+    expect(move("ArrowUp")).toBe("App G");
+    fireEvent.change(search, { target: { value: "app" } });
+    expect(fireEvent.keyDown(search, { key: "ArrowRight" })).toBe(true);
+    expect(move("ArrowDown")).toBe("App B");
+    fireEvent.keyDown(search, { key: "Enter", altKey: true });
+    expect(onTogglePin).toHaveBeenCalledWith("B");
+    fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
+    expect(document.activeElement).toBe(search);
+    expect(move("ArrowDown")).toBe("App E");
+  });
+
   it("opens filtered results with Return and opens beside with Command-Return", () => {
     const first = openTools();
     fireEvent.change(first.search, { target: { value: "sentry" } });

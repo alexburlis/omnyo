@@ -16,7 +16,9 @@ import {
 } from "@omnyo/shared-ui/context-menu";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { truncateMenuLabel } from "@omnyo/shared-ui/menu-styles";
-import { SearchField } from "@omnyo/shared-ui/search-field";
+import { GlassInput } from "./glassy/glass-input";
+import { GlassDock, GlassDockItem } from "./glassy/glass-dock";
+import "./glassy/app-picker.css";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import { NavAction } from "@omnyo/shared-ui/nav-strip";
 import { RailIconSize } from "./RailIconSize";
@@ -46,6 +48,16 @@ export type RailEntry = SidebarVisibilityItem &
     | { kind: "tool"; pluginId: string | null }
     | { kind: "launcher" }
   );
+
+function rowsOf(entries: RailEntry[], columns: number) {
+  const rows: RailEntry[][] = [];
+
+  for (let i = 0; i < entries.length; i += columns) {
+    rows.push(entries.slice(i, i + columns));
+  }
+
+  return rows;
+}
 
 interface RailToolsLauncherProps {
   switcherTitle?: string;
@@ -102,13 +114,17 @@ export function RailToolsLauncher({
 
   const resultsRef = useRef<HTMLDivElement>(null);
 
-  function show(next: "all" | "tools") {
-    setPanel({ open: true, view: next });
-    setQuery("");
+  function changeQuery(value: string) {
+    setQuery(value);
     setHighlightedId(null);
-    setAnnouncement("");
 
     if (resultsRef.current) resultsRef.current.scrollTop = 0;
+  }
+
+  function show(next: "all" | "tools") {
+    setPanel({ open: true, view: next });
+    changeQuery("");
+    setAnnouncement("");
     inputRef.current?.focus();
   }
 
@@ -148,6 +164,9 @@ export function RailToolsLauncher({
   const available = matching
     .filter((entry) => !pinned.has(entry.id))
     .sort((a, b) => a.title.localeCompare(b.title));
+
+  const dockRows = rowsOf(pinnedEntries, search ? 1 : 4);
+  const libraryRows = rowsOf(available, search || isCompact ? 1 : 2);
 
   const selectable = [...pinnedEntries, ...available].filter(
     (entry) => !entry.disabled,
@@ -190,17 +209,42 @@ export function RailToolsLauncher({
   const handleSearchKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (selected === undefined || event.nativeEvent.isComposing) return;
 
-    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+    const vertical = event.key === "ArrowDown" || event.key === "ArrowUp";
+
+    const horizontal =
+      !query && (event.key === "ArrowLeft" || event.key === "ArrowRight");
+
+    if (vertical || horizontal) {
       event.preventDefault();
-      const currentIndex = selectable.indexOf(selected);
-      const step = event.key === "ArrowDown" ? 1 : -1;
 
-      const next =
-        selectable[
-          (currentIndex + step + selectable.length) % selectable.length
-        ];
+      const direction =
+        event.key === "ArrowDown" || event.key === "ArrowRight" ? 1 : -1;
 
-      if (next === undefined) return;
+      let next: RailEntry | undefined;
+
+      if (horizontal) {
+        next =
+          selectable[
+            (selectable.indexOf(selected) + direction + selectable.length) %
+              selectable.length
+          ];
+      } else {
+        const all = [...dockRows, ...libraryRows];
+        const index = all.findIndex((row) => row.includes(selected));
+        const column = all[index]!.indexOf(selected);
+
+        for (let step = 1; step <= all.length; step++) {
+          const row =
+            all[(index + step * direction + all.length) % all.length]!;
+
+          const target = row[Math.min(column, row.length - 1)];
+          next = target?.disabled ? row.find((item) => !item.disabled) : target;
+
+          if (next) break;
+        }
+      }
+
+      if (!next) return;
       setHighlightedId(next.id);
       document
         .getElementById(rowId(next.id))
@@ -221,110 +265,121 @@ export function RailToolsLauncher({
     }
   };
 
-  const renderGroup = (label: string, rows: readonly RailEntry[]) =>
-    rows.length === 0 ? null : (
-      <div role="rowgroup" aria-label={label} className="not-first:mt-2">
+  const renderGroup = (label: string, rows: RailEntry[][], inDock: boolean) => {
+    if (!rows.length) return null;
+    const Container = inDock ? GlassDock : "div";
+
+    return (
+      <div role="rowgroup" aria-label={label} className="picker-section">
         <div role="row">
-          <span
-            role="columnheader"
-            className="flex items-center gap-1.5 px-2.5 pt-1.5 pb-1 text-xs font-medium text-muted-foreground"
-          >
-            {label}
-            <span aria-hidden className="text-subtle-foreground tabular-nums">
-              {rows.length}
+          <div role="columnheader" className="picker-heading">
+            <span>{label}</span>
+            <span className="text-subtle-foreground tabular-nums">
+              {rows.flat().length}
             </span>
-          </span>
+          </div>
         </div>
-        {rows.map((entry) => {
-          const isPinned = pinned.has(entry.id);
-          const pluginId = entry.kind === "tool" ? entry.pluginId : null;
+        <Container className={inDock ? undefined : "picker-library"}>
+          {rows.map((row) => (
+            <div key={row[0]!.id} role="row" className="picker-row">
+              {row.map((entry) => {
+                const isPinned = pinned.has(entry.id);
+                const pluginId = entry.kind === "tool" ? entry.pluginId : null;
 
-          const preload = () => {
-            if (pluginId && !entry.disabled) preloadPluginPanelIntent(pluginId);
-          };
+                const preload = () => {
+                  if (pluginId && !entry.disabled)
+                    preloadPluginPanelIntent(pluginId);
+                };
 
-          return (
-            <ContextMenu key={entry.id}>
-              <ContextMenuTrigger asChild>
-                <div
-                  id={rowId(entry.id)}
-                  role="row"
-                  aria-selected={entry.id === selected?.id}
-                  data-tool-row={entry.kind === "tool" ? entry.id : undefined}
-                  className="flex min-h-9 min-w-0 items-center rounded-lg pr-1 aria-selected:bg-state-hover pointer-coarse:min-h-11"
-                  onPointerEnter={preload}
-                  onPointerMove={() => {
-                    if (!entry.disabled) setHighlightedId(entry.id);
-                  }}
-                  onFocus={preload}
-                >
-                  <div role="gridcell" className="min-w-0 flex-1">
-                    <button
-                      type="button"
-                      tabIndex={-1}
-                      disabled={entry.disabled}
-                      className="flex h-9 w-full min-w-0 items-center gap-2.5 px-2.5 text-left text-sm disabled:opacity-50 pointer-coarse:h-11"
-                      onPointerDown={preload}
-                      onClick={(event) =>
-                        activate(entry, classifyOpenIntent(event) ?? "here")
-                      }
+                const badge = (
+                  <RailBadgeRowIndicator
+                    badge={badges?.get(entry.id)}
+                    className="picker-badge"
+                  />
+                );
+
+                return (
+                  <ContextMenu key={entry.id}>
+                    <ContextMenuTrigger asChild>
+                      <div
+                        id={rowId(entry.id)}
+                        role="gridcell"
+                        aria-selected={entry.id === selected?.id}
+                        data-tool-row={
+                          entry.kind === "tool" ? entry.id : undefined
+                        }
+                        data-app={entry.id}
+                        className="picker-cell"
+                        onPointerEnter={preload}
+                        onPointerMove={() => {
+                          if (!entry.disabled) setHighlightedId(entry.id);
+                        }}
+                        onFocus={preload}
+                      >
+                        <GlassDockItem
+                          type="button"
+                          label={entry.title}
+                          title={entry.title}
+                          className="picker-open"
+                          tabIndex={-1}
+                          disabled={entry.disabled}
+                          onPointerDown={preload}
+                          onClick={(event) =>
+                            activate(entry, classifyOpenIntent(event) ?? "here")
+                          }
+                        >
+                          <span className="picker-art">
+                            {entry.icon}
+                            {badge}
+                          </span>
+                          {entry.kind === "launcher" && !inDock && (
+                            <Icon
+                              name="ChevronRight"
+                              className="picker-next size-3.5 text-muted-foreground"
+                              aria-hidden
+                            />
+                          )}
+                        </GlassDockItem>
+                        <Button
+                          type="button"
+                          size="icon-sm"
+                          variant="ghost"
+                          tabIndex={-1}
+                          aria-label={`Pin ${entry.title}`}
+                          aria-pressed={isPinned}
+                          aria-keyshortcuts="Alt+Enter"
+                          className="picker-pin"
+                          onClick={() => togglePin(entry)}
+                        >
+                          <Icon
+                            name={isPinned ? "Minus" : "Plus"}
+                            aria-hidden
+                          />
+                        </Button>
+                      </div>
+                    </ContextMenuTrigger>
+                    <ContextMenuContent
+                      size="default"
+                      aria-label={truncateMenuLabel(`${entry.title} options`)}
                     >
-                      <span className="flex size-5 shrink-0 items-center justify-center text-muted-foreground [&>*]:size-4.5">
-                        {entry.icon}
-                      </span>
-                      <span className="min-w-0 flex-1 truncate">
-                        {entry.title}
-                      </span>
-                      {entry.kind === "launcher" ? (
-                        <Icon
-                          name="ChevronRight"
-                          className="size-3.5 text-muted-foreground"
-                          aria-hidden
-                        />
-                      ) : (
-                        <RailBadgeRowIndicator badge={badges?.get(entry.id)} />
-                      )}
-                    </button>
-                  </div>
-                  <div role="gridcell" className="shrink-0">
-                    <Button
-                      type="button"
-                      size="icon"
-                      variant="ghost"
-                      tabIndex={-1}
-                      aria-label={`Pin ${entry.title}`}
-                      aria-pressed={isPinned}
-                      aria-keyshortcuts="Alt+Enter"
-                      className="text-subtle-foreground aria-pressed:bg-transparent aria-pressed:text-foreground aria-pressed:hover:bg-state-hover"
-                      onClick={() => togglePin(entry)}
-                    >
-                      <Icon
-                        name="Pin"
-                        aria-hidden
-                        className={cn("size-3.5", isPinned && "fill-current")}
+                      <RailToolContextMenuItems
+                        showOpenBeside={!isCompact && entry.kind === "tool"}
+                        openBesideDisabled={entry.disabled}
+                        openBesideLabel={openBesideLabel}
+                        onOpenBeside={() => activate(entry, "beside")}
+                        togglePinLabel={isPinned ? "Unpin" : "Pin"}
+                        onTogglePin={() => togglePin(entry)}
                       />
-                    </Button>
-                  </div>
-                </div>
-              </ContextMenuTrigger>
-              <ContextMenuContent
-                size="default"
-                aria-label={truncateMenuLabel(`${entry.title} options`)}
-              >
-                <RailToolContextMenuItems
-                  showOpenBeside={!isCompact && entry.kind === "tool"}
-                  openBesideDisabled={entry.disabled}
-                  openBesideLabel={openBesideLabel}
-                  onOpenBeside={() => activate(entry, "beside")}
-                  togglePinLabel={isPinned ? "Unpin" : "Pin"}
-                  onTogglePin={() => togglePin(entry)}
-                />
-              </ContextMenuContent>
-            </ContextMenu>
-          );
-        })}
+                    </ContextMenuContent>
+                  </ContextMenu>
+                );
+              })}
+            </div>
+          ))}
+        </Container>
       </div>
     );
+  };
 
   return (
     <Popover open={open} onOpenChange={changeOpen}>
@@ -334,7 +389,7 @@ export function RailToolsLauncher({
             type="button"
             className={cn(
               MACOS_APP_REGION_NO_DRAG_CLASS,
-              "flex h-7 min-w-0 max-w-full items-center gap-1.5 rounded-lg px-2.5 hover:bg-state-hover data-[state=open]:bg-state-hover",
+              "picker-title flex h-8 min-w-0 max-w-full items-center gap-2 rounded-full px-3",
             )}
             ref={buttonRef}
             aria-label={`${switcherTitle} · All apps`}
@@ -407,9 +462,9 @@ export function RailToolsLauncher({
           switcher ? "nav-rail-app-switcher" : "nav-rail-tools-launcher"
         }
         collisionPadding={10}
-        className="flex max-h-(--radix-popover-content-available-height) w-[min(21rem,calc(100vw-20px))] min-w-0 flex-col overflow-hidden p-0 max-md:w-full"
+        className="app-picker lg-popover-content flex max-h-(--radix-popover-content-available-height) w-[min(25rem,calc(100vw-20px))] min-w-0 flex-col overflow-hidden p-0 max-md:w-full"
       >
-        <div className="flex shrink-0 items-center gap-2 border-b border-hairline px-3 py-2 focus-within:border-ring/50">
+        <div className="picker-header">
           {switcher && view === "tools" && (
             <Button
               type="button"
@@ -421,45 +476,65 @@ export function RailToolsLauncher({
               <Icon name="ArrowLeft" aria-hidden />
             </Button>
           )}
-          <SearchField
-            ref={inputRef}
-            role="combobox"
-            aria-label={prompt}
-            aria-expanded={open}
-            aria-haspopup="grid"
-            aria-controls={resultsId}
-            aria-activedescendant={
-              selected === undefined ? undefined : rowId(selected.id)
-            }
-            placeholder={`${prompt}…`}
-            className="flex-1 [&>input]:h-8 [&>input]:border-0 [&>input]:bg-transparent [&>input]:text-sm [&>input]:focus-visible:outline-none [&>input]:pointer-coarse:text-base"
-            value={query}
-            onKeyDown={handleSearchKeyDown}
-            onValueChange={(value) => {
-              setQuery(value);
-              setHighlightedId(null);
-
-              if (resultsRef.current) resultsRef.current.scrollTop = 0;
-            }}
-          />
-          {!query && (
-            <span
-              className="max-w-[40%] truncate pr-1 text-xs text-subtle-foreground"
-              title={scopeLabel}
-            >
-              {scopeLabel}
-            </span>
-          )}
+          <div className="picker-search">
+            <Icon
+              name="Search"
+              aria-hidden
+              className="pointer-events-none absolute left-3 size-4 text-muted-foreground"
+            />
+            <GlassInput
+              ref={inputRef}
+              role="combobox"
+              aria-label={prompt}
+              aria-expanded={open}
+              aria-haspopup="grid"
+              aria-controls={resultsId}
+              aria-activedescendant={
+                selected === undefined ? undefined : rowId(selected.id)
+              }
+              placeholder={`${prompt}…`}
+              spellCheck={false}
+              autoComplete="off"
+              enterKeyHint="search"
+              value={query}
+              onKeyDown={handleSearchKeyDown}
+              onChange={(event) => changeQuery(event.target.value)}
+            />
+            {query ? (
+              <Button
+                type="button"
+                size="icon-xs"
+                variant="ghost"
+                aria-label="Clear search"
+                className="absolute right-2 rounded-full text-muted-foreground"
+                onClick={() => {
+                  changeQuery("");
+                  inputRef.current?.focus();
+                }}
+              >
+                <Icon name="X" aria-hidden />
+              </Button>
+            ) : (
+              <span
+                className="pointer-events-none absolute right-3 max-w-[42%] truncate text-xs text-subtle-foreground"
+                title={scopeLabel}
+              >
+                {scopeLabel}
+              </span>
+            )}
+          </div>
         </div>
         <div
           id={resultsId}
           ref={resultsRef}
           role="grid"
           aria-label={heading}
-          className="min-h-0 max-h-[min(26rem,55dvh)] overflow-y-auto overscroll-contain p-1.5 [scrollbar-width:thin]"
+          className="picker-results"
+          data-single-column={!!search || isCompact}
+          data-navigating={!!search || highlightedId !== null}
         >
-          {renderGroup("Pinned", pinnedEntries)}
-          {renderGroup("Available", available)}
+          {renderGroup("Pinned", dockRows, !search)}
+          {renderGroup("Available", libraryRows, false)}
           {matching.length === 0 && (
             <div role="row">
               <span
@@ -471,12 +546,12 @@ export function RailToolsLauncher({
             </div>
           )}
         </div>
-        <div className="flex shrink-0 flex-wrap items-center justify-between gap-1 border-t border-hairline p-1.5">
+        <div className="picker-actions">
           <Button
             type="button"
             variant="ghost"
             size="sm"
-            className="h-8 gap-2 rounded-lg text-xs text-muted-foreground"
+            className="h-8 gap-2 rounded-full px-3 text-xs"
             {...getPluginsRouteIntent()}
             onClick={() => {
               changeOpen(false);
@@ -490,7 +565,7 @@ export function RailToolsLauncher({
             type="button"
             variant="ghost"
             size="sm"
-            className="h-8 gap-2 rounded-lg text-xs text-muted-foreground"
+            className="h-8 gap-2 rounded-full px-3 text-xs"
             onClick={() => {
               changeOpen(false);
               onCustomize();
