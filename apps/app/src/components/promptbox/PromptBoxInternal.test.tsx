@@ -3007,7 +3007,10 @@ describe("PromptBoxInternal plugin composer actions", () => {
       );
 
       const store = createStore();
-      store.set(interfaceDetailPreferenceAtom, compact && !phone ? "minimalist" : "detailed");
+      store.set(
+        interfaceDetailPreferenceAtom,
+        compact && !phone ? "minimalist" : "detailed",
+      );
 
       render(
         <CompactViewportOverrideProvider isCompactViewport={phone}>

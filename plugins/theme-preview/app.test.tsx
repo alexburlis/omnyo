@@ -1145,23 +1145,6 @@ describe("Theme Preview", () => {
 
     expect(trigger.getAttribute("data-state")).toBe("closed");
 
-    const width = vi
-      .spyOn(HTMLElement.prototype, "clientWidth", "get")
-      .mockReturnValue(1280);
-
-    const height = vi
-      .spyOn(HTMLElement.prototype, "clientHeight", "get")
-      .mockReturnValue(800);
-
-    const anchor = vi
-      .spyOn(trigger, "getBoundingClientRect")
-      .mockReturnValue(new DOMRect(100, 100, 120, 32));
-
-    onTestFinished(() => {
-      width.mockRestore();
-      height.mockRestore();
-      anchor.mockRestore();
-    });
     fireEvent.click(trigger);
 
     const card = await waitFor(() => {

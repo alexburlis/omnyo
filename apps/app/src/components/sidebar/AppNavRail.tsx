@@ -124,7 +124,10 @@ import {
 import { useRailPluginBadges } from "./useRailPluginBadges";
 import { RailToolsLauncher, type RailEntry } from "./RailToolsLauncher";
 import { useRailItems } from "./useRailItems";
-import { appStripDisclosedAtom, useInterfaceOption } from "@/lib/interface-detail";
+import {
+  appStripDisclosedAtom,
+  useInterfaceOption,
+} from "@/lib/interface-detail";
 import { useIsChatListShown } from "./chatListShown";
 
 export interface NavRailCustomizeState {
@@ -862,7 +865,9 @@ export function AppNavRail({
     },
   };
 
-  const raisedSpace = pinnedKeys.includes(activeItemId ?? "") ? null : (resolvedSpace ?? shownSpace);
+  const raisedSpace = pinnedKeys.includes(activeItemId ?? "")
+    ? null
+    : (resolvedSpace ?? shownSpace);
 
   const renderSpace = (space: (typeof availableSpaces)[number]) => (
     <RailSpaceTile
@@ -890,7 +895,11 @@ export function AppNavRail({
                 : undefined
       }
       onOpenSpace={handleOpenSpace}
-      onOpenComposer={space.id === "agents" && sidebarScope.kind === "project" ? () => setRootComposeProjectId(sidebarScope.projectId) : undefined}
+      onOpenComposer={
+        space.id === "agents" && sidebarScope.kind === "project"
+          ? () => setRootComposeProjectId(sidebarScope.projectId)
+          : undefined
+      }
       rememberedRoute={sidebarSpaceRoute(space.id, spaceRoutes, sidebarScope)}
     />
   );

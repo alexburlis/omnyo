@@ -987,7 +987,10 @@ function FollowUpPromptBoxWithComposer({
 
   const machineStatus =
     showMachineInStatus && standaloneMachineId ? (
-      <ThreadExecutionMachine hostId={standaloneMachineId} nonDefaultOnly={!quietDesktop || !showMachineName} />
+      <ThreadExecutionMachine
+        hostId={standaloneMachineId}
+        nonDefaultOnly={!quietDesktop || !showMachineName}
+      />
     ) : null;
 
   const composerElement = (

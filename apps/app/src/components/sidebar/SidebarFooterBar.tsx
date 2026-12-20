@@ -100,7 +100,11 @@ function SettingsButton({
 }
 
 /** Updates show only when one is waiting; Machines gets a dot when one needs attention. */
-function UpdatesAndMachinesButtons({ canOpenUpdates }: { canOpenUpdates: boolean }) {
+function UpdatesAndMachinesButtons({
+  canOpenUpdates,
+}: {
+  canOpenUpdates: boolean;
+}) {
   const hideHealthyMachines = !useInterfaceOption("machines");
   const navigate = useNavigate();
 

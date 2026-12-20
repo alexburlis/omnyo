@@ -48,10 +48,21 @@ function renderSidebar(activePluginId: string | null = null, owner = false) {
       </TooltipProvider>
     </MemoryRouter>
   );
+
   if (!owner) return render(sidebar);
-  const client = new QueryClient({defaultOptions:{ queries:{ staleTime: Infinity, retry: false } }});
-  client.setQueryData(teamMeQueryKey(), { ...DEFAULT_SOLO_TEAM_ME, role: "owner" });
-  return render(<QueryClientProvider client={client}>{sidebar}</QueryClientProvider>);
+
+  const client = new QueryClient({
+    defaultOptions: { queries: { staleTime: Infinity, retry: false } },
+  });
+
+  client.setQueryData(teamMeQueryKey(), {
+    ...DEFAULT_SOLO_TEAM_ME,
+    role: "owner",
+  });
+
+  return render(
+    <QueryClientProvider client={client}>{sidebar}</QueryClientProvider>,
+  );
 }
 
 afterEach(() => {

@@ -103,7 +103,12 @@ export const interfaceDetailAtom = atom(
 export const pendingPresetAtom = atom<InterfaceDetail | null>(null);
 
 function presetValue(key: InterfaceOption, detail: InterfaceDetail) {
-  return key === "apps" || key === "usage" || key === "presence" || detail === "detailed";
+  return (
+    key === "apps" ||
+    key === "usage" ||
+    key === "presence" ||
+    detail === "detailed"
+  );
 }
 
 export const customizedAtom = atom((get) => {

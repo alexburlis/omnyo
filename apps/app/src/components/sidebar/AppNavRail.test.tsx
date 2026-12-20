@@ -262,8 +262,6 @@ const ALL_KEYS = [
 
 const DOCS_PATH = getPluginPanelRoutePath({ pluginId: "garden", path: "docs" });
 
-
-
 function WorkspaceProbe() {
   const store = useStore();
   const { pathname, search, hash } = useLocation();
@@ -591,7 +589,10 @@ describe("AppNavRail", () => {
 
   it("opens customization from the collapsed Apps and tools button", async () => {
     localStorage.setItem("omnyo.interfaceDetail", "minimalist");
-    localStorage.setItem("omnyo.interfaceOptions", JSON.stringify({ apps: false }));
+    localStorage.setItem(
+      "omnyo.interfaceOptions",
+      JSON.stringify({ apps: false }),
+    );
     renderRail(THREAD_PATH);
     fireEvent.contextMenu(
       screen.getByRole("button", { name: /Apps and tools/ }),
@@ -606,7 +607,10 @@ describe("AppNavRail", () => {
 
   it("keeps desktop navigation one click away in Minimalist", () => {
     localStorage.setItem("omnyo.interfaceDetail", "minimalist");
-    localStorage.setItem("omnyo.interfaceOptions", JSON.stringify({ apps: false }));
+    localStorage.setItem(
+      "omnyo.interfaceOptions",
+      JSON.stringify({ apps: false }),
+    );
     renderRail(THREAD_PATH);
     localStorage.removeItem("omnyo.interfaceDetail");
     expect(screen.queryByTestId("rail-machines-button")).toBeNull();
