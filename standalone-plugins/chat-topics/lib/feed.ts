@@ -77,6 +77,17 @@ export interface RowLine {
   reason: string | null;
 }
 
+function reconnectReason(node: ChatNode): string | null {
+  if (node.state !== "que") return null;
+  const offline = node.family.find((thread) => thread.runtimeStatus === "waiting-for-host");
+
+  if (!offline) return null;
+  const host = offline.host;
+  const machine = host && host.name !== host.id ? host.name.trim() : null;
+
+  return `Waiting for ${machine || "the execution machine"} to reconnect.`;
+}
+
 export function rowLine(node: ChatNode): RowLine {
   const source = familyWorkSource(node);
   const work = source.work;
@@ -97,12 +108,13 @@ export function rowLine(node: ChatNode): RowLine {
     ...node.family.flatMap((thread) =>
       (thread.work?.optionalInput ?? []).map((input) => describe(thread, input.label)),
     ),
-    describe(
-      source,
-      work.primary.label === "external"
-        ? (work.assessment.waitingOn ?? work.primary.reason.text)
-        : work.primary.reason.text,
-    ),
+    reconnectReason(node) ??
+      describe(
+        source,
+        work.primary.label === "external"
+          ? (work.assessment.waitingOn ?? work.primary.reason.text)
+          : work.primary.reason.text,
+      ),
     ...(node.state === "need" || optionalDecision
       ? node.family.flatMap((thread) =>
           (thread.work?.activity ?? []).map((activity) => describe(thread, activity.label)),
@@ -171,6 +183,9 @@ export function rowSummary(node: ChatNode, subtitle: string | null): string | nu
     return cleanNeedsYouSubtitle(text) === null ? null : text;
   };
 
+  const reconnect = reconnectReason(node);
+
+  if (reconnect !== null) return reconnect;
   const reason = meaningful(rowLine(node).reason);
 
   if (node.state === "failed") return reason;

@@ -245,6 +245,37 @@ describe("feed dates", () => {
 });
 
 describe("sidebar summaries", () => {
+  it("shows the reconnect reason instead of an old progress update", () => {
+    const text = "Waiting for Build PC to reconnect.";
+
+    const tree = buildTree([
+      chat("offline", "waiting", {
+        status: "active",
+        runtimeStatus: "waiting-for-host",
+        host: { id: "host-build", name: "Build PC" },
+      }),
+    ]);
+
+    const item = tree.nodes.get("offline");
+    assert.ok(item);
+    assert.equal(rowSummary(item, "Compiling the project"), text);
+    assert.equal(rowLine(item).reason, text);
+  });
+
+  it("uses a generic machine wait when the name is unavailable", () => {
+    const tree = buildTree([
+      chat("offline", "waiting", {
+        status: "active",
+        runtimeStatus: "waiting-for-host",
+        host: null,
+      }),
+    ]);
+
+    const item = tree.nodes.get("offline");
+    assert.ok(item);
+    assert.equal(rowSummary(item, "Compiling"), "Waiting for the execution machine to reconnect.");
+  });
+
   it("prefers the current Glance summary without replacing the title", () => {
     const item = node("waiting");
     const title = item.thread.displayTitle;
