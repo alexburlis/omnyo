@@ -2372,6 +2372,8 @@ try {
     const parent = row("active");
     const orbit = parent.locator(".ctf-row-project > .ctf-orbit");
     await orbit.waitFor();
+    const progress = page.locator('[data-feed-row="active"]').getByRole("progressbar");
+    assert.equal(await progress.count(), 0, "A new plan has no empty progress bar");
     await page.evaluate(() => {
       document.documentElement.dataset.windowVibrancy = "sidebar";
     });
@@ -2442,7 +2444,10 @@ try {
         fixture.patch("active", {});
       }, withSteps(done));
       await expectPace(border, done === 1 ? 105 : 120, 1);
+      assert.equal(await progress.getAttribute("aria-valuenow"), String(done));
     }
+
+    checks.push("The progress bar appears with the first completed step and tracks later steps");
 
     await page.emulateMedia({ reducedMotion: "reduce" });
     await expectPace(border, 90, 1);
