@@ -39,7 +39,7 @@ describe("egress counter", () => {
       now: () => at,
     });
 
-    counter.add("u1", 60);
+    counter.add("u1", 60, "machine.up");
     expect(storedBytes("u1", "2026-11")).toBeNull();
     counter.flush();
     expect(storedBytes("u1", "2026-11")).toBe(60);
@@ -56,6 +56,7 @@ describe("egress counter", () => {
       userId: "u1",
       month: "2026-11",
       bytes: 101,
+      breakdown: { "machine.up": 60, unknown: 41 },
       capBytes: 100,
       resetsAt: new Date(Date.UTC(2026, 11, 1)),
     });
@@ -64,6 +65,24 @@ describe("egress counter", () => {
     expect(restarted.isOverCap("u1")).toBe(false);
     expect(storedBytes("u1", "2026-11")).toBe(101);
     expect(restarted.usage("u1").bytes).toBe(0);
+  });
+
+  it("keeps historical bytes separate from measurements after upgrade", () => {
+    database.sqlite
+      .prepare(
+        "INSERT INTO relay_egress_month (user_id, month, bytes) VALUES ('u1','1970-01',42)",
+      )
+      .run();
+    const options = { sqlite: database.sqlite, capBytes: 50, now: () => 0 };
+    const counter = createEgressCounter(options);
+    counter.add("u1", 12, "models.down");
+    counter.flush();
+    const restored = createEgressCounter(options);
+    expect(restored.usage("u1")).toMatchObject({
+      bytes: 54,
+      breakdown: { unknown: 42, "models.down": 12 },
+    });
+    expect(restored.isOverCap("u1")).toBe(true);
   });
 
   it("skips rows for users that no longer exist", () => {

@@ -23,6 +23,7 @@ import {
   TUNNEL_SOCKET_SERVER_OPTIONS,
   VISITOR_SOCKET_SERVER_OPTIONS,
   type RelayDeps,
+  type TrafficSource,
   type TunnelOwner,
   type TunnelWsOpenResult,
   type VisitorGrant,
@@ -283,6 +284,21 @@ type RouteClass =
   | "proxy"
   | "page"
   | "not-found";
+
+function httpTrafficSource(
+  route: RouteClass,
+  target: string | null,
+  path: string,
+): TrafficSource {
+  if (target !== null) return "shared";
+
+  if (route === "installer") return "installer";
+
+  if (path.startsWith("/api/v1/plugins/account-pool/http/"))
+    return path.endsWith("/models") ? "models" : "provider";
+
+  return route === "machine-api" ? "machine" : "app";
+}
 
 interface Authenticated {
   binding: Exclude<StreamBinding, { kind: "anonymous" }>;
@@ -1073,12 +1089,24 @@ export function createGate(options: GateOptions): Gate {
 
   const visitorProtocols = new WeakMap<IncomingMessage, string | null>();
 
-  const visitorSockets = new WebSocketServer({
+  const visitorOptions = {
     ...VISITOR_SOCKET_SERVER_OPTIONS,
-    handleProtocols: (protocols, request) => {
+    handleProtocols: (protocols: Set<string>, request: IncomingMessage) => {
       const chosen = visitorProtocols.get(request) ?? null;
 
       return chosen !== null && protocols.has(chosen) ? chosen : false;
+    },
+  };
+
+  const visitorSockets = new WebSocketServer(visitorOptions);
+
+  const realtimeSockets = new WebSocketServer({
+    ...visitorOptions,
+    perMessageDeflate: {
+      clientNoContextTakeover: true,
+      serverNoContextTakeover: true,
+      threshold: 1024,
+      zlibDeflateOptions: { level: 1 },
     },
   });
 
@@ -1499,19 +1527,20 @@ export function createGate(options: GateOptions): Gate {
     return tracker.add(stream);
   }
 
-  function chargeOwner(userId: string): (bytes: number) => void {
-    return (bytes) => egress.add(userId, bytes);
-  }
-
   function meteredRequestBody(
     request: Request,
     userId: string | null,
+    source: TrafficSource,
   ): ReadableStream<Uint8Array> | null {
     if (request.body === null) return null;
 
     return userId === null
       ? request.body
-      : meteredBody(request.body, chargeOwner(userId), () => undefined).stream;
+      : meteredBody(
+          request.body,
+          (bytes) => egress.add(userId, bytes, `${source}.up`),
+          () => undefined,
+        ).stream;
   }
 
   interface VisitorResponseOptions {
@@ -1905,6 +1934,12 @@ export function createGate(options: GateOptions): Gate {
     );
     const { meter } = opts;
     const charged = meter.kind === "owner" ? resolved.userId : null;
+    const source = httpTrafficSource(opts.route, target, url.pathname);
+
+    const onDownload = (budget: BudgetMeter | null) => (bytes: number) => {
+      if (budget === null) egress.add(resolved.userId, bytes, `${source}.down`);
+      else budget.add(bytes);
+    };
 
     const headers = forwardHeaders(
       request.headers,
@@ -1976,10 +2011,7 @@ export function createGate(options: GateOptions): Gate {
           ownerDocument: opts.ownerDocument,
           installerPath: opts.installerPath,
           setCookies: authResult?.setCookies ?? [],
-          onBytes:
-            meter.kind === "owner"
-              ? chargeOwner(resolved.userId)
-              : (bytes) => meter.budget.add(bytes),
+          onBytes: onDownload(meter.kind === "owner" ? null : meter.budget),
           meterHead: meter.kind !== "owner",
           ceiling:
             meter.kind === "budget" && meter.ceiling ? meter.budget : null,
@@ -1992,7 +2024,7 @@ export function createGate(options: GateOptions): Gate {
     const requestBody =
       opts.requestBodyOverride !== undefined
         ? opts.requestBodyOverride
-        : meteredRequestBody(request, charged);
+        : meteredRequestBody(request, charged, source);
 
     const minProtocolVersion = requiredProtocolVersion(authResult);
 
@@ -2099,10 +2131,7 @@ export function createGate(options: GateOptions): Gate {
       ownerDocument: opts.ownerDocument,
       installerPath: opts.installerPath,
       setCookies: authResult?.setCookies ?? [],
-      onBytes:
-        budget === null
-          ? chargeOwner(resolved.userId)
-          : (bytes) => budget.add(bytes),
+      onBytes: onDownload(budget),
       meterHead: budget !== null,
       ceiling: meter.kind === "budget" && meter.ceiling ? budget : null,
       binding: opts.binding,
@@ -2800,7 +2829,17 @@ export function createGate(options: GateOptions): Gate {
     pending = opened;
     visitorProtocols.set(incoming, opened.protocol);
 
-    visitorSockets.handleUpgrade(incoming, socket, head, (ws: WebSocket) => {
+    const source =
+      tenant.target !== null
+        ? "socket"
+        : url.pathname === "/internal/ws"
+          ? "worker"
+          : url.pathname === "/ws"
+            ? "realtime"
+            : "socket";
+
+    const sockets = source === "socket" ? visitorSockets : realtimeSockets;
+    sockets.handleUpgrade(incoming, socket, head, (ws: WebSocket) => {
       accepted = true;
       logRoute("proxy", "GET", 101, startedAt);
       let settledRead = 0;
@@ -2809,11 +2848,18 @@ export function createGate(options: GateOptions): Gate {
       const settle = () => {
         const read = socket instanceof Socket ? socket.bytesRead : 0;
         const written = socket instanceof Socket ? socket.bytesWritten : 0;
-        const delta = read - settledRead + (written - settledWritten);
+
+        if (read > settledRead)
+          egress.add(resolved.userId, read - settledRead, `${source}.up`);
+
+        if (written > settledWritten)
+          egress.add(
+            resolved.userId,
+            written - settledWritten,
+            `${source}.down`,
+          );
         settledRead = read;
         settledWritten = written;
-
-        if (delta > 0) egress.add(resolved.userId, delta);
       };
 
       let untrack: () => void = () => undefined;
