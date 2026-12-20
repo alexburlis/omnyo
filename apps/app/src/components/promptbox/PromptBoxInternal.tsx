@@ -4536,7 +4536,7 @@ export function PromptBoxInternal({
         {separateStatus && !showVoiceActionGroup ? (
           <PluginComposerViewProvider value={composerView}>
             <div
-              className="flex min-w-0 items-center gap-x-1 overflow-x-auto px-2 pt-1 empty:hidden [scrollbar-width:none] [&>[data-plugin-composer-status]]:max-w-[72%]"
+              className="flex min-w-0 items-center gap-x-1 overflow-x-auto px-2 empty:hidden *:mt-1 [scrollbar-width:none] [&>[data-plugin-composer-status]]:max-w-[72%]"
               data-composer-thread-status=""
             >
               {statusActions}
