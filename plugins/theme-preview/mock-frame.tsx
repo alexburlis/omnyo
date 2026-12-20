@@ -384,16 +384,17 @@ function Composer({
 }) {
   return (
     <div
+      className="omnyo-glass-panel"
       style={{
         borderRadius: R_BUBBLE,
-        background: v("background", v("canvas")),
+        backgroundColor: v("material-raised", v("background", v("canvas"))),
         padding: "12px 12px 10px",
         display: "flex",
         flexDirection: "column",
         gap: 12,
         boxShadow: focused
           ? `inset 0 0 0 1px ${v("ring")}, 0 0 0 3px color-mix(in srgb, ${v("ring")} 25%, transparent)`
-          : `inset 0 0 0 1px ${v("border")}`,
+          : v("material-shadow-raised", `inset 0 0 0 1px ${v("border")}`),
       }}
     >
       <div
@@ -433,12 +434,13 @@ function LauncherPanel({ focused = false }: { focused?: boolean }) {
   return (
     <div
       data-tp-new-chat-launcher=""
+      className="omnyo-glass-panel"
       style={{
         width: "100%",
         maxWidth: 620,
         margin: "0 auto",
         borderRadius: R_BUBBLE,
-        background: v("material-raised", v("background", v("canvas"))),
+        backgroundColor: v("material-raised", v("background", v("canvas"))),
         boxShadow: v(
           "material-shadow-raised",
           `inset 0 0 0 0.5px ${v("border")}`,
@@ -851,6 +853,7 @@ function Thread({
   story?: "blacklight" | "specimen";
 }) {
   const pad = mobile ? 16 : narrow ? 20 : 30;
+  const bodyOpacity = active ? undefined : 0.82;
   const canvasColor = v("canvas", v("background"));
 
   return (
@@ -915,7 +918,9 @@ function Thread({
           )}
           {showToc ? <ThreadTocFixture /> : null}
           <div
+            data-pane-inactive-content={active ? undefined : ""}
             style={{
+              opacity: bodyOpacity,
               flex: 1,
               overflow: "hidden",
               position: "relative",
@@ -1044,7 +1049,13 @@ function Thread({
               )}
             </div>
           </div>
-          <div style={{ padding: `12px ${pad}px 18px`, flex: "none" }}>
+          <div
+            style={{
+              padding: `12px ${pad}px 18px`,
+              flex: "none",
+              opacity: bodyOpacity,
+            }}
+          >
             <Composer focused={active} mobile={mobile} />
           </div>
         </>
@@ -1399,9 +1410,7 @@ function SplitPaneFixture({
           position: "absolute",
           inset: 0,
           zIndex: 20,
-          background: focused
-            ? "transparent"
-            : `color-mix(in oklab, ${v("background", v("canvas"))} 30%, transparent)`,
+          background: "transparent",
         }}
       />
     </div>

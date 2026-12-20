@@ -159,9 +159,14 @@ const VIEW_FIXTURE_ANCHORS: Record<string, readonly FixtureAnchor[]> = {
         "The thread projection exposes the same fixed secondary-panel tabs as Omnyo.",
     },
     {
+      file: "apps/app/src/components/secondary-panel/ThreadMetadataCard.tsx",
+      mustContain: ["<DetailCard", 'appearance="flat"'],
+      because: "The Info panel's metadata wrapper owns its flat appearance.",
+    },
+    {
       file: "apps/app/src/components/secondary-panel/ThreadMetadataContent.tsx",
       mustContain: [
-        'appearance="flat"',
+        "<ThreadMetadataCard>",
         "<EnvironmentRow",
         "<BranchRow",
         "<PullRequestRow",
@@ -195,7 +200,7 @@ const VIEW_FIXTURE_ANCHORS: Record<string, readonly FixtureAnchor[]> = {
       file: "apps/app/src/views/home-orientation/home-stage.ts",
       mustContain: [
         'HOME_STAGE_WIDTH_CLASS = "max-w-stage"',
-        '"@container/home-composer rounded-2xl border-0 bg-(--material-raised) p-2 shadow-(--material-shadow-raised)"',
+        '"omnyo-glass-panel @container/home-composer rounded-2xl border-0 bg-(--material-raised) p-2 shadow-(--material-shadow-raised)"',
         'HOME_STAGE_TOP_SPACER_CLASS = "min-h-8 shrink-0 grow-2 basis-0"',
         'HOME_STAGE_BOTTOM_AREA_CLASS = "flex grow-3 basis-0 flex-col"',
       ],
@@ -265,11 +270,20 @@ const VIEW_FIXTURE_ANCHORS: Record<string, readonly FixtureAnchor[]> = {
         "data-split-pane-id",
         "data-focused",
         "data-pane-focus-scrim",
-        '"bg-background/30"',
+        'className="pointer-events-none absolute inset-0 z-20 bg-transparent"',
         "<SplitDivider",
       ],
       because:
-        "The Split projection keeps Omnyo's pane identity, focus state, divider, and inactive-pane wash.",
+        "The Split projection keeps pane focus, the transparent scrim and the divider.",
+    },
+    {
+      file: "apps/app/src/views/thread-detail/ThreadDetailSecondaryContent.tsx",
+      mustContain: [
+        "data-pane-inactive-content",
+        'isInactiveSplitBody && "opacity-[0.82]"',
+      ],
+      because:
+        "An inactive split dims the chat body and keeps the header at full contrast.",
     },
   ],
   settings: [

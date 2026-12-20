@@ -1,5 +1,6 @@
 @import "@/components/ui/theme.css";
 @import "@/components/sidebar/lit.css";
+@import "@/components/ui/glass.css";
 @import "@omnyo/shared-ui/spinner.css";
 
 :root {
@@ -1150,7 +1151,7 @@
 ) {
   position: relative;
   z-index: 20;
-  background: var(--material-raised);
+  background-color: var(--material-raised);
   box-shadow: var(--material-shadow-raised);
 }
 

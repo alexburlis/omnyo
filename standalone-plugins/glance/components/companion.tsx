@@ -207,7 +207,7 @@ function AsideCard({
         onToggle();
       }}
       data-glance-companion="aside"
-      className="flex max-h-[calc(100dvh-9rem)] min-h-0 w-full flex-col overflow-hidden rounded-2xl border border-border-hairline bg-(--material-raised) text-sm shadow-(--material-shadow-raised) backdrop-blur-xl"
+      className="omnyo-glass-panel flex max-h-[calc(100dvh-9rem)] min-h-0 w-full flex-col overflow-hidden rounded-2xl border border-border-hairline bg-(--material-raised) text-sm shadow-(--material-shadow-raised)"
     >
       <CompanionSurface
         threadId={threadId}
