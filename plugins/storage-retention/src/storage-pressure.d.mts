@@ -15,6 +15,16 @@ export function reserveStorage(
 
 export function finishReservation(home: string, job: string): Promise<void>;
 
+export function prepareBuildReservation(
+  cwd: string,
+  vmInstall: boolean | undefined,
+  job: string,
+  options?: { build?: boolean },
+): Promise<{
+  release: null | (() => Promise<void>);
+  trackChild: undefined | ((pid: number) => Promise<void>);
+}>;
+
 export function withBuildReservation<T>(
   cwd: string,
   vmInstall: boolean,

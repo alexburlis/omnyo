@@ -205,6 +205,13 @@ to zero to disable the memory check and swap allowance. Otherwise jobs enforce
 that headroom **once** on the home device (never multiplied per active job), and
 on macOS new jobs also require a normal memory pressure reading.
 
+At warning or critical pressure, the build queue keeps the ticket in line
+and retries until pressure returns to normal or the queue timeout expires.
+Run `pnpm run queue:status` to see the last reading. A waiting job holds
+no build lock or reservation and cannot preempt running work. If macOS
+returns an unknown level or the probe fails, the queue reports the error
+and stops before starting the command.
+
 Use the `vm-install` scratch role or pass `--vm-install` before the queue's
 `--` separator. The VM allowance applies to the host temporary directory
 even when the guest disk is elsewhere. Include guest writes in the destination

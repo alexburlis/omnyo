@@ -25,7 +25,7 @@ import {
 
 import {
   withBuildReservation,
-  reserveBuild,
+  prepareBuildReservation,
   checkWorkloadStorage,
 } from "../plugins/storage-retention/src/storage-pressure.mjs";
 
@@ -713,16 +713,128 @@ export async function withBuildQueue(options, fn) {
 
   const waitStart = Date.now();
   const signaledTickets = new Set();
-  let releasePreemption;
 
-  async function reserveBeforeCancel() {
+  let preemption;
+  let reservation;
+  let waitedForMemory = false;
+
+  function checkDeadline() {
+    if (Date.now() - waitStart < timeoutMs) return;
+
+    const reason = record.memoryPressure
+      ? ` while waiting for normal macOS memory pressure (last reading: ${record.memoryPressure})`
+      : "";
+
+    throw new Error(
+      `Timed out after ${timeoutMs}ms waiting in Omnyo build queue for "${label}"${reason}`,
+    );
+  }
+
+  async function checkWaiting() {
+    if (opts.signal?.aborted) {
+      throw new Error("Build queue wait aborted.");
+    }
+
+    const selfCancel = await readCancelRequest(queueDir, ticketId);
+
+    if (selfCancel) {
+      const byLabel = selfCancel.requestedBy?.label ?? "newer job";
+      process.stderr.write(
+        `[omnyo-build-queue] cancelled queued "${label}": superseded by "${byLabel}"\n`,
+      );
+      throw new BuildQueueSupersededError(
+        `Cancelled queued "${label}": superseded by "${byLabel}"`,
+        selfCancel.requestedBy,
+      );
+    }
+
+    checkDeadline();
+  }
+
+  async function clearPressure() {
+    if (!record.memoryPressure) return;
+    delete record.memoryPressure;
+    await atomicWriteJson(ticketPath, record);
+  }
+
+  async function tryAdmission() {
     opts.signal?.throwIfAborted();
 
-    if (!releasePreemption)
-      releasePreemption = await reserveBuild(cwd, opts.vmInstall, claimId, {
+    try {
+      return await prepareBuildReservation(cwd, opts.vmInstall, claimId, {
         build,
       });
-    opts.signal?.throwIfAborted();
+    } catch (error) {
+      if (error?.code !== "MEMORY_PRESSURE") throw error;
+
+      await preemption?.release?.();
+      preemption = undefined;
+
+      if (record.memoryPressure !== error.severity) {
+        waitedForMemory = true;
+        record.memoryPressure = error.severity;
+        await atomicWriteJson(ticketPath, record);
+        process.stderr.write(
+          `[omnyo-build-queue] waiting for normal macOS memory pressure (${error.severity}) before starting "${label}". Retrying automatically.\n`,
+        );
+      }
+
+      checkDeadline();
+      await changes.wait(
+        Math.min(pollMs, timeoutMs - (Date.now() - waitStart)),
+        opts.signal,
+      );
+
+      return null;
+    }
+  }
+
+  async function reserveBeforeCancel() {
+    preemption ??= await tryAdmission();
+
+    if (!preemption) return false;
+    await checkWaiting();
+    await clearPressure();
+
+    return true;
+  }
+
+  async function acquireIfFirst() {
+    await checkWaiting();
+    const [next] = await reapStaleTickets(ticketsDir, { firstOnly: true });
+
+    if (next?.record.ticketId !== ticketId) return false;
+
+    try {
+      await mkdir(lockDir);
+    } catch (error) {
+      if (error?.code === "EEXIST") return false;
+      throw error;
+    }
+
+    const claim = await claimLock(queueDir, lockDir, processStart);
+
+    if (!claim) return false;
+
+    try {
+      const owner = await readJsonOrNull(ownerPath);
+
+      if (owner && (await isRecordAlive(owner))) return false;
+
+      delete record.memoryPressure;
+      acquiredAtMs = Date.now();
+      await atomicWriteJson(ownerPath, {
+        ...record,
+        acquiredAt: new Date(acquiredAtMs).toISOString(),
+        waitedMs: acquiredAtMs - waitStart,
+      });
+      ownerClaim = claim;
+      await rm(ticketPath, { force: true });
+
+      return true;
+    } finally {
+      if (!ownerClaim) await claim.release();
+    }
   }
 
   let announced = false;
@@ -732,39 +844,28 @@ export async function withBuildQueue(options, fn) {
   const changes = watchQueue(queueDir, cancelDir, ticketId);
 
   try {
-    if (scope !== null) {
-      const existingTickets = await reapStaleTickets(ticketsDir);
+    let checkScope = scope !== null;
 
-      for (const entry of existingTickets) {
-        if (
-          !signaledTickets.has(entry.record.ticketId) &&
-          isOlderSameScopeTicket(entry.record, record)
-        ) {
-          await reserveBeforeCancel();
+    admission: while (true) {
+      await checkWaiting();
 
-          await requestCancel(queueDir, entry.record, record, {
-            signalOwner: false,
-          });
+      if (checkScope) {
+        const existingTickets = await reapStaleTickets(ticketsDir);
+
+        for (const entry of existingTickets) {
+          if (
+            !signaledTickets.has(entry.record.ticketId) &&
+            isOlderSameScopeTicket(entry.record, record)
+          ) {
+            if (!(await reserveBeforeCancel())) continue admission;
+
+            await requestCancel(queueDir, entry.record, record, {
+              signalOwner: false,
+            });
+          }
         }
-      }
-    }
 
-    while (true) {
-      if (opts.signal?.aborted) {
-        throw new Error("Build queue wait aborted.");
-      }
-
-      const selfCancel = await readCancelRequest(queueDir, ticketId);
-
-      if (selfCancel) {
-        const byLabel = selfCancel.requestedBy?.label ?? "newer job";
-        process.stderr.write(
-          `[omnyo-build-queue] cancelled queued "${label}": superseded by "${byLabel}"\n`,
-        );
-        throw new BuildQueueSupersededError(
-          `Cancelled queued "${label}": superseded by "${byLabel}"`,
-          selfCancel.requestedBy,
-        );
+        checkScope = false;
       }
 
       const lockState = await inspectLockOwner(queueDir);
@@ -775,7 +876,7 @@ export async function withBuildQueue(options, fn) {
         !signaledTickets.has(lockState.owner.ticketId) &&
         shouldPreemptOwner(record, lockState.owner)
       ) {
-        await reserveBeforeCancel();
+        if (!(await reserveBeforeCancel())) continue;
 
         if (
           await requestCancel(queueDir, lockState.owner, record, {
@@ -788,52 +889,29 @@ export async function withBuildQueue(options, fn) {
       const liveTickets =
         lockState.locked && announced
           ? []
-          : await reapStaleTickets(ticketsDir, { firstOnly: announced });
+          : await reapStaleTickets(ticketsDir, {
+              firstOnly: announced || waitedForMemory,
+            });
 
       const firstTicket = liveTickets[0];
 
       if (!lockState.locked && firstTicket?.record?.ticketId === ticketId) {
-        let createdLock = false;
+        reservation = await tryAdmission();
+
+        if (!reservation) continue;
 
         try {
-          await mkdir(lockDir);
-          createdLock = true;
-        } catch (error) {
-          if (error?.code !== "EEXIST") {
-            throw error;
-          }
-        }
-
-        if (createdLock) {
-          const claim = await claimLock(queueDir, lockDir, processStart);
-
-          if (claim) {
-            try {
-              const owner = await readJsonOrNull(ownerPath);
-
-              if (owner && (await isRecordAlive(owner))) continue;
-
-              acquiredAtMs = Date.now();
-              await atomicWriteJson(ownerPath, {
-                ...record,
-                acquiredAt: new Date(acquiredAtMs).toISOString(),
-                waitedMs: acquiredAtMs - waitStart,
-              });
-              ownerClaim = claim;
-              await rm(ticketPath, { force: true });
-              break;
-            } finally {
-              if (!ownerClaim) await claim.release();
-            }
+          if (await acquireIfFirst()) break;
+        } finally {
+          if (!ownerClaim) {
+            await reservation.release?.();
+            reservation = undefined;
           }
         }
       }
 
-      if (Date.now() - waitStart >= timeoutMs) {
-        throw new Error(
-          `Timed out after ${timeoutMs}ms waiting in Omnyo build queue for "${label}"`,
-        );
-      }
+      await clearPressure();
+      checkDeadline();
 
       if (!announced) {
         announced = true;
@@ -861,7 +939,7 @@ export async function withBuildQueue(options, fn) {
     changes.close();
     const waitedMs = acquiredAtMs - waitStart;
 
-    if (announced) {
+    if (announced || waitedForMemory) {
       process.stderr.write(
         `[omnyo-build-queue] acquired "${label}" after ${waitedMs}ms\n`,
       );
@@ -870,12 +948,17 @@ export async function withBuildQueue(options, fn) {
     if (opts.build) await checkBuildSpace(cwd);
     process.env.OMNYO_BUILD_QUEUE_HELD = ticketId;
 
-    return await callback({
-      ticketId,
-      queueDir,
-      reentrant: false,
-      waitedMs,
-    });
+    opts.signal?.throwIfAborted();
+
+    return await task(
+      {
+        ticketId,
+        queueDir,
+        reentrant: false,
+        waitedMs,
+      },
+      reservation.trackChild,
+    );
   } finally {
     changes.close();
 
@@ -889,9 +972,14 @@ export async function withBuildQueue(options, fn) {
     await rm(cancelPath, { force: true }).catch(() => undefined);
 
     try {
-      if (ownerClaim) await retireLock(queueDir, lockDir, ownerClaim, ticketId);
+      await reservation?.release?.();
     } finally {
-      await releasePreemption?.();
+      try {
+        if (ownerClaim)
+          await retireLock(queueDir, lockDir, ownerClaim, ticketId);
+      } finally {
+        await preemption?.release?.();
+      }
     }
   }
 }
@@ -1080,7 +1168,7 @@ export async function runBuildQueueCli(argv) {
 
         for (const [index, entry] of state.waiting.entries()) {
           process.stdout.write(
-            `  ${index + 1}. ${entry.label} (priority=${entry.priority}, scope=${entry.scope ?? "none"}, pid=${entry.pid}, thread=${entry.threadId ?? "none"})\n`,
+            `  ${index + 1}. ${entry.label} (priority=${entry.priority}, scope=${entry.scope ?? "none"}, pid=${entry.pid}, thread=${entry.threadId ?? "none"}${entry.memoryPressure ? `, waiting for normal macOS memory pressure (${entry.memoryPressure})` : ""})\n`,
           );
         }
       }

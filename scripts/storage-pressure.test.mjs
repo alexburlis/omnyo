@@ -3,7 +3,9 @@ import { execFile } from "node:child_process";
 import {
   mkdir,
   mkdtemp,
+  readFile,
   realpath,
+  rename,
   rm,
   statfs,
   writeFile,
@@ -325,14 +327,278 @@ test("invalid settings never enable an unguarded start", async (t) => {
   );
 });
 
-test("macOS admission requires normal memory pressure", () => {
+test("macOS admission distinguishes memory warnings, critical pressure and unreadable levels", () => {
   checkMemoryPressure("1\n");
 
-  for (const level of ["2", "4", "", "unknown"])
+  for (const [level, severity] of [
+    ["2\n", "warning"],
+    ["4", "critical"],
+  ])
     assert.throws(() => checkMemoryPressure(level), {
-      code: "STORAGE_PRESSURE",
+      code: "MEMORY_PRESSURE",
+      severity,
+    });
+
+  for (const level of ["", "unknown", "0", "3"])
+    assert.throws(() => checkMemoryPressure(level), {
+      code: "MEMORY_PRESSURE_UNKNOWN",
     });
 });
+
+async function memoryQueue(t, initial) {
+  const { home, file } = await fixture(t);
+  const { env } = isolatedQueue(home);
+  const level = join(home, "pressure");
+
+  async function set(value) {
+    await writeFile(level + ".next", value);
+    await rename(level + ".next", level);
+  }
+
+  await set(initial);
+  await writeFile(
+    file,
+    JSON.stringify({
+      minimumFreeBytes: 1,
+      buildExpectedBytes: 1,
+      vmInstallationBytes: 1,
+      swapHeadroomBytes: 1,
+    }),
+  );
+
+  const probe = `
+    import child from "node:child_process";
+    import {promisify} from "node:util";
+    import {syncBuiltinESMExports} from "node:module";
+    import {readFileSync} from "node:fs";
+    const original = promisify(child.execFile);
+    child.execFile = child.execFile.bind(child);
+    child.execFile[promisify.custom] = async (file, args, ...rest) => {
+      if (file !== "/usr/sbin/sysctl" || args[1] !== "kern.memorystatus_vm_pressure_level")
+        return original(file, args, ...rest);
+      const stdout = readFileSync("pressure", "utf8");
+      if (stdout === "unavailable") throw new Error("sysctl failed");
+      return {stdout};
+    };
+    syncBuiltinESMExports();
+    Object.defineProperty(process, "platform", {value:"darwin"});
+  `;
+
+  const runProbe = (args, code) =>
+    run(
+      process.execPath,
+      [
+        "--import",
+        "data:text/javascript," + encodeURIComponent(probe),
+        queue,
+        "--poll-ms",
+        "40",
+        "--timeout-ms",
+        "6000",
+        ...args,
+        "--",
+        process.execPath,
+        "-e",
+        code,
+      ],
+      { cwd: home, env, timeout: 10000 },
+    );
+
+  async function status() {
+    const { stdout } = await run(
+      process.execPath,
+      [queue, "--status", "--json"],
+      { cwd: home, env },
+    );
+
+    return JSON.parse(stdout);
+  }
+
+  const launch = (...args) => runProbe(args, "console.log('started')");
+
+  return { launch, runProbe, set, status, home };
+}
+
+function waitForPressure(job, severity) {
+  return new Promise((resolve, reject) => {
+    let output = "";
+    job.child.stderr.on("data", (chunk) => {
+      output += chunk;
+
+      if (output.includes("memory pressure (" + severity + ")")) resolve();
+    });
+    job.then(
+      () => reject(new Error("job started before pressure cleared")),
+      reject,
+    );
+  });
+}
+
+test(
+  "a memory hold keeps one ticket without locking or reserving and resumes once",
+  { skip: process.platform === "win32" },
+  async (t) => {
+    const f = await memoryQueue(t, "2");
+    const job = f.launch("--build", "--label", "compile");
+    await waitForPressure(job, "warning");
+    const held = await f.status();
+    assert.equal(held.owner, null);
+    assert.equal(held.waiting.length, 1);
+    assert.equal(held.waiting[0].memoryPressure, "warning");
+    await assert.rejects(
+      readFile(join(f.home, ".omnyo", "storage-reservations.sqlite")),
+      { code: "ENOENT" },
+    );
+    const { env } = isolatedQueue(f.home);
+
+    const status = await run(process.execPath, [queue, "--status"], {
+      cwd: f.home,
+      env,
+    });
+
+    assert.match(
+      status.stdout,
+      /compile .*waiting for normal macOS memory pressure \(warning\)/,
+    );
+    const critical = waitForPressure(job, "critical");
+    await f.set("4");
+    await critical;
+    const updated = await f.status();
+    assert.equal(updated.waiting[0].ticketId, held.waiting[0].ticketId);
+    assert.equal(updated.waiting[0].memoryPressure, "critical");
+    await f.set("1");
+    const result = await job;
+    assert.equal(result.stdout.trim(), "started");
+    assert.doesNotMatch(result.stderr, /Storage pressure/);
+    assert.deepEqual((await f.status()).waiting, []);
+    const { DatabaseSync } = await import("node:sqlite");
+
+    const db = new DatabaseSync(
+      join(f.home, ".omnyo", "storage-reservations.sqlite"),
+      { readOnly: true },
+    );
+
+    try {
+      for (const table of ["claims", "runners"])
+        assert.equal(
+          db.prepare("SELECT count(*) AS n FROM " + table).get().n,
+          0,
+        );
+    } finally {
+      db.close();
+    }
+  },
+);
+
+test(
+  "the 3% disk rule preserves the memory gate and rechecks capacity on recovery",
+  { skip: process.platform === "win32" },
+  async (t) => {
+    const f = await memoryQueue(t, "2");
+    const guard = join(f.home, ".omnyo", "storage-guard.json");
+    await writeFile(guard, JSON.stringify({ minimumFreePercent: 3 }));
+    const job = f.launch();
+    await waitForPressure(job, "warning");
+    const { bavail, blocks } = await statfs(f.home, { bigint: true });
+    await f.set("1");
+
+    if (bavail * 100n <= blocks * 3n) {
+      await assert.rejects(job, { stdout: "", stderr: /3%/ });
+    } else {
+      assert.equal((await job).stdout.trim(), "started");
+    }
+
+    assert.deepEqual((await f.status()).waiting, []);
+  },
+);
+
+test("a pressure error thrown by the running task never replays the task", async (t) => {
+  const { home } = await fixture(t);
+  const { env } = isolatedQueue(home);
+  const url = new URL("build-queue.mjs", import.meta.url);
+
+  const { stdout } = await run(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      `
+    import { withBuildQueue } from ${JSON.stringify(url.href)};
+    import assert from "node:assert/strict";
+    let runs = 0;
+    await assert.rejects(withBuildQueue({pollMs:10, timeoutMs:1500}, () => {
+      if (++runs > 1) throw new Error("replayed");
+      throw Object.assign(new Error("task failed"), {code:"MEMORY_PRESSURE", severity:"warning"});
+    }), {message:"task failed"});
+    console.log(runs);
+  `,
+    ],
+    { cwd: home, env, timeout: 5000 },
+  );
+
+  assert.equal(stdout.trim(), "1");
+});
+
+test(
+  "unknown memory state fails closed without waiting or starting a child",
+  { skip: process.platform === "win32" },
+  async (t) => {
+    const f = await memoryQueue(t, "unavailable");
+    await assert.rejects(f.launch(), {
+      stdout: "",
+      stderr: /Cannot read macOS memory pressure/,
+    });
+    await f.set("unknown");
+    await assert.rejects(f.launch(), {
+      stdout: "",
+      stderr: /Cannot read macOS memory pressure/,
+    });
+    assert.deepEqual((await f.status()).waiting, []);
+  },
+);
+
+test(
+  "a critical memory hold respects the queue timeout before release preemption",
+  { skip: process.platform === "win32" },
+  async (t) => {
+    const f = await memoryQueue(t, "1");
+
+    const owner = f.runProbe(
+      [],
+      "console.log('ready');setTimeout(()=>console.log('done'),1800)",
+    );
+
+    await new Promise((ok, fail) => {
+      owner.child.stdout.once("data", ok);
+      owner.catch(fail);
+    });
+    await f.set("4");
+    await assert.rejects(
+      f.launch("--priority", "release", "--timeout-ms", "300"),
+      {
+        stdout: "",
+        stderr: /Timed out after 300ms .*memory pressure.*critical/,
+      },
+    );
+    assert.equal((await owner).stdout.trim(), "ready\ndone");
+    assert.deepEqual((await f.status()).waiting, []);
+  },
+);
+
+test(
+  "a cancelled memory wait drops its ticket without running the child",
+  { skip: process.platform === "win32" },
+  async (t) => {
+    const f = await memoryQueue(t, "2");
+    const job = f.launch("--poll-ms", "5000");
+    await waitForPressure(job, "warning");
+    job.child.kill("SIGTERM");
+    await assert.rejects(job, { stdout: "" });
+    const result = await f.status();
+    assert.equal(result.owner, null);
+    assert.deepEqual(result.waiting, []);
+  },
+);
 
 function isolatedQueue(home) {
   const env = {

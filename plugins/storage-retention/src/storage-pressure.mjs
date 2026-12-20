@@ -334,9 +334,30 @@ export async function finishReservation(home, job) {
   await transaction(home, (db) => releaseJob(db, job));
 }
 
+function unknownMemoryPressure(cause) {
+  return Object.assign(
+    new Error(
+      "Cannot read macOS memory pressure. Check the system memory probe before retrying.",
+      { cause },
+    ),
+    { code: "MEMORY_PRESSURE_UNKNOWN" },
+  );
+}
+
 export function checkMemoryPressure(level) {
-  if (level.trim() !== "1")
-    throw pressure("macOS memory pressure is elevated or unknown");
+  const value = level.trim();
+
+  if (value === "1") return;
+
+  if (value !== "2" && value !== "4") throw unknownMemoryPressure();
+
+  const severity = value === "2" ? "warning" : "critical";
+  throw Object.assign(
+    new Error(
+      `macOS memory pressure is at the ${severity} level. Wait for normal memory pressure before starting new work.`,
+    ),
+    { code: "MEMORY_PRESSURE", severity },
+  );
 }
 
 export async function reserveStorage(home, job, directory, storage) {
@@ -384,7 +405,9 @@ export async function reserveStorage(home, job, directory, storage) {
       "/usr/sbin/sysctl",
       ["-n", "kern.memorystatus_vm_pressure_level"],
       { timeout: 2000 },
-    );
+    ).catch((cause) => {
+      throw unknownMemoryPressure(cause);
+    });
 
     checkMemoryPressure(stdout);
   }
@@ -494,6 +517,20 @@ export function reserveBuild(cwd, vmInstall, job, options = {}) {
   });
 }
 
+export async function prepareBuildReservation(cwd, vmInstall, job, options) {
+  const release = await reserveBuild(cwd, vmInstall, job, options);
+
+  const trackChild = release
+    ? async (pid) => {
+        await transaction(homedir(), (db) =>
+          db.prepare("UPDATE runners SET child=? WHERE job=?").run(pid, job),
+        );
+      }
+    : undefined;
+
+  return { release, trackChild };
+}
+
 export async function withBuildReservation(
   cwd,
   vmInstall,
@@ -501,16 +538,14 @@ export async function withBuildReservation(
   job = randomUUID(),
   options = {},
 ) {
-  const release = await reserveBuild(cwd, vmInstall, job, options);
+  const { release, trackChild } = await prepareBuildReservation(
+    cwd,
+    vmInstall,
+    job,
+    options,
+  );
 
   try {
-    const trackChild = release
-      ? async (pid) =>
-          transaction(homedir(), (db) =>
-            db.prepare("UPDATE runners SET child=? WHERE job=?").run(pid, job),
-          )
-      : undefined;
-
     return await run(trackChild);
   } finally {
     await release?.();
