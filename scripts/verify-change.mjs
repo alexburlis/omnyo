@@ -1,16 +1,20 @@
 #!/usr/bin/env node
-import { realpathSync, statSync } from "node:fs";
-import { isAbsolute, relative, resolve, sep } from "node:path";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { BuildQueueSupersededError, withBuildQueue } from "./build-queue.mjs";
 import { sourceSnapshot } from "./lib/verification-inputs.mjs";
-import { prepareTemplates, templateTask } from "./lib/verify-templates.mjs";
+import {
+  prepareTemplates,
+  templateCommand,
+  templateTask,
+} from "./lib/verify-templates.mjs";
 
 const defaultRoot = fileURLToPath(new URL("../", import.meta.url));
 
 const usage = `pnpm verify:change [--templates] [--overlays] [--typecheck] -- scripts/one.test.mjs scripts/two.test.mjs
-Select related Node tests for this checkout. Each file must pass at least one test.
+Select Node and Vitest files in this checkout. Each Vitest package runs as a group.
 --templates prepares the template source once for all selected files.
 --overlays runs both renderer and native checks.
 --typecheck runs typecheck:dev with its own prerequisites and overlay selection.
@@ -22,15 +26,43 @@ function select(root, file) {
   const local = relative(root, path);
 
   if (
-    !/\.(?:test|spec)\.[cm]?js$/u.test(local) ||
+    !/\.(?:test|spec)\.[cm]?[jt]sx?$/u.test(local) ||
     isAbsolute(local) ||
     local.startsWith(".." + sep) ||
     realpathSync(path) !== path ||
     !statSync(path).isFile()
   )
-    throw new Error("Select an existing Node test in this checkout.");
+    throw new Error("Select an existing test in this checkout.");
 
   return local;
+}
+
+function vitestPackage(root, file) {
+  if (/\.[cm]?js$/u.test(file)) return null;
+
+  for (
+    let dir = dirname(resolve(root, file));
+    dir !== root;
+    dir = dirname(dir)
+  ) {
+    const path = resolve(dir, "package.json");
+
+    if (!existsSync(path)) continue;
+
+    if (realpathSync(path) !== path)
+      throw new Error("Unexpected package location.");
+    const { name, scripts } = JSON.parse(readFileSync(path, "utf8"));
+
+    if (
+      /^vitest\s+run(?:\s|$)/u.test(scripts?.test ?? "") &&
+      typeof name === "string" &&
+      /^(?:@[\w.-]+\/)?[\w.-]+$/u.test(name)
+    )
+      return name;
+    break;
+  }
+
+  throw new Error("Select a test in a Vitest workspace package: " + file);
 }
 
 /** A submission has exactly one checkout, input snapshot and set of flags.
@@ -66,28 +98,48 @@ export function prepareVerification(args, cwd = defaultRoot) {
     steps.push({
       id: templateTask,
       needs: [],
-      command: [
-        process.execPath,
-        "node_modules/turbo/bin/turbo",
-        "run",
-        templateTask,
-        "--env-mode=strict",
-        "--no-update-notifier",
-        "--output-logs=hash-only",
-      ],
+      command: templateCommand,
     });
 
-  for (const file of files)
+  const groups = new Map();
+
+  for (const file of files) {
+    const pkg = vitestPackage(root, file);
+
+    if (pkg) {
+      if (!groups.has(pkg)) groups.set(pkg, []);
+      groups.get(pkg).push(file);
+    } else {
+      steps.push({
+        id: file,
+        needs: values.templates ? [templateTask] : [],
+        command: [
+          process.execPath,
+          "--test",
+          "--test-reporter=tap",
+          resolve(root, file),
+        ],
+      });
+    }
+  }
+
+  for (const [pkg, selected] of groups) {
     steps.push({
-      id: file,
+      id: pkg + "#test",
       needs: values.templates ? [templateTask] : [],
       command: [
         process.execPath,
-        "--test",
-        "--test-reporter=tap",
-        resolve(root, file),
+        fileURLToPath(new URL("test-modes.mjs", import.meta.url)),
+        "dev",
+        "--workspace",
+        root,
+        "--package",
+        pkg,
+        "--",
+        ...selected.map((file) => resolve(root, file)),
       ],
     });
+  }
 
   if (values.typecheck)
     steps.push({
@@ -152,7 +204,7 @@ export async function executeVerification(plan, ticket, results) {
 
     try {
       if (step.id === templateTask) {
-        templates = await prepareTemplates(root, run, step.command);
+        templates = await prepareTemplates(root, run);
         result.reuse = templates.reuse;
       } else {
         const test = files.includes(step.id);

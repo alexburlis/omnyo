@@ -5,6 +5,7 @@ import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { withBuildQueue } from "./build-queue.mjs";
+import { prepareTemplates, templateTask } from "./lib/verify-templates.mjs";
 import { fingerprint, sourceSnapshot } from "./lib/verification-inputs.mjs";
 
 let root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -15,10 +16,11 @@ const [mode, ...args] = process.argv.slice(2);
 
 const budget = mode === "full" ? 180_000 : 15_000;
 
-const usage = `Development: pnpm test --package @omnyo/app -- src/path/example.test.tsx
+const usage = `Development: pnpm test -- apps/app/src/one.test.tsx scripts/two.test.mjs
+             pnpm test --package @omnyo/app -- src/path/example.test.tsx
              pnpm test:dev --package @omnyo/server -- test/example.test.ts -t "behavior"
 Major release: pnpm test:full
-Development requires existing test files in one package. It never runs the full suite.
+Development groups workspace files by package. Use --package for filters and receipts. It never runs the full suite.
 Admission waits up to 120 minutes in development and 30 minutes in full mode.
 Deadlines: development tests 15s; preparation commands 60s; full 180s. A timeout fails with incomplete coverage.
 Optional --report-file PATH saves an exclusive execution receipt containing the Vitest result.
@@ -91,7 +93,7 @@ async function runTestCommand(
 
   if (remaining <= 1000)
     throw new Error("Deadline exceeded; coverage is incomplete.");
-  const [executable, ...argv] = invocation(commandArgs);
+  const [executable, ...argv] = commandArgs;
 
   const { code, signal, stdout } = await ticket.runCommand(executable, argv, {
     cwd: root,
@@ -180,6 +182,17 @@ async function main() {
 
   if (values.workspace) root = await realpath(resolve(values.workspace));
 
+  if (
+    mode === "dev" &&
+    !values.package &&
+    positionals.length &&
+    Object.keys(values).every((key) => key === "workspace")
+  ) {
+    const { verifyChange } = await import("./verify-change.mjs");
+
+    return verifyChange(positionals, { root });
+  }
+
   if (mode === "dev" && (!values.package || positionals.length === 0))
     throw new Error(usage);
 
@@ -195,7 +208,9 @@ async function main() {
   await withBuildQueue(
     testQueueOptions(mode, root, values, positionals),
     async (ticket) => {
-      const run = runTestCommand.bind(null, ticket);
+      const run = (command, ...options) =>
+        runTestCommand(ticket, invocation(command), ...options);
+
       started = performance.now();
 
       const graph =
@@ -418,18 +433,26 @@ async function main() {
 
             const prereqConcurrency = Math.min(8, availableParallelism());
 
+            const template = graph.tasks.find(
+              (entry) => entry.taskId === templateTask,
+            );
+
+            const remaining = dependencies.filter((id) => id !== templateTask);
+
             const prerequisiteCommand = [
               "exec",
               "turbo",
               "run",
-              ...dependencies,
+              ...remaining,
               `--concurrency=${prereqConcurrency}`,
               "--log-prefix=none",
             ];
 
             result.prerequisites = {
               taskIds: dependencies,
-              command: invocation(prerequisiteCommand),
+              command: remaining.length
+                ? invocation(prerequisiteCommand)
+                : null,
               completed: false,
             };
 
@@ -446,8 +469,23 @@ async function main() {
               );
             }
 
-            if (dependencies.length)
+            let templates;
+
+            if (template) {
+              templates = await prepareTemplates(
+                root,
+                (command) =>
+                  runTestCommand(ticket, command, true, true, 60_000),
+                undefined,
+                template,
+              );
+              result.prerequisites.templates = templates.reuse;
+            }
+
+            if (remaining.length)
               await run(prerequisiteCommand, true, true, 60_000);
+
+            templates?.validate();
 
             result.prerequisites.completed = true;
             await rm(vitestPath, { force: true });
@@ -545,6 +583,32 @@ async function main() {
           throw new Error(
             "Missing or invalid results. Skipped or empty selections do not pass.",
           );
+        }
+
+        if (mode === "dev") {
+          const suites = (fileReport.testResults ?? []).filter(
+            (suite) =>
+              typeof suite.name === "string" &&
+              suite.status === "passed" &&
+              suite.assertionResults?.some(
+                (assertion) => assertion.status === "passed",
+              ),
+          );
+
+          const covered = new Set(
+            await Promise.all(
+              suites.map((suite) =>
+                realpath(resolve(selectedPackage.path, suite.name)),
+              ),
+            ),
+          );
+
+          for (const file of selection.files) {
+            if (!covered.has(resolve(selectedPackage.path, file)))
+              throw new Error(
+                "Missing required passing test result for " + file,
+              );
+          }
         }
 
         result.status = "passed";
