@@ -91,7 +91,7 @@ export const cardSchema = z
       .max(8)
       .default([])
       .describe(
-        "Hidden under Details: at most three supporting outcomes with short labels and values; never repeat the goal, headline, next, status or phase, and put commands and evidence in proof",
+        "Show up to three supporting outcomes with short labels and values. Avoid repeating the main rows. Put commands and evidence in proof.",
       ),
     deliverables: z
       .array(
@@ -127,7 +127,7 @@ export const cardSchema = z
       )
       .max(10)
       .default([])
-      .describe("Hidden under Details: evidence behind the claims"),
+      .describe("Evidence shown directly on the open card. Keep each claim short."),
     next: line(200)
       .optional()
       .describe(

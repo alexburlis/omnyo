@@ -78,6 +78,11 @@ vi.mock("@/hooks/queries/system-queries", () => ({
   }),
 }));
 
+vi.mock("@/hooks/queries/thread-queries", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/hooks/queries/thread-queries")>()),
+  prefetchThreadOpen: vi.fn().mockResolvedValue(undefined),
+}));
+
 vi.mock("@/lib/sdk", () => ({
   sdk: { threads: { archiveAll: vi.fn(), childSummary: vi.fn() } },
 }));
@@ -180,6 +185,35 @@ describe("useRouteNavigate", () => {
       "/projects/p1/threads/t3",
     );
   });
+});
+
+it("skips looking for a destination when archiving a background chat", () => {
+  consumerRenders.length = 0;
+  const checkVisibility = vi.fn(() => true);
+  renderTree(
+    <ActionHistoryProvider>
+      <ThreadActionsProvider>
+        <ActionsConsumer />
+        <div
+          data-inbox=""
+          ref={(element) => {
+            if (element) element.checkVisibility = checkVisibility;
+          }}
+        />
+      </ThreadActionsProvider>
+    </ActionHistoryProvider>,
+  );
+
+  act(() =>
+    consumerRenders[0]?.requestArchive(
+      makeThread({ id: "t2", projectId: "p1" }),
+    ),
+  );
+
+  expect(checkVisibility).not.toHaveBeenCalled();
+  expect(screen.getByTestId("pathname").textContent).toBe(
+    "/projects/p1/threads/t1",
+  );
 });
 
 it("leaves the archived chat immediately when the destination suspends", () => {

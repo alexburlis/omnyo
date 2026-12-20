@@ -103,7 +103,6 @@ apps/app/src/components/promptbox/banner/ThreadBackgroundCommandsCard.tsx#Backgr
 apps/app/src/components/promptbox/banner/ThreadGoalCard.tsx#ThreadGoalCard PopoverContent
 apps/app/src/components/promptbox/composer-terminal.tsx#ComposerTerminalToggleButton TooltipContent
 apps/app/src/components/promptbox/dock/NewChatDock.tsx#MachineMenu DropdownMenuContent
-apps/app/src/components/promptbox/dock/NewChatDock.tsx#NewChatDock createPortal
 apps/app/src/components/promptbox/dock/NewChatDock.tsx#ProjectDock ContextMenuContent
 apps/app/src/components/promptbox/dock/NewChatDock.tsx#WorkspaceMenu PopoverContent
 apps/app/src/components/secondary-panel/BrowserNewTabScreen.tsx#BrowserRecentRow ContextMenuContent

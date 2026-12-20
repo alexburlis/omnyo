@@ -32,15 +32,20 @@ import { useInlineTitleEdit } from "./components/title-edit.tsx";
 import { useShelfDrag, type ShelfRowDrag } from "./components/shelf-drag.ts";
 import { ContinuationMark } from "./components/continuation-mark.tsx";
 import { NeedsYouAction, NeedsYouFoot } from "./components/needs-you.tsx";
-import { FocusComposer, InboxFeed, openFromClick, ShelfMore } from "./components/feed.tsx";
-import { foldNeedsYou, needsYouTone, type NeedsYouTone } from "./lib/needs-you.ts";
-import { toggleNeedsYouShowAll, useNeedsYouShowAll } from "./lib/feed-store.ts";
+import { FocusComposer, InboxFeed, openFromClick } from "./components/feed.tsx";
+import { needsYouTone, type NeedsYouTone } from "./lib/needs-you.ts";
 import { cleanNeedsYouSubtitle } from "./lib/subtitle.ts";
 import { SharedChatSpinners } from "./components/shared-chat-spinners.tsx";
 import "./components/shared-chat-spinners.css";
 import { ListMotion } from "./components/list-motion.tsx";
 import { placeHint, type HintPlacement } from "./lib/hint-placement.ts";
-import { RowRail, RowTrailing, RunContext, SubChatToggle } from "./components/row-rail.tsx";
+import {
+  ViewerHostIdContext,
+  RowRail,
+  RowTrailing,
+  RunContext,
+  SubChatToggle,
+} from "./components/row-rail.tsx";
 import { OnYouChip } from "./components/on-you-chip.tsx";
 import { DOT_LABEL, StateDot, nodeDot, rootDot, type DotKind } from "./components/state-dot.tsx";
 import { InboxSectionSettings } from "./components/inbox-settings.tsx";
@@ -175,8 +180,6 @@ interface GroupItem {
 interface NeedsFootItem {
   kind: "needs-foot";
   key: string;
-  toggle: "more" | "fewer" | null;
-  hidden: readonly { threadId: string; projectId: string }[];
   failedThreadIds: readonly string[];
 }
 
@@ -745,8 +748,6 @@ function ChatList(props: PluginThreadListProps) {
 
   const [inspectTarget, setInspectTarget] = useState<string | null>(null);
   const [composerFor, setComposerFor] = useState<string | null>(null);
-  const needsList = scopeProjectId ?? "projects";
-  const showAllNeeds = useNeedsYouShowAll(needsList);
   const endReply = useCallback(() => setComposerFor(null), []);
 
   const visible = useMemo(
@@ -783,11 +784,7 @@ function ChatList(props: PluginThreadListProps) {
     [groupThreads, claims, view, shelfReorder.order],
   );
 
-  const {
-    expanded,
-    revealed,
-    toggle: toggleSubchats,
-  } = useSubchatExpansion(tree, effectiveActiveThreadId);
+  const { expanded, toggle: toggleSubchats } = useSubchatExpansion(tree, effectiveActiveThreadId);
 
   const projectNames = useMemo(
     () => new Map(projects.map((project) => [project.id, project.name])),
@@ -937,15 +934,6 @@ function ChatList(props: PluginThreadListProps) {
 
       const waits = section.key === "need" && scopedGroup !== null;
 
-      const needs = waits
-        ? foldNeedsYou(section.rows, showAllNeeds, (row) =>
-            (row.kind === "chat" ? [row.entry] : row.members).some(
-              ({ node }) =>
-                node.thread.id === effectiveActiveThreadId || revealed.has(node.thread.id),
-            ),
-          )
-        : { shown: section.rows, hidden: [], toggle: null };
-
       result.push({
         kind: "section",
         key,
@@ -961,7 +949,7 @@ function ChatList(props: PluginThreadListProps) {
 
       if (collapsed) return;
 
-      for (const row of needs.shown) {
+      for (const row of section.rows) {
         if (row.kind === "chat") {
           appendEntry(row.entry, section.key, key);
           continue;
@@ -987,14 +975,10 @@ function ChatList(props: PluginThreadListProps) {
           appendNode(member.node, 0, section.key, null, row.group.id);
       }
 
-      if (waits && (needs.toggle !== null || failedThreadIds.length > 1))
+      if (waits && failedThreadIds.length > 1)
         result.push({
           kind: "needs-foot",
           key: `needs-foot:${key}`,
-          toggle: needs.toggle,
-          hidden: needs.hidden
-            .flatMap((row) => (row.kind === "chat" ? [row.entry] : row.members))
-            .map(({ node }) => ({ threadId: node.thread.id, projectId: node.thread.projectId })),
           failedThreadIds,
         });
 
@@ -1074,10 +1058,17 @@ function ChatList(props: PluginThreadListProps) {
     isFolded,
     shelfPages,
     chatGroups,
-    showAllNeeds,
-    effectiveActiveThreadId,
-    revealed,
   ]);
+
+  useEffect(() => {
+    if (
+      shelfPages?.hasNextPage &&
+      !shelfPages.isFetchingNextPage &&
+      !shelfPages.isFetchNextPageError &&
+      items.some((item) => item.kind === "more")
+    )
+      void shelfPages.fetchNextPage();
+  }, [items, shelfPages]);
 
   const shelfDrag = useShelfDrag(
     !props.isCompactViewport && !shelfReorder.busy,
@@ -1485,14 +1476,18 @@ function ChatList(props: PluginThreadListProps) {
                       </div>
                     ) : item.kind === "needs-foot" ? (
                       <NeedsYouFoot
-                        toggle={item.toggle}
-                        hidden={item.hidden}
                         failed={item.failedThreadIds.length}
-                        onToggle={() => toggleNeedsYouShowAll(needsList)}
                         onRetryAll={() => void retryMany(item.failedThreadIds)}
                       />
                     ) : (
-                      <ShelfMore pages={item.pages} className="ct-more" />
+                      <button
+                        type="button"
+                        className="ct-more"
+                        disabled={!item.pages.isFetchNextPageError || item.pages.isFetchingNextPage}
+                        onClick={() => void item.pages.fetchNextPage()}
+                      >
+                        {item.pages.isFetchNextPageError ? "Retry loading" : "Loading…"}
+                      </button>
                     )}
                   </div>
                 );
@@ -1537,7 +1532,11 @@ export default definePluginApp((app) => {
     id: "topics",
     title: "Chats by state",
     description: "Each project's chats sorted by state, plus an Inbox of chats that need you.",
-    component: ChatList,
+    component: (props) => (
+      <ViewerHostIdContext value={props.experimental_localHostId ?? null}>
+        <ChatList {...props} />
+      </ViewerHostIdContext>
+    ),
   });
   app.slots.settingsSection({
     id: "tags",

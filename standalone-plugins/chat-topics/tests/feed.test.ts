@@ -245,6 +245,37 @@ describe("feed dates", () => {
 });
 
 describe("sidebar summaries", () => {
+  it("shows the reconnect reason instead of an old progress update", () => {
+    const text = "Waiting for Build PC to reconnect.";
+
+    const tree = buildTree([
+      chat("offline", "waiting", {
+        status: "active",
+        runtimeStatus: "waiting-for-host",
+        host: { id: "host-build", name: "Build PC" },
+      }),
+    ]);
+
+    const item = tree.nodes.get("offline");
+    assert.ok(item);
+    assert.equal(rowSummary(item, "Compiling the project"), text);
+    assert.equal(rowLine(item).reason, text);
+  });
+
+  it("uses a generic machine wait when the name is unavailable", () => {
+    const tree = buildTree([
+      chat("offline", "waiting", {
+        status: "active",
+        runtimeStatus: "waiting-for-host",
+        host: null,
+      }),
+    ]);
+
+    const item = tree.nodes.get("offline");
+    assert.ok(item);
+    assert.equal(rowSummary(item, "Compiling"), "Waiting for the execution machine to reconnect.");
+  });
+
   it("prefers the current Glance summary without replacing the title", () => {
     const item = node("waiting");
     const title = item.thread.displayTitle;
@@ -352,36 +383,31 @@ for (const label of ["working", "waiting", "open"] as const) {
   });
 }
 
-describe("calm Running list", () => {
-  it("keeps the five most recently active roots and reports the remaining count", () => {
+describe("Running list", () => {
+  it("shows every root in descending activity order", () => {
     const items = [2, 7, 1, 5, 3, 6, 4].map((sortAt) => ({
       id: String(sortAt),
       entry: { sortAt },
     }));
 
-    const result = runningRows(items, 5);
+    const result = runningRows(items);
     assert.deepEqual(
-      result.rows.map((item) => item.id),
-      ["7", "6", "5", "4", "3"],
+      result.map((item) => item.id),
+      ["7", "6", "5", "4", "3", "2", "1"],
     );
-    assert.equal(result.remaining, 2);
     assert.deepEqual(
       items.map((item) => item.id),
       ["2", "7", "1", "5", "3", "6", "4"],
     );
   });
 
-  it("shows all rows after the session reveal and handles short and empty lists", () => {
+  it("handles short and empty lists", () => {
     const items = [1, 3, 2].map((sortAt) => ({ entry: { sortAt } }));
-    assert.deepEqual(runningRows(items, 5), { rows: [items[1], items[2], items[0]], remaining: 0 });
-    assert.deepEqual(runningRows(items, Infinity), {
-      rows: [items[1], items[2], items[0]],
-      remaining: 0,
-    });
-    assert.deepEqual(runningRows([], 5), { rows: [], remaining: 0 });
+    assert.deepEqual(runningRows(items), [items[1], items[2], items[0]]);
+    assert.deepEqual(runningRows([]), []);
   });
 
-  it("sorts resumed older running chats into top 5 using custom activity timestamp and deterministic id ties", () => {
+  it("uses the latest activity for resumed chats and breaks ties by id", () => {
     const items = [
       { id: "newer-1", entry: { sortAt: 100, threadId: "thr_c" }, activityAt: 100 },
       { id: "newer-2", entry: { sortAt: 200, threadId: "thr_d" }, activityAt: 200 },
@@ -392,11 +418,10 @@ describe("calm Running list", () => {
       { id: "resumed-older", entry: { sortAt: 50, threadId: "thr_old" }, activityAt: 999 },
     ];
 
-    const result = runningRows(items, 5, (item) => item.activityAt);
+    const result = runningRows(items, (item) => item.activityAt);
     assert.deepEqual(
-      result.rows.map((item) => item.id),
-      ["resumed-older", "tie-a", "tie-b", "newer-4", "newer-3"],
+      result.map((item) => item.id),
+      ["resumed-older", "tie-a", "tie-b", "newer-4", "newer-3", "newer-2", "newer-1"],
     );
-    assert.equal(result.remaining, 2);
   });
 });

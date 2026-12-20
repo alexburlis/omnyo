@@ -11,6 +11,7 @@
 
   --rail-thumb: var(--canvas);
   --rail-thumb-shadow:
+    var(--glass-edge, inset 0 0 transparent),
     inset 0 -1px 0 0 color-mix(in oklab, var(--ink) 4%, transparent),
     0 0 0 0.5px color-mix(in oklab, var(--ink) 11%, transparent),
     0 1px 1px 0 color-mix(in oklab, var(--lit-shade) 45%, transparent),
@@ -34,6 +35,7 @@
 
   --rail-thumb: color-mix(in oklch, var(--ink) 15%, var(--canvas));
   --rail-thumb-shadow:
+    var(--glass-edge, inset 0 0 transparent),
     inset 0 0.5px 0 0 color-mix(in oklab, var(--lit-light) 22%, transparent),
     inset 0 -0.5px 0 0 color-mix(in oklab, var(--lit-shade) 50%, transparent),
     0 0 0 0.5px color-mix(in oklab, var(--lit-shade) 70%, transparent),
@@ -68,25 +70,10 @@
 }
 
 .omnyo-lit-sidebar .sidebar-tray {
-  position: relative;
-  margin: 9px 8px 8px;
+  margin: 9px 8px 0;
   padding-inline: 2px 5px;
   height: 40px;
   border-radius: var(--radius-xl);
-}
-.omnyo-lit-sidebar .sidebar-tray::before {
-  content: "";
-  position: absolute;
-  inset: -9px 6px auto;
-  height: 1px;
-  background-color: color-mix(in oklab, var(--ink) 9%, transparent);
-  mask-image: linear-gradient(
-    to right,
-    transparent,
-    black 24% 76%,
-    transparent
-  );
-  pointer-events: none;
 }
 .omnyo-lit-sidebar .sidebar-tray [data-slot="nav-action"] {
   height: 30px;

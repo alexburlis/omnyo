@@ -18,6 +18,30 @@ export interface LoadRemoteServerPageArgs {
   serverUrl: string;
 }
 
+interface ActivateRemoteServerArgs extends LoadRemoteServerPageArgs {
+  onPageLoaded(): Promise<void>;
+  stopOwnedRuntime(): Promise<void>;
+  startRemoteSystemConfigSync(serverUrl: string): void;
+}
+
+export async function activateRemoteServer(
+  args: ActivateRemoteServerArgs,
+): Promise<boolean> {
+  if (!(await loadRemoteServerPage(args)) || !args.isCurrent()) return false;
+
+  await args.onPageLoaded();
+
+  if (!args.isCurrent()) return false;
+
+  await args.stopOwnedRuntime();
+
+  if (!args.isCurrent()) return false;
+
+  args.startRemoteSystemConfigSync(args.serverUrl);
+
+  return true;
+}
+
 function describeServerUrl(serverUrl: string): string {
   let parsed: URL;
 

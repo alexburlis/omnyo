@@ -5,6 +5,7 @@ user-directed Archive and Not done controls.
 
 - Readiness comes from `thread.work.archive.recommended` in batched list/detail
   snapshots. Core owns the assessment basis, live obligations and unknown evidence.
+- Only verified implementations and completed operational actions qualify for archive recommendations. Answers, investigations, reviews, recommendations, plans and drafts are informational even when fully delivered.
 - Completion means the whole requested outcome is delivered with proportionate
   evidence and no material obligation remains. Only the user can accept a narrower
   finish line. A bounded plan, audit, draft or handoff completes only that requested

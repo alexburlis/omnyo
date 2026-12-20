@@ -176,6 +176,18 @@ describe("NewChatLauncherOverlay", () => {
     ).not.toBeNull();
   });
 
+  it("mounts the glass lens outside the editable content", () => {
+    renderOverlay();
+    const dialog = screen.getByRole("dialog", { name: "New chat" });
+    expect(dialog.classList.contains("new-chat-glass")).toBe(true);
+    expect(
+      dialog.querySelectorAll("#omnyo-new-chat-pane feDisplacementMap"),
+    ).toHaveLength(2);
+    expect(
+      dialog.querySelector("svg[aria-hidden=true] #omnyo-new-chat-pane"),
+    ).not.toBeNull();
+  });
+
   it("leaves room for the composer's popups, which open outside its box", () => {
     renderOverlay();
 

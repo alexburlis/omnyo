@@ -1,0 +1,85 @@
+/* Columns absorb small changes in width before the next row opens. */
+.omnyo-app-rail {
+  --rail-min: calc(12px + var(--rail-glyph));
+  --rail-max: calc(20px + var(--rail-glyph));
+  --rail-gap: 2px;
+  max-height: 32dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+
+.omnyo-app-rail [role="tablist"] {
+  display: grid;
+  width: 100%;
+  max-width: calc(
+    var(--rail-count) * (var(--rail-max) + var(--rail-gap)) - var(--rail-gap)
+  );
+  margin-inline: auto;
+  gap: var(--rail-gap);
+  grid-template-columns: repeat(
+    auto-fit,
+    minmax(min(100%, var(--rail-min)), 1fr)
+  );
+}
+
+.omnyo-app-rail [role="tablist"] > span {
+  min-width: 0 !important;
+  container-type: inline-size;
+}
+
+.omnyo-app-rail :is([data-slot="nav-strip-item"], [data-slot="nav-action"]) {
+  width: 100%;
+  min-width: 0;
+  height: clamp(var(--rail-min), 100cqi, var(--rail-max));
+  padding: 0;
+  gap: 0;
+}
+
+.omnyo-app-rail :is([data-icon-root], .rail-tool-glyph) {
+  --icon: clamp(
+    calc(var(--rail-glyph) - 2px),
+    calc(50cqi + var(--rail-glyph) / 2 - 8px),
+    calc(var(--rail-glyph) + 2px)
+  );
+  width: var(--icon);
+  height: var(--icon);
+}
+
+.omnyo-rail-slider {
+  appearance: none;
+  width: 100%;
+  height: 24px;
+  background: transparent;
+  cursor: pointer;
+  touch-action: none;
+  accent-color: var(--primary);
+}
+.omnyo-rail-slider::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 999px;
+  background: linear-gradient(var(--primary), var(--primary)) left /
+    var(--rail-progress) 100% no-repeat var(--input);
+}
+.omnyo-rail-slider::-webkit-slider-thumb {
+  margin-top: -5.5px;
+  appearance: none;
+  position: relative;
+  z-index: 1;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  background: white;
+  box-shadow:
+    0 0 0 1px #0002,
+    0 1px 4px #0003;
+}
+.omnyo-rail-slider:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.omnyo-rail-size:is(:focus, [data-highlighted], [data-last-hovered]) {
+  background: var(--state-hover);
+  color: var(--foreground);
+}

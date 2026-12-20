@@ -9,6 +9,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import { setComposerSuggestion } from "@/lib/composer-suggestions";
 import { Provider } from "jotai";
 import type { ReactElement, ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -146,6 +147,7 @@ vi.mock("@/components/promptbox/PromptBoxInternal", async () => {
       blurOnPointerSubmit,
       promptBoxRef,
       submission,
+      statusAccessory,
       submitAccessory,
       contextIndicator,
       suppressPluginComposerCustomizations,
@@ -192,6 +194,7 @@ vi.mock("@/components/promptbox/PromptBoxInternal", async () => {
         icon?: string;
         label?: string;
       };
+      statusAccessory?: ReactNode;
       submitAccessory?: ReactNode;
       contextIndicator?: ReactNode;
       suppressPluginComposerCustomizations?: boolean;
@@ -223,6 +226,7 @@ vi.mock("@/components/promptbox/PromptBoxInternal", async () => {
           }
         >
           {modeHeader}
+          <div data-composer-thread-status="">{statusAccessory}</div>
           {chatMenu ? (
             <PromptBoxActionsMenu onAction={() => {}} chat={chatMenu} />
           ) : null}
@@ -361,7 +365,10 @@ vi.mock("@/hooks/queries/host-queries", async (importOriginal) => ({
   ...(await importOriginal<object>()),
   usePrimaryHost: () => ({ id: "host_test" }),
   useHosts: () => ({
-    data: [{ id: "host_test", name: "Studio Mac", status: "connected" }],
+    data: [
+      { id: "host_test", name: "Studio Mac", status: "connected" },
+      { id: "other", name: "5080", status: "connected" },
+    ],
     isPending: false,
   }),
 }));
@@ -523,6 +530,58 @@ describe("FollowUpPromptBox", () => {
     }
   });
 
+  it("opens the inline Minimalist editor for a suggestion before focus and folds on dismissal", () => {
+    const props = createFollowUpPromptBoxProps({ kind: "ready" });
+
+    if (props.composer === null) throw new Error("Missing composer");
+    props.composer.message = "";
+    const draft = { text: "", mentions: [], attachments: [] };
+    const key = "thread:thr_test";
+
+    const publish = (shown: boolean) =>
+      act(() =>
+        setComposerSuggestion(
+          key,
+          "predictions",
+          shown
+            ? { status: "ready", text: "Check the changes", onDismiss: vi.fn() }
+            : null,
+          "test",
+          0,
+        ),
+      );
+
+    localStorage.setItem("omnyo.interfaceDetail", "minimalist");
+
+    try {
+      render(
+        <Provider>
+          <FollowUpPromptBox
+            {...props}
+            pluginComposerHost={{
+              scope: { kind: "thread", threadId: "thr_test" },
+              textEffectKey: key,
+              getCurrent: () => draft,
+              subscribeDraft: () => () => {},
+              setDraft: vi.fn(),
+              focus: vi.fn(),
+            }}
+          />
+        </Provider>,
+      );
+      const prompt = screen.getByTestId("prompt-box");
+      expect(prompt.dataset.compact).toBe("true");
+      publish(true);
+      expect(prompt.dataset.compact).toBe("false");
+      expect(prompt.closest("[data-follow-up-composer-expanded]")).toBeTruthy();
+      publish(false);
+      expect(prompt.dataset.compact).toBe("true");
+    } finally {
+      publish(false);
+      localStorage.removeItem("omnyo.interfaceDetail");
+    }
+  });
+
   it("expands Minimalist on focus and surfaces context pressure and other machines while idle", async () => {
     const props = createFollowUpPromptBoxProps({ kind: "ready" });
 
@@ -554,9 +613,13 @@ describe("FollowUpPromptBox", () => {
     ).toBeNull();
     view.rerender(box(75, "other"));
     expect(prompt.contains(screen.getByText("Context window"))).toBe(true);
-    expect(
-      screen.getByRole("button", { name: /Execution machine/ }),
-    ).toBeTruthy();
+
+    const machine = screen.getByRole("button", {
+      name: "Execution machine: 5080",
+    });
+
+    expect(machine.closest("[data-promptbox]")).toBe(prompt);
+    expect(machine.closest("[data-composer-thread-status]")).toBeTruthy();
     view.rerender(box(74));
     const input = screen.getByRole("textbox", { name: "Follow-up prompt" });
     act(() => input.focus());
@@ -600,6 +663,32 @@ describe("FollowUpPromptBox", () => {
       }
     },
   );
+
+  it("keeps the phone machine inside the prompt even without plugin status", async () => {
+    mocks.isCompactViewport = true;
+    const props = createFollowUpPromptBoxProps({ kind: "ready" });
+
+    if (props.composer === null) throw new Error("Missing composer");
+    props.composer.message = "";
+    render(
+      <FollowUpPromptBox
+        {...props}
+        machineId="other"
+        suppressPluginComposerCustomizations
+      />,
+    );
+
+    const machine = screen.getByRole("button", {
+      name: "Execution machine: 5080",
+    });
+
+    expect(machine.closest("[data-promptbox]")).toBe(
+      screen.getByTestId("prompt-box"),
+    );
+    fireEvent.click(machine);
+    expect(await screen.findByText(/Connected\. This chat runs/)).toBeTruthy();
+    expect(screen.getByTestId("prompt-box").dataset.compact).toBe("true");
+  });
 
   it("shows the empty phone composer as one row until it is used", async () => {
     mocks.isCompactViewport = true;
@@ -1177,6 +1266,7 @@ describe("FollowUpPromptBox", () => {
           ...props.composer!,
           submitMode: { kind: "blocked", reason: "pending-interaction" },
         }}
+        machineId="other"
         stack={<div data-testid="pending-stack">Plan mode</div>}
         pendingInteraction={
           <div data-testid="pending-interaction">Allow file write?</div>
@@ -1188,6 +1278,10 @@ describe("FollowUpPromptBox", () => {
     expect(screen.getByLabelText("Follow-up prompt")).toBe(input);
     expect(input.value).toBe("Draft typed before the approval");
     expect(composerShell?.hidden).toBe(true);
+    expect(
+      screen.getByRole("button", { name: "Execution machine: 5080" }),
+    ).toBeTruthy();
+    expect(screen.getAllByLabelText("Execution machine: 5080")).toHaveLength(1);
     const interaction = screen.getByTestId("pending-interaction");
     const stackItem = screen.getByTestId("pending-stack");
     expect(
@@ -1365,6 +1459,7 @@ describe("FollowUpPromptBox", () => {
         />,
       );
       expect(sweep()?.getAttribute("aria-hidden")).toBe("true");
+      expect(sweep()?.classList.contains("fade-in-0")).toBe(true);
       expect(screen.getByText("Working").className).toContain("sr-only");
       expect(
         container.querySelector(
@@ -1483,6 +1578,9 @@ describe("FollowUpPromptBox", () => {
     ).toBeTruthy();
     expect(toggle.textContent).toBe("");
     expect(container.querySelector("[data-composer-working]")).toBeTruthy();
+    expect(
+      screen.getByText("Inspecting source").classList.contains("fade-in-0"),
+    ).toBe(false);
     fireEvent.click(toggle);
     expect(content.parentElement?.hasAttribute("inert")).toBe(false);
     expect(screen.getByText("Plugin action")).toBeTruthy();

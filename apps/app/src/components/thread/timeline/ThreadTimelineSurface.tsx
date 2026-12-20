@@ -16,6 +16,10 @@ import type { TimelineRow } from "@omnyo/server-contract";
 import type { PromptMentionLinkResolver } from "@/components/promptbox/editor/prompt-mention-link";
 import { activeTurnStartedAt } from "@/components/promptbox/composer-activity";
 import { Button } from "@omnyo/shared-ui/button";
+import {
+  REVEALED_CONTENT_MOTION,
+  useChangedSinceMount,
+} from "@omnyo/shared-ui/motion";
 import { ConversationTimeline } from "@/components/ui/conversation.js";
 import { HeightTransition } from "@/components/ui/height-transition.js";
 import { Icon } from "@omnyo/shared-ui/icon";
@@ -240,7 +244,7 @@ export function ThreadTimelineSurface({
   const ongoingIndicatorKey =
     showActiveThinking && activeThinking
       ? activeThinking.id
-      : (ongoingIndicatorLabel ?? "working");
+      : (liveActivity.label ?? "working");
 
   const visibleTimelineRows = useMemo(
     () => withoutCompactCommandRows(timelineRows),
@@ -265,6 +269,9 @@ export function ThreadTimelineSurface({
   );
 
   const hasPendingTodoSteps = (pendingTodos?.items.length ?? 0) > 0;
+
+  const activityKey = hasPendingTodoSteps ? "steps" : ongoingIndicatorKey;
+  const activityChanged = useChangedSinceMount(activityKey);
 
   const isOngoingIndicatorVisible =
     showWorkingIndicator &&
@@ -389,7 +396,12 @@ export function ThreadTimelineSurface({
           <HeightTransition visible={isOngoingIndicatorVisible}>
             {ongoingIndicatorPlacement === "timeline" ? (
               <TimelineWorkingIndicator
-                key={ongoingIndicatorKey}
+                key={activityKey}
+                className={
+                  activityChanged
+                    ? cn(REVEALED_CONTENT_MOTION, "motion-reduce:animate-none")
+                    : undefined
+                }
                 details={activeThinkingDetails}
                 reasoningId={activeThinking?.id}
                 isThinking={showActiveThinking}

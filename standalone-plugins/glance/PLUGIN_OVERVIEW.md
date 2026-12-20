@@ -19,22 +19,19 @@ state with a visible Status stale mark. Saved card revisions remain unchanged.
   as the companion `card`, titled Glance, with a two-row list icon registered as
   `glance/card`; older hosts get the composer banner. The host picks the placement.
   `aside` is a floating card, `toolbar` opens it in a popover, and `inline`
-  shows it above the phone composer. All share `components/chat-card.ts`. The aside and
-  popover show only a summary (status, About, Started, then Toward or a green/red Result);
-  archive actions sit in the composer readiness slot. The aside acknowledges what it shows, the
+  shows it above the phone composer. All share `components/chat-card.ts`. All three use
+  `GlanceView` for the open card. Archive actions sit in the composer readiness slot.
+  The aside acknowledges what it shows, the
   pill only while its popover is open, and the composer card while it is mounted.
   `components/loop.tsx` reads the chat's Pursue loop through Pursue's
   `pursue_state` RPC (on mount, every 30 seconds and when the pill opens) and adds
   the pill's countdown badge and the aside/popover Loop section, which edits and
   stops it through `pursue_edit_loop` and `pursue_clear_loop`.
-  The composer card is a one-line minimized bar or one
-  open card with three rows: Goal (`goal`, else the chat title), Now (`headline`)
-  and Next (`next`, the blocker, or Ready to archive, which `components/readiness.ts`
-  follows live from Tidy's `omnyo-tidy:readiness` window events plus `ready_ids` on
-  load, reconnect and focus). Facts,
-  files, proof and changes sit under one closed Details toggle; proof rows expand
-  further. Completed cards use a 64-character outcome summary
-  instead of repeating the full headline; older cards get a word-boundary excerpt.
+  The minimized composer shows one line. The open card labels the headline
+  **Now** during work and **Result** on completion. It displays the goal,
+  next step or archive readiness, supporting facts, files and evidence.
+  `components/readiness.ts` follows Tidy's `omnyo-tidy:readiness` events and
+  reads `ready_ids` on load, reconnect and focus.
   Older hosts without the subtitle setter stay usable.
 - **Contract:** `contract.ts` defines card limits, RPC validation and realtime.
   `card.get` returns the view and captured `conversationSeq`; `card.diff` returns

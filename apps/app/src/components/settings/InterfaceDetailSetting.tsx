@@ -1,7 +1,14 @@
 import { useId } from "react";
-import { useAtom } from "jotai";
+import { InterfaceOptions } from "./InterfaceOptions";
+import { useAtomValue, useSetAtom } from "jotai";
 import { Icon } from "@omnyo/shared-ui/icon";
-import { interfaceDetailAtom } from "@/lib/interface-detail";
+import {
+  interfaceDetailAtom,
+  pendingPresetAtom,
+  customizedAtom,
+  interfaceGroups,
+  type InterfaceGroup,
+} from "@/lib/interface-detail";
 
 function InterfacePreview({ detailed }: { detailed: boolean }) {
   return (
@@ -112,11 +119,15 @@ function InterfacePreview({ detailed }: { detailed: boolean }) {
 
 export function InterfaceDetailSetting() {
   const name = useId();
-  const [detail, setDetail] = useAtom(interfaceDetailAtom);
+  const detail = useAtomValue(interfaceDetailAtom);
+  const request = useSetAtom(pendingPresetAtom);
+  const customized = useAtomValue(customizedAtom);
 
   return (
     <fieldset className="@container/detail min-w-0 w-full">
-      <legend className="mb-3 text-sm font-medium">Interface detail</legend>
+      <legend className="mb-3 text-sm font-medium">
+        Interface preset{customized ? " · Customized" : ""}
+      </legend>
       <div className="grid grid-cols-2 gap-2.5">
         {(["minimalist", "detailed"] as const).map((value) => {
           const detailed = value === "detailed";
@@ -132,7 +143,8 @@ export function InterfaceDetailSetting() {
                 name={name}
                 value={value}
                 checked={detail === value}
-                onChange={() => setDetail(value)}
+                readOnly
+                onClick={() => request(value)}
               />
               <span className="flex w-full flex-col gap-2 rounded-xl border border-border p-3 hover:bg-state-hover peer-checked:border-foreground peer-checked:bg-muted/40 peer-focus-visible:ring-2 peer-focus-visible:ring-ring @min-[34rem]/detail:flex-row @min-[34rem]/detail:items-center @min-[34rem]/detail:gap-3">
                 <InterfacePreview detailed={detailed} />
@@ -159,6 +171,14 @@ export function InterfaceDetailSetting() {
           );
         })}
       </div>
+      <details className="mt-3">
+        <summary className="cursor-pointer text-sm font-medium">
+          Customize interface
+        </summary>
+        {(Object.keys(interfaceGroups) as InterfaceGroup[]).map((group) => (
+          <InterfaceOptions key={group} group={group} />
+        ))}
+      </details>
     </fieldset>
   );
 }

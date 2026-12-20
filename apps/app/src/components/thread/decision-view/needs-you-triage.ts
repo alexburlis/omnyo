@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { isTriageableNeedsYouEntry, type InboxEntry } from "@omnyo/domain";
 import { appToast } from "@/components/ui/app-toast";
+import { useRouteState } from "@/hooks/useRouteState";
 import { useInboxSnapshot } from "@/hooks/queries/use-inbox-snapshot";
 import {
   inboxNeedsYouEntries,
@@ -94,7 +95,11 @@ export function useNeedsYouTriage(
 ): NeedsYouTriageController | null {
   const location = useLocation();
   const navigate = useNavigate();
-  const active = isNeedsYouTriageSearch(location.search);
+  const { threadId } = useRouteState();
+
+  const active =
+    threadId === currentThreadId && isNeedsYouTriageSearch(location.search);
+
   const { snapshot } = useInboxSnapshot({ enabled: active });
 
   const queue = useMemo(

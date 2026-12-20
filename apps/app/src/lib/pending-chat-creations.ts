@@ -1,5 +1,6 @@
 import { useSyncExternalStore, type ComponentType } from "react";
 import { QueryClient } from "@tanstack/react-query";
+import type { AppCreateThreadRequest } from "@omnyo/client-core";
 import type { z } from "zod";
 import {
   pendingChatDescriptorsSchema as descriptorsSchema,
@@ -78,14 +79,21 @@ export interface PendingChatSnapshot {
   messages: readonly PendingChatMessage[];
 }
 
+type CreatedChat = Pick<ThreadResponse, "id">;
+
+type PrepareChat = (
+  threadId: string,
+  pendingDetails?: AppCreateThreadRequest,
+) => Promise<void>;
+
 interface PendingChatEntry {
   snapshot: PendingChatSnapshot;
-  creation: Promise<ThreadResponse> | null;
+  creation: Promise<CreatedChat> | null;
   send:
     | ((request: SendThreadMessageMutationRequest) => Promise<unknown>)
     | null;
   renderer: ComponentType<{ pendingId: string }> | null;
-  prepare: ((threadId: string) => Promise<void>) | null;
+  prepare: PrepareChat | null;
   queueOwner: object | null;
   handoffPending: boolean;
   retirement: PendingChatRetirement | null;
@@ -454,12 +462,14 @@ export function createPendingChat({
       | "expectedPluginWait"
     >,
     context: { onStaged: (() => void) | undefined; pendingChatId: string },
-  ) => Promise<ThreadResponse>;
+  ) => Promise<
+    ThreadResponse | { id: string; pendingDetails: AppCreateThreadRequest }
+  >;
   send: (request: SendThreadMessageMutationRequest) => Promise<unknown>;
   renderer: ComponentType<{ pendingId: string }>;
-  prepare: (threadId: string) => Promise<void>;
+  prepare: PrepareChat;
   queueOwner: object;
-}): { id: string; completion: Promise<ThreadResponse> } {
+}): { id: string; completion: Promise<CreatedChat> } {
   restoreDescriptors();
   const id = `pending_${createRandomUuid()}`;
 
@@ -541,9 +551,12 @@ export function createPendingChat({
           ),
         };
         publish();
-        void preparePendingChatRoute(id).catch(() => {});
+        void preparePendingChatRoute(
+          id,
+          "pendingDetails" in thread ? thread.pendingDetails : undefined,
+        ).catch(() => {});
 
-        return thread;
+        return { id: thread.id };
       },
       (error: unknown) => {
         inbox.failed();
@@ -565,7 +578,10 @@ export function createPendingChat({
   return { id, completion };
 }
 
-export async function preparePendingChatRoute(id: string): Promise<void> {
+export async function preparePendingChatRoute(
+  id: string,
+  pendingDetails?: AppCreateThreadRequest,
+): Promise<void> {
   const entry = entries.get(id);
   const realThreadId = entry?.snapshot.realThreadId;
 
@@ -574,7 +590,7 @@ export async function preparePendingChatRoute(id: string): Promise<void> {
   publish();
 
   try {
-    await entry.prepare(realThreadId);
+    await entry.prepare(realThreadId, pendingDetails);
     entry.snapshot = { ...entry.snapshot, status: "ready" };
     publish();
   } catch (error) {

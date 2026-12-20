@@ -10,6 +10,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -24,7 +25,10 @@ import {
 } from "./TimelineTurnActivityLine";
 import { hideBannerPendingTimelineRows } from "./single-ask";
 import type { PendingInteraction, ThreadQuestion } from "@omnyo/domain";
-import { CONTROL_HOVER_TRANSITION } from "@omnyo/shared-ui/motion";
+import {
+  CONTROL_HOVER_TRANSITION,
+  REVEALED_CONTENT_MOTION,
+} from "@omnyo/shared-ui/motion";
 import {
   selectCollapsedDecisionProseIds,
   useCachedThreadNativeQuestions,
@@ -42,7 +46,7 @@ import {
   groupUnattendedTurns,
   splitTurnGroupRows,
 } from "./timeline-turn-groups";
-import { useMinimalist } from "@/lib/interface-detail";
+import { useInterfaceOption } from "@/lib/interface-detail";
 import { collectLiveTimelineExpansionRowIds } from "./timeline-live-expansion";
 import {
   isFailedTimelineWork,
@@ -469,6 +473,8 @@ const MaintenanceRunOutcomesContext = createContext<
 >(NO_MAINTENANCE_RUN_OUTCOMES);
 
 const UNREAD_DIVIDER_RETRACT_DELAY_MS = 2_500;
+
+const CompactSummaryContext = createContext(false);
 
 const TimelineSearchExpansionContext =
   createContext<ReadonlySet<string>>(EMPTY_ROW_ID_SET);
@@ -2620,31 +2626,12 @@ function TimelineExpandableRowView({
 
   const searchExpandedRowIds = useContext(TimelineSearchExpansionContext);
 
-  const renderBody = useCallback(
-    () => (
-      <TimelineExpandableBody
-        activeLatestBundleId={activeLatestBundleId}
-        scopeActive={scopeActive && row.status === "pending"}
-        row={row}
-        compactActivityIntents={compactActivityIntents}
-        showAssistantMessageActions={showAssistantMessageActions}
-      />
-    ),
-    [
-      activeLatestBundleId,
-      compactActivityIntents,
-      row,
-      scopeActive,
-      showAssistantMessageActions,
-    ],
-  );
-
   const leadingIcon = leadingIconForRow(row);
   const leadingIconUrl = useLeadingIconUrlForRow(row);
   const leadingIconStyle = leadingIconStyleForRow(row);
 
   const foldedTurn = isFoldedTurnRow(row) ? row : null;
-  const minimalist = useMinimalist();
+  const limitLiveExpansion = !useInterfaceOption("liveSteps");
   const ledgerRow = isTimelineLedgerRow(row);
 
   const isSummary =
@@ -2661,18 +2648,67 @@ function TimelineExpandableRowView({
     [row],
   );
 
-  const displayTitle = useMemo(
-    () =>
-      result === null
-        ? title
-        : {
-            ...title,
-            decorations: title.decorations.filter(
-              (decoration) => decoration.kind !== "status",
-            ),
-          },
-    [result, title],
+  const compactSummary =
+    limitLiveExpansion &&
+    isSummary &&
+    !row.children.some(
+      (child) =>
+        child.status === "pending" ||
+        ("approvalStatus" in child && child.approvalStatus !== null) ||
+        (child.status !== "interrupted" &&
+          !isFailedTimelineWork(child) &&
+          needsLiveDetail(child)),
+    );
+
+  const displayTitle = useMemo(() => {
+    if (compactSummary) {
+      const { breakdown } = summarizeMiddleFoldedRows([row]);
+
+      return {
+        ...title,
+        plain: breakdown,
+        segments: [
+          { text: breakdown, em: false, shimmer: false, truncate: true },
+        ],
+      };
+    }
+
+    return result === null
+      ? title
+      : {
+          ...title,
+          decorations: title.decorations.filter(
+            (decoration) => decoration.kind !== "status",
+          ),
+        };
+  }, [compactSummary, result, row, title]);
+
+  const renderBody = useCallback(
+    () => (
+      <CompactSummaryContext.Provider value={compactSummary}>
+        <TimelineExpandableBody
+          activeLatestBundleId={activeLatestBundleId}
+          scopeActive={scopeActive && row.status === "pending"}
+          row={row}
+          compactActivityIntents={compactActivityIntents}
+          showAssistantMessageActions={showAssistantMessageActions}
+        />
+      </CompactSummaryContext.Provider>
+    ),
+    [
+      compactSummary,
+      activeLatestBundleId,
+      compactActivityIntents,
+      row,
+      scopeActive,
+      showAssistantMessageActions,
+    ],
   );
+
+  const inCompactSummary = useContext(CompactSummaryContext);
+
+  const collapseDetails =
+    compactSummary || (inCompactSummary && isFailedTimelineWork(row));
 
   const visibleResult =
     result !== null &&
@@ -2721,6 +2757,7 @@ function TimelineExpandableRowView({
       }
       title={displayTitle}
       chevronAlwaysVisible={
+        collapseDetails ||
         foldedTurn !== null ||
         (row.kind === "system" && row.systemKind === "error")
       }
@@ -2789,12 +2826,13 @@ function TimelineExpandableRowView({
           : undefined
       }
       autoExpanded={
-        (minimalist
-          ? (isSummary || liveAutoExpandedRowIds.has(row.id)) &&
-            needsLiveDetail(row)
-          : liveAutoExpandedRowIds.has(row.id)) ||
         initialAutoExpandedRowIds.has(row.id) ||
-        holdsFailedExpansion(row)
+        (!collapseDetails &&
+          (holdsFailedExpansion(row) ||
+            (limitLiveExpansion
+              ? (isSummary || liveAutoExpandedRowIds.has(row.id)) &&
+                needsLiveDetail(row)
+              : liveAutoExpandedRowIds.has(row.id))))
       }
       forceExpanded={searchExpandedRowIds.has(row.id)}
       onTitleAction={onTitleAction}
@@ -2916,26 +2954,26 @@ function applyMiddleFoldToItems(
   items: readonly TimelineRowsListItem[],
   expandedFoldKeys: ReadonlySet<string>,
   searchExpandedRowIds: ReadonlySet<string>,
-  minimalist: boolean,
+  foldRoutineSteps: boolean,
 ): TimelineRowsListItem[] {
   const result: TimelineRowsListItem[] = [];
   let run: TimelineRowListItem[] = [];
 
   const flushRun = () => {
-    if (run.length < (minimalist ? 2 : MIDDLE_FOLD_MIN_RUN)) {
+    if (run.length < (foldRoutineSteps ? 2 : MIDDLE_FOLD_MIN_RUN)) {
       result.push(...run);
       run = [];
 
       return;
     }
 
-    const head = minimalist ? [] : run.slice(0, MIDDLE_FOLD_HEAD_COUNT);
+    const head = foldRoutineSteps ? [] : run.slice(0, MIDDLE_FOLD_HEAD_COUNT);
 
-    const hidden = minimalist
+    const hidden = foldRoutineSteps
       ? run
       : run.slice(MIDDLE_FOLD_HEAD_COUNT, -MIDDLE_FOLD_TAIL_COUNT);
 
-    const tail = minimalist ? [] : run.slice(-MIDDLE_FOLD_TAIL_COUNT);
+    const tail = foldRoutineSteps ? [] : run.slice(-MIDDLE_FOLD_TAIL_COUNT);
     const first = run[0]!;
     const firstHidden = hidden[0]!;
     const foldKey = `middle-fold:${first.row.id}:${firstHidden.row.id}`;
@@ -2954,7 +2992,7 @@ function applyMiddleFoldToItems(
       {
         kind: "middle-fold",
         id: foldKey,
-        label: minimalist
+        label: foldRoutineSteps
           ? summary.breakdown || `${summary.count} actions`
           : summary.label,
         count: summary.count,
@@ -2969,7 +3007,7 @@ function applyMiddleFoldToItems(
     if (
       item.kind === "row" &&
       isMiddleFoldableLedgerRow(item.row, searchExpandedRowIds) &&
-      (!minimalist ||
+      (!foldRoutineSteps ||
         ("status" in item.row &&
           item.row.status === "completed" &&
           item.row.kind !== "system" &&
@@ -3050,81 +3088,61 @@ function rowArrivalKey(row: ThreadTimelineViewRow): string {
   return clientRequestId === null ? row.id : `request:${clientRequestId}`;
 }
 
-const LIVE_ROW_ENTRANCE_CLASS_NAME =
-  "animate-in fade-in-0 slide-in-from-bottom-1 duration-(--motion-duration-base) ease-out [animation-fill-mode:backwards]";
-
-const LIVE_ROW_ENTRANCE_STAGGER_MS = 45;
-
-const LIVE_ROW_ENTRANCE_MAX_STAGGER_STEPS = 5;
-
-interface RowArrival {
-  kind: "sent" | "live";
-  order: number;
-}
+type RowArrival = "sent" | "live";
 
 const NO_ROW_ARRIVALS: ReadonlyMap<string, RowArrival> = new Map();
 
-function latestSourceSeq(rows: readonly ThreadTimelineViewRow[]): number {
-  return rows.reduce(
-    (latest, row) => Math.max(latest, row.sourceSeqEnd),
-    Number.NEGATIVE_INFINITY,
-  );
-}
-
 function useArrivedRowIds(
   rows: readonly ThreadTimelineViewRow[],
-  enabled: boolean,
-  animateLiveRows: boolean,
+  isTopLevel: boolean,
+  active: boolean,
 ): ReadonlyMap<string, RowArrival> {
-  const [tracker, setTracker] = useState(() => ({
-    known: new Set(rows.map(rowArrivalKey)),
-    latestSeq: latestSourceSeq(rows),
-    arrived: NO_ROW_ARRIVALS,
-  }));
+  const [arrived, setArrived] = useState(NO_ROW_ARRIVALS);
 
-  if (enabled && rows.length > 0) {
-    const unseen = rows.filter((row) => !tracker.known.has(rowArrivalKey(row)));
+  const tracker = useRef({
+    known: new Set<string>(),
+    latestSeq: Number.NEGATIVE_INFINITY,
+    active: false,
+  });
 
-    if (unseen.length > 0) {
-      let lastKnownIndex = -1;
+  useLayoutEffect(() => {
+    const previous = tracker.current;
+    // INVARIANT: The final answer can arrive in the same update that ends the turn.
+    const live = active || previous.active;
 
-      rows.forEach((row, index) => {
-        if (tracker.known.has(rowArrivalKey(row))) lastKnownIndex = index;
-      });
+    if (!isTopLevel && !live) return;
 
-      const arrivals =
-        tracker.known.size === 0
-          ? []
-          : unseen.flatMap((row): [string, RowArrival["kind"]][] => {
-              if (rows.indexOf(row) <= lastKnownIndex) return [];
+    const { known, latestSeq } = previous;
 
-              if (isUserAuthoredConversationRow(row)) return [[row.id, "sent"]];
+    let lastKnownIndex = -1;
 
-              return animateLiveRows && row.sourceSeqStart > tracker.latestSeq
-                ? [[row.id, "live"]]
-                : [];
-            });
+    rows.forEach((row, index) => {
+      const key = rowArrivalKey(row);
 
-      const arrived: ReadonlyMap<string, RowArrival> =
-        arrivals.length === 0
-          ? tracker.arrived
-          : new Map([
-              ...tracker.arrived,
-              ...arrivals.map(([id, kind], order): [string, RowArrival] => [
-                id,
-                { kind, order },
-              ]),
-            ]);
+      if (known.has(key)) lastKnownIndex = index;
+      else known.add(key);
+      previous.latestSeq = Math.max(previous.latestSeq, row.sourceSeqEnd);
+    });
+    previous.active = active;
 
-      setTracker({
-        known: new Set([...tracker.known, ...unseen.map(rowArrivalKey)]),
-        latestSeq: Math.max(tracker.latestSeq, latestSourceSeq(rows)),
-        arrived,
-      });
+    if (lastKnownIndex < 0 || lastKnownIndex === rows.length - 1) return;
+    let next: Map<string, RowArrival> | undefined;
+
+    for (const row of rows.slice(lastKnownIndex + 1)) {
+      if (row.kind === "system" && row.systemKind === "error") continue;
+
+      const sent = isUserAuthoredConversationRow(row);
+
+      if (!sent && (!live || row.sourceSeqEnd <= latestSeq)) continue;
+
+      next ??= new Map(arrived);
+      next.set(row.id, sent ? "sent" : "live");
     }
-  }
 
-  return enabled ? tracker.arrived : NO_ROW_ARRIVALS;
+    if (next) setArrived(next);
+  }, [active, arrived, isTopLevel, rows]);
+
+  return arrived;
 }
 
 function TimelineRowItemWrapper({
@@ -3160,26 +3178,19 @@ function TimelineRowItemWrapper({
           stepSpacingSteps === undefined &&
           "mt-2",
         rail.className,
-        entering?.kind === "sent" && SENT_USER_ROW_ENTRANCE_CLASS_NAME,
-        entering?.kind === "live" && LIVE_ROW_ENTRANCE_CLASS_NAME,
+        entering === "sent" && SENT_USER_ROW_ENTRANCE_CLASS_NAME,
+        entering === "live" && REVEALED_CONTENT_MOTION,
+        entering === "live" && "ease-out motion-reduce:animate-none",
       )}
-      style={{
-        ...(stepSpacingSteps !== undefined
+      style={
+        stepSpacingSteps !== undefined
           ? stepSpacingSteps === 0
             ? undefined
             : { marginTop: `calc(var(--spacing) * ${stepSpacingSteps})` }
           : isTopLevel
             ? timelineRowRhythmStyle(rail.joinsPrevious ? null : rhythm)
-            : undefined),
-        ...(entering?.kind === "live" && entering.order > 0
-          ? {
-              animationDelay: `${
-                Math.min(entering.order, LIVE_ROW_ENTRANCE_MAX_STAGGER_STEPS) *
-                LIVE_ROW_ENTRANCE_STAGGER_MS
-              }ms`,
-            }
-          : undefined),
-      }}
+            : undefined
+      }
     >
       <TimelineStepRailContext.Provider value={rail.step}>
         {children}
@@ -3273,11 +3284,11 @@ function TimelineRowsList({
 
   const arrivedRows = useArrivedRowIds(
     displayRows,
-    isTopLevelList || scopeActive,
+    isTopLevelList,
     scopeActive,
   );
 
-  const minimalist = useMinimalist();
+  const foldRoutineSteps = !useInterfaceOption("stepGroups");
 
   const [expandedFoldKeys, setExpandedFoldKeys] = useState<ReadonlySet<string>>(
     () => new Set(),
@@ -3312,10 +3323,10 @@ function TimelineRowsList({
           base,
           expandedFoldKeys,
           stableSearchExpandedRowIds,
-          minimalist,
+          foldRoutineSteps,
         );
   }, [
-    minimalist,
+    foldRoutineSteps,
     displayRows,
     expandedFoldKeys,
     isTopLevelList,

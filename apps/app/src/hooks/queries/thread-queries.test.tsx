@@ -10,6 +10,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryObserver } from "@tanstack/react-query";
+import { createDeferredPromise } from "@omnyo/test-helpers";
 import type { PendingInteraction, ThreadListEntry } from "@omnyo/domain";
 import type {
   ServerRuntimeIdentity,
@@ -907,6 +908,28 @@ describe("useThreadDetailBootstrap", () => {
     await waitFor(() => {
       expect(result.result.current.isSuccess).toBe(true);
     });
+  });
+
+  it("starts execution options with the timeline while deferring plugin data until detail settles", async () => {
+    const { queryClient } = createQueryClientTestHarness();
+    const detail = createDeferredPromise<ThreadWithIncludesResponse>();
+    vi.mocked(sdk.threads.get).mockReturnValueOnce(detail.promise);
+
+    const opened = prefetchThreadOpen(queryClient, "thread-1");
+    expect(sdk.threads.timeline).toHaveBeenCalledOnce();
+    expect(sdk.threads.defaultExecutionOptions).toHaveBeenCalledWith(
+      expect.objectContaining({ threadId: "thread-1" }),
+    );
+    expect(sdk.threads.get).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ include: "environment,host" }),
+    );
+
+    detail.resolve(THREAD_WITH_INCLUDES);
+    await opened;
+    expect(sdk.threads.get).toHaveBeenCalledWith(
+      expect.objectContaining({ include: "experimental_pluginData" }),
+    );
+    queryClient.clear();
   });
 
   it("uses the cached timeline sequence and merges a prefetched delta", async () => {

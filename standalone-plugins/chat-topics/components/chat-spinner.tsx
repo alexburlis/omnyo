@@ -5,21 +5,34 @@ const QUIET_MS = 4_000;
 
 interface ChatSpinnerProps {
   thread?: PluginSidebarThread;
-  done?: number;
-  project?: boolean;
+}
+
+export function ProjectOrbit() {
+  return (
+    <span
+      aria-hidden
+      className="ctf-orbit"
+      onAnimationStart={(event) => {
+        for (const animation of event.currentTarget.getAnimations({ subtree: true })) {
+          if (animation instanceof CSSAnimation && animation.animationName === "ct-status-spin")
+            animation.startTime = 0;
+        }
+      }}
+    />
+  );
 }
 
 /** CSS runs at 90%. Only observed advances temporarily change playback rate. */
-export function ChatSpinner({ thread, done, project }: ChatSpinnerProps) {
+export function ChatSpinner({ thread }: ChatSpinnerProps) {
   const ref = useRef<HTMLSpanElement>(null);
-  const previous = useRef<Pick<ChatSpinnerProps, "thread" | "done"> | null>(null);
+  const previous = useRef<ChatSpinnerProps | null>(null);
   const boost = useRef<{ at: number; stop: () => void } | null>(null);
 
   useEffect(() => () => boost.current?.stop(), []);
 
   useEffect(() => {
     const before = previous.current;
-    previous.current = { thread, done };
+    previous.current = { thread };
 
     if (!before || thread?.id !== before.thread?.id) {
       boost.current?.stop();
@@ -31,13 +44,12 @@ export function ChatSpinner({ thread, done, project }: ChatSpinnerProps) {
     const prev = before.thread?.activity;
 
     const advanced =
-      (done !== undefined && before.done !== undefined && done > before.done) ||
-      (next &&
-        prev &&
-        (next.backgroundCommands > prev.backgroundCommands ||
-          next.workflows > prev.workflows ||
-          next.backgroundAgents > prev.backgroundAgents ||
-          (next.experimental_subagents ?? 0) > (prev.experimental_subagents ?? 0)));
+      next &&
+      prev &&
+      (next.backgroundCommands > prev.backgroundCommands ||
+        next.workflows > prev.workflows ||
+        next.backgroundAgents > prev.backgroundAgents ||
+        (next.experimental_subagents ?? 0) > (prev.experimental_subagents ?? 0));
 
     if (!advanced || !ref.current?.getAnimations) return;
 
@@ -51,7 +63,7 @@ export function ChatSpinner({ thread, done, project }: ChatSpinnerProps) {
     const ring = ref.current;
     const animations = ring.getAnimations({ subtree: true });
 
-    if (!project) ring.dataset.boost = "";
+    ring.dataset.boost = "";
 
     const setPace = (pace: number) => {
       for (const animation of animations) animation.updatePlaybackRate(pace / 90);
@@ -62,10 +74,9 @@ export function ChatSpinner({ thread, done, project }: ChatSpinnerProps) {
       motion.removeEventListener("change", stop);
       setPace(90);
 
-      if (!project)
-        void Promise.allSettled(animations.map((animation) => animation.ready)).then(() => {
-          if (!boost.current) delete ring.dataset.boost;
-        });
+      void Promise.allSettled(animations.map((animation) => animation.ready)).then(() => {
+        if (!boost.current) delete ring.dataset.boost;
+      });
       boost.current = null;
     };
 
@@ -73,9 +84,7 @@ export function ChatSpinner({ thread, done, project }: ChatSpinnerProps) {
     motion.addEventListener("change", stop);
     boost.current = { at, stop };
     setPace(repeated ? 120 : 105);
-  }, [thread, done, project]);
+  }, [thread]);
 
-  return (
-    <span ref={ref} aria-hidden className={project ? "ctf-orbit" : "ct-dot-ring omnyo-spinner"} />
-  );
+  return <span ref={ref} aria-hidden className="ct-dot-ring omnyo-spinner" />;
 }

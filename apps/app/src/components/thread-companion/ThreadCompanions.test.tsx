@@ -159,6 +159,7 @@ describe("thread companions", () => {
     givePaneWidth(1600);
     const { aside, inline, toolbar, rerender } = renderPane();
 
+    expect(aside().style.right).toBe("16px");
     fireEvent.click(within(aside()).getByRole("button"));
     expect(within(aside()).getByRole("button").textContent).toBe(
       "thr_1 aside 1",

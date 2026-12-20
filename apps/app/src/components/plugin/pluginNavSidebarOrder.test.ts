@@ -240,11 +240,8 @@ describe("togglePluginNavPanelVisibility", () => {
   });
 });
 
-it("defaults to GitHub and Sentry in order", () => {
-  expect(defaultPinnedToolKeys(null, [])).toEqual([
-    "workspace-github/github",
-    "sentry/sentry",
-  ]);
+it("defaults to GitHub", () => {
+  expect(defaultPinnedToolKeys(null)).toEqual(["workspace-github/github"]);
 });
 
 it("excludes Bots (automations) and space panels from rail tool pins", () => {
@@ -252,7 +249,7 @@ it("excludes Bots (automations) and space panels from rail tool pins", () => {
   expect(isRailToolKey("__core__/automations")).toBe(false);
 });
 
-it("seeds the first three tools from an existing visible rail preference", () => {
+it("preserves all tools from an existing visible rail preference", () => {
   const legacy = [
     "__core__/extensions",
     "team-chat/chat",
@@ -260,14 +257,16 @@ it("seeds the first three tools from an existing visible rail preference", () =>
     "tasks/tasks",
     "docs/docs",
     "canvas/project-canvas",
+    "extra/view",
     "workspace-github/github",
     "__core__/automations",
   ];
 
   const original = [...legacy];
-  expect(defaultPinnedToolKeys(legacy, [])).toEqual([
+  expect(defaultPinnedToolKeys(legacy)).toEqual([
     "sentry/sentry",
     "docs/docs",
+    "extra/view",
     "workspace-github/github",
   ]);
   expect(legacy).toEqual(original);

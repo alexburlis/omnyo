@@ -1150,6 +1150,7 @@ export function buildThreadWorkSummaries(
       const completeReport =
         mode === "same-chat" &&
         report?.status === "complete" &&
+        report.kind === "action" &&
         !(official && bound?.prediction?.provider === "codex")
           ? report
           : undefined;
@@ -1157,6 +1158,7 @@ export function buildThreadWorkSummaries(
       const ready =
         !continued &&
         report?.status !== "open" &&
+        report?.kind !== "informational" &&
         (fixed || completeReport !== undefined);
 
       evidence.assessment = {

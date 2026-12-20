@@ -3,7 +3,10 @@ import type {
   TimelinePaginationCursor,
   TimelineRow,
 } from "@omnyo/server-contract";
-import { prependOlderTimelineRows } from "@omnyo/client-core";
+import {
+  prependOlderTimelineRows,
+  readTimelineHistoryIdentity,
+} from "@omnyo/client-core";
 
 const MAX_HISTORY_RANGES = 128;
 
@@ -65,14 +68,25 @@ export function mountedRangeFromPage(
 function trimRows(
   rows: TimelineRow[],
   excluded: ReadonlySet<string>,
+  coveredFrom = Infinity,
+  retainedIds?: ReadonlySet<string>,
 ): TimelineRow[] {
   let changed = false;
   const result: TimelineRow[] = [];
 
   for (const row of rows) {
+    if (
+      excluded.has(row.id) ||
+      (row.sourceSeqStart >= coveredFrom && !retainedIds?.has(row.id))
+    ) {
+      changed = true;
+      continue;
+    }
+
     const children = nestedRows(row);
 
     if (children && children.length > 0) {
+      // INVARIANT: Nested fragments can span a page boundary. Only replace matching leaves.
       const retained = trimRows(children, excluded);
 
       if (retained.length === 0) {
@@ -83,11 +97,56 @@ function trimRows(
       const next = retained === children ? row : withNestedRows(row, retained);
       changed ||= next !== row;
       result.push(next);
-    } else if (excluded.has(row.id)) changed = true;
-    else result.push(row);
+    } else result.push(row);
   }
 
   return changed ? result : rows;
+}
+
+function reconcileRowsBeforeHead(head: ThreadTimelineResponse) {
+  const { contentPage, olderCursor, olderRowUpdates, olderRowsSourceSeqEnd } =
+    head.timelinePage;
+
+  const ids = new Set(head.rows.flatMap(leafRows).map((leaf) => leaf.id));
+  const updates = new Map(olderRowUpdates?.map((row) => [row.id, row]));
+  const retainedIds = new Set(updates.keys());
+
+  for (const row of head.rows) {
+    if (nestedRows(row)?.length) retainedIds.add(row.id);
+  }
+
+  // INVARIANT: A completed turn can replace live rows with new summary IDs.
+
+  const anchor = olderCursor?.anchorSeq ?? 0;
+
+  const coveredFrom = contentPage?.start
+    ? Math.max(anchor, (olderRowsSourceSeqEnd ?? Infinity) + 1)
+    : anchor;
+
+  return (rows: TimelineRow[]) =>
+    trimRows(rows, ids, coveredFrom, retainedIds).map((row) =>
+      updateFragment(row, updates),
+    );
+}
+
+export function mountedOlderRangeFromPage(
+  response: ThreadTimelineResponse,
+  id: string,
+  latest: ThreadTimelineResponse,
+): MountedTimelineRange {
+  // INVARIANT: A live cursor can still return rows from before the turn collapsed.
+  const snapshot = latest.timelinePage.historySnapshot;
+
+  if (
+    response.timelinePage.historySnapshot === snapshot ||
+    readTimelineHistoryIdentity(snapshot) === null
+  )
+    return mountedRangeFromPage(response, id);
+
+  return mountedRangeFromPage(
+    { ...response, rows: reconcileRowsBeforeHead(latest)(response.rows) },
+    id,
+  );
 }
 
 function updateFragment(
@@ -146,22 +205,17 @@ export function reconcileMountedHistory(
 ): MountedTimelineRange[] {
   const head = mountedRangeFromPage(response, `head:${response.maxSeq}`);
 
-  if (previousTip !== null && head.start > previousTip + 1) return [head];
+  if (
+    head.olderCursor === null ||
+    (previousTip !== null && head.start > previousTip + 1)
+  )
+    return [head];
 
-  const nextLeafIds = new Set(
-    head.rows.flatMap(leafRows).map((leaf) => leaf.id),
-  );
-
-  const updates = new Map(
-    response.timelinePage.olderRowUpdates?.map((row) => [row.id, row]),
-  );
-
+  const reconcile = reconcileRowsBeforeHead(response);
   const retained: MountedTimelineRange[] = [];
 
   for (const range of ranges) {
-    const rows = trimRows(range.rows, nextLeafIds).map((row) =>
-      updateFragment(row, updates),
-    );
+    const rows = reconcile(range.rows);
 
     if (rows.length === 0) continue;
 
@@ -194,7 +248,6 @@ export function reconcileMountedHistory(
   const keepsPreviousCursor =
     retained.length === 0 &&
     previousCursor !== null &&
-    head.olderCursor !== null &&
     previousCursor.anchorSeq <= head.olderCursor.anchorSeq;
 
   retained.push(
@@ -208,6 +261,13 @@ export function prependMountedHistoryPage(
   ranges: readonly MountedTimelineRange[],
   page: MountedTimelineRange,
 ): MountedTimelineRange[] {
+  // INVARIANT: A fully superseded page still advances the pagination cursor.
+
+  const first = ranges[0];
+
+  if (page.rows.length === 0 && first)
+    return [{ ...first, olderCursor: page.olderCursor }, ...ranges.slice(1)];
+
   return compactMountedHistory([page, ...ranges]);
 }
 

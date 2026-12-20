@@ -99,6 +99,8 @@ function samePrediction(left: PredictionState, right: PredictionState) {
     left.generation === right.generation &&
     left.basis === right.basis &&
     left.status === right.status &&
+    left.sameChat === right.sameChat &&
+    left.forced === right.forced &&
     left.text === right.text &&
     left.noSuggestionReason === right.noSuggestionReason &&
     left.message === right.message &&
@@ -317,7 +319,8 @@ function ThreadPrediction({
   const available = !composer.isRunning && !composer.isSubmitting;
 
   const currentPrediction =
-    state?.status === "ready" &&
+    (state?.status === "ready" ||
+      (state?.status === "none" && state.noSuggestionReason !== null)) &&
     work !== null &&
     state.basis === work.basis &&
     work.requiredInput.length === 0
@@ -336,7 +339,6 @@ function ThreadPrediction({
 
   const status = state?.status ?? null;
   const message = state?.message ?? null;
-  const canRequestPrediction = state?.sameChat !== true;
 
   const omissionReason =
     currentPrediction !== null &&
@@ -358,10 +360,10 @@ function ThreadPrediction({
         status: "ready",
         text: currentText,
         onDismiss: () => settle("dismiss"),
-        ...(canRequestPrediction ? { onRegenerate: force } : {}),
+        onRegenerate: force,
       };
 
-    if (status === "failed" && canRequestPrediction)
+    if (status === "failed")
       return {
         status: "failed",
         message: message ?? "Prediction unavailable.",
@@ -369,7 +371,7 @@ function ThreadPrediction({
         onDismiss: () => settle("dismiss"),
       };
 
-    if (omissionReason !== null && canRequestPrediction)
+    if (omissionReason !== null)
       return {
         status: "none",
         reason: omissionReason,
@@ -380,7 +382,6 @@ function ThreadPrediction({
     return null;
   }, [
     available,
-    canRequestPrediction,
     currentText,
     force,
     forcing,
@@ -413,7 +414,6 @@ function ThreadPrediction({
 
   const requestOffered =
     available &&
-    canRequestPrediction &&
     status !== null &&
     status !== "disabled" &&
     (work === null || work.requiredInput.length === 0);

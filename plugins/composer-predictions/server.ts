@@ -8,7 +8,7 @@ import {
   experimental_cliOutput,
   type PluginApi,
 } from "@omnyo/plugin-sdk";
-import { registerCompletionReports } from "./completion-report";
+import { registerCompletionReports, sameChatReply } from "./completion-report";
 import {
   checkRead,
   omitsRequiredReply,
@@ -169,7 +169,12 @@ function reconcilePredictedGlanceCard(
   card: PredictedGlanceCard,
   archiveReadiness: PredictionState["archiveReadiness"],
 ): PredictedGlanceCard {
-  if (card.status !== "done" || archiveReadiness?.ready !== false) return card;
+  if (
+    card.status !== "done" ||
+    archiveReadiness?.ready !== false ||
+    archiveReadiness.kind === "informational"
+  )
+    return card;
 
   const cleaned = (archiveReadiness.ask ?? archiveReadiness.reason)
     .replace(/\p{Cc}+/gu, " ")
@@ -751,6 +756,7 @@ export default async function plugin(api: PluginApi) {
     entry: Prediction,
     cached: z.infer<typeof cacheSchema>,
     basis: string,
+    work: ThreadWork,
     requested = false,
   ): void {
     entry.sourceSeq = cached.sourceSeq;
@@ -759,8 +765,16 @@ export default async function plugin(api: PluginApi) {
     entry.restored = true;
     entry.attempts = 0;
     clearRetry(entry);
+    const restored = cached.state;
+
+    const draft =
+      restored.sameChat && restored.status === "ready" && restored.text === null
+        ? sameChatReply(restored.archiveReadiness, null, ownsNextStep(work))
+        : null;
+
     entry.state = {
-      ...cached.state,
+      ...restored,
+      ...(draft === null ? {} : { text: draft, noSuggestionReason: null }),
       basis,
       generation: Math.max(cached.state.generation, entry.state.generation) + 1,
     };
@@ -857,7 +871,7 @@ export default async function plugin(api: PluginApi) {
     const source = await ownerCompletion(threadId, events[0], cached.sourceSeq);
 
     if (entry.restored || source?.seq !== cached.sourceSeq) return;
-    adopt(entry, cached, basis);
+    adopt(entry, cached, basis, thread.work);
   }
 
   async function restore(entry: Prediction): Promise<void> {
@@ -1507,7 +1521,7 @@ export default async function plugin(api: PluginApi) {
           (background || cached.state.status !== "idle") &&
           !omitsRequiredReply(cached.state, admission.work)
         ) {
-          adopt(entry, cached, basis, !background);
+          adopt(entry, cached, basis, admission.work, !background);
 
           return entry.state;
         }
@@ -1564,9 +1578,20 @@ export default async function plugin(api: PluginApi) {
           report?.readiness ??
           null;
 
-        const suggestedReply = ownsNextStep(current.work)
-          ? null
-          : (report?.suggestedReply ?? null);
+        const forced = run === "forced";
+        const owned = ownsNextStep(current.work);
+
+        const previous =
+          entry.sourceSeq === source.seq && entry.state.basis === basis
+            ? entry.state.text
+            : null;
+
+        const suggestedReply = sameChatReply(
+          readiness,
+          report,
+          owned,
+          forced ? { previous } : undefined,
+        );
 
         const state: PredictionState = {
           threadId,
@@ -1576,13 +1601,16 @@ export default async function plugin(api: PluginApi) {
             suggestedReply === null && readiness === null ? "none" : "ready",
           text: suggestedReply,
           noSuggestionReason:
-            suggestedReply === null
-              ? "The agent did not suggest a reply during this turn."
-              : null,
+            suggestedReply !== null
+              ? null
+              : owned
+                ? "Work is still in progress."
+                : "The agent did not suggest a reply during this turn.",
           message: null,
           archiveReadiness: readiness,
           assessmentVersion: ASSESSMENT_VERSION,
           sameChat: true,
+          ...(forced ? { forced: true } : {}),
         };
 
         await store(source.seq, state);
@@ -2577,7 +2605,7 @@ export default async function plugin(api: PluginApi) {
           },
         }),
         request: cliCommand({
-          summary: "Request and await a prediction using Codex allowance",
+          summary: "Request a reply from the configured prediction provider",
           positionals: [threadIdPositional],
           options: {
             fresh: {
@@ -2587,7 +2615,8 @@ export default async function plugin(api: PluginApi) {
             },
             force: {
               type: "boolean",
-              description: "Force a prediction even if normally skipped",
+              description:
+                "Request another saved or local draft in Same chat, or run inference using allowance in Fixed Codex",
             },
             json: experimental_cliJsonOption,
           },

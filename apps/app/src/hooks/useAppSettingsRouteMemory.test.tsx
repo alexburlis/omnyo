@@ -27,6 +27,11 @@ function RouteMemoryTestSurface() {
         Codex settings
       </Link>
       <Link to="/projects/proj_one/settings">Legacy project settings</Link>
+      <Link to="/projects/proj_one/archived?sectionId=work">
+        Project archive
+      </Link>
+      <Link to="/archived">Personal archive</Link>
+      <Link to="/settings/archived">Archived chats</Link>
       <Link to="/settings/projects/proj_one">Project detail</Link>
       <Link to="/settings/plugins">Legacy plugin collection</Link>
       <Link to="/settings/plugins/ui-patterns">Legacy plugin detail</Link>
@@ -37,32 +42,41 @@ function RouteMemoryTestSurface() {
 describe("useAppSettingsRouteMemory", () => {
   afterEach(cleanup);
 
-  it.each(["/projects/proj_one/settings", "/settings/projects/proj_one"])(
-    "uses a safe app destination when opening %s directly",
-    (path) => {
-      render(
-        <MemoryRouter initialEntries={[path]}>
-          <RouteMemoryTestSurface />
-        </MemoryRouter>,
-      );
-      fireEvent.click(screen.getByRole("link", { name: "App" }));
-      expect(screen.getByTestId("location").textContent).toBe("/");
-    },
-  );
-
-  it("preserves the previous app route across a legacy project settings redirect", () => {
+  it.each([
+    "/projects/proj_one/settings",
+    "/settings/projects/proj_one",
+    "/projects/proj_one/archived",
+    "/archived",
+  ])("uses a safe app destination when opening %s directly", (path) => {
     render(
-      <MemoryRouter initialEntries={["/threads/thr_one"]}>
+      <MemoryRouter initialEntries={[path]}>
         <RouteMemoryTestSurface />
       </MemoryRouter>,
     );
-    fireEvent.click(
-      screen.getByRole("link", { name: "Legacy project settings" }),
-    );
-    fireEvent.click(screen.getByRole("link", { name: "Project detail" }));
     fireEvent.click(screen.getByRole("link", { name: "App" }));
-    expect(screen.getByTestId("location").textContent).toBe("/threads/thr_one");
+    expect(screen.getByTestId("location").textContent).toBe("/");
   });
+
+  it.each([
+    ["Legacy project settings", "Project detail"],
+    ["Project archive", "Archived chats"],
+    ["Personal archive", "Archived chats"],
+  ])(
+    "preserves the previous app route across the %s redirect",
+    (redirect, destination) => {
+      render(
+        <MemoryRouter initialEntries={["/threads/thr_one"]}>
+          <RouteMemoryTestSurface />
+        </MemoryRouter>,
+      );
+      fireEvent.click(screen.getByRole("link", { name: redirect }));
+      fireEvent.click(screen.getByRole("link", { name: destination }));
+      fireEvent.click(screen.getByRole("link", { name: "App" }));
+      expect(screen.getByTestId("location").textContent).toBe(
+        "/threads/thr_one",
+      );
+    },
+  );
 
   it("switches between the most recent app and settings routes", () => {
     render(

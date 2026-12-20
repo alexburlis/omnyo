@@ -8,6 +8,7 @@ import type { InstalledPlugin } from "@omnyo/server-contract";
 import { resetPluginSlotStoreForTest } from "@/lib/plugin-slots";
 import { createQueryClientTestHarness } from "@/test/queryClientTestHarness";
 import { pluginListQueryKey } from "@/hooks/queries/query-keys";
+import { buildSettingsPaletteActions } from "@/lib/command-palette/palette-settings-actions";
 import { useSettingsNavState } from "./settings-nav";
 import { resolveSettingsRoute } from "./settings-route";
 import {
@@ -58,6 +59,29 @@ afterEach(() => {
 });
 
 describe("settings routes", () => {
+  it.each([false, true])(
+    "opens every palette section directly (compact %s)",
+    (isCompactViewport) => {
+      const navigate = vi.fn();
+
+      const actions = buildSettingsPaletteActions({
+        isCompactViewport,
+        navigate,
+        sections: SETTINGS_NAV_SECTIONS,
+        pluginEntries: [],
+      });
+
+      for (const action of actions) action.run();
+      expect(navigate.mock.calls).toEqual(
+        SETTINGS_NAV_SECTIONS.map(({ id }) => [
+          id === "general" && !isCompactViewport
+            ? "/settings"
+            : `/settings/${id}`,
+        ]),
+      );
+    },
+  );
+
   it.each(SETTINGS_NAV_SECTIONS)("resolves the $label link", ({ id }) => {
     expect(
       resolveSettingsRoute({ pathname: getSettingsSectionRoutePath(id) }),

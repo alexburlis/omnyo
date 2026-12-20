@@ -1,11 +1,5 @@
 import { Button } from "@omnyo/shared-ui/button";
 import { Icon, type BuiltinIconName } from "@omnyo/shared-ui/icon";
-import { windowedNav } from "../lib/needs-you.ts";
-
-interface HiddenThread {
-  threadId: string;
-  projectId: string;
-}
 
 export type NeedsYouActionKind = "answer" | "reply" | "retry";
 
@@ -58,54 +52,25 @@ export function NeedsYouAction({
 }
 
 interface NeedsYouFootProps {
-  toggle: "more" | "fewer" | null;
-  hidden: readonly HiddenThread[];
   failed: number;
-  onToggle: () => void;
   onRetryAll: () => void;
 }
 
-export function NeedsYouFoot({ toggle, hidden, failed, onToggle, onRetryAll }: NeedsYouFootProps) {
+export function NeedsYouFoot({ failed, onRetryAll }: NeedsYouFootProps) {
+  if (failed < 2) return null;
+
   return (
-    <>
-      <HiddenChats threads={hidden} />
-      {toggle === null && failed < 2 ? null : (
-        <div className="ct-need-foot">
-          {toggle === null ? null : (
-            <Button
-              type="button"
-              size="xs"
-              variant="ghost"
-              data-need-more=""
-              aria-expanded={toggle === "fewer"}
-              onClick={onToggle}
-            >
-              {toggle === "fewer" ? "Show fewer" : `Show ${hidden.length} more`}
-              <Icon name={toggle === "fewer" ? "ChevronUp" : "ChevronDown"} aria-hidden />
-            </Button>
-          )}
-          {failed < 2 ? null : (
-            <Button
-              type="button"
-              size="xs"
-              variant="ghost"
-              className="ct-need-retry-all"
-              data-need-retry-all=""
-              onClick={onRetryAll}
-            >
-              Retry {failed} failed
-            </Button>
-          )}
-        </div>
-      )}
-    </>
-  );
-}
-
-function HiddenChats({ threads }: { threads: readonly HiddenThread[] }) {
-  const encoded = windowedNav(threads);
-
-  return encoded === undefined ? null : (
-    <div aria-hidden="true" data-sidebar-windowed-nav={encoded} />
+    <div className="ct-need-foot">
+      <Button
+        type="button"
+        size="xs"
+        variant="ghost"
+        className="ct-need-retry-all"
+        data-need-retry-all=""
+        onClick={onRetryAll}
+      >
+        Retry {failed} failed
+      </Button>
+    </div>
   );
 }

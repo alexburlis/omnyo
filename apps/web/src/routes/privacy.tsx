@@ -395,8 +395,9 @@ function PrivacyRoute() {
           address it came from. We delete both one hour after they expire.
         </li>
         <li>
-          A monthly total of how much traffic the relay carries for your
-          account.
+          Monthly upload and download totals for your account, broken down by
+          the kind of traffic, such as live updates, model requests and shared
+          ports. These counts contain no request paths or content.
         </li>
       </ul>
 

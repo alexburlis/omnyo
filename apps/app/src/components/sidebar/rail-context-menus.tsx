@@ -90,37 +90,3 @@ export function RailToolContextMenuItems({
     </>
   );
 }
-
-export interface RailSpaceContextMenuItemsProps {
-  surface?: ActionMenuSurface;
-  besideDisabled?: boolean;
-  besideLabel: string;
-  onOpenBeside: () => void;
-  onViewDetails?: () => void;
-}
-
-export function RailSpaceContextMenuItems({
-  surface = "context",
-  besideDisabled = false,
-  besideLabel,
-  onOpenBeside,
-  onViewDetails,
-}: RailSpaceContextMenuItemsProps) {
-  return (
-    <>
-      <ActionMenuItem
-        surface={surface}
-        icon="Columns2"
-        disabled={besideDisabled}
-        onSelect={onOpenBeside}
-      >
-        {besideLabel}
-      </ActionMenuItem>
-      {onViewDetails ? (
-        <ActionMenuItem surface={surface} icon="Info" onSelect={onViewDetails}>
-          View details
-        </ActionMenuItem>
-      ) : null}
-    </>
-  );
-}

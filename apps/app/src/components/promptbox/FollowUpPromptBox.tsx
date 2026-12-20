@@ -1,4 +1,5 @@
-import { useMinimalist } from "@/lib/interface-detail";
+import { useInterfaceOption } from "@/lib/interface-detail";
+import { useComposerSuggestion } from "@/lib/composer-suggestions";
 import {
   calculateContextWindowUsagePercent,
   CONTEXT_WARNING_PERCENT,
@@ -50,7 +51,11 @@ import {
   resolveComposerCommandScope,
 } from "@/lib/composer-command-ownership";
 import { useOptionalPaneContext } from "@/views/thread-detail/PaneContext";
-import { MOTION_DURATION_MS } from "@omnyo/shared-ui/motion";
+import {
+  MOTION_DURATION_MS,
+  REVEALED_CONTENT_MOTION,
+  useChangedSinceMount,
+} from "@omnyo/shared-ui/motion";
 import { glidePromptBoxHeight } from "./prompt-box-height-glide";
 import { COMPOSER_TOOL_BUTTON_CLASS } from "./composer-tool-button";
 import { ComposerBannersSlot } from "@/components/plugin/PluginComposerBanners";
@@ -450,9 +455,14 @@ function FollowUpPromptBoxWithComposer({
   const pressesControlRef = useRef(false);
   const sectionPressCleanupRef = useRef<(() => void) | null>(null);
 
-  const minimalist = useMinimalist();
-  const foldsWhenIdle = isCompactViewport || minimalist;
-  const [autoFocus] = useState(!minimalist || isCompactViewport);
+  const foldComposer = !useInterfaceOption("composer");
+  const showWorkingTime = useInterfaceOption("workingTime");
+  const foldsWhenIdle = isCompactViewport || foldComposer;
+  const focusOnOpen = useInterfaceOption("autoFocus");
+  const showContextUsage = useInterfaceOption("contextUsage");
+  const showMachineName = useInterfaceOption("machineName");
+  const idleTerminal = useInterfaceOption("idleTerminal");
+  const [autoFocus] = useState(focusOnOpen || isCompactViewport);
   const [composerActive, setComposerActive] = useState(false);
   const [statusTrayOpenState, setStatusTrayOpenState] = useState(false);
   const [composerStateKey, setComposerStateKey] = useState(collapseResetKey);
@@ -488,14 +498,24 @@ function FollowUpPromptBoxWithComposer({
     isFollowUpSubmittingRef.current = composer.isFollowUpSubmitting;
   }, [composer.isFollowUpSubmitting, isComposerEmpty]);
 
+  const inlineSuggestion = useComposerSuggestion(
+    foldComposer &&
+      !isCompactViewport &&
+      !suppressSuggestion &&
+      voice.state === "idle"
+      ? (pluginComposerHost?.textEffectKey ?? null)
+      : null,
+  );
+
   const isComposerCompact =
+    inlineSuggestion === null &&
     foldsWhenIdle &&
     !composerActive &&
     isComposerEmpty &&
     !execution.handoff?.active &&
     !composer.isFollowUpSubmitting;
 
-  const quietDesktop = minimalist && !isCompactViewport && isComposerCompact;
+  const quietDesktop = foldComposer && !isCompactViewport && isComposerCompact;
 
   const compactConfig = useMemo(
     () =>
@@ -614,6 +634,8 @@ function FollowUpPromptBoxWithComposer({
 
   const handleComposerFocus = useCallback(
     (event: ReactFocusEvent) => {
+      if (!event.currentTarget.contains(event.target)) return;
+
       if (
         takeArrivalText !== null &&
         event.target instanceof HTMLElement &&
@@ -944,7 +966,7 @@ function FollowUpPromptBoxWithComposer({
 
   const showContext =
     contextWindowUsage &&
-    ((!quietDesktop && !isCompactViewport) ||
+    (((!quietDesktop || showContextUsage) && !isCompactViewport) ||
       calculateContextWindowUsagePercent(contextWindowUsage) >=
         CONTEXT_WARNING_PERCENT);
 
@@ -960,17 +982,15 @@ function FollowUpPromptBoxWithComposer({
   const standaloneMachineId =
     showsPrompt && details?.machineId === machineId ? null : machineId;
 
-  const showMachineAbove =
+  const showMachineInStatus =
     quietDesktop || isCompactViewport || hasPendingInteraction;
 
-  const signals =
-    showMachineAbove && standaloneMachineId ? (
-      <div
-        className="flex min-w-0 flex-wrap items-center gap-1 empty:hidden"
-        data-compact-chat-status=""
-      >
-        <ThreadExecutionMachine hostId={standaloneMachineId} nonDefaultOnly />
-      </div>
+  const machineStatus =
+    showMachineInStatus && standaloneMachineId ? (
+      <ThreadExecutionMachine
+        hostId={standaloneMachineId}
+        nonDefaultOnly={!quietDesktop || !showMachineName}
+      />
     ) : null;
 
   const composerElement = (
@@ -1075,7 +1095,7 @@ function FollowUpPromptBoxWithComposer({
                   stopHint:
                     working && working !== "timeline" ? (
                       <>
-                        {!minimalist && working.startedAt !== null ? (
+                        {showWorkingTime && working.startedAt !== null ? (
                           <span className="ml-1 tabular-nums empty:hidden">
                             <LiveDurationText startedAt={working.startedAt} />
                           </span>
@@ -1133,10 +1153,11 @@ function FollowUpPromptBoxWithComposer({
               <ThreadContextWindowIndicator usage={contextWindowUsage} />
             ) : null
           }
+          statusAccessory={showsPrompt ? machineStatus : null}
           submitAccessory={
             isCompactViewport ? null : (
               <>
-                {!showMachineAbove && standaloneMachineId ? (
+                {!showMachineInStatus && standaloneMachineId ? (
                   <ThreadExecutionMachine hostId={standaloneMachineId} />
                 ) : null}
                 {compactBeforeSend ? (
@@ -1145,8 +1166,12 @@ function FollowUpPromptBoxWithComposer({
                 {compactBeforeSend === null && autoCompaction !== null ? (
                   <AutoCompactionChip {...autoCompaction} />
                 ) : null}
-                {!quietDesktop && composerTerminal?.session ? (
-                  <span data-promptbox-expanded-only="" className="contents">
+                {(!quietDesktop || idleTerminal) &&
+                composerTerminal?.session ? (
+                  <span
+                    data-promptbox-expanded-only={quietDesktop ? undefined : ""}
+                    className="contents"
+                  >
                     <ComposerTerminalToggleButton
                       onToggle={composerTerminal.toggle}
                     />
@@ -1220,7 +1245,7 @@ function FollowUpPromptBoxWithComposer({
       defaultRenderer={
         <DefaultFollowUpComposer
           active={composer.threadRuntimeDisplayStatus === "active"}
-          signals={signals}
+          machineStatus={machineStatus}
           composerElement={composerElement}
           composerLip={composerLip}
           showsPrompt={showsPrompt}
@@ -1265,7 +1290,7 @@ function FollowUpPromptBoxWithComposer({
 
 interface DefaultFollowUpComposerProps {
   active: boolean;
-  signals: ReactNode;
+  machineStatus: ReactNode;
   composerElement: ReactNode;
   composerLip?: ReactNode;
   showsPrompt: boolean;
@@ -1294,7 +1319,7 @@ interface DefaultFollowUpComposerProps {
 
 function DefaultFollowUpComposer({
   active,
-  signals,
+  machineStatus,
   composerElement,
   composerLip = null,
   showsPrompt,
@@ -1312,12 +1337,15 @@ function DefaultFollowUpComposer({
   queue,
   statusTray,
 }: DefaultFollowUpComposerProps) {
-  const minimalist = useMinimalist();
+  const hideWorkingTime = !useInterfaceOption("workingTime");
 
   const working =
     activity && activity !== "timeline" && activity.kind === "detail"
       ? activity
       : null;
+
+  const workStarted = useChangedSinceMount(Boolean(activity));
+  const activityChanged = useChangedSinceMount(working?.label);
 
   const announceActivity =
     activity && activity !== "timeline" && (!statusTray || !working);
@@ -1364,7 +1392,9 @@ function DefaultFollowUpComposer({
               : "relative [--composer-gap:0.375rem]",
           )}
         >
-          {signals}
+          {!showsPrompt && machineStatus ? (
+            <div className="flex min-w-0 empty:hidden">{machineStatus}</div>
+          ) : null}
           {statusTray === null ? (
             <ComposerBannerStack className="gap-(--composer-gap) empty:hidden md:after:content-['']">
               {statusContent}
@@ -1387,10 +1417,18 @@ function DefaultFollowUpComposer({
                         title={working.detail}
                         className="flex min-w-0 flex-1 items-center gap-1.5 px-2 text-xs text-muted-foreground"
                       >
-                        <span className="min-w-0 truncate">
+                        <span
+                          key={working.label}
+                          className={cn(
+                            "min-w-0 truncate",
+                            activityChanged && REVEALED_CONTENT_MOTION,
+                            "motion-reduce:animate-none",
+                          )}
+                        >
                           {working.label}
                         </span>
-                        {minimalist || working.startedAt === null ? null : (
+                        {hideWorkingTime ||
+                        working.startedAt === null ? null : (
                           <span
                             aria-hidden="true"
                             className="shrink-0 tabular-nums"
@@ -1414,7 +1452,14 @@ function DefaultFollowUpComposer({
                     role="status"
                     className="flex min-w-0 items-start gap-1.5 px-2 text-xs text-muted-foreground"
                   >
-                    <span className="min-w-0 wrap-anywhere">
+                    <span
+                      key={working.detail}
+                      className={cn(
+                        "min-w-0 wrap-anywhere",
+                        activityChanged && REVEALED_CONTENT_MOTION,
+                        "motion-reduce:animate-none",
+                      )}
+                    >
                       {working.detail}
                     </span>
                     {statusTray.open && working.startedAt !== null ? (
@@ -1459,7 +1504,11 @@ function DefaultFollowUpComposer({
               <span
                 aria-hidden="true"
                 data-composer-working=""
-                className="omnyo-swell-colors"
+                className={cn(
+                  "omnyo-swell-colors",
+                  workStarted && REVEALED_CONTENT_MOTION,
+                  "motion-reduce:animate-none",
+                )}
               />
             ) : null}
             {showsPrompt && announceActivity ? (

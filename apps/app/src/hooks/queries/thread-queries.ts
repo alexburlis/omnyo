@@ -14,6 +14,7 @@ import {
 } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo } from "react";
 import { isPendingChatId } from "@/lib/pending-chat-creations";
+import { lookupCachedThread } from "@/lib/thread-cache-resolution";
 import {
   beginForegroundThreadOpen,
   whenForegroundThreadIdle,
@@ -949,6 +950,39 @@ function threadDetailBootstrapQueryOptions(
   };
 }
 
+/** Resolve cached routes synchronously. Cancelling navigation leaves the shared read intact. */
+export function resolveThreadOpenProject(
+  queryClient: QueryClient,
+  threadId: string,
+  onResolved: (projectId: string | undefined) => void,
+  listedProjectId?: string,
+): (() => void) | undefined {
+  const projectId =
+    listedProjectId ?? lookupCachedThread(queryClient, threadId)?.projectId;
+
+  if (projectId !== undefined || isPendingChatId(threadId)) {
+    onResolved(projectId);
+
+    return;
+  }
+
+  let active = true;
+  void queryClient
+    .fetchQuery(threadDetailBootstrapQueryOptions(queryClient, threadId, true))
+    .then(
+      (thread) => {
+        if (active) onResolved(thread.projectId);
+      },
+      () => {
+        if (active) onResolved(undefined);
+      },
+    );
+
+  return () => {
+    active = false;
+  };
+}
+
 function prefetchThreadWorkStatus(
   queryClient: QueryClient,
   thread: ThreadWithIncludesResponse | undefined,
@@ -1553,7 +1587,6 @@ export function prefetchThreadOpen(
         threadDetailBootstrapQueryKey(threadId),
       ),
     );
-    void prefetchThreadDefaultExecutionOptions(queryClient, threadId);
     void queryClient.prefetchQuery(
       threadPluginBootstrapQueryOptions(threadId, refreshDetail),
     );
@@ -1566,6 +1599,8 @@ export function prefetchThreadOpen(
   const pendingInteractionsRequest = queryClient.prefetchQuery(
     threadPendingInteractionsQueryOptions(threadId),
   );
+
+  void prefetchThreadDefaultExecutionOptions(queryClient, threadId);
 
   return Promise.all([
     detailRequest,

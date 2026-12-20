@@ -322,7 +322,19 @@ export function createSendOutboxDrainer(
       retryAttempt,
     };
 
-    const result = await deps.withDrainLock(() => drainSendOutbox(deps));
+    let outcome: SendOutboxDrainResult["outcome"] | undefined;
+
+    try {
+      const result = await deps.withDrainLock(() => drainSendOutbox(deps));
+      outcome = result?.outcome;
+    } catch {
+      // INVARIANT: A rejected lock or storage operation must release the draining state.
+      outcome = "retry";
+
+      if (retryAttempt === 0 && readState().kind !== "stopped")
+        console.warn("Could not drain the send outbox. Retrying.");
+    }
+
     const currentState = readState();
 
     if (currentState.kind !== "draining") {
@@ -332,7 +344,7 @@ export function createSendOutboxDrainer(
     const rerunRequested = currentState.rerunRequested;
     const currentRetryAttempt = currentState.retryAttempt;
 
-    if (result?.outcome === "retry") {
+    if (outcome === "retry") {
       if (rerunRequested) {
         state = { kind: "idle", retryAttempt: 0 };
         await run();

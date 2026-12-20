@@ -4,6 +4,8 @@ import {
   createPaneNode,
   getActiveContent,
   listPanes,
+  paneContentRoute,
+  paneContentForUrl,
   type PaneNode,
   type SplitLayout,
 } from "@/lib/split-layout";
@@ -25,7 +27,12 @@ import {
   within,
 } from "@testing-library/react";
 import { useEffect, useState, type ReactNode } from "react";
-import { createStore, Provider } from "jotai";
+import { createStore, Provider, useStore } from "jotai";
+import { useRootComposeProjectId } from "@/lib/root-compose-selection";
+import {
+  focusedPaneRoute,
+  reconcileLayoutForContent,
+} from "@/views/thread-detail/splitThreadNavigation";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { TeamMeResponse } from "@omnyo/server-contract";
 import { teamMeQueryKey } from "@/hooks/cache-owners/team-cache-owner";
@@ -65,6 +72,8 @@ import {
   pluginNavVisiblePanelKeysAtom,
   railPinnedToolsAtom,
   railHiddenSpacesAtom,
+  railItemsAtom,
+  railIconSizeAtom,
 } from "@/components/plugin/pluginNavSidebarAtoms";
 import {
   markPluginFrontendsSettled,
@@ -81,6 +90,7 @@ import {
   getPluginDetailRoutePath,
   getThreadRoutePath,
   isPluginsRoutePath,
+  PLUGINS_ROUTE_PATH,
   SETTINGS_ROUTE_PATH,
 } from "@/lib/route-paths";
 import { makePluginRegistrationSet as registrationSet } from "@/test/fixtures/plugins";
@@ -179,7 +189,10 @@ vi.mock("@/hooks/queries/system-queries", () => ({
 
 vi.mock("@/hooks/useMachineAttention", () => ({
   useMachineAttention: () => ({
-    label: mocks.machineAttentionLabel,
+    label: mocks.acknowledgeMachines.mock.calls.length
+      ? null
+      : mocks.machineAttentionLabel,
+    issueLabel: mocks.machineAttentionLabel,
     acknowledge: mocks.acknowledgeMachines,
   }),
 }));
@@ -215,36 +228,6 @@ vi.mock("@/hooks/queries/host-queries", async (importOriginal) => ({
   useHosts: () => ({ data: [] }),
 }));
 
-const resizeObservers: ControlledResizeObserver[] = [];
-
-class ControlledResizeObserver {
-  readonly callback: ResizeObserverCallback;
-
-  constructor(callback: ResizeObserverCallback) {
-    this.callback = callback;
-    resizeObservers.push(this);
-  }
-
-  observe() {}
-
-  unobserve() {}
-
-  disconnect() {}
-}
-
-function resizeStrip(element: HTMLElement, clientWidth: number) {
-  Object.defineProperty(element, "clientWidth", {
-    configurable: true,
-    value: clientWidth,
-  });
-
-  act(() => {
-    for (const observer of [...resizeObservers]) {
-      observer.callback([], observer);
-    }
-  });
-}
-
 const THREAD_PATH = getThreadRoutePath({
   projectId: "proj_one",
   threadId: "thr_one",
@@ -279,7 +262,28 @@ const ALL_KEYS = [
 
 const DOCS_PATH = getPluginPanelRoutePath({ pluginId: "garden", path: "docs" });
 
-const AUTOMATIONS_PLUGIN_PANEL_PATH = "automations";
+function WorkspaceProbe() {
+  const store = useStore();
+  const { pathname, search, hash } = useLocation();
+  const route = pathname + search + hash;
+  const [project] = useRootComposeProjectId();
+  useEffect(() => {
+    const content = paneContentForUrl(route);
+
+    if (content && content.kind !== "plugin-detail") {
+      store.set(splitLayoutAtom, (layout) =>
+        reconcileLayoutForContent(layout, content),
+      );
+    }
+  }, [store, route]);
+
+  return (
+    <>
+      <output data-testid="full-route">{route}</output>
+      <output data-testid="compose-project">{project}</output>
+    </>
+  );
+}
 
 function RailHarness({
   useLayout = false,
@@ -363,6 +367,7 @@ function renderRail(
     useLayout?: boolean;
     includeListHeader?: boolean;
     splitLayout?: SplitLayout;
+    syncWorkspace?: boolean;
     nativeBridge?: ContextType<typeof NativeMenuBridgeContext>;
     teamRole?: TeamMeResponse["role"];
   } = {},
@@ -419,6 +424,7 @@ function renderRail(
                       <ChatListShownMark />
                     </ChatListVisibleContext>
                   )}
+                  {options.syncWorkspace ? <WorkspaceProbe /> : null}
                   <RailHarness
                     useLayout={options.useLayout}
                     includeListHeader={options.includeListHeader}
@@ -544,7 +550,7 @@ afterEach(() => {
   cleanup();
   vi.useRealTimers();
   vi.unstubAllGlobals();
-  resizeObservers.length = 0;
+
   resetPluginFrontendBootStateForTest();
   resetPluginSlotStoreForTest();
   window.localStorage.clear();
@@ -552,8 +558,59 @@ afterEach(() => {
 });
 
 describe("AppNavRail", () => {
+  it("keeps usage, installed chat presence and machine problems visible in Minimalist", () => {
+    localStorage.setItem("omnyo.interfaceDetail", "minimalist");
+    mocks.machineAttentionLabel = "Mac is offline";
+    mocks.acknowledgeMachines();
+    setPluginSlotRegistrations(
+      "team-chat",
+      registrationSet({
+        sidebarFooterCards: [
+          { id: "presence", component: () => <span>Online in Team Chat</span> },
+        ],
+      }),
+    );
+    setPluginSlotRegistrations(
+      "omnyo--account-usage",
+      registrationSet({
+        sidebarFooterCards: [
+          { id: "usage", component: () => <span>Usage bar</span> },
+        ],
+      }),
+    );
+    renderRail(THREAD_PATH);
+    const footer = within(screen.getByTestId("sidebar-footer-bar"));
+    expect(footer.getByText("Usage bar")).toBeDefined();
+    expect(footer.getByText("Online in Team Chat")).toBeDefined();
+    expect(
+      footer.getByRole("button", { name: "Mac is offline" }),
+    ).toBeDefined();
+  });
+
+  it("opens customization from the collapsed Apps and tools button", async () => {
+    localStorage.setItem("omnyo.interfaceDetail", "minimalist");
+    localStorage.setItem(
+      "omnyo.interfaceOptions",
+      JSON.stringify({ apps: false }),
+    );
+    renderRail(THREAD_PATH);
+    fireEvent.contextMenu(
+      screen.getByRole("button", { name: /Apps and tools/ }),
+      { button: 2 },
+    );
+    const menu = await screen.findByRole("menu", { name: "App strip options" });
+    expect(menu.textContent).toContain("Sidebar details");
+    fireEvent.click(within(menu).getByText("Customize apps"));
+    expect(await screen.findByTestId("nav-rail-customize")).toBeDefined();
+    expect(rail().querySelector("nav")?.hidden).toBe(false);
+  });
+
   it("keeps desktop navigation one click away in Minimalist", () => {
     localStorage.setItem("omnyo.interfaceDetail", "minimalist");
+    localStorage.setItem(
+      "omnyo.interfaceOptions",
+      JSON.stringify({ apps: false }),
+    );
     renderRail(THREAD_PATH);
     localStorage.removeItem("omnyo.interfaceDetail");
     expect(screen.queryByTestId("rail-machines-button")).toBeNull();
@@ -567,6 +624,25 @@ describe("AppNavRail", () => {
     ).toBeTruthy();
     expect(apps.getAttribute("aria-expanded")).toBe("true");
   });
+  it.each([THREAD_PATH, SETTINGS_ROUTE_PATH])(
+    "keeps apps and tools visible in Minimalist on %s",
+    (path) => {
+      localStorage.setItem("omnyo.interfaceDetail", "minimalist");
+      renderRail(path);
+      expect(screen.queryByTestId("rail-machines-button")).toBeNull();
+
+      const nav = screen.getByRole("navigation", {
+        name: "Primary navigation",
+      });
+
+      expect(within(nav).getByRole("button", { name: /^Tools/ })).toBeTruthy();
+      expect(railLabels()).toEqual(railLabelsWith(["Docs", "Skills"]));
+      expect(
+        screen.queryByRole("button", { name: /Apps and tools/ }),
+      ).toBeNull();
+    },
+  );
+
   it.each([
     ["1.0.2", "1.0.3", "Desktop 1.0.2 is ready"],
     [null, "1.0.3", "Desktop 1.0.3 is ready"],
@@ -876,9 +952,64 @@ describe("AppNavRail", () => {
     expect(sidebarScopeId()).toBe("inbox");
   });
 
+  it.each([
+    [SETTINGS_ROUTE_PATH, "false"],
+    [PLUGINS_ROUTE_PATH, "false"],
+    ["/needs-you", "true"],
+  ])("returns to the open Team channel from %s", (path, selected) => {
+    registerSpacePanels();
+    const channel = "/plugins/team-chat/chat/c/release";
+    renderRail(channel, {
+      splitLayout: {
+        version: 2,
+        root: createPaneNode("team", {
+          kind: "plugin-panel",
+          pluginId: "team-chat",
+          panelPath: "chat",
+          subPath: "c/release",
+        }),
+        focusedPaneId: "team",
+      },
+    });
+
+    act(() => void mocks.navigate(path));
+    expect(railButton("Team").getAttribute("aria-selected")).toBe(selected);
+    fireEvent.click(railButton("Team"));
+    expect(pathname()).toBe(channel);
+  });
+
+  it("clears the app selection in Settings and restores the focused chat in one click", () => {
+    const layout = splitFixture(2);
+
+    const thread = paneContentRoute(
+      getActiveContent(listPanes(layout.root)[0]!),
+    );
+
+    const { store } = renderRail(thread, { splitLayout: layout });
+
+    openSettings();
+    expect(pathname()).toBe(SETTINGS_ROUTE_PATH);
+    expect(railButton("Chats").getAttribute("aria-selected")).toBe("false");
+
+    fireEvent.click(railButton("Chats"));
+    expect(pathname()).toBe(thread);
+    expect(railButton("Chats").getAttribute("aria-selected")).toBe("true");
+    expect(store.get(splitLayoutAtom)).toStrictEqual(layout);
+  });
+
   it("returns Chats to the last thread after settings navigation closes the compact sidebar", () => {
     vi.useFakeTimers();
-    renderRail(THREAD_PATH, { isCompactViewport: true, useLayout: true });
+    const layout = splitFixture();
+
+    const thread = paneContentRoute(
+      getActiveContent(listPanes(layout.root)[0]!),
+    );
+
+    renderRail(thread, {
+      isCompactViewport: true,
+      useLayout: true,
+      splitLayout: layout,
+    });
     fireEvent.click(screen.getByRole("button", { name: "Toggle Sidebar" }));
     act(() => vi.advanceTimersByTime(MOTION_SPRING.drawer.durationMs));
 
@@ -890,14 +1021,17 @@ describe("AppNavRail", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Toggle Sidebar" }));
     act(() => vi.advanceTimersByTime(MOTION_SPRING.drawer.durationMs));
+    expect(railButton("Chats").getAttribute("aria-selected")).toBe("false");
     fireEvent.click(railButton("Chats"));
 
-    expect(pathname()).toBe(THREAD_PATH);
+    expect(pathname()).toBe(thread);
+    expect(railButton("Chats").getAttribute("aria-selected")).toBe("true");
     expect(currentRailLabels()).toEqual(["Chats"]);
   });
 
   it("opens Chats to a new chat when the session started outside the thread list", () => {
     renderRail(SETTINGS_ROUTE_PATH);
+    expect(railButton("Chats").getAttribute("aria-selected")).toBe("false");
 
     expect(pathname()).toBe(SETTINGS_ROUTE_PATH);
     fireEvent.click(railButton("Chats"));
@@ -968,6 +1102,367 @@ function registerSpacePanels() {
   }
 }
 
+function registerAllSpaces() {
+  registerSpacePanels();
+  setPluginSlotRegistrations(
+    "chat-topics",
+    registrationSet({
+      navPanels: [
+        {
+          id: "inbox",
+          title: "Inbox",
+          path: "inbox",
+          icon: "Mail",
+          component: () => null,
+        },
+      ],
+    }),
+  );
+}
+
+const spaceRoots = {
+  Inbox: "/plugins/chat-topics/inbox",
+  Chats: "/",
+  Bots: "/plugins/automations/automations",
+  Team: "/plugins/team-chat/chat",
+  Tasks: "/plugins/tasks/tasks",
+  Canvas: "/plugins/canvas/p",
+};
+
+type SpaceLabel = keyof typeof spaceRoots;
+
+const spaces = Object.keys(spaceRoots) as SpaceLabel[];
+
+const deepLinks: Record<SpaceLabel, string> = {
+  Chats: THREAD_PATH,
+  Inbox: spaceRoots.Inbox,
+  Bots: `${spaceRoots.Bots}/browse`,
+  Team: `${spaceRoots.Team}/c/release`,
+  Tasks: `${spaceRoots.Tasks}/work/all%3Flayout%3Dlist%26who%3Dme%26item%3DOMN-1`,
+  Canvas: `${spaceRoots.Canvas}/proj_one`,
+};
+
+const detours = [
+  "/settings",
+  "/settings/general",
+  "/settings/machines/h1",
+  "/settings/projects/proj_one",
+  "/settings/plugins/example",
+  "/plugins",
+  "/plugins/example",
+  "/needs-you",
+];
+
+function goTo(path: string) {
+  act(() => void mocks.navigate(path));
+}
+
+function checkNavigation(
+  store: ReturnType<typeof createStore>,
+  message: string,
+  expected: {
+    path: string;
+    space: SpaceLabel | null;
+    focused?: string;
+    scope?: string;
+  },
+) {
+  const layout = store.get(splitLayoutAtom);
+
+  const selected = Array.from(
+    rail().querySelectorAll('[data-rail-space][aria-selected="true"]'),
+    (button) => button.getAttribute("aria-label")?.split(" · ")[0],
+  );
+
+  expect(
+    {
+      path: screen.getByTestId("full-route").textContent,
+      selected,
+      current: currentRailLabels(),
+      focused: layout && focusedPaneRoute(layout),
+      scope: sidebarScopeId(),
+    },
+    message,
+  ).toEqual({
+    path: expected.path,
+    selected: expected.space ? [expected.space] : [],
+    current:
+      expected.space && expected.path !== "/needs-you" ? [expected.space] : [],
+    focused: expected.focused ?? expected.path,
+    scope: expected.scope ?? "inbox",
+  });
+}
+
+describe("workspace navigation", () => {
+  beforeEach(registerAllSpaces);
+
+  describe.each([false, true])("compact=%s", (isCompactViewport) => {
+    it.each(spaces)(
+      "opens every space from %s directly and through secondary pages",
+      (start) => {
+        const initial = deepLinks[start];
+
+        const { store } = renderRail(initial, {
+          isCompactViewport,
+          syncWorkspace: true,
+        });
+
+        const renderedSpaces = Array.from(
+          rail().querySelectorAll("[data-rail-space]"),
+          (tile) => tile.getAttribute("aria-label")?.split(" · ")[0],
+        );
+
+        expect(renderedSpaces).toEqual(spaces);
+
+        for (const via of [null, ...detours]) {
+          for (const end of spaces) {
+            const message = `${start} → ${via ?? "direct"} → ${end}`;
+            goTo(initial);
+            checkNavigation(store, message, { path: initial, space: start });
+
+            if (via) {
+              goTo(via);
+              checkNavigation(store, message, {
+                path: via,
+                space: via === "/needs-you" ? start : null,
+                focused: initial,
+              });
+            }
+
+            fireEvent.click(railButton(end));
+            checkNavigation(store, message, {
+              path: start === end ? initial : spaceRoots[end],
+              space: end,
+            });
+          }
+        }
+      },
+      45000,
+    );
+
+    it.each([1729, 8675309])(
+      "remembers each space throughout a mixed sequence (seed %i)",
+      (seed) => {
+        let state = seed;
+
+        function choose<T>(values: readonly T[]): T {
+          state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+
+          return values[Math.floor((state / 2 ** 32) * values.length)]!;
+        }
+
+        const remembered = { ...spaceRoots, Chats: THREAD_PATH };
+        let active: SpaceLabel = "Chats";
+
+        const { store } = renderRail(THREAD_PATH, {
+          isCompactViewport,
+          syncWorkspace: true,
+        });
+
+        const commands = ["Chats", "Bots", "Team", "Tasks", "Canvas"] as const;
+
+        for (let step = 1; step <= 64; step++) {
+          const action = choose([
+            "link",
+            "detour",
+            "click",
+            "command",
+          ] as const);
+
+          const message = `seed ${seed}, step ${step}, ${action} from ${active}`;
+
+          if (action === "detour") {
+            const path = choose(detours);
+            goTo(path);
+            checkNavigation(store, message, {
+              path,
+              space: path === "/needs-you" ? active : null,
+              focused: remembered[active],
+            });
+            continue;
+          }
+
+          if (action === "command") {
+            const target = choose(commands);
+            act(() => {
+              expect(mocks.spaceOpen(commands.indexOf(target)), message).toBe(
+                true,
+              );
+            });
+            active = target;
+          } else {
+            active = choose(spaces);
+
+            if (action === "link") {
+              remembered[active] = choose([
+                deepLinks[active],
+                spaceRoots[active],
+              ]);
+              goTo(remembered[active]);
+            } else {
+              fireEvent.click(railButton(active));
+            }
+          }
+
+          checkNavigation(store, message, {
+            path: remembered[active],
+            space: active,
+          });
+        }
+      },
+      30000,
+    );
+
+    it.each(spaces)(
+      "keeps %s reachable after Back and Forward through Settings",
+      (space) => {
+        const path = deepLinks[space];
+
+        const { store } = renderRail(path, {
+          isCompactViewport,
+          syncWorkspace: true,
+        });
+
+        const settings = {
+          path: "/settings/appearance",
+          space: null,
+          focused: path,
+        };
+
+        goTo(settings.path);
+        checkNavigation(store, "open settings", settings);
+        act(() => void mocks.navigate(-1));
+        checkNavigation(store, "back", { path, space });
+        act(() => void mocks.navigate(1));
+        checkNavigation(store, "forward", settings);
+        fireEvent.click(railButton(space));
+        checkNavigation(store, "return", { path, space });
+      },
+    );
+
+    it.each(["Team", "Canvas"] as const)(
+      "does not select Chats on a hidden %s deep link",
+      (space) => {
+        const { store } = renderRail(THREAD_PATH, {
+          isCompactViewport,
+          syncWorkspace: true,
+          hiddenSpaces: [space === "Team" ? "team" : "canvas"],
+        });
+
+        goTo(deepLinks[space]);
+        checkNavigation(store, space, { path: deepLinks[space], space: null });
+        fireEvent.click(railButton("Chats"));
+        checkNavigation(store, space, { path: THREAD_PATH, space: "Chats" });
+      },
+    );
+  });
+
+  it.each(["here", "tab", "beside"])(
+    "composes in the selected project when opening Chats %s",
+    (intent) => {
+      const { store } = renderRail("/", { syncWorkspace: true });
+      act(() => {
+        expect(mocks.railJump(0)).toBe(true);
+      });
+      expect(screen.getByTestId("compose-project").textContent).toBe(
+        "proj_one",
+      );
+      fireEvent.click(railButton("Team"));
+      act(() => {
+        expect(mocks.railJump(1)).toBe(true);
+      });
+      checkNavigation(store, intent, {
+        path: spaceRoots.Team,
+        space: "Team",
+        scope: "proj_empty",
+      });
+      fireEvent.click(railButton("Chats"), {
+        altKey: intent === "tab",
+        metaKey: intent === "beside",
+      });
+      checkNavigation(store, intent, {
+        path: "/",
+        space: "Chats",
+        scope: "proj_empty",
+      });
+      expect(screen.getByTestId("compose-project").textContent).toBe(
+        "proj_empty",
+      );
+    },
+  );
+
+  describe.each(["here", "tab", "beside"])("open %s", (intent) => {
+    it.each(["Chats", "Canvas"] as const)(
+      "keeps a project switch when reopening %s",
+      async (space) => {
+        window.localStorage.setItem(
+          "omnyo.sidebar.scope",
+          JSON.stringify({ kind: "project", projectId: "proj_one" }),
+        );
+
+        const { store } = renderRail(deepLinks[space], {
+          syncWorkspace: true,
+          includeListHeader: true,
+        });
+
+        fireEvent.click(railButton("Team"), {
+          altKey: intent === "tab",
+          metaKey: intent === "beside",
+        });
+        const switcher = screen.getByTestId("sidebar-project-switcher");
+        fireEvent.pointerDown(switcher, { button: 0, ctrlKey: false });
+        fireEvent.click(switcher);
+        fireEvent.click(
+          await screen.findByRole("menuitem", { name: /Empty/u }),
+        );
+        checkNavigation(store, intent, {
+          path: spaceRoots.Team,
+          space: "Team",
+          scope: "proj_empty",
+        });
+
+        const path =
+          space === "Chats" ? "/" : `${spaceRoots.Canvas}/proj_empty`;
+
+        for (const via of ["direct", "repeat", "settings"]) {
+          if (via === "settings") openSettings();
+          fireEvent.click(railButton(space));
+          checkNavigation(store, via, { path, space, scope: "proj_empty" });
+        }
+      },
+    );
+
+    it.each([
+      ["Team", `${deepLinks.Team}?msg=msg_test`],
+      ["Chats", `${THREAD_PATH}?triage=needs-you`],
+      ["Tasks", deepLinks.Tasks],
+    ] as const)("preserves the full %s target on return", (space, path) => {
+      const { store } = renderRail(path, { syncWorkspace: true });
+      const other = space === "Chats" ? "Team" : "Chats";
+      fireEvent.click(railButton(other), {
+        altKey: intent === "tab",
+        metaKey: intent === "beside",
+      });
+      checkNavigation(store, intent, { path: spaceRoots[other], space: other });
+      fireEvent.click(railButton(space));
+      checkNavigation(store, intent, { path, space });
+    });
+
+    it("opens Team on a cold Settings page without a prior workspace", () => {
+      const { store } = renderRail(SETTINGS_ROUTE_PATH, {
+        syncWorkspace: true,
+      });
+
+      expect(store.get(splitLayoutAtom)).toBeNull();
+      fireEvent.click(railButton("Team"), {
+        altKey: intent === "tab",
+        metaKey: intent === "beside",
+      });
+      checkNavigation(store, intent, { path: spaceRoots.Team, space: "Team" });
+    });
+  });
+});
+
 async function openCustomize() {
   fireEvent.click(railButton("Tools"));
   fireEvent.click(
@@ -979,23 +1474,9 @@ async function openCustomize() {
 
 describe("App strip", () => {
   it("opens the cross-project Inbox beside Chats without taking the Bots shortcut", () => {
-    registerSpacePanels();
-    setPluginSlotRegistrations(
-      "chat-topics",
-      registrationSet({
-        navPanels: [
-          {
-            id: "inbox",
-            title: "Inbox",
-            path: "inbox",
-            icon: "Mail",
-            component: () => null,
-          },
-        ],
-      }),
-    );
+    registerAllSpaces();
     renderRail(THREAD_PATH);
-    expect(railLabels().slice(0, 3)).toEqual(["Chats", "Inbox", "Bots"]);
+    expect(railLabels().slice(0, 3)).toEqual(["Inbox", "Chats", "Bots"]);
     expect(railButton("Inbox").hasAttribute("data-app-command")).toBe(false);
     expect(railButton("Bots").getAttribute("data-app-command")).toBe(
       "space.open.bots",
@@ -1012,8 +1493,8 @@ describe("App strip", () => {
     renderRail(THREAD_PATH);
     const title = screen.getByTestId("window-left-top-row");
     expect(title.textContent).toBe("Chats");
-    fireEvent.click(railButton("Work"));
-    expect(title.textContent).toBe("Work");
+    fireEvent.click(railButton("Tasks"));
+    expect(title.textContent).toBe("Tasks");
     fireEvent.click(railButton("Docs"));
     expect(title.textContent).toBe("Docs");
     fireEvent.click(railButton("Chats"));
@@ -1032,15 +1513,76 @@ describe("App strip", () => {
     };
 
     const search = await open();
-    fireEvent.change(search, { target: { value: "Wor" } });
+    fireEvent.change(search, { target: { value: "Tas" } });
     fireEvent.keyDown(search, { key: "Enter" });
-    expect(title.textContent).toBe("Work");
+    expect(title.textContent).toBe("Tasks");
     const tools = await open();
     fireEvent.change(tools, { target: { value: "Doc" } });
     fireEvent.keyDown(tools, { key: "Enter" });
     expect(title.textContent).toBe("Docs");
     expect(railButton("Docs").getAttribute("aria-current")).toBe("page");
-    expect(railButton("Work").getAttribute("aria-selected")).not.toBe("true");
+    expect(railButton("Tasks").getAttribute("aria-selected")).not.toBe("true");
+  });
+
+  it("lists exactly the customizable destinations with their current pins in the title picker", async () => {
+    registerSpacePanels();
+    renderRail(THREAD_PATH, {
+      hiddenSpaces: ["team"],
+      pinnedKeys: ["garden/docs"],
+    });
+    fireEvent.click(screen.getByRole("button", { name: /All apps/ }));
+    const picker = await screen.findByTestId("nav-rail-app-switcher");
+
+    const pinLabels = () =>
+      within(picker)
+        .getAllByRole("button", { name: /^Pin / })
+        .map((b) => b.getAttribute("aria-label"));
+
+    const pins = pinLabels();
+    expect(pins).toEqual([
+      "Pin Chats",
+      "Pin Bots",
+      "Pin Tasks",
+      "Pin Canvas",
+      "Pin Docs",
+      "Pin Tools",
+      "Pin Skills",
+      "Pin Team",
+    ]);
+    fireEvent.click(within(picker).getByRole("button", { name: "Pin Team" }));
+    expect(railLabels().at(-1)).toBe("Team");
+    const search = within(picker).getByRole("combobox");
+    fireEvent.change(search, { target: { value: "chats" } });
+    fireEvent.keyDown(search, { key: "Enter", altKey: true });
+    expect(railLabels()).not.toContain("Chats");
+    expect(pathname()).toBe(THREAD_PATH);
+    fireEvent.click(
+      within(picker).getByRole("button", { name: "Customize apps" }),
+    );
+    const editor = await screen.findByTestId("nav-rail-customize");
+    expect(
+      within(editor)
+        .getAllByRole("switch")
+        .map((b) => b.getAttribute("aria-label"))
+        .sort(),
+    ).toEqual(pins.sort());
+  });
+
+  it("can pin the launcher and browse its tools without leaving All apps", async () => {
+    renderRail(THREAD_PATH, { useDefaultPins: true });
+    fireEvent.click(screen.getByRole("button", { name: /All apps/ }));
+    const picker = await screen.findByTestId("nav-rail-app-switcher");
+    fireEvent.click(within(picker).getByRole("button", { name: "Pin Tools" }));
+    expect(railLabels()).toContain("Tools");
+    fireEvent.click(within(picker).getByRole("button", { name: "Tools" }));
+    expect(
+      within(picker).getByRole("combobox", { name: "Find a tool" }),
+    ).toBeTruthy();
+    expect(within(picker).queryByRole("button", { name: "Chats" })).toBeNull();
+    fireEvent.click(
+      within(picker).getByRole("button", { name: "Back to all apps" }),
+    );
+    expect(within(picker).getByRole("button", { name: "Chats" })).toBeTruthy();
   });
 
   it("puts the five apps first, then pinned tools, with Tools last", () => {
@@ -1050,7 +1592,7 @@ describe("App strip", () => {
       "Chats",
       "Bots",
       "Team",
-      "Work",
+      "Tasks",
       "Canvas",
       "Docs",
       "Skills",
@@ -1065,7 +1607,7 @@ describe("App strip", () => {
     expect(railButton("Team").getAttribute("data-app-command")).toBe(
       "space.open.team",
     );
-    expect(railButton("Work").getAttribute("data-app-command")).toBe(
+    expect(railButton("Tasks").getAttribute("data-app-command")).toBe(
       "space.open.work",
     );
     expect(railButton("Canvas").getAttribute("data-app-command")).toBe(
@@ -1082,7 +1624,7 @@ describe("App strip", () => {
         "Chats",
         "Bots",
         "Team",
-        "Work",
+        "Tasks",
         "Canvas",
       ]);
 
@@ -1092,7 +1634,7 @@ describe("App strip", () => {
           (app) => app.textContent?.replace(/\d+$/, "") ?? "",
         ).filter((name) => name !== ""),
       ).toEqual(
-        isCompactViewport ? ["Chats", "Bots", "Team", "Work", "Canvas"] : [],
+        isCompactViewport ? ["Chats", "Bots", "Team", "Tasks", "Canvas"] : [],
       );
     },
   );
@@ -1121,11 +1663,11 @@ describe("App strip", () => {
       expect(mocks.spaceOpen(3)).toBe(true);
     });
     expect(pathname()).toBe("/plugins/tasks/tasks");
-    expect(currentRailLabels()).toEqual(["Work"]);
+    expect(currentRailLabels()).toEqual(["Tasks"]);
     act(() => {
       void mocks.navigate("/plugins/tasks/tasks-extra");
     });
-    expect(currentRailLabels()).not.toContain("Work");
+    expect(currentRailLabels()).not.toContain("Tasks");
     act(() => {
       void mocks.navigate("/plugins/canvas/paint");
     });
@@ -1145,7 +1687,7 @@ describe("App strip", () => {
     renderRail(THREAD_PATH);
     expect(railLabels()).not.toContain("Bots");
     expect(railLabels()).not.toContain("Team");
-    expect(railLabels()).not.toContain("Work");
+    expect(railLabels()).not.toContain("Tasks");
     expect(railLabels()).not.toContain("Canvas");
     expect(mocks.spaceOpen(1)).toBe(false);
     expect(mocks.spaceOpen(2)).toBe(false);
@@ -1169,12 +1711,14 @@ describe("App strip", () => {
     expect(railButton("Team").textContent).toBe("");
     expect(screen.getByTestId("window-left-top-row").textContent).toBe("Team");
     expect(railButton("Chats").textContent).toBe("");
+    fireEvent.keyDown(railButton("Canvas"), { key: "ArrowRight" });
+    expect(document.activeElement).toBe(railButton("Docs"));
   });
 
-  it("restricts team-only members to Team and Work without a running indicator", () => {
+  it("restricts team-only members to Team and Tasks without a running indicator", () => {
     registerSpacePanels();
     renderRail("/plugins/team-chat/chat", { teamRole: "member" });
-    expect(railLabels()).toEqual(["Team", "Work"]);
+    expect(railLabels()).toEqual(["Team", "Tasks"]);
     expect(screen.queryByTestId("rail-running-indicator")).toBeNull();
     expect(screen.getByTestId("rail-account-button")).toBeDefined();
   });
@@ -1187,7 +1731,7 @@ describe("App strip", () => {
     });
     expect(sidebarScopeId()).toBe("proj_empty");
     expect(pathname()).toBe("/plugins/tasks/tasks");
-    expect(currentRailLabels()).toEqual(["Work"]);
+    expect(currentRailLabels()).toEqual(["Tasks"]);
 
     fireEvent.click(railButton("Chats"));
     expect(pathname()).toBe("/");
@@ -1217,29 +1761,31 @@ describe("App strip", () => {
     expect(isPluginsRoutePath(pathname() ?? "")).toBe(true);
   });
 
-  it("hides and restores Team and Canvas without offering Agents or Work toggles", async () => {
+  it("mixes spaces and tools and can hide and restore every item", async () => {
     registerSpacePanels();
-    renderRail(THREAD_PATH);
+    const { store } = renderRail(THREAD_PATH);
     const editor = await openCustomize();
+    fireEvent.keyDown(railButton("Docs"), { key: "ArrowLeft", altKey: true });
+    expect(railLabels().slice(-4)).toEqual([
+      "Docs",
+      "Canvas",
+      "Skills",
+      "Tools",
+    ]);
+    const order = railLabels();
 
-    const team = within(editor).getByRole("switch", {
-      name: "Show Team",
-    });
+    for (const name of order)
+      fireEvent.click(
+        within(editor).getByRole("switch", { name: "Pin " + name }),
+      );
+    expect(railLabels()).toEqual([]);
+    expect(store.get(railItemsAtom)).toEqual(["inbox"]);
 
-    fireEvent.click(team);
-    expect(railLabels()).not.toContain("Team");
-    fireEvent.click(team);
-    expect(railLabels()).toContain("Team");
-    fireEvent.click(
-      within(editor).getByRole("switch", { name: "Show Canvas" }),
-    );
-    expect(railLabels()).not.toContain("Canvas");
-    expect(
-      within(editor).queryByRole("switch", { name: "Show Agents" }),
-    ).toBeNull();
-    expect(
-      within(editor).queryByRole("switch", { name: "Show Work" }),
-    ).toBeNull();
+    for (const name of order.reverse())
+      fireEvent.click(
+        within(editor).getByRole("switch", { name: "Pin " + name }),
+      );
+    expect(railLabels()).toEqual(order);
   });
 
   it("customizes pins without leaving Settings and restores focus to Tools", async () => {
@@ -1384,79 +1930,51 @@ describe("App strip", () => {
   });
 });
 
-describe("Spaces rail native context menu", () => {
-  it("collects a space details callback", async () => {
-    registerSpacePanels();
+describe("Shared rail context menu", () => {
+  it.each(["Team", "Docs", "Tools"])(
+    "sizes all icons from %s even with a desktop bridge",
+    async (name) => {
+      registerSpacePanels();
+      const show = vi.fn();
 
-    type Bridge = NonNullable<ContextType<typeof NativeMenuBridgeContext>>;
+      const { store } = renderRail(THREAD_PATH, {
+        teamRole: "owner",
+        nativeBridge: { show, navigate: vi.fn(), reportError: vi.fn() },
+      });
 
-    const reportError = vi.fn();
+      fireEvent.contextMenu(railButton(name));
+      const slider = await screen.findByRole("slider", { name: "Icon size" });
+      expect(show).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole("button", { name: "Large" }));
+      expect(store.get(railIconSizeAtom)).toBe(125);
+      fireEvent.change(slider, { target: { value: "91" } });
+      expect(store.get(railIconSizeAtom)).toBe(91);
+      fireEvent.click(screen.getByRole("button", { name: "Default" }));
+      expect(store.get(railIconSizeAtom)).toBe(100);
 
-    const show = vi.fn<Bridge["show"]>(async ({ items }) => {
-      expect(
-        items.filter((item) => item.type === "item").map((item) => item.label),
-      ).toEqual(["Open beside", "View details"]);
-
-      return (
-        items.find(
-          (item) => item.type === "item" && item.label === "View details",
-        )?.id ?? null
-      );
-    });
-
-    renderRail(THREAD_PATH, {
-      teamRole: "owner",
-      nativeBridge: { show, navigate: vi.fn(), reportError },
-    });
-    fireEvent.contextMenu(railButton("Team"));
-    await waitFor(() =>
-      expect(pathname()).toBe(
-        getPluginDetailRoutePath({ pluginId: "team-chat" }),
-      ),
-    );
-    expect(show).toHaveBeenCalledOnce();
-    expect(reportError).not.toHaveBeenCalled();
-  });
-
-  it("collects Unpin and runs the pin callback", async () => {
-    type Bridge = NonNullable<ContextType<typeof NativeMenuBridgeContext>>;
-
-    const reportError = vi.fn();
-
-    const show = vi.fn<Bridge["show"]>(async ({ items }) => {
-      expect(
-        items.filter((item) => item.type === "item").map((item) => item.label),
-      ).toEqual(
-        expect.arrayContaining([
-          "View details",
-          "Unpin",
-          "Customize apps",
-          "Disable",
-        ]),
-      );
-
-      return (
-        items.find((item) => item.type === "item" && item.label === "Unpin")
-          ?.id ?? null
-      );
-    });
-
-    renderRail(THREAD_PATH, {
-      nativeBridge: { show, navigate: vi.fn(), reportError },
-    });
-    fireEvent.contextMenu(railButton("Docs"));
-    await waitFor(() => expect(railLabels()).not.toContain("Docs"));
-    expect(show).toHaveBeenCalledOnce();
-    expect(reportError).not.toHaveBeenCalled();
-  });
+      if (name === "Team") {
+        fireEvent.click(screen.getByRole("menuitem", { name: "View details" }));
+        await waitFor(() =>
+          expect(pathname()).toBe(
+            getPluginDetailRoutePath({ pluginId: "team-chat" }),
+          ),
+        );
+      } else {
+        fireEvent.click(screen.getByRole("menuitem", { name: "Unpin" }));
+        await waitFor(() => expect(railLabels()).not.toContain(name));
+      }
+    },
+  );
 });
 
-describe("Rail plugin lifecycle and folding", () => {
-  it("pins only GitHub and Sentry by default and keeps Bots out of the tray", () => {
+describe("Rail plugin lifecycle", () => {
+  it("uses the seven installed defaults and keeps Tools available from the title", async () => {
+    registerSpacePanels();
+
     for (const [pluginId, id, title] of [
       ["workspace-github", "github", "GitHub"],
       ["sentry", "sentry", "Sentry"],
-      [AUTOMATIONS_PLUGIN_ID, AUTOMATIONS_PLUGIN_PANEL_PATH, "Bots"],
+      ["chat-topics", "inbox", "Inbox"],
     ])
       setPluginSlotRegistrations(
         pluginId!,
@@ -1474,12 +1992,21 @@ describe("Rail plugin lifecycle and folding", () => {
       );
     renderRail(THREAD_PATH, { useDefaultPins: true });
     expect(railLabels()).toEqual([
+      "Inbox",
       "Chats",
       "Bots",
+      "Team",
+      "Tasks",
+      "Canvas",
       "GitHub",
-      "Sentry",
-      "Tools",
     ]);
+    fireEvent.click(screen.getByRole("button", { name: /All apps/ }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Customize apps" }),
+    );
+    const editor = await screen.findByTestId("nav-rail-customize");
+    fireEvent.click(within(editor).getByRole("switch", { name: "Pin Tools" }));
+    expect(railLabels().at(-1)).toBe("Tools");
   });
   it("keeps a remembered pinned tile disabled until the live panel registers", () => {
     resetPluginSlotStoreForTest();
@@ -1536,52 +2063,24 @@ describe("Rail plugin lifecycle and folding", () => {
     act(() => markPluginFrontendsSettled());
     expect(railLabels()).not.toContain("Ghost board");
   });
-  it("folds tools last first and puts only folded attention on the launcher", () => {
-    vi.stubGlobal("ResizeObserver", ControlledResizeObserver);
-    setPluginSlotRegistrations(
-      "garden",
-      registrationSet({
-        navPanels: [
-          {
-            id: "docs",
-            title: "Docs",
-            path: "docs",
-            icon: "BookOpen",
-            component: () => null,
-            experimental_useBadge: () => ({ count: 2, tone: "attention" }),
-          },
-        ],
-      }),
-    );
-    renderRail(THREAD_PATH);
-
-    const strip = screen
-      .getByRole("navigation", { name: "Primary navigation" })
-      .querySelector<HTMLElement>("[data-slot=nav-strip]");
-
-    if (strip === null) throw new Error("Expected the app strip");
-
-    Object.defineProperty(railButton("Tools"), "offsetWidth", {
-      configurable: true,
-      value: 34,
+  it("keeps every pin in the grid, including previously hidden spaces after restoring them", async () => {
+    registerSpacePanels();
+    renderRail(THREAD_PATH, {
+      hiddenSpaces: ["canvas"],
+      pinnedKeys: ["garden/docs", "__core__/skills"],
     });
-
-    resizeStrip(strip, 100);
-    expect(railLabels()).not.toContain("Docs");
-    expect(railLabels()).not.toContain("Skills");
-
-    const toolsBadge = railButton("Tools").querySelector(
-      "[data-slot=nav-badge]",
-    );
-
-    expect(toolsBadge?.classList.contains("bg-attention")).toBe(true);
-    expect(toolsBadge?.textContent).toBe("");
-
-    resizeStrip(strip, 300);
-    expect(railLabels()).toEqual(railLabelsWith(["Docs", "Skills"]));
-    expect(
-      railButton("Tools").querySelector("[data-slot=nav-badge]"),
-    ).toBeNull();
+    expect(railLabels()).toEqual([
+      "Chats",
+      "Bots",
+      "Team",
+      "Tasks",
+      "Docs",
+      "Skills",
+      "Tools",
+    ]);
+    const editor = await openCustomize();
+    fireEvent.click(within(editor).getByRole("switch", { name: "Pin Canvas" }));
+    expect(railLabels().at(-1)).toBe("Canvas");
   });
 });
 
@@ -1605,7 +2104,7 @@ it("returns each space to its last route and keeps the last app named on Needs y
   act(() => {
     void mocks.navigate("/plugins/team-chat/chat/c/release");
   });
-  fireEvent.click(railButton("Work"));
+  fireEvent.click(railButton("Tasks"));
   expect(pathname()).toBe("/plugins/tasks/tasks/my-board");
   fireEvent.click(railButton("Team"));
   expect(pathname()).toBe("/plugins/team-chat/chat/c/release");
@@ -1614,7 +2113,7 @@ it("returns each space to its last route and keeps the last app named on Needs y
   });
   expect(currentRailLabels()).toEqual([]);
   expect(railButton("Team").getAttribute("aria-selected")).toBe("true");
-  fireEvent.click(railButton("Work"));
+  fireEvent.click(railButton("Tasks"));
   expect(pathname()).toBe("/plugins/tasks/tasks/my-board");
 });
 
@@ -1828,13 +2327,21 @@ describe("Rail account card and hover outline", () => {
     expect(pathname()).toBe("/settings/machines");
   });
 
-  it("marks the avatar for an update only where no Updates button stands beside it", () => {
-    renderRail("/", { teamRole: "member" });
-    expect(screen.queryByRole("button", { name: "View updates" })).toBeNull();
-    expect(
-      screen.getByTestId("rail-account-dot").getAttribute("data-tone"),
-    ).toBe("notice");
-  });
+  it.each(["member", "admin"] as const)(
+    "keeps update notices without restricted actions for a %s",
+    async (teamRole) => {
+      renderRail("/", { teamRole });
+      expect(screen.queryByRole("button", { name: "View updates" })).toBeNull();
+      expect(
+        screen.getByTestId("rail-account-dot").getAttribute("data-tone"),
+      ).toBe("notice");
+      fireEvent.click(screen.getByTestId("rail-account-button"));
+      const card = await screen.findByTestId("account-card");
+      expect(
+        within(card).getByText("Server update available").closest("button"),
+      ).toBeNull();
+    },
+  );
 
   it("shows a red avatar dot and connection error when disconnected", async () => {
     mocks.connectionProblem = { label: "Reconnecting…" };
@@ -1922,13 +2429,13 @@ describe("space Open beside", () => {
       },
     },
     {
-      space: "Work",
+      space: "Tasks",
       route: "/plugins/tasks/tasks/project_1%3Fview%3Dboard",
       content: {
         kind: "plugin-panel",
         pluginId: "tasks",
         panelPath: "tasks",
-        subPath: "project_1?view=board",
+        subPath: "project_1%3Fview%3Dboard",
       },
     },
     {
@@ -2078,7 +2585,9 @@ describe("space Open beside", () => {
         .getAttribute("aria-orientation"),
     ).toBe("horizontal");
     const tray = screen.getByTestId("nav-rail-destinations");
-    expect(within(tray).getAllByRole("button")).toEqual([railButton("Tools")]);
+    expect(within(tray).getAllByRole("button", { name: "Tools" })).toEqual([
+      railButton("Tools"),
+    ]);
     fireEvent.click(railButton("Tools"));
     const tools = await screen.findByRole("grid", { name: "Tools" });
     expect(within(tools).getByText("Docs")).toBeDefined();

@@ -31,9 +31,16 @@ import {
   SidebarResizeHandle,
   SidebarTopReserveRow,
 } from "@/components/sidebar/SidebarChrome";
-import { PROJECT_LIST_ACTION_BUTTON_CLASS } from "@omnyo/shared-ui/sidebar-row-classes";
-import { SIDEBAR_STANDARD_ROW_PADDING_CLASS } from "@omnyo/shared-ui/sidebar-row-classes";
+import {
+  PROJECT_LIST_ACTION_BUTTON_CLASS,
+  SIDEBAR_STANDARD_ROW_PADDING_CLASS,
+} from "@omnyo/shared-ui/sidebar-row-classes";
 import { CHROME_SECTION_LABEL_CLASS } from "@omnyo/shared-ui/chrome-style-tokens";
+
+const SECTION_NAV_ROW_CLASS = cn(
+  PROJECT_LIST_ACTION_BUTTON_CLASS,
+  "hover:bg-state-hover hover:text-sidebar-foreground aria-[current=page]:bg-state-active",
+);
 
 export function SectionSidebarIcon({ name }: { name: IconName }) {
   return <Icon name={name} className={COARSE_POINTER_ICON_SIZE_CLASS} />;
@@ -82,11 +89,8 @@ export function SectionSidebarRow({
           asChild
           size="sm"
           variant="ghost"
-          className={cn(
-            PROJECT_LIST_ACTION_BUTTON_CLASS,
-            "w-full",
-            active && "bg-sidebar-accent text-sidebar-foreground",
-          )}
+          data-section-nav=""
+          className={SECTION_NAV_ROW_CLASS}
         >
           <Link
             to={to}
@@ -133,7 +137,8 @@ export function SectionSidebarActionRow({
           size="sm"
           variant="ghost"
           data-testid={testId}
-          className={cn(PROJECT_LIST_ACTION_BUTTON_CLASS, "w-full")}
+          data-section-nav=""
+          className={SECTION_NAV_ROW_CLASS}
           onClick={() => {
             closeOnMobile();
             onClick();

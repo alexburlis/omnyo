@@ -368,13 +368,16 @@ export async function runSidebarRailProof(page, evidenceDirectory, fixture) {
   async function openPanel(name) {
     await showSidebar();
 
-    const control = rail.getByRole("button", {
+    const control = rail.getByRole("tab", {
       name: new RegExp(`^${name}(?:$|[ ·(])`, "u"),
     });
 
     if (await control.isVisible()) await control.click();
     else {
-      await rail.getByRole("button", { name: /^Tools(?:$| ·)/u }).click();
+      const tools = rail.getByRole("button", { name: /^Tools(?:$|,| ·)/u });
+
+      if (await tools.isVisible()) await tools.click();
+      else await page.getByRole("button", { name: / · All apps$/u }).click();
       const row = page.locator("[data-tool-row]").filter({ hasText: name });
       await row.waitFor({ state: "visible", timeout: 10_000 });
       await row.click();

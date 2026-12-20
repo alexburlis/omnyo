@@ -8,6 +8,7 @@ import {
   useHostsMacosPermissions,
   useMacosIssueDismissed,
 } from "@/hooks/queries/macos-permissions-queries";
+import { hostCanRetryUpdate } from "@/lib/host-update-status";
 import { createJsonLocalStorage } from "@/lib/browser-storage";
 import {
   getMacosPermissionsRoutePath,
@@ -54,6 +55,19 @@ export function machineAttentionIssue(
 
   if (host.lifecycle.phase !== "active" || host.status === "connected") {
     return null;
+  }
+
+  if (hostCanRetryUpdate(host)) {
+    return {
+      key: JSON.stringify([
+        host.id,
+        "update",
+        host.lastRejectedProtocolVersion,
+      ]),
+      label: `${host.name} needs an update`,
+      offline: false,
+      targetPath: getSettingsRoutePath("updates"),
+    };
   }
 
   return {
@@ -139,6 +153,7 @@ export function useMachineAttention(
   isLoading: boolean,
 ): {
   label: string | null;
+  issueLabel: string | null;
   acknowledge: () => void;
   targetPath?: string;
 } {
@@ -195,15 +210,18 @@ export function useMachineAttention(
   const targetPath =
     singleIssue?.targetPath ?? getSettingsRoutePath("machines");
 
+  const issueLabel =
+    issues.length === 0
+      ? null
+      : singleIssue !== undefined
+        ? singleIssue.label
+        : issues.every((issue) => issue.offline)
+          ? "Machines offline"
+          : `${issues.length} machines need attention`;
+
   return {
-    label:
-      unacknowledged.length === 0
-        ? null
-        : singleIssue !== undefined
-          ? singleIssue.label
-          : issues.every((issue) => issue.offline)
-            ? "Machines offline"
-            : `${issues.length} machines need attention`,
+    issueLabel,
+    label: unacknowledged.length === 0 ? null : issueLabel,
     acknowledge: () => setAcknowledged(issues.map((issue) => issue.key)),
     targetPath,
   };

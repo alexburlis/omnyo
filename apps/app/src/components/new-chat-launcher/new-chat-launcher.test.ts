@@ -1,9 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { splitPane } from "@/lib/split-layout";
-import {
-  createSinglePaneLayout,
-  focusedPaneRoute,
-} from "@/views/thread-detail/splitThreadNavigation";
 import { getRootComposeRoutePath } from "@/lib/route-paths";
 import {
   closeNewChatLauncher,
@@ -75,6 +70,22 @@ describe("resolveNewChatEntry", () => {
       entry: "show-page",
     },
     {
+      name: "opens the launcher in a picker tab",
+      launcher: CLOSED,
+      otherModalOpen: false,
+      compact: false,
+      pathname: "/new-tab/first",
+      entry: "open-launcher",
+    },
+    {
+      name: "opens the launcher outside the workspace",
+      launcher: CLOSED,
+      otherModalOpen: false,
+      compact: false,
+      pathname: "/settings",
+      entry: "open-launcher",
+    },
+    {
       name: "opens the launcher over a chat",
       launcher: CLOSED,
       otherModalOpen: false,
@@ -89,47 +100,8 @@ describe("resolveNewChatEntry", () => {
         otherModalOpen,
         compact,
         pathname,
-        layout: null,
       }).kind,
     ).toBe(entry);
-  });
-
-  it("shows the page when another pane already holds New chat", () => {
-    const layout = splitPane(
-      createSinglePaneLayout({ projectId: "proj_omnyo", threadId: "thr_abc" }),
-      "pane-1",
-      "right",
-      { kind: "new-thread" },
-    );
-
-    expect(
-      resolveNewChatEntry({
-        launcher: CLOSED,
-        otherModalOpen: false,
-        compact: false,
-        pathname: focusedPaneRoute(layout) ?? "",
-        layout,
-      }).kind,
-    ).toBe("show-page");
-  });
-
-  it("opens the launcher over a page outside the panes even when a hidden pane holds New chat", () => {
-    const layout = splitPane(
-      createSinglePaneLayout({ projectId: "proj_omnyo", threadId: "thr_abc" }),
-      "pane-1",
-      "right",
-      { kind: "new-thread" },
-    );
-
-    expect(
-      resolveNewChatEntry({
-        launcher: CLOSED,
-        otherModalOpen: false,
-        compact: false,
-        pathname: "/settings",
-        layout,
-      }).kind,
-    ).toBe("open-launcher");
   });
 });
 

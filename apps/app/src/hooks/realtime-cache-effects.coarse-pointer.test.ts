@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { QueryObserver } from "@tanstack/react-query";
 import { createAppQueryClient } from "@/lib/query-client";
 import { threadTimelineQueryKey } from "./queries/query-keys";
 
@@ -7,7 +8,7 @@ describe("createRealtimeCacheEffects on coarse pointers", () => {
     vi.useRealTimers();
   });
 
-  it("widens the thread invalidation debounce on coarse pointers", async () => {
+  it("keeps the coarse debounce except for a visible sequenced reply", async () => {
     vi.useFakeTimers();
     vi.stubGlobal("window", {
       location: { origin: "http://localhost" },
@@ -52,7 +53,35 @@ describe("createRealtimeCacheEffects on coarse pointers", () => {
       vi.advanceTimersByTime(100);
       expect(queryClient.getQueryState(timelineKey)?.isInvalidated).toBe(true);
 
+      const activeKey = threadTimelineQueryKey("thr_active");
+      const fetchTimeline = vi.fn(async () => ({ rows: [], maxSeq: 2 }));
+
+      queryClient.setQueryData(activeKey, { rows: [], maxSeq: 1 });
+
+      const observer = new QueryObserver(queryClient, {
+        queryKey: activeKey,
+        queryFn: fetchTimeline,
+        staleTime: Infinity,
+      });
+
+      const unsubscribe = observer.subscribe(() => {});
+
+      effects.handleChanged({
+        type: "changed",
+        entity: "thread",
+        id: "thr_active",
+        metadata: {
+          eventTypes: ["item/agentMessage/delta"],
+          timelineSequence: 2,
+        },
+        changes: ["events-appended"],
+      });
+      expect(fetchTimeline).toHaveBeenCalledOnce();
+      await vi.advanceTimersByTimeAsync(150);
+      expect(fetchTimeline).toHaveBeenCalledOnce();
+      unsubscribe();
       effects.dispose();
+      queryClient.clear();
     } finally {
       vi.unstubAllGlobals();
       vi.resetModules();

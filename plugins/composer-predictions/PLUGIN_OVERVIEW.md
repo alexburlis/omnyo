@@ -1,8 +1,9 @@
 **Experimental. We’re unaware of account bans from using this plugin. Provider terms do not clearly address every use of these features. Use at your own risk.**
 
 Choose **Prediction provider** in the plugin settings. **Same chat** is the
-default. The current agent can suggest a reply during its normal turn, and
-Omnyo shows the saved draft after the turn finishes. **Fixed Codex via Account
+default. The agent drafts two replies during its normal turn. **Suggest another reply**
+switches between them. For older chats, Omnyo can suggest a question locally
+from the outcome or offer a clarification question if no report exists. **Fixed Codex via Account
 Pooler** sends bounded chat context to OpenAI, including from Claude chats, and
 supports on-demand regeneration. It requires eligible included Codex allowance.
 Turn off **Composer predictions** to stop showing suggestions.
@@ -13,7 +14,8 @@ Send submits the draft. Insert or Tab lets you edit it first. See
 A prediction can include an advisory archive verdict with a short reason: likely
 ready, more work remains, or waiting on an outside event nobody in the chat can
 speed up, such as App Store review, which makes the chat's status External.
-Ready means the requested outcome is delivered with proportionate evidence and
+Only verified implementations and completed operational actions qualify for archive recommendations. Answers, investigations, reviews, recommendations, plans and drafts are informational even when fully delivered.
+Ready also requires that the requested outcome is delivered with proportionate evidence and
 no material obligation remains. A completed plan, draft or preparation step does
 not wait for unrequested execution, optional follow-up or owner installation of
 an offered update. A required external outcome blocks only when it belongs to
@@ -22,7 +24,7 @@ outside the visible reply; in **Fixed Codex** mode, that tool is omitted so the 
 successful turn. A reported blocker overrides a positive prediction. When
 allowance runs out, a current report or prediction can still supply an assessment.
 The verdict never archives a chat.
-The `status` and `request` CLI/RPCs expose `archiveReadiness` (ready, reason,
+The `status` and `request` CLI/RPCs expose `archiveReadiness` (ready, kind, reason,
 waitingOn, ask, recap), null before a successful prediction. A new turn or queued work clears both assessments; open
 work withholds the recommendation in core without touching the verdict.
 Fixed Codex can suggest a type-of-work tag to Chat Topics for untagged or prediction-tagged chats.

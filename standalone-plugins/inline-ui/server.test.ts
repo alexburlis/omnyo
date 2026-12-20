@@ -7,8 +7,10 @@ import {
   type FakePluginHost,
 } from "@omnyo/plugin-sdk/testing";
 import { z } from "zod";
+import { documentedToneAliases, toneNames } from "./block-fields";
 import plugin from "./server";
-import { INLINE_UI_BLOCK_KINDS } from "./validate";
+import { validStepStates } from "./steps-model";
+import { ALLOWED_ATTRIBUTES, INLINE_UI_BLOCK_KINDS } from "./validate";
 
 const hosts: FakePluginHost[] = [];
 
@@ -96,9 +98,41 @@ describe("inline-ui plugin server", () => {
 
     expect(config.skills).toEqual(["inline-ui"]);
     expect(config.tools.map((tool) => tool.name)).toEqual(["inline_ui_validate"]);
-    expect(config.instructions).toContain("standard Markdown by default");
-    expect(config.instructions).toContain("inline_ui_validate");
+    expect(config.instructions).toContain("Default to concise Markdown");
+    expect(config.instructions).toContain("Verify files on this chat’s machine first");
+    expect(config.instructions).toContain(
+      "Never invent values, states, dates, units, or completion",
+    );
+    expect(config.instructions).toContain(
+      "validate every directive and every status-table/file-card fence with inline_ui_validate",
+    );
     expect(config.instructions).toContain("omnyo inline-ui validate");
+    expect(config.instructions).toContain("Fix all errors or use Markdown");
+  });
+
+  it("keeps the canonical widget fields, states and tones available without loading the skill", async () => {
+    const host = await setup();
+
+    const { instructions } = await host.harness.resolveAgentConfiguration(
+      makePluginAgentConfigurationContext({ thread: { id: "thr_1", title: null } }),
+    );
+
+    expect(instructions).toContain('::name{key="value"}');
+    const lines = instructions?.split("\n") ?? [];
+
+    for (const kind of INLINE_UI_BLOCK_KINDS) {
+      const prefix = `${kind} — `;
+      const line = lines.find((candidate) => candidate.startsWith(prefix));
+      const fields = line?.slice(prefix.length).split(/[.(]/)[0]?.trim().split(" ");
+      const expected = new Set(ALLOWED_ATTRIBUTES.get(kind));
+
+      if (kind === "status-table") expected.delete("rows");
+      expect(new Set(fields), kind).toEqual(expected);
+    }
+
+    expect(instructions).toContain([...validStepStates].join(" "));
+    expect(instructions).toContain(toneNames.join(" "));
+    expect(instructions).toContain([...documentedToneAliases].join(" "));
   });
 
   it("validates blocks and local file-card existence through inline_ui_validate tool", async () => {

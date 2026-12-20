@@ -8,20 +8,23 @@ import {
   type LocalFileCheckResult,
 } from "./validate";
 
-export const INLINE_UI_AGENT_INSTRUCTIONS = `Use standard Markdown by default for replies: open with the answer or decision in one plain sentence with key words in bold, then use headings, concise lists with bold lead terms, standard Markdown tables, inline code, clickable links, and standard Markdown images (which render with native click-to-open previews). Use Inline UI blocks selectively only when a specialized widget clearly improves on standard Markdown or an Omnyo workflow expects one: ::file-card for saved plan documents (required for plan actions) or key deliverables/downloads after verifying the file exists on this chat's machine; ::mini-chart, ::comparison-bars, ::progress, ::metric-row, explicit ::ordered-steps, or at most one ::callout for a high-signal action or note; and ::status-table only when colored status pills add clarity and every cell is short plain text (use a standard Markdown table whenever cells need inline code, backticks, links, @thread mentions, or more than 3 columns). Before sending any reply containing an Inline UI directive or status-table/file-card fence, validate the draft blocks with inline_ui_validate (or run omnyo inline-ui validate --markdown "<draft>", or --markdown-stdin for a single directive line, if the tool is unavailable), and fix every error — or fall back to standard Markdown — before sending.
+export const INLINE_UI_AGENT_INSTRUCTIONS = `Lead with a one-sentence answer or decision, bolding keywords. Default to concise Markdown (headings, bold list leads, tables, inline code, links, inline images). Widgets only for clarity or required workflows.
 
-Inline UI directive syntax (one complete line ending in "}"; no body and no closing :: line; read the inline-ui skill for full examples):
-- ::status-table{label="…" columns="Item|Result|Detail" labels="A|B" values="Passed|Skipped" tones="positive|muted" details="…|…" note="…"} — each attribute is one whole column and | moves to the next row (never pack multiple cells per row into labels); columns takes 2 or 3 headers.
-- ::file-card{title="…" href="/absolute/or/workspace/path" meta="…" kind="file|download|link"} — path is accepted in place of href, and both must agree if supplied.
-- ::metric-row{labels="A|B" values="1|2" details="…|…"} — 1 to 4 metrics.
-- ::ordered-steps{label="…" labels="Step 1|Step 2" details="…|…" states="done|pending" refs="…|…" asof="…" note="…"} — steps go in labels, never items or steps; valid states: pending, queued, running, done, waiting, blocked, failed, unknown.
-- ::comparison-bars{label="…" labels="A|B" values="3,5" series="Series 1" values2="4,6" series2="Series 2" unit="…" note="…"}
-- ::mini-chart{label="…" values="1,2,3" labels="T1|T2|T3" kind="line|bar" tone="neutral" unit="…" note="…"}
-- ::progress{label="…" value="4" max="10" note="…"}
-- ::callout{title="…" text="Message goes here." tone="info|positive|warning|negative|neutral|muted"}
-- ::inline-badge{text="…" tone="positive"}
+One ::name{key="value"} line per widget, no body or closer. Plain text inside. Keep links, Markdown, backticks and @thread mentions outside. Never invent values, states, dates, units, or completion.
 
-Every tone and tones entry must be neutral, info, positive, warning, negative, or muted (aliases: success, error, note). Text inside directives is plain: Markdown punctuation, backticks, links, and @thread mentions print literally, so keep them in ordinary Markdown instead. Never invent values, states, dates, units, or completion.`;
+Fields (inline-ui skill for examples)
+file-card — title href path meta kind. Required for saved plans, key deliverables and downloads. Verify files on this chat’s machine first. Match href and path if both supplied.
+status-table — label columns labels values tones details note. Only when color clarifies status in 2–3 short plain-text columns, one per attribute, | between rows. Otherwise use Markdown.
+metric-row — labels values details (1–4 metrics)
+ordered-steps — label labels details states refs asof note. Steps in labels only. Explicit states only (pending queued running done waiting blocked failed unknown).
+comparison-bars — label labels values series values2 series2 unit note
+mini-chart — label values labels kind tone unit note
+progress — label value max note
+callout — title text tone (at most one important action or note)
+inline-badge — text tone
+tone/tones — neutral info positive warning negative muted (aliases success error note).
+
+Before sending, validate every directive and every status-table/file-card fence with inline_ui_validate or, if unavailable, omnyo inline-ui validate --markdown "<draft>" or --markdown-stdin for one directive. Fix all errors or use Markdown.`;
 
 function makeLocalPathChecker(
   api: PluginApi,

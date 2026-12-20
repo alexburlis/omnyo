@@ -1,3 +1,4 @@
+import { InterfaceOptions } from "@/components/settings/InterfaceOptions";
 import { useEffect, useState, type ReactNode } from "react";
 import {
   ActionMenuItem,
@@ -176,15 +177,12 @@ export function ComposerSendMenu({
     </div>
   );
 
-  if (!canSubmit) {
-    return desktopSendBar;
-  }
-
   return (
     <ContextMenu>
       <ContextMenuTrigger asChild>{desktopSendBar}</ContextMenuTrigger>
       <ContextMenuContent size="compact" aria-label="Send options">
         {renderItems("context")}
+        <InterfaceOptions group="Composer" surface="context" />
       </ContextMenuContent>
     </ContextMenu>
   );
