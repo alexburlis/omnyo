@@ -401,6 +401,29 @@ async function setup(
               jobs: source.resourceJobs,
             };
 
+          if (method.endsWith(".models"))
+            return outputSchema.parse({
+              codexRoutingEnabled: true,
+              defaultModel: "gpt-6.1-sol",
+              autoModel: "auto",
+              eligibleAccountCount: 1,
+              totalAccountCount: 2,
+              ineligibleCounts: {
+                exhausted: 0,
+                hasCredits: 1,
+                unverifiedBalance: 0,
+                disabled: 0,
+              },
+              models: [
+                {
+                  id: "gpt-6.1-sol",
+                  eligibleAccounts: 1,
+                  totalAccounts: 2,
+                  plans: ["promax"],
+                },
+              ],
+            });
+
           return method.endsWith(".predict")
             ? pending.promise.then((result) =>
                 poolPredictionSchema.parse(result),
@@ -532,7 +555,7 @@ function reply(
 const ALLOWANCE_ERROR = "Predictions require fresh included Codex allowance";
 
 const ALLOWANCE_MESSAGE =
-  "Fixed Codex needs an account with included usage for this model and a confirmed zero credit balance. Try Same chat.";
+  "Fixed Codex needs an account with included usage for this model and a confirmed zero credit balance. Try Auto, another model, or Same chat.";
 
 afterEach(() => cleanups.run());
 
@@ -1807,15 +1830,35 @@ describe("prediction server public boundaries", () => {
 
         await expect(force()).resolves.toMatchObject({
           forced: true,
+          sameChat: true,
           text: "Which setting matters most?",
         });
-        await expect(force()).resolves.toMatchObject({
-          forced: true,
-          text: "Please show me the configuration diff.",
-        });
-      }
+        expect(poolCalls(test)).toEqual([]);
 
-      expect(poolCalls(test)).toEqual([]);
+        await force();
+        await vi.waitFor(() => expect(poolCalls(test)).toHaveLength(1));
+        expect(poolCalls(test)[0]?.input).toMatchObject({ force: true });
+        expect(poolCalls(test)[0]?.input).not.toHaveProperty("includeGlance");
+        expect(poolCalls(test)[0]?.input).not.toHaveProperty("tags");
+        await complete(test.pending, "Verify the fallback draft.", {
+          ready: !informational,
+          reason: "Overwritten only if missing.",
+        });
+        await vi.waitFor(async () =>
+          expect(await test.state()).toMatchObject({
+            forced: true,
+            sameChat: true,
+            text: "Verify the fallback draft.",
+            archiveReadiness: {
+              ready: !informational,
+              reason: evidence,
+              recap: outcome,
+            },
+          }),
+        );
+      } else {
+        expect(poolCalls(test)).toEqual([]);
+      }
     },
   );
 
@@ -3502,7 +3545,7 @@ describe("prediction server public boundaries", () => {
     const force = (test: Awaited<ReturnType<typeof setup>>) =>
       test.harness.callRpc("request", { threadId: "thr_one", force: true });
 
-    it("restores a draft from a matching legacy Same chat verdict but respects dismissal", async () => {
+    it("does not synthesize canned drafts from a legacy Same chat verdict and respects dismissal", async () => {
       const test = await setup({});
       await test.api.storage.kv.set("prediction:v1:thr_one", {
         sourceSeq: 41,
@@ -3527,8 +3570,9 @@ describe("prediction server public boundaries", () => {
       });
       const restored = await test.state();
       expect(restored).toMatchObject({
-        text: expect.stringContaining("Compared the options."),
-        noSuggestionReason: null,
+        text: null,
+        noSuggestionReason:
+          "The agent did not suggest a reply during this turn.",
       });
       await test.harness.callRpc("dismiss", {
         threadId: "thr_one",
@@ -3541,7 +3585,7 @@ describe("prediction server public boundaries", () => {
       expect(poolCalls(test)).toHaveLength(0);
     });
 
-    it("forces only the reply in Same chat without replacing the agent's verdict", async () => {
+    it("falls back to Fixed Codex when forcing a Same chat turn without drafts, keeping the verdict and omitting Glance", async () => {
       const test = await setup({});
       test.source.glance = { enabled: true };
       test.source.reportEvents = {
@@ -3568,30 +3612,102 @@ describe("prediction server public boundaries", () => {
       const initial = await test.request();
       expect(initial).toMatchObject({
         sameChat: true,
-        text: expect.stringContaining("Saved the settings."),
+        text: null,
+        noSuggestionReason:
+          "The agent did not suggest a reply during this turn.",
         archiveReadiness: { ready: true },
       });
-      await expect(force(test)).resolves.toMatchObject({
-        status: "ready",
-        text: expect.stringContaining("Settings match."),
-        sameChat: true,
-        forced: true,
-        archiveReadiness: initial.archiveReadiness,
-      });
       expect(poolCalls(test)).toHaveLength(0);
+
+      await force(test);
+      await vi.waitFor(() => expect(poolCalls(test)).toHaveLength(1));
+      expect(poolCalls(test)[0]?.input).toMatchObject({ force: true });
+      expect(poolCalls(test)[0]?.input).not.toHaveProperty("includeGlance");
+      await complete(test.pending, "Check the saved settings.", null);
+      await vi.waitFor(async () =>
+        expect(await test.state()).toMatchObject({
+          status: "ready",
+          text: "Check the saved settings.",
+          sameChat: true,
+          forced: true,
+          archiveReadiness: initial.archiveReadiness,
+        }),
+      );
+      expect(test.source.glanceApplied).toEqual([]);
     });
 
-    it("offers a local progress question when a job owns the next step", async () => {
+    it("preserves reported archiveReadiness when a forced Same chat fallback fails and when dismissed", async () => {
+      const test = await setup({});
+      test.source.reportEvents = {
+        started: [],
+        accepted: [],
+        requests: [
+          {
+            seq: 30,
+            type: "client/turn/requested",
+            data: { requestId: "request_one" },
+          },
+        ],
+      };
+      await test.api.storage.kv.set("completion-report:v1:thr_one", {
+        turnId: "turn_one",
+        requestSeq: 30,
+        report: {
+          status: "complete",
+          kind: "action",
+          outcome: "Saved the settings.",
+          evidence: "Settings match.",
+        },
+      });
+      const initial = await test.request();
+      expect(initial.archiveReadiness).toMatchObject({ ready: true });
+
+      await force(test);
+      await vi.waitFor(() => expect(poolCalls(test)).toHaveLength(1));
+      test.pending.reject(
+        new Error("Predictions require fresh included Codex allowance."),
+      );
+      await vi.waitFor(async () =>
+        expect(await test.state()).toMatchObject({
+          status: "failed",
+          sameChat: true,
+          forced: true,
+          message: ALLOWANCE_MESSAGE,
+          archiveReadiness: initial.archiveReadiness,
+        }),
+      );
+
+      const failed = await test.state();
+
+      const dismissed = await test.harness.callRpc("dismiss", {
+        threadId: "thr_one",
+        generation: failed.generation,
+      });
+
+      expect(dismissed).toMatchObject({
+        status: "none",
+        archiveReadiness: initial.archiveReadiness,
+      });
+    });
+
+    it("falls back to Fixed Codex instead of a canned progress question when a job owns the next step", async () => {
       const test = await setup({});
       test.source.activity.activeBackgroundCommandCount = 1;
       expect(await test.request()).toMatchObject({ text: null });
-      await expect(force(test)).resolves.toMatchObject({
-        status: "ready",
-        forced: true,
-        sameChat: true,
-        text: expect.stringContaining("progress"),
-      });
       expect(poolCalls(test)).toHaveLength(0);
+
+      await force(test);
+      await vi.waitFor(() => expect(poolCalls(test)).toHaveLength(1));
+      expect(poolCalls(test)[0]?.input.force).toBe(true);
+      await complete(test.pending, "Show me the running job log.");
+      await vi.waitFor(async () =>
+        expect(await test.state()).toMatchObject({
+          status: "ready",
+          forced: true,
+          sameChat: true,
+          text: "Show me the running job log.",
+        }),
+      );
     });
 
     it("sends force only on a forced request while other work owns the next step", async () => {
@@ -4992,6 +5108,109 @@ describe("automatic compaction", () => {
           },
         ]),
       );
+    });
+  });
+
+  describe("CLI fallback and model/provider configuration", () => {
+    it("records Same chat drafts via the report CLI fallback", async () => {
+      const test = await setup({});
+      const [completed] = test.source.events.splice(0);
+
+      const request = {
+        seq: 30,
+        type: "client/turn/requested",
+        data: { requestId: "request_one" },
+      };
+
+      test.source.reportEvents = {
+        started: [
+          {
+            seq: 31,
+            type: "turn/started",
+            scope: { kind: "turn", turnId: "turn_one" },
+            data: {},
+          },
+        ],
+        accepted: [
+          {
+            seq: 32,
+            type: "turn/input/accepted",
+            scope: { kind: "turn", turnId: "turn_one" },
+            data: { clientRequestId: "request_one" },
+          },
+        ],
+        requests: [request],
+      };
+
+      const cli = await test.harness.runCli([
+        "report",
+        "--chat",
+        "thr_one",
+        "--report",
+        JSON.stringify({
+          report: {
+            status: "complete",
+            kind: "action",
+            outcome: "Saved the change.",
+            evidence: "Focused tests passed.",
+          },
+          suggestedReply: "Show me the final diff.",
+          alternateReply: "Run the smoke check next.",
+        }),
+        "--json",
+      ]);
+
+      expect(cli.exitCode).toBe(0);
+      test.source.events.push(completed);
+      test.source.replies = [reply("Saved the change.")];
+
+      await expect(test.request()).resolves.toMatchObject({
+        status: "ready",
+        sameChat: true,
+        text: "Show me the final diff.",
+      });
+    });
+
+    it("reads and updates provider and model via RPC and CLI", async () => {
+      const test = await setup({});
+      const initial = await test.harness.callRpc("config", { refresh: false });
+      expect(initial).toMatchObject({
+        provider: "same-chat",
+        codexModel: "gpt-6.1-sol",
+        pool: { eligibleAccountCount: 1 },
+      });
+
+      const updated = await test.harness.callRpc("configure", {
+        provider: "codex",
+        codexModel: "auto",
+      });
+
+      expect(updated).toMatchObject({
+        provider: "codex",
+        codexModel: "auto",
+      });
+
+      const modelsCli = await test.harness.runCli(["models", "--json"]);
+      expect(modelsCli.exitCode).toBe(0);
+      expect(JSON.parse(modelsCli.stdout)).toMatchObject({
+        provider: "codex",
+        codexModel: "auto",
+      });
+
+      const configCli = await test.harness.runCli([
+        "config",
+        "--provider",
+        "same-chat",
+        "--model",
+        "gpt-6.1-sol",
+        "--json",
+      ]);
+
+      expect(configCli.exitCode).toBe(0);
+      expect(JSON.parse(configCli.stdout)).toMatchObject({
+        provider: "same-chat",
+        codexModel: "gpt-6.1-sol",
+      });
     });
   });
 });

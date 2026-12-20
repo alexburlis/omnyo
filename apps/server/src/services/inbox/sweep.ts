@@ -88,13 +88,13 @@ export async function runInboxSweep(
 
   for (const id of await sweepStalledSources(deps, now)) changed.add(id);
 
-  for (const waitId of await sweepCoordinatorVersion(deps, now))
-    changed.add(waitId);
+  for (const threadId of await sweepCoordinatorVersion(deps, now))
+    changed.add(threadId);
 
-  for (const waitId of await sweepCoordinatorCommit(deps, now))
-    changed.add(waitId);
+  for (const threadId of await sweepCoordinatorCommit(deps, now))
+    changed.add(threadId);
 
-  for (const waitId of await sweepWebCommit(deps, now)) changed.add(waitId);
+  for (const threadId of await sweepWebCommit(deps, now)) changed.add(threadId);
 
   const notify = new Set<string>();
 

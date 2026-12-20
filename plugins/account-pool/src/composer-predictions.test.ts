@@ -12,6 +12,8 @@ const predict = "experimental_composer-predictions.v1.predict";
 
 const cancel = "experimental_composer-predictions.v1.cancel";
 
+const modelsRpc = "experimental_composer-predictions.v1.models";
+
 const threadId = "thr_one";
 
 const requestId = "request_one";
@@ -146,10 +148,33 @@ function setup(
     },
   );
 
+  const predictionModels = vi.fn<AccountPoolHub["predictionModels"]>(
+    async () => ({
+      defaultModel: "gpt-6.1-sol",
+      autoModel: "auto" as const,
+      eligibleAccountCount: 1,
+      totalAccountCount: 2,
+      ineligibleCounts: {
+        exhausted: 0,
+        hasCredits: 1,
+        unverifiedBalance: 0,
+        disabled: 0,
+      },
+      models: [
+        {
+          id: "gpt-6.1-sol",
+          eligibleAccounts: 1,
+          totalAccounts: 2,
+          plans: ["promax"],
+        },
+      ],
+    }),
+  );
+
   const isProviderEnabled = vi.fn(async () => options.routing ?? true);
   registerComposerPredictions(
     host.api,
-    { completePrediction },
+    { completePrediction, predictionModels },
     { isProviderEnabled },
   );
   const { harness } = host;
@@ -160,12 +185,15 @@ function setup(
   return {
     source,
     calls,
+    predictionModels,
     resolve,
     harness,
     isProviderEnabled,
     request: (force = false, extra: { includeGlance?: boolean } = {}) =>
       harness.callRpc(predict, { ...input, force, ...extra }, caller),
     stop: () => harness.callRpc(cancel, { threadId, requestId }, caller),
+    models: (refresh = false) =>
+      harness.callRpc(modelsRpc, { refresh }, caller),
   };
 }
 
@@ -307,5 +335,37 @@ describe("Composer prediction RPC", () => {
       properties: { glance: expect.any(Object) },
       required: expect.arrayContaining(["glance"]),
     });
+  });
+
+  it("returns safe pooled model availability only to composer-predictions", async () => {
+    const test = setup({ routing: true });
+    await expect(
+      test.harness.callRpc(modelsRpc, { refresh: false }),
+    ).rejects.toThrow("not authorized");
+    await expect(test.models(true)).resolves.toEqual({
+      codexRoutingEnabled: true,
+      defaultModel: "gpt-6.1-sol",
+      autoModel: "auto",
+      eligibleAccountCount: 1,
+      totalAccountCount: 2,
+      ineligibleCounts: {
+        exhausted: 0,
+        hasCredits: 1,
+        unverifiedBalance: 0,
+        disabled: 0,
+      },
+      models: [
+        {
+          id: "gpt-6.1-sol",
+          eligibleAccounts: 1,
+          totalAccounts: 2,
+          plans: ["promax"],
+        },
+      ],
+    });
+    expect(test.predictionModels).toHaveBeenCalledWith(
+      "local-owner",
+      expect.objectContaining({ refresh: true }),
+    );
   });
 });

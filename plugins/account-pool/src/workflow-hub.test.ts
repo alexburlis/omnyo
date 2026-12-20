@@ -840,6 +840,97 @@ describe("pooled composer prediction", () => {
     expect(test.calls).toHaveLength(0);
   });
 
+  it("picks the best supported model per account when model is auto and falls back across incompatible models", async () => {
+    const test = await predictionPool();
+    test.quotas.replaceModelCatalog({
+      accountId: test.account.id,
+      clientVersion: "0.179.0",
+      plan: "promax",
+      etag: "etag-1",
+      fetchedAt: Date.now(),
+      models: [
+        {
+          slug: "gpt-6-luna",
+          visibility: "list",
+          entry: { slug: "gpt-6-luna", visibility: "list" },
+        },
+        {
+          slug: "gpt-6.1-sol",
+          visibility: "list",
+          entry: { slug: "gpt-6.1-sol", visibility: "list" },
+        },
+      ],
+    });
+    test.quotas.recordModelRejection({
+      accountId: test.account.id,
+      model: "gpt-6.1-sol",
+      plan: test.account.subscriptionType,
+      observedAt: Date.now(),
+    });
+
+    const text = await test.hub.completePrediction(
+      { ...test.input, model: "auto" },
+      composerPredictionSchema([], true),
+      new AbortController().signal,
+      async () => {},
+    );
+
+    expect(predictionResult(text, [], true).text).toBe(result.suggestion);
+    expect(test.calls).toHaveLength(1);
+    expect(test.calls[0]?.body).toMatchObject({ model: "gpt-6-luna" });
+  });
+
+  it("reports eligible models and safe ineligible counts without exposing account identity", async () => {
+    const test = await predictionPool();
+    test.quotas.replaceModelCatalog({
+      accountId: test.account.id,
+      clientVersion: "0.179.0",
+      plan: "promax",
+      etag: "etag-1",
+      fetchedAt: Date.now(),
+      models: [
+        {
+          slug: "gpt-6-luna",
+          visibility: "list",
+          entry: { slug: "gpt-6-luna", visibility: "list" },
+        },
+      ],
+    });
+
+    const credited = await test.add("credited", 2);
+    test.usageByAccount.set("credited", () => ({
+      ...test.usage,
+      account_id: "credited",
+      credits: { has_credits: true, unlimited: false, balance: "5" },
+    }));
+    test.quotas.put({
+      ...test.quotas.get(credited.id),
+      extraUsage: {
+        status: "allowed",
+        hasCredits: true,
+        unlimited: false,
+        creditBalance: { unit: "points", amount: 5 },
+        observedAt: Date.now(),
+        source: "usage",
+      },
+    });
+
+    const summary = await test.hub.predictionModels("local-owner");
+
+    expect(summary).toMatchObject({
+      defaultModel: "gpt-6.1-sol",
+      autoModel: "auto",
+      totalAccountCount: 2,
+      ineligibleCounts: {
+        hasCredits: 1,
+        disabled: 0,
+      },
+    });
+    expect(summary.models.map((model) => model.id)).toContain("gpt-6-luna");
+    expect(JSON.stringify(summary)).not.toContain("fixture-account");
+    expect(JSON.stringify(summary)).not.toContain("credited");
+  });
+
   it.each(["api-key", "credits", "unknown credits", "source changed"] as const)(
     "sends no inference when %s prevents admission",
     async (blocker) => {
