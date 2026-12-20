@@ -297,3 +297,56 @@ test("bootstrap compiles once, then compares cumulative, already published and r
     "unknown",
   );
 });
+
+test("hot-runtime classifies pure-JS server/db/daemon changes as hot while failing closed on native or manifest changes", async (t) => {
+  const repo = await createFixture(t);
+
+  const serverEdit = await repo.save({
+    "apps/server/src/services/system/periodic-sweeps.ts":
+      "export const sweep = 1;\n",
+    "packages/db/drizzle/0193_example.sql": "SELECT 1;\n",
+    "apps/host-daemon/src/index.ts": "export const daemon = 1;\n",
+  });
+
+  const hotResult = await classifyHotInputs({
+    repoRoot: repo.repoRoot,
+    baseCommit: repo.baseCommit,
+    commit: serverEdit,
+    allowHotRuntime: true,
+  });
+
+  assert.equal(hotResult.compiled, false);
+  assert.equal(hotResult.runtime, true);
+
+  const legacyResult = await repo.classify(serverEdit);
+  assert.equal(legacyResult.compiled, true);
+  assert.equal(legacyResult.runtime, false);
+
+  const nativeEdit = await repo.save({
+    "apps/server/scripts/stall-resource-sampler.c": "int main(){return 0;}\n",
+  });
+
+  const nativeResult = await classifyHotInputs({
+    repoRoot: repo.repoRoot,
+    baseCommit: serverEdit,
+    commit: nativeEdit,
+    allowHotRuntime: true,
+  });
+
+  assert.equal(nativeResult.compiled, true);
+  assert.equal(nativeResult.runtime, false);
+
+  const desktopEdit = await repo.save({
+    "apps/desktop/src/main.ts": "export const desktop = 1;\n",
+  });
+
+  const desktopResult = await classifyHotInputs({
+    repoRoot: repo.repoRoot,
+    baseCommit: nativeEdit,
+    commit: desktopEdit,
+    allowHotRuntime: true,
+  });
+
+  assert.equal(desktopResult.compiled, true);
+  assert.equal(desktopResult.runtime, false);
+});

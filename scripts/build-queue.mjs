@@ -2,7 +2,7 @@
 
 import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, watch } from "node:fs";
+import { existsSync, mkdirSync, watch } from "node:fs";
 import {
   mkdir,
   readdir,
@@ -77,6 +77,39 @@ export function resolveBuildQueueDir(startDir = process.cwd()) {
     "build-queue",
     join(resolvedStart, ".omnyo-build-queue"),
   );
+}
+
+/**
+ * Resolve and ensure the shared Electron binary cache directory for this repository.
+ */
+export function resolveElectronCacheDir(startDir = process.cwd()) {
+  const override = process.env.ELECTRON_CACHE?.trim();
+
+  if (override) {
+    return resolve(override);
+  }
+
+  const resolvedStart = resolve(startDir);
+
+  return resolveGitCommonCacheDir(
+    resolvedStart,
+    "electron",
+    join(resolvedStart, ".omnyo-electron-cache"),
+  );
+}
+
+function buildQueuedChildEnv(startDir = process.cwd()) {
+  const env = { ...process.env };
+
+  if (!env.ELECTRON_CACHE?.trim()) {
+    try {
+      const electronCacheDir = resolveElectronCacheDir(startDir);
+      mkdirSync(electronCacheDir, { recursive: true });
+      env.ELECTRON_CACHE = electronCacheDir;
+    } catch {}
+  }
+
+  return env;
 }
 
 /**
@@ -1155,6 +1188,7 @@ export async function runBuildQueueCli(argv) {
           const child = spawn(executable, commandArgs, {
             cwd: process.cwd(),
             detached: process.platform !== "win32",
+            env: buildQueuedChildEnv(process.cwd()),
             stdio: "inherit",
           });
 

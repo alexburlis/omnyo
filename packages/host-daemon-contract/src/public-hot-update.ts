@@ -15,40 +15,72 @@ const asset = z.strictObject({
     .max(96 * 1024 * 1024),
 });
 
-export const publicHotManifest = z
+export const hotRuntimeAsset = asset.extend({
+  size: z
+    .number()
+    .int()
+    .positive()
+    .max(32 * 1024 * 1024),
+  nodeAbi: z.string().min(1),
+  protocolVersion: z.number().int().positive(),
+  runtimeCompatHash: sha256,
+});
+
+const hotPluginAsset = asset.extend({
+  id: z.string().regex(/^[a-z0-9][a-z0-9-]{0,127}$/u),
+});
+
+const baseManifestFields = {
+  baseCommit: hotCommit,
+  compatibilityHash: sha256,
+  sourceCommit: hotCommit,
+  sequence: z.number().int().positive(),
+  slot: z.union([z.literal(0), z.literal(1)]),
+  web: asset.nullable(),
+  plugins: z.array(hotPluginAsset).max(256),
+};
+
+const uniquePlugins = (value: { plugins: readonly { id: string }[] }) =>
+  new Set(value.plugins.map((plugin) => plugin.id)).size ===
+  value.plugins.length;
+
+export const publicHotManifestV1 = z
   .strictObject({
     schema: z.literal(1),
-    baseCommit: hotCommit,
-    compatibilityHash: sha256,
-    sourceCommit: hotCommit,
-    sequence: z.number().int().positive(),
-    slot: z.union([z.literal(0), z.literal(1)]),
-    web: asset.nullable(),
-    plugins: z
-      .array(
-        asset.extend({ id: z.string().regex(/^[a-z0-9][a-z0-9-]{0,127}$/u) }),
-      )
-      .max(256),
+    ...baseManifestFields,
   })
-  .refine(
-    (value) =>
-      new Set(value.plugins.map((plugin) => plugin.id)).size ===
-      value.plugins.length,
-    "Duplicate hot plugin",
-  );
+  .refine(uniquePlugins, "Duplicate hot plugin");
+
+export const publicHotManifestV2 = z
+  .strictObject({
+    schema: z.literal(2),
+    ...baseManifestFields,
+    runtime: hotRuntimeAsset.nullable(),
+  })
+  .refine(uniquePlugins, "Duplicate hot plugin");
+
+export const publicHotManifest = z.union([
+  publicHotManifestV1,
+  publicHotManifestV2,
+]);
 
 export type PublicHotManifest = z.infer<typeof publicHotManifest>;
 
 export type PublicHotAsset = z.infer<typeof asset>;
+
+export type PublicHotRuntimeAsset = z.infer<typeof hotRuntimeAsset>;
 
 export function hotDigest(bytes: Uint8Array) {
   return createHash("sha256").update(bytes).digest("hex");
 }
 
 export function hotMessage(value: PublicHotManifest) {
-  return Buffer.from(
-    "omnyo-public-hot-v1\n" + JSON.stringify(publicHotManifest.parse(value)),
-  );
+  const parsed = publicHotManifest.parse(value);
+
+  const prefix =
+    parsed.schema === 2 ? "omnyo-public-hot-v2\n" : "omnyo-public-hot-v1\n";
+
+  return Buffer.from(prefix + JSON.stringify(parsed));
 }
 
 export function verifyHotManifest(
