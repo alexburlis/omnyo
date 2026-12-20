@@ -642,6 +642,9 @@ export class SharedAgentExecution {
 
         const scopedRuntime = new Proxy(runtime, {
           get(target, property, receiver) {
+            if (property === "updateAdditionalWorkspaceWriteRoots")
+              return () => undefined;
+
             if (property === "shutdown")
               return () => {
                 shutdown ??= Promise.resolve(
