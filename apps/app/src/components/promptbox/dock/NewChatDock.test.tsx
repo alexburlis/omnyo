@@ -25,11 +25,7 @@ import {
 } from "@/test/fixtures/new-chat";
 import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 import { createQueryClientTestHarness } from "@/test/queryClientTestHarness";
-import {
-  NewChatDock,
-  NewChatStageDock,
-  type NewChatDockProps,
-} from "./NewChatDock";
+import { NewChatDock, type NewChatDockProps } from "./NewChatDock";
 import type { NewChatWhere } from "./new-chat-where";
 
 vi.mock("@/lib/sdk", () => ({
@@ -40,26 +36,6 @@ vi.mock("@/components/sidebar/ProjectFace", () => ({
   ProjectIcon: ({ projectId }: { projectId: string }) => (
     <span data-project-icon={projectId} />
   ),
-  ProjectFace: ({
-    project,
-    variant,
-  }: {
-    project: { id: string };
-    variant: string;
-  }) => <span data-project-face={project.id} data-variant={variant} />,
-  useConnectedHostIds: () => new Set<string>(),
-}));
-
-vi.mock("@/hooks/queries/sidebar-navigation-query", () => ({
-  useSidebarNavigation: () => ({
-    data: {
-      personalProject: { id: "personal" },
-      projects: [
-        { id: "proj_omnyo", name: "omnyo" },
-        { id: "proj_stratoclash", name: "Stratoclash" },
-      ],
-    },
-  }),
 }));
 
 vi.mock("@/hooks/queries/project-queries", () => ({
@@ -164,24 +140,7 @@ function renderDock({
       wrapper({ children: <TooltipProvider>{children}</TooltipProvider> }),
   });
 
-  return { onProjectChange, select, props };
-}
-
-function renderStage(options: Parameters<typeof renderDock>[0] = {}) {
-  const { props, onProjectChange, select } = renderDock(options);
-  cleanup();
-
-  const shelf = document.createElement("div");
-  document.body.append(shelf);
-
-  const { wrapper } = createQueryClientTestHarness();
-
-  render(<NewChatStageDock {...props} shelf={shelf} />, {
-    wrapper: ({ children }: { children: ReactNode }) =>
-      wrapper({ children: <TooltipProvider>{children}</TooltipProvider> }),
-  });
-
-  return { shelf, onProjectChange, select };
+  return { onProjectChange, select };
 }
 
 beforeEach(() => {
@@ -344,66 +303,13 @@ describe("NewChatDock", () => {
 
     expect(onProjectChange).toHaveBeenCalledExactlyOnceWith(stratoclash.id);
   });
-});
 
-describe("NewChatStageDock", () => {
-  afterEach(() => {
-    cleanup();
-    document.body.replaceChildren();
-  });
-
-  it("keeps plus, machine and workspace in the card and the favorites under it", () => {
-    const { shelf } = renderStage();
-
-    const row = document.querySelector("[data-new-chat-controls]");
-
-    expect(row).not.toBeNull();
-    expect(row?.querySelector('[data-testid="favorites-bar"]')).toBeNull();
-    expect(
-      shelf.querySelector(
-        '[data-new-chat-favorites] [data-testid="favorites-bar"]',
-      ),
-    ).not.toBeNull();
-    expect(
-      row?.querySelector('[aria-label="Machine: Mac Pro"]'),
-    ).not.toBeNull();
-    expect(row?.querySelector('[aria-label="Start in: main"]')).not.toBeNull();
-    expect(screen.queryByRole("button", { name: "New worktree" })).toBeNull();
-  });
-
-  it("moves the project tiles out of the card onto rail plates in the shelf", () => {
-    const { shelf, onProjectChange } = renderStage();
-
-    const projects = shelf.querySelector(
-      '[role="group"][aria-label="Projects"]',
-    );
-
-    expect(projects).not.toBeNull();
-    expect(
-      document.querySelector("[data-new-chat-controls] [aria-label=Projects]"),
-    ).toBeNull();
-    expect(
-      shelf
-        .querySelector('[data-project-face="proj_omnyo"]')
-        ?.getAttribute("data-variant"),
-    ).toBe("tile");
-
-    const selected = screen.getByRole("button", { name: "omnyo" });
-
-    expect(selected.getAttribute("aria-pressed")).toBe("true");
-    expect(selected.className).not.toContain("bg-state-active");
-
-    fireEvent.click(screen.getByRole("button", { name: "Stratoclash" }));
-
-    expect(onProjectChange).toHaveBeenCalledExactlyOnceWith(stratoclash.id);
-  });
-
-  it("shows the machine as an icon that lists every machine and marks the chosen one", async () => {
-    renderStage({ projectless: true });
+  it("marks the chosen machine in the projectless picker", async () => {
+    renderDock({ projectless: true });
 
     const machine = screen.getByRole("button", { name: "Machine: Mac Pro" });
 
-    expect(machine.textContent).toBe("");
+    expect(machine.textContent).toBe("Mac Pro");
     expect(screen.queryByText("Personal workspace")).toBeNull();
 
     fireEvent.pointerDown(machine, { button: 0 });
@@ -416,21 +322,5 @@ describe("NewChatStageDock", () => {
         .getByRole("menuitem", { name: /3090/ })
         .querySelector('[data-icon="Check"]'),
     ).toBeNull();
-  });
-
-  it("opens the folded workspace menu from the machine picker", async () => {
-    vi.mocked(sdk.plugins.callRpc).mockResolvedValue({ worktrees: [] });
-    renderStage();
-
-    fireEvent.pointerDown(
-      screen.getByRole("button", { name: "Machine: Mac Pro" }),
-      { button: 0 },
-    );
-
-    fireEvent.click(await screen.findByRole("menuitem", { name: "Start in…" }));
-
-    expect(
-      await screen.findByRole("dialog", { name: "Start in" }),
-    ).not.toBeNull();
   });
 });

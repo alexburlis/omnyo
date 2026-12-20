@@ -159,9 +159,14 @@ const VIEW_FIXTURE_ANCHORS: Record<string, readonly FixtureAnchor[]> = {
         "The thread projection exposes the same fixed secondary-panel tabs as Omnyo.",
     },
     {
+      file: "apps/app/src/components/secondary-panel/ThreadMetadataCard.tsx",
+      mustContain: ['appearance="flat"'],
+      because: "The Info panel uses a flat metadata card.",
+    },
+    {
       file: "apps/app/src/components/secondary-panel/ThreadMetadataContent.tsx",
       mustContain: [
-        'appearance="flat"',
+        "<ThreadMetadataCard>",
         "<EnvironmentRow",
         "<BranchRow",
         "<PullRequestRow",
@@ -181,26 +186,25 @@ const VIEW_FIXTURE_ANCHORS: Record<string, readonly FixtureAnchor[]> = {
       file: "apps/app/src/views/RootComposeView.tsx",
       mustContain: [
         'ROOT_COMPOSE_STAGE_CONTENT_CLASS = "min-h-full"',
-        'selectionLayout: isCompactViewport ? "footer" : "stage"',
+        'selectionLayout: isCompactViewport ? "footer" : "dock"',
         '<HomeGreeting layout="stage" />',
-        "HOME_COMPOSER_PANEL_CLASS",
-        "data-home-project-shelf",
+        "NEW_CHAT_LAUNCHER_WIDTH_CLASS",
+        "NEW_CHAT_LAUNCHER_PANEL_CLASS",
         "<HomeStatusCards />",
         "{promptBox}",
       ],
       because:
-        "The New chat projection opens on Home's stage: a display greeting, one raised composer card, the project shelf below it and the status cards, placed at 40% of the page height.",
+        "The New chat projection opens on Home's stage: a display greeting, one raised composer card, its project dock and the status cards, placed at 40% of the page height.",
     },
     {
       file: "apps/app/src/views/home-orientation/home-stage.ts",
       mustContain: [
         'HOME_STAGE_WIDTH_CLASS = "max-w-stage"',
-        '"@container/home-composer rounded-2xl border-0 bg-(--material-raised) p-2 shadow-(--material-shadow-raised)"',
         'HOME_STAGE_TOP_SPACER_CLASS = "min-h-8 shrink-0 grow-2 basis-0"',
         'HOME_STAGE_BOTTOM_AREA_CLASS = "flex grow-3 basis-0 flex-col"',
       ],
       because:
-        "Home draws its own raised 680px stage composer, separate from the ⌘N launcher.",
+        "Home centers the shared composer between the greeting and status cards.",
     },
     {
       file: "apps/app/src/views/home-orientation/HomeOrientation.tsx",
@@ -218,8 +222,7 @@ const VIEW_FIXTURE_ANCHORS: Record<string, readonly FixtureAnchor[]> = {
         'NEW_CHAT_LAUNCHER_WIDTH_CLASS = "max-w-[620px]"',
         '"border-0 bg-(--material-raised) shadow-(--material-shadow-raised) backdrop-blur-xl sm:rounded-2xl"',
       ],
-      because:
-        "The ⌘N launcher keeps its single raised 620px composer surface; Home no longer borrows it.",
+      because: "Home and ⌘N share the same raised 620px composer surface.",
     },
     {
       file: "apps/app/src/components/new-chat-launcher/LauncherComposer.tsx",
@@ -234,13 +237,10 @@ const VIEW_FIXTURE_ANCHORS: Record<string, readonly FixtureAnchor[]> = {
         "{favorites}",
         "<WhereLine",
         "aria-pressed:bg-state-active",
-        'variant="shelf"',
-        "<StageWhereControls",
-        'variant="tile"',
-        "group-aria-pressed/shelf-cell:opacity-100",
+        'data-new-chat-dock=""',
       ],
       because:
-        "The launcher panel keeps project cells, grouped model favorites and the where line under the input, while Home's stage puts plus, model, machine and workspace in one control row and portals the rail-plated project shelf below the card.",
+        "Home and ⌘N show the same project cells, favorites and workspace controls below the input.",
     },
     {
       file: "apps/app/src/views/RootComposeSecondaryContent.tsx",
@@ -251,11 +251,11 @@ const VIEW_FIXTURE_ANCHORS: Record<string, readonly FixtureAnchor[]> = {
       file: "apps/app/src/components/promptbox/NewThreadPromptBox.tsx",
       mustContain: [
         '"Ask anything"',
-        "STAGE_PROMPT_BOX_MIN_HEIGHT = 56",
-        '"[&_[data-promptbox-editor-scroll]]:text-lead"',
+        "NEW_THREAD_PROMPT_BOX_MIN_HEIGHT = 80",
+        "<NewChatDock",
       ],
       because:
-        "The empty composer uses the current new chat prompt language, and Home's stage input is set at lead size above a 56px minimum.",
+        "Both desktop entry points use the same editor height and project dock.",
     },
   ],
   split: [
@@ -265,11 +265,13 @@ const VIEW_FIXTURE_ANCHORS: Record<string, readonly FixtureAnchor[]> = {
         "data-split-pane-id",
         "data-focused",
         "data-pane-focus-scrim",
-        '"bg-background/30"',
+        "data-pane-inactive-content",
+        'isInactiveSplitBody && "opacity-[0.82]"',
+        "z-20 bg-transparent",
         "<SplitDivider",
       ],
       because:
-        "The Split projection keeps Omnyo's pane identity, focus state, divider, and inactive-pane wash.",
+        "The Split projection keeps Omnyo's pane identity, focus state, divider, and inactive content opacity.",
     },
   ],
   settings: [

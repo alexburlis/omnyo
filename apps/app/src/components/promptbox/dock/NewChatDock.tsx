@@ -6,7 +6,6 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import { createPortal } from "react-dom";
 import { useInRouterContext, useNavigate } from "react-router-dom";
 import {
   ContextMenu,
@@ -36,7 +35,6 @@ import { cn } from "@omnyo/shared-ui/lib/utils";
 import { CONTROL_HOVER_TRANSITION } from "@omnyo/shared-ui/motion";
 import {
   Popover,
-  PopoverAnchor,
   PopoverContent,
   PopoverTrigger,
 } from "@omnyo/shared-ui/popover";
@@ -50,14 +48,9 @@ import {
 import { providerDisabledReason } from "@/components/pickers/environment-provider-scope";
 import type { ReuseThreadOption } from "@/components/pickers/ReuseEnvironmentPicker";
 import { ProjectSelector } from "@/components/pickers/ProjectSelector";
-import {
-  ProjectFace,
-  ProjectIcon,
-  useConnectedHostIds,
-} from "@/components/sidebar/ProjectFace";
+import { ProjectIcon } from "@/components/sidebar/ProjectFace";
 import { appToast } from "@/components/ui/app-toast";
 import { useProjectSourceBranches } from "@/hooks/queries/project-queries";
-import { useSidebarNavigation } from "@/hooks/queries/sidebar-navigation-query";
 import {
   ComposerPlusMenuSlot,
   type PromptBoxAction,
@@ -116,36 +109,10 @@ const CELL_CLASS_NAME = cn(
   CONTROL_HOVER_TRANSITION,
 );
 
-const STAGE_CHIP_CLASS_NAME = cn(CHIP_CLASS_NAME, "min-w-0 shrink");
-
-const MACHINE_ICON_CLASS_NAME = cn(
-  CHIP_CLASS_NAME,
-  "w-7.5 justify-center px-0",
-);
-
-const STAGE_FOLDING_CLASS_NAME =
-  "hidden @min-[36rem]/home-composer:inline-flex";
-
-const SHELF_CELL_CLASS_NAME = cn(
-  "group/shelf-cell flex w-20 min-w-0 shrink-0 flex-col items-center gap-1.5 rounded-lg pb-1 pt-1 text-2xs text-muted-foreground outline-none",
-  "hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring",
-  "aria-pressed:text-foreground aria-expanded:text-foreground",
-  "disabled:cursor-default disabled:opacity-60",
-  CONTROL_HOVER_TRANSITION,
-);
-
-const SHELF_TILE_CLASS_NAME = cn(
-  "block size-8 shrink-0 overflow-hidden rounded-lg opacity-60",
-  "transition-opacity duration-(--motion-duration-fast) motion-reduce:transition-none",
-  "group-hover/shelf-cell:opacity-100 group-focus-within/shelf-cell:opacity-100 group-aria-pressed/shelf-cell:opacity-100 group-aria-expanded/shelf-cell:opacity-100",
-);
-
 const MENU_ROW_CLASS_NAME = cn(
   "flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs text-foreground outline-none",
   "hover:bg-state-hover focus-visible:bg-state-hover disabled:cursor-default disabled:opacity-60 disabled:hover:bg-transparent",
 );
-
-export type NewChatDockVariant = "dock" | "shelf";
 
 export interface NewChatDockProps {
   dock: NewChatDockConfig;
@@ -160,8 +127,6 @@ export interface NewChatDockProps {
   promptActions: readonly PromptBoxAction[] | undefined;
   canAttach: boolean;
   promptBoxRef: RefObject<PromptBoxHandle | null>;
-  variant?: NewChatDockVariant;
-  shelf?: HTMLElement | null;
 }
 
 type KeepEditorFocus = ((event: MouseEvent) => void) | undefined;
@@ -202,8 +167,6 @@ export function NewChatDock({
   promptActions,
   canAttach,
   promptBoxRef,
-  variant = "dock",
-  shelf = null,
 }: NewChatDockProps) {
   const isPointerCoarse = usePointerCoarse();
   const keepEditorFocus = isPointerCoarse ? undefined : preventEditorBlur;
@@ -245,54 +208,9 @@ export function NewChatDock({
     />
   );
 
-  if (variant === "shelf") {
-    return (
-      <div
-        data-new-chat-controls=""
-        className="flex min-w-0 select-none items-center gap-0.5"
-      >
-        {plusMenu}
-        {sessionOptionsControl}
-        <StageWhereControls
-          where={dock.where}
-          projectId={project.value}
-          projectless={projectless}
-          environment={environment}
-          worktreeOptions={worktree.options}
-          keepEditorFocus={keepEditorFocus}
-          onPick={pickWhere}
-          environmentProviderInputsSlot={environmentProviderInputsSlot}
-          machineProviderInputsSlot={machineProviderInputsSlot}
-        />
-        {shelf === null
-          ? null
-          : createPortal(
-              <div
-                data-new-chat-shelf=""
-                className="flex select-none flex-col gap-2"
-              >
-                <div data-new-chat-favorites="" className="flex justify-center">
-                  {favorites}
-                </div>
-                <ProjectDock
-                  variant="shelf"
-                  rankedProjectIds={dock.rankedProjectIds}
-                  project={project}
-                  keepEditorFocus={keepEditorFocus}
-                  onPick={pickProject}
-                />
-                {machineSwitchNote}
-              </div>,
-              shelf,
-            )}
-      </div>
-    );
-  }
-
   return (
     <div data-new-chat-dock="" className="flex select-none flex-col">
       <ProjectDock
-        variant="dock"
         rankedProjectIds={dock.rankedProjectIds}
         project={project}
         keepEditorFocus={keepEditorFocus}
@@ -326,17 +244,6 @@ export function NewChatDock({
   );
 }
 
-export interface NewChatStageDockProps extends Omit<
-  NewChatDockProps,
-  "shelf" | "variant"
-> {
-  shelf: HTMLElement | null;
-}
-
-export function NewChatStageDock(props: NewChatStageDockProps) {
-  return <NewChatDock {...props} variant="shelf" />;
-}
-
 function DockProjectSettingsMenuItem({ projectId }: { projectId: string }) {
   const navigate = useNavigate();
 
@@ -351,21 +258,17 @@ function DockProjectSettingsMenuItem({ projectId }: { projectId: string }) {
 }
 
 function ProjectDock({
-  variant,
   rankedProjectIds,
   project,
   keepEditorFocus,
   onPick,
 }: {
-  variant: NewChatDockVariant;
   rankedProjectIds: readonly string[];
   project: NewThreadProjectConfig;
   keepEditorFocus: KeepEditorFocus;
   onPick: (projectId: string | null) => void;
 }) {
   const inRouter = useInRouterContext();
-  const { data: navigation } = useSidebarNavigation();
-  const connectedHostIds = useConnectedHostIds();
 
   const names = useMemo(
     () => new Map(project.projects.map((entry) => [entry.id, entry.name])),
@@ -384,46 +287,16 @@ function ProjectDock({
         ? "No project"
         : (names.get(moreShows.projectId) ?? "Project");
 
-  const isShelf = variant === "shelf";
-  const cellClassName = isShelf ? SHELF_CELL_CLASS_NAME : CELL_CLASS_NAME;
-
-  const containerClassName = isShelf
-    ? "flex flex-wrap justify-center gap-4"
-    : "flex flex-wrap justify-center gap-1 px-3.5 pb-1.5 pt-3";
-
-  const renderTile = (projectId: string) => {
-    if (!isShelf) {
-      return (
-        <ProjectIcon projectId={projectId} className="size-8 rounded-lg" />
-      );
-    }
-
-    const face =
-      navigation === undefined
-        ? undefined
-        : navigation.personalProject.id === projectId
-          ? navigation.personalProject
-          : navigation.projects.find((entry) => entry.id === projectId);
-
-    return (
-      <span
-        aria-hidden="true"
-        data-project-icon={projectId}
-        className={SHELF_TILE_CLASS_NAME}
-      >
-        {face === undefined ? null : (
-          <ProjectFace
-            project={face}
-            connectedHostIds={connectedHostIds}
-            variant="tile"
-          />
-        )}
-      </span>
-    );
-  };
+  const renderTile = (projectId: string) => (
+    <ProjectIcon projectId={projectId} className="size-8 rounded-lg" />
+  );
 
   return (
-    <div role="group" aria-label="Projects" className={containerClassName}>
+    <div
+      role="group"
+      aria-label="Projects"
+      className="flex flex-wrap justify-center gap-1 px-3.5 pb-1.5 pt-3"
+    >
       {cells.map((projectId) => {
         const projectName = names.get(projectId) ?? "Project";
 
@@ -436,7 +309,7 @@ function ProjectDock({
                 disabled={project.disabled}
                 onMouseDown={keepEditorFocus}
                 onClick={() => onPick(projectId)}
-                className={cellClassName}
+                className={CELL_CLASS_NAME}
               >
                 {renderTile(projectId)}
                 <span className="max-w-full truncate">
@@ -491,7 +364,7 @@ function ProjectDock({
               aria-label={`More projects: ${moreLabel}`}
               aria-pressed={moreShows !== null}
               disabled={project.disabled}
-              className={cellClassName}
+              className={CELL_CLASS_NAME}
             >
               {moreShows === null ? (
                 <span className="grid size-8 place-items-center rounded-lg bg-surface-recessed">
@@ -648,7 +521,6 @@ function WhereLine({
           onPick({ kind: "hostless", providerId })
         }
         onSetup={(target) => environment.onRequestMachineSetup?.(target)}
-        labeled
       />
       {!projectless && host !== null && projectId !== null ? (
         <>
@@ -697,98 +569,6 @@ function WhereLine({
   );
 }
 
-function StageWhereControls({
-  where,
-  projectId,
-  projectless,
-  environment,
-  worktreeOptions,
-  keepEditorFocus,
-  onPick,
-  environmentProviderInputsSlot,
-  machineProviderInputsSlot,
-}: {
-  where: NewChatWhere;
-  projectId: string | null;
-  projectless: boolean;
-  environment: NewThreadEnvironmentConfig;
-  worktreeOptions: readonly ReuseThreadOption[];
-  keepEditorFocus: KeepEditorFocus;
-  onPick: (pick: WherePick) => void;
-  environmentProviderInputsSlot: ReactNode;
-  machineProviderInputsSlot: ReactNode;
-}) {
-  const [workspaceOpen, setWorkspaceOpen] = useState(false);
-  const workspaceTriggerRef = useRef<HTMLButtonElement>(null);
-
-  const {
-    host,
-    newWorktreeAvailable,
-    otherProviders,
-    selectedProvider,
-    rows,
-    hostless,
-    disabled,
-  } = whereOptions(where, projectless, environment);
-
-  const hasWorkspaceMenu = !projectless && host !== null && projectId !== null;
-
-  const machineMenu = (
-    <MachineMenu
-      where={where}
-      rows={rows}
-      hostless={hostless}
-      disabled={disabled}
-      keepEditorFocus={keepEditorFocus}
-      onPickHost={(hostId) => onPick({ kind: "host", hostId })}
-      onPickHostless={(providerId) => onPick({ kind: "hostless", providerId })}
-      onSetup={(target) => environment.onRequestMachineSetup?.(target)}
-      foldedWorkspace={
-        hasWorkspaceMenu
-          ? {
-              isFolded: () =>
-                workspaceTriggerRef.current !== null &&
-                workspaceTriggerRef.current.getClientRects().length === 0,
-              open: () => setWorkspaceOpen(true),
-            }
-          : undefined
-      }
-    />
-  );
-
-  return (
-    <>
-      {hasWorkspaceMenu ? (
-        <WorkspaceMenu
-          projectId={projectId}
-          host={host}
-          workspace={where.workspace}
-          worktreeOptions={worktreeOptions}
-          newWorktreeAvailable={newWorktreeAvailable}
-          otherProviders={otherProviders}
-          disabled={disabled}
-          onPick={(workspace) => onPick({ kind: "workspace", workspace })}
-          stage={{
-            leading: machineMenu,
-            open: workspaceOpen,
-            onOpenChange: setWorkspaceOpen,
-            triggerRef: workspaceTriggerRef,
-          }}
-        />
-      ) : (
-        machineMenu
-      )}
-      {selectedProvider !== undefined && selectedProvider.inputs !== null
-        ? environmentProviderInputsSlot
-        : null}
-      {selectedProvider?.machineInputs !== undefined &&
-      selectedProvider.machineInputs !== null
-        ? machineProviderInputsSlot
-        : null}
-    </>
-  );
-}
-
 function machineLabel(
   where: NewChatWhere,
   rows: readonly NewChatMachineOption[] | null,
@@ -823,8 +603,6 @@ function MachineMenu({
   onPickHost,
   onPickHostless,
   onSetup,
-  foldedWorkspace,
-  labeled = false,
 }: {
   where: NewChatWhere;
   rows: readonly NewChatMachineOption[] | null;
@@ -834,12 +612,8 @@ function MachineMenu({
   onPickHost: (hostId: string) => void;
   onPickHostless: (providerId: string) => void;
   onSetup: (host: Host) => void;
-  foldedWorkspace?: { isFolded: () => boolean; open: () => void };
-  labeled?: boolean;
 }) {
   const label = machineLabel(where, rows, hostless);
-  const [showsFoldedWorkspace, setShowsFoldedWorkspace] = useState(false);
-  const opensFoldedWorkspace = useRef(false);
 
   const selectedHostId =
     where.machine.kind === "host" ? where.machine.hostId : null;
@@ -848,54 +622,31 @@ function MachineMenu({
     where.machine.kind === "hostless" ? where.machine.providerId : null;
 
   return (
-    <DropdownMenu
-      modal={false}
-      onOpenChange={
-        foldedWorkspace === undefined
-          ? undefined
-          : (open) => {
-              if (open) setShowsFoldedWorkspace(foldedWorkspace.isFolded());
-            }
-      }
-    >
+    <DropdownMenu modal={false}>
       <DropdownMenuTrigger asChild disabled={disabled || rows === null}>
         <button
           type="button"
           aria-label={`Machine: ${label}`}
           onMouseDown={keepEditorFocus}
-          className={labeled ? CHIP_CLASS_NAME : MACHINE_ICON_CLASS_NAME}
+          className={CHIP_CLASS_NAME}
         >
           <Icon
             name={selectedHostlessId === null ? "Laptop" : "Cloud"}
-            className={labeled ? "size-3.5" : "size-4"}
+            className="size-3.5"
             aria-hidden
           />
-          {labeled ? (
-            <>
-              <span className="max-w-40 truncate">{label}</span>
-              <Icon
-                name="ChevronDown"
-                className="size-3 text-subtle-foreground"
-                aria-hidden
-              />
-            </>
-          ) : null}
+          <span className="max-w-40 truncate">{label}</span>
+          <Icon
+            name="ChevronDown"
+            className="size-3 text-subtle-foreground"
+            aria-hidden
+          />
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent
         align="center"
         mobileTitle="Machine"
         className="min-w-60"
-        onCloseAutoFocus={
-          foldedWorkspace === undefined
-            ? undefined
-            : (event) => {
-                if (!opensFoldedWorkspace.current) return;
-                opensFoldedWorkspace.current = false;
-                event.preventDefault();
-                foldedWorkspace.open();
-              }
-        }
       >
         {(rows ?? []).map((row) => (
           <DropdownMenuItem
@@ -956,23 +707,6 @@ function MachineMenu({
             ))}
           </>
         )}
-        {foldedWorkspace !== undefined && showsFoldedWorkspace ? (
-          <>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem
-              onSelect={() => {
-                opensFoldedWorkspace.current = true;
-              }}
-            >
-              <Icon
-                name="GitBranch"
-                className="size-4 text-muted-foreground"
-                aria-hidden
-              />
-              <span className="min-w-0 flex-1 truncate">Start in…</span>
-            </DropdownMenuItem>
-          </>
-        ) : null}
       </DropdownMenuContent>
     </DropdownMenu>
   );
@@ -1050,7 +784,6 @@ function WorkspaceMenu({
   otherProviders,
   disabled,
   onPick,
-  stage,
 }: {
   projectId: string;
   host: Host;
@@ -1060,16 +793,8 @@ function WorkspaceMenu({
   otherProviders: readonly SystemEnvironmentProvider[];
   disabled: boolean;
   onPick: (workspace: Exclude<NewChatWorkspace, { kind: "personal" }>) => void;
-  stage?: {
-    leading: ReactNode;
-    open: boolean;
-    onOpenChange: (open: boolean) => void;
-    triggerRef: RefObject<HTMLButtonElement | null>;
-  };
 }) {
-  const [localOpen, setLocalOpen] = useState(false);
-  const open = stage?.open ?? localOpen;
-  const setOpen = stage?.onOpenChange ?? setLocalOpen;
+  const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const branches = useProjectSourceBranches(projectId, host.id, { limit: 1 });
 
@@ -1117,74 +842,35 @@ function WorkspaceMenu({
 
   return (
     <Popover open={open} onOpenChange={handleOpenChange}>
-      {stage === undefined ? null : (
-        <PopoverAnchor asChild>
-          <span className="flex min-w-0 items-center gap-0.5">
-            {stage.leading}
-            <PopoverTrigger asChild disabled={disabled}>
-              <button
-                ref={stage.triggerRef}
-                type="button"
-                aria-label={`Start in: ${label}`}
-                className={cn(STAGE_CHIP_CLASS_NAME, STAGE_FOLDING_CLASS_NAME)}
-              >
-                <Icon
-                  name={
-                    workspace.kind === "local-worktree" ||
-                    workspace.kind === "environment"
-                      ? "FolderGit"
-                      : "GitBranch"
-                  }
-                  className="size-3.5"
-                  aria-hidden
-                />
-                <span
-                  className="min-w-0 max-w-40 truncate"
-                  title={checkoutBranch?.title ?? undefined}
-                >
-                  {label}
-                </span>
-                <Icon
-                  name="ChevronDown"
-                  className="size-3 text-subtle-foreground"
-                  aria-hidden
-                />
-              </button>
-            </PopoverTrigger>
-          </span>
-        </PopoverAnchor>
-      )}
-      {stage !== undefined ? null : (
-        <PopoverTrigger asChild disabled={disabled}>
-          <button
-            type="button"
-            aria-label={`Start in: ${label}`}
-            className={CHIP_CLASS_NAME}
+      <PopoverTrigger asChild disabled={disabled}>
+        <button
+          type="button"
+          aria-label={`Start in: ${label}`}
+          className={CHIP_CLASS_NAME}
+        >
+          <Icon
+            name={
+              workspace.kind === "local-worktree" ||
+              workspace.kind === "environment"
+                ? "FolderGit"
+                : "GitBranch"
+            }
+            className="size-3.5"
+            aria-hidden
+          />
+          <span
+            className="max-w-40 truncate"
+            title={checkoutBranch?.title ?? undefined}
           >
-            <Icon
-              name={
-                workspace.kind === "local-worktree" ||
-                workspace.kind === "environment"
-                  ? "FolderGit"
-                  : "GitBranch"
-              }
-              className="size-3.5"
-              aria-hidden
-            />
-            <span
-              className="max-w-40 truncate"
-              title={checkoutBranch?.title ?? undefined}
-            >
-              {label}
-            </span>
-            <Icon
-              name="ChevronDown"
-              className="size-3 text-subtle-foreground"
-              aria-hidden
-            />
-          </button>
-        </PopoverTrigger>
-      )}
+            {label}
+          </span>
+          <Icon
+            name="ChevronDown"
+            className="size-3 text-subtle-foreground"
+            aria-hidden
+          />
+        </button>
+      </PopoverTrigger>
       <PopoverContent
         align="center"
         aria-label="Start in"

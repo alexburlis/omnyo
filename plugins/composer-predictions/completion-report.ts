@@ -87,6 +87,7 @@ const receiptSchema = z.object({
   requestSeq: z.number().int().positive(),
   report: storedReportSchema,
   suggestedReply: suggestedReplySchema.optional(),
+  alternateReply: suggestedReplySchema.optional(),
 });
 
 const toolName = "report_chat_outcome";
@@ -99,6 +100,51 @@ type CompletedTurn = Extract<ThreadEvent, { type: "turn/completed" }>;
 
 function key(threadId: string) {
   return `completion-report:v1:${threadId}`;
+}
+
+export function sameChatReply(
+  readiness: PredictionState["archiveReadiness"],
+  report: {
+    suggestedReply: string | null;
+    alternateReply: string | null;
+  } | null,
+  owned: boolean,
+  force?: { previous: string | null },
+): string | null {
+  if (owned && !force) return null;
+
+  const drafts = owned
+    ? [
+        "What progress has the current work made?",
+        "What are we waiting for, and how will we know when it finishes?",
+      ]
+    : [
+        report?.suggestedReply,
+        report?.alternateReply,
+        readiness?.recap
+          ? readiness.ready
+            ? `You reported “${readiness.recap}” How can I verify that?`
+            : `You proposed “${readiness.recap}” What needs to happen first?`
+          : null,
+        readiness
+          ? readiness.ready
+            ? `What does this check cover, and what remains unverified? “${readiness.reason}”`
+            : `What are my options for resolving this blocker? “${readiness.reason}”`
+          : null,
+      ];
+
+  const next = drafts.find((draft) => draft && draft !== force?.previous);
+
+  if (next) return next;
+
+  if (!force) return null;
+
+  const clarify =
+    "What assumptions in your last answer could change the conclusion?";
+
+  return force.previous === clarify
+    ? "How can I verify your last answer?"
+    : clarify;
 }
 
 export function registerCompletionReports(
@@ -131,9 +177,13 @@ export function registerCompletionReports(
     presentation: { suppress: true },
     parameters: z.strictObject({
       report: reportSchema,
-      suggestedReply: suggestedReplySchema.optional(),
+      suggestedReply: suggestedReplySchema,
+      alternateReply: suggestedReplySchema,
     }),
-    async execute({ report, suggestedReply }, { threadId, signal }) {
+    async execute(
+      { report, suggestedReply, alternateReply },
+      { threadId, signal },
+    ) {
       const [started, completed, [accepted], request] = await Promise.all([
         api.sdk.threads.events.list({
           threadId,
@@ -189,9 +239,7 @@ export function registerCompletionReports(
         turnId: turn,
         requestSeq: request.seq,
         report,
-        ...(usesSameChat() && suggestedReply !== undefined
-          ? { suggestedReply }
-          : {}),
+        ...(usesSameChat() ? { suggestedReply, alternateReply } : {}),
       });
 
       return JSON.stringify({ ok: true });
@@ -209,7 +257,7 @@ export function registerCompletionReports(
       ...(active
         ? {
             instructions:
-              "When reporting this turn's outcome with report_chat_outcome, include suggestedReply if a useful next user message is clear. Write it in the user's voice for them to review. Keep it within the agreed scope and leave out credentials and private details. The suggestion is a draft.",
+              "When reporting this turn's outcome with report_chat_outcome, include suggestedReply and a distinct alternateReply, even when work is complete. Draft specific next messages in the user's voice for review. For finished work, suggest a useful check or clarification grounded in the result. Do not invent consent, repeat the request, or restart paused work. Keep it within the agreed scope and leave out credentials and private details. These are drafts only.",
           }
         : {}),
     };
@@ -223,6 +271,7 @@ export function registerCompletionReports(
     ): Promise<{
       readiness: NonNullable<PredictionState["archiveReadiness"]>;
       suggestedReply: string | null;
+      alternateReply: string | null;
     } | null> {
       if (
         completed.scope.kind !== "turn" ||
@@ -254,6 +303,7 @@ export function registerCompletionReports(
 
       return {
         suggestedReply: receipt.suggestedReply ?? null,
+        alternateReply: receipt.alternateReply ?? null,
         readiness:
           report.status === "complete"
             ? {

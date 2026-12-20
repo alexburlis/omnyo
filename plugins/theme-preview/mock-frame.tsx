@@ -1390,7 +1390,18 @@ function SplitPaneFixture({
         overflow: "hidden",
       }}
     >
-      {children}
+      <div
+        data-pane-inactive-content={focused ? undefined : ""}
+        style={{
+          display: "flex",
+          flex: 1,
+          minWidth: 0,
+          minHeight: 0,
+          opacity: focused ? 1 : 0.82,
+        }}
+      >
+        {children}
+      </div>
       <div
         data-pane-focus-scrim=""
         aria-hidden
@@ -1399,9 +1410,7 @@ function SplitPaneFixture({
           position: "absolute",
           inset: 0,
           zIndex: 20,
-          background: focused
-            ? "transparent"
-            : `color-mix(in oklab, ${v("background", v("canvas"))} 30%, transparent)`,
+          background: "transparent",
         }}
       />
     </div>

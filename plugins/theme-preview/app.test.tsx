@@ -276,7 +276,8 @@ describe("Theme Preview", () => {
         const control = themeControl();
         expect(control.getAttribute("role")).toBe("combobox");
         expect(control.className).toContain("outline-none");
-        expect(control.className).toContain("focus-visible:outline-3");
+        expect(control.className).toContain("focus-visible:outline-2");
+        expect(control.className).toContain("focus-visible:outline-ring/35");
       } finally {
         width.mockRestore();
       }
@@ -431,7 +432,15 @@ describe("Theme Preview", () => {
       expect(
         splitPanes[1]?.querySelector<HTMLElement>("[data-pane-focus-scrim]")
           ?.style.background,
-      ).toContain("30%");
+      ).toBe("transparent");
+      expect(
+        splitPanes[0]?.querySelector("[data-pane-inactive-content]"),
+      ).toBeNull();
+      expect(
+        splitPanes[1]?.querySelector<HTMLElement>(
+          "[data-pane-inactive-content]",
+        )?.style.opacity,
+      ).toBe("0.82");
 
       cleanup();
       renderPreview(rpc, "settings");
@@ -1094,7 +1103,9 @@ describe("Theme Preview", () => {
     }
   });
 
-  it("keeps the hover card dismissible and its controls usable", async () => {
+  it("keeps the hover card dismissible and its controls usable", async ({
+    onTestFinished,
+  }) => {
     renderPreview({
       themeCatalog: () => DEFAULT_CATALOG,
       setTheme: () => DEFAULT_CATALOG,
@@ -1110,6 +1121,23 @@ describe("Theme Preview", () => {
 
     expect(trigger.getAttribute("data-state")).toBe("closed");
 
+    const width = vi
+      .spyOn(HTMLElement.prototype, "clientWidth", "get")
+      .mockReturnValue(1280);
+
+    const height = vi
+      .spyOn(HTMLElement.prototype, "clientHeight", "get")
+      .mockReturnValue(800);
+
+    const anchor = vi
+      .spyOn(trigger, "getBoundingClientRect")
+      .mockReturnValue(new DOMRect(100, 100, 120, 32));
+
+    onTestFinished(() => {
+      width.mockRestore();
+      height.mockRestore();
+      anchor.mockRestore();
+    });
     fireEvent.click(trigger);
 
     const card = await waitFor(() => {
@@ -1122,7 +1150,10 @@ describe("Theme Preview", () => {
       return found as HTMLElement;
     });
 
-    const copy = within(card).getByRole("button", { name: "Copy branch" });
+    const copy = await within(card).findByRole("button", {
+      name: "Copy branch",
+    });
+
     expect(
       within(card).getByRole("button", { name: "Open in split" }),
     ).toBeDefined();

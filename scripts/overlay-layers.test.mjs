@@ -24,7 +24,7 @@ test("legacy exemptions are frozen at registry adoption", async () => {
     createHash("sha256")
       .update(snapshot.replaceAll("\r\n", "\n"))
       .digest("hex"),
-    "30867422e87e65065431ed22f8ec27a99511efb6f9645cf03bdf18042277da1f",
+    "0df2a15426422f69eea4bf0d04d4afe1402362e89004af072552b8d8cb444f37",
     "Never add legacy exemptions. Review deletions before updating the checksum in this test.",
   );
 });
@@ -160,8 +160,6 @@ test("global overlay layers require explicit review under DESIGN.md", async () =
       "PluginPanelRightPanelHost.routedPage createPortal@togglePortalTarget",
     "apps/app/src/components/promptbox/ComposerPopupHost.tsx":
       "AnchoredComposerPopup Portal@body, AnchoredComposerPopup z=APP_OVERLAY_LAYER.sharedPortaledOverlay",
-    "apps/app/src/components/promptbox/dock/NewChatDock.tsx":
-      "NewChatDock createPortal@shelf",
     "apps/app/src/components/secondary-panel/CompactSecondaryPanelShelf.tsx":
       'CompactSecondaryPanelShelf createPortal@portalTarget, CompactSecondaryPanelShelf z=state==="full"?APP_OVERLAY_LAYER.secondaryPanelFullPage:APP_OVERLAY_LAYER.secondaryPanel',
     "apps/app/src/components/secondary-panel/SecondaryPanelTabStrip.tsx":

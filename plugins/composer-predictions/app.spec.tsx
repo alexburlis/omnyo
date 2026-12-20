@@ -8,6 +8,7 @@ import {
   type RenderSlotOptions,
 } from "@omnyo/plugin-sdk/testing/app";
 import type { ComponentType } from "react";
+import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 import { z } from "zod";
 import { experimental_threadIndicatorCases } from "@omnyo/plugin-sdk/testing";
 import {
@@ -188,11 +189,11 @@ function HostSend() {
 function mount(options: RenderSlotOptions<typeof rpcContract> = {}) {
   function ComposerSurface() {
     return (
-      <>
+      <TooltipProvider>
         <Banner />
         <Action />
         <HostSend />
-      </>
+      </TooltipProvider>
     );
   }
 
@@ -446,6 +447,36 @@ describe("composer predictions", () => {
         rpc: { state: () => state, request, ...settled },
       });
     }
+
+    it.each(["ready", "none"] as const)(
+      "offers a local reply for a same-chat omission (%s)",
+      async (status) => {
+        const slot = mountWithRequest(
+          { ...omitted, status, sameChat: true },
+          () => ({
+            ...ready,
+            generation: 2,
+            sameChat: true,
+            forced: true,
+          }),
+        );
+
+        expect(shown(slot)).toMatchObject({
+          status: "none",
+          reason: omitted.noSuggestionReason,
+        });
+        expect(slot.rpcCalls).toEqual([]);
+        fireEvent.click(slot.getByRole("button", { name: "Suggest a reply" }));
+        await waitFor(() => expect(shownText(slot)).toBe(ready.text));
+        expect(slot.rpcCalls).toEqual([FORCED]);
+        const generated = shown(slot);
+
+        if (generated?.status !== "ready")
+          throw new Error("Missing forced reply");
+        await act(async () => generated.onRegenerate?.());
+        expect(slot.rpcCalls).toEqual([FORCED, FORCED]);
+      },
+    );
 
     it("asks for another reply from a ready suggestion and shows the wait at once", async () => {
       const pending = deferred();
