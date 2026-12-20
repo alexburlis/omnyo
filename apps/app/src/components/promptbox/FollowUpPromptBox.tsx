@@ -614,6 +614,8 @@ function FollowUpPromptBoxWithComposer({
 
   const handleComposerFocus = useCallback(
     (event: ReactFocusEvent) => {
+      if (!event.currentTarget.contains(event.target)) return;
+
       if (
         takeArrivalText !== null &&
         event.target instanceof HTMLElement &&
@@ -960,17 +962,12 @@ function FollowUpPromptBoxWithComposer({
   const standaloneMachineId =
     showsPrompt && details?.machineId === machineId ? null : machineId;
 
-  const showMachineAbove =
+  const showMachineInStatus =
     quietDesktop || isCompactViewport || hasPendingInteraction;
 
-  const signals =
-    showMachineAbove && standaloneMachineId ? (
-      <div
-        className="flex min-w-0 flex-wrap items-center gap-1 empty:hidden"
-        data-compact-chat-status=""
-      >
-        <ThreadExecutionMachine hostId={standaloneMachineId} nonDefaultOnly />
-      </div>
+  const machineStatus =
+    showMachineInStatus && standaloneMachineId ? (
+      <ThreadExecutionMachine hostId={standaloneMachineId} nonDefaultOnly />
     ) : null;
 
   const composerElement = (
@@ -1133,10 +1130,11 @@ function FollowUpPromptBoxWithComposer({
               <ThreadContextWindowIndicator usage={contextWindowUsage} />
             ) : null
           }
+          statusAccessory={showsPrompt ? machineStatus : null}
           submitAccessory={
             isCompactViewport ? null : (
               <>
-                {!showMachineAbove && standaloneMachineId ? (
+                {!showMachineInStatus && standaloneMachineId ? (
                   <ThreadExecutionMachine hostId={standaloneMachineId} />
                 ) : null}
                 {compactBeforeSend ? (
@@ -1220,7 +1218,7 @@ function FollowUpPromptBoxWithComposer({
       defaultRenderer={
         <DefaultFollowUpComposer
           active={composer.threadRuntimeDisplayStatus === "active"}
-          signals={signals}
+          machineStatus={machineStatus}
           composerElement={composerElement}
           composerLip={composerLip}
           showsPrompt={showsPrompt}
@@ -1265,7 +1263,7 @@ function FollowUpPromptBoxWithComposer({
 
 interface DefaultFollowUpComposerProps {
   active: boolean;
-  signals: ReactNode;
+  machineStatus: ReactNode;
   composerElement: ReactNode;
   composerLip?: ReactNode;
   showsPrompt: boolean;
@@ -1294,7 +1292,7 @@ interface DefaultFollowUpComposerProps {
 
 function DefaultFollowUpComposer({
   active,
-  signals,
+  machineStatus,
   composerElement,
   composerLip = null,
   showsPrompt,
@@ -1364,7 +1362,9 @@ function DefaultFollowUpComposer({
               : "relative [--composer-gap:0.375rem]",
           )}
         >
-          {signals}
+          {!showsPrompt && machineStatus ? (
+            <div className="flex min-w-0 empty:hidden">{machineStatus}</div>
+          ) : null}
           {statusTray === null ? (
             <ComposerBannerStack className="gap-(--composer-gap) empty:hidden md:after:content-['']">
               {statusContent}
