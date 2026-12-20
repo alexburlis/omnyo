@@ -15,6 +15,9 @@
   --destructive: #b83236;
   --success: #21704d;
   --warning: #885900;
+  --success-foreground: var(--success);
+  --warning-text: var(--warning);
+  --destructive-text: var(--destructive);
 }
 :root[data-theme="dark"] {
   --background: #12161b;
