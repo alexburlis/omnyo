@@ -11,6 +11,9 @@ import type { ReactNode } from "react";
 import { useStore } from "jotai";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { splitLayoutAtom } from "@/lib/split-layout/atoms";
+import { openTab } from "@/lib/split-layout";
+import { createSinglePaneContentLayout } from "@/views/thread-detail/splitThreadNavigation";
 import { newChatLauncherAtom } from "@/components/new-chat-launcher/new-chat-launcher";
 import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 import { AppLayout } from "./AppLayout";
@@ -250,31 +253,48 @@ describe("AppLayout root compose project preference", () => {
     vi.clearAllMocks();
   });
 
-  it("opens the launcher over a chat instead of leaving it", async () => {
-    const probe: { store: JotaiStore | null } = { store: null };
+  it.each([false, true])(
+    "opens the launcher in place with a background New chat tab = %s",
+    async (hasDraftTab) => {
+      const probe: { store: JotaiStore | null } = { store: null };
 
-    render(
-      <MemoryRouter
-        initialEntries={["/projects/proj_opened/threads/thr_opened"]}
-      >
-        <AppLayout>
-          <StoreProbe onStore={(next) => (probe.store = next)} />
-          <div>Thread route</div>
-        </AppLayout>
-      </MemoryRouter>,
-    );
+      render(
+        <MemoryRouter
+          initialEntries={["/projects/proj_opened/threads/thr_opened"]}
+        >
+          <AppLayout>
+            <StoreProbe onStore={(next) => (probe.store = next)} />
+            <div>Thread route</div>
+          </AppLayout>
+        </MemoryRouter>,
+      );
 
-    await waitFor(() => {
-      expect(document.title).toBe("Opened Thread");
-    });
+      await waitFor(() => {
+        expect(document.title).toBe("Opened Thread");
+      });
 
-    act(() => {
-      expect(commandHandlers.get("thread.new")?.()).toBe(true);
-    });
+      const layout = openTab(
+        createSinglePaneContentLayout({ kind: "new-thread" }),
+        "pane-1",
+        { kind: "thread", projectId: "proj_opened", threadId: "thr_opened" },
+      );
 
-    expect(probe.store?.get(newChatLauncherAtom).open).toBe(true);
-    expect(screen.getByText("Thread route")).not.toBeNull();
-  });
+      if (hasDraftTab)
+        act(() => {
+          probe.store?.set(splitLayoutAtom, layout);
+        });
+
+      act(() => {
+        expect(commandHandlers.get("thread.new")?.()).toBe(true);
+      });
+
+      expect(probe.store?.get(newChatLauncherAtom).open).toBe(true);
+
+      if (hasDraftTab)
+        expect(probe.store?.get(splitLayoutAtom)).toEqual(layout);
+      expect(screen.getByText("Thread route")).not.toBeNull();
+    },
+  );
 
   it("shows the New chat page instead of the launcher when it is already open", () => {
     const probe: { store: JotaiStore | null } = { store: null };

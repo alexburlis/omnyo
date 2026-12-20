@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { DEFAULT_SOLO_TEAM_ME, teamMeQueryKey } from "@/lib/team";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
@@ -27,8 +29,8 @@ const configurablePlugin = {
   label: "Linear",
 };
 
-function renderSidebar(activePluginId: string | null = null) {
-  return render(
+function renderSidebar(activePluginId: string | null = null, owner = false) {
+  const sidebar = (
     <MemoryRouter>
       <TooltipProvider>
         <SidebarProvider>
@@ -44,7 +46,22 @@ function renderSidebar(activePluginId: string | null = null) {
           />
         </SidebarProvider>
       </TooltipProvider>
-    </MemoryRouter>,
+    </MemoryRouter>
+  );
+
+  if (!owner) return render(sidebar);
+
+  const client = new QueryClient({
+    defaultOptions: { queries: { staleTime: Infinity, retry: false } },
+  });
+
+  client.setQueryData(teamMeQueryKey(), {
+    ...DEFAULT_SOLO_TEAM_ME,
+    role: "owner",
+  });
+
+  return render(
+    <QueryClientProvider client={client}>{sidebar}</QueryClientProvider>,
   );
 }
 
@@ -60,12 +77,33 @@ describe("SettingsSidebarContent phone settings", () => {
       screen.getByTestId("settings-account-header").getAttribute("href"),
     ).toBe("/settings/team");
   });
+  it("keeps the current page distinct from hover across Settings links", () => {
+    renderSidebar(null, true);
+    const general = screen.getByRole("link", { name: "General" });
+    const plugin = screen.getByRole("link", { name: "Linear" });
+    expect(general.getAttribute("aria-current")).toBe("page");
+    expect(general.classList).toContain("aria-[current=page]:bg-state-active");
+
+    for (const row of [general, plugin]) {
+      expect(row.hasAttribute("data-section-nav")).toBe(true);
+    }
+
+    for (const link of [
+      general,
+      plugin,
+      screen.getByTestId("settings-account-header"),
+      screen.getByTestId("settings-version-overview"),
+    ]) {
+      expect(link.classList).toContain("hover:bg-state-hover");
+    }
+  });
   it("shows the version and update status above the sections", () => {
     renderSidebar();
 
     const overview = screen.getByTestId("settings-version-overview");
     const general = screen.getByRole("link", { name: "General" });
 
+    expect(overview.hasAttribute("href")).toBe(false);
     expect(overview.textContent).toContain("Updates blocked");
     expect(overview.textContent).toContain("Publish a fresh runtime.");
     expect(
@@ -85,6 +123,8 @@ describe("SettingsSidebarContent phone settings", () => {
 
     const general = screen.getByRole("link", { name: "General" });
 
+    expect(row.hasAttribute("data-section-nav")).toBe(true);
+    expect(row.classList).toContain("hover:bg-state-hover");
     expect(row.dataset.testid).toBe("settings-nav-native-device");
     expect(
       label.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING,

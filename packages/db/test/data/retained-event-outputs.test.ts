@@ -1,4 +1,5 @@
 import { turnScope } from "@omnyo/domain";
+import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   copyStoredThreadEventsInTransaction,
@@ -10,16 +11,19 @@ import { upsertHost } from "../../src/data/hosts.js";
 import { createProject } from "../../src/data/projects.js";
 import {
   canHydrateRetainedEventOutputRowsWithinDataByteLimit,
+  deleteArchivedRetainedEventOutputs,
   deleteExpiredRetainedEventOutputs,
   hydrateRetainedEventOutputRows,
   hydrateRetainedEventOutputRowsWithinDataByteLimit,
 } from "../../src/data/retained-event-outputs.js";
 import {
+  ARCHIVED_EVENT_OUTPUT_RETENTION_MS,
   COMPLETED_EVENT_OUTPUT_RETAINED_HEAD_CHARS,
   COMPLETED_EVENT_OUTPUT_RETAINED_TAIL_CHARS,
   COMPLETED_EVENT_OUTPUT_RETENTION_MS,
   COMPLETED_EVENT_OUTPUT_TRUNCATION_THRESHOLD_CHARS,
 } from "../../src/retained-event-output.js";
+import { retainedEventOutputs, threads } from "../../src/schema.js";
 import { createThread } from "../../src/data/threads.js";
 import { noopNotifier } from "../../src/notifier.js";
 import { createMigratedConnection } from "../helpers/migrated-connection.js";
@@ -208,8 +212,16 @@ describe("retained completed-event outputs", () => {
 
     const preview = readOutput(stored.data, "aggregatedOutput");
     expect(preview).not.toBe(output);
-    expect(preview.startsWith(output.slice(0, 2_048))).toBe(true);
-    expect(preview.endsWith(output.slice(-2_048))).toBe(true);
+    expect(
+      preview.startsWith(
+        output.slice(0, COMPLETED_EVENT_OUTPUT_RETAINED_HEAD_CHARS),
+      ),
+    ).toBe(true);
+    expect(
+      preview.endsWith(
+        output.slice(-COMPLETED_EVENT_OUTPUT_RETAINED_TAIL_CHARS),
+      ),
+    ).toBe(true);
     expect(preview.length).toBe(
       COMPLETED_EVENT_OUTPUT_RETAINED_HEAD_CHARS +
         COMPLETED_EVENT_OUTPUT_RETAINED_TAIL_CHARS +
@@ -286,14 +298,20 @@ describe("retained completed-event outputs", () => {
           JSON.parse(row.data).item.truncation.aggregatedOutput
             .retainedHeadLength,
       ),
-    ).toEqual([COMPLETED_EVENT_OUTPUT_RETAINED_HEAD_CHARS - 1, 2_048]);
+    ).toEqual([
+      COMPLETED_EVENT_OUTPUT_RETAINED_HEAD_CHARS - 1,
+      COMPLETED_EVENT_OUTPUT_RETAINED_HEAD_CHARS,
+    ]);
     expect(
       storedRows.map(
         (row) =>
           JSON.parse(row.data).item.truncation.aggregatedOutput
             .retainedTailLength,
       ),
-    ).toEqual([2_048, COMPLETED_EVENT_OUTPUT_RETAINED_TAIL_CHARS - 1]);
+    ).toEqual([
+      COMPLETED_EVENT_OUTPUT_RETAINED_TAIL_CHARS,
+      COMPLETED_EVENT_OUTPUT_RETAINED_TAIL_CHARS - 1,
+    ]);
     db.$client.close();
   });
 
@@ -547,12 +565,15 @@ describe("retained completed-event outputs", () => {
     insertThreadEvents(db, eventInputs);
     const previews = listStoredEventRows(db, { threadId: source.id });
 
-    expect(
-      deleteExpiredRetainedEventOutputs(db, {
-        expiredAtOrBefore: now + COMPLETED_EVENT_OUTPUT_RETENTION_MS,
-        limit: 1,
-      }),
-    ).toEqual({ deleted: 1, deletedBytes: 75_002, threadIds: [source.id] });
+    const expired = deleteExpiredRetainedEventOutputs(db, {
+      expiredAtOrBefore: now + COMPLETED_EVENT_OUTPUT_RETENTION_MS,
+      limit: 1,
+    });
+
+    expect(expired.deleted).toBe(1);
+    expect(expired.deletedBytes).toBeGreaterThan(0);
+    expect(expired.deletedBytes).toBeLessThan(output.length);
+    expect(expired.threadIds).toEqual([source.id]);
     expect(listStoredEventRows(db, { threadId: source.id })).toEqual(previews);
     const hydrated = hydrateRetainedEventOutputRows(db, previews, now);
     expect(
@@ -682,6 +703,82 @@ describe("retained completed-event outputs", () => {
       ),
     ).toEqual(rows);
     expect(queries).toBe(0);
+    db.$client.close();
+  });
+
+  it("zstd-compresses large retained outputs, keeps legacy uncompressed reads, and deletes archived outputs", () => {
+    const now = 1_800_000_000_000;
+    const { db, source } = setup();
+    const output = "line of repeated command log output\n".repeat(400);
+    insertThreadEvents(db, [
+      {
+        createdAt: now,
+        data: JSON.stringify({
+          item: {
+            aggregatedOutput: output,
+            id: "cmd-zstd",
+            type: "commandExecution",
+          },
+        }),
+        itemId: "cmd-zstd",
+        itemKind: "commandExecution",
+        parentToolCallId: null,
+        scope: turnScope("turn-zstd"),
+        sequence: 1,
+        threadId: source.id,
+        type: "item/completed",
+      },
+    ]);
+
+    const [stored] = listStoredEventRows(db, { threadId: source.id });
+
+    if (!stored) throw new Error("Expected stored event");
+
+    const rawRow = db
+      .select()
+      .from(retainedEventOutputs)
+      .where(eq(retainedEventOutputs.eventId, stored.id))
+      .get();
+
+    expect(rawRow).toBeDefined();
+    expect(JSON.parse(rawRow!.value).__omnyoEncoding).toBe("zstd-b64");
+    expect(rawRow!.value.length).toBeLessThan(output.length / 2);
+
+    const [hydrated] = hydrateRetainedEventOutputRows(db, [stored], now);
+    expect(readOutput(hydrated!.data, "aggregatedOutput")).toBe(output);
+
+    expect(
+      canHydrateRetainedEventOutputRowsWithinDataByteLimit(
+        db,
+        [stored],
+        JSON.stringify(output).length - 1,
+        now,
+      ),
+    ).toBe(false);
+
+    db.update(retainedEventOutputs)
+      .set({ value: JSON.stringify("legacy-uncompressed-value") })
+      .where(eq(retainedEventOutputs.eventId, stored.id))
+      .run();
+
+    const [legacyHydrated] = hydrateRetainedEventOutputRows(db, [stored], now);
+    expect(readOutput(legacyHydrated!.data, "aggregatedOutput")).toBe(
+      "legacy-uncompressed-value",
+    );
+
+    db.update(threads)
+      .set({ archivedAt: now - ARCHIVED_EVENT_OUTPUT_RETENTION_MS })
+      .where(eq(threads.id, source.id))
+      .run();
+
+    const deletedArchived = deleteArchivedRetainedEventOutputs(db, {
+      archivedBefore: now - ARCHIVED_EVENT_OUTPUT_RETENTION_MS,
+      limit: 10,
+    });
+
+    expect(deletedArchived.deleted).toBe(1);
+    expect(deletedArchived.threadIds).toEqual([source.id]);
+    expect(db.select().from(retainedEventOutputs).all()).toEqual([]);
     db.$client.close();
   });
 });

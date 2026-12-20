@@ -212,7 +212,7 @@ import {
   type CompatibleServerProbeResult,
   type ServerProbeResult,
 } from "./server-probe.js";
-import { loadRemoteServerPage } from "./remote-server-load.js";
+import { activateRemoteServer } from "./remote-server-load.js";
 import {
   applyServerMove,
   createDesktopServerMoveCoordinator,
@@ -2657,7 +2657,10 @@ async function applyServerTarget(
   connectSessionRenewal?.stop();
   serverTargetGeneration += 1;
   const generation = serverTargetGeneration;
-  const isCurrent = (): boolean => serverTargetGeneration === generation;
+
+  const isCurrent = (): boolean =>
+    !quitting && serverTargetGeneration === generation;
+
   const previous = parseHttpOrigin(currentWindowUrl);
 
   if (previous !== null && previous !== parseHttpOrigin(activeServerOrigin())) {
@@ -2769,31 +2772,13 @@ async function applyServerTarget(
 
     if (!loaded) {
       connectSessionRenewal?.stop();
-    } else {
-      await stopOwnedRuntime();
-
-      if (!isCurrent()) {
-        return;
-      }
-
-      void checkLoopbackOutboxOnRemoteLoad(target.server.url, isCurrent);
     }
   } else {
     serverMoveCoordinator.stopWatcher();
-    const loaded = await loadRemoteServerTarget(target.url, isCurrent);
+    await loadRemoteServerTarget(target.url, isCurrent);
 
     if (!isCurrent()) {
       return;
-    }
-
-    if (loaded) {
-      await stopOwnedRuntime();
-
-      if (!isCurrent()) {
-        return;
-      }
-
-      void checkLoopbackOutboxOnRemoteLoad(target.url, isCurrent);
     }
   }
 
@@ -2868,7 +2853,7 @@ async function loadRemoteServerTarget(
   serverUrl: string,
   isCurrent: () => boolean,
 ): Promise<boolean> {
-  const loaded = await loadRemoteServerPage({
+  const loaded = await activateRemoteServer({
     ...(isLoopbackServerUrl(serverUrl)
       ? {
           beforeLoad: async () => {
@@ -2887,26 +2872,27 @@ async function loadRemoteServerTarget(
     logWarning: (message) => {
       desktopLogger.warn(message);
     },
+    async onPageLoaded() {
+      omnyoAppLoaded = true;
+      workflowImportServerUrl = serverUrl;
+      desktopBrowserBrokerClient?.retryIfDisconnected();
+
+      if (workflowImports.pending) {
+        await loadWindowUrl({ url: workflowImportDestination(serverUrl) });
+      } else {
+        await openSkillPackImport(serverUrl);
+      }
+    },
     serverUrl,
+    stopOwnedRuntime,
+    startRemoteSystemConfigSync,
   });
 
-  if (!loaded || !isCurrent()) {
-    return loaded;
+  if (loaded && isCurrent()) {
+    void checkLoopbackOutboxOnRemoteLoad(serverUrl, isCurrent);
   }
 
-  omnyoAppLoaded = true;
-  workflowImportServerUrl = serverUrl;
-  desktopBrowserBrokerClient?.retryIfDisconnected();
-
-  if (workflowImports.pending) {
-    await loadWindowUrl({ url: workflowImportDestination(serverUrl) });
-  } else {
-    await openSkillPackImport(serverUrl);
-  }
-
-  startRemoteSystemConfigSync(serverUrl);
-
-  return true;
+  return loaded;
 }
 
 async function setActiveServerTarget(serverId: string): Promise<void> {

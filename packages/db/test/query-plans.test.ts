@@ -65,6 +65,7 @@ import {
   listQueuedThreadMessagesByWaitHolder,
 } from "../src/data/queued-thread-messages.js";
 import {
+  deleteArchivedRetainedEventOutputs,
   deleteExpiredRetainedEventOutputs,
   hydrateRetainedEventOutputRows,
 } from "../src/data/retained-event-outputs.js";
@@ -2040,6 +2041,74 @@ describe("slow query index plans", () => {
         "retained_event_outputs_expiry_idx",
         [expiredAtOrBefore, 1],
       );
+      assertEmittedQueryPlanUsesIndex(
+        db,
+        findOnlyDebugLog(
+          logger,
+          (fields) =>
+            fields.operation === "run" &&
+            fields.sql.startsWith('delete from "retained_event_outputs"'),
+        ),
+        "sqlite_autoindex_retained_event_outputs_1",
+        [stored.id],
+      );
+    });
+  });
+
+  it("uses thread-indexed lookup without scanning events for archived retained output cleanup", () => {
+    withQueryPlanDb(({ db, logger, thread }) => {
+      const now = 1_800_000_000_000;
+      insertThreadEvents(db, [
+        makeEventInput(thread.id, 1, "item/completed", {
+          createdAt: now,
+          data: {
+            item: {
+              aggregatedOutput: "x".repeat(
+                COMPLETED_EVENT_OUTPUT_TRUNCATION_THRESHOLD_CHARS + 1,
+              ),
+              id: "retained-archived-plan",
+              type: "commandExecution",
+            },
+          },
+          itemId: "retained-archived-plan",
+          itemKind: "commandExecution",
+          turnId: "turn_retained_archived_plan",
+        }),
+      ]);
+      const [stored] = listStoredEventRows(db, { threadId: thread.id });
+
+      if (!stored) throw new Error("Expected retained archived event");
+      db.$client
+        .prepare("UPDATE threads SET archived_at = ? WHERE id = ?")
+        .run(now, thread.id);
+      const archivedBefore = Number.MAX_SAFE_INTEGER;
+      logger.clear();
+      deleteArchivedRetainedEventOutputs(db, { archivedBefore, limit: 1 });
+
+      const discovery = findOnlyDebugLog(
+        logger,
+        (fields) =>
+          fields.operation === "all" &&
+          fields.sql.includes("FROM threads AS t") &&
+          fields.sql.includes("retained_event_outputs AS r"),
+      );
+
+      assertEmittedQueryPlanUsesIndex(
+        db,
+        discovery,
+        "threads_archived_status_idx",
+        [archivedBefore, 1],
+      );
+      assertEmittedQueryPlanUsesIndex(
+        db,
+        discovery,
+        "retained_event_outputs_thread_event_idx",
+        [archivedBefore, 1],
+      );
+      expect(
+        queryPlanDetails(db, discovery.fields.sql, [archivedBefore, 1]),
+      ).not.toContain("events");
+
       assertEmittedQueryPlanUsesIndex(
         db,
         findOnlyDebugLog(

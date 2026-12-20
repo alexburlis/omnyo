@@ -52,6 +52,7 @@ export interface GroupThread {
   groupId: string | null;
   status: string;
   runtimeStatus: string;
+  host?: PluginSidebarThread["host"];
   queuedWork: string;
   indicator: string | null;
   hasPendingInteraction: boolean;

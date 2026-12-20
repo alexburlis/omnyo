@@ -33,6 +33,8 @@ import {
   SidebarProvider,
   SidebarTrigger,
   useIsMobileSidebarOpen,
+  useIsSidebarShowing,
+  useSidebarActions,
 } from "@/components/ui/sidebar.js";
 import {
   resolveThreadTitleDisplayText,
@@ -117,6 +119,7 @@ import {
   isProjectlessProjectId,
   PLUGIN_PANEL_ROUTE_PATH,
   SETTINGS_ROUTE_PATH,
+  SETTINGS_SECTION_ROUTE_PATH,
 } from "@/lib/route-paths";
 import { useQuickCreateProjectController } from "@/hooks/useQuickCreateProject";
 import { IframeDragGuardOverlay } from "@/lib/iframe-drag-guard";
@@ -284,13 +287,6 @@ function SidebarStateBridge({ framed, children }: SidebarStateBridgeProps) {
     [setOpen],
   );
 
-  useDesktopMenuTitle("sidebar.toggle", open ? "Hide Sidebar" : "Show Sidebar");
-  useAppCommandHandler("sidebar.toggle", () => {
-    handleOpenChange(!open);
-
-    return true;
-  });
-
   return (
     <SidebarProvider
       width={`${sidebarLiveWidth ?? sidebarWidth}px`}
@@ -300,9 +296,27 @@ function SidebarStateBridge({ framed, children }: SidebarStateBridgeProps) {
       open={open}
       onOpenChange={handleOpenChange}
     >
+      <SidebarToggleCommand />
       {children}
     </SidebarProvider>
   );
+}
+
+function SidebarToggleCommand() {
+  const { toggleSidebar } = useSidebarActions();
+  const showing = useIsSidebarShowing();
+
+  useDesktopMenuTitle(
+    "sidebar.toggle",
+    showing ? "Hide Sidebar" : "Show Sidebar",
+  );
+  useAppCommandHandler("sidebar.toggle", () => {
+    toggleSidebar();
+
+    return true;
+  });
+
+  return null;
 }
 
 function resetSidebarResizeDocumentState(): void {
@@ -496,7 +510,7 @@ function AppHeader({
 
   const isSettingsSection =
     isCompactViewport &&
-    location.pathname.startsWith(`${SETTINGS_ROUTE_PATH}/`);
+    matchPath(`${SETTINGS_SECTION_ROUTE_PATH}/*`, location.pathname) !== null;
 
   const headerBreadcrumbs = meta.breadcrumbs;
 
@@ -671,7 +685,6 @@ export function AppLayout({ children }: AppLayoutProps) {
       otherModalOpen: hasOpenModal(),
       compact: isCompactViewport,
       pathname: location.pathname,
-      layout: store.get(splitLayoutAtom),
     });
 
     if (entry.kind === "ignore") return false;
@@ -770,6 +783,11 @@ export function AppLayout({ children }: AppLayoutProps) {
 
   const pluginPanel = pluginPanelEntry?.panel ?? undefined;
 
+  const routePaneContent = useMemo(
+    () => paneContentForPathname(location.pathname),
+    [location.pathname],
+  );
+
   const resolvedAppList = useMemo<
     | { kind: "agents" }
     | { kind: "plugin"; sidebar: ActivePluginPageSidebar }
@@ -782,8 +800,6 @@ export function AppLayout({ children }: AppLayoutProps) {
     ) {
       return { kind: "keep" };
     }
-
-    const routePaneContent = paneContentForPathname(location.pathname);
 
     const reconciledSplitLayout =
       routePaneContent !== null
@@ -803,7 +819,8 @@ export function AppLayout({ children }: AppLayoutProps) {
     if (focusedContent !== null) {
       if (
         focusedContent.kind === "thread" ||
-        focusedContent.kind === "new-thread"
+        focusedContent.kind === "new-thread" ||
+        focusedContent.kind === "chat-picker"
       ) {
         return { kind: "agents" };
       }
@@ -845,6 +862,7 @@ export function AppLayout({ children }: AppLayoutProps) {
 
     return { kind: "agents" };
   }, [
+    routePaneContent,
     isGlobalSettingsView,
     isPluginsWorkspace,
     location.pathname,
@@ -940,6 +958,7 @@ export function AppLayout({ children }: AppLayoutProps) {
   const showHeader =
     !isThreadView &&
     !isRootView &&
+    routePaneContent?.kind !== "chat-picker" &&
     pluginPanelMatch === null &&
     location.pathname !== NEEDS_YOU_ROUTE_PATH;
 
@@ -1045,6 +1064,8 @@ export function AppLayout({ children }: AppLayoutProps) {
   const scopedProject = useSidebarScopedProject();
 
   const pageDocumentTitle = (() => {
+    if (routePaneContent?.kind === "chat-picker") return "New tab";
+
     if (isThreadView) {
       return threadDisplayTitle;
     }

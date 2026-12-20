@@ -16,7 +16,7 @@ import {
 
 export const CLOSED_SESSION_ROW_RETENTION_MS = 7 * 24 * 60 * 60_000;
 
-const COMPLETED_EVENT_OUTPUT_MIGRATION_CURSOR_VERSION = 1;
+const COMPLETED_EVENT_OUTPUT_MIGRATION_CURSOR_VERSION = 2;
 
 const COMPLETED_EVENT_OUTPUT_MIGRATION_COMPLETED_AT = -1;
 
@@ -727,6 +727,7 @@ function migrateNextCompletedEventOutput(
         insertPreparedRetainedEventOutput(tx, {
           eventId: candidate.id,
           output: retainedOutput,
+          threadId: candidate.thread_id,
         });
       }
 

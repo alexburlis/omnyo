@@ -8,6 +8,7 @@ import type { PaletteAction } from "./palette-action";
 
 interface BuildSettingsPaletteActionsArgs {
   navigate: (path: string) => void;
+  isCompactViewport: boolean;
   pluginEntries: readonly PluginSettingsEntry[];
   sections: readonly SettingsNavSection[];
 }
@@ -22,7 +23,10 @@ export function buildSettingsPaletteActions(
       group: "Settings",
       title: `${section.label} settings`,
       shortcut: null,
-      run: () => args.navigate(getSettingsSectionRoutePath(section.id)),
+      run: () =>
+        args.navigate(
+          getSettingsSectionRoutePath(section.id, args.isCompactViewport),
+        ),
     })),
     ...args.pluginEntries.map((plugin) => ({
       id: `settings:plugin:${plugin.id}`,

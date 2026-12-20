@@ -10,6 +10,11 @@ export const THREAD_SEARCH_INPUT = {
   placeholder: "Search title, project, or message…",
 };
 
+export const CHAT_PICKER_INPUT = {
+  label: "Search chats",
+  placeholder: "Search chats…",
+};
+
 export function threadSearchModeChip(onExit: () => void, isCompact: boolean) {
   return {
     icon: "Search" as const,
@@ -32,24 +37,29 @@ export function ThreadSearchPalettePlaceholder({
   query,
   onQueryChange,
   onExit,
+  picker,
 }: {
+  picker?: { isFocused: boolean };
   query: string;
   onQueryChange: (query: string) => void;
   onExit: () => void;
 }) {
   const listId = useId();
+  const input = picker ? CHAT_PICKER_INPUT : THREAD_SEARCH_INPUT;
   const isCompact = useIsCompactViewport();
 
   return (
     <>
       <PaletteInputBand>
-        <PaletteModeChip {...threadSearchModeChip(onExit, isCompact)} />
+        {picker ? null : (
+          <PaletteModeChip {...threadSearchModeChip(onExit, isCompact)} />
+        )}
         <input
-          autoFocus
+          autoFocus={picker?.isFocused ?? true}
           role="combobox"
           aria-expanded
           aria-controls={listId}
-          aria-label={THREAD_SEARCH_INPUT.label}
+          aria-label={input.label}
           autoComplete="off"
           spellCheck={false}
           className={cn(PALETTE_INPUT_CLASS, isCompact && "text-base")}
@@ -59,14 +69,14 @@ export function ThreadSearchPalettePlaceholder({
 
             if (
               event.key === "Escape" ||
-              (event.key === "Backspace" && query.length === 0)
+              (!picker && event.key === "Backspace" && query.length === 0)
             ) {
               event.preventDefault();
               event.stopPropagation();
               onExit();
             }
           }}
-          placeholder={THREAD_SEARCH_INPUT.placeholder}
+          placeholder={input.placeholder}
           value={query}
         />
         <span aria-hidden className="w-8 shrink-0" />

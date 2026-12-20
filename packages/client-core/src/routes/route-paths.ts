@@ -2,6 +2,8 @@ import { PERSONAL_PROJECT_ID } from "@omnyo/domain/project";
 
 export const APP_ROOT_ROUTE_PATH = "/";
 
+export const CHAT_PICKER_ROUTE_PATH = "/new-tab/:pickerId";
+
 export const AUTH_CALLBACK_ROUTE_PATH = "/auth/callback";
 
 export const NEEDS_YOU_ROUTE_PATH = "/needs-you";
@@ -229,17 +231,17 @@ export function getPluginPanelRoutePath({
 }: PluginPanelRoutePathArgs): string {
   const root = `/plugins/${encodeURIComponent(pluginId)}/${encodeURIComponent(path)}`;
 
-  if (subPath === undefined || subPath === "") {
-    return root;
-  }
+  const encoded = encodePluginPanelSubPath(subPath);
 
-  const encoded = subPath
+  return encoded.length > 0 ? `${root}/${encoded}` : root;
+}
+
+export function encodePluginPanelSubPath(subPath = ""): string {
+  return subPath
     .split("/")
     .filter((segment) => segment.length > 0)
     .map((segment) => encodeURIComponent(segment))
     .join("/");
-
-  return encoded.length > 0 ? `${root}/${encoded}` : root;
 }
 
 export function getThreadRoutePath(args: ThreadRoutePathArgs): string {
@@ -297,6 +299,7 @@ export function parseMessageLink(href: string): MessageLinkTarget | null {
 
 export const ROUTE_PATTERNS: readonly string[] = [
   APP_ROOT_ROUTE_PATH,
+  CHAT_PICKER_ROUTE_PATH,
   AUTH_CALLBACK_ROUTE_PATH,
   NEEDS_YOU_ROUTE_PATH,
   SETTINGS_ROUTE_PATH,
@@ -385,7 +388,11 @@ export function isWorkspaceRoutePath(
     return true;
   }
 
-  if (firstSegment === "threads" && segments.length === 2) return true;
+  if (
+    (firstSegment === "threads" || firstSegment === "new-tab") &&
+    segments.length === 2
+  )
+    return true;
 
   if (firstSegment === "plugins" && segments.length >= 3) return true;
 

@@ -1039,6 +1039,7 @@ export const retainedEventOutputs = sqliteTable(
     eventId: text("event_id")
       .primaryKey()
       .references(() => events.id, { onDelete: "cascade" }),
+    threadId: text("thread_id"),
     outputPath: text("output_path").$type<RetainedEventOutputPath>().notNull(),
     value: text("value").notNull(),
     expiresAt: integer("expires_at").notNull(),
@@ -1046,6 +1047,10 @@ export const retainedEventOutputs = sqliteTable(
   (table) => [
     index("retained_event_outputs_expiry_idx").on(
       table.expiresAt,
+      table.eventId,
+    ),
+    index("retained_event_outputs_thread_event_idx").on(
+      table.threadId,
       table.eventId,
     ),
   ],

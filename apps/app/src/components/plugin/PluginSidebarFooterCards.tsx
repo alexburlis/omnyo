@@ -12,6 +12,7 @@ type CardPlacement = NonNullable<
 
 export type SidebarFooterCardPlacement =
   | "sidebar"
+  | "presence"
   | "usage"
   | "footer"
   | "status"
@@ -39,6 +40,10 @@ const PluginSidebarFooterCard = memo(function PluginSidebarFooterCard({
   );
 });
 
+function isPresenceCard(slot: ExperimentalSidebarFooterCardSlot): boolean {
+  return slot.pluginId === "team-chat" && slot.id === "presence";
+}
+
 function isUsageCard(slot: ExperimentalSidebarFooterCardSlot): boolean {
   return slot.pluginId === "omnyo--account-usage" && slot.id === "usage";
 }
@@ -60,6 +65,7 @@ function otherCards(
 ): ExperimentalSidebarFooterCardSlot[] {
   return cards.filter(
     (slot) =>
+      !isPresenceCard(slot) &&
       !isFeedbackCard(slot) &&
       !isUsageCard(slot) &&
       !isResourcesCard(slot) &&
@@ -72,6 +78,8 @@ function cardsForPlacement(
   placement: SidebarFooterCardPlacement,
 ): ExperimentalSidebarFooterCardSlot[] {
   switch (placement) {
+    case "presence":
+      return cards.filter(isPresenceCard);
     case "sidebar":
       return otherCards(cards);
     case "feedback":
@@ -87,6 +95,7 @@ function cardsForPlacement(
 }
 
 const PLACEMENT_CLASS: Record<SidebarFooterCardPlacement, string> = {
+  presence: "contents",
   sidebar: "contents",
   feedback: "contents",
   usage: "flex h-full items-center",
@@ -96,6 +105,7 @@ const PLACEMENT_CLASS: Record<SidebarFooterCardPlacement, string> = {
 };
 
 const GROUP_LABEL: Record<SidebarFooterCardPlacement, string | undefined> = {
+  presence: undefined,
   sidebar: undefined,
   feedback: undefined,
   usage: undefined,
@@ -128,7 +138,7 @@ export function PluginSidebarFooterCards({
   if (cards.length === 0) return null;
 
   const cardPlacement: CardPlacement =
-    placement === "status" || placement === "usage"
+    placement === "presence" || placement === "status" || placement === "usage"
       ? "footer"
       : placement === "feedback"
         ? "rail"

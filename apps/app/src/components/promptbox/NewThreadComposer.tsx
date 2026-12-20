@@ -244,8 +244,7 @@ interface NewThreadComposerPromptOptions {
   onRequestMachineSetup?: (host: Host) => void;
   locks?: NewThreadComposerLocks;
   mentionMenuPlacement: NewThreadPromptBoxProps["mentionMenuPlacement"];
-  selectionLayout?: "footer" | "dock" | "stage";
-  projectShelf?: HTMLElement | null;
+  selectionLayout?: "footer" | "dock";
   promptBoxRef?: RefObject<PromptBoxHandle | null>;
 }
 
@@ -2569,16 +2568,7 @@ export function NewThreadComposer({
               isSubmitting,
             showChevronWhenDisabled: !locks.project,
           }}
-          dock={
-            options.selectionLayout === "dock" ||
-            options.selectionLayout === "stage"
-              ? dockConfig
-              : undefined
-          }
-          dockLayout={
-            options.selectionLayout === "stage" ? "stage" : "launcher"
-          }
-          projectShelf={options.projectShelf ?? null}
+          dock={options.selectionLayout === "dock" ? dockConfig : undefined}
           execution={buildExecutionControlsProps({
             disabled: locks.execution,
             providerRouting: executionOptionsRouting,

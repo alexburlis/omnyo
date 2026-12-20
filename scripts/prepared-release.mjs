@@ -54,6 +54,24 @@ const checks = [
   ],
   ["test:scripts"],
   ["--filter", "omnyo-app", "test", "test/app-update-npm-revision.test.ts"],
+  [
+    "--filter",
+    "@omnyo/db",
+    "exec",
+    "vitest",
+    "run",
+    "test/query-plans.test.ts",
+    "test/migration-journal.test.ts",
+    "test/data/retained-event-outputs.test.ts",
+  ],
+  [
+    "--filter",
+    "@omnyo/server",
+    "exec",
+    "vitest",
+    "run",
+    "test/services/retained-output-sweeps.test.ts",
+  ],
 ];
 
 export function releaseTiming(requestedAt, finishedAt, wait) {

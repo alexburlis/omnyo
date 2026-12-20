@@ -412,6 +412,11 @@ describe("Theme Preview", () => {
 
       expect(within(newThread).getByText("Ask anything…")).toBeDefined();
       expect(within(newThread).queryByRole("button")).toBeNull();
+      expect(within(newThread).getByText("claude-fable-5")).toBeDefined();
+      expect(within(newThread).getByText("More")).toBeDefined();
+      expect(within(newThread).getByText("Mac Pro")).toBeDefined();
+      expect(within(newThread).getByText("main")).toBeDefined();
+      expect(within(newThread).getByText("New worktree")).toBeDefined();
 
       cleanup();
       renderPreview(rpc, "split");

@@ -74,6 +74,7 @@ describe.skipIf(!corpusAvailable())(
                 insertPreparedRetainedEventOutput(db, {
                   eventId: event.id,
                   output: prepared.retainedOutput,
+                  threadId,
                 });
               }
             }

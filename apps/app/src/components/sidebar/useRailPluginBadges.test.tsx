@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
-import { useContext, useEffect, useState } from "react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { useContext, useSyncExternalStore } from "react";
 import { afterEach, expect, it } from "vitest";
 import { PluginContext } from "@/components/plugin/plugin-context";
 import {
@@ -76,18 +76,20 @@ it("reads a destination panel under its plugin owner once and settles fresh equa
   await waitFor(() => expect(screen.getByText("none")).toBeTruthy());
 });
 
-it("keeps stateful hooks inside experimental_useBadge working across re-renders with the same panel", async () => {
-  let latestCalls = 0;
+it("updates the compiled rail observer when a mounted plugin badge changes", () => {
+  let count = 1;
+  const listeners = new Set<() => void>();
+
+  function subscribe(listener: () => void) {
+    listeners.add(listener);
+
+    return () => listeners.delete(listener);
+  }
 
   function useStatefulBadge() {
-    latestCalls++;
-    const [count, setCount] = useState(1);
+    const currentCount = useSyncExternalStore(subscribe, () => count);
 
-    useEffect(() => {
-      setCount(2);
-    }, [count]);
-
-    return { count, label: `count:${count}` };
+    return { count: currentCount, label: `count:${currentCount}` };
   }
 
   setPluginSlotRegistrations(
@@ -106,47 +108,14 @@ it("keeps stateful hooks inside experimental_useBadge working across re-renders 
     }),
   );
 
-  const panel = getPluginSlotSnapshot().navPanels[0];
+  render(<Harness enabled />);
+  expect(screen.getByText("count:1")).toBeTruthy();
 
-  const chrome = {
-    pluginId: panel.pluginId,
-    id: panel.id,
-    path: panel.path,
-    title: panel.title,
-    icon: panel.icon,
-  };
+  act(() => {
+    count = 2;
 
-  function ReRenderHarness({
-    entries,
-    tick,
-  }: {
-    entries: Parameters<typeof useRailPluginBadges>[0];
-    tick: number;
-  }) {
-    const { badges, observers } = useRailPluginBadges(entries);
+    for (const listener of listeners) listener();
+  });
 
-    return (
-      <>
-        {observers}
-        <output>
-          {tick}:{badges.get("tool/page")?.label ?? "none"}
-        </output>
-      </>
-    );
-  }
-
-  const { rerender } = render(
-    <ReRenderHarness entries={[{ panel, chrome }]} tick={0} />,
-  );
-
-  await screen.findByText("0:count:2");
-  const callsAfterMount = latestCalls;
-
-  rerender(<ReRenderHarness entries={[{ panel, chrome }]} tick={1} />);
-  await screen.findByText("1:count:2");
-
-  rerender(<ReRenderHarness entries={[{ panel, chrome }]} tick={2} />);
-  await screen.findByText("2:count:2");
-
-  expect(latestCalls).toBeGreaterThan(callsAfterMount);
+  expect(screen.getByText("count:2")).toBeTruthy();
 });

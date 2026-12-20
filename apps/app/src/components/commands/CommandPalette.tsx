@@ -1,5 +1,4 @@
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
-import { defineSplit } from "@/lib/define-split";
 import { whenCriticalLoadsSettled } from "@/lib/split-load";
 import { whenForegroundThreadIdle } from "@/lib/foreground-thread-priority";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -39,16 +38,7 @@ import type { PluginSettingsCandidate } from "@/components/settings/plugin-setti
 import { appQueryClient } from "@/lib/app-query-client";
 import { useIsChatOnlyMember } from "@/lib/team";
 import { LazyCommandPaletteBody } from "./LazyCommandPaletteBody";
-import { ThreadSearchPalettePlaceholder } from "./ThreadSearchPalettePlaceholder";
-
-const ThreadSearchPaletteMode = defineSplit({
-  id: "thread-search-palette-mode",
-  load: () =>
-    import("./ThreadSearchPaletteMode").then(
-      (module) => module.ThreadSearchPaletteMode,
-    ),
-  loading: (props) => <ThreadSearchPalettePlaceholder {...props} />,
-});
+import { ThreadSearchPaletteMode } from "./LazyThreadSearchPaletteMode";
 
 const THREAD_SEARCH_ACTION_ID = paletteActionIdForCommand("thread.search");
 
@@ -401,7 +391,7 @@ export function CommandPalette({ threadId, projectId }: CommandPaletteProps) {
             query={query}
             onQueryChange={setQuery}
             onExit={exitMode}
-            runAndClose={closeAndRun}
+            onChoose={closeAndRun}
           />
         )}
       </DialogContent>

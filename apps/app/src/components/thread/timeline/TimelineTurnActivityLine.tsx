@@ -1,4 +1,4 @@
-import { useMinimalist } from "@/lib/interface-detail";
+import { useInterfaceOption } from "@/lib/interface-detail";
 import { Fragment } from "react";
 import { Icon, type IconName } from "@omnyo/shared-ui/icon";
 import { useMinuteNow } from "@omnyo/shared-ui/hooks/use-minute-now";
@@ -124,7 +124,9 @@ export function TimelineTurnActivityLine({
 }: {
   row: TimelineViewTurnRow;
 }) {
-  const minimalist = useMinimalist();
+  const changes = useInterfaceOption("changes");
+  const completedAt = useInterfaceOption("completedAt");
+  const summarizeTurn = !useInterfaceOption("turnTime");
 
   const { duration, failureCount, outcome, warningCount, diffStats } =
     buildTurnActivityLine(row);
@@ -133,15 +135,15 @@ export function TimelineTurnActivityLine({
   const note = outcomeNote(outcome, failureCount);
 
   const summary =
-    minimalist && outcome === "clean" && warningCount === 0
+    summarizeTurn && outcome === "clean" && warningCount === 0
       ? activitySummary(row)
       : "Activity";
 
   const parts = [
     <span key="verb" className="shrink-0 text-subtle-foreground">
-      {minimalist ? summary : duration === null ? "Worked" : "Worked for"}
+      {summarizeTurn ? summary : duration === null ? "Worked" : "Worked for"}
     </span>,
-    minimalist || duration === null ? null : (
+    summarizeTurn || duration === null ? null : (
       <span
         key="duration"
         className="shrink-0 tabular-nums text-subtle-foreground"
@@ -186,8 +188,11 @@ export function TimelineTurnActivityLine({
           {part}
         </Fragment>
       ))}
-      {!minimalist && outcome === "clean" && warningCount === 0 ? (
-        <TurnMetadata diffStats={diffStats} completedAt={row.completedAt} />
+      {(changes || completedAt) && outcome === "clean" && warningCount === 0 ? (
+        <TurnMetadata
+          diffStats={changes ? diffStats : null}
+          completedAt={completedAt ? row.completedAt : null}
+        />
       ) : null}
     </span>
   );

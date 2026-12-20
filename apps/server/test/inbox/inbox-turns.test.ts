@@ -13,13 +13,21 @@ import {
   changedMessageSchema,
   threadAttentionResultSchema,
 } from "@omnyo/domain";
+import { threadResponseSchema } from "@omnyo/server-contract";
 import { eq } from "drizzle-orm";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { HOST_RECONNECT_GRACE_MS } from "../../src/constants.js";
+import {
+  handleDaemonSessionSilent,
+  handleDaemonSocketClosed,
+} from "../../src/internal/session-owner-side-effects.js";
+import { onDaemonSocketOpen } from "../../src/ws/daemon-protocol.js";
 import { OWNER_AUDIENCE } from "../../src/ws/audience.js";
 import { runInboxSweep } from "../../src/services/inbox/sweep.js";
+import { readJson } from "../helpers/json.js";
 import { createMockHubSocket } from "../helpers/mock-hub-socket.js";
 import { withTestHarness } from "../helpers/test-app.js";
-import { seedThread } from "../helpers/seed.js";
+import { seedHost, seedSession, seedThread } from "../helpers/seed.js";
 import {
   acceptSteer,
   agentRequest,
@@ -35,6 +43,62 @@ import {
 } from "./inbox-driver.js";
 
 describe("inbox turns on the real server", () => {
+  it("shows the named machine while a turn is disconnected and resumes on reconnect", async () => {
+    await withTestHarness(async (harness) => {
+      const hostId = "host-inbox-disconnect";
+      seedHost(harness.deps, { id: hostId, name: "Build PC" });
+      const world = seedInboxWorld(harness, hostId);
+      const chat = seedChat(world);
+      await ownerSend(world, chat.id, "Build the project");
+      await startSubmittedTurn(world, chat.id);
+      const row = async () => entryOf(await snapshot(world), chat.id);
+      const reason = "Waiting for Build PC to reconnect.";
+
+      vi.useFakeTimers();
+
+      try {
+        handleDaemonSocketClosed(harness.deps, { sessionId: world.sessionId });
+        expect((await row())?.state).toBe("working");
+        vi.advanceTimersByTime(HOST_RECONNECT_GRACE_MS);
+        expect(await row()).toMatchObject({
+          view: "waiting",
+          state: "waiting",
+          reason: { kind: "wait", text: reason },
+          waiting: { reason, kind: "event", guaranteed: false, returnAt: null },
+          running: null,
+        });
+
+        const response = await harness.app.request(
+          `/api/v1/threads/${chat.id}`,
+        );
+
+        expect(
+          threadResponseSchema.parse(await readJson(response)),
+        ).toMatchObject({
+          status: "active",
+          runtime: { displayStatus: "waiting-for-host" },
+          work: { primary: { label: "waiting" } },
+        });
+        const session = seedSession(harness.deps, hostId);
+        onDaemonSocketOpen(harness.deps, {
+          hostId,
+          sessionId: session.id,
+          socket: createMockHubSocket(),
+        });
+        expect(await row()).toMatchObject({
+          state: "working",
+          view: "running",
+          waiting: null,
+        });
+        handleDaemonSessionSilent(harness.deps, { sessionId: session.id });
+        expect((await row())?.waiting?.reason).toBe(reason);
+      } finally {
+        harness.hub.cancelPendingDaemonDisconnect(world.sessionId);
+        vi.useRealTimers();
+      }
+    });
+  });
+
   it("replaces a source failure with its handoff destination until the source resumes", async () => {
     await withTestHarness(async (harness) => {
       const world = seedInboxWorld(harness, "host-inbox-handoff-reason");

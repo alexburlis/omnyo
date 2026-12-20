@@ -696,6 +696,7 @@ interface PromptBoxInternalProps {
   plusMenu?: PromptBoxPlusMenu;
   chatMenu?: PromptBoxChatMenu;
   footerStart?: ReactNode;
+  statusAccessory?: ReactNode;
   submitAccessory?: ReactNode;
   contextIndicator?: ReactNode;
   submission?: PromptBoxSubmissionConfig;
@@ -1400,6 +1401,7 @@ export function PromptBoxInternal({
   plusMenu = "inline",
   chatMenu,
   footerStart,
+  statusAccessory = null,
   submitAccessory,
   contextIndicator,
   submission = {},
@@ -4406,6 +4408,7 @@ export function PromptBoxInternal({
   );
 
   const separateStatus =
+    statusAccessory !== null ||
     quietDesktop ||
     (threadDetails !== null &&
       (isCompactViewport ||
@@ -4413,9 +4416,12 @@ export function PromptBoxInternal({
         narrowActionRow ||
         stackStatus));
 
-  const statusActions = suppressPluginComposerCustomizations ? null : (
+  const statusActions = suppressPluginComposerCustomizations ? (
+    statusAccessory
+  ) : (
     <>
       {threadDetails?.content}
+      {statusAccessory}
       <ComposerStatusActionsSlot />
     </>
   );
@@ -4536,7 +4542,7 @@ export function PromptBoxInternal({
         {separateStatus && !showVoiceActionGroup ? (
           <PluginComposerViewProvider value={composerView}>
             <div
-              className="flex min-w-0 items-center gap-x-1 overflow-x-auto px-2 pt-1 empty:hidden [scrollbar-width:none] [&>[data-plugin-composer-status]]:max-w-[72%]"
+              className="flex min-w-0 items-center gap-x-1 overflow-x-auto px-2 empty:hidden *:mt-1 [scrollbar-width:none] [&>[data-plugin-composer-status]]:max-w-[72%]"
               data-composer-thread-status=""
             >
               {statusActions}

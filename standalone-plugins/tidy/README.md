@@ -54,7 +54,9 @@ archiving. Deliberate manual archiving through Omnyo remains available separatel
 
 ## Completion reports
 
-Ready means the whole requested outcome is delivered with proportionate evidence
+Only verified implementations and completed operational actions qualify for archive recommendations. Answers, investigations, reviews, recommendations, plans and drafts are informational even when fully delivered.
+
+Ready also requires that the whole requested outcome is delivered with proportionate evidence
 and no material obligation from that request remains. The assessment includes
 earlier commitments, corrections and explicit user-approved scope changes. Only
 the user can accept a narrower finish line.

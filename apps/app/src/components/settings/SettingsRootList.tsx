@@ -109,10 +109,10 @@ export function SettingsRootList() {
         </div>
       ) : null}
       {GROUPS.map((group) => {
-        const roleAllowed = group.sections.filter((section) =>
-          section.id === "bot-access"
-            ? role === "owner"
-            : role !== "member" || isMemberAllowedSettingsSection(section.id),
+        const roleAllowed = group.sections.filter(
+          (section) =>
+            role === "owner" ||
+            isMemberAllowedSettingsSection(section.id, role),
         );
 
         const visible =

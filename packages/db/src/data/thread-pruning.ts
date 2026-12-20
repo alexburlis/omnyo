@@ -8,6 +8,7 @@ import {
   emptyResolvedItemPruningProbe,
 } from "./resolved-item-pruning.js";
 import { pruneRateLimitSnapshotWindow } from "./rate-limit-pruning.js";
+import { compactSupersededItemStartsWindow } from "./superseded-start-pruning.js";
 import { and, eq, gt, inArray, sql } from "drizzle-orm";
 import type { DbConnection } from "../connection.js";
 import {
@@ -27,6 +28,7 @@ export const THREAD_PRUNING_POLICIES = [
   "usage",
   "turn-diffs",
   "resolved-items",
+  "superseded-starts",
 ] as const;
 
 export type ThreadPruningPolicy = (typeof THREAD_PRUNING_POLICIES)[number];
@@ -36,6 +38,7 @@ const VERSION_BY_POLICY: Record<ThreadPruningPolicy, number> = {
   usage: 1,
   "turn-diffs": 1,
   "resolved-items": 1,
+  "superseded-starts": 1,
 };
 
 export const THREAD_PRUNING_MAX_BATCH_SIZE = 500;
@@ -86,7 +89,11 @@ export function getNextThreadPruningPolicy(
                 .get() !== undefined ||
               rows.some(
                 (row) => row.policy === policy && row.currentThreadId !== null,
-              ),
+              ) ||
+              (policy === "superseded-starts" &&
+                !rows.some((row) => row.policy === "superseded-starts") &&
+                db.select({ id: threads.id }).from(threads).limit(1).get() !==
+                  undefined),
           ),
         )
       : new Set(THREAD_PRUNING_POLICIES);
@@ -131,7 +138,8 @@ function advanceThreadPruningTransaction(
         ...latestAdvance.map((row) => row.updatedAt + 1),
       );
 
-      tx.insert(threadPruningCursors)
+      const insertedCursor = tx
+        .insert(threadPruningCursors)
         .values({
           policy,
           scope,
@@ -141,6 +149,16 @@ function advanceThreadPruningTransaction(
         })
         .onConflictDoNothing()
         .run();
+
+      if (
+        policy === "superseded-starts" &&
+        threadScope === undefined &&
+        insertedCursor.changes === 1
+      ) {
+        tx.run(
+          sql`INSERT OR IGNORE INTO thread_pruning_work (policy, thread_id) SELECT 'superseded-starts', id FROM threads`,
+        );
+      }
 
       let cursor = tx
         .select()
@@ -295,6 +313,21 @@ function advanceThreadPruningTransaction(
             if (cursor.step === 0) cursor.step = 1;
             else action = "thread-complete";
           }
+        } else if (policy === "superseded-starts") {
+          const batch = compactSupersededItemStartsWindow(tx, {
+            threadId,
+            afterSequence: cursor.sequence,
+            throughSequence: cursor.upperSequence,
+            limit: batchSize,
+          });
+
+          scanned = batch.scanned;
+          removed = batch.removed;
+          removedBytes = batch.removedBytes;
+          cursor.sequence = batch.nextSequence;
+
+          if (batch.complete || cursor.sequence >= cursor.upperSequence)
+            action = "thread-complete";
         } else {
           const type =
             policy === "turn-diffs"

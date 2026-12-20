@@ -21,9 +21,12 @@ Minimalist keeps the active conversation, controls and decisions in view.
 Reveal routine activity on demand, expand the composer on focus and show
 a non-default machine or context pressure even when the composer is idle.
 Detailed surfaces workspace, progress and usage information where it belongs.
-Both modes keep approvals, failures, queues, Stop and manual disclosures
-available. Neither changes permissions or which work runs. Bundled plugins
-can use the document's `data-interface-detail` value to match the host.
+Both presets keep approvals, failures, queues, Stop and manual disclosures
+available. Neither changes permissions or which work runs. Each detail can be
+changed independently in Appearance or the relevant context menu. Applying
+either preset again requires confirmation and preserves app order and pins.
+Use individual preferences for rendering. The document's `data-interface-detail`
+records the base preset, while the chat and Git attributes reflect overrides.
 
 ## Motion
 

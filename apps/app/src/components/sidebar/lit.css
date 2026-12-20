@@ -70,25 +70,10 @@
 }
 
 .omnyo-lit-sidebar .sidebar-tray {
-  position: relative;
-  margin: 9px 8px 8px;
+  margin: 9px 8px 0;
   padding-inline: 2px 5px;
   height: 40px;
   border-radius: var(--radius-xl);
-}
-.omnyo-lit-sidebar .sidebar-tray::before {
-  content: "";
-  position: absolute;
-  inset: -9px 6px auto;
-  height: 1px;
-  background-color: color-mix(in oklab, var(--ink) 9%, transparent);
-  mask-image: linear-gradient(
-    to right,
-    transparent,
-    black 24% 76%,
-    transparent
-  );
-  pointer-events: none;
 }
 .omnyo-lit-sidebar .sidebar-tray [data-slot="nav-action"] {
   height: 30px;

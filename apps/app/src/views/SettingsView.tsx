@@ -1,7 +1,4 @@
-import { useLocation } from "react-router-dom";
-import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { SettingsRootList } from "@/components/settings/SettingsRootList";
-import { SETTINGS_ROUTE_PATH } from "@/lib/route-paths";
 import "@omnyo/shared-ui/icon-extended";
 import { defaultAppSettings } from "@omnyo/domain";
 import { BotAccessSettingsPage } from "@/components/settings/BotAccessSettingsPage";
@@ -45,6 +42,7 @@ function MachinesSettingsPage() {
 }
 
 const pages = {
+  index: SettingsRootList,
   general: GeneralSettingsPage,
   appearance: AppearanceSettingsPage,
   providers: ProvidersSettingsPage,
@@ -63,11 +61,6 @@ const pages = {
 } satisfies Record<CoreSettingsSectionId, React.ComponentType>;
 
 export function SettingsView({ section }: { section: CoreSettingsSectionId }) {
-  const isCompactViewport = useIsCompactViewport();
-  const location = useLocation();
-
-  if (isCompactViewport && location.pathname === SETTINGS_ROUTE_PATH)
-    return <SettingsRootList />;
   const Page = pages[section];
 
   return <Page />;

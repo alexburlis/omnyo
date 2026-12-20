@@ -196,6 +196,7 @@ async function fixture(
     pluginId: "workspace-github",
     sdk: {
       forCaller: (user) => (user.userId === owner.userId ? githubHost.api.sdk : restricted.api.sdk),
+      subscribe: () => () => {},
       projects: {
         list: async () =>
           [projectId, other.projectId].map((id) => ({
@@ -207,6 +208,7 @@ async function fixture(
       hosts: { list: async () => [{ id: "mac", name: "Mac", status: "connected" }] },
       system: { config: async () => ({ primaryHostId: "mac" }) },
       threads: {
+        list: async () => [],
         get: async ({ threadId }) => {
           await lookup.during?.();
 
@@ -293,7 +295,11 @@ async function fixture(
 
       if (call.method === "authStatus") return { state: "ready", error: null };
 
-      if (call.method === "autoSolveCleanupWorktree") return { removed: true, preservedSha: null };
+      if (call.method === "autoSolveCleanupWorktree") {
+        expect(call.input).toMatchObject({ protectedPaths: ["/repo"] });
+
+        return { removed: true, preservedSha: "f".repeat(40) };
+      }
 
       if (call.method === "autoSolveWorktreePath") return { path: "/worktree" };
 
@@ -619,7 +625,7 @@ async function fixture(
           await githubHost.harness.behavior.callRpc("autoSolveStart", input, machine),
         );
 
-        expect(response.result).toMatchObject({ type: "result" });
+        expect(response.result).toEqual(expect.objectContaining({ type: "result" }));
         adapter.settle(step, {
           status: response.status,
           confirmedLive: response.confirmedLive,

@@ -7,12 +7,6 @@ import {
 import { useAtomValue, useStore } from "jotai";
 import { useNavigate } from "react-router-dom";
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
-import {
-  getPluginPanelRoutePath,
-  getRootComposeRoutePath,
-  getThreadRoutePath,
-  getPluginDetailRoutePath,
-} from "@/lib/route-paths";
 import { appToast } from "@/components/ui/app-toast";
 import {
   splitLayoutAtom,
@@ -32,6 +26,7 @@ import {
   MAX_PANES,
   moveFocusToItem,
   openTab,
+  paneContentRoute,
   replacePaneContent,
   splitPane,
   type PaneContent,
@@ -52,22 +47,6 @@ const MAIN_CONTENT_SELECTOR = "main";
 const MAIN_FALLBACK_PANE_ID = "__needs-you-main__";
 
 const CONTENT_DRAG_ENGAGE_DISTANCE_PX = 12;
-
-function routeForContent(content: PaneContent): string {
-  if (content.kind === "thread") return getThreadRoutePath(content);
-
-  if (content.kind === "new-thread") return getRootComposeRoutePath();
-
-  if (content.kind === "plugin-detail") {
-    return getPluginDetailRoutePath({ pluginId: content.pluginId });
-  }
-
-  return getPluginPanelRoutePath({
-    pluginId: content.pluginId,
-    path: content.panelPath,
-    subPath: content.subPath,
-  });
-}
 
 export function usePaneContentSplitDrag(options: PaneContentSplitOptions) {
   const actions = usePaneContentSplitActions();
@@ -125,7 +104,7 @@ export function usePaneContentSplitActions() {
         store,
         navigate,
         content,
-        route: routeForContent(content),
+        route: paneContentRoute(content),
         enabled: enabled && !isCompact,
       });
     },
@@ -134,14 +113,19 @@ export function usePaneContentSplitActions() {
 
   const openInTab = useCallback(
     ({ content, enabled, onNavigate }: PaneContentSplitOptions) => {
+      if (!enabled) return;
       onNavigate?.();
-      openPaneContentInTab({
+      const route = paneContentRoute(content);
+
+      const opened = openPaneContentInTab({
         store,
         navigate,
         content,
-        route: routeForContent(content),
-        enabled: enabled && !isCompact,
+        route,
+        enabled: !isCompact,
       });
+
+      if (!opened) void navigate(route);
     },
     [isCompact, navigate, store],
   );
@@ -258,7 +242,7 @@ export function beginSidebarPaneContentSplitDrag({
 
       if (layout === null) {
         onNavigate?.();
-        void navigate(routeForContent(content));
+        void navigate(paneContentRoute(content));
 
         return;
       }
@@ -270,7 +254,7 @@ export function beginSidebarPaneContentSplitDrag({
 
         if (next !== layout) store.set(splitLayoutAtom, next);
         onNavigate?.();
-        void navigate(routeForContent(content), { replace: true });
+        void navigate(paneContentRoute(content), { replace: true });
 
         return;
       }
@@ -291,7 +275,7 @@ export function beginSidebarPaneContentSplitDrag({
 
         if (next !== layout) store.set(splitLayoutAtom, next);
         onNavigate?.();
-        void navigate(routeForContent(content));
+        void navigate(paneContentRoute(content));
 
         return;
       }
@@ -325,7 +309,7 @@ export function beginSidebarPaneContentSplitDrag({
 
       if (next !== layout) store.set(splitLayoutAtom, next);
       onNavigate?.();
-      void navigate(routeForContent(content));
+      void navigate(paneContentRoute(content));
     },
   });
 }

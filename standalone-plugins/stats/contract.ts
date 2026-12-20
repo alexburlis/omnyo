@@ -128,7 +128,21 @@ export interface ChatInfo {
   roleProbeStatus?: RoleProbeStatus;
 }
 
+export const cacheMetricsSchema = z.object({
+  input: z.number(),
+  read: z.number(),
+  samples: z.number(),
+  comparisons: z.number(),
+  drops: z.number(),
+  compacted: z.number(),
+  modelChanged: z.number(),
+  pastTtl: z.number(),
+});
+
+export type CacheMetrics = z.infer<typeof cacheMetricsSchema>;
+
 export interface Observation {
+  cache?: CacheMetrics;
   at: number;
   counters: Counters;
 }
@@ -317,6 +331,12 @@ export const reportSchema = z.object({
   summary: summarySchema,
   health: healthSchema,
   medianWindowDays: z.number(),
+  promptCache: z
+    .object({
+      from: z.number(),
+      providers: z.array(cacheMetricsSchema.extend({ provider: z.string() })),
+    })
+    .optional(),
 });
 
 export type Report = z.infer<typeof reportSchema>;

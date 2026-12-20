@@ -13,6 +13,7 @@ import {
   type MentionAuthority,
 } from "./mentions.js";
 import { personalResponse } from "./mention-source.js";
+import { AppReadError } from "./gh-failure.js";
 import { GitHubAppAccess, githubAppProvider, RepositoryNotAuthorized } from "./github-app.js";
 import {
   launchMigrations,
@@ -659,16 +660,22 @@ const repoFailureStatusSchema = z
   .loose()
   .transform((parsed) => parsed.status ?? parsed.body?.status ?? null);
 
-/** Returns true when an error message reflects a connection-level GitHub App read failure. */
-function isGitHubAppReadFailure(message: string): boolean {
-  return message.includes("GitHub App read failed");
-}
+function syncFailure(cause: unknown) {
+  if (cause instanceof AppReadError) return cause;
+  const parsed = repoFailureStatusSchema.safeParse(cause);
+  const status = parsed.success ? parsed.data : null;
+  const message = errorMessage(cause);
 
-/** Returns true when a repository sync failure is an auth or permission error eligible for backoff. */
-function isRepoAuthOrPermissionFailure(status: number | null, message: string): boolean {
-  if (status === 401 || status === 403) return true;
+  if (status === 429 || /GitHub rate limit reached|HTTP 429/i.test(message))
+    return { kind: "throttled", message: "GitHub rate limit reached." } as const;
 
-  return /not authorized|GitHub App read failed|\b401\b|\b403\b/i.test(message);
+  if (status === 401 || /GitHub authentication failed|HTTP 401/i.test(message))
+    return { kind: "authentication", message: "GitHub authentication failed." } as const;
+
+  if (status === 403 || /not authorized|GitHub denied this action|HTTP 403/i.test(message))
+    return { kind: "permission", message: "Check GitHub access to this repository." } as const;
+
+  return { kind: "unknown", message: "Could not read repository data." } as const;
 }
 
 /** Computes exponential backoff delay (5m, 15m, 1h, capped at 6h) for failure count. */
@@ -1033,48 +1040,64 @@ const openPullFields = `isDraft mergeable mergeStateStatus reviewDecision ${pull
   latestReviews(first: 10) { nodes { state author { login } } }
   closingIssuesReferences(first: 5) { nodes { number repository { nameWithOwner } } }`;
 
-const repositoryListsQuery = `query RepositoryLists($owner: String!, $name: String!, $viewer: String!) {
+function repositoryListsQuery(company: boolean, basic: boolean) {
+  const viewerVariable = company ? "" : ", $viewer: String!";
+  const issueFilter = company ? "" : "filterBy: {createdBy: $viewer}, ";
+
+  return `query RepositoryLists($owner: String!, $name: String!${viewerVariable}) {
   repository(owner: $owner, name: $name) {
     nameWithOwner
     hasIssuesEnabled
     viewerPermission
-    openIssues: issues(first: ${ISSUE_PAGE}, states: [OPEN], filterBy: {createdBy: $viewer}, orderBy: {field: CREATED_AT, direction: DESC}) {
+    openIssues: issues(first: ${ISSUE_PAGE}, states: [OPEN], ${issueFilter}orderBy: {field: CREATED_AT, direction: DESC}) {
       nodes { ${listFields} }
     }
-    closedIssues: issues(first: ${CLOSED_ISSUE_PAGE}, states: [CLOSED], filterBy: {createdBy: $viewer}, orderBy: {field: CREATED_AT, direction: DESC}) {
+    closedIssues: issues(first: ${CLOSED_ISSUE_PAGE}, states: [CLOSED], ${issueFilter}orderBy: {field: CREATED_AT, direction: DESC}) {
       nodes { ${listFields} }
     }
     openPrs: pullRequests(first: ${PR_PAGE}, states: [OPEN], orderBy: {field: CREATED_AT, direction: DESC}) {
-      nodes { ${listFields} ${openPullFields} }
+      nodes { ${listFields} ${basic ? "isDraft" : openPullFields} }
     }
     closedPrs: pullRequests(first: ${CLOSED_PR_PAGE}, states: [CLOSED, MERGED], orderBy: {field: CREATED_AT, direction: DESC}) {
-      nodes { ${listFields} mergedAt ${pullSizeFields} }
+      nodes { ${listFields} mergedAt ${basic ? "" : pullSizeFields} }
     }
   }
 }`;
+}
 
 async function fetchRepoItems(
   gh: GhRunner,
   repo: string,
   viewer: string,
   company = false,
-): Promise<{ repo: string; items: CachedItem[] }> {
+): Promise<{ repo: string; items: CachedItem[]; basic: boolean }> {
   const [owner, name] = repoNameSchema.parse(repo).split("/");
 
-  const raw = await gh([
-    "api",
-    "graphql",
-    "--hostname",
-    GH_HOST,
-    "-f",
-    `query=${company ? repositoryListsQuery.replaceAll("filterBy: {createdBy: $viewer}, ", "").replace(", $viewer: String!", "") : repositoryListsQuery}`,
-    "-f",
-    `owner=${owner}`,
-    "-f",
-    `name=${name}`,
-    "-f",
-    `viewer=${viewer}`,
-  ]);
+  const read = (basic: boolean) =>
+    gh([
+      "api",
+      "graphql",
+      "--hostname",
+      GH_HOST,
+      "-f",
+      `query=${repositoryListsQuery(company, basic)}`,
+      "-f",
+      `owner=${owner}`,
+      "-f",
+      `name=${name}`,
+      ...(company ? [] : ["-f", `viewer=${viewer}`]),
+    ]);
+
+  let basic = false;
+
+  const raw = await read(false).catch((cause: unknown) => {
+    // A denied PR field can invalidate an otherwise readable list. Retry once
+    // under the same App scope, without inferring checks or merge readiness.
+    if (!company || !(cause instanceof AppReadError && cause.fieldDenied)) throw cause;
+    basic = true;
+
+    return read(true);
+  });
 
   const {
     data: { repository },
@@ -1104,6 +1127,7 @@ async function fetchRepoItems(
 
   return {
     repo: repository.nameWithOwner,
+    basic,
     items: [
       ...(repository.hasIssuesEnabled
         ? [
@@ -1276,11 +1300,21 @@ export default async function plugin(api: PluginApi) {
     return ghHost;
   }
 
-  async function gh(args: string[], timeoutMs = 30_000, signal?: AbortSignal): Promise<string> {
+  async function gh(
+    args: string[],
+    timeoutMs = 30_000,
+    signal?: AbortSignal,
+    expectedConnection?: "personal" | "app",
+  ): Promise<string> {
     if (githubApp) {
       const status = await githubApp.status();
 
-      if ((await selectedConnection(status)) === "app") {
+      const connection = await selectedConnection(status);
+
+      if (expectedConnection && expectedConnection !== connection)
+        throw new Error("GitHub connection changed during sync");
+
+      if (connection === "app") {
         if (!status.connected) throw new Error("GitHub App is not connected");
 
         return githubApp.readGh(args, "workspace-github-read", signal);
@@ -1530,6 +1564,7 @@ export default async function plugin(api: PluginApi) {
     if (next.connection !== previous.connection) {
       repoFailureBackoff.clear();
       lastConnectionSnapshot = null;
+      viewerCache = null;
     }
 
     if (next.extraRepos === previous.extraRepos) return;
@@ -2681,14 +2716,13 @@ export default async function plugin(api: PluginApi) {
     let failed = 0;
     let lastFailure = "";
 
-    const included = repos.filter(({ repo }) => !isExcludedRepo(repo));
-    const { company } = await syncConnectionContext(included.length > 0);
+    const { company } = await syncConnectionContext(repos.length > 0);
 
     const now = Date.now();
-    const toFetch: typeof included = [];
+    const toFetch: typeof repos = [];
     let skippedBackoff = 0;
 
-    for (const entry of included) {
+    for (const entry of repos) {
       const repoKey = canonicalRepo(entry.repo).toLowerCase();
       const backoff = manual ? undefined : repoFailureBackoff.get(repoKey);
 
@@ -2703,8 +2737,8 @@ export default async function plugin(api: PluginApi) {
       toFetch.push(entry);
     }
 
-    let consecutiveAppReadFailures = 0;
-    let shortCircuited = false;
+    let consecutiveOutages = 0;
+    let stopReason: string | null = null;
 
     for (let offset = 0; offset < toFetch.length; offset += 2) {
       runSignal.throwIfAborted();
@@ -2722,7 +2756,7 @@ export default async function plugin(api: PluginApi) {
             return {
               repo,
               fetched: await fetchRepoItems(
-                (args) => gh(args, 30_000, runSignal),
+                (args) => gh(args, 30_000, runSignal, company ? "app" : "personal"),
                 repo,
                 viewer,
                 company,
@@ -2749,23 +2783,29 @@ export default async function plugin(api: PluginApi) {
           replaceRepoRows(result.fetched.repo, result.fetched.items, repo);
           clearRepoBackoff(repo, result.fetched.repo);
           synced.set(result.fetched.repo.toLowerCase(), result.fetched.items.length);
-          consecutiveAppReadFailures = 0;
-          shortCircuited = false;
+          consecutiveOutages = 0;
+
+          if (result.fetched.basic) {
+            warnings.push(
+              `GitHub restricted pull request details for ${repo}. Checks and review status are unavailable.`,
+            );
+          }
         } catch (error) {
           if (isExcludedRepo(repo)) continue;
           failed += 1;
-          lastFailure = errorMessage(error);
-          warnings.push(`Sync failed for ${repo}; any displayed rows are from the previous sync.`);
+          const failure = syncFailure(error);
+          lastFailure = failure.message;
+          warnings.push(`Sync failed for ${repo}; ${lastFailure}`);
 
-          if (isGitHubAppReadFailure(lastFailure)) consecutiveAppReadFailures += 1;
-          else consecutiveAppReadFailures = 0;
+          consecutiveOutages = failure.kind === "unavailable" ? consecutiveOutages + 1 : 0;
 
-          if (consecutiveAppReadFailures >= 2) shortCircuited = true;
+          if (failure.kind === "throttled" || consecutiveOutages >= 2) stopReason = lastFailure;
 
-          const parsedStatus = repoFailureStatusSchema.safeParse(error);
-          const failureStatus = parsedStatus.success ? parsedStatus.data : null;
-
-          if (isRepoAuthOrPermissionFailure(failureStatus, lastFailure)) {
+          if (
+            failure.kind === "permission" ||
+            failure.kind === "authentication" ||
+            failure.kind === "missing"
+          ) {
             const repoKey = canonicalRepo(repo).toLowerCase();
             const previous = repoFailureBackoff.get(repoKey);
             const failures = (previous?.failures ?? 0) + 1;
@@ -2786,10 +2826,12 @@ export default async function plugin(api: PluginApi) {
         }
       }
 
-      if (shortCircuited) {
-        if (offset + 2 < toFetch.length) {
+      if (stopReason !== null) {
+        const skipped = toFetch.length - offset - 2;
+
+        if (skipped > 0) {
           warnings.push(
-            "Stopped remaining repository syncs after consecutive GitHub App read failures.",
+            `${stopReason} Skipped ${skipped} ${skipped === 1 ? "repository" : "repositories"}. Cached rows may be outdated.`,
           );
         }
 
@@ -2812,13 +2854,19 @@ export default async function plugin(api: PluginApi) {
       if (!isExcludedRepo(repo)) activeRepoNames.add(canonicalRepo(repo).toLowerCase());
     }
 
-    const repoCount = activeRepoNames.size;
+    const repoCount = synced.size;
 
     runSignal.throwIfAborted();
 
     const skippedAll = toFetch.length === 0 && skippedBackoff > 0;
 
-    if (!shortCircuited && !skippedAll && catalog.warnings.length === 0) {
+    if (
+      stopReason === null &&
+      !skippedAll &&
+      failed === 0 &&
+      skippedBackoff === 0 &&
+      catalog.warnings.length === 0
+    ) {
       await resolveRenamedRows(activeRepoNames, runSignal);
     }
 
@@ -2838,7 +2886,7 @@ export default async function plugin(api: PluginApi) {
 
     cancelMergeRecheck();
 
-    if (!shortCircuited && !skippedAll) {
+    if (stopReason === null && !skippedAll) {
       const recheckController = new AbortController();
       mergeRecheck = { kind: "pending", controller: recheckController };
       const recheckSignal = AbortSignal.any([lifetime.signal, recheckController.signal]);
@@ -3037,7 +3085,7 @@ export default async function plugin(api: PluginApi) {
     return { threadId: thread.id };
   }
 
-  let viewerCache: { login: string; fetchedAt: number } | null = null;
+  let viewerCache: { kind: "app" | "personal"; login: string; fetchedAt: number } | null = null;
 
   async function getViewer(): Promise<string> {
     if (viewerCache !== null && Date.now() - viewerCache.fetchedAt < 60 * 60_000) {
@@ -3051,15 +3099,19 @@ export default async function plugin(api: PluginApi) {
     if (githubApp) {
       const status = await githubApp.status();
 
-      if ((await selectedConnection(status)) === "app" && status.connected && status.appSlug)
-        return `${status.appSlug}[bot]`;
+      if ((await selectedConnection(status)) === "app" && status.connected && status.appSlug) {
+        const login = `${status.appSlug}[bot]`;
+        viewerCache = { kind: "app", login, fetchedAt: Date.now() };
+
+        return login;
+      }
     }
 
     const raw = await gh(["api", "user"], 15_000, signal);
     const login = ghLoginSchema.parse(JSON.parse(raw)).login;
 
     if (login.length === 0) throw new Error("could not resolve the gh viewer login");
-    viewerCache = { login, fetchedAt: Date.now() };
+    viewerCache = { kind: "personal", login, fetchedAt: Date.now() };
 
     return login;
   }
@@ -3494,7 +3546,7 @@ export default async function plugin(api: PluginApi) {
         else prs += row.count;
       }
 
-      const viewer = viewerCache?.login ?? null;
+      const viewer = viewerCache?.kind === "personal" ? viewerCache.login : null;
 
       const needsReview =
         viewer === null
@@ -3513,9 +3565,10 @@ export default async function plugin(api: PluginApi) {
         lastSyncedAt,
         stale:
           lastSyncedAt === null ||
-          viewer === null ||
+          viewerCache === null ||
           ghAuthState.kind !== "ready" ||
           currentCatalogSnapshot().warnings.length > 0 ||
+          currentCatalogSnapshot().notices.length > 0 ||
           syncWarnings.length > 0,
       };
     },

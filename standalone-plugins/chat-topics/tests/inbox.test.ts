@@ -580,6 +580,17 @@ describe("Waiting rows", () => {
     assert.equal(waitingLabel(entry("w", { state: "waiting", waiting: null }), NOW), null);
   });
 
+  it("keeps the machine name visible in both flat and grouped sidebar lists", () => {
+    const reason = "Waiting for Build PC to reconnect.";
+    const disconnected = waiting("offline", { kind: "event", waitId: null, reason });
+    assert.equal(waitingSubtitle(disconnected, false), reason);
+    assert.equal(waitingSubtitle(disconnected, true), reason);
+    assert.equal(
+      waitingSubtitle(waiting("other", { kind: "event" }), false),
+      "When something happens · Deploy result",
+    );
+  });
+
   it("names the category inline only for flat lists and keeps reasons for every kind", () => {
     const check = waiting("w", { kind: "check", reason: "New report" });
     assert.equal(waitingSubtitle(check, false), "Checking · New report");

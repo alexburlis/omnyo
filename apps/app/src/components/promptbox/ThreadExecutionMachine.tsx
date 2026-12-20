@@ -5,7 +5,7 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@omnyo/shared-ui/popover";
-import { useMinimalist } from "@/lib/interface-detail";
+import { useInterfaceOption } from "@/lib/interface-detail";
 import { useHosts, usePrimaryHost } from "@/hooks/queries/host-queries";
 import { COMPOSER_TOOL_BUTTON_CLASS } from "./composer-tool-button";
 
@@ -17,7 +17,7 @@ export function ThreadExecutionMachine({
   nonDefaultOnly?: boolean;
 }) {
   const primary = usePrimaryHost();
-  const minimalist = useMinimalist();
+  const hideDefaultName = !useInterfaceOption("machineName");
   const hosts = useHosts();
   const host = hosts.data?.find((candidate) => candidate.id === hostId);
   const name = host?.name ?? "Unresolved machine";
@@ -25,7 +25,7 @@ export function ThreadExecutionMachine({
   const otherMachine = primary?.id !== hostId || host?.status !== "connected";
 
   if (nonDefaultOnly && !otherMachine) return null;
-  const showName = otherMachine || !minimalist;
+  const showName = otherMachine || !hideDefaultName;
 
   return (
     <Popover>
@@ -33,11 +33,13 @@ export function ThreadExecutionMachine({
         <Button
           type="button"
           variant="ghost"
-          size="icon"
+          size={nonDefaultOnly ? "sm" : "icon"}
           className={
-            showName
-              ? "h-7 w-auto max-w-36 gap-1 px-1.5 text-xs"
-              : COMPOSER_TOOL_BUTTON_CLASS
+            nonDefaultOnly
+              ? "h-7 min-w-9 max-w-36 gap-1 px-2 text-xs font-normal text-muted-foreground hover:text-foreground"
+              : showName
+                ? "h-7 w-auto max-w-36 gap-1 px-1.5 text-xs"
+                : COMPOSER_TOOL_BUTTON_CLASS
           }
           aria-label={`Execution machine: ${name}`}
         >

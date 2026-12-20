@@ -108,98 +108,59 @@ function ProofRow({ entry, link }: ProofRowProps) {
       : []),
   ];
 
-  const hasDetail = command !== undefined || link?.linked === true || entry.ref !== undefined;
-
   return (
     <ResourceContextMenu
       label="Evidence item"
       items={proofItems}
-      shouldOpen={(event) => isContainerContextMenuTarget(event.target, "summary, pre")}
+      shouldOpen={(event) => isContainerContextMenuTarget(event.target, "pre")}
     >
-      <li className="flex items-start gap-2 py-1">
-        <span
-          title={style.explain}
-          className={`inline-flex h-[18px] w-[4.75rem] shrink-0 items-center justify-center rounded-full text-2xs font-medium ${style.pillClass}`}
-        >
-          {style.label}
-        </span>
-        <div className="min-w-0 flex-1">
-          <p className="break-words text-xs leading-snug text-foreground">{entry.claim}</p>
-          {hasDetail ? (
-            <details className="group mt-0.5">
-              <summary className="flex cursor-pointer list-none items-center gap-1.5 rounded-md py-0.5 text-left text-2xs text-muted-foreground hover:text-foreground [&::-webkit-details-marker]:hidden">
-                {command !== undefined ? (
-                  <code className="min-w-0 flex-1 truncate font-mono text-2xs text-muted-foreground">
-                    {`$ ${command}`}
-                  </code>
-                ) : (
-                  <span className="min-w-0 flex-1 truncate text-2xs text-muted-foreground">
-                    {entry.ref ?? "Command details"}
-                  </span>
-                )}
-                {link?.linked && link.exitCode !== null ? (
-                  link.exitCode === 0 ? (
-                    <Icon
-                      name="Check"
-                      className="size-3 shrink-0 text-success"
-                      aria-hidden="true"
-                    />
-                  ) : (
-                    <span className="shrink-0 font-mono text-2xs tabular-nums text-destructive-text">
-                      {`✕ ${link.exitCode}`}
-                    </span>
-                  )
-                ) : null}
-              </summary>
-              <div className="mt-1.5 space-y-1.5">
-                {link?.linked ? (
-                  <>
-                    <p
-                      className={
-                        link.exitCode !== null && link.exitCode !== 0
-                          ? "text-2xs text-destructive-text"
-                          : "text-2xs text-muted-foreground"
-                      }
-                    >
-                      {`Event ${link.eventSeq}`}
-                      {link.status === null ? "" : ` · ${link.status}`}
-                      {link.exitCode === null ? "" : ` · Exit ${link.exitCode}`}
-                    </p>
-                    {link.command === null ? null : (
-                      <pre className="overflow-x-auto whitespace-pre-wrap break-words rounded-md bg-surface-recessed px-2 py-1.5 font-mono text-2xs text-foreground">
-                        {link.command}
-                      </pre>
-                    )}
-                    {link.cwd === null ? null : (
-                      <p className="truncate text-2xs text-subtle-foreground">{link.cwd}</p>
-                    )}
-                    {link.excerptUnavailable ? (
-                      <p className="text-2xs text-muted-foreground">Output excerpt unavailable.</p>
-                    ) : link.excerpt === null || link.excerpt === "" ? (
-                      <p className="text-2xs text-muted-foreground">No text output.</p>
-                    ) : (
-                      <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-md bg-surface-recessed px-2 py-1.5 font-mono text-2xs leading-relaxed text-readback-foreground">
-                        {link.excerpt}
-                      </pre>
-                    )}
-                  </>
-                ) : (
-                  <>
-                    <p className="text-2xs text-muted-foreground">Not linked</p>
-                    {entry.command === undefined ? null : (
-                      <pre className="whitespace-pre-wrap break-words rounded-md bg-surface-recessed px-2 py-1.5 font-mono text-2xs text-foreground">
-                        {entry.command}
-                      </pre>
-                    )}
-                  </>
-                )}
-                {entry.ref === undefined ? null : (
-                  <p className="break-words text-2xs text-subtle-foreground">{entry.ref}</p>
-                )}
-              </div>
-            </details>
-          ) : null}
-        </div>
+      <li className="min-w-0 space-y-1 py-1.5 first:pt-0 last:pb-0 [overflow-wrap:anywhere]">
+        <p className="text-xs leading-relaxed text-foreground">
+          <span
+            title={style.explain}
+            className={`mr-1.5 inline-flex items-center rounded-full px-1.5 align-middle text-2xs font-medium leading-[18px] ${style.pillClass}`}
+          >
+            {style.label}
+          </span>
+          <span>{entry.claim}</span>
+        </p>
+        {entry.ref === undefined ? null : (
+          <p className="text-caption text-muted-foreground">{entry.ref}</p>
+        )}
+        {command === undefined ? null : (
+          <pre className="whitespace-pre-wrap rounded-md bg-surface-recessed px-2 py-1.5 font-mono text-2xs text-foreground">
+            {command}
+          </pre>
+        )}
+        {link?.linked ? (
+          <>
+            <p
+              className={
+                link.exitCode !== null && link.exitCode !== 0
+                  ? "text-caption text-destructive-text"
+                  : "text-caption text-muted-foreground"
+              }
+            >
+              {`Event ${link.eventSeq}`}
+              {link.status === null ? "" : ` · ${link.status}`}
+              {link.exitCode === null ? "" : ` · Exit ${link.exitCode}`}
+            </p>
+            {link.cwd === null ? null : (
+              <p className="text-caption text-subtle-foreground">{link.cwd}</p>
+            )}
+            {link.excerptUnavailable ? (
+              <p className="text-caption text-muted-foreground">Output excerpt unavailable.</p>
+            ) : link.excerpt === null || link.excerpt === "" ? (
+              <p className="text-caption text-muted-foreground">No text output.</p>
+            ) : (
+              <pre className="max-h-40 overflow-auto whitespace-pre-wrap rounded-md bg-surface-recessed px-2 py-1.5 font-mono text-2xs leading-relaxed text-readback-foreground">
+                {link.excerpt}
+              </pre>
+            )}
+          </>
+        ) : command !== undefined || entry.eventSeq !== undefined ? (
+          <p className="text-caption text-muted-foreground">Not linked</p>
+        ) : null}
       </li>
     </ResourceContextMenu>
   );
@@ -221,7 +182,7 @@ function SectionLabel({
   return (
     <h3 className="flex items-center gap-1.5 text-caption font-medium text-subtle-foreground">
       <span>{label}</span>
-      {count === undefined ? null : <span className="tabular-nums">{count}</span>}
+      {count === undefined || count < 2 ? null : <span className="tabular-nums">{count}</span>}
       {changed ? (
         <span aria-hidden="true" className="size-1.5 rounded-full bg-timeline-accent" />
       ) : null}
@@ -249,11 +210,13 @@ function CardFacts({ facts, changed }: { facts: Card["facts"]; changed: boolean 
               className="min-w-0 rounded-lg bg-surface-recessed px-2.5 py-2 data-[wide]:col-span-2"
             >
               <dd
-                className={`${wide ? "line-clamp-2 break-words text-xs font-medium" : "truncate text-sm font-semibold tabular-nums"} ${toneClasses[fact.tone]}`}
+                className={`${wide ? "[overflow-wrap:anywhere] text-xs font-medium" : "[overflow-wrap:anywhere] text-sm font-semibold tabular-nums"} ${toneClasses[fact.tone]}`}
               >
                 {fact.value}
               </dd>
-              <dt className="truncate text-caption text-muted-foreground">{fact.label}</dt>
+              <dt className="[overflow-wrap:anywhere] text-caption text-muted-foreground">
+                {fact.label}
+              </dt>
             </div>
           );
         })}
@@ -265,7 +228,9 @@ function CardFacts({ facts, changed }: { facts: Card["facts"]; changed: boolean 
 function CardDeliverables({
   deliverables,
   changed,
+  compact = false,
 }: {
+  compact?: boolean;
   deliverables: Card["deliverables"];
   changed: boolean;
 }) {
@@ -273,7 +238,9 @@ function CardDeliverables({
 
   return (
     <section className="space-y-1" aria-label="Deliverables">
-      <SectionLabel label="Deliverables" count={deliverables.length} changed={changed} />
+      {compact ? null : (
+        <SectionLabel label="Deliverables" count={deliverables.length} changed={changed} />
+      )}
       <ul className="space-y-1">
         {deliverables.map((deliverable) => (
           <li key={`${deliverable.title}:${deliverable.href}`}>
@@ -289,8 +256,8 @@ function CardDeliverables({
               shouldOpen={(event) => isContainerContextMenuTarget(event.target, "a, button")}
             >
               <div className="min-w-0 space-y-1.5">
-                <div className="group -mx-2 flex items-center gap-2.5 rounded-lg px-2 py-1.5 transition-colors hover:bg-state-hover active:bg-state-active">
-                  <span className="grid size-8 shrink-0 place-items-center rounded-md bg-surface-recessed">
+                <div className="group -mx-2 flex items-center gap-2 rounded-lg px-2 py-1 transition-colors hover:bg-state-hover active:bg-state-active">
+                  <span className="grid shrink-0 place-items-center">
                     <Icon
                       name={deliverableIconName(deliverable.href)}
                       className="size-4 text-muted-foreground"
@@ -300,10 +267,10 @@ function CardDeliverables({
                   <div className="min-w-0 flex-1">
                     <Markdown
                       content={`[${escapeLinkTitle(deliverable.title)}](<${deliverable.href}>)`}
-                      className="min-w-0 truncate text-xs font-medium text-foreground [&>p]:m-0 [&>p]:truncate [&_a]:text-foreground [&_a]:no-underline [&_a]:hover:underline"
+                      className="min-w-0 text-xs font-medium [overflow-wrap:anywhere] [&>p]:m-0 [&_a]:text-timeline-accent [&_a]:no-underline [&_a]:hover:underline"
                     />
                     {deliverable.meta === undefined ? null : (
-                      <p className="truncate text-caption text-muted-foreground">
+                      <p className="[overflow-wrap:anywhere] text-caption text-muted-foreground">
                         {deliverable.meta}
                       </p>
                     )}
@@ -695,18 +662,14 @@ function GlanceNextSection({
       {lines.map((line) => (
         <p
           key={line.text}
-          className={`flex min-w-0 items-baseline gap-1.5 text-xs leading-snug ${toneClasses[line.tone]}`}
+          className={`min-w-0 text-xs leading-snug ${line.icon === null ? "space-y-0.5" : "flex items-start gap-1.5"} ${toneClasses[line.tone]}`}
         >
           {line.icon === null ? (
-            <span className="font-medium text-subtle-foreground">Next</span>
+            <span className="block text-caption font-medium text-subtle-foreground">Next</span>
           ) : (
-            <Icon
-              name={line.icon}
-              className="size-3.5 shrink-0 translate-y-0.5"
-              aria-hidden="true"
-            />
+            <Icon name={line.icon} className="mt-px size-3.5 shrink-0" aria-hidden="true" />
           )}
-          <span className="min-w-0 break-words">{line.text}</span>
+          <span className="block min-w-0 [overflow-wrap:anywhere]">{line.text}</span>
         </p>
       ))}
     </div>
@@ -734,7 +697,7 @@ function ProgressHeaderContent({
           className="mx-auto mb-2 hidden h-1 w-9 rounded-full bg-foreground/15 pointer-coarse:block"
         />
       ) : null}
-      <div className="flex items-baseline justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
         <span className="flex min-w-0 items-center gap-1.5 text-xs">
           {display.step === null ? (
             <>
@@ -770,34 +733,39 @@ function ProgressHeaderContent({
           </span>
         ) : null}
       </div>
-      {display.step === null ? null : (
-        <>
-          <GlancePhaseMeter
-            step={display.step}
-            complete={display.complete}
-            kind={display.kind}
-            className="mt-2 grid grid-cols-4 gap-1"
-          />
-          <span
-            aria-hidden="true"
-            className="mt-1 hidden grid-cols-4 gap-1 text-2xs text-subtle-foreground @[20rem]:grid"
-          >
-            {GLANCE_PHASES.map((phase, index) => (
-              <span
-                key={phase}
-                className={
-                  !display.complete && index + 1 === display.step
-                    ? "truncate font-medium text-foreground"
-                    : "truncate"
-                }
-              >
-                {phaseLabels[phase]}
-              </span>
-            ))}
-          </span>
-        </>
-      )}
     </>
+  );
+}
+
+function ProgressStrip({ display }: Pick<GlanceViewProps, "display">) {
+  if (display.step === null) return null;
+
+  return (
+    <div className="shrink-0 px-3.5 pb-2.5">
+      <GlancePhaseMeter
+        step={display.step}
+        complete={display.complete}
+        kind={display.kind}
+        className="grid grid-cols-4 gap-1"
+      />
+      <span
+        aria-hidden="true"
+        className="mt-1 hidden grid-cols-4 gap-1 text-2xs text-subtle-foreground @[20rem]:grid"
+      >
+        {GLANCE_PHASES.map((phase, index) => (
+          <span
+            key={phase}
+            className={
+              !display.complete && index + 1 === display.step
+                ? "truncate font-medium text-foreground"
+                : "truncate"
+            }
+          >
+            {phaseLabels[phase]}
+          </span>
+        ))}
+      </span>
+    </div>
   );
 }
 
@@ -839,7 +807,6 @@ export function GlanceView({
   onCollapse,
   headerButtonProps,
 }: GlanceViewProps) {
-  const [goalExpanded, setGoalExpanded] = useState(false);
   const changed = changedFields(diff);
   const cleanedGoal = goal !== null && goal.trim() !== "" ? goal.trim() : null;
 
@@ -849,16 +816,25 @@ export function GlanceView({
   const facts = card?.facts ?? [];
   const deliverables = card?.deliverables ?? [];
   const proof = card?.proof ?? [];
-  const hasLowerSections = facts.length > 0 || deliverables.length > 0 || proof.length > 0;
+  const complete = display.kind === "done" || display.kind === "ready-to-archive";
+
+  const singleLink =
+    complete &&
+    deliverables.length === 1 &&
+    deliverables[0]?.meta === undefined &&
+    deliverables[0]?.preview === undefined;
+
+  const hasLowerSections =
+    facts.length > 0 || (!singleLink && deliverables.length > 0) || proof.length > 0;
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden @container">
-      <div className="flex shrink-0 items-start pr-1.5">
+      <div className="flex shrink-0 items-center pr-1.5 py-1.5">
         {variant === "sheet" && headerButtonProps !== undefined ? (
           <button
             type="button"
             {...headerButtonProps}
-            className="block min-w-0 flex-1 cursor-pointer pl-3.5 pt-2.5 pb-2.5 text-left transition-colors hover:bg-state-hover/50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+            className="block min-w-0 flex-1 cursor-pointer pl-3.5 py-1 text-left transition-colors hover:bg-state-hover/50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
           >
             <ProgressHeaderContent
               display={display}
@@ -869,7 +845,7 @@ export function GlanceView({
             />
           </button>
         ) : (
-          <header className="min-w-0 flex-1 pl-3.5 pt-3 pb-2.5">
+          <header className="min-w-0 flex-1 pl-3.5 py-1.5">
             <ProgressHeaderContent
               display={display}
               presentation={presentation}
@@ -879,12 +855,9 @@ export function GlanceView({
             />
           </header>
         )}
-        {onCollapse && (
-          <div className="mt-1.5">
-            <CloseCardButton onClose={onCollapse} />
-          </div>
-        )}
+        {onCollapse && <CloseCardButton onClose={onCollapse} />}
       </div>
+      <ProgressStrip display={display} />
       <div
         id={bodyId}
         data-omnyo-glance-scroll=""
@@ -892,34 +865,33 @@ export function GlanceView({
       >
         {variant === "sheet" || !stale ? null : <StaleStatus stale />}
         {distinctGoal === null ? null : (
-          <button
-            type="button"
-            className="block w-full cursor-pointer text-left text-xs leading-snug text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-            onClick={() => setGoalExpanded(!goalExpanded)}
-          >
-            <span className={goalExpanded ? "" : "line-clamp-2"}>
-              <span className="font-medium text-subtle-foreground">Goal </span>
-              <span>{distinctGoal}</span>
-            </span>
-          </button>
+          <section className="space-y-0.5">
+            <SectionLabel label="Goal" />
+            <p className="text-xs leading-snug text-muted-foreground [overflow-wrap:anywhere]">
+              {distinctGoal}
+            </p>
+          </section>
         )}
-        <div
-          className={`border-l-2 pl-2.5 ${display.kind === "working" ? "border-timeline-accent" : "border-border"}`}
-        >
-          <p className="flex items-center gap-1.5 text-caption font-medium text-subtle-foreground">
-            <span>Now</span>
-            {changed.has("headline") ? (
-              <span aria-hidden="true" className="size-1.5 rounded-full bg-timeline-accent" />
-            ) : null}
-          </p>
+        <section className="space-y-0.5">
+          <SectionLabel
+            label={complete ? "Result" : "Now"}
+            changed={changed.has("headline") || (singleLink && changed.has("deliverables"))}
+          />
           <p
             key={presentation.headline}
             aria-live="polite"
-            className="mt-0.5 text-sm font-medium leading-snug text-foreground text-pretty motion-safe:animate-[glance-text-in_var(--motion-duration-base)_var(--motion-ease-out)] motion-reduce:animate-none"
+            className="text-sm font-medium leading-snug text-foreground text-pretty [overflow-wrap:anywhere] motion-safe:animate-[glance-text-in_var(--motion-duration-base)_var(--motion-ease-out)] motion-reduce:animate-none"
           >
             {presentation.headline}
           </p>
-        </div>
+          {singleLink ? (
+            <CardDeliverables
+              compact
+              deliverables={deliverables}
+              changed={changed.has("deliverables")}
+            />
+          ) : null}
+        </section>
         <GlanceNextSection
           threadId={threadId}
           variant={variant}
@@ -948,7 +920,9 @@ export function GlanceView({
         {hasLowerSections ? (
           <div className="space-y-3 border-t border-border-hairline pt-3">
             <CardFacts facts={facts} changed={changed.has("facts")} />
-            <CardDeliverables deliverables={deliverables} changed={changed.has("deliverables")} />
+            {singleLink ? null : (
+              <CardDeliverables deliverables={deliverables} changed={changed.has("deliverables")} />
+            )}
             <CardEvidence proof={proof} proofs={proofs} changed={changed.has("proof")} />
           </div>
         ) : null}
@@ -1266,7 +1240,7 @@ export function GlanceCard({ threadId, showArchiveAction = true }: GlanceCardPro
       label="Chat card"
       items={copyItems}
       shouldOpen={(event) =>
-        isContainerContextMenuTarget(event.target, "a, details") ||
+        isContainerContextMenuTarget(event.target, "a, pre") ||
         Boolean(
           event.target instanceof Element &&
           event.target.closest("button[data-glance-card-toggle]") !== null,

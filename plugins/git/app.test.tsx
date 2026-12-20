@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent } from "@testing-library/react";
+import { cleanup, fireEvent, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
   ExperimentalThreadGit,
@@ -290,7 +290,9 @@ describe("Git changes", () => {
       "PR #12 · Ready to merge",
     );
     openPopover(slot);
-    expect(slot.getByText("Ready to merge")).toBeTruthy();
+    expect(
+      within(slot.getByRole("dialog")).getByText("Ready to merge"),
+    ).toBeTruthy();
     fireEvent.click(slot.getByRole("button", { name: "Squash" }));
     expect(merge).toHaveBeenCalledWith("squash");
   });

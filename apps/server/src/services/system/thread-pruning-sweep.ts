@@ -16,13 +16,13 @@ export interface ThreadPruningSweepLimits {
 }
 
 export const THREAD_PRUNING_SWEEP_LIMITS: ThreadPruningSweepLimits = {
-  elapsedBudgetMs: 250,
-  maxAdvances: 64,
+  elapsedBudgetMs: 400,
+  maxAdvances: 128,
 };
 
 export const THREAD_PRUNING_ADVANCE_TARGET_MS = 25;
 
-export const THREAD_PRUNING_SWEEP_BATCH_SIZE = 64;
+export const THREAD_PRUNING_SWEEP_BATCH_SIZE = 256;
 
 const MIN_BATCH_SIZE = 16;
 

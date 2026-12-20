@@ -255,6 +255,8 @@ export const MENU_EXCLUDED_COMMANDS: Readonly<
   Partial<Record<AppCommandId, string>>
 > = {
   "app.back": "Bare Escape belongs to the focused view",
+  "newChat.previousProject": "Only available in the new chat composer",
+  "newChat.nextProject": "Only available in the new chat composer",
   "panel.previousNewTabItem": "Only available in the New Tab list",
   "panel.nextNewTabItem": "Only available in the New Tab list",
   "browser.reload": "Conflicts with window reload",

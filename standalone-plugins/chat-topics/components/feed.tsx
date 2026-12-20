@@ -41,7 +41,7 @@ import { NeedsYouAction, NeedsYouFoot } from "./needs-you.tsx";
 import { rowLine, runningRows, upcomingLabel } from "../lib/feed.ts";
 import { useGlanceCards } from "../lib/glance.ts";
 import { openIntentFromClick } from "../lib/list-memory.ts";
-import { foldNeedsYou, needsYouTone, rootRowKey, type NeedsYouTone } from "../lib/needs-you.ts";
+import { needsYouTone, type NeedsYouTone } from "../lib/needs-you.ts";
 import {
   INBOX_GROUP_LABEL,
   inboxGroupOf,
@@ -62,14 +62,7 @@ import { useQuestions } from "../lib/use-questions.ts";
 import type { AnswerFlights } from "../lib/ui-machines.ts";
 import { chatTapOptions } from "../lib/chat-tap.ts";
 import { useThreadPrefetchHandlers } from "../lib/thread-prefetch.ts";
-import {
-  setRunningExpanded,
-  setRunningShowAll,
-  toggleNeedsYouShowAll,
-  useNeedsYouShowAll,
-  useRunningExpanded,
-  useRunningRowsLimit,
-} from "../lib/feed-store.ts";
+import { setRunningExpanded, useRunningExpanded } from "../lib/feed-store.ts";
 import {
   SHELF_SECTION,
   buildTree,
@@ -161,7 +154,6 @@ import {
   type InboxLayout,
 } from "../lib/inbox-layout.ts";
 import { setLocalInboxStatusOrder, useSyncedInboxStatusOrder } from "../lib/use-inbox-sync.ts";
-import type { ShelfPages } from "../lib/plugin-sdk-shelf.ts";
 import { familyChildCount } from "../lib/subagents.ts";
 import type { Tag } from "../lib/tags.ts";
 import {
@@ -176,7 +168,7 @@ import { useInbox, type InboxOutcome } from "../lib/use-inbox.ts";
 import { ChatActionsMenu, ChatRowMenu } from "./chat-actions.tsx";
 import { RenameAlert, useInlineTitleEdit } from "./title-edit.tsx";
 import { ListMotion } from "./list-motion.tsx";
-import { ChatSpinner } from "./chat-spinner.tsx";
+import { ProjectOrbit } from "./chat-spinner.tsx";
 import { DOT_LABEL, StateDot, nodeDot, type DotKind } from "./state-dot.tsx";
 import { tagMenuItems } from "./tags.tsx";
 import {
@@ -205,8 +197,6 @@ import { useScrolledPast } from "../lib/scrolled-past.ts";
 import { useSubchatExpansion } from "../lib/subchat-expansion.ts";
 
 const COMPOSER_WAIT_MS = 3000;
-
-const NEEDS_LIST = "inbox";
 
 const MOVE_TOAST_ID = "chat-topics-inbox-move";
 
@@ -450,23 +440,6 @@ function openRowFromClick(
   openFromClick(event, open);
 }
 
-export function ShelfMore({ pages, className }: { pages: ShelfPages; className: string }) {
-  return (
-    <button
-      type="button"
-      className={className}
-      disabled={pages.isFetchingNextPage}
-      onClick={() => void pages.fetchNextPage()}
-    >
-      {pages.isFetchingNextPage
-        ? "Loading…"
-        : pages.isFetchNextPageError
-          ? "Retry loading"
-          : "Show more"}
-    </button>
-  );
-}
-
 const EDITABLE = "input, textarea, select, [contenteditable], [data-sidebar-rename-editor]";
 
 export function FocusComposer({ threadId, onDone }: { threadId: string; onDone: () => void }) {
@@ -532,11 +505,7 @@ function RowProject({ entry, mark, context }: RowProjectProps) {
     <span className="ctf-row-project" aria-hidden>
       <ProjectIcon projectId={entry.projectId} className="ctf-row-project-icon" />
       {mark === "run" ? (
-        <ChatSpinner
-          project
-          thread={context.byId.get(entry.threadId)}
-          done={runningProgress(entry)?.done}
-        />
+        <ProjectOrbit />
       ) : entry.state === "finished" && context.justFinished.has(entry.threadId) ? (
         <svg className="ctf-orbit-done" viewBox="0 0 18 18">
           <path d="M4.6 9.1 7.7 12.2 13.8 5.7" pathLength="1" />
@@ -1586,6 +1555,8 @@ function FeedMember(props: FeedMemberProps) {
 }
 
 function RunProgress({ progress }: { progress: RunningProgress }) {
+  if (progress.done === 0) return null;
+
   return (
     <span
       className="ctf-progress"
@@ -1770,14 +1741,12 @@ export function InboxFeed({
 
   const inbox = useInbox();
   const runningExpanded = useRunningExpanded();
-  const runningLimit = useRunningRowsLimit();
   const sections = useInboxSections();
   const groups = useMemo(() => inboxGroups(sections.order, sections.hidden), [sections]);
   const sectionOrder = useMemo(() => groups.flatMap((group) => group.members), [groups]);
   const showEmpty = sections.showEmpty;
   const groupDrag = useSectionDrag<InboxGroupKey>(!touch, moveInboxGroup);
   const [arriving, setArriving] = useState<InboxGroupKey | InboxSectionKey | null>(null);
-  const showAllNeeds = useNeedsYouShowAll(NEEDS_LIST);
 
   const glance = useGlanceCards();
   const questions = useQuestions(threads);
@@ -1985,10 +1954,9 @@ export function InboxFeed({
     () =>
       runningRows(
         rootItems.filter((item) => !item.nested && feedItemSection(item) === "run"),
-        runningLimit,
         (item) => itemActivityAt(item, byId, tree),
       ),
-    [rootItems, runningLimit, byId, tree],
+    [rootItems, byId, tree],
   );
 
   const items = useMemo(() => {
@@ -2026,7 +1994,7 @@ export function InboxFeed({
         : section === "waiting"
           ? waitingOrder(rows, now, (row) => itemActivityAt(row, byId, tree))
           : section === "run"
-            ? running.rows
+            ? running
             : rows) {
         visible.push(item);
         const node = tree.nodes.get(itemThreadId(item));
@@ -2065,16 +2033,6 @@ export function InboxFeed({
 
   const needItems = useMemo(() => items.filter(needsYou), [items]);
 
-  const openRoots = [
-    rootRowKey(items, cursorKey),
-    rootRowKey(
-      items,
-      items.find((item) => itemThreadId(item) === activeThreadId && item.section !== "shelf")
-        ?.key ?? null,
-    ),
-  ];
-
-  const needs = foldNeedsYou(needItems, showAllNeeds, (item) => openRoots.includes(item.key));
   const itemsRef = useRef(items);
   const cursorRef = useRef(cursor);
 
@@ -3012,17 +2970,8 @@ export function InboxFeed({
 
   const needsList = (failedCount: number): ReactNode => (
     <div className="ctf-section" data-open data-arrive={arrive("need")}>
-      {members(needs.shown)}
-      <NeedsYouFoot
-        toggle={needs.toggle}
-        hidden={needs.hidden.map((item) => ({
-          threadId: itemThreadId(item),
-          projectId: item.entry.projectId,
-        }))}
-        failed={failedCount}
-        onToggle={() => toggleNeedsYouShowAll(NEEDS_LIST)}
-        onRetryAll={() => void retryAll()}
-      />
+      {members(needItems)}
+      <NeedsYouFoot failed={failedCount} onRetryAll={() => void retryAll()} />
     </div>
   );
 
@@ -3060,21 +3009,7 @@ export function InboxFeed({
 
   const memberBody: Readonly<Record<Exclude<InboxSectionKey, "need" | "failed">, () => ReactNode>> =
     {
-      run: () => (
-        <>
-          {members(rowsOf("run"))}
-          {running.remaining > 0 ? (
-            <button
-              type="button"
-              className="ct-more ctf-more-running"
-              data-more-running=""
-              onClick={() => setRunningShowAll(true)}
-            >
-              {running.remaining} more running
-            </button>
-          ) : null}
-        </>
-      ),
+      run: () => members(rowsOf("run")),
       finished: () => members(rowsOf("finished")),
       ready: () => members(rowsOf("ready")),
       waiting: () =>

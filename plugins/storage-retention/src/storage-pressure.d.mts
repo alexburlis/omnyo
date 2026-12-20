@@ -10,6 +10,8 @@ export function reserveStorage(
     minimumFreeBytes: number;
     build?: boolean;
     transient?: boolean;
+    usageDirectory?: string;
+    baselineBytes?: number;
   },
 ): Promise<null | (() => Promise<void>)>;
 

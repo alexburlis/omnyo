@@ -2,16 +2,20 @@ import { performance } from "node:perf_hooks";
 import { eq } from "drizzle-orm";
 import { describe, expect, it, vi } from "vitest";
 import {
+  ARCHIVED_EVENT_OUTPUT_RETENTION_MS,
   COMPLETED_EVENT_OUTPUT_RETENTION_MS,
+  archiveThread,
   createConnection,
   createProject,
   createThread,
   events,
+  hydrateRetainedEventOutputRows,
   maintenanceScanCursors,
   migrate,
   noopNotifier,
   retainedEventOutputs,
   threadPruningWork,
+  threads,
   upsertHost,
   type DbConnection,
 } from "@omnyo/db";
@@ -99,6 +103,7 @@ function fixture(kind: SweepKind, sizes: readonly number[]) {
         db.insert(retainedEventOutputs)
           .values({
             eventId: id,
+            threadId: thread.id,
             outputPath: "aggregatedOutput",
             value: JSON.stringify(output(size)),
             expiresAt: NOW - 1,
@@ -192,10 +197,15 @@ describe("retained output transaction batches", () => {
           );
         } else {
           const outputs = f.db.select().from(retainedEventOutputs).all();
-          expect(outputs.map((row) => row.value)).toEqual([
-            JSON.stringify("x".repeat(40_000)),
-            JSON.stringify("x".repeat(40_000)),
-          ]);
+          expect(outputs).toHaveLength(2);
+          expect(outputs.every((row) => row.value.length < 40_000)).toBe(true);
+          expect(
+            hydrateRetainedEventOutputRows(
+              f.db,
+              f.db.select().from(events).all(),
+              NOW,
+            ).map((row) => JSON.parse(row.data).item.aggregatedOutput),
+          ).toEqual(["x".repeat(40_000), "x".repeat(40_000)]);
           expect(
             outputs.every(
               (row) =>
@@ -286,12 +296,20 @@ describe("retained output transaction batches", () => {
         const outputs = f.db.select().from(retainedEventOutputs).all();
 
         if (kind === "expiry") expect(outputs).toEqual([]);
-        else
-          expect(outputs.map((row) => row.value)).toEqual(
-            [300_000, 40_000, 40_000].map((size) =>
-              JSON.stringify("x".repeat(size)),
-            ),
-          );
+        else {
+          const sizes = [300_000, 40_000, 40_000];
+          expect(outputs).toHaveLength(sizes.length);
+          expect(
+            outputs.every((row, index) => row.value.length < sizes[index]!),
+          ).toBe(true);
+          expect(
+            hydrateRetainedEventOutputRows(
+              f.db,
+              f.db.select().from(events).all(),
+              NOW,
+            ).map((row) => JSON.parse(row.data).item.aggregatedOutput),
+          ).toEqual(sizes.map((size) => "x".repeat(size)));
+        }
       } finally {
         clock.mockRestore();
         f.db.$client.close();
@@ -347,6 +365,121 @@ describe("retained output transaction batches", () => {
 
     try {
       expect(await observeExpiryYields(f)).toEqual([2, 1, 0]);
+    } finally {
+      clock.mockRestore();
+      f.db.$client.close();
+    }
+  });
+
+  it("deletes unexpired retained outputs for threads archived beyond retention while keeping active and recently archived threads", async () => {
+    const f = fixture("expiry", [1]);
+
+    const recentThread = createThread(f.db, noopNotifier, {
+      projectId: f.thread.projectId,
+      providerId: "codex",
+    });
+
+    const activeThread = createThread(f.db, noopNotifier, {
+      projectId: f.thread.projectId,
+      providerId: "codex",
+    });
+
+    try {
+      f.db
+        .update(retainedEventOutputs)
+        .set({ expiresAt: NOW + COMPLETED_EVENT_OUTPUT_RETENTION_MS })
+        .where(eq(retainedEventOutputs.eventId, "maintenance-1"))
+        .run();
+
+      for (const [id, threadId] of [
+        ["recent-archived-event", recentThread.id],
+        ["active-event", activeThread.id],
+      ] as const) {
+        f.db
+          .insert(events)
+          .values({
+            id,
+            threadId,
+            scopeKind: "turn",
+            turnId: "maintenance-turn",
+            sequence: 1,
+            type: "item/completed",
+            itemId: id,
+            itemKind: "commandExecution",
+            createdAt: NOW,
+            data: JSON.stringify({
+              item: {
+                id,
+                type: "commandExecution",
+                aggregatedOutput: "preview",
+              },
+            }),
+          })
+          .run();
+        f.db
+          .insert(retainedEventOutputs)
+          .values({
+            eventId: id,
+            threadId,
+            outputPath: "aggregatedOutput",
+            value: JSON.stringify("x".repeat(16)),
+            expiresAt: NOW + COMPLETED_EVENT_OUTPUT_RETENTION_MS,
+          })
+          .run();
+      }
+
+      archiveThread(f.db, noopNotifier, f.thread.id);
+      archiveThread(f.db, noopNotifier, recentThread.id);
+      f.db
+        .update(threads)
+        .set({ archivedAt: NOW - ARCHIVED_EVENT_OUTPUT_RETENTION_MS - 1 })
+        .where(eq(threads.id, f.thread.id))
+        .run();
+      f.db
+        .update(threads)
+        .set({ archivedAt: NOW - ARCHIVED_EVENT_OUTPUT_RETENTION_MS + 1 })
+        .where(eq(threads.id, recentThread.id))
+        .run();
+
+      await f.run();
+
+      expect(
+        f.db
+          .select({ eventId: retainedEventOutputs.eventId })
+          .from(retainedEventOutputs)
+          .all()
+          .map((row) => row.eventId)
+          .sort(),
+      ).toEqual(["active-event", "recent-archived-event"]);
+    } finally {
+      f.db.$client.close();
+    }
+  });
+
+  it("stops the expiry sweep early when elapsed wall-clock time exceeds the sweep budget", async () => {
+    const f = fixture("expiry", [1, 1, 1, 1, 1]);
+    let elapsed = 0;
+
+    const clock = vi
+      .spyOn(performance, "now")
+      .mockImplementation(() => elapsed);
+
+    f.db.$client.function("advance_sweep_clock", () => {
+      elapsed += 150;
+    });
+    f.db.$client
+      .exec(`CREATE TRIGGER slow_expiry_budget AFTER DELETE ON retained_event_outputs
+      BEGIN SELECT advance_sweep_clock(); END`);
+
+    try {
+      await f.run();
+
+      const remaining = f.db
+        .select({ eventId: retainedEventOutputs.eventId })
+        .from(retainedEventOutputs)
+        .all();
+
+      expect(remaining).toHaveLength(3);
     } finally {
       clock.mockRestore();
       f.db.$client.close();

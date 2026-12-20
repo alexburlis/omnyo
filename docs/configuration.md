@@ -1048,6 +1048,12 @@ them has focus or a dialog is open, and with nothing to undo or redo the key
 passes through. The history lasts until the window reloads. Delete can't be
 undone.
 
+On desktop, `Mod+N` starts a chat in the current tab. In the main pane,
+`Mod+T` opens a new tab with recent chats, search, and a New chat button.
+Use the arrow keys and Enter to choose a chat. Choosing an open chat returns
+to its tab. Escape clears the search, then closes the picker tab.
+With the right panel focused, `Mod+T` opens the panel’s own tab picker.
+
 On macOS, right-panel tabs use `panel.previousTab` / `panel.nextTab` with
 `Command+Control+ArrowLeft` / `Command+Control+ArrowRight`. They wrap through visible
 tabs and each pane's New tab button in displayed order across the active
@@ -1115,13 +1121,15 @@ four seconds to show hints. Set the preference with
 | Layout    | Previous / next chat pane                 | Unassigned                        | While split              |
 | Layout    | Focus chat pane 1–8                       | Platform defaults above           | Split (web / desktop)    |
 | Layout    | Maximize / restore chat pane              | `Mod+Shift+E`                     | While split              |
+| Layout    | Chat picker in new tab / close tab        | `Mod+T` / `Mod+W`                 | Desktop main pane        |
 | Layout    | Close focused chat pane                   | `Mod+Shift+X`                     | While split              |
 | Window    | New window                                | `Mod+Shift+N`                     | Desktop                  |
 | Window    | Go back / go forward                      | Surface defaults above            | Desktop / web            |
 | Window    | Settings                                  | `Mod+,`                           | All clients              |
 | Window    | Open data directory                       | Unassigned                        | Desktop                  |
 | Layout    | Toggle sidebar                            | `Mod+\`                           | All clients              |
-| Panel     | New tab / close tab / toggle              | `Mod+T` / `Mod+W` / `Mod+Shift+J` | All clients              |
+| Panel     | New panel tab / close tab                 | `Mod+T` / `Mod+W`                 | Desktop right panel      |
+| Panel     | Toggle panel                              | `Mod+Shift+J`                     | All clients              |
 | Workspace | Quick open file / toggle diff             | `Mod+P` / `Mod+D`                 | All clients              |
 | Workspace | Open terminal                             | `Mod+Shift+Enter` / `Mod+Shift+T` | Web / desktop            |
 | Workspace | Open in preferred app                     | `Mod+O`                           | All clients              |
@@ -1676,8 +1684,12 @@ client wrote first, so a stale window cannot silently clobber a newer value.
 | `sidebar.hiddenGroups`               | Projects hidden in the project list (`project:<id>`); also a legacy import source for the Thread list plugin     |
 | `sidebar.footerOrder`                | Footer action order                                                                                              |
 | `sidebar.hiddenFooterItems`          | Footer actions moved into More, plus `pinned:<key>` built-in actions added to the footer                         |
-| `sidebar.pluginPanelOrder`           | Pinned tool order                                                                                                |
-| `sidebar.visiblePluginPanels`        | Destinations shown, or `null` for every destination                                                              |
+| `sidebar.railItems`                  | Visible shortcut IDs in display order, or `null` to use existing pins or installed defaults                      |
+| `sidebar.railIconSize`               | Desktop icon size from 75 to 125 percent (default 100)                                                           |
+| `sidebar.pinnedTools`                | Previous tool pins, used until the strip is customized                                                           |
+| `sidebar.hiddenSpaces`               | Previously hidden Team or Canvas shortcuts                                                                       |
+| `sidebar.pluginPanelOrder`           | Legacy navigation order                                                                                          |
+| `sidebar.visiblePluginPanels`        | Legacy panel visibility used to seed pins                                                                        |
 | `sidebar.threadListProvider`         | Plugin key or `__automatic__` (default)                                                                          |
 | `infoPanel.collapsedSections`        | Collapsed thread Info panel sections (`commits`, `uncommittedChanges`, `childThreads`, `forks`, `threadStorage`) |
 | `modelPicker.favorites`              | Ordered favorite provider, model, reasoning, and tier objects ([Model picker](#model-picker))                    |
@@ -1699,19 +1711,28 @@ Use `omnyo settings ui reset sidebar.threadListProvider` to restore Automatic, o
 `omnyo settings ui set sidebar.threadListProvider <plugin-id>/<slot-id>` to select
 another plugin. The SDK exposes the same setting through `uiPreferences`.
 
-The sidebar is one column. On desktop it starts with the window controls, then
-the app strip: Chats, Bots, Team, Work and Canvas, your pinned tools, and Tools,
-which lists every other destination. The open app shows its name; the others show
-an icon and a tooltip. When space runs out, pinned tools fold into Tools. Below
-the strip, the project row switches projects and holds Search and New chat. The
-list for the open app fills the middle, and the footer holds your account,
-usage, updates, machines and Settings. Hiding the sidebar hides the whole column.
+The desktop sidebar starts with the window controls and a strip of shortcuts.
+By default, the strip shows Inbox, Chats, Bots, Team, Tasks, Canvas and GitHub
+when available. The icons adjust to the sidebar width and wrap onto extra rows.
+Click the title above the strip to search **All apps**. **Pinned** follows the
+order on your strip. Hover over a tile and click **−** to unpin it. Find it
+again under **Available** and click **+** to put it back. Use the arrow keys
+to move between apps and Alt+Enter to toggle a pin. Plugins without a
+navigation panel are managed in **Plugins** and have no shortcut.
 
-Right-click the strip and choose Customize apps to show or hide Team and Canvas
-and to pin tools. While it is open, pinned tools wiggle: drag them, or press
-Alt+Left/Right, to reorder. New chat cannot be hidden.
-`sidebar.pluginPanelOrder` and `sidebar.visiblePluginPanels` seed the pinned
-tools and their order.
+Right-click an icon to adjust the size of all icons. Choose Small, Default or
+Large, or drag the slider for a size in between. Choose **Customize apps** to
+show or hide shortcuts, including the Tools launcher. Drag icons in the strip
+or press Alt+Left or Alt+Right to reorder. Drag between the list and the strip
+to pin or unpin a shortcut.
+
+`sidebar.railItems` accepts space IDs (`inbox`, `agents`, `bots`, `team`, `work`,
+`canvas`), the launcher ID `tools` and panel keys such as `workspace-github/github`.
+Chats uses `agents` and Tasks uses `work`. An empty list hides every shortcut.
+
+The project row below the strip switches projects and holds Search and New chat.
+The open app's list fills the middle. The footer holds your account, usage,
+updates, machines and Settings. Hiding the sidebar hides the whole column.
 
 On narrow windows and phones the sidebar is a drawer. The project name is its
 title, beside updates, the ⋯ menu and your account, which holds Settings, usage

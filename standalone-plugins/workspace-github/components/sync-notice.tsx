@@ -1,29 +1,39 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { absoluteTime } from "../data.js";
 import { Button } from "@omnyo/shared-ui/button";
 import { Icon } from "@omnyo/shared-ui/icon";
 
 const STORAGE_KEY = "omnyo-plugin-workspace-github:dismissed-sync-notice";
 
-const SYNC_ERROR = /^Sync failed for ([^;]+); any displayed rows are from the previous sync\.$/u;
+const SYNC_ERROR = /^Sync failed for ([^;]+); (.+)$/u;
+
+const PAUSED = /^Sync paused for (\S+) until ([^;]+);/u;
 
 const MISSING_FOLDER = /^Could not inspect (.+): ENOENT:/u;
 
 export function failedRepo(warning: string): string | undefined {
-  return SYNC_ERROR.exec(warning)?.[1];
+  return SYNC_ERROR.exec(warning)?.[1] ?? PAUSED.exec(warning)?.[1];
 }
 
 function groupNotices(warnings: string[], notices: string[], error: string | null) {
   const folders = new Set<string>();
   const repositories = new Set<string>();
+  const paused = new Set<string>();
   const offline = new Set(notices);
   const other = new Set<string>();
 
   for (const warning of warnings) {
-    const repo = failedRepo(warning);
+    const failure = SYNC_ERROR.exec(warning);
+    const pause = PAUSED.exec(warning);
     const folder = MISSING_FOLDER.exec(warning)?.[1];
 
-    if (repo !== undefined) repositories.add(repo);
-    else if (folder !== undefined) folders.add(folder);
+    if (pause && absoluteTime(pause[2])) {
+      paused.add(`${pause[1]} · Retry after ${absoluteTime(pause[2])}`);
+    } else if (failure) {
+      repositories.add(
+        failure[2].startsWith("any displayed rows") ? failure[1] : `${failure[1]} · ${failure[2]}`,
+      );
+    } else if (folder !== undefined) folders.add(folder);
     else other.add(warning);
   }
 
@@ -37,6 +47,11 @@ function groupNotices(warnings: string[], notices: string[], error: string | nul
       title: "Repositories that failed to sync",
       entries: [...repositories],
       hint: "Rows for these repositories are from the last successful sync.",
+    },
+    {
+      title: "Paused repositories",
+      entries: [...paused],
+      hint: "Showing cached rows. Refresh to retry now.",
     },
     { title: "Machine status", entries: [...offline], hint: null },
     { title: "Other sync issues", entries: [...other], hint: null },
@@ -188,24 +203,25 @@ export function SyncNotice({
       <div
         id={detailId}
         hidden={!open}
-        className="max-h-72 space-y-2 overflow-y-auto border-t border-border px-3 py-2 text-xs leading-5"
+        className="max-h-[min(14rem,25dvh)] space-y-2 overflow-y-auto border-t border-border px-3 py-2 text-xs leading-5"
       >
-        {groups.map(({ title: groupTitle, entries, hint }) => (
-          <section key={groupTitle} aria-label={groupTitle} className="space-y-0.5">
-            <h3 className="font-medium">
-              {groupTitle}{" "}
-              <span className="tabular-nums text-muted-foreground">({entries.length})</span>
-            </h3>
-            {hint === null ? null : <p className="text-muted-foreground">{hint}</p>}
-            <ul className="space-y-0.5 border-l border-border pl-3 text-muted-foreground">
-              {entries.map((entry) => (
-                <li key={entry} className="break-all">
-                  {entry}
-                </li>
-              ))}
-            </ul>
-          </section>
-        ))}
+        {open &&
+          groups.map(({ title: groupTitle, entries, hint }) => (
+            <section key={groupTitle} aria-label={groupTitle} className="space-y-0.5">
+              <h3 className="font-medium">
+                {groupTitle}{" "}
+                <span className="tabular-nums text-muted-foreground">({entries.length})</span>
+              </h3>
+              {hint === null ? null : <p className="text-muted-foreground">{hint}</p>}
+              <ul className="space-y-0.5 border-l border-border pl-3 text-muted-foreground">
+                {entries.map((entry) => (
+                  <li key={entry} className="break-all">
+                    {entry}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ))}
       </div>
     </section>
   );

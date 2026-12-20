@@ -95,6 +95,7 @@ describe("timeline scroll snapshots", () => {
     expect(resolveAnchorElement(scrollArea, "row_2", null)).toBe(row);
     expect(resolveAnchorElement(scrollArea, "row_2", 1)?.tagName).toBe("PRE");
     expect(resolveAnchorElement(scrollArea, "row_2", 5)).toBe(row);
+    expect(resolveAnchorElement(scrollArea, "row_2", 5, "none")).toBeNull();
     expect(resolveAnchorElement(scrollArea, "row_9", 0)).toBeNull();
   });
 });

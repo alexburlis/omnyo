@@ -139,16 +139,41 @@ it("keeps the illustrated choices, View command and other windows in sync", asyn
     ).toHaveLength(2);
     await expectMenu("Switch to Minimalist UI");
     act(() => mocks.received.at(-1)?.(command));
+    expect(localStorage.getItem(key)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Apply Minimalist" }));
     expect(mode("Minimalist").checked).toBe(true);
     expect(document.documentElement.dataset.interfaceDetail).toBe("minimalist");
     expect(localStorage.getItem(key)).toBe("minimalist");
     await expectMenu("Switch to Detailed UI");
     act(() => mocks.received.at(-1)?.(command));
+    fireEvent.click(screen.getByRole("button", { name: "Apply Detailed" }));
     expect(mode("Detailed").checked).toBe(true);
     fireEvent.click(mode("Minimalist"));
+    fireEvent.click(screen.getByRole("button", { name: "Apply Minimalist" }));
+
+    const option = (name: string) =>
+      screen.getByLabelText<HTMLInputElement>(name);
+
+    const apps = "Keep the app strip expanded";
+    const timing = "Show individual step timing";
+    expect(option(apps).checked).toBe(true);
+    fireEvent.click(option(apps));
+    expect(option(apps).checked).toBe(false);
+    expect(option(timing).checked).toBe(false);
+    fireEvent.click(option("Show running chat context"));
+    expect(document.documentElement.dataset.chatContext).toBe("true");
+    expect(document.documentElement.dataset.chatAge).toBe("false");
+    fireEvent.click(mode("Minimalist"));
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(option(apps).checked).toBe(false);
     view.unmount();
     render(controls);
     expect(mode("Minimalist").checked).toBe(true);
+    expect(option(apps).checked).toBe(false);
+    fireEvent.click(mode("Minimalist"));
+    fireEvent.click(screen.getByRole("button", { name: "Apply Minimalist" }));
+    expect(option(apps).checked).toBe(true);
+    expect(document.documentElement.dataset.chatContext).toBe("false");
     localStorage.setItem(key, "detailed");
     fireEvent(
       window,
@@ -162,6 +187,41 @@ it("keeps the illustrated choices, View command and other windows in sync", asyn
     await expectMenu("Switch to Minimalist UI");
   } finally {
     localStorage.removeItem(key);
+    localStorage.removeItem("omnyo.interfaceOptions");
+  }
+});
+
+it("changes each detail independently and asks before restoring Detailed", () => {
+  render(
+    <Provider>
+      <MemoryRouter>
+        <AppCommandProvider>
+          <InterfaceDetailCommand />
+          <InterfaceDetailSetting />
+        </AppCommandProvider>
+      </MemoryRouter>
+    </Provider>,
+  );
+
+  try {
+    fireEvent.click(screen.getByText("Customize interface"));
+    const choices = screen.getAllByRole<HTMLInputElement>("checkbox");
+    expect(choices.length).toBe(24);
+
+    for (const choice of choices) {
+      fireEvent.click(choice);
+      expect(choices.filter((item) => !item.checked)).toEqual([choice]);
+      fireEvent.click(choice);
+    }
+
+    fireEvent.click(choices[0]!);
+    fireEvent.click(screen.getByRole("radio", { name: "Detailed" }));
+    expect(choices[0]!.checked).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Apply Detailed" }));
+    expect(choices.every((item) => item.checked)).toBe(true);
+  } finally {
+    localStorage.removeItem("omnyo.interfaceDetail");
+    localStorage.removeItem("omnyo.interfaceOptions");
   }
 });
 

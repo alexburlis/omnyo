@@ -40,6 +40,7 @@ type HostResult = {
   noSuggestionReason?: string | null;
   archiveReadiness: {
     ready: boolean;
+    kind?: "informational" | "action";
     reason: string;
     waitingOn?: string | null;
     ask?: string | null;
@@ -496,7 +497,9 @@ async function complete(
   pending.resolve({
     text,
     promptVersion: "desktop-v1",
-    archiveReadiness,
+    archiveReadiness: archiveReadiness?.ready
+      ? { kind: "action", ...archiveReadiness }
+      : archiveReadiness,
   });
   await pending.promise;
   await new Promise<void>((resolve) => setTimeout(resolve, 0));
@@ -674,7 +677,7 @@ describe("prediction server public boundaries", () => {
         text: null,
         noSuggestionReason: "The work is complete.",
         promptVersion: "desktop-v1",
-        archiveReadiness: { ready: true, reason: "Done." },
+        archiveReadiness: { kind: "action", ready: true, reason: "Done." },
       });
       await vi.waitFor(() =>
         expect(test.source.thread.work?.assessment.suggestion).toBe("omitted"),
@@ -880,6 +883,7 @@ describe("prediction server public boundaries", () => {
         : "Required verification is pending.";
 
       const archiveReadiness = {
+        ...(ready ? { kind: "action" as const } : {}),
         ready,
         reason,
         waitingOn,
@@ -1475,7 +1479,7 @@ describe("prediction server public boundaries", () => {
     await complete(test.pending, null, { ready: true, reason: "Done." });
     await vi.waitFor(async () =>
       expect(await test.state()).toMatchObject({
-        archiveReadiness: { ready: true, reason: "Done." },
+        archiveReadiness: { kind: "action", ready: true, reason: "Done." },
       }),
     );
     expect(test.source.thread.work?.archive.recommended).toBe(false);
@@ -1503,7 +1507,7 @@ describe("prediction server public boundaries", () => {
       return poolPredictionSchema.parse({
         text: null,
         promptVersion: "desktop-v1",
-        archiveReadiness: { ready: true, reason: "Done." },
+        archiveReadiness: { kind: "action", ready: true, reason: "Done." },
       });
     });
 
@@ -1626,7 +1630,12 @@ describe("prediction server public boundaries", () => {
         text: "Text for the old context.",
         noSuggestionReason: null,
         message: null,
-        archiveReadiness: { ready: true, reason: "Done.", waitingOn: null },
+        archiveReadiness: {
+          kind: "action",
+          ready: true,
+          reason: "Done.",
+          waitingOn: null,
+        },
         assessmentVersion: ASSESSMENT_VERSION,
       },
     });
@@ -1709,10 +1718,24 @@ describe("prediction server public boundaries", () => {
     });
   });
 
-  it.each([false, true])(
-    "uses the Claude turn's own suggestion without contacting Account Pooler (changed input: %s)",
-    async (changed) => {
+  it.each([
+    { kind: "informational", changed: false },
+    { kind: "action", changed: false },
+    { kind: "action", changed: true },
+  ])(
+    "keeps the Same chat suggestion separate from $kind readiness (changed input: $changed)",
+    async ({ kind, changed }) => {
       const test = await setup({});
+      const informational = kind === "informational";
+
+      const outcome = informational
+        ? "Explained the delay."
+        : "Updated the configuration.";
+
+      const evidence = informational
+        ? "Matched the logs."
+        : "The configuration checks passed.";
+
       test.source.thread.providerId = "claude-code";
       const [completed] = test.source.events.splice(0);
 
@@ -1742,10 +1765,12 @@ describe("prediction server public boundaries", () => {
           {
             report: {
               status: "complete",
-              outcome: "Updated the configuration.",
-              evidence: "The configuration checks passed.",
+              kind,
+              outcome,
+              evidence,
             },
             suggestedReply: "Please show me the configuration diff.",
+            alternateReply: "Which setting matters most?",
           },
           { threadId: "thr_one" },
         ),
@@ -1754,13 +1779,42 @@ describe("prediction server public boundaries", () => {
       if (changed)
         test.source.reportEvents.requests = [{ ...request, seq: 35 }];
       test.source.events.push(completed);
-      test.source.replies = [reply("Configuration updated.")];
+      test.source.replies = [reply(outcome)];
 
       await expect(test.request()).resolves.toMatchObject({
         status: changed ? "none" : "ready",
         text: changed ? null : "Please show me the configuration diff.",
         sameChat: true,
+        archiveReadiness: changed
+          ? null
+          : {
+              ready: !informational,
+              reason: evidence,
+              recap: outcome,
+              ask: null,
+              waitingOn: null,
+            },
       });
+      await vi.waitFor(() =>
+        expect(test.source.thread.work?.archive.recommended).toBe(
+          !changed && !informational,
+        ),
+      );
+
+      if (!changed) {
+        const force = () =>
+          test.harness.callRpc("request", { threadId: "thr_one", force: true });
+
+        await expect(force()).resolves.toMatchObject({
+          forced: true,
+          text: "Which setting matters most?",
+        });
+        await expect(force()).resolves.toMatchObject({
+          forced: true,
+          text: "Please show me the configuration diff.",
+        });
+      }
+
       expect(poolCalls(test)).toEqual([]);
     },
   );
@@ -1821,6 +1875,8 @@ describe("prediction server public boundaries", () => {
         const submitted = test.harness.callAgentTool(
           "report_chat_outcome",
           {
+            suggestedReply: "Show me the verification details.",
+            alternateReply: "Which checks are still pending?",
             report:
               scenario === "open"
                 ? {
@@ -1830,6 +1886,7 @@ describe("prediction server public boundaries", () => {
                   }
                 : {
                     status: "complete",
+                    kind: "action",
                     outcome: "The change is active.",
                     evidence: "Read back the active artifact.",
                   },
@@ -1913,8 +1970,11 @@ describe("prediction server public boundaries", () => {
         test.harness.callAgentTool(
           "report_chat_outcome",
           {
+            suggestedReply: "Show me the verification details.",
+            alternateReply: "Which checks are still pending?",
             report: {
               status: "complete",
+              kind: "action",
               outcome: "x".repeat(141),
               evidence: "Live on web and macOS.",
             },
@@ -1943,7 +2003,7 @@ describe("prediction server public boundaries", () => {
         expect(await test.state()).toMatchObject({
           status: "ready",
           archiveReadiness: {
-            ready: true,
+            ready: false,
             reason: "Legacy verified ".repeat(10).trim(),
             recap: "Legacy outcome ".repeat(10).trim(),
           },
@@ -2174,7 +2234,7 @@ describe("prediction server public boundaries", () => {
       await vi.waitFor(async () =>
         expect(await test.state()).toMatchObject({
           status: "ready",
-          archiveReadiness: { ready: true, reason: "Done." },
+          archiveReadiness: { kind: "action", ready: true, reason: "Done." },
         }),
       );
       expect(test.source.thread.work?.archive.recommended).toBe(true);
@@ -2274,7 +2334,12 @@ describe("prediction server public boundaries", () => {
           text: "Inspect the result.",
           noSuggestionReason: null,
           message: null,
-          archiveReadiness: { ready: true, reason, waitingOn: null },
+          archiveReadiness: {
+            kind: "action",
+            ready: true,
+            reason,
+            waitingOn: null,
+          },
           assessmentVersion,
         },
       });
@@ -2332,7 +2397,12 @@ describe("prediction server public boundaries", () => {
         text: null,
         noSuggestionReason: null,
         message: null,
-        archiveReadiness: { ready: true, reason: "Done.", waitingOn: null },
+        archiveReadiness: {
+          kind: "action",
+          ready: true,
+          reason: "Done.",
+          waitingOn: null,
+        },
         assessmentVersion: 1,
       },
     });
@@ -3432,6 +3502,98 @@ describe("prediction server public boundaries", () => {
     const force = (test: Awaited<ReturnType<typeof setup>>) =>
       test.harness.callRpc("request", { threadId: "thr_one", force: true });
 
+    it("restores a draft from a matching legacy Same chat verdict but respects dismissal", async () => {
+      const test = await setup({});
+      await test.api.storage.kv.set("prediction:v1:thr_one", {
+        sourceSeq: 41,
+        provider: "same-chat",
+        state: {
+          threadId: "thr_one",
+          basis: test.source.thread.work?.basis,
+          generation: 1,
+          assessmentVersion: ASSESSMENT_VERSION,
+          status: "ready",
+          text: null,
+          sameChat: true,
+          message: null,
+          noSuggestionReason:
+            "The agent did not suggest a reply during this turn.",
+          archiveReadiness: {
+            ready: true,
+            recap: "Compared the options.",
+            reason: "Checked the costs.",
+          },
+        },
+      });
+      const restored = await test.state();
+      expect(restored).toMatchObject({
+        text: expect.stringContaining("Compared the options."),
+        noSuggestionReason: null,
+      });
+      await test.harness.callRpc("dismiss", {
+        threadId: "thr_one",
+        generation: restored.generation,
+      });
+      expect(await test.request()).toMatchObject({
+        status: "none",
+        text: null,
+      });
+      expect(poolCalls(test)).toHaveLength(0);
+    });
+
+    it("forces only the reply in Same chat without replacing the agent's verdict", async () => {
+      const test = await setup({});
+      test.source.glance = { enabled: true };
+      test.source.reportEvents = {
+        started: [],
+        accepted: [],
+        requests: [
+          {
+            seq: 30,
+            type: "client/turn/requested",
+            data: { requestId: "request_one" },
+          },
+        ],
+      };
+      await test.api.storage.kv.set("completion-report:v1:thr_one", {
+        turnId: "turn_one",
+        requestSeq: 30,
+        report: {
+          status: "complete",
+          kind: "action",
+          outcome: "Saved the settings.",
+          evidence: "Settings match.",
+        },
+      });
+      const initial = await test.request();
+      expect(initial).toMatchObject({
+        sameChat: true,
+        text: expect.stringContaining("Saved the settings."),
+        archiveReadiness: { ready: true },
+      });
+      await expect(force(test)).resolves.toMatchObject({
+        status: "ready",
+        text: expect.stringContaining("Settings match."),
+        sameChat: true,
+        forced: true,
+        archiveReadiness: initial.archiveReadiness,
+      });
+      expect(poolCalls(test)).toHaveLength(0);
+    });
+
+    it("offers a local progress question when a job owns the next step", async () => {
+      const test = await setup({});
+      test.source.activity.activeBackgroundCommandCount = 1;
+      expect(await test.request()).toMatchObject({ text: null });
+      await expect(force(test)).resolves.toMatchObject({
+        status: "ready",
+        forced: true,
+        sameChat: true,
+        text: expect.stringContaining("progress"),
+      });
+      expect(poolCalls(test)).toHaveLength(0);
+    });
+
     it("sends force only on a forced request while other work owns the next step", async () => {
       const test = await setup();
       test.source.activity.activeBackgroundCommandCount = 1;
@@ -3610,6 +3772,15 @@ describe("prediction server public boundaries", () => {
 
   it.each([
     {
+      kind: "informational" as const,
+      ready: false,
+      reason: "The investigation explained the delay.",
+      waitingOn: null,
+      ask: null,
+      recap: null,
+    },
+    {
+      kind: "action" as const,
       ready: true,
       reason: "Requested work is complete.",
       waitingOn: null,
@@ -4219,7 +4390,7 @@ describe("prediction server public boundaries", () => {
       test.pending.resolve({
         text: "Ship the fix.",
         promptVersion: "desktop-v1",
-        archiveReadiness: { ready: true, reason: "Verified." },
+        archiveReadiness: { kind: "action", ready: true, reason: "Verified." },
         tag: "build",
       });
 
@@ -4227,7 +4398,11 @@ describe("prediction server public boundaries", () => {
         expect(await test.state()).toMatchObject({
           status: "ready",
           text: "Ship the fix.",
-          archiveReadiness: { ready: true, reason: "Verified." },
+          archiveReadiness: {
+            kind: "action",
+            ready: true,
+            reason: "Verified.",
+          },
         }),
       );
       await delay(0);
@@ -4264,7 +4439,7 @@ describe("prediction server public boundaries", () => {
       retryDeferred.resolve({
         text: "Verify the tag suggestion.",
         promptVersion: "desktop-v1",
-        archiveReadiness: { ready: true, reason: "Checked." },
+        archiveReadiness: { kind: "action", ready: true, reason: "Checked." },
         tag: "build",
       });
 
@@ -4395,6 +4570,7 @@ describe("automatic compaction", () => {
         requestSeq: 30,
         report: {
           status: "complete",
+          kind: "action",
           outcome: "Updated the configuration.",
           evidence: "The configuration checks passed.",
         },
@@ -4672,7 +4848,11 @@ describe("automatic compaction", () => {
       test.pending.resolve({
         text: "Run the plugin tests.",
         promptVersion: "desktop-v1",
-        archiveReadiness: { ready: true, reason: "Verified in tests." },
+        archiveReadiness: {
+          kind: "action",
+          ready: true,
+          reason: "Verified in tests.",
+        },
         glance: predictedCard,
       });
       await test.pending.promise;
@@ -4714,6 +4894,57 @@ describe("automatic compaction", () => {
       ]);
     });
 
+    it("keeps a legacy suggestion without trusting an unclassified positive verdict", async () => {
+      const test = await setup({ provider: "codex" });
+      await test.request();
+      await vi.waitFor(() => expect(poolCalls(test)).toHaveLength(1));
+      test.pending.resolve({
+        text: "Apply the fix.",
+        promptVersion: "desktop-v1",
+        archiveReadiness: { ready: true, reason: "Answered." },
+      });
+      await vi.waitFor(async () =>
+        expect(await test.state()).toMatchObject({
+          text: "Apply the fix.",
+          archiveReadiness: { ready: false },
+        }),
+      );
+      expect(test.source.thread.work?.archive.recommended).toBe(false);
+    });
+
+    it("keeps a delivered Fixed Codex explanation done without recommending archive", async () => {
+      const test = await setup({ provider: "codex" });
+      test.source.glance = { enabled: true };
+      await test.request();
+      await vi.waitFor(() => expect(poolCalls(test)).toHaveLength(1));
+
+      const card = {
+        status: "done",
+        phase: "done",
+        goal: "Explain the delay",
+        headline: "Silence was processed.",
+        sidebarSummary: "Delay explained",
+        blocker: null,
+        next: null,
+      } as const;
+
+      test.pending.resolve({
+        text: "Apply the fix.",
+        promptVersion: "desktop-v1",
+        archiveReadiness: {
+          ready: false,
+          kind: "informational",
+          reason: "Matched the recording.",
+        },
+        glance: card,
+      });
+      await vi.waitFor(() =>
+        expect(test.source.glanceApplied).toMatchObject([{ card }]),
+      );
+      expect(test.source.thread.work?.archive.recommended).toBe(false);
+      expect(await test.state()).toMatchObject({ text: "Apply the fix." });
+    });
+
     it("downgrades a done predicted Glance card when reportedBlocker vetoes archive readiness", async () => {
       const test = await setup({ provider: "codex" });
       test.source.glance = { enabled: true };
@@ -4727,7 +4958,11 @@ describe("automatic compaction", () => {
       test.pending.resolve({
         text: "Deploy to production.",
         promptVersion: "desktop-v1",
-        archiveReadiness: { ready: true, reason: "Checks passed." },
+        archiveReadiness: {
+          kind: "action",
+          ready: true,
+          reason: "Checks passed.",
+        },
         glance: {
           status: "done",
           phase: "done",

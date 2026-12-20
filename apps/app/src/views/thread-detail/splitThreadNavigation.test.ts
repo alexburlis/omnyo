@@ -1,10 +1,17 @@
 import { describe, expect, it } from "vitest";
 import {
+  cycleTab,
+  deserializeSplitLayout,
   findPaneByContent,
   findPaneByThread,
   getActiveContent,
   listPanes,
   MAX_PANES,
+  openTab,
+  paneContentForPathname,
+  paneContentRoute,
+  serializeSplitLayout,
+  setFocus,
   splitPane,
 } from "@/lib/split-layout";
 import type { SplitLayout } from "@/lib/split-layout";
@@ -44,6 +51,21 @@ function eightPaneLayout(): SplitLayout {
 }
 
 describe("mixed page navigation", () => {
+  it("preserves separate picker tabs across navigation and restore", () => {
+    const first = { kind: "chat-picker", pickerId: "first" } as const;
+    const second = { kind: "chat-picker", pickerId: "second" } as const;
+    const initial = openTab(twoPaneLayout(), "pane-1", first);
+    const layout = openTab(initial, "pane-1", second);
+    expect(listPanes(layout.root)[0]?.tabs).toHaveLength(3);
+    expect(focusedPaneRoute(layout)).toBe("/new-tab/second");
+    expect(paneContentForPathname(paneContentRoute(first))).toEqual(first);
+    const restored = deserializeSplitLayout(serializeSplitLayout(layout));
+    expect(restored).toEqual(layout);
+    const focused = reconcileLayoutForContent(restored, first);
+    expect(focusedPaneRoute(focused)).toBe("/new-tab/first");
+    expect(listPanes(focused.root)[0]?.tabs).toHaveLength(3);
+  });
+
   it("keeps New chat as a singleton and focuses its existing pane", () => {
     const withCompose = splitPane(twoPaneLayout(), "pane-2", "bottom", {
       kind: "new-thread",
@@ -58,6 +80,53 @@ describe("mixed page navigation", () => {
       findPaneByContent(after.root, { kind: "new-thread" })?.paneId,
     );
     expect(focusedPaneRoute(after)).toBe("/");
+  });
+
+  it.each([
+    ["/plugins/team-chat/chat/c/release", "?msg=msg_test#reply"],
+    ["/projects/p1/threads/thread-1", "?triage=needs-you"],
+    ["/threads/thread-2", "#event-21"],
+  ])(
+    "updates and clears the destination of an existing tab at %s",
+    (path, suffix) => {
+      const original = paneContentForPathname(path)!;
+      const start = reconcileLayoutForContent(null, original);
+      const target = paneContentForPathname(path + suffix)!;
+      const updated = reconcileLayoutForContent(start, target);
+      expect(focusedPaneRoute(updated)).toBe(path + suffix);
+      expect(updated.root).toMatchObject({
+        type: "pane",
+        tabs: [{ content: target }],
+      });
+      expect(reconcileLayoutForContent(updated, target)).toBe(updated);
+      expect(reconcileLayoutForContent(updated, original)).toEqual(start);
+    },
+  );
+
+  it.each([
+    "/plugins/tasks/tasks/work/all%3Flayout%3Dlist%26who%3Dme%26item%3DOMN-1",
+    "/plugins/team-chat/chat/c/release?msg=msg_test#reply",
+    "/projects/p1/threads/thread-1?triage=needs-you",
+  ])("retains %s across tab switches, pane focus and layout reload", (path) => {
+    const content = paneContentForPathname(path)!;
+    const start = reconcileLayoutForContent(null, content);
+    const pane = start.focusedPaneId;
+    const tabbed = openTab(start, pane, { kind: "new-thread" });
+
+    const split = splitPane(tabbed, pane, "right", {
+      kind: "thread",
+      projectId: "p2",
+      threadId: "thread-2",
+    });
+
+    const restored = deserializeSplitLayout(serializeSplitLayout(split))!;
+    const focused = setFocus(restored, pane);
+    expect(focusedPaneRoute(focused)).toBe("/");
+    const returned = cycleTab(focused, pane, -1);
+    expect(focusedPaneRoute(returned)).toBe(path);
+    expect(
+      reconcileLayoutForContent(returned, paneContentForPathname(path)!),
+    ).toBe(returned);
   });
 
   it("updates a plugin pane's subpath without duplicating the panel", () => {

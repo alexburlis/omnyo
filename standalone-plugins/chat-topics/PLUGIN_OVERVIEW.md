@@ -39,9 +39,8 @@ Inbox cards show each chat's Question, Result, Returned, Problem, Runs or
 Chain. Waiting lists show what returns on its own.
 
 **Needs you** lists every waiting chat and why it waits. Hover a row for
-**Answer**, **Reply** or **Retry**; with six or more, **Show more** opens the
-rest. Working rows show the current step and todo progress. Click a card to
-open its chat.
+**Answer**, **Reply** or **Retry**. Expanded sections show all their chats.
+Working rows show the current step and todo progress. Click a card to open its chat.
 
 | Key          | Action                                                 |
 | ------------ | ------------------------------------------------------ |

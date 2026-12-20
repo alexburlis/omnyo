@@ -894,9 +894,11 @@ describe("Glance server", () => {
     expect(initialConfig.tools.map((tool) => tool.name)).toEqual(["glance_set", "glance_show"]);
     expect(initialConfig.skills).toEqual(["glance"]);
     expect(initialConfig.instructions).toContain(
-      "Call glance_set before writing your final reply text",
+      "call glance_set in a separate message before writing the final answer",
     );
-    expect(initialConfig.instructions).toContain("omnyo guide previews");
+    expect(initialConfig.instructions).toContain("omnyo glance set --card-stdin");
+    expect(initialConfig.instructions).toContain("Reserve done for full delivery and verification");
+    expect(initialConfig.instructions).toContain("Check status and exit code against the claim");
 
     // Startup probe enables automatic mode when composer-predictions reports automatic: true.
     releaseMode({ automatic: true });
@@ -907,6 +909,8 @@ describe("Glance server", () => {
     expect(autoConfig.skills).toEqual([]);
     expect(autoConfig.instructions).not.toContain("glance_set");
     expect(autoConfig.instructions).toContain("omnyo guide previews");
+    expect(autoConfig.instructions).toContain("omnyo glance servers --remember");
+    expect(initialConfig.instructions).toContain(`\n\n${autoConfig.instructions}`);
 
     // Explicit push overrides mode cleanly.
     await expect(host.harness.callRpc("card.setAutoMode", { enabled: false })).resolves.toEqual({
@@ -915,5 +919,6 @@ describe("Glance server", () => {
     const manualConfig = await host.harness.resolveAgentConfiguration(threadContext);
     expect(manualConfig.tools.map((tool) => tool.name)).toEqual(["glance_set", "glance_show"]);
     expect(manualConfig.skills).toEqual(["glance"]);
+    expect(manualConfig.instructions).toBe(initialConfig.instructions);
   });
 });

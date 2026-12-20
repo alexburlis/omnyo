@@ -18,9 +18,12 @@ is recorded once. Server logs use the `Prediction skipped:` prefix with this rec
 
 Bundled into Omnyo as `omnyo--composer-predictions`. In the plugin settings,
 choose **Same chat** (the default), **Fixed Codex via Account Pooler**, or turn
-Composer predictions off. Same chat uses a suggestion that the current agent
-includes in its normal turn. Omnyo reads the saved suggestion after completion
-without another inference request. Existing sessions pick up the instruction
+Composer predictions off. Same chat asks the current agent for two drafts during its normal turn.
+Omnyo shows the first after completion. **Suggest another reply** switches
+between drafts without a new model call. For older reports, Omnyo can
+build a question from the recorded outcome or blocker. With no report,
+**Suggest a reply** offers a local clarification question. If work is in
+progress, a forced suggestion asks about progress. Existing sessions pick up the instruction
 when they start or resume with the updated plugin. Fixed Codex can prewarm a
 suggestion for an idle, completed chat before you open it. The
 composer renders the prepared state in its first paint from the conversation
@@ -45,13 +48,13 @@ work owns the next step. A finished chat's stored result without a reply, such a
 one saved before this rule, is predicted again; a dismissed suggestion stays
 dismissed.
 
-In Fixed Codex mode, force a reply when none is showing or the suggestion is not useful. The caption's
+Both modes support manual suggestions. In Fixed Codex mode, the caption's
 Suggest another reply, Suggest anyway on an omitted reply, the composer's Suggest a
 reply button and the Suggest a reply command in the command palette all run
 inference now and require a reply even while a loop, job or other chat owns the
 next step. The model still will not repeat the latest request unchanged. Chats that
 are running, queued or waiting for an answer refuse a forced request and say why. `omnyo composer-predictions request <thread-id> --force`
-and the RPC `request` with `force: true` are the same action. Each forced request
+and the RPC `request` with `force: true` are the same action. Each forced Fixed Codex request
 uses allowance. Forcing needs an Account Pooler that accepts `force`; an older one
 fails with “Update Account Pooler to suggest a reply on demand.” and ordinary
 predictions keep working.
@@ -80,7 +83,8 @@ tools and returns a structured reply and assessment. The prediction uses the
 model in Composer Predictions settings, which defaults to `gpt-6.1-sol`.
 Cached suggestions and dismissals for unchanged chats remain available.
 
-Fixed Codex returns an advisory archive-readiness verdict. Same chat uses the matching agent outcome report for archive readiness. Ready means the whole requested outcome is delivered with proportionate
+Fixed Codex returns an advisory archive-readiness verdict. Same chat uses the matching agent outcome report for archive readiness. Only verified implementations and completed operational actions qualify for archive recommendations. Answers, investigations, reviews, recommendations, plans and drafts are informational even when fully delivered.
+Ready also requires that the whole requested outcome is delivered with proportionate
 evidence and no material obligation remains. Earlier commitments and later
 corrections still count. A finished plan, audit, draft, preparation step or bounded
 handoff does not wait for unrequested implementation or a possible next project.
@@ -93,6 +97,8 @@ part of the requested finish line; a requested submission is complete after
 verified submission. Decisions, approvals, access or work still owed by the user
 or agent are not external waits. This advice never authorizes implementation or
 archives a chat.
+
+For a completed request, use `kind: "action"` for a verified change or operation and `kind: "informational"` for a delivered answer. An older completion without a kind cannot recommend archiving.
 
 In **Same chat** mode, agents can use `report_chat_outcome` before their reply text to send a CTO-glanceable outcome phrase
 and brief verification reason (aim <= 80 characters each, without SHAs, paths,
@@ -121,7 +127,7 @@ show “This prediction did not record why it omitted a reply.” without reques
 new inference. A suggestion, new turn or dismissal clears the omission reason.
 
 The `status` and `request` CLI commands and RPCs expose `archiveReadiness`
-(`ready`, `reason` and `waitingOn`, the external event or null); it is null before a successful prediction. A new turn or queued work clears both assessments. Open work withholds the recommendation in core without touching the stored verdict or suggestion. Background inference remains serial and checks the same allowance as manual predictions. A chat that just finished is admitted at once and shows as checking while it waits for the inference slot, ahead of background sweeps, with the latest finished chat first; the four-minute deadline starts when its inference starts. `request` reuses the stored prediction for an unchanged completed turn; `omnyo composer-predictions request <thread-id> --fresh` (RPC `fresh: true`) runs inference again for that turn, and `--force` (RPC `force: true`) also requires a reply while other work owns the next step.
+(`ready`, optional `kind`, `reason` and `waitingOn`, the external event or null); it is null before a successful prediction. A new turn or queued work clears both assessments. Open work withholds the recommendation in core without touching the stored verdict or suggestion. Background inference remains serial and checks the same allowance as manual predictions. A chat that just finished is admitted at once and shows as checking while it waits for the inference slot, ahead of background sweeps, with the latest finished chat first; the four-minute deadline starts when its inference starts. `request` reuses the stored prediction for an unchanged completed turn; `omnyo composer-predictions request <thread-id> --fresh` (RPC `fresh: true`) runs inference again for that turn, and `--force` (RPC `force: true`) also requires a reply while other work owns the next step.
 
 When Chat Topics is enabled, the same prediction call also picks the one
 type-of-work tag from its list that best fits the chat, or none. A pick is sent

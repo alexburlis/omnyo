@@ -7,13 +7,13 @@ saved reset attempts, expand/collapse and provider refresh behavior.
 
 These failures must be observable in Chrome:
 
-- The app strip must be one row across the column: above the chat list on
-  desktop, below it in the phone drawer.
+- The app strip spans the column and can wrap above the chat list on desktop.
+  The phone drawer keeps its tab bar below the chat list.
 - The chat list must never overlap the foot, and nothing may leave the sidebar
   sideways.
 - A taller plugin card above the foot must not move the foot.
-- Usage and Resources must be reachable through the app strip or its Tools
-  launcher at desktop and narrow widths.
+- Usage and Resources must be reachable from the strip, the desktop title
+  menu or the Tools launcher at desktop and narrow widths.
 - Neither plugin may insert its panel into the sidebar.
 - Usage must retain weekly bars and its account detail control.
 - Resources must retain its dashboard and the exact running/queued fixture counts.

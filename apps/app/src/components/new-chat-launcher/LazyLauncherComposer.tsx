@@ -14,13 +14,18 @@ function LauncherComposerPlaceholder({
       aria-label="Loading new chat"
       className="flex flex-col gap-3 p-4"
     >
-      <Skeleton className="h-12 w-full rounded-xl" />
-      <div className="grid grid-cols-6 gap-2">
-        {Array.from({ length: 6 }, (_, index) => (
-          <Skeleton key={index} className="h-14 rounded-xl" />
-        ))}
-      </div>
-      <Skeleton className="mx-auto h-8 w-2/3 rounded-lg" />
+      <Skeleton className="h-24 rounded-2xl" />
+      {[8, 3].map((count) => (
+        <div key={count} className="flex justify-center gap-1">
+          {Array.from({ length: count }, (_, index) => (
+            <Skeleton
+              key={index}
+              className="new-chat-tile aspect-square rounded-xl"
+            />
+          ))}
+        </div>
+      ))}
+      <Skeleton className="mx-auto h-7 w-48 rounded-lg" />
     </div>
   );
 }

@@ -1,6 +1,18 @@
 import type { ThreadListEntry } from "@omnyo/domain";
 
-export const LAUNCHER_PROJECT_CELLS = 5;
+export const LAUNCHER_PROJECT_CELLS = 7;
+
+export function adjacentProject(
+  ranked: readonly string[],
+  current: string | null,
+  step: -1 | 1,
+): string | undefined {
+  const index = current === null ? -1 : ranked.indexOf(current);
+
+  if (index < 0) return step === 1 ? ranked[0] : ranked.at(-1);
+
+  return ranked[(index + step + ranked.length) % ranked.length];
+}
 
 export const LAUNCHER_RANKING_WINDOW_MS = 14 * 86_400_000;
 
