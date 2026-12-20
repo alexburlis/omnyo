@@ -1,5 +1,6 @@
 import { useEffect, useMemo } from "react";
 import { useLocation } from "react-router-dom";
+import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { useHostDaemon, useLocalHostDaemonAccess } from "@/hooks/useHostDaemon";
 import { activatePluginDeferredSurface } from "@/lib/plugin-frontend-lazy";
 import { usePluginSlots, type PluginFileOpenerSlot } from "@/lib/plugin-slots";
@@ -60,13 +61,13 @@ export function useSettingsNavState(): SettingsNavState {
   const role = useTeamMe().data?.role;
   const pluginListQuery = usePluginList({ enabled: role === "owner" });
 
-  const route = resolveSettingsRoute(location);
+  const route = resolveSettingsRoute(location, useIsCompactViewport());
   const activePluginId = route?.kind === "plugin" ? route.pluginId : null;
   let activeSection: SettingsSectionId | null;
 
   switch (route?.kind) {
     case "core":
-      activeSection = route.section;
+      activeSection = route.section === "index" ? null : route.section;
       break;
     case "installed":
     case "installed-detail":

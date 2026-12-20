@@ -1,4 +1,5 @@
 import { useCallback, type PointerEvent } from "react";
+import { encodePluginPanelSubPath } from "@omnyo/client-core/route-paths";
 import type {
   ExperimentalPaneContentDrag,
   ExperimentalPaneContentDragOptions,
@@ -28,7 +29,7 @@ export function usePluginPaneContentDrag({
       kind: "plugin-panel",
       pluginId,
       panelPath,
-      subPath: subPath ?? "",
+      subPath: encodePluginPanelSubPath(subPath),
     },
     enabled: registered,
     label: title,

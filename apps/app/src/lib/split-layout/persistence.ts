@@ -17,12 +17,15 @@ export const SPLIT_LAYOUT_STORAGE_KEY = "omnyo.splitLayout";
 
 export const LEGACY_WINDOW_TABS_STORAGE_KEY = "omnyo.windowTabs";
 
+const routeSuffix = z.string().regex(/^[?#]/u).optional();
+
 const paneContentSchema: z.ZodType<PaneContent> = z.discriminatedUnion("kind", [
   z
     .object({
       kind: z.literal("thread"),
       projectId: z.string().min(1),
       threadId: z.string().min(1),
+      routeSuffix,
     })
     .strict(),
   z.object({ kind: z.literal("new-thread") }).strict(),
@@ -32,6 +35,7 @@ const paneContentSchema: z.ZodType<PaneContent> = z.discriminatedUnion("kind", [
       pluginId: z.string().min(1),
       panelPath: z.string().min(1),
       subPath: z.string().default(""),
+      routeSuffix,
     })
     .strict(),
   z

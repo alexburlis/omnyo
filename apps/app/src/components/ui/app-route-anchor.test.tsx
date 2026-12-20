@@ -128,7 +128,7 @@ function ProgrammaticNavigation() {
 }
 
 describe("RouteAnchor transition navigation", () => {
-  it("swaps the route in a later commit than the tap and signals pending in between", () => {
+  it("swaps the route in a later commit than the tap and signals pending in between", async () => {
     const shell = installNativeShellForTest();
     samples.length = 0;
     optimisticSamples.length = 0;
@@ -144,9 +144,13 @@ describe("RouteAnchor transition navigation", () => {
       { isPending: false, pathname: "/threads/thr-old" },
     ]);
 
-    act(() => {
-      fireEvent.click(screen.getByRole("link", { name: "open thr-new" }));
-      fireEvent.click(screen.getByRole("link", { name: "open thr-new" }));
+    const link = screen.getByRole("link", { name: "open thr-new" });
+
+    await act(async () => {
+      fireEvent.click(link);
+
+      await Promise.resolve();
+      fireEvent.click(link);
     });
     expect(shell.messages()).toEqual([
       { type: "haptic", kind: "impact-light" },

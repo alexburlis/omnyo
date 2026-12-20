@@ -1,4 +1,3 @@
-import { SettingsView } from "@/views/SettingsView";
 // @vitest-environment jsdom
 
 import {
@@ -42,7 +41,20 @@ import {
 } from "react";
 import { Link, MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { AppCommandProvider } from "@/components/commands/AppCommandProvider";
+import {
+  AppCommandProvider,
+  useAppCommandRunner,
+} from "@/components/commands/AppCommandProvider";
+import {
+  useIsMobileSidebarOpen,
+  useSidebarDesktopOpen,
+} from "@/components/ui/sidebar";
+import {
+  preloadSettingsRoute,
+  SettingsRoute,
+} from "@/views/settings-view-split";
+import { SettingsSidebar } from "@/components/settings/SettingsSidebar";
+import { DEFAULT_SOLO_TEAM_ME, teamMeQueryKey } from "@/lib/team";
 import { AppLayout } from "./AppLayout";
 import { createQueryClientTestHarness } from "@/test/queryClientTestHarness";
 import { CompactViewportOverrideProvider } from "@omnyo/shared-ui/hooks/use-compact-viewport";
@@ -53,8 +65,15 @@ import {
 import { setCompactSecondaryPanelPresentation } from "@/components/ui/secondary-panel-shelf-visibility";
 import { beginSplitDrag } from "@/lib/split-drag";
 
-function render(ui: ReactNode) {
-  const { wrapper: QueryWrapper } = createQueryClientTestHarness();
+function render(ui: ReactNode, role?: "owner" | "member" | "admin") {
+  const { queryClient, wrapper: QueryWrapper } = createQueryClientTestHarness();
+
+  if (role) {
+    queryClient.setQueryData(teamMeQueryKey(), {
+      ...DEFAULT_SOLO_TEAM_ME,
+      role,
+    });
+  }
 
   const Wrapper = ({ children }: { children: ReactNode }) => (
     <QueryWrapper>
@@ -179,8 +198,29 @@ vi.mock("@/components/settings/GeneralSettingsPage", () => ({
   GeneralSettingsPage: () => <h2>General settings content</h2>,
 }));
 
+vi.mock("@/components/settings/TeamSettingsPage", () => ({
+  TeamSettingsPage: () => <h2>Team settings content</h2>,
+}));
+
+vi.mock("@/components/settings/AppearanceSettingsPage", () => ({
+  AppearanceSettingsPage: () => <h2>Appearance settings content</h2>,
+}));
+
+vi.mock("@/components/settings/MachinesSettingsSection", () => ({
+  MachinesSettingsSection: () => <h2>Machines settings content</h2>,
+}));
+
+vi.mock("@/components/settings/MobileAppSection", () => ({
+  MobileAppSection: () => <h2>Mobile settings content</h2>,
+}));
+
+vi.mock("@/components/settings/ProvidersSettingsSection", () => ({
+  ProvidersSettingsSection: () => <h2>Providers settings content</h2>,
+}));
+
 vi.mock("./AppPageHeader", () => ({
   HEADER_ICON_BUTTON_CLASS: "header-icon-button",
+  HEADER_SEAM_CLASS: "header-seam",
   AppPageHeader: ({
     center,
     actions,
@@ -498,7 +538,48 @@ describe("canonical thread routes", () => {
   });
 });
 
+function SidebarCommandProbe() {
+  const runner = useAppCommandRunner();
+  const mobile = useIsMobileSidebarOpen();
+  const desktop = useSidebarDesktopOpen();
+
+  return (
+    <button
+      type="button"
+      data-mobile={mobile}
+      data-desktop={desktop}
+      onClick={() => runner.dispatch("sidebar.toggle", null)}
+    >
+      Toggle with command
+    </button>
+  );
+}
+
 describe("mobile workspace sidebar access", () => {
+  it.each([true, false])(
+    "the sidebar command toggles only the visible surface (compact %s)",
+    (compact) => {
+      render(
+        <CompactViewportOverrideProvider isCompactViewport={compact}>
+          {layoutTree("/settings", <SidebarCommandProbe />)}
+        </CompactViewportOverrideProvider>,
+      );
+
+      const command = screen.getByRole("button", {
+        name: "Toggle with command",
+      });
+
+      expect(command.dataset.mobile).toBe("false");
+      expect(command.dataset.desktop).toBe("true");
+      fireEvent.click(command);
+      expect(command.dataset.mobile).toBe(String(compact));
+      expect(command.dataset.desktop).toBe(String(compact));
+      fireEvent.click(command);
+      expect(command.dataset.mobile).toBe("false");
+      expect(command.dataset.desktop).toBe("true");
+    },
+  );
+
   it.each([
     "/plugins",
     "/plugins/plugin-api-docs",
@@ -1090,12 +1171,87 @@ describe("AppLayout plugin overlay contexts", () => {
 });
 
 describe("compact Settings stack", () => {
-  it("pushes General and returns to the Settings root list from the header", () => {
+  const memberSections = ["appearance", "machines", "mobile", "team"];
+
+  it("omits a Back link to itself at the compact Settings index with a trailing slash", async () => {
+    await preloadSettingsRoute({ pathname: "/settings/" });
+
     render(
       <CompactViewportOverrideProvider isCompactViewport>
-        {layoutTree("/settings/general", <SettingsView section="general" />)}
+        {layoutTree("/settings/", <SettingsRoute />)}
       </CompactViewportOverrideProvider>,
+      "owner",
     );
+    await screen.findByRole("link", { name: "General" });
+    expect(screen.queryByRole("link", { name: "Back to Settings" })).toBeNull();
+  });
+
+  it.each([
+    { role: "member", sections: memberSections },
+    { role: "admin", sections: ["providers", ...memberSections] },
+  ] as const)(
+    "returns from every allowed $role page to its filtered index",
+    async ({ role, sections }) => {
+      render(
+        <CompactViewportOverrideProvider isCompactViewport>
+          {layoutTree("/settings/team", <SettingsRoute />)}
+        </CompactViewportOverrideProvider>,
+        role,
+      );
+
+      await screen.findByText("Team settings content");
+
+      for (const [position, section] of sections.entries()) {
+        fireEvent.click(screen.getByRole("link", { name: "Back to Settings" }));
+        const index = document.querySelector("[data-settings-root-list]");
+        expect(screen.getByTestId("location").textContent).toBe("/settings");
+        expect(index).not.toBeNull();
+        const links = Array.from(index!.querySelectorAll("a"));
+        expect(links.map((link) => link.getAttribute("href"))).toEqual(
+          sections.map((id) => `/settings/${id}`),
+        );
+        fireEvent.click(links[position]!);
+        expect(screen.getByTestId("location").textContent).toBe(
+          `/settings/${section}`,
+        );
+      }
+    },
+  );
+
+  it.each(["member", "admin"] as const)(
+    "keeps General restricted for a %s even on a compact screen",
+    async (role) => {
+      render(
+        <CompactViewportOverrideProvider isCompactViewport>
+          {layoutTree("/settings/general", <SettingsRoute />)}
+        </CompactViewportOverrideProvider>,
+        role,
+      );
+      await screen.findByText("Team settings content");
+      expect(screen.getByTestId("location").textContent).toBe("/settings/team");
+    },
+  );
+
+  it("pushes General from the drawer and returns to the unselected Settings index", async () => {
+    render(
+      <CompactViewportOverrideProvider isCompactViewport>
+        {layoutTree(
+          "/settings/appearance",
+          <>
+            <SettingsSidebar onResizeMouseDown={() => {}} isResizing={false} />
+            <SettingsRoute />
+          </>,
+        )}
+      </CompactViewportOverrideProvider>,
+      "owner",
+    );
+    const general = screen.getByRole("link", { name: "General" });
+    fireEvent.click(general);
+    await screen.findByText("General settings content");
+    expect(screen.getByTestId("location").textContent).toBe(
+      "/settings/general",
+    );
+    expect(general.getAttribute("aria-current")).toBe("page");
     expect(screen.getByTestId("settings-header-proof").textContent).toContain(
       "General",
     );
@@ -1105,6 +1261,7 @@ describe("compact Settings stack", () => {
     fireEvent.click(screen.getByRole("link", { name: "Back to Settings" }));
     expect(screen.getByTestId("location").textContent).toBe("/settings");
     expect(document.querySelector("[data-settings-root-list]")).not.toBeNull();
+    expect(general.hasAttribute("aria-current")).toBe(false);
     expect(
       screen.queryByRole("heading", { name: "General settings content" }),
     ).toBeNull();
@@ -1113,14 +1270,15 @@ describe("compact Settings stack", () => {
       "Settings",
     );
   });
-  it("keeps desktop Settings on General with the existing header title", () => {
+  it("keeps desktop Settings on General with the existing header title", async () => {
     render(
       <CompactViewportOverrideProvider isCompactViewport={false}>
-        {layoutTree("/settings", <SettingsView section="general" />)}
+        {layoutTree("/settings", <SettingsRoute />)}
       </CompactViewportOverrideProvider>,
+      "owner",
     );
     expect(
-      screen.getByRole("heading", { name: "General settings content" }),
+      await screen.findByRole("heading", { name: "General settings content" }),
     ).toBeDefined();
     expect(document.querySelector("[data-settings-root-list]")).toBeNull();
     expect(screen.getByTestId("settings-header-proof").textContent).toBe(

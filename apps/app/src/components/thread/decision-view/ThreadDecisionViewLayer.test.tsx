@@ -702,6 +702,21 @@ describe("ThreadDecisionViewLayer", () => {
     expect(view?.textContent).toContain("Approve publishing the release notes");
   });
 
+  it.each([
+    [`/projects/proj_1/threads/${THREAD_ID}`, true],
+    [`/threads/${THREAD_ID}`, true],
+    ["/projects/proj_1/threads/thr_second", false],
+    ["/threads/thr_second", false],
+  ] as const)(
+    "limits optional question expansion to the triaged thread at %s",
+    (path, expanded) => {
+      renderLayer([nativeQuestion({ mode: "optional" })], {
+        initialPath: `${path}?triage=needs-you`,
+      });
+      expect(decisionView() !== null).toBe(expanded);
+    },
+  );
+
   it("shows 1 of N triage navigation and auto-advances only in Needs You triage mode", async () => {
     mocks.inboxSnapshot = {
       revision: "rev_triage",

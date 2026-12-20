@@ -8,7 +8,11 @@ import { FooterStatusLine } from "@/components/plugin/FooterStatusLine";
 import { PluginSidebarFooterCards } from "@/components/plugin/PluginSidebarFooterCards";
 import { appCommandTarget } from "@/lib/app-command-targets";
 import { getSettingsRoutePath } from "@/lib/route-paths";
-import { useIsChatOnlyMember } from "@/lib/team";
+import {
+  DEFAULT_SOLO_TEAM_ME,
+  useIsChatOnlyMember,
+  useTeamMe,
+} from "@/lib/team";
 import { getSettingsRouteIntent } from "@/views/settings-view-split";
 import { useUpdateAttention } from "./accountAttention";
 import { RailAccountButton } from "./RailAccountButton";
@@ -24,6 +28,9 @@ export function SidebarFooterBar({
   const isChatOnlyMember = useIsChatOnlyMember();
   const minimalist = useMinimalist();
 
+  const canOpenUpdates =
+    (useTeamMe().data ?? DEFAULT_SOLO_TEAM_ME).role === "owner";
+
   return (
     <div
       data-testid="sidebar-footer-bar"
@@ -32,7 +39,7 @@ export function SidebarFooterBar({
       <RailAccountButton
         isSettingsActive={isSettingsActive}
         settingsToggleRoutePath={settingsToggleRoutePath}
-        hasUpdatesButton={!isChatOnlyMember}
+        hasUpdatesButton={canOpenUpdates}
       />
       <FooterStatusLine fadePx={12}>
         {isChatOnlyMember || minimalist ? null : (
@@ -44,7 +51,10 @@ export function SidebarFooterBar({
           {minimalist ? null : (
             <PluginSidebarFooterCards placement="feedback" />
           )}
-          <UpdatesAndMachinesButtons minimalist={minimalist} />
+          <UpdatesAndMachinesButtons
+            minimalist={minimalist}
+            canOpenUpdates={canOpenUpdates}
+          />
         </>
       )}
       <SettingsButton
@@ -92,7 +102,13 @@ function SettingsButton({
 }
 
 /** Updates show only when one is waiting; Machines gets a dot when one needs attention. */
-function UpdatesAndMachinesButtons({ minimalist }: { minimalist: boolean }) {
+function UpdatesAndMachinesButtons({
+  minimalist,
+  canOpenUpdates,
+}: {
+  minimalist: boolean;
+  canOpenUpdates: boolean;
+}) {
   const navigate = useNavigate();
 
   const {
@@ -106,16 +122,17 @@ function UpdatesAndMachinesButtons({ minimalist }: { minimalist: boolean }) {
 
   return (
     <>
-      {(desktopUpdateReady ||
-        omnyoUpdateAvailable ||
-        staleProviders.length > 0) && (
-        <NavAction
-          icon={<Icon name="Download" aria-hidden="true" />}
-          tooltipSide="top"
-          label="View updates"
-          onClick={() => void navigate(getSettingsRoutePath("updates"))}
-        />
-      )}
+      {canOpenUpdates &&
+        (desktopUpdateReady ||
+          omnyoUpdateAvailable ||
+          staleProviders.length > 0) && (
+          <NavAction
+            icon={<Icon name="Download" aria-hidden="true" />}
+            tooltipSide="top"
+            label="View updates"
+            onClick={() => void navigate(getSettingsRoutePath("updates"))}
+          />
+        )}
       {!minimalist || hasAttention ? (
         <NavAction
           icon={<Icon name="Laptop" aria-hidden="true" />}

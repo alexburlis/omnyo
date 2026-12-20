@@ -48,7 +48,7 @@ import {
   getRootComposeRoutePath,
   SETTINGS_ROUTE_PATH,
 } from "@/lib/route-paths";
-import { useSetRootComposeProjectId } from "@/lib/root-compose-selection";
+import { useRootComposeProjectId } from "@/lib/root-compose-selection";
 import { usePluginNavPanelChrome } from "@/lib/plugin-nav-panel-chrome";
 import { useProjectRailCatalog } from "./project-rail-catalog";
 import {
@@ -72,6 +72,7 @@ import {
   listPanes,
   paneContentRoute,
   setFocus,
+  type PaneContent,
 } from "@/lib/split-layout";
 import { SidebarNavigationCustomize } from "./SidebarNavigationCustomize";
 import {
@@ -385,7 +386,7 @@ export function AppNavRail({
   const sidebarScope = useSidebarScope();
   const spaceRoutes = useSidebarSpaceRoutes();
   const projectHomeRoute = useSidebarProjectRoutes();
-  const setRootComposeProjectId = useSetRootComposeProjectId();
+  const [composeProjectId, setRootComposeProjectId] = useRootComposeProjectId();
   const setSidebarScope = useSetSidebarScope();
   const locationProject = useLocationProject();
   const navPanelChrome = usePluginNavPanelChrome();
@@ -461,13 +462,14 @@ export function AppNavRail({
   const handleOpenSpace = (space: SidebarSpace) => {
     const layout = store.get(splitLayoutAtom);
 
+    const matchesSpace = (content: PaneContent) =>
+      sidebarSpaceForPaneContent(content, sidebarScope, composeProjectId) ===
+      space;
+
     if (layout !== null) {
       const focusedPane = findPane(layout.root, layout.focusedPaneId);
 
-      if (
-        focusedPane !== null &&
-        sidebarSpaceForPaneContent(getActiveContent(focusedPane)) === space
-      ) {
+      if (focusedPane !== null && matchesSpace(getActiveContent(focusedPane))) {
         if (routeSpace !== space) {
           openSpace(space);
         } else {
@@ -483,7 +485,7 @@ export function AppNavRail({
       const activeElsewhere = panes.find(
         (pane) =>
           pane.paneId !== layout.focusedPaneId &&
-          sidebarSpaceForPaneContent(getActiveContent(pane)) === space,
+          matchesSpace(getActiveContent(pane)),
       );
 
       if (activeElsewhere !== undefined) {
@@ -508,9 +510,7 @@ export function AppNavRail({
 
       for (const pane of orderedPanes) {
         const backgroundTab = pane.tabs.find(
-          (tab) =>
-            tab.tabId !== pane.activeTabId &&
-            sidebarSpaceForPaneContent(tab.content) === space,
+          (tab) => tab.tabId !== pane.activeTabId && matchesSpace(tab.content),
         );
 
         if (backgroundTab !== undefined) {
@@ -731,7 +731,11 @@ export function AppNavRail({
           continue;
         }
 
-        const tabSpace = sidebarSpaceForPaneContent(tab.content);
+        const tabSpace = sidebarSpaceForPaneContent(
+          tab.content,
+          sidebarScope,
+          composeProjectId,
+        );
 
         if (tabSpace === null) continue;
         const numbers = map.get(tabSpace);
@@ -742,7 +746,7 @@ export function AppNavRail({
     });
 
     return map;
-  }, [layout]);
+  }, [composeProjectId, layout, sidebarScope]);
 
   useIndexedAppCommandHandlers(SPACE_OPEN_APP_COMMAND_IDS, (index) => {
     const id = SPACE_OPEN_APP_COMMAND_IDS[index]?.slice("space.open.".length);
@@ -801,11 +805,9 @@ export function AppNavRail({
     },
   };
 
-  const raisedSpace = isCompactViewport
-    ? shownSpace
-    : visible.some((item) => item.id === activeItemId)
-      ? null
-      : (resolvedSpace ?? shownSpace);
+  const raisedSpace = visible.some((item) => item.id === activeItemId)
+    ? null
+    : (resolvedSpace ?? shownSpace);
 
   return (
     <ContextMenu>
@@ -957,6 +959,11 @@ export function AppNavRail({
                               : undefined
                     }
                     onOpenSpace={handleOpenSpace}
+                    onOpenComposer={
+                      space.id === "agents" && sidebarScope.kind === "project"
+                        ? () => setRootComposeProjectId(sidebarScope.projectId)
+                        : undefined
+                    }
                     rememberedRoute={sidebarSpaceRoute(
                       space.id,
                       spaceRoutes,

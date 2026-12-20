@@ -1,3 +1,4 @@
+import { stripRoutePathSuffix } from "@omnyo/client-core/route-paths";
 import { PERSONAL_PROJECT_ID } from "@omnyo/domain";
 import { matchPath } from "react-router-dom";
 import {
@@ -17,7 +18,7 @@ const SPLITTABLE_PERSONAL_THREAD_ROUTE_PATH = "/threads/:threadId";
 
 export function paneContentRoute(content: PaneContent): string {
   if (content.kind === "thread") {
-    return getThreadRoutePath(content);
+    return getThreadRoutePath(content) + (content.routeSuffix ?? "");
   }
 
   if (content.kind === "new-thread") {
@@ -28,14 +29,22 @@ export function paneContentRoute(content: PaneContent): string {
     return getPluginDetailRoutePath({ pluginId: content.pluginId });
   }
 
-  return getPluginPanelRoutePath({
+  const root = getPluginPanelRoutePath({
     pluginId: content.pluginId,
     path: content.panelPath,
-    subPath: content.subPath,
   });
+
+  const path = content.subPath ? `${root}/${content.subPath}` : root;
+
+  return path + (content.routeSuffix ?? "");
 }
 
-export function paneContentForPathname(pathname: string): PaneContent | null {
+/** Keep search and hash on the destination, separate from the plugin's path. */
+export function paneContentForPathname(path: string): PaneContent | null {
+  const pathname = stripRoutePathSuffix(path);
+  const suffix = path.slice(pathname.length);
+  const target = suffix ? { routeSuffix: suffix } : {};
+
   if (pathname === APP_ROOT_ROUTE_PATH) {
     return { kind: "new-thread" };
   }
@@ -50,6 +59,7 @@ export function paneContentForPathname(pathname: string): PaneContent | null {
       kind: "thread",
       projectId: thread.params.projectId,
       threadId: thread.params.threadId,
+      ...target,
     };
   }
 
@@ -63,6 +73,7 @@ export function paneContentForPathname(pathname: string): PaneContent | null {
       kind: "thread",
       projectId: PERSONAL_PROJECT_ID,
       threadId: personalThread.params.threadId,
+      ...target,
     };
   }
 
@@ -79,7 +90,8 @@ export function paneContentForPathname(pathname: string): PaneContent | null {
       kind: "plugin-panel",
       pluginId: panel.params.pluginId,
       panelPath: panel.params.panelPath,
-      subPath: panel.params["*"] ?? "",
+      subPath: pathname.slice(panel.pathnameBase.length + 1),
+      ...target,
     };
   }
 
@@ -92,9 +104,12 @@ export function paneContentForUrl(rawUrl: string): PaneContent | null {
   if (trimmed.length === 0) return null;
 
   try {
-    const pathname = new URL(trimmed, "https://omnyo.invalid").pathname;
+    const { pathname, search, hash } = new URL(
+      trimmed,
+      "https://omnyo.invalid",
+    );
 
-    return paneContentForPathname(pathname);
+    return paneContentForPathname(pathname + search + hash);
   } catch {
     return null;
   }

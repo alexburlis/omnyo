@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useAccountNavigation } from "@/components/layout/useAccountNavigation";
 import { INSET_FOCUS_RING_CLASS } from "@omnyo/shared-ui/focus-ring";
 import { useMinimalist } from "@/lib/interface-detail";
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
@@ -60,7 +60,7 @@ function isReportBugSlot(slot: PluginSidebarFooterItemSlot): boolean {
 export function useReportBug() {
   const { sidebarFooterItems } = usePluginSlots();
   const slot = sidebarFooterItems.find(isReportBugSlot);
-  const navigate = useNavigate();
+  const navigate = useAccountNavigation();
 
   if (slot?.kind !== "action") return null;
 
@@ -88,7 +88,7 @@ export function AccountCard({
   onOpenServerUpdate?: () => void;
   settingsToggleRoutePath?: string;
 }) {
-  const navigate = useNavigate();
+  const navigate = useAccountNavigation();
   const attention = useAccountAttention();
   const themePreference = useThemePreference();
   const settingsShortcut = useAppCommandShortcut("settings.open");
@@ -135,10 +135,13 @@ export function AccountCard({
     staleProviders.length > 0 ||
     attentionPlugins.length > 0;
 
-  const openDetailsForPlugin = (pluginId: string) => {
-    void navigate(getPluginConfigurationRoutePath({ pluginId }));
+  const openRoute = (path: string) => {
     onClose();
+    navigate(path);
   };
+
+  const openDetailsForPlugin = (pluginId: string) =>
+    openRoute(getPluginConfigurationRoutePath({ pluginId }));
 
   const canOpenDirectUpdate =
     updateNowState === "offer" &&
@@ -209,7 +212,13 @@ export function AccountCard({
           ) : null}
 
           {omnyoUpdateAvailable ? (
-            failure !== null ? (
+            account.data.role !== "owner" ? (
+              <div className={CARD_ROW_CLASS}>
+                {failure !== null
+                  ? "Server update failed"
+                  : (progressLabel ?? "Server update available")}
+              </div>
+            ) : failure !== null ? (
               <button
                 type="button"
                 className={CARD_ROW_CLASS}
@@ -234,10 +243,7 @@ export function AccountCard({
               <button
                 type="button"
                 className={CARD_ROW_CLASS}
-                onClick={() => {
-                  void navigate("/settings/updates");
-                  onClose();
-                }}
+                onClick={() => openRoute("/settings/updates")}
               >
                 <Icon
                   name="Loading"
@@ -259,8 +265,7 @@ export function AccountCard({
                   if (canOpenDirectUpdate) {
                     onOpenServerUpdate();
                   } else {
-                    void navigate("/settings/updates");
-                    onClose();
+                    openRoute("/settings/updates");
                   }
                 }}
               >
@@ -284,10 +289,7 @@ export function AccountCard({
               key={stale.provider}
               type="button"
               className={CARD_ROW_CLASS}
-              onClick={() => {
-                void navigate("/settings/updates");
-                onClose();
-              }}
+              onClick={() => openRoute("/settings/updates")}
             >
               <Icon
                 name="Download"
@@ -403,10 +405,7 @@ export function AccountCard({
         <button
           type="button"
           className={CARD_ROW_CLASS}
-          onClick={() => {
-            void navigate(settingsToggleRoutePath);
-            onClose();
-          }}
+          onClick={() => openRoute(settingsToggleRoutePath)}
         >
           <Icon
             name="Settings"
@@ -529,10 +528,7 @@ export function AccountCard({
         <button
           type="button"
           className={CARD_ROW_CLASS}
-          onClick={() => {
-            void navigate("/settings/mobile");
-            onClose();
-          }}
+          onClick={() => openRoute("/settings/mobile")}
         >
           <Icon
             name="Smartphone"

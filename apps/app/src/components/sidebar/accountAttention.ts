@@ -80,14 +80,14 @@ export function useUpdateAttention() {
 export function useAccountAttention() {
   const account = useAccountConnection();
   const updateAttention = useUpdateAttention();
-  const pluginsQuery = usePluginList({ enabled: true });
+  const isOwner = account.data.role === "owner";
+  const pluginsQuery = usePluginList({ enabled: isOwner });
+  const { omnyoUpdateAvailable, desktopUpdateReady } = updateAttention;
+  const staleProviders = isOwner ? updateAttention.staleProviders : [];
 
-  const { omnyoUpdateAvailable, desktopUpdateReady, staleProviders } =
-    updateAttention;
-
-  const attentionPlugins = pluginsNeedingAttention(
-    pluginsQuery.data?.plugins ?? [],
-  );
+  const attentionPlugins = isOwner
+    ? pluginsNeedingAttention(pluginsQuery.data?.plugins ?? [])
+    : [];
 
   const hasConnectionLoss = account.connection !== "connected";
 
@@ -97,6 +97,7 @@ export function useAccountAttention() {
   return {
     account,
     ...updateAttention,
+    staleProviders,
     attentionPlugins,
     attentionPluginLabel:
       attentionPlugins.length > 0

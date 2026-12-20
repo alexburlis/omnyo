@@ -284,7 +284,7 @@ export function RouteNavigationProvider({
 
   const activateRoute = useCallback<RouteNavigate>(
     (path, options) => {
-      const target = paneContentForPathname(stripRoutePathSuffix(path));
+      const target = paneContentForPathname(path);
 
       if (target?.kind === "thread") playChatOpenHaptic(target.threadId);
 
@@ -295,7 +295,7 @@ export function RouteNavigationProvider({
 
   const openInSplit = useCallback<RouteNavigation["openInSplit"]>(
     (path) => {
-      const content = paneContentForPathname(stripRoutePathSuffix(path));
+      const content = paneContentForPathname(path);
 
       if (content === null) return false;
 
@@ -317,7 +317,7 @@ export function RouteNavigationProvider({
   const openInTab = useCallback<RouteNavigation["openInTab"]>(
     (path) => {
       if (isCompact) return false;
-      const content = paneContentForPathname(stripRoutePathSuffix(path));
+      const content = paneContentForPathname(path);
 
       if (content === null) return false;
 
@@ -445,7 +445,7 @@ export function useRouteAnchorDelegate(): (
         return;
       }
 
-      const content = paneContentForPathname(stripRoutePathSuffix(route.path));
+      const content = paneContentForPathname(route.path);
 
       if (
         content?.kind === "plugin-detail" &&

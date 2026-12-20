@@ -72,7 +72,11 @@ function twoPanes(focusedPaneId = "pane-2"): SplitLayout {
 function LocationProbe() {
   const location = useLocation();
 
-  return <output data-testid="route">{location.pathname}</output>;
+  return (
+    <output data-testid="route">
+      {location.pathname + location.search + location.hash}
+    </output>
+  );
 }
 
 describe("usePaneContentSplitDrag — real drag session and fallback drops", () => {
@@ -188,6 +192,56 @@ describe("usePaneContentSplitDrag — real drag session and fallback drops", () 
       button: screen.getByRole("button", { name: "Drag row" }),
     };
   }
+
+  it.each([false, true])(
+    "opens a tab destination from Settings with existing layout %s",
+    (warm) => {
+      const store = createStore();
+      store.set(splitLayoutAtom, warm ? twoPanes() : null);
+      const onNavigate = vi.fn();
+
+      function TabButton() {
+        const { openInTab } = usePaneContentSplitDrag({
+          content: {
+            kind: "plugin-panel",
+            pluginId: "team-chat",
+            panelPath: "chat",
+            subPath: "c/release",
+            routeSuffix: "?msg=msg_test#reply",
+          },
+          label: "Team",
+          enabled: true,
+          onNavigate,
+        });
+
+        return (
+          <button type="button" onClick={openInTab}>
+            Team
+          </button>
+        );
+      }
+
+      render(
+        <Provider store={store}>
+          <MemoryRouter initialEntries={["/settings"]}>
+            <TabButton />
+            <LocationProbe />
+          </MemoryRouter>
+        </Provider>,
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Team" }));
+      expect(onNavigate).toHaveBeenCalledTimes(1);
+      expect(screen.getByTestId("route").textContent).toBe(
+        "/plugins/team-chat/chat/c/release?msg=msg_test#reply",
+      );
+
+      if (warm) {
+        expect(
+          findPane(store.get(splitLayoutAtom)!.root, "pane-2")?.tabs,
+        ).toHaveLength(2);
+      }
+    },
+  );
 
   it("drops via main fallback when splitLayoutAtom is null and zero panes exist in DOM", () => {
     const onEngage = vi.fn();

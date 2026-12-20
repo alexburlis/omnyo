@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { Navigate, parsePath, useLocation } from "react-router-dom";
+import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { LazyPluginsOverview } from "@/components/plugin/PluginsOverviewSplit";
 import { PageShell } from "@/components/ui/page-shell";
 import { RouteLoadingSkeleton } from "@/components/ui/route-loading-skeleton";
@@ -159,7 +160,7 @@ function SettingsPage({ children }: { children: ReactNode }) {
 }
 
 export function SettingsRoute() {
-  const route = resolveSettingsRoute(useLocation());
+  const route = resolveSettingsRoute(useLocation(), useIsCompactViewport());
   const team = useTeamMe();
   const teamMe = team.data;
 
@@ -174,7 +175,8 @@ export function SettingsRoute() {
     const allowed =
       route?.kind === "machine" ||
       (route?.kind === "core" &&
-        isMemberAllowedSettingsSection(route.section, teamMe?.role));
+        (route.section === "index" ||
+          isMemberAllowedSettingsSection(route.section, teamMe.role)));
 
     if (!allowed) {
       return <Navigate to={getSettingsRoutePath("team")} replace />;

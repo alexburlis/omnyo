@@ -337,7 +337,15 @@ describe("AppLayoutSidebar", () => {
           mounts.set(id, (mounts.get(id) ?? 0) + 1);
         }, []);
 
-        return <div data-testid={`plugin-content-${id}`}>Plugin {id}</div>;
+        const [filter, setFilter] = useState("");
+
+        return (
+          <input
+            aria-label={`Filter ${id}`}
+            value={filter}
+            onChange={(event) => setFilter(event.target.value)}
+          />
+        );
       }
 
       const panel: PluginNavPanelSlot = {
@@ -363,30 +371,44 @@ describe("AppLayoutSidebar", () => {
     };
 
     function ListMemoryHarness() {
-      const [active, setActive] = useState<keyof typeof panels>("p1");
+      const [active, setActive] = useState<
+        keyof typeof panels | AppLayoutSidebarMode
+      >("p1");
+
+      const pluginSidebar =
+        active === "settings" || active === "plugins" || active === "app"
+          ? null
+          : panels[active];
 
       return (
         <MemoryRouter>
           <CompactViewportOverrideProvider isCompactViewport={false}>
             <SidebarProvider>
-              <button type="button" onClick={() => setActive("p1")}>
-                Activate p1
-              </button>
-              <button type="button" onClick={() => setActive("p2")}>
-                Activate p2
-              </button>
-              <button type="button" onClick={() => setActive("p3")}>
-                Activate p3
-              </button>
-              <button type="button" onClick={() => setActive("p4")}>
-                Activate p4
-              </button>
-              <button type="button" onClick={() => setActive("p5")}>
-                Activate p5
-              </button>
+              {(
+                [
+                  "p1",
+                  "p2",
+                  "p3",
+                  "p4",
+                  "p5",
+                  "app",
+                  "settings",
+                  "plugins",
+                ] as const
+              ).map((target) => (
+                <button
+                  key={target}
+                  type="button"
+                  onClick={() => setActive(target)}
+                >
+                  Activate {target}
+                </button>
+              ))}
               <AppLayoutSidebar
-                mode="app"
-                pluginSidebar={panels[active]}
+                mode={
+                  active === "settings" || active === "plugins" ? active : "app"
+                }
+                pluginSidebar={pluginSidebar}
                 onResizeMouseDown={() => {}}
                 isResizing={false}
                 settingsToggleRoutePath="/settings"
@@ -413,6 +435,21 @@ describe("AppLayoutSidebar", () => {
 
     if (!p1Scrollable) throw new Error("Expected p1 scroll container");
 
+    const filter = () =>
+      screen.getByRole<HTMLInputElement>("textbox", { name: "Filter p1" });
+
+    const initialFilter = filter();
+
+    fireEvent.change(initialFilter, { target: { value: "release" } });
+
+    for (const destination of ["p2", "settings", "plugins", "app"]) {
+      fireEvent.click(screen.getByText(`Activate ${destination}`));
+      expect(screen.queryByRole("textbox", { name: "Filter p1" })).toBeNull();
+      fireEvent.click(screen.getByText("Activate p1"));
+      expect(filter()).toBe(initialFilter);
+      expect(filter().value, `returning from ${destination}`).toBe("release");
+    }
+
     p1Scrollable.scrollTop = 185;
     fireEvent.scroll(p1Scrollable);
 
@@ -421,7 +458,7 @@ describe("AppLayoutSidebar", () => {
     fireEvent.click(screen.getByRole("button", { name: "Activate p4" }));
 
     expect(document.querySelectorAll("[data-cached-list-key]")).toHaveLength(4);
-    expect(mounts.get("p1")).toBe(1);
+    const beforeEviction = mounts.get("p1")!;
     expect(mounts.get("p4")).toBe(1);
 
     const inactive = document.querySelector<HTMLElement>(
@@ -458,7 +495,9 @@ describe("AppLayoutSidebar", () => {
     expect(savedMap["inbox:p1/p1"]?.scrollTop).toBe(185);
 
     fireEvent.click(screen.getByRole("button", { name: "Activate p1" }));
-    expect(mounts.get("p1")).toBe(2);
+    expect(mounts.get("p1")).toBe(beforeEviction + 1);
+    expect(filter()).not.toBe(initialFilter);
+    expect(filter().value).toBe("");
 
     const remountedScrollable = document
       .querySelector<HTMLElement>('[data-cached-list-key="inbox:p1/p1"]')

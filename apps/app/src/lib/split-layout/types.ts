@@ -3,6 +3,7 @@ export type PaneContent =
       kind: "thread";
       projectId: string;
       threadId: string;
+      routeSuffix?: string;
     }
   | {
       kind: "new-thread";
@@ -11,7 +12,9 @@ export type PaneContent =
       kind: "plugin-panel";
       pluginId: string;
       panelPath: string;
+      /** Encoded path segments delivered to the plugin, without search or hash. */
       subPath: string;
+      routeSuffix?: string;
     }
   | {
       kind: "plugin-detail";
