@@ -19,6 +19,7 @@ import {
 } from "@omnyo/shared-ui/motion";
 import { notifyToolbarScrollEdge } from "@/components/layout/useToolbarScrollEdge";
 import { trackTimelineWidth } from "./timeline-resize";
+import { useScrollFollow } from "./use-scroll-follow";
 import { PAGE_SHELL_CONTENT_STYLE } from "./page-shell-content-style.js";
 import { PAGE_SCROLL_TO_TOP_EVENT } from "@/lib/page-scroll-to-top";
 import { isEditableKeyboardTarget } from "@/lib/app-keybindings";
@@ -130,8 +131,6 @@ const SCROLL_KEYS = new Set([
 const SCROLL_FOOTER_SELECTOR = "[data-scroll-footer]";
 
 const CONTENT_POSITION_HOLD_MS = MOTION_DURATION_MS.slow;
-
-const FOLLOW_LATEST_TIME_CONSTANT_MS = 80;
 
 const TOP_LEVEL_TIMELINE_ROW_SELECTOR = `[data-timeline-row-list="top-level"] > ${TIMELINE_ROW_ID_SELECTOR}`;
 
@@ -305,7 +304,7 @@ export function BottomAnchoredScrollBody({
   const userMomentumUntilRef = useRef(0);
   const pointerScrollIntentRef = useRef(false);
   const hasOpenedAtBottomRef = useRef(false);
-  const followFrameRef = useRef<number | null>(null);
+  const { startFollow, cancelFollow, isFollowing } = useScrollFollow();
   const activeHoldsRef = useRef(0);
   const isAtBottomRef = useRef(true);
   const [isAtBottom, setIsAtBottomState] = useState(true);
@@ -374,12 +373,6 @@ export function BottomAnchoredScrollBody({
     );
   }, []);
 
-  const cancelFollow = useCallback(() => {
-    if (followFrameRef.current === null) return;
-    window.cancelAnimationFrame(followFrameRef.current);
-    followFrameRef.current = null;
-  }, []);
-
   const captureReadingAnchor = useCallback(
     (scrollArea: HTMLElement): ReadingAnchor | null => {
       const viewportTop = scrollArea.getBoundingClientRect().top;
@@ -437,7 +430,7 @@ export function BottomAnchoredScrollBody({
     }
 
     const animate =
-      animateFollowLatest &&
+      (animateFollowLatest || isFollowing()) &&
       hasOpenedAtBottomRef.current &&
       !prefersReducedMotion();
 
@@ -454,55 +447,33 @@ export function BottomAnchoredScrollBody({
       return;
     }
 
-    if (followFrameRef.current !== null) return;
-    let previousTime: number | null = null;
+    const metrics = { scrollHeight, clientHeight };
+    startFollow(
+      scrollArea,
+      () => {
+        const currentMode = modeRef.current;
 
-    const step = (time: number) => {
-      followFrameRef.current = null;
-      const currentMode = modeRef.current;
+        if (
+          currentMode.kind !== "following-bottom" &&
+          currentMode.kind !== "restoring"
+        ) {
+          return null;
+        }
 
-      if (
-        currentMode.kind !== "following-bottom" &&
-        currentMode.kind !== "restoring"
-      ) {
-        return;
-      }
+        metrics.scrollHeight = scrollArea.scrollHeight;
+        metrics.clientHeight = scrollArea.clientHeight;
 
-      const current = scrollArea.scrollTop;
-
-      const metrics = {
-        scrollHeight: scrollArea.scrollHeight,
-        clientHeight: scrollArea.clientHeight,
-      };
-
-      const stepTarget = Math.max(
-        0,
-        metrics.scrollHeight - metrics.clientHeight,
-      );
-
-      const distance = stepTarget - current;
-
-      const elapsed =
-        previousTime === null ? 16 : Math.min(64, time - previousTime);
-
-      const delta =
-        distance * (1 - Math.exp(-elapsed / FOLLOW_LATEST_TIME_CONSTANT_MS));
-
-      if (
-        Math.abs(distance) <= 1 ||
-        !writeScrollTop(current + delta, metrics)
-      ) {
-        writeScrollTop(stepTarget, metrics);
-
-        return;
-      }
-
-      previousTime = time;
-      followFrameRef.current = window.requestAnimationFrame(step);
-    };
-
-    followFrameRef.current = window.requestAnimationFrame(step);
-  }, [animateFollowLatest, cancelFollow, writeScrollTop]);
+        return Math.max(0, metrics.scrollHeight - metrics.clientHeight);
+      },
+      (top) => writeScrollTop(top, metrics),
+    );
+  }, [
+    animateFollowLatest,
+    cancelFollow,
+    isFollowing,
+    startFollow,
+    writeScrollTop,
+  ]);
 
   const keepAnchorInPlace = useCallback(
     (source: "layout" | "scroll" = "layout") => {
@@ -889,6 +860,8 @@ export function BottomAnchoredScrollBody({
     if (scrollArea) {
       const scrollHeight = scrollArea.scrollHeight;
       const clientHeight = scrollArea.clientHeight;
+
+      if (scrollHeight > clientHeight) hasOpenedAtBottomRef.current = true;
       writeScrollTop(Math.max(0, scrollHeight - clientHeight), {
         scrollHeight,
         clientHeight,
@@ -1251,11 +1224,6 @@ export function BottomAnchoredScrollBody({
       scrollArea.removeEventListener("contextmenu", onPointerEnd);
       document.removeEventListener("keydown", onKeyDown);
       scrollArea.removeEventListener(PAGE_SCROLL_TO_TOP_EVENT, onScrollToTop);
-
-      if (followFrameRef.current !== null) {
-        window.cancelAnimationFrame(followFrameRef.current);
-        followFrameRef.current = null;
-      }
     };
   }, [syncScrollMetrics]);
 

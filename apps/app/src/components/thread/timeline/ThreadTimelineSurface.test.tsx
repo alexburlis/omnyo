@@ -119,7 +119,9 @@ it("switches from running a command to writing as the latest reply streams", () 
     throw new Error("Expected an assistant reply");
 
   const view = render(surface([command]), { wrapper: TooltipProvider });
-  expect(screen.getByText(/^Running pnpm test ·/u)).toBeTruthy();
+  expect(
+    screen.getByText(/^Running pnpm test ·/u).closest(".fade-in-0"),
+  ).toBeNull();
 
   view.rerender(
     surface([
@@ -130,7 +132,9 @@ it("switches from running a command to writing as the latest reply streams", () 
       },
     ]),
   );
-  expect(screen.getByText(/^Writing reply… ·/u)).toBeTruthy();
+  expect(
+    screen.getByText(/^Writing reply… ·/u).closest(".fade-in-0"),
+  ).not.toBeNull();
   expect(screen.queryByText(/^Running pnpm test ·/u)).toBeNull();
 
   expect(onWorkingVisibilityChange.mock.calls).toEqual([[true]]);

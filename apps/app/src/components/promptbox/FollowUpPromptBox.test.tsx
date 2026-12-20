@@ -1418,6 +1418,7 @@ describe("FollowUpPromptBox", () => {
         />,
       );
       expect(sweep()?.getAttribute("aria-hidden")).toBe("true");
+      expect(sweep()?.classList.contains("fade-in-0")).toBe(true);
       expect(screen.getByText("Working").className).toContain("sr-only");
       expect(
         container.querySelector(
@@ -1536,6 +1537,9 @@ describe("FollowUpPromptBox", () => {
     ).toBeTruthy();
     expect(toggle.textContent).toBe("");
     expect(container.querySelector("[data-composer-working]")).toBeTruthy();
+    expect(
+      screen.getByText("Inspecting source").classList.contains("fade-in-0"),
+    ).toBe(false);
     fireEvent.click(toggle);
     expect(content.parentElement?.hasAttribute("inert")).toBe(false);
     expect(screen.getByText("Plugin action")).toBeTruthy();

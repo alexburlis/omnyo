@@ -16,6 +16,7 @@ import {
 } from "@omnyo/thread-view";
 
 interface TimelineWorkingIndicatorProps {
+  className?: string;
   label?: string;
   isThinking?: boolean;
   details?: string;
@@ -53,6 +54,7 @@ function WorkingTodoStepMarker({ status }: { status: WorkingStepStatus }) {
 }
 
 export function TimelineWorkingIndicator({
+  className,
   label,
   isThinking = false,
   details,
@@ -60,6 +62,11 @@ export function TimelineWorkingIndicator({
   startedAt,
   pendingTodos = null,
 }: TimelineWorkingIndicatorProps) {
+  const cardClassName = cn(
+    "mt-2 rounded-2xl border border-border-hairline bg-timeline-accent/10 px-4 py-2",
+    className,
+  );
+
   const now = useSecondTick();
   const resolvedLabel = label ?? (isThinking ? "Thinking…" : "Working...");
 
@@ -117,7 +124,7 @@ export function TimelineWorkingIndicator({
     );
 
     return (
-      <div className="mt-2 rounded-2xl border border-border-hairline bg-timeline-accent/10 px-4 py-2">
+      <div className={cardClassName}>
         <span role="status" aria-live="polite" className="sr-only">
           {`${completedCount} of ${todoItems.length} steps completed: ${activeStepText ?? resolvedLabel}`}
         </span>
@@ -185,7 +192,7 @@ export function TimelineWorkingIndicator({
     };
 
     return (
-      <div className="mt-2 rounded-2xl border border-border-hairline bg-timeline-accent/10 px-4 py-2">
+      <div className={cardClassName}>
         <span role="status" aria-live="polite" className="sr-only">
           {`Status: ${resolvedLabel}`}
         </span>
@@ -209,7 +216,7 @@ export function TimelineWorkingIndicator({
   }
 
   return (
-    <div className="mt-2 rounded-2xl border border-border-hairline bg-timeline-accent/10 px-4 py-2">
+    <div className={cardClassName}>
       <span role="status" aria-live="polite" className="sr-only">
         {`Status: ${resolvedLabel}`}
       </span>
