@@ -11,6 +11,8 @@ ownership evidence. Tidy shows the recorded reason and concurrent signals.
 The user decides whether to archive. Agents cannot mark or unmark chats, and
 cannot archive.
 
+Only verified implementations and completed operational actions qualify for archive recommendations. Answers, investigations, reviews, recommendations, plans and drafts are informational even when fully delivered.
+
 ## Before every final response
 
 Before every final response, assess whether the whole requested outcome is delivered with proportionate evidence and no material obligation from that request remains. Include earlier commitments, corrections and explicit user-approved scope changes. Only the user can accept a narrower finish line; do not silently substitute a substep, local trial or handoff for the requested outcome.

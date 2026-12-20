@@ -468,11 +468,11 @@ describe("shared thread work API", () => {
             threadId: thread.id,
             basis,
             status: "ready",
-            archiveReadiness: { ready: true },
+            archiveReadiness: { ready: true, kind: "action" },
           },
         };
 
-        const save = (record: typeof prediction) =>
+        const save = (record: unknown) =>
           setPluginKvValue(
             harness.db,
             pluginId,
@@ -502,6 +502,20 @@ describe("shared thread work API", () => {
 
         for (const stale of [
           { ...prediction, sourceSeq: 2 },
+          {
+            ...prediction,
+            state: {
+              ...prediction.state,
+              archiveReadiness: { ready: true, kind: "informational" },
+            },
+          },
+          {
+            ...prediction,
+            state: {
+              ...prediction.state,
+              archiveReadiness: { ready: true, kind: undefined },
+            },
+          },
           {
             ...prediction,
             state: { ...prediction.state, basis: "stale-basis" },
@@ -549,6 +563,40 @@ describe("shared thread work API", () => {
         });
         expect((await read(harness, thread.id)).archive.recommended).toBe(true);
         seedConversationEvent(harness, thread.id, 4, "client/turn/requested");
+        expect((await read(harness, thread.id)).archive.recommended).toBe(
+          false,
+        );
+      });
+    },
+  );
+
+  it.each(["informational", undefined])(
+    "rejects a stale positive assessment for a %s completion",
+    async (kind) => {
+      await withTestHarness(async (harness) => {
+        const { thread } = seedThreadFixture(harness);
+        const pluginId = "omnyo--composer-predictions";
+        await seedAssessedTurn(harness, thread.id, { pluginId });
+        setThreadWorkContributorStates(
+          harness.db,
+          () => new Map([[pluginId, true]]),
+        );
+        expect((await read(harness, thread.id)).archive.recommended).toBe(true);
+        setPluginKvValue(
+          harness.db,
+          pluginId,
+          `completion-report:v1:${thread.id}`,
+          JSON.stringify({
+            turnId: "turn-1",
+            requestSeq: 1,
+            report: {
+              status: "complete",
+              kind,
+              outcome: "Delay explained.",
+              evidence: "Matched logs.",
+            },
+          }),
+        );
         expect((await read(harness, thread.id)).archive.recommended).toBe(
           false,
         );

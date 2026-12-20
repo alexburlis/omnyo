@@ -27,6 +27,10 @@ describe("archive-readiness prediction instructions", () => {
     const prompt = composerPredictionPrompt();
 
     expect(prompt).toContain("delivered with proportionate evidence");
+    expect(prompt).toContain("Only action qualifies for archive");
+    expect(prompt).toContain(
+      "Use informational for delivered answers, read-only investigations",
+    );
     expect(prompt).toContain(
       "earlier commitments, later corrections and agreed scope changes",
     );
@@ -38,7 +42,7 @@ describe("archive-readiness prediction instructions", () => {
     );
     expect(prompt).toContain("A disclosed gap does not close an obligation");
     expect(prompt).toContain(
-      'including a defect found during the work, set ready to false and name that item, even when the reply also contains a "Completed:" sentence',
+      'including a defect found during the work, set kind to open and name that item, even when the reply also contains a "Completed:" sentence',
     );
     expect(prompt).not.toContain("implementation is likely to continue");
   });
@@ -70,10 +74,10 @@ describe("archive-readiness prediction instructions", () => {
 
     expect(prompt).toContain("Foreign workspace changes never block");
     expect(prompt).toContain(
-      "For ready=true, set reason to one terse plain-English phrase (aim <= 80 characters, at most 140) explaining why it is safe to archive",
+      "For action, set reason to one terse plain-English phrase (aim <= 80 characters, at most 140) explaining why it is safe to archive",
     );
     expect(prompt).toContain(
-      "For ready=false, name the material unmet result and concrete next actor/action",
+      "For open, name the material unmet result and concrete next actor/action",
     );
     expect(prompt).toContain(
       "Set recap to one terse plain-English phrase (aim <= 80 characters, at most 140) telling a busy CTO what this chat accomplished, result first",
@@ -91,6 +95,7 @@ describe("archive-readiness prediction instructions", () => {
         properties: z.object({
           archiveReadiness: z.object({
             properties: z.object({
+              kind: z.json(),
               reason: z.json(),
               waitingOn: z.json(),
               ask: z.json(),
@@ -104,13 +109,14 @@ describe("archive-readiness prediction instructions", () => {
 
     expect(schema.properties.archiveReadiness.required).toContain("waitingOn");
     expect(schema.properties.archiveReadiness.required).toEqual([
-      "ready",
+      "kind",
       "reason",
       "waitingOn",
       "ask",
       "recap",
     ]);
     expect(schema.properties.archiveReadiness.properties).toMatchObject({
+      kind: { type: "string", enum: ["action", "informational", "open"] },
       reason: { type: "string", minLength: 1, maxLength: 180 },
     });
     expect(schema.properties.archiveReadiness.properties.ask).toEqual({
@@ -128,7 +134,7 @@ describe("archive-readiness prediction instructions", () => {
       maxLength: 120,
     });
     expect(prompt).toContain(
-      "set ready to false and waitingOn to a short noun phrase",
+      "set kind to open and waitingOn to a short noun phrase",
     );
     expect(prompt).toContain(
       "Decisions, approvals, access and work still owed by the user or agent are not external waits",
@@ -141,7 +147,7 @@ describe("required suggestion", () => {
   const optional = composerPredictionPrompt();
 
   const assessment = {
-    ready: false,
+    kind: "open",
     reason: "Delivery waits on the release request.",
     waitingOn: null,
     ask: "Request the release.",
@@ -267,7 +273,30 @@ describe("assessment ask and recap compatibility", () => {
       archiveReadiness,
     });
 
-  it("defaults absent ask and recap in older host and model results", () => {
+  it.each(["action", "informational", "open"])(
+    "derives readiness from %s",
+    (kind) => {
+      const result = predictionResult(
+        payload({
+          kind,
+          reason: "Checked the recording.",
+          recap: "Analyzed the delay.",
+          ask: null,
+          waitingOn: null,
+        }),
+        [],
+      );
+
+      expect(result.archiveReadiness).toMatchObject({
+        ready: kind === "action",
+        recap: "Analyzed the delay.",
+        ask: null,
+        waitingOn: null,
+      });
+    },
+  );
+
+  it("reads older host results but requires classification in new model output", () => {
     const expected = { ...legacy, ask: null, recap: null };
     expect(
       composerPredictionResultSchema.parse({
@@ -276,8 +305,8 @@ describe("assessment ask and recap compatibility", () => {
         archiveReadiness: legacy,
       }).archiveReadiness,
     ).toEqual(expected);
-    expect(predictionResult(payload(legacy), []).archiveReadiness).toEqual(
-      expected,
+    expect(() => predictionResult(payload(legacy), [])).toThrow(
+      "invalid prediction",
     );
   });
 
@@ -285,8 +314,9 @@ describe("assessment ask and recap compatibility", () => {
     "preserves recap and clears the ask when ready is %s",
     (ready) => {
       const assessment = {
-        ...legacy,
-        ready,
+        kind: ready ? "action" : "open",
+        reason: legacy.reason,
+        waitingOn: null,
         ask: "Approve the release.",
         recap: "The release candidate passed its checks.",
       };
@@ -294,7 +324,10 @@ describe("assessment ask and recap compatibility", () => {
       expect(
         predictionResult(payload(assessment), []).archiveReadiness,
       ).toEqual({
-        ...assessment,
+        ...legacy,
+        ready,
+        ...(ready ? { kind: "action" } : {}),
+        recap: assessment.recap,
         ask: ready ? null : "Approve the release.",
       });
     },
@@ -305,14 +338,17 @@ describe("assessment ask and recap compatibility", () => {
     { ask: null, recap: "x".repeat(401) },
   ])("rejects oversized assessment fields %j", (fields) => {
     expect(() =>
-      predictionResult(payload({ ...legacy, ...fields }), []),
+      predictionResult(
+        payload({ kind: "open", reason: legacy.reason, ...fields }),
+        [],
+      ),
     ).toThrow("invalid prediction");
   });
 });
 
 describe("optional Glance card prediction", () => {
   const assessment = {
-    ready: true,
+    kind: "action",
     reason: "Checks passed.",
     waitingOn: null,
     ask: null,
@@ -396,7 +432,7 @@ describe("optional Glance card prediction", () => {
         JSON.stringify({
           suggestion: "Share token",
           noSuggestionReason: null,
-          archiveReadiness: { ...assessment, ready: false },
+          archiveReadiness: { ...assessment, kind: "open" },
           glance: {
             status: "blocked",
             phase: "ship",

@@ -80,7 +80,8 @@ tools and returns a structured reply and assessment. The prediction uses the
 model in Composer Predictions settings, which defaults to `gpt-6.1-sol`.
 Cached suggestions and dismissals for unchanged chats remain available.
 
-Fixed Codex returns an advisory archive-readiness verdict. Same chat uses the matching agent outcome report for archive readiness. Ready means the whole requested outcome is delivered with proportionate
+Fixed Codex returns an advisory archive-readiness verdict. Same chat uses the matching agent outcome report for archive readiness. Only verified implementations and completed operational actions qualify for archive recommendations. Answers, investigations, reviews, recommendations, plans and drafts are informational even when fully delivered.
+Ready also requires that the whole requested outcome is delivered with proportionate
 evidence and no material obligation remains. Earlier commitments and later
 corrections still count. A finished plan, audit, draft, preparation step or bounded
 handoff does not wait for unrequested implementation or a possible next project.
@@ -93,6 +94,8 @@ part of the requested finish line; a requested submission is complete after
 verified submission. Decisions, approvals, access or work still owed by the user
 or agent are not external waits. This advice never authorizes implementation or
 archives a chat.
+
+For a completed request, use `kind: "action"` for a verified change or operation and `kind: "informational"` for a delivered answer. An older completion without a kind cannot recommend archiving.
 
 In **Same chat** mode, agents can use `report_chat_outcome` before their reply text to send a CTO-glanceable outcome phrase
 and brief verification reason (aim <= 80 characters each, without SHAs, paths,
@@ -121,7 +124,7 @@ show “This prediction did not record why it omitted a reply.” without reques
 new inference. A suggestion, new turn or dismissal clears the omission reason.
 
 The `status` and `request` CLI commands and RPCs expose `archiveReadiness`
-(`ready`, `reason` and `waitingOn`, the external event or null); it is null before a successful prediction. A new turn or queued work clears both assessments. Open work withholds the recommendation in core without touching the stored verdict or suggestion. Background inference remains serial and checks the same allowance as manual predictions. A chat that just finished is admitted at once and shows as checking while it waits for the inference slot, ahead of background sweeps, with the latest finished chat first; the four-minute deadline starts when its inference starts. `request` reuses the stored prediction for an unchanged completed turn; `omnyo composer-predictions request <thread-id> --fresh` (RPC `fresh: true`) runs inference again for that turn, and `--force` (RPC `force: true`) also requires a reply while other work owns the next step.
+(`ready`, optional `kind`, `reason` and `waitingOn`, the external event or null); it is null before a successful prediction. A new turn or queued work clears both assessments. Open work withholds the recommendation in core without touching the stored verdict or suggestion. Background inference remains serial and checks the same allowance as manual predictions. A chat that just finished is admitted at once and shows as checking while it waits for the inference slot, ahead of background sweeps, with the latest finished chat first; the four-minute deadline starts when its inference starts. `request` reuses the stored prediction for an unchanged completed turn; `omnyo composer-predictions request <thread-id> --fresh` (RPC `fresh: true`) runs inference again for that turn, and `--force` (RPC `force: true`) also requires a reply while other work owns the next step.
 
 When Chat Topics is enabled, the same prediction call also picks the one
 type-of-work tag from its list that best fits the chat, or none. A pick is sent

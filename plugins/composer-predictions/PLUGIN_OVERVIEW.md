@@ -13,7 +13,8 @@ Send submits the draft. Insert or Tab lets you edit it first. See
 A prediction can include an advisory archive verdict with a short reason: likely
 ready, more work remains, or waiting on an outside event nobody in the chat can
 speed up, such as App Store review, which makes the chat's status External.
-Ready means the requested outcome is delivered with proportionate evidence and
+Only verified implementations and completed operational actions qualify for archive recommendations. Answers, investigations, reviews, recommendations, plans and drafts are informational even when fully delivered.
+Ready also requires that the requested outcome is delivered with proportionate evidence and
 no material obligation remains. A completed plan, draft or preparation step does
 not wait for unrequested execution, optional follow-up or owner installation of
 an offered update. A required external outcome blocks only when it belongs to
@@ -22,7 +23,7 @@ outside the visible reply; in **Fixed Codex** mode, that tool is omitted so the 
 successful turn. A reported blocker overrides a positive prediction. When
 allowance runs out, a current report or prediction can still supply an assessment.
 The verdict never archives a chat.
-The `status` and `request` CLI/RPCs expose `archiveReadiness` (ready, reason,
+The `status` and `request` CLI/RPCs expose `archiveReadiness` (ready, kind, reason,
 waitingOn, ask, recap), null before a successful prediction. A new turn or queued work clears both assessments; open
 work withholds the recommendation in core without touching the verdict.
 Fixed Codex can suggest a type-of-work tag to Chat Topics for untagged or prediction-tagged chats.
