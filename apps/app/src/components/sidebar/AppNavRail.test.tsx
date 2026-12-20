@@ -179,7 +179,10 @@ vi.mock("@/hooks/queries/system-queries", () => ({
 
 vi.mock("@/hooks/useMachineAttention", () => ({
   useMachineAttention: () => ({
-    label: mocks.machineAttentionLabel,
+    label: mocks.acknowledgeMachines.mock.calls.length
+      ? null
+      : mocks.machineAttentionLabel,
+    issueLabel: mocks.machineAttentionLabel,
     acknowledge: mocks.acknowledgeMachines,
   }),
 }));
@@ -552,6 +555,35 @@ afterEach(() => {
 });
 
 describe("AppNavRail", () => {
+  it("keeps usage, installed chat presence and machine problems visible in Minimalist", () => {
+    localStorage.setItem("omnyo.interfaceDetail", "minimalist");
+    mocks.machineAttentionLabel = "Mac is offline";
+    mocks.acknowledgeMachines();
+    setPluginSlotRegistrations(
+      "team-chat",
+      registrationSet({
+        sidebarFooterCards: [
+          { id: "presence", component: () => <span>Online in Team Chat</span> },
+        ],
+      }),
+    );
+    setPluginSlotRegistrations(
+      "omnyo--account-usage",
+      registrationSet({
+        sidebarFooterCards: [
+          { id: "usage", component: () => <span>Usage bar</span> },
+        ],
+      }),
+    );
+    renderRail(THREAD_PATH);
+    const footer = within(screen.getByTestId("sidebar-footer-bar"));
+    expect(footer.getByText("Usage bar")).toBeDefined();
+    expect(footer.getByText("Online in Team Chat")).toBeDefined();
+    expect(
+      footer.getByRole("button", { name: "Mac is offline" }),
+    ).toBeDefined();
+  });
+
   it("keeps desktop navigation one click away in Minimalist", () => {
     localStorage.setItem("omnyo.interfaceDetail", "minimalist");
     renderRail(THREAD_PATH);

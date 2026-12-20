@@ -34,8 +34,9 @@ export function SidebarFooterBar({
         settingsToggleRoutePath={settingsToggleRoutePath}
         hasUpdatesButton={!isChatOnlyMember}
       />
+      <PluginSidebarFooterCards placement="presence" />
       <FooterStatusLine fadePx={12}>
-        {isChatOnlyMember || minimalist ? null : (
+        {isChatOnlyMember ? null : (
           <PluginSidebarFooterCards placement="usage" />
         )}
       </FooterStatusLine>
@@ -102,7 +103,11 @@ function UpdatesAndMachinesButtons({ minimalist }: { minimalist: boolean }) {
     staleProviders,
   } = useUpdateAttention();
 
-  const hasAttention = machineAttention.label !== null;
+  const machineLabel = minimalist
+    ? machineAttention.issueLabel
+    : machineAttention.label;
+
+  const hasAttention = machineLabel !== null;
 
   return (
     <>
@@ -120,7 +125,7 @@ function UpdatesAndMachinesButtons({ minimalist }: { minimalist: boolean }) {
         <NavAction
           icon={<Icon name="Laptop" aria-hidden="true" />}
           tooltipSide="top"
-          label={machineAttention.label ?? "Machines"}
+          label={machineLabel ?? "Machines"}
           badge={hasAttention ? { tone: "neutral" } : undefined}
           data-testid="rail-machines-button"
           onClick={() => {

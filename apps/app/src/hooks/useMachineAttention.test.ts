@@ -1,7 +1,10 @@
 import type { HostMacosPermissionsResponse } from "@omnyo/server-contract";
 import { makeHost } from "@omnyo/test-helpers/domain-fixtures";
 import { describe, expect, it } from "vitest";
-import { macosPermissionsAttentionIssue } from "./useMachineAttention";
+import {
+  machineAttentionIssue,
+  macosPermissionsAttentionIssue,
+} from "./useMachineAttention";
 
 function makePermissions(
   overrides: Partial<HostMacosPermissionsResponse> = {},
@@ -218,5 +221,18 @@ describe("macosPermissionsAttentionIssue", () => {
     expect(
       new Set([both?.key, switchOnly?.key, pendingRestart?.key]).size,
     ).toBe(3);
+  });
+});
+
+it("routes a machine with an outdated daemon to Updates", () => {
+  const host = makeHost({
+    name: "Mac",
+    status: "disconnected",
+    lastRejectedProtocolVersion: 1,
+  });
+
+  expect(machineAttentionIssue(host)).toMatchObject({
+    label: "Mac needs an update",
+    targetPath: "/settings/updates",
   });
 });
