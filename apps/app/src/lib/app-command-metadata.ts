@@ -357,6 +357,16 @@ export const APP_COMMAND_GROUPS: readonly AppCommandGroup[] = [
         "Toggle composer terminal",
         "Switch the chat composer between the message box and its terminal. Messages starting with ! run there.",
       ),
+      paletteHiddenCommand(
+        "newChat.previousProject",
+        "Previous project in new chat",
+        "Select the previous project while composing a new chat.",
+      ),
+      paletteHiddenCommand(
+        "newChat.nextProject",
+        "Next project in new chat",
+        "Select the next project while composing a new chat.",
+      ),
       command(
         "modelPicker.toggle",
         "Toggle model picker",

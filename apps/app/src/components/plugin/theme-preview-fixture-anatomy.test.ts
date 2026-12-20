@@ -220,7 +220,7 @@ const VIEW_FIXTURE_ANCHORS: Record<string, readonly FixtureAnchor[]> = {
       file: "apps/app/src/components/new-chat-launcher/new-chat-launcher.ts",
       mustContain: [
         'NEW_CHAT_LAUNCHER_WIDTH_CLASS = "max-w-[620px]"',
-        '"border-0 bg-(--material-raised) shadow-(--material-shadow-raised) backdrop-blur-xl sm:rounded-2xl"',
+        '"new-chat-glass rounded-[1.375rem] border-0 bg-(--material-raised) shadow-(--material-shadow-raised)"',
       ],
       because: "Home and ⌘N share the same raised 620px composer surface.",
     },
@@ -228,19 +228,20 @@ const VIEW_FIXTURE_ANCHORS: Record<string, readonly FixtureAnchor[]> = {
       file: "apps/app/src/components/new-chat-launcher/LauncherComposer.tsx",
       mustContain: ['selectionLayout: "dock"'],
       because:
-        "The ⌘N launcher keeps the docked project cells, favorites and where line under its input.",
+        "The ⌘N launcher keeps the project and machine selectors under its input.",
     },
     {
       file: "apps/app/src/components/promptbox/dock/NewChatDock.tsx",
       mustContain: [
         "<ProjectDock",
-        "{favorites}",
+        "<MachineMenu",
+        "aspect-square",
         "<WhereLine",
         "aria-pressed:bg-state-active",
         'data-new-chat-dock=""',
       ],
       because:
-        "Home and ⌘N show the same project cells, favorites and workspace controls below the input.",
+        "Home and ⌘N show the same square project and machine tiles with workspace controls below the input.",
     },
     {
       file: "apps/app/src/views/RootComposeSecondaryContent.tsx",
@@ -252,6 +253,7 @@ const VIEW_FIXTURE_ANCHORS: Record<string, readonly FixtureAnchor[]> = {
       mustContain: [
         '"Ask anything"',
         "NEW_THREAD_PROMPT_BOX_MIN_HEIGHT = 80",
+        "<ExecutionControls {...execution} />",
         "<NewChatDock",
       ],
       because:

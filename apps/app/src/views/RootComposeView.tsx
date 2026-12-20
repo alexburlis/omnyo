@@ -1243,7 +1243,7 @@ function RootComposeSurface({
         {notices}
         <div
           ref={sendSourceRef}
-          className={`mx-auto w-full p-2 rounded-2xl ${NEW_CHAT_LAUNCHER_WIDTH_CLASS} ${NEW_CHAT_LAUNCHER_PANEL_CLASS}`}
+          className={`mx-auto w-full p-2 ${NEW_CHAT_LAUNCHER_WIDTH_CLASS} ${NEW_CHAT_LAUNCHER_PANEL_CLASS}`}
         >
           {renderedPromptBox}
         </div>

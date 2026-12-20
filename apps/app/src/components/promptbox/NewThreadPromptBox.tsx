@@ -333,6 +333,62 @@ const DefaultNewThreadComposer = memo(function DefaultNewThreadComposer({
     </div>
   );
 
+  const promptBox = (
+    <PromptBoxInternal
+      id={id}
+      promptBoxRef={promptBoxRef}
+      value={value}
+      mentionRanges={mentionRanges}
+      onChange={onChange}
+      onSubmit={onSubmit}
+      textEffects={textEffects}
+      onComposerLayoutChange={onComposerLayoutChange}
+      history={history}
+      typeahead={typeahead}
+      mentionMenuPlacement={mentionMenuPlacement}
+      attachments={{ ...attachments, acceptWhileUploading: true }}
+      promptActions={promptActions}
+      voice={voice}
+      submission={{
+        isSubmitting,
+        disabled,
+        disabledReason,
+        title: submitTitle,
+      }}
+      autoFocus={autoFocus}
+      onFocusCommand={onFocusCommand}
+      editorLayout="root-compose"
+      surface={docked ? "flat" : "raised"}
+      minHeight={NEW_THREAD_PROMPT_BOX_MIN_HEIGHT}
+      placeholder={placeholder}
+      header={modeConfig.header}
+      leading={
+        docked ? (
+          <ProjectIcon
+            projectId={project?.value ?? PERSONAL_PROJECT_ID}
+            className="size-5.5 rounded-md"
+          />
+        ) : undefined
+      }
+      chatMenu={
+        docked
+          ? {
+              approvals,
+              compactBeforeSend: null,
+              autoCompaction: null,
+              onShowTerminal: null,
+            }
+          : undefined
+      }
+      footerStart={
+        <>
+          <ExecutionControls {...execution} />
+          {docked ? modeConfig.sessionOptionsControl : null}
+        </>
+      }
+    />
+  );
+
   return (
     <div
       data-app-composer=""
@@ -345,63 +401,23 @@ const DefaultNewThreadComposer = memo(function DefaultNewThreadComposer({
           {modeConfig.banner}
         </ComposerBannersSlot>
       </ComposerBannerStack>
-      <PromptBoxInternal
-        id={id}
-        promptBoxRef={promptBoxRef}
-        value={value}
-        mentionRanges={mentionRanges}
-        onChange={onChange}
-        onSubmit={onSubmit}
-        textEffects={textEffects}
-        onComposerLayoutChange={onComposerLayoutChange}
-        history={history}
-        typeahead={typeahead}
-        mentionMenuPlacement={mentionMenuPlacement}
-        attachments={{ ...attachments, acceptWhileUploading: true }}
-        promptActions={promptActions}
-        voice={voice}
-        submission={{
-          isSubmitting,
-          disabled,
-          disabledReason,
-          title: submitTitle,
-        }}
-        autoFocus={autoFocus}
-        onFocusCommand={onFocusCommand}
-        editorLayout="root-compose"
-        surface={docked ? "flat" : "raised"}
-        minHeight={NEW_THREAD_PROMPT_BOX_MIN_HEIGHT}
-        placeholder={placeholder}
-        header={modeConfig.header}
-        leading={
-          docked ? (
-            <ProjectIcon
-              projectId={project?.value ?? PERSONAL_PROJECT_ID}
-              className="size-5.5 rounded-md"
-            />
-          ) : undefined
-        }
-        plusMenu={docked ? "none" : "inline"}
-        footerStart={docked ? undefined : <ExecutionControls {...execution} />}
-      />
-      {docked ? (
+      {project ? (
         <NewChatDock
           dock={dock}
           project={project}
           environment={modeConfig.environment}
           worktree={modeConfig.worktree}
-          favorites={<ExecutionControls {...execution} presentation="bar" />}
-          approvals={approvals}
-          sessionOptionsControl={modeConfig.sessionOptionsControl}
           environmentProviderInputsSlot={
             modeConfig.environmentProviderInputsSlot
           }
           machineProviderInputsSlot={modeConfig.machineProviderInputsSlot}
-          promptActions={promptActions}
-          canAttach={attachments.onAttachFiles !== undefined}
-          promptBoxRef={promptBoxRef}
-        />
+        >
+          {promptBox}
+        </NewChatDock>
       ) : (
+        promptBox
+      )}
+      {docked ? null : (
         <div
           data-new-thread-footer=""
           className="mt-1 flex select-none items-center justify-between gap-2 px-3.5 max-md:mt-0 max-md:gap-1 max-md:px-1"

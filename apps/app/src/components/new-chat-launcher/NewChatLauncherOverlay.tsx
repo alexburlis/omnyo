@@ -13,6 +13,7 @@ import { appToast } from "@/components/ui/app-toast";
 import { whenCriticalLoadsSettled } from "@/lib/split-load";
 import { nextTypedAhead } from "@/lib/typed-ahead";
 import type { LauncherCloseReason } from "./LauncherComposer";
+import { NewChatLens } from "./NewChatLens";
 import { LazyLauncherComposer } from "./LazyLauncherComposer";
 import {
   closeNewChatLauncher,
@@ -147,7 +148,7 @@ export function NewChatLauncherOverlay() {
         aria-describedby={undefined}
         data-launcher-exit={exit}
         overlayClassName="omnyo-spotlight-backdrop"
-        className={`omnyo-spotlight omnyo-new-chat-launcher top-[16%] max-h-none translate-y-0 gap-0 overflow-visible p-0 ${NEW_CHAT_LAUNCHER_WIDTH_CLASS} ${NEW_CHAT_LAUNCHER_PANEL_CLASS}`}
+        className={`omnyo-spotlight omnyo-new-chat-launcher top-[clamp(0.75rem,calc(50dvh-14rem),16dvh)] max-h-none translate-y-0 gap-0 overflow-visible p-0 ${NEW_CHAT_LAUNCHER_WIDTH_CLASS} ${NEW_CHAT_LAUNCHER_PANEL_CLASS}`}
         onKeyDownCapture={captureShortcut}
         onKeyDown={(event) => {
           if (event.target !== event.currentTarget) return;
@@ -176,6 +177,7 @@ export function NewChatLauncherOverlay() {
         }}
       >
         <DialogTitle className="sr-only">New chat</DialogTitle>
+        <NewChatLens />
         {open ? (
           <LazyLauncherComposer
             focusRequest={launcher.focusRequest}

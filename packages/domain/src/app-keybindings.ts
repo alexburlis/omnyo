@@ -114,6 +114,8 @@ export const APP_COMMAND_IDS = [
   "terminal.open",
   "composer.focus",
   "composer.terminal.toggle",
+  "newChat.previousProject",
+  "newChat.nextProject",
   "modelPicker.toggle",
   "modelPicker.cycleModel",
   "modelPicker.cycleModelBackward",

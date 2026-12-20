@@ -22,7 +22,12 @@ vi.mock("@/components/promptbox/dock/NewChatDock", async (importOriginal) => ({
   ...(await importOriginal<
     typeof import("@/components/promptbox/dock/NewChatDock")
   >()),
-  NewChatDock: () => <div data-testid="launcher-dock" />,
+  NewChatDock: ({ children }: { children: React.ReactNode }) => (
+    <>
+      {children}
+      <div data-testid="launcher-dock" />
+    </>
+  ),
 }));
 
 vi.mock("@/components/sidebar/ProjectFace", async (importOriginal) => ({
@@ -79,10 +84,14 @@ describe("NewThreadPromptBoxUI desktop composer", () => {
                 isLocal: false,
               },
               worktree: { value: null, options: [], onChange: vi.fn() },
+              sessionOptionsControl: (
+                <button type="button">Session options</button>
+              ),
               permission: {
-                options: [],
+                value: "auto",
+                options: [{ value: "auto", label: "Auto" }],
                 onChange: vi.fn(),
-                supported: false,
+                supported: true,
               },
             }}
             project={{ projects: [], value: "proj_a", onChange: vi.fn() }}
@@ -97,7 +106,7 @@ describe("NewThreadPromptBoxUI desktop composer", () => {
             }}
             execution={{
               catalog: { providers: [], verified: true, modelOptions: [] },
-              provider: {},
+              provider: { selectedId: "codex" },
               model: {
                 selected: "",
                 options: [],
@@ -124,6 +133,17 @@ describe("NewThreadPromptBoxUI desktop composer", () => {
 
     expect(screen.getByTestId("project-icon")).toBeTruthy();
     expect(shell.contains(screen.getByTestId("launcher-dock"))).toBe(true);
+
+    const actions = screen
+      .getByRole("button", { name: "Prompt actions" })
+      .closest("[data-promptbox-standard-actions]");
+
+    expect(actions?.contains(screen.getByText("Session options"))).toBe(true);
+    expect(
+      actions?.contains(
+        screen.getByRole("button", { name: /^Provider, model and reasoning/ }),
+      ),
+    ).toBe(true);
     expect(shell.className).not.toContain("text-lead");
   });
 });
