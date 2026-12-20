@@ -45,9 +45,11 @@ const ONBOARDING_SCREEN_CLASS =
 function OnboardingLoading({
   error,
   onRetry,
+  onContinueAnyway,
 }: {
   error?: boolean;
   onRetry?: () => void;
+  onContinueAnyway?: () => void;
 }) {
   return (
     <div className={ONBOARDING_SCREEN_CLASS}>
@@ -55,14 +57,27 @@ function OnboardingLoading({
         <p role="status" className="text-sm text-muted-foreground">
           {error ? "Could not load setup progress." : "Opening Omnyo…"}
         </p>
-        {error && onRetry ? (
-          <button
-            type="button"
-            onClick={onRetry}
-            className="rounded-md border border-border px-3 py-1.5 text-xs font-medium text-foreground hover:bg-muted"
-          >
-            Try again
-          </button>
+        {error && (onRetry || onContinueAnyway) ? (
+          <div className="flex items-center gap-2">
+            {onRetry ? (
+              <button
+                type="button"
+                onClick={onRetry}
+                className="rounded-md border border-border px-3 py-1.5 text-xs font-medium text-foreground hover:bg-muted"
+              >
+                Try again
+              </button>
+            ) : null}
+            {onContinueAnyway ? (
+              <button
+                type="button"
+                onClick={onContinueAnyway}
+                className="rounded-md border border-transparent px-3 py-1.5 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground"
+              >
+                Open Omnyo anyway
+              </button>
+            ) : null}
+          </div>
         ) : null}
       </div>
     </div>
@@ -78,6 +93,7 @@ export function OnboardingGate({ children }: { children: ReactNode }) {
   const routerLocation = useContext(RouterLocationContext);
   const routerNavigation = useContext(RouterNavigationContext);
   const [firstRunClosed, setFirstRunClosed] = useState(false);
+  const [bypassedStartupError, setBypassedStartupError] = useState(false);
   const [seenBefore] = useState(readOnboardingSeen);
   const [localProgress] = useState(readLocalOnboardingProgress);
   const memberCompletedSentRef = useRef(false);
@@ -167,18 +183,24 @@ export function OnboardingGate({ children }: { children: ReactNode }) {
   }
 
   if (settings === undefined) {
-    if (hasSavedProgress) {
+    if (hasSavedProgress && !bypassedStartupError) {
       const failed = configQuery.isError || configQuery.failureCount > 0;
 
       return (
         <OnboardingLoading
           error={failed}
           onRetry={failed ? () => void configQuery.refetch() : undefined}
+          onContinueAnyway={
+            failed ? () => setBypassedStartupError(true) : undefined
+          }
         />
       );
     }
 
-    return seenBefore || configQuery.isError || configQuery.failureCount > 0 ? (
+    return seenBefore ||
+      bypassedStartupError ||
+      configQuery.isError ||
+      configQuery.failureCount > 0 ? (
       children
     ) : (
       <OnboardingLoading />

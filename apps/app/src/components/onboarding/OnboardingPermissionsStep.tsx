@@ -17,7 +17,7 @@ export interface OnboardingPermissionsStepProps {
   permissions: HostMacosPermissionsResponse | null;
   checking: boolean;
   onRecheck: () => void;
-  onBack: () => void;
+  onBack?: () => void;
   onContinue: () => void;
   onSkip: () => void;
   hostsApi?: MacosPermissionsActionClient;
@@ -69,7 +69,7 @@ export function OnboardingPermissionsStep({
     settingsTarget: "localSetup",
     fullDiskAccessStatus: permissions?.fullDiskAccess.status ?? null,
     attribution: attribution ?? null,
-    pendingWhenIdle: permissions?.launchAgentRepair.pendingWhenIdle ?? false,
+    pendingWhenIdle: permissions?.launchAgentRepair?.pendingWhenIdle ?? false,
     onRecheck,
     hostsApi,
   });
