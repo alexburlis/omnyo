@@ -31,6 +31,7 @@ For a reviewed multi-PR release, follow [batch intake and candidate reuse](apps/
 
 - **Never run concurrent Omnyo builds, installs, typechecks, or test suites** across worktrees on this Mac. All heavy Omnyo commands (`pnpm install`, `turbo`, `xcodebuild`, `pod install`, `electron-builder`, benchmarks, tests) MUST run through `node scripts/build-queue.mjs --label <task> -- <cmd>` (or the wrapped `pnpm build`, `pnpm test`, `pnpm typecheck`, `pnpm run test:integration`, and `pnpm run queue:run -- <cmd>` scripts).
 - **Check queue state first**: Run `pnpm run queue:status` to see the active holder and queued jobs instead of launching duplicate builds.
+- For development, run related Node tests together with `pnpm verify:change -- <files>` or add `--dev-wait` to a custom queue command. This allows 120 minutes in line. Explicit wait limits still win. Keep release and generic waits at 30 minutes by default. See [development checks and queue estimates](docs/build-queue.md).
 - **Supersede & preemption policy**: Same-worktree/same-task dev rebuilds (`--supersede auto`) abort older stale runs and collapse queued duplicates; different worktrees queue FIFO; `--priority release` preempts running normal dev work while point-of-no-return publish/upload phases use `--no-preempt` so external mutations are never aborted mid-flight.
 - **Omnyo-only scope**: This queue coordinates `<gitCommonDir>/omnyo-cache/build-queue` strictly for the Omnyo repository and never blocks other projects.
 
