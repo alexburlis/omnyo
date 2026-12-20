@@ -1555,6 +1555,8 @@ function FeedMember(props: FeedMemberProps) {
 }
 
 function RunProgress({ progress }: { progress: RunningProgress }) {
+  if (progress.done === 0) return null;
+
   return (
     <span
       className="ctf-progress"
