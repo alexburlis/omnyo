@@ -3424,10 +3424,32 @@ try {
       });
       fixture.render();
     });
-    const context = page.locator('[data-sidebar-thread-id="active"] .ct-run-context');
+    const project = page.locator('[data-sidebar-thread-id="active"]');
+    const context = project.locator(".ct-run-context");
+
+    const setDetail = (detail) =>
+      page.evaluate((value) => (document.documentElement.dataset.interfaceDetail = value), detail);
+
+    const checkMinimalist = async (row, machine) => {
+      await setDetail("minimalist");
+      assert.equal(await row.locator(".ct-run-context").isVisible(), false);
+      const icon = row.locator('[data-icon="Laptop"]:visible');
+      assert.equal(await icon.count(), machine ? 1 : 0);
+
+      if (machine) {
+        const label = row.getByRole("img", { name: machine, exact: true });
+        assert.equal(await label.getAttribute("title"), machine);
+        assert.equal(await label.innerText(), "");
+      }
+
+      await setDetail("detailed");
+      assert.equal(await icon.count(), 0);
+    };
+
     await context.waitFor({ state: "attached" });
     assert.equal(await context.isVisible(), false);
     await page.evaluate(() => (document.documentElement.dataset.chatContext = "true"));
+    await checkMinimalist(project, null);
     await context.waitFor();
     assert.equal(await context.getAttribute("title"), "Codex · main");
     const logo = context.locator('[data-provider="agent/codex"]');
@@ -3442,8 +3464,12 @@ try {
     });
     await patchThread("active", { host: { id: "local", name: "Renamed Mac" } });
     assert.equal(await context.getAttribute("title"), "Codex · main");
+    await checkMinimalist(project, null);
+    await patchThread("active", { host: null });
+    await checkMinimalist(project, null);
     await patchThread("active", { host: { id: "remote", name: "Build Mac" } });
     await context.getByText("Build Mac", { exact: true }).waitFor();
+    await checkMinimalist(project, "Build Mac");
     assert.equal(await context.getAttribute("title"), "Codex · main · Build Mac");
     assert.deepEqual(await left(), local);
     assert.deepEqual(await context.locator(":scope > span").allTextContents(), [
@@ -3523,6 +3549,7 @@ try {
         }
 
         assert.ok(bounds.progress.width >= bounds.width - 47, "progress spans the content width");
+        await checkMinimalist(surface, "Build Mac");
       }
     }
 
@@ -3533,6 +3560,7 @@ try {
     await page.evaluate(() => (document.documentElement.dataset.chatContext = "false"));
     assert.equal(await inbox.isVisible(), false);
     checks.push(
+      "Minimalist hides the provider and branch and shows one icon only for known remote chats.",
       "Working chats share one line for step and context, with independent visibility settings.",
     );
     await finishRun();

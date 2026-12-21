@@ -180,6 +180,7 @@ import {
 } from "./state-dot.tsx";
 import { tagMenuItems } from "./tags.tsx";
 import {
+  RemoteMachineIcon,
   RowAgeSlot,
   RowChip,
   RowRail,
@@ -801,6 +802,9 @@ function KidRow({ node, thread, context }: KidRowProps) {
               {titleEdit.editor ?? <span className="ctf-kid-title">{thread.displayTitle}</span>}
               <ThreadUsage usage={context.usage} threadId={thread.id} status={thread.status} />
             </span>
+            {!titleEdit.isEditing && node.state === "run" ? (
+              <RemoteMachineIcon thread={thread} />
+            ) : null}
             <RenameAlert edit={titleEdit} />
             {titleEdit.isEditing || dot === "run" || alsoWorking ? null : (
               <RowAgeSlot at={threadActivityAt(thread)} verb="Last activity" />
@@ -1357,6 +1361,7 @@ function FeedRow({
     card === null ? reportEventMenuItems(item, context) : inboxMenuItems(item, card, context);
 
   const waitsOnYou = needsYou(item);
+  const showRunContext = card === null && thread && item.section === "running" && !waitsOnYou;
 
   const failed =
     entry.state === "failed" ||
@@ -1439,6 +1444,9 @@ function FeedRow({
                 </span>
               ) : null}
               {titleEdit.editor ?? <span className="ctf-title">{title}</span>}
+              {showRunContext && !titleEdit.isEditing ? (
+                <RemoteMachineIcon thread={thread} />
+              ) : null}
               <RenameAlert edit={titleEdit} />
               {titleEdit.isEditing ? null : waiting ? (
                 <WaitTiming row={entry.waiting} now={context.now} label={description} />
@@ -1485,9 +1493,7 @@ function FeedRow({
             </p>
           )}
           {progress === null ? null : <RunProgress progress={progress} />}
-          {card === null && thread && item.section === "running" && !waitsOnYou ? (
-            <RunContext thread={thread} />
-          ) : null}
+          {showRunContext ? <RunContext thread={thread} /> : null}
           {card !== null || (item.family === null && item.section !== "shelf") ? (
             <InboxReason entry={entry} context={context} />
           ) : null}
