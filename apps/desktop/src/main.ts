@@ -4196,14 +4196,20 @@ async function runDesktopApp(): Promise<void> {
   );
   ipcMain.handle(
     DESKTOP_NOTIFICATION_DELIVER_CHANNEL,
-    async (event, id: unknown) => {
+    async (event, id: unknown, route: unknown) => {
       if (!isTrustedApplicationIpcSender(event, applicationIpcSenderOptions))
         return false;
       const parsed = z.string().min(1).max(200).safeParse(id);
 
-      if (!parsed.success) return false;
+      if (!parsed.success || (route !== undefined && route !== "background"))
+        return false;
 
-      return desktopNotifications?.deliver(parsed.data) ?? false;
+      return (
+        desktopNotifications?.deliver(
+          parsed.data,
+          route === undefined ? event.sender.id : undefined,
+        ) ?? false
+      );
     },
   );
   app.on("window-all-closed", () => {

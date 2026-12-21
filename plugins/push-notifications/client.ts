@@ -102,7 +102,7 @@ export function notificationPermission():
 type Presentation = "foreground" | "background" | "skip";
 
 interface DesktopNotifications {
-  deliver(id: string): Promise<boolean>;
+  deliver(id: string, route?: "background"): Promise<boolean>;
   presentation?(id: string): Promise<Presentation>;
 }
 
@@ -177,6 +177,13 @@ export function createClientDelivery(
     channel: ClientChannel,
   ): Promise<Presentation> {
     if (desktop?.presentation) return desktop.presentation(id);
+
+    if (
+      desktop?.deliver &&
+      isMacDesktop &&
+      notificationPermission() === "granted"
+    )
+      return "background";
 
     if (focused()) return "foreground";
 
@@ -309,10 +316,13 @@ export function createClientDelivery(
         if (notificationPermission() !== "granted")
           return { status: "ignored" };
 
-        if (desktop?.deliver)
-          return (await desktop.deliver(message.id))
-            ? { status: "native" }
-            : { status: "ignored" };
+        if (desktop?.deliver) {
+          const shown = desktop.presentation
+            ? await desktop.deliver(message.id, "background")
+            : await desktop.deliver(message.id);
+
+          return shown ? { status: "native" } : { status: "ignored" };
+        }
 
         if (!display(message)) return { status: "ignored" };
       }

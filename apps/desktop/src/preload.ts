@@ -927,10 +927,13 @@ contextBridge.exposeInMainWorld("omnyoDesktopNotifications", {
 
     return route === "foreground" || route === "background" ? route : "skip";
   },
-  async deliver(id: string): Promise<boolean> {
+  async deliver(id: string, route?: "background"): Promise<boolean> {
     return (
-      (await ipcRenderer.invoke(DESKTOP_NOTIFICATION_DELIVER_CHANNEL, id)) ===
-      true
+      (await ipcRenderer.invoke(
+        DESKTOP_NOTIFICATION_DELIVER_CHANNEL,
+        id,
+        route,
+      )) === true
     );
   },
 });

@@ -33,6 +33,7 @@ describe("completion audio", () => {
 
   it.each([
     { name: "focused Mac", mac: true, settled: true, sounds: 1, flashes: 1 },
+    { name: "older Mac with native sound", mac: true, legacy: true, settled: true, sounds: 0, flashes: 1 },
     { name: "foreground iPhone", ios: true, settled: true, sounds: 1, flashes: 1 },
     { name: "unfocused window", unfocused: true, settled: true, sounds: 0, flashes: 0 },
     { name: "native view focused", mac: true, nativeFocus: true, unfocused: true, settled: true, sounds: 1, flashes: 1 },
@@ -54,7 +55,8 @@ describe("completion audio", () => {
     vi.useFakeTimers();
     localStorage.clear();
     const focus = vi.spyOn(document, "hasFocus").mockReturnValue(!scenario.unfocused);
-    if (scenario.nativeFocus) vi.stubGlobal("omnyoDesktopNotifications", {
+    if (scenario.legacy) vi.stubGlobal("omnyoDesktopNotifications", { deliver: async () => true });
+    else if (scenario.nativeFocus) vi.stubGlobal("omnyoDesktopNotifications", {
       presentation: async () => "foreground",
     });
     if (scenario.mac) vi.stubGlobal("omnyoDesktop", { platform: "macos" });
