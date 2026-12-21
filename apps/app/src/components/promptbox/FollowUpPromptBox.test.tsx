@@ -1489,6 +1489,69 @@ describe("FollowUpPromptBox", () => {
     },
   );
 
+  it.each([false, true])(
+    "places child activity inside the editor frame only once (compact %s)",
+    (compact) => {
+      mocks.isCompactViewport = compact;
+      const props = createFollowUpPromptBoxProps({ kind: "ready" });
+
+      const { rerender } = render(
+        <FollowUpPromptBox
+          {...props}
+          backgroundActivity={<button>Running 1 child thread</button>}
+        />,
+      );
+
+      const editor = screen.getByLabelText("Follow-up prompt");
+
+      const toggle = screen.getByRole("button", {
+        name: "Running 1 child thread",
+      });
+
+      expect(
+        editor.closest("[data-follow-up-composer-anchor]")?.contains(toggle),
+      ).toBe(true);
+      expect(
+        toggle.closest(
+          "[data-composer-banner-stack], [data-composer-status-tray]",
+        ),
+      ).toBeNull();
+      expect(screen.queryByRole("button", { name: "Stop run" })).toBeNull();
+      rerender(<FollowUpPromptBox {...props} />);
+      expect(screen.queryByText("Running 1 child thread")).toBeNull();
+      expect(screen.getByLabelText("Follow-up prompt")).toBe(editor);
+    },
+  );
+
+  it("leaves a parent command in the combined activity row without a second compact summary", () => {
+    mocks.isCompactViewport = true;
+
+    const { container } = render(
+      <FollowUpPromptBox
+        {...createFollowUpPromptBoxProps({ kind: "queue", onStop: vi.fn() })}
+        backgroundActivity={<button>Running tests · 1 child thread</button>}
+        working={{
+          kind: "detail",
+          label: "Running tests",
+          detail: "Running tests for the app",
+          startedAt: null,
+        }}
+      />,
+    );
+
+    expect(
+      screen.getByRole("button", { name: "Running tests · 1 child thread" }),
+    ).toBeTruthy();
+    expect(
+      container.querySelector(
+        "[data-composer-status-line] [role=status], [data-composer-status-tray] [role=status]",
+      ),
+    ).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "Stop run" }).textContent,
+    ).toContain("Running tests for the app");
+  });
+
   it("keeps the full command on Stop without a visible activity row", () => {
     const props = createFollowUpPromptBoxProps({
       kind: "queue",

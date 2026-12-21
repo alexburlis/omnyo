@@ -258,7 +258,6 @@ const contextBannerElement: ReactNode = dirtyContextBannerSection ? (
     environmentGoneSection={null}
     parentThreadSection={null}
     continuedInSection={null}
-    childThreadsSection={null}
     expandedSection={null}
     onToggleSection={noop}
   />
@@ -270,7 +269,6 @@ const archivedContextBannerElement: ReactNode = (
     environmentGoneSection={null}
     parentThreadSection={null}
     continuedInSection={null}
-    childThreadsSection={null}
     expandedSection={null}
     onToggleSection={noop}
   />
@@ -282,7 +280,6 @@ const environmentGoneContextBannerElement: ReactNode = (
     environmentGoneSection={{ status: "destroyed" }}
     parentThreadSection={null}
     continuedInSection={null}
-    childThreadsSection={null}
     expandedSection={null}
     onToggleSection={noop}
   />

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { TimelineWorkflowWorkRow } from "@omnyo/server-contract";
+import type { ComposerChildThread } from "../child-thread-activity";
 import { ThreadBackgroundCommandsCard } from "./ThreadBackgroundCommandsCard";
 import { backgroundCommandRow } from "@/test/fixtures/thread-timeline-rows";
 import { StoryCard, StoryRow } from "../../../../.ladle/story-card";
@@ -54,22 +55,45 @@ const longCommand: TimelineWorkflowWorkRow[] = [
   }),
 ];
 
+const child: ComposerChildThread = {
+  id: "thr_checks",
+  title: "Investigate failing checks",
+  href: "/projects/proj-1/threads/thr_checks",
+  displayStatus: "active",
+  hasPendingInteraction: false,
+};
+
+const children = Array.from({ length: 12 }, (_, index) => ({
+  ...child,
+  id: `thr_review_${index}`,
+  href: `/projects/proj-1/threads/thr_review_${index}`,
+  title: index === 0 ? "Install workspace tools" : `Review change ${index}`,
+  hasPendingInteraction: index === 0,
+}));
+
 function ExpandableCard({
   commands,
+  childThreads = [],
   startExpanded = false,
 }: {
   commands: TimelineWorkflowWorkRow[];
+  childThreads?: readonly ComposerChildThread[];
   startExpanded?: boolean;
 }) {
   const [expanded, setExpanded] = useState(startExpanded);
 
   return (
-    <div className="flex flex-col gap-2">
-      <ThreadBackgroundCommandsCard
-        commands={commands}
-        isExpanded={expanded}
-        onToggle={() => setExpanded((value) => !value)}
-      />
+    <div data-follow-up-composer-anchor="" data-composer-prompt-visible="">
+      <div
+        data-composer-banner-band-content={childThreads.length ? "" : undefined}
+      >
+        <ThreadBackgroundCommandsCard
+          commands={commands}
+          childThreads={childThreads}
+          isExpanded={expanded}
+          onToggle={() => setExpanded((value) => !value)}
+        />
+      </div>
       <FauxComposer />
     </div>
   );
@@ -78,6 +102,23 @@ function ExpandableCard({
 export function Overview() {
   return (
     <StoryCard>
+      <StoryRow label="one child thread">
+        <ResponsiveStage>
+          <ExpandableCard commands={[]} childThreads={[child]} />
+        </ResponsiveStage>
+      </StoryRow>
+      <StoryRow
+        label="children and commands"
+        hint="One disclosure focuses the pending approval and scrolls through all activity."
+      >
+        <ResponsiveStage>
+          <ExpandableCard
+            commands={single}
+            childThreads={children}
+            startExpanded
+          />
+        </ResponsiveStage>
+      </StoryRow>
       <StoryRow
         label="single"
         hint="compact: summarized and expandable; wide: detailed single line"

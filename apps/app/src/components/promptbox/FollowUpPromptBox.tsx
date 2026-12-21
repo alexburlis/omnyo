@@ -221,6 +221,7 @@ export interface FollowUpPromptBoxProps {
   suppressPluginComposerCustomizations?: boolean;
   suppressSuggestion?: boolean;
   composerLip?: ReactNode;
+  backgroundActivity?: ReactNode;
   pluginComposerHost?: PluginComposerHost | null;
   voiceDraft?: {
     getCurrent: () => PromptDraftState;
@@ -327,6 +328,7 @@ function FollowUpPromptBoxWithComposer({
   suppressPluginComposerCustomizations,
   suppressSuggestion = false,
   composerLip = null,
+  backgroundActivity = null,
   pluginComposerHost,
   voiceDraft,
   pluginComposerScope,
@@ -1248,6 +1250,7 @@ function FollowUpPromptBoxWithComposer({
           machineStatus={machineStatus}
           composerElement={composerElement}
           composerLip={composerLip}
+          backgroundActivity={backgroundActivity}
           showsPrompt={showsPrompt}
           hasPluginComposerScope={
             composerScope !== null &&
@@ -1293,6 +1296,7 @@ interface DefaultFollowUpComposerProps {
   machineStatus: ReactNode;
   composerElement: ReactNode;
   composerLip?: ReactNode;
+  backgroundActivity?: ReactNode;
   showsPrompt: boolean;
   hasPluginComposerScope: boolean;
   isPrimaryComposer: boolean;
@@ -1322,6 +1326,7 @@ function DefaultFollowUpComposer({
   machineStatus,
   composerElement,
   composerLip = null,
+  backgroundActivity = null,
   showsPrompt,
   hasPluginComposerScope,
   isPrimaryComposer,
@@ -1340,7 +1345,10 @@ function DefaultFollowUpComposer({
   const hideWorkingTime = !useInterfaceOption("workingTime");
 
   const working =
-    activity && activity !== "timeline" && activity.kind === "detail"
+    !backgroundActivity &&
+    activity &&
+    activity !== "timeline" &&
+    activity.kind === "detail"
       ? activity
       : null;
 
@@ -1361,6 +1369,7 @@ function DefaultFollowUpComposer({
       }
     >
       {statusTray === null ? attention : null}
+      {showsPrompt ? null : backgroundActivity}
       {stack}
     </ComposerBannersSlot>
   );
@@ -1486,6 +1495,7 @@ function DefaultFollowUpComposer({
           >
             <ComposerBannerBand>
               {showsPrompt ? composerLip : null}
+              {showsPrompt ? backgroundActivity : null}
               {hasPluginComposerScope ? (
                 <ComposerBannersSlot placement="adjacent" />
               ) : null}
