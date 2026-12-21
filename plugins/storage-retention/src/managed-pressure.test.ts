@@ -1,3 +1,4 @@
+import { statfsSync } from "node:fs";
 import { mkdir, statfs, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it, onTestFinished, vi } from "vitest";
@@ -10,6 +11,31 @@ import {
   TEST_STORAGE,
   TEST_CLOSEOUT,
 } from "./managed-test-fixture.js";
+
+vi.mock("node:fs", async (importOriginal) => {
+  const fs = await importOriginal<typeof import("node:fs")>();
+
+  return { ...fs, statfsSync: vi.fn(fs.statfsSync) };
+});
+
+async function stableCapacity(home: string) {
+  const space = await statfs(home, { bigint: true });
+  const meter = vi.mocked(statfsSync);
+  meter.mockReturnValue(space);
+  onTestFinished(() => {
+    meter.mockReset();
+  });
+
+  return {
+    available: Number(space.bavail * space.bsize),
+    consume(bytes: number) {
+      meter.mockReturnValue({
+        ...space,
+        bavail: space.bavail - BigInt(Math.ceil(bytes / Number(space.bsize))),
+      });
+    },
+  };
+}
 
 async function pressureFixture(fault?: Parameters<typeof managedFixture>[0]) {
   const f = await managedFixture(fault);
@@ -149,8 +175,7 @@ it("returns the reserved bytes after a fault before the ticket completes", async
 it("releases active reservation on keep and counts only unconsumed budget headroom on reuse", async () => {
   const f = await managedFixture();
   onTestFinished(f.cleanup);
-  const space = await statfs(f.home);
-  const available = Number(space.bavail * space.bsize);
+  const { available } = await stableCapacity(f.home);
   const budgetBytes = 1_500_000;
   const headroomBytes = 2_000_000;
   const config = join(f.home, ".omnyo");
@@ -251,8 +276,7 @@ it("releases active reservation on keep and counts only unconsumed budget headro
 it("does not double-count written managed scratch bytes against subsequent allocations", async () => {
   const f = await managedFixture();
   onTestFinished(f.cleanup);
-  const space = await statfs(f.home);
-  const available = Number(space.bavail * space.bsize);
+  const { available, consume } = await stableCapacity(f.home);
   const budgetBytes = 2_000_000;
   const writtenBytes = 1_200_000;
   const config = join(f.home, ".omnyo");
@@ -282,6 +306,7 @@ it("does not double-count written managed scratch bytes against subsequent alloc
   });
 
   await writeFile(join(first.path, "blob.bin"), new Uint8Array(writtenBytes));
+  consume(writtenBytes);
 
   const second = await f.host.managedAllocate({
     hostId: TEST_HOST,
@@ -306,4 +331,29 @@ it("does not double-count written managed scratch bytes against subsequent alloc
       storage: { ...TEST_STORAGE, role: "build", budgetBytes: 800_000 },
     }),
   ).rejects.toMatchObject({ code: "STORAGE_PRESSURE" });
+});
+
+it("keeps the existing scratch claim when the combined reserve blocks an extension", async () => {
+  const { f, request, budgetBytes } = await pressureFixture();
+  const guard = join(f.home, ".omnyo", "storage-guard.json");
+  await writeFile(
+    guard,
+    JSON.stringify({ minimumFreePercent: 1, reserveBytes: budgetBytes }),
+  );
+  const first = await f.host.managedAllocate(request);
+  await expect(
+    f.host.managedOwnerDecision({
+      ...managedExact(first),
+      actorThreadId: TEST_OWNER,
+      decision: {
+        action: "budget-extend",
+        budgetBytes: budgetBytes * 2,
+        reason: "Attempt larger budget",
+      },
+    }),
+  ).rejects.toMatchObject({ code: "STORAGE_PRESSURE" });
+  await expect(
+    f.host.managedAllocate({ ...request, requestKey: "second" }),
+  ).rejects.toMatchObject({ code: "STORAGE_PRESSURE" });
+  expect(await f.host.managedList()).toEqual([first]);
 });

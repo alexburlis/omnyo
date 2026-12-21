@@ -1098,3 +1098,51 @@ test(
     );
   },
 );
+
+test("a configured reserve accounts for outstanding claims even with a percentage guard", async (t) => {
+  const { home, bytes, file } = await fixture(t);
+  const guard = join(home, ".omnyo", "storage-guard.json");
+
+  const save = (reserveBytes) =>
+    writeFile(guard, JSON.stringify({ minimumFreePercent: 1, reserveBytes }));
+
+  const request = {
+    role: "build",
+    minimumFreeBytes: 0,
+    budgetBytes: Math.floor(bytes / 2),
+  };
+
+  await save(Math.floor(bytes * 0.75));
+
+  const release = await reserveStorage(home, "one", home, request);
+  await assert.rejects(reserveStorage(home, "two", home, request), {
+    code: "STORAGE_PRESSURE",
+  });
+  await release();
+
+  const next = await reserveStorage(home, "two", home, request);
+  await next();
+  await save(Number.MAX_SAFE_INTEGER - 1024);
+  await assert.rejects(reserveStorage(home, "three", home, request), {
+    code: "STORAGE_PRESSURE",
+  });
+  await assert.rejects(
+    checkWorkloadStorage(
+      { directory: home, expectedBytes: 2048 },
+      () => assert.fail(),
+      home,
+    ),
+    { code: "STORAGE_PRESSURE" },
+  );
+  await save(-1);
+  await assert.rejects(
+    reserveStorage(home, "bad", home, request),
+    /reserveBytes/,
+  );
+  await save(1);
+  await rm(file);
+  await assert.rejects(
+    reserveStorage(home, "unconfigured", home, request),
+    /storage-pressure.json/,
+  );
+});

@@ -1,5 +1,5 @@
 import { output } from "./cli-output.js";
-import { cliCommand } from "@omnyo/plugin-sdk";
+import { cliCommand, PLUGIN_CLI_OUTPUT_MAX_BYTES } from "@omnyo/plugin-sdk";
 import {
   budgetScopeFields,
   managedAdminRequestSchema,
@@ -30,6 +30,18 @@ export function managedCliCommands(service: ManagedService) {
         },
       ],
       options: {
+        limit: {
+          type: "integer",
+          min: 1,
+          max: 1000,
+          description: "Maximum allocations to show from a fresh inventory",
+        },
+        offset: {
+          type: "integer",
+          min: 0,
+          max: Number.MAX_SAFE_INTEGER,
+          description: "First allocation to show with --limit",
+        },
         machine: { type: "string", description: "Allocation's host ID" },
         id: { type: "string", description: "Managed allocation ID" },
         revision: {
@@ -56,7 +68,7 @@ export function managedCliCommands(service: ManagedService) {
 
           const allowed = new Set(
             action === "list"
-              ? []
+              ? ["limit", "offset"]
               : action === "namespace-preview"
                 ? ["machine"]
                 : action === "namespace-reanchor"
@@ -94,6 +106,9 @@ export function managedCliCommands(service: ManagedService) {
               "Pass --yes to confirm this exact administrative action.",
             );
 
+          if (options.offset !== undefined && options.limit === undefined)
+            throw new Error("--offset requires --limit.");
+
           const input =
             action === "list"
               ? { action }
@@ -124,7 +139,33 @@ export function managedCliCommands(service: ManagedService) {
                         snapshotDigest: options["snapshot-digest"],
                       };
 
-          return service.request(managedAdminRequestSchema.parse(input));
+          const state = await service.request(
+            managedAdminRequestSchema.parse(input),
+          );
+
+          if (action !== "list") return state;
+          const { limit, offset = 0 } = options;
+          const total = state.allocations.length;
+
+          const result =
+            limit === undefined
+              ? state
+              : {
+                  ...state,
+                  allocations: state.allocations.slice(offset, offset + limit),
+                  total,
+                  nextOffset: offset + limit < total ? offset + limit : null,
+                };
+
+          if (
+            Buffer.byteLength(JSON.stringify(result)) + 1 >
+            PLUGIN_CLI_OUTPUT_MAX_BYTES
+          )
+            throw new Error(
+              "Managed inventory exceeds the CLI output limit. Use managed list --limit with a smaller page and --offset, or inspect a single allocation.",
+            );
+
+          return result;
         }),
     }),
     "managed-policy": cliCommand({
