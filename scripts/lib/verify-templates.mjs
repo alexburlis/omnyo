@@ -6,6 +6,16 @@ import { fingerprint } from "./verification-inputs.mjs";
 
 export const templateTask = "@omnyo/templates#generate:templates";
 
+export const templateCommand = [
+  process.execPath,
+  "node_modules/turbo/bin/turbo",
+  "run",
+  templateTask,
+  "--env-mode=strict",
+  "--no-update-notifier",
+  "--output-logs=hash-only",
+];
+
 const generated = "packages/templates/src/generated/templates.generated.ts";
 
 const digest = (file) => sha256Hex(readFileSync(file));
@@ -83,12 +93,14 @@ function outputDigest(file) {
 
 /** Keep only a worktree-local digest for the last complete generation.
  * Turbo owns the sole artifact cache, its task keys and restoration. */
-export async function prepareTemplates(root, run, args) {
+export async function prepareTemplates(root, run, task) {
+  const args = templateCommand;
   const file = join(root, generated);
   const receipt = join(root, ".turbo/verify-change/templates.json");
   const pnpm = (await run(["pnpm", "--version"])).trim();
 
   const inputs = () => templateInputs(root, pnpm, args);
+
   const key = inputs();
   let prior;
   let reason;
@@ -103,22 +115,34 @@ export async function prepareTemplates(root, run, args) {
     reason = "missing output or incomplete evidence";
   }
 
-  const stdout = await run([
-    ...args,
-    reason ? "--cache=local:w" : "--cache=local:rw",
-  ]);
+  if (task && (!task.hash || task.resolvedTaskDefinition?.cache !== true))
+    reason = "missing or disabled Turbo cache key";
+
+  const verified = !reason && task && prior.hash === task.hash;
+
+  const stdout = verified
+    ? null
+    : await run([...args, reason ? "--cache=local:w" : "--cache=local:rw"]);
 
   if (inputs() !== key)
     throw new Error("Template inputs changed during generation.");
   const output = outputDigest(file);
 
   if (!reason && prior.output !== output)
-    throw new Error("Restored templates differ from the verified output.");
-  await atomicWriteFile(receipt, JSON.stringify({ key, output }));
+    throw new Error("Templates changed during verification.");
+
+  if (reason || (task && !verified))
+    await atomicWriteFile(
+      receipt,
+      JSON.stringify({ key, output, hash: task?.hash }),
+    );
 
   return {
     reuse:
-      reason ?? (/\bcache hit\b/u.test(stdout) ? "hit" : "Turbo recomputed"),
+      reason ??
+      (stdout === null || /\bcache hit\b/u.test(stdout)
+        ? "hit"
+        : "Turbo recomputed"),
     validate() {
       if (inputs() !== key || outputDigest(file) !== output)
         throw new Error(
