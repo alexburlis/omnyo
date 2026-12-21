@@ -1052,6 +1052,10 @@ try {
 
         return view;
       },
+      experimental_useQuestionFormHost: () => ({
+        shortcuts: new Map(),
+        registerChoiceHandler: () => () => {},
+      }),
       experimental_useProjectSidebarItems: () => [],
       experimental_useProviders: () => ({
         status: "ready",
@@ -3767,7 +3771,7 @@ try {
     await page.evaluate(async () => {
       const fixture = globalThis.__rowInteractions;
       fixture.patch("active", { originKind: "handoff", sourceThreadId: "callback" });
-      fixture.append(2);
+      fixture.append(5);
       fixture.patch("extra-0", { parentThreadId: "human" });
       fixture.patch("extra-1", { parentThreadId: "extra-0" });
       const title = "Sidebar rows keep every mark still while the actions menu appears";
@@ -3781,6 +3785,19 @@ try {
     });
     await row("human").locator(".ct-kids").waitFor({ state: "attached" });
 
+    const checkCollapsed = async (label, locator) => {
+      await page.mouse.move(700, 760);
+      await page.locator("#row-fixture-outside").focus();
+      await frame();
+      const { kids, rail, age, mark } = await geometry(locator);
+      assert.equal(kids.shown, false, label + " hides the collapsed toggle");
+      const end = age ?? mark;
+      assert.ok(end.shown, label + " shows the age or state");
+      const inset = rail.right - end.right;
+      assert.ok(inset >= 4 && inset <= 10, label + " leaves only the row inset, got " + inset);
+    };
+
+    await checkCollapsed("Project age", row("human"));
     const projectRows = ["active", "human", "pinned", "error"].map((id) => [id, row(id)]);
     await assertStill("projects", projectRows);
 
@@ -3798,12 +3815,29 @@ try {
     );
     checks.push("Projects rows keep every mark, toggle and title edge still on hover");
 
+    await patchThread("extra-2", { parentThreadId: "error" });
+    await patchThread("extra-4", { parentThreadId: "extra-3" });
     await setScope({ kind: "inbox" });
     await supplyInbox(
       inboxSnapshot({
-        inbox: [needsYou("human", "Mother chat"), inboxEntry("pinned", { title: "Plain chat" })],
+        inbox: [
+          needsYou("human", "Mother chat"),
+          inboxEntry("pinned", { title: "Plain chat" }),
+          inboxEntry("error", {
+            state: "failed",
+            card: card(
+              { kind: "archive" },
+              { kind: "problem", failure: { threadId: "error", label: "Upload failed" } },
+            ),
+          }),
+        ],
         running: [inboxEntry("active", { title: "Continued chat", view: "running", card: null })],
-        waiting: [],
+        waiting: [
+          {
+            ...inboxWaiting("extra-3", { kind: "check", checkAt: Date.now() + 3_600_000 }),
+            pendingResults: 4,
+          },
+        ],
       }),
     );
     await expandRunning();
@@ -3816,6 +3850,27 @@ try {
     const mother = page.locator('[data-feed-row="human"]');
     await mother.waitFor();
     const questionHeader = mother.locator(":scope > .ctf-row-surface > .ctf-row-main");
+    const failed = page.locator('[data-feed-row="error"] > .ctf-row-surface > .ctf-row-main');
+    const waiting = page.locator('[data-feed-row="extra-3"] > .ctf-row-surface > .ctf-row-main');
+    await failed.locator('.ctf-row-mark[data-dot="failed"]').waitFor();
+    const reply = waiting.locator(".ct-meta:not(.ct-kids)");
+    await reply.waitFor();
+
+    for (const width of [260, 360]) {
+      await page
+        .locator("main > div")
+        .first()
+        .evaluate((panel, size) => (panel.style.width = size + "px"), width);
+      await checkCollapsed("Inbox failure", failed);
+      const bounds = await waiting.boundingBox();
+      const chip = await reply.boundingBox();
+      const clock = await waiting.locator(".ctf-wait-time").boundingBox();
+      const gap = bounds.x + bounds.width - chip.x - chip.width;
+      assert.ok(gap >= 4 && gap <= 10, "Reply count aligns with the row end");
+      assert.ok(clock.x + clock.width <= chip.x, "Countdown clears the reply count");
+    }
+
+    checks.push("Collapsed controls leave ages, failures and reply counts at the row edge");
     await expandKids(questionHeader);
 
     const kid = mother
@@ -5806,6 +5861,7 @@ try {
         await toggle("active").click();
         await link("extra-0").waitFor();
         assert.equal(await childCount("extra-2"), 0, "Nested branches start closed");
+        await link("extra-0").hover();
         await toggle("extra-0").click();
         await link("extra-2").waitFor();
         await toggle("extra-0").click();
@@ -5852,9 +5908,7 @@ try {
       );
     }
 
-    await page
-      .locator('[data-feed-row="active"] > .ctf-row-surface > .ctf-row-main .ct-kids')
-      .click();
+    await toggleFeedChildren(page.locator('[data-feed-row="active"]'));
     await page.locator('.ctf-kid[data-sidebar-thread-id="extra-0"]').waitFor();
     assert.ok(
       Number(
