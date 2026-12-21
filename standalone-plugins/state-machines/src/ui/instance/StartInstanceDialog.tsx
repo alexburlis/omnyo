@@ -5,8 +5,9 @@ import {
   GITHUB_WATCHER_CONFIG_META,
 } from "../../../templates/github-auto-solve.js";
 import { SENTRY_AUTO_SOLVE_CONFIG_META } from "../../../templates/sentry-auto-solve.js";
+import { delegatedExternalWriteOwner } from "../attention/plain-copy.js";
 import { errorFromCatch, newRequestId, type SmError, useSmClient } from "../data/client.js";
-import type { JsonObject, JsonValue, StateDefinition, ValueSchema } from "../data/contract.js";
+import type { JsonObject, JsonValue, ValueSchema } from "../data/contract.js";
 import { useEnvironments, useVersion, useVersions } from "../data/hooks.js";
 import { useQueryStore } from "../data/query.js";
 import { Button, Dialog, ErrorAlert, Field, Skeleton } from "../primitives.js";
@@ -31,40 +32,6 @@ function valueText(value: JsonValue | undefined): string {
   return String(value);
 }
 
-function isSentryDelegatedCommand(state: StateDefinition): boolean {
-  if (state.kind !== "command") return false;
-  const [a, b, c] = state.action.argv;
-
-  return (
-    a !== undefined &&
-    "literal" in a &&
-    a.literal === "omnyo" &&
-    b !== undefined &&
-    "literal" in b &&
-    b.literal === "sentry" &&
-    c !== undefined &&
-    "literal" in c &&
-    (c.literal === "auto-solve" || c.literal === "workflow-step")
-  );
-}
-
-function isGithubDelegatedCommand(state: StateDefinition): boolean {
-  if (state.kind !== "command") return false;
-  const [a, b, c] = state.action.argv;
-
-  return (
-    a !== undefined &&
-    "literal" in a &&
-    a.literal === "omnyo" &&
-    b !== undefined &&
-    "literal" in b &&
-    b.literal === "workspace-github" &&
-    c !== undefined &&
-    "literal" in c &&
-    c.literal === "auto-solve"
-  );
-}
-
 type StartSubmitState =
   | { kind: "idle"; requestId: string; error: SmError | null }
   | { kind: "submitting"; requestId: string };
@@ -73,11 +40,15 @@ export function StartInstanceDialog({
   machineId,
   projectId,
   initialVersionId,
+  initialEnvironmentId = null,
+  initialOverrides,
   onClose,
 }: {
   machineId: string;
   projectId: string | null;
   initialVersionId: string | null;
+  initialEnvironmentId?: string | null;
+  initialOverrides?: Record<string, string>;
   onClose(): void;
 }) {
   const client = useSmClient();
@@ -87,8 +58,11 @@ export function StartInstanceDialog({
   const environments = useEnvironments(projectId);
   const latest = [...(versions.data ?? [])].sort((a, b) => b.number - a.number)[0];
   const [versionId, setVersionId] = useState<string | null>(initialVersionId);
-  const [environmentId, setEnvironmentId] = useState<string | null>(null);
-  const [overrides, setOverrides] = useState<Record<string, string>>({});
+  const [environmentId, setEnvironmentId] = useState<string | null>(initialEnvironmentId);
+
+  const [overrides, setOverrides] = useState<Record<string, string>>(() => ({
+    ...initialOverrides,
+  }));
 
   const [submitState, setSubmitState] = useState<StartSubmitState>(() => ({
     kind: "idle",
@@ -371,16 +345,20 @@ export function StartInstanceDialog({
         <div className="stm-field">
           <span className="text-xs font-medium text-muted-foreground p-0">Authority</span>
           <ul className="m-0 pl-4 flex flex-col gap-1">
-            {externalWrite.map((state) => (
-              <li key={state.id} className="m-0 text-sm">
-                {state.title}:{" "}
-                {isSentryDelegatedCommand(state)
-                  ? "Authorized through your Sentry plugin route & repository config."
-                  : isGithubDelegatedCommand(state)
-                    ? "Authorized through your GitHub plugin policy & repository config."
-                    : "will stop and ask. Verifiable approval isn't available yet."}
-              </li>
-            ))}
+            {externalWrite.map((state) => {
+              const owner = delegatedExternalWriteOwner(state);
+
+              return (
+                <li key={state.id} className="m-0 text-sm">
+                  {state.title}:{" "}
+                  {owner === "sentry"
+                    ? "Authorized through your Sentry plugin route & repository config."
+                    : owner === "github"
+                      ? "Authorized through your GitHub plugin policy & repository config."
+                      : "will stop and ask. Verifiable approval isn't available yet."}
+                </li>
+              );
+            })}
           </ul>
         </div>
       ) : null}

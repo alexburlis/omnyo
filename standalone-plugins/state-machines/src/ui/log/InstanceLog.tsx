@@ -107,7 +107,17 @@ export function InstanceLog({
     return summary ? SUMMARY_KINDS : ALL_KINDS;
   }, [filters, summary]);
 
-  const instanceUpdatedAt = useInstance(instanceId).updatedAt;
+  const instanceQuery = useInstance(instanceId);
+  const instanceUpdatedAt = instanceQuery.updatedAt;
+
+  const stateTitles = useMemo(
+    () =>
+      new Map(
+        (instanceQuery.data?.definition.states ?? []).map((state) => [state.id, state.title]),
+      ),
+    [instanceQuery.data?.definition.states],
+  );
+
   const latestUpdatedAtRef = useRef(instanceUpdatedAt);
   latestUpdatedAtRef.current = instanceUpdatedAt;
   const syncedUpdatedAtRef = useRef<number | null>(null);
@@ -321,6 +331,7 @@ export function InstanceLog({
               entry={entry}
               header={header}
               summary={summary}
+              stateTitles={stateTitles}
               onOutput={setOutputFor}
             />
           );
@@ -346,21 +357,37 @@ export function InstanceLog({
   );
 }
 
+function formatLogText(entry: HistoryEntry, stateTitles: ReadonlyMap<string, string>): string {
+  if (entry.kind !== "transition" || stateTitles.size === 0) return entry.text;
+
+  const parts = entry.text.split(" → ");
+
+  if (parts.length !== 2) return entry.text;
+
+  const fromId = parts[0] ?? "";
+  const toId = parts[1] ?? "";
+
+  return `${stateTitles.get(fromId) ?? fromId} → ${stateTitles.get(toId) ?? toId}`;
+}
+
 function LogRow({
   entry,
   header,
   summary,
+  stateTitles,
   onOutput,
 }: {
   entry: HistoryEntry;
   header: string | null;
   summary: boolean;
+  stateTitles: ReadonlyMap<string, string>;
   onOutput(invocationId: string): void;
 }) {
   const navigate = experimental_useAppNavigate();
   const [open, setOpen] = useState(entry.problem && !summary);
   const detailId = useId();
   const hasDetail = entry.detail.length > 0 || entry.invocationId !== null;
+  const labelText = formatLogText(entry, stateTitles);
 
   return (
     <li className={`stm-log-row${entry.problem ? " stm-log-row--problem" : ""}`}>
@@ -380,7 +407,7 @@ function LogRow({
           className="stm-log-glyph"
         />
         <span className="stm-log-text">
-          {entry.text}
+          {labelText}
           {entry.coalescedCount > 1 ? (
             <span className="text-muted-foreground">
               {" "}
