@@ -1,14 +1,46 @@
 // @vitest-environment jsdom
 
-import { cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AppToastContent } from "./app-toast";
 
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
 });
 
 describe("AppToastContent", () => {
+  it("switches a visible toast between desktop and safe-area widths", () => {
+    const viewport = Object.assign(new EventTarget(), { matches: false });
+    const matchMedia = vi.fn(() => viewport);
+    vi.stubGlobal("matchMedia", matchMedia);
+
+    const { container } = render(
+      <AppToastContent title="Saved" tone="success" />,
+    );
+
+    const surface = container.querySelector("[data-app-toast-surface]");
+    const desktop = "w-[var(--width,320px)]";
+
+    const narrow =
+      "w-[calc(100vw-32px-env(safe-area-inset-left)-env(safe-area-inset-right))]";
+
+    expect(matchMedia).toHaveBeenCalledWith("(width < 600px)");
+    expect(surface?.classList.contains(desktop)).toBe(true);
+    act(() => {
+      viewport.matches = true;
+      viewport.dispatchEvent(new Event("change"));
+    });
+    expect(surface?.classList.contains(narrow)).toBe(true);
+    expect(surface?.classList.contains(desktop)).toBe(false);
+    act(() => {
+      viewport.matches = false;
+      viewport.dispatchEvent(new Event("change"));
+    });
+    expect(surface?.classList.contains(desktop)).toBe(true);
+    expect(surface?.classList.contains(narrow)).toBe(false);
+  });
+
   it("wraps titles and descriptions while keeping actions available", () => {
     render(
       <AppToastContent

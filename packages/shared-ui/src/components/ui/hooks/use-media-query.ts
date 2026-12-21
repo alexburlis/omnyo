@@ -65,9 +65,11 @@ export function getMediaQuerySnapshot(query: string): boolean {
   );
 }
 
-export function useMediaQuery(query: string): boolean {
+const ignoreChanges = () => () => {};
+
+export function useMediaQuery(query: string, observe = true): boolean {
   return useSyncExternalStore(
-    (notify) => subscribeMediaQuery(query, notify),
+    observe ? (notify) => subscribeMediaQuery(query, notify) : ignoreChanges,
     () => getMediaQuerySnapshot(query),
     () => false,
   );

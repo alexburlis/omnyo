@@ -362,7 +362,7 @@ export function MessageTimestamp({
   });
 
   return (
-    <Popover>
+    <Popover presentation="responsive-on-open">
       <Tooltip>
         <TooltipTrigger asChild>
           <PopoverTrigger asChild>
