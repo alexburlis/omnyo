@@ -184,8 +184,12 @@ export const AppLayoutSidebar = memo(function AppLayoutSidebar({
         onResetSidebarWidth={onResetSidebarWidth}
         isResizing={isResizing}
         isBodyHidden={mode !== "app" || showingPluginSidebar}
-        renderRail={(customize) => (
-          <AppNavRail isAppMode={mode === "app"} customize={customize} />
+        renderRail={(customize, browser) => (
+          <AppNavRail
+            isAppMode={mode === "app"}
+            customize={customize}
+            browser={browser}
+          />
         )}
         isAppMode={mode === "app"}
         isSettingsActive={mode === "settings"}

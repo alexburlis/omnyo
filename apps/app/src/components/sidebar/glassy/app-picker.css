@@ -7,10 +7,10 @@
 .picker-title:hover {
   background-color: var(--state-hover);
 }
-.picker-title[data-state="open"] {
+.picker-title[aria-expanded="true"] {
   background-color: var(--state-active);
 }
-.picker-title[data-state="open"] svg {
+.picker-title[aria-expanded="true"] svg {
   transform: rotate(180deg);
 }
 
@@ -66,7 +66,7 @@
 .app-picker .lg-input::placeholder {
   color: var(--muted-foreground);
 }
-.app-picker .lg-input:placeholder-shown {
+.lg-popover-content.app-picker .lg-input:placeholder-shown {
   padding-right: 46%;
 }
 .app-picker .picker-results {
@@ -262,6 +262,78 @@
 }
 .app-picker .picker-actions button:last-child:hover {
   background: var(--state-active);
+}
+/* The sidebar supplies the glass surface and the pinned strip. */
+.picker-inline {
+  --lg-control-surface: var(--state-hover);
+  --lg-control-surface-hover: var(--state-hover);
+  padding: 6px 10px 0;
+}
+.picker-inline .picker-header {
+  padding: 0 0 10px;
+  flex-shrink: 0;
+}
+.picker-inline .lg-input {
+  height: 34px;
+  border-radius: 10px;
+  padding-inline: 35px 32px;
+  box-shadow: inset 0 1px 2px #0001;
+}
+.picker-inline .lg-input:focus {
+  border-color: color-mix(
+    in oklab,
+    var(--timeline-accent) 48%,
+    var(--border-hairline)
+  );
+}
+.picker-inline .picker-results {
+  flex: 1;
+  max-height: none;
+  padding: 0;
+}
+.picker-inline .picker-cell {
+  border-radius: 9px;
+}
+.picker-inline .lg-dock-item {
+  gap: 11px;
+  padding: 6px 10px;
+  min-height: 33px;
+}
+.picker-inline .picker-art {
+  width: 16px;
+  height: 16px;
+  color: var(--muted-foreground);
+  background: none;
+  box-shadow: none;
+}
+.picker-inline .picker-art > :first-child {
+  width: 16px;
+  height: 16px;
+}
+.picker-inline .picker-pin {
+  background: transparent;
+  border-radius: 8px;
+}
+.picker-inline .picker-pin:hover {
+  background: var(--state-active);
+  color: var(--foreground);
+}
+.picker-inline .picker-link,
+.picker-inline .picker-pin[aria-pressed="true"] {
+  color: var(--timeline-accent);
+}
+.picker-inline .picker-link {
+  padding-inline: 6px;
+  height: 27px;
+  font-size: var(--text-xs);
+}
+.picker-inline .picker-actions {
+  flex-wrap: nowrap;
+  padding: 8px 4px 8px 9px;
+}
+.picker-inline .picker-actions button:last-child {
+  background: none;
+  box-shadow: none;
 }
 @media (pointer: coarse) {
   .app-picker .lg-input {

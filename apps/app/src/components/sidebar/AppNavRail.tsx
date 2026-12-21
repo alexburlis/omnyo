@@ -1,6 +1,13 @@
 import { InterfaceOptions } from "@/components/settings/InterfaceOptions";
 import { useOpenBesideLabel } from "./usePaneContentSplitDrag";
-import { useMemo, useRef, useState, type CSSProperties } from "react";
+import { MACOS_APP_REGION_NO_DRAG_CLASS } from "@/lib/omnyo-desktop";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+} from "react";
 import { WindowLeftColumnTopRow } from "@/components/layout/WindowTopRowControls";
 import {
   RAIL_JUMP_APP_COMMAND_IDS,
@@ -129,6 +136,11 @@ import {
   useInterfaceOption,
 } from "@/lib/interface-detail";
 import { useIsChatListShown } from "./chatListShown";
+
+export interface AppBrowser {
+  mode: "closed" | "browse" | "edit";
+  setMode: (next: AppBrowser["mode"]) => void;
+}
 
 export interface NavRailCustomizeState {
   isOpen: boolean;
@@ -281,7 +293,9 @@ function ArrangeableRailItem({
   item,
   index,
   onMove,
+  onRemove,
 }: {
+  onRemove?: (id: string) => void;
   item: SidebarVisibilityItem;
   index: number;
   onMove: (direction: -1 | 1) => void;
@@ -302,7 +316,7 @@ function ArrangeableRailItem({
       ref={setNodeRef}
       style={style}
       className={cn(
-        "flex rounded-(--nav-strip-item-radius)",
+        "relative flex rounded-(--nav-strip-item-radius)",
         isOver &&
           !dragBindings.isDragging &&
           "bg-primary/10 ring-1 ring-inset ring-primary/40",
@@ -331,6 +345,16 @@ function ArrangeableRailItem({
           animationDelay: `${RAIL_WIGGLE_PHASES_MS[index % RAIL_WIGGLE_PHASES_MS.length]}ms`,
         }}
       />
+      {onRemove && (
+        <button
+          type="button"
+          aria-label={`Unpin ${item.title}`}
+          className="absolute -top-0.5 -right-0.5 grid size-4 place-items-center rounded-full bg-foreground text-background shadow-sm hover:scale-110"
+          onClick={() => onRemove(item.id)}
+        >
+          <Icon name="Minus" className="size-3!" aria-hidden />
+        </button>
+      )}
     </span>
   );
 }
@@ -338,7 +362,9 @@ function ArrangeableRailItem({
 function ArrangeableRailItems({
   items,
   onMove,
+  onRemove,
 }: {
+  onRemove?: (id: string) => void;
   items: readonly SidebarVisibilityItem[];
   onMove: (id: string, target: string) => void;
 }) {
@@ -355,6 +381,7 @@ function ArrangeableRailItems({
             key={item.id}
             item={item}
             index={index}
+            onRemove={onRemove}
             onMove={(direction) => {
               const neighbor = items[index + direction];
 
@@ -371,7 +398,7 @@ function ArrangeableRailItems({
             isOver && "bg-state-active",
           )}
         >
-          Drop apps here
+          {onRemove ? "Add apps below" : "Drop apps here"}
         </span>
       ) : null}
     </>
@@ -381,11 +408,14 @@ function ArrangeableRailItems({
 export function AppNavRail({
   isAppMode,
   customize,
+  browser: { mode, setMode },
 }: {
+  browser: AppBrowser;
   isAppMode: boolean;
   customize: NavRailCustomizeState;
 }) {
   const { items, activeItemId, actions } = useSidebarNavigation();
+  const titleRef = useRef<HTMLButtonElement>(null);
   const moreButtonRef = useRef<HTMLButtonElement>(null);
   const customizeAfterMenuCloseRef = useRef(false);
   const stripRef = useRef<HTMLDivElement>(null);
@@ -436,7 +466,24 @@ export function AppNavRail({
       ? optimisticPathname
       : `${location.pathname}${location.search}${location.hash}`;
 
-  const isArranging = customize.isOpen && !isCompactViewport;
+  const browsing = mode !== "closed" && !isCompactViewport && !isChatOnlyMember;
+  const editing = browsing && mode === "edit";
+  const isArranging = editing || (customize.isOpen && !isCompactViewport);
+
+  useEffect(() => {
+    setMode("closed");
+  }, [
+    location.key,
+    isCompactViewport,
+    isChatOnlyMember,
+    isSidebarOpen,
+    setMode,
+  ]);
+
+  function closeBrowser() {
+    setMode("closed");
+    titleRef.current?.focus({ preventScroll: true });
+  }
 
   const isThreadListShowing = isCompactViewport || isSidebarOpen;
   const isChatListShown = useIsChatListShown();
@@ -750,7 +797,7 @@ export function AppNavRail({
   const foldApps = !useInterfaceOption("apps");
   const [disclosed, setDisclosed] = useAtom(appStripDisclosedAtom);
   const collapsible = foldApps && !isCompactViewport && !isChatOnlyMember;
-  const collapsed = collapsible && !isArranging && !disclosed;
+  const collapsed = collapsible && !isArranging && !disclosed && !browsing;
 
   const attention = aggregateRailBadges([
     ...badges.values(),
@@ -923,12 +970,32 @@ export function AppNavRail({
             isChatOnlyMember || !title ? (
               title
             ) : (
-              <RailToolsLauncher
-                {...launcherProps}
-                buttonRef={showLauncher ? undefined : moreButtonRef}
-                handlesShortcut={!showLauncher}
-                switcherTitle={title}
-              />
+              <button
+                type="button"
+                ref={titleRef}
+                className={cn(
+                  MACOS_APP_REGION_NO_DRAG_CLASS,
+                  "picker-title flex h-8 min-w-0 max-w-full items-center gap-1 rounded-full px-1.5 @[80px]/rail-title:gap-1.5 @[80px]/rail-title:px-3",
+                )}
+                aria-label={`${title} · All apps`}
+                aria-expanded={browsing}
+                onClick={() => setMode(browsing ? "closed" : "browse")}
+                onKeyDown={(event) => {
+                  if (browsing && event.key === "Escape") {
+                    event.stopPropagation();
+                    closeBrowser();
+                  }
+                }}
+              >
+                <span className="truncate" title={title}>
+                  {title}
+                </span>
+                <Icon
+                  name="ChevronDown"
+                  className="size-3 shrink-0 text-muted-foreground"
+                  aria-hidden
+                />
+              </button>
             )
           }
         />
@@ -956,7 +1023,7 @@ export function AppNavRail({
               className="flex h-7 w-full items-center gap-2 rounded-md px-2 text-xs font-medium text-muted-foreground hover:bg-state-hover hover:text-foreground"
               data-app-disclosure=""
               aria-expanded={!collapsed}
-              disabled={isArranging}
+              disabled={isArranging || browsing}
               aria-label={["Apps and tools", railBadgeLabel(attention)]
                 .filter(Boolean)
                 .join(" · ")}
@@ -985,6 +1052,27 @@ export function AppNavRail({
                     ref={destinationsRef}
                     data-testid="nav-rail-destinations"
                     onClickCapture={onClickCapture}
+                    onClick={(event) => {
+                      if (
+                        browsing &&
+                        !editing &&
+                        event.target instanceof Element &&
+                        event.currentTarget.contains(event.target) &&
+                        event.target.closest("button, a")
+                      )
+                        setMode("closed");
+                    }}
+                    onKeyDown={(event) => {
+                      if (
+                        browsing &&
+                        !event.defaultPrevented &&
+                        event.currentTarget.contains(event.target as Node) &&
+                        event.key === "Escape"
+                      ) {
+                        event.stopPropagation();
+                        closeBrowser();
+                      }
+                    }}
                     data-arranging={isArranging || undefined}
                     style={
                       {
@@ -1014,12 +1102,16 @@ export function AppNavRail({
                         <ArrangeableRailItems
                           items={visibleEntries}
                           onMove={movePin}
+                          onRemove={editing ? togglePin : undefined}
                         />
                       ) : visibleEntries.length === 0 ? (
                         <button
                           type="button"
                           className="col-span-full flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs text-muted-foreground hover:bg-state-hover"
-                          onClick={() => customize.onOpenChange(true)}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            setMode("browse");
+                          }}
                         >
                           <Icon name="Plus" className="size-4" aria-hidden />
                           Add apps
@@ -1067,7 +1159,7 @@ export function AppNavRail({
                     }}
                     onCloseAutoFocus={(event) => {
                       event.preventDefault();
-                      moreButtonRef.current?.focus();
+                      (moreButtonRef.current ?? titleRef.current)?.focus();
                     }}
                   >
                     <SidebarNavigationCustomize
@@ -1094,6 +1186,14 @@ export function AppNavRail({
           </nav>
         </div>
       </ContextMenuTrigger>
+      {!isCompactViewport && !isChatOnlyMember && (
+        <RailToolsLauncher
+          key={browsing ? "active" : "idle"}
+          {...launcherProps}
+          handlesShortcut={!showLauncher}
+          inline={{ mode, setMode, close: closeBrowser }}
+        />
+      )}
       <ContextMenuContent
         scrollable
         size="compact"

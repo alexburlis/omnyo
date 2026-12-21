@@ -19,7 +19,6 @@ import { truncateMenuLabel } from "@omnyo/shared-ui/menu-styles";
 import { GlassInput } from "./glassy/glass-input";
 import { GlassDock, GlassDockItem } from "./glassy/glass-dock";
 import "./glassy/app-picker.css";
-import { cn } from "@omnyo/shared-ui/lib/utils";
 import { NavAction } from "@omnyo/shared-ui/nav-strip";
 import { RailIconSize } from "./RailIconSize";
 import { RailToolContextMenuItems } from "./rail-context-menus";
@@ -32,7 +31,7 @@ import {
   useAppCommandHandler,
   useAppCommandShortcut,
 } from "@/components/commands/AppCommandProvider";
-import { MACOS_APP_REGION_NO_DRAG_CLASS } from "@/lib/omnyo-desktop";
+import type { AppBrowser } from "./AppNavRail";
 import { appCommandTarget } from "@/lib/app-command-targets";
 import { RailBadgeRowIndicator } from "./RailBadgeRowIndicator";
 import { railBadgeLabel, railToolBadge } from "./rail-badge-data";
@@ -60,7 +59,7 @@ function rowsOf(entries: RailEntry[], columns: number) {
 }
 
 interface RailToolsLauncherProps {
-  switcherTitle?: string;
+  inline?: AppBrowser & { close: () => void };
   entries: readonly RailEntry[];
   pinnedKeys: readonly string[];
   badges?: ReadonlyMap<string, ExperimentalPluginNavPanelBadge>;
@@ -85,7 +84,7 @@ export function RailToolsLauncher({
   pinnedKeys,
   badges,
   triggerBadge,
-  switcherTitle,
+  inline,
   scopeLabel,
   onTogglePin,
   onOpenTool,
@@ -96,12 +95,9 @@ export function RailToolsLauncher({
   onUnpin,
   onReveal,
 }: RailToolsLauncherProps) {
-  const [{ open, view }, setPanel] = useState<{
-    open: boolean;
-    view: "all" | "tools" | null;
-  }>({ open: false, view: null });
-
-  const switcher = switcherTitle !== undefined;
+  const [toolsOpen, setToolsOpen] = useState(false);
+  const [view, setView] = useState<"all" | "tools">(inline ? "all" : "tools");
+  const open = inline ? inline.mode !== "closed" : toolsOpen;
   const [query, setQuery] = useState("");
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
   const [announcement, setAnnouncement] = useState("");
@@ -122,15 +118,19 @@ export function RailToolsLauncher({
   }
 
   function show(next: "all" | "tools") {
-    setPanel({ open: true, view: next });
+    setView(next);
     changeQuery("");
     setAnnouncement("");
     inputRef.current?.focus();
   }
 
   function changeOpen(next: boolean) {
-    if (next) show(switcher ? "all" : "tools");
-    else setPanel({ open: false, view });
+    if (inline) {
+      if (next) inline.setMode("browse");
+      else inline.close();
+    } else setToolsOpen(next);
+
+    if (next) show(inline ? "all" : "tools");
   }
 
   useAppCommandHandler(
@@ -142,31 +142,38 @@ export function RailToolsLauncher({
       return true;
     },
     0,
-    handlesShortcut ?? !switcher,
+    handlesShortcut ?? !inline,
   );
 
   const search = query.trim().toLocaleLowerCase();
   const heading = view === "all" ? "All apps" : "Tools";
-  const prompt = view === "all" ? "Find an app" : "Find a tool";
+  const prompt = view === "all" ? "Search apps" : "Find a tool";
 
-  const matching = view
-    ? entries.filter(
-        (entry) =>
-          (view === "all" || entry.kind === "tool") &&
-          entry.title.toLocaleLowerCase().includes(search),
-      )
-    : [];
+  const matching =
+    open || !inline
+      ? entries.filter(
+          (entry) =>
+            (view === "all" || entry.kind === "tool") &&
+            entry.title.toLocaleLowerCase().includes(search),
+        )
+      : [];
 
   const byId = new Map(matching.map((entry) => [entry.id, entry]));
   const pinned = new Set(pinnedKeys);
-  const pinnedEntries = pinnedKeys.flatMap((id) => byId.get(id) ?? []);
+
+  const pinnedEntries = inline
+    ? []
+    : pinnedKeys.flatMap((id) => byId.get(id) ?? []);
 
   const available = matching
-    .filter((entry) => !pinned.has(entry.id))
+    .filter(
+      (entry) =>
+        (inline && (search || view === "tools")) || !pinned.has(entry.id),
+    )
     .sort((a, b) => a.title.localeCompare(b.title));
 
   const dockRows = rowsOf(pinnedEntries, search ? 1 : 4);
-  const libraryRows = rowsOf(available, search || isCompact ? 1 : 2);
+  const libraryRows = rowsOf(available, inline || search || isCompact ? 1 : 2);
 
   const selectable = [...pinnedEntries, ...available].filter(
     (entry) => !entry.disabled,
@@ -188,6 +195,12 @@ export function RailToolsLauncher({
 
   function activate(entry: RailEntry, intent: OpenIntent) {
     if (entry.disabled) return;
+
+    if (inline?.mode === "edit" && intent === "here") {
+      togglePin(entry);
+
+      return;
+    }
 
     if (entry.kind === "launcher") {
       show("tools");
@@ -212,7 +225,9 @@ export function RailToolsLauncher({
     const vertical = event.key === "ArrowDown" || event.key === "ArrowUp";
 
     const horizontal =
-      !query && (event.key === "ArrowLeft" || event.key === "ArrowRight");
+      !inline &&
+      !query &&
+      (event.key === "ArrowLeft" || event.key === "ArrowRight");
 
     if (vertical || horizontal) {
       event.preventDefault();
@@ -271,14 +286,16 @@ export function RailToolsLauncher({
 
     return (
       <div role="rowgroup" aria-label={label} className="picker-section">
-        <div role="row">
-          <div role="columnheader" className="picker-heading">
-            <span>{label}</span>
-            <span className="text-subtle-foreground tabular-nums">
-              {rows.flat().length}
-            </span>
+        {!inline && (
+          <div role="row">
+            <div role="columnheader" className="picker-heading">
+              <span>{label}</span>
+              <span className="text-subtle-foreground tabular-nums">
+                {rows.flat().length}
+              </span>
+            </div>
           </div>
-        </div>
+        )}
         <Container className={inDock ? undefined : "picker-library"}>
           {rows.map((row) => (
             <div key={row[0]!.id} role="row" className="picker-row">
@@ -294,7 +311,7 @@ export function RailToolsLauncher({
                 const badge = (
                   <RailBadgeRowIndicator
                     badge={badges?.get(entry.id)}
-                    className="picker-badge"
+                    className={inline ? "order-last ml-auto" : "picker-badge"}
                   />
                 );
 
@@ -330,8 +347,9 @@ export function RailToolsLauncher({
                         >
                           <span className="picker-art">
                             {entry.icon}
-                            {badge}
+                            {!inline && badge}
                           </span>
+                          {inline && badge}
                           {entry.kind === "launcher" && !inDock && (
                             <Icon
                               name="ChevronRight"
@@ -352,7 +370,9 @@ export function RailToolsLauncher({
                           onClick={() => togglePin(entry)}
                         >
                           <Icon
-                            name={isPinned ? "Minus" : "Plus"}
+                            name={
+                              isPinned ? (inline ? "Check" : "Minus") : "Plus"
+                            }
                             aria-hidden
                           />
                         </Button>
@@ -381,186 +401,160 @@ export function RailToolsLauncher({
     );
   };
 
-  return (
-    <Popover open={open} onOpenChange={changeOpen}>
-      {switcher ? (
-        <PopoverTrigger asChild>
-          <button
-            type="button"
-            className={cn(
-              MACOS_APP_REGION_NO_DRAG_CLASS,
-              "picker-title flex h-8 min-w-0 max-w-full items-center gap-2 rounded-full px-3",
-            )}
-            ref={buttonRef}
-            aria-label={`${switcherTitle} · All apps`}
-          >
-            <span className="truncate" title={switcherTitle}>
-              {switcherTitle}
-            </span>
-            <Icon
-              name="ChevronDown"
-              className="size-3 shrink-0 text-muted-foreground"
-              aria-hidden
-            />
-          </button>
-        </PopoverTrigger>
-      ) : (
-        <ContextMenu nativeMenu={isCompact}>
-          <ContextMenuTrigger asChild>
-            <span className="flex min-w-0">
-              <PopoverTrigger asChild>
-                <NavAction
-                  ref={buttonRef}
-                  icon={<Icon name="Toolbox" aria-hidden="true" />}
-                  label="Tools"
-                  aria-label={badgeLabel ? `Tools, ${badgeLabel}` : "Tools"}
-                  tooltip={`Tools${badgeLabel ? ` · ${badgeLabel}` : ""}${shortcut ? ` ${shortcut.label}` : ""}`}
-                  badge={railToolBadge(triggerBadge)}
-                  data-nav-rail-tools=""
-                  aria-keyshortcuts={shortcut?.ariaKeyshortcuts}
-                  {...appCommandTarget("tools.open")}
-                />
-              </PopoverTrigger>
-            </span>
-          </ContextMenuTrigger>
-          <ContextMenuContent
-            scrollable
-            size="compact"
-            aria-label="Tools launcher options"
-          >
-            <ContextMenuItem onSelect={() => changeOpen(true)}>
-              <Icon name="Toolbox" aria-hidden="true" />
-              Open tools
-            </ContextMenuItem>
-            <ContextMenuItem onSelect={onOpenPlugins}>
-              <Icon name="Puzzle" aria-hidden="true" />
-              Plugins…
-            </ContextMenuItem>
-            <ContextMenuSeparator />
-            {onUnpin && (
-              <ContextMenuItem onSelect={onUnpin}>
-                <Icon name="PinOff" aria-hidden />
-                Unpin
-              </ContextMenuItem>
-            )}
-            <ContextMenuItem onSelect={onCustomize}>
-              <Icon name="SlidersHorizontal" aria-hidden="true" />
-              Customize apps
-            </ContextMenuItem>
-            {!isCompact && <RailIconSize />}
-          </ContextMenuContent>
-        </ContextMenu>
-      )}
-      <PopoverContent
-        side="bottom"
-        align={switcher ? "center" : "end"}
-        sideOffset={8}
-        autoFocusRef={inputRef}
-        aria-label={heading}
-        mobileTitle={heading}
-        data-testid={
-          switcher ? "nav-rail-app-switcher" : "nav-rail-tools-launcher"
-        }
-        collisionPadding={10}
-        className="app-picker lg-popover-content flex max-h-(--radix-popover-content-available-height) w-[min(25rem,calc(100vw-20px))] min-w-0 flex-col overflow-hidden p-0 max-md:w-full"
-      >
-        <div className="picker-header">
-          {switcher && view === "tools" && (
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              aria-label="Back to all apps"
-              onClick={() => show("all")}
-            >
-              <Icon name="ArrowLeft" aria-hidden />
-            </Button>
-          )}
-          <div className="picker-search">
-            <Icon
-              name="Search"
-              aria-hidden
-              className="pointer-events-none absolute left-3 size-4 text-muted-foreground"
-            />
-            <GlassInput
-              ref={inputRef}
-              role="combobox"
-              aria-label={prompt}
-              aria-expanded={open}
-              aria-haspopup="grid"
-              aria-controls={resultsId}
-              aria-activedescendant={
-                selected === undefined ? undefined : rowId(selected.id)
-              }
-              placeholder={`${prompt}…`}
-              spellCheck={false}
-              autoComplete="off"
-              enterKeyHint="search"
-              value={query}
-              onKeyDown={handleSearchKeyDown}
-              onChange={(event) => changeQuery(event.target.value)}
-            />
-            {query ? (
-              <Button
-                type="button"
-                size="icon-xs"
-                variant="ghost"
-                aria-label="Clear search"
-                className="absolute right-2 rounded-full text-muted-foreground"
-                onClick={() => {
-                  changeQuery("");
-                  inputRef.current?.focus();
-                }}
-              >
-                <Icon name="X" aria-hidden />
-              </Button>
-            ) : (
-              <span
-                className="pointer-events-none absolute right-3 max-w-[42%] truncate text-xs text-subtle-foreground"
-                title={scopeLabel}
-              >
-                {scopeLabel}
-              </span>
-            )}
-          </div>
-        </div>
-        <div
-          id={resultsId}
-          ref={resultsRef}
-          role="grid"
-          aria-label={heading}
-          className="picker-results"
-          data-single-column={!!search || isCompact}
-          data-navigating={!!search || highlightedId !== null}
-        >
-          {renderGroup("Pinned", dockRows, !search)}
-          {renderGroup("Available", libraryRows, false)}
-          {matching.length === 0 && (
-            <div role="row">
-              <span
-                role="gridcell"
-                className="block py-6 text-center text-sm text-muted-foreground"
-              >
-                {view === "all" ? "No apps found" : "No tools found"}
-              </span>
-            </div>
-          )}
-        </div>
-        <div className="picker-actions">
+  if (inline && !open) return null;
+
+  const listLabel =
+    inline && search
+      ? "Results"
+      : inline && view === "tools"
+        ? "Tools"
+        : "Available";
+
+  const content = (
+    <>
+      <div className="picker-header">
+        {inline && view === "tools" && (
           <Button
             type="button"
             variant="ghost"
-            size="sm"
-            className="h-8 gap-2 rounded-full px-3 text-xs"
-            {...getPluginsRouteIntent()}
-            onClick={() => {
-              changeOpen(false);
-              onOpenPlugins();
-            }}
+            size="icon"
+            aria-label="Back to all apps"
+            onClick={() => show("all")}
           >
-            <Icon name="Puzzle" aria-hidden />
-            Plugins…
+            <Icon name="ArrowLeft" aria-hidden />
           </Button>
+        )}
+        <div className="picker-search">
+          <Icon
+            name="Search"
+            aria-hidden
+            className="pointer-events-none absolute left-3 size-4 text-muted-foreground"
+          />
+          <GlassInput
+            ref={inputRef}
+            autoFocus={!!inline}
+            role="combobox"
+            aria-label={prompt}
+            aria-expanded={open}
+            aria-haspopup="grid"
+            aria-controls={resultsId}
+            aria-activedescendant={
+              selected === undefined ? undefined : rowId(selected.id)
+            }
+            placeholder={inline ? prompt : `${prompt}…`}
+            spellCheck={false}
+            autoComplete="off"
+            enterKeyHint="search"
+            value={query}
+            onKeyDown={handleSearchKeyDown}
+            onChange={(event) => changeQuery(event.target.value)}
+          />
+          {query ? (
+            <Button
+              type="button"
+              size="icon-xs"
+              variant="ghost"
+              aria-label="Clear search"
+              className="absolute right-2 rounded-full text-muted-foreground"
+              onClick={() => {
+                changeQuery("");
+                inputRef.current?.focus();
+              }}
+            >
+              <Icon name="X" aria-hidden />
+            </Button>
+          ) : !inline ? (
+            <span
+              className="pointer-events-none absolute right-3 max-w-[42%] truncate text-xs text-subtle-foreground"
+              title={scopeLabel}
+            >
+              {scopeLabel}
+            </span>
+          ) : null}
+        </div>
+      </div>
+      {inline && (
+        <div className="flex shrink-0 items-center justify-between px-1 pb-1 pl-2.5 text-xs text-muted-foreground">
+          <span>{listLabel}</span>
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            className="picker-link"
+            aria-pressed={inline.mode === "edit"}
+            onClick={() =>
+              inline.setMode(inline.mode === "edit" ? "browse" : "edit")
+            }
+          >
+            {inline.mode === "edit" ? "Done" : "Edit pins"}
+          </Button>
+        </div>
+      )}
+      <div
+        id={resultsId}
+        ref={resultsRef}
+        role="grid"
+        aria-label={heading}
+        className="picker-results"
+        data-single-column={!!inline || !!search || isCompact}
+        data-navigating={!!search || highlightedId !== null}
+      >
+        {renderGroup("Pinned", dockRows, !search)}
+        {renderGroup(listLabel, libraryRows, false)}
+        {!libraryRows.length && !dockRows.length && (
+          <div role="row">
+            <span
+              role="gridcell"
+              className="block py-6 text-center text-sm text-muted-foreground"
+            >
+              {inline && !search && view === "all"
+                ? "All apps are pinned"
+                : view === "all"
+                  ? "No apps found"
+                  : "No tools found"}
+            </span>
+          </div>
+        )}
+      </div>
+      <div className="picker-actions">
+        {inline && (
+          <span className="mr-auto flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+            <Icon name="Layers" className="size-3.5 shrink-0" aria-hidden />
+            <span className="truncate" title={scopeLabel}>
+              {scopeLabel}
+            </span>
+          </span>
+        )}
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          aria-label="Plugins…"
+          className={
+            inline
+              ? "size-7 shrink-0 p-0 text-muted-foreground"
+              : "h-8 gap-2 rounded-full px-3 text-xs"
+          }
+          {...getPluginsRouteIntent()}
+          onClick={() => {
+            changeOpen(false);
+            onOpenPlugins();
+          }}
+        >
+          <Icon name="Puzzle" aria-hidden />
+          {!inline && "Plugins…"}
+        </Button>
+        {inline ? (
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            className="picker-link"
+            onClick={inline.close}
+          >
+            Close
+          </Button>
+        ) : (
           <Button
             type="button"
             variant="ghost"
@@ -574,10 +568,96 @@ export function RailToolsLauncher({
             <Icon name="SlidersHorizontal" aria-hidden />
             Customize apps
           </Button>
-        </div>
-        <span className="sr-only" role="status">
-          {announcement}
-        </span>
+        )}
+      </div>
+      <span className="sr-only" role="status">
+        {announcement}
+      </span>
+    </>
+  );
+
+  if (inline)
+    return (
+      <section
+        aria-label={heading}
+        data-testid="nav-rail-app-switcher"
+        className="app-picker picker-inline flex min-h-0 min-w-0 flex-1 flex-col"
+        onKeyDown={(event) => {
+          if (
+            event.key === "Escape" &&
+            !event.nativeEvent.isComposing &&
+            !event.defaultPrevented &&
+            event.currentTarget.contains(event.target as Node)
+          ) {
+            event.preventDefault();
+            event.stopPropagation();
+            inline.close();
+          }
+        }}
+      >
+        {content}
+      </section>
+    );
+
+  return (
+    <Popover open={open} onOpenChange={changeOpen}>
+      <ContextMenu nativeMenu={isCompact}>
+        <ContextMenuTrigger asChild>
+          <span className="flex min-w-0">
+            <PopoverTrigger asChild>
+              <NavAction
+                ref={buttonRef}
+                icon={<Icon name="Toolbox" aria-hidden="true" />}
+                label="Tools"
+                aria-label={badgeLabel ? `Tools, ${badgeLabel}` : "Tools"}
+                tooltip={`Tools${badgeLabel ? ` · ${badgeLabel}` : ""}${shortcut ? ` ${shortcut.label}` : ""}`}
+                badge={railToolBadge(triggerBadge)}
+                data-nav-rail-tools=""
+                aria-keyshortcuts={shortcut?.ariaKeyshortcuts}
+                {...appCommandTarget("tools.open")}
+              />
+            </PopoverTrigger>
+          </span>
+        </ContextMenuTrigger>
+        <ContextMenuContent
+          scrollable
+          size="compact"
+          aria-label="Tools launcher options"
+        >
+          <ContextMenuItem onSelect={() => changeOpen(true)}>
+            <Icon name="Toolbox" aria-hidden="true" />
+            Open tools
+          </ContextMenuItem>
+          <ContextMenuItem onSelect={onOpenPlugins}>
+            <Icon name="Puzzle" aria-hidden="true" />
+            Plugins…
+          </ContextMenuItem>
+          <ContextMenuSeparator />
+          {onUnpin && (
+            <ContextMenuItem onSelect={onUnpin}>
+              <Icon name="PinOff" aria-hidden />
+              Unpin
+            </ContextMenuItem>
+          )}
+          <ContextMenuItem onSelect={onCustomize}>
+            <Icon name="SlidersHorizontal" aria-hidden="true" />
+            Customize apps
+          </ContextMenuItem>
+          {!isCompact && <RailIconSize />}
+        </ContextMenuContent>
+      </ContextMenu>
+      <PopoverContent
+        side="bottom"
+        align="end"
+        sideOffset={8}
+        autoFocusRef={inputRef}
+        aria-label={heading}
+        mobileTitle={heading}
+        data-testid="nav-rail-tools-launcher"
+        collisionPadding={10}
+        className="app-picker lg-popover-content flex max-h-(--radix-popover-content-available-height) w-[min(25rem,calc(100vw-20px))] min-w-0 flex-col overflow-hidden p-0 max-md:w-full"
+      >
+        {content}
       </PopoverContent>
     </Popover>
   );

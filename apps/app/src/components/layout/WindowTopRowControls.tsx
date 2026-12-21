@@ -162,14 +162,14 @@ export function WindowLeftColumnTopRow({ title }: { title?: ReactNode }) {
     <div
       data-testid="window-left-top-row"
       className={cn(
-        "flex shrink-0 items-center justify-end pr-2.5 pl-[84px]",
+        "flex shrink-0 items-center justify-end pr-1.5 pl-[80px]",
         usesDesktopChrome
           ? cn(CHROME_ROW_HEIGHT_CLASS, MACOS_WINDOW_DRAG_CLASS)
           : "h-10",
       )}
     >
       {isSidebarShowing && title ? (
-        <div className="flex min-w-0 flex-1 justify-center text-sm font-semibold text-foreground">
+        <div className="@container/rail-title flex min-w-0 flex-1 justify-center text-sm font-semibold text-foreground">
           {title}
         </div>
       ) : null}
