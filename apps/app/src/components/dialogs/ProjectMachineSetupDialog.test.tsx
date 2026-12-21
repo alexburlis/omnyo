@@ -11,7 +11,7 @@ import {
 import type { ProjectSource } from "@omnyo/domain";
 import { OmnyoHttpError } from "@omnyo/sdk/browser";
 import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { appToast } from "@/components/ui/app-toast";
 import { sdk } from "@/lib/sdk";
 import {
@@ -26,11 +26,16 @@ vi.mock("@/components/ui/app-toast", () => ({
 vi.mock("@/lib/sdk", () => ({
   sdk: {
     hosts: {
-      cloneDefaultPath: vi.fn(),
       directory: vi.fn(),
       pathsExist: vi.fn(),
     },
-    projects: { sources: { add: vi.fn() } },
+    projects: {
+      sources: {
+        add: vi.fn(),
+        inspectCheckout: vi.fn(),
+        adoptCheckout: vi.fn(),
+      },
+    },
   },
 }));
 
@@ -77,6 +82,29 @@ function renderDialog(target: ProjectMachineSetupDialogTarget) {
   return { onComplete, onOpenChange };
 }
 
+const adopt = {
+  state: "adopt" as const,
+  hostId: gitTarget.hostId,
+  path: DEFAULT_CLONE_PATH,
+  branch: "feature",
+  commit: "abc1234",
+  decisionId: "approved",
+  staged: 0,
+  unstaged: 0,
+  untracked: 0,
+};
+
+beforeEach(() => {
+  vi.mocked(sdk.projects.sources.inspectCheckout).mockImplementation(
+    async ({ hostId, targetPath }) => ({
+      state: "can-clone" as const,
+      hostId,
+      path: targetPath ?? DEFAULT_CLONE_PATH,
+      decisionId: "empty",
+    }),
+  );
+});
+
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
@@ -84,9 +112,6 @@ afterEach(() => {
 
 describe("ProjectMachineSetupDialog", () => {
   it("defaults to cloning from the remote into the host's default path", async () => {
-    vi.mocked(sdk.hosts.cloneDefaultPath).mockResolvedValue({
-      path: DEFAULT_CLONE_PATH,
-    });
     vi.mocked(sdk.projects.sources.add).mockReturnValueOnce(
       new Promise(() => {}),
     );
@@ -109,6 +134,7 @@ describe("ProjectMachineSetupDialog", () => {
       type: "clone",
       hostId: "host_studio",
       targetPath: DEFAULT_CLONE_PATH,
+      decisionId: "empty",
     });
     expect(onComplete).toHaveBeenCalledWith({
       hostId: "host_studio",
@@ -117,9 +143,6 @@ describe("ProjectMachineSetupDialog", () => {
   });
 
   it("sends the edited destination as targetPath", async () => {
-    vi.mocked(sdk.hosts.cloneDefaultPath).mockResolvedValue({
-      path: DEFAULT_CLONE_PATH,
-    });
     vi.mocked(sdk.projects.sources.add).mockResolvedValue(createdSource);
     renderDialog(gitTarget);
     await screen.findByText(DEFAULT_CLONE_PATH);
@@ -131,7 +154,11 @@ describe("ProjectMachineSetupDialog", () => {
     fireEvent.keyDown(screen.getByLabelText("Clone destination"), {
       key: "Enter",
     });
-    fireEvent.click(screen.getByRole("button", { name: "Clone & continue" }));
+    expect(sdk.projects.sources.inspectCheckout).toHaveBeenCalledTimes(2);
+    expect(sdk.projects.sources.add).not.toHaveBeenCalled();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Clone & continue" }),
+    );
 
     await waitFor(() => expect(sdk.projects.sources.add).toHaveBeenCalled());
     expect(sdk.projects.sources.add).toHaveBeenCalledWith({
@@ -139,14 +166,11 @@ describe("ProjectMachineSetupDialog", () => {
       type: "clone",
       hostId: "host_studio",
       targetPath: "/Users/me/elsewhere/omnyo",
+      decisionId: "empty",
     });
   });
 
   it("reports a background error after closing", async () => {
-    vi.mocked(sdk.hosts.cloneDefaultPath).mockResolvedValue({
-      path: DEFAULT_CLONE_PATH,
-    });
-
     const gitStderr =
       "git clone failed: fatal: could not read Username for 'https://github.com'";
 
@@ -172,9 +196,6 @@ describe("ProjectMachineSetupDialog", () => {
   });
 
   it("suggests another path or the folder option when the target is not empty", async () => {
-    vi.mocked(sdk.hosts.cloneDefaultPath).mockResolvedValue({
-      path: DEFAULT_CLONE_PATH,
-    });
     vi.mocked(sdk.projects.sources.add).mockRejectedValue(
       new OmnyoHttpError({
         status: 409,
@@ -198,10 +219,7 @@ describe("ProjectMachineSetupDialog", () => {
     );
   });
 
-  it("submits an existing browsed folder as a local_path source", async () => {
-    vi.mocked(sdk.hosts.cloneDefaultPath).mockResolvedValue({
-      path: DEFAULT_CLONE_PATH,
-    });
+  it("only submits a browsed non-Git folder as a local_path source", async () => {
     vi.mocked(sdk.hosts.directory).mockResolvedValue({
       directory: "/Users/me/code/omnyo",
       parent: "/Users/me/code",
@@ -214,9 +232,8 @@ describe("ProjectMachineSetupDialog", () => {
       ...createdSource,
       path: "/Users/me/code/omnyo",
     });
-    const { onComplete } = renderDialog(gitTarget);
-
-    fireEvent.click(screen.getByText("Use an existing folder on Mac Studio"));
+    const { onComplete } = renderDialog({ ...gitTarget, gitRemoteUrl: null });
+    expect(sdk.projects.sources.inspectCheckout).not.toHaveBeenCalled();
     await screen.findByText("This folder is empty.");
 
     const submit = await screen.findByRole("button", {
@@ -235,6 +252,194 @@ describe("ProjectMachineSetupDialog", () => {
       path: "/Users/me/code/omnyo",
     });
   });
+
+  it.each([
+    { staged: 0, untracked: 0, label: "Use existing checkout", dirty: false },
+    { staged: 1, untracked: 3, label: "Use with local changes", dirty: true },
+  ])(
+    "requires explicit $label for a matching checkout",
+    async ({ staged, untracked, label, dirty }) => {
+      vi.mocked(sdk.projects.sources.inspectCheckout).mockResolvedValueOnce({
+        ...adopt,
+        staged,
+        untracked,
+      });
+      vi.mocked(sdk.projects.sources.adoptCheckout).mockResolvedValueOnce(
+        createdSource,
+      );
+      const { onComplete } = renderDialog(gitTarget);
+      const button = await screen.findByRole("button", { name: label });
+      expect(screen.getByText(/feature.*abc1234/)).toBeTruthy();
+
+      if (dirty) expect(screen.getByText(/1 staged.*3 untracked/)).toBeTruthy();
+      expect(screen.queryByRole("button", { name: /Clone/ })).toBeNull();
+      expect(sdk.projects.sources.adoptCheckout).not.toHaveBeenCalled();
+      fireEvent.click(button);
+      await waitFor(() =>
+        expect(onComplete).toHaveBeenCalledWith({
+          hostId: gitTarget.hostId,
+          source: createdSource,
+        }),
+      );
+      expect(sdk.projects.sources.adoptCheckout).toHaveBeenCalledWith({
+        projectId: gitTarget.projectId,
+        hostId: gitTarget.hostId,
+        targetPath: DEFAULT_CLONE_PATH,
+        decisionId: "approved",
+        allowChanges: dirty,
+      });
+      expect(sdk.projects.sources.add).not.toHaveBeenCalled();
+    },
+  );
+
+  it("does not submit or revive a stale default during a destination edit", async () => {
+    let finish!: (value: typeof adopt) => void;
+    vi.mocked(sdk.projects.sources.inspectCheckout).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    renderDialog(gitTarget);
+    const change = await screen.findByRole("button", { name: "change" });
+    fireEvent.submit(change.closest("form")!);
+    expect(sdk.projects.sources.add).not.toHaveBeenCalled();
+    fireEvent.click(change);
+    const input = screen.getByLabelText("Clone destination");
+    fireEvent.change(input, { target: { value: "/work" } });
+    fireEvent.change(input, { target: { value: "/work/new" } });
+    expect(sdk.projects.sources.inspectCheckout).toHaveBeenCalledTimes(1);
+    fireEvent.keyDown(input, { key: "Enter" });
+    await screen.findByText("/work/new");
+    finish(adopt);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Clone & continue" }),
+    );
+    await waitFor(() =>
+      expect(sdk.projects.sources.add).toHaveBeenCalledWith(
+        expect.objectContaining({
+          targetPath: "/work/new",
+          decisionId: "empty",
+        }),
+      ),
+    );
+    expect(sdk.projects.sources.adoptCheckout).not.toHaveBeenCalled();
+  });
+
+  it("keeps browsing available on lookup failure and blocks unverified Git folders", async () => {
+    vi.mocked(sdk.projects.sources.inspectCheckout)
+      .mockRejectedValueOnce(new Error("Cannot inspect the default"))
+      .mockResolvedValueOnce({
+        hostId: gitTarget.hostId,
+        path: "/work/partial",
+        state: "blocked",
+        reason: "incomplete",
+        message: "Missing index",
+      });
+    vi.mocked(sdk.hosts.directory).mockResolvedValue({
+      directory: "/work/partial",
+      parent: "/work",
+      entries: [],
+    });
+    renderDialog(gitTarget);
+    await screen.findByText(/Cannot inspect the default/);
+    fireEvent.click(screen.getByText("Use an existing folder on Mac Studio"));
+    await screen.findByText("Missing index");
+    expect(
+      screen.queryByRole("button", {
+        name: /Clone|Use folder|Use existing checkout/,
+      }),
+    ).toBeNull();
+    expect(sdk.projects.sources.add).not.toHaveBeenCalled();
+  });
+
+  it("uses the registered path only after checking it and confirming the choice", async () => {
+    const registered = "/work/registered";
+    vi.mocked(sdk.projects.sources.inspectCheckout)
+      .mockResolvedValueOnce({
+        state: "conflict",
+        hostId: gitTarget.hostId,
+        path: DEFAULT_CLONE_PATH,
+        registeredPath: registered,
+        reason: "source",
+        message: "Another checkout is registered.",
+      })
+      .mockResolvedValueOnce({
+        state: "registered",
+        hostId: gitTarget.hostId,
+        path: registered,
+        decisionId: "existing",
+      });
+    vi.mocked(sdk.projects.sources.adoptCheckout).mockResolvedValueOnce({
+      ...createdSource,
+      path: registered,
+    });
+    const { onComplete } = renderDialog(gitTarget);
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Check registered checkout/ }),
+    );
+
+    const button = await screen.findByRole("button", {
+      name: "Use registered checkout",
+    });
+
+    expect(sdk.projects.sources.add).not.toHaveBeenCalled();
+    expect(onComplete).not.toHaveBeenCalled();
+    fireEvent.click(button);
+    await waitFor(() =>
+      expect(onComplete).toHaveBeenCalledWith(
+        expect.objectContaining({
+          source: expect.objectContaining({ path: registered }),
+        }),
+      ),
+    );
+  });
+
+  it("requires a fresh check and explicit consent after a stale decision", async () => {
+    vi.mocked(sdk.projects.sources.inspectCheckout)
+      .mockResolvedValueOnce(adopt)
+      .mockResolvedValueOnce({ ...adopt, decisionId: "changed", unstaged: 2 });
+    vi.mocked(sdk.projects.sources.adoptCheckout).mockRejectedValueOnce(
+      new Error("Checkout changed."),
+    );
+    const { onComplete } = renderDialog(gitTarget);
+
+    const button = await screen.findByRole("button", {
+      name: "Use existing checkout",
+    });
+
+    fireEvent.click(button);
+    fireEvent.click(button);
+    await screen.findByText("Checkout changed.");
+    expect(onComplete).not.toHaveBeenCalled();
+    expect(
+      screen.queryByRole("button", { name: "Use existing checkout" }),
+    ).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Recheck" }));
+    await screen.findByRole("button", { name: "Use with local changes" });
+    expect(sdk.projects.sources.adoptCheckout).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["offline", "busy", "blocked"] as const)(
+    "never clones while the decision is %s",
+    async (state) => {
+      vi.mocked(sdk.projects.sources.inspectCheckout).mockResolvedValueOnce({
+        hostId: gitTarget.hostId,
+        path: DEFAULT_CLONE_PATH,
+        state,
+        message: "Check again later.",
+        reason: "unknown",
+      });
+      const { onComplete } = renderDialog(gitTarget);
+      await screen.findByText("Check again later.");
+      fireEvent.submit(
+        screen.getByRole("button", { name: "Recheck" }).closest("form")!,
+      );
+      expect(sdk.projects.sources.add).not.toHaveBeenCalled();
+      expect(onComplete).not.toHaveBeenCalled();
+      expect(sdk.projects.sources.inspectCheckout).toHaveBeenCalledTimes(1);
+    },
+  );
 
   it("offers only the folder option for a project without a git remote", () => {
     vi.mocked(sdk.hosts.directory).mockResolvedValue({

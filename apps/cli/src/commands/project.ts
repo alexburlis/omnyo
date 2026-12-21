@@ -748,6 +748,100 @@ export function registerProjectCommands(
     );
 
   source
+    .command("inspect <projectId>")
+    .description("Check a Git destination without cloning or registering it")
+    .option(
+      "--machine <id-or-name>",
+      "Execution machine ID or unambiguous name",
+    )
+    .option("--target-path <path>", "Check this path instead of the default")
+    .option("--json", "Print machine-readable JSON output")
+    .action(
+      action(
+        async (
+          projectId: string,
+          opts: { machine?: string; targetPath?: string; json?: boolean },
+        ) => {
+          const serverUrl = getUrl();
+          const sdk = createCliOmnyoSdk(serverUrl);
+          const hostId = await resolveProjectSourceHostId(opts, serverUrl);
+
+          const result = await sdk.projects.sources.inspectCheckout({
+            projectId,
+            hostId,
+            targetPath: opts.targetPath,
+          });
+
+          if (outputJson(opts, result)) return;
+          console.log(result.state, result.hostId, result.path);
+
+          if ("message" in result) console.log(result.message);
+
+          if (result.state === "adopt") {
+            console.log(result.branch, result.commit);
+            console.log(
+              result.staged,
+              "staged,",
+              result.unstaged,
+              "unstaged,",
+              result.untracked,
+              "untracked",
+            );
+          }
+
+          if ("decisionId" in result)
+            console.log("Decision", result.decisionId);
+
+          if (result.registeredPath)
+            console.log("Registered checkout", result.registeredPath);
+
+          if (result.suggestedPath)
+            console.log("Check another folder", result.suggestedPath);
+        },
+      ),
+    );
+
+  source
+    .command("adopt <projectId>")
+    .description("Use the existing checkout confirmed by a source inspection")
+    .option(
+      "--machine <id-or-name>",
+      "Execution machine ID or unambiguous name",
+    )
+    .requiredOption("--target-path <path>", "Inspected checkout path")
+    .requiredOption("--decision <id>", "Decision ID from source inspect")
+    .option("--allow-changes", "Use the checkout with the local changes shown")
+    .option("--json", "Print machine-readable JSON output")
+    .action(
+      action(
+        async (
+          projectId: string,
+          opts: {
+            machine?: string;
+            targetPath: string;
+            decision: string;
+            allowChanges?: boolean;
+            json?: boolean;
+          },
+        ) => {
+          const serverUrl = getUrl();
+          const sdk = createCliOmnyoSdk(serverUrl);
+          const hostId = await resolveProjectSourceHostId(opts, serverUrl);
+
+          const result = await sdk.projects.sources.adoptCheckout({
+            projectId,
+            hostId,
+            targetPath: opts.targetPath,
+            decisionId: opts.decision,
+            allowChanges: opts.allowChanges,
+          });
+
+          if (!outputJson(opts, result)) printProjectSource(result);
+        },
+      ),
+    );
+
+  source
     .command("add <projectId>")
     .description("Add a source to a project")
     .option("--path <path>", "Local path source")

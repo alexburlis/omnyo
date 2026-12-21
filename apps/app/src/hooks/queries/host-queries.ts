@@ -5,12 +5,13 @@ import type {
   HostDirectoryListing,
   HostDiscoveredReposResponse,
 } from "@omnyo/server-contract";
+import { useServerConnectionState } from "@/hooks/useServerConnectionState";
 import { useDocumentVisible } from "@/lib/document-visibility";
 import { sdk } from "@/lib/sdk";
 import { useHostListRealtimeSubscription } from "@/hooks/useRealtimeSubscription";
 import { useSystemConfig } from "@/hooks/queries/system-queries";
 import {
-  hostCloneDefaultPathQueryKey,
+  checkoutDecisionQueryKey,
   hostDirectoryQueryKey,
   hostDiscoveredReposQueryKey,
   hostsQueryKey,
@@ -108,23 +109,44 @@ export function usePrimaryHost(options?: QueryOptions): Host | null {
   );
 }
 
-export function useHostCloneDefaultPath(
-  hostId: string | null,
-  projectId: string | null,
-  options?: QueryOptions,
+export function useCheckoutDecision(
+  scope: {
+    hostId: string;
+    projectId: string;
+    targetPath?: string;
+    provisioningId?: string;
+  },
+  enabled: boolean,
 ) {
-  const enabled = options?.enabled ?? true;
+  const connection = useServerConnectionState();
+  const { hostId, projectId, targetPath } = scope;
+  const reconnecting = connection === "reconnecting";
 
-  return useQuery<string>({
-    queryKey: hostCloneDefaultPathQueryKey(hostId, projectId),
+  const query = useQuery({
+    queryKey: checkoutDecisionQueryKey(scope),
     queryFn:
-      enabled && hostId !== null && projectId !== null
-        ? async ({ signal }) =>
-            (await sdk.hosts.cloneDefaultPath({ hostId, projectId, signal }))
-              .path
+      enabled && !reconnecting
+        ? async ({ signal }) => {
+            const result = await sdk.projects.sources.inspectCheckout({
+              hostId,
+              projectId,
+              targetPath,
+              signal: AbortSignal.any([signal, AbortSignal.timeout(90_000)]),
+            });
+
+            if (result.hostId !== hostId)
+              throw new Error("The checkout belongs to another machine.");
+
+            return result;
+          }
         : skipToken,
-    staleTime: 5 * 60_000,
+    retry: false,
+    gcTime: 0,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
   });
+
+  return { query, reconnecting };
 }
 
 export function useHostDiscoveredRepos(

@@ -1,3 +1,4 @@
+import { lstat } from "node:fs/promises";
 import {
   detectGitRepo,
   runGit,
@@ -16,11 +17,16 @@ import {
   locateBranch,
   pathExists,
 } from "./git.js";
-import type { CheckoutBranch, CheckoutInspection } from "../contract.js";
+import type {
+  CheckoutBranch,
+  CheckoutInspection,
+  VerifiedCheckout,
+} from "../contract.js";
 
 interface AttachCheckoutArgs {
   path: string;
   branch: CheckoutBranch | null;
+  verifiedCheckout?: VerifiedCheckout | undefined;
   onProgress?: ProgressCallback | undefined;
   signal?: AbortSignal | undefined;
 }
@@ -285,10 +291,55 @@ export async function inspectCheckout(args: {
   };
 }
 
+async function assertDirectoryIdentity(
+  expected: VerifiedCheckout,
+): Promise<void> {
+  const stat = await lstat(expected.path, { bigint: true }).catch(() => null);
+
+  if (
+    !stat?.isDirectory() ||
+    stat.dev + ":" + stat.ino !== expected.directoryIdentity
+  )
+    throw new WorkspaceError(
+      "checkout_unknown",
+      "The verified checkout directory changed.",
+    );
+}
+
 export async function attachCheckout(
   args: AttachCheckoutArgs,
 ): Promise<AttachedCheckout> {
   throwIfProvisionAborted(args.signal);
+
+  const expected = args.verifiedCheckout;
+
+  if (expected) {
+    if (args.path !== expected.path || args.branch !== null)
+      throw new WorkspaceError(
+        "checkout_unknown",
+        "The verified checkout cannot be changed.",
+      );
+    await assertDirectoryIdentity(expected);
+    const ref = await getCheckoutRef(args.path);
+
+    if (
+      ref.kind !== "branch" ||
+      ref.branchName !== expected.branch ||
+      ref.headSha !== expected.head
+    )
+      throw new WorkspaceError(
+        "checkout_unknown",
+        "The verified checkout revision changed.",
+      );
+    await assertDirectoryIdentity(expected);
+    throwIfProvisionAborted(args.signal);
+
+    return {
+      path: args.path,
+      branchName: ref.branchName,
+      mergeBaseBranch: null,
+    };
+  }
 
   if (!(await pathExists(args.path))) {
     throw new WorkspaceError(

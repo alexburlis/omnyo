@@ -1,5 +1,6 @@
 import {
   getLatestThreadSequence,
+  getProject,
   getNativeThreadImport,
   getNonDestroyedHostByLaunchKey,
   hasThreadNativeSessionHistory,
@@ -45,6 +46,7 @@ import {
   type ThreadForkDescriptor,
   type ThreadProvisionEnvironmentIntent,
   type ThreadProvisionContext,
+  type CheckoutSetup,
 } from "./thread-startup-store.js";
 import {
   ensureThreadProvisionEnvironmentReady,
@@ -65,6 +67,8 @@ import {
   NotificationBuffer,
   type BufferedTransaction,
 } from "../lib/notification-buffer.js";
+import { checkoutForRequest, remoteHash } from "./checkout-recovery.js";
+import { mappedCheckoutPrompt } from "./checkout-inputs.js";
 import { recordAcceptedPromptHistoryEntry } from "../prompt-history.js";
 
 interface RequestThreadProvisionArgs {
@@ -75,6 +79,9 @@ interface RequestThreadProvisionArgs {
   execution: ResolvedThreadExecutionOptions;
   fork: ThreadForkDescriptor | null;
   input: PromptInput[];
+  inputGroups?: PromptInput[][];
+  checkout?: CheckoutSetup;
+  originalAuthor?: DispatchAuthor;
   providerInput?: PromptInput[];
   retryOf?: TurnRequestRetryMarker;
   startedOnBehalfOf: StartedOnBehalfOf | null;
@@ -335,10 +342,7 @@ async function startThreadIfEnvironmentReady(
       status: args.environment.status,
     },
     fork,
-    input: args.context.request.input,
-    ...(args.context.request.inputGroups !== undefined
-      ? { inputGroups: args.context.request.inputGroups }
-      : {}),
+    ...mappedCheckoutPrompt(args.context.request),
     requestId: args.context.request.clientRequestId,
     execution,
     permissionEscalation: resolvePermissionEscalation({
@@ -359,12 +363,21 @@ export function requestThreadProvision(
     const { initiator, senderThreadId } = args.author;
     const target: TurnRequestTarget = { kind: "thread-start" };
 
+    const previousIds = args.originalAuthor
+      ? args.checkout?.requestIds
+      : undefined;
+
+    const retryOf = previousIds?.[0]
+      ? { requestId: previousIds[0], attempt: previousIds.length + 1 }
+      : args.retryOf;
+
     const request = appendClientTurnEvent(deps, {
       threadId: args.thread.id,
       environmentId: args.thread.environmentId,
       type: "client/turn/requested",
-      ...(args.retryOf !== undefined ? { retryOf: args.retryOf } : {}),
+      ...(retryOf ? { retryOf } : {}),
       input: args.input,
+      ...(args.inputGroups ? { inputGroups: args.inputGroups } : {}),
       execution: args.execution,
       initiator,
       systemMessageKind: args.systemMessageKind,
@@ -397,11 +410,34 @@ export function requestThreadProvision(
       execution: args.execution,
       fork: args.fork,
       input: args.providerInput ?? args.input,
-      initiator,
-      senderThreadId,
+      ...(args.inputGroups && !args.providerInput
+        ? { inputGroups: args.inputGroups }
+        : {}),
+      initiator: args.originalAuthor?.initiator ?? initiator,
+      senderThreadId: args.originalAuthor?.senderThreadId ?? senderThreadId,
       seedWithoutRun: args.startedOnBehalfOf !== null,
       titleProvided: args.titleProvided,
     });
+
+    const setup = args.checkout ?? checkoutForRequest(context.request);
+
+    if (setup) {
+      if (args.checkout) {
+        context.request.checkout = {
+          ...setup,
+          requestIds: [...(previousIds ?? []), request.requestId],
+        };
+      } else {
+        const remote = getProject(deps.db, args.thread.projectId)?.gitRemoteUrl;
+        context.request.checkout = {
+          ...setup,
+          placement:
+            remote && !retryOf
+              ? { kind: "initial", remoteHash: remoteHash(remote) }
+              : { kind: "resume" },
+        };
+      }
+    }
 
     saveThreadProvisionContext({
       replace: true,

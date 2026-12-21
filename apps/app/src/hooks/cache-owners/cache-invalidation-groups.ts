@@ -11,6 +11,7 @@ import {
   allThreadTimelineQueryKeyPrefix,
   allThreadTimelineTurnSummaryDetailsQueryKeyPrefix,
   hostPathExistenceQueryKeyPrefix,
+  checkoutDecisionQueryKey,
   projectPathsQueryKeyPrefix,
   projectPromptHistoryQueryKey,
   projectPromptHistoryQueryKeyPrefix,
@@ -57,6 +58,7 @@ export function getProjectSourceDependentInvalidationQueryKeys({
 }: ProjectScopedInvalidationArgs): QueryKey[] {
   const sharedKeys: QueryKey[] = [
     sidebarNavigationQueryKey(),
+    checkoutDecisionQueryKey(projectId ? { projectId } : {}),
     hostPathExistenceQueryKeyPrefix(),
   ];
 

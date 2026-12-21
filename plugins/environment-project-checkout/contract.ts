@@ -70,6 +70,17 @@ export const checkoutInspectionSchema = z.union([
 
 export type CheckoutInspection = z.infer<typeof checkoutInspectionSchema>;
 
+export const verifiedCheckoutSchema = z
+  .object({
+    path: z.string().min(1),
+    directoryIdentity: z.string().min(1),
+    branch: z.string().min(1),
+    head: z.string().min(1),
+  })
+  .strict();
+
+export type VerifiedCheckout = z.infer<typeof verifiedCheckoutSchema>;
+
 export const checkoutHostContract = defineRpcContract({
   attach: {
     input: z
@@ -77,6 +88,7 @@ export const checkoutHostContract = defineRpcContract({
         operationId: z.string().min(1),
         path: z.string().min(1),
         branch: checkoutBranchSchema.nullable(),
+        verifiedCheckout: verifiedCheckoutSchema.optional(),
       })
       .strict(),
     output: z.discriminatedUnion("status", [

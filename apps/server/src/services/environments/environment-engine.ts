@@ -1,3 +1,4 @@
+import { verifyProjectCheckout } from "../projects/project-source-setup.js";
 import { emitPluginEnvironmentRemoved } from "../plugins/plugin-thread-events.js";
 import {
   audienceForEnvironment,
@@ -5,7 +6,12 @@ import {
 } from "../../ws/audience.js";
 import { withHostCleanup } from "../hosts/cleanup-context.js";
 import { findHostDataDir } from "../lib/entity-lookup.js";
-import { getLatestThreadSequence, updateThread } from "@omnyo/db";
+import {
+  getProjectSourceByHost,
+  projectSourceOwnsPath,
+  getLatestThreadSequence,
+  updateThread,
+} from "@omnyo/db";
 import {
   assertEnvironmentPathAvailable,
   findBlockingEnvironmentPathClaim,
@@ -54,6 +60,7 @@ import {
 } from "@omnyo/db";
 import {
   FAILURE_ERROR_CODES,
+  areHostPathsEqual,
   canonicalizeHostPath,
   evaluateEnvironmentLifecycleEvent,
   isAbsoluteHostPath,
@@ -548,6 +555,20 @@ async function runCreate(
 
       try {
         const producedPath = canonicalizeHostPath(result.path);
+        const producedOwnsPath = result.ownsPath;
+
+        const checkout = getThreadProvisionContext(deps.db, context.thread.id)
+          ?.request.checkout;
+
+        if (
+          checkout?.placement.kind === "verified" &&
+          checkout.environmentProviderId === "project-checkout" &&
+          (!areHostPathsEqual(checkout.path, producedPath) ||
+            checkout.hostId !== context.host.id)
+        )
+          throw new Error(
+            "The checkout destination changed. Check the folder again.",
+          );
         await ensureHostSessionReadyForWork(deps, {
           hostId: context.host.id,
         });
@@ -558,6 +579,33 @@ async function runCreate(
         });
         deps.db.transaction(
           () => {
+            if (
+              checkout?.placement.kind === "verified" &&
+              checkout.environmentProviderId === "project-checkout"
+            ) {
+              const source = getProjectSourceByHost(
+                deps.db,
+                context.project.id,
+                context.host.id,
+              );
+
+              if (
+                !source ||
+                source.id !== checkout.placement.sourceId ||
+                !areHostPathsEqual(source.path, producedPath) ||
+                producedOwnsPath !==
+                  projectSourceOwnsPath(
+                    deps.db,
+                    context.project.id,
+                    context.host.id,
+                    producedPath,
+                  )
+              )
+                throw new Error(
+                  "Checkout ownership changed. Check the folder again.",
+                );
+            }
+
             const refusal = foreignProjectOwnedPathRefusal(deps.db, {
               hostId: context.host.id,
               path: producedPath,
@@ -596,6 +644,15 @@ async function runCreate(
               );
             }
 
+            if (
+              existing !== null &&
+              existing.teardownStatus !== "removed" &&
+              (existing.teardownStatus !== null ||
+                existing.providerOwnsPath !== producedOwnsPath)
+            )
+              throw new Error(
+                "This workspace has different cleanup rights or pending removal. Choose another checkout.",
+              );
             existingProviderOwnsLifecycle =
               existing?.environmentProviderId != null;
             const reservedId = provisioning.id;
@@ -1619,6 +1676,40 @@ function settleEnvironmentProvisionOutcome(
   const postCommitActions: CommandResultPostCommitAction[] = [];
   const initiator = args.command.initiator;
 
+  if (
+    args.report.ok &&
+    args.command.directoryIdentity !== undefined &&
+    initiator
+  ) {
+    const current = getThreadProvisionContext(args.deps.db, initiator.threadId);
+
+    if (current?.state.provisioningId !== initiator.provisioningId)
+      return emptyCommandResultSideEffects();
+    const checkout = current.request.checkout;
+
+    if (
+      checkout?.placement.kind !== "verified" ||
+      checkout.placement.directoryIdentity !== args.command.directoryIdentity ||
+      checkout.hostId !== args.execution.hostId ||
+      !areHostPathsEqual(checkout.path, args.command.path) ||
+      !areHostPathsEqual(checkout.path, args.report.result.path) ||
+      !args.report.result.isGitRepo
+    ) {
+      return settleEnvironmentProvisionOutcome({
+        ...args,
+        report: {
+          type: "environment.attach",
+          ok: false,
+          executionId: args.report.executionId,
+          completedAt: args.report.completedAt,
+          errorCode: "checkout_changed",
+          errorMessage:
+            "The attached checkout differs from the confirmed folder. Check again.",
+        },
+      });
+    }
+  }
+
   if (!initiator && !args.report.ok) {
     const outcome = applyLoggedEnvironmentLifecycleEventInTransaction(
       args.deps,
@@ -1962,6 +2053,54 @@ export async function resumeEnvironmentProvisioningForHost(
   }
 }
 
+async function verifiedAttachCommand(
+  deps: CommandResultSideEffectsDeps,
+  hostId: string,
+  command: EnvironmentProvisionCommand,
+) {
+  const { initiator } = command;
+
+  if (!initiator) return command;
+  const context = getThreadProvisionContext(deps.db, initiator.threadId);
+  const checkout = context?.request.checkout;
+
+  if (!checkout || checkout.environmentProviderId !== "project-checkout")
+    return command;
+  const thread = getThread(deps.db, initiator.threadId);
+
+  if (
+    !thread ||
+    thread.deletedAt !== null ||
+    thread.status !== "starting" ||
+    context?.state.provisioningId !== initiator.provisioningId ||
+    checkout.placement.kind !== "verified" ||
+    hostId !== checkout.hostId ||
+    !areHostPathsEqual(command.path, checkout.path)
+  )
+    throw new Error("Checkout setup is no longer current.");
+
+  const verified = await verifyProjectCheckout(deps, {
+    hostId,
+    projectId: thread.projectId,
+    ownerUserId: thread.ownerUserId,
+    path: checkout.path,
+  });
+
+  if (
+    verified.source.id !== checkout.placement.sourceId ||
+    verified.fingerprint !== checkout.placement.fingerprint ||
+    verified.directoryIdentity !== checkout.placement.directoryIdentity ||
+    getThreadProvisionContext(deps.db, initiator.threadId)?.state
+      .provisioningId !== initiator.provisioningId ||
+    getThread(deps.db, initiator.threadId)?.status !== "starting"
+  )
+    throw new Error(
+      "The checkout changed before attachment. Check the folder again.",
+    );
+
+  return { ...command, directoryIdentity: verified.directoryIdentity };
+}
+
 export async function runTrackedEnvironmentAttach(
   deps: CommandResultSideEffectsDeps,
   args: {
@@ -1975,7 +2114,13 @@ export async function runTrackedEnvironmentAttach(
     map: perDbRegistry(environmentOperations, deps.db),
     key: args.command.environmentId,
     run: async () => {
-      await runLiveHostCommand(deps, args);
+      const command = await verifiedAttachCommand(
+        deps,
+        args.hostId,
+        args.command,
+      );
+
+      await runLiveHostCommand(deps, { ...args, command });
     },
   });
 
@@ -1986,9 +2131,28 @@ async function runEnvironmentProvisionCommand(
   deps: CommandResultSideEffectsDeps,
   args: StartTrackedEnvironmentProvisionCommandArgs,
 ): Promise<void> {
+  let command: EnvironmentProvisionCommand;
+
+  try {
+    command = await verifiedAttachCommand(
+      deps,
+      args.environment.hostId,
+      args.request.command,
+    );
+  } catch (error) {
+    if (!isHostUnavailableApiError(error))
+      interruptUnrecoverableEnvironmentProvisioning(deps, {
+        environmentId: args.environment.id,
+        reason:
+          "The checkout could not be verified before attachment. Check the folder again.",
+      });
+
+    return;
+  }
+
   const execution = createLiveHostCommandExecution(args.environment.hostId);
   await runLiveHostCommand(deps, {
-    command: args.request.command,
+    command,
     execution,
     hostId: args.environment.hostId,
     preserveOnHostUnavailable: true,
@@ -2312,6 +2476,18 @@ export async function advanceEnvironmentProvisioning(
     assertEnvironmentPathAvailable(deps, { ...target, threadId });
 
     if (needsAttachment) {
+      const checkout = context.request.checkout;
+
+      if (
+        checkout?.environmentProviderId === "project-checkout" &&
+        (checkout.placement.kind !== "verified" ||
+          target.hostId !== checkout.hostId ||
+          !target.path ||
+          !areHostPathsEqual(target.path, checkout.path))
+      )
+        throw new Error(
+          "The workspace no longer matches the selected checkout.",
+        );
       deps.db.transaction(
         (tx) => {
           if (

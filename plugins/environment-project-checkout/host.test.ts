@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -63,6 +63,59 @@ afterEach(async () => {
 });
 
 describe("checkout host entry", () => {
+  it("rechecks directory and revision without switching a verified checkout", async () => {
+    const { repo, dataDir } = await createRepository();
+    const harness = createHarness(dataDir);
+
+    try {
+      const stat = await lstat(repo, { bigint: true });
+
+      const verifiedCheckout = {
+        path: repo,
+        branch: "main",
+        head: (await git(repo, "rev-parse", "HEAD")).trim(),
+        directoryIdentity: stat.dev + ":" + stat.ino,
+      };
+
+      const attach = {
+        operationId: "recovery",
+        path: repo,
+        branch: null,
+        verifiedCheckout,
+      };
+
+      expect(await harness.experimental_call("attach", attach)).toMatchObject({
+        status: "attached",
+        path: repo,
+        branchName: "main",
+      });
+      await git(repo, "branch", "release");
+      expect(
+        await harness.experimental_call("attach", {
+          ...attach,
+          branch: { kind: "existing", name: "release" },
+        }),
+      ).toMatchObject({ status: "failed" });
+      expect((await git(repo, "branch", "--show-current")).trim()).toBe("main");
+      await git(repo, "commit", "--allow-empty", "-m", "later");
+      expect(await harness.experimental_call("attach", attach)).toMatchObject({
+        status: "failed",
+      });
+      const original = repo + "-original";
+      await rename(repo, original);
+      await git(original, "clone", "--quiet", original, repo);
+      const head = (await git(repo, "rev-parse", "HEAD")).trim();
+      expect(
+        await harness.experimental_call("attach", {
+          ...attach,
+          verifiedCheckout: { ...verifiedCheckout, head },
+        }),
+      ).toMatchObject({ status: "failed" });
+    } finally {
+      await harness.experimental_dispose();
+    }
+  });
+
   it("attaches to the checkout as it is", async () => {
     const { repo, dataDir } = await createRepository();
     const harness = createHarness(dataDir);

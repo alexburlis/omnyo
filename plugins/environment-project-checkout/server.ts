@@ -11,6 +11,8 @@ import {
   checkoutBranchSelectionSchema,
   checkoutHostContract,
   checkoutHostSignals,
+  verifiedCheckoutSchema,
+  type VerifiedCheckout,
   type CheckoutBranch,
   type CheckoutBranchSelection,
 } from "./contract.js";
@@ -41,7 +43,27 @@ const DIRTY_MESSAGE = "Checkout blocked by uncommitted changes";
 export const checkoutInputsSchema = z.object({
   path: z.string().min(1).optional(),
   branch: checkoutBranchSelectionSchema.optional(),
+  verifiedCheckout: verifiedCheckoutSchema.optional(),
 });
+
+const CHANGED_CHECKOUT =
+  "The selected checkout changed. Check the directory and branch again.";
+
+function conflictsWithCheckout(
+  inputs: z.infer<typeof checkoutInputsSchema>,
+  sourcePath: string,
+): boolean {
+  const { verifiedCheckout, path, branch } = inputs;
+
+  if (!verifiedCheckout) return false;
+
+  return (
+    verifiedCheckout.path !== sourcePath ||
+    (path !== undefined && path !== verifiedCheckout.path) ||
+    (branch !== undefined &&
+      (branch.kind !== "existing" || branch.name !== verifiedCheckout.branch))
+  );
+}
 
 type CheckoutOperation = Pick<
   PluginEnvironmentProviderCreateContext<{ projectCheckout: true }>,
@@ -207,11 +229,12 @@ export default async function checkoutPlugin(api: PluginApi): Promise<void> {
     target: {
       path: string;
       branch: CheckoutBranch | null;
+      verifiedCheckout?: VerifiedCheckout;
       mergeBaseBranch?: string | null;
     },
   ): Promise<PluginEnvironmentProviderCreateResult> {
     const hostId = context.host.id;
-    const { path, branch, mergeBaseBranch } = target;
+    const { path, branch, mergeBaseBranch, verifiedCheckout } = target;
     const claimDeadline = Date.now() + ATTACH_TIMEOUT_MS;
 
     while (!(await context.experimental_claimPath(path))) {
@@ -244,13 +267,24 @@ export default async function checkoutPlugin(api: PluginApi): Promise<void> {
     try {
       const result = await host.call(
         "attach",
-        { operationId, path, branch },
+        {
+          operationId,
+          path,
+          branch,
+          ...(verifiedCheckout ? { verifiedCheckout } : {}),
+        },
         { hostId, signal: context.signal, timeoutMs: ATTACH_TIMEOUT_MS },
       );
 
       if (result.status === "failed") {
         return { status: "failed", message: result.message };
       }
+
+      if (
+        result.path !== path ||
+        (verifiedCheckout && result.branchName !== verifiedCheckout.branch)
+      )
+        return { status: "failed", message: CHANGED_CHECKOUT };
 
       return {
         status: "created",
@@ -280,8 +314,12 @@ export default async function checkoutPlugin(api: PluginApi): Promise<void> {
     inputs: checkoutInputsSchema,
     policy: { retireGraceMs: null },
     experimental_existingPath: (inputs) =>
-      inputs.branch === undefined ? (inputs.path ?? null) : null,
+      inputs.branch === undefined && !inputs.verifiedCheckout
+        ? (inputs.path ?? null)
+        : null,
     async validate(context) {
+      if (conflictsWithCheckout(context.inputs, context.projectCheckout.path))
+        return { action: "refuse", message: CHANGED_CHECKOUT };
       const branch = context.inputs.branch;
       const path = context.inputs.path ?? context.projectCheckout.path;
 
@@ -297,7 +335,7 @@ export default async function checkoutPlugin(api: PluginApi): Promise<void> {
         };
       }
 
-      if (branch === undefined) {
+      if (branch === undefined || context.inputs.verifiedCheckout) {
         return { action: "accept" };
       }
 
@@ -322,6 +360,16 @@ export default async function checkoutPlugin(api: PluginApi): Promise<void> {
         : { action: "refuse", message: blocker };
     },
     async create(context) {
+      if (conflictsWithCheckout(context.inputs, context.projectCheckout.path))
+        return { status: "failed", message: CHANGED_CHECKOUT };
+      const { verifiedCheckout } = context.inputs;
+
+      if (verifiedCheckout)
+        return attachWorkspace(context, {
+          path: verifiedCheckout.path,
+          branch: null,
+          verifiedCheckout,
+        });
       const branchInput = context.inputs.branch;
       const path = context.inputs.path ?? context.projectCheckout.path;
 
@@ -346,6 +394,16 @@ export default async function checkoutPlugin(api: PluginApi): Promise<void> {
       });
     },
     async restore(context) {
+      if (conflictsWithCheckout(context.inputs, context.projectCheckout.path))
+        return { status: "failed", message: CHANGED_CHECKOUT };
+      const { verifiedCheckout } = context.inputs;
+
+      if (verifiedCheckout)
+        return attachWorkspace(context, {
+          path: verifiedCheckout.path,
+          branch: null,
+          verifiedCheckout,
+        });
       const path = context.inputs.path ?? context.projectCheckout.path;
 
       if (context.inputs.branch === undefined) {

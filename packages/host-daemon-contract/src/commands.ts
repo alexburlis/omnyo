@@ -73,6 +73,12 @@ import {
 } from "@omnyo/domain";
 import { z } from "zod";
 import {
+  checkoutClaimCommandSchema,
+  checkoutInspectionCommandSchema,
+  checkoutInspectionSchema,
+  checkoutReservationSchema,
+} from "./checkout.js";
+import {
   managedPreviewLaunchSchema,
   managedPreviewStatusSchema,
 } from "./previews.js";
@@ -814,6 +820,7 @@ const projectCloneDefaultPathCommandSchema = z
 const projectCloneCommandSchema = z
   .object({
     type: z.literal("project.clone"),
+    checkout: checkoutReservationSchema.optional(),
     operationId: z.string().min(1),
     contributedEnv: z.array(hostDaemonContributedEnvEntrySchema).default([]),
     remoteUrl: z
@@ -1240,6 +1247,10 @@ const provisionInitiatorSchema = z
 const environmentProvisionCommandBaseSchema =
   hostDaemonEnvironmentTargetSchema.extend({
     type: z.literal("environment.attach"),
+    directoryIdentity: z
+      .string()
+      .regex(/^\d+:\d+$/u)
+      .optional(),
     initiator: provisionInitiatorSchema.nullable(),
   });
 
@@ -2299,6 +2310,17 @@ export const hostDaemonCommandRegistry = {
     prepareWorkspaceIdentityV1CommandSchema,
     prepareWorkspaceIdentityV1ResultSchema,
     true,
+  ),
+  "project.inspect_checkout": onlineRpc(
+    "project.inspect_checkout",
+    checkoutInspectionCommandSchema,
+    checkoutInspectionSchema,
+    true,
+  ),
+  "project.checkout_claim": onlineRpc(
+    "project.checkout_claim",
+    checkoutClaimCommandSchema,
+    z.strictObject({ ok: z.boolean() }),
   ),
   "project.inspect": onlineRpc(
     "project.inspect",

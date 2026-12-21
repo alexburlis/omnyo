@@ -1,9 +1,14 @@
 import { atom, useAtom, useAtomValue, useStore } from "jotai";
-import { atomWithStorage } from "jotai/utils";
+import {
+  atomWithStorage,
+  createJSONStorage,
+  unstable_withStorageValidator,
+} from "jotai/utils";
 import { atomFamily } from "jotai-family";
 import { useCallback, useMemo } from "react";
 import {
   sessionOptionSelectionsSchema,
+  existingMachineSelectionSchema,
   type PermissionMode,
   type ReasoningLevel,
   type ServiceTier,
@@ -272,6 +277,48 @@ const machineSelectionAtomFamily = atomFamily((projectId: string) =>
     { getOnInit: true },
   ),
 );
+
+type PendingCheckout = {
+  selectionValue: string;
+  machine: { type: "existing"; hostId: string; clonePath: string };
+};
+
+function isPendingCheckout(value: unknown): value is PendingCheckout | null {
+  if (value === null) return true;
+
+  if (
+    typeof value !== "object" ||
+    !("selectionValue" in value) ||
+    typeof value.selectionValue !== "string" ||
+    !("machine" in value)
+  )
+    return false;
+  const parsed = existingMachineSelectionSchema.safeParse(value.machine);
+
+  return parsed.success && parsed.data.clonePath !== undefined;
+}
+
+const pendingCheckoutFamily = atomFamily((key: string) =>
+  atomWithStorage<PendingCheckout | null>(
+    key,
+    null,
+    unstable_withStorageValidator(isPendingCheckout)(
+      createJSONStorage(() => window.sessionStorage),
+    ),
+    { getOnInit: true },
+  ),
+);
+
+export function usePendingCheckout(projectId: string, draftKey: string) {
+  return useAtom(
+    pendingCheckoutFamily(
+      getProjectScopedStorageKey(
+        "omnyo.pending-checkout-" + encodeURIComponent(draftKey),
+        projectId,
+      ),
+    ),
+  );
+}
 
 export function usePromptBoxMachinePreference(
   projectId: string,

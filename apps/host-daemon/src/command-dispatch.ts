@@ -69,6 +69,8 @@ import {
 import { WorkspaceError } from "./workspace/index.js";
 import {
   cloneProject,
+  inspectCheckout,
+  checkoutClaim,
   resolveProjectCloneDefaultPath,
 } from "./command-handlers/project.js";
 import {
@@ -650,8 +652,18 @@ const commandHandlers: CommandHandlerMap = {
   },
   "interactive.resolve": resolveInteractiveRequest,
   "environment.attach": provisionEnvironment,
-  "project.clone": (command, options) =>
-    cloneProject({
+  "project.clone": async (command, options) => {
+    const targetPath =
+      command.targetPath ??
+      resolveProjectCloneDefaultPath(options.dataDir, command.projectSlug);
+
+    await options.sharedExecution?.assertUnscopedPath(targetPath);
+
+    return cloneProject({
+      targetPath,
+      operationId: command.operationId,
+      ...(command.checkout ? { checkout: command.checkout } : {}),
+      readCheckout: (request) => readIsolatedHostCommand(request, options),
       dataDir: options.dataDir,
       projectSlug: command.projectSlug,
       env: operationEnvironment(
@@ -670,10 +682,8 @@ const commandHandlers: CommandHandlerMap = {
           entry: { type: "output", text, status: null },
         }),
       ...userExecutableProcessOptions(options.runtimeManager.getShellEnv()),
-      ...(command.targetPath !== undefined
-        ? { targetPath: command.targetPath }
-        : {}),
-    }),
+    });
+  },
   "environment.attach.cancel": cancelEnvironmentProvision,
   "workspace.commit": async (command, options) => {
     const entry = await requireResolvedWorkspaceForCommand({
@@ -991,9 +1001,24 @@ const onlineRpcHandlers: OnlineRpcHandlerMap = {
       admission: options.runtimeManager,
     }),
   "project.inspect": readIsolatedHostCommand,
-  "project.clone_default_path": async (command, options) => ({
-    path: resolveProjectCloneDefaultPath(options.dataDir, command.projectSlug),
-  }),
+  "project.inspect_checkout": (command, options) =>
+    inspectCheckout(command, options.dataDir, (request) =>
+      readIsolatedHostCommand(request, options),
+    ),
+  "project.checkout_claim": (command, options) =>
+    checkoutClaim(command, options.dataDir, (request) =>
+      readIsolatedHostCommand(request, options),
+    ),
+  "project.clone_default_path": async (command, options) => {
+    const path = resolveProjectCloneDefaultPath(
+      options.dataDir,
+      command.projectSlug,
+    );
+
+    await options.sharedExecution?.assertUnscopedPath(path);
+
+    return { path };
+  },
   "host.pick_folder": pickHostFolder,
   "plugin.host.call": async () => {
     throw new Error("plugin.host.call must be routed by CommandRouter");

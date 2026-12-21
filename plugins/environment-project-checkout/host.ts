@@ -13,6 +13,7 @@ export function createCheckoutHostEntry() {
           const attached = await attachCheckout({
             path: input.path,
             branch: input.branch,
+            verifiedCheckout: input.verifiedCheckout,
             onProgress: createHostProgress({
               operationId: input.operationId,
               emit: (payload) =>

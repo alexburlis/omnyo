@@ -1207,9 +1207,84 @@ describe("PluginNewThreadComposer seeding", () => {
     });
   });
 
-  it("accepts a prompt on a machine while its checkout is still cloning", async () => {
-    const states: NewThreadComposerState[] = [];
+  it.each([false, true])(
+    "keeps the draft and destination while cloning, reload=%s",
+    async (reload) => {
+      const states: NewThreadComposerState[] = [];
+      const onSubmit = vi.fn();
+
+      const mount = () =>
+        render(
+          <NewThreadComposer
+            projectId="proj_2"
+            onProjectChange={() => undefined}
+            draftStorage={{ kind: "new-thread" }}
+            selectionScope="new-thread"
+            onSubmit={onSubmit}
+          >
+            {(composer) => {
+              states.push(composer);
+
+              return composer.renderPromptBox({
+                mentionMenuPlacement: "bottom",
+              });
+            }}
+          </NewThreadComposer>,
+          { router: true },
+        );
+
+      const first = mount();
+
+      const machine = {
+        type: "existing" as const,
+        hostId: "host_2",
+        clonePath: "/custom/path",
+      };
+
+      await act(async () => {
+        states
+          .at(-1)!
+          .setEnvironmentSelectionValue("provider:project-checkout", machine);
+      });
+      await act(async () => {
+        setNewThreadDraft("Start when ready");
+      });
+
+      if (reload) {
+        first.unmount();
+        mount();
+        await waitFor(() =>
+          expect(
+            latestPromptBoxProps().modeConfig.environment
+              .selectedProviderHostId,
+          ).toBe("host_2"),
+        );
+      }
+
+      await submit();
+      expect(onSubmit).toHaveBeenCalledWith(
+        expect.objectContaining({
+          projectId: "proj_2",
+          input: expect.arrayContaining([
+            expect.objectContaining({ text: "Start when ready" }),
+          ]),
+          environment: expect.objectContaining({ machine }),
+        }),
+      );
+    },
+  );
+
+  it("does not bypass provider restrictions while a checkout is pending", async () => {
+    mocks.environmentProviders = [
+      {
+        ...CHECKOUT_PROVIDER,
+        machineAvailability: {
+          host_2: { status: "unavailable", message: "Machine unavailable" },
+        },
+      },
+    ];
     const onSubmit = vi.fn();
+    const states: NewThreadComposerState[] = [];
     render(
       <NewThreadComposer
         projectId="proj_2"
@@ -1226,28 +1301,19 @@ describe("PluginNewThreadComposer seeding", () => {
       </NewThreadComposer>,
       { router: true },
     );
-
-    const machine = {
-      type: "existing" as const,
-      hostId: "host_2",
-      clonePath: "/custom/path",
-    };
-
-    await act(async () => {
-      states
-        .at(-1)!
-        .setEnvironmentSelectionValue("provider:project-checkout", machine);
-    });
+    await act(async () =>
+      states.at(-1)!.setEnvironmentSelectionValue("provider:project-checkout", {
+        type: "existing",
+        hostId: "host_2",
+        clonePath: "/work/repo",
+      }),
+    );
     await act(async () => {
       setNewThreadDraft("Start when ready");
     });
+    expect(latestPromptBoxProps().disabled).toBe(true);
     await submit();
-    expect(onSubmit).toHaveBeenCalledWith(
-      expect.objectContaining({
-        projectId: "proj_2",
-        environment: expect.objectContaining({ machine }),
-      }),
-    );
+    expect(onSubmit).not.toHaveBeenCalled();
   });
 
   it("uses the connected client machine for both the catalog and submission target", async () => {

@@ -1,9 +1,5 @@
-import { useEffect, useState, type FormEvent, type ReactNode } from "react";
-import {
-  getProjectPathValidationMessage,
-  normalizeProjectPathInput,
-  type ProjectSource,
-} from "@omnyo/domain";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
+import type { ProjectSource } from "@omnyo/domain";
 import { Button } from "@omnyo/shared-ui/button";
 import {
   Dialog,
@@ -13,8 +9,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@omnyo/shared-ui/dialog";
-import { Icon } from "@omnyo/shared-ui/icon";
-import { Input } from "@omnyo/shared-ui/input";
 import { RadioGroup, RadioGroupItem } from "@omnyo/shared-ui/radio-group";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import { RemotePathBrowser } from "@/components/dialogs/RemotePathBrowser";
@@ -23,7 +17,10 @@ import {
   isHostPathMissing,
   useHostPathExistence,
 } from "@/hooks/queries/host-path-queries";
-import { useHostCloneDefaultPath } from "@/hooks/queries/host-queries";
+import {
+  CheckoutDecisionForm,
+  type CheckoutConfirmation,
+} from "./CheckoutDecisionForm";
 import { OmnyoHttpError } from "@omnyo/sdk/browser";
 import { appToast } from "@/components/ui/app-toast";
 import { getMutationErrorMessage } from "@/lib/mutation-errors";
@@ -34,6 +31,7 @@ export interface ProjectMachineSetupDialogTarget {
   gitRemoteUrl: string | null;
   hostId: string;
   hostName: string;
+  initialPath?: string;
 }
 
 export type ProjectMachineSetupCompletion =
@@ -52,7 +50,11 @@ export function ProjectMachineSetupDialog({
   onComplete,
 }: ProjectMachineSetupDialogProps) {
   const addSource = useAddProjectSource();
-  const targetKey = target ? `${target.projectId}:${target.hostId}` : null;
+
+  const targetKey = target
+    ? JSON.stringify([target.projectId, target.hostId, target.initialPath])
+    : null;
+
   const resetAddSource = addSource.reset;
   useEffect(() => {
     resetAddSource();
@@ -66,7 +68,7 @@ export function ProjectMachineSetupDialog({
         onOpenChange(open);
       }}
     >
-      <DialogContent>
+      <DialogContent className="max-h-[85dvh] overflow-y-auto">
         {target ? (
           <ProjectMachineSetupDialogContent
             key={targetKey}
@@ -102,269 +104,183 @@ function ProjectMachineSetupDialogContent({
     hasRemote ? "clone" : "folder",
   );
 
-  const [customClonePath, setCustomClonePath] = useState<string | null>(null);
-  const [isEditingClonePath, setIsEditingClonePath] = useState(false);
-  const [clonePathDraft, setClonePathDraft] = useState("");
   const [folderPath, setFolderPath] = useState<string | null>(null);
 
-  const [validationMessage, setValidationMessage] = useState<string | null>(
-    null,
-  );
-
-  const defaultClonePathQuery = useHostCloneDefaultPath(
-    target.hostId,
-    target.projectId,
-    { enabled: hasRemote },
-  );
-
-  const clonePath = customClonePath ?? defaultClonePathQuery.data ?? null;
-
   const folderExistence = useHostPathExistence(
-    option === "folder" ? target.hostId : null,
-    folderPath !== null ? [folderPath] : [],
+    hasRemote ? null : target.hostId,
+    folderPath ? [folderPath] : [],
   );
 
-  const pending = addSource.isPending;
+  const { hostId, projectId, hostName, projectName } = target;
+  const { isPending: pending, reset } = addSource;
 
-  const selectOption = (nextOption: SetupOption) => {
-    if (pending || option === nextOption) return;
-    setOption(nextOption);
-    setValidationMessage(null);
-    setIsEditingClonePath(false);
-    addSource.reset();
-  };
+  const onDirectoryChange = useCallback(
+    (path: string | null) => {
+      setFolderPath(path);
+      reset();
+    },
+    [reset],
+  );
 
-  const commitClonePathEdit = () => {
-    setIsEditingClonePath(false);
-    const normalized = normalizeProjectPathInput(clonePathDraft);
+  const complete = (source: ProjectSource) => onComplete({ hostId, source });
 
-    if (!normalized) return;
-    setCustomClonePath(normalized);
-    setValidationMessage(null);
-    addSource.reset();
-  };
-
-  const submit = (request: Parameters<typeof addSource.mutate>[0]) => {
-    addSource.mutate(request, {
-      onSuccess: (source) => {
-        onComplete({ hostId: target.hostId, source });
-      },
-    });
-  };
-
-  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-
-    if (pending) return;
-    setValidationMessage(null);
-
-    if (option === "clone") {
-      if (customClonePath !== null) {
-        const pathValidationMessage =
-          getProjectPathValidationMessage(customClonePath);
-
-        if (pathValidationMessage) {
-          setValidationMessage(pathValidationMessage);
-
-          return;
-        }
-      }
-
-      if (!clonePath) return;
-      const { hostId, projectId, hostName, projectName } = target;
-      void addSource
-        .mutateAsync({
+  function confirm({ choice, decisionId, targetPath }: CheckoutConfirmation) {
+    if (choice !== "clone") {
+      addSource.mutate(
+        {
           projectId,
-          request: { type: "clone", hostId, targetPath: clonePath },
-        })
-        .then(
-          () => appToast.success(`${projectName} is ready on ${hostName}.`),
-          (error: unknown) =>
-            appToast.error(`Couldn't clone ${projectName} on ${hostName}.`, {
-              description:
-                error instanceof OmnyoHttpError &&
-                error.code === "target_not_empty"
-                  ? "Choose an empty destination or use the existing folder."
-                  : getMutationErrorMessage({
-                      error,
-                      fallbackMessage: "Check the repository and retry setup.",
-                    }),
-            }),
-        );
-      onComplete({ hostId, clonePath });
-
-      return;
-    }
-
-    if (folderPath === null) {
-      setValidationMessage("Choose a folder.");
-
-      return;
-    }
-
-    if (isHostPathMissing(folderExistence, folderPath)) {
-      setValidationMessage(
-        `That folder no longer exists on ${target.hostName}.`,
+          request: {
+            type: "adopt",
+            hostId,
+            targetPath,
+            decisionId,
+            allowChanges: choice === "adopt-dirty",
+          },
+        },
+        { onSuccess: complete },
       );
 
       return;
     }
 
-    submit({
-      projectId: target.projectId,
-      request: { type: "local_path", hostId: target.hostId, path: folderPath },
-    });
-  };
+    void addSource
+      .mutateAsync({
+        projectId,
+        request: { type: "clone", hostId, targetPath, decisionId },
+      })
+      .then(
+        () => appToast.success(`${projectName} is ready on ${hostName}.`),
+        (error: unknown) =>
+          appToast.error(`Couldn't clone ${projectName} on ${hostName}.`, {
+            description:
+              error instanceof OmnyoHttpError &&
+              error.code === "target_not_empty"
+                ? "Check the existing folder or choose another destination."
+                : getMutationErrorMessage({
+                    error,
+                    fallbackMessage: "Check the repository and retry setup.",
+                  }),
+          }),
+      );
+    onComplete({ hostId, clonePath: targetPath });
+  }
 
   const errorMessage = addSource.isError
     ? getMutationErrorMessage({
         error: addSource.error,
-        fallbackMessage: `Couldn't set up ${target.projectName} on ${target.hostName}.`,
+        fallbackMessage: `Couldn't set up ${projectName} on ${hostName}.`,
       })
     : null;
 
-  const submitDisabled =
-    pending ||
-    isEditingClonePath ||
-    (option === "clone" ? clonePath === null : folderPath === null);
-
-  const cloneDestination: ReactNode = isEditingClonePath ? (
-    <div className="flex items-center gap-1">
-      <Input
-        aria-label="Clone destination"
-        className="h-7 flex-1 text-xs"
-        value={clonePathDraft}
-        disabled={pending}
-        autoFocus
-        placeholder={defaultClonePathQuery.data ?? "/path/to/checkout"}
-        onChange={(event) => setClonePathDraft(event.target.value)}
-        onKeyDown={(event) => {
-          if (event.key === "Enter") {
-            event.preventDefault();
-            commitClonePathEdit();
-          } else if (event.key === "Escape") {
-            event.preventDefault();
-            event.stopPropagation();
-            setIsEditingClonePath(false);
-          }
-        }}
-      />
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon"
-        className="size-7 shrink-0"
-        aria-label="Use this destination"
-        disabled={pending}
-        onClick={commitClonePathEdit}
-      >
-        <Icon name="Check" />
-      </Button>
-    </div>
-  ) : (
-    <p className="break-all text-xs text-muted-foreground">
-      into <span className="text-foreground">{clonePath ?? "…"}</span>{" "}
-      <button
-        type="button"
-        className="text-primary hover:underline disabled:opacity-50"
-        disabled={pending}
-        onClick={() => {
-          setClonePathDraft(clonePath ?? "");
-          setIsEditingClonePath(true);
-        }}
-      >
-        change
-      </button>
-    </p>
-  );
+  const cancel = () => onOpenChange(false);
 
   return (
     <>
       <DialogHeader>
         <DialogTitle>
-          Set up {target.projectName} on {target.hostName}
+          Set up {projectName} on {hostName}
         </DialogTitle>
         <DialogDescription>
           {hasRemote
-            ? `${target.hostName} doesn't have this project yet. Pick how to get it there — this happens once.`
-            : `${target.hostName} doesn't have this project yet. Point at the project folder on ${target.hostName} — this happens once.`}
+            ? "Check the destination before cloning or using a checkout."
+            : "Choose the project folder on this machine."}
         </DialogDescription>
       </DialogHeader>
-      <form className="space-y-4" onSubmit={handleSubmit}>
-        {hasRemote ? (
-          <RadioGroup
-            value={option}
-            onValueChange={(next) => {
-              if (next === "clone" || next === "folder") selectOption(next);
-            }}
+      {hasRemote ? (
+        <RadioGroup
+          value={option}
+          onValueChange={(next) => {
+            if (next !== "clone" && next !== "folder") return;
+            reset();
+            setFolderPath(null);
+            setOption(next);
+          }}
+          disabled={pending}
+          aria-label="Setup method"
+          className="flex flex-col gap-2"
+        >
+          <SetupOptionCard
+            id="setup-option-clone"
+            value="clone"
+            selected={option === "clone"}
             disabled={pending}
-            aria-label="Setup method"
-            className="flex flex-col gap-2"
-          >
-            <SetupOptionCard
-              id="setup-option-clone"
-              value="clone"
-              selected={option === "clone"}
-              disabled={pending}
-              title="Clone from the project remote"
-              summary={
-                <p className="break-all text-xs text-muted-foreground">
-                  {target.gitRemoteUrl}
-                </p>
-              }
-            >
-              {option === "clone" ? cloneDestination : null}
-            </SetupOptionCard>
-            <SetupOptionCard
-              id="setup-option-folder"
-              value="folder"
-              selected={option === "folder"}
-              disabled={pending}
-              title={`Use an existing folder on ${target.hostName}`}
-              summary={
-                <p className="text-xs text-muted-foreground">
-                  Browse {target.hostName}'s files and point at a checkout you
-                  already have.
-                </p>
-              }
-            />
-          </RadioGroup>
-        ) : null}
-        {option === "folder" ? (
-          <RemotePathBrowser
-            hostId={target.hostId}
-            allowCreateFolder={false}
-            onDirectoryChange={(directory) => {
-              setFolderPath(directory);
-              setValidationMessage(null);
-            }}
-            disabled={pending}
+            title="Check destination"
+            summary={
+              <p className="break-all text-xs text-muted-foreground">
+                {target.gitRemoteUrl}
+              </p>
+            }
           />
-        ) : null}
-        {validationMessage ? (
-          <p className="text-sm text-destructive-text">{validationMessage}</p>
-        ) : null}
-        {errorMessage ? (
-          <div className="space-y-1">
-            <p className="whitespace-pre-wrap break-words text-sm text-destructive-text">
+          <SetupOptionCard
+            id="setup-option-folder"
+            value="folder"
+            selected={option === "folder"}
+            disabled={pending}
+            title={`Use an existing folder on ${hostName}`}
+          />
+        </RadioGroup>
+      ) : null}
+      {option === "folder" ? (
+        <RemotePathBrowser
+          hostId={hostId}
+          allowCreateFolder={false}
+          onDirectoryChange={onDirectoryChange}
+          disabled={pending}
+        />
+      ) : null}
+      {hasRemote ? (
+        <CheckoutDecisionForm
+          key={option}
+          projectId={projectId}
+          hostId={hostId}
+          initialPath={target.initialPath}
+          selectedFolder={option === "folder" ? folderPath : undefined}
+          pending={pending}
+          confirm={confirm}
+          cancel={cancel}
+          reset={reset}
+          error={errorMessage}
+        />
+      ) : (
+        <>
+          {errorMessage ? (
+            <p role="alert" className="text-sm text-destructive-text">
               {errorMessage}
             </p>
-          </div>
-        ) : null}
-        <DialogFooter>
-          <Button
-            type="button"
-            variant="ghost"
-            disabled={pending}
-            onClick={() => onOpenChange(false)}
-          >
-            Cancel
-          </Button>
-          <Button type="submit" disabled={submitDisabled}>
-            {option === "clone" ? "Clone & continue" : "Use folder & continue"}
-          </Button>
-        </DialogFooter>
-      </form>
+          ) : null}
+          {isHostPathMissing(folderExistence, folderPath) ? (
+            <p role="alert">That folder no longer exists on {hostName}.</p>
+          ) : null}
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="ghost"
+              disabled={pending}
+              onClick={cancel}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              disabled={
+                pending || !folderPath || folderExistence[folderPath] !== true
+              }
+              onClick={() => {
+                if (!folderPath || folderExistence[folderPath] !== true) return;
+                addSource.mutate(
+                  {
+                    projectId,
+                    request: { type: "local_path", hostId, path: folderPath },
+                  },
+                  { onSuccess: complete },
+                );
+              }}
+            >
+              Use folder &amp; continue
+            </Button>
+          </DialogFooter>
+        </>
+      )}
     </>
   );
 }
@@ -375,8 +291,7 @@ interface SetupOptionCardProps {
   selected: boolean;
   disabled: boolean;
   title: string;
-  summary: ReactNode;
-  children?: ReactNode;
+  summary?: ReactNode;
 }
 
 function SetupOptionCard({
@@ -386,7 +301,6 @@ function SetupOptionCard({
   disabled,
   title,
   summary,
-  children,
 }: SetupOptionCardProps) {
   return (
     <div
@@ -409,7 +323,6 @@ function SetupOptionCard({
           <p className="text-sm font-medium">{title}</p>
           {summary}
         </label>
-        {children}
       </div>
     </div>
   );

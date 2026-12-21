@@ -510,6 +510,19 @@ const ONLINE_RPC_RESPONSE_RESULT_FIXTURES: OnlineRpcResponseResultFixtures = {
     path: "/home/me/project",
     gitRemoteUrl: "git@example.com:me/project.git",
   },
+  "project.inspect_checkout": {
+    generation: "probe-1",
+    directoryIdentity: "1:123",
+    path: "/home/me/project",
+    state: "ready",
+    head: "a".repeat(40),
+    branch: "main",
+    fingerprint: "b".repeat(64),
+    staged: 0,
+    unstaged: 1,
+    untracked: 0,
+  },
+  "project.checkout_claim": { ok: true },
   "project.clone_default_path": {
     path: "/home/me/.omnyo/checkouts/project",
   },
@@ -1233,6 +1246,8 @@ it("requires host launch proof for Antigravity and keeps unrelated Gemini stores
 const INTENTIONAL_OPTIONAL_HOST_DAEMON_FIELDS: Record<string, string> = {
   "hostDaemonCommandSchema.processPolicy":
     "Deferred cleanup requires an idle thread. Older requests lack the policy.",
+  "hostDaemonOnlineRpcCommandSchema.joinOperationId":
+    "Only a bounded wait for an already active checkout needs an operation ID.",
   "hostDaemonOnlineRpcCommandSchema.processPolicy":
     "Reject orphan cleanup on legacy hosts that could stop a process.",
   "hostDaemonCommandSchema.nativeSessions":
@@ -1347,6 +1362,16 @@ const INTENTIONAL_OPTIONAL_HOST_DAEMON_FIELDS: Record<string, string> = {
     "a provider-native root names a vendor-plugin marker file only when the plugin that knows that vendor layout declares one; absence means every skill-shaped directory under the root is a skill, and core names no vendor path itself.",
   "hostDaemonOnlineRpcCommandSchema.sharedSkillRoots.user.skipIfManifest":
     "a provider-native root names a vendor-plugin marker file only when the plugin that knows that vendor layout declares one; absence means every skill-shaped directory under the root is a skill, and core names no vendor path itself.",
+  "hostDaemonOnlineRpcCommandSchema.inputs":
+    "project.inspect_checkout checks only explicitly selected checkout-relative inputs during recovery.",
+  "hostDaemonOnlineRpcCommandSchema.inputs.sizeBytes":
+    "an input size is checked only when the original reference recorded one.",
+  "hostDaemonOnlineRpcCommandSchema.inputs.sha256":
+    "only references with a known content digest request comparison against it.",
+  "hostDaemonCommandSchema.directoryIdentity":
+    "environment.attach binds a confirmed checkout to its verified native directory. Unrelated environment providers have no checkout proof.",
+  "hostDaemonCommandSchema.checkout":
+    "project.clone supplies a reservation for managed checkout setup. Legacy callers can only create an unclaimed clone without a recovery receipt.",
   "hostDaemonCommandSchema.targetPath":
     "project.clone omits targetPath when the daemon should derive its default checkout location for the project.",
   "hostDaemonOnlineRpcCommandSchema.configureHooks":
@@ -1755,7 +1780,7 @@ describe("host-daemon command schemas", () => {
   });
 
   it("uses the current host-daemon protocol version", () => {
-    expect(HOST_DAEMON_PROTOCOL_VERSION).toBe(274);
+    expect(HOST_DAEMON_PROTOCOL_VERSION).toBe(275);
     expect(HOST_ARTIFACT_MAX_BYTES).toBe(256 * 1024 * 1024);
   });
 
@@ -4275,5 +4300,90 @@ describe("daemon websocket message dispatch", () => {
     );
 
     expect(viaMessageSchemaCpuUs).toBeLessThan(viaMemberSchemaCpuUs * 4);
+  });
+});
+
+describe("checkout remote identities", () => {
+  it("matches only the supported GitHub forms, without broadening token scope", () => {
+    for (const remote of [
+      "https://github.com/Team/Repo.git/",
+      "git@github.com:team/repo",
+      "ssh://git@github.com/team/Repo.GIT",
+    ]) {
+      expect(contract.githubRepositoryIdentity(remote)).toBe("team/repo");
+      expect(contract.checkoutRemoteIdentity(remote)).toBe("github:team/repo");
+    }
+
+    for (const remote of [
+      "https://user@github.com/team/repo",
+      "https://github.com:443/team/repo",
+      "https://github.com/team/repo#frag",
+      "https://github.com/team/repo?x",
+      "https://github.com/team/../repo",
+      "https://github.com/team/%2e%2e",
+      "ssh://other@github.com/team/repo",
+      "git@github.com:team/..",
+      "https://github.com/team/repo\n",
+    ]) {
+      expect(contract.githubRepositoryIdentity(remote)).toBeNull();
+      expect(contract.checkoutRemoteIdentity(remote)).toBeNull();
+    }
+
+    const lookalike = "https://github.com.example.net/team/repo.git";
+    expect(contract.githubRepositoryIdentity(lookalike)).toBeNull();
+    expect(contract.checkoutRemoteIdentity(lookalike)).not.toBe(
+      "github:team/repo",
+    );
+    expect(
+      contract.checkoutRemoteIdentity("ssh://git@host.example:2222/A/B.git"),
+    ).not.toBe(
+      contract.checkoutRemoteIdentity("ssh://git@host.example:2222/A/b.git"),
+    );
+  });
+
+  it("rejects raw URLs with credentials and incomplete ready replies on the wire", () => {
+    const input = {
+      type: "project.inspect_checkout",
+      path: "/tmp/checkout",
+      generation: "probe-1",
+      expectedRemote: "github:team/repo",
+      projectId: "proj_fixture",
+      ownerUserId: "user_fixture",
+    };
+
+    expect(hostDaemonOnlineRpcCommandSchema.parse(input)).toEqual(input);
+
+    for (const expectedRemote of [
+      "https://user@example.com/team/repo",
+      "github:team/..",
+      "",
+    ]) {
+      expect(
+        hostDaemonOnlineRpcCommandSchema.safeParse({ ...input, expectedRemote })
+          .success,
+      ).toBe(false);
+    }
+
+    const schema =
+      contract.hostDaemonOnlineRpcResultSchemaByType[
+        "project.inspect_checkout"
+      ];
+
+    expect(
+      schema.safeParse({
+        path: input.path,
+        generation: input.generation,
+        state: "ready",
+      }).success,
+    ).toBe(false);
+    expect(
+      schema.safeParse({
+        path: input.path,
+        generation: input.generation,
+        state: "missing",
+        fingerprint: "a".repeat(64),
+        receipt: "stale",
+      }).success,
+    ).toBe(false);
   });
 });

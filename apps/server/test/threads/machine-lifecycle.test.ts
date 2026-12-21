@@ -39,6 +39,7 @@ import {
   seedProjectWithSource,
   seedSession,
 } from "../helpers/seed.js";
+import { scriptedCheckout } from "../helpers/checkout-worker.js";
 import { withTestHarness } from "../helpers/test-app.js";
 
 afterEach(() => {
@@ -89,6 +90,8 @@ describe("composed machine thread lifecycle", () => {
 
         const remove = vi.fn(async () => ({ status: "removed" as const }));
 
+        let setup: ReturnType<typeof scriptedCheckout> | undefined;
+
         const machine = {
           pluginId: "test-cloud",
           provider: validatePluginMachineProviderDeclaration({
@@ -101,7 +104,10 @@ describe("composed machine thread lifecycle", () => {
               const host = getNonDestroyedHostByLaunchKey(harness.db, key);
 
               if (host === null) throw new Error("Missing creating machine");
-              seedSession(harness.deps, host.id);
+              const session = seedSession(harness.deps, host.id);
+              setup = scriptedCheckout(harness, host.id, session.id, path, {
+                respondToDefault: false,
+              });
 
               return {
                 status: "created",
@@ -187,15 +193,6 @@ describe("composed machine thread lifecycle", () => {
         expect(await busy.json()).toMatchObject({ code: "machine_busy" });
         await reportQueuedCommandSuccess(harness, defaultPath, { path });
 
-        const exists = await waitForQueuedCommand(
-          harness,
-          ({ command }) => command.type === "host.paths_exist",
-        );
-
-        await reportQueuedCommandSuccess(harness, exists, {
-          existence: { [path]: false },
-        });
-
         const clone = await waitForQueuedCommand(
           harness,
           ({ command }) => command.type === "project.clone",
@@ -225,6 +222,9 @@ describe("composed machine thread lifecycle", () => {
                 ),
           ),
         ).toBe(true);
+
+        if (!setup) throw new Error("Missing checkout fixture");
+        setup.complete();
         await reportQueuedCommandSuccess(harness, clone, {
           path,
           gitRemoteUrl: remoteUrl,

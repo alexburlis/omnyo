@@ -140,7 +140,7 @@ function CheckoutRow({
         </div>
         <div className="min-w-0 truncate font-mono text-xs text-subtle-foreground">
           {source === null ? (
-            <span className="font-sans italic">Not set up on this machine</span>
+            <span className="font-sans italic">No registered checkout</span>
           ) : (
             source.path
           )}
@@ -299,7 +299,7 @@ export function ProjectDetailSettingsView() {
     (host: Host) => {
       if (!project) return;
 
-      if (host.id === pickerHostId) {
+      if (host.id === pickerHostId && !project.gitRemoteUrl) {
         localSourcePicker.openPicker({
           kind: "add-source",
           projectId: project.id,
@@ -583,7 +583,11 @@ export function ProjectDetailSettingsView() {
       />
 
       <ProjectMachineSetupDialog
-        target={machineSetupTarget}
+        target={
+          machineSetupTarget?.projectId === project.id
+            ? machineSetupTarget
+            : null
+        }
         onOpenChange={(open) => {
           if (!open) setMachineSetupTarget(null);
         }}

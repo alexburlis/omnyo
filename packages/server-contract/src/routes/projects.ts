@@ -23,6 +23,9 @@ import {
   createFilePreviewRequestSchema,
   createProjectRequestSchema,
   createProjectSourceRequestSchema,
+  inspectCheckoutRequestSchema,
+  adoptCheckoutRequestSchema,
+  type CheckoutDecision,
   deleteSkillRequestSchema,
   fileThumbnailQuerySchema,
   hostFileListRequestSchema,
@@ -142,6 +145,16 @@ export const projectsRoutes = {
     "/projects/:id/prompt-history",
     optionalQueryRequest(promptHistoryQuerySchema),
     jsonResponse<PromptHistoryResponse>(),
+  ),
+  inspectCheckout: postRoute(
+    "/projects/:id/sources/inspect-checkout",
+    jsonRequest(inspectCheckoutRequestSchema),
+    jsonResponse<CheckoutDecision>(),
+  ),
+  adoptCheckout: postRoute(
+    "/projects/:id/sources/adopt-checkout",
+    jsonRequest(adoptCheckoutRequestSchema),
+    jsonResponse<ProjectSource>({ status: 201 }),
   ),
   createSource: postRoute(
     "/projects/:id/sources",

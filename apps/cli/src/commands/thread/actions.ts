@@ -10,6 +10,7 @@ import {
 import {
   submissionIdSchema,
   threadEnvironmentUnavailableApiErrorSchema,
+  threadCheckoutRecoveryRequestSchema,
   type SubmissionAttachment,
   type SubmissionReceipt,
 } from "@omnyo/server-contract";
@@ -880,6 +881,34 @@ export function registerActionsCommands(
     );
 
   parent
+    .command("recover-checkout <id>")
+    .description("Confirm a checkout and resume the original chat")
+    .requiredOption(
+      "--value <json>",
+      "JSON with provisioningId from continue --status, targetPath, decisionId, choice (clone, adopt, adopt-dirty, registered) and optional inputMappings",
+    )
+    .option("--json", "Print machine-readable JSON output")
+    .action(
+      action(
+        async (threadId: string, opts: { value: string; json?: boolean }) => {
+          const request = threadCheckoutRecoveryRequestSchema.parse(
+            JSON.parse(opts.value),
+          );
+
+          const result = await createCliOmnyoSdk(
+            getUrl(),
+          ).threads.experimental_recoverCheckout({
+            threadId,
+            ...request,
+          });
+
+          if (!outputJson(opts, result))
+            console.log(threadId, result.outcome, result.message ?? "");
+        },
+      ),
+    );
+
+  parent
     .command("continue [id]")
     .description("Continue an errored chat, preserving scheduled recovery")
     .option("--self", "Target the current thread (from OMNYO_THREAD_ID)")
@@ -939,6 +968,17 @@ export function registerActionsCommands(
           console.log(
             `${threadId}: ${result.message ?? ("outcome" in result ? result.outcome : result.pending ? "recovery pending" : result.action)}`,
           );
+
+          if ("checkout" in result && result.checkout) {
+            const { projectId, hostId, path, provisioningId, missingInputs } =
+              result.checkout;
+
+            console.log("Checkout", projectId, hostId, path ?? "(default)");
+            console.log("Provisioning ID", provisioningId);
+
+            for (const input of missingInputs ?? [])
+              console.log("Missing input", input);
+          }
         },
       ),
     );

@@ -1,7 +1,7 @@
 import { hostPathEquals } from "./host-path-sql.js";
 import { and, count, eq, inArray, ne } from "drizzle-orm";
 import type { ProjectSource } from "@omnyo/domain";
-import type { DbConnection } from "../connection.js";
+import type { DbConnection, DbQueryConnection } from "../connection.js";
 import type { DbNotifier } from "../notifier.js";
 import { projectSources } from "../schema.js";
 import { audienceForProject } from "./audience.js";
@@ -38,7 +38,7 @@ export function toProjectSource(row: ProjectSourceRow): ProjectSource {
 }
 
 export function createProjectSource(
-  db: DbConnection,
+  db: DbQueryConnection,
   notifier: DbNotifier,
   input: CreateProjectSourceInput,
 ) {
@@ -193,6 +193,9 @@ export function updateProjectSource(
         .update(projectSources)
         .set({
           ...rest,
+          ...(input.path !== undefined && input.path !== existing.path
+            ? { ownsPath: false }
+            : {}),
           ...(input.isDefault ? { isDefault: true } : {}),
           updatedAt: now,
         })
