@@ -139,7 +139,10 @@ export function createDesktopNotificationDelivery(
     if (shown?.size === 0) shownByThread.delete(threadId);
   }
 
-  function deliver(payload: unknown): Promise<boolean> {
+  function deliver(
+    payload: unknown,
+    legacyWindowId?: number,
+  ): Promise<boolean> {
     const parsed = notificationSchema.safeParse(payload);
 
     if (!parsed.success || stopped || !args.isSupported())
@@ -153,7 +156,12 @@ export function createDesktopNotificationDelivery(
 
     if (existing) return existing;
 
-    if (args.foregroundWindowId() !== null || recent.has(message.id))
+    const focused = args.foregroundWindowId();
+
+    if (
+      (focused !== null && focused !== legacyWindowId) ||
+      recent.has(message.id)
+    )
       return Promise.resolve(false);
 
     const result = new Promise<boolean>((resolve) => {
@@ -270,6 +278,8 @@ export function startDesktopNotifications(
   },
 ) {
   const delivery = createDesktopNotificationDelivery(args);
+
+  const legacyRequests = new Map<string, number>();
   let stopped = false;
   let refreshing: Promise<Set<string>> | null = null;
   let refreshRequested = false;
@@ -328,7 +338,7 @@ export function startDesktopNotifications(
 
         for (const message of result.messages) {
           if (stopped) return acknowledged;
-          await delivery.deliver(message);
+          await delivery.deliver(message, legacyRequests.get(message.id));
         }
 
         for (const id of delivery.acceptedIds()) {
@@ -347,6 +357,7 @@ export function startDesktopNotifications(
 
       return acknowledged;
     })().finally(() => {
+      legacyRequests.clear();
       refreshing = null;
     });
 
@@ -459,7 +470,14 @@ export function startDesktopNotifications(
     refresh: requestRefresh,
     presentation: delivery.presentation,
     reportPresence,
-    async deliver(id: string): Promise<boolean> {
+    async deliver(id: string, legacyWindowId?: number): Promise<boolean> {
+      if (
+        !stopped &&
+        legacyWindowId !== undefined &&
+        legacyWindowId === args.foregroundWindowId()
+      )
+        legacyRequests.set(id, legacyWindowId);
+
       return (await refresh()).has(id);
     },
     stop(): void {

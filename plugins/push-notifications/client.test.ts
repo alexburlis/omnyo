@@ -343,10 +343,35 @@ describe("foreground chat notification delivery", () => {
     },
   );
 
-  it("routes foreground desktop acceptance to renderer acknowledgment and delegates background delivery", async () => {
+  it("leaves alerts to an older Mac shell that delivers natively even in focus", async () => {
     vi.stubGlobal("omnyoDesktop", { platform: "macos" });
     const native = vi.fn(async () => true);
     vi.stubGlobal("omnyoDesktopNotifications", { deliver: native });
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    const foreground = vi.fn(() => true);
+    const delivery = createClientDelivery(vi.fn(), foreground);
+    expect(
+      await delivery.deliver({ ...message, channels: ["desktop"] }, true),
+    ).toEqual({ status: "native" });
+    expect(native).toHaveBeenCalledExactlyOnceWith(message.id);
+    expect(foreground).not.toHaveBeenCalled();
+    delivery.dispose();
+  });
+
+  it("routes foreground desktop acceptance to renderer acknowledgment and delegates background delivery", async () => {
+    vi.stubGlobal("omnyoDesktop", { platform: "macos" });
+    const native = vi.fn(async () => true);
+
+    const presentation = vi
+      .fn()
+      .mockResolvedValueOnce("foreground")
+      .mockResolvedValueOnce("background");
+
+    vi.stubGlobal("omnyoDesktopNotifications", {
+      deliver: native,
+      presentation,
+    });
     const focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
     vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
     const foreground = vi.fn(() => true);
@@ -359,9 +384,9 @@ describe("foreground chat notification delivery", () => {
     expect(native).not.toHaveBeenCalled();
     focus.mockReturnValue(false);
     expect(
-      await delivery.deliver({ ...desktop, id: "background" }, true),
+      await delivery.deliver({ ...desktop, id: "other-chat" }, true),
     ).toEqual({ status: "native" });
-    expect(native).toHaveBeenCalledWith("background");
+    expect(native).toHaveBeenCalledWith("other-chat", "background");
     expect(foreground).toHaveBeenCalledOnce();
     delivery.dispose();
   });

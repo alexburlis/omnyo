@@ -1324,7 +1324,10 @@ describe("chat notice cards", () => {
     vi.stubGlobal("isSecureContext", true);
     vi.stubGlobal("omnyoDesktop", { platform: "macos" });
     const native = vi.fn(async () => true);
-    vi.stubGlobal("omnyoDesktopNotifications", { deliver: native });
+    vi.stubGlobal("omnyoDesktopNotifications", {
+      deliver: native,
+      presentation: async () => "foreground",
+    });
 
     const view = renderSlot(
       app.appOverlays[0]!,

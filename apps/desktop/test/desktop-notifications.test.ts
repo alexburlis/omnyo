@@ -67,6 +67,24 @@ describe("desktop notification owner", () => {
     delivery.stop();
   });
 
+  it("only lets the focused legacy renderer request a native alert and never replays it", async () => {
+    const args = options();
+    args.foregroundWindowId.mockReturnValue(7);
+    const delivery = createDesktopNotificationDelivery(args);
+
+    try {
+      expect(await delivery.deliver(message, 8)).toBe(false);
+      expect(await delivery.deliver(message)).toBe(false);
+      expect(await delivery.deliver(message, 7)).toBe(true);
+      delivery.acknowledge(message.id);
+      expect(await delivery.deliver(message, 7)).toBe(false);
+      expect(delivery.presentation(7, message.id)).toBe("skip");
+      expect(args.notifications).toHaveLength(1);
+    } finally {
+      delivery.stop();
+    }
+  });
+
   it("keeps the selected native sound in the background", async () => {
     const args = options();
     const delivery = createDesktopNotificationDelivery(args);
@@ -269,6 +287,15 @@ describe("desktop notification owner", () => {
       expect(args.notifications).toHaveLength(2);
       expect(await owner.deliver(queuedMessage.id)).toBe(false);
       expect(args.notifications).toHaveLength(2);
+
+      args.foregroundWindowId.mockReturnValue(7);
+      queuedMessage = { ...message, id: "legacy" };
+      accepted = false;
+      expect(await owner.deliver(queuedMessage.id)).toBe(false);
+      expect(await owner.deliver("unrelated", 7)).toBe(false);
+      expect(await owner.deliver(queuedMessage.id, 7)).toBe(true);
+      expect(acknowledgments).toBe(4);
+      expect(args.notifications).toHaveLength(3);
     } finally {
       owner.stop();
 

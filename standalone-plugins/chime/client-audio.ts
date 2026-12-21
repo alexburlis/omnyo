@@ -88,9 +88,14 @@ export function createAudioClient(pluginId: string) {
   const abort = new AbortController();
   const clientSignal = abort.signal;
   const shell: Window & {
+    omnyoDesktop?: { platform?: string };
     omnyoDesktopNotifications?: { presentation?(): Promise<string> };
     omnyo?: { native?: { subscribe?(listener: (event: unknown) => void): () => void } };
   } = window;
+  const legacyMac =
+    shell.omnyoDesktop?.platform === "macos" &&
+    shell.omnyoDesktopNotifications !== undefined &&
+    !shell.omnyoDesktopNotifications.presentation;
   const mobile = shell.omnyo?.native;
   let mobileState: "foreground" | "background" = "foreground";
   const unsubscribe = mobile?.subscribe?.((event) => {
@@ -223,7 +228,9 @@ export function createAudioClient(pluginId: string) {
     if (isDisposed()) return;
     const claim = async () => {
       if (!(await inForeground()) || isDisposed() || !claimNotification(notification.id)) return;
-      await playClientSound(pluginId, config.eventSounds[notification.kind], config.volume);
+      if (!legacyMac) {
+        await playClientSound(pluginId, config.eventSounds[notification.kind], config.volume);
+      }
       if (!isDisposed()) highlightChat(notification.threadId);
     };
     const locks = typeof navigator !== "undefined" ? navigator.locks : undefined;
@@ -256,7 +263,7 @@ export function createAudioClient(pluginId: string) {
   }
 
   const attemptAudioActivation = () => {
-    if (audioActivationStatus() === "active") return;
+    if (legacyMac || audioActivationStatus() === "active") return;
     const audio = new Audio(soundUrl(pluginId, "soft-rise"));
     audio.volume = 0;
     void audio
