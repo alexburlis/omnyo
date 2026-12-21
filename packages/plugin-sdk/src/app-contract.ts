@@ -3194,6 +3194,7 @@ export interface PluginRpcClient<
    * inferred output. A PluginRequestError carries a unique errorId, the reason,
    * stable `code`, and validation `issues` when present. Pass `{ pageLoad: true }`
    * for a repeatable section read to abort it after five seconds, including the response body.
+   * Add `extendedDeadline: true` for a ten-second limit on slow reads.
    * Render available sections while the request is pending.
    */
   call<Method extends Extract<keyof Contract, string>>(

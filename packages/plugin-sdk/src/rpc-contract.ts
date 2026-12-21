@@ -206,16 +206,15 @@ export type ExperimentalPluginRpcHandlersWithContext<
 type PluginRpcCallInput<Method extends PluginRpcMethodContract> =
   StandardSchemaV1InferInput<Method["input"]>;
 
+type PluginRpcCallOptions = {
+  readonly pageLoad: true;
+  readonly extendedDeadline?: boolean;
+};
+
 export type PluginRpcCallArgs<Method extends PluginRpcMethodContract> =
   null extends PluginRpcCallInput<Method>
-    ? [
-        input?: PluginRpcCallInput<Method>,
-        options?: { readonly pageLoad: true },
-      ]
-    : [
-        input: PluginRpcCallInput<Method>,
-        options?: { readonly pageLoad: true },
-      ];
+    ? [input?: PluginRpcCallInput<Method>, options?: PluginRpcCallOptions]
+    : [input: PluginRpcCallInput<Method>, options?: PluginRpcCallOptions];
 
 export type PluginRpcResult<Method extends PluginRpcMethodContract> =
   StandardSchemaV1InferOutput<Method["output"]>;

@@ -219,17 +219,23 @@ function serializePluginRpcInput(value: unknown): string {
   return JSON.stringify(value);
 }
 
+type PluginRpcCallOptions = Parameters<PluginRpcClient["call"]>[2];
+
 export async function callPluginRpc(
   fetchImpl: FetchLike,
   pluginId: string,
   method: string,
   input?: unknown,
-  options?: { readonly pageLoad: true },
+  options?: PluginRpcCallOptions,
 ): Promise<unknown> {
   const controller = options?.pageLoad ? new AbortController() : undefined;
 
+  const deadlineMs = options?.extendedDeadline
+    ? 10_000
+    : PLUGIN_READ_DEADLINE_MS;
+
   const deadline =
-    controller && setTimeout(() => controller.abort(), PLUGIN_READ_DEADLINE_MS);
+    controller && setTimeout(() => controller.abort(), deadlineMs);
 
   try {
     return await sendPluginRpc(
@@ -246,9 +252,11 @@ export async function callPluginRpc(
 
       const receivedHeaders = typeof status === "number";
 
+      const seconds = deadlineMs / 1000;
+
       const reason = receivedHeaders
-        ? "The response body did not finish within 5 seconds"
-        : "The server sent no response within 5 seconds";
+        ? `The response body did not finish within ${seconds} seconds`
+        : `The server sent no response within ${seconds} seconds`;
 
       throw identifyPluginError(
         pluginId,
@@ -407,7 +415,7 @@ export function useRpc<
       call: (
         method: string,
         input?: unknown,
-        options?: { readonly pageLoad: true },
+        options?: PluginRpcCallOptions,
       ) => {
         const finishInitialLoad =
           initialLoad === null
