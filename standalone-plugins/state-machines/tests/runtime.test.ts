@@ -737,6 +737,85 @@ test("reload resolves legacy stopped gates and publishes the committed attention
   expect(current.revision).toBe(stored.revision + 1);
 });
 
+test("only an exact legacy model rejection with no worker can be reconciled as never started", async () => {
+  const f = fixture();
+  const reason = "CAPABILITY_UNAVAILABLE: selected model or reasoning level unavailable";
+  const { instance } = await publish(f, agentGraph);
+  f.adapter.start = async (attempt) => {
+    f.adapter.starts.push(attempt);
+    throw new Error(reason);
+  };
+
+  signal(f.service, instance.instanceId);
+  await f.service.tick();
+  const invocation = f.adapter.starts[0]!;
+  const attention = f.service.listAttention({ instanceId: instance.instanceId })[0]!;
+
+  const resolve = (requestId: string) =>
+    f.service.resolveAttention({
+      instanceId: instance.instanceId,
+      attentionId: attention.attentionId,
+      entryId: invocation.entryId,
+      expectedRevision: f.service.inspectInstance({ instanceId: instance.instanceId }).revision,
+      decision: "reconcile",
+      evidence: "",
+      requestId,
+    });
+
+  await expect(resolve("running")).rejects.toThrow("not been confirmed stopped");
+  f.adapter.settle(invocation, { status: "uncertain", confirmedLive: false });
+  await expect(resolve("unconfirmed")).rejects.toThrow("not been confirmed stopped");
+  f.adapter.settle(invocation, { status: "not-found", confirmedLive: false });
+  await advanceTick(f, 60_000);
+  expect(
+    f.service.inspectInstance({ instanceId: instance.instanceId }).unknownOutcomes,
+  ).toHaveLength(1);
+  // An identical message on a modern launch is not legacy evidence.
+  await expect(resolve("modern")).rejects.toThrow("not been confirmed stopped");
+  // Reopen the fixture as a pre-fix installation with no generation boundary yet.
+  f.database.prepare("DELETE FROM sm_meta WHERE key='first_agent_preflight_generation'").run();
+  f.service = createStateMachineService({
+    database: f.database,
+    adapter: f.adapter,
+    clock: f.time,
+  });
+  const resolved = await resolve("no-worker");
+  expect(resolved.unknownOutcomes).toEqual([]);
+  await advanceTick(f);
+  expect(f.adapter.starts).toHaveLength(1);
+  expect(f.service.listAttention({ instanceId: instance.instanceId })[0]?.cause).toMatchObject({
+    outcome: "failed",
+    reason,
+  });
+});
+
+test("a lost agent spawn response still owns its environment after a worker lookup misses", async () => {
+  const f = fixture();
+  const { instance } = await publish(f, agentGraph);
+  f.adapter.start = async () => {
+    throw new Error("Lost spawn response");
+  };
+
+  signal(f.service, instance.instanceId);
+  await f.service.tick();
+  f.adapter.inspect = async () => ({ status: "not-found", confirmedLive: false });
+  const attention = f.service.listAttention({ instanceId: instance.instanceId })[0]!;
+  await expect(
+    f.service.resolveAttention({
+      instanceId: instance.instanceId,
+      attentionId: attention.attentionId,
+      entryId: attention.entryId,
+      expectedRevision: attention.revision,
+      decision: "reconcile",
+      evidence: "",
+      requestId: "unknown-spawn",
+    }),
+  ).rejects.toThrow("not been confirmed stopped");
+  expect(
+    f.service.inspectInstance({ instanceId: instance.instanceId }).unknownOutcomes,
+  ).toHaveLength(1);
+});
+
 test("authorize RPC errors and non-external-write denials fail closed without authority-required", async () => {
   const f1 = fixture();
   f1.adapter.authorize = async () => {

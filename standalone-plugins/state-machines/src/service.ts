@@ -65,6 +65,7 @@ import { parseActionResult } from "./contracts/result.js";
 import { extractInvocationSubject } from "./subject.js";
 import { migrateStateMachines, row, rows, type StateMachineDatabase } from "./data/store.js";
 import { runtimeLimits as limits } from "./settings.js";
+import { agentPreflightFailure } from "./runtime/adapter.js";
 import type {
   Actor,
   AttemptStatus,
@@ -112,6 +113,54 @@ const RECOVERY_STEP_STATUSES = new Set<AttemptStatus>([
   "uncertain",
   "succeeded",
 ]);
+
+const LEGACY_MODEL_REJECTION =
+  "CAPABILITY_UNAVAILABLE: selected model or reasoning level unavailable";
+
+// Older releases threw this exact error after admission but before threads.spawn.
+// Only an explicit check with the original rejection and an exhaustive worker
+// lookup may settle that case. Missing workers alone never release ownership.
+function reconcileObservation(
+  invocation: Invocation,
+  attention: AttentionItem,
+  observed: InvocationObservation | null,
+  firstPreflightGeneration: number,
+): { observation: InvocationObservation; receivedAt?: number } | null {
+  if (!observed || observed.confirmedLive) return null;
+
+  if (observed.status === "quiescent") return { observation: observed };
+  const { cause } = attention;
+
+  if (
+    invocation.generation >= firstPreflightGeneration ||
+    observed.status !== "not-found" ||
+    observed.threadId ||
+    observed.result ||
+    invocation.state.kind !== "agent" ||
+    invocation.state.effect === "external-write" ||
+    invocation.status !== "uncertain" ||
+    !invocation.owned ||
+    invocation.confirmedLive ||
+    invocation.threadId !== null ||
+    invocation.receivedAt !== null ||
+    invocation.candidate !== null ||
+    invocation.attempt !== 1 ||
+    invocation.unknownAcknowledged ||
+    attention.kind !== "uncertain" ||
+    attention.entryId !== invocation.entryId ||
+    attention.bodyMarkdown !== LEGACY_MODEL_REJECTION ||
+    cause?.reason !== LEGACY_MODEL_REJECTION ||
+    cause.threadId !== null ||
+    cause.invocationId !== invocation.invocationId ||
+    cause.stateId !== invocation.state.id ||
+    cause.outcome !== "uncertain" ||
+    cause.at < invocation.dispatchedAt ||
+    cause.at > invocation.deadlineAt
+  )
+    return null;
+
+  return { observation: agentPreflightFailure(LEGACY_MODEL_REJECTION), receivedAt: cause.at };
+}
 
 function semanticIssueKey(context: JsonObject): string | null {
   for (const field of ISSUE_KEY_FIELDS) {
@@ -217,6 +266,10 @@ export class StateMachineService {
     this.generation = this.db.transaction(() => {
       this.query(
         "INSERT INTO sm_meta(key,value) VALUES('generation',1) ON CONFLICT(key) DO UPDATE SET value=value+1",
+      ).run();
+
+      this.query(
+        "INSERT OR IGNORE INTO sm_meta(key,value) SELECT 'first_agent_preflight_generation',value FROM sm_meta WHERE key='generation'",
       ).run();
 
       return valueRowSchema.parse(
@@ -1859,16 +1912,31 @@ export class StateMachineService {
             needString(input.evidence, "evidence");
 
           if (attention.invocationId) {
-            if (!observation || observation.status !== "quiescent" || observation.confirmedLive)
-              fail("INVOCATION_UNCERTAIN", "The exact step has not been confirmed stopped.");
-
             const invocation = this.invocations(instance.instanceId).find(
               (item) => item.invocationId === attention.invocationId,
             );
 
             if (!invocation) fail("NOT_FOUND", "Step not found.");
-            this.applyObservation(instance, invocation, observation, {
+
+            const firstPreflight = valueRowSchema.parse(
+              this.query(
+                "SELECT value FROM sm_meta WHERE key='first_agent_preflight_generation'",
+              ).get(),
+            );
+
+            const settled = reconcileObservation(
+              invocation,
+              attention,
+              observation,
+              firstPreflight.value,
+            );
+
+            if (!settled)
+              fail("INVOCATION_UNCERTAIN", "The exact step has not been confirmed stopped.");
+
+            this.applyObservation(instance, invocation, settled.observation, {
               clearUnknownAcknowledged: true,
+              receivedAt: settled.receivedAt,
             });
           } else
             this.enqueue(
@@ -2829,6 +2897,7 @@ export class StateMachineService {
     });
   }
   private reduce(instance: Instance): void {
+    let cause: AttentionCause | null = null;
     let microsteps = 0;
     let processed = 0;
 
@@ -2999,11 +3068,13 @@ export class StateMachineService {
 
       if (!entry) fail("NOT_FOUND", "Current visit is missing.");
 
-      const cause =
-        this.definition(instance).states.find((candidate) => candidate.id === transition.to)
-          ?.kind === "manual"
-          ? this.causeOf(instance, state, event)
-          : null;
+      // A choice can route the failed step to a manual gate in the same tick.
+      const target = this.definition(instance).states.find(
+        (candidate) => candidate.id === transition.to,
+      );
+
+      if (state.kind !== "choice" && (target?.kind === "manual" || target?.kind === "choice"))
+        cause = this.causeOf(instance, state, event);
 
       entry.exitedAt = this.clock();
       entry.exitTrigger = event.type;
@@ -3031,7 +3102,7 @@ export class StateMachineService {
         to: transition.to,
         entryId: instance.entryId,
       });
-      this.enter(instance, transition.to, cause);
+      this.enter(instance, transition.to, target?.kind === "manual" ? cause : null);
 
       if (instance.pauseAfterStep) {
         this.transitionRun(instance, { kind: "complete-pause-after-step" });
@@ -3525,7 +3596,11 @@ export class StateMachineService {
     instance: Instance,
     invocation: Invocation,
     observation: InvocationObservation,
-    options: { clearUnknownAcknowledged?: boolean; cancelReason?: CancelReason | null } = {},
+    options: {
+      clearUnknownAcknowledged?: boolean;
+      cancelReason?: CancelReason | null;
+      receivedAt?: number;
+    } = {},
   ): Invocation {
     const threadId = observation.threadId ?? invocation.threadId;
     const confirmedLive = observation.confirmedLive;
@@ -3562,7 +3637,7 @@ export class StateMachineService {
     if (observation.result && !candidate) {
       boundJson(observation.result, 16_384);
       candidate = observation.result;
-      receivedAt = now;
+      receivedAt = options.receivedAt ?? now;
     }
 
     if (observation.status === "running" || confirmedLive) {

@@ -1079,7 +1079,14 @@ describe("Sentry Auto-Solve & Fresh Chat RPCs", () => {
         providers: {
           list: () => [{ id: "codex", available: true }],
           models: () => ({
-            models: [{ id: "gpt-5.4", supportedReasoningEfforts: [{ reasoningEffort: "high" }] }],
+            models: [
+              {
+                id: "gpt-5.4",
+                isDefault: true,
+                defaultReasoningEffort: "high",
+                supportedReasoningEfforts: [{ reasoningEffort: "high" }],
+              },
+            ],
           }),
         },
         plugins: {
@@ -1165,8 +1172,18 @@ describe("Sentry Auto-Solve & Fresh Chat RPCs", () => {
               ? {
                   models: [
                     {
+                      id: "first-codex",
+                      isDefault: false,
+                      supportedReasoningEfforts: [{ reasoningEffort: "low" }],
+                    },
+                    {
                       id: "fallback-codex",
-                      supportedReasoningEfforts: [{ reasoningEffort: "high" }],
+                      isDefault: true,
+                      defaultReasoningEffort: "high",
+                      supportedReasoningEfforts: [
+                        { reasoningEffort: "low" },
+                        { reasoningEffort: "high" },
+                      ],
                     },
                   ],
                 }

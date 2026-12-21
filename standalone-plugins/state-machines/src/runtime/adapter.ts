@@ -1,6 +1,16 @@
 import type { JsonObject, JsonValue, StateDefinition } from "../contracts/definition.js";
 import type { ExecutionPrincipal } from "./principal.js";
 
+export function agentPreflightFailure(reason: string): InvocationObservation {
+  return {
+    status: "quiescent",
+    confirmedLive: false,
+    retrySafe: false,
+    reason,
+    result: { type: "failed", payload: { reason, stage: "agent-preflight" } },
+  };
+}
+
 export type StartHome =
   | { kind: "new"; title: string | null }
   | { kind: "thread"; threadId: string }
@@ -90,7 +100,7 @@ export interface StateMachineAdapter {
     principal?: ExecutionPrincipal;
   }): Promise<string | null>;
   start(invocation: ActionInvocation): Promise<InvocationObservation>;
-  retire?(invocation: ActionInvocation): Promise<void>;
+  retire?(invocation: ActionInvocation & { candidate?: InvocationResult | null }): Promise<void>;
   inspect(invocation: ActionInvocation): Promise<InvocationObservation>;
   cancel(invocation: ActionInvocation): Promise<InvocationObservation>;
   readLog(input: {
