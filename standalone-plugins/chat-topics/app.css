@@ -233,6 +233,7 @@
 }
 .ct-rail-kids {
   display: flex;
+  gap: 4px;
   padding-inline-start: 2px;
 }
 .ct-rail-end {
@@ -284,6 +285,9 @@
     flex: none;
     align-self: stretch;
     width: 0;
+  }
+  .ctf-row-link > :is(.ct-age-slot, .ctf-row-mark):last-child {
+    margin-inline-end: 4px;
   }
   .ct-age-slot > .ct-age {
     position: absolute;
@@ -964,9 +968,6 @@
 .ct-meta:focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: 1px;
-}
-.ct-rail-kids {
-  gap: 4px;
 }
 .ct-kids {
   cursor: pointer;
@@ -2706,13 +2707,29 @@
 }
 @media (hover: hover) and (pointer: fine) {
   :is(.ct-row, .ctf-row-main, .ctf-kid-row):not(
-      :hover,
-      :focus-within,
-      [data-menu-open="true"],
-      .ctf-row[data-menu-open="true"] > .ctf-row-surface > .ctf-row-main
-    )
-    .ct-kids[aria-expanded="false"] {
-    opacity: 0;
-    pointer-events: none;
+    :hover,
+    :has(
+      :focus-visible,
+      .cg-row-menu[data-state="open"],
+      .ct-kids:is(:focus, [aria-expanded="true"])
+    ),
+    [data-menu-open="true"],
+    .ctf-row[data-menu-open="true"] > .ctf-row-surface > .ctf-row-main
+  ) {
+    & > .ct-rail:has(> .ct-rail-kids) {
+      padding-inline-end: 0;
+    }
+    & .ct-rail-kids:has(> .ct-kids:only-child) {
+      padding-inline-start: 0;
+    }
+    & .ct-rail-kids:has(> .ct-meta:not(.ct-kids)) {
+      padding-inline-end: 10px;
+    }
+    & .ct-kids {
+      position: absolute;
+      right: 0;
+      opacity: 0;
+      pointer-events: none;
+    }
   }
 }
