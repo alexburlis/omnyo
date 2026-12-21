@@ -6,6 +6,7 @@ import {
 
 import type { AttentionItem } from "../data/contract.js";
 import { Button } from "../primitives.js";
+import { explainFailureText } from "./plain-copy.js";
 
 type Cause = NonNullable<AttentionItem["cause"]>;
 
@@ -65,10 +66,16 @@ export function causeTone(outcome: string): CauseTone {
   }
 }
 
-function CauseSummary({ cause }: { cause: Cause }) {
+function CauseSummary({ cause, kind }: { cause: Cause; kind: AttentionItem["kind"] }) {
   const navigate = experimental_useAppNavigate();
   const stepThreadId = cause.threadId;
   const tone = causeTone(cause.outcome);
+
+  const explanation = explainFailureText(cause.reason, {
+    kind,
+    outcome: cause.outcome,
+    stateTitle: cause.stateTitle,
+  });
 
   return (
     <section className={`stm-cause stm-cause--${tone}`}>
@@ -76,10 +83,29 @@ function CauseSummary({ cause }: { cause: Cause }) {
         <Icon name={CAUSE_ICON[tone]} fallback="Circle" />
       </span>
       <div className="flex flex-col gap-1 min-w-0">
-        <p className="stm-cause-eyebrow">Step {describeOutcome(cause.outcome)}</p>
-        <p className="stm-cause-title">{cause.stateTitle}</p>
-        {cause.reason === null ? null : (
-          <p className="m-0 text-sm text-muted-foreground text-pretty">{cause.reason}</p>
+        <p className="stm-cause-eyebrow">
+          {cause.stateTitle} · {describeOutcome(cause.outcome)}
+        </p>
+        <p className="stm-cause-title">{explanation.headline}</p>
+        <p className="m-0 text-sm text-muted-foreground text-pretty">{explanation.summary}</p>
+        {explanation.nextStep === null ? null : (
+          <p className="m-0 text-xs text-foreground text-pretty">{explanation.nextStep}</p>
+        )}
+        {explanation.technicalDetail === null ? null : (
+          <details className="stm-attention-details">
+            <summary>
+              <Icon
+                name="ChevronRight"
+                fallback="Circle"
+                aria-hidden
+                className="stm-disclosure-icon"
+              />
+              Technical details
+            </summary>
+            <div className="stm-attention-body">
+              <code className="font-mono text-xs">{explanation.technicalDetail}</code>
+            </div>
+          </details>
         )}
         {stepThreadId === null ? null : (
           <button
@@ -116,7 +142,7 @@ export function AttentionContext({
 
   return (
     <>
-      {item.cause === null ? null : <CauseSummary cause={item.cause} />}
+      {item.cause === null ? null : <CauseSummary cause={item.cause} kind={item.kind} />}
       {item.kind === "gate" && item.cause !== null && body !== null ? (
         <details className="stm-attention-details">
           <summary>

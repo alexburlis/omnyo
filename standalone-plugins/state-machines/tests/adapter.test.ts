@@ -467,6 +467,32 @@ describe("Omnyo action adapter boundaries", () => {
     expect(host.harness.sdk.callsTo("threads.spawn")).toHaveLength(0);
   });
 
+  it("reports a home-chat preparation failure as agent-preflight instead of throwing uncertain", async () => {
+    const { host, adapter } = makeAdapter({
+      providers: codexProviders(),
+      threads: {
+        get: () => {
+          throw new Error("home thread lookup failed");
+        },
+      },
+    });
+
+    const result = await adapter.start({
+      ...agentInvocation(),
+      threadId: null,
+      homeThreadId: "thr_home_broken",
+    });
+
+    expect(result).toMatchObject({
+      status: "quiescent",
+      confirmedLive: false,
+      result: { type: "failed", payload: { stage: "agent-preflight" } },
+      reason: expect.stringContaining("could not prepare home chat before launch"),
+      retrySafe: false,
+    });
+    expect(host.harness.sdk.callsTo("threads.spawn")).toHaveLength(0);
+  });
+
   it("keeps a lost spawn uncertain and requires a binding and unambiguous worker metadata", async () => {
     const request = { ...agentInvocation(), threadId: null };
     let conflict = false;

@@ -16,6 +16,7 @@ import { useAnnounce, useGo } from "../shell.js";
 import { refreshSidebarStore } from "../sidebar/project-sidebar.js";
 import { AttentionContext } from "./CauseSummary.js";
 import { DecisionActions } from "./DecisionActions.js";
+import { explainFailureText } from "./plain-copy.js";
 
 type TriageActionState =
   | { phase: "idle" }
@@ -282,8 +283,41 @@ export function TriageDeck({ machineId }: { machineId: string }) {
     refreshSidebarStore();
   }
 
+  async function dismissAllSkipped(
+    items: readonly Extract<TriageQueueItem, { kind: "skipped" }>[],
+  ) {
+    setActionState({ phase: "busy", itemId: "dismiss-all-skipped" });
+
+    try {
+      for (const item of items) {
+        await client.call("sm_exception_dismiss", {
+          instanceId: item.instanceId,
+          invocationId: item.invocationId,
+        });
+      }
+    } catch (caught) {
+      const failure = errorFromCatch(caught instanceof Error ? caught : null);
+      setActionState({ phase: "error", itemId: "dismiss-all-skipped", message: failure.message });
+      store.refetchAll();
+      refreshSidebarStore();
+
+      return;
+    }
+
+    setActionState({ phase: "idle" });
+    setSelectedId(null);
+    announce(`Dismissed ${items.length} skipped warnings.`);
+    store.refetchAll();
+    refreshSidebarStore();
+  }
+
   const checkoffCount = queue.filter((item) => item.kind === "checkoff").length;
   const blockedCount = queue.filter((item) => item.kind !== "checkoff").length;
+
+  const skippedItems = queue.filter(
+    (item): item is Extract<TriageQueueItem, { kind: "skipped" }> => item.kind === "skipped",
+  );
+
   const isLoading = attentionQuery.data === undefined && attentionQuery.error === null;
 
   if (isLoading) {
@@ -338,34 +372,48 @@ export function TriageDeck({ machineId }: { machineId: string }) {
     <section className="stm-page-section stm-triage-section" aria-label="Quick triage deck">
       <div className="stm-triage-bar">
         <div className="stm-triage-bar-left">
-          <h2 className="stm-section-title">Needs your check-off</h2>
+          <h2 className="stm-section-title">
+            {checkoffCount > 0 ? "Needs your check-off" : "Needs your attention"}
+          </h2>
           <span className="stm-runs-count">{queue.length}</span>
           {checkoffCount > 0 ? <Pill tone="success">{checkoffCount} check-off</Pill> : null}
           {blockedCount > 0 ? <Pill tone="warning">{blockedCount} needs input</Pill> : null}
         </div>
-        {queue.length > 1 ? (
-          <div className="stm-triage-pager">
-            <span className="stm-triage-pos">
-              {activeIndex + 1} / {queue.length}
-            </span>
+        <div className="stm-triage-pager">
+          {skippedItems.length >= 2 ? (
             <Button
               variant="ghost"
-              ariaLabel="Previous triage card"
-              icon="ChevronLeft"
-              onClick={() => {
-                const prev = queue[(activeIndex - 1 + queue.length) % queue.length];
+              pending={actionState.phase === "busy" && actionState.itemId === "dismiss-all-skipped"}
+              disabled={actionState.phase === "busy"}
+              onClick={() => void dismissAllSkipped(skippedItems)}
+            >
+              Dismiss all warnings ({skippedItems.length})
+            </Button>
+          ) : null}
+          {queue.length > 1 ? (
+            <>
+              <span className="stm-triage-pos">
+                {activeIndex + 1} / {queue.length}
+              </span>
+              <Button
+                variant="ghost"
+                ariaLabel="Previous triage card"
+                icon="ChevronLeft"
+                onClick={() => {
+                  const prev = queue[(activeIndex - 1 + queue.length) % queue.length];
 
-                if (prev) setSelectedId(prev.id);
-              }}
-            />
-            <Button
-              variant="ghost"
-              ariaLabel="Skip to next triage card"
-              icon="ChevronRight"
-              onClick={() => skipForNow(activeItem.id)}
-            />
-          </div>
-        ) : null}
+                  if (prev) setSelectedId(prev.id);
+                }}
+              />
+              <Button
+                variant="ghost"
+                ariaLabel="Skip to next triage card"
+                icon="ChevronRight"
+                onClick={() => skipForNow(activeItem.id)}
+              />
+            </>
+          ) : null}
+        </div>
       </div>
 
       <article
@@ -415,12 +463,39 @@ export function TriageDeck({ machineId }: { machineId: string }) {
         <h3 className="stm-triage-card-title">{activeItem.title}</h3>
 
         {activeItem.kind === "skipped" ? (
-          <p className="stm-triage-card-summary">
-            {activeItem.stateTitle}
-            {activeItem.failureReason
-              ? ` · ${activeItem.failureReason}`
-              : " ended with an unacknowledged error."}
-          </p>
+          (() => {
+            const explained = explainFailureText(activeItem.failureReason, {
+              stateTitle: activeItem.stateTitle,
+            });
+
+            return (
+              <div className="stm-triage-context">
+                <p className="m-0 text-sm font-medium text-foreground">{explained.headline}</p>
+                <p className="stm-triage-card-summary">
+                  {activeItem.stateTitle} · {explained.summary}
+                </p>
+                {explained.nextStep === null ? null : (
+                  <p className="m-0 text-xs text-foreground">{explained.nextStep}</p>
+                )}
+                {explained.technicalDetail === null ? null : (
+                  <details className="stm-attention-details">
+                    <summary>
+                      <Icon
+                        name="ChevronRight"
+                        fallback="Circle"
+                        aria-hidden
+                        className="stm-disclosure-icon"
+                      />
+                      Technical details
+                    </summary>
+                    <div className="stm-attention-body">
+                      <code className="font-mono text-xs">{explained.technicalDetail}</code>
+                    </div>
+                  </details>
+                )}
+              </div>
+            );
+          })()
         ) : (
           <div className="stm-triage-context">
             <AttentionContext item={activeItem.attention} />
@@ -450,6 +525,7 @@ export function TriageDeck({ machineId }: { machineId: string }) {
             <DecisionActions
               key={activeItem.id}
               decisions={activeItem.attention.decisions}
+              attentionKind={activeItem.attention.kind}
               onDecide={(decision, evidence) => resolveAttention(activeItem, decision, evidence)}
             />
           )}
