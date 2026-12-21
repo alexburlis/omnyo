@@ -216,7 +216,7 @@ Family: [`count-badges`](../migration/count-badges.md). Recognise them by a 6 to
 
 Fix in place: `apps/app/src/components/sidebar/SidebarFooterBar.tsx:70` passes `aria-pressed={isSettingsActive}` as well as `active` to the Settings `NavAction`, so it reads both "current page" and "pressed". Drop `aria-pressed`; `active` already sets `aria-current="page"`.
 
-Leave alone: unread counts in team chat (`plugins/team-chat/app/ChatSidebar.tsx`, `ThreadsView.tsx`) belong to `count-badges`; section tabs in State Machines (`standalone-plugins/state-machines/src/ui/shell.tsx:115`) and the Tasks stage `tablist` (`plugins/tasks/views/work/rail.tsx:409`) are [Tabs](tabs.md), not places; `PaneTabStrip` is the pane's tab bar.
+Leave alone: unread counts in team chat (`plugins/team-chat/app/ChatSidebar.tsx`, `ThreadsView.tsx`) belong to `count-badges`; section tabs in State Machines (`standalone-plugins/state-machines/src/ui/shell.tsx:115`) and the Tasks stage `tablist` (`plugins/tasks/views/work/rail.tsx:409`) are [Tabs](tabs.md), not places.
 
 ## Example
 

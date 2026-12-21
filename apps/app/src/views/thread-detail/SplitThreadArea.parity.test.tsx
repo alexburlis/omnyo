@@ -54,8 +54,7 @@ function pane(paneId: string, threadId: string): LayoutNode {
   return {
     type: "pane",
     paneId,
-    tabs: [{ tabId: "tab-1", content: content(threadId) }],
-    activeTabId: "tab-1",
+    content: content(threadId),
   };
 }
 
@@ -91,7 +90,7 @@ afterEach(() => {
 describe("SplitThreadArea single-pane parity", () => {
   it("renders the thread directly inside the single workspace without split chrome", () => {
     const { container, getAllByTestId } = renderArea({
-      version: 2,
+      version: 3,
       root: pane("pane-1", "t1"),
       focusedPaneId: "pane-1",
     });

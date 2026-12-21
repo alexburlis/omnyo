@@ -113,7 +113,7 @@ export function createSidebarSplitState(
       },
     },
     layout: {
-      version: 2,
+      version: 3,
       root: sidebarPaneNode(ids.paneId, ids.groupId),
       focusedPaneId: ids.paneId,
     },
@@ -917,14 +917,12 @@ const paneNodeSchema: z.ZodType<PaneNode> = z.union([
       activeTabId: z.string().min(1),
     })
     .strict()
-    .transform(({ type, paneId, tabs, activeTabId }): PaneNode => ({
-      type,
-      paneId,
-      tabs,
-      activeTabId: tabs.some((t) => t.tabId === activeTabId)
-        ? activeTabId
-        : tabs[0]!.tabId,
-    })),
+    .transform(({ paneId, tabs, activeTabId }) =>
+      createPaneNode(
+        paneId,
+        (tabs.find((t) => t.tabId === activeTabId) ?? tabs[0]!).content,
+      ),
+    ),
   z
     .object({
       type: z.literal("pane"),
@@ -975,7 +973,7 @@ const sidebarSplitStateSchema = z
     ),
     layout: z
       .object({
-        version: z.literal(2).optional(),
+        version: z.union([z.literal(2), z.literal(3)]).optional(),
         root: layoutNodeSchema,
         focusedPaneId: z.string().min(1),
       })
@@ -1069,7 +1067,7 @@ const sidebarSplitStateSchema = z
     version: storedState.version,
     groups: storedState.groups,
     layout: {
-      version: 2,
+      version: 3,
       root: storedState.layout.root,
       focusedPaneId: storedState.layout.focusedPaneId,
     },

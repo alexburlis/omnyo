@@ -23,12 +23,6 @@ import {
 } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { makeThreadListEntry } from "@omnyo/test-helpers/domain-fixtures";
-import { sidebarNavigationQueryKey } from "@/hooks/queries/query-keys";
-import {
-  makeProjectWithThreadsResponse,
-  makeSidebarBootstrapResponse,
-} from "@/test/fixtures/projects";
 import { PERSONAL_PROJECT_ID } from "@omnyo/domain";
 import type { OmnyoDesktopInfo } from "@omnyo/desktop-contract";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -46,7 +40,6 @@ import { wsManager } from "@/lib/ws";
 import {
   createPaneNode,
   getActiveContent,
-  openTab,
   listPanes,
   movePane,
   serializeSplitLayout,
@@ -84,7 +77,6 @@ import {
 import { SplitThreadArea } from "./SplitThreadArea";
 import {
   applyThreadOpenToLayout,
-  createSinglePaneContentLayout,
   paneContentForPathname,
 } from "./splitThreadNavigation";
 import { makePluginRegistrationSet } from "@/test/fixtures/plugins";
@@ -401,7 +393,7 @@ function twoPaneLayout(
   dir: "row" | "col" = "row",
 ): SplitLayout {
   return {
-    version: 2,
+    version: 3,
     root: {
       type: "split",
       dir,
@@ -430,7 +422,7 @@ function fourPaneThreadLayout(): SplitLayout {
   });
 
   return {
-    version: 2,
+    version: 3,
     root: {
       type: "split",
       dir: "col",
@@ -492,7 +484,7 @@ function pluginContent(panelPath: string): PaneContent {
 
 function fourPanePluginLayout(): SplitLayout {
   return {
-    version: 2,
+    version: 3,
     root: {
       type: "split",
       dir: "row",
@@ -524,7 +516,7 @@ function fourPanePluginLayout(): SplitLayout {
 
 function pluginSplitLayout(): SplitLayout {
   return {
-    version: 2,
+    version: 3,
     root: {
       type: "split",
       dir: "row",
@@ -540,7 +532,7 @@ function pluginSplitLayout(): SplitLayout {
 
 function twoPluginSplitLayout(): SplitLayout {
   return {
-    version: 2,
+    version: 3,
     root: {
       type: "split",
       dir: "row",
@@ -558,7 +550,7 @@ const createdThread = { projectId: PERSONAL_PROJECT_ID, threadId: "thr-c" };
 
 function composerSplitLayout(): SplitLayout {
   return {
-    version: 2,
+    version: 3,
     root: {
       type: "split",
       dir: "row",
@@ -1291,12 +1283,12 @@ describe("SplitThreadArea", () => {
           {
             type: "pane",
             paneId: "pane-1",
-            tabs: [{ content: { kind: "thread", threadId: "thr-b" } }],
+            content: { kind: "thread", threadId: "thr-b" },
           },
           {
             type: "pane",
             paneId: "pane-2",
-            tabs: [{ content: { kind: "thread", threadId: "thr-a" } }],
+            content: { kind: "thread", threadId: "thr-a" },
           },
         ],
       });
@@ -1435,7 +1427,7 @@ describe("SplitThreadArea", () => {
     renderSplitArea({
       path: "/",
       layout: {
-        version: 2,
+        version: 3,
         root: {
           type: "split",
           dir: "col",
@@ -2069,12 +2061,7 @@ describe("SplitThreadArea", () => {
     const remainingHost = screen.getByTestId("plugin-browser-host");
     expect(remainingHost.dataset.flushPageInsets).toBe("true");
 
-    act(() => {
-      commandHandlers.get("pane.tab.close")?.();
-    });
-    await waitFor(() =>
-      expect(screen.getByTestId("location").textContent).toBe("/"),
-    );
+    expect(screen.queryByRole("tablist", { name: "Pane tabs" })).toBeNull();
   });
 
   it("mounts both panes with independent, threadId-keyed drafts", async () => {
@@ -2243,7 +2230,7 @@ describe("SplitThreadArea", () => {
     fireEvent.pointerDown(await screen.findByTestId("pane-thr-a"));
     act(() => {
       store.set(splitLayoutAtom, {
-        version: 2,
+        version: 3,
         root: createPaneNode("pane-1", threadContent("thr-a")),
         focusedPaneId: "pane-1",
       });
@@ -2257,7 +2244,7 @@ describe("SplitThreadArea", () => {
     act(() => composerPane.navigateInPane(createdThread));
 
     expect(store.get(splitLayoutAtom)).toEqual({
-      version: 2,
+      version: 3,
       root: createPaneNode("pane-1", threadContent("thr-a")),
       focusedPaneId: "pane-1",
     });
@@ -3129,7 +3116,7 @@ describe("SplitThreadArea", () => {
     renderSplitArea({
       path: "/",
       layout: {
-        version: 2,
+        version: 3,
         root: {
           type: "split",
           dir: "col",
@@ -3232,7 +3219,7 @@ describe("SplitThreadArea", () => {
     const store = renderSplitArea({
       path: "/plugins/automations/automations/proj_personal/weekly-review",
       layout: {
-        version: 2,
+        version: 3,
         root: createPaneNode("pane-automation", content),
         focusedPaneId: "pane-automation",
       },
@@ -3263,7 +3250,7 @@ describe("SplitThreadArea", () => {
     expect(await screen.findByTestId("pane-thr-a")).toBeTruthy();
 
     const otherTabLayout = serializeSplitLayout({
-      version: 2,
+      version: 3,
       root: createPaneNode("pane-1", threadContent("thr-b")),
       focusedPaneId: "pane-1",
     });
@@ -3312,29 +3299,6 @@ describe("SplitThreadArea", () => {
       getActiveContent(listPanes(store.get(splitLayoutAtom)!.root)[0]!),
     ).toEqual(newThreadContent);
     expect(screen.queryByTestId("close-thr-a")).toBeNull();
-  });
-
-  it("closes the only plugin page into the New chat page", async () => {
-    registerDocsPanel();
-
-    const store = renderSplitArea({
-      path: "/plugins/docs/docs",
-      routeAwareContent: true,
-    });
-
-    expect(await screen.findByText("Docs panel")).toBeTruthy();
-    act(() => {
-      commandHandlers.get("pane.tab.close")?.();
-    });
-
-    await waitFor(() =>
-      expect(screen.getByTestId("location").textContent).toBe("/"),
-    );
-    expect(screen.getByTestId("root-compose-view")).toBeTruthy();
-    expect(
-      getActiveContent(listPanes(store.get(splitLayoutAtom)!.root)[0]!),
-    ).toEqual(newThreadContent);
-    expect(screen.queryByRole("button", { name: "Close pane" })).toBeNull();
   });
 
   it("shows close on a compact plugin page", async () => {
@@ -3531,201 +3495,18 @@ describe("SplitThreadArea", () => {
     expect(paneBefore.style.display).not.toBe("none");
   });
 
-  function openPicker() {
-    queryClient.setQueryData(
-      sidebarNavigationQueryKey(),
-      makeSidebarBootstrapResponse({
-        personalProject: makeProjectWithThreadsResponse({
-          id: PERSONAL_PROJECT_ID,
-          threads: [
-            makeThreadListEntry({
-              id: "thr-a",
-              projectId: PERSONAL_PROJECT_ID,
-              title: "Original chat",
-              updatedAt: 10,
-            }),
-            makeThreadListEntry({
-              id: "thr-b",
-              projectId: PERSONAL_PROJECT_ID,
-              title: "Second chat",
-              updatedAt: 20,
-            }),
-          ],
-        }),
-      }),
-    );
-
-    const store = renderSplitArea({
-      path: threadPath("thr-a"),
-      routeAwareContent: true,
+  it("registers split controls without any pane tab commands", async () => {
+    renderSplitArea({
+      path: threadPath("thr-b"),
+      layout: twoPaneLayout("pane-2"),
     });
-
-    act(() => {
-      commandHandlers.get("pane.tab.new")?.();
-    });
-
-    return store;
-  }
-
-  it("keeps the compose tab when opening consecutive picker tabs", async () => {
-    const store = renderSplitArea({ path: "/", routeAwareContent: true });
-    await screen.findByTestId("root-compose-view");
-    act(() => {
-      commandHandlers.get("pane.tab.new")?.();
-    });
-    const first = await screen.findByRole("combobox", { name: "Search chats" });
-    fireEvent.change(first, { target: { value: "First" } });
-    act(() => {
-      commandHandlers.get("pane.tab.new")?.();
-    });
-
-    const second = await screen.findByRole("combobox", {
-      name: "Search chats",
-    });
-
-    expect(second).not.toBe(first);
-    expect(document.activeElement).toBe(second);
-    const pane = listPanes(store.get(splitLayoutAtom)!.root)[0]!;
-    expect(pane.tabs.map((tab) => tab.content.kind)).toEqual([
-      "new-thread",
-      "chat-picker",
-      "chat-picker",
-    ]);
-    expect(pane.tabs[1]?.content).not.toEqual(pane.tabs[2]?.content);
-  });
-
-  it("opens a focused picker and replaces only its tab with the selected chat", async () => {
-    const store = openPicker();
-    await screen.findByText("Recent chats");
-    const input = screen.getByRole("combobox", { name: "Search chats" });
-    expect(document.activeElement).toBe(input);
-    expect(screen.queryByTestId("root-compose-view")).toBeNull();
-    expect(screen.getAllByRole("option")[0]?.textContent).toContain(
-      "Second chat",
-    );
-    const before = listPanes(store.get(splitLayoutAtom)!.root)[0]!;
-    expect(getActiveContent(before).kind).toBe("chat-picker");
-    expect(before.tabs).toHaveLength(2);
-    fireEvent.change(input, { target: { value: "Second" } });
-    expect(screen.getAllByRole("option")).toHaveLength(1);
-    fireEvent.keyDown(input, { key: "Enter" });
-    await screen.findByTestId("pane-thr-b");
-    const after = listPanes(store.get(splitLayoutAtom)!.root)[0]!;
-    expect(after.activeTabId).toBe(before.activeTabId);
-    expect(after.tabs.map((tab) => tab.content)).toEqual([
-      threadContent("thr-a"),
-      threadContent("thr-b"),
-    ]);
-    expect(screen.getByTestId("location").textContent).toBe(
-      threadPath("thr-b"),
-    );
-  });
-
-  it("returns to an open chat without duplicating it or leaving a blank picker", async () => {
-    const store = openPicker();
-    fireEvent.click(
-      await screen.findByRole("option", { name: /Original chat/ }),
-    );
-    await screen.findByTestId("pane-thr-a");
-    const pane = listPanes(store.get(splitLayoutAtom)!.root)[0]!;
-    expect(pane.tabs).toHaveLength(1);
-    expect(getActiveContent(pane)).toEqual(threadContent("thr-a"));
-  });
-
-  it("closes just the picker after the window narrows", async () => {
-    viewportState.compact = true;
-
-    const layout = openTab(
-      createSinglePaneContentLayout(threadContent("thr-a")),
-      "pane-1",
-      { kind: "chat-picker", pickerId: "narrow" },
-    );
-
-    const store = renderSplitArea({
-      path: "/new-tab/narrow",
-      routeAwareContent: true,
-      layout,
-    });
-
-    const input = await screen.findByRole("combobox", { name: "Search chats" });
-    fireEvent.keyDown(input, { key: "Escape" });
-    await screen.findByTestId("pane-thr-a");
-    expect(listPanes(store.get(splitLayoutAtom)!.root)[0]?.tabs).toHaveLength(
-      1,
-    );
-  });
-
-  it("offers New chat explicitly and uses Escape to clear, then close", async () => {
-    const store = openPicker();
-    fireEvent.click(await screen.findByRole("button", { name: "New chat" }));
-    expect(dispatch).toHaveBeenCalledWith("thread.new", null);
-    const input = screen.getByRole("combobox", { name: "Search chats" });
-    fireEvent.change(input, { target: { value: "Second" } });
-    fireEvent.keyDown(input, { key: "Escape" });
-    expect(screen.getAllByRole("option")).toHaveLength(2);
-    fireEvent.keyDown(input, { key: "Backspace" });
-    expect(screen.getByRole("combobox", { name: "Search chats" })).toBe(input);
-    fireEvent.keyDown(input, { key: "Escape" });
-    await screen.findByTestId("pane-thr-a");
-    expect(listPanes(store.get(splitLayoutAtom)!.root)[0]?.tabs).toHaveLength(
-      1,
-    );
-  });
-
-  it("walks pane.tab.close through tab -> pane -> New chat and reopens via pane.tab.reopen", async () => {
-    registerDocsPanel();
-
-    const store = renderSplitArea({
-      path: threadPath("thr-a"),
-      layout: twoPaneLayout("pane-1"),
-      routeAwareContent: true,
-    });
-
-    await screen.findByTestId("pane-thr-a");
-    act(() => {
-      commandHandlers.get("pane.tab.new")?.();
-    });
-    expect(listPanes(store.get(splitLayoutAtom)!.root)[0]?.tabs).toHaveLength(
-      2,
-    );
-    expect(screen.getByRole("tablist")).toBeTruthy();
-
-    act(() => {
-      commandHandlers.get("pane.tab.close")?.();
-    });
-    expect(listPanes(store.get(splitLayoutAtom)!.root)[0]?.tabs).toHaveLength(
-      1,
-    );
+    expect(await screen.findByTestId("pane-thr-b")).toBeTruthy();
+    expect(commandHandlers.has("pane.close")).toBe(true);
     expect(
-      getActiveContent(listPanes(store.get(splitLayoutAtom)!.root)[0]!),
-    ).toEqual(threadContent("thr-a"));
-
-    act(() => {
-      commandHandlers.get("pane.tab.close")?.();
-    });
-    expect(listPanes(store.get(splitLayoutAtom)!.root)).toHaveLength(1);
-    expect(
-      getActiveContent(listPanes(store.get(splitLayoutAtom)!.root)[0]!),
-    ).toEqual(threadContent("thr-b"));
-
-    act(() => {
-      commandHandlers.get("pane.tab.reopen")?.();
-    });
-    expect(listPanes(store.get(splitLayoutAtom)!.root)).toHaveLength(2);
-
-    act(() => {
-      commandHandlers.get("pane.tab.close")?.();
-    });
-    expect(listPanes(store.get(splitLayoutAtom)!.root)).toHaveLength(1);
-    act(() => {
-      commandHandlers.get("pane.tab.close")?.();
-    });
-    await waitFor(() =>
-      expect(screen.getByTestId("location").textContent).toBe("/"),
-    );
-    expect(
-      getActiveContent(listPanes(store.get(splitLayoutAtom)!.root)[0]!),
-    ).toEqual(newThreadContent);
+      [...commandHandlers.keys()].filter((command) =>
+        command.startsWith("pane.tab."),
+      ),
+    ).toEqual([]);
   });
 
   it("omits the pane header in single-pane New chat and renders PaneHeaderControls in split panes", async () => {

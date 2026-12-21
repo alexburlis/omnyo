@@ -318,8 +318,6 @@ export function sidebarSpaceForPaneContent(
   scope: SidebarScope = INBOX_SIDEBAR_SCOPE,
   composeProjectId?: string,
 ): SidebarSpace | null {
-  if (content.kind === "chat-picker") return "agents";
-
   if (content.kind === "thread" || content.kind === "new-thread") {
     const projectId =
       content.kind === "thread" ? content.projectId : composeProjectId;

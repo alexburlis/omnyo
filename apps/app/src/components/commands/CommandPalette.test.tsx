@@ -427,7 +427,7 @@ afterEach(() => {
 
 describe("CommandPalette", () => {
   const splitLayout: SplitLayout = {
-    version: 2,
+    version: 3,
     root: createPaneNode("origin", {
       kind: "thread",
       projectId: "project-1",
@@ -490,7 +490,7 @@ describe("CommandPalette", () => {
       const layout: SplitLayout =
         reason === "pane limit"
           ? {
-              version: 2,
+              version: 3,
               root: {
                 type: "split",
                 dir: "row",

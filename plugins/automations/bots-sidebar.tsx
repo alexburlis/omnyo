@@ -54,8 +54,6 @@ function openIntentFromClick(
 
   if (event.metaKey || event.ctrlKey) return "beside";
 
-  if (event.altKey) return "tab";
-
   return "here";
 }
 

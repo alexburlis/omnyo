@@ -25,7 +25,7 @@ import {
   createPaneNode,
   findPane,
   findPaneByThread,
-  findTabByContent,
+  findPaneByContent,
   getActiveContent,
   type SplitLayout,
 } from "@/lib/split-layout";
@@ -157,7 +157,7 @@ function renderPageInMain({
 
 function twoPaneLayout(focusedPaneId = "pane-2"): SplitLayout {
   return {
-    version: 2,
+    version: 3,
     root: {
       type: "split",
       dir: "row",
@@ -314,10 +314,10 @@ describe("Needs you", () => {
       config.onDrop({ paneId: "__needs-you-main__", zone: "right" });
     });
 
-    const tabbed = store.get(splitLayoutAtom)!;
-    expect(countPanes(tabbed.root)).toBe(2);
+    const replacedLayout = store.get(splitLayoutAtom)!;
+    expect(countPanes(replacedLayout.root)).toBe(2);
     expect(
-      findTabByContent(tabbed.root, {
+      findPaneByContent(replacedLayout.root, {
         kind: "thread",
         projectId: "proj_1",
         threadId: "thr_wait",

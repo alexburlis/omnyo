@@ -5,11 +5,10 @@ import {
   createPaneNode,
   findPane,
   findPaneByThread,
-  findTabByContent,
+  findPaneByContent,
   getActiveContent,
   isSamePaneContent,
   MAX_PANES,
-  moveFocusToItem,
   paneContentForPathname,
   paneContentRoute,
   replacePaneContent,
@@ -34,7 +33,7 @@ export function createSinglePaneLayout(
   thread: ThreadRoutePathArgs,
 ): SplitLayout {
   return {
-    version: 2,
+    version: 3,
     root: createPaneNode(FIRST_PANE_ID, threadPaneContent(thread)),
     focusedPaneId: FIRST_PANE_ID,
   };
@@ -44,7 +43,7 @@ export function createSinglePaneContentLayout(
   content: PaneContent,
 ): SplitLayout {
   return {
-    version: 2,
+    version: 3,
     root: createPaneNode(FIRST_PANE_ID, content),
     focusedPaneId: FIRST_PANE_ID,
   };
@@ -58,10 +57,10 @@ export function reconcileLayoutForContent(
     return createSinglePaneContentLayout(content);
   }
 
-  const existing = findTabByContent(layout.root, content);
+  const existing = findPaneByContent(layout.root, content);
 
   if (existing !== null) {
-    return moveFocusToItem(layout, content);
+    return replacePaneContent(layout, existing.paneId, content);
   }
 
   return replacePaneContent(layout, layout.focusedPaneId, content);
@@ -108,7 +107,7 @@ export function applyThreadOpenToLayout(
   }
 
   const content = threadPaneContent(thread);
-  const existing = findTabByContent(layout.root, content);
+  const existing = findPaneByContent(layout.root, content);
 
   const decision = decideThreadDrop({
     zone: threadOpenSplitZone(split),
@@ -117,7 +116,7 @@ export function applyThreadOpenToLayout(
   });
 
   if (existing !== null) {
-    return moveFocusToItem(layout, content);
+    return replacePaneContent(layout, existing.paneId, content);
   }
 
   return decision.zone === "center"
@@ -147,7 +146,7 @@ export function applyThreadPaneActionToLayout(
 
   if (action === "spotlight" || action === "clear-spotlight") {
     return {
-      layout: moveFocusToItem(layout, content),
+      layout: replacePaneContent(layout, pane.paneId, content),
       maximizedPaneId,
       dimInactiveSplits: action === "spotlight",
     };
@@ -166,7 +165,7 @@ export function applyThreadPaneActionToLayout(
   }
 
   return {
-    layout: moveFocusToItem(layout, content),
+    layout: replacePaneContent(layout, pane.paneId, content),
     maximizedPaneId: pane.paneId,
     dimInactiveSplits: null,
   };

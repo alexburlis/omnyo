@@ -12,7 +12,7 @@ import { useStore } from "jotai";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { splitLayoutAtom } from "@/lib/split-layout/atoms";
-import { openTab } from "@/lib/split-layout";
+import { splitPane } from "@/lib/split-layout";
 import { createSinglePaneContentLayout } from "@/views/thread-detail/splitThreadNavigation";
 import { newChatLauncherAtom } from "@/components/new-chat-launcher/new-chat-launcher";
 import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
@@ -254,8 +254,8 @@ describe("AppLayout root compose project preference", () => {
   });
 
   it.each([false, true])(
-    "opens the launcher in place with a background New chat tab = %s",
-    async (hasDraftTab) => {
+    "opens the launcher in place with a New chat split = %s",
+    async (hasDraftPane) => {
       const probe: { store: JotaiStore | null } = { store: null };
 
       render(
@@ -273,13 +273,14 @@ describe("AppLayout root compose project preference", () => {
         expect(document.title).toBe("Opened Thread");
       });
 
-      const layout = openTab(
+      const layout = splitPane(
         createSinglePaneContentLayout({ kind: "new-thread" }),
         "pane-1",
+        "right",
         { kind: "thread", projectId: "proj_opened", threadId: "thr_opened" },
       );
 
-      if (hasDraftTab)
+      if (hasDraftPane)
         act(() => {
           probe.store?.set(splitLayoutAtom, layout);
         });
@@ -290,7 +291,7 @@ describe("AppLayout root compose project preference", () => {
 
       expect(probe.store?.get(newChatLauncherAtom).open).toBe(true);
 
-      if (hasDraftTab)
+      if (hasDraftPane)
         expect(probe.store?.get(splitLayoutAtom)).toEqual(layout);
       expect(screen.getByText("Thread route")).not.toBeNull();
     },

@@ -46,6 +46,18 @@ describe("app settings data", () => {
     ).toBeUndefined();
   });
 
+  it("ignores retired pane shortcuts without discarding other shortcuts", () => {
+    const current = { command: "thread.new", shortcut: null };
+    db.$client
+      .prepare(
+        "INSERT INTO app_settings_values (key, value, updated_at) VALUES ('keybindingOverrides', ?, 1)",
+      )
+      .run(
+        JSON.stringify([{ command: "pane.tab.new", shortcut: null }, current]),
+      );
+    expect(getAppKeybindingOverrides(db)).toEqual([current]);
+  });
+
   it("persists keyboard overrides without clobbering general settings", () => {
     const overrides = [{ command: "thread.new" as const, shortcut: null }];
 

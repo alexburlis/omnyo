@@ -92,11 +92,8 @@ export function useWindowOpenItems(): ExperimentalWindowOpenItems {
     const openThreadIds = new Set<string>();
 
     for (const pane of panes) {
-      for (const tab of pane.tabs) {
-        if (tab.content.kind === "thread") {
-          openThreadIds.add(tab.content.threadId);
-        }
-      }
+      if (pane.content.kind === "thread")
+        openThreadIds.add(pane.content.threadId);
     }
 
     return { focusedThreadId, openThreadIds };

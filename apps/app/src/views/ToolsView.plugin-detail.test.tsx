@@ -2304,22 +2304,16 @@ describe("detail disable workspace cleanup", () => {
       const store = createStore();
 
       const layout = {
-        version: 2 as const,
+        version: 3 as const,
         root: {
           type: "pane" as const,
           paneId: "github",
-          tabs: [
-            {
-              tabId: "tab-1",
-              content: {
-                kind: "plugin-panel" as const,
-                pluginId: "github",
-                panelPath: "main",
-                subPath: "",
-              },
-            },
-          ],
-          activeTabId: "tab-1",
+          content: {
+            kind: "plugin-panel" as const,
+            pluginId: "github",
+            panelPath: "main",
+            subPath: "",
+          },
         },
         focusedPaneId: "github",
       };
@@ -2384,8 +2378,7 @@ describe("detail disable workspace cleanup", () => {
         );
       } else {
         expect(store.get(splitLayoutAtom)?.root).toMatchObject({
-          activeTabId: "tab-1",
-          tabs: [{ tabId: "tab-1", content: { kind: "new-thread" } }],
+          content: { kind: "new-thread" },
         });
         expect(store.get(maximizedPaneIdAtom)).toBeNull();
         expect(screen.getByTestId("route-path").textContent).toBe("/");

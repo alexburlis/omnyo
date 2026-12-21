@@ -3,7 +3,7 @@ import { toPluginSidebarSplitLayout } from "./plugin-sidebar-split";
 import { createPaneNode, type SplitLayout } from "./split-layout";
 
 const twoPanes: SplitLayout = {
-  version: 2,
+  version: 3,
   root: {
     type: "split",
     dir: "row",
@@ -29,7 +29,7 @@ describe("toPluginSidebarSplitLayout", () => {
     expect(toPluginSidebarSplitLayout(null)).toBeNull();
     expect(
       toPluginSidebarSplitLayout({
-        version: 2,
+        version: 3,
         root:
           twoPanes.root.type === "split"
             ? twoPanes.root.children[0]!
