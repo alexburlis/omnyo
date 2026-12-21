@@ -106,10 +106,7 @@ import {
   useEnvironmentPullRequest,
   useEnvironmentWorkStatus,
 } from "../../hooks/queries/environment-queries";
-import {
-  useChildThreadPendingAttention,
-  type ChildThreadPendingAttentionSource,
-} from "../../hooks/queries/child-thread-pending-interactions";
+import { useChildThreadPendingAttention } from "../../hooks/queries/child-thread-pending-interactions";
 import {
   didThreadDetailBootstrapRefreshAfterMount,
   useChildThreads,
@@ -225,11 +222,8 @@ import { ThreadInspectorProvider } from "./thread-inspector-context";
 import { isPendingChatId } from "@/lib/pending-chat-creations";
 import { PendingChatRoute } from "./PendingChatRoute";
 import type { ThreadDetailSentMessageEdit } from "./ThreadDetailPromptArea";
-import {
-  isThreadDisplayStatusBannerActive,
-  type ThreadPromptParentThreadSection,
-  type ThreadPromptChildThreadsSection,
-} from "@/components/promptbox/banner/ThreadPromptContextBanner";
+import type { ThreadPromptParentThreadSection } from "@/components/promptbox/banner/ThreadPromptContextBanner";
+import { selectComposerChildThreads } from "@/components/promptbox/child-thread-activity";
 import { ThreadDetailSecondaryContent } from "./ThreadDetailSecondaryContent";
 import {
   DecisionTimelineProvider,
@@ -336,9 +330,6 @@ import { ThreadCopyLinkCommandHandler } from "./ThreadCopyLinkCommandHandler";
 import { ThreadShelveCommandHandler } from "./ThreadShelveCommandHandler";
 
 const EMPTY_PARENT_THREADS: readonly ThreadListEntry[] = [];
-
-const EMPTY_CHILD_THREAD_ITEMS: readonly ChildThreadPendingAttentionSource[] =
-  [];
 
 const EMPTY_PROJECT_THREAD_SUBSET_FILTERS =
   {} satisfies ProjectThreadSubsetFilters;
@@ -2391,42 +2382,12 @@ function ThreadDetailViewContent(
     [handoffThreadsQuery.data],
   );
 
-  const childThreadsSection: ThreadPromptChildThreadsSection | null =
-    useMemo(() => {
-      const list = childThreadSubsetQuery.data ?? [];
-
-      const activeItems = list
-        .filter(
-          (entry) =>
-            entry.originKind === null &&
-            (isThreadDisplayStatusBannerActive(entry.runtime.displayStatus) ||
-              entry.hasPendingInteraction),
-        )
-        .map((entry) => ({
-          id: entry.id,
-          title: getThreadDisplayTitle(entry),
-          href: getThreadRoutePath({
-            projectId: entry.projectId,
-            threadId: entry.id,
-          }),
-          hasPendingInteraction: entry.hasPendingInteraction,
-        }))
-        .sort((left, right) =>
-          left.hasPendingInteraction === right.hasPendingInteraction
-            ? 0
-            : left.hasPendingInteraction
-              ? -1
-              : 1,
-        );
-
-      if (activeItems.length === 0) return null;
-
-      return { items: activeItems };
-    }, [childThreadSubsetQuery.data]);
-
-  const childPendingInteractions = useChildThreadPendingAttention(
-    childThreadsSection?.items ?? EMPTY_CHILD_THREAD_ITEMS,
+  const childThreads = useMemo(
+    () => selectComposerChildThreads(childThreadSubsetQuery.data ?? []),
+    [childThreadSubsetQuery.data],
   );
+
+  const childPendingInteractions = useChildThreadPendingAttention(childThreads);
 
   const isThreadTimelinePending = timelineLoading && timelineRows.length === 0;
   useThreadReadTracking({
@@ -3409,7 +3370,7 @@ function ThreadDetailViewContent(
           ownerRecovery={ownerRecovery}
           parentThreadSection={parentThreadSection}
           childPendingInteractions={childPendingInteractions}
-          childThreadsSection={childThreadsSection}
+          childThreads={childThreads}
           thread={thread}
           working={composerWorking}
         />

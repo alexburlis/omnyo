@@ -4,7 +4,7 @@ import type { TimelineRow } from "@omnyo/server-contract";
 
 export type ComposerWorkingState = "timeline" | ComposerActivity;
 
-interface ComposerActivity {
+export interface ComposerActivity {
   label: string;
   detail: string;
   kind: "generic" | "detail";

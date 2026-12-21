@@ -8,6 +8,7 @@ import {
   screen,
 } from "@testing-library/react";
 import { useState } from "react";
+import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   backgroundCommandRow,
@@ -25,6 +26,149 @@ afterEach(() => {
 });
 
 describe("ThreadBackgroundCommandsCard", () => {
+  const child = {
+    id: "thr_child",
+    title: "Investigate failing checks",
+    href: "/threads/thr_child",
+    hasPendingInteraction: false,
+    displayStatus: "active",
+  } as const;
+
+  it.each([false, true])(
+    "shows a child without a parent command and clears it on completion (compact %s)",
+    (compact) => {
+      const card = (active: boolean) => (
+        <MemoryRouter>
+          <CompactViewportOverrideProvider isCompactViewport={compact}>
+            <ThreadBackgroundCommandsCard
+              commands={[]}
+              childThreads={active ? [child] : []}
+              isExpanded={false}
+              onToggle={() => {}}
+            />
+          </CompactViewportOverrideProvider>
+        </MemoryRouter>
+      );
+
+      const { rerender } = render(card(true));
+
+      const toggle = screen.getByRole("button", {
+        name: /Running 1 child thread.*Investigate failing checks/,
+      });
+
+      expect(toggle.textContent).toContain(child.title);
+      expect(screen.queryByRole("link")).toBeNull();
+      rerender(card(false));
+      expect(screen.queryByRole("region")).toBeNull();
+    },
+  );
+
+  it.each([false, true])(
+    "expands one running summary into child links and all background rows (compact %s)",
+    (compact) => {
+      function MixedCard() {
+        const [expanded, setExpanded] = useState(false);
+
+        return (
+          <MemoryRouter>
+            <CompactViewportOverrideProvider isCompactViewport={compact}>
+              <ThreadBackgroundCommandsCard
+                commands={[
+                  backgroundCommandRow({
+                    id: "cmd",
+                    description: "Run tests",
+                    status: "pending",
+                    taskStatus: "running",
+                  }),
+                  workflowRow({
+                    id: "agent",
+                    description: "Review changes",
+                    taskType: "local_agent",
+                    model: "haiku",
+                    status: "pending",
+                    taskStatus: "running",
+                    workflowName: null,
+                  }),
+                ]}
+                childThreads={[
+                  child,
+                  {
+                    ...child,
+                    id: "thr_other",
+                    href: "/threads/thr_other",
+                    title: "Audit logs",
+                  },
+                ]}
+                isExpanded={expanded}
+                onToggle={() => setExpanded((value) => !value)}
+              />
+            </CompactViewportOverrideProvider>
+          </MemoryRouter>
+        );
+      }
+
+      render(<MixedCard />);
+      const toggle = screen.getByRole("button", { expanded: false });
+      expect(toggle.textContent).toContain("Running 2 child threads");
+      expect(toggle.textContent).toContain("1 command");
+      expect(toggle.textContent).toContain("1 agent");
+      fireEvent.click(toggle);
+      expect(
+        screen.getByRole("link", { name: child.title }).getAttribute("href"),
+      ).toBe(child.href);
+      expect(
+        screen.getByRole("link", { name: "Audit logs" }).getAttribute("href"),
+      ).toBe("/threads/thr_other");
+      expect(screen.getByText("Run tests")).toBeTruthy();
+      expect(screen.getByText("Review changes")).toBeTruthy();
+      expect(screen.getByTitle("Model: haiku")).toBeTruthy();
+      fireEvent.click(
+        screen.getByRole("button", { name: "Collapse background activity" }),
+      );
+      expect(toggle.getAttribute("aria-expanded")).toBe("false");
+      expect(screen.queryByRole("link")).toBeNull();
+    },
+  );
+
+  it("distinguishes approval and host waits from running work", () => {
+    render(
+      <MemoryRouter>
+        <ThreadBackgroundCommandsCard
+          commands={[]}
+          childThreads={[
+            { ...child, hasPendingInteraction: true },
+            {
+              ...child,
+              id: "thr_wait",
+              href: "/threads/thr_wait",
+              title: "Build app",
+              displayStatus: "waiting-for-host",
+            },
+          ]}
+          isExpanded
+          onToggle={() => {}}
+        />
+      </MemoryRouter>,
+    );
+
+    const toggle = screen.getByRole("button", {
+      name: /child thread needs input/,
+      expanded: true,
+    });
+
+    expect(toggle.textContent).toContain("1 child thread needs input");
+    expect(toggle.textContent).not.toContain("Running");
+    expect(toggle.querySelector(".animate-shine-icon")).toBeNull();
+    expect(
+      screen.getByRole("link", {
+        name: /Investigate failing checks.*Needs input/,
+      }),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("link", { name: /Build app.*Waiting for host/ }),
+    ).toBeTruthy();
+  });
+
   it("summarizes and expands a single background command in compact mode", () => {
     const description = "Poll all CI runs for batching head until completion";
     const setIntervalSpy = vi.spyOn(window, "setInterval");

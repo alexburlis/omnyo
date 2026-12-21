@@ -6,21 +6,13 @@ import {
 } from "@/lib/machine-removal-display";
 import type { ReactNode, RefObject } from "react";
 import { NavLink } from "react-router-dom";
-import type {
-  EnvironmentStatus,
-  ThreadRuntimeDisplayStatus,
-} from "@omnyo/domain";
+import type { EnvironmentStatus } from "@omnyo/domain";
 import {
   PromptStackCard,
-  PROMPT_STACK_CARD_HEADER_BUTTON_CLASS,
   PROMPT_STACK_CARD_ROW_HEIGHT,
   PROMPT_STACK_INLAY_INSET_CLASS,
   PROMPT_STACK_INLAY_SEGMENT_CLASS,
 } from "@/components/promptbox/banner/PromptStackCard";
-import {
-  activityIconClass,
-  activityRowClass,
-} from "@omnyo/shared-ui/activity-row-styles";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import { Icon, type IconName } from "@omnyo/shared-ui/icon";
 import { MetaChip } from "@omnyo/shared-ui/meta-chip";
@@ -51,17 +43,6 @@ export interface ThreadPromptContinuedInSection {
   otherCount: number;
 }
 
-interface ThreadPromptChildThreadItem {
-  id: string;
-  title: string;
-  href: string;
-  hasPendingInteraction: boolean;
-}
-
-export interface ThreadPromptChildThreadsSection {
-  items: readonly ThreadPromptChildThreadItem[];
-}
-
 export interface ThreadPromptArchivedSection {
   archivedAt: number;
   onUnarchive?: () => void;
@@ -74,18 +55,8 @@ export interface ThreadPromptEnvironmentGoneSection {
   restorePending?: boolean;
 }
 
-const THREAD_BANNER_ACTIVE_CHILD_RUNTIME_STATUSES: ReadonlySet<ThreadRuntimeDisplayStatus> =
-  new Set(["active", "provisioning", "starting", "waiting-for-host"]);
-
-export function isThreadDisplayStatusBannerActive(
-  status: ThreadRuntimeDisplayStatus,
-): boolean {
-  return THREAD_BANNER_ACTIVE_CHILD_RUNTIME_STATUSES.has(status);
-}
-
 export type ThreadPromptContextBannerExpandedSection =
   | "parentThread"
-  | "childThreads"
   | "status";
 
 interface ThreadPromptContextBannerProps {
@@ -93,7 +64,6 @@ interface ThreadPromptContextBannerProps {
   environmentGoneSection: ThreadPromptEnvironmentGoneSection | null;
   parentThreadSection: ThreadPromptParentThreadSection | null;
   continuedInSection: ThreadPromptContinuedInSection | null;
-  childThreadsSection: ThreadPromptChildThreadsSection | null;
   expandedSection: ThreadPromptContextBannerExpandedSection | null;
   onToggleSection: (section: ThreadPromptContextBannerExpandedSection) => void;
 }
@@ -128,10 +98,6 @@ const SECTION_IDS = {
     toggle: "thread-prompt-banner-parent-thread-toggle",
     body: "thread-prompt-banner-parent-thread-body",
   },
-  childThreads: {
-    toggle: "thread-prompt-banner-child-threads-toggle",
-    body: "thread-prompt-banner-child-threads-body",
-  },
   status: {
     toggle: "thread-prompt-banner-status-toggle",
     body: "thread-prompt-banner-status-body",
@@ -139,16 +105,6 @@ const SECTION_IDS = {
 } as const;
 
 const SEGMENT_SHRINK_CLASS = "min-w-0 overflow-hidden";
-
-function ChildThreadIcon({ className }: { className?: string }) {
-  return (
-    <Icon
-      name="ChevronDown"
-      className={cn("size-3.5 shrink-0 rotate-45", className)}
-      aria-hidden="true"
-    />
-  );
-}
 
 interface SectionToggleButtonProps {
   buttonRef: RefObject<HTMLButtonElement | null>;
@@ -393,41 +349,6 @@ function ParentThreadSectionBody({
   );
 }
 
-function ChildThreadsBody({
-  items,
-}: {
-  items: readonly ThreadPromptChildThreadItem[];
-}) {
-  return (
-    <ul className="max-h-40 space-y-0.5 overflow-y-auto px-3 pb-2 pt-1.5">
-      {items.map((item) => (
-        <li key={item.id} className="text-xs">
-          <NavLink
-            to={item.href}
-            className="flex min-w-0 items-center gap-2 py-0.5 text-foreground underline-offset-2 hover:underline"
-          >
-            {item.hasPendingInteraction ? (
-              <Icon
-                name="CircleQuestion"
-                className="size-3.5 shrink-0 text-subtle-foreground no-underline"
-                aria-hidden="true"
-              />
-            ) : (
-              <ChildThreadIcon className="text-subtle-foreground no-underline" />
-            )}
-            <ThreadTitle title={item.title} tooltip className="flex-1" />
-            {item.hasPendingInteraction ? (
-              <span className="shrink-0 text-muted-foreground">
-                Needs input
-              </span>
-            ) : null}
-          </NavLink>
-        </li>
-      ))}
-    </ul>
-  );
-}
-
 function PendingBannerActionButton({
   pending,
   label,
@@ -443,117 +364,6 @@ function PendingBannerActionButton({
     <PromptBannerActionButton onClick={onClick} disabled={pending}>
       {pending ? pendingLabel : label}
     </PromptBannerActionButton>
-  );
-}
-
-function childThreadsLabel(args: {
-  count: number;
-  pendingCount: number;
-}): string {
-  if (args.pendingCount > 0) {
-    return `${args.pendingCount} child ${args.pendingCount === 1 ? "thread needs" : "threads need"} input`;
-  }
-
-  return `${args.count} active child ${args.count === 1 ? "thread" : "threads"}`;
-}
-
-function ActiveChildThreadsCard({
-  childThreadsSection,
-  isExpanded,
-  onToggle,
-}: {
-  childThreadsSection: ThreadPromptChildThreadsSection;
-  isExpanded: boolean;
-  onToggle: () => void;
-}) {
-  const items = [...childThreadsSection.items].sort((left, right) =>
-    left.hasPendingInteraction === right.hasPendingInteraction
-      ? 0
-      : left.hasPendingInteraction
-        ? -1
-        : 1,
-  );
-
-  const primary = items[0];
-  const primaryTitle = useThreadTitleDisplayText(primary?.title ?? "");
-  const focus = useDisclosureFocusHandoff(isExpanded, onToggle);
-
-  if (!primary) {
-    return null;
-  }
-
-  const pendingCount = items.filter(
-    (item) => item.hasPendingInteraction,
-  ).length;
-
-  const otherCount = items.length - 1;
-
-  const groupLabel = childThreadsLabel({
-    count: items.length,
-    pendingCount,
-  });
-
-  const needsApproval = pendingCount > 0;
-
-  return (
-    <PromptStackCard
-      ariaLabel="Child threads"
-      className="overflow-hidden"
-      style={{ minHeight: PROMPT_STACK_CARD_ROW_HEIGHT }}
-    >
-      <div className="flex items-center">
-        <button
-          ref={focus.triggerRef}
-          type="button"
-          id={SECTION_IDS.childThreads.toggle}
-          aria-expanded={isExpanded}
-          aria-controls={SECTION_IDS.childThreads.body}
-          aria-label={`${groupLabel}: ${primaryTitle}`}
-          onClick={focus.onTriggerClick}
-          className={cn(
-            needsApproval
-              ? PROMPT_STACK_CARD_HEADER_BUTTON_CLASS
-              : activityRowClass(
-                  "active",
-                  PROMPT_STACK_CARD_HEADER_BUTTON_CLASS,
-                ),
-            PROMPT_STACK_DISCLOSURE_TRIGGER_CLASS,
-          )}
-        >
-          <Icon
-            name={needsApproval ? "CircleQuestion" : "UserRound"}
-            className={
-              needsApproval
-                ? "size-3.5 shrink-0 text-subtle-foreground"
-                : activityIconClass("active", "size-3.5 shrink-0")
-            }
-            aria-hidden="true"
-          />
-          <span className="min-w-0 flex-1 truncate text-left">
-            <span className="text-muted-foreground">
-              {needsApproval ? "Needs your input: " : "Active child thread: "}
-            </span>
-            <ThreadTitle
-              title={primary.title}
-              className="font-medium text-foreground"
-              inline
-            />
-          </span>
-          <PromptStackTrailing isExpanded={isExpanded} moreCount={otherCount} />
-        </button>
-      </div>
-      <AnimatedDisclosureBody
-        collapsedBorder="reserve"
-        id={SECTION_IDS.childThreads.body}
-        labelledBy={SECTION_IDS.childThreads.toggle}
-        isExpanded={isExpanded}
-        collapseLabel="Collapse child threads"
-        collapseRef={focus.collapseRef}
-        onCollapse={focus.onCollapseClick}
-      >
-        <ChildThreadsBody items={items} />
-      </AnimatedDisclosureBody>
-    </PromptStackCard>
   );
 }
 
@@ -684,7 +494,6 @@ export function ThreadPromptContextBanner({
   environmentGoneSection,
   parentThreadSection,
   continuedInSection,
-  childThreadsSection,
   expandedSection,
   onToggleSection,
 }: ThreadPromptContextBannerProps) {
@@ -725,46 +534,27 @@ export function ThreadPromptContextBanner({
     );
   }
 
-  const activeChildThreadsCard =
-    childThreadsSection !== null && childThreadsSection.items.length > 0 ? (
-      <ActiveChildThreadsCard
-        childThreadsSection={childThreadsSection}
-        isExpanded={expandedSection === "childThreads"}
-        onToggle={() => onToggleSection("childThreads")}
-      />
-    ) : null;
+  if (!parentThreadSection && !continuedInSection) return null;
 
-  const parentThreadCard =
-    parentThreadSection || continuedInSection ? (
-      <PromptStackCard
-        ariaLabel="Thread context before sending"
-        className="overflow-hidden"
-        style={{ minHeight: PROMPT_STACK_CARD_ROW_HEIGHT }}
+  return (
+    <PromptStackCard
+      ariaLabel="Thread context before sending"
+      className="overflow-hidden"
+      style={{ minHeight: PROMPT_STACK_CARD_ROW_HEIGHT }}
+    >
+      <div
+        className={cn(
+          "flex items-center gap-0.5 text-xs text-muted-foreground",
+          PROMPT_STACK_INLAY_INSET_CLASS,
+        )}
       >
-        <div
-          className={cn(
-            "flex items-center gap-0.5 text-xs text-muted-foreground",
-            PROMPT_STACK_INLAY_INSET_CLASS,
-          )}
-        >
-          {parentThreadSection ? (
-            <ParentThreadInlineSegment section={parentThreadSection} />
-          ) : null}
-          {continuedInSection ? (
-            <ContinuedInInlineSegment section={continuedInSection} />
-          ) : null}
-        </div>
-      </PromptStackCard>
-    ) : null;
-
-  if (activeChildThreadsCard && parentThreadCard) {
-    return (
-      <div className="min-w-0 space-y-2">
-        {activeChildThreadsCard}
-        {parentThreadCard}
+        {parentThreadSection ? (
+          <ParentThreadInlineSegment section={parentThreadSection} />
+        ) : null}
+        {continuedInSection ? (
+          <ContinuedInInlineSegment section={continuedInSection} />
+        ) : null}
       </div>
-    );
-  }
-
-  return activeChildThreadsCard ?? parentThreadCard;
+    </PromptStackCard>
+  );
 }

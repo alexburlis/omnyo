@@ -1,4 +1,9 @@
 import { useRef, useState } from "react";
+import { NavLink } from "react-router-dom";
+import type { ComposerChildThread } from "../child-thread-activity";
+import type { ComposerActivity } from "../composer-activity";
+import { useInterfaceOption } from "@/lib/interface-detail";
+import { ThreadTitle } from "@/components/thread/ThreadTitleMentions";
 import { isBackgroundAgentTaskType } from "@omnyo/domain";
 import type { TimelineWorkflowWorkRow } from "@omnyo/server-contract";
 import { useResizeObserver } from "usehooks-ts";
@@ -75,22 +80,6 @@ function backgroundActivityDisplay(
   return { icon: "Terminal", label: "Background command" };
 }
 
-function backgroundActivityGroupLabel(
-  rows: readonly TimelineWorkflowWorkRow[],
-): string {
-  const hasAgent = rows.some((row) => isBackgroundAgentTaskType(row.taskType));
-
-  const hasCommand = rows.some(
-    (row) => !isBackgroundAgentTaskType(row.taskType),
-  );
-
-  if (hasAgent && hasCommand) {
-    return "Background activity";
-  }
-
-  return hasAgent ? "Background agents" : "Background commands";
-}
-
 function backgroundActivityModel(row: TimelineWorkflowWorkRow): string | null {
   return isBackgroundAgentTaskType(row.taskType) ? row.model : null;
 }
@@ -106,24 +95,115 @@ function backgroundActivityAriaLabel(
     : `${label}: ${row.description}`;
 }
 
-function compactBackgroundActivityLabel(
+function childStatus(child: ComposerChildThread) {
+  if (child.hasPendingInteraction) return "Needs input";
+
+  if (child.displayStatus === "waiting-for-host") return "Waiting for host";
+
+  if (
+    child.displayStatus === "starting" ||
+    child.displayStatus === "provisioning"
+  )
+    return "Starting";
+
+  return "Running";
+}
+
+function countLabel(count: number, noun: string) {
+  return `${count} ${noun}${count === 1 ? "" : "s"}`;
+}
+
+function summarizeBackgroundActivity(
   rows: readonly TimelineWorkflowWorkRow[],
-): string {
-  const agentCount = rows.filter((row) =>
+  children: readonly ComposerChildThread[],
+  hasForeground: boolean,
+) {
+  const agents = rows.filter((row) =>
     isBackgroundAgentTaskType(row.taskType),
   ).length;
 
-  const commandCount = rows.length - agentCount;
+  const commands = rows.length - agents;
+  const first = rows[0];
 
-  if (commandCount === 0) {
-    return `Running ${agentCount} background agent${agentCount === 1 ? "" : "s"}`;
+  if (children.length === 0 && first) {
+    const kind = commands === 0 ? "agent" : agents === 0 ? "command" : null;
+
+    return {
+      groupLabel: kind ? `Background ${kind}s` : "Background activity",
+      label: kind
+        ? `Running ${countLabel(rows.length, `background ${kind}`)}`
+        : `Running ${rows.length} background activities`,
+      icon: backgroundActivityDisplay(first).icon,
+      state: "active",
+    } as const;
   }
 
-  if (agentCount === 0) {
-    return `Running ${commandCount} background command${commandCount === 1 ? "" : "s"}`;
-  }
+  const counts = {
+    "Needs input": 0,
+    "Waiting for host": 0,
+    Starting: 0,
+    Running: 0,
+  };
 
-  return `Running ${rows.length} background activities`;
+  for (const child of children) counts[childStatus(child)]++;
+  const pending = counts["Needs input"];
+  const waiting = counts["Waiting for host"];
+  const parts: string[] = [];
+
+  if (pending)
+    parts.push(
+      `${countLabel(pending, "child thread")} ${pending === 1 ? "needs" : "need"} input`,
+    );
+
+  if (counts.Running)
+    parts.push(
+      `${hasForeground ? "" : "Running "}${countLabel(counts.Running, "child thread")}`,
+    );
+
+  if (counts.Starting)
+    parts.push(`Starting ${countLabel(counts.Starting, "child thread")}`);
+
+  if (waiting)
+    parts.push(`${countLabel(waiting, "child thread")} waiting for host`);
+
+  if (commands) parts.push(countLabel(commands, "command"));
+
+  if (agents) parts.push(countLabel(agents, "agent"));
+
+  return {
+    groupLabel: "Background activity",
+    label: parts.join(" · "),
+    icon: pending ? "CircleQuestion" : "UserRound",
+    state:
+      pending || (waiting === children.length && !rows.length)
+        ? "pending"
+        : "active",
+  } as const;
+}
+
+function ChildThreadLink({ child }: { child: ComposerChildThread }) {
+  const status = childStatus(child);
+
+  return (
+    <NavLink
+      to={child.href}
+      className="flex min-h-6 min-w-0 items-center gap-2 px-3 py-0.5 text-xs text-foreground underline-offset-2 hover:underline"
+    >
+      <Icon
+        name={child.hasPendingInteraction ? "CircleQuestion" : "UserRound"}
+        className="size-3.5 shrink-0 text-subtle-foreground"
+        aria-hidden="true"
+      />
+      <ThreadTitle
+        title={child.title}
+        tooltip
+        className="min-w-0 flex-1 truncate"
+      />
+      {status === "Running" ? null : (
+        <span className="shrink-0 text-muted-foreground">{status}</span>
+      )}
+    </NavLink>
+  );
 }
 
 function BackgroundActivitySummary({
@@ -176,38 +256,29 @@ function BackgroundActivitySummary({
 
 interface ThreadBackgroundCommandsCardProps {
   commands: TimelineWorkflowWorkRow[];
+  childThreads?: readonly ComposerChildThread[];
+  foregroundActivity?: ComposerActivity | null;
   isExpanded: boolean;
   onToggle: () => void;
 }
 
-export function ThreadBackgroundCommandsCard({
-  commands,
-  isExpanded,
-  onToggle,
-}: ThreadBackgroundCommandsCardProps) {
-  const primary = commands[0];
+export function ThreadBackgroundCommandsCard(
+  props: ThreadBackgroundCommandsCardProps,
+) {
+  if (!props.commands.length && !props.childThreads?.length) return null;
 
-  if (!primary) {
-    return null;
-  }
-
-  return (
-    <BackgroundCommandsCard
-      commands={commands}
-      primary={primary}
-      isExpanded={isExpanded}
-      onToggle={onToggle}
-    />
-  );
+  return <BackgroundCommandsCard {...props} />;
 }
 
 function BackgroundCommandsCard({
   commands,
-  primary,
+  childThreads = [],
+  foregroundActivity = null,
   isExpanded,
   onToggle,
-}: ThreadBackgroundCommandsCardProps & { primary: TimelineWorkflowWorkRow }) {
+}: ThreadBackgroundCommandsCardProps) {
   const isCompactViewport = useIsCompactViewport();
+  const showWorkingTime = useInterfaceOption("workingTime");
   const cardRef = useRef<HTMLElement>(null!);
   const [isCompactCard, setIsCompactCard] = useState<boolean | null>(null);
   const focus = useDisclosureFocusHandoff(isExpanded, onToggle);
@@ -229,20 +300,28 @@ function BackgroundCommandsCard({
     },
   });
 
-  const others = commands.slice(1);
-  const hasMore = others.length > 0;
+  const primary = commands[0];
   const useCompactSummary = isCompactCard ?? isCompactViewport;
-  const canExpand = hasMore || useCompactSummary;
-  const expandedRows = useCompactSummary ? commands : others;
-  const compactLabel = compactBackgroundActivityLabel(commands);
-  const primaryDisplay = backgroundActivityDisplay(primary);
-  const groupLabel = backgroundActivityGroupLabel(commands);
+  const summarize = !primary || childThreads.length > 0 || useCompactSummary;
+  const canExpand = summarize || commands.length > 1;
+  const expandedRows = summarize ? commands : commands.slice(1);
+
+  const { groupLabel, label, icon, state } = summarizeBackgroundActivity(
+    commands,
+    childThreads,
+    foregroundActivity !== null,
+  );
+
+  const onlyChild =
+    childThreads.length === 1 && !commands.length && !foregroundActivity
+      ? childThreads[0]
+      : null;
 
   return (
     <PromptStackCard
       rootRef={cardRef}
       ariaLabel={groupLabel}
-      className="overflow-hidden"
+      className="composer-background-activity overflow-hidden"
       style={{ minHeight: PROMPT_STACK_CARD_ROW_HEIGHT }}
     >
       {canExpand ? (
@@ -252,14 +331,14 @@ function BackgroundCommandsCard({
           aria-expanded={isExpanded}
           aria-controls={BODY_ID}
           aria-label={
-            useCompactSummary
-              ? compactLabel
+            summarize
+              ? undefined
               : backgroundActivityAriaLabel(primary, groupLabel)
           }
           ref={focus.triggerRef}
           onClick={focus.onTriggerClick}
           className={activityRowClass(
-            "active",
+            state,
             cn(
               PROMPT_STACK_CARD_HEADER_BUTTON_CLASS,
               PROMPT_STACK_DISCLOSURE_TRIGGER_CLASS,
@@ -267,17 +346,36 @@ function BackgroundCommandsCard({
           )}
         >
           <Icon
-            name={primaryDisplay.icon}
-            className={activityIconClass("active", "size-3.5 shrink-0")}
+            name={icon}
+            className={activityIconClass(state, "size-3.5 shrink-0")}
             aria-hidden="true"
           />
-          {useCompactSummary ? (
+          {summarize ? (
             <>
+              {foregroundActivity ? (
+                <span
+                  className="min-w-0 flex-1 truncate text-left font-medium"
+                  title={foregroundActivity.detail}
+                >
+                  {foregroundActivity.label}
+                </span>
+              ) : null}
               <span
-                className="min-w-0 flex-1 truncate text-left font-medium"
-                title={compactLabel}
+                className={cn(
+                  "min-w-0 truncate text-left",
+                  foregroundActivity
+                    ? "max-w-[60%] shrink-0 text-muted-foreground"
+                    : "flex-1 font-medium",
+                )}
+                title={label}
               >
-                {compactLabel}
+                {label}
+                {onlyChild ? (
+                  <span className="font-normal text-muted-foreground">
+                    {" · "}
+                    <ThreadTitle title={onlyChild.title} inline tooltip />
+                  </span>
+                ) : null}
               </span>
               <PromptStackTrailing isExpanded={isExpanded} />
             </>
@@ -286,7 +384,7 @@ function BackgroundCommandsCard({
               <BackgroundActivitySummary row={primary} showDuration={false} />
               <PromptStackTrailing
                 isExpanded={isExpanded}
-                moreCount={others.length}
+                moreCount={expandedRows.length}
               />
             </>
           )}
@@ -302,7 +400,7 @@ function BackgroundCommandsCard({
               aria-label={backgroundActivityAriaLabel(primary)}
             >
               <Icon
-                name={primaryDisplay.icon}
+                name={icon}
                 className={activityIconClass("active", "size-3.5 shrink-0")}
                 aria-hidden="true"
               />
@@ -311,7 +409,9 @@ function BackgroundCommandsCard({
           </ContextMenuTrigger>
           <ContextMenuContent
             size="compact"
-            aria-label={truncateMenuLabel(primaryDisplay.label)}
+            aria-label={truncateMenuLabel(
+              backgroundActivityDisplay(primary).label,
+            )}
           >
             <ContextMenuItem
               onSelect={() => {
@@ -336,7 +436,32 @@ function BackgroundCommandsCard({
           collapseRef={focus.collapseRef}
           onCollapse={focus.onCollapseClick}
         >
-          <div className="flex flex-col gap-0.5 pb-0.5 pt-1.5">
+          <div
+            className={cn(
+              "flex flex-col gap-0.5 pb-0.5 pt-1.5",
+              childThreads.length > 0 &&
+                "max-h-40 overflow-y-auto overscroll-contain",
+            )}
+          >
+            {foregroundActivity ? (
+              <div className="flex min-w-0 items-start gap-2 px-3 py-0.5 text-xs">
+                <span className="min-w-0 flex-1 wrap-anywhere">
+                  {foregroundActivity.detail}
+                </span>
+                {isExpanded &&
+                showWorkingTime &&
+                foregroundActivity.startedAt !== null ? (
+                  <span className="shrink-0 tabular-nums text-subtle-foreground">
+                    <LiveDurationText
+                      startedAt={foregroundActivity.startedAt}
+                    />
+                  </span>
+                ) : null}
+              </div>
+            ) : null}
+            {childThreads.map((child) => (
+              <ChildThreadLink key={child.id} child={child} />
+            ))}
             {expandedRows.map((row, index) => {
               const display = backgroundActivityDisplay(row);
               const model = backgroundActivityModel(row);

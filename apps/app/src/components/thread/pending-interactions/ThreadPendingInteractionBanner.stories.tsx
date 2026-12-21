@@ -3,7 +3,6 @@ import type {
   ProviderPendingInteraction,
 } from "@omnyo/domain";
 import { ThreadPendingInteractionBanners } from "@/components/thread/pending-interactions/ThreadPendingInteractionBanner";
-import { ThreadPromptContextBanner } from "@/components/promptbox/banner/ThreadPromptContextBanner";
 import { StoryCard, StoryRow } from "../../../../.ladle/story-card";
 
 export default {
@@ -174,40 +173,6 @@ const toolUse: PendingInteraction = {
 export function Overview() {
   return (
     <StoryCard className="m-0 p-4">
-      <StoryRow
-        className="grid-cols-1 gap-y-2 px-0 md:grid-cols-[210px_minmax(0,1fr)]"
-        label="parent thread when a child needs approval"
-        hint="the parent composer shows the child's prompt plus the needs-approval banner"
-      >
-        <PromptStage>
-          <ThreadPendingInteractionBanners
-            interactions={[commandApproval]}
-            sourceThread={{
-              href: "/projects/proj-1/threads/thr_blocked",
-              title: "Install workspace tools",
-            }}
-            threadId={commandApproval.threadId}
-          />
-          <ThreadPromptContextBanner
-            archivedSection={null}
-            environmentGoneSection={null}
-            parentThreadSection={null}
-            continuedInSection={null}
-            childThreadsSection={{
-              items: [
-                {
-                  id: "thr_blocked",
-                  title: "Install workspace tools",
-                  href: "/projects/proj-1/threads/thr_blocked",
-                  hasPendingInteraction: true,
-                },
-              ],
-            }}
-            expandedSection={null}
-            onToggleSection={() => {}}
-          />
-        </PromptStage>
-      </StoryRow>
       <StoryRow
         className="grid-cols-1 gap-y-2 px-0 md:grid-cols-[210px_minmax(0,1fr)]"
         label="command approval from a child thread"
