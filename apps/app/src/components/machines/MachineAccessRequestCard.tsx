@@ -1,0 +1,243 @@
+import { useState } from "react";
+import type {
+  MachineAccessGrant,
+  MachineAccessRequest,
+} from "@omnyo/server-contract";
+import { Button } from "@omnyo/shared-ui/button";
+import { PromptStackCard } from "@/components/promptbox/banner/PromptStackCard";
+import {
+  useMachineAccess,
+  useMachineAccessAction,
+} from "@/hooks/cache-owners/machine-access-cache-owner";
+import { useSecondTick } from "@/hooks/useSecondTick";
+import { useTeamMe } from "@/lib/team";
+
+export const accessKinds = {
+  command: {
+    label: "Run commands",
+    warning:
+      "Commands can read, change or delete files with the target account’s privileges.",
+  },
+  read: {
+    label: "Read files",
+    warning: "File access can expose private files and directory listings.",
+  },
+  write: {
+    label: "Change files",
+    warning: "Write access includes moving and deleting files.",
+  },
+  inspect: {
+    label: "Inspect tools and status",
+    warning: "Inspection reveals installed tools and machine status.",
+  },
+} satisfies Record<
+  MachineAccessRequest["capability"],
+  { label: string; warning: string }
+>;
+
+export function MachineAccessSummary({
+  entry,
+}: {
+  entry: Omit<MachineAccessGrant, "scope">;
+}) {
+  return (
+    <div className="min-w-0 wrap-anywhere">
+      <p className="text-sm font-medium">
+        {accessKinds[entry.capability].label} ·{" "}
+        <bdi>{entry.sourceName || entry.sourceHostId}</bdi> →{" "}
+        <bdi>{entry.targetName || entry.targetHostId}</bdi>
+      </p>
+      <p className="text-xs text-subtle-foreground">
+        <bdi>{entry.sourceHostId}</bdi> → <bdi>{entry.targetHostId}</bdi> ·{" "}
+        <bdi>{entry.projectName || entry.projectId}</bdi>
+        {entry.automationId !== null ? (
+          <>
+            {" "}
+            · Automation <bdi>{entry.threadTitle}</bdi> (
+            <bdi>{entry.automationId}</bdi>)
+            {entry.threadId && (
+              <>
+                {" "}
+                · Chat <bdi>{entry.threadId}</bdi>
+              </>
+            )}
+          </>
+        ) : (
+          <>
+            {" "}
+            · Chat <bdi>{entry.threadTitle || entry.threadId}</bdi>
+          </>
+        )}
+      </p>
+    </div>
+  );
+}
+
+export function MachineAccessRequestCard({
+  entry,
+}: {
+  entry: MachineAccessRequest;
+}) {
+  const { pending, submit, failed } = useMachineAccessAction(entry.id);
+  const [confirmProject, setConfirmProject] = useState(false);
+  const remaining = Math.ceil((entry.expiresAt - useSecondTick()) / 1_000);
+
+  if (remaining <= 0)
+    return <p className="text-xs text-subtle-foreground">Request expired.</p>;
+
+  function decide(decision: "once" | "deny" | MachineAccessGrant["scope"]) {
+    submit({ kind: "decide", json: { id: entry.id, decision } });
+  }
+
+  return (
+    <div className="min-w-0 space-y-2 text-xs wrap-anywhere">
+      <MachineAccessSummary entry={entry} />
+      <pre
+        dir="ltr"
+        className="max-h-44 overflow-y-auto rounded-md bg-muted p-2 whitespace-pre-wrap wrap-anywhere"
+      >
+        {entry.detail.replace(
+          /\p{Bidi_Control}/gu,
+          (char) => "\\u" + char.charCodeAt(0).toString(16).padStart(4, "0"),
+        )}
+      </pre>
+      <p className="text-subtle-foreground">
+        {accessKinds[entry.capability].warning}{" "}
+        {entry.capability === "command"
+          ? "Saved access allows any command on the target machine."
+          : "Saved access covers the whole target machine."}
+      </p>
+      {entry.automationId !== null ? (
+        <p>Approval applies only to future runs of this automation.</p>
+      ) : confirmProject ? (
+        <p>
+          Allow this access for every interactive chat in{" "}
+          <bdi>{entry.projectName || entry.projectId}</bdi> from this source
+          machine?
+        </p>
+      ) : null}
+      <div className="flex flex-wrap items-center gap-1.5">
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          disabled={pending}
+          onClick={() => decide("deny")}
+        >
+          Deny
+        </Button>
+        {entry.automationId !== null ? (
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={pending}
+            onClick={() => decide("automation")}
+          >
+            Allow automation
+          </Button>
+        ) : confirmProject ? (
+          <>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={pending}
+              onClick={() => setConfirmProject(false)}
+            >
+              Back
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={pending}
+              onClick={() => decide("project")}
+            >
+              Allow all project chats
+            </Button>
+          </>
+        ) : (
+          <>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={pending}
+              onClick={() => decide("once")}
+            >
+              Allow once
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={pending}
+              onClick={() => decide("chat")}
+            >
+              Allow this chat
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={pending}
+              onClick={() => setConfirmProject(true)}
+            >
+              Allow project…
+            </Button>
+          </>
+        )}
+        <span className="text-subtle-foreground tabular-nums">
+          {remaining > 120
+            ? "Expires " + new Date(entry.expiresAt).toLocaleString()
+            : "Expires in " + remaining + "s"}
+        </span>
+      </div>
+      {failed ? (
+        <p role="alert">
+          Couldn’t confirm the decision. Check the request and try again.
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+function PendingMachineAccess({
+  threadId,
+  ownerId,
+}: {
+  threadId: string;
+  ownerId: string;
+}) {
+  const query = useMachineAccess(ownerId, "pending");
+
+  const requests = query.data?.requests.filter(
+    (entry) => entry.threadId === threadId,
+  );
+
+  if (!requests?.length) return null;
+
+  return (
+    <PromptStackCard
+      ariaLabel="Machine access requested"
+      className="min-w-0 space-y-3 p-3 md:max-h-[35dvh] md:overflow-y-auto"
+    >
+      {query.isError ? (
+        <p role="alert">Couldn’t refresh machine access requests. Retrying…</p>
+      ) : (
+        requests.map((entry) => (
+          <MachineAccessRequestCard key={entry.id} entry={entry} />
+        ))
+      )}
+    </PromptStackCard>
+  );
+}
+
+export function ThreadMachineAccess({ threadId }: { threadId: string }) {
+  const me = useTeamMe();
+
+  return me.isSuccess && me.data.role === "owner" ? (
+    <PendingMachineAccess ownerId={me.data.userId} threadId={threadId} />
+  ) : null;
+}

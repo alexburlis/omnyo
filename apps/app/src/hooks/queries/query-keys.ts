@@ -720,6 +720,10 @@ export function systemAppUpdateQueryKey() {
   return ["systemAppUpdate"] as const;
 }
 
+export function machineAccessQueryKeyPrefix() {
+  return ["machineAccess"] as const;
+}
+
 export function serverMoveStatusQueryKey() {
   return ["serverMoveStatus"] as const;
 }

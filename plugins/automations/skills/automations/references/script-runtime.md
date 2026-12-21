@@ -22,13 +22,27 @@ output returns it as `execution.storedScriptPath`.
 
 ## Script execution host
 
-Automations settings expose `scriptHostId`. Leave it empty to run scripts on
-the Omnyo server. Set an enrolled host ID to run all script automations there,
+Automations settings expose `scriptHostId`. Leave it empty to run unassigned
+scripts on the Omnyo server. Set an enrolled host ID to change that default,
 then run `omnyo plugin reload automations`. The same setting is available through
 `omnyo plugin config automations set scriptHostId <host-id>` and SDK
 `plugins.updateSettings`. The server stores definitions and script copies; the
 selected host runs the code through the private host worker interface.
-An unavailable host fails the run without local execution.
+An unavailable host never triggers local execution.
+
+To choose a machine for one standalone script, use a verified owner admin
+session in the app (Settings → Bot access). Open the automation, review the
+stored script and its variables, choose the machine under **Run on**, and
+select **Approve machine**. Both scheduled and manual runs send the reviewed
+script and its saved variables to that machine's host worker. The machine's
+project source determines the directory for `project`. The CLI `--host` flag
+only selects where to read a source file.
+
+Offline runs skip without prompting or switching machines. A change to the
+stored script, schedule, interpreter, timeout, variables or resolved directory
+requires a new review. **Revoke approval** blocks future runs until you approve
+a machine again. It leaves already dispatched runs alone. Review decisions
+are recorded with the machine, owner and time.
 
 Remote scripts use the configured Omnyo app URL for `OMNYO_SERVER_URL`. Their stored
 copies live at `<host data dir>/plugins/automations/host-data/scripts/<automationId>/`

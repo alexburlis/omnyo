@@ -6,6 +6,7 @@ import {
 } from "./lib/plugin-portal-retention";
 import { usePluginPageSession } from "./lib/plugin-session";
 import { ExtendedAnalyticsViewTracker } from "./lib/view-telemetry";
+import { MachineAccessNotifications } from "./components/machines/MachineAccessNotifications";
 import { PluginUpdateJobsHost } from "./components/plugin/PluginUpdateJobsHost";
 import { ArchiveStorageCleanupBannerHost } from "./components/storage/ArchiveStorageCleanupBannerHost";
 import { LazyPluginsOverview } from "./components/plugin/PluginsOverviewSplit";
@@ -167,6 +168,9 @@ function OwnerOnlyGlobalHosts() {
       <AppUpdateHost />
       <PluginInstallJobsHost />
       <PluginUpdateJobsHost />
+      {teamMe?.role === "owner" && (
+        <MachineAccessNotifications ownerId={teamMe.userId} />
+      )}
       <ArchiveStorageCleanupBannerHost />
     </>
   );

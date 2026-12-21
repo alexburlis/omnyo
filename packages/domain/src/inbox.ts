@@ -2149,6 +2149,8 @@ export function splitEventKey(
   return { family: key.slice(0, index), target: key.slice(index + 1) };
 }
 
+export const MACHINE_ACCESS_REQUEST_HEADER = "x-omnyo-request-machine-access";
+
 export const INBOX_CALLER_THREAD_HEADER = "x-omnyo-caller-thread-id";
 
 export const INBOX_CALLER_AUTOMATION_HEADER = "x-omnyo-automation-id";

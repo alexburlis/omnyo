@@ -41,6 +41,7 @@ import {
   useComposerHostSelection,
   type PluginComposerHost,
 } from "@/components/plugin/plugin-composer-host";
+import { ThreadMachineAccess } from "@/components/machines/MachineAccessRequestCard";
 import { ThreadPendingInteractionBanners } from "@/components/thread/pending-interactions/ThreadPendingInteractionBanner";
 import { LazyQueuedMessagesList } from "@/components/promptbox/banner/LazyQueuedMessagesList";
 import type { ExecutionPermissionConfig } from "@/components/promptbox/ExecutionControls";
@@ -1096,7 +1097,7 @@ function EmbeddedThreadChatWithComposer({
           promptBox={LazyFollowUpPromptBox}
           promptDraft={promptDraft}
           attachments={bottomAttachmentsConfig}
-          attention={null}
+          attention={<ThreadMachineAccess threadId={threadId} />}
           stack={null}
           working={timelineWorkingVisible ? "timeline" : null}
           queue={queuedMessagesStack}

@@ -79,6 +79,7 @@ export const SYSTEM_CHANGE_KINDS = [
   "environment-availability-changed",
   "server-move-changed",
   "app-update-changed",
+  "machine-access-changed",
   "web-generation-changed",
   "team-changed",
 ] as const;

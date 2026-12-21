@@ -7,6 +7,7 @@ import {
 import {
   INBOX_CALLER_AUTOMATION_HEADER,
   INBOX_CALLER_AUTOMATION_RUN_HEADER,
+  MACHINE_ACCESS_REQUEST_HEADER,
   INBOX_CALLER_THREAD_HEADER,
 } from "@omnyo/domain";
 import { loadCliConfig, loadCliServerHeaders } from "@omnyo/config/cli";
@@ -177,6 +178,12 @@ function callerFetch(
       input instanceof Request ? input.url : String(input),
       baseUrl,
     );
+
+    if (
+      target.origin === baseOrigin &&
+      caller.some(([name]) => name === INBOX_CALLER_THREAD_HEADER)
+    )
+      headers.set(MACHINE_ACCESS_REQUEST_HEADER, "1");
 
     const eligible =
       target.origin === baseOrigin &&

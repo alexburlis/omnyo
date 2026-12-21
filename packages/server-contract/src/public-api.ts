@@ -8,6 +8,7 @@ import {
 import {
   desktopBrowsersRoutes,
   hostsRoutes,
+  machineAccessRoutes,
   serverRoutes,
 } from "./routes/hosts.js";
 import { inboxRoutes, queueRoutes } from "./routes/inbox.js";
@@ -29,6 +30,7 @@ import {
 
 export const publicApiRoutes = {
   attention: attentionRoutes,
+  machineAccess: machineAccessRoutes,
   promptHistory: promptHistoryRoutes,
   projects: projectsRoutes,
   files: filesRoutes,

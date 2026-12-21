@@ -1,5 +1,6 @@
 import type { createWorkflowDispatch } from "./workflow-dispatch.js";
 import { isAbsolute, join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import type { PluginApi } from "@omnyo/plugin-sdk";
 import { z } from "zod";
 import type { ScriptHostRouting } from "./script-host.js";
@@ -421,7 +422,10 @@ async function resolveWorkingDirectoryForDisplay(args: {
 }): Promise<string | null> {
   try {
     const serverHostId = (await args.api.sdk.system.config()).primaryHostId;
-    const hostId = args.scriptHostRouting?.hostId(serverHostId) ?? serverHostId;
+
+    const hostId =
+      args.scriptHostRouting?.hostId(serverHostId, args.automation.id) ??
+      serverHostId;
 
     if (
       args.workingDirectory.type === "automation-storage" &&
@@ -1053,6 +1057,8 @@ export function createAutomationService(args: {
         throw new Error("Automation not found");
       }
 
+      if (!isDeepStrictEqual(previousEnv, nextEnv))
+        scriptHostRouting?.invalidate?.(input);
       await env.write(current.id, nextEnv);
 
       if (patch.execution !== undefined) {

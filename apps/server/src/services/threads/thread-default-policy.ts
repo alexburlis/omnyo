@@ -349,7 +349,7 @@ function requireDefaultEnvironmentProvider(id: string): string {
 }
 
 function isHostEligibleForUserExecution(
-  deps: WorkSessionDeps,
+  deps: Pick<WorkSessionDeps, "db" | "hub" | "config">,
   hostId: string,
   ownerUserId: string,
 ): boolean {
@@ -377,8 +377,8 @@ function isHostEligibleForUserExecution(
   return isHostConnected(deps, host.id);
 }
 
-function resolveDefaultExecutionHostIdForUser(
-  deps: WorkSessionDeps,
+export function resolveDefaultExecutionHostIdForUser(
+  deps: Pick<WorkSessionDeps, "db" | "hub" | "config">,
   ownerUserId: string,
 ): string {
   const userPrefs = getUserPreferences(deps.db, ownerUserId);

@@ -2218,3 +2218,49 @@ export const userPreferences = sqliteTable("user_preferences", {
   lastUsedMachineId: text("last_used_machine_id"),
   updatedAt: integer("updated_at").notNull(),
 });
+
+export const machineAccessDecisions = sqliteTable(
+  "machine_access_decisions",
+  {
+    id: text("id").primaryKey(),
+    ownerId: text("owner_id").notNull(),
+    projectId: text("project_id").notNull(),
+    threadId: text("thread_id").notNull(),
+    automationId: text("automation_id"),
+    sourceHostId: text("source_host_id").notNull(),
+    targetHostId: text("target_host_id").notNull(),
+    capability: text("capability", {
+      enum: ["command", "read", "write", "inspect"],
+    }).notNull(),
+    decision: text("decision", {
+      enum: [
+        "chat",
+        "project",
+        "automation",
+        "once",
+        "deny",
+        "expired",
+        "revoke",
+      ],
+    }).notNull(),
+    grantKey: text("grant_key"),
+    createdAt: integer("created_at").notNull(),
+    revokedAt: integer("revoked_at"),
+  },
+  (t) => [
+    index("machine_access_owner_idx").on(t.ownerId, t.createdAt),
+    uniqueIndex("machine_access_grant_idx")
+      .on(t.grantKey)
+      .where(sql`${t.revokedAt} is null`),
+  ],
+);
+
+export const machineCommandSessions = sqliteTable("machine_command_sessions", {
+  terminalId: text("terminal_id")
+    .primaryKey()
+    .references(() => terminalSessions.id, { onDelete: "cascade" }),
+  decisionId: text("decision_id")
+    .notNull()
+    .references(() => machineAccessDecisions.id, { onDelete: "cascade" }),
+  runId: text("run_id"),
+});

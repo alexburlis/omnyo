@@ -51,6 +51,7 @@ import { audienceForThread, audienceForUser } from "./audience.js";
 import { LOCAL_OWNER_USER_ID } from "./team.js";
 import {
   environments,
+  machineAccessDecisions,
   pendingInteractions,
   projects,
   terminalSessions,
@@ -3459,6 +3460,19 @@ export function archiveThread(
       .all();
 
     const archivedIds = archived.map((thread) => thread.id);
+
+    if (archivedIds.length) {
+      tx.update(machineAccessDecisions)
+        .set({ revokedAt: now })
+        .where(
+          and(
+            inArray(machineAccessDecisions.threadId, archivedIds),
+            inArray(machineAccessDecisions.decision, ["chat", "once"]),
+            isNull(machineAccessDecisions.revokedAt),
+          ),
+        )
+        .run();
+    }
 
     const cancelledCallbackThreadIds = new Set(
       archivedIds.length === 0

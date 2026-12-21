@@ -105,6 +105,7 @@ import { registerGrantRoutes } from "./routes/grants.js";
 import { registerFileRoutes } from "./routes/files.js";
 import { registerPrivateUpdateFeedRoutes } from "./routes/private-update-feed.js";
 import { registerShortEnrollmentRoutes } from "./routes/short-enrollment.js";
+import { registerMachineAccessRoutes } from "./routes/machine-access.js";
 import { registerHostRoutes } from "./routes/hosts.js";
 import { registerProjectRoutes } from "./routes/projects.js";
 import { registerThreadSectionRoutes } from "./routes/thread-sections.js";
@@ -2482,6 +2483,7 @@ export function createApp(
   registerThreadGroupRoutes(publicApi, deps);
   registerFileRoutes(publicApi, deps);
   registerGrantRoutes(publicApi, deps);
+  registerMachineAccessRoutes(publicApi, deps);
   registerHostRoutes(publicApi, deps, pluginService);
   registerDesktopBrowserRoutes(publicApi, deps);
   registerTerminalRoutes(publicApi, deps);
