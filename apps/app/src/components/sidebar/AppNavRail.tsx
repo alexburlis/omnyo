@@ -81,7 +81,6 @@ import {
 } from "./sidebarScope";
 import { splitLayoutAtom } from "@/lib/split-layout/atoms";
 import {
-  activateTab,
   findPane,
   getActiveContent,
   listPanes,
@@ -550,32 +549,6 @@ export function AppNavRail({
 
         return;
       }
-
-      const orderedPanes =
-        focusedPane !== null
-          ? [
-              focusedPane,
-              ...panes.filter((pane) => pane.paneId !== focusedPane.paneId),
-            ]
-          : panes;
-
-      for (const pane of orderedPanes) {
-        const backgroundTab = pane.tabs.find(
-          (tab) => tab.tabId !== pane.activeTabId && matchesSpace(tab.content),
-        );
-
-        if (backgroundTab !== undefined) {
-          const next = activateTab(layout, pane.paneId, backgroundTab.tabId);
-
-          if (next !== layout) store.set(splitLayoutAtom, next);
-          void navigateTo(paneContentRoute(backgroundTab.content), {
-            replace: true,
-            state: SIDEBAR_SCOPE_KEEPING_NAVIGATION_STATE,
-          });
-
-          return;
-        }
-      }
     }
 
     if (space !== "agents") {
@@ -820,26 +793,19 @@ export function AppNavRail({
     panes.forEach((pane, paneIndex) => {
       const paneNumber = paneIndex + 1;
 
-      for (const tab of pane.tabs) {
-        if (
-          pane.paneId === layout.focusedPaneId &&
-          tab.tabId === pane.activeTabId
-        ) {
-          continue;
-        }
+      if (pane.paneId === layout.focusedPaneId) return;
 
-        const tabSpace = sidebarSpaceForPaneContent(
-          tab.content,
-          sidebarScope,
-          composeProjectId,
-        );
+      const space = sidebarSpaceForPaneContent(
+        pane.content,
+        sidebarScope,
+        composeProjectId,
+      );
 
-        if (tabSpace === null) continue;
-        const numbers = map.get(tabSpace);
+      if (space === null) return;
+      const numbers = map.get(space);
 
-        if (numbers === undefined) map.set(tabSpace, [paneNumber]);
-        else if (!numbers.includes(paneNumber)) numbers.push(paneNumber);
-      }
+      if (numbers === undefined) map.set(space, [paneNumber]);
+      else numbers.push(paneNumber);
     });
 
     return map;

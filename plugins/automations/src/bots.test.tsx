@@ -523,7 +523,7 @@ describe("Bots navPanel and BotsSidebar", () => {
       {
         method: "experimental_navigateToPath",
         path: "/plugins/state-machines/machines/m/sm1",
-        options: { open: "tab" },
+        options: { open: "here" },
       },
       {
         method: "experimental_navigateToPath",

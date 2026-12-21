@@ -335,9 +335,9 @@ export function buildApplicationMenuTemplate(
 
       const noGlobalAccelerator =
         id === "window.reload" ||
-        id === "pane.tab.new" ||
-        id === "pane.tab.reopen" ||
-        id === "pane.tab.close";
+        id === "panel.newTab" ||
+        id === "panel.reopenClosedTab" ||
+        id === "panel.close";
 
       return [
         {
@@ -364,12 +364,7 @@ export function buildApplicationMenuTemplate(
             else if (id === "logs.openServerDaemon")
               args.openServerDaemonLogs();
             else if (id === "window.reload") args.reloadWindow(window, false);
-            else if (id === "panel.close") {
-              if (window === null) {
-                if (args.isMac)
-                  Menu.sendActionToFirstResponder("performClose:");
-              } else args.closeWindowOrSideTab(window);
-            } else args.dispatchCommand(id);
+            else args.dispatchCommand(id);
           },
         },
       ];

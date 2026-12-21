@@ -4610,13 +4610,12 @@ export interface ExperimentalVisibleAppContext {
   } | null;
 }
 
-export type ExperimentalAppOpenIntent = "here" | "tab" | "beside";
+export type ExperimentalAppOpenIntent = "here" | "beside";
 
 export interface experimental_AppNavigate {
   /**
    * Open a thread. Pass `{ split: true }` or `{ open: "beside" }` to open it beside the active
-   * pane, `{ open: "tab" }` to add a tab in the focused pane, or `{ open: "here" }` to replace
-   * the active tab of the focused pane. Opening also expands
+   * pane. By default, the thread opens in the focused pane. Opening also expands
    * the thread's conversation if the side panel had collapsed it. Set
    * `experimental_userInitiated` for a direct chat open so iOS can give
    * feedback when the chat is off screen.
@@ -4644,7 +4643,7 @@ export interface experimental_AppNavigate {
    * `subPath` targets a location inside the panel (the component's
    * `subPath` prop); `replace` swaps the current history entry instead of
    * pushing — use it for redirects so back does not bounce; `open` picks
-   * `"here"` (default), `"tab"`, or `"beside"`.
+   * `"here"` (default) or `"beside"`.
    */
   toPluginPanel(
     path: string,

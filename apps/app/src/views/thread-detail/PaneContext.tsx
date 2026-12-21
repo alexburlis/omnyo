@@ -6,7 +6,7 @@ import {
   type ReactNode,
 } from "react";
 import type { ThreadRoutePathArgs } from "@/lib/route-paths";
-import type { PaneTab, SplitSide } from "@/lib/split-layout";
+import type { SplitSide } from "@/lib/split-layout";
 
 export interface PaneNavigationOptions {
   replace?: boolean;
@@ -19,8 +19,6 @@ export interface PaneRightPanelState {
 
 export interface PaneContextValue {
   paneId: string;
-  tabs?: readonly PaneTab[];
-  activeTabId?: string;
   paneCount?: number;
   isFocused: boolean;
   isSplitPane: boolean;
@@ -32,10 +30,6 @@ export interface PaneContextValue {
    */
   reportRightPanel?: (state: PaneRightPanelState | null) => void;
   onRequestClose: (() => void) | null;
-  onSelectTab?: (tabId: string) => void;
-  onCloseTab?: (tabId: string) => void;
-  onCloseOtherTabs?: () => void;
-  onNewTab?: () => void;
   onSplitRight?: () => void;
   canSplitRight?: boolean;
   isMaximized?: boolean;
@@ -83,8 +77,6 @@ export function DefaultPaneContextProvider({
   const value = useMemo<PaneContextValue>(
     () => ({
       paneId: "main",
-      tabs: [],
-      activeTabId: "",
       paneCount: 1,
       isFocused,
       isSplitPane: false,

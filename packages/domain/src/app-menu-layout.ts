@@ -84,13 +84,13 @@ export const APP_MENU_LAYOUT: readonly {
     items: [
       command("thread.new", "New Chat"),
       command("window.new", "New Window"),
-      command("pane.tab.new", "New Tab"),
+      command("panel.newTab", "New Panel Tab"),
       command("file.quickOpen", "Open Quickly…"),
-      command("pane.tab.reopen", "Reopen Closed Tab"),
+      command("panel.reopenClosedTab", "Reopen Closed Panel Tab"),
       command("workspace.openPreferred", "Open in Preferred App"),
       command("terminal.open", "Open Terminal"),
       separator,
-      command("pane.tab.close", "Close Tab"),
+      command("panel.close", "Close Panel Tab"),
       role("close"),
       command("pane.close", "Close Pane"),
     ],
@@ -260,12 +260,6 @@ export const MENU_EXCLUDED_COMMANDS: Readonly<
   "panel.previousNewTabItem": "Only available in the New Tab list",
   "panel.nextNewTabItem": "Only available in the New Tab list",
   "browser.reload": "Conflicts with window reload",
-  "pane.tab.next": "Cycles tabs inside the focused pane via shortcut",
-  "pane.tab.previous": "Cycles tabs inside the focused pane via shortcut",
-  "panel.newTab": "Right panel New Tab shares the File menu item",
-  "panel.reopenClosedTab":
-    "Right panel Reopen Closed Tab shares the File menu item",
-  "panel.close": "Right panel Close Tab shares the File menu item",
   ...Object.fromEntries(
     [
       ...THREAD_JUMP_APP_COMMAND_IDS,

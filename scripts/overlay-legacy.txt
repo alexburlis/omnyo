@@ -254,7 +254,6 @@ apps/app/src/views/thread-detail/PaneHeaderContextMenu.tsx#PaneHeaderControls To
 apps/app/src/views/thread-detail/PaneMaximizeButton.tsx#PaneArrangementButton PopoverContent
 apps/app/src/views/thread-detail/PaneMaximizeButton.tsx#PaneArrangementButton TooltipContent
 apps/app/src/views/thread-detail/PaneMaximizeButton.tsx#PaneArrangementButton TooltipContent #2
-apps/app/src/views/thread-detail/PaneTabStrip.tsx#PaneTabStrip PopoverContent
 apps/app/src/views/thread-detail/ThreadDetailHeader.tsx#ThreadArchiveHeaderButton TooltipContent
 apps/app/src/views/thread-detail/ThreadDetailHeader.tsx#ThreadComposerDetails PopoverContent
 apps/app/src/views/thread-detail/ThreadDetailHeader.tsx#ThreadDetailHeader.threadHeaderContextMenu ContextMenuContent

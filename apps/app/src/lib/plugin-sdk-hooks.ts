@@ -117,10 +117,7 @@ import { useChatOpenHaptic } from "./visible-chat-haptics";
 import { isCompactSidebarClosePaintPending } from "@/components/ui/sidebar-mobile-drawer-visibility";
 import { useSetRootComposeProjectId } from "@/lib/root-compose-selection";
 import { openThreadInSplit } from "@/lib/split-layout/openThreadInSplit";
-import {
-  openPaneContentInSplit,
-  openPaneContentInTab,
-} from "@/lib/split-layout/openPaneContentInSplit";
+import { openPaneContentInSplit } from "@/lib/split-layout/openPaneContentInSplit";
 import { preloadThreadComposer } from "@/views/thread-detail/LazyThreadDetailPromptArea";
 import { paneContentForPathname } from "@/views/thread-detail/splitThreadNavigation";
 import { useServerConnectionState } from "@/hooks/useServerConnectionState";
@@ -757,20 +754,6 @@ function useExperimentalAppNavigate(): experimental_AppNavigate {
           return;
         }
 
-        if (openIntent === "tab") {
-          if (
-            openPaneContentInTab({
-              store,
-              navigate,
-              content: { kind: "thread", projectId, threadId },
-              route,
-              enabled: !isCompact,
-            })
-          ) {
-            return;
-          }
-        }
-
         navigateThreadRoute(route);
       };
 
@@ -805,36 +788,21 @@ function useExperimentalAppNavigate(): experimental_AppNavigate {
   const openPluginPanelOrPath = useCallback(
     (
       route: string,
-      options?: { replace?: boolean; open?: "here" | "tab" | "beside" },
+      options?: { replace?: boolean; open?: "here" | "beside" },
     ) => {
       const intent = options?.open ?? "here";
       const content = paneContentForPathname(route);
 
-      if (content !== null && !isCompact) {
-        if (intent === "beside") {
-          openPaneContentInSplit({
-            store,
-            navigate,
-            content,
-            route,
-            enabled: true,
-          });
+      if (content !== null && !isCompact && intent === "beside") {
+        openPaneContentInSplit({
+          store,
+          navigate,
+          content,
+          route,
+          enabled: true,
+        });
 
-          return;
-        }
-
-        if (
-          intent === "tab" &&
-          openPaneContentInTab({
-            store,
-            navigate,
-            content,
-            route,
-            enabled: true,
-          })
-        ) {
-          return;
-        }
+        return;
       }
 
       void navigate(route, options?.replace ? { replace: true } : undefined);

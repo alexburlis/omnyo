@@ -102,6 +102,16 @@ function entry(
     shelved,
     sortAt,
     view: "inbox",
+    reason: {
+      threadId: title,
+      kind:
+        card?.kind === "question"
+          ? "question"
+          : card?.kind === "problem"
+            ? "failure"
+            : "none",
+      text: title,
+    },
     state,
     archiveReady:
       !shelved &&
@@ -115,6 +125,7 @@ function entry(
         ? null
         : {
             kind: card.kind,
+            questionFrom: null,
             primary:
               typeof card.primary === "string"
                 ? { kind: card.primary }
@@ -664,7 +675,7 @@ describe("HomeStatusCards", () => {
     mocks.snapshot.mockResolvedValue(snapshot([entry("Relay", QUESTION)]));
 
     const { store } = renderStatusCardsInMain({
-      version: 2,
+      version: 3,
       root: createPaneNode("pane-1", { kind: "new-thread" }),
       focusedPaneId: "pane-1",
     });

@@ -135,14 +135,14 @@ export function Details() {
               <Button
                 variant="ghost"
                 size="icon"
-                aria-label="Open in a new tab beside this one"
+                aria-label="Open in a split pane"
               >
                 <Icon name="Columns2" aria-hidden="true" />
               </Button>
             </TooltipTrigger>
             <TooltipContent side="right">
-              Open this thread in a new tab beside the one you are in now, and
-              keep this one where it is
+              Open this chat in a new pane so you can see both chats side by
+              side
             </TooltipContent>
           </Tooltip>
         </div>

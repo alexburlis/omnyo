@@ -319,10 +319,7 @@ same resolved bindings. The complete default table is in docs/configuration.md.
   omnyo settings keyboard set <command> <shortcut|disabled> [--platform mac|windows|linux]
   omnyo settings keyboard reset [command] [--platform mac|windows|linux]
 
-On desktop, `Mod+N` starts a chat in the current tab. In the main pane,
-`Mod+T` opens a new tab with recent chats, search, and a New chat button.
-Use the arrow keys and Enter to choose a chat. Choosing an open chat returns
-to its tab. Escape clears the search, then closes the picker tab.
+On desktop, `Mod+N` starts a chat in the focused pane. Use the sidebar to switch chats.
 With the right panel focused, `Mod+T` opens the panel’s own tab picker.
 
 On macOS, right-panel tabs use `panel.previousTab` / `panel.nextTab` with

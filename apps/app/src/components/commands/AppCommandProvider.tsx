@@ -554,20 +554,7 @@ export function AppCommandProvider({ children }: { children: ReactNode }) {
     return desktop.onAppCommand((command) => {
       const target = document.activeElement;
 
-      const rightPanelFocused =
-        target instanceof HTMLElement &&
-        target.closest("[data-right-panel]") !== null;
-
-      const resolvedCommand: KeyboardCommandId =
-        rightPanelFocused && command === "pane.tab.new"
-          ? "panel.newTab"
-          : rightPanelFocused && command === "pane.tab.reopen"
-            ? "panel.reopenClosedTab"
-            : rightPanelFocused && command === "pane.tab.close"
-              ? "panel.close"
-              : command;
-
-      runOutsideKeyboard(resolvedCommand, target);
+      runOutsideKeyboard(command, target);
     });
   }, [runOutsideKeyboard]);
 
@@ -598,25 +585,10 @@ export function AppCommandProvider({ children }: { children: ReactNode }) {
           railTarget?.getAttribute("aria-label") ??
           undefined;
 
-        const companionCommand =
-          command === "pane.tab.new"
-            ? "panel.newTab"
-            : command === "pane.tab.reopen"
-              ? "panel.reopenClosedTab"
-              : command === "pane.tab.close"
-                ? "panel.close"
-                : null;
-
         commands[command] = {
           enabled:
             shortcutSuspensionsRef.current === 0 &&
-            (isCommandAvailable(command, document.activeElement, true) ||
-              (companionCommand !== null &&
-                isCommandAvailable(
-                  companionCommand,
-                  document.activeElement,
-                  true,
-                ))),
+            isCommandAvailable(command, document.activeElement, true),
           ...(title ? { title } : {}),
         };
       }

@@ -157,7 +157,7 @@ function twoPaneLayout(focusedPaneId: "pane-1" | "pane-2"): SplitLayout {
   });
 
   return {
-    version: 2,
+    version: 3,
     root: {
       type: "split",
       dir: "row",
@@ -166,14 +166,12 @@ function twoPaneLayout(focusedPaneId: "pane-1" | "pane-2"): SplitLayout {
         {
           type: "pane",
           paneId: "pane-1",
-          tabs: [{ tabId: "tab-1", content: content("thr-a") }],
-          activeTabId: "tab-1",
+          content: content("thr-a"),
         },
         {
           type: "pane",
           paneId: "pane-2",
-          tabs: [{ tabId: "tab-2", content: content("thr-b") }],
-          activeTabId: "tab-2",
+          content: content("thr-b"),
         },
       ],
     },

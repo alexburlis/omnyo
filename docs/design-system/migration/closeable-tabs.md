@@ -1,5 +1,7 @@
 # Closeable tabs
 
+> **Historical comparison.** The workspace now shows one chat or tool per pane. The right panel still uses `TabPill`. The two tab controls no longer need to merge.
+
 The app's two closeable tabs, `TabPill` and the tab drawn inside `PaneTabStrip`, become one shared tab in `@omnyo/shared-ui/tab-pill`. Target: Build first, see [Build first](#build-first).
 
 [App parts](../app-parts.md#closeable-tabs) compares the two and sets the status: "move to `@omnyo/shared-ui/tab-pill` once the close side is decided, give it a `role="tab"` mode for strips with a tablist, and have `PaneTabStrip` draw its tabs with it." `PaneTabStrip` and `TabPill` put the close button on opposite sides. No plugin builds a closeable tab.
@@ -47,7 +49,7 @@ Callers:
 
 ### The tab inside `PaneTabStrip`
 
-[`apps/app/src/views/thread-detail/PaneTabStrip.tsx:536`](../../../apps/app/src/views/thread-detail/PaneTabStrip.tsx): a `role="tablist"` (line 489) whose arrow keys only move focus, and per tab a `group/pane-tab` row with a `role="tab"` button and a trailing close button.
+[`apps/app/src/views/thread-detail/PaneTabStrip.tsx:536`](https://github.com/alexburlis/omnyo/blob/3d25d26aace79be5def26056131cf9414537d64e/apps/app/src/views/thread-detail/PaneTabStrip.tsx): a `role="tablist"` (line 489) whose arrow keys only move focus, and per tab a `group/pane-tab` row with a `role="tab"` button and a trailing close button.
 
 ```tsx
 <div key={tab.tabId} role="none" data-pane-tab-id={tab.tabId} onAuxClick={…}
@@ -265,7 +267,7 @@ The raw parts of the two hand-drawn closeable tabs, each once: TabPill's aria-pr
 | File | Lines |
 | --- | --- |
 | [apps/app/src/components/ui/tab-pill.tsx](../../../apps/app/src/components/ui/tab-pill.tsx) | 99, 202 |
-| [apps/app/src/views/thread-detail/PaneTabStrip.tsx](../../../apps/app/src/views/thread-detail/PaneTabStrip.tsx) | 487, 547, 575 |
+| [apps/app/src/views/thread-detail/PaneTabStrip.tsx](https://github.com/alexburlis/omnyo/blob/3d25d26aace79be5def26056131cf9414537d64e/apps/app/src/views/thread-detail/PaneTabStrip.tsx) | 487, 547, 575 |
 
 ### `tab-pill-outside-overrides` — 3 lines in 2 files
 

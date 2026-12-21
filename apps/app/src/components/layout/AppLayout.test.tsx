@@ -848,7 +848,7 @@ describe("AppLayout plugin detail held by the split", () => {
   it("keeps the app shell when the split holds the routed plugin detail pane", () => {
     const store = createStore();
     store.set(splitLayoutAtom, {
-      version: 2,
+      version: 3,
       root: {
         type: "split",
         dir: "row",
@@ -857,28 +857,16 @@ describe("AppLayout plugin detail held by the split", () => {
           {
             type: "pane",
             paneId: "pane-1",
-            tabs: [
-              {
-                tabId: "tab-1",
-                content: { kind: "plugin-detail", pluginId: "ui-patterns" },
-              },
-            ],
-            activeTabId: "tab-1",
+            content: { kind: "plugin-detail", pluginId: "ui-patterns" },
           },
           {
             type: "pane",
             paneId: "pane-2",
-            tabs: [
-              {
-                tabId: "tab-2",
-                content: {
-                  kind: "thread",
-                  projectId: "proj_one",
-                  threadId: "thr_one",
-                },
-              },
-            ],
-            activeTabId: "tab-2",
+            content: {
+              kind: "thread",
+              projectId: "proj_one",
+              threadId: "thr_one",
+            },
           },
         ],
       },
