@@ -1,7 +1,15 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import {
   afterMerge,
@@ -128,6 +136,7 @@ function createEffects({
     },
     exists: async (path) => files.has(path),
     modifiedAt: async () => clock + 1,
+    verifyBundlePermissions: async () => {},
     now: () => clock,
     advance: (ms) => {
       clock += ms;
@@ -780,6 +789,67 @@ test("stops before publishing when notarization is not accepted", async () => {
     effects.calls.some((call) => call.includes("gh")),
     false,
   );
+});
+
+test(
+  "Mac bundles must be usable by accounts other than the installer",
+  {
+    skip: process.platform === "win32",
+  },
+  async (t) => {
+    const dir = await mkdtemp(join(tmpdir(), "mac-bundle-modes-"));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const app = join(dir, "Omnyo.app");
+    const unpacked = join(app, "app.asar.unpacked");
+    const archive = join(app, "app.asar");
+    const helper = join(unpacked, "helper");
+    await mkdir(app);
+    await mkdir(unpacked);
+    await writeFile(archive, "archive");
+    await writeFile(helper, "binary");
+    await symlink(dir, join(unpacked, "link"));
+    const effects = createRealEffects({ root: dir });
+    await chmod(app, 0o755);
+    await chmod(unpacked, 0o755);
+    await chmod(archive, 0o644);
+    await chmod(helper, 0o755);
+    await effects.verifyBundlePermissions(app);
+
+    for (const [path, restricted, normal] of [
+      [archive, 0o600, 0o644],
+      [unpacked, 0o700, 0o755],
+      [helper, 0o744, 0o755],
+    ]) {
+      await chmod(path, restricted);
+      await assert.rejects(
+        effects.verifyBundlePermissions(app),
+        /Restricted Mac bundle permissions/u,
+      );
+      await chmod(path, normal);
+    }
+  },
+);
+
+test("restricted Mac files block submission and a bad extraction blocks readiness", async () => {
+  for (const failure of [1, 2]) {
+    const effects = createEffects();
+    const inspected = [];
+    effects.verifyBundlePermissions = async (path) => {
+      inspected.push(path);
+
+      if (inspected.length === failure) throw new Error("restricted bundle");
+    };
+
+    await assert.rejects(run(["--prepare"], effects), /restricted bundle/u);
+    assert.equal(
+      effects.actions.some(({ argv }) => argv.includes("submit")),
+      failure === 2,
+    );
+    assert.equal(effects.files.has("/out/prepared-release.json"), false);
+    assert.match(inspected[0], /release\/mac-arm64\/Omnyo\.app$/u);
+
+    if (failure === 2) assert.match(inspected[1], /extracted-.*\/Omnyo\.app$/u);
+  }
 });
 
 test("a stale build product is rejected", async () => {
