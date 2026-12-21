@@ -894,15 +894,33 @@ try {
     },
   );
 
+  await page.setViewportSize({ width: 900, height: 1000 });
   await page.getByLabel("Fixture case", { exact: true }).selectOption("file-plan-ready");
   await check(
-    "a content-identified plan exposes a model selector beside Execute and forwards one selected request",
+    "a saved plan sends one run to the selected machine and model while retaining its source",
     async () => {
       const section = page.locator('[data-native-case="file-plan-ready"]');
       await expect(section.getByRole("button", { name: "Execute", exact: true })).toBeVisible();
       await expect(
         section.getByRole("button", { name: "Execution model", exact: true }),
       ).toHaveText("current-model · ultra");
+      const machine = section.getByRole("combobox", { name: "Execution machine" });
+      await expect(machine).toHaveValue("fixture-machine");
+      await expect(machine.getByRole("option", { name: /Laptop.*Offline/u })).toHaveJSProperty(
+        "disabled",
+        true,
+      );
+      await section.screenshot({ path: path.join(output, "execution-machine.png") });
+      proof.screenshots.push("execution-machine.png");
+      await machine.focus();
+      await expect(machine).toBeFocused();
+      await machine.selectOption("other-machine");
+      await page.setViewportSize({ width: 360, height: 900 });
+      await expect(machine).toHaveValue("other-machine");
+      await section.screenshot({ path: path.join(output, "execution-machine-phone.png") });
+      proof.screenshots.push("execution-machine-phone.png");
+      await noOverflow();
+      await page.setViewportSize({ width: 900, height: 1000 });
       await section.getByRole("button", { name: "Execution model", exact: true }).click();
       await expect(
         section.getByRole("button", { name: "Execution model", exact: true }),
@@ -923,6 +941,8 @@ try {
         serviceTier: "default",
       });
       assert.equal(result.calls[0].environmentId, "fixture-environment");
+      assert.equal(result.calls[0].targetHostId, "other-machine");
+      await expect(machine).toHaveCount(0);
       assert.equal(result.calls[0].sha256, "b".repeat(64));
       assert.ok(result.navigations.includes("fixture-execution"));
       await noOverflow();
@@ -936,6 +956,7 @@ try {
     async () => {
       const section = page.locator('[data-native-case="file-plan-complete"]');
       await expect(section.getByRole("status")).toHaveText("Completed");
+      await expect(section.getByRole("combobox", { name: "Execution machine" })).toHaveCount(0);
       await expect(section.getByRole("button", { name: "Execute", exact: true })).toHaveCount(0);
       await expect(
         section.getByRole("button", { name: "Execution model", exact: true }),

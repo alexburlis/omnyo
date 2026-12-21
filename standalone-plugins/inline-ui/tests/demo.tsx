@@ -161,6 +161,18 @@ const fixtureSdk = {
                             ? { kind: "in-progress", message: "Execution owner is not linked." }
                             : { kind: "actionable" },
                 environmentId: "fixture-environment",
+                machines: {
+                  sourceHostId: "fixture-machine",
+                  choices: [
+                    { hostId: "fixture-machine", name: "Source", unavailable: null },
+                    {
+                      hostId: "other-machine",
+                      name: "Long remote machine name",
+                      unavailable: null,
+                    },
+                    { hostId: "offline-machine", name: "Laptop", unavailable: "Offline" },
+                  ],
+                },
                 selection: {
                   providerId: "codex",
                   model: input.href.includes("plan-missing-default")
@@ -241,6 +253,17 @@ Object.assign(globalThis, {
       experimental_useAppNavigate: () => ({
         toThread: (threadId: string) => planNavigation.push(threadId),
       }),
+      experimental_Icon: ({ name }: { name: string }) => (
+        <svg
+          aria-hidden="true"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+        >
+          <path d={name === "Laptop" ? "M4 16V4h16v12l2 3H2l2-3h16" : "m6 9 6 6 6-6"} />
+        </svg>
+      ),
       experimental_ProviderModelPicker: FixtureModelPicker,
       experimental_FileLink: ({
         target,
