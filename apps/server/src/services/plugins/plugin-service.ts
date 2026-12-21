@@ -75,6 +75,7 @@ import {
   type PluginCachePruneResponse,
   type PluginCachePruneRequest,
   type PluginPathRelocationResponse,
+  type PluginRuntimeStatus,
   type PluginSafeModeUpdateResponse,
   type PluginSourceDetail,
   type PluginSourceSelection,
@@ -413,6 +414,7 @@ export interface PluginService {
   ): PluginWireLookup<PluginWebSocketRouteRecord>;
   discoverRpc(query: PluginRpcDiscoveryQuery): PublishedPluginRpcMethod[];
   getRpcHandler(id: string, method: string): PluginWireLookup<PluginRpcHandler>;
+  waitForPluginStartup(id: string, signal: AbortSignal): Promise<void>;
   isMultiUser(id: string): boolean;
   readThreadBootstrap(
     thread: Thread,
@@ -2580,6 +2582,33 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
 
     getRpcHandler(id, method) {
       return wireLookup(id, (plugin) => plugin.handle.rpcHandlers.get(method));
+    },
+
+    async waitForPluginStartup(id, signal) {
+      const row = getInstalledPlugin(deps.db, id);
+
+      if (!row || getStatus(row).status !== "starting" || signal.aborted)
+        return;
+
+      await new Promise<void>((resolve) => {
+        const listeners = statusListeners.get(id) ?? new Set<typeof onStatus>();
+
+        function finish(): void {
+          signal.removeEventListener("abort", finish);
+          listeners.delete(onStatus);
+
+          if (listeners.size === 0) statusListeners.delete(id);
+          resolve();
+        }
+
+        function onStatus(status: PluginRuntimeStatus): void {
+          if (status !== "starting") finish();
+        }
+
+        listeners.add(onStatus);
+        statusListeners.set(id, listeners);
+        signal.addEventListener("abort", finish, { once: true });
+      });
     },
 
     isMultiUser(id) {
