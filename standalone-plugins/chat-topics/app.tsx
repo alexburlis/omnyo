@@ -41,6 +41,7 @@ import { ListMotion } from "./components/list-motion.tsx";
 import { placeHint, type HintPlacement } from "./lib/hint-placement.ts";
 import {
   ViewerHostIdContext,
+  RemoteMachineIcon,
   RowRail,
   RowTrailing,
   RunContext,
@@ -395,6 +396,7 @@ const ChatRow = memo(function ChatRow({
   const childCount = familyChildCount(node);
   const shelved = section === "shelf";
   const asking = !shelved && rootAttention(node).asking;
+  const showRunContext = !isRenaming && node.state === "run" && !asking;
   const dot = asking ? "need" : nodeDot(node);
   const alsoWorking = !scoped && (asking || node.state !== "run") && hasFamilyActivity(node);
   const unread = !alsoWorking && showsUnread(node);
@@ -517,9 +519,10 @@ const ChatRow = memo(function ChatRow({
             {!isRenaming && summary !== null ? (
               <span className="ct-row-summary text-xs">{summary}</span>
             ) : null}
-            {!isRenaming && node.state === "run" && !asking ? <RunContext thread={thread} /> : null}
+            {showRunContext ? <RunContext thread={thread} /> : null}
             <ThreadUsage usage={usage} threadId={thread.id} status={thread.status} />
           </span>
+          {showRunContext ? <RemoteMachineIcon thread={thread} /> : null}
           {scoped && dot === "run" ? (
             <StateDot thread={thread} kind="run" label={label} agents={childCount} />
           ) : isRenaming || dot === "run" || alsoWorking ? null : (
