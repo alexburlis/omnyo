@@ -63,6 +63,8 @@ import {
   resumeMacosLaunchAgentRepair,
   stopMacosLaunchAgentRepairs,
 } from "./services/hosts/macos-permission-catcher.js";
+import { hasActiveTerminalSessions } from "./services/maintenance/server-maintenance.js";
+import { createMacosServiceRepair } from "./services/hosts/macos-service-replacement.js";
 import { createAppUpdateService } from "./services/system/app-update.js";
 import { countRunningThreadsForAppUpdate } from "./services/threads/thread-runtime-display.js";
 import {
@@ -760,6 +762,7 @@ async function runServerWithDataDirLock(
 
   let sweepInterval: ReturnType<typeof setInterval> | null = null;
 
+  let macosRepair: ReturnType<typeof createMacosServiceRepair> | undefined;
   let stopHotUpdates: (() => Promise<void>) | undefined;
   let backgroundStopped = false;
 
@@ -811,6 +814,28 @@ async function runServerWithDataDirLock(
       backgroundStopped = false;
       resumeMacosLaunchAgentRepair(appDeps);
 
+      if (
+        process.platform === "darwin" &&
+        isProduction &&
+        appUpdateMode === "public" &&
+        updateHostId !== null
+      ) {
+        macosRepair ??= createMacosServiceRepair(
+          appDeps,
+          updateHostId,
+          requestUpdateAdmission,
+          () => {
+            const status = maintenance.status();
+
+            return (
+              status.hold === null &&
+              Object.values(status.activity).every((count) => count === 0) &&
+              !hasActiveTerminalSessions(db)
+            );
+          },
+        );
+      }
+
       if (options.includePluginUpdateChecks) {
         startHotUpdates();
         pluginService.startPeriodicUpdateChecks();
@@ -819,10 +844,16 @@ async function runServerWithDataDirLock(
       pluginCatalogService.startPeriodicRefresh();
 
       if (sweepInterval === null) {
+        let nextServiceCheck = 0;
         sweepInterval = setInterval(() => {
           telemetry.prune();
 
           if (!isServerMoveFrozen(db)) {
+            if (macosRepair && Date.now() >= nextServiceCheck) {
+              nextServiceCheck = Date.now() + 60_000;
+              void macosRepair.maybeRun();
+            }
+
             idleMemoryMaintenance.maybeRun();
             void runPeriodicSweeps(sweepDeps);
           }
@@ -833,7 +864,8 @@ async function runServerWithDataDirLock(
     async stopAll(): Promise<void> {
       backgroundStopped = true;
       stopMacosLaunchAgentRepairs(db);
-      await stopHotUpdates?.();
+      await Promise.all([stopHotUpdates?.(), macosRepair?.stop()]);
+      macosRepair = undefined;
       stopHotUpdates = undefined;
       providerModelCatalogPrewarm?.stop();
       providerModelCatalogPrewarm = null;
