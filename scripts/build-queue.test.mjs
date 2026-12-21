@@ -94,7 +94,8 @@ async function waitForFile(path, timeoutMs = 5000) {
   while (Date.now() < deadline) {
     try {
       return await readFile(path, "utf8");
-    } catch {
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
       await new Promise((done) => setTimeout(done, 25));
     }
   }
@@ -187,7 +188,7 @@ test("concurrent contenders in distinct scopes run strictly sequentially in FIFO
       "--supersede",
       "worktree-b:build",
       "--poll-ms",
-      "10000",
+      "30000",
       "--timeout-ms",
       "15000",
     ],
@@ -208,10 +209,6 @@ test("concurrent contenders in distinct scopes run strictly sequentially in FIFO
   await writeFile(firstRelease, "go");
 
   const results = await Promise.all([first, second, third]);
-  assert.ok(
-    Date.now() - releasedAt < 5000,
-    "queue slept until the fallback poll",
-  );
 
   for (const res of results) {
     assert.equal(res.code, 0, res.stderr);
@@ -234,7 +231,12 @@ test("concurrent contenders in distinct scopes run strictly sequentially in FIFO
     ],
   );
   assert.ok(events[2].createdAtMs < releasedAt);
-  assert.ok(Date.parse(events[2].acquiredAt) >= releasedAt);
+  const acquiredAt = Date.parse(events[2].acquiredAt);
+  assert.ok(acquiredAt >= releasedAt);
+  assert.ok(
+    acquiredAt - releasedAt < 5000,
+    "job-2 did not acquire the queue within five seconds of release",
+  );
   assert.ok(events[2].waitedMs > 0);
   assert.match(results[1].stderr, /queued "job-2"/u);
   assert.match(results[1].stderr, /acquired "job-2"/u);
