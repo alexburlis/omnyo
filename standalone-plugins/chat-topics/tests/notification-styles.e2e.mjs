@@ -16,7 +16,7 @@ const J_MARK = {
 
 const UNREAD_J_STATES = ["need", "blk", "done"];
 
-const UNREAD_STATES = ["done", "run", "need"];
+const UNREAD_STATES = ["done", "idle", "need"];
 
 const UNREAD_DOT = '<span class="ct-unread-dot" aria-hidden="true"></span>';
 

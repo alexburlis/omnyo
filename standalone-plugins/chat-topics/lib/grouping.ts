@@ -117,8 +117,17 @@ export function continuationLabel(node: Pick<ChatNode, "continuation">): string 
   return node.continuation ? "Earlier chat" : null;
 }
 
-export function showsUnread(node: Pick<ChatNode, "thread">): boolean {
-  return node.thread.isUnread;
+function isWorking(work: WorkSummary | null): boolean {
+  const own = work?.experimental_ownState;
+
+  return (
+    (own?.primary.label ?? work?.primary.label) === "working" ||
+    (own?.hasActivity ?? (work?.activity.length ?? 0) > 0)
+  );
+}
+
+export function showsUnread(node: ChatNode): boolean {
+  return node.thread.isUnread && node.state !== "run" && !isWorking(node.thread.work);
 }
 
 export function isProjectRoot(node: ChatNode): boolean {
@@ -136,8 +145,7 @@ export function rootAttention(node: ChatNode) {
 
   const root = isProjectRoot(node);
 
-  const running =
-    root && (label === "working" || (own?.hasActivity ?? (work?.activity.length ?? 0) > 0));
+  const running = root && isWorking(work);
 
   const asking =
     running &&
@@ -150,7 +158,7 @@ export function rootAttention(node: ChatNode) {
 
   return {
     state: !root ? "idle" : asking ? "need" : stateOfWork(work, label),
-    unread: root && node.thread.isUnread,
+    unread: root && showsUnread(node),
     running,
     asking,
     reason: optional?.label ?? own?.primary.reason.text ?? work?.primary.reason.text ?? null,
