@@ -364,7 +364,7 @@ export interface UpdateProjectInput {
 }
 
 export function setProjectGitRemoteUrlIfMissing(
-  db: DbConnection,
+  db: DbQueryConnection,
   notifier: DbNotifier,
   id: string,
   gitRemoteUrl: string,

@@ -1,21 +1,37 @@
+import { execFileSync } from "node:child_process";
+import { readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { checkoutWorker } from "../helpers/checkout-worker.js";
+import {
+  continueThread,
+  getThreadContinueState,
+} from "../../src/services/threads/thread-continue.js";
+import { recoverHostReconnectThreads } from "../../src/services/threads/auto-recovery.js";
 import { intendedThreadHostId } from "../../src/services/threads/dispatch-attempt.js";
 import { dispatchTurnDuringReprovision } from "../../src/services/threads/thread-turn-dispatch.js";
 import { requestThreadStopForCurrentState } from "../../src/services/threads/thread-lifecycle.js";
 import { runEnvironmentProvisioningSweep } from "../../src/services/system/periodic-sweeps.js";
 import { eq } from "drizzle-orm";
 import {
+  claimQueuedThreadMessageGroup,
+  createQueuedThreadMessage,
   environments,
   getEnvironment,
+  getQueuedThreadContinuation,
   getLatestSessionForHost,
+  getProjectSourceByHost,
   getThread,
   listEvents,
   setThreadStartupContext,
+  setProjectGitRemoteUrlIfMissing,
   markThreadDeleted,
   threads,
   reserveEnvironment,
 } from "@omnyo/db";
 import {
   encodeClientTurnRequestIdNumber,
+  flattenPromptInputGroups,
+  turnScope,
   threadScope,
   type ResolvedThreadExecutionOptions,
 } from "@omnyo/domain";
@@ -41,6 +57,7 @@ import {
 } from "../../src/services/threads/thread-provisioning.js";
 import {
   internalAuthHeaders,
+  listQueuedCommands,
   listQueuedThreadCommands,
   registerTestHostRpcCapture,
   reportNextEnvironmentAttachSuccess,
@@ -56,12 +73,13 @@ import {
   seedHost,
   seedHostSession,
   seedSession,
+  seedPrimaryHost,
   seedProjectWithSource,
   seedThread,
   seedThreadFixture,
 } from "../helpers/seed.js";
 import { installFakeEnvironmentProvider } from "../helpers/environment-provider.js";
-import { withTestHarness } from "../helpers/test-app.js";
+import { type TestAppHarness, withTestHarness } from "../helpers/test-app.js";
 import { handleDaemonSocketClosed } from "../../src/internal/session-owner-side-effects.js";
 import { onDaemonSocketOpen } from "../../src/ws/daemon-protocol.js";
 import { HOST_DAEMON_PROTOCOL_VERSION } from "@omnyo/host-daemon-contract";
@@ -75,7 +93,427 @@ const THREAD_START_EXECUTION = {
   source: "client/turn/requested",
 } satisfies ResolvedThreadExecutionOptions;
 
+function interruptedCheckout(harness: TestAppHarness) {
+  const { host: origin } = seedHostSession(harness.deps, {
+    id: "host-original",
+  });
+
+  const { host } = seedHostSession(harness.deps, { id: "host-clone" });
+
+  const { project } = seedProjectWithSource(harness.deps, {
+    hostId: origin.id,
+  });
+
+  setProjectGitRemoteUrlIfMissing(
+    harness.db,
+    harness.hub,
+    project.id,
+    "https://example.test/team/repo.git",
+  );
+
+  const thread = seedThread(harness.deps, {
+    projectId: project.id,
+    status: "error",
+  });
+
+  const clonePath = "/test/selected";
+
+  const request = createThreadStartup({
+    clientRequestId: encodeClientTurnRequestIdNumber({ value: 3 }),
+    environmentIntent: {
+      type: "provider",
+      environmentProviderId: "project-checkout",
+      machine: { type: "existing", hostId: host.id, clonePath },
+      inputs: { path: clonePath },
+    },
+    execution: THREAD_START_EXECUTION,
+    fork: null,
+    input: textInput("/other-machine/missing.md"),
+    titleProvided: true,
+  });
+
+  setThreadStartupContext(harness.db, {
+    threadId: thread.id,
+    startupContext: JSON.stringify({ kind: "provisioning", ...request }),
+  });
+
+  return { origin, host, project, thread, clonePath, request };
+}
+
 describe("thread provisioning recovery", () => {
+  it(
+    "recovers a legacy .invalid checkout in a sibling with approved input mapping and one grouped start",
+    async () =>
+      withTestHarness(async (harness) => {
+        const { host: origin } = seedHostSession(harness.deps, {
+          id: "host-original",
+        });
+
+        const { host, session } = seedHostSession(harness.deps, {
+          id: "host-clone",
+        });
+
+        seedPrimaryHost(harness.deps, origin.id);
+
+        const { project } = seedProjectWithSource(harness.deps, {
+          hostId: origin.id,
+        });
+
+        const fixture = await checkoutWorker(
+          harness,
+          host.id,
+          session.id,
+          true,
+          false,
+        );
+
+        try {
+          const { targetPath, remoteUrl } = fixture;
+          setProjectGitRemoteUrlIfMissing(
+            harness.db,
+            harness.hub,
+            project.id,
+            remoteUrl,
+          );
+          execFileSync("git", ["init", "--quiet", targetPath]);
+          execFileSync("git", [
+            "-C",
+            targetPath,
+            "remote",
+            "add",
+            "origin",
+            remoteUrl,
+          ]);
+          const head = join(targetPath, ".git", "HEAD");
+          const invalid = "ref: refs/heads/.invalid\n";
+          await writeFile(head, invalid);
+
+          const thread = seedThread(harness.deps, {
+            projectId: project.id,
+            status: "error",
+          });
+
+          const from = "/another-machine/design.md";
+          const inputGroups = [textInput(from), textInput("Use this file")];
+
+          const context = createThreadStartup({
+            clientRequestId: encodeClientTurnRequestIdNumber({ value: 3 }),
+            environmentIntent: {
+              type: "provider",
+              environmentProviderId: "project-checkout",
+              machine: {
+                type: "existing",
+                hostId: host.id,
+                clonePath: targetPath,
+              },
+              inputs: {
+                path: targetPath,
+                branch: { kind: "existing", name: "main" },
+              },
+            },
+            execution: THREAD_START_EXECUTION,
+            fork: null,
+            input: flattenPromptInputGroups(inputGroups),
+            inputGroups,
+            titleProvided: true,
+          });
+
+          setThreadStartupContext(harness.db, {
+            threadId: thread.id,
+            startupContext: JSON.stringify({
+              kind: "provisioning",
+              ...context,
+            }),
+          });
+
+          for (let i = 0; i < 2; i++)
+            expect(
+              (await continueThread(harness.deps, thread.id, { now: true }))
+                .outcome,
+            ).toBe("blocked");
+          expect(fixture.stats).toMatchObject({
+            commands: 0,
+            attachments: 0,
+            starts: 0,
+          });
+          expect(
+            getProjectSourceByHost(harness.db, project.id, host.id),
+          ).toBeNull();
+          expect(readThreadProvisionContext(harness.db, thread.id)).toEqual(
+            context,
+          );
+
+          const post = async (route: string, body: unknown) =>
+            harness.app.request("/api/v1/" + route, {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify(body),
+            });
+
+          const sibling = targetPath + "-new";
+
+          const inspection = await post(
+            "projects/" + project.id + "/sources/inspect-checkout",
+            { hostId: host.id, targetPath: sibling },
+          );
+
+          const decision = await inspection.json();
+          expect(decision.state).toBe("can-clone");
+
+          const recover = (to: string) =>
+            post("threads/" + thread.id + "/recover-checkout", {
+              decisionId: decision.decisionId,
+              choice: "clone",
+              targetPath: sibling,
+              provisioningId: context.state.provisioningId,
+              inputMappings: [{ from, to }],
+            });
+
+          const invalidMapping = await recover("../outside.md");
+          expect(
+            invalidMapping.status >= 400 ||
+              (await invalidMapping.json()).outcome !== "resumed",
+          ).toBe(true);
+          expect(fixture.stats.commands).toBe(0);
+
+          const responses = await Promise.all([
+            recover("file-0"),
+            recover("file-0"),
+          ]);
+
+          fixture.check();
+
+          const outcomes = await Promise.all(
+            responses.map(async (r) => (await r.json()).outcome),
+          );
+
+          expect(outcomes.sort()).toEqual(["busy", "resumed"]);
+
+          const attach = await waitForQueuedCommand(
+            harness,
+            (q) => q.command.type === "environment.attach",
+            4000,
+          );
+
+          expect(attach.command).toMatchObject({ path: sibling });
+          expect(attach.row.hostId).toBe(host.id);
+          const saved = readThreadProvisionContext(harness.db, thread.id);
+          expect(
+            saved?.request.inputGroups?.map((group) => group[0]),
+          ).toMatchObject([{ text: from }, { text: "Use this file" }]);
+          await reportNextEnvironmentAttachSuccess(harness, thread.id);
+
+          const start = await waitForQueuedCommand(
+            harness,
+            (q) => q.command.type === "thread.start",
+            4000,
+          );
+
+          if (start.command.type !== "thread.start")
+            throw new Error("Missing first start");
+          expect(start.command.inputGroups).toHaveLength(2);
+          expect(start.command.input).toEqual(
+            flattenPromptInputGroups(start.command.inputGroups!),
+          );
+          expect(start.command.input).toContainEqual(
+            expect.objectContaining({
+              type: "text",
+              text: expect.stringContaining(join(sibling, "file-0")),
+              visibility: "agent-only",
+            }),
+          );
+          expect(
+            getProjectSourceByHost(harness.db, project.id, host.id),
+          ).toMatchObject({ path: sibling });
+          expect(await readFile(head, "utf8")).toBe(invalid);
+          expect(fixture.stats).toMatchObject({
+            commands: 1,
+            attachments: 1,
+            starts: 1,
+          });
+
+          const requests = listEvents(harness.db, {
+            threadId: thread.id,
+          }).filter((e) => e.type === "client/turn/requested");
+
+          expect(JSON.parse(requests.at(-1)!.data)).toMatchObject({
+            retryOfRequestId: context.request.clientRequestId,
+            retryAttempt: 2,
+          });
+          await reportQueuedCommandError(harness, start, {
+            errorCode: "daemon_disconnected",
+            errorMessage: "Transport lost",
+          });
+          await vi.waitFor(() =>
+            expect(getThread(harness.db, thread.id)?.status).toBe("error"),
+          );
+          expect(
+            await continueThread(harness.deps, thread.id, { now: true }),
+          ).toMatchObject({ outcome: "blocked" });
+          expect(fixture.stats.starts).toBe(1);
+        } finally {
+          await fixture.dispose();
+        }
+      }),
+    30000,
+  );
+
+  it("offers a legacy checkout in place and preserves its prompt on a stale choice", async () =>
+    withTestHarness(async (harness) => {
+      const { thread, project, host, clonePath, request } =
+        interruptedCheckout(harness);
+
+      expect(getThreadContinueState(harness.deps, thread)).toMatchObject({
+        action: "startup",
+        checkout: {
+          projectId: project.id,
+          hostId: host.id,
+          path: clonePath,
+          provisioningId: request.state.provisioningId,
+          missingInputs: ["/other-machine/missing.md"],
+        },
+      });
+
+      const response = await harness.app.request(
+        "/api/v1/threads/" + thread.id + "/recover-checkout",
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            provisioningId: "tpv_superseded",
+            targetPath: "/test/sibling",
+            decisionId: "decision",
+            choice: "clone",
+          }),
+        },
+      );
+
+      expect(await response.json()).toMatchObject({ outcome: "conflict" });
+      expect(readThreadProvisionContext(harness.db, thread.id)).toEqual(
+        request,
+      );
+      expect(listQueuedCommands(harness, "project.clone")).toHaveLength(0);
+    }));
+
+  it("keeps a claimed continuation as the sole recovery owner across reconnect", async () =>
+    withTestHarness(async (harness) => {
+      const { thread, host, request } = interruptedCheckout(harness);
+
+      const queued = createQueuedThreadMessage(harness.db, harness.hub, {
+        threadId: thread.id,
+        content: request.request.input,
+        ...THREAD_START_EXECUTION,
+        sendAt: null,
+        waitingOn: null,
+        systemNotice: null,
+        payload: { kind: "continuation" },
+      });
+
+      const claimed = claimQueuedThreadMessageGroup(
+        harness.db,
+        harness.hub,
+        queued.id,
+        { kind: "explicit-send" },
+      );
+
+      expect(claimed).not.toBeNull();
+      expect(await recoverHostReconnectThreads(harness.deps, host.id)).toEqual(
+        [],
+      );
+      expect(
+        await continueThread(harness.deps, thread.id, { now: true }),
+      ).toMatchObject({ outcome: "pending" });
+      expect(getQueuedThreadContinuation(harness.db, thread.id)).toMatchObject({
+        id: queued.id,
+        claimToken: expect.any(String),
+      });
+      expect(readThreadProvisionContext(harness.db, thread.id)).toEqual(
+        request,
+      );
+      expect(
+        listQueuedCommands(harness, "project.inspect_checkout"),
+      ).toHaveLength(0);
+    }));
+
+  it.each(["current", "original"] as const)(
+    "does not resend an accepted %s request",
+    async (accepted) =>
+      withTestHarness(async (harness) => {
+        const { thread, request, host, clonePath } =
+          interruptedCheckout(harness);
+
+        const original = encodeClientTurnRequestIdNumber({ value: 2 });
+
+        if (accepted === "original")
+          setThreadStartupContext(harness.db, {
+            threadId: thread.id,
+            startupContext: JSON.stringify({
+              kind: "provisioning",
+              ...request,
+              request: {
+                ...request.request,
+                checkout: {
+                  hostId: host.id,
+                  path: clonePath,
+                  environmentProviderId: "project-checkout",
+                  requestIds: [original, request.request.clientRequestId],
+                  placement: { kind: "resume" },
+                },
+              },
+            }),
+          });
+        seedEvent(harness.deps, {
+          providerThreadId: "provider-session",
+          threadId: thread.id,
+          sequence: 1,
+          scope: turnScope("original"),
+          type: "turn/input/accepted",
+          data: {
+            clientRequestId:
+              accepted === "current"
+                ? request.request.clientRequestId
+                : original,
+          },
+        });
+        expect(
+          await continueThread(harness.deps, thread.id, { now: true }),
+        ).toMatchObject({ outcome: "blocked" });
+        expect(listQueuedCommands(harness, "thread.start")).toHaveLength(0);
+        expect(listQueuedCommands(harness, "project.clone")).toHaveLength(0);
+      }),
+  );
+
+  it("rechecks a setup with no environment on the pinned reconnect only", async () =>
+    withTestHarness(async (harness) => {
+      const { thread, origin, host, clonePath, request } =
+        interruptedCheckout(harness);
+
+      expect(
+        await recoverHostReconnectThreads(harness.deps, origin.id),
+      ).toEqual([]);
+      expect(
+        listQueuedCommands(harness, "project.inspect_checkout"),
+      ).toHaveLength(0);
+      const recovering = recoverHostReconnectThreads(harness.deps, host.id);
+
+      const inspection = await waitForQueuedCommand(
+        harness,
+        ({ command }) => command.type === "project.inspect_checkout",
+      );
+
+      expect(inspection.row.hostId).toBe(host.id);
+      expect(inspection.command).toMatchObject({ path: clonePath });
+      await reportQueuedCommandError(harness, inspection, {
+        errorCode: "command_timeout",
+        errorMessage: "Inspection timed out",
+      });
+      expect(await recovering).toEqual([]);
+      expect(readThreadProvisionContext(harness.db, thread.id)).toEqual(
+        request,
+      );
+      expect(listQueuedCommands(harness, "project.clone")).toHaveLength(0);
+    }));
+
   it("keeps attached offline provisioning stable and repairs missing attachment state", async () =>
     withTestHarness(async (harness) => {
       const host = seedHost(harness.deps);
@@ -614,7 +1052,11 @@ it.each(["metadata", "workspace"])(
         environmentIntent: { type: "reuse", environmentId: environment.id },
         execution: THREAD_START_EXECUTION,
         fork: null,
-        input: textInput("preserve this first message"),
+        input: flattenPromptInputGroups([
+          textInput("first"),
+          textInput("second"),
+        ]),
+        inputGroups: [textInput("first"), textInput("second")],
         startedOnBehalfOf: null,
         titleProvided: true,
       });
@@ -675,7 +1117,11 @@ it.each(["metadata", "workspace"])(
       );
 
       expect(command.command).toMatchObject({
-        input: textInput("preserve this first message"),
+        input: flattenPromptInputGroups([
+          textInput("first"),
+          textInput("second"),
+        ]),
+        inputGroups: [textInput("first"), textInput("second")],
       });
       clearThreadProvisionSchedule(thread.id);
       expect(readThreadProvisionContext(harness.db, thread.id)).toBeNull();

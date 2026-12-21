@@ -1,4 +1,4 @@
-import { and, eq, gte, isNull, sql } from "drizzle-orm";
+import { and, eq, gte, isNull, or, sql } from "drizzle-orm";
 import {
   environments,
   events,
@@ -23,6 +23,8 @@ import {
 } from "./thread-lifecycle.js";
 import { isQueuedMessageHeldByFailurePause } from "./queued-messages.js";
 import { requestQueuedMessageDispatch } from "./queued-message-dispatch.js";
+import { checkoutForRequest } from "./checkout-recovery.js";
+import { readThreadProvisionContext } from "./thread-startup-store.js";
 import { buildTurnFailedEvent } from "./turn-failed.js";
 
 const AUTO_RECOVERY_WINDOW_MS = 10 * 60_000;
@@ -132,8 +134,16 @@ export function evaluateAutoRecovery(
       ? null
       : getEnvironment(deps.db, thread.environmentId);
 
-  const host =
-    environment === null ? null : getHost(deps.db, environment.hostId);
+  const startup =
+    thread.environmentId === null
+      ? readThreadProvisionContext(deps.db, thread.id)
+      : null;
+
+  const checkout = startup && checkoutForRequest(startup.request);
+  const hostId = environment?.hostId ?? checkout?.hostId;
+  const host = hostId ? getHost(deps.db, hostId) : null;
+
+  if (checkout && !host) return { kind: "skip", reason: "missing-machine" };
 
   if (
     host !== null &&
@@ -171,6 +181,7 @@ export function evaluateAutoRecovery(
   const category = failedEvent?.errorInfo?.category;
 
   const isTransient =
+    checkout !== null ||
     (category !== undefined && RECOVERABLE_CATEGORIES.has(category)) ||
     isTransientFailureReason(openFailure?.reason) ||
     isTransientFailureReason(failedEvent?.errorInfo?.providerCode);
@@ -217,10 +228,24 @@ export async function recoverHostReconnectThreads(
   const candidates = deps.db
     .select({ thread: threads })
     .from(threads)
-    .innerJoin(environments, eq(threads.environmentId, environments.id))
+    .leftJoin(environments, eq(threads.environmentId, environments.id))
     .where(
       and(
-        eq(environments.hostId, hostId),
+        or(
+          eq(environments.hostId, hostId),
+          and(
+            isNull(threads.environmentId),
+            sql`json_extract(${threads.startupContext}, '$.kind') = 'provisioning'`,
+            or(
+              sql`json_extract(${threads.startupContext}, '$.request.checkout.hostId') = ${hostId}`,
+              and(
+                sql`json_extract(${threads.startupContext}, '$.request.environmentIntent.machine.type') = 'existing'`,
+                sql`json_extract(${threads.startupContext}, '$.request.environmentIntent.machine.hostId') = ${hostId}`,
+                sql`json_extract(${threads.startupContext}, '$.request.environmentIntent.machine.clonePath') is not null`,
+              ),
+            ),
+          ),
+        ),
         eq(threads.status, "error"),
         isNull(threads.archivedAt),
         isNull(threads.deletedAt),

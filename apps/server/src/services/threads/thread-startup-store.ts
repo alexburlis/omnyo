@@ -9,12 +9,36 @@ import {
 import { and, eq, isNull, or, sql } from "drizzle-orm";
 import {
   environmentMachineSelectionSchema,
+  flattenPromptInputGroups,
+  type PromptInput,
   jsonValueSchema,
   promptInputSchema,
   resolvedThreadExecutionOptionsSchema,
   clientTurnRequestIdSchema,
   threadTurnInitiatorSchema,
 } from "@omnyo/domain";
+
+export function hiddenRetryInput(
+  request: { input: PromptInput[]; inputGroups?: PromptInput[][] },
+  extra: PromptInput[][] = [],
+) {
+  const agentOnly = (block: PromptInput): PromptInput => ({
+    ...block,
+    visibility: "agent-only",
+  });
+
+  if (!request.inputGroups && !extra.length)
+    return { input: request.input.map(agentOnly) };
+
+  const inputGroups = [
+    ...(request.inputGroups ?? [request.input]).map((group) =>
+      group.map(agentOnly),
+    ),
+    ...extra,
+  ];
+
+  return { inputGroups, input: flattenPromptInputGroups(inputGroups) };
+}
 
 const reuseIntentSchema = z.object({
   type: z.literal("reuse"),
@@ -40,7 +64,31 @@ export const threadForkDescriptorSchema = z.object({
   restoreArchivedSource: z.boolean().default(true),
 });
 
+const checkoutSetupSchema = z.object({
+  hostId: z.string().min(1),
+  path: z.string().min(1),
+  environmentProviderId: z.string().min(1),
+  requestIds: z.array(clientTurnRequestIdSchema).min(1),
+  inputMappings: z
+    .array(z.object({ from: z.string(), to: z.string() }))
+    .optional(),
+  missingInputs: z.array(z.string()).optional(),
+  placement: z.discriminatedUnion("kind", [
+    z.object({ kind: z.literal("initial"), remoteHash: z.string() }),
+    z.object({ kind: z.literal("resume"), remoteHash: z.string().optional() }),
+    z.object({
+      kind: z.literal("verified"),
+      fingerprint: z.string(),
+      sourceId: z.string(),
+      directoryIdentity: z.string(),
+    }),
+  ]),
+});
+
+export type CheckoutSetup = z.infer<typeof checkoutSetupSchema>;
+
 export const threadProvisionCommonPayloadSchema = z.object({
+  checkout: checkoutSetupSchema.optional(),
   clientRequestId: clientTurnRequestIdSchema,
   environmentIntent: threadProvisionEnvironmentIntentSchema,
   execution: resolvedThreadExecutionOptionsSchema.nullable(),
@@ -199,7 +247,7 @@ function persistThreadProvisionContext(
 export function readThreadStartupContextOfKind<T>(
   db: DbConnection | DbTransaction,
   threadId: string,
-  kind: "pending" | "provisioning",
+  kind: "pending" | "provisioning" | "dispatched",
   schema: z.ZodType<T>,
 ): T | null {
   const stored = getThreadStartupContext(db, threadId);
@@ -225,6 +273,47 @@ export function readThreadProvisionContext(
     threadId,
     "provisioning",
     persistedThreadProvisionContextSchema,
+  );
+}
+
+export function replaceFailedCheckout(
+  tx: DbTransaction,
+  threadId: string,
+  ownerUserId: string,
+  expected: ThreadProvisionContext,
+  request: ThreadProvisionContext["request"],
+): boolean {
+  const saved = getThreadStartupContext(tx, threadId);
+
+  if (!saved) return false;
+  const current = readThreadProvisionContext(tx, threadId);
+
+  if (!current || JSON.stringify(current) !== JSON.stringify(expected))
+    return false;
+
+  const next = persistedThreadProvisionContextSchema.parse({
+    request,
+    state: { ...current.state, provisioningId: createThreadProvisioningId() },
+  });
+
+  return (
+    tx
+      .update(threads)
+      .set({
+        startupContext: JSON.stringify({ kind: "provisioning", ...next }),
+        updatedAt: Date.now(),
+      })
+      .where(
+        and(
+          eq(threads.id, threadId),
+          eq(threads.ownerUserId, ownerUserId),
+          eq(threads.status, "error"),
+          isNull(threads.deletedAt),
+          isNull(threads.archivedAt),
+          eq(threads.startupContext, saved),
+        ),
+      )
+      .run().changes === 1
   );
 }
 

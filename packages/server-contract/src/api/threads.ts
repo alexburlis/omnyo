@@ -63,7 +63,10 @@ import {
 } from "@omnyo/domain";
 import type { CallerExecutionInputSource } from "@omnyo/domain";
 import { THREAD_EVENT_LIST_PAGE_SIZE } from "../common.js";
-import { providerCommandSchema } from "./projects.js";
+import {
+  adoptCheckoutRequestSchema,
+  providerCommandSchema,
+} from "./projects.js";
 import {
   timelineConversationRowSchema,
   timelineDeltaSchema,
@@ -681,7 +684,69 @@ export const threadContinueQuerySchema = z
 
 export type ThreadContinueQuery = z.infer<typeof threadContinueQuerySchema>;
 
+const provisioningIdSchema = z.string().trim().min(1).max(256);
+
+const checkoutInputPath = z
+  .string()
+  .min(1)
+  .max(32_768)
+  .regex(/^[^\0\r\n]+$/u);
+
+export const threadCheckoutSetupSchema = z.object({
+  projectId: z.string().min(1),
+  hostId: adoptCheckoutRequestSchema.shape.hostId,
+  path: adoptCheckoutRequestSchema.shape.targetPath.optional(),
+  provisioningId: provisioningIdSchema,
+  missingInputs: z.array(checkoutInputPath).optional(),
+});
+
+export type ThreadCheckoutSetup = z.infer<typeof threadCheckoutSetupSchema>;
+
+export const threadCheckoutRecoveryRequestSchema = z.strictObject({
+  provisioningId: provisioningIdSchema,
+  decisionId: adoptCheckoutRequestSchema.shape.decisionId,
+  targetPath: adoptCheckoutRequestSchema.shape.targetPath,
+  choice: z.enum(["adopt", "adopt-dirty", "clone", "registered"]),
+  inputMappings: z
+    .array(
+      z.strictObject({
+        from: checkoutInputPath,
+        to: checkoutInputPath.refine(
+          (path) =>
+            !path.includes(":") &&
+            path
+              .split(/[\\/]/u)
+              .every((part) => part !== "" && part !== "." && part !== ".."),
+          "Choose a file inside this checkout.",
+        ),
+      }),
+    )
+    .max(256)
+    .optional(),
+});
+
+export type ThreadCheckoutRecoveryRequest = z.infer<
+  typeof threadCheckoutRecoveryRequestSchema
+>;
+
+export const threadCheckoutRecoveryResponseSchema = z.object({
+  threadId: z.string().min(1),
+  outcome: z.enum([
+    "resumed",
+    "busy",
+    "offline",
+    "requires-choice",
+    "conflict",
+  ]),
+  message: z.string().nullable(),
+});
+
+export type ThreadCheckoutRecoveryResponse = z.infer<
+  typeof threadCheckoutRecoveryResponseSchema
+>;
+
 export const threadContinueStateSchema = z.object({
+  checkout: threadCheckoutSetupSchema.optional(),
   threadId: z.string(),
   available: z.boolean(),
   pending: z.boolean(),

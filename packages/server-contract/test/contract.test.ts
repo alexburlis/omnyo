@@ -586,8 +586,9 @@ const OPTIONAL_SERVER_FIELD_GROUPS: readonly OptionalServerFieldGroup[] = [
   },
   {
     reason:
-      "The timeline includes context-window usage when the provider reports it. Command authors and installation dates appear when the command source supplies them.",
+      "The timeline includes context-window usage when the provider reports it. Command authors and installation dates appear when the command source supplies them. The workspace includes edit review hints only when the worker supplies them.",
     fields: [
+      "environmentStatusResponseSchema.workspace.editReview",
       "threadTimelineResponseSchema.contextWindowUsage",
       "threadTimelineResponseSchema.providerCommands.authors",
       "threadTimelineResponseSchema.providerCommands.installedAt",
@@ -1983,6 +1984,116 @@ describe("server-contract clients", () => {
     expect(() =>
       contract.threadStorageFilesQuerySchema.parse({ query: longQuery }),
     ).toThrow();
+  });
+
+  it("binds checkout choices to a bounded machine, path and decision", () => {
+    const selector = { hostId: "host_1", targetPath: "/work/repo" };
+    expect(
+      contract.inspectCheckoutRequestSchema.parse({ hostId: "host_1" }),
+    ).toEqual({ hostId: "host_1" });
+
+    for (const invalid of [
+      { ...selector, hostId: " " },
+      { ...selector, targetPath: "../repo" },
+      { ...selector, targetPath: "/work/\0" },
+      { ...selector, targetPath: "/" + "a".repeat(33_000) },
+      { ...selector, remoteUrl: "https://example.test/other.git" },
+      { ...selector, ownsPath: true },
+    ]) {
+      expect(
+        contract.inspectCheckoutRequestSchema.safeParse(invalid).success,
+      ).toBe(false);
+    }
+
+    const choice = { ...selector, decisionId: "decision", allowChanges: true };
+    expect(contract.adoptCheckoutRequestSchema.parse(choice)).toEqual(choice);
+    expect(
+      contract.adoptCheckoutRequestSchema.safeParse(selector).success,
+    ).toBe(false);
+    expect(
+      contract.createProjectSourceRequestSchema.safeParse({
+        ...choice,
+        type: "local_path",
+      }).success,
+    ).toBe(false);
+
+    const blocked = {
+      hostId: "host_1",
+      path: selector.targetPath,
+      state: "blocked",
+      reason: "incomplete",
+      message: "Missing index",
+    };
+
+    expect(contract.checkoutDecisionSchema.parse(blocked)).toEqual(blocked);
+    expect(
+      contract.checkoutDecisionSchema.safeParse({
+        ...blocked,
+        decisionId: "unsafe",
+      }).success,
+    ).toBe(false);
+    expect(
+      contract.checkoutDecisionSchema.safeParse({ ...blocked, state: "adopt" })
+        .success,
+    ).toBe(false);
+  });
+
+  it("keeps generic Continue separate from checkout recovery and file consent", () => {
+    const request = {
+      provisioningId: "start_1",
+      decisionId: "choice_1",
+      targetPath: "C:\\repo",
+      choice: "adopt-dirty",
+      inputMappings: [{ from: "/other/spec.md", to: "docs/spec.md" }],
+    };
+
+    expect(contract.threadCheckoutRecoveryRequestSchema.parse(request)).toEqual(
+      request,
+    );
+    expect(contract.threadContinueQuerySchema.safeParse(request).success).toBe(
+      false,
+    );
+
+    for (const invalid of [
+      { ...request, choice: "retry" },
+      { ...request, provisioningId: "" },
+      { ...request, decisionId: "" },
+      { ...request, hostId: "other" },
+      ...["../spec.md", "/spec.md", "C:\\spec.md", "docs\\..\\spec.md"].map(
+        (to) => ({
+          ...request,
+          inputMappings: [{ from: "/other/spec.md", to }],
+        }),
+      ),
+    ]) {
+      expect(
+        contract.threadCheckoutRecoveryRequestSchema.safeParse(invalid).success,
+      ).toBe(false);
+    }
+
+    const state = {
+      threadId: "thr_1",
+      available: false,
+      pending: false,
+      action: "startup",
+      message: "Choose a checkout.",
+    };
+
+    expect(
+      contract.threadContinueStateSchema.parse(state).checkout,
+    ).toBeUndefined();
+
+    const checkout = {
+      projectId: "proj",
+      hostId: "host_1",
+      provisioningId: "start_1",
+      path: "C:\\repo",
+      missingInputs: ["/other/spec.md"],
+    };
+
+    expect(
+      contract.threadContinueStateSchema.parse({ ...state, checkout }).checkout,
+    ).toEqual(checkout);
   });
 
   it("keeps project command catalog queries snapshot-only", () => {

@@ -137,11 +137,13 @@ export function hostDirectoryQueryKey(
   return ["hostDirectory", hostId, path] as const;
 }
 
-export function hostCloneDefaultPathQueryKey(
-  hostId: HostQueryId,
-  projectId: string | null,
-) {
-  return ["hostCloneDefaultPath", hostId, projectId] as const;
+export function checkoutDecisionQueryKey(scope: {
+  projectId?: string;
+  hostId?: string;
+  targetPath?: string;
+  provisioningId?: string;
+}) {
+  return ["checkoutDecision", scope] as const;
 }
 
 export function projectPathsQueryKey(

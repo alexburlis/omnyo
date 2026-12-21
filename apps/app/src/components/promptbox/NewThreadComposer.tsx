@@ -120,7 +120,11 @@ import {
   type PromptDraftController,
   type PromptDraftScope,
 } from "@/hooks/usePromptDraftStorage";
-import { usePromptBoxMachinePreference } from "@/hooks/thread-creation-options/persisted-selection-fields";
+import { promptDraftStorageKeyV1 } from "@/lib/prompt-draft-recovery-v1";
+import {
+  usePendingCheckout,
+  usePromptBoxMachinePreference,
+} from "@/hooks/thread-creation-options/persisted-selection-fields";
 import { useThreadCreationOptions } from "@/hooks/useThreadCreationOptions";
 import { useHostDaemon } from "@/hooks/useHostDaemon";
 import { useComposerTextEffects } from "@/lib/composer-text-effects";
@@ -241,7 +245,7 @@ interface NewThreadComposerPromptOptions {
   textEffects?: NewThreadPromptBoxProps["textEffects"];
   allowNoProject?: boolean;
   createProject?: ProjectSelectorCreateProjectConfig;
-  onRequestMachineSetup?: (host: Host) => void;
+  onRequestMachineSetup?: (host: Host, initialPath?: string) => void;
   locks?: NewThreadComposerLocks;
   mentionMenuPlacement: NewThreadPromptBoxProps["mentionMenuPlacement"];
   selectionLayout?: "footer" | "dock";
@@ -825,6 +829,11 @@ export function NewThreadComposer({
   const { value: storedMachineId, setValue: setStoredMachineId } =
     usePromptBoxMachinePreference(projectId);
 
+  const [pendingCheckout, setPendingCheckout] = usePendingCheckout(
+    projectId,
+    promptDraftStorageKeyV1(draftStorage),
+  );
+
   const [activeSeedSignature, setActiveSeedSignature] = useState(seedSignature);
   const [seedOverridden, setBranchSeedOverridden] = useState(false);
 
@@ -938,6 +947,18 @@ export function NewThreadComposer({
       if (seeded !== null)
         return { provider, machine: seeded, machineChoice: "explicit" };
 
+      if (
+        selectionScope === "new-thread" &&
+        pendingCheckout?.selectionValue === effectiveValue &&
+        pendingCheckout.machine.hostId === storedMachineId
+      ) {
+        return {
+          provider,
+          machine: pendingCheckout.machine,
+          machineChoice: "explicit",
+        };
+      }
+
       const hostId = resolveProjectMachine({
         defaultThreadMachineId,
         rememberedHostId:
@@ -964,6 +985,7 @@ export function NewThreadComposer({
       environmentProviders,
       isProviderAvailableOnHost,
       pickedProviderMachine,
+      pendingCheckout,
       defaultThreadMachineId,
       selectionScope,
       storedMachineId,
@@ -1207,6 +1229,20 @@ export function NewThreadComposer({
         setProviderInputsOverride({ scopeKey: inputsScopeKey, value: inputs });
       }
 
+      if (selectionScope === "new-thread") {
+        setPendingCheckout(
+          providerMachine?.type === "existing" && providerMachine.clonePath
+            ? {
+                selectionValue: value,
+                machine: {
+                  ...providerMachine,
+                  clonePath: providerMachine.clonePath,
+                },
+              }
+            : null,
+        );
+      }
+
       if (
         selectionScope === "new-thread" &&
         parseEnvironmentValue(value)?.type === "provider"
@@ -1226,6 +1262,7 @@ export function NewThreadComposer({
       setCreationEnvironmentSelectionValue,
       selectionScope,
       setStoredMachineId,
+      setPendingCheckout,
       snapshotDraftBeforeOptionChange,
     ],
   );
@@ -1266,8 +1303,21 @@ export function NewThreadComposer({
     providerMachine?.type === "existing" &&
     providerMachine.clonePath !== undefined &&
     knownHostIds.has(providerMachine.hostId) &&
-    selectedEnvironmentProvider?.requires.projectCheckout &&
+    (selectedEnvironmentProvider?.requires.projectCheckout ||
+      selectedEnvironmentProvider?.requires.gitCheckout) &&
+    projectEnvironmentProviders?.find(
+      (provider) => provider.id === selectedEnvironmentProvider.id,
+    )?.machineAvailability[providerMachine.hostId]?.status !== "unavailable" &&
     !findLocalPathProjectSourceForHost(projectSources, providerMachine.hostId);
+
+  const checkoutHost = awaitingClone
+    ? availableHosts.find((host) => host.id === providerHostId)
+    : undefined;
+
+  const checkoutPath =
+    providerMachine?.type === "existing"
+      ? providerMachine.clonePath
+      : undefined;
 
   const selectedProviderMachineUnavailable =
     !awaitingClone &&
@@ -2062,6 +2112,20 @@ export function NewThreadComposer({
 
           try {
             await submission;
+
+            if (
+              pendingCheckout &&
+              submissionEnvironment.type === "provider" &&
+              submissionEnvironment.machine?.type === "existing" &&
+              submissionEnvironment.machine.hostId ===
+                pendingCheckout.machine.hostId &&
+              submissionEnvironment.machine.clonePath ===
+                pendingCheckout.machine.clonePath
+            ) {
+              setPendingCheckout((current) =>
+                current === pendingCheckout ? null : current,
+              );
+            }
           } catch (error) {
             if (typeof error === "object" && error !== null) {
               callerHandledSubmissionErrors.add(error);
@@ -2101,6 +2165,8 @@ export function NewThreadComposer({
       seededExecutionInputSources,
       submissionReadinessReason,
       submissionEnvironment,
+      pendingCheckout,
+      setPendingCheckout,
       selectedProviderId,
       selectedThreadModel,
       serviceTier,
@@ -2517,7 +2583,28 @@ export function NewThreadComposer({
               : machineProviderInputs.control,
             banner:
               options.banner ??
-              (machineServerAccessReason !== null ? (
+              (checkoutHost && checkoutPath && options.onRequestMachineSetup ? (
+                <ProviderRequirementBanner
+                  title={`Waiting for a checkout on ${checkoutHost.name}`}
+                  description={
+                    <span className="wrap-anywhere">{checkoutPath}</span>
+                  }
+                  action={
+                    <Button
+                      type="button"
+                      size="xs"
+                      onClick={() =>
+                        options.onRequestMachineSetup?.(
+                          checkoutHost,
+                          checkoutPath,
+                        )
+                      }
+                    >
+                      Check folder
+                    </Button>
+                  }
+                />
+              ) : machineServerAccessReason !== null ? (
                 <ProviderRequirementBanner
                   title={MACHINE_SERVER_ACCESS_TITLE}
                   description={machineServerAccessReason}
@@ -2675,6 +2762,8 @@ export function NewThreadComposer({
       supportsServiceTier,
       submitDisabledReason,
       machineServerAccessReason,
+      checkoutHost,
+      checkoutPath,
       setupRequiredProvider,
       environmentSetupRequiredReason,
       navigate,

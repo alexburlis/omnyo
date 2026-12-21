@@ -10,7 +10,7 @@ import { encodeProviderValue } from "@/components/pickers/environment-picker-val
 import type { NewThreadComposerState } from "@/components/promptbox/NewThreadComposer";
 
 export interface ProjectMachineSetup {
-  request: (host: Host) => void;
+  request: (host: Host, initialPath?: string) => void;
   dialog: ReactNode;
 }
 
@@ -33,7 +33,7 @@ export function useProjectMachineSetup({
   const currentProjectGitRemoteUrl = currentProject?.gitRemoteUrl ?? null;
 
   const handleRequestMachineSetup = useCallback(
-    (setupHost: Host) => {
+    (setupHost: Host, initialPath?: string) => {
       if (!projectId || currentProjectName === null) return;
       setMachineSetupTarget({
         projectId,
@@ -41,6 +41,7 @@ export function useProjectMachineSetup({
         gitRemoteUrl: currentProjectGitRemoteUrl,
         hostId: setupHost.id,
         hostName: setupHost.name,
+        initialPath,
       });
     },
     [currentProjectGitRemoteUrl, currentProjectName, projectId],
@@ -71,7 +72,11 @@ export function useProjectMachineSetup({
     request: handleRequestMachineSetup,
     dialog: (
       <ProjectMachineSetupDialog
-        target={machineSetupTarget}
+        target={
+          machineSetupTarget?.projectId === projectId
+            ? machineSetupTarget
+            : null
+        }
         onOpenChange={(open) => {
           if (!open) setMachineSetupTarget(null);
         }}

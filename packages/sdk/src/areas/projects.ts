@@ -8,6 +8,9 @@ import type {
   RetainProjectAttachmentsRequest,
   CreateProjectRequest,
   CreateProjectSourceRequest,
+  AdoptCheckoutRequest,
+  CheckoutDecision,
+  InspectCheckoutRequest,
   ProjectAttachmentContentQuery,
   ProjectBranchesResponse,
   ProjectBranchesQuery,
@@ -27,7 +30,10 @@ import type {
   WorkspacePathListResponse,
   WorkspaceFileListResponse,
 } from "@omnyo/server-contract";
-import { uploadedPromptAttachmentSchema } from "@omnyo/server-contract";
+import {
+  checkoutDecisionSchema,
+  uploadedPromptAttachmentSchema,
+} from "@omnyo/server-contract";
 import {
   PROMPT_ATTACHMENT_MAX_BYTES,
   stripTrailingSlashes,
@@ -220,6 +226,12 @@ export type ProjectSourceUpdateResult = ProjectSource;
 export type ProjectUpdateResult = ProjectResponse;
 
 export interface ProjectSourcesArea {
+  inspectCheckout(
+    args: ProjectGetArgs & InspectCheckoutRequest,
+  ): Promise<CheckoutDecision>;
+  adoptCheckout(
+    args: { projectId: string } & AdoptCheckoutRequest,
+  ): Promise<ProjectSource>;
   add(args: ProjectSourceAddArgs): Promise<ProjectSourceAddResult>;
   delete(args: ProjectSourceDeleteArgs): Promise<ProjectSourceDeleteResult>;
   update(args: ProjectSourceUpdateArgs): Promise<ProjectSourceUpdateResult>;
@@ -298,6 +310,7 @@ function projectSourceAddJson(
   return {
     hostId: args.hostId,
     type: args.type,
+    ...(args.decisionId !== undefined ? { decisionId: args.decisionId } : {}),
     ...(args.remoteUrl !== undefined ? { remoteUrl: args.remoteUrl } : {}),
     ...(args.targetPath !== undefined ? { targetPath: args.targetPath } : {}),
   };
@@ -524,6 +537,24 @@ export function createProjectsArea(args: CreateSdkAreaArgs): ProjectsArea {
   };
 
   const sources: ProjectSourcesArea = {
+    async inspectCheckout({ projectId, signal, ...json }) {
+      const result = await transport.readJson(
+        transport.api.v1.projects[":id"].sources["inspect-checkout"].$post(
+          { param: { id: projectId }, json },
+          ...signalRequestArgs(signal),
+        ),
+      );
+
+      return checkoutDecisionSchema.parse(result);
+    },
+    async adoptCheckout({ projectId, ...json }) {
+      return transport.readJson(
+        transport.api.v1.projects[":id"].sources["adopt-checkout"].$post({
+          param: { id: projectId },
+          json,
+        }),
+      );
+    },
     async add(input) {
       return transport.readJson(
         transport.api.v1.projects[":id"].sources.$post({

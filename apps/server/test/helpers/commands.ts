@@ -85,6 +85,7 @@ const pendingHostRpcRequests: QueuedCommand[] = [];
 const testRpcCursorByHost = new Map<string, number>();
 
 interface RegisterTestHostRpcCaptureArgs {
+  onQueued?: (queued: QueuedCommand) => void;
   hostId: string;
   sessionId: string;
   queueBranchOptions?: boolean;
@@ -552,11 +553,9 @@ export function registerTestHostRpcCapture(
         completedAt: null,
       };
 
-      pendingHostRpcRequests.push({
-        command,
-        row,
-        rpcRequest: message,
-      });
+      const queued = { command, row, rpcRequest: message };
+      pendingHostRpcRequests.push(queued);
+      args.onQueued?.(queued);
     },
   };
 

@@ -30,10 +30,75 @@ const createLocalPathProjectSourceRequestSchema = z
   })
   .strict();
 
+const checkoutSelector = {
+  hostId: z.string().trim().min(1).max(256),
+  targetPath: z
+    .string()
+    .max(32_768)
+    .regex(/^[^\0\r\n]+$/u)
+    .pipe(localProjectPathRequestSchema),
+};
+
+const checkoutDecisionId = z.string().trim().min(1).max(256);
+
+export const inspectCheckoutRequestSchema = z.strictObject({
+  ...checkoutSelector,
+  targetPath: checkoutSelector.targetPath.optional(),
+});
+
+export type InspectCheckoutRequest = z.infer<
+  typeof inspectCheckoutRequestSchema
+>;
+
+export const adoptCheckoutRequestSchema = z.strictObject({
+  ...checkoutSelector,
+  decisionId: checkoutDecisionId,
+  allowChanges: z.boolean().optional(),
+});
+
+export type AdoptCheckoutRequest = z.infer<typeof adoptCheckoutRequestSchema>;
+
+const checkoutLocation = {
+  hostId: checkoutSelector.hostId,
+  path: z.string().max(32_768),
+  registeredPath: checkoutSelector.targetPath.optional(),
+  suggestedPath: checkoutSelector.targetPath.optional(),
+};
+
+const confirmedCheckout = {
+  ...checkoutLocation,
+  path: checkoutSelector.targetPath,
+  decisionId: checkoutDecisionId,
+};
+
+export const checkoutDecisionSchema = z.discriminatedUnion("state", [
+  z.strictObject({ ...confirmedCheckout, state: z.literal("can-clone") }),
+  z.strictObject({ ...confirmedCheckout, state: z.literal("registered") }),
+  z.strictObject({
+    ...confirmedCheckout,
+    state: z.literal("adopt"),
+    branch: z.string().min(1),
+    commit: z.string().min(1),
+    staged: z.number().int().nonnegative(),
+    unstaged: z.number().int().nonnegative(),
+    untracked: z.number().int().nonnegative(),
+  }),
+  z.strictObject({
+    ...checkoutLocation,
+    state: z.enum(["blocked", "busy", "offline", "conflict"]),
+    operationId: z.string().min(1).max(256).optional(),
+    reason: z.string().min(1),
+    message: z.string().min(1),
+  }),
+]);
+
+export type CheckoutDecision = z.infer<typeof checkoutDecisionSchema>;
+
 const cloneProjectSourceRequestSchema = z
   .object({
     hostId: z.string().min(1),
     type: z.literal("clone"),
+    decisionId: checkoutDecisionId.optional(),
     targetPath: localProjectPathRequestSchema.optional(),
     remoteUrl: z.string().trim().min(1).optional(),
   })

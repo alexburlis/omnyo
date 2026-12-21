@@ -629,6 +629,70 @@ describe("omnyo project command output", () => {
     });
   });
 
+  it("inspects one machine without adding a source and confirms adoption separately", async () => {
+    const decision = {
+      hostId: "host-remote",
+      path: "/srv/alpha",
+      state: "adopt",
+      decisionId: "preview",
+      branch: "main",
+      commit: "a1b2c3d",
+      staged: 1,
+      unstaged: 0,
+      untracked: 2,
+    };
+
+    const options = [
+      "proj-1",
+      "--machine",
+      "builder",
+      "--target-path",
+      "/srv/alpha",
+      "--json",
+    ];
+
+    const inspection = await runCliCase({
+      args: ["project", "source", "inspect", ...options],
+      register,
+      api: {
+        "v1.hosts.$get": [remoteHost],
+        "v1.projects.:id.sources.inspect-checkout.$post": decision,
+      },
+    });
+
+    expect(inspection.json()).toEqual(decision);
+    const source = { id: "source", path: decision.path };
+
+    const adoption = await runCliCase({
+      args: [
+        "project",
+        "source",
+        "adopt",
+        ...options,
+        "--decision",
+        "preview",
+        "--allow-changes",
+      ],
+      register,
+      api: {
+        "v1.hosts.$get": [remoteHost],
+        "v1.projects.:id.sources.adopt-checkout.$post": source,
+      },
+    });
+
+    expect(
+      adoption.spies["v1.projects.:id.sources.adopt-checkout.$post"],
+    ).toHaveBeenCalledWith({
+      param: { id: "proj-1" },
+      json: {
+        hostId: "host-remote",
+        targetPath: "/srv/alpha",
+        decisionId: "preview",
+        allowChanges: true,
+      },
+    });
+  });
+
   it("omnyo project source add supports clone options through the --host alias", async () => {
     const { spies } = await runCliCase({
       args: [

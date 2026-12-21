@@ -2,6 +2,8 @@ export * from "./claude-profiles.js";
 
 export * from "./commands.js";
 
+export * from "./checkout.js";
+
 export * from "./content-search.js";
 
 export * from "./previews.js";

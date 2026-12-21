@@ -1293,3 +1293,28 @@ it("retires saved chat access at archive even if the chat is reopened", async ()
     ).toBe(403);
   });
 });
+
+it("prevents a chat pinned to one machine from inspecting or adopting on another", async () => {
+  await withTestHarness(async (harness) => {
+    const { hostA, hostB, commandsB } = setupTwoHosts(harness);
+    const selector = { hostId: hostB.host.id, targetPath: "/tmp/selected" };
+    const root = "/api/v1/projects/" + hostA.project.id + "/sources/";
+    const headers = { [INBOX_CALLER_THREAD_HEADER]: hostA.thread.id };
+
+    for (const [route, body] of [
+      ["inspect-checkout", selector],
+      ["adopt-checkout", { ...selector, decisionId: "no-choice" }],
+    ] as const) {
+      const response = await harness.app.request(
+        ...jsonPost(root + route, body, headers),
+      );
+
+      expect(response.status).toBe(403);
+      expect(await readJson(response)).toMatchObject({
+        code: "cross_host_access_forbidden",
+      });
+    }
+
+    expect(commandsB).toEqual([]);
+  });
+});

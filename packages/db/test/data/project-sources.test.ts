@@ -275,3 +275,30 @@ describe("project-sources", () => {
     ).toBe(second.id);
   });
 });
+
+it("keeps cleanup attached to the original path only", () => {
+  const { db, project } = setup();
+  const host = upsertHost(db, noopNotifier, { name: "second" });
+
+  const source = createProjectSource(db, noopNotifier, {
+    type: "local_path",
+    path: "/owned",
+    hostId: host.id,
+    projectId: project.id,
+    ownsPath: true,
+  });
+
+  const owned = () =>
+    db
+      .select()
+      .from(projectSources)
+      .all()
+      .find((row) => row.id === source.id)?.ownsPath;
+
+  updateProjectSource(db, noopNotifier, source.id, { isDefault: true });
+  expect(owned()).toBe(true);
+  updateProjectSource(db, noopNotifier, source.id, { path: "/adopted" });
+  expect(owned()).toBe(false);
+  updateProjectSource(db, noopNotifier, source.id, { path: "/owned" });
+  expect(owned()).toBe(false);
+});

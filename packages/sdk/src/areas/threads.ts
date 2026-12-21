@@ -88,6 +88,8 @@ import type {
   ThreadStartMachineResponse,
   ThreadStartMachinesResponse,
   ThreadContinueState,
+  ThreadCheckoutRecoveryRequest,
+  ThreadCheckoutRecoveryResponse,
   ThreadContinueResponse,
   ThreadContinuationsResponse,
   ThreadContinueAllResponse,
@@ -842,6 +844,9 @@ export interface ThreadsArea {
   experimental_continue(
     args: ThreadContinueArgs,
   ): Promise<ThreadContinueResult>;
+  experimental_recoverCheckout(
+    args: { threadId: string } & ThreadCheckoutRecoveryRequest,
+  ): Promise<ThreadCheckoutRecoveryResponse>;
   experimental_continueAll(): Promise<ThreadContinueAllResult>;
   experimental_continuationState(
     args: ThreadActionArgs,
@@ -1962,6 +1967,14 @@ export function createThreadsArea(args: CreateSdkAreaArgs): ThreadsArea {
         transport.api.v1.threads[":id"].retry.$post({
           param: { id: input.threadId },
           json: retryJson(input),
+        }),
+      );
+    },
+    async experimental_recoverCheckout({ threadId, ...json }) {
+      return transport.readJson(
+        transport.api.v1.threads[":id"]["recover-checkout"].$post({
+          param: { id: threadId },
+          json,
         }),
       );
     },
