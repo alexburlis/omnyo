@@ -61,6 +61,22 @@ import {
   setMaintenanceFrozen,
 } from "../server-move/freeze-state.js";
 
+export function hasActiveTerminalSessions(db: AppDeps["db"]): boolean {
+  return (
+    db
+      .select({ id: terminalSessions.id })
+      .from(terminalSessions)
+      .where(
+        inArray(terminalSessions.status, [
+          "starting",
+          "running",
+          "disconnected",
+        ]),
+      )
+      .get() !== undefined
+  );
+}
+
 export function createServerMaintenance(deps: AppDeps, plugins: PluginService) {
   const runtimeId = randomUUID();
   let hold = readMaintenanceHold(deps.config.dataDir);
@@ -295,20 +311,7 @@ export function createServerMaintenance(deps: AppDeps, plugins: PluginService) {
             { details: { runningThreads: counts.runningThreads } },
           );
 
-        if (
-          input.force !== true &&
-          deps.db
-            .select({ id: terminalSessions.id })
-            .from(terminalSessions)
-            .where(
-              inArray(terminalSessions.status, [
-                "starting",
-                "running",
-                "disconnected",
-              ]),
-            )
-            .get() !== undefined
-        )
+        if (input.force !== true && hasActiveTerminalSessions(deps.db))
           throw new ApiError(
             409,
             "maintenance_busy",
