@@ -18,8 +18,8 @@ those visual tokens for explorations.
 ## Interface detail
 
 Minimalist keeps the active conversation, controls and decisions in view.
-Reveal routine activity on demand, expand the composer on focus and show
-a non-default machine or context pressure even when the composer is idle.
+Reveal routine activity on demand. Keep the composer expanded in new and
+existing chats. Focusing or leaving the editor keeps its controls in place.
 Detailed surfaces workspace, progress and usage information where it belongs.
 Both presets keep approvals, failures, queues, Stop and manual disclosures
 available. Neither changes permissions or which work runs. Each detail can be

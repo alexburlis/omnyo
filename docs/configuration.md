@@ -975,9 +975,12 @@ Appearance → Interface**. The desktop **View** menu names the mode you can
 switch to. The choice applies to windows sharing the same browser profile
 and server origin.
 
-Minimalist starts with a compact follow-up box. Focus it for more controls
-or open a work summary to inspect the steps. A different machine and context
-usage from 75% appear even when the box is idle. Click your account for usage.
+Both presets keep the message box expanded in new and existing chats.
+The box shows the machine name when a chat runs on another machine.
+Context usage appears at 75% even if you hide the meter in Settings.
+
+In Minimalist, open a work summary to inspect the steps. Click your account
+for usage.
 Detailed keeps steps, times, workspace information and token counts in view
 when available. First-time setup starts with Minimalist. Existing installations
 start with Detailed. Replaying setup keeps your choice.

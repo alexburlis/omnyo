@@ -37,7 +37,6 @@ import {
   type PromptMentionResource,
   type PromptTextMention,
 } from "@omnyo/domain";
-import type { ComposerView } from "@omnyo/plugin-sdk";
 import type { ThreadResponse } from "@omnyo/server-contract";
 import { QueryClientContext } from "@tanstack/react-query";
 import { useThreadTitleMentionResources } from "@/components/thread/ThreadTitleMentions";
@@ -636,7 +635,6 @@ export interface AttachmentsConfig {
 
 interface PromptBoxCompactConfig {
   isCompact: boolean;
-  showDesktopControls?: boolean;
   placeholder?: string;
 }
 
@@ -692,7 +690,6 @@ interface PromptBoxInternalProps {
   autoFocus?: boolean;
   yieldsExistingFocus?: () => boolean;
   textEffects?: readonly ComposerTextEffectSource[];
-  onComposerLayoutChange?: (layout: ComposerView["layout"]) => void;
   header?: ReactNode;
   modeHeader?: ReactNode;
   leading?: ReactNode;
@@ -715,7 +712,6 @@ interface PromptBoxInternalProps {
   onCollapse?: () => void;
   compact?: PromptBoxCompactConfig;
   surface?: PromptBoxSurface;
-  containerCompactPlaceholder?: string;
   heightAnimationKey?: string | number;
   history?: HistoryConfig;
   inputMode?: PromptBoxInputMode;
@@ -1398,7 +1394,6 @@ export function PromptBoxInternal({
   autoFocus = true,
   yieldsExistingFocus,
   textEffects,
-  onComposerLayoutChange,
   header,
   modeHeader,
   leading,
@@ -1421,7 +1416,6 @@ export function PromptBoxInternal({
   onCollapse,
   compact,
   surface = "raised",
-  containerCompactPlaceholder,
   heightAnimationKey,
   history,
   inputMode,
@@ -1536,24 +1530,6 @@ export function PromptBoxInternal({
       formElement?.getBoundingClientRect().height ?? null;
   }, []);
 
-  useLayoutEffect(() => {
-    const formElement = formRef.current;
-
-    if (!formElement) return;
-
-    if (containerCompactPlaceholder === undefined) {
-      formElement.style.removeProperty(
-        "--promptbox-container-compact-placeholder",
-      );
-
-      return;
-    }
-
-    formElement.style.setProperty(
-      "--promptbox-container-compact-placeholder",
-      JSON.stringify(containerCompactPlaceholder),
-    );
-  }, [containerCompactPlaceholder]);
   const editorRef = useRef<Editor | null>(null);
 
   const nativePasteFormattingRef = useRef(
@@ -1705,10 +1681,6 @@ export function PromptBoxInternal({
   const resolvedComposerEditor = useResolvedComposerEditor(
     suppressPluginComposerCustomizations ? null : composerView.scope.kind,
   );
-
-  useEffect(() => {
-    onComposerLayoutChange?.(composerLayout);
-  }, [composerLayout, onComposerLayoutChange]);
 
   const pluginRichTextContributions = useMemo(() => {
     const sources: PromptDecorationSource[] = [];
@@ -4414,9 +4386,6 @@ export function PromptBoxInternal({
     typeaheadListboxId,
   ]);
 
-  const quietDesktop =
-    showCompactLayout && compact.showDesktopControls === true;
-
   const plusButton =
     plusMenu === "inline" ? (
       <ComposerPlusMenuSlot
@@ -4431,13 +4400,11 @@ export function PromptBoxInternal({
 
   const threadDetails = useComposerThreadDetails(
     composerView.scope.kind,
-    quietDesktop,
     suppressPluginComposerCustomizations,
   );
 
   const separateStatus =
     statusAccessory !== null ||
-    quietDesktop ||
     (threadDetails !== null &&
       (isCompactViewport ||
         showCompactLayout ||
@@ -4598,11 +4565,6 @@ export function PromptBoxInternal({
               >
                 {header}
               </div>
-            ) : null}
-            {quietDesktop && !showVoiceActionGroup ? (
-              <PluginComposerViewProvider value={composerView}>
-                <div className="shrink-0 pl-2 empty:hidden">{plusButton}</div>
-              </PluginComposerViewProvider>
             ) : null}
             {showCompactLayout ? (
               <AttachmentPreview

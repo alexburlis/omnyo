@@ -29,7 +29,10 @@ registerSyncedUiPreference("interface.detail", {
 
 type Options = UiPreferenceValue<"interface.options">;
 
-export type InterfaceOption = keyof Options;
+export type InterfaceOption = Exclude<
+  keyof Options,
+  "composer" | "idleDetails" | "idleTerminal"
+>;
 
 export const interfaceGroups = {
   Sidebar: {
@@ -50,9 +53,6 @@ export const interfaceGroups = {
   Composer: {
     autoFocus: "Focus the composer when opening a chat",
     contextUsage: "Show context usage below the warning threshold",
-    idleDetails: "Show thread details in the collapsed composer",
-    idleTerminal: "Show the terminal button in the collapsed composer",
-    composer: "Keep the composer expanded",
     machineName: "Show the default machine name",
     workingTime: "Show elapsed time while working",
   },
@@ -74,6 +74,8 @@ export const optionLabels = {
   ...interfaceGroups.Composer,
   ...interfaceGroups.Timeline,
 } satisfies Record<InterfaceOption, string>;
+
+const optionKeys = Object.keys(optionLabels) as InterfaceOption[];
 
 const optionsAtom = atomWithStorage<Options>(
   "omnyo.interfaceOptions",
@@ -107,6 +109,7 @@ function presetValue(key: InterfaceOption, detail: InterfaceDetail) {
     key === "apps" ||
     key === "usage" ||
     key === "presence" ||
+    key === "contextUsage" ||
     detail === "detailed"
   );
 }
@@ -115,8 +118,9 @@ export const customizedAtom = atom((get) => {
   const detail = get(interfaceDetailAtom);
   const options = get(optionsAtom);
 
-  return (Object.keys(options) as InterfaceOption[]).some(
-    (key) => options[key] !== presetValue(key, detail),
+  return optionKeys.some(
+    (key) =>
+      options[key] !== undefined && options[key] !== presetValue(key, detail),
   );
 });
 
@@ -135,9 +139,7 @@ function optionAtom(key: InterfaceOption) {
 }
 
 const options = new Map(
-  (Object.keys(optionLabels) as InterfaceOption[]).map(
-    (key) => [key, optionAtom(key)] as const,
-  ),
+  optionKeys.map((key) => [key, optionAtom(key)] as const),
 );
 
 export function interfaceOptionAtom(key: InterfaceOption) {

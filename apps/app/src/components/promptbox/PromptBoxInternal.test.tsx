@@ -2994,12 +2994,12 @@ describe("PromptBoxInternal plugin composer actions", () => {
   });
 
   it.each([
-    { compact: false, phone: false },
-    { compact: true, phone: true },
-    { compact: true, phone: false },
-  ])(
-    "keeps file changes visible and reveals workspace details on desktop expansion (compact=$compact, phone=$phone)",
-    ({ compact, phone }) => {
+    { detail: "minimalist", phone: false },
+    { detail: "detailed", phone: false },
+    { detail: "minimalist", phone: true },
+  ] as const)(
+    "keeps file changes and chat details together ($detail, phone=$phone)",
+    ({ detail, phone }) => {
       setPluginSlotRegistrations(
         "changes",
         pluginRegistrationSet([
@@ -3023,10 +3023,7 @@ describe("PromptBoxInternal plugin composer actions", () => {
       );
 
       const store = createStore();
-      store.set(
-        interfaceDetailPreferenceAtom,
-        compact && !phone ? "minimalist" : "detailed",
-      );
+      store.set(interfaceDetailPreferenceAtom, detail);
 
       render(
         <CompactViewportOverrideProvider isCompactViewport={phone}>
@@ -3039,11 +3036,7 @@ describe("PromptBoxInternal plugin composer actions", () => {
             >
               <PromptBoxInternal
                 {...createPromptBoxProps({
-                  compact: {
-                    isCompact: compact,
-                    showDesktopControls: compact && !phone,
-                  },
-                  statusAccessory: compact ? (
+                  statusAccessory: phone ? (
                     <button type="button">5080</button>
                   ) : null,
                   attachments: { items: [], onAttachFiles: vi.fn() },
@@ -3056,7 +3049,7 @@ describe("PromptBoxInternal plugin composer actions", () => {
       );
       const changes = screen.getByRole("button", { name: "3 files" });
 
-      if (compact) {
+      if (phone) {
         const row = changes.closest("[data-composer-thread-status]");
         expect(row?.closest("[data-promptbox]")).toBeTruthy();
         const machine = screen.getByRole("button", { name: "5080" });
@@ -3064,23 +3057,11 @@ describe("PromptBoxInternal plugin composer actions", () => {
         expect(machine.nextElementSibling?.contains(changes)).toBe(true);
       }
 
-      if (compact && !phone) {
-        expect(
-          screen.queryByRole("button", { name: "Chat details" }),
-        ).toBeNull();
-        expect(
-          screen.getByRole("button", { name: "Prompt actions" }),
-        ).toBeTruthy();
-        expect(changes.closest("[data-composer-thread-status]")).not.toBeNull();
-
-        return;
-      }
-
       const details = screen.getByRole("button", { name: "Chat details" });
       expect(details.parentElement?.contains(changes)).toBe(true);
       expect(details.closest("[data-promptbox]")).not.toBeNull();
 
-      if (compact)
+      if (phone)
         expect(details.closest("[data-composer-thread-status]")).not.toBeNull();
     },
   );
@@ -3355,28 +3336,6 @@ describe("PromptBoxInternal compact layout", () => {
       ).toBeTruthy();
     }));
 
-  it("publishes the container-compact placeholder for CSS", () => {
-    const baseProps = createPromptBoxProps();
-
-    const view = render(
-      <PromptBoxInternal
-        {...baseProps}
-        containerCompactPlaceholder="Reconnecting..."
-      />,
-    );
-
-    const form = requireElement<HTMLFormElement>("[data-promptbox]");
-
-    expect(
-      form.style.getPropertyValue("--promptbox-container-compact-placeholder"),
-    ).toBe('"Reconnecting..."');
-
-    view.rerender(<PromptBoxInternal {...baseProps} />);
-    expect(
-      form.style.getPropertyValue("--promptbox-container-compact-placeholder"),
-    ).toBe("");
-  });
-
   it.each([
     {
       trigger: "the compact layout",
@@ -3439,9 +3398,8 @@ describe("PromptBoxInternal compact layout", () => {
     expect(form.style.height).toBe("");
   });
 
-  it("keeps prompt actions and execution controls reachable on a compact desktop", () => {
+  it("keeps prompt actions and execution controls reachable together on desktop", () => {
     renderBox({
-      compact: { isCompact: true, showDesktopControls: true },
       promptActions,
       submitAccessory: <button type="button">Model selector</button>,
     });

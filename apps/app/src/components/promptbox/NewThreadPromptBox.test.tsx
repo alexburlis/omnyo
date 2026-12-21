@@ -1,7 +1,13 @@
 // @vitest-environment jsdom
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from "@testing-library/react";
 import type { Host } from "@omnyo/domain";
 import { makeHost } from "@omnyo/test-helpers/domain-fixtures";
 import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
@@ -48,11 +54,12 @@ afterEach(() => {
 });
 
 describe("NewThreadPromptBoxUI desktop composer", () => {
-  it("keeps the project icon and dock together with the standard editor type", () => {
+  it("keeps the docked new chat editor and controls expanded across focus and blur", () => {
     render(
       <QueryClientProvider client={new QueryClient()}>
         <TooltipProvider>
           <NewThreadPromptBoxUI
+            autoFocus={false}
             value=""
             mentionRanges={[]}
             onChange={vi.fn()}
@@ -145,6 +152,29 @@ describe("NewThreadPromptBoxUI desktop composer", () => {
       ),
     ).toBe(true);
     expect(shell.className).not.toContain("text-lead");
+
+    const editor = shell.querySelector<HTMLElement>(".ProseMirror");
+
+    if (!editor || !editorScroll || !actions) throw new Error("Editor missing");
+    const editorStyle = editorScroll.getAttribute("style");
+
+    const checkLayout = () => {
+      expect(shell.querySelector("[data-promptbox-compact]")).toBeNull();
+      expect(shell.querySelector("[data-promptbox-editor-scroll]")).toBe(
+        editorScroll,
+      );
+      expect(editorScroll.getAttribute("style")).toBe(editorStyle);
+      expect(shell.contains(actions)).toBe(true);
+      expect(actions.contains(screen.getByText("Session options"))).toBe(true);
+    };
+
+    checkLayout();
+    act(() => editor.focus());
+    expect(document.activeElement).toBe(editor);
+    checkLayout();
+    act(() => editor.blur());
+    expect(document.activeElement).not.toBe(editor);
+    checkLayout();
   });
 });
 

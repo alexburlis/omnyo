@@ -55,9 +55,7 @@ env:
 - extendedWaitUntil:
     visible: ".*follow-up.*"
     timeout: 60000
-# The compact composer collapses when it is empty. Tapping expands it and
-# focuses the editor; wait for that transition to settle before typing, or the
-# text lands nowhere.
+# Focus the editor and let the software keyboard settle before typing.
 - tapOn: ".*follow-up.*"
 - waitForAnimationToEnd:
     timeout: 5000
