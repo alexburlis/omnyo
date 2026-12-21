@@ -206,7 +206,8 @@ function describeInstallRequestFailure(error: unknown): {
   const connectionLost =
     httpError === null
       ? error instanceof TypeError || error instanceof OmnyoRequestTimeoutError
-      : CONNECTION_LOST_HTTP_STATUSES.has(httpError.status);
+      : httpError.code !== "runtime_update_busy" &&
+        CONNECTION_LOST_HTTP_STATUSES.has(httpError.status);
 
   if (connectionLost) {
     return {

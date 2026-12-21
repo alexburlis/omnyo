@@ -355,7 +355,36 @@ describe("useProviderCliInstallRunner", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
-  it("resolves cached hostName and shows active work copy on 502 runtime_update_busy", async () => {
+  it("keeps a busy worker's reason and never offers to interrupt a command", async () => {
+    const { result } = renderRunner();
+    const message = "Worker activity prevents a provider update: commands 1";
+    act(() =>
+      result.current.startInstall({
+        hostId: "host_1",
+        issue: issueForProvider("codex", "install"),
+      }),
+    );
+    await act(async () =>
+      installAt(0).reject(
+        new OmnyoHttpError({
+          status: 502,
+          code: "runtime_update_busy",
+          message,
+          body: { code: "runtime_update_busy", message },
+        }),
+      ),
+    );
+
+    expect(result.current.pendingForceConfirmation).toBeNull();
+    expect(result.current.failuresByJobKey.get("host_1:codex")).toMatchObject({
+      kind: "command",
+      logDialogState: { code: "runtime_update_busy", message },
+    });
+    expect(installHostProviderCliMock).toHaveBeenCalledTimes(1);
+    expect(installAt(0).args.confirmInterruptingThreads).toBe(false);
+  });
+
+  it("resolves cached hostName for running chats with no reported count", async () => {
     queryClient.setQueryData(hostsQueryKey(false), [
       makeHost({ id: "host_1", name: "workstation" }),
     ]);
@@ -373,12 +402,12 @@ describe("useProviderCliInstallRunner", () => {
     await act(async () =>
       installAt(0).reject(
         new OmnyoHttpError({
-          status: 502,
-          code: "runtime_update_busy",
-          message: "Worker activity prevents a provider update: commands 1",
+          status: 409,
+          code: "threads_running",
+          message: "Chats are running on this machine.",
           body: {
-            code: "runtime_update_busy",
-            message: "Worker activity prevents a provider update: commands 1",
+            code: "threads_running",
+            message: "Chats are running on this machine.",
           },
         }),
       ),

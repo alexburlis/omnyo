@@ -648,11 +648,13 @@ export function useSystemVersion(options?: QueryOptions) {
 interface UseHostProviderCliStatusArgs {
   hostId: string | null;
   enabled?: boolean;
+  refreshOnOpen?: boolean;
 }
 
 export function useHostProviderCliStatus({
   hostId,
   enabled,
+  refreshOnOpen = false,
 }: UseHostProviderCliStatusArgs) {
   return useQuery<ProviderCliStatusResponse>({
     queryKey: hostProviderCliStatusQueryKey(hostId),
@@ -667,6 +669,8 @@ export function useHostProviderCliStatus({
       }),
     enabled: (enabled ?? true) && hostId !== null,
     ...SESSION_STATIC_QUERY_POLICY,
+
+    ...(refreshOnOpen ? { refetchOnMount: true, staleTime: 5 * 60_000 } : {}),
   });
 }
 

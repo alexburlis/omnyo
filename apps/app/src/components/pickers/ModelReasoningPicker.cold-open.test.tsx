@@ -95,7 +95,10 @@ it("keeps search typing and keyboard selection across the first menu download", 
   fireEvent.change(search, { target: { value: "o4m" } });
   fireEvent.keyDown(search, { key: "ArrowDown" });
   expect(menu.imports).toBe(1);
-  await act(async () => menu.release());
+  await act(async () => {
+    menu.release();
+    await vi.dynamicImportSettled();
+  });
   expect(await screen.findByText("o4-mini")).toBeTruthy();
   expect(screen.queryByText("Sonnet")).toBeNull();
   expect(search).toHaveProperty("value", "o4m");

@@ -214,6 +214,7 @@ describe("modelPickerNavEntries", () => {
   const opusRow = row("claude-code", "claude-opus-5-5");
 
   const favoriteRow: FavoriteRow = {
+    providerId: "claude-code",
     key: modelPickerFavoriteRowKey("claude-code", "claude-opus-5-5", "default"),
     modelLabel: "Opus 5.5",
     icon: undefined,

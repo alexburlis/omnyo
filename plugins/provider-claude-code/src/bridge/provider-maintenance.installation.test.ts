@@ -1,15 +1,18 @@
-import { describe, expect, it, vi } from "vitest";
+import fs from "node:fs/promises";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const state = vi.hoisted<{
   tags: string;
   channel: string;
   compatibilityOnly: boolean;
   executablePath: string | null;
+  version: string | null;
 }>(() => ({
   tags: "",
   channel: "latest",
   compatibilityOnly: false,
   executablePath: "/test/claude",
+  version: "2.1.274 (Claude Code)",
 }));
 
 vi.mock("@omnyo/plugin-sdk/provider-bridge", async (importOriginal) => ({
@@ -29,7 +32,7 @@ vi.mock("@omnyo/plugin-sdk/provider-bridge", async (importOriginal) => ({
 
     if (args[0] === "view") return state.tags;
 
-    if (args[0] === "--version") return "2.1.274 (Claude Code)";
+    if (args[0] === "--version") return state.version;
 
     if (args[0] === "doctor") {
       return `Running: native\nAuto-update channel: ${state.channel}`;
@@ -47,6 +50,32 @@ import {
 const tags = { stable: "2.1.274", latest: "2.1.283", next: "2.1.283" };
 
 describe("Claude Code installation status", () => {
+  beforeEach(() => {
+    vi.stubEnv("OMNYO_CLAUDE_CODE_EXECUTABLE", undefined);
+    vi.spyOn(fs, "access").mockRejectedValue(new Error("Missing CLI"));
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+    state.executablePath = "/test/claude";
+    state.version = "2.1.274 (Claude Code)";
+  });
+
+  it("offers a verified install when no executable or version is available", async () => {
+    state.executablePath = null;
+    state.version = null;
+
+    expect(await getClaudeProviderInstallationStatus()).toMatchObject({
+      installed: false,
+      installAction: { kind: "install" },
+    });
+    expect(await getClaudeProviderInstallationRun("install")).toMatchObject({
+      available: true,
+      verification: { kind: "installed" },
+    });
+  });
+
   it.each([
     "C:\\Users\\pc\\.local\\bin\\claude.exe",
     "C:\\Users\\Test User\\.local\\bin\\claude.exe",
@@ -57,20 +86,16 @@ describe("Claude Code installation status", () => {
     state.channel = "latest";
     state.executablePath = executablePath;
 
-    try {
-      const run = await getClaudeProviderInstallationRun("update");
+    const run = await getClaudeProviderInstallationRun("update");
 
-      expect(run).toMatchObject({
-        available: true,
-        command: {
-          command: executablePath ?? "claude",
-          args: ["update"],
-          displayCommand: "claude update",
-        },
-      });
-    } finally {
-      state.executablePath = "/test/claude";
-    }
+    expect(run).toMatchObject({
+      available: true,
+      command: {
+        command: executablePath ?? "claude",
+        args: ["update"],
+        displayCommand: "claude update",
+      },
+    });
   });
 
   it("checks the local installation without npm or doctor probes", async () => {

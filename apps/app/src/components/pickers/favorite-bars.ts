@@ -26,6 +26,7 @@ type ProviderIcon = ModelFavoriteChipItem["icon"];
 export type FavoriteSelection = Required<ModelPickerSelection>;
 
 export interface CurrentPick {
+  unavailable?: Extract<FavoriteAvailability, { state: "unavailable" }>;
   selection: FavoriteSelection;
   description: FavoriteDescription;
   icon: ProviderIcon;
@@ -65,6 +66,7 @@ export interface FavoriteGroup {
 
 export interface FavoriteRow {
   key: string;
+  providerId: string;
   modelLabel: string;
   icon: ProviderIcon;
   tierLabel: string | null;
@@ -287,7 +289,7 @@ function currentPickSegment(current: CurrentPick): FavoritePick {
     tierLabel: null,
     current: true,
     pinned: false,
-    availability: READY,
+    availability: current.unavailable ?? READY,
   };
 }
 
@@ -347,7 +349,7 @@ function fallbackGroup(current: CurrentPick): FavoriteGroup {
         tierLabel: null,
         current: effort.value === level,
         pinned: false,
-        availability: READY,
+        availability: current.unavailable ?? READY,
       };
     });
 
@@ -498,6 +500,7 @@ function favoriteRows(
 
       return {
         key,
+        providerId: draft.providerId,
         modelLabel: draft.modelLabel,
         icon: draft.icon,
         tierLabel: draft.tierLabel,
@@ -525,7 +528,10 @@ function favoriteModel(
     effortLabel: group.current ? current.description.reasoningLabel : null,
     tierLabel: group.current ? current.description.serviceTierLabel : null,
     landing: group.current
-      ? { state: "ready", selection: current.selection }
+      ? (current.unavailable ?? {
+          state: "ready",
+          selection: current.selection,
+        })
       : current.landOn(group.providerId, group.model),
     keep: pinned ? null : current.selection,
   };

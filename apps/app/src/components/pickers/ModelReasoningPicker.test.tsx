@@ -21,7 +21,11 @@ import {
   type ReasoningLevel,
   type ServiceTier,
 } from "@omnyo/domain";
-import { makeProviderInfo } from "@omnyo/test-helpers/domain-fixtures";
+import {
+  makeEnvironment,
+  makeHost,
+  makeProviderInfo,
+} from "@omnyo/test-helpers/domain-fixtures";
 import type {
   SystemExecutionOptionsModelLoadError,
   SystemExecutionOptionsModelNotice,
@@ -30,11 +34,20 @@ import type {
 } from "@omnyo/server-contract";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
+  environmentQueryKey,
+  hostProviderCliStatusQueryKey,
+  hostsQueryKey,
   systemConfigQueryKey,
   systemExecutionOptionsQueryKey,
+  systemProviderCatalogQueryKey,
   uiPreferencesQueryKey,
 } from "@/hooks/queries/query-keys";
 import { sdk } from "@/lib/sdk";
+import {
+  registerProviderCliInstallQueryClient,
+  resetProviderCliInstallStoreForTests,
+} from "@/components/provider-cli/provider-cli-install-store";
+import type { ProviderCliStatus } from "@omnyo/host-daemon-contract";
 import { renderWithProviders } from "@/test/renderWithProviders";
 import { expectNonmodalPicker } from "@/test/nonmodal-picker";
 import { createQueryClientTestHarness } from "@/test/queryClientTestHarness";
@@ -90,6 +103,12 @@ vi.mock("@/lib/sdk", async () => {
         config: createPendingMethod(),
       },
       providers: { catalog: createPendingMethod() },
+      environments: { get: createPendingMethod() },
+      hosts: {
+        list: createPendingMethod(),
+        providerCliStatus: createPendingMethod(),
+        installProviderCli: createPendingMethod(),
+      },
     },
     OmnyoHttpError: MockOmnyoHttpError,
   };
@@ -481,6 +500,7 @@ function renderPicker({
 
 afterEach(() => {
   cleanup();
+  resetProviderCliInstallStoreForTests();
   commandHandlers.clear();
   vi.clearAllMocks();
   vi.restoreAllMocks();
@@ -498,6 +518,31 @@ it("hides an unlisted selected model label in streamer mode without changing the
   expect(screen.queryByText("private-preview-model")).toBeNull();
   expect(onModelChange).not.toHaveBeenCalled();
 });
+
+function missingCli(
+  displayName: string,
+  executableName: string,
+): ProviderCliStatus {
+  return {
+    displayName,
+    executableName,
+    installed: false,
+    executablePath: null,
+    currentVersion: null,
+    latestVersion: null,
+    installSource: "notInstalled",
+    minimumSupportedVersion: null,
+    npmPackageName: null,
+    npmGlobalPackageVersion: null,
+    needsUpdate: false,
+    versionUnsupported: false,
+    installAction: {
+      kind: "install",
+      label: "Install",
+      command: `${executableName} install`,
+    },
+  };
+}
 
 describe("ModelReasoningPicker", () => {
   beforeAll(() => ModelReasoningMenu.preload());
@@ -651,6 +696,279 @@ describe("ModelReasoningPicker", () => {
     expect(screen.getByTestId("provider-mask-icon").classList).toContain(
       "size-4",
     );
+  });
+
+  it("installs once for multiple unavailable favorites on the environment host and refreshes the models without switching", async () => {
+    const host = makeHost({ id: "worker", name: "Laptop" });
+    const environment = makeEnvironment({ hostId: host.id });
+    const cli = missingCli("Claude Code", "claude");
+
+    const opus = favoriteOf(
+      "claude-opus-5-5",
+      "high",
+      "default",
+      "claude-code",
+    );
+
+    const { queryClient, onSelectionChange } = renderPicker({
+      providerRouting: { environmentId: environment.id },
+      alternateProviderModels: [],
+      favorites: [opus, { ...opus, model: "claude-fable-5-2" }],
+    });
+
+    queryClient.setQueryData(hostsQueryKey(false), [makeHost(), host]);
+    queryClient.setQueryData(environmentQueryKey(environment.id), environment);
+    queryClient.setQueryData(hostProviderCliStatusQueryKey(host.id), {
+      "claude-code": cli,
+    });
+    registerProviderCliInstallQueryClient(queryClient);
+    vi.mocked(sdk.hosts.installProviderCli).mockResolvedValueOnce([
+      {
+        type: "completed",
+        provider: "claude-code",
+        success: true,
+        exitCode: 0,
+        signal: null,
+      },
+    ]);
+    vi.mocked(sdk.hosts.providerCliStatus).mockResolvedValueOnce({
+      "claude-code": {
+        ...cli,
+        installed: true,
+        installAction: null,
+        installSource: "external",
+      },
+    });
+    vi.mocked(sdk.system.executionOptions).mockResolvedValueOnce(
+      executionOptions({
+        providers: [
+          makeProviderInfo({ id: "claude-code", displayName: "Claude Code" }),
+        ],
+        models: [
+          availableModel({
+            value: opus.model,
+            label: "Opus 5.5",
+            efforts: ["high"],
+          }),
+        ],
+      }),
+    );
+
+    openFavorites();
+    expect(screen.getByText("Opus 5.5")).toBeTruthy();
+    expect(screen.getByText("Fable 5.2")).toBeTruthy();
+
+    const install = screen.getByRole("button", {
+      name: "Install Claude Code on Laptop",
+    });
+
+    fireEvent.click(install);
+    fireEvent.click(install);
+    expect(install).toHaveProperty("disabled", true);
+    expect(sdk.hosts.installProviderCli).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        hostId: host.id,
+        provider: "claude-code",
+        actionKind: "install",
+        confirmInterruptingThreads: false,
+      }),
+    );
+
+    const pick = () =>
+      screen.getByRole("button", { name: "Switch to Opus 5.5, High" });
+
+    await waitFor(() => {
+      expect(
+        screen.queryByRole("button", { name: /Install Claude Code/ }),
+      ).toBeNull();
+      expect(pick().hasAttribute("aria-disabled")).toBe(false);
+    });
+    expect(sdk.hosts.providerCliStatus).toHaveBeenCalledWith(
+      expect.objectContaining({ hostId: host.id }),
+    );
+    expect(onSelectionChange).not.toHaveBeenCalled();
+    fireEvent.click(pick());
+    expect(onSelectionChange).toHaveBeenCalledExactlyOnceWith(opus);
+  });
+
+  it("offers a missing installed-only CLI in favorites, search and All models, with inline retry", async () => {
+    const host = makeHost({ name: "Worker" });
+    const provider = "acp-antigravity";
+
+    const { queryClient, onSelectionChange } = renderPicker({
+      providerRouting: { hostId: host.id },
+      pickerProviderOptions: [providerOptions[0]],
+      favorites: [favoriteOf("gemini-4-neon", "high", "default", provider)],
+      compact: true,
+    });
+
+    queryClient.setQueryData(hostsQueryKey(false), [host]);
+    queryClient.setQueryData(hostProviderCliStatusQueryKey(host.id), {
+      [provider]: missingCli("Antigravity", "agy"),
+    });
+    vi.mocked(sdk.hosts.installProviderCli).mockResolvedValueOnce([
+      {
+        type: "completed",
+        provider,
+        success: false,
+        exitCode: 1,
+        signal: null,
+      },
+    ]);
+    openFavorites();
+    expect(await screen.findByText("Gemini 4 Neon")).toBeTruthy();
+
+    const button = () =>
+      screen.getByRole("button", { name: "Install Antigravity on Worker" });
+
+    expect(button()).toBeTruthy();
+    showAllModels();
+    const search = await screen.findByPlaceholderText("Search models");
+    expect(button()).toBeTruthy();
+    fireEvent.change(search, { target: { value: "unrelated" } });
+    expect(screen.queryByText("Install Antigravity")).toBeNull();
+    fireEvent.change(search, { target: { value: "gemini" } });
+    fireEvent.click(button());
+
+    const retry = await screen.findByRole("button", {
+      name: "Retry Antigravity install on Worker",
+    });
+
+    fireEvent.click(retry);
+    expect(sdk.hosts.installProviderCli).toHaveBeenCalledTimes(2);
+    expect(sdk.hosts.installProviderCli).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        provider,
+        hostId: host.id,
+        actionKind: "install",
+        confirmInterruptingThreads: false,
+      }),
+    );
+    expect(onSelectionChange).not.toHaveBeenCalled();
+  });
+
+  it("blocks an unpinned current pick while its CLI is missing", () => {
+    const host = makeHost({ name: "Laptop" });
+
+    const { queryClient, onSelectionChange } = renderPicker({
+      providerRouting: { hostId: host.id },
+      favorites: [
+        favoriteOf("claude-opus-4-7", "medium", "default", "claude-code"),
+      ],
+    });
+
+    queryClient.setQueryData(hostsQueryKey(false), [host]);
+    queryClient.setQueryData(hostProviderCliStatusQueryKey(host.id), {
+      codex: missingCli("Codex", "codex"),
+    });
+
+    openFavorites();
+
+    const pick = screen
+      .getByTitle("Codex CLI not installed")
+      .closest("button")!;
+
+    expect(pick.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(pick);
+    expect(onSelectionChange).not.toHaveBeenCalled();
+    expect(
+      screen.getByRole("button", { name: "Install Codex on Laptop" }),
+    ).toBeTruthy();
+  });
+
+  it("shows an install action only for a connected, enabled, missing and installable CLI on the selected machine", async () => {
+    const host = makeHost({ name: "Laptop" });
+    const alternate = makeHost({ id: "other", name: "Desktop" });
+
+    const { queryClient } = renderPicker({
+      providerRouting: { hostId: host.id },
+      modelOptions: [],
+      modelLoadError: {
+        providerId: "codex",
+        code: "missing_executable",
+        detail: null,
+      },
+    });
+
+    const cli = missingCli("Codex", "codex");
+    queryClient.setQueryData(hostsQueryKey(false), [host, alternate]);
+    queryClient.setQueryData(hostProviderCliStatusQueryKey(host.id), {
+      codex: cli,
+      "claude-code": {
+        ...missingCli("Claude Code", "claude"),
+        installed: true,
+      },
+      disabled: missingCli("Disabled", "disabled"),
+      manual: { ...missingCli("Manual", "manual"), installAction: null },
+    });
+    queryClient.setQueryData(systemProviderCatalogQueryKey(), [
+      {
+        id: "disabled",
+        enabled: false,
+        pluginEnabled: true,
+        displayName: "Disabled",
+      },
+    ]);
+    queryClient.setQueryData(hostProviderCliStatusQueryKey(alternate.id), {
+      codex: cli,
+    });
+    openPicker();
+
+    const actions = () =>
+      screen.queryAllByRole("button", { name: /^Install / });
+
+    expect(actions()).toHaveLength(1);
+    expect(actions()[0].getAttribute("aria-label")).toBe(
+      "Install Codex on Laptop",
+    );
+    act(() => {
+      queryClient.setQueryData(hostsQueryKey(false), [
+        { ...host, status: "disconnected", updatedAt: 1 },
+        alternate,
+      ]);
+    });
+    await waitFor(() => expect(actions()).toHaveLength(0));
+    expect(sdk.hosts.installProviderCli).not.toHaveBeenCalled();
+  });
+
+  it("rechecks CLI status on reopening after an external install, without probing on hover", async () => {
+    const host = makeHost();
+
+    const { queryClient } = renderPicker({
+      providerRouting: { hostId: host.id },
+    });
+
+    queryClient.setQueryData(hostsQueryKey(false), [host]);
+    const key = hostProviderCliStatusQueryKey(host.id);
+    const claude = missingCli("Claude Code", "claude");
+    queryClient.setQueryData(key, { "claude-code": claude });
+    fireEvent.focus(getTrigger());
+    openPicker();
+    expect(screen.getByText("Install Claude Code")).toBeTruthy();
+    fireEvent.keyDown(screen.getByPlaceholderText("Search models"), {
+      key: "Escape",
+    });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await act(() => queryClient.invalidateQueries({ queryKey: key }));
+    expect(sdk.hosts.providerCliStatus).not.toHaveBeenCalled();
+    vi.mocked(sdk.hosts.providerCliStatus).mockResolvedValueOnce({
+      "claude-code": {
+        ...claude,
+        installed: true,
+        installAction: null,
+        installSource: "external",
+      },
+    });
+    openPicker();
+    await waitFor(() =>
+      expect(sdk.hosts.providerCliStatus).toHaveBeenCalledTimes(1),
+    );
+    await waitFor(() =>
+      expect(screen.queryByText(/Install Claude Code|Checking…/)).toBeNull(),
+    );
+    expect(
+      screen.getByRole("button", { name: "Opus 4.7, Medium reasoning" }),
+    ).toHaveProperty("disabled", false);
   });
 
   it("shows a failed provider's error under its own group and keeps the other providers selectable", () => {
