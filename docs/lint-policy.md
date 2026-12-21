@@ -66,6 +66,9 @@ catalogs, skills staged on the server, coordinator moves, encrypted machine
 environment storage, bootstrap and distribution artifacts, server themes,
 primary-host identity, data-directory agent instructions and startup. These
 exceptions retain the ban on importing host-daemon workspace and watcher modules.
+The macOS coordinator checks its installed executable, LaunchAgent plist and
+launch targets before replacing a running service. Only
+`services/hosts/macos-service-replacement.ts` gets this installation exception.
 The stopped identity controller and its entry read only bound server profile and
 artifact inputs through the existing maintenance and archive owners.
 The finite worker bridge artifact owner reads its protected selection and verified
