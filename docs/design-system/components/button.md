@@ -170,7 +170,7 @@ Counts are from 17 December 2026 and leave out tests and stories.
 | `apps/app/src/components/pickers/ModelPickerMatrix.tsx:1035`, `ModelReasoningPicker.tsx:2020` | `size-6 rounded-sm`, `focus-visible:ring-1` |
 | `apps/app/src/components/thread/decision-view/DecisionView.tsx:372`, `:387` | `size-6 rounded-full` previous and next |
 | `apps/app/src/components/sharing/SharePopover.tsx:509`, `ThreadCommentsPanel.tsx:247` | `rounded p-0.5` dismiss in an error line |
-| `apps/app/src/views/thread-detail/PaneTabStrip.tsx:575`, `:707`, `ThreadDetailHeader.tsx:587` | `size-5` close and copy glyphs |
+| `apps/app/src/views/thread-detail/ThreadDetailHeader.tsx:587` | `size-5` copy glyph |
 | `apps/app/src/components/ui/open-in-editor-button.tsx:21`, `markdown-preview.tsx:936` | `size-5` code-block actions |
 | `plugins/team-chat/app/MessageComposer.tsx:1012`–`1061` | The formatting toolbar: `size-6`, no focus ring, 24 px on touch |
 | `plugins/team-chat/app/ChannelTimeline.tsx:808`–`933`, `ChatSidebar.tsx:824`–`1596`, `ThreadPane.tsx:318`, `app.tsx:500`–`727` | `rounded-md p-1` or `p-0.5` message and sidebar actions |

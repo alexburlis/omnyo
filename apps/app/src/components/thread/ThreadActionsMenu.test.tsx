@@ -109,7 +109,6 @@ function commandBinding(
     | "thread.archive"
     | "thread.copyLink"
     | "thread.shelve"
-    | "pane.tab.new"
     | "pane.close",
   key: string,
   modifier: "alt" | "shift",
@@ -273,7 +272,7 @@ const defaultRequestRename = vi.fn();
 
 function twoPaneLayout(focusedPaneId: string): SplitLayout {
   return {
-    version: 2,
+    version: 3,
     root: {
       type: "split",
       dir: "row",
@@ -282,32 +281,20 @@ function twoPaneLayout(focusedPaneId: string): SplitLayout {
         {
           type: "pane",
           paneId: "pane_other",
-          tabs: [
-            {
-              tabId: "tab-1",
-              content: {
-                kind: "thread",
-                projectId: "proj_a",
-                threadId: "thr_other",
-              },
-            },
-          ],
-          activeTabId: "tab-1",
+          content: {
+            kind: "thread",
+            projectId: "proj_a",
+            threadId: "thr_other",
+          },
         },
         {
           type: "pane",
           paneId: "pane_target",
-          tabs: [
-            {
-              tabId: "tab-2",
-              content: {
-                kind: "thread",
-                projectId: baseThread.projectId,
-                threadId: baseThread.id,
-              },
-            },
-          ],
-          activeTabId: "tab-2",
+          content: {
+            kind: "thread",
+            projectId: baseThread.projectId,
+            threadId: baseThread.id,
+          },
         },
       ],
     },
@@ -486,7 +473,6 @@ describe.each(SURFACES)("thread actions on the $name", (surface) => {
       layout: null,
       desktop: [
         "Open hereClick",
-        "Open in new tab⌥ Click",
         "Open beside⌘ Click",
         "New chat in environment",
         "Copy link",
@@ -525,7 +511,6 @@ describe.each(SURFACES)("thread actions on the $name", (surface) => {
       layout: null,
       desktop: [
         "Open hereClick",
-        "Open in new tab⌥ Click",
         "Open beside⌘ Click",
         "New chat in environment",
         "Copy link",
@@ -572,7 +557,6 @@ describe.each(SURFACES)("thread actions on the $name", (surface) => {
       layout: null,
       desktop: [
         "Open hereClick",
-        "Open in new tab⌥ Click",
         "Open beside⌘ Click",
         "Copy link",
         "---",
@@ -608,7 +592,6 @@ describe.each(SURFACES)("thread actions on the $name", (surface) => {
       layout: null,
       desktop: [
         "Open hereClick",
-        "Open in new tab⌥ Click",
         "New chat in environment",
         "Copy link",
         "---",
@@ -646,7 +629,6 @@ describe.each(SURFACES)("thread actions on the $name", (surface) => {
       layout: twoPaneLayout("pane_other"),
       desktop: [
         "Open hereClick",
-        "Open in new tab⌥ Click",
         "Open beside⌘ Click",
         "New chat in environment",
         "Copy link",
@@ -688,7 +670,6 @@ describe.each(SURFACES)("thread actions on the $name", (surface) => {
       layout: twoPaneLayout("pane_target"),
       desktop: [
         "Open hereClick",
-        "Open in new tab⌥ Click",
         "New chat in environment",
         "Copy link",
         "---",
@@ -919,10 +900,7 @@ describe.each(SURFACES)("thread actions on the $name", (surface) => {
   });
 
   it("shows pane shortcuts beside the pane rows merged into the menu", async () => {
-    shortcutState.keybindings = [
-      commandBinding("pane.tab.new", "t", "shift"),
-      commandBinding("pane.close", "w", "shift"),
-    ];
+    shortcutState.keybindings = [commandBinding("pane.close", "w", "shift")];
 
     const paneRow = (key: string, label: string) => ({
       key,
@@ -934,10 +912,7 @@ describe.each(SURFACES)("thread actions on the $name", (surface) => {
       surface,
       {
         thread: baseThread,
-        inline: [
-          paneRow("pane/new-tab", "New tab"),
-          paneRow("pane/close", "Close pane"),
-        ],
+        inline: [paneRow("pane/close", "Close pane")],
       },
       { commands: true },
     );
@@ -948,9 +923,6 @@ describe.each(SURFACES)("thread actions on the $name", (surface) => {
         name.length,
       );
 
-    expect(await shortcutBeside("New tab")).toBe(
-      surface.compact ? "" : "Ctrl + Shift + T",
-    );
     expect(await shortcutBeside("Close pane")).toBe(
       surface.compact ? "" : "Ctrl + Shift + W",
     );
@@ -963,9 +935,9 @@ describe.each(SURFACES)("thread actions on the $name", (surface) => {
         thread: baseThread,
         inline: [
           {
-            key: "pane/new-tab",
+            key: "pane/new-chat-beside",
             group: PANE_MENU_GROUP,
-            action: { icon: "Plus", label: "New tab", run: vi.fn() },
+            action: { icon: "Plus", label: "New chat beside", run: vi.fn() },
           },
           {
             key: "pane/close",
@@ -998,12 +970,12 @@ describe.each(SURFACES)("thread actions on the $name", (surface) => {
 
     const rows = await menuRows();
     const lifecycleIndex = rows.indexOf("Glance lifecycle");
-    const newTabIndex = rows.indexOf("New tab");
+    const besideIndex = rows.indexOf("New chat beside");
     const closePaneIndex = rows.indexOf("Close pane");
 
     expect(lifecycleIndex).toBeGreaterThan(-1);
-    expect(newTabIndex).toBeGreaterThan(lifecycleIndex);
-    expect(closePaneIndex).toBe(newTabIndex + 1);
+    expect(besideIndex).toBeGreaterThan(lifecycleIndex);
+    expect(closePaneIndex).toBe(besideIndex + 1);
   });
 
   it("falls back to Omnyo's rename dialog when the surface has no editor", async () => {
@@ -1248,7 +1220,6 @@ describe("thread action registrations", () => {
       screen.getAllByRole("listitem").map((item) => item.textContent),
     ).toEqual([
       "omnyo--core/openHere",
-      "omnyo--core/openInTab",
       "omnyo--core/split",
       "omnyo--core/newThreadInEnvironment",
       "omnyo--core/copyLink",

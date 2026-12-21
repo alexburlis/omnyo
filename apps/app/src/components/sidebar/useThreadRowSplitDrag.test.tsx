@@ -11,6 +11,7 @@ import {
 } from "@testing-library/react";
 import { createStore, Provider } from "jotai";
 import type { ReactNode } from "react";
+import { MemoryRouter } from "react-router-dom";
 import { splitLayoutAtom } from "@/lib/split-layout/atoms";
 import { appToast } from "@/components/ui/app-toast";
 import {
@@ -18,7 +19,7 @@ import {
   createPaneNode,
   findPane,
   findPaneByThread,
-  findTabByContent,
+  findPaneByContent,
   listPanes,
 } from "@/lib/split-layout";
 import { PANE_LIMIT_TOAST_MESSAGE } from "@/lib/split-layout/openPaneContentInSplit";
@@ -49,12 +50,12 @@ function pane(paneId: string, threadId: string): LayoutNode {
 }
 
 function singlePane(): SplitLayout {
-  return { version: 2, root: pane("pane-1", "t1"), focusedPaneId: "pane-1" };
+  return { version: 3, root: pane("pane-1", "t1"), focusedPaneId: "pane-1" };
 }
 
 function twoPanes(): SplitLayout {
   return {
-    version: 2,
+    version: 3,
     root: {
       type: "split",
       dir: "row",
@@ -67,7 +68,7 @@ function twoPanes(): SplitLayout {
 
 function eightPanes(): SplitLayout {
   return {
-    version: 2,
+    version: 3,
     root: {
       type: "split",
       dir: "row",
@@ -86,7 +87,9 @@ function renderOpenInSplit(threadId: string, layout: SplitLayout | null) {
 
   const wrapper = ({ children }: { children: ReactNode }) => (
     <Provider store={store}>
-      <RouteNavigationProvider>{children}</RouteNavigationProvider>
+      <MemoryRouter initialEntries={["/projects/p1/threads/t1"]}>
+        <RouteNavigationProvider>{children}</RouteNavigationProvider>
+      </MemoryRouter>
     </Provider>
   );
 
@@ -137,7 +140,7 @@ describe("useThreadRowSplitDrag — openInSplit (cmd-click / context-menu entry)
     });
   });
 
-  it("opens as a tab with a toast at the eight-pane cap", () => {
+  it("replaces the focused destination with a notice at the eight-pane cap", () => {
     const toastSpy = vi
       .spyOn(appToast, "message")
       .mockImplementation(() => "toast-id");
@@ -146,9 +149,9 @@ describe("useThreadRowSplitDrag — openInSplit (cmd-click / context-menu entry)
     openInSplit();
     const layout = store.get(splitLayoutAtom);
     expect(countPanes(layout!.root)).toBe(8);
-    expect(findTabByContent(layout!.root, content("t9"))).not.toBeNull();
-    expect(findTabByContent(layout!.root, content("t1"))).not.toBeNull();
-    expect(findPane(layout!.root, "pane-1")?.tabs).toHaveLength(2);
+    expect(findPaneByContent(layout!.root, content("t9"))).not.toBeNull();
+    expect(findPaneByContent(layout!.root, content("t1"))).toBeNull();
+    expect(findPane(layout!.root, "pane-1")?.content).toEqual(content("t9"));
     expect(toastSpy).toHaveBeenCalledWith(PANE_LIMIT_TOAST_MESSAGE);
     toastSpy.mockRestore();
     expect(navigateSpy).toHaveBeenCalledWith("/projects/p1/threads/t9");
@@ -289,7 +292,9 @@ describe("useThreadRowSplitDrag — real drag session integration", () => {
     render(body, {
       wrapper: ({ children }: { children: ReactNode }) => (
         <Provider store={store}>
-          <RouteNavigationProvider>{children}</RouteNavigationProvider>
+          <MemoryRouter initialEntries={["/projects/p1/threads/t1"]}>
+            <RouteNavigationProvider>{children}</RouteNavigationProvider>
+          </MemoryRouter>
         </Provider>
       ),
     });

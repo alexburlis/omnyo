@@ -81,7 +81,6 @@ import {
   PaneHeaderMenuItems,
   usePaneMenuInlineItems,
 } from "./PaneHeaderContextMenu";
-import { PaneTabStrip } from "./PaneTabStrip";
 import type { PluginThreadActionsInlineItem } from "@omnyo/plugin-sdk";
 import { useSplitPaneIsNarrow } from "./useSplitPaneIsNarrow";
 
@@ -163,19 +162,11 @@ export function ThreadDetailHeader({
   const usesDesktopChrome = shouldUseMacosDesktopChrome(desktopInfo);
   const headerRef = useRef<HTMLElement | null>(null);
 
-  const {
-    beginPaneDrag,
-    isFocused,
-    isSplitPane,
-    isTopRow,
-    ownsWindowTopLeft,
-    tabs = [],
-  } = usePaneContext();
+  const { beginPaneDrag, isFocused, isSplitPane, isTopRow, ownsWindowTopLeft } =
+    usePaneContext();
 
-  const hasMultipleTabs = !isCompactViewport && tabs.length >= 2;
   const paneMenuItems = usePaneMenuInlineItems({ onRequestClose: onClosePane });
-  // INVARIANT: the pane rows live in exactly one "..." menu; the tab strip hides the thread menu, so the pane menu returns then.
-  const showsPaneMenu = hasMultipleTabs || actionsMenu === null;
+  const showsPaneMenu = actionsMenu === null;
 
   useAppCommandHandler("thread.rename", () => {
     if (!isFocused) return false;
@@ -197,7 +188,7 @@ export function ThreadDetailHeader({
   const usesResponsiveActionOverflow =
     isCompactViewport ||
     isNarrowHeader ||
-    (collapseActions && !hasMultipleTabs && actionsMenu !== null);
+    (collapseActions && actionsMenu !== null);
 
   const handleTitlePointerDown = (event: ReactPointerEvent) => {
     if (isEditing || !beginPaneDrag || event.button !== 0) {
@@ -236,10 +227,7 @@ export function ThreadDetailHeader({
     );
 
   const archiveFoldsIntoMenu =
-    usesResponsiveActionOverflow &&
-    !isCompactViewport &&
-    !hasMultipleTabs &&
-    menu !== null;
+    usesResponsiveActionOverflow && !isCompactViewport && menu !== null;
 
   // INVARIANT: below 26rem the title outranks companion and plugin chips.
   const workflowActions = isCompactViewport ? null : (
@@ -351,9 +339,7 @@ export function ThreadDetailHeader({
     </ContextMenu>
   );
 
-  const center = hasMultipleTabs ? (
-    <PaneTabStrip />
-  ) : (
+  const center = (
     <>
       {isEditing ? null : (
         <span className="contents @max-[12rem]/page-header:hidden">
@@ -367,7 +353,7 @@ export function ThreadDetailHeader({
 
   const actions = (
     <>
-      {hasMultipleTabs ? null : workflowActions}
+      {workflowActions}
       {isCompactViewport ? (
         <MobileNeedsYouHeaderButton threadId={threadId} />
       ) : null}
@@ -376,9 +362,7 @@ export function ThreadDetailHeader({
         threadId={threadId}
         open={shareOpen}
         onOpenChange={setShareOpen}
-        trigger={
-          isCompactViewport || hasMultipleTabs ? "hidden" : "when-shared"
-        }
+        trigger={isCompactViewport ? "hidden" : "when-shared"}
       />
       <div
         className={cn(
@@ -393,7 +377,7 @@ export function ThreadDetailHeader({
             compact={isCompactViewport}
           />
         )}
-        {isCompactViewport || hasMultipleTabs ? null : menu}
+        {isCompactViewport ? null : menu}
         <PaneHeaderControls
           closeIconName="CloseThreadPane"
           isSecondaryPanelOpen={isSecondaryPanelOpen}

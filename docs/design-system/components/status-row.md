@@ -202,7 +202,6 @@ Family: [`status-marks`](../migration/status-marks.md). A `size-1.5` or `size-2`
 
 | Site | Meaning | Move to |
 | --- | --- | --- |
-| `apps/app/src/views/thread-detail/PaneTabStrip.tsx:268` | `failed`, `needs`, `running` on a pane tab | `StatusDot` `error`, `warning`, `active` |
 | `plugins/tasks/views/work/rail.tsx:57` (`SIGNAL_DOT_CLASS`) | `needs_you`, `failing`, `unreadable` | Not a status mark: a nav item's corner dot. It moves to `NavBadgeMark` in [Count badges](../migration/count-badges.md). |
 | `apps/app/src/components/settings/VersionOverview.tsx:8` | checking, current, updating, blocked, update available | `StatusDot` |
 | `apps/app/src/components/settings/BrowserSettingsSection.tsx:47` | ready, attention | `StatusDot` |

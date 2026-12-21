@@ -1160,9 +1160,7 @@ function RootComposeSurface({
   );
 
   const hasExternalHeader =
-    paneContext?.isSplitPane === true ||
-    paneContext?.isBoundedPane === true ||
-    (!isCompactViewport && (paneContext?.tabs?.length ?? 0) >= 2);
+    paneContext?.isSplitPane === true || paneContext?.isBoundedPane === true;
 
   const showPinnedToggle =
     !hasExternalHeader && (!isSecondaryPanelOpen || isCompactViewport);

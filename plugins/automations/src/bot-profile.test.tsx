@@ -1204,7 +1204,7 @@ it("reviews only the selected text, restores selection and returns to the origin
   expect(a.local?.instructions).toBe("Only this.");
   const path = "profile/" + p.profileId + "/web/" + a.assignmentId;
   expect(panel.navigateCalls).toMatchObject([
-    { method: "toPluginPanel", options: { subPath: path, open: "tab" } },
+    { method: "toPluginPanel", options: { subPath: path, open: "here" } },
   ]);
   panel.unmount();
   const detail = renderSlot({ component: BotProfiles }, { path }, options);

@@ -19,7 +19,7 @@ import type { SplitLayout } from "./types";
 
 function singlePane(threadId: string): SplitLayout {
   return {
-    version: 2,
+    version: 3,
     root: createPaneNode("pane-1", {
       kind: "thread",
       projectId: "project-1",
@@ -231,14 +231,7 @@ describe("closePanesForThreadsAtom", () => {
     ).toBeNull();
     expect(migrated?.root.type).toBe("pane");
 
-    if (migrated?.root.type === "pane") {
-      expect(
-        migrated.root.tabs.map((tab) =>
-          tab.content.kind === "thread" ? tab.content.threadId : null,
-        ),
-      ).toEqual(["thread-1", "thread-2"]);
-    }
-
+    expect(migrated).toEqual(singlePane("thread-1"));
     expect(
       deserializeSplitLayout(
         window.localStorage.getItem(SPLIT_LAYOUT_STORAGE_KEY),

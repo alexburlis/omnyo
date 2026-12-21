@@ -24,10 +24,7 @@ import { useStore } from "jotai";
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { isRoutePath, resolveRouteHref } from "@/lib/route-paths";
 import { getDesktopBrowserApi } from "@/lib/omnyo-desktop";
-import {
-  openPaneContentInSplit,
-  openPaneContentInTab,
-} from "@/lib/split-layout/openPaneContentInSplit";
+import { openPaneContentInSplit } from "@/lib/split-layout/openPaneContentInSplit";
 import { paneContentForPathname } from "@/views/thread-detail/splitThreadNavigation";
 import { useOptionalPaneContext } from "@/views/thread-detail/PaneContext";
 import { usePublishPluginDetailOpener } from "@/components/plugin/plugin-detail-opener";
@@ -69,7 +66,6 @@ interface RouteNavigation {
   activate: RouteNavigate;
   navigateImmediately: RouteNavigate;
   openInSplit: (path: string) => boolean;
-  openInTab: (path: string) => boolean;
 }
 
 const RouteNavigationContext = createContext<RouteNavigation | null>(null);
@@ -123,7 +119,7 @@ function currentOrigin(): string | null {
   return typeof window === "undefined" ? null : window.location.origin;
 }
 
-export type OpenIntent = "here" | "tab" | "beside";
+export type OpenIntent = "here" | "beside";
 
 export function classifyOpenIntent(
   modifiers: RouteClickModifiers,
@@ -132,7 +128,7 @@ export function classifyOpenIntent(
 
   const opensSplit = modifiers.metaKey || modifiers.ctrlKey;
 
-  if (modifiers.altKey) return opensSplit ? null : "tab";
+  if (modifiers.altKey) return null;
 
   return opensSplit ? "beside" : "here";
 }
@@ -314,26 +310,6 @@ export function RouteNavigationProvider({
     [isCompact, navigateRoute, playChatOpenHaptic, store],
   );
 
-  const openInTab = useCallback<RouteNavigation["openInTab"]>(
-    (path) => {
-      if (isCompact) return false;
-      const content = paneContentForPathname(path);
-
-      if (content === null) return false;
-
-      if (content.kind === "thread") playChatOpenHaptic(content.threadId);
-
-      return openPaneContentInTab({
-        store,
-        navigate: navigateRoute,
-        content,
-        route: path,
-        enabled: true,
-      });
-    },
-    [isCompact, navigateRoute, playChatOpenHaptic, store],
-  );
-
   useEffect(() => {
     const browserApi = getDesktopBrowserApi();
 
@@ -356,9 +332,8 @@ export function RouteNavigationProvider({
       activate: activateRoute,
       navigateImmediately,
       openInSplit,
-      openInTab,
     }),
-    [activateRoute, navigateImmediately, navigateRoute, openInSplit, openInTab],
+    [activateRoute, navigateImmediately, navigateRoute, openInSplit],
   );
 
   return (
@@ -439,12 +414,6 @@ export function useRouteAnchorDelegate(): (
 
       if (route === null) return;
 
-      if (intent === "tab") {
-        if (navigation.openInTab(route.path)) event.preventDefault();
-
-        return;
-      }
-
       const content = paneContentForPathname(route.path);
 
       if (
@@ -501,12 +470,6 @@ export function RouteAnchor({
 
       if (intent === "beside") {
         if (navigation.openInSplit(route.path)) event.preventDefault();
-
-        return;
-      }
-
-      if (intent === "tab") {
-        if (navigation.openInTab(route.path)) event.preventDefault();
 
         return;
       }

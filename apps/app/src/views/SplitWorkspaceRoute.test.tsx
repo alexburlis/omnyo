@@ -76,7 +76,7 @@ describe("SplitWorkspaceRoute", () => {
     expect(screen.getByTestId("route-content").textContent).toBe("new-thread");
 
     fireEvent.click(screen.getByRole("button", { name: "picker" }));
-    expect(screen.getByTestId("route-content").textContent).toBe("chat-picker");
+    expect(screen.getByTestId("route-content").textContent).toBe("new-thread");
 
     fireEvent.click(screen.getByRole("button", { name: "plugin" }));
     expect(screen.getByTestId("route-content").textContent).toBe(

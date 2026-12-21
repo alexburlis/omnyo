@@ -10,8 +10,7 @@ function pane(paneId: string): LayoutNode {
   return {
     type: "pane",
     paneId,
-    tabs: [{ tabId: "tab-1", content: content(paneId) }],
-    activeTabId: "tab-1",
+    content: content(paneId),
   };
 }
 

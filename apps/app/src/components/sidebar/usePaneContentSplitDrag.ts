@@ -7,28 +7,22 @@ import {
 import { useAtomValue, useStore } from "jotai";
 import { useNavigate } from "react-router-dom";
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
-import { appToast } from "@/components/ui/app-toast";
 import {
   splitLayoutAtom,
   splitWorkspaceWidthAtom,
 } from "@/lib/split-layout/atoms";
 import {
   openPaneContentInSplit,
-  openPaneContentInTab,
-  PANE_LIMIT_TOAST_MESSAGE,
+  splitOrReplace,
 } from "@/lib/split-layout/openPaneContentInSplit";
-import { canSplitRootAtWidth } from "@/lib/split-layout/sizing";
 import {
   countPanes,
   findPane,
-  findTabByContent,
+  findPaneByContent,
   listPanes,
   MAX_PANES,
-  moveFocusToItem,
-  openTab,
   paneContentRoute,
   replacePaneContent,
-  splitPane,
   type PaneContent,
   type SplitLayout,
 } from "@/lib/split-layout";
@@ -56,11 +50,6 @@ export function usePaneContentSplitDrag(options: PaneContentSplitOptions) {
     [actions, options],
   );
 
-  const openInTab = useCallback(
-    () => actions.openInTab(options),
-    [actions, options],
-  );
-
   const onPointerDown = useCallback(
     (event: ReactPointerEvent<HTMLElement>) =>
       actions.beginDrag(event, options),
@@ -71,7 +60,6 @@ export function usePaneContentSplitDrag(options: PaneContentSplitOptions) {
     onPointerDown:
       options.enabled && !actions.isCompact ? onPointerDown : undefined,
     openInSplit,
-    openInTab,
   };
 }
 
@@ -111,25 +99,6 @@ export function usePaneContentSplitActions() {
     [isCompact, navigate, store],
   );
 
-  const openInTab = useCallback(
-    ({ content, enabled, onNavigate }: PaneContentSplitOptions) => {
-      if (!enabled) return;
-      onNavigate?.();
-      const route = paneContentRoute(content);
-
-      const opened = openPaneContentInTab({
-        store,
-        navigate,
-        content,
-        route,
-        enabled: !isCompact,
-      });
-
-      if (!opened) void navigate(route);
-    },
-    [isCompact, navigate, store],
-  );
-
   const onPointerDown = useCallback(
     (
       event: ReactPointerEvent<HTMLElement>,
@@ -158,8 +127,8 @@ export function usePaneContentSplitActions() {
   );
 
   return useMemo(
-    () => ({ beginDrag: onPointerDown, isCompact, openInSplit, openInTab }),
-    [isCompact, onPointerDown, openInSplit, openInTab],
+    () => ({ beginDrag: onPointerDown, isCompact, openInSplit }),
+    [isCompact, onPointerDown, openInSplit],
   );
 }
 
@@ -233,7 +202,7 @@ export function beginSidebarPaneContentSplitDrag({
 
       return decideThreadDrop({
         zone,
-        threadAlreadyOpen: findTabByContent(layout.root, content) !== null,
+        threadAlreadyOpen: findPaneByContent(layout.root, content) !== null,
         atMaxPanes: countPanes(layout.root) >= MAX_PANES,
       });
     },
@@ -247,10 +216,10 @@ export function beginSidebarPaneContentSplitDrag({
         return;
       }
 
-      const existing = findTabByContent(layout.root, content);
+      const existing = findPaneByContent(layout.root, content);
 
       if (existing !== null) {
-        const next = moveFocusToItem(layout, content);
+        const next = replacePaneContent(layout, existing.paneId, content);
 
         if (next !== layout) store.set(splitLayoutAtom, next);
         onNavigate?.();
@@ -280,32 +249,13 @@ export function beginSidebarPaneContentSplitDrag({
         return;
       }
 
-      const candidateSplit =
-        countPanes(layout.root) >= MAX_PANES
-          ? null
-          : splitPane(layout, targetPaneId, target.zone, content);
-
-      let width: number | null = null;
-
-      try {
-        const raw: unknown = store.get(splitWorkspaceWidthAtom);
-        width = typeof raw === "number" && Number.isFinite(raw) ? raw : null;
-      } catch {
-        width = null;
-      }
-
-      const canSplit =
-        candidateSplit !== null &&
-        candidateSplit !== layout &&
-        canSplitRootAtWidth(candidateSplit.root, width);
-
-      const next = canSplit
-        ? candidateSplit
-        : openTab(layout, fallbackPaneId, content);
-
-      if (!canSplit) {
-        appToast.message(PANE_LIMIT_TOAST_MESSAGE);
-      }
+      const next = splitOrReplace(
+        layout,
+        targetPaneId,
+        target.zone,
+        content,
+        store.get(splitWorkspaceWidthAtom),
+      );
 
       if (next !== layout) store.set(splitLayoutAtom, next);
       onNavigate?.();

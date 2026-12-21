@@ -721,7 +721,6 @@ describe("ThreadDetailHeader", () => {
           ...PANE_CONTEXT,
           isSplitPane: true,
           beginPaneDrag: vi.fn(),
-          onNewTab: vi.fn(),
           onSplitRight,
           canSplitRight: false,
           onRequestClose: vi.fn(),
@@ -758,13 +757,12 @@ describe("ThreadDetailHeader", () => {
 
     expect(paneItems.map(({ group, action }) => [group, action.label])).toEqual(
       [
-        [PANE_MENU_GROUP, "New tab"],
         [PANE_MENU_GROUP, "New chat beside"],
         [PANE_MENU_GROUP, "Close pane"],
       ],
     );
-    expect(paneItems[1]?.action.disabled).toBe(true);
-    void paneItems[2]?.action.run({ requestRename: vi.fn() });
+    expect(paneItems[0]?.action.disabled).toBe(true);
+    void paneItems[1]?.action.run({ requestRename: vi.fn() });
     expect(onClosePane).toHaveBeenCalledOnce();
   });
 
@@ -1375,8 +1373,8 @@ describe("compact thread header", () => {
         threadHeaderActions: [
           {
             id: "branch",
-            title: "Branch",
-            component: () => <button type="button">Plugin branch</button>,
+            title: "Project actions",
+            component: () => <button type="button">Launch Mac</button>,
           },
         ],
       }),
@@ -1443,7 +1441,7 @@ describe("compact thread header", () => {
     expect(
       within(header).getByText("Paraspeech > Support > Daily triage"),
     ).not.toBeNull();
-    expect(screen.queryByText("Plugin branch")).toBeNull();
+    expect(screen.queryByText("Launch Mac")).toBeNull();
     expect(screen.queryByText("Shelved")).toBeNull();
     expect(screen.queryByText("Normal")).toBeNull();
     expect(screen.queryByLabelText("Session speed")).toBeNull();
@@ -1458,7 +1456,7 @@ describe("compact thread header", () => {
     renderCompactHeader({ pane: { ...PANE_CONTEXT, isSplitPane: true } });
 
     expect(screen.getByRole("button", { name: "Close pane" })).not.toBeNull();
-    expect(screen.queryByText("Plugin branch")).toBeNull();
+    expect(screen.queryByText("Launch Mac")).toBeNull();
   });
 
   it("mounts plugin header actions and Close pane inline on wider layouts", async () => {
@@ -1473,8 +1471,8 @@ describe("compact thread header", () => {
       pane: { ...PANE_CONTEXT, isSplitPane: true },
     });
 
-    expect(await screen.findByText("Plugin branch")).not.toBeNull();
-    const pluginGroup = screen.getByRole("group", { name: "Branch" });
+    expect(await screen.findByText("Launch Mac")).not.toBeNull();
+    const pluginGroup = screen.getByRole("group", { name: "Project actions" });
     expect(pluginGroup.className).toContain("shrink-0");
     expect(pluginGroup.className).not.toContain("max-w-64");
     expect(screen.getByText("Continued from parent")).not.toBeNull();

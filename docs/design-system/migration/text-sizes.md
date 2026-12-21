@@ -448,7 +448,7 @@ Variants A and B: `text-[Npx]`. 10/11/12/13/15/17/34 px have a token; 13.5, 21, 
 | [apps/app/src/components/thread/decision-view/DecisionView.tsx](../../../apps/app/src/components/thread/decision-view/DecisionView.tsx) | 488, 829, 1123 |
 | [apps/app/src/components/thread/timeline/ThreadTimelineRows.tsx](../../../apps/app/src/components/thread/timeline/ThreadTimelineRows.tsx) | 970, 987, 1595, 2552, 3397 |
 | [apps/app/src/views/NeedsYouPage.tsx](../../../apps/app/src/views/NeedsYouPage.tsx) | 128 |
-| [apps/app/src/views/thread-detail/PaneTabStrip.tsx](../../../apps/app/src/views/thread-detail/PaneTabStrip.tsx) | 559 |
+| [apps/app/src/views/thread-detail/PaneTabStrip.tsx](https://github.com/alexburlis/omnyo/blob/3d25d26aace79be5def26056131cf9414537d64e/apps/app/src/views/thread-detail/PaneTabStrip.tsx) | 559 |
 | [apps/app/src/views/thread-detail/SplitThreadArea.tsx](../../../apps/app/src/views/thread-detail/SplitThreadArea.tsx) | 2249 |
 | [apps/app/src/views/thread-detail/ThreadDetailHeader.tsx](../../../apps/app/src/views/thread-detail/ThreadDetailHeader.tsx) | 288 |
 | [plugins/automations/bots-sidebar.tsx](../../../plugins/automations/bots-sidebar.tsx) | 315 |

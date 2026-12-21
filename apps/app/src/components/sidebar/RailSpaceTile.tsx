@@ -179,7 +179,6 @@ export function RailSpaceTile({
       setSidebarOpen(true);
 
     if (openIntent === "beside") split.openInSplit();
-    else if (openIntent === "tab") split.openInTab();
     else onOpenSpace(id);
   };
 

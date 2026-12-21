@@ -9,10 +9,6 @@ export type PaneContent =
       kind: "new-thread";
     }
   | {
-      kind: "chat-picker";
-      pickerId: string;
-    }
-  | {
       kind: "plugin-panel";
       pluginId: string;
       panelPath: string;
@@ -25,16 +21,10 @@ export type PaneContent =
       pluginId: string;
     };
 
-export interface PaneTab {
-  tabId: string;
-  content: PaneContent;
-}
-
 export interface PaneNode {
   type: "pane";
   paneId: string;
-  tabs: PaneTab[];
-  activeTabId: string;
+  content: PaneContent;
 }
 
 export interface SplitNode {
@@ -47,24 +37,10 @@ export interface SplitNode {
 export type LayoutNode = PaneNode | SplitNode;
 
 export interface SplitLayout {
-  version: 2;
+  version: 3;
   root: LayoutNode;
   focusedPaneId: string;
 }
-
-export type ClosedPaneHistoryEntry =
-  | {
-      kind: "tab";
-      paneId: string;
-      leftNeighborPaneId: string | null;
-      index: number;
-      tab: PaneTab;
-    }
-  | {
-      kind: "pane";
-      pane: PaneNode;
-      leftNeighborPaneId: string | null;
-    };
 
 export type SplitSide = "left" | "right" | "top" | "bottom";
 

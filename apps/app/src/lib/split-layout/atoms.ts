@@ -13,13 +13,8 @@ import {
   serializeSplitLayout,
   SPLIT_LAYOUT_STORAGE_KEY,
 } from "./persistence";
-import { findPane, getActiveContent, removePane } from "./ops";
-import type {
-  ClosedPaneHistoryEntry,
-  PaneNode,
-  PaneTab,
-  SplitLayout,
-} from "./types";
+import { findPane, getActiveContent, listPanes, removePane } from "./ops";
+import type { SplitLayout } from "./types";
 
 function readSessionStorageItem(key: string): string | null {
   try {
@@ -110,10 +105,6 @@ export const maximizedPaneIdAtom = atomWithStorage<string | null>(
   { getOnInit: true },
 );
 
-export const closedPaneHistoryAtom = atom<readonly ClosedPaneHistoryEntry[]>(
-  [],
-);
-
 export const DIM_INACTIVE_SPLITS_STORAGE_KEY =
   "omnyo.splitLayout.dimInactiveSplits";
 
@@ -127,124 +118,6 @@ export interface ClosePanesForThreadsResult {
   focusedRoute: { projectId: string; threadId: string } | null;
 }
 
-function prunePaneTabsForThreads(
-  node: SplitLayout["root"],
-  targets: ReadonlySet<string>,
-): { nextRoot: SplitLayout["root"] | null; removedIds: string[] } {
-  if (node.type === "pane") {
-    const remaining: PaneTab[] = [];
-    let removedInPane = false;
-
-    for (const tab of node.tabs) {
-      if (tab.content.kind === "thread" && targets.has(tab.content.threadId)) {
-        removedInPane = true;
-      } else {
-        remaining.push(tab);
-      }
-    }
-
-    if (remaining.length === 0) {
-      return { nextRoot: null, removedIds: removedInPane ? [node.paneId] : [] };
-    }
-
-    if (!removedInPane) {
-      return { nextRoot: node, removedIds: [] };
-    }
-
-    const activeIndex = node.tabs.findIndex(
-      (tab) => tab.tabId === node.activeTabId,
-    );
-
-    const activeStillExists = remaining.some(
-      (tab) => tab.tabId === node.activeTabId,
-    );
-
-    const nextActiveTabId = activeStillExists
-      ? node.activeTabId
-      : (remaining[Math.min(activeIndex, remaining.length - 1)]?.tabId ??
-        remaining[0]!.tabId);
-
-    return {
-      nextRoot: {
-        ...node,
-        tabs: remaining,
-        activeTabId: nextActiveTabId,
-      } satisfies PaneNode,
-      removedIds: [],
-    };
-  }
-
-  return { nextRoot: node, removedIds: [] };
-}
-
-function applyThreadPruningToLayout(
-  layout: SplitLayout,
-  targets: ReadonlySet<string>,
-): { nextLayout: SplitLayout | null; changed: boolean } {
-  const panes = gatherPanes(layout.root);
-  let next: SplitLayout = layout;
-  let changed = false;
-
-  for (const pane of panes) {
-    const matchingTabs = pane.tabs.filter(
-      (tab) =>
-        tab.content.kind === "thread" && targets.has(tab.content.threadId),
-    );
-
-    if (matchingTabs.length === 0) continue;
-
-    if (matchingTabs.length < pane.tabs.length) {
-      const pruned = prunePaneTabsForThreads(pane, targets);
-
-      if (pruned.nextRoot !== null && pruned.nextRoot.type === "pane") {
-        next = {
-          ...next,
-          root: replacePaneInTree(next.root, pane.paneId, pruned.nextRoot),
-        };
-        changed = true;
-      }
-    } else {
-      const remainingPaneCount = gatherPanes(next.root).length;
-
-      if (remainingPaneCount === 1) {
-        return changed
-          ? { nextLayout: null, changed: true }
-          : { nextLayout: layout, changed: false };
-      }
-
-      const afterRemove = removePane(next, pane.paneId);
-
-      if (afterRemove !== next) {
-        next = afterRemove;
-        changed = true;
-      }
-    }
-  }
-
-  return { nextLayout: next, changed };
-}
-
-function gatherPanes(node: SplitLayout["root"]): PaneNode[] {
-  return node.type === "pane" ? [node] : node.children.flatMap(gatherPanes);
-}
-
-function replacePaneInTree(
-  node: SplitLayout["root"],
-  paneId: string,
-  replacement: PaneNode,
-): SplitLayout["root"] {
-  if (node.type === "pane") {
-    return node.paneId === paneId ? replacement : node;
-  }
-
-  return {
-    ...node,
-    children: node.children.map((child) =>
-      replacePaneInTree(child, paneId, replacement),
-    ),
-  };
-}
-
 export const closePanesForThreadsAtom = atom(
   null,
   (get, set, threadIds: readonly string[]): ClosePanesForThreadsResult => {
@@ -256,12 +129,26 @@ export const closePanesForThreadsAtom = atom(
 
     const targets = new Set(threadIds);
 
-    const { nextLayout, changed } = applyThreadPruningToLayout(
-      current,
-      targets,
-    );
+    let nextLayout: SplitLayout | null = current;
 
-    if (!changed) {
+    if (current.root.type === "split") {
+      for (const pane of listPanes(current.root)) {
+        if (
+          pane.content.kind !== "thread" ||
+          !targets.has(pane.content.threadId)
+        )
+          continue;
+
+        if (nextLayout.root.type === "pane") {
+          nextLayout = null;
+          break;
+        }
+
+        nextLayout = removePane(nextLayout, pane.paneId);
+      }
+    }
+
+    if (nextLayout === current) {
       return { removedAny: false, focusedRoute: null };
     }
 
