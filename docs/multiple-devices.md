@@ -277,7 +277,8 @@ prefix, so enrollment needs neither `sudo` nor a PATH change.
 
 Enrolled execution machines and thread callers are scoped to their own host by
 default for file, terminal, environment, preview, and host RPC routes, and
-remote machine credentials cannot spawn new threads on other machines. Interactive
+remote machine credentials cannot start chats on other machines without
+separate authorization. Interactive
 owner sessions and paired mobile/desktop UI clients remain unrestricted, and
 cross-thread messaging (`omnyo thread tell`) continues to work across hosts.
 
@@ -307,6 +308,31 @@ Only the signed-in owner can decide. An agent, plugin or machine credential
 cannot approve a request. Both hosts must be active, available, owned by that
 owner and permit full execution. Machine credentials do not inherit chat
 permissions. Existing administrator-configured access still applies separately.
+
+### Start a child chat from a worker
+
+An active, visible chat on an enrolled machine can ask the signed-in owner to
+approve **one child chat** on another machine they own. For example, from
+the parent chat, use an explicit destination and a plain text prompt.
+
+```sh
+omnyo thread spawn --parent-self --project proj_personal \
+  --new-environment personal --machine HOST_ID \
+  --prompt 'Check this machine’s available development tools.'
+```
+
+For an existing ready project workspace, use its project ID and
+`--environment ENVIRONMENT_ID` in place of the Personal project, workspace
+and machine options. Review the destination, execution settings and prompt
+in the app. **Allow once** starts only the requested child. It runs with the
+destination's permissions and may change files there. The parent receives
+no file or terminal access. Each new launch requires its own approval.
+
+The two-minute review ends if the request disconnects. A denied or expired
+launch is never replayed automatically. For a retry after a lost response,
+use the original `--submission-id` and identical arguments to retrieve an
+accepted receipt. Hidden chats, scheduled prompts, automations, forks,
+attachments and machine provisioning cannot use this approval.
 
 ### Schedule unattended work
 

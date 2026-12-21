@@ -144,16 +144,23 @@ describe("Cross-machine permissions", () => {
   });
 
   it("alerts the owner outside the chat without putting commands in notifications", async () => {
-    const { state, queryClient } = mount({ notify: true, requests: [request] });
+    const { state, queryClient } = mount({
+      notify: true,
+      requests: [
+        request,
+        { ...request, id: "request_2", capability: "spawn", detail: "Build X" },
+      ],
+    });
+
     await waitFor(() =>
       expect(appToast.message).toHaveBeenCalledWith(
         "Machine access requested",
         expect.objectContaining({ persistent: true }),
       ),
     );
-    expect(
-      JSON.stringify(vi.mocked(appToast.message).mock.calls),
-    ).not.toContain("git status");
+    const notices = JSON.stringify(vi.mocked(appToast.message).mock.calls);
+    expect(notices).not.toContain("git status");
+    expect(notices).not.toContain("Build X");
     state.requests = [];
     await act(async () => {
       await queryClient.invalidateQueries({ queryKey: ["machineAccess"] });
@@ -250,6 +257,45 @@ describe("Cross-machine permissions", () => {
     },
   );
 
+  it.each([
+    ["Allow once", "once"],
+    ["Deny", "deny"],
+  ])("offers a single launch and sends %s", async (label, decision) => {
+    const { writes } = mount({
+      requests: [
+        {
+          ...request,
+          capability: "spawn",
+          detail: "Personal\nPrompt <b>verify</b>\u202e",
+        },
+      ],
+    });
+
+    const card = await screen.findByRole("region", {
+      name: "Machine access requested",
+    });
+
+    expect(card.textContent).toContain("Start a child chat");
+    expect(card.textContent).toContain("Laptop → Builder");
+    expect(card.textContent).toContain("run commands and change files");
+    expect(card.textContent).toContain("Approval covers this launch only");
+    expect(card.textContent).not.toContain("Saved access");
+    expect(card.querySelector("pre")?.textContent).toBe(
+      "Personal\nPrompt <b>verify</b>\\u202e",
+    );
+    expect(
+      screen.getAllByRole("button").map((button) => button.textContent),
+    ).toEqual(["Deny", "Allow once"]);
+    fireEvent.click(screen.getByRole("button", { name: label }));
+    await waitFor(() => expect(screen.queryByRole("region")).toBeNull());
+    expect(writes).toEqual([
+      {
+        path: "/api/v1/machine-access/decide",
+        body: { id: request.id, decision },
+      },
+    ]);
+  });
+
   it("limits automation requests to future runs or denial and surfaces failed decisions", async () => {
     const { writes } = mount({
       settings: true,
@@ -301,6 +347,9 @@ describe("Cross-machine permissions", () => {
 
       expect(button.disabled).toBe(true);
       expect(screen.queryByRole("option", { name: /Laptop/ })).toBeNull();
+      expect(
+        screen.queryByRole("option", { name: "Start a child chat" }),
+      ).toBeNull();
       fireEvent.change(
         screen.getByRole("combobox", { name: "Target machine" }),
         { target: { value: subject.targetHostId } },
@@ -348,13 +397,16 @@ describe("Cross-machine permissions", () => {
     const { reads, writes } = mount({
       settings: true,
       grants: [{ ...subject, id: "grant_1", scope: "chat" }],
-      audit: [{ ...subject, id: "event_1", decision: "deny" }],
+      audit: [
+        { ...subject, id: "event_1", capability: "spawn", decision: "deny" },
+      ],
     });
 
     const revoke = await screen.findByRole("button", { name: "Revoke" });
     expect(reads).toEqual(["/api/v1/machine-access"]);
     expect(screen.getByText("Allowed for this chat")).toBeDefined();
     fireEvent.click(screen.getByText(/Recent decisions/));
+    expect(screen.getByText(/Start a child chat/)).toBeDefined();
     expect(screen.getByText(/Denied/)).toBeDefined();
     fireEvent.click(revoke);
     await screen.findByText("No saved permissions.");

@@ -2230,7 +2230,7 @@ export const machineAccessDecisions = sqliteTable(
     sourceHostId: text("source_host_id").notNull(),
     targetHostId: text("target_host_id").notNull(),
     capability: text("capability", {
-      enum: ["command", "read", "write", "inspect"],
+      enum: ["command", "read", "write", "inspect", "spawn"],
     }).notNull(),
     decision: text("decision", {
       enum: [
