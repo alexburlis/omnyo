@@ -396,7 +396,7 @@ function production(root) {
               argv: [
                 "sh",
                 "-c",
-                "pnpm run check:overlays && node --test scripts/*.test.mjs scripts/performance-actions/*.test.mjs",
+                "pnpm run check:overlays && node --test --test-concurrency=4 scripts/*.test.mjs scripts/performance-actions/*.test.mjs",
               ],
               cwd: root,
               env: {},
