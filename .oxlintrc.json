@@ -290,6 +290,7 @@
         "apps/server/src/services/system/code-themes.ts",
         "apps/server/src/services/system/managed-app-config.ts",
         "apps/server/src/services/system/custom-themes.ts",
+        "apps/server/src/services/hosts/macos-service-replacement.ts",
         "apps/server/src/services/hosts/primary-host-id.ts",
         "apps/server/src/services/machines/bootstrap.ts",
         "apps/server/src/services/machines/environment-storage.ts",
