@@ -248,7 +248,7 @@ describe("Tinder-style TriageDeck", () => {
     const slot = await mountMachine(machine.machineId, f);
     const user = userEvent.setup();
 
-    expect(await slot.findByText("Needs your check-off")).toBeTruthy();
+    expect(await slot.findByText("Needs your attention")).toBeTruthy();
     expect(slot.getByText("Needs input")).toBeTruthy();
 
     await user.click(slot.getByRole("button", { name: "Retry check" }));
@@ -374,7 +374,7 @@ describe("Tinder-style TriageDeck", () => {
     const user = userEvent.setup();
 
     expect(await slot.findByRole("heading", { name: "Approve PR merge" })).toBeTruthy();
-    expect(slot.getByText("Ready to check off")).toBeTruthy();
+    expect(slot.getAllByText("Ready to check off").length).toBeGreaterThanOrEqual(1);
     expect(slot.getByText("1 check-off")).toBeTruthy();
 
     await user.click(slot.getByRole("button", { name: "Approve & merge" }));
@@ -477,7 +477,7 @@ describe("Tinder-style TriageDeck", () => {
     const slot = await mountMachine(machine.machineId, f);
 
     expect(await slot.findByText("Skipped run")).toBeTruthy();
-    expect(slot.getByText(/Sidebar crash on empty cycle/)).toBeTruthy();
+    expect(slot.getAllByText(/Sidebar crash on empty cycle/).length).toBeGreaterThanOrEqual(1);
 
     fireEvent.click(slot.getByRole("button", { name: "Dismiss warning" }));
 
@@ -488,4 +488,112 @@ describe("Tinder-style TriageDeck", () => {
     const view = f.service.inspectInstance({ instanceId: inst.instanceId });
     expect(view.machineId).toBe(machine.machineId);
   });
+
+  test("dismisses all skipped warnings in one click when multiple skipped items exist", async () => {
+    const f = fixture();
+
+    const machine = f.service.createMachine({
+      projectId: "project",
+      name: "Sentry Multi Skip",
+      requestId: "create-sentry-multi-skip",
+    });
+
+    const draft = createSentryAutoSolveDraft({
+      machineId: machine.machineId,
+      environmentId: "environment",
+      defaultExecution: {
+        providerId: "codex",
+        model: "gpt-6.1-sol",
+        reasoningLevel: "max",
+      },
+    });
+
+    f.service.saveDraft({
+      machineId: machine.machineId,
+      expectedRevision: 0,
+      document: draft,
+      requestId: "save-sentry-multi-skip",
+    });
+
+    const version = f.service.publishVersion({
+      machineId: machine.machineId,
+      expectedRevision: 1,
+      requestId: "publish-sentry-multi-skip",
+    });
+
+    await f.service.startInstance({
+      machineId: machine.machineId,
+      versionId: version.versionId,
+      environmentId: "environment",
+      home: { kind: "none" },
+      requestId: "start-sentry-multi-skip",
+    });
+
+    const skipIssue = async (runId: string, issueId: string, title: string) => {
+      await f.service.tick();
+      const checkInv = f.adapter.starts.at(-1)!;
+      expect(checkInv.state.id).toBe("check-issues");
+      f.adapter.settle(checkInv, {
+        status: "quiescent",
+        confirmedLive: false,
+        result: {
+          type: "result",
+          outcome: "issue-found",
+          payload: {
+            runId,
+            activeRouteId: "route_1",
+            issueKey: `OMNYO-${issueId}`,
+            issueId,
+            shortId: `OMNYO-${issueId}`,
+            issueTitle: title,
+            issueUrl: `https://sentry.io/issues/${issueId}/`,
+            issueSummary: title,
+            worktreePath: "/tmp/wt",
+            branch: `fix/omnyo-${issueId}`,
+            baseBranch: "main",
+            baseSha: "a".repeat(40),
+            githubRepository: "example/omnyo",
+          },
+        },
+      });
+      f.advance(35_000);
+      await f.service.tick();
+      await f.service.tick();
+
+      const reproInv = f.adapter.starts.at(-1)!;
+      expect(reproInv.state.id).toBe("reproduce");
+      f.adapter.settle(reproInv, {
+        status: "quiescent",
+        confirmedLive: false,
+        result: { type: "failed", payload: { reason: "Timed out spinning test harness" } },
+      });
+      f.advance(35_000);
+      await f.service.tick();
+      await f.service.tick();
+
+      const cleanupInv = f.adapter.starts.at(-1)!;
+      expect(cleanupInv.state.id).toBe("cleanup");
+      f.adapter.settle(cleanupInv, {
+        status: "quiescent",
+        confirmedLive: false,
+        result: { type: "result", outcome: "cleaned", payload: {} },
+      });
+      f.advance(35_000);
+      await f.service.tick();
+      await f.service.tick();
+    };
+
+    await skipIssue("run_skip_1", "101", "First skipped bug");
+    f.advance(960_000);
+    await f.service.tick();
+    await skipIssue("run_skip_2", "102", "Second skipped bug");
+
+    const slot = await mountMachine(machine.machineId, f);
+    const dismissAll = await slot.findByRole("button", { name: "Dismiss all warnings (2)" });
+    fireEvent.click(dismissAll);
+
+    await waitFor(() =>
+      expect(slot.queryByText("All clear · Everything is running or green")).toBeTruthy(),
+    );
+  }, 40_000);
 });

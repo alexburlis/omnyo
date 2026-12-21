@@ -726,87 +726,117 @@ export function SentryView({
                           </p>
                         ) : (
                           <div className="sentry-autosolve-list">
-                            {linkedMachines.map((machine) => (
-                              <div className="sentry-autosolve-item" key={machine.machineId}>
-                                <div className="sentry-heading">
-                                  <strong>{machine.name}</strong>
-                                  <span
-                                    className={
-                                      "sentry-health " +
-                                      (machine.instance?.status === "running"
-                                        ? "sentry-health-live"
-                                        : "")
-                                    }
-                                  >
-                                    {machine.instance
-                                      ? `${machine.instance.status} · ${machine.instance.stateTitle || machine.instance.stateId}`
-                                      : "Not started"}
-                                  </span>
-                                </div>
-                                <p className="sentry-muted">
-                                  {deliveryModeLabels[machine.config.deliveryMode] ??
-                                    machine.config.deliveryMode}
-                                  {" · "}
-                                  {machine.config.requireReproduction
-                                    ? "Replicate first"
-                                    : "Direct solve"}
-                                  {" · "}
-                                  {triageLabels[machine.config.sentryTriage] ??
-                                    machine.config.sentryTriage}
-                                </p>
-                                {machine.instance?.shortId && (
+                            {linkedMachines.map((machine) => {
+                              const inst = machine.instance;
+                              const stateLabel = inst ? inst.stateTitle || inst.stateId : "";
+
+                              const needsAttention =
+                                (machine.openAttentionCount ?? 0) > 0 ||
+                                inst?.phase === "uncertain" ||
+                                inst?.phase === "needs-person";
+
+                              const hasVersionDrift =
+                                inst?.versionNumber !== undefined &&
+                                machine.latestVersionNumber != null &&
+                                inst.versionNumber < machine.latestVersionNumber;
+
+                              const canCheckNow = Boolean(
+                                inst &&
+                                inst.status === "running" &&
+                                inst.stateId === "watch" &&
+                                (inst.phase === undefined ||
+                                  inst.phase === null ||
+                                  inst.phase === "waiting") &&
+                                !needsAttention &&
+                                client.checkNowAutoSolve,
+                              );
+
+                              const healthClass = needsAttention
+                                ? "sentry-health-stale"
+                                : inst?.status === "running"
+                                  ? "sentry-health-live"
+                                  : "";
+
+                              const healthText = !inst
+                                ? "Not started"
+                                : needsAttention
+                                  ? `Needs attention · ${stateLabel}`
+                                  : inst.status === "running" && inst.phase === "waiting"
+                                    ? `Watching · ${stateLabel}`
+                                    : inst.status === "running"
+                                      ? `Working · ${stateLabel}`
+                                      : `${inst.status} · ${stateLabel}`;
+
+                              return (
+                                <div className="sentry-autosolve-item" key={machine.machineId}>
+                                  <div className="sentry-heading">
+                                    <strong>{machine.name}</strong>
+                                    <span className={"sentry-health " + healthClass}>
+                                      {healthText}
+                                    </span>
+                                  </div>
                                   <p className="sentry-muted">
-                                    Last issue: {machine.instance.shortId} (
-                                    {machine.instance.lastOutcome || "in progress"})
-                                    {machine.instance.prUrl && (
-                                      <>
-                                        {" · "}
-                                        <a
-                                          href={machine.instance.prUrl}
-                                          target="_blank"
-                                          rel="noreferrer"
-                                        >
-                                          PR ↗
-                                        </a>
-                                      </>
-                                    )}
+                                    {deliveryModeLabels[machine.config.deliveryMode] ??
+                                      machine.config.deliveryMode}
+                                    {" · "}
+                                    {machine.config.requireReproduction
+                                      ? "Replicate first"
+                                      : "Direct solve"}
+                                    {" · "}
+                                    {triageLabels[machine.config.sentryTriage] ??
+                                      machine.config.sentryTriage}
                                   </p>
-                                )}
-                                <div className="sentry-actions">
-                                  {machine.instance?.status === "running" &&
-                                    client.checkNowAutoSolve && (
+                                  {hasVersionDrift && inst && (
+                                    <p className="sentry-muted">
+                                      Running v{inst.versionNumber} · v{machine.latestVersionNumber}{" "}
+                                      published
+                                    </p>
+                                  )}
+                                  {inst?.shortId && (
+                                    <p className="sentry-muted">
+                                      Last issue: {inst.shortId} (
+                                      {inst.lastOutcome || "in progress"})
+                                      {inst.prUrl && (
+                                        <>
+                                          {" · "}
+                                          <a href={inst.prUrl} target="_blank" rel="noreferrer">
+                                            PR ↗
+                                          </a>
+                                        </>
+                                      )}
+                                    </p>
+                                  )}
+                                  <div className="sentry-actions">
+                                    {canCheckNow && inst && (
                                       <button
                                         type="button"
-                                        disabled={
-                                          checkingInstanceId === machine.instance.instanceId
-                                        }
-                                        onClick={() =>
-                                          void triggerCheckNow(machine.instance!.instanceId)
-                                        }
+                                        disabled={checkingInstanceId === inst.instanceId}
+                                        onClick={() => void triggerCheckNow(inst.instanceId)}
                                       >
-                                        {checkingInstanceId === machine.instance.instanceId
+                                        {checkingInstanceId === inst.instanceId
                                           ? "Checking…"
                                           : "Check now"}
                                       </button>
                                     )}
-                                  {onOpenPluginPanel && (
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        onOpenPluginPanel(
-                                          "state-machines",
-                                          machine.instance
-                                            ? `m/${machine.machineId}/i/${machine.instance.instanceId}`
-                                            : `m/${machine.machineId}/draft`,
-                                        )
-                                      }
-                                    >
-                                      {machine.instance ? "Open run ↗" : "Edit workflow ↗"}
-                                    </button>
-                                  )}
+                                    {onOpenPluginPanel && (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          onOpenPluginPanel(
+                                            "state-machines",
+                                            inst
+                                              ? `machines/m/${machine.machineId}/i/${inst.instanceId}`
+                                              : `machines/m/${machine.machineId}/draft`,
+                                          )
+                                        }
+                                      >
+                                        {inst ? "Open run ↗" : "Edit workflow ↗"}
+                                      </button>
+                                    )}
+                                  </div>
                                 </div>
-                              </div>
-                            ))}
+                              );
+                            })}
                             {checkNotice && <p className="sentry-muted">{checkNotice}</p>}
                           </div>
                         )}

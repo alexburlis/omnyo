@@ -895,8 +895,15 @@ export function createOmnyoStateMachineAdapter(api: PluginApi): StateMachineAdap
         specHash: invocation.specHash,
       };
 
-      if (invocation.homeThreadId !== null)
-        await ensureHomeThreadActive(api, invocation.homeThreadId);
+      if (invocation.homeThreadId !== null) {
+        try {
+          await ensureHomeThreadActive(api, invocation.homeThreadId);
+        } catch {
+          return agentPreflightFailure(
+            "CAPABILITY_UNAVAILABLE: could not prepare home chat before launch",
+          );
+        }
+      }
 
       const subject = extractContextSubject(invocation.context);
 

@@ -229,6 +229,8 @@ export const autoSolveMachineSummarySchema = z
     projectId: id,
     name: z.string(),
     publishedVersionId: id.nullable(),
+    latestVersionNumber: z.number().int().positive().nullable().optional(),
+    openAttentionCount: z.number().int().nonnegative().optional(),
     config: z.object({
       deliveryMode: autoSolveDeliveryModeSchema,
       targetBranch: z.string(),
@@ -245,6 +247,11 @@ export const autoSolveMachineSummarySchema = z
       .object({
         instanceId: id,
         status: z.enum(["running", "paused", "stopping", "stopped", "completed", "failed"]),
+        phase: z
+          .enum(["waiting", "queued", "executing", "retry-wait", "needs-person", "uncertain"])
+          .nullable()
+          .optional(),
+        versionNumber: z.number().int().positive().optional(),
         stateId: z.string(),
         stateTitle: z.string().default(""),
         updatedAt: z.number().nonnegative(),

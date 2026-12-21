@@ -333,4 +333,119 @@ describe("CTO RunOverviewScreen", () => {
       }),
     );
   });
+
+  test("marks uncertain reproduction failed without leaking raw env id or error code into root cause", async () => {
+    const f = fixture();
+
+    const machine = f.service.createMachine({
+      projectId: "project",
+      name: "Omnyo Sentry Auto-Solve",
+      requestId: "create-overview-uncertain",
+    });
+
+    const draft = createSentryAutoSolveDraft({
+      machineId: machine.machineId,
+      environmentId: "env_qqxmx2mmse",
+      defaultExecution: {
+        providerId: "codex",
+        model: "gpt-6.1-sol",
+        reasoningLevel: "max",
+      },
+    });
+
+    f.service.saveDraft({
+      machineId: machine.machineId,
+      expectedRevision: 0,
+      document: draft,
+      requestId: "save-overview-uncertain",
+    });
+
+    const version = f.service.publishVersion({
+      machineId: machine.machineId,
+      expectedRevision: 1,
+      requestId: "publish-overview-uncertain",
+    });
+
+    const inst = await f.service.startInstance({
+      machineId: machine.machineId,
+      versionId: version.versionId,
+      environmentId: "env_qqxmx2mmse",
+      home: { kind: "none" },
+      requestId: "start-overview-uncertain",
+    });
+
+    await f.service.tick();
+    const checkInv = f.adapter.starts.at(-1)!;
+    f.adapter.settle(checkInv, {
+      status: "quiescent",
+      confirmedLive: false,
+      result: {
+        type: "result",
+        outcome: "issue-found",
+        payload: {
+          runId: "run_cto_uncertain",
+          activeRouteId: "route_1",
+          issueKey: "OMNYO-21",
+          issueId: "21",
+          shortId: "OMNYO-21",
+          issueTitle: "Broken model startup",
+          issueUrl: "https://sentry.io/issues/21/",
+          issueSummary: "Pre-launch rejection",
+          worktreePath: "/tmp/wt",
+          branch: "fix/omnyo-21",
+          baseBranch: "main",
+          baseSha: "a".repeat(40),
+          githubRepository: "example/omnyo",
+        },
+      },
+    });
+    f.advance(35_000);
+    await f.service.tick();
+    await f.service.tick();
+
+    const reproInv = f.adapter.starts.at(-1)!;
+    expect(reproInv.state.id).toBe("reproduce");
+    f.adapter.settle(reproInv, {
+      status: "uncertain",
+      confirmedLive: false,
+      reason: "CAPABILITY_UNAVAILABLE: selected model or reasoning level unavailable",
+    });
+    f.advance(35_000);
+    await f.service.tick();
+    await f.service.tick();
+
+    const handlers = createStateMachineRpcHandlers(f.service, {
+      listEnvironments: async () => [ENVIRONMENT],
+    });
+
+    const cycleRes = stateMachinesRpc.sm_cycle_inspect.output.parse(
+      await handlers.sm_cycle_inspect(
+        { instanceId: inst.instanceId, cycleKey: "run_cto_uncertain" },
+        ownerRpcContext,
+      ),
+    );
+
+    if (!cycleRes.ok) throw new Error(cycleRes.error.message);
+
+    expect(cycleRes.value.reproduction.status).toBe("failed");
+    expect(cycleRes.value.reproduction.environment).toBeNull();
+    expect(cycleRes.value.rootCause.summary).toBeNull();
+
+    const app = await loadPluginApp(() => import("../../app.js"));
+    const panel = app.navPanels[0]!;
+
+    const slot = await renderSlot<PluginNavPanelProps, typeof stateMachinesRpc>(
+      { component: panel.component },
+      { subPath: `m/${machine.machineId}/i/${inst.instanceId}/run/run_cto_uncertain` },
+      { rpc: buildRpc(f), context: { projectId: "project" } },
+    );
+
+    expect(await slot.findByText("Broken model startup")).toBeTruthy();
+    expect(slot.getAllByText("Failed").length).toBeGreaterThanOrEqual(1);
+    expect(slot.getAllByText("Selected AI model isn't available").length).toBeGreaterThanOrEqual(1);
+    expect(
+      slot.getByText("Not reached yet — this run stopped before identifying the bug's root cause."),
+    ).toBeTruthy();
+    expect(slot.queryByText("env_qqxmx2mmse")).toBeNull();
+  });
 });

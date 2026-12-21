@@ -2,8 +2,9 @@ import { experimental_Icon as Icon } from "@omnyo/plugin-sdk/app";
 import { useEffect, useId, useRef, useState } from "react";
 
 import { assertNever } from "../../assert-never.js";
-import type { AttentionDecision } from "../data/contract.js";
+import type { AttentionDecision, AttentionKind } from "../data/contract.js";
 import { Button } from "../primitives.js";
+import { decisionHint } from "./plain-copy.js";
 
 type DecisionFlowState =
   | { kind: "choosing"; withNote: boolean; error: string | null }
@@ -27,9 +28,11 @@ type DecisionFlowState =
 
 export function DecisionActions({
   decisions,
+  attentionKind,
   onDecide,
 }: {
   decisions: AttentionDecision[];
+  attentionKind?: AttentionKind;
   onDecide: (decision: AttentionDecision, evidence: string) => Promise<void>;
 }) {
   const evidenceId = useId();
@@ -145,21 +148,29 @@ export function DecisionActions({
 
   const renderChoosing = (withNote: boolean) => (
     <div className="flex flex-wrap items-start gap-2">
-      {decisions.map((option) => (
-        <div key={option.name} className="stm-decision-action">
-          <Button
-            variant={option.name === leading ? "primary" : "secondary"}
-            disabled={option.disabledReason !== null || pending}
-            pending={flow.kind === "submitting" && flow.decision.name === option.name}
-            onClick={() => choose(option)}
-          >
-            {option.label}
-          </Button>
-          {option.disabledReason === null ? null : (
-            <span className="text-xs text-muted-foreground">{option.disabledReason}</span>
-          )}
-        </div>
-      ))}
+      {decisions.map((option) => {
+        const hint = option.disabledReason === null ? decisionHint(option, attentionKind) : null;
+
+        return (
+          <div key={option.name} className="stm-decision-action">
+            <Button
+              variant={option.name === leading ? "primary" : "secondary"}
+              disabled={option.disabledReason !== null || pending}
+              pending={flow.kind === "submitting" && flow.decision.name === option.name}
+              onClick={() => choose(option)}
+            >
+              {option.label}
+            </Button>
+            {option.disabledReason === null ? (
+              hint === null ? null : (
+                <span className="text-xs text-muted-foreground">{hint}</span>
+              )
+            ) : (
+              <span className="text-xs text-muted-foreground">{option.disabledReason}</span>
+            )}
+          </div>
+        );
+      })}
       {decisions.some(
         (option) =>
           option.disabledReason === null &&

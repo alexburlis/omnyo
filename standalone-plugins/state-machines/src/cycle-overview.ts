@@ -344,11 +344,11 @@ function resolveReproductionStatus(
       step.stateId === "repro",
   );
 
+  if (reproSteps.some((step) => isTerminalProblemStatus(step.status))) return "failed";
+
   if (reproSteps.some((step) => ACTIVE_STEP_STATUSES.has(step.status))) return "pending";
 
   if (reproSteps.some((step) => step.status === "succeeded")) return "verified";
-
-  if (reproSteps.some((step) => isTerminalProblemStatus(step.status))) return "failed";
 
   if (readString(context, "reproCommand", "reproEnvironment")) return "verified";
 
@@ -376,10 +376,7 @@ function matchesIssueContext(candidate: JsonObject, target: JsonObject): boolean
   return false;
 }
 
-function buildContextPairs(
-  context: JsonObject,
-  instance: InstanceView,
-): { label: string; value: string }[] {
+function buildContextPairs(context: JsonObject): { label: string; value: string }[] {
   const pairs: { label: string; value: string }[] = [];
 
   const push = (label: string, value: string | null) => {
@@ -392,7 +389,7 @@ function buildContextPairs(
   push("Base", readString(context, "baseBranch", "targetBranch"));
   push("Delivery", readString(context, "deliveryMode", "reactionMode"));
   push("Outcome", readString(context, "lastOutcome", "classification"));
-  push("Environment", readString(context, "reproEnvironment") ?? instance.environmentId);
+  push("Environment", readString(context, "reproEnvironment"));
 
   return pairs;
 }
@@ -626,11 +623,7 @@ export function buildCycleOverview(input: {
   const succeededSteps = steps.filter((step) => step.status === "succeeded").length;
   const fixSummary = readString(mergedContext, "fixSummary", "summary");
 
-  const rootCauseSummary =
-    readString(mergedContext, "rootCause", "cause", "eventReason") ??
-    unrecoveredProblems[0]?.failureReason ??
-    pendingAttention[0]?.cause?.reason ??
-    null;
+  const rootCauseSummary = readString(mergedContext, "rootCause", "cause", "eventReason");
 
   const title =
     readString(mergedContext, "issueTitle", "eventTitle") ??
@@ -723,7 +716,7 @@ export function buildCycleOverview(input: {
     },
     reproduction: {
       status: resolveReproductionStatus(steps, mergedContext, rowState !== "done"),
-      environment: readString(mergedContext, "reproEnvironment") ?? instance.environmentId,
+      environment: readString(mergedContext, "reproEnvironment"),
       command: readString(mergedContext, "reproCommand"),
       threadId: reproStep?.threadId ?? null,
     },
@@ -741,7 +734,7 @@ export function buildCycleOverview(input: {
       lastOutcome,
     },
     telemetry,
-    contextPairs: buildContextPairs(mergedContext, instance),
+    contextPairs: buildContextPairs(mergedContext),
     history,
   };
 }
