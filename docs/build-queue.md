@@ -16,7 +16,18 @@ selection, so use it without those two flags. Required merge and release checks
 still run separately.
 
 The second command gives a custom check five minutes to run after admission.
-For an install or build behind a shell, add `--build` for storage admission.
+Use the queue’s execution timeout instead of wrapping a new command. The queue
+recognizes direct installs and builds inside common `timeout`, `gtimeout` and
+`env` invocations. Shell scripts and ambiguous wrappers require `--build`.
+Run ordinary tests directly to retain their smaller storage reservation.
+
+When macOS reports elevated memory pressure before launch, a normal request
+keeps its ticket and releases the build lock. It can retry admission after 2,
+5, 10, 20, 30 and 45 seconds within the original wait and deadline. Each attempt
+checks pressure again. Unknown readings, disk refusals, release priority and
+failures after launch never trigger this recovery. The terminal report includes
+the retry count.
+
 For programmatic use, supply `waitPolicy: "development"` to `withBuildQueue`
 and await each admitted ticket’s `runCommand` sequentially.
 

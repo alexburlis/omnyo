@@ -826,6 +826,38 @@ test("a local reserve blocks builds before launch and leaves checks available", 
     [["--build"], marker],
     [[], [join(root, "turbo"), "run", "build"]],
     [[], [join(root, "pnpm"), "install"]],
+    [[], ["timeout", "600", join(root, "pnpm"), "install"]],
+    [
+      [],
+      [
+        join(root, "gtimeout"),
+        "-k",
+        "5s",
+        "1m",
+        "env",
+        "CI=1",
+        join(root, "pnpm"),
+        "i",
+      ],
+    ],
+    [
+      [],
+      [
+        "env",
+        "-u",
+        "CI",
+        "--",
+        "timeout",
+        "--signal=TERM",
+        "30",
+        join(root, "pnpm"),
+        "--filter",
+        "desktop",
+        "install",
+      ],
+    ],
+    [[], ["env", "FOO=a b", join(root, "pnpm"), "--offline", "install"]],
+    [["--build"], ["/bin/sh", "-c", "echo ran"]],
     [
       [],
       [join(root, "pnpm"), "--filter", "desktop", "run", "desktop:build:win"],
@@ -837,7 +869,37 @@ test("a local reserve blocks builds before launch and leaves checks available", 
     assert.equal(result.stdout, "");
   }
 
+  if (process.platform !== "win32") {
+    const light = await runQueued(
+      queueDir,
+      [],
+      ["env", "CI=1", ...marker],
+      env,
+    );
+
+    assert.equal(light.code, 0, light.stderr);
+    assert.equal(light.stdout.trim(), "ran");
+  }
+
   const check = await runQueued(queueDir, ["--label", "build"], marker, env);
   assert.equal(check.code, 0, check.stderr);
   assert.equal(check.stdout.trim(), "ran");
+});
+
+test("an opaque shell or ambiguous wrapper needs explicit build admission", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "queue-wrapper-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const queueDir = join(root, "queue");
+
+  for (const args of [
+    ["/bin/sh", "-c", "echo ran"],
+    ["timeout", "3s", "bash", "-lc", "echo ran"],
+    ["env", "-S", "echo ran"],
+    ["timeout", "--unknown", "1", join(root, "pnpm"), "install"],
+  ]) {
+    const result = await runQueued(queueDir, [], args);
+    assert.equal(result.code, 1, result.stderr);
+    assert.match(result.stderr, /--build/);
+    assert.equal(result.stdout, "");
+  }
 });
