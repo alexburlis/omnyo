@@ -4,7 +4,6 @@ import { WebSocketServer } from "ws";
 import { describe, expect, it, vi } from "vitest";
 import {
   createDesktopNotificationDelivery,
-  isThreadUrl,
   macNotificationAudio,
   startDesktopNotifications,
 } from "../src/desktop-notifications.js";
@@ -29,6 +28,7 @@ function options() {
   return {
     notifications,
     isSupported: vi.fn(() => true),
+    foregroundWindowId: vi.fn<() => number | null>(() => null),
     createNotification: vi.fn(() => {
       const notification = new TestNotification();
       notifications.push(notification);
@@ -42,26 +42,34 @@ function options() {
 }
 
 describe("desktop notification owner", () => {
-  it("acknowledges the focused chat without showing or replaying it", async () => {
+  it("leaves every foreground notice pending for the focused renderer, including non-chat messages", async () => {
     const args = options();
+    const delivery = createDesktopNotificationDelivery(args);
+    args.foregroundWindowId.mockReturnValue(7);
+    const testNotice = { ...message, id: "test", threadId: null };
 
-    const isViewingThread = vi.fn((id: string) =>
-      isThreadUrl(
-        "https://example.test/projects/p/threads/thread-1?tab=diff",
-        id,
-      ),
-    );
+    expect(await delivery.deliver(message)).toBe(false);
+    expect(await delivery.deliver(testNotice)).toBe(false);
+    expect(delivery.acceptedIds()).toEqual([]);
+    expect(delivery.presentation(8, message.id)).toBe("skip");
+    expect(delivery.presentation(7, message.id)).toBe("foreground");
+    expect(delivery.presentation(7)).toBe("foreground");
+    args.foregroundWindowId.mockReturnValue(null);
 
-    const delivery = createDesktopNotificationDelivery({
-      ...args,
-      isViewingThread,
-    });
-
-    await delivery.deliver(message);
-    expect(delivery.acceptedIds()).toEqual([message.id]);
-    isViewingThread.mockReturnValue(false);
-    await delivery.deliver(message);
+    expect(await delivery.deliver(message)).toBe(false);
     expect(args.notifications).toHaveLength(0);
+    expect(delivery.presentation(7)).toBe("background");
+    expect(await delivery.deliver(testNotice)).toBe(true);
+    expect(args.notifications).toHaveLength(1);
+    delivery.acknowledge(testNotice.id);
+    args.foregroundWindowId.mockReturnValue(7);
+    expect(delivery.presentation(7, testNotice.id)).toBe("skip");
+    delivery.stop();
+  });
+
+  it("keeps the selected native sound in the background", async () => {
+    const args = options();
+    const delivery = createDesktopNotificationDelivery(args);
     await delivery.deliver({
       ...message,
       id: "next",
@@ -75,9 +83,6 @@ describe("desktop notification owner", () => {
     });
     expect(macNotificationAudio(null)).toEqual({ silent: true });
     expect(macNotificationAudio(undefined)).toEqual({});
-    expect(
-      isThreadUrl("https://example.test/threads/thread-12", "thread-1"),
-    ).toBe(false);
     delivery.stop();
   });
 

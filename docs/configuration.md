@@ -577,13 +577,14 @@ channel key). `mobileOnlyWhenAway` (default true) holds mobile push while an
 Omnyo desktop app reports its computer in use; the phone gets chats still unread
 once that computer locks, sleeps, stops reporting or sits idle for 2 minutes.
 Held pushes survive a server restart; the server then waits up to 90 seconds
-for a desktop report before sending them. Web and desktop clients receive
-system notifications while an Omnyo tab or window remains open. A focused
-window shows a card instead for chats that need you or failed, and stays quiet
-for the chat on screen; browsers require HTTPS or localhost and per-device
-notification permission. Settings → Push notifications offers permission and
-test controls. `omnyo push-notifications test <web|desktop>` broadcasts a test to
-connected, permitted clients; it does not confirm OS display. A thread uses
+for a desktop report before sending them. In a focused desktop window or browser
+tab, chats that need you or failed get cards and finished chats get a toast.
+Omnyo skips extra alerts for the chat on screen. Chime plays enabled sounds
+in the app. On mobile, foreground pushes appear as toasts. When you switch
+away, the OS handles notifications. Browsers need an open tab on HTTPS or
+localhost and notification permission. Settings → Push notifications offers permission and
+test controls. `omnyo push-notifications test <web|desktop>` queues a test for
+that channel. It does not confirm OS display. A thread uses
 its own level; otherwise a child thread uses `childLevel` (`inherit` for the
 same as `defaultLevel`, `all`, `input-only` or `muted`, default `input-only`)
 and a top-level thread uses `defaultLevel` (`all`, `input-only` or `muted`,

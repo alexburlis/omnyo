@@ -155,14 +155,14 @@ export function createPushNotificationsPlugin(
         type: "boolean",
         label: "Web notifications",
         description:
-          "Show system notifications while Omnyo is open in a browser. Each browser needs notification permission.",
+          "Show alerts in the active Omnyo tab and use browser notifications when you switch away.",
         default: true,
       },
       desktopEnabled: {
         type: "boolean",
         label: "Desktop notifications",
         description:
-          "Show system notifications while the Omnyo desktop app is running.",
+          "Show alerts in Omnyo and use system notifications when you switch away.",
         default: true,
       },
       defaultLevel: {
@@ -937,7 +937,7 @@ export function createPushNotificationsPlugin(
           "Mobile devices receive Expo push messages. Web delivery needs an open tab; desktop delivery needs the app running. Mac windows can be closed; closing the last window quits on Windows and Linux.",
         commands: {
           test: cliCommand({
-            summary: "Queue a test for web or desktop clients with permission",
+            summary: "Queue a test for web or desktop clients",
             positionals: [
               {
                 name: "channel",
@@ -974,7 +974,7 @@ export function createPushNotificationsPlugin(
                 exitCode: 0,
                 stdout: input.options.json
                   ? JSON.stringify({ ok: true, channel: channel.data })
-                  : `Test queued for ${channel.data} clients with notification permission`,
+                  : `Test queued for ${channel.data} clients`,
               };
             },
           }),

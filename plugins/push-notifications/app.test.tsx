@@ -146,7 +146,10 @@ describe("device notification settings", () => {
       { settings: { webEnabled: true } },
     );
 
-    expect(await view.findByText(/Notifications are blocked/)).toBeTruthy();
+    expect(
+      await view.findByText(/System notifications are blocked/),
+    ).toBeTruthy();
+    expect(view.getByText(/In-app alerts still work/)).toBeTruthy();
     expect(view.queryByRole("button")).toBeNull();
     expect(requestPermission).not.toHaveBeenCalled();
   });
@@ -969,6 +972,30 @@ describe("chat notice cards", () => {
     experimental_attention: attention("required-answer"),
   });
 
+  it("opens a queued in-app notice without OS permission and deduplicates replay", async () => {
+    foreground();
+    render(<Toaster />);
+    const view = renderCards([]);
+
+    const update = {
+      id: "update:1",
+      title: "Update ready",
+      body: "Review changes",
+      threadId: null,
+      routePath: "/settings",
+      channels: ["web"],
+    };
+
+    await view.behavior.emitRealtime(CLIENT_NOTIFICATION_CHANNEL, update);
+    await view.behavior.emitRealtime(CLIENT_NOTIFICATION_CHANNEL, update);
+    await waitFor(() => expect(acks(view)).toHaveLength(2));
+    expect(await screen.findAllByText("Review changes")).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "Open" }));
+    expect(view.inspection.navigateCalls).toMatchObject([
+      { method: "experimental_navigateToPath", path: "/settings" },
+    ]);
+  });
+
   it("shows an approval card instead of a toast and opens its whole surface", async () => {
     foreground();
     render(<Toaster />);
@@ -1290,8 +1317,9 @@ describe("chat notice cards", () => {
     expect(view.inspection.navigateCalls).toEqual([]);
   });
 
-  it("hands a finished chat to the system while the Mac window is focused, except the chat on screen", async () => {
+  it("keeps Mac completions and requests in the focused app and skips the open chat", async () => {
     foreground();
+    render(<Toaster />);
     vi.stubGlobal("Notification", { permission: "granted" });
     vi.stubGlobal("isSecureContext", true);
     vi.stubGlobal("omnyoDesktop", { platform: "macos" });
@@ -1337,17 +1365,20 @@ describe("chat notice cards", () => {
       ...notice("done", "thr_done", "Finished chat", "Finished"),
       kind: "turn-finished",
     });
-    await waitFor(() => expect(native).toHaveBeenCalledWith("done"));
-    expect(cards()).toEqual([]);
+    expect(await screen.findByText("Finished chat")).toBeTruthy();
+    expect(document.querySelectorAll("[data-sonner-toast]")).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "Open chat" }));
+    expect(view.inspection.navigateCalls).toMatchObject([
+      { method: "toThread", threadId: "thr_done" },
+    ]);
 
     await view.behavior.emitRealtime(CLIENT_NOTIFICATION_CHANNEL, {
       ...notice("ask", "thr_ask", "Waiting chat"),
       kind: "pending-interaction",
     });
-    await waitFor(() => expect(native).toHaveBeenCalledWith("ask"));
-    expect(cards()).toEqual([]);
-    expect(acks(view)).toHaveLength(1);
-    expect(native.mock.calls).toEqual([["done"], ["ask"]]);
+    await waitFor(() => expect(cards()).toEqual(["Waiting chat"]));
+    expect(acks(view)).toHaveLength(3);
+    expect(native).not.toHaveBeenCalled();
   });
 
   it("shows one card at a time over the chat, cycles the rest, and hides a dismissed card", async () => {
@@ -1786,8 +1817,8 @@ describe("chat notice cards", () => {
       CLIENT_NOTIFICATION_CHANNEL,
       notice("other", "thr_other", "Other chat"),
     );
-    await waitFor(() => expect(acks(view)).toHaveLength(1));
-    expect(cards()).toEqual([]);
+    await waitFor(() => expect(acks(view)).toHaveLength(2));
+    expect(cards()).toEqual(["Other chat"]);
     expect(native).not.toHaveBeenCalled();
   });
 

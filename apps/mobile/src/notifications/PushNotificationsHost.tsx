@@ -2,7 +2,7 @@ import * as Notifications from "expo-notifications";
 import { getThreadRoutePath } from "@omnyo/client-core/route-paths";
 import { useRouter } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Alert, AppState, Platform, type AppStateStatus } from "react-native";
+import { Alert, AppState, type AppStateStatus } from "react-native";
 import {
   useAppRevealed,
   useProfiles,
@@ -49,29 +49,6 @@ export function PushNotificationsHost() {
     activeProfile !== null &&
     storeSnapshot.enabledProfileIds.includes(activeProfile.id);
 
-  useEffect(() => {
-    Notifications.setNotificationHandler({
-      handleNotification: async ({ request: { content } }) => {
-        const target =
-          Platform.OS === "ios"
-            ? parsePushNotificationData(content.data)
-            : null;
-
-        const suppress = target !== null && isVisibleChat(target);
-        const present = target !== null && !suppress;
-
-        return {
-          shouldShowBanner: present,
-          shouldShowList: !suppress,
-          shouldPlaySound: present && Boolean(content.sound),
-          shouldSetBadge: false,
-        };
-      },
-    });
-
-    return () => Notifications.setNotificationHandler(null);
-  }, []);
-
   const openTarget = useCallback(
     async (target: PushNotificationTarget) => {
       const profile = await resolvePushTargetProfile(target, {
@@ -103,6 +80,35 @@ export function PushNotificationsHost() {
     },
     [router],
   );
+
+  useEffect(() => {
+    Notifications.setNotificationHandler({
+      handleNotification: async ({ request: { content } }) => {
+        const target = parsePushNotificationData(content.data);
+        const title = content.title?.trim();
+        const body = content.body?.trim();
+        const message = title || body;
+
+        if (message && !(target && isVisibleChat(target))) {
+          toast.message(message, {
+            description: title && body && title !== body ? body : undefined,
+            action: target
+              ? { label: "Open", onClick: () => void openTarget(target) }
+              : undefined,
+          });
+        }
+
+        return {
+          shouldShowBanner: false,
+          shouldShowList: false,
+          shouldPlaySound: false,
+          shouldSetBadge: false,
+        };
+      },
+    });
+
+    return () => Notifications.setNotificationHandler(null);
+  }, [openTarget]);
 
   useEffect(() => {
     const handle = (response: Notifications.NotificationResponse) => {

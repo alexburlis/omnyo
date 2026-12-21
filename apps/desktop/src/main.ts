@@ -152,13 +152,15 @@ import {
 import { createDesktopRealtimeSocketFactory } from "./desktop-realtime-socket.js";
 import {
   desktopNotificationGroupId,
-  isThreadUrl,
   macNotificationAudio,
   startDesktopNotifications,
   type DesktopPresence,
 } from "./desktop-notifications.js";
 import { openDesktopNotificationThread } from "./desktop-notification-target.js";
-import { DESKTOP_NOTIFICATION_DELIVER_CHANNEL } from "./desktop-notifications-ipc.js";
+import {
+  DESKTOP_NOTIFICATION_DELIVER_CHANNEL,
+  DESKTOP_NOTIFICATION_PRESENTATION_CHANNEL,
+} from "./desktop-notifications-ipc.js";
 import { registerDesktopClipboardIpc } from "./desktop-clipboard.js";
 import { registerDesktopLocalDaemonStatusIpc } from "./desktop-local-daemon-status.js";
 import { registerDesktopNativeFilesIpc } from "./desktop-native-files.js";
@@ -1827,18 +1829,19 @@ function startSystemNotifications(serverUrl: string): void {
       }),
     readPresence: () => readDesktopPresence(),
     isSupported: () => !quitting && Notification.isSupported(),
-    isViewingThread(threadId) {
-      if (process.platform !== "darwin") return false;
+    foregroundWindowId() {
       const focused = BrowserWindow.getFocusedWindow();
 
-      return (
-        focused !== null &&
-        !focused.isDestroyed() &&
-        applicationWindowWebContentsIds.has(focused.webContents.id) &&
-        focused.isVisible() &&
-        !focused.isMinimized() &&
-        isThreadUrl(focused.webContents.getURL(), threadId)
-      );
+      if (!focused || focused.isDestroyed()) return null;
+      const owner = focused.getParentWindow() ?? focused;
+
+      return !owner.isDestroyed() &&
+        !owner.webContents.isDestroyed() &&
+        applicationWindowWebContentsIds.has(owner.webContents.id) &&
+        owner.isVisible() &&
+        !owner.isMinimized()
+        ? owner.webContents.id
+        : null;
     },
     createNotification: ({ title, body, threadId, sound }) =>
       new Notification({
@@ -4176,6 +4179,21 @@ async function runDesktopApp(): Promise<void> {
     });
   });
   app.on("before-quit", handleBeforeQuit);
+  ipcMain.handle(
+    DESKTOP_NOTIFICATION_PRESENTATION_CHANNEL,
+    (event, id: unknown) => {
+      if (!isTrustedApplicationIpcSender(event, applicationIpcSenderOptions))
+        return "skip";
+      const parsed = z.string().min(1).max(200).optional().safeParse(id);
+
+      if (!parsed.success) return "skip";
+
+      return (
+        desktopNotifications?.presentation(event.sender.id, parsed.data) ??
+        "skip"
+      );
+    },
+  );
   ipcMain.handle(
     DESKTOP_NOTIFICATION_DELIVER_CHANNEL,
     async (event, id: unknown) => {
