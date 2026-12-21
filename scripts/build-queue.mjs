@@ -38,9 +38,17 @@ import {
 import {
   withBuildReservation,
   reserveBuild,
+  checkWorkloadStorage,
 } from "../plugins/storage-retention/src/storage-pressure.mjs";
 
 const execFileAsync = promisify(execFile);
+
+async function checkBuildSpace(cwd) {
+  await checkWorkloadStorage(
+    { directory: await realpath(cwd) },
+    ({ directory }) => assertBuildStorageAdmission(directory),
+  );
+}
 
 const PRIORITY_RANK = {
   release: 0,
@@ -667,6 +675,14 @@ export async function withBuildQueue(options, fn) {
   }
 }
 
+function pressureStatus(ticket) {
+  return ticket.memoryPressure
+    ? ", waiting for normal macOS memory pressure (" +
+        ticket.memoryPressure +
+        ")"
+    : "";
+}
+
 async function runTicket(opts, task) {
   const claimId = randomUUID();
 
@@ -702,7 +718,7 @@ async function runTicket(opts, task) {
         await rm(ticketPath, { force: true });
         process.env.OMNYO_BUILD_QUEUE_HELD = ticketId;
 
-        if (announced)
+        if (announced || retries)
           process.stderr.write(
             `[omnyo-build-queue] acquired "${label}" after ${ticket.waitedMs}ms\n`,
           );
@@ -798,7 +814,7 @@ async function runTicket(opts, task) {
     throw new Error("withBuildQueue requires a callback function.");
   }
 
-  if (opts.build) await assertBuildStorageAdmission(cwd);
+  if (opts.build) await checkBuildSpace(cwd);
 
   if (process.env.OMNYO_BUILD_QUEUE_BYPASS === "1") {
     return callback({
@@ -932,7 +948,8 @@ async function runTicket(opts, task) {
           waitLimit +
           'ms waiting in Omnyo build queue for "' +
           label +
-          '"',
+          '"' +
+          pressureStatus(record),
       );
   }
 
@@ -942,17 +959,18 @@ async function runTicket(opts, task) {
   async function waitForMemory(error) {
     const delay = retryDelays[retries];
 
-    if (
-      priority !== "normal" ||
-      error?.code !== "STORAGE_PRESSURE" ||
-      error?.memoryPressure !== "elevated" ||
-      !delay
-    )
+    if (priority !== "normal" || error?.code !== "MEMORY_PRESSURE" || !delay)
       throw error;
     retries++;
+
+    if (record.memoryPressure !== error.severity) {
+      record.memoryPressure = error.severity;
+      await atomicWriteJson(ticketPath, record);
+    }
+
     const until = Math.min(waitStart + waitLimit, Date.now() + delay);
     process.stderr.write(
-      `[omnyo-build-queue] memory retry ${retries}/${retryDelays.length} before launch, retaining ticket\n`,
+      `[omnyo-build-queue] memory retry ${retries}/${retryDelays.length} before launch, retaining ticket${pressureStatus(record)}\n`,
     );
 
     for (;;) {
@@ -975,7 +993,14 @@ async function runTicket(opts, task) {
           build,
         });
 
-        return checkWaiting();
+        await checkWaiting();
+
+        if (record.memoryPressure) {
+          delete record.memoryPressure;
+          await atomicWriteJson(ticketPath, record);
+        }
+
+        return;
       } catch (error) {
         await waitForMemory(error);
       }
@@ -1059,6 +1084,7 @@ async function runTicket(opts, task) {
               if (owner && (await isRecordAlive(owner))) continue;
 
               state = { phase: "claiming", claim };
+              delete record.memoryPressure;
               await checkWaiting();
               const acquiredAtMs = Date.now();
               const admittedAt = performance.now();
@@ -1078,7 +1104,7 @@ async function runTicket(opts, task) {
       }
 
       if (state.phase === "admitted") {
-        if (opts.build) await assertBuildStorageAdmission(cwd);
+        if (opts.build) await checkBuildSpace(cwd);
 
         if ((await readJsonOrNull(ownerPath))?.ticketId !== ticketId)
           throw new Error("Queue ownership changed at admission.");
@@ -1102,10 +1128,7 @@ async function runTicket(opts, task) {
 
           return result;
         } catch (error) {
-          if (
-            state.phase !== "admitted" ||
-            error?.memoryPressure !== "elevated"
-          )
+          if (state.phase !== "admitted" || error?.code !== "MEMORY_PRESSURE")
             throw error;
           await retireLock(queueDir, lockDir, state.claim, ticketId);
           state = { phase: "waiting" };
@@ -1516,7 +1539,7 @@ export async function runBuildQueueCli(argv) {
 
         for (const [index, entry] of state.waiting.entries()) {
           process.stdout.write(
-            `  ${index + 1}. ${entry.label} (priority=${entry.priority}, scope=${entry.scope ?? "none"}, pid=${entry.pid}, thread=${entry.threadId ?? "none"}, ${formatWait(entry)})\n`,
+            `  ${index + 1}. ${entry.label} (priority=${entry.priority}, scope=${entry.scope ?? "none"}, pid=${entry.pid}, thread=${entry.threadId ?? "none"}, ${formatWait(entry)}${pressureStatus(entry)})\n`,
           );
         }
       }
