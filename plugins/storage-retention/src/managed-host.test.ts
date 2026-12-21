@@ -118,6 +118,11 @@ describe("managed allocation conservation", () => {
         clock.mockImplementation(() => reads.mock.calls.length * 100);
         expect(await fixture.host.managedList()).toHaveLength(65);
         reads.mockClear();
+        clock.mockImplementation(() =>
+          reads.mock.calls.length >= 4 ? 2350 : 0,
+        );
+        expect(await fixture.host.managedList()).toHaveLength(65);
+        reads.mockClear();
         clock.mockImplementation(() => reads.mock.calls.length * 250);
         await expect(fixture.host.managedList()).rejects.toThrow(
           "metadata bound",
@@ -599,12 +604,17 @@ describe("managed allocation conservation", () => {
       await fs.writeFile(path.join(item.path, "work"), "kept");
       const q = await f.transition(await f.approve(item), "quarantine");
       const list = async () => (await f.host.managedList({ id: q.id }))[0]!;
+      const [cached] = await f.host.managedList();
+      expect(cached).toEqual(q);
+      cached!.purpose = "caller edit";
+      expect(await list()).toEqual(q);
       const container = path.dirname(q.path);
       const root = path.dirname(path.dirname(container));
       const marker = path.join(root, ".managed-cleanup.json");
       await fs.rename(marker, marker + ".aside");
       expect((await list()).hold?.code).toBe("quarantine-unverified");
       await fs.rename(marker + ".aside", marker);
+      expect(await list()).toEqual(q);
       await fs.rename(q.path, q.originalPath);
       expect((await list()).hold?.code).toBe("quarantine-unverified");
       await fs.rename(q.originalPath, container + ".aside");

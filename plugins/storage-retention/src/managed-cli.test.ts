@@ -292,3 +292,39 @@ it("keeps every inventory row when indentation exceeds the CLI byte limit", asyn
     await host.harness.dispose();
   }
 });
+
+it("pages large managed inventories without hiding failures", async () => {
+  const { host, state } = fixture();
+
+  try {
+    state.allocations = Array.from({ length: 800 }, (_, i) => ({
+      id: String(i),
+      purpose: "é".repeat(900),
+    })) as ManagedState["allocations"];
+    state.failures = [{ hostId: "host_offline", message: "offline" }];
+
+    const cli = (args: string[]) =>
+      host.harness.runCli(["managed", "list", ...args]);
+
+    const first = await cli(["--limit", "50"]);
+    expect(first.exitCode).toBe(0);
+    expect(JSON.parse(first.stdout!)).toEqual({
+      ...state,
+      allocations: state.allocations.slice(0, 50),
+      total: 800,
+      nextOffset: 50,
+    });
+
+    const last = await cli(["--limit", "50", "--offset", "799"]);
+    expect(JSON.parse(last.stdout!)).toEqual({
+      ...state,
+      allocations: state.allocations.slice(799),
+      total: 800,
+      nextOffset: null,
+    });
+    expect((await cli([])).stderr).toContain("--limit");
+    expect((await cli(["--offset", "12"])).exitCode).toBe(1);
+  } finally {
+    await host.harness.dispose();
+  }
+});

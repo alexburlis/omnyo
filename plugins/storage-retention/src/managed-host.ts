@@ -212,6 +212,16 @@ const installationSchema = z
 
 type Manifest = z.infer<typeof manifestSchema>;
 
+type ContainerIdentity = Pick<
+  Manifest,
+  "id" | "ownerThreadId" | "ownerIdentity" | "containerIdentity"
+>;
+
+type InventoryRecord = {
+  parents: ContainerIdentity;
+  allocation: ManagedAllocation;
+};
+
 type Capture = z.infer<typeof captureSchema>;
 
 type Entry = z.infer<typeof entrySchema>;
@@ -409,7 +419,7 @@ export function createManagedHost(options: ManagedHostOptions) {
     );
   }
 
-  function paths(manifest: Manifest, installation: Installation) {
+  function paths(manifest: ContainerIdentity, installation: Installation) {
     const owner = path.join(rootFor(installation), manifest.ownerThreadId);
     const container = path.join(owner, manifest.id);
 
@@ -476,7 +486,7 @@ export function createManagedHost(options: ManagedHostOptions) {
   }
 
   async function validateContainer(
-    manifest: Manifest,
+    manifest: ContainerIdentity,
     installation: Installation,
   ) {
     const current = paths(manifest, installation);
@@ -505,19 +515,23 @@ export function createManagedHost(options: ManagedHostOptions) {
     await validateContainer(manifest, installation);
   }
 
-  async function load(id: string) {
+  function readManifest(id: string) {
     managedIdSchema.parse(id);
 
-    const manifest = manifestSchema.parse(
-      JSON.parse(
-        await fs.readFile(path.join(manifestsRoot, `${id}.json`), "utf8"),
-      ),
-    );
+    return fs.readFile(path.join(manifestsRoot, `${id}.json`), "utf8");
+  }
+
+  function parseManifest(id: string, raw: string) {
+    const manifest = manifestSchema.parse(JSON.parse(raw));
 
     if (manifest.id !== id)
       throw new Error("The allocation manifest identity changed.");
 
     return manifest;
+  }
+
+  async function load(id: string) {
+    return parseManifest(id, await readManifest(id));
   }
 
   async function save(manifest: Manifest) {
@@ -1302,14 +1316,34 @@ export function createManagedHost(options: ManagedHostOptions) {
     });
   }
 
+  let inventoryCache = new Map<string, InventoryRecord>();
+
   async function list(input: { id: string } | null, signal?: AbortSignal) {
     const installation = await initialize();
     signal?.throwIfAborted();
 
     let namespace: Promise<void> | undefined;
 
-    async function inventory(manifest: Manifest) {
-      const item = project(manifest, installation);
+    const nextCache = new Map<string, InventoryRecord>();
+
+    async function inventory(id: string) {
+      const raw = await readManifest(id);
+      signal?.throwIfAborted();
+      const key = createHash("sha256").update(raw).digest("hex");
+      let record = inventoryCache.get(key);
+
+      if (record === undefined || record.parents.id !== id) {
+        const manifest = parseManifest(id, raw);
+        const { ownerThreadId, ownerIdentity, containerIdentity } = manifest;
+        record = {
+          parents: { id, ownerThreadId, ownerIdentity, containerIdentity },
+          allocation: project(manifest, installation),
+        };
+      }
+
+      nextCache.set(key, record);
+      const manifest = record.parents;
+      const item = structuredClone(record.allocation);
 
       if (item.phase !== "quarantined") return item;
 
@@ -1362,10 +1396,7 @@ export function createManagedHost(options: ManagedHostOptions) {
 
     if (input !== null) {
       try {
-        const manifest = await load(input.id);
-        signal?.throwIfAborted();
-
-        return [await inventory(manifest)];
+        return [await inventory(input.id)];
       } catch (error) {
         if (hasCode(error, "ENOENT")) return [];
         throw error;
@@ -1378,23 +1409,18 @@ export function createManagedHost(options: ManagedHostOptions) {
     const page: string[] = [];
     let bytes = 0;
 
-    function checkBudget(pageDeadline: number) {
+    function checkBudget() {
       signal?.throwIfAborted();
 
-      if (Date.now() > pageDeadline)
+      if (Date.now() > deadline)
         throw new Error(
           "The complete allocation list exceeded its metadata bound; no partial list is returned. Individual allocation inspection remains available.",
         );
     }
 
     async function readPage() {
-      const pageDeadline = Math.min(deadline, Date.now() + 2000);
-
-      checkBudget(pageDeadline);
-
-      const batch = await Promise.allSettled(
-        page.map(async (id) => inventory(await load(id))),
-      );
+      checkBudget();
+      const batch = await Promise.allSettled(page.map(inventory));
 
       for (const outcome of batch) {
         if (outcome.status === "rejected") throw outcome.reason;
@@ -1408,12 +1434,12 @@ export function createManagedHost(options: ManagedHostOptions) {
         result.push(allocation);
       }
 
-      checkBudget(pageDeadline);
+      checkBudget();
       page.length = 0;
     }
 
     for await (const entry of directory) {
-      checkBudget(deadline);
+      checkBudget();
 
       if (!entry.name.endsWith(".json")) continue;
 
@@ -1427,7 +1453,9 @@ export function createManagedHost(options: ManagedHostOptions) {
     }
 
     await readPage();
-    checkBudget(deadline);
+    checkBudget();
+
+    inventoryCache = nextCache;
 
     return result.sort(
       (left, right) =>
