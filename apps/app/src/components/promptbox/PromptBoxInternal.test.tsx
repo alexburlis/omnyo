@@ -6,6 +6,22 @@ vi.mock("@/hooks/useHostDaemon", () => ({ useHostDaemon: () => nativeHost }));
 
 import { createStore } from "jotai";
 import { interfaceDetailPreferenceAtom } from "@/lib/interface-detail";
+import { makeThreadListEntry } from "@omnyo/test-helpers/domain-fixtures";
+import {
+  makeProjectWithThreadsResponse,
+  makeSidebarBootstrapResponse,
+} from "@/test/fixtures/projects";
+import {
+  projectCommandCatalogQueryKey,
+  sidebarNavigationQueryKey,
+  systemProvidersQueryKey,
+  threadQueryKey,
+} from "@/hooks/queries/query-keys";
+import { createQueryClientTestHarness } from "@/test/queryClientTestHarness";
+import { ThreadQuestionFormHost } from "@/components/thread/user-questions/ThreadQuestionFormHost";
+import { QuestionForm } from "@omnyo/shared-ui/question-form";
+import { ChatSuggestions } from "./ChatSuggestions";
+import { VoiceInputTextarea } from "./VoiceInputTextarea";
 import { PluginImageComposer } from "@/components/plugin/PluginImageComposer";
 import type { ExperimentalImageComposerDraft } from "@omnyo/plugin-sdk";
 import { buildMessageClipboardHtml } from "../../lib/message-clipboard";
@@ -5757,6 +5773,259 @@ describe("PromptBoxInternal prompt actions", () => {
       coordsAtPosSpy.mockRestore();
       scrollRectSpy.mockRestore();
     }
+  });
+
+  function createReplyHarness() {
+    const { queryClient } = createQueryClientTestHarness();
+    const threadId = "thr_question";
+    const environmentId = "env_question";
+    const projectId = "proj_question";
+    const providerId = "codex";
+
+    const other = makeThreadListEntry({
+      id: "thr_other",
+      projectId,
+      title: "Release planning",
+    });
+
+    queryClient.setQueryData(threadQueryKey(threadId), {
+      id: threadId,
+      projectId,
+      environmentId,
+      providerId,
+    });
+    queryClient.setQueryData(systemProvidersQueryKey({ environmentId }), [
+      { id: providerId, composerActions: [{ kind: "skills", trigger: "/" }] },
+    ]);
+    queryClient.setQueryData(
+      projectCommandCatalogQueryKey(projectId, providerId, environmentId, null),
+      {
+        commands: [
+          {
+            name: "safe-cleanup",
+            source: "skill",
+            origin: "project",
+            description: null,
+            argumentHint: null,
+          },
+        ],
+      },
+    );
+    queryClient.setQueryData(
+      sidebarNavigationQueryKey(),
+      makeSidebarBootstrapResponse({
+        projects: [
+          makeProjectWithThreadsResponse({ id: projectId, threads: [other] }),
+        ],
+      }),
+    );
+
+    return { queryClient, threadId };
+  }
+
+  it("offers the same skills and chat references to room message pickers", async () => {
+    const { queryClient, threadId } = createReplyHarness();
+    const onResults = vi.fn();
+
+    function Picker({ token }: { token: string }) {
+      return (
+        <MemoryRouter
+          initialEntries={["/projects/proj_question/threads/" + threadId]}
+        >
+          <ChatSuggestions
+            token={token}
+            onResults={onResults}
+            anchor={createRef()}
+            onInsert={vi.fn()}
+          />
+        </MemoryRouter>
+      );
+    }
+
+    const view = render(<Picker token="/safe" />, { queryClient });
+    await waitFor(() =>
+      expect(onResults).toHaveBeenCalledWith({
+        token: "/safe",
+        items: [
+          expect.objectContaining({ kind: "skill", token: "/safe-cleanup" }),
+        ],
+      }),
+    );
+    view.rerender(<Picker token="@Release" />);
+    await waitFor(() =>
+      expect(onResults).toHaveBeenCalledWith({
+        token: "@Release",
+        items: [
+          expect.objectContaining({
+            kind: "thread",
+            token: "@thread:thr_other",
+          }),
+        ],
+      }),
+    );
+  });
+
+  async function renderAnswer() {
+    const { queryClient, threadId } = createReplyHarness();
+    const submit = vi.fn();
+
+    const save = vi.fn(
+      async () =>
+        "![screen.png](</storage/answer-images/12345678-1234-1234-1234-123456789012-screen.png>)",
+    );
+
+    render(
+      <ThreadQuestionFormHost threadId={threadId}>
+        <QuestionForm
+          questions={[
+            {
+              id: "answer",
+              shortLabel: "Cleanup",
+              prompt: "Which action?",
+              multiSelect: false,
+              allowFreeText: true,
+              options: [],
+            },
+          ]}
+          disabled={false}
+          cancelDisabled={false}
+          onSubmit={submit}
+          onCancel={() => {}}
+          saveNoteImage={save}
+        />
+      </ThreadQuestionFormHost>,
+      { queryClient, router: true },
+    );
+
+    const editor = (await screen.findByRole(
+      "textbox",
+      { name: "Cleanup answer" },
+      { timeout: 10000 },
+    )) as TiptapEditorHTMLElement;
+
+    return { editor, submit, save };
+  }
+
+  function registerSkillSearch() {
+    function Find({ initialSkillQuery }: { initialSkillQuery?: string }) {
+      const composer = useComposer();
+
+      return (
+        <button
+          type="button"
+          onClick={() => {
+            composer.insert("/safe-cleanup ");
+            composer.experimental_closePopup();
+          }}
+        >
+          Insert {initialSkillQuery}
+        </button>
+      );
+    }
+
+    setPluginSlotRegistrations(
+      "skill-discovery",
+      pluginRegistrationSet([
+        {
+          id: "curated-skills",
+          experimental_popups: [
+            { id: "find-skills", label: "Find skills", component: Find },
+          ],
+        },
+      ]),
+    );
+  }
+
+  it("opens Find skills for a room message and inserts only into that message", async () => {
+    registerSkillSearch();
+    const { queryClient, threadId } = createReplyHarness();
+    const onChange = vi.fn();
+    const results = vi.fn();
+    render(
+      <MemoryRouter
+        initialEntries={["/projects/proj_question/threads/" + threadId]}
+      >
+        <VoiceInputTextarea
+          value="please run /safe"
+          onValueChange={onChange}
+          chatSuggestions={{ token: "/safe", onResults: results }}
+        />
+      </MemoryRouter>,
+      { queryClient },
+    );
+
+    await waitFor(
+      () =>
+        expect(results).toHaveBeenCalledWith(
+          expect.objectContaining({
+            token: "/safe",
+            findSkills: expect.any(Function),
+          }),
+        ),
+      { timeout: 10000 },
+    );
+    act(() => results.mock.calls.at(-1)?.[0].findSkills());
+    fireEvent.click(await screen.findByRole("button", { name: "Insert safe" }));
+    expect(onChange).toHaveBeenCalledExactlyOnceWith(
+      "please run /safe-cleanup ",
+    );
+    expect(screen.queryByRole("button", { name: "Insert safe" })).toBeNull();
+  });
+
+  it("targets Find skills at the answer and carries the search query", async () => {
+    registerSkillSearch();
+    const { editor, submit } = await renderAnswer();
+    act(() => {
+      editor.focus();
+      editor.editor?.commands.insertContent("please run /safe");
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "Find skills" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Insert safe" }));
+    await waitFor(() =>
+      expect(editor.textContent).toContain("please run /safe-cleanup"),
+    );
+    expect(submit).not.toHaveBeenCalled();
+  });
+
+  it("composes an answer with a provider skill, chat link and removable thread image", async () => {
+    const { editor, submit, save } = await renderAnswer();
+    act(() => {
+      editor.focus();
+      editor.editor?.commands.insertContent("please run /safe");
+    });
+    await screen.findByRole("option", { name: /safe-cleanup/ });
+    fireEvent.keyDown(editor, { key: "Enter" });
+    expect(submit).not.toHaveBeenCalled();
+    await nextAnimationFrame();
+    act(() => {
+      editor.editor?.commands.insertContent("@Release");
+    });
+    fireEvent.click(
+      await screen.findByRole("option", { name: /Release planning/ }),
+    );
+    await nextAnimationFrame();
+    expect(editor.querySelectorAll("[data-prompt-mention]")).toHaveLength(2);
+    fireEvent.keyDown(editor, { key: "Enter" });
+    expect(submit).not.toHaveBeenCalled();
+    const file = new File(["photo"], "screen.png", { type: "image/png" });
+    pasteClipboard({ files: [file] });
+    fireEvent.click(await screen.findByRole("button", { name: "Remove Img1" }));
+    expect(screen.queryByRole("button", { name: "Remove Img1" })).toBeNull();
+    fireEvent.change(screen.getByLabelText("Attach files"), {
+      target: { files: [file] },
+    });
+    await screen.findByRole("button", { name: "Remove Img1" });
+    expect(save).toHaveBeenCalledTimes(2);
+    fireEvent.keyDown(editor, { key: "Enter", ctrlKey: true });
+    await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
+    expect(submit).toHaveBeenCalledWith({
+      answer: {
+        selected: [],
+        freeText: expect.stringMatching(
+          /please run \/safe-cleanup\s+@thread:thr_other\s+!\[screen.png\]/u,
+        ),
+      },
+    });
   });
 
   it("keeps local images inline in the reduced plugin composer through paste, undo and the file picker", async () => {

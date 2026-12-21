@@ -90,6 +90,15 @@ export function useResolvedComposerEditor(scopeKind: ComposerScopeKind) {
   );
 }
 
+export function findSkillSearchPopup(
+  popups: ReturnType<typeof useResolvedComposerPopups>,
+) {
+  return popups.find(
+    ({ pluginId, popup }) =>
+      pluginId === "skill-discovery" && popup.id === "find-skills",
+  );
+}
+
 export function useResolvedComposerPopups(scopeKind: ComposerScopeKind) {
   return useResolvedComposerSlot(scopeKind, resolveComposerPopups, emptyList);
 }

@@ -28,7 +28,7 @@ interface ComposerPopupHostProps {
   interactive: boolean;
   popupKey: string | null;
   popupRef: RefObject<HTMLDivElement | null>;
-  composerRef: RefObject<HTMLFormElement | null>;
+  composerRef: RefObject<HTMLElement | null>;
   onClose(restoreFocus: boolean): void;
   reportLayout: ((layout: QueuedEditorTypeaheadLayout) => void) | null;
   children: ReactNode;
@@ -98,7 +98,7 @@ export function ComposerPopupHost(props: ComposerPopupHostProps) {
   );
 }
 
-function composerCollisionBoundaries(composer: HTMLFormElement | null) {
+function composerCollisionBoundaries(composer: HTMLElement | null) {
   const edges: Element[] = [];
 
   for (
@@ -139,7 +139,7 @@ function AnchoredComposerPopup(
   const portalScopeProps = usePortalScopeProps();
 
   const [placementTarget, setPlacementTarget] = useState<{
-    anchor: HTMLFormElement;
+    anchor: HTMLElement;
     collisionBoundary: Element[];
   } | null>(null);
 

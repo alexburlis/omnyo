@@ -7,7 +7,12 @@ import {
   type InboxEntry,
   type InboxSnapshot,
 } from "./inbox.ts";
-import { answerText, type QuestionCommand, type ThreadQuestion } from "./questions.ts";
+import {
+  ANSWER_TEXT_MAX,
+  answerText,
+  type QuestionCommand,
+  type ThreadQuestion,
+} from "./questions.ts";
 
 export const DECISION_SECTIONS = ["need", "failed", "finished", "ready"] as const;
 
@@ -140,6 +145,8 @@ export function questionCommand(
     const selected = draft.selected.filter((value) =>
       options.some((option) => option.value === value),
     );
+
+    if (draft.text.length > ANSWER_TEXT_MAX) return null;
 
     const text =
       allowFreeText && (additiveNotes || !selected.length) ? answerText(draft.text) : null;

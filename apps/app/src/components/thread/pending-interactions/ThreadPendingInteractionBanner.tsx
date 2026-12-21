@@ -488,6 +488,7 @@ function ThreadUserQuestionPendingInteractionBanner({
       }
       title={questions[0]?.prompt}
       questionForm
+      threadId={threadId}
       expandedByDefault={!collapsedByDefault}
       sourceThread={sourceThread}
       status={status}

@@ -210,6 +210,7 @@ export function PluginPendingInteractionComposer({
 
   return (
     <PendingInteractionShell
+      threadId={interaction.threadId}
       key={interaction.id}
       label={request.title}
       expandedByDefault={!collapsedByDefault}

@@ -155,6 +155,20 @@ export const overlayRegistry = [
     activateLast: "click",
   },
   {
+    id: "RoomSkills",
+    kind: "surface",
+    sites: [
+      components +
+        "/promptbox/RoomSkillPicker.tsx#RoomSkillPicker ComposerPopupHost",
+      components +
+        "/promptbox/RoomSkillPicker.tsx#RoomSkillPicker PluginComposerPopup",
+    ],
+    selector: "[data-room-skills]",
+    text: "safe-cleanup",
+    minActions: 3,
+    activateLast: "click",
+  },
+  {
     id: "HeaderInteraction",
     minActions: 1,
     kind: "flow",

@@ -443,7 +443,7 @@ export function registerTeamChatService(args: {
     const handles = new Set<string>();
     let mentionsChannel = false;
 
-    const pattern = /(?:^|[\s(])@([a-zA-Z0-9._-]{1,48})/gu;
+    const pattern = /(?:^|[\s(])@(?!thread:thr_[\w-])([a-zA-Z0-9._-]{1,48})/gu;
 
     for (const match of body.matchAll(pattern)) {
       const token = match[1]!.toLowerCase();

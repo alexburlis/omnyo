@@ -37,6 +37,7 @@ import type { TimelineRow } from "@omnyo/server-contract";
 import { resetCollapsedDecisionProseForTests } from "./decision-duplicate-prose";
 import {
   expandDecisionRequest,
+  writeProseAskDraft,
   resetDecisionViewStoreForTests,
   useDecisionViewPresentation,
 } from "./decision-view-store";
@@ -123,6 +124,7 @@ vi.mock("@/hooks/useVoiceInput", () => ({
 }));
 
 vi.mock("@/hooks/queries/system-queries", () => ({
+  useSystemProviders: () => ({ data: [] }),
   useSystemConfig: () => ({
     data: {
       generalSettings: { ...defaultAppSettings },
@@ -658,7 +660,7 @@ describe("ThreadDecisionViewLayer", () => {
     expect(view?.closest("[data-pane-takeover]")).not.toBeNull();
   });
 
-  it("keeps prose asks closed by default and opens them on explicit 1-click expand", () => {
+  it("opens a collapsed prose ask and sends the saved chat link and image instead of the quick action", () => {
     const proseAsk = {
       needsYou: {
         latch: "latch_prose",
@@ -688,9 +690,39 @@ describe("ThreadDecisionViewLayer", () => {
 
     expect(decisionView()).toBeNull();
 
+    const key = `prose:${THREAD_ID}:latch_prose`;
+    const text = "@thread:thr_release";
+
+    const mentions = [
+      {
+        start: 0,
+        end: text.length,
+        resource: {
+          kind: "thread" as const,
+          threadId: "thr_release",
+          projectId: "proj_1",
+          label: "Release",
+        },
+      },
+    ];
+
+    writeProseAskDraft(key, {
+      reply: {
+        text,
+        mentions,
+        attachments: [
+          {
+            type: "localImage",
+            path: "attachments/screen.png",
+            name: "screen.png",
+          },
+        ],
+      },
+      useQuickAction: false,
+    });
     act(() => {
       expandDecisionRequest(THREAD_ID, {
-        key: `prose:${THREAD_ID}:latch_prose`,
+        key,
         optional: true,
       });
     });
@@ -700,6 +732,18 @@ describe("ThreadDecisionViewLayer", () => {
     expect(view).not.toBeNull();
     expect(view?.dataset.decisionKind).toBe("prose_ask");
     expect(view?.textContent).toContain("Approve publishing the release notes");
+    fireEvent.click(screen.getByRole("button", { name: "Send reply" }));
+    expect(mocks.sendMessage).toHaveBeenCalledWith({
+      id: THREAD_ID,
+      mode: "queue-if-active",
+      input: [
+        { type: "text", text, mentions },
+        expect.objectContaining({
+          type: "localImage",
+          path: "attachments/screen.png",
+        }),
+      ],
+    });
   });
 
   it.each([

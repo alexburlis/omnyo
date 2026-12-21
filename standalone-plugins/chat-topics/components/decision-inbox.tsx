@@ -64,7 +64,8 @@ export function DecisionInbox() {
     entry && !stale && questions.data?.status === "ready" ? decisionKey(entry, items) : null;
 
   const { step, setStep, confirm, receipt } = useDecisionReview(inbox, questions.refresh, key);
-  const busy = step.kind === "sending";
+  const [editing, setEditing] = useState<ReadonlySet<string>>(new Set());
+  const busy = step.kind === "sending" || editing.size > 0;
   const reviewing = step.kind === "review" && step.key === key;
   const outcome = step.kind === "outcome" ? step : receipt;
   const operation = row ? inboxOperation(row) : null;
@@ -159,7 +160,7 @@ export function DecisionInbox() {
         </div>
       );
 
-    if (busy) return <p role="status">Confirming…</p>;
+    if (step.kind === "sending") return <p role="status">Confirming…</p>;
 
     if (outcome || !entry) {
       const changed = outcome && entry && key && outcome.key !== key;
@@ -222,7 +223,7 @@ export function DecisionInbox() {
     const ready = !!command || !!operation;
 
     function submit() {
-      if (!key || !ready || !row) return;
+      if (busy || !key || !ready || !row) return;
 
       if (!reviewing) {
         setUpdate(undefined);
@@ -281,6 +282,19 @@ export function DecisionInbox() {
                       item={item}
                       draft={drafts.get(draftKey) ?? EMPTY_DRAFT}
                       reviewing={reviewing}
+                      busy={editing.has(draftKey)}
+                      onSubmit={submit}
+                      onBusyChange={(active) =>
+                        setEditing((current) => {
+                          if (current.has(draftKey) === active) return current;
+                          const next = new Set(current);
+
+                          if (active) next.add(draftKey);
+                          else next.delete(draftKey);
+
+                          return next;
+                        })
+                      }
                       onChange={(draft) =>
                         setDrafts((current) => new Map(current).set(draftKey, draft))
                       }
@@ -389,7 +403,9 @@ export function DecisionInbox() {
           !event.isPrimary ||
           event.button !== 0 ||
           !(event.target instanceof HTMLElement) ||
-          event.target.closest("a,button,input,textarea,select,summary,pre,video,audio")
+          event.target.closest(
+            "a,button,input,textarea,select,summary,pre,video,audio,[contenteditable]",
+          )
         )
           return;
         start.current = { x: event.clientX, y: event.clientY, id: event.pointerId };

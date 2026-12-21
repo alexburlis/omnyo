@@ -185,6 +185,16 @@ export interface ExperimentalQuestionShortcut {
  * what choosing an option means.
  */
 export interface ExperimentalQuestionFormHost {
+  AnswerEditor?: ComponentType<{
+    threadId: string;
+    label: string;
+    placeholder: string;
+    value: string;
+    disabled: boolean;
+    onChange(value: string): void;
+    onSubmit(): void;
+    onBusyChange(busy: boolean): void;
+  }>;
   /**
    * Shortcut per zero-based option index, as a string (`"0"` is the first
    * option). Missing entries have no binding.
@@ -221,6 +231,20 @@ export interface ExperimentalVoiceInputTextareaProps extends Omit<
    * cancelled, and false on unmount. Hold submission while it is true.
    */
   onVoiceInputActiveChange?(active: boolean): void;
+  /** Merge chat links and provider skills into an existing message picker. */
+  chatSuggestions?: {
+    token: string;
+    onResults(results: {
+      token: string;
+      findSkills?: () => void;
+      items: {
+        kind: "thread" | "skill";
+        token: string;
+        label: string;
+        hint: string;
+      }[];
+    }): void;
+  };
 }
 
 /**
@@ -4367,6 +4391,9 @@ export interface ExperimentalImageComposerDraft {
 
 /** A controlled chat editor. The owner handles uploads, persistence and submission. */
 export interface ExperimentalImageComposerProps {
+  target?:
+    | { threadId: string }
+    | { projectId: string; providerId?: string; environmentId?: string | null };
   value: ExperimentalImageComposerDraft;
   onChange(
     update: (

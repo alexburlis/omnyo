@@ -1361,6 +1361,7 @@ function TestPermissionModePicker({
 function TestVoiceInputTextarea({
   onValueChange,
   onVoiceInputActiveChange: _onVoiceInputActiveChange,
+  chatSuggestions: _chatSuggestions,
   ...props
 }: ExperimentalVoiceInputTextareaProps) {
   return (

@@ -197,9 +197,12 @@ it.each(["click", "shortcut"] as const)(
     const view = render(composer(true));
 
     try {
-      fireEvent.click(screen.getByRole("radio", { name: /Other/ }));
+      const compact = screen.getByRole("radio", { name: "Compact" });
+      fireEvent.click(compact);
+      expect(compact.getAttribute("aria-checked")).toBe("true");
       const input = screen.getByRole("textbox", { name: "Direction answer" });
       fireEvent.change(input, { target: { value: "Keep my legacy answer" } });
+      expect(compact.getAttribute("aria-checked")).toBe("false");
 
       if (method === "click")
         fireEvent.click(screen.getByRole("button", { name: "Submit answer" }));

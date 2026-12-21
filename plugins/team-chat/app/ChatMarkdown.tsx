@@ -1,3 +1,4 @@
+import { experimental_useAppNavigate } from "@omnyo/plugin-sdk/app";
 import { Fragment, memo, type ReactNode } from "react";
 import type { CustomEmojiSummary } from "../contract-shared";
 import { WELL_INSET_CLASS, WELL_INSET_SUBTLE_CLASS } from "./depth";
@@ -11,6 +12,7 @@ type InlineNode =
   | { kind: "strike"; children: InlineNode[] }
   | { kind: "link"; href: string; children: InlineNode[]; isAuto?: boolean }
   | { kind: "image"; src: string; alt: string }
+  | { kind: "thread"; id: string }
   | { kind: "mention"; prefix: string; token: string }
   | { kind: "customEmoji"; raw: string; name: string };
 
@@ -43,12 +45,9 @@ export function isSafeChatUrl(raw: string): boolean {
   );
 }
 
-function splitTextWithMentionsAndEmoji(
-  text: string,
-  out: InlineNode[],
-): void {
+function splitTextWithMentionsAndEmoji(text: string, out: InlineNode[]): void {
   const pattern =
-    /(?:^|[\s(])@([a-zA-Z0-9._-]{1,48})|:([a-zA-Z0-9_+-]+):/gu;
+    /(?:^|[\s(])@(thread:thr_[\w-]{1,120}|[a-zA-Z0-9._-]{1,48})|:([a-zA-Z0-9_+-]+):/gu;
 
   let lastIndex = 0;
 
@@ -65,7 +64,10 @@ function splitTextWithMentionsAndEmoji(
         out.push({ kind: "text", text: text.slice(lastIndex, prefixStart) });
       }
 
-      out.push({ kind: "mention", prefix, token: match[1] });
+      if (match[1].startsWith("thread:")) {
+        if (prefix) out.push({ kind: "text", text: prefix });
+        out.push({ kind: "thread", id: match[1].slice("thread:".length) });
+      } else out.push({ kind: "mention", prefix, token: match[1] });
       lastIndex = idx + full.length;
     } else if (match[2] !== undefined) {
       if (idx > lastIndex) {
@@ -108,7 +110,14 @@ function trimTrailingUrlPunctuation(url: string): {
   while (end > 0) {
     const ch = url[end - 1]!;
 
-    if (ch === "." || ch === "," || ch === ";" || ch === ":" || ch === "!" || ch === "?") {
+    if (
+      ch === "." ||
+      ch === "," ||
+      ch === ";" ||
+      ch === ":" ||
+      ch === "!" ||
+      ch === "?"
+    ) {
       end -= 1;
       continue;
     }
@@ -318,6 +327,22 @@ function parseMarkdownBlocks(content: string): BlockNode[] {
   return blocks;
 }
 
+function ThreadReference({ id }: { id: string }) {
+  const navigate = experimental_useAppNavigate();
+
+  return (
+    <button
+      type="button"
+      className="font-medium text-timeline-accent underline underline-offset-2"
+      onClick={() =>
+        navigate.toThread(id, { experimental_userInitiated: true })
+      }
+    >
+      @thread:{id}
+    </button>
+  );
+}
+
 function renderInlines(
   nodes: readonly InlineNode[],
   mentionHandles: ReadonlySet<string> | undefined,
@@ -386,6 +411,8 @@ function renderInlines(
           />
         );
 
+      case "thread":
+        return <ThreadReference key={index} id={node.id} />;
       case "mention": {
         const lower = node.token.toLowerCase();
 
