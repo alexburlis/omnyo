@@ -3,6 +3,7 @@ import { cliCommand, PLUGIN_CLI_OUTPUT_MAX_BYTES } from "@omnyo/plugin-sdk";
 import {
   budgetScopeFields,
   managedAdminRequestSchema,
+  type ManagedState,
 } from "./managed-contract.js";
 import type { ManagedService } from "./managed-service.js";
 
@@ -16,6 +17,38 @@ const previewDigest = {
   type: "string",
   description: "Digest returned by the exact preceding preview",
 } as const;
+
+function inventoryPage(state: ManagedState, limit: number, offset = 0) {
+  const total = state.allocations.length;
+
+  return {
+    ...state,
+    allocations: state.allocations.slice(offset, offset + limit),
+    total,
+    nextOffset: offset + limit < total ? offset + limit : null,
+  };
+}
+
+function fits(value: ManagedState) {
+  return (
+    Buffer.byteLength(JSON.stringify(value)) + 1 <= PLUGIN_CLI_OUTPUT_MAX_BYTES
+  );
+}
+
+function firstPage(state: ManagedState) {
+  if (fits(state)) return state;
+
+  for (let limit = 50; limit > 0; limit = Math.floor(limit / 2)) {
+    const page = inventoryPage(state, limit);
+
+    if (fits(page)) return page;
+  }
+
+  const receipt = inventoryPage(state, 0);
+
+  if (fits(receipt)) return receipt;
+  throw new Error("Managed diagnostics exceed the CLI output limit.");
+}
 
 export function managedCliCommands(service: ManagedService) {
   return {
@@ -143,24 +176,14 @@ export function managedCliCommands(service: ManagedService) {
             managedAdminRequestSchema.parse(input),
           );
 
-          if (action !== "list") return state;
-          const { limit, offset = 0 } = options;
-          const total = state.allocations.length;
+          if (action !== "list") return firstPage(state);
+
+          const { limit, offset } = options;
 
           const result =
-            limit === undefined
-              ? state
-              : {
-                  ...state,
-                  allocations: state.allocations.slice(offset, offset + limit),
-                  total,
-                  nextOffset: offset + limit < total ? offset + limit : null,
-                };
+            limit === undefined ? state : inventoryPage(state, limit, offset);
 
-          if (
-            Buffer.byteLength(JSON.stringify(result)) + 1 >
-            PLUGIN_CLI_OUTPUT_MAX_BYTES
-          )
+          if (!fits(result))
             throw new Error(
               "Managed inventory exceeds the CLI output limit. Use managed list --limit with a smaller page and --offset, or inspect a single allocation.",
             );
@@ -228,7 +251,7 @@ export function managedCliCommands(service: ManagedService) {
             options["budget-scope"] !== undefined ||
             options["budget-bytes"] !== undefined;
 
-          if (!changed && !options.save) return state;
+          if (!changed && !options.save) return firstPage(state);
 
           const policy = {
             mode: options.mode ?? state.policy.mode,
@@ -244,20 +267,24 @@ export function managedCliCommands(service: ManagedService) {
           };
 
           if (!options.save)
-            return service.request({ action: "policy-preview", policy });
+            return firstPage(
+              await service.request({ action: "policy-preview", policy }),
+            );
 
           if (!options.yes)
             throw new Error(
               "Preview first, then pass --save --yes with --expected-revision and --preview-digest.",
             );
 
-          return service.request(
-            managedAdminRequestSchema.parse({
-              action: "configure",
-              policy,
-              expectedRevision: options["expected-revision"],
-              previewDigest: options["preview-digest"],
-            }),
+          return firstPage(
+            await service.request(
+              managedAdminRequestSchema.parse({
+                action: "configure",
+                policy,
+                expectedRevision: options["expected-revision"],
+                previewDigest: options["preview-digest"],
+              }),
+            ),
           );
         }),
     }),

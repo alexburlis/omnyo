@@ -81,6 +81,28 @@ describe.skipIf(process.platform !== "win32")(
       });
     });
 
+    it("checks an individual session file only when requested and holds open files", async () => {
+      const directory = await fixture();
+      const target = path.join(directory, "nested", "file");
+
+      const inspect = () =>
+        inspectDirectoryProcesses(target, undefined, { allowFile: true });
+
+      expect(await inspectDirectoryProcesses(target)).toMatchObject({
+        kind: "unknown",
+      });
+      expect(await inspect()).toEqual({ kind: "idle" });
+      const file = await fs.open(target, "r");
+
+      try {
+        expect(await inspect()).toMatchObject({ kind: "busy" });
+      } finally {
+        await file.close();
+      }
+
+      expect(await inspect()).toEqual({ kind: "idle" });
+    });
+
     it("holds missing paths, reparse points and cancelled inspections", async () => {
       const directory = await fixture();
       expect(

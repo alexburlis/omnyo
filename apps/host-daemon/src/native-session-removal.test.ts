@@ -257,7 +257,11 @@ it.each([
       });
       await clean("codex");
       await clean("codex");
-      expect(inspectDirectoryProcesses).toHaveBeenCalledWith(compressed);
+      expect(inspectDirectoryProcesses).toHaveBeenCalledWith(
+        compressed,
+        undefined,
+        { allowFile: true },
+      );
       expect(execute).toHaveBeenCalledTimes(1);
       expect(execute).toHaveBeenCalledWith(
         "codex",
@@ -468,6 +472,121 @@ function projection(root: string) {
 
   return db;
 }
+
+function paginatedIndex(db: DatabaseSync) {
+  db.exec(`
+    ALTER TABLE threads ADD COLUMN originator TEXT;
+    ALTER TABLE threads ADD COLUMN history_mode TEXT;
+    ALTER TABLE threads ADD COLUMN archived INTEGER;
+    ALTER TABLE threads ADD COLUMN is_pinned INTEGER;
+    ALTER TABLE threads ADD COLUMN updated_at_ms INTEGER;
+  `);
+  db.prepare(
+    "UPDATE threads SET originator='omnyo', history_mode='paginated', archived=1, is_pinned=0, updated_at_ms=1 WHERE id=?",
+  ).run(id);
+}
+
+it.each([true, false])(
+  "clears an archived paginated Omnyo session without a rollout (projection %s)",
+  async (projected) => {
+    const { db, plain, sibling, control } = await codexPair(false, true);
+    const history = projection(path.dirname(path.dirname(plain)));
+
+    try {
+      paginatedIndex(db);
+
+      if (!projected)
+        history.prepare("DELETE FROM thread_items WHERE thread_id=?").run(id);
+      execute.mockImplementationOnce(async () => {
+        db.prepare("DELETE FROM threads WHERE id=?").run(id);
+        history.prepare("DELETE FROM thread_items WHERE thread_id=?").run(id);
+
+        return { stdout: "", stderr: "" };
+      });
+      await expect(clean("codex")).resolves.toEqual({ preserved: 0 });
+      await expect(clean("codex")).resolves.toEqual({ preserved: 0 });
+      expect(execute).toHaveBeenCalledTimes(1);
+      expect(execute).toHaveBeenCalledWith(
+        "codex",
+        ["delete", "--force", id],
+        expect.anything(),
+      );
+      expect(await fs.readFile(sibling)).toEqual(control);
+      expect(
+        history.prepare("SELECT thread_id FROM thread_items").all(),
+      ).toEqual([{ thread_id: other }]);
+    } finally {
+      history.close();
+      db.close();
+    }
+  },
+);
+
+it.each([
+  "foreign",
+  "pinned",
+  "unarchived",
+  "legacy",
+  "alternate",
+  "history",
+  "changed",
+] as const)(
+  "does not delete an unverified paginated session (%s)",
+  async (kind) => {
+    const { db, plain, header } = await codexPair(false, true);
+    const root = path.dirname(path.dirname(plain));
+
+    try {
+      paginatedIndex(db);
+
+      if (kind === "foreign")
+        db.prepare("UPDATE threads SET originator='codex-tui' WHERE id=?").run(
+          id,
+        );
+
+      if (kind === "pinned")
+        db.prepare("UPDATE threads SET is_pinned=1 WHERE id=?").run(id);
+
+      if (kind === "unarchived")
+        db.prepare("UPDATE threads SET archived=0 WHERE id=?").run(id);
+
+      if (kind === "legacy")
+        db.prepare("UPDATE threads SET history_mode=NULL WHERE id=?").run(id);
+
+      if (kind === "alternate") {
+        await fs.mkdir(path.join(root, "sessions"));
+        await fs.writeFile(
+          path.join(root, "sessions", "rollout-copy-" + id + ".jsonl.zst"),
+          header(id, "codex_cli_rs"),
+        );
+      }
+
+      if (kind === "history")
+        await fs.writeFile(
+          path.join(root, "history.jsonl"),
+          JSON.stringify({ session_id: id }) + "\n",
+        );
+
+      if (kind === "changed") {
+        const open = fs.opendir;
+        vi.spyOn(fs, "opendir").mockImplementationOnce(async (dir) => {
+          db.prepare("UPDATE threads SET updated_at_ms=2 WHERE id=?").run(id);
+
+          return open(dir);
+        });
+      }
+
+      await expect(clean("codex")).rejects.toThrow();
+      expect(execute).not.toHaveBeenCalled();
+      expect(
+        db.prepare("SELECT id FROM threads WHERE id=?").get(id),
+      ).toMatchObject({ id });
+    } finally {
+      vi.restoreAllMocks();
+      db.close();
+    }
+  },
+);
 
 it("holds a missing indexed Codex rollout with surviving projected history", async () => {
   const { db, plain } = await codexPair();
