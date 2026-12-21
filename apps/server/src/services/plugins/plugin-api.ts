@@ -4,6 +4,8 @@ import {
 } from "../interactions/team-handoff-port.js";
 import { BUNDLED_MARKETPLACE_NAME } from "../plugin-catalog/bundled-marketplace-paths.js";
 import { builtinPluginSource } from "./builtin-registry.js";
+import { bindAgentAutomations } from "./active-agent-automation.js";
+import { createClientTurnRequestId } from "../threads/thread-events.js";
 import { BotLedger } from "../threads/bot-ledger.js";
 import { ApiError } from "../../errors.js";
 import { closedBotSubmissions } from "../threads/bot-guard.js";
@@ -48,6 +50,7 @@ import {
   getPluginArtifact,
   nativeSessionExclusions,
   getPluginKvValue,
+  getSingleThreadSpawnRequest,
   getHost,
   isPrivateBotThread,
   getThread,
@@ -2110,6 +2113,7 @@ export function createPluginApi(options: {
   const { botSources } = options;
   let activateInvestigation: (() => void) | undefined;
   let activateWork: (() => void) | undefined;
+  let activateAutomations: (() => void) | undefined;
 
   const api: PluginApi = {
     ...(options.investigations &&
@@ -2357,6 +2361,41 @@ export function createPluginApi(options: {
       : {}),
     ...(pluginId === "automations"
       ? {
+          experimental_agentAutomations: {
+            createRequestId: createClientTurnRequestId,
+            spawnRequestId(threadId) {
+              assertLive();
+
+              if (!isActive() || !options.verifiedBuild?.()) return null;
+
+              if (getThread(db, threadId)?.originPluginId !== "automations")
+                return null;
+
+              return (
+                getSingleThreadSpawnRequest(db, threadId)?.requestId ?? null
+              );
+            },
+            register(reader) {
+              assertLive();
+
+              if (isActive() || activateAutomations)
+                throw new Error(
+                  "Register automation identities once during initialization.",
+                );
+              activateAutomations = () => {
+                disposeHooks.push(
+                  bindAgentAutomations(db, () =>
+                    isActive() &&
+                    options.verifiedBuild?.() &&
+                    verifiedRegistration("automations").current
+                      .sourceBuiltinName === "automations"
+                      ? reader
+                      : null,
+                  ),
+                );
+              };
+            },
+          },
           experimental_botRuns: {
             list(projectId: string | null) {
               if (checkedCaller()?.user?.role !== "owner") return [];
@@ -2661,6 +2700,7 @@ export function createPluginApi(options: {
       providerRegistrations.flush();
       aiServiceRegistrations.flush();
       lifecyclePhase = "active";
+      activateAutomations?.();
       activateWork?.();
       activateInvestigation?.();
 

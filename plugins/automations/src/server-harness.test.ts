@@ -1,5 +1,12 @@
 import { z } from "zod";
-import { mkdir, readFile, readdir, realpath, unlink } from "node:fs/promises";
+import {
+  mkdir,
+  readFile,
+  readdir,
+  realpath,
+  unlink,
+  writeFile,
+} from "node:fs/promises";
 import { basename, dirname, join, sep } from "node:path";
 import { experimental_createHostEntryHarness } from "@omnyo/plugin-sdk/testing/host";
 import { automationScriptHostContract } from "./script-host-contract.js";
@@ -8,6 +15,7 @@ import {
   createCleanupStack,
   createFakePluginHost,
   createTempDirTracker,
+  makeHostResponse,
   makeThreadResponse,
   makeTurnFailedEvent,
   PluginContextStaleError,
@@ -111,6 +119,7 @@ const rpcMethods = [
   "automations_list",
   "automations_threadSchedules",
   "automations_get",
+  "automation_script_machine",
   "automations_create",
   "automations_update",
   "automations_delete",
@@ -2976,6 +2985,329 @@ describe("automations server plugin harness", () => {
 });
 
 describe("script owner execution", () => {
+  const owner = {
+    callerSurface: "app",
+    experimental_callerUser: { userId: "owner", role: "owner" },
+    experimental_humanActionContext: {
+      sessionId: "machine-session",
+      ownerKey: "workspace",
+      expiresAt: Number.MAX_SAFE_INTEGER,
+      ownerInteractive: true,
+      ownerAdminInteractive: true,
+    },
+  } as const;
+
+  async function machineFixture() {
+    const target = makeHostResponse({ id: "host_target", name: "Target" });
+    const source = project();
+    source.sources[0]!.hostId = target.id;
+    source.sources[0]!.path = "/target/project";
+
+    let host = createFakePluginHost({
+      pluginId: "automations",
+      settings: { scriptHostId: "host_default" },
+      appUrl: "https://omnyo.private.invalid",
+      sdk: {
+        system: { config: async () => ({ primaryHostId: "host_primary" }) },
+        projects: { get: async () => source, list: async () => [source] },
+        hosts: {
+          list: async () => [target, makeHostResponse({ id: "host_default" })],
+        },
+      },
+      experimental_callHostRpc: async () => ({
+        exitCode: 0,
+        output: "ok",
+        stderr: "",
+        timedOut: false,
+      }),
+    });
+
+    cleanups.add(() => host.harness.dispose());
+    await plugin(host.api);
+
+    const created = automationDetailResponseSchema.parse(
+      await host.harness.callRpc("automations_create", {
+        projectId: PROJECT_ID,
+        name: "Machine choice",
+        enabled: true,
+        trigger: {
+          triggerType: "schedule",
+          cron: "* * * * *",
+          timezone: "UTC",
+        },
+        origin: "human",
+        execution: {
+          mode: "script",
+          script: "echo reviewed",
+          interpreter: "sh",
+          workingDirectory: { type: "project" },
+          env: { EXPLICIT: "fixture-value" },
+        },
+      }),
+    );
+
+    if (created.execution.mode !== "script") throw new Error("Missing script");
+    const key = { projectId: PROJECT_ID, automationId: created.id };
+
+    const details = async () => {
+      const { execution } = automationDetailResponseSchema.parse(
+        await host.harness.callRpc("automations_get", key, owner),
+      );
+
+      if (
+        execution.mode !== "script" ||
+        !execution.machineReview ||
+        execution.machineReview === "verify-owner"
+      )
+        throw new Error("Missing review");
+
+      return execution.machineReview;
+    };
+
+    const approval = async () => {
+      const review = await details();
+
+      const token = review.choices.find(
+        (choice) => choice.id === target.id,
+      )?.review;
+
+      return {
+        ...key,
+        hostId: target.id,
+        revision: review.revision,
+        action: { type: "approve", review: token },
+      };
+    };
+
+    const decide = (command: unknown) =>
+      host.harness.callRpc("automation_script_machine", command, owner);
+
+    const run = async () => {
+      const listener = observeCompletedRun(host, created.id);
+
+      try {
+        await host.harness.callRpc("automations_run", key);
+
+        return await listener.completedRun;
+      } finally {
+        listener.stop();
+      }
+    };
+
+    return {
+      get host() {
+        return host;
+      },
+      async reload() {
+        host = await host.harness.reload(plugin);
+      },
+      target,
+      source,
+      key,
+      details,
+      approval,
+      decide,
+      run,
+      path: created.execution.storedScriptPath!,
+    };
+  }
+
+  it("requires a verified owner app and rejects stale reviews, cross-target edits and replays", async () => {
+    const f = await machineFixture();
+    const command = await f.approval();
+    expect(
+      await f.host.harness.callRpc("automations_get", f.key),
+    ).not.toHaveProperty("execution.machineReview");
+    expect(
+      await f.host.harness.callRpc("automations_get", f.key, {
+        ...owner,
+        experimental_humanActionContext: null,
+      }),
+    ).toHaveProperty("execution.machineReview", "verify-owner");
+
+    for (const context of [
+      { ...owner, callerSurface: "agent" as const },
+      { ...owner, callerSurface: "cli" as const },
+      { ...owner, experimental_callerUser: null },
+      { ...owner, experimental_humanActionContext: null },
+      {
+        ...owner,
+        experimental_humanActionContext: {
+          ...owner.experimental_humanActionContext,
+          ownerAdminInteractive: false,
+        },
+      },
+      {
+        ...owner,
+        experimental_humanActionContext: {
+          ...owner.experimental_humanActionContext,
+          expiresAt: 1,
+        },
+      },
+    ])
+      await expect(
+        f.host.harness.callRpc("automation_script_machine", command, context),
+      ).rejects.toThrow();
+    await expect(
+      f.decide({ ...command, hostId: "host_default" }),
+    ).rejects.toThrow();
+    await expect(
+      f.decide({ ...command, projectId: MISSING_PROJECT_ID }),
+    ).rejects.toThrow();
+    await writeFile(f.path, "echo new");
+    await expect(f.decide(command)).rejects.toThrow(/changed/);
+    const fresh = await f.approval();
+    await f.decide(fresh);
+    await expect(f.decide(fresh)).rejects.toThrow(/changed/);
+    expect((await f.details()).state).toBe("approved");
+    expect(f.host.harness.experimental_hostRpcCalls).toHaveLength(0);
+  });
+
+  it("allows revocation when machine discovery fails and never dispatches on an unknown host", async () => {
+    const f = await machineFixture();
+    await f.decide(await f.approval());
+    f.host.harness.sdk.stub("hosts.list", () => {
+      throw new Error("Unavailable");
+    });
+    const before = await f.details();
+    expect(before.error).toContain("Could not load machines");
+    expect(await f.run()).toMatchObject({ status: "skipped" });
+    await f.decide({
+      ...f.key,
+      hostId: f.target.id,
+      revision: before.revision,
+      action: { type: "revoke" },
+    });
+    expect((await f.details()).history.map((event) => event.state)).toEqual([
+      "revoked",
+      "approved",
+    ]);
+    expect(f.host.harness.experimental_hostRpcCalls).toHaveLength(0);
+  });
+
+  it("persists approval across reload, dispatches scheduled and manual runs on the approved machine and skips offline or revoked jobs", async () => {
+    const f = await machineFixture();
+    await f.decide(await f.approval());
+    await f.reload();
+    const db = f.host.api.storage.database();
+    db.prepare("UPDATE automations SET next_run_at=? WHERE id=?").run(
+      Date.now() - 1,
+      f.key.automationId,
+    );
+    const listener = observeCompletedRun(f.host, f.key.automationId);
+    const service = f.host.harness.runService("automation-sweep");
+
+    try {
+      expect(await listener.completedRun).toMatchObject({
+        trigger: "schedule",
+        status: "succeeded",
+      });
+    } finally {
+      listener.stop();
+      service.controller.abort();
+      await service.done;
+    }
+
+    expect(await f.run()).toMatchObject({
+      trigger: "manual",
+      status: "succeeded",
+    });
+    expect(f.host.harness.experimental_hostRpcCalls).toHaveLength(2);
+
+    for (const call of f.host.harness.experimental_hostRpcCalls)
+      expect(call).toMatchObject({
+        hostId: "host_target",
+        input: {
+          content: "echo reviewed",
+          interpreter: "sh",
+          env: { EXPLICIT: "fixture-value" },
+          workingDirectory: { type: "path", path: "/target/project" },
+        },
+      });
+    f.target.status = "disconnected";
+    expect(await f.run()).toMatchObject({
+      status: "skipped",
+      skipReason: expect.stringMatching(/Offline/),
+    });
+    const before = await f.details();
+    await f.decide({
+      ...f.key,
+      hostId: f.target.id,
+      revision: before.revision,
+      action: { type: "revoke" },
+    });
+    f.target.status = "connected";
+    expect(await f.run()).toMatchObject({
+      status: "skipped",
+      skipReason: expect.stringMatching(/revoked/),
+    });
+    expect(f.host.harness.experimental_hostRpcCalls).toHaveLength(2);
+    expect(
+      db
+        .prepare(
+          "SELECT state,owner_id,host_id FROM script_machine_events ORDER BY revision",
+        )
+        .all(),
+    ).toEqual(
+      ["approved", "revoked"].map((state) => ({
+        state,
+        owner_id: "owner",
+        host_id: "host_target",
+      })),
+    );
+  });
+
+  it("holds edited scripts, changed environment values, working paths and trigger updates without using the default machine", async () => {
+    const f = await machineFixture();
+
+    const changes = [
+      () => writeFile(f.path, "echo changed"),
+      () =>
+        f.host.harness.callRpc("automations_update", {
+          ...f.key,
+          script: { env: { EXPLICIT: "new-value" } },
+        }),
+      () =>
+        f.host.harness.callRpc("automations_update", {
+          ...f.key,
+          script: { timeoutMs: 10000 },
+        }),
+      () =>
+        f.host.harness.callRpc("automations_update", {
+          ...f.key,
+          trigger: {
+            triggerType: "schedule",
+            cron: "*/5 * * * *",
+            timezone: "UTC",
+          },
+        }),
+      () => {
+        f.source.sources[0]!.path = "/target/changed";
+      },
+    ];
+
+    for (const change of changes) {
+      await f.decide(await f.approval());
+      await change();
+      expect(await f.run()).toMatchObject({
+        status: "skipped",
+        skipReason: expect.stringMatching(/changed/),
+      });
+      expect((await f.details()).state).toBe("changed");
+    }
+
+    expect(f.host.harness.experimental_hostRpcCalls).toHaveLength(0);
+
+    const audit = f.host.api.storage
+      .database()
+      .prepare("SELECT * FROM script_machine_events")
+      .all();
+
+    expect(JSON.stringify(audit)).not.toMatch(
+      /fixture-value|new-value|echo changed/,
+    );
+  });
+
   it("routes stored scripts through the configured owner and preserves process controls", async () => {
     const root = await realpath(tempDirs.create());
 

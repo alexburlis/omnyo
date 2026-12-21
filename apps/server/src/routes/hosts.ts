@@ -44,6 +44,7 @@ import {
 } from "../services/system/provider-cli-startup-state.js";
 import type { PluginService } from "../services/plugins/plugin-service.js";
 import { COMMAND_TIMEOUT_MS } from "../constants.js";
+import { withMachineAccess } from "../services/hosts/machine-access.js";
 import { ApiError } from "../errors.js";
 import { audienceForHost } from "../ws/audience.js";
 import {
@@ -625,16 +626,26 @@ export function registerHostRoutes(
   get(routes.housekeeping, async (context) => {
     const ownerUserId = getRequestPrincipal(context).userId;
     const hostId = context.req.param("id");
-    assertHostAllowedForCaller(context, hostId, "inspect host housekeeping");
-    assertUsableHostId(deps, { hostId, ownerUserId });
 
-    const result = await callHostRetryableOnlineRpc(deps, {
+    return withMachineAccess(
+      context,
+      deps,
       hostId,
-      timeoutMs: COMMAND_TIMEOUT_MS,
-      command: { type: "host.housekeeping.status" },
-    });
+      "inspect",
+      "inspect host housekeeping",
+      "inspect host housekeeping",
+      async () => {
+        assertUsableHostId(deps, { hostId, ownerUserId });
 
-    return context.json(result);
+        const result = await callHostRetryableOnlineRpc(deps, {
+          hostId,
+          timeoutMs: COMMAND_TIMEOUT_MS,
+          command: { type: "host.housekeeping.status" },
+        });
+
+        return context.json(result);
+      },
+    );
   });
 
   get(routes.discoveredRepos, async (context) => {
@@ -735,16 +746,26 @@ export function registerHostRoutes(
   get(routes.rtkStatus, async (context) => {
     const ownerUserId = getRequestPrincipal(context).userId;
     const hostId = context.req.param("id");
-    assertHostAllowedForCaller(context, hostId, "inspect host tools");
-    assertUsableHostId(deps, { hostId, ownerUserId });
 
-    const result = await callHostRetryableOnlineRpc(deps, {
+    return withMachineAccess(
+      context,
+      deps,
       hostId,
-      timeoutMs: COMMAND_TIMEOUT_MS,
-      command: { type: "host.rtk_status" },
-    });
+      "inspect",
+      "inspect host tools",
+      "inspect host tools",
+      async () => {
+        assertUsableHostId(deps, { hostId, ownerUserId });
 
-    return context.json(result);
+        const result = await callHostRetryableOnlineRpc(deps, {
+          hostId,
+          timeoutMs: COMMAND_TIMEOUT_MS,
+          command: { type: "host.rtk_status" },
+        });
+
+        return context.json(result);
+      },
+    );
   });
 
   post(routes.rtkInstall, async (context, payload) => {
@@ -1015,63 +1036,87 @@ export function registerHostRoutes(
   get(routes.providerCliStatus, async (context) => {
     const ownerUserId = getRequestPrincipal(context).userId;
     const hostId = context.req.param("id");
-    assertHostAllowedForCaller(context, hostId, "inspect provider CLIs");
-    assertUsableHostId(deps, { hostId, ownerUserId });
-    const failed = hasProviderCliStartupFailure(deps.db, hostId);
 
-    const result = await getProviderInstallations(deps, {
+    return withMachineAccess(
+      context,
+      deps,
       hostId,
-      strict: failed,
-    }).catch((error: unknown) => {
-      if (failed)
-        throw new ApiError(
-          502,
-          "provider_cli_startup_failed",
-          startupFailureMessage(error),
+      "inspect",
+      "inspect provider CLIs",
+      "inspect provider CLIs",
+      async () => {
+        assertUsableHostId(deps, { hostId, ownerUserId });
+        const failed = hasProviderCliStartupFailure(deps.db, hostId);
+
+        const result = await getProviderInstallations(deps, {
+          hostId,
+          strict: failed,
+        }).catch((error: unknown) => {
+          if (failed)
+            throw new ApiError(
+              502,
+              "provider_cli_startup_failed",
+              startupFailureMessage(error),
+            );
+          throw error;
+        });
+
+        if (failed && pendingProviderCliUpdateRequest(deps, hostId) === null)
+          reconcileProviderCliStartupFailures(deps.db, hostId, result);
+
+        return context.json(
+          withProviderCliStartupFailures(deps.db, hostId, result),
         );
-      throw error;
-    });
-
-    if (failed && pendingProviderCliUpdateRequest(deps, hostId) === null)
-      reconcileProviderCliStartupFailures(deps.db, hostId, result);
-
-    return context.json(
-      withProviderCliStartupFailures(deps.db, hostId, result),
+      },
     );
   });
 
   get(routes.detectProviderClis, async (context) => {
     const ownerUserId = getRequestPrincipal(context).userId;
     const hostId = context.req.param("id");
-    assertHostAllowedForCaller(context, hostId, "detect provider CLIs");
-    assertUsableHostId(deps, { hostId, ownerUserId });
 
-    const configuration = resolveOnboardingAcpDetection(
-      (["omnyo--provider-acp-next"] as const).flatMap((id) => {
-        const plugin = getInstalledPlugin(deps.db, id);
-
-        return plugin === undefined
-          ? []
-          : [
-              {
-                id,
-                enabled: plugin.enabled,
-                customAgents: getPluginSettingsValues(deps.db, id).customAgents,
-              },
-            ];
-      }),
-    );
-
-    const result = await callHostRetryableOnlineRpc(deps, {
+    return withMachineAccess(
+      context,
+      deps,
       hostId,
-      timeoutMs: COMMAND_TIMEOUT_MS,
-      command: {
-        type: "host.detect_provider_clis",
-        customAgents: configuration.customAgents,
-      },
-    });
+      "inspect",
+      "detect provider CLIs",
+      "detect provider CLIs",
+      async () => {
+        assertUsableHostId(deps, { hostId, ownerUserId });
 
-    return context.json({ ...result, acpPluginId: configuration.acpPluginId });
+        const configuration = resolveOnboardingAcpDetection(
+          (["omnyo--provider-acp-next"] as const).flatMap((id) => {
+            const plugin = getInstalledPlugin(deps.db, id);
+
+            return plugin === undefined
+              ? []
+              : [
+                  {
+                    id,
+                    enabled: plugin.enabled,
+                    customAgents: getPluginSettingsValues(deps.db, id)
+                      .customAgents,
+                  },
+                ];
+          }),
+        );
+
+        const result = await callHostRetryableOnlineRpc(deps, {
+          hostId,
+          timeoutMs: COMMAND_TIMEOUT_MS,
+          command: {
+            type: "host.detect_provider_clis",
+            customAgents: configuration.customAgents,
+          },
+        });
+
+        return context.json({
+          ...result,
+          acpPluginId: configuration.acpPluginId,
+        });
+      },
+    );
   });
 
   post(routes.providerCliInstall, async (context, payload) => {

@@ -1,0 +1,747 @@
+import { randomUUID } from "node:crypto";
+import { and, desc, eq, inArray, isNotNull, isNull } from "drizzle-orm";
+import {
+  audienceForUser,
+  getHost,
+  getProject,
+  getThread,
+  machineAccessDecisions as decisions,
+  machineCommandSessions as sessions,
+  type TerminalSessionRow,
+} from "@omnyo/db";
+import {
+  INBOX_CALLER_AUTOMATION_HEADER,
+  INBOX_CALLER_AUTOMATION_RUN_HEADER,
+  MACHINE_ACCESS_REQUEST_HEADER,
+  redactCredentialText,
+} from "@omnyo/domain";
+import type {
+  MachineAccessRequest,
+  MachineAccessGrant,
+  MachineAccessState,
+  MachineAccessEvent,
+} from "@omnyo/server-contract";
+import type { Context } from "hono";
+import { ApiError } from "../../errors.js";
+import {
+  assertHostAllowedForCaller,
+  getCallerHostScope,
+  getRequestAuthSource,
+  getRequestPrincipal,
+  getVerifiedCallerThreadId,
+} from "../../request-context.js";
+import type { AppDeps } from "../../types.js";
+import { requirePublicThreadEnvironment } from "../lib/entity-lookup.js";
+import {
+  activeAgentAutomation,
+  listAgentAutomations,
+} from "../plugins/active-agent-automation.js";
+import { verifiedHostSession } from "../threads/thread-host-admission.js";
+import { runWithCallerHostScope } from "./caller-host-scope.js";
+
+type Capability = MachineAccessRequest["capability"];
+
+type Choice = Exclude<MachineAccessEvent["decision"], "expired" | "revoke">;
+
+type Decision = typeof decisions.$inferSelect;
+
+type Automation = MachineAccessState["automations"][number];
+
+type Subject = Pick<
+  Decision,
+  | "ownerId"
+  | "threadId"
+  | "projectId"
+  | "sourceHostId"
+  | "targetHostId"
+  | "capability"
+> &
+  (
+    | { kind: "interactive" }
+    | {
+        kind: "automation";
+        automationId: string;
+        fingerprint: string;
+        runId: string | null;
+      }
+  );
+
+type Access = { threadId: string; decisionId: string; runId: string | null };
+
+type Pending = {
+  subject: Subject;
+  request: MachineAccessRequest;
+  settle: (result: Choice | "expired") => void;
+};
+
+const byDatabase = new WeakMap<AppDeps["db"], Map<string, Pending>>();
+
+function notifyOwner(deps: AppDeps, ownerId: string) {
+  deps.hub.notifySystem(["machine-access-changed"], audienceForUser(ownerId));
+}
+
+function pendingFor({ db }: AppDeps) {
+  let pending = byDatabase.get(db);
+
+  if (!pending) {
+    pending = new Map();
+    byDatabase.set(db, pending);
+  }
+
+  return pending;
+}
+
+function available(deps: AppDeps, ownerId: string, hostId: string) {
+  const host = getHost(deps.db, hostId);
+
+  return (
+    host?.ownerUserId === ownerId &&
+    host.phase === "active" &&
+    host.destroyedAt === null &&
+    host.executionEnabled === 1 &&
+    host.availability === "available" &&
+    host.maxPermissionMode === "full" &&
+    !verifiedHostSession(deps.db, hostId, deps.hub)
+  );
+}
+
+function eligible(deps: AppDeps, subject: Subject) {
+  const { ownerId, sourceHostId, targetHostId, projectId } = subject;
+  const project = getProject(deps.db, projectId);
+
+  return (
+    project?.ownerUserId === ownerId &&
+    project.deletedAt === null &&
+    sourceHostId !== targetHostId &&
+    available(deps, ownerId, sourceHostId) &&
+    available(deps, ownerId, targetHostId)
+  );
+}
+
+function resolveSubject(
+  context: Pick<Context<{}>, "get" | "req">,
+  deps: AppDeps,
+  targetHostId: string,
+  capability: Capability,
+): Subject | null {
+  const scope = getCallerHostScope(context);
+  const threadId = getVerifiedCallerThreadId(context)?.trim();
+
+  if (
+    scope?.source !== "thread" ||
+    !threadId ||
+    scope.allowedHostIds.has(targetHostId) ||
+    getRequestAuthSource(context) !== "local-owner" ||
+    context.req.header(INBOX_CALLER_AUTOMATION_HEADER) ||
+    context.req.header(INBOX_CALLER_AUTOMATION_RUN_HEADER)
+  )
+    return null;
+
+  if (!getThread(deps.db, threadId)?.environmentId) return null;
+  const ownerId = getRequestPrincipal(context).userId;
+
+  const { thread, environment } = requirePublicThreadEnvironment(
+    deps.db,
+    threadId,
+    ownerId,
+  );
+
+  if (
+    thread.ownerUserId !== ownerId ||
+    thread.archivedAt !== null ||
+    environment.status !== "ready" ||
+    !scope.allowedHostIds.has(environment.hostId)
+  )
+    return null;
+  const run = activeAgentAutomation(deps, threadId);
+
+  if (run === "unavailable") return null;
+
+  const subject: Subject = {
+    ownerId,
+    threadId,
+    projectId: thread.projectId,
+    sourceHostId: environment.hostId,
+    targetHostId,
+    capability,
+    ...(run
+      ? {
+          kind: "automation",
+          automationId: run.automationId,
+          runId: run.runId,
+          fingerprint: run.fingerprint,
+        }
+      : { kind: "interactive" }),
+  };
+
+  return eligible(deps, subject) ? subject : null;
+}
+
+function key(subject: Subject, scope: MachineAccessGrant["scope"]) {
+  const prefix = [
+    subject.ownerId,
+    subject.sourceHostId,
+    subject.targetHostId,
+    subject.projectId,
+    subject.capability,
+    scope,
+  ];
+
+  if (subject.kind === "automation")
+    return JSON.stringify([
+      ...prefix,
+      subject.automationId,
+      subject.fingerprint,
+    ]);
+
+  return JSON.stringify(
+    scope === "chat" ? [...prefix, subject.threadId] : prefix,
+  );
+}
+
+function keys(subject: Subject) {
+  return subject.kind === "automation"
+    ? [key(subject, "automation")]
+    : [key(subject, "chat"), key(subject, "project")];
+}
+
+function findGrant(deps: AppDeps, subject: Subject) {
+  return deps.db
+    .select()
+    .from(decisions)
+    .where(
+      and(
+        isNull(decisions.revokedAt),
+        inArray(decisions.grantKey, keys(subject)),
+      ),
+    )
+    .get();
+}
+
+function record(deps: AppDeps, subject: Subject, decision: Choice | "expired") {
+  const grantKey =
+    decision === "chat" || decision === "project" || decision === "automation"
+      ? key(subject, decision)
+      : null;
+
+  const row: Decision = {
+    id: randomUUID(),
+    ownerId: subject.ownerId,
+    threadId: subject.threadId,
+    projectId: subject.projectId,
+    sourceHostId: subject.sourceHostId,
+    targetHostId: subject.targetHostId,
+    capability: subject.capability,
+    automationId: subject.kind === "automation" ? subject.automationId : null,
+    decision,
+    createdAt: Date.now(),
+    revokedAt: null,
+    grantKey,
+  };
+
+  const existing =
+    grantKey === null
+      ? null
+      : deps.db
+          .select()
+          .from(decisions)
+          .where(
+            and(eq(decisions.grantKey, grantKey), isNull(decisions.revokedAt)),
+          )
+          .get();
+
+  if (existing) return existing;
+  deps.db.insert(decisions).values(row).run();
+
+  return row;
+}
+
+function describe(
+  deps: AppDeps,
+  row: Pick<
+    Decision,
+    | "threadId"
+    | "projectId"
+    | "sourceHostId"
+    | "targetHostId"
+    | "automationId"
+    | "capability"
+  >,
+  automations: Automation[],
+) {
+  const {
+    threadId,
+    projectId,
+    sourceHostId,
+    targetHostId,
+    automationId,
+    capability,
+  } = row;
+
+  const thread = threadId ? getThread(deps.db, threadId) : null;
+
+  return {
+    threadId,
+    projectId,
+    sourceHostId,
+    targetHostId,
+    automationId,
+    capability,
+    threadTitle: automationId
+      ? (automations.find((a) => a.automationId === automationId)?.name ??
+        automationId)
+      : (thread?.title ?? thread?.titleFallback ?? threadId),
+    projectName: getProject(deps.db, projectId)?.name ?? projectId,
+    sourceName: getHost(deps.db, sourceHostId)?.name ?? sourceHostId,
+    targetName: getHost(deps.db, targetHostId)?.name ?? targetHostId,
+  };
+}
+
+function stale(): never {
+  throw new ApiError(
+    409,
+    "machine_access_changed",
+    "Machine access changed. Refresh and review the current request.",
+  );
+}
+
+function automationSubject(
+  deps: AppDeps,
+  ownerId: string,
+  input: Pick<Automation, "automationId" | "sourceHostId" | "fingerprint"> & {
+    targetHostId: string;
+    capability: Capability;
+  },
+): Subject {
+  const match = listAgentAutomations(deps).find(
+    (a) =>
+      a.automationId === input.automationId &&
+      a.sourceHostId === input.sourceHostId &&
+      a.fingerprint === input.fingerprint,
+  );
+
+  if (!match) stale();
+
+  const subject: Subject = {
+    ownerId,
+    threadId: "",
+    projectId: match.projectId,
+    kind: "automation",
+    runId: null,
+    ...input,
+  };
+
+  if (!eligible(deps, subject)) stale();
+
+  return subject;
+}
+
+export function authorizeAutomation(
+  deps: AppDeps,
+  ownerId: string,
+  input: Parameters<typeof automationSubject>[2],
+) {
+  const subject = automationSubject(deps, ownerId, input);
+  record(deps, subject, "automation");
+  notifyOwner(deps, ownerId);
+
+  for (const pending of pendingFor(deps).values()) {
+    if (
+      pending.subject.kind === "automation" &&
+      key(pending.subject, "automation") === key(subject, "automation")
+    )
+      pending.settle("automation");
+  }
+}
+
+export function machineAccessState(
+  deps: AppDeps,
+  ownerId: string,
+  pendingOnly: boolean,
+): MachineAccessState {
+  const state: MachineAccessState = {
+    requests: [],
+    grants: [],
+    audit: [],
+    automations: [],
+  };
+
+  for (const pending of pendingFor(deps).values()) {
+    if (pending.subject.ownerId === ownerId)
+      state.requests.push(pending.request);
+  }
+
+  if (pendingOnly) return state;
+  state.automations = listAgentAutomations(deps).filter(
+    (a) =>
+      getProject(deps.db, a.projectId)?.ownerUserId === ownerId &&
+      getHost(deps.db, a.sourceHostId)?.ownerUserId === ownerId,
+  );
+  const owned = eq(decisions.ownerId, ownerId);
+
+  const grants = deps.db
+    .select()
+    .from(decisions)
+    .where(
+      and(owned, isNotNull(decisions.grantKey), isNull(decisions.revokedAt)),
+    )
+    .all();
+
+  for (const row of grants) {
+    if (
+      row.decision !== "chat" &&
+      row.decision !== "project" &&
+      row.decision !== "automation"
+    )
+      continue;
+
+    if (
+      row.decision === "automation" &&
+      !state.automations.some(
+        (a) =>
+          a.automationId === row.automationId &&
+          a.sourceHostId === row.sourceHostId &&
+          key(
+            {
+              ...row,
+              kind: "automation",
+              automationId: a.automationId,
+              fingerprint: a.fingerprint,
+              runId: null,
+            },
+            "automation",
+          ) === row.grantKey,
+      )
+    )
+      continue;
+    state.grants.push({
+      id: row.id,
+      createdAt: row.createdAt,
+      scope: row.decision,
+      ...describe(deps, row, state.automations),
+    });
+  }
+
+  for (const row of deps.db
+    .select()
+    .from(decisions)
+    .where(owned)
+    .orderBy(desc(decisions.createdAt))
+    .limit(50)
+    .all()) {
+    state.audit.push({
+      id: row.id,
+      createdAt: row.createdAt,
+      decision: row.decision,
+      ...describe(deps, row, state.automations),
+    });
+  }
+
+  return state;
+}
+
+export function revokeMachineAccess(
+  deps: AppDeps,
+  ownerId: string,
+  id: string,
+) {
+  const now = Date.now();
+  deps.db.transaction((tx) => {
+    const row = tx
+      .update(decisions)
+      .set({ revokedAt: now })
+      .where(
+        and(
+          eq(decisions.id, id),
+          eq(decisions.ownerId, ownerId),
+          isNotNull(decisions.grantKey),
+          isNull(decisions.revokedAt),
+        ),
+      )
+      .returning()
+      .get();
+
+    if (!row) stale();
+    tx.insert(decisions)
+      .values({
+        ...row,
+        id: randomUUID(),
+        decision: "revoke",
+        grantKey: null,
+        createdAt: now,
+      })
+      .run();
+  });
+  notifyOwner(deps, ownerId);
+}
+
+export function decideMachineAccess(
+  deps: AppDeps,
+  ownerId: string,
+  id: string,
+  decision: Choice,
+) {
+  const pending = pendingFor(deps).get(id);
+
+  if (
+    !pending ||
+    pending.subject.ownerId !== ownerId ||
+    pending.request.expiresAt <= Date.now()
+  )
+    stale();
+
+  if (
+    decision !== "deny" &&
+    (pending.subject.kind === "automation") !== (decision === "automation")
+  )
+    stale();
+
+  if (decision === "automation" && pending.subject.kind === "automation") {
+    const {
+      automationId,
+      fingerprint,
+      sourceHostId,
+      targetHostId,
+      capability,
+    } = pending.subject;
+
+    authorizeAutomation(deps, ownerId, {
+      automationId,
+      fingerprint,
+      sourceHostId,
+      targetHostId,
+      capability,
+    });
+
+    return;
+  }
+
+  pending.settle(decision);
+}
+
+function waitForDecision(
+  context: Pick<Context<{}>, "get" | "req">,
+  deps: AppDeps,
+  subject: Subject,
+  detail: string,
+): Promise<Decision> {
+  const pending = pendingFor(deps);
+  const signal = context.req.raw.signal;
+  const automated = subject.kind === "automation";
+
+  const required = () =>
+    new ApiError(
+      403,
+      "machine_access_required",
+      "An owner must approve this automation in Settings → Machines before its next run.",
+    );
+
+  if (
+    automated &&
+    [...pending.values()].some(
+      (p) =>
+        p.subject.kind === "automation" &&
+        key(p.subject, "automation") === key(subject, "automation"),
+    )
+  )
+    throw required();
+
+  if (pending.size >= 100 || detail.length > 32768 || signal.aborted)
+    throw new ApiError(
+      403,
+      "machine_access_unavailable",
+      "Cannot request machine access for this operation.",
+    );
+  const createdAt = Date.now();
+  const id = randomUUID();
+  const ttl = automated ? 24 * 60 * 60_000 : 120_000;
+
+  const request: MachineAccessRequest = {
+    id,
+    createdAt,
+    expiresAt: createdAt + ttl,
+    ...describe(
+      deps,
+      { ...subject, automationId: automated ? subject.automationId : null },
+      automated ? listAgentAutomations(deps) : [],
+    ),
+    detail: redactCredentialText(detail),
+  };
+
+  if (automated) {
+    const timer = setTimeout(() => settle("expired"), ttl);
+    timer.unref();
+
+    function settle(result: Choice | "expired") {
+      if (!pending.delete(id)) return;
+      clearTimeout(timer);
+
+      if (result === "deny") record(deps, subject, result);
+
+      if (result !== "automation") notifyOwner(deps, subject.ownerId);
+    }
+
+    pending.set(id, { subject, request, settle });
+    notifyOwner(deps, subject.ownerId);
+    throw required();
+  }
+
+  return new Promise((resolve, reject) => {
+    const cancel = () => settle("expired");
+    const timer = setTimeout(cancel, ttl);
+    timer.unref();
+
+    function settle(result: Choice | "expired") {
+      if (!pending.delete(id)) return;
+      clearTimeout(timer);
+      signal.removeEventListener("abort", cancel);
+
+      try {
+        if (
+          result === "deny" ||
+          result === "expired" ||
+          signal.aborted ||
+          Date.now() >= request.expiresAt
+        ) {
+          const reason = result === "deny" ? "deny" : "expired";
+          record(deps, subject, reason);
+          reject(
+            new ApiError(
+              403,
+              "machine_access_denied",
+              reason === "deny"
+                ? "The owner denied machine access."
+                : "The machine access request expired.",
+            ),
+          );
+
+          return;
+        }
+
+        const current = resolveSubject(
+          context,
+          deps,
+          subject.targetHostId,
+          subject.capability,
+        );
+
+        if (
+          !current ||
+          current.kind !== "interactive" ||
+          key(current, "chat") !== key(subject, "chat")
+        )
+          stale();
+        resolve(record(deps, current, result));
+      } catch (error) {
+        reject(error);
+
+        if (result !== "expired") throw error;
+      } finally {
+        notifyOwner(deps, subject.ownerId);
+      }
+    }
+
+    pending.set(id, { subject, request, settle });
+    signal.addEventListener("abort", cancel, { once: true });
+    notifyOwner(deps, subject.ownerId);
+  });
+}
+
+export async function requestMachineAccess(
+  context: Pick<Context<{}>, "get" | "req">,
+  deps: AppDeps,
+  targetHostId: string,
+  capability: Capability,
+  detail: string,
+): Promise<Access | null> {
+  const scope = getCallerHostScope(context);
+
+  if (!scope || scope.allowedHostIds.has(targetHostId)) return null;
+  const subject = resolveSubject(context, deps, targetHostId, capability);
+
+  if (!subject) return null;
+  let row = findGrant(deps, subject);
+
+  if (!row) {
+    if (context.req.header(MACHINE_ACCESS_REQUEST_HEADER) !== "1") return null;
+    row = await waitForDecision(context, deps, subject, detail);
+  }
+
+  return {
+    threadId: subject.threadId,
+    decisionId: row.id,
+    runId: subject.kind === "automation" ? subject.runId : null,
+  };
+}
+
+export async function withMachineAccess<T>(
+  context: Pick<Context<{}>, "get" | "req">,
+  deps: AppDeps,
+  hostId: string,
+  capability: Capability,
+  action: string,
+  detail: string,
+  run: () => Promise<T>,
+): Promise<T> {
+  const access = await requestMachineAccess(
+    context,
+    deps,
+    hostId,
+    capability,
+    detail,
+  );
+
+  if (!access) {
+    assertHostAllowedForCaller(context, hostId, action);
+
+    return run();
+  }
+
+  return runWithCallerHostScope(
+    { source: "thread", allowedHostIds: new Set([hostId]) },
+    run,
+  );
+}
+
+export function bindMachineCommand(
+  deps: AppDeps,
+  terminalId: string,
+  access: Access,
+) {
+  deps.db
+    .insert(sessions)
+    .values({ terminalId, decisionId: access.decisionId, runId: access.runId })
+    .run();
+}
+
+export function canReadMachineCommand(
+  context: Pick<Context<{}>, "get" | "req">,
+  deps: AppDeps,
+  session: TerminalSessionRow,
+) {
+  const subject = resolveSubject(context, deps, session.hostId, "command");
+
+  if (!subject || subject.threadId !== session.threadId) return false;
+
+  const binding = deps.db
+    .select({ row: decisions, runId: sessions.runId })
+    .from(sessions)
+    .innerJoin(decisions, eq(sessions.decisionId, decisions.id))
+    .where(eq(sessions.terminalId, session.id))
+    .get();
+
+  if (
+    !binding ||
+    binding.row.revokedAt !== null ||
+    binding.runId !== (subject.kind === "automation" ? subject.runId : null)
+  )
+    return false;
+
+  return binding.row.decision === "once"
+    ? subject.kind === "interactive" &&
+        binding.row.sourceHostId === subject.sourceHostId &&
+        binding.row.projectId === subject.projectId &&
+        binding.row.ownerId === subject.ownerId
+    : binding.row.grantKey !== null &&
+        keys(subject).includes(binding.row.grantKey);
+}

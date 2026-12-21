@@ -234,6 +234,17 @@ function rewindProtectedSubmissions(db: DbConnection): void {
 }
 
 export function rewindRepositoryMembers(db: DbConnection): void {
+  dropTables(db, ["machine_command_sessions", "machine_access_decisions"]);
+  dropIndexes(db, ["retained_event_outputs_thread_event_idx"]);
+  dropColumnIfPresent(db, "retained_event_outputs", "thread_id");
+  dropColumnsIfPresent(db, "thread_waits", [
+    "requested_deadline",
+    "requested_deadline_duration_ms",
+  ]);
+  dropColumnsIfPresent(db, "terminal_sessions", [
+    "single_command",
+    "exited_at",
+  ]);
   dropIndexes(db, ["thread_moves_root_idx"]);
   dropColumnsIfPresent(db, "threads", ["storage_retention"]);
   dropTables(db, [

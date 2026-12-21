@@ -307,10 +307,43 @@ const automationResponseExecutionSchema = z.discriminatedUnion("mode", [
   workflowExecutionSchema,
 ]);
 
+const scriptMachineReview = z.strictObject({
+  revision: z.int().nonnegative(),
+  state: z.enum(["default", "approved", "revoked", "changed"]),
+  hostId: z.string().nullable(),
+  at: z.number().nullable(),
+  history: z.array(
+    z.strictObject({
+      revision: z.int().positive(),
+      state: z.enum(["approved", "revoked", "changed"]),
+      hostId: z.string(),
+      ownerId: z.string(),
+      at: z.number(),
+    }),
+  ),
+  choices: z.array(
+    z.strictObject({
+      id: z.string(),
+      name: z.string(),
+      directory: z.string().nullable(),
+      review: z.string().nullable(),
+      unavailable: z.string().nullable(),
+    }),
+  ),
+  error: z.string().nullable(),
+});
+
+export type ScriptMachineReview = z.infer<typeof scriptMachineReview>;
+
 const automationDetailExecutionSchema = z.discriminatedUnion("mode", [
   automationAgentExecutionSchema,
   automationScriptResponseExecutionSchema
-    .extend({ resolvedWorkingDirectory: z.string().min(1).nullable() })
+    .extend({
+      resolvedWorkingDirectory: z.string().min(1).nullable(),
+      machineReview: z
+        .union([z.literal("verify-owner"), scriptMachineReview])
+        .optional(),
+    })
     .strict(),
   workflowExecutionSchema,
 ]);

@@ -137,6 +137,15 @@ function stubSidebarBootstrapFetch(role = "owner"): void {
     vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
 
+      if (url.includes("/api/v1/machine-access")) {
+        return Response.json({
+          requests: [],
+          grants: [],
+          audit: [],
+          automations: [],
+        });
+      }
+
       if (url.includes("/api/v1/team/me")) {
         return new Response(JSON.stringify({ role }), {
           status: 200,
@@ -328,6 +337,7 @@ describe("MachinesSettingsSection", () => {
       name: "Machine health",
     });
 
+    expect(await screen.findByText("No saved permissions.")).toBeDefined();
     expect(within(monitor).getAllByRole("button")).toHaveLength(3);
     expect(within(monitor).getByText(sandboxHost.name)).toBeDefined();
     expect(
@@ -345,6 +355,9 @@ describe("MachinesSettingsSection", () => {
 
     await screen.findByRole("link", { name: "Open desk" });
     expect(screen.queryByRole("region", { name: "Machine health" })).toBeNull();
+    expect(
+      screen.queryByRole("heading", { name: "Cross-machine access" }),
+    ).toBeNull();
     expect(sdk.hosts.health).not.toHaveBeenCalled();
   });
 

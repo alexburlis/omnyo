@@ -1064,6 +1064,7 @@ describe("migrate", () => {
         crashReportsEnabled: true,
         managedBranchPrefix: "omnyo/",
         onboardingCompletedAt: "2026-08-01T00:00:00.000Z",
+        onboardingProgress: null,
         compactExpiredCache: true,
       });
       expect(

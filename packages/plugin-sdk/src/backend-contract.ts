@@ -3168,6 +3168,36 @@ export type PluginSdk = Omit<OmnyoSdk, "threads"> & {
  * against.
  */
 export interface PluginApi {
+  /** Private run provenance supplied by the active bundled Automations plugin. */
+  readonly experimental_agentAutomations?: {
+    createRequestId(): string;
+    spawnRequestId(threadId: string): string | null;
+    register(reader: {
+      list(): {
+        automationId: string;
+        projectId: string;
+        name: string;
+        fingerprint: string;
+        source:
+          | { type: "thread"; threadId: string }
+          | { type: "host"; hostId: string }
+          | { type: "reuse"; environmentId: string }
+          | { type: "primary" }
+          | { type: "project-default" };
+      }[];
+      active(threadId: string):
+        | {
+            automationId: string;
+            projectId: string;
+            name: string;
+            fingerprint: string;
+            runId: string;
+            requestId: string;
+          }
+        | "unavailable"
+        | null;
+    }): void;
+  };
   /** Optional on older coordinators. Only the active bundled Automations can resolve sources. */
   readonly experimental_investigations?: import("./investigations.js").InvestigationApi;
   readonly experimental_botSources?: BotSourceDirectory;

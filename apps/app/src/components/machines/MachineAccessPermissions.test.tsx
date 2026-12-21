@@ -1,0 +1,365 @@
+// @vitest-environment jsdom
+
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import type {
+  MachineAccessRequest,
+  MachineAccessState,
+} from "@omnyo/server-contract";
+import { makeHost } from "@omnyo/test-helpers/domain-fixtures";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { DEFAULT_SOLO_TEAM_ME, teamMeQueryKey } from "@/lib/team";
+import { createQueryClientTestHarness } from "@/test/queryClientTestHarness";
+import { MachineAccessPermissions } from "./MachineAccessPermissions";
+import { MemoryRouter } from "react-router-dom";
+import { appToast } from "@/components/ui/app-toast";
+import { MachineAccessNotifications } from "./MachineAccessNotifications";
+import { ThreadMachineAccess } from "./MachineAccessRequestCard";
+
+vi.mock("@/lib/ws", () => ({
+  wsManager: { subscribe: vi.fn(), unsubscribe: vi.fn() },
+}));
+
+vi.mock("@/components/ui/app-toast", () => ({
+  appToast: { message: vi.fn(() => "notice"), dismiss: vi.fn() },
+}));
+
+const subject = {
+  sourceHostId: "host_src",
+  sourceName: "Laptop",
+  targetHostId: "host_dst",
+  targetName: "Builder",
+  threadId: "chat_1",
+  threadTitle: "Check changes",
+  projectId: "project_1",
+  projectName: "Repository",
+  capability: "command",
+  automationId: null,
+  createdAt: Date.now(),
+} as const;
+
+const request: MachineAccessRequest = {
+  ...subject,
+  id: "request_1",
+  detail: "git status\nWorking directory /repo",
+  expiresAt: subject.createdAt + 120_000,
+};
+
+const automation = {
+  projectId: subject.projectId,
+  sourceHostId: subject.sourceHostId,
+  automationId: "automation_1",
+  fingerprint: "initial",
+  name: "Nightly check",
+};
+
+const hosts = [
+  makeHost({ id: subject.sourceHostId, name: subject.sourceName }),
+  makeHost({ id: subject.targetHostId, name: subject.targetName }),
+];
+
+function mount({
+  member = false,
+  settings = false,
+  notify = false,
+  fail = false,
+  ...snapshot
+}: Partial<MachineAccessState> & {
+  member?: boolean;
+  settings?: boolean;
+  notify?: boolean;
+  fail?: boolean;
+}) {
+  const { queryClient, wrapper } = createQueryClientTestHarness();
+  const me = { ...DEFAULT_SOLO_TEAM_ME, role: member ? "member" : "owner" };
+  queryClient.setQueryData(teamMeQueryKey(), me);
+
+  const state: MachineAccessState = {
+    requests: [],
+    grants: [],
+    audit: [],
+    automations: [],
+    ...snapshot,
+  };
+
+  const reads: string[] = [];
+  const writes: unknown[] = [];
+
+  vi.stubGlobal(
+    "fetch",
+    async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input), window.location.origin);
+
+      if (init?.method !== "POST") {
+        reads.push(url.pathname + url.search);
+
+        return Response.json(state);
+      }
+
+      writes.push({ path: url.pathname, body: JSON.parse(String(init.body)) });
+
+      if (fail) return Response.json({ error: "changed" }, { status: 409 });
+
+      state.requests = [];
+      state.grants = [];
+
+      return Response.json({ ok: true });
+    },
+  );
+
+  render(
+    notify ? (
+      <MemoryRouter>
+        <MachineAccessNotifications ownerId={me.userId} />
+      </MemoryRouter>
+    ) : settings ? (
+      <MachineAccessPermissions ownerId={me.userId} hosts={hosts} />
+    ) : (
+      <ThreadMachineAccess threadId={subject.threadId} />
+    ),
+    { wrapper },
+  );
+
+  return { reads, writes, state, queryClient };
+}
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+  Reflect.deleteProperty(document, "visibilityState");
+});
+
+describe("Cross-machine permissions", () => {
+  it("does not fetch owner requests in a member chat", () => {
+    const { reads } = mount({ member: true, requests: [request] });
+    expect(reads).toEqual([]);
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+
+  it("alerts the owner outside the chat without putting commands in notifications", async () => {
+    const { state, queryClient } = mount({ notify: true, requests: [request] });
+    await waitFor(() =>
+      expect(appToast.message).toHaveBeenCalledWith(
+        "Machine access requested",
+        expect.objectContaining({ persistent: true }),
+      ),
+    );
+    expect(
+      JSON.stringify(vi.mocked(appToast.message).mock.calls),
+    ).not.toContain("git status");
+    state.requests = [];
+    await act(async () => {
+      await queryClient.invalidateQueries({ queryKey: ["machineAccess"] });
+    });
+    await waitFor(() =>
+      expect(appToast.dismiss).toHaveBeenCalledWith("notice"),
+    );
+  });
+
+  it("finds a new request in an open chat, expires it and stops polling while hidden", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(subject.createdAt);
+
+    const { state, reads, queryClient } = mount({});
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(50);
+    });
+    expect(screen.queryByRole("region")).toBeNull();
+    state.requests = [{ ...request, expiresAt: subject.createdAt + 6500 }];
+    await act(async () => {
+      await queryClient.invalidateQueries({ queryKey: ["machineAccess"] });
+      await vi.advanceTimersByTimeAsync(5000);
+    });
+    expect(screen.getByRole("button", { name: "Allow once" })).toBeDefined();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000);
+    });
+    expect(screen.queryByRole("button")).toBeNull();
+
+    act(() => {
+      Object.defineProperty(document, "visibilityState", {
+        configurable: true,
+        value: "hidden",
+      });
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+
+    const before = reads.length;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(65000);
+    });
+    expect(reads.length).toBe(before);
+  });
+
+  it.each([
+    ["Allow once", "once"],
+    ["Allow this chat", "chat"],
+    ["Allow project…", "project"],
+    ["Deny", "deny"],
+  ])(
+    "restricts the card to this chat and sends %s for the reviewed request",
+    async (label, decision) => {
+      const { reads, writes } = mount({
+        requests: [
+          request,
+          {
+            ...request,
+            id: "other",
+            threadId: "chat_2",
+            detail: "Other command",
+          },
+        ],
+      });
+
+      const card = await screen.findByRole("region", {
+        name: "Machine access requested",
+      });
+
+      expect(reads).toEqual(["/api/v1/machine-access?pending=true"]);
+      expect(card.textContent).toContain("Laptop → Builder");
+      expect(card.textContent).toContain("Check changes");
+      expect(card.textContent).toContain(request.detail);
+      expect(card.textContent).toContain("privileges");
+      expect(card.textContent).not.toContain("Other command");
+      fireEvent.click(screen.getByRole("button", { name: label }));
+
+      if (decision === "project") {
+        expect(writes).toEqual([]);
+        expect(card.textContent).toContain(
+          "every interactive chat in Repository",
+        );
+        fireEvent.click(
+          screen.getByRole("button", { name: "Allow all project chats" }),
+        );
+      }
+
+      await waitFor(() => expect(screen.queryByRole("region")).toBeNull());
+      expect(writes).toEqual([
+        {
+          path: "/api/v1/machine-access/decide",
+          body: { id: request.id, decision },
+        },
+      ]);
+    },
+  );
+
+  it("limits automation requests to future runs or denial and surfaces failed decisions", async () => {
+    const { writes } = mount({
+      settings: true,
+      fail: true,
+      requests: [
+        {
+          ...request,
+          capability: "write",
+          automationId: automation.automationId,
+          detail: "/repo/output.txt",
+        },
+      ],
+    });
+
+    await screen.findByText("/repo/output.txt");
+    expect(screen.getByText(/moving and deleting/)).toBeDefined();
+    expect(
+      screen.getAllByRole("button").map((button) => button.textContent),
+    ).toEqual(["Deny", "Allow automation"]);
+    fireEvent.click(screen.getByRole("button", { name: "Allow automation" }));
+    await screen.findByRole("alert");
+    expect(writes).toEqual([
+      {
+        path: "/api/v1/machine-access/decide",
+        body: { id: request.id, decision: "automation" },
+      },
+    ]);
+    expect(screen.getByText("/repo/output.txt")).toBeDefined();
+  });
+
+  it("requires a target and capability and clears choices on automation changes", async () => {
+    const { state, queryClient, writes } = mount({
+      settings: true,
+      automations: [automation],
+    });
+
+    async function choose() {
+      const field = await screen.findByRole("combobox", { name: "Automation" });
+
+      const value = screen.getByRole<HTMLOptionElement>("option", {
+        name: /Nightly check/,
+      }).value;
+
+      fireEvent.change(field, { target: { value } });
+
+      const button = screen.getByRole<HTMLButtonElement>("button", {
+        name: "Allow automation",
+      });
+
+      expect(button.disabled).toBe(true);
+      expect(screen.queryByRole("option", { name: /Laptop/ })).toBeNull();
+      fireEvent.change(
+        screen.getByRole("combobox", { name: "Target machine" }),
+        { target: { value: subject.targetHostId } },
+      );
+      expect(button.disabled).toBe(true);
+      fireEvent.change(screen.getByRole("combobox", { name: "Access" }), {
+        target: { value: "command" },
+      });
+      expect(button.disabled).toBe(false);
+      expect(screen.getByText(/privileges/)).toBeDefined();
+
+      return button;
+    }
+
+    await choose();
+    state.automations = [{ ...automation, fingerprint: "changed" }];
+    await act(async () => {
+      await queryClient.refetchQueries({ type: "active" });
+    });
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("button", { name: "Allow automation" }),
+      ).toBeNull(),
+    );
+    expect(writes).toEqual([]);
+    fireEvent.click(await choose());
+
+    await waitFor(() =>
+      expect(writes).toEqual([
+        {
+          path: "/api/v1/machine-access/authorize",
+          body: {
+            automationId: automation.automationId,
+            sourceHostId: subject.sourceHostId,
+            targetHostId: subject.targetHostId,
+            fingerprint: "changed",
+            capability: "command",
+          },
+        },
+      ]),
+    );
+  });
+
+  it("shows grant scope, recent decisions and removes the revoked grant after refresh", async () => {
+    const { reads, writes } = mount({
+      settings: true,
+      grants: [{ ...subject, id: "grant_1", scope: "chat" }],
+      audit: [{ ...subject, id: "event_1", decision: "deny" }],
+    });
+
+    const revoke = await screen.findByRole("button", { name: "Revoke" });
+    expect(reads).toEqual(["/api/v1/machine-access"]);
+    expect(screen.getByText("Allowed for this chat")).toBeDefined();
+    fireEvent.click(screen.getByText(/Recent decisions/));
+    expect(screen.getByText(/Denied/)).toBeDefined();
+    fireEvent.click(revoke);
+    await screen.findByText("No saved permissions.");
+    expect(writes).toEqual([
+      { path: "/api/v1/machine-access/revoke", body: { id: "grant_1" } },
+    ]);
+  });
+});

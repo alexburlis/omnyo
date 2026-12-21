@@ -20,6 +20,7 @@ type ExpectedPluginApiKey =
   | "background"
   | "cli"
   | "events"
+  | "experimental_agentAutomations"
   | "experimental_aiServices"
   | "experimental_botRoute"
   | "experimental_botRuns"

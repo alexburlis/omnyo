@@ -124,6 +124,7 @@ import {
   type ThreadPromptParentThreadSection,
   type ThreadPromptChildThreadsSection,
 } from "@/components/promptbox/banner/ThreadPromptContextBanner";
+import { ThreadMachineAccess } from "@/components/machines/MachineAccessRequestCard";
 import { ThreadContinueControl } from "@/components/thread/ThreadContinueControl";
 import { ExecutionControls } from "@/components/promptbox/ExecutionControls";
 import { ThreadTodoCard } from "@/components/promptbox/banner/ThreadTodoCard";
@@ -2839,6 +2840,7 @@ export function ThreadDetailPromptArea({
         }
         attention={
           <>
+            <ThreadMachineAccess threadId={thread.id} />
             <ThreadContinueControl
               key={thread.id}
               threadId={thread.id}

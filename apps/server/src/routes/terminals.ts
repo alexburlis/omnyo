@@ -12,6 +12,10 @@ import {
   getCallerHostScope,
   getRequestPrincipal,
 } from "../request-context.js";
+import {
+  requestMachineAccess,
+  bindMachineCommand,
+} from "../services/hosts/machine-access.js";
 import { callHostOnlineRpc } from "../services/hosts/online-rpc.js";
 import {
   hasRemoteCommandAccess,
@@ -100,11 +104,31 @@ export function registerTerminalRoutes(app: Hono, deps: AppDeps): void {
             null)
           : resolveHostIdForThread(payload.target.threadId);
 
-    const commandThreadId =
-      payload.target.kind === "host_path" &&
-      (payload.start?.mode === "command" || payload.start?.mode === "argv")
-        ? remoteCommandThreadId(context, deps, payload.target.hostId)
-        : null;
+    const { target, start } = payload;
+    let legacyThreadId: string | null = null;
+    let approved = null;
+
+    if (
+      target.kind === "host_path" &&
+      (start?.mode === "command" || start?.mode === "argv")
+    ) {
+      legacyThreadId = remoteCommandThreadId(context, deps, target.hostId);
+
+      if (!legacyThreadId) {
+        const command =
+          start.mode === "argv" ? JSON.stringify(start.argv) : start.command;
+
+        approved = await requestMachineAccess(
+          context,
+          deps,
+          target.hostId,
+          "command",
+          `Working directory: ${target.cwd ? JSON.stringify(target.cwd) : "default"}\n${command}`,
+        );
+      }
+    }
+
+    const commandThreadId = legacyThreadId ?? approved?.threadId ?? null;
 
     if (targetHostId !== null && commandThreadId === null) {
       assertHostAllowedForCaller(context, targetHostId, "create terminals");
@@ -115,6 +139,8 @@ export function registerTerminalRoutes(app: Hono, deps: AppDeps): void {
       payload,
       remoteCommandThreadId: commandThreadId,
     });
+
+    if (approved) bindMachineCommand(deps, session.id, approved);
 
     return context.json(session, 201);
   });

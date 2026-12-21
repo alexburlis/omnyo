@@ -1,6 +1,7 @@
 export { runDiscovery, deliverDigest } from "./discovery/runtime.js";
 
 import type { PluginApi } from "@omnyo/plugin-sdk";
+import { bindAgentRequest, copyAgentRequest } from "./agent-identity.js";
 import { z } from "zod";
 import {
   automationRunOwnsLatestRequest,
@@ -25,6 +26,7 @@ import { publishAutomationChange } from "./realtime.js";
 import { assertAutomationProviderAllowed } from "./provider-permissions.js";
 import { executeStoredScript, mapScriptResultToRun } from "./script-runner.js";
 import type { ScriptHostRouting } from "./script-host.js";
+import { ScriptMachineUnavailable } from "./script-machine.js";
 import type { AutomationExecution } from "./rpc-types.js";
 import type {
   ProjectsSdk,
@@ -56,7 +58,10 @@ type AgentInboxSdk = Pick<
   "waits" | "cancelWait" | "registerWait"
 >;
 
-export type AgentRunApi = Pick<PluginApi, "realtime" | "log"> & {
+export type AgentRunApi = Pick<
+  PluginApi,
+  "realtime" | "log" | "experimental_agentAutomations"
+> & {
   sdk: {
     providers?: Pick<PluginApi["sdk"]["providers"], "list">;
     threads: AgentThreadsSdk;
@@ -161,6 +166,8 @@ export async function executeAgentRun(
 ): Promise<void> {
   try {
     if (args.retryRun !== undefined) {
+      if (api.experimental_agentAutomations)
+        copyAgentRequest(db, args.run.id, args.retryRun.id);
       await recoverAutomationAgentRun(api, db, {
         automation: args.automation,
         run: args.run,
@@ -204,6 +211,13 @@ export async function executeAgentRun(
     );
 
     setAutomationRunThread(db, { runId: args.run.id, threadId: thread.id });
+
+    const requestId = api.experimental_agentAutomations?.spawnRequestId(
+      thread.id,
+    );
+
+    if (requestId)
+      bindAgentRequest(db, args.automation, args.run.id, requestId);
   } catch (error) {
     settleDispatchFailure(api, db, args, error);
   } finally {
@@ -302,7 +316,11 @@ async function reuseTargetThreadForRun(
     runId: args.run.id,
     threadId: args.targetThreadId,
   });
+  const requestId = api.experimental_agentAutomations?.createRequestId();
+
+  if (requestId) bindAgentRequest(db, args.automation, args.run.id, requestId);
   await api.sdk.threads.send({
+    ...(requestId ? { requestId } : {}),
     threadId: args.targetThreadId,
     mode: "steer-if-active",
     input: [
@@ -415,17 +433,6 @@ export async function executeScriptRun(
       return;
     }
 
-    const workingDir = await args.resolveWorkingDirectory(
-      args.automation.projectId,
-      args.execution.workingDirectory,
-    );
-
-    if (workingDir === null) {
-      throw new Error(
-        `Project ${args.automation.projectId} has no source on the Omnyo server host`,
-      );
-    }
-
     const runArgs = {
       pluginDataDir: args.pluginDataDir,
       automationId: args.automation.id,
@@ -436,15 +443,29 @@ export async function executeScriptRun(
       timeoutMs: args.execution.timeoutMs,
       env: args.execution.env,
       serverUrl: api.server.loopbackBaseUrl,
-      workingDir,
     };
 
-    const result = args.scriptHostRouting
-      ? await args.scriptHostRouting.execute(
-          runArgs,
-          args.execution.workingDirectory,
-        )
-      : await executeStoredScript(runArgs);
+    let result;
+
+    if (args.scriptHostRouting) {
+      result = await args.scriptHostRouting.execute(
+        runArgs,
+        args.execution.workingDirectory,
+        args.resolveWorkingDirectory,
+        args.automation,
+      );
+    } else {
+      const workingDir = await args.resolveWorkingDirectory(
+        args.automation.projectId,
+        args.execution.workingDirectory,
+      );
+
+      if (workingDir === null)
+        throw new Error(
+          `Project ${args.automation.projectId} has no source on the Omnyo server host`,
+        );
+      result = await executeStoredScript({ ...runArgs, workingDir });
+    }
 
     const mapped = mapScriptResultToRun(result);
     closeAutomationRun(db, {
@@ -457,15 +478,21 @@ export async function executeScriptRun(
       now: Date.now(),
     });
   } catch (error) {
-    if (isScriptHostOffline(error)) {
+    if (
+      error instanceof ScriptMachineUnavailable ||
+      isScriptHostOffline(error)
+    ) {
       closeAutomationRun(db, {
         runId: args.run.id,
         status: "skipped",
-        skipReason: `script host offline: ${errorMessage(error)}`,
+        skipReason:
+          error instanceof ScriptMachineUnavailable
+            ? error.message
+            : `script host offline: ${errorMessage(error)}`,
         now: Date.now(),
       });
       api.log.warn(
-        `Skipped automation ${args.automation.id}: its script host is offline`,
+        `Skipped automation ${args.automation.id}: ${error instanceof ScriptMachineUnavailable ? error.message : "its script host is offline"}`,
       );
 
       return;

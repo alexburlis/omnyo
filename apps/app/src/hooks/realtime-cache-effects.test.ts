@@ -600,6 +600,24 @@ describe("createRealtimeCacheEffects", () => {
     expect(invalidated(configKey)).toBe(false);
   });
 
+  it("refreshes machine permissions without refetching unrelated settings", () => {
+    const { emitSystem, invalidated, seed } =
+      createRealtimeEffectsTestContext();
+
+    const pending = ["machineAccess", "owner", "pending"];
+    const settings = ["machineAccess", "owner", "settings"];
+    const config = systemConfigQueryKey();
+    seed([
+      [pending, {}],
+      [settings, {}],
+      [config, {}],
+    ]);
+    emitSystem(["machine-access-changed"]);
+    expect(invalidated(pending)).toBe(true);
+    expect(invalidated(settings)).toBe(true);
+    expect(invalidated(config)).toBe(false);
+  });
+
   it("refreshes only the app update status when the launcher reports progress", () => {
     const { emitSystem, invalidated, seed } =
       createRealtimeEffectsTestContext();

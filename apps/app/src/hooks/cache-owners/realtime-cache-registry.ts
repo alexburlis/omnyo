@@ -66,6 +66,7 @@ import {
   hostsQueryKey,
   hostMacosPermissionsQueryKey,
   checkoutDecisionQueryKey,
+  machineAccessQueryKeyPrefix,
   serverMoveStatusQueryKey,
   systemAppUpdateQueryKey,
   pluginInstallJobsQueryKey,
@@ -745,6 +746,7 @@ export const REALTIME_SYSTEM_CHANGE_REGISTRY = {
   "ui-preferences-changed": {
     dirty: [dirtyUiPreferencesQueries],
   },
+  "machine-access-changed": { dirty: [() => [machineAccessQueryKeyPrefix()]] },
   "server-move-changed": {
     dirty: [dirtyServerMoveStatusQueries],
   },

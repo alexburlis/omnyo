@@ -3,6 +3,7 @@ import type { AddressInfo } from "node:net";
 import {
   INBOX_CALLER_AUTOMATION_HEADER,
   INBOX_CALLER_AUTOMATION_RUN_HEADER,
+  MACHINE_ACCESS_REQUEST_HEADER,
   INBOX_CALLER_THREAD_HEADER,
 } from "@omnyo/domain";
 import { afterEach, expect, it, vi } from "vitest";
@@ -62,6 +63,10 @@ async function callerHeadersSeenByServer(
   else await inbox[operation]({ threadId: "thr_target" });
 
   const headers = seen[0] ?? {};
+
+  expect(headers[MACHINE_ACCESS_REQUEST_HEADER]).toBe(
+    env.OMNYO_THREAD_ID ? "1" : undefined,
+  );
 
   return Object.fromEntries(
     [
