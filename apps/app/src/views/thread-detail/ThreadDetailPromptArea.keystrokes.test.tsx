@@ -401,7 +401,7 @@ function buildPromptArea({
             activePromptMode={null}
             activeWorkflows={[]}
             childPendingInteractions={[]}
-            childThreadsSection={null}
+            childThreads={[]}
             composerFocusRequestNonce={0}
             canRestoreEnvironment={false}
             environmentGoneStatus={null}

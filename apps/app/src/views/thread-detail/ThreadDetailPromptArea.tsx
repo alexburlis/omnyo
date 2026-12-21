@@ -122,7 +122,6 @@ import {
   ThreadPromptContextBanner,
   type ThreadPromptContextBannerExpandedSection,
   type ThreadPromptParentThreadSection,
-  type ThreadPromptChildThreadsSection,
 } from "@/components/promptbox/banner/ThreadPromptContextBanner";
 import { ThreadMachineAccess } from "@/components/machines/MachineAccessRequestCard";
 import { ThreadContinueControl } from "@/components/thread/ThreadContinueControl";
@@ -208,6 +207,7 @@ import {
   LiveDraftFollowUpPromptBox,
   type LiveDraftFollowUpComposerProps,
 } from "@/components/promptbox/LiveDraftFollowUpPromptBox";
+import type { ComposerChildThread } from "@/components/promptbox/child-thread-activity";
 import type { ComposerWorkingState } from "@/components/promptbox/composer-activity";
 import type { SendMessageMutationLike } from "./threadDetailMutationTypes";
 import {
@@ -271,7 +271,7 @@ export interface ThreadDetailPromptAreaProps {
   activeBackgroundCommands: TimelineWorkflowWorkRow[];
   parentThreadSection: ThreadPromptParentThreadSection | null;
   childPendingInteractions: readonly ChildThreadPendingAttention[];
-  childThreadsSection: ThreadPromptChildThreadsSection | null;
+  childThreads: readonly ComposerChildThread[];
   sendMessage: SendMessageMutationLike;
   sentMessageEdit?: ThreadDetailSentMessageEdit;
   steerActiveThreadOnEnter: boolean;
@@ -343,7 +343,7 @@ export function ThreadDetailPromptArea({
   activeBackgroundCommands,
   parentThreadSection,
   childPendingInteractions,
-  childThreadsSection,
+  childThreads,
   sendMessage,
   sentMessageEdit,
   steerActiveThreadOnEnter,
@@ -2195,6 +2195,34 @@ export function ThreadDetailPromptArea({
 
   const timelineOwnsTodos = composerWorking === "timeline";
 
+  const hasChildActivity = !shouldHideComposer && childThreads.length > 0;
+
+  const foregroundActivity =
+    hasChildActivity &&
+    composerWorking !== "timeline" &&
+    composerWorking?.kind === "detail"
+      ? composerWorking
+      : null;
+
+  const backgroundActivity = useMemo(
+    () => (
+      <ThreadBackgroundCommandsCard
+        commands={activeBackgroundCommands}
+        childThreads={shouldHideComposer ? [] : childThreads}
+        foregroundActivity={foregroundActivity}
+        isExpanded={isBackgroundCommandsExpanded}
+        onToggle={() => setIsBackgroundCommandsExpanded((value) => !value)}
+      />
+    ),
+    [
+      activeBackgroundCommands,
+      childThreads,
+      foregroundActivity,
+      isBackgroundCommandsExpanded,
+      shouldHideComposer,
+    ],
+  );
+
   const promptStack = useMemo(
     () => (
       <>
@@ -2209,11 +2237,7 @@ export function ThreadDetailPromptArea({
           expandedWorkflowIds={expandedWorkflowIds}
           onToggleWorkflow={toggleWorkflowExpanded}
         />
-        <ThreadBackgroundCommandsCard
-          commands={activeBackgroundCommands}
-          isExpanded={isBackgroundCommandsExpanded}
-          onToggle={() => setIsBackgroundCommandsExpanded((value) => !value)}
-        />
+        {hasChildActivity ? null : backgroundActivity}
         {shouldHideComposer ? null : activePromptModeCard}
         <ThreadTodoCard
           pendingTodos={
@@ -2260,7 +2284,6 @@ export function ThreadDetailPromptArea({
               : parentThreadSection
           }
           continuedInSection={null}
-          childThreadsSection={childThreadsSection}
           expandedSection={expandedBannerSection}
           onToggleSection={handleToggleBannerSection}
         />
@@ -2287,11 +2310,10 @@ export function ThreadDetailPromptArea({
       isWorkflowStackExpanded,
       expandedWorkflowIds,
       toggleWorkflowExpanded,
-      activeBackgroundCommands,
-      isBackgroundCommandsExpanded,
+      backgroundActivity,
+      hasChildActivity,
       modelFallback,
       parentThreadSection,
-      childThreadsSection,
       pendingTodos,
       timelineOwnsTodos,
       shouldHideComposer,
@@ -2909,6 +2931,11 @@ export function ThreadDetailPromptArea({
         }
         queuedMessageCount={pendingInteractionNode ? 0 : visibleQueueCount}
         pendingInteraction={hasMobileNeedsYou ? null : pendingInteractionNode}
+        backgroundActivity={
+          hasChildActivity && !pendingInteractionNode
+            ? backgroundActivity
+            : null
+        }
         working={composerWorking}
         activePromptMode={isHandoffSelection ? null : activePromptMode}
         composer={shouldHideComposer ? null : bottomComposerConfig}
