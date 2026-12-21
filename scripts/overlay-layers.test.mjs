@@ -24,7 +24,7 @@ test("legacy exemptions are frozen at registry adoption", async () => {
     createHash("sha256")
       .update(snapshot.replaceAll("\r\n", "\n"))
       .digest("hex"),
-    "0df2a15426422f69eea4bf0d04d4afe1402362e89004af072552b8d8cb444f37",
+    "e1243af8e48abf8c0bbef78cdb0449b7eb43d372b62048b30184add6fac1da90",
     "Never add legacy exemptions. Review deletions before updating the checksum in this test.",
   );
 });

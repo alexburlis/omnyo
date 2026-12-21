@@ -326,22 +326,6 @@ export const CORE_THREAD_ACTIONS: readonly PluginThreadActionRegistration<unknow
             },
     }),
     coreThreadAction({
-      id: "openInTab",
-      group: GROUPS.open,
-      order: 2,
-      title: "Open in new tab",
-      icon: "MessageCirclePlus",
-      useData: useSplitAvailability,
-      item: ({ thread, data, navigate }) =>
-        !data.available
-          ? null
-          : {
-              label: "Open in new tab",
-              icon: "MessageCirclePlus",
-              run: () => navigate.toThread(thread.id, { open: "tab" }),
-            },
-    }),
-    coreThreadAction({
       id: "split",
       group: GROUPS.open,
       order: 10,

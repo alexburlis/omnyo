@@ -50,7 +50,7 @@ vi.mock("./views/SplitWorkspaceRoute", () => ({
 const THREAD_ROUTE = "/projects/proj_1/threads/thr_1";
 
 const SPLIT_WITH_PLUGIN_DETAIL: SplitLayout = {
-  version: 2,
+  version: 3,
   root: {
     type: "split",
     dir: "row",

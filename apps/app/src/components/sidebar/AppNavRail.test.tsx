@@ -973,7 +973,7 @@ describe("AppNavRail", () => {
     const channel = "/plugins/team-chat/chat/c/release";
     renderRail(channel, {
       splitLayout: {
-        version: 2,
+        version: 3,
         root: createPaneNode("team", {
           kind: "plugin-panel",
           pluginId: "team-chat",
@@ -1369,7 +1369,7 @@ describe("workspace navigation", () => {
     );
   });
 
-  it.each(["here", "tab", "beside"])(
+  it.each(["here", "beside"])(
     "composes in the selected project when opening Chats %s",
     (intent) => {
       const { store } = renderRail("/", { syncWorkspace: true });
@@ -1389,7 +1389,6 @@ describe("workspace navigation", () => {
         scope: "proj_empty",
       });
       fireEvent.click(railButton("Chats"), {
-        altKey: intent === "tab",
         metaKey: intent === "beside",
       });
       checkNavigation(store, intent, {
@@ -1403,7 +1402,7 @@ describe("workspace navigation", () => {
     },
   );
 
-  describe.each(["here", "tab", "beside"])("open %s", (intent) => {
+  describe.each(["here", "beside"])("open %s", (intent) => {
     it.each(["Chats", "Canvas"] as const)(
       "keeps a project switch when reopening %s",
       async (space) => {
@@ -1418,7 +1417,6 @@ describe("workspace navigation", () => {
         });
 
         fireEvent.click(railButton("Team"), {
-          altKey: intent === "tab",
           metaKey: intent === "beside",
         });
         const switcher = screen.getByTestId("sidebar-project-switcher");
@@ -1452,7 +1450,6 @@ describe("workspace navigation", () => {
       const { store } = renderRail(path, { syncWorkspace: true });
       const other = space === "Chats" ? "Team" : "Chats";
       fireEvent.click(railButton(other), {
-        altKey: intent === "tab",
         metaKey: intent === "beside",
       });
       checkNavigation(store, intent, { path: spaceRoots[other], space: other });
@@ -1467,7 +1464,6 @@ describe("workspace navigation", () => {
 
       expect(store.get(splitLayoutAtom)).toBeNull();
       fireEvent.click(railButton("Team"), {
-        altKey: intent === "tab",
         metaKey: intent === "beside",
       });
       checkNavigation(store, intent, { path: spaceRoots.Team, space: "Team" });
@@ -2391,7 +2387,7 @@ describe("Rail account card and hover outline", () => {
     registerSpacePanels();
 
     const layout: SplitLayout = {
-      version: 2,
+      version: 3,
       root: {
         type: "split",
         dir: "row",
@@ -2435,7 +2431,7 @@ function splitFixture(count = 1): SplitLayout {
   );
 
   return {
-    version: 2,
+    version: 3,
     root:
       panes.length === 1
         ? panes[0]!

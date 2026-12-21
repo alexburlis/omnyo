@@ -345,7 +345,7 @@ Preserve pane focus, split gestures and tab movement without adding another butt
 | [apps/app/src/components/secondary-panel/SecondaryPanelTabStrip.tsx](../../../apps/app/src/components/secondary-panel/SecondaryPanelTabStrip.tsx) | 960 |
 | [apps/app/src/components/secondary-panel/SidebarSplitContainer.tsx](../../../apps/app/src/components/secondary-panel/SidebarSplitContainer.tsx) | 875 |
 | [apps/app/src/components/secondary-panel/ThreadSecondaryPanel.tsx](../../../apps/app/src/components/secondary-panel/ThreadSecondaryPanel.tsx) | 1702 |
-| [apps/app/src/views/thread-detail/PaneTabStrip.tsx](../../../apps/app/src/views/thread-detail/PaneTabStrip.tsx) | 517 |
+| [apps/app/src/views/thread-detail/PaneTabStrip.tsx](https://github.com/alexburlis/omnyo/blob/3d25d26aace79be5def26056131cf9414537d64e/apps/app/src/views/thread-detail/PaneTabStrip.tsx) | 517 |
 | [apps/app/src/views/thread-detail/SplitThreadArea.tsx](../../../apps/app/src/views/thread-detail/SplitThreadArea.tsx) | 1614, 2218 |
 | [plugins/tasks/views/board/index.tsx](../../../plugins/tasks/views/board/index.tsx) | 421 |
 

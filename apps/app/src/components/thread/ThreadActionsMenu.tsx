@@ -44,7 +44,6 @@ const THREAD_ACTION_COMMANDS: ReadonlyMap<string, KeyboardCommandId> = new Map([
   ["omnyo--core/shelve", "thread.shelve"],
   ["omnyo--core/archive", "thread.archive"],
   ["omnyo--core/rename", "thread.rename"],
-  ["pane/new-tab", "pane.tab.new"],
   ["pane/close", "pane.close"],
 ]);
 
@@ -54,7 +53,6 @@ const NO_SHORTCUTS: ReadonlyMap<string, string> = new Map();
 
 const THREAD_ACTION_STATIC_HINTS: readonly [string, string][] = [
   ["omnyo--core/openHere", "Click"],
-  ["omnyo--core/openInTab", "⌥ Click"],
   ["omnyo--core/split", "⌘ Click"],
 ];
 

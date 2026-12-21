@@ -10,7 +10,7 @@ import type { SplitLayout } from "./types";
 
 function layoutWithPaneCount(count: number): SplitLayout {
   return {
-    version: 2,
+    version: 3,
     root: {
       type: "split",
       dir: "row",
@@ -28,7 +28,7 @@ function layoutWithPaneCount(count: number): SplitLayout {
 }
 
 const layout: SplitLayout = {
-  version: 2,
+  version: 3,
   root: {
     type: "split",
     dir: "row",
@@ -61,7 +61,7 @@ describe("split layout persistence", () => {
 
   it("round-trips mixed new-thread and plugin panel content", () => {
     const mixed: SplitLayout = {
-      version: 2,
+      version: 3,
       root: {
         type: "split",
         dir: "row",
@@ -120,7 +120,7 @@ describe("split layout persistence", () => {
     ).toBeNull();
   });
 
-  it("migrates v1 split layouts to v2 tabs in place", () => {
+  it("reads original single-content split layouts", () => {
     const v1 = {
       version: 1,
       layout: {
@@ -159,82 +159,117 @@ describe("split layout persistence", () => {
       children: [
         {
           paneId: "pane-1",
-          tabs: [
-            {
-              content: {
-                kind: "thread",
-                projectId: "project-1",
-                threadId: "thread-1",
-              },
-            },
-          ],
+          content: {
+            kind: "thread",
+            projectId: "project-1",
+            threadId: "thread-1",
+          },
         },
-        {
-          paneId: "pane-2",
-          tabs: [{ content: { kind: "new-thread" } }],
-        },
+        { paneId: "pane-2", content: { kind: "new-thread" } },
       ],
     });
   });
 
-  it("migrates legacy windowTabs into the focused pane while deduplicating and dropping invalid URLs", () => {
-    const baseLayout: SplitLayout = {
+  it("restores each v2 pane at its active destination without a hidden stack", () => {
+    const saved = {
       version: 2,
-      root: createPaneNode("pane-1", {
-        kind: "thread",
-        projectId: "proj-1",
-        threadId: "thr-1",
-      }),
-      focusedPaneId: "pane-1",
+      layout: {
+        version: 2,
+        focusedPaneId: "two",
+        root: {
+          type: "split",
+          dir: "row",
+          sizes: [0.4, 0.6],
+          children: [
+            {
+              type: "pane",
+              paneId: "one",
+              activeTabId: "b",
+              tabs: [
+                { tabId: "a", content: { kind: "new-thread" } },
+                {
+                  tabId: "b",
+                  content: {
+                    kind: "thread",
+                    projectId: "p",
+                    threadId: "t",
+                    routeSuffix: "?msg=1",
+                  },
+                },
+              ],
+            },
+            {
+              type: "pane",
+              paneId: "two",
+              activeTabId: "missing",
+              tabs: [
+                {
+                  tabId: "c",
+                  content: { kind: "chat-picker", pickerId: "old" },
+                },
+              ],
+            },
+          ],
+        },
+      },
     };
 
-    const rawWindowTabs = JSON.stringify({
+    const result = deserializeSplitLayout(JSON.stringify(saved));
+    expect(result).toEqual({
+      version: SPLIT_LAYOUT_SCHEMA_VERSION,
+      focusedPaneId: "two",
+      root: {
+        type: "split",
+        dir: "row",
+        sizes: [0.4, 0.6],
+        children: [
+          createPaneNode("one", {
+            kind: "thread",
+            projectId: "p",
+            threadId: "t",
+            routeSuffix: "?msg=1",
+          }),
+          createPaneNode("two", { kind: "new-thread" }),
+        ],
+      },
+    });
+    expect(deserializeSplitLayout(serializeSplitLayout(result!))).toEqual(
+      result,
+    );
+    saved.layout.root.children[0]!.tabs[1]!.tabId = "a";
+    expect(deserializeSplitLayout(JSON.stringify(saved))).toBeNull();
+  });
+
+  it("uses only the active legacy window route when no newer layout exists", () => {
+    const raw = JSON.stringify({
       version: 1,
       state: {
-        activeTabId: "wt-1",
+        activeTabId: "b",
         tabs: [
-          {
-            id: "wt-1",
-            url: "/projects/proj-1/threads/thr-1",
-            title: "Dup",
-          },
-          {
-            id: "wt-2",
-            url: "/projects/proj-1/threads/thr-2",
-            title: "Two",
-          },
-          { id: "wt-3", url: "https://external.example/foo", title: "Bad" },
-          {
-            id: "wt-4",
-            url: "/projects/proj-1/threads/thr-2",
-            title: "Dup2",
-          },
-          { id: "wt-5", url: "/plugins/notes/notes", title: "Notes" },
+          { id: "a", url: "/projects/p/threads/old", title: "Old" },
+          { id: "b", url: "/projects/p/threads/current", title: "Current" },
         ],
       },
     });
 
-    const migrated = migrateLegacyWindowTabs(baseLayout, rawWindowTabs);
-    expect(migrated.changed).toBe(true);
-    expect(migrated.layout?.root.type).toBe("pane");
+    expect(migrateLegacyWindowTabs(null, raw)).toEqual({
+      changed: true,
+      layout: {
+        version: SPLIT_LAYOUT_SCHEMA_VERSION,
+        root: createPaneNode("pane-1", {
+          kind: "thread",
+          projectId: "p",
+          threadId: "current",
+        }),
+        focusedPaneId: "pane-1",
+      },
+    });
 
-    if (migrated.layout?.root.type === "pane") {
-      expect(migrated.layout.root.tabs.map((tab) => tab.content)).toEqual([
-        { kind: "thread", projectId: "proj-1", threadId: "thr-1" },
-        { kind: "thread", projectId: "proj-1", threadId: "thr-2" },
-        {
-          kind: "plugin-panel",
-          pluginId: "notes",
-          panelPath: "notes",
-          subPath: "",
-        },
-      ]);
-      expect(migrated.layout.root.activeTabId).toBe(
-        migrated.layout.root.tabs[0]?.tabId,
-      );
+    for (const stale of [raw, "not json"]) {
+      expect(migrateLegacyWindowTabs(layout, stale)).toEqual({
+        changed: false,
+        layout,
+      });
     }
-
-    const corrupt = migrateLegacyWindowTabs(baseLayout, "not json");
-    expect(corrupt).toEqual({ layout: null, changed: true });
   });
 });

@@ -13,7 +13,5 @@ export function openIntentFromClick(event: ClickIntentEvent): ExperimentalAppOpe
 
   if (event.metaKey || event.ctrlKey) return "beside";
 
-  if (event.altKey) return "tab";
-
   return "here";
 }

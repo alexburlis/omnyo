@@ -23,7 +23,7 @@ function mouseClickEvent(
 describe("openIntentFromClick", () => {
   it("maps click modifiers to app open intents", () => {
     assert.equal(openIntentFromClick(mouseClickEvent()), "here");
-    assert.equal(openIntentFromClick(mouseClickEvent({ altKey: true })), "tab");
+    assert.equal(openIntentFromClick(mouseClickEvent({ altKey: true })), "here");
     assert.equal(openIntentFromClick(mouseClickEvent({ metaKey: true })), "beside");
     assert.equal(openIntentFromClick(mouseClickEvent({ ctrlKey: true })), "beside");
     assert.equal(openIntentFromClick(mouseClickEvent({ shiftKey: true })), null);

@@ -285,7 +285,7 @@ export function ChatBot() {
             close();
             navigate.toPluginPanel("automations", {
               subPath: profilePath(id, project, assignment),
-              open: threadId ? "tab" : "here",
+              open: "here",
             });
           }}
         />

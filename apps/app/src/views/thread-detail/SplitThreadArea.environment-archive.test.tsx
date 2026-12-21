@@ -101,7 +101,7 @@ function threadContent(threadId: string) {
 }
 
 const LAYOUT: SplitLayout = {
-  version: 2,
+  version: 3,
   root: {
     type: "split",
     dir: "row",
@@ -110,14 +110,12 @@ const LAYOUT: SplitLayout = {
       {
         type: "pane",
         paneId: "pane-other",
-        tabs: [{ tabId: "tab-1", content: threadContent("thr-other") }],
-        activeTabId: "tab-1",
+        content: threadContent("thr-other"),
       },
       {
         type: "pane",
         paneId: "pane-env",
-        tabs: [{ tabId: "tab-2", content: threadContent("thr-env") }],
-        activeTabId: "tab-2",
+        content: threadContent("thr-env"),
       },
     ],
   },

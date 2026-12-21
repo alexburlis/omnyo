@@ -4,12 +4,9 @@ import { appToast } from "@/components/ui/app-toast";
 import { PLUGIN_DETAIL_ROUTE_PATH } from "@/lib/route-paths";
 import { splitLayoutAtom, splitWorkspaceWidthAtom } from "./atoms";
 import {
-  countPanes,
   findPaneByContent,
-  findTabByContent,
-  MAX_PANES,
-  moveFocusToItem,
-  openTab,
+  replacePaneContent,
+  type SplitSide,
   splitPane,
   type PaneContent,
   type SplitLayout,
@@ -17,7 +14,7 @@ import {
 import { canSplitRootAtWidth } from "./sizing";
 
 export const PANE_LIMIT_TOAST_MESSAGE =
-  "Opened as a tab: there is no room for another pane.";
+  "No room for another pane. Opened here instead.";
 
 type SplitLayoutStore = Pick<ReturnType<typeof createStore>, "get" | "set">;
 
@@ -55,10 +52,10 @@ export function openPaneContentInSplit({
     return;
   }
 
-  const existing = findTabByContent(layout.root, content);
+  const existing = findPaneByContent(layout.root, content);
 
   if (existing !== null) {
-    const next = moveFocusToItem(layout, content);
+    const next = replacePaneContent(layout, existing.paneId, content);
 
     if (next !== layout) store.set(splitLayoutAtom, next);
     void navigate(route, {
@@ -69,62 +66,32 @@ export function openPaneContentInSplit({
     return;
   }
 
-  const candidateSplit =
-    countPanes(layout.root) >= MAX_PANES
-      ? null
-      : splitPane(layout, layout.focusedPaneId, "right", content);
-
-  const canSplit =
-    candidateSplit !== null &&
-    candidateSplit !== layout &&
-    canSplitRootAtWidth(candidateSplit.root, readWorkspaceWidth(store));
-
-  const next = canSplit
-    ? candidateSplit
-    : openTab(layout, layout.focusedPaneId, content);
-
-  if (!canSplit) {
-    appToast.message(PANE_LIMIT_TOAST_MESSAGE);
-  }
+  const next = splitOrReplace(
+    layout,
+    layout.focusedPaneId,
+    "right",
+    content,
+    readWorkspaceWidth(store),
+  );
 
   if (next !== layout) store.set(splitLayoutAtom, next);
   void navigate(route, state === undefined ? undefined : { state });
 }
 
-export function openPaneContentInTab({
-  store,
-  navigate,
-  content,
-  route,
-  enabled,
-  state,
-}: OpenPaneContentInSplitArgs): boolean {
-  const layout = store.get(splitLayoutAtom);
+export function splitOrReplace(
+  layout: SplitLayout,
+  paneId: string,
+  side: SplitSide,
+  content: PaneContent,
+  width: number | null,
+): SplitLayout {
+  const split = splitPane(layout, paneId, side, content);
 
-  if (!enabled || layout === null) {
-    return false;
-  }
+  if (split !== layout && canSplitRootAtWidth(split.root, width)) return split;
 
-  const existing = findTabByContent(layout.root, content);
+  appToast.message(PANE_LIMIT_TOAST_MESSAGE);
 
-  if (existing !== null) {
-    const next = moveFocusToItem(layout, content);
-
-    if (next !== layout) store.set(splitLayoutAtom, next);
-    void navigate(route, {
-      replace: true,
-      ...(state === undefined ? {} : { state }),
-    });
-
-    return true;
-  }
-
-  const next = openTab(layout, layout.focusedPaneId, content);
-
-  if (next !== layout) store.set(splitLayoutAtom, next);
-  void navigate(route, state === undefined ? undefined : { state });
-
-  return true;
+  return replacePaneContent(layout, paneId, content);
 }
 
 export function holdsPluginDetailPane(

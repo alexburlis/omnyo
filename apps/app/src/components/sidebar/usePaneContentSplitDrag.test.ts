@@ -67,7 +67,7 @@ function setup({
   if (first === undefined) throw new Error("At least one pane is required");
 
   store.set(splitLayoutAtom, {
-    version: 2,
+    version: 3,
     root:
       panes.length === 1
         ? first

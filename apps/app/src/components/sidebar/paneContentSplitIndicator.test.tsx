@@ -31,7 +31,7 @@ function pane(paneId: string, threadId: string): LayoutNode {
 
 function twoPanes(focused: string): SplitLayout {
   return {
-    version: 2,
+    version: 3,
     root: {
       type: "split",
       dir: "row",
@@ -44,7 +44,7 @@ function twoPanes(focused: string): SplitLayout {
 
 function split(sizes: [number, number], focusedPaneId: string): SplitLayout {
   return {
-    version: 2,
+    version: 3,
     root: {
       type: "split",
       dir: "row",
@@ -57,7 +57,7 @@ function split(sizes: [number, number], focusedPaneId: string): SplitLayout {
 
 function singlePane(threadId: string): SplitLayout {
   return {
-    version: 2,
+    version: 3,
     root: pane("pane-1", threadId),
     focusedPaneId: "pane-1",
   };
