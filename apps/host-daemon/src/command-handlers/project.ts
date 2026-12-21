@@ -4,7 +4,6 @@ import type {
 } from "@omnyo/host-daemon-contract";
 import { checkoutRemoteIdentity } from "@omnyo/host-daemon-contract";
 import { randomUUID } from "node:crypto";
-import { devNull } from "node:os";
 import {
   beginCheckout,
   finishCheckout,
@@ -335,7 +334,7 @@ async function runClone(args: CloneArgs, targetPath: string) {
         ...(args.checkout
           ? [
               "-c",
-              "core.hooksPath=" + devNull,
+              "core.hooksPath=/dev/null",
               "-c",
               "http.followRedirects=false",
             ]
@@ -352,7 +351,7 @@ async function runClone(args: CloneArgs, targetPath: string) {
         env: args.checkout
           ? {
               ...args.env,
-              GIT_CONFIG_GLOBAL: devNull,
+              GIT_CONFIG_GLOBAL: "/dev/null",
               GIT_CONFIG_NOSYSTEM: "1",
               GIT_TERMINAL_PROMPT: "0",
               GIT_ALLOW_PROTOCOL: args.checkout.expectedRemote.startsWith(

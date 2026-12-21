@@ -7,7 +7,6 @@ import { execPortableFile } from "@omnyo/process-utils";
 import { createHash } from "node:crypto";
 import { constants, type BigIntStats } from "node:fs";
 import fs from "node:fs/promises";
-import { devNull } from "node:os";
 import path from "node:path";
 
 type Reason = Extract<CheckoutInspection, { state: "blocked" }>["reason"];
@@ -272,8 +271,9 @@ function gitReader(
     GIT_NO_LAZY_FETCH: "1",
     GIT_NO_REPLACE_OBJECTS: "1",
     GIT_CONFIG_NOSYSTEM: "1",
-    GIT_CONFIG_GLOBAL: devNull,
-    GIT_CONFIG_SYSTEM: devNull,
+
+    GIT_CONFIG_GLOBAL: "/dev/null",
+    GIT_CONFIG_SYSTEM: "/dev/null",
     GIT_ATTR_NOSYSTEM: "1",
   };
 
@@ -285,11 +285,11 @@ function gitReader(
           "-c",
           "core.fsmonitor=false",
           "-c",
-          "core.hooksPath=" + devNull,
+          "core.hooksPath=/dev/null",
           "-c",
-          "core.attributesFile=" + devNull,
+          "core.attributesFile=/dev/null",
           "-c",
-          "core.excludesFile=" + devNull,
+          "core.excludesFile=/dev/null",
           "-c",
           "core.untrackedCache=false",
           "-c",
