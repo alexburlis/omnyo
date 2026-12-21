@@ -1,6 +1,5 @@
 #!/usr/bin/env node
 import { execFile } from "node:child_process";
-import { existsSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { isAbsolute, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -10,17 +9,13 @@ import { prepareReleaseLane } from "./release-lane.mjs";
 const execFileAsync = promisify(execFile);
 
 /**
- * Pre-prepare a release candidate from `origin/main` ahead of ship approval.
+ * Prepare only the Mac candidate from `origin/main` ahead of ship approval.
  * Never publishes or mutates external release feeds.
  */
-export async function preprepareRelease({
-  commit,
-  version,
-  outDir,
-  credentialOverlay,
-  hostSigningOverlay,
-  laneDir,
-}) {
+export async function preprepareRelease(
+  { commit, version, outDir, credentialOverlay, hostSigningOverlay, laneDir },
+  io = { prepareReleaseLane, execFileAsync },
+) {
   if (!outDir || !isAbsolute(outDir)) {
     throw new Error("Expected absolute --out directory");
   }
@@ -32,19 +27,11 @@ export async function preprepareRelease({
   }
 
   const startedAt = Date.now();
-  const lane = await prepareReleaseLane({ commit, laneDir });
+  const lane = await io.prepareReleaseLane({ commit, laneDir });
   const shortSha = lane.commit.slice(0, 10);
   const publicDir = join(resolve(outDir), `${version}-${shortSha}-public`);
 
-  const companionsDir = join(
-    resolve(outDir),
-    `${version}-${shortSha}-companions`,
-  );
-
-  await Promise.all([
-    mkdir(publicDir, { recursive: true, mode: 0o700 }),
-    mkdir(companionsDir, { recursive: true, mode: 0o700 }),
-  ]);
+  await mkdir(publicDir, { recursive: true, mode: 0o700 });
 
   const prepareArgs = [
     "release:prepare",
@@ -58,66 +45,19 @@ export async function preprepareRelease({
     credentialOverlay,
     "--host-signing-overlay",
     hostSigningOverlay,
-    "--require-desktop-lockstep",
-    "--windows-receipt",
-    join(companionsDir, "windows.json"),
-    "--linux-receipt",
-    join(companionsDir, "linux.json"),
-    "--wait-for-companions",
   ];
 
-  const preparePromise = execFileAsync("pnpm", prepareArgs, {
+  await io.execFileAsync("pnpm", prepareArgs, {
     cwd: lane.laneDir,
     maxBuffer: 32 * 1024 * 1024,
     timeout: 40 * 60_000,
   });
-
-  const runtimeMarker = join(publicDir, "runtime-prepared.json");
-  const waitDeadline = Date.now() + 10 * 60_000;
-
-  while (!existsSync(runtimeMarker) && Date.now() < waitDeadline) {
-    await new Promise((r) => setTimeout(r, 2000));
-  }
-
-  if (!existsSync(runtimeMarker)) {
-    throw new Error("Timed out waiting for runtime-prepared.json");
-  }
-
-  const companionsPromise = execFileAsync(
-    "node",
-    [
-      "scripts/build-queue.mjs",
-      "--priority",
-      "release",
-      "--label",
-      `companions-${version}`,
-      "--",
-      "node",
-      "scripts/build-desktop-companions.mjs",
-      "--commit",
-      lane.commit,
-      "--version",
-      version,
-      "--out",
-      companionsDir,
-    ],
-    {
-      cwd: lane.laneDir,
-      maxBuffer: 32 * 1024 * 1024,
-      timeout: 30 * 60_000,
-    },
-  );
-
-  await Promise.all([preparePromise, companionsPromise]);
 
   const handoff = {
     schema: 1,
     version,
     sourceCommit: lane.commit,
     publicDir,
-    companionsDir,
-    windowsReceipt: join(companionsDir, "windows.json"),
-    linuxReceipt: join(companionsDir, "linux.json"),
     laneDir: lane.laneDir,
     preparedAt: new Date().toISOString(),
     elapsedMs: Date.now() - startedAt,

@@ -45,6 +45,10 @@ function fixture() {
       time += delay;
       data.health = "running:healthy";
     },
+    publishHosted: async (opts) => {
+      assert.equal(opts.commit, commit);
+      calls.push("published verified bundles");
+    },
     checks: async (sha) => {
       assert.equal(sha, commit);
       calls.push("checks");
@@ -222,6 +226,13 @@ test("deploy once, then join healthy targets and avoid duplicate deploys", async
   const { io, calls, mutations } = fixture();
   const cmd = [...args, "--deploy", "--relay", "--chibistack"];
   await hostedRelease(cmd, io);
+  assert.ok(
+    calls.indexOf("published verified bundles") > calls.indexOf("checks"),
+  );
+  assert.ok(
+    calls.indexOf("published verified bundles") <
+      calls.findIndex((c) => c.startsWith("git push")),
+  );
   const writes = mutations();
   assert.equal(writes.length, 5);
   assert.ok(
@@ -297,6 +308,22 @@ test("preflight blocks the whole wave on hold, divergence, conflicting window, s
 
     await assert.rejects(
       hostedRelease([...args, "--deploy", "--relay", "--chibistack"], io),
+    );
+    assert.deepEqual(mutations(), []);
+  }
+});
+
+test("no branch changes after an unverified upload or a moving main", async () => {
+  for (const drift of [false, true]) {
+    const { data, io, mutations } = fixture();
+    io.publishHosted = async () => {
+      if (drift) data.main = previous;
+      else throw new Error("failed readback");
+    };
+
+    await assert.rejects(
+      hostedRelease([...args, "--demo", "--deploy"], io),
+      /failed readback|inputs changed/u,
     );
     assert.deepEqual(mutations(), []);
   }

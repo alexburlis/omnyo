@@ -162,16 +162,11 @@ export function parsePipeline([mode, ...args]) {
 
   if (values["wait-for-companions"]) {
     const desktop = values["windows-receipt"] || values["linux-receipt"];
-    const mobile = values["android-receipt"] || values["ios-job"];
+    const android = values["android-receipt"];
 
-    if (
-      mode !== "prepare" ||
-      (!desktop && !mobile) ||
-      (desktop && !values["require-desktop-lockstep"]) ||
-      (mobile && !values["require-mobile-lockstep"])
-    )
+    if (mode !== "prepare" || (!desktop && !android))
       throw new Error(
-        "--wait-for-companions requires prepare and the lockstep flags for all selected companions",
+        "--wait-for-companions requires prepare and a selected companion receipt",
       );
   }
 
@@ -249,7 +244,7 @@ export async function afterMerge(effects, pr, head) {
 
 const CHECK_CONCURRENCY = 3;
 
-async function shouldSkipNativeOverlaySmoke(root, effects, headCommit) {
+export async function shouldSkipNativeOverlaySmoke(root, effects, headCommit) {
   try {
     const base = (
       await effects.git([
@@ -268,33 +263,39 @@ async function shouldSkipNativeOverlaySmoke(root, effects, headCommit) {
       "diff",
       "--no-ext-diff",
       "--no-renames",
-      "--name-only",
+      "--name-status",
       "-z",
       base,
       headCommit,
       "--",
     ]);
 
-    const files = diffRaw ? diffRaw.split("\0").filter(Boolean) : [];
+    const records = diffRaw ? diffRaw.split("\0").filter(Boolean) : [];
+
+    if (records.length % 2 !== 0) return false;
+    const changes = [];
+
+    for (let index = 0; index < records.length; index += 2) {
+      changes.push({ status: records[index][0], file: records[index + 1] });
+    }
+
+    const files = changes.map(({ file }) => file);
     const blobs = new Map();
 
-    for (const revision of [base, headCommit]) {
-      for (const file of files) {
-        if (
-          /^(?:apps\/desktop|packages\/omnyo-app)\/package\.json$/u.test(
-            file,
-          ) ||
-          /\.[cm]?[jt]s$/u.test(file)
-        ) {
-          try {
-            blobs.set(
-              `${revision}:${file}`,
-              await effects.git(["show", `${revision}:${file}`]),
-            );
-          } catch {
-            blobs.set(`${revision}:${file}`, null);
-          }
-        }
+    for (const { status, file } of changes) {
+      if (
+        !/^(?:apps\/desktop|packages\/omnyo-app)\/package\.json$/u.test(file) &&
+        !/\.[cm]?[jt]s$/u.test(file)
+      ) {
+        continue;
+      }
+
+      for (const [revision, missing] of [
+        [base, status === "A"],
+        [headCommit, status === "D"],
+      ]) {
+        const ref = `${revision}:${file}`;
+        blobs.set(ref, missing ? null : await effects.git(["show", ref]));
       }
     }
 

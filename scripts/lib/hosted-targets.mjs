@@ -34,6 +34,11 @@ export const hostedIO = {
   sleep,
   now: Date.now,
   env: process.env,
+  async publishHosted(opts) {
+    const { publishHosted } = await import("./hosted-publisher.mjs");
+
+    return publishHosted(opts);
+  },
   checks: (commit) => checkGithub(process.cwd(), commit),
 };
 

@@ -1062,12 +1062,18 @@ export function defaultOutputDirectory(
   return join(tempDir, "omnyo-public-mac-release", version);
 }
 
-export function withReleaseQueue(root, label, work, { build = false } = {}) {
+export function withReleaseQueue(
+  root,
+  label,
+  work,
+  { build = false, releasePromotion = false } = {},
+) {
   return withBuildQueue(
     {
       cwd: root,
       label,
       build,
+      releasePromotion,
       priority: "release",
       preemptible: false,
       supersedeScope: null,
@@ -1221,7 +1227,7 @@ export async function runRelease({
           else await executeStep(step);
         }
       },
-      { build },
+      { build, releasePromotion: mode === "promote" },
     );
   };
 

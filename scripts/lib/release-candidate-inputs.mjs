@@ -253,11 +253,10 @@ async function android(
     );
   }
 
-  if (feed.sourceCommit !== undefined)
-    requireMatch(
-      feed.sourceCommit === receipt.sourceCommit,
-      "Android feed commit",
-    );
+  requireMatch(
+    feed.sourceCommit === receipt.sourceCommit,
+    "Android feed commit",
+  );
 
   return assets(
     name,
@@ -359,9 +358,8 @@ export async function verifyCompanions(
     "public version or commit",
   );
   requireMatch(
-    Boolean(windowsReceipt) === Boolean(linuxReceipt) &&
-      (androidReceipt || windowsReceipt),
-    "receipt selection (both desktops and/or Android)",
+    androidReceipt || windowsReceipt || linuxReceipt,
+    "receipt selection (at least one platform)",
   );
   await privateDirectory(companionsDir);
 

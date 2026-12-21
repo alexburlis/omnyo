@@ -4,7 +4,7 @@ import {
   parseReleaseVersion,
 } from "../../packages/config/src/release-version.mjs";
 
-export const RELEASE_VERSION_POLICY = "lockstep-desktop-sync-mobile";
+export const RELEASE_VERSION_POLICY = "independent-platforms";
 
 export const DESKTOP_LOCKSTEP_CHANNEL_IDS = Object.freeze([
   "public-mac",
@@ -19,150 +19,105 @@ export const MOBILE_LOCKSTEP_CHANNEL_IDS = Object.freeze([
 
 export const REQUIRED_DESKTOP_ARCHES = Object.freeze(["x64", "arm64"]);
 
-function formatVersionMap(liveVersions) {
-  return Object.entries(liveVersions)
-    .map(([id, version]) => `${id}=${version ?? "unknown"}`)
-    .join(", ");
-}
+const platforms = new Map([
+  ["mac", "public-mac"],
+  ["windows", "public-windows"],
+  ["linux", "public-linux"],
+  ["ios", "internal-testflight-ios"],
+  ["android", "public-android"],
+]);
 
-function evaluateGroup({
-  groupName,
-  channelIds,
-  byId,
-  candidateVersion,
-  defaultCommands,
-  extraMeta = {},
-}) {
-  const members = channelIds
-    .map((id) => byId.get(id))
-    .filter((channel) => channel !== undefined);
+export function selectedPlatforms(value = "mac,ios") {
+  const keys =
+    value === "all"
+      ? [...platforms.keys()]
+      : value === "none"
+        ? []
+        : value.split(",");
 
-  const liveVersions = Object.fromEntries(
-    members.map((channel) => [channel.id, channel.liveVersion ?? null]),
-  );
+  if (new Set(keys).size !== keys.length || keys.some((k) => !platforms.has(k)))
+    throw new Error(
+      "Use --platforms mac,ios,windows,linux,android (any subset), all or none",
+    );
 
-  const knownVersions = [
-    ...new Set(
-      Object.values(liveVersions).filter(
-        (version) => typeof version === "string" && version.length > 0,
-      ),
-    ),
-  ];
-
-  const allKnown = members.every(
-    (channel) =>
-      typeof channel.liveVersion === "string" && channel.liveVersion.length > 0,
-  );
-
-  const hasDrift = knownVersions.length > 1;
-
-  const requiredMembers = members.filter(
-    (channel) => channel.status === "required",
-  );
-
-  const anyRequired = requiredMembers.length > 0;
-  const needsSync = anyRequired || hasDrift;
-
-  const targetVersion = needsSync
-    ? (candidateVersion ?? null)
-    : (knownVersions[0] ?? null);
-
-  let status;
-  let reason;
-
-  if (needsSync) {
-    status = hasDrift ? "drift-sync-required" : "lockstep-release-required";
-
-    if (hasDrift) {
-      reason = `${groupName} live versions drifted (${formatVersionMap(liveVersions)}); ship all ${groupName.toLowerCase()} channels together at ${candidateVersion ?? "<X.Y.Z>"}.`;
-    } else {
-      const triggers = requiredMembers.map((channel) => channel.id).join(", ");
-      reason = `${groupName} lockstep triggered by ${triggers}; ship all ${groupName.toLowerCase()} channels together at ${candidateVersion ?? "<X.Y.Z>"}.`;
-    }
-
-    for (const channel of members) {
-      channel.lockstepGroup = groupName.toLowerCase();
-      channel.targetVersion = targetVersion;
-
-      if (channel.status !== "required") {
-        channel.status = "required";
-        channel.lockstepPromoted = true;
-        channel.command =
-          channel.command ?? defaultCommands[channel.id] ?? null;
-        channel.reason = reason;
-      }
-    }
-  } else if (
-    allKnown &&
-    members.every((channel) => channel.status !== "baseline-unknown")
-  ) {
-    status = "aligned";
-    reason = `All ${groupName.toLowerCase()} channels aligned at ${knownVersions[0]} with no input changes.`;
-
-    for (const channel of members) {
-      channel.lockstepGroup = groupName.toLowerCase();
-      channel.targetVersion = targetVersion;
-    }
-  } else {
-    status = "baseline-unknown";
-    reason = `Some ${groupName.toLowerCase()} release comparisons are unavailable (${formatVersionMap(liveVersions)}).`;
-
-    for (const channel of members) {
-      channel.lockstepGroup = groupName.toLowerCase();
-      channel.targetVersion = targetVersion;
-    }
-  }
-
-  return {
-    channels: [...channelIds],
-    status,
-    aligned: status === "aligned",
-    required: needsSync,
-    liveVersions,
-    targetVersion,
-    reason,
-    ...extraMeta,
-  };
+  return new Set(keys.map((k) => platforms.get(k)));
 }
 
 export function applyReleaseVersionParity({
   channels,
   candidateVersion,
-  defaultCommands = {},
+  nativePlatforms,
 }) {
-  const cloned = channels.map((channel) => ({ ...channel }));
-  const byId = new Map(cloned.map((channel) => [channel.id, channel]));
+  const selected = selectedPlatforms(nativePlatforms);
 
-  const desktop = evaluateGroup({
-    groupName: "Desktop",
-    channelIds: DESKTOP_LOCKSTEP_CHANNEL_IDS,
-    byId,
-    candidateVersion,
-    defaultCommands,
+  const rows = channels.map((channel) => {
+    if (![...platforms.values()].includes(channel.id)) return channel;
+
+    if (!selected.has(channel.id))
+      return {
+        ...channel,
+        defaultScope: "optional",
+        optInOnly: true,
+        status: "deferred",
+        command: null,
+        reason: "Outside this native selection. " + channel.reason,
+      };
+
+    return {
+      ...channel,
+      targetVersion:
+        channel.status === "required" ? candidateVersion : channel.liveVersion,
+    };
   });
 
-  const androidVersionCode =
-    candidateVersion && parseReleaseVersion(candidateVersion) !== null
-      ? deriveAndroidVersionCode(candidateVersion)
-      : null;
+  function summary(ids) {
+    const active = rows.filter((c) => ids.includes(c.id) && selected.has(c.id));
 
-  const mobile = evaluateGroup({
-    groupName: "Mobile",
-    channelIds: MOBILE_LOCKSTEP_CHANNEL_IDS,
-    byId,
-    candidateVersion,
-    defaultCommands,
-    extraMeta: {
-      androidVersionCode,
-    },
-  });
+    const required = active
+      .filter((c) => c.status === "required")
+      .map((c) => c.id);
+
+    const unknown = active.some((c) => c.status === "baseline-unknown");
+
+    const status = unknown
+      ? "baseline-unknown"
+      : required.length
+        ? "release-required"
+        : active.length
+          ? "current"
+          : "deferred";
+
+    return {
+      channels: active.map((c) => c.id),
+      status,
+      required: required.length > 0,
+      targetVersion: required.length ? candidateVersion : null,
+      liveVersions: Object.fromEntries(
+        active.map((c) => [c.id, c.liveVersion]),
+      ),
+      reason: unknown
+        ? "Resolve the selected platform baselines."
+        : required.length
+          ? "Changed inputs for " + required.join(", ")
+          : active.length
+            ? "No selected inputs changed."
+            : "No platforms selected.",
+    };
+  }
 
   return {
-    channels: cloned,
+    channels: rows,
     parity: {
       policy: RELEASE_VERSION_POLICY,
-      desktop,
-      mobile,
+      desktop: summary(DESKTOP_LOCKSTEP_CHANNEL_IDS),
+      mobile: {
+        ...summary(MOBILE_LOCKSTEP_CHANNEL_IDS),
+        androidVersionCode:
+          selected.has("public-android") &&
+          parseReleaseVersion(candidateVersion) !== null
+            ? deriveAndroidVersionCode(candidateVersion)
+            : null,
+      },
     },
   };
 }
@@ -275,7 +230,8 @@ export function assertPreparedVersionParity({
     );
   }
 
-  const expectedAndroidVersionCode = deriveAndroidVersionCode(expectedVersion);
+  const expectedAndroidVersionCode =
+    android === null ? null : deriveAndroidVersionCode(expectedVersion);
 
   if (android !== null) {
     assertSingleReceipt(

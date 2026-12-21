@@ -181,7 +181,13 @@ async function observe(commit, inputs, record) {
 
   if (head !== commit || status || main !== commit + "\trefs/heads/main")
     throw new Error("Stale checkout or main");
-  const plan = await reviewedPlan(cwd, commit);
+
+  const plan = await reviewedPlan(
+    cwd,
+    commit,
+    inputs.platforms,
+    inputs.independent ? inputs.destinations : undefined,
+  );
 
   return { tree, plan };
 }
@@ -209,6 +215,8 @@ const inputPaths = [
 async function identityFor(e, commit, inputs, record) {
   if (
     !sha.test(commit) ||
+    (inputs.independent !== undefined &&
+      typeof inputs.independent !== "boolean") ||
     !Array.isArray(inputs.destinations) ||
     !inputs.destinations.length ||
     Object.keys(inputs).some(
@@ -217,6 +225,8 @@ async function identityFor(e, commit, inputs, record) {
         ![
           "version",
           "destinations",
+          "platforms",
+          "independent",
           "receiptSha256",
           "companionJob",
           "waitForCompanions",
@@ -268,6 +278,7 @@ async function identityFor(e, commit, inputs, record) {
 
   if (inputs.waitForCompanions) {
     if (
+      !tags.length ||
       !destinations.includes("public-mac") ||
       !inputs.companionsDir ||
       !/^[-a-zA-Z0-9._]{1,128}$/u.test(inputs.companionJob ?? "")

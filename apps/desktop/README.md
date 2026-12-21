@@ -284,24 +284,10 @@ CI enforces this lockstep. Direct edits that leave
 versions fail the build. Never edit either package version directly for a
 release; use `scripts/bump-version.mjs` so both files move together.
 
-The desktop release tag uses the locked version: `desktop-v<version>` for
-immutable releases and `desktop-latest` for the moving pointer.
-
-`build-desktop.yml` builds macOS, Linux, and Windows in parallel jobs, then
-publishes all three from one job. The moving release resets all of its assets
-on each publish, so a single publisher is what keeps one platform from deleting
-another's binaries. Each platform has its own update feed file inside the same release
-tag:
-
-| Platform | Artifacts              | electron-updater metadata |
-| -------- | ---------------------- | ------------------------- |
-| macOS    | `.zip` (arm64)         | `latest-mac.yml`          |
-| Linux    | `.AppImage` (x64)      | `latest-linux.yml`        |
-| Windows  | `.exe` installer (x64) | `latest.yml`              |
-
-Linux artifacts are unsigned, and the Windows installer is unsigned
-unless the Windows certificate secrets are configured; only the macOS binaries
-wait on the Apple signing secrets.
+Public desktop installers use independent GitHub releases. Mac uses
+`macos` and `public-beta-mac.yml`. Windows and Linux each publish x64
+and arm64 artifacts together under `windows` and `linux` respectively.
+See [independent releases](#independent-releases).
 
 ## Nightly channel
 
@@ -565,6 +551,59 @@ artifact. Private GitHub rejection remains. The website may link the versioned Z
 stable `Omnyo-macOS.zip` alias. Verify the rendered links against the approved
 release. The stable alias must contain the same bytes as the versioned ZIP.
 
+### Independent releases
+
+Run `pnpm release:plan --summary` before changing versions. By default the
+planner checks Mac, internal iOS, signed UI and plugin updates, website,
+demo and relay. Use `--platforms mac`, `--platforms ios` or `--platforms none`
+to narrow native work. Use `--platforms all` for the full inventory.
+The same native selection works on `release:batch preview`.
+
+Ship each ready channel separately with its own approvals. A compiled
+coordinator change still uses the signed Mac runtime. Compatible web and
+plugin changes use the signed update for that coordinator. Deploy relay code
+or sync assets as indicated by the relay row. No daily build is a prerequisite.
+For an independent candidate, give each destination its own output directory
+and set `independent: true`, `platforms` and the exact `destinations` in its
+private inputs. For example, use `"platforms":"ios"` and
+`"destinations":["internal-testflight-ios"]` with a protected iOS job.
+Keep the full reviewed plan for automatic preparation at batch merge.
+
+#### Daily native builds
+
+On the designated release Mac, review the latest main commit against the
+platform's own live feed. For Windows or Linux, first build and sign the
+runtime for that commit and version in the same clean checkout. Use a fresh,
+owner-only absolute directory outside the checkout for `COMPANIONS_DIR`.
+
+```bash
+pnpm release:plan --platforms linux --summary
+LINUX_RECEIPT="$COMPANIONS_DIR/linux.json"
+node scripts/daily-native.mjs --platform linux --commit "$SHA" --receipt "$LINUX_RECEIPT" -- \
+  pnpm release:companions --platforms linux --commit "$SHA" --version "$VERSION" --out "$COMPANIONS_DIR"
+```
+
+For Windows, use `windows` in both platform flags and `windows.json` for the
+receipt. The builder checks the daily claim and queue ticket before building
+both architectures. Each invocation accepts exactly one desktop platform.
+
+For Android, supply the public environment from the plan and pin the signing
+certificate. Use the approved builder to produce one signed APK. Include
+`sourceCommit` with the full main SHA in both `latest.json` and the receipt.
+Write the receipt last.
+
+```bash
+node scripts/daily-native.mjs --platform android --commit "$SHA" --receipt "$ANDROID_RECEIPT" -- "$BUILDER" "${BUILDER_ARGS[@]}"
+```
+
+The wrapper checks main and the version before launching. The release
+Mac keeps an exclusive claim per platform and Europe/Berlin calendar day in
+`~/Library/Application Support/omnyo-private-releases/daily-native`.
+Keep these records across releases and worktrees. A failed launch consumes
+the day. Reuse verified artifacts for publication retries. Leave later changes
+for the next day and compare against the last published feed again.
+An unchanged platform consumes no claim. This command installs no scheduler.
+
 ### Batch PRs and reuse a candidate
 
 At the start of a release, check the candidate before reserving builders.
@@ -623,18 +662,12 @@ channels and their inputs. Keep secrets in the protected overlays.
 - Set `checkout` to a clean linked checkout with frozen dependencies,
   `version` to the exact version and `destinations` to the array of all
   required channel IDs from the plan.
-- For desktop include `credentialOverlay`, `hostSigningOverlay`,
-  `windowsReceipt` and `linuxReceipt`. For mobile include `androidReceipt`
-  and a pre-issued internal `iosJob`.
-- Put the receipts, feeds and binaries directly in a private `companionsDir`.
-  Pin each selected receipt in `receiptSha256` by `windows`, `linux` or
-  `android`. Alternatively, for desktop preparation set
-  `waitForCompanions: true` and `companionJob` to the reviewed producer ID.
-  Start independent Windows/Linux and Android producers together on their
-  assigned builders alongside Mac preparation. Have each atomically rename
-  its receipt into place last. Preparation waits up to 30 minutes for the
-  files and seals the verified inventory. This option starts no remote job.
-  For direct Mac preparation use `--wait-for-companions` only on `release:prepare`.
+- Include `credentialOverlay` and `hostSigningOverlay` for Mac or a pre-issued
+  internal `iosJob` for iOS.
+- For each selected daily platform include its `windowsReceipt`, `linuxReceipt`
+  or `androidReceipt`. Put receipts, feeds and binaries directly in a private
+  `companionsDir`. Pin each receipt in `receiptSha256` by `windows`, `linux` or
+  `android`. The publisher checks the daily build record against these bytes.
 - For relay asset sync supply `relayBaseline` and the corresponding trusted
   `relayManifest` with its sibling `assets/`. Hosted results prove local
   preflight only. For a hot release use the returned `hotDigest` and the
@@ -643,14 +676,11 @@ channels and their inputs. Keep secrets in the protected overlays.
 ### Verify companions and hosted deployments
 
 Use `7zz` for desktop checks. For Android provide `aapt`, `apksigner` and
-the independently pinned `OMNYO_ANDROID_CERT_SHA256`. Select both desktops
-together. Omit the Android flag for desktop-only releases and both desktop
-flags for mobile-only releases.
+the independently pinned `OMNYO_ANDROID_CERT_SHA256`. Select only verified platforms. For example:
 
 ```bash
 COMPANIONS=(--commit "$SHA" --version "$VERSION" --companions-dir "$COMPANIONS_DIR"
-  --windows-receipt "$WINDOWS_RECEIPT" --linux-receipt "$LINUX_RECEIPT"
-  --android-receipt "$ANDROID_RECEIPT")
+  --linux-receipt "$LINUX_RECEIPT")
 node scripts/publish-companions.mjs "${COMPANIONS[@]}" --dry-run
 # After exact release approval, pass the dry-run digest.
 node scripts/publish-companions.mjs "${COMPANIONS[@]}" --publish --expect "$DIGEST"
@@ -666,9 +696,20 @@ Set `OMNYO_RELAY_APP_UUID`, numeric `OMNYO_RELAY_KUMA_GROUP` and
 asset publisher. Select only approved deployment targets.
 
 ```bash
-node scripts/deploy-hosted-release.mjs --commit "$SHA" --version "$VERSION" --relay --chibistack --verify-only
-# After approval for these exact targets, replace --verify-only with --deploy.
+HOSTED=(--commit "$SHA" --version "$VERSION" --chibistack)
+node scripts/deploy-hosted-release.mjs "${HOSTED[@]}" --prepare --out "$OUTPUT"
+# After approval for the exact targets and returned digest
+node scripts/deploy-hosted-release.mjs "${HOSTED[@]}" --deploy --out "$OUTPUT" --expect "$DIGEST" --host-signing-overlay "$HOST_OVERLAY"
+node scripts/deploy-hosted-release.mjs "${HOSTED[@]}" --verify-only
 ```
+
+Prepare on the release Mac in a clean checkout. Use a private absolute output
+directory. The command builds and tests each app and reuses matching candidate
+stages. Deployment signs the approved files and verifies public downloads from
+the `hosted-assets` GitHub prerelease before pushing. The host checks the
+signature against the app, source revision and payload before assembling the
+runtime image. Keep the existing image tests, scans and rollback checkpoint.
+Relay-only deployments use `--relay --deploy` without these bundle flags.
 
 Verification is the default. Deployment checks main and CodeQL, pushes
 fast-forward release refs and waits for exact healthy service revisions
@@ -707,9 +748,9 @@ verification.
    Obtain approval for this version and its destinations before publication.
 
 ```bash
-CHANNELS=(--require-desktop-lockstep --windows-receipt "$WINDOWS_RECEIPT" --linux-receipt "$LINUX_RECEIPT")
-# Add the following options only when required by the plan.
-# CHANNELS+=(--require-mobile-lockstep --android-receipt "$ANDROID_RECEIPT" --ios-job "$IOS_JOB")
+CHANNELS=()
+# Add only for an explicitly combined preparation.
+# CHANNELS+=(--ios-job "$IOS_JOB")
 # CHANNELS+=(--relay-assets)
 COMMON=(--commit "$SHA" --version "$VERSION" --output-dir "$OUTPUT" "${CHANNELS[@]}")
 pnpm release:prepare "${COMMON[@]}" --credential-overlay "$NOTARY_OVERLAY" --host-signing-overlay "$HOST_OVERLAY"
@@ -717,6 +758,13 @@ pnpm release:ready "${COMMON[@]}"
 # Only after approval. Use the timestamp from the original release request.
 pnpm release:publish "${COMMON[@]}" --requested-at-ms "$REQUESTED_AT_MS"
 ```
+
+For a Mac-only preparation with a reusable release checkout, use
+`pnpm release:preprepare` with the same commit, version and signing overlays.
+Pass `--out` with the parent directory in place of `--output-dir`. Use the
+returned `laneDir` and `publicDir` for readiness and publication. This command
+prepares the Mac build without launching daily builds or waiting for their
+receipts. The same Apple submission approval applies.
 
 Use the same channel options throughout. For `--after-pr`, rebuild `COMMON`
 with the merged SHA before readiness and publication. Supply the relay upload
