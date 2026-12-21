@@ -107,6 +107,7 @@ describe("inspectMacosPermissions", () => {
           ? "granted"
           : "missing",
       probeScreenRecording: () => "granted",
+      isAppReplaced: async () => false,
       readPsOutput: () =>
         [
           " 6100     1 /Applications/Omnyo.app/Contents/MacOS/Omnyo /Users/alex/.omnyo/bin/launchd-supervisor.mjs",
@@ -171,8 +172,7 @@ describe("inspectMacosPermissions", () => {
     expect(result.launchAgentAttribution.status).toBe("appBundle");
   });
 
-  it("distinguishes a replaced service executable from the current signed app", async () => {
-    const executable = "/Applications/Omnyo.app/Contents/MacOS/Omnyo";
+  it("distinguishes a replaced service executable from the current signed app", () => {
     const installed = { dev: 16n, ino: 800n };
 
     const loaded =
@@ -185,44 +185,52 @@ describe("inspectMacosPermissions", () => {
     expect(() => loadedAppWasReplaced("p503\n", installed)).toThrow(
       /identify/u,
     );
-
-    const dataDir = "/Users/test/.omnyo";
-
-    const result = await inspectMacosPermissions({
-      platform: "darwin",
-      pid: 504,
-      homeDir: "/Users/test",
-      dataDir,
-      env: {},
-      canonicalPath: (target) => target,
-      isExecutable: () => true,
-      probePath: () => "denied",
-      probeScreenRecording: () => "unknown",
-      readPsOutput: () =>
-        "503 1 " + executable + " supervisor.mjs\n504 503 node daemon.js",
-      readdir: () => ["app.omnyo.private-coordinator.plist"],
-      readFile: () =>
-        coordinatorPlist([
-          executable,
-          "supervisor.mjs",
-          "--",
-          "node",
-          "--data-dir",
-          dataDir,
-        ]),
-      isAppReplaced: async (pid, path) => {
-        expect([pid, path]).toEqual([503, executable]);
-
-        return loadedAppWasReplaced(loaded, installed);
-      },
-    });
-
-    expect(result.launchAgentAttribution).toMatchObject({
-      status: "appBundle",
-      plistUpdatedPendingRestart: true,
-      canRepairInApp: true,
-    });
   });
+
+  it.each(["granted", "denied", "unknown"] as const)(
+    "reports a replaced service even when the disk access probe returns %s",
+    async (access) => {
+      const executable = "/Applications/Omnyo.app/Contents/MacOS/Omnyo";
+      const dataDir = "/Users/test/.omnyo";
+
+      const result = await inspectMacosPermissions({
+        platform: "darwin",
+        pid: 504,
+        homeDir: "/Users/test",
+        dataDir,
+        env: {},
+        canonicalPath: (target) => target,
+        isExecutable: () => true,
+        probePath: () => access,
+        probeScreenRecording: () => "unknown",
+        readPsOutput: () =>
+          "503 1 " + executable + " supervisor.mjs\n504 503 node daemon.js",
+        readdir: () => ["app.omnyo.private-coordinator.plist"],
+        readFile: () =>
+          coordinatorPlist([
+            executable,
+            "supervisor.mjs",
+            "--",
+            "node",
+            "--data-dir",
+            dataDir,
+          ]),
+        isAppReplaced: async (pid, path) => {
+          expect([pid, path]).toEqual([503, executable]);
+
+          return true;
+        },
+      });
+
+      expect(result.fullDiskAccess.status).toBe(access);
+      expect(result.overall).toBe("needsAttention");
+      expect(result.launchAgentAttribution).toMatchObject({
+        status: "appBundle",
+        plistUpdatedPendingRestart: true,
+        canRepairInApp: true,
+      });
+    },
+  );
 
   it("flags standaloneNode when coordinator LaunchAgent matches --data-dir and enables in-app repair", async () => {
     const homeDir = "/Users/alex";
@@ -298,6 +306,7 @@ describe("inspectMacosPermissions", () => {
         isExecutable: (path) => path === app,
         probePath: () => "granted",
         probeScreenRecording: () => "granted",
+        isAppReplaced: async () => false,
         readPsOutput: () =>
           attached
             ? ` 6100 1 ${app} supervisor -- ${node}\n 6109 6100 ${node} daemon.js`

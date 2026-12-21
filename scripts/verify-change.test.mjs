@@ -733,3 +733,102 @@ test(
       assert.ok(prepared.exclusiveMs.median < inside.exclusiveMs.median);
   },
 );
+
+test(
+  "development files batch by Vitest package and validate automatic template reuse",
+  { timeout: 120_000, skip: process.platform === "win32" },
+  async (t) => {
+    const f = fixture(t);
+    const pkg = "packages/templates";
+    const manifest = JSON.parse(f.read(pkg + "/package.json"));
+    manifest.scripts.test = "vitest run";
+    f.write(pkg + "/package.json", manifest);
+    const config = JSON.parse(f.read("turbo.json"));
+    config.tasks.test = { dependsOn: [templateTask] };
+    f.write("turbo.json", config);
+    symlinkSync(
+      join(project, "node_modules/vitest"),
+      join(f.root, "node_modules/vitest"),
+      "dir",
+    );
+    mkdirSync(join(f.root, "node_modules/.bin"));
+    symlinkSync(
+      join(project, "node_modules/vitest/vitest.mjs"),
+      join(f.root, "node_modules/.bin/vitest"),
+    );
+
+    const names = ["one.test.ts", "two.test.ts"].map(
+      (name) => pkg + "/" + name,
+    );
+
+    for (const name of names)
+      f.write(
+        name,
+        `
+    import {expect,test} from "vitest";
+    import {readFileSync,appendFileSync} from "node:fs";
+    test("reads templates",()=>{
+      expect(readFileSync("src/generated/templates.generated.ts","utf8")).toContain("Fixture content");
+      appendFileSync(".handled","x");
+    });
+  `,
+      );
+    const input = [...names, names[0]];
+
+    for (const i of [1, 2, 3]) {
+      if (i === 3) f.write(generated, "corruption");
+      const { results } = await f.batch(input);
+      assert.equal(f.admissions.length, i);
+      assert.equal(results.length, 1);
+      assert.equal(results[0].status, "passed");
+      assert.equal(f.count(), i === 3 ? 2 : 1);
+      assert.equal(f.read(pkg + "/.handled").length, i * 2);
+    }
+
+    const mixed = execFileSync(
+      process.execPath,
+      [
+        join(project, "scripts/test-modes.mjs"),
+        "dev",
+        "--workspace",
+        f.root,
+        "--",
+        ...input,
+        files[0],
+      ],
+      { cwd: f.root, encoding: "utf8", timeout: 45_000 },
+    );
+
+    assert.match(mixed, /"executedTests":2/u);
+    assert.ok(f.read(".handled").includes(files[0]));
+    assert.equal(f.read(pkg + "/.handled").length, 8);
+    assert.equal(f.count(), 2);
+
+    await f.batch(["--templates", ...names]);
+    assert.equal(f.count(), 2);
+    assert.equal(f.read(pkg + "/.handled").length, 10);
+
+    config.tasks[templateTask].cache = false;
+    f.write("turbo.json", config);
+    await f.batch(names);
+    await f.batch(names);
+    assert.equal(f.count(), 4);
+    assert.equal(f.read(pkg + "/.handled").length, 14);
+
+    f.write("packages/other/package.json", {
+      name: "@fixture/other",
+      scripts: { test: "vitest run" },
+    });
+    f.write("packages/other/check.test.ts", "export {};");
+
+    const plan = prepareVerification(
+      [...names, "packages/other/check.test.ts", files[0]],
+      f.root,
+    );
+
+    assert.equal(plan.steps.length, 3);
+    assert.throws(() =>
+      prepareVerification(["--templates", "--typecheck", ...names], f.root),
+    );
+  },
+);

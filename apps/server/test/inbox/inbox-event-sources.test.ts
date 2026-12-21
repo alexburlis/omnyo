@@ -605,11 +605,19 @@ describe("source proofs and owner approval", () => {
       expect(waitsOf(world, chat)[0]?.status).toBe("live");
 
       liveWeb = commitC;
-      await sweepWebCommit(harness.deps, Date.now());
+      const webNotified = await sweepWebCommit(harness.deps, Date.now());
+      expect(webNotified).toContain(chat.id);
+      expect(webNotified.every((id) => !id.startsWith("wait_"))).toBe(true);
       expect(waitsOf(world, chat)[0]?.status).not.toBe("live");
 
       liveCoord = commitB;
-      await sweepCoordinatorCommit(harness.deps, Date.now());
+
+      const coordNotified = await sweepCoordinatorCommit(
+        harness.deps,
+        Date.now(),
+      );
+
+      expect(coordNotified.every((id) => !id.startsWith("wait_"))).toBe(true);
 
       const qRes = await harness.app.request(
         `/api/v1/threads/${chat.id}/attention`,

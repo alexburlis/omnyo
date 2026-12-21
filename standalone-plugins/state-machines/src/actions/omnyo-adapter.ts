@@ -14,6 +14,7 @@ import {
   legacyOwnerPrincipal,
   type ExecutionPrincipal,
 } from "../runtime/principal.js";
+import { agentPreflightFailure } from "../runtime/adapter.js";
 import type {
   ActionInvocation,
   InvocationObservation,
@@ -364,29 +365,41 @@ export function createOmnyoStateMachineAdapter(api: PluginApi): StateMachineAdap
     return { hostId: target.host_id, path: target.root_path };
   }
 
+  function verifyWorker(
+    invocation: ActionInvocation,
+    thread: { originPluginId?: string | null; projectId: string },
+    raw: JsonObject,
+  ): void {
+    const metadata = workerMetadataSchema.safeParse(raw);
+
+    if (
+      thread.originPluginId !== api.pluginId ||
+      thread.projectId !== invocation.projectId ||
+      !metadata.success ||
+      metadata.data.instanceId !== invocation.instanceId ||
+      metadata.data.entryId !== invocation.entryId ||
+      metadata.data.invocationId !== invocation.invocationId ||
+      metadata.data.attemptId !== invocation.attemptId ||
+      metadata.data.generation !== invocation.generation ||
+      metadata.data.specHash !== invocation.specHash
+    )
+      throw new Error("SCOPE_MISMATCH: worker ownership differs");
+  }
+
   async function discover(invocation: ActionInvocation): Promise<string | null> {
     requireOwnerSdk(invocation);
 
     if (invocation.threadId) {
-      const thread = await api.sdk.threads.get({ threadId: invocation.threadId });
+      const threadId = invocation.threadId;
 
-      const metadata = workerMetadataSchema.parse(
-        await api.sdk.threads.getPluginMetadata({ threadId: invocation.threadId }),
-      );
+      const [thread, metadata] = await Promise.all([
+        api.sdk.threads.get({ threadId }),
+        api.sdk.threads.getPluginMetadata({ threadId }),
+      ]);
 
-      if (
-        thread.originPluginId !== api.pluginId ||
-        thread.projectId !== invocation.projectId ||
-        metadata.instanceId !== invocation.instanceId ||
-        metadata.entryId !== invocation.entryId ||
-        metadata.invocationId !== invocation.invocationId ||
-        metadata.attemptId !== invocation.attemptId ||
-        metadata.generation !== invocation.generation ||
-        metadata.specHash !== invocation.specHash
-      )
-        throw new Error("SCOPE_MISMATCH: worker ownership differs");
+      verifyWorker(invocation, thread, metadata);
 
-      return invocation.threadId;
+      return threadId;
     }
 
     const found = new Set<string>();
@@ -402,23 +415,23 @@ export function createOmnyoStateMachineAdapter(api: PluginApi): StateMachineAdap
           offset,
         });
 
-        for (const thread of page) {
-          const metadata = workerMetadataSchema.safeParse(
-            await api.sdk.threads.getPluginMetadata({ threadId: thread.id }),
-          );
+        if (!page.length) break;
 
-          if (
-            thread.originPluginId === api.pluginId &&
-            thread.projectId === invocation.projectId &&
-            metadata.success &&
-            metadata.data.instanceId === invocation.instanceId &&
-            metadata.data.entryId === invocation.entryId &&
-            metadata.data.invocationId === invocation.invocationId &&
-            metadata.data.attemptId === invocation.attemptId &&
-            metadata.data.generation === invocation.generation &&
-            metadata.data.specHash === invocation.specHash
-          )
-            found.add(thread.id);
+        const batch = await api.sdk.threads.experimental_listPluginMetadata({
+          threadIds: page.map((thread) => thread.id),
+        });
+
+        const metadata = new Map(batch.threads.map((item) => [item.threadId, item.metadata]));
+
+        for (const thread of page) {
+          const raw = metadata.get(thread.id);
+
+          if (!raw) throw new Error("INVOCATION_UNCERTAIN: worker metadata unavailable");
+
+          if (raw.attemptId !== invocation.attemptId) continue;
+
+          verifyWorker(invocation, thread, raw);
+          found.add(thread.id);
         }
 
         if (page.length < 100) break;
@@ -456,12 +469,16 @@ export function createOmnyoStateMachineAdapter(api: PluginApi): StateMachineAdap
   ): Promise<InvocationObservation> {
     const threadId = await discover(invocation);
 
-    if (!threadId)
+    if (!threadId) {
+      binding(invocation);
+
       return {
-        status: "uncertain",
+        status: "not-found",
         confirmedLive: false,
         reason: "Spawn outcome is unobserved; no retry is permitted",
       };
+    }
+
     const thread = await api.sdk.threads.get({ threadId });
     const interactions = await api.sdk.threads.interactions.list({ threadId });
 
@@ -823,35 +840,50 @@ export function createOmnyoStateMachineAdapter(api: PluginApi): StateMachineAdap
       }
 
       const action = invocation.state.action;
-      const providers = await api.sdk.providers.list({ environmentId: invocation.environmentId });
+      const { providerId, model, reasoningLevel, serviceTier } = action.execution;
 
-      const provider = providers.find(
-        (item) => item.id === action.execution.providerId && item.available,
-      );
+      if (serviceTier && serviceTier !== "default")
+        return agentPreflightFailure(
+          "AUTHORITY_REQUIRED: additional paid service tiers are disabled",
+        );
 
-      if (!provider || !provider.capabilities.permissionModes.includes(action.permissionMode))
-        throw new Error("CAPABILITY_UNAVAILABLE: provider or permission mode unavailable");
+      // Only read-only checks belong here. Once spawn is called, even a timeout
+      // can mean a worker exists and must be reconciled by exact identity.
+      try {
+        const { environmentId } = invocation;
+        const providers = await api.sdk.providers.list({ environmentId });
+        const provider = providers.find((item) => item.id === providerId && item.available);
 
-      const catalog = await api.sdk.providers.models({
-        environmentId: invocation.environmentId,
-        providerId: action.execution.providerId,
-      });
+        if (!provider || !provider.capabilities.permissionModes.includes(action.permissionMode))
+          return agentPreflightFailure(
+            "CAPABILITY_UNAVAILABLE: provider or permission mode unavailable",
+          );
 
-      const model = catalog.models.find(
-        (item) => item.id === action.execution.model || item.model === action.execution.model,
-      );
+        const catalog = await api.sdk.providers.models({ environmentId, providerId });
 
-      if (
-        catalog.modelLoadError ||
-        !model ||
-        !model.supportedReasoningEfforts.some(
-          (item) => item.reasoningEffort === action.execution.reasoningLevel,
+        if (catalog.modelLoadError)
+          return agentPreflightFailure(
+            `CAPABILITY_UNAVAILABLE: could not load model catalog (${catalog.modelLoadError.code})`,
+          );
+
+        const selected = catalog.models.find((item) => item.id === model || item.model === model);
+
+        if (!selected)
+          return agentPreflightFailure("CAPABILITY_UNAVAILABLE: selected model unavailable");
+
+        if (
+          !selected.supportedReasoningEfforts.some(
+            (item) => item.reasoningEffort === reasoningLevel,
+          )
         )
-      )
-        throw new Error("CAPABILITY_UNAVAILABLE: selected model or reasoning level unavailable");
-
-      if (action.execution.serviceTier && action.execution.serviceTier !== "default")
-        throw new Error("AUTHORITY_REQUIRED: additional paid service tiers are disabled");
+          return agentPreflightFailure(
+            "CAPABILITY_UNAVAILABLE: selected reasoning level unavailable",
+          );
+      } catch {
+        return agentPreflightFailure(
+          "CAPABILITY_UNAVAILABLE: provider capability lookup failed before launch",
+        );
+      }
 
       const metadata = {
         stateMachineWorker: 1,
@@ -969,15 +1001,24 @@ export function createOmnyoStateMachineAdapter(api: PluginApi): StateMachineAdap
       if (invocation.state.kind === "agent") {
         const threadId = await discover(invocation);
 
-        if (!threadId)
-          throw new Error("INVOCATION_UNCERTAIN: exact worker unavailable for retirement");
-        await drainQueuedMessages(threadId);
-        const observation = await inspectAgent({ ...invocation, threadId }, { cancelling: true });
+        if (!threadId) {
+          const result = invocation.candidate;
 
-        if (observation.status !== "quiescent")
-          throw new Error("STOP_PENDING: worker is not quiescent");
+          if (
+            result?.type !== "failed" ||
+            !isJsonObject(result.payload) ||
+            result.payload.stage !== "agent-preflight"
+          )
+            throw new Error("INVOCATION_UNCERTAIN: exact worker unavailable for retirement");
+        } else {
+          await drainQueuedMessages(threadId);
+          const observation = await inspectAgent({ ...invocation, threadId }, { cancelling: true });
 
-        if (invocation.homeThreadId === null) await api.sdk.threads.archive({ threadId });
+          if (observation.status !== "quiescent")
+            throw new Error("STOP_PENDING: worker is not quiescent");
+
+          if (invocation.homeThreadId === null) await api.sdk.threads.archive({ threadId });
+        }
       } else {
         const retained = db
           .prepare(

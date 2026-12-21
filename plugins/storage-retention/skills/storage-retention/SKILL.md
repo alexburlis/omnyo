@@ -76,7 +76,14 @@ larger `budgetBytes`, and a reason before more production. The extension checks
 space and revokes prior removal approval. Legacy allocations without a storage
 declaration stay protected without an inferred budget or grant.
 
-With `~/.omnyo/storage-pressure.json` configured, the host accounts for
+A machine can set `minimumFreePercent` in `~/.omnyo/storage-guard.json`
+to a whole percentage from 1 to 99. The default for an empty object is 3.
+At or below that percentage of immediately free blocks, wait for capacity.
+Check the destination volume. Scratch must still fit its declared budget
+and reserve. A missing quarantine folder is excluded from capacity only
+when verified. Its record stays protected.
+
+Without that file, `~/.omnyo/storage-pressure.json` accounts for
 outstanding managed budgets and concurrent queued jobs. VM installs reserve
 additional host temporary space. Pass `--vm-install` to the build queue for
 a VM command. A refusal leaves running jobs alone. Wait for closeout and check

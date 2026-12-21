@@ -1,22 +1,41 @@
 # Development checks and build queue rules
 
 `pnpm run queue:status` shows the owner and the waiting list across worktrees.
-Run related Node checks from the same checkout together. For example,
+Submit related files from one checkout together. For example,
 
 ```sh
-pnpm verify:change -- scripts/build-queue.test.mjs scripts/check-merge.test.mjs
+pnpm test -- apps/app/src/components/pickers/ModelFavoritesBar.test.tsx scripts/check-merge.test.mjs
 node scripts/build-queue.mjs --dev-wait --label focused-check --execution-timeout-ms 300000 -- node --test scripts/build-queue.test.mjs
 ```
 
-The first command lists the work before entering the queue. It runs each selected
-file once and requires passing results from every file. Add `--templates` before
-`--` to prepare templates once for the selection. Add `--overlays` to include
+The first command takes one queue ticket. Each package with a `vitest run`
+test script runs its selected TypeScript and JSX files together. JavaScript
+files retain their Node test runner. Use `pnpm test --package <name> -- <files>`
+for JavaScript Vitest files, name filters or a separate report. Every selected
+file must have a passing result. Duplicate paths run once.
+
+A Vitest package whose Turbo graph needs templates can reuse the local output
+when its task hash, inputs and output digest still match. Checks run fresh.
+For additional checks use `pnpm verify:change` with the same files.
+Add `--templates` before `--` for Node tests that read the generated source.
+Add `--overlays` to include
 both renderer and native checks. `--typecheck` owns its prerequisite and overlay
 selection, so use it without those two flags. Required merge and release checks
 still run separately.
 
 The second command gives a custom check five minutes to run after admission.
-For an install or build behind a shell, add `--build` for storage admission.
+Use the queue’s execution timeout instead of wrapping a new command. The queue
+recognizes direct installs and builds inside common `timeout`, `gtimeout` and
+`env` invocations. Shell scripts and ambiguous wrappers require `--build`.
+Run ordinary tests directly to retain their smaller storage reservation.
+
+When macOS reports elevated memory pressure before launch, a normal request
+keeps its ticket and releases the build lock. It can retry admission after 2,
+5, 10, 20, 30 and 45 seconds within the original wait and deadline. Each attempt
+checks pressure again. Unknown readings, disk refusals, release priority and
+failures after launch never trigger this recovery. The terminal report includes
+the retry count.
+
 For programmatic use, supply `waitPolicy: "development"` to `withBuildQueue`
 and await each admitted ticket’s `runCommand` sequentially.
 

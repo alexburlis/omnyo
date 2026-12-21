@@ -398,6 +398,35 @@ describe("consumer-specific config", () => {
     });
   });
 
+  it("requires exact thread, source and destination IDs for remote command grants", () => {
+    const read = (value?: string) =>
+      loadServerConfig({
+        env: createServerRuntimeEnv({
+          OMNYO_CROSS_HOST_TERMINAL_GRANTS: value,
+        }),
+      }).OMNYO_CROSS_HOST_TERMINAL_GRANTS;
+
+    const grant = {
+      threadId: "thr_build",
+      sourceHostId: "host_local",
+      targetHostId: "host_worker",
+    };
+
+    expect(read()).toEqual([]);
+    expect(read(JSON.stringify([grant]))).toEqual([grant]);
+
+    for (const invalid of [
+      "not JSON",
+      JSON.stringify(grant),
+      JSON.stringify([grant, { ...grant, sourceHostId: "" }]),
+      JSON.stringify([{ ...grant, threadId: "*" }]),
+      JSON.stringify([{ ...grant, targetHostId: undefined }]),
+      JSON.stringify([{ ...grant, unexpected: true }]),
+    ]) {
+      expect(() => read(invalid)).toThrow("OMNYO_CROSS_HOST_TERMINAL_GRANTS");
+    }
+  });
+
   it("validates the opt-in performance diagnostics setting", () => {
     expect(
       loadServerConfig({

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { eq } from "drizzle-orm";
 import {
   createConnection,
+  isThreadQueueAutoSendPaused,
   listQueuedThreadMessages,
   createResourceGrant,
   ensureLocalOwnerTeamMember,
@@ -14,6 +15,7 @@ import {
   submissionReceipts,
   threads,
 } from "@omnyo/db";
+import type { ThreadMessageSource } from "@omnyo/domain";
 import {
   submissionContractSchema,
   submissionReceiptSchema,
@@ -26,6 +28,7 @@ import * as queueWaits from "../../src/services/threads/queue-waits.js";
 import { applyLoggedThreadLifecycleEvent } from "../../src/services/threads/lifecycle-outcome.js";
 import { runQueuedMessageDispatch } from "../../src/services/threads/queued-message-dispatch.js";
 import {
+  listQueuedThreadCommands,
   reportQueuedCommandSuccess,
   waitForQueuedCommand,
 } from "../helpers/commands.js";
@@ -132,6 +135,7 @@ async function submit(
 function messageSubmission(args: {
   attachments?: unknown[];
   input?: unknown[];
+  messageSource?: ThreadMessageSource;
   storeId: string;
   submissionId: string;
   threadId: string;
@@ -144,7 +148,10 @@ function messageSubmission(args: {
     action: {
       kind: "thread-message",
       threadId: args.threadId,
-      message: { input: args.input ?? text(args.value ?? "Follow up") },
+      message: {
+        input: args.input ?? text(args.value ?? "Follow up"),
+        messageSource: args.messageSource,
+      },
     },
     attachments: args.attachments ?? [],
   };
@@ -411,6 +418,86 @@ describe("submission receipts", () => {
           status: 200,
         },
       });
+    }));
+
+  it("starts a fresh composer send once after Stop and keeps prior work paused", () =>
+    withTestHarness(async (harness) => {
+      const { threadId } = seedBusyThread(harness, "submission-after-stop");
+      const storeId = await readStoreId(harness);
+
+      const target = {
+        threadId,
+        storeId,
+        messageSource: { kind: "user" as const },
+      };
+
+      const prior = messageSubmission({
+        ...target,
+        submissionId: SUBMISSION_A,
+      });
+
+      const held = await submit(harness, prior);
+      expect(held.status).toBe(200);
+
+      const stopping = harness.app.request(`/api/v1/threads/${threadId}/stop`, {
+        method: "POST",
+      });
+
+      const stop = await waitForQueuedCommand(
+        harness,
+        ({ command }) =>
+          command.type === "thread.stop" && command.threadId === threadId,
+      );
+
+      await reportQueuedCommandSuccess(harness, stop, {
+        providerCheckpointId: null,
+      });
+      expect((await stopping).status).toBe(200);
+      expect(getThread(harness.db, threadId)?.status).toBe("idle");
+      expect((await submit(harness, prior)).receipt?.replayed).toBe(true);
+
+      const script = await submit(
+        harness,
+        messageSubmission({
+          ...target,
+          submissionId: "sub_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          messageSource: { kind: "script", label: "SDK" },
+          value: "Leave this paused",
+        }),
+      );
+
+      expect(script.status).toBe(200);
+
+      const fresh = messageSubmission({
+        ...target,
+        submissionId: SUBMISSION_B,
+        input: [{ type: "text", text: "continue", submissionId: SUBMISSION_B }],
+      });
+
+      expect((await submit(harness, fresh)).status).toBe(200);
+      expect((await submit(harness, fresh)).receipt?.replayed).toBe(true);
+
+      const turn = await waitForQueuedCommand(
+        harness,
+        ({ command }) =>
+          command.type === "turn.submit" && command.threadId === threadId,
+      );
+
+      expect(turn.command).toMatchObject({
+        input: [{ text: "continue" }],
+        target: { mode: "start" },
+      });
+      expect(
+        listQueuedThreadCommands(harness, "turn.submit", threadId),
+      ).toHaveLength(1);
+      expect(
+        listQueuedThreadMessages(harness.db, threadId).map((row) => row.id),
+      ).toEqual([
+        held.receipt?.queuedMessageId,
+        script.receipt?.queuedMessageId,
+      ]);
+      expect(isThreadQueueAutoSendPaused(harness.db, threadId)).toBe(true);
+      await reportQueuedCommandSuccess(harness, turn, { trace: { spans: [] } });
     }));
 
   it.each(["commit", "rollback"] as const)(

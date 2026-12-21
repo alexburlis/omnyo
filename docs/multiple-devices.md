@@ -279,10 +279,42 @@ Enrolled execution machines and thread callers are scoped to their own host by
 default for file, terminal, environment, preview, and host RPC routes, and
 remote machine credentials cannot spawn new threads on other machines. Interactive
 owner sessions and paired mobile/desktop UI clients remain unrestricted, and
-cross-thread messaging (`omnyo thread tell`) continues to work across hosts. To
-explicitly allow a specific host's threads or machine credential to target other
-machines, list its host ID in `OMNYO_CROSS_HOST_ALLOWED_CALLER_HOSTS` on the
-coordinator server.
+cross-thread messaging (`omnyo thread tell`) continues to work across hosts.
+
+**Allow one chat to run commands on one other machine.** A connected machine
+with execution enabled can still return `cross_host_access_forbidden` because
+the caller needs separate permission. The coordinator owner can set
+`OMNYO_CROSS_HOST_TERMINAL_GRANTS` in the coordinator's startup environment.
+Use a JSON array with the exact chat ID, the host of its current environment,
+and the destination host ID. Replace all three example IDs.
+
+```sh
+omnyo-app env set OMNYO_CROSS_HOST_TERMINAL_GRANTS '[{"threadId":"thr_build","sourceHostId":"host_local","targetHostId":"host_worker"}]'
+```
+
+Run this in the coordinator owner's shell. The command replaces the entire
+list, which defaults to empty. To revoke one grant, replace the list without
+that entry. To clear all managed grants, run
+`omnyo-app env unset OMNYO_CROSS_HOST_TERMINAL_GRANTS`. Changes take effect
+at the next coordinator startup. Leave the source out of
+`OMNYO_CROSS_HOST_ALLOWED_CALLER_HOSTS` for this use case. That broader setting
+allows the host's threads and machine credentials to access other machines
+across file, terminal, workspace and host RPC routes.
+
+Only grant access to a trusted chat. **Commands run with the destination
+worker's OS permissions** and can access files and launch other programs.
+`--cwd` selects a starting directory. It does not confine commands to that path.
+The grant uses the local owner's authenticated CLI and its chat identity.
+Both machines must belong to that owner. Machine credentials, automation
+callers and other chats do not inherit the grant.
+
+In the authorized chat, use `omnyo terminal create --host host_worker --cwd /home/worker --command id`
+or pass the program and arguments after `--`. Use the returned ID with
+`omnyo terminal wait <id> --exit`, `omnyo terminal output <id>`, `show` or
+`close`. The chat can list its running commands with
+`omnyo terminal list --thread thr_build` and register a `terminal-exit:<id>`
+wait. The grant excludes other sessions, interactive shell creation, attach,
+input, restart, and other host APIs.
 
 The relay gate consumes platform authentication cookies without forwarding
 them to tunnels, including public installer requests and port shares. Tenant

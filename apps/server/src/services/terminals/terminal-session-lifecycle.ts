@@ -301,6 +301,7 @@ interface TerminalSessionLifecycleOptions {
 }
 
 interface ListTerminalsArgs {
+  canViewThreadSession?: (session: TerminalSessionRow) => boolean;
   ownerUserId?: string;
   query: TerminalListQuery;
 }
@@ -308,9 +309,11 @@ interface ListTerminalsArgs {
 interface CreateTerminalArgs {
   ownerUserId?: string;
   payload: CreateTerminalRequest;
+  remoteCommandThreadId?: string | null;
 }
 
 interface GetTerminalArgs {
+  assertAccess?: (session: TerminalSessionRow) => void;
   ownerUserId?: string;
   terminalId: string;
 }
@@ -517,7 +520,7 @@ function isRunningBrowserTerminalSession(
 }
 
 function terminalRestartTarget(row: TerminalSessionRow): TerminalCreateTarget {
-  if (row.threadId !== null) {
+  if (row.threadId !== null && row.environmentId !== null) {
     return { kind: "thread", threadId: row.threadId };
   }
 
@@ -710,10 +713,16 @@ export class TerminalSessionLifecycle {
     if (query.threadId !== undefined) {
       requirePublicThread(this.options.db, query.threadId, ownerUserId);
 
-      return listTerminalSessions(this.options.db, {
+      const sessions = listTerminalSessions(this.options.db, {
         scope: { kind: "thread", threadId: query.threadId },
         visible: true,
-      }).map(toTerminalSession);
+      });
+
+      return (
+        args.canViewThreadSession
+          ? sessions.filter(args.canViewThreadSession)
+          : sessions
+      ).map(toTerminalSession);
     }
 
     if (query.environmentId !== undefined) {
@@ -779,9 +788,14 @@ export class TerminalSessionLifecycle {
   }
 
   getTerminal(args: GetTerminalArgs): TerminalSession {
-    return toTerminalSession(
-      this.requireOwnedTerminalSession(args.terminalId, args.ownerUserId),
+    const session = this.requireOwnedTerminalSession(
+      args.terminalId,
+      args.ownerUserId,
     );
+
+    args.assertAccess?.(session);
+
+    return toTerminalSession(session);
   }
 
   async createTerminal(args: CreateTerminalArgs): Promise<TerminalSession> {
@@ -804,7 +818,10 @@ export class TerminalSessionLifecycle {
       ownerUserId: args.ownerUserId,
       payload: args.payload,
       target: launchTarget,
-      threadId: target.kind === "thread" ? target.threadId : null,
+      threadId:
+        target.kind === "thread"
+          ? target.threadId
+          : (args.remoteCommandThreadId ?? null),
       title: initialTitleForTerminal(args.payload, existingSessionCount),
     });
   }

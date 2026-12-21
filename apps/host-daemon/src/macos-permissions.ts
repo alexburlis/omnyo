@@ -476,11 +476,14 @@ export function resolveCandidateAppExecutable(env: NodeJS.ProcessEnv): string {
 function resolveOverallStatus({
   fullDiskAccessStatus,
   attributionStatus,
+  plistUpdatedPendingRestart,
 }: {
   fullDiskAccessStatus: MacosFullDiskAccessStatus;
   attributionStatus: MacosLaunchAgentAttributionStatus;
+  plistUpdatedPendingRestart: boolean;
 }): MacosPermissionsOverallStatus {
   if (
+    plistUpdatedPendingRestart ||
     fullDiskAccessStatus === "denied" ||
     attributionStatus === "standaloneNode"
   ) {
@@ -572,8 +575,8 @@ export async function inspectMacosPermissions(
   if (appAncestor) {
     attributionStatus = "appBundle";
 
+    // INVARIANT: A successful disk probe cannot prove the loaded app is current.
     if (
-      fullDiskAccessStatus === "denied" &&
       appBundlePath !== null &&
       matchingLaunchAgent?.programArguments[0] === appBundlePath &&
       appAncestor.command.startsWith(appBundlePath + " ")
@@ -605,6 +608,7 @@ export async function inspectMacosPermissions(
   const overall = resolveOverallStatus({
     fullDiskAccessStatus,
     attributionStatus,
+    plistUpdatedPendingRestart,
   });
 
   return {

@@ -161,12 +161,22 @@ export class RuntimeProviderProcessManager {
   private readonly providerStarting = new Map<string, Promise<void>>();
   private readonly providerRetiring = new Map<string, Promise<void>>();
   private readonly currentProcessKeyByProviderId = new Map<string, string>();
+  private additionalWorkspaceWriteRoots: readonly string[];
   private skillRoots: readonly AgentRuntimeSkillRoot[];
   private shuttingDown = false;
 
   constructor(args: RuntimeProviderProcessManagerArgs) {
     this.args = args;
+    this.additionalWorkspaceWriteRoots = [
+      ...args.additionalWorkspaceWriteRoots,
+    ];
     this.skillRoots = args.skillRoots;
+  }
+
+  updateAdditionalWorkspaceWriteRoots(
+    additionalWorkspaceWriteRoots: readonly string[],
+  ): void {
+    this.additionalWorkspaceWriteRoots = [...additionalWorkspaceWriteRoots];
   }
 
   async reconfigureSkillRoots(
@@ -536,7 +546,9 @@ export class RuntimeProviderProcessManager {
     bridgeLaunch: AgentRuntimeBridgeLaunch,
   ): BridgeProtocolAdapter {
     const adapterOptions = {
-      additionalWorkspaceWriteRoots: this.args.additionalWorkspaceWriteRoots,
+      additionalWorkspaceWriteRoots: this.additionalWorkspaceWriteRoots,
+      getAdditionalWorkspaceWriteRoots: () =>
+        this.additionalWorkspaceWriteRoots,
       bridgeLaunch,
       bridgeBundleDir: this.args.bridgeBundleDir,
       ...(this.args.bridgeNodeEnv !== undefined

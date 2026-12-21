@@ -193,6 +193,16 @@ export const managedAllocationSchema = z
 
 export type ManagedAllocation = z.infer<typeof managedAllocationSchema>;
 
+export function missingQuarantine(item: ManagedAllocation) {
+  return (
+    item.phase === "quarantined" && item.hold?.code === "quarantine-missing"
+  );
+}
+
+export function countedQuarantine(item: ManagedAllocation) {
+  return item.phase === "quarantined" && !missingQuarantine(item);
+}
+
 export type ManagedSnapshot = z.infer<typeof managedSnapshotSchema>;
 
 const exactFields = {

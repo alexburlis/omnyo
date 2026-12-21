@@ -21,7 +21,11 @@ import type { PredictionState, rpcContract } from "./contract";
 
 const toastError = vi.hoisted(() => vi.fn());
 
-vi.mock("sonner", () => ({ toast: { error: toastError } }));
+const toastSuccess = vi.hoisted(() => vi.fn());
+
+vi.mock("sonner", () => ({
+  toast: { error: toastError, success: toastSuccess },
+}));
 
 installTestPluginRuntime();
 
@@ -52,6 +56,15 @@ let Banner: ComponentType;
 let Action: ComponentType;
 
 let Sync: ComponentType;
+
+let ModelsSection: ComponentType;
+
+let PaletteItems: (query: string) => readonly {
+  id: string;
+  title: string;
+  subtitle?: string;
+  run: () => void;
+}[];
 
 let suggestCommand: z.infer<
   typeof capturedCommandsSchema
@@ -84,6 +97,24 @@ const settled = {
     ...input,
     lastFailure: null,
     lastSkip: null,
+  }),
+  config: () => ({
+    enabled: true,
+    provider: "same-chat" as const,
+    codexModel: "gpt-6.1-sol",
+    pool: null,
+    poolError: null,
+  }),
+  configure: (input: {
+    enabled?: boolean;
+    provider?: "same-chat" | "codex";
+    codexModel?: string;
+  }) => ({
+    enabled: input.enabled ?? true,
+    provider: input.provider ?? ("same-chat" as const),
+    codexModel: input.codexModel ?? "gpt-6.1-sol",
+    pool: null,
+    poolError: null,
   }),
   cancel: (input: { threadId: string; generation: number }) => ({
     ...ready,
@@ -261,6 +292,22 @@ beforeEach(async () => {
   if (!overlay)
     throw new Error("Prediction realtime sync overlay was not registered.");
   Sync = overlay.component;
+
+  const settingsSection = registrations.settingsSections.find(
+    (entry) => entry.id === "models",
+  );
+
+  if (!settingsSection)
+    throw new Error("Prediction models settings section was not registered.");
+  ModelsSection = settingsSection.component;
+
+  const paletteProvider = registrations.paletteProviders?.find(
+    (entry) => entry.id === "prediction-settings",
+  );
+
+  if (!paletteProvider)
+    throw new Error("Prediction settings palette provider was not registered.");
+  PaletteItems = paletteProvider.useItems as typeof PaletteItems;
 });
 
 afterEach(() => {
@@ -1389,4 +1436,184 @@ describe("composer predictions", () => {
       ).toHaveLength(1);
     },
   );
+
+  it("lets users switch provider and Codex model from settings and the command palette", async () => {
+    toastSuccess.mockClear();
+
+    let currentConfig = {
+      enabled: true,
+      provider: "same-chat" as "same-chat" | "codex",
+      codexModel: "gpt-6.1-sol",
+      pool: {
+        codexRoutingEnabled: true,
+        defaultModel: "gpt-6.1-sol",
+        autoModel: "auto" as const,
+        eligibleAccountCount: 1,
+        totalAccountCount: 2,
+        ineligibleCounts: {
+          exhausted: 0,
+          hasCredits: 1,
+          unverifiedBalance: 0,
+          disabled: 0,
+        },
+        models: [
+          {
+            id: "gpt-6.1-sol",
+            eligibleAccounts: 1,
+            totalAccounts: 2,
+            plans: ["promax"],
+          },
+          {
+            id: "gpt-6-luna",
+            eligibleAccounts: 1,
+            totalAccounts: 2,
+            plans: ["free", "promax"],
+          },
+        ],
+      },
+      poolError: null,
+    };
+
+    const settingsSlot = renderSlot<Record<string, never>, typeof rpcContract>(
+      { component: ModelsSection },
+      {},
+      {
+        rpc: {
+          ...settled,
+          state: () => ready,
+          request: () => ready,
+          config: () => currentConfig,
+          configure: (input: {
+            enabled?: boolean;
+            provider?: "same-chat" | "codex";
+            codexModel?: string;
+          }) => {
+            currentConfig = { ...currentConfig, ...input };
+
+            return currentConfig;
+          },
+        },
+      },
+    );
+
+    await waitFor(() =>
+      expect(settingsSlot.getByText("Auto (best eligible)")).toBeTruthy(),
+    );
+    fireEvent.click(
+      settingsSlot.getByRole("button", {
+        name: "Fixed Codex via Account Pooler",
+      }),
+    );
+    await waitFor(() =>
+      expect(settingsSlot.rpcCalls).toContainEqual({
+        method: "configure",
+        input: { provider: "codex" },
+      }),
+    );
+
+    fireEvent.click(
+      settingsSlot.getByRole("button", { name: /Auto \(best eligible\)/u }),
+    );
+    await waitFor(() =>
+      expect(settingsSlot.rpcCalls).toContainEqual({
+        method: "configure",
+        input: { codexModel: "auto" },
+      }),
+    );
+
+    let items: ReturnType<typeof PaletteItems> = [];
+
+    function PaletteProbe() {
+      items = PaletteItems("luna");
+
+      return null;
+    }
+
+    const paletteSlot = renderSlot<Record<string, never>, typeof rpcContract>(
+      { component: PaletteProbe },
+      {},
+      {
+        rpc: {
+          ...settled,
+          state: () => ready,
+          request: () => ready,
+          config: () => currentConfig,
+          configure: (input: {
+            enabled?: boolean;
+            provider?: "same-chat" | "codex";
+            codexModel?: string;
+          }) => {
+            currentConfig = { ...currentConfig, ...input };
+
+            return currentConfig;
+          },
+        },
+      },
+    );
+
+    expect(items.map((item) => item.title)).toEqual([
+      "Prediction model: gpt-6-luna",
+    ]);
+    await act(async () => items[0]?.run());
+    await waitFor(() =>
+      expect(paletteSlot.rpcCalls).toContainEqual({
+        method: "configure",
+        input: { codexModel: "gpt-6-luna" },
+      }),
+    );
+  });
+
+  it("syncs settings state when config-changed arrives over realtime", async () => {
+    const syncSlot = renderSlot<Record<string, never>, typeof rpcContract>(
+      { component: Sync },
+      {},
+      { rpc: { ...settled, state: () => ready, request: () => ready } },
+    );
+
+    const settingsSlot = renderSlot<Record<string, never>, typeof rpcContract>(
+      { component: ModelsSection },
+      {},
+      {
+        rpc: {
+          ...settled,
+          state: () => ready,
+          request: () => ready,
+          config: () => ({
+            enabled: true,
+            provider: "same-chat" as const,
+            codexModel: "gpt-6.1-sol",
+            pool: null,
+            poolError: null,
+          }),
+        },
+      },
+    );
+
+    await waitFor(() =>
+      expect(
+        settingsSlot
+          .getByRole("button", { name: "Same chat" })
+          .getAttribute("aria-pressed"),
+      ).toBe("true"),
+    );
+
+    await syncSlot.emitRealtime("config-changed", {
+      enabled: true,
+      provider: "codex",
+      codexModel: "auto",
+    });
+
+    await waitFor(() => {
+      expect(
+        settingsSlot
+          .getByRole("button", { name: "Fixed Codex via Account Pooler" })
+          .getAttribute("aria-pressed"),
+      ).toBe("true");
+      expect(
+        settingsSlot
+          .getByRole("button", { name: /Auto \(best eligible\)/u })
+          .getAttribute("aria-pressed"),
+      ).toBe("true");
+    });
+  });
 });

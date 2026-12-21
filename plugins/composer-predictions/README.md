@@ -19,13 +19,17 @@ is recorded once. Server logs use the `Prediction skipped:` prefix with this rec
 Bundled into Omnyo as `omnyo--composer-predictions`. In the plugin settings,
 choose **Same chat** (the default), **Fixed Codex via Account Pooler**, or turn
 Composer predictions off. Same chat asks the current agent for two drafts during its normal turn.
-Omnyo shows the first after completion. **Suggest another reply** switches
-between drafts without a new model call. For older reports, Omnyo can
-build a question from the recorded outcome or blocker. With no report,
-**Suggest a reply** offers a local clarification question. If work is in
-progress, a forced suggestion asks about progress. Existing sessions pick up the instruction
-when they start or resume with the updated plugin. Fixed Codex can prewarm a
-suggestion for an idle, completed chat before you open it. The
+Omnyo shows the first after completion. **Suggest another reply** switches to
+the unused saved draft without a new model call. If no unused agent draft
+exists, clicking **Suggest anyway** or **Suggest another reply** runs an
+on-demand **Fixed Codex** prediction using eligible pooled Codex allowance
+without replacing the agent's completion verdict or Glance card, and fails
+clearly if no eligible allowance is available (no canned fallback questions).
+If `report_chat_outcome` is missing from a resumed Codex session's tool list,
+agents can submit the report and drafts via
+`omnyo composer-predictions report --report-stdin`. Existing sessions pick up
+the updated instruction when they start or resume with the updated plugin. Fixed
+Codex can prewarm a suggestion for an idle, completed chat before you open it. The
 composer renders the prepared state in its first paint from the conversation
 bootstrap and an app-wide realtime store, so opening a chat never requests or waits
 for inference. The suggestion fills the empty prompt box at its full width as muted
@@ -80,7 +84,11 @@ The prediction uses a bounded transcript of accepted inputs and completed
 assistant messages. It excludes attachment contents and tool output, and marks
 earlier omissions when the history exceeds the budget. The request disables
 tools and returns a structured reply and assessment. The prediction uses the
-model in Composer Predictions settings, which defaults to `gpt-6.1-sol`.
+model in Composer Predictions settings, which defaults to `gpt-6.1-sol`. Set
+the model to `auto` to automatically pick the best supported model on each
+eligible pooled Codex account. Switch providers or models from the **Provider &
+Codex models** settings section, the Command Palette, or
+`omnyo composer-predictions models` / `omnyo composer-predictions config`.
 Cached suggestions and dismissals for unchanged chats remain available.
 
 Fixed Codex returns an advisory archive-readiness verdict. Same chat uses the matching agent outcome report for archive readiness. Only verified implementations and completed operational actions qualify for archive recommendations. Answers, investigations, reviews, recommendations, plans and drafts are informational even when fully delivered.

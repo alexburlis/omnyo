@@ -368,6 +368,13 @@ export async function prepareQueuedMessageAcceptance(
         currentThread,
       );
 
+      const ownerSendAfterStop =
+        currentThread.status === "idle" &&
+        args.actor?.kind === "owner" &&
+        senderThreadId === null &&
+        payload.messageSource?.kind === "user" &&
+        isThreadQueueAutoSendPaused(tx, thread.id);
+
       admitted = { currentThread, hasProviderSession };
 
       const queuedInput: CreateQueuedThreadMessageInput = {
@@ -379,7 +386,7 @@ export async function prepareQueuedMessageAcceptance(
         permissionMode: execution.permissionMode,
         serviceTier: execution.serviceTier,
         waitingOn:
-          currentThread.status === "stopping"
+          currentThread.status === "stopping" || ownerSendAfterStop
             ? { kind: "stopping" }
             : { kind: "thread-busy" },
         sendAt: null,

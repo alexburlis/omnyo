@@ -589,7 +589,9 @@ describe("Sentry Auto-Solve template", () => {
       expect(f.service.inspectInstance({ instanceId: pauseInst.instanceId }).stateId).toBe(
         "needs-person",
       );
-      expect(f.service.listAttention({ instanceId: pauseInst.instanceId })).toHaveLength(1);
+      expect(f.service.listAttention({ instanceId: pauseInst.instanceId })).toMatchObject([
+        { cause: { stateId: "reproduce", reason: "Needs live Redis fixture" } },
+      ]);
     } finally {
       f.database.close();
     }

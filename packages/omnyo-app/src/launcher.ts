@@ -85,7 +85,11 @@ import {
   parseAppAliasOrigins,
   validateOptionalUrl,
 } from "@omnyo/config/public-url";
-import { parseServerBindHost, type ServerBindHost } from "@omnyo/config/server";
+import {
+  parseCrossHostTerminalGrants,
+  parseServerBindHost,
+  type ServerBindHost,
+} from "@omnyo/config/server";
 import { toOptionalString } from "@omnyo/config/strings";
 import {
   OMNYO_PROD_HOST_DAEMON_PORT,
@@ -225,7 +229,13 @@ const MANAGED_CONFIG_KEY_VALUES = new Set<string>(MANAGED_CONFIG_KEYS);
 
 const STARTUP_ONLY_MANAGED_CONFIG_KEYS = new Set<string>(["OMNYO_LOG_LEVEL"]);
 
+const CROSS_HOST_POLICY_KEYS = new Set([
+  "OMNYO_CROSS_HOST_ALLOWED_CALLER_HOSTS",
+  "OMNYO_CROSS_HOST_TERMINAL_GRANTS",
+]);
+
 const STARTUP_ONLY_MANAGED_ENV_KEYS = new Set<string>([
+  ...CROSS_HOST_POLICY_KEYS,
   "OMNYO_APP_SURFACE",
   "OMNYO_APP_URL",
   "OMNYO_DATA_DIR",
@@ -1367,6 +1377,7 @@ Usage:
   omnyo-app env unset <key>
 
 Startup-only server and launcher keys:
+  OMNYO_CROSS_HOST_ALLOWED_CALLER_HOSTS, OMNYO_CROSS_HOST_TERMINAL_GRANTS,
   OMNYO_APP_SURFACE, OMNYO_APP_URL, OMNYO_DATA_DIR, OMNYO_DEV_APP_PORT,
   OMNYO_EXTERNAL_URL, OMNYO_HOST_DAEMON_PORT, OMNYO_INHERITED_SKILLS_ROOTS,
   OMNYO_LOG_LEVEL, OMNYO_MANAGED_DEV_BUILTIN_PLUGIN_HOT_RELOAD, OMNYO_PERF_DIAGNOSTICS,
@@ -1463,6 +1474,21 @@ function resolveManagedEnvKey(rawKey: string): string {
     throw new Error(
       `Invalid env key "${rawKey}". Env keys must match ${PORTABLE_ENV_NAME_PATTERN.source}`,
     );
+  }
+
+  const policyKey = process.platform === "win32" ? key.toUpperCase() : key;
+
+  if (CROSS_HOST_POLICY_KEYS.has(policyKey)) {
+    if (
+      process.env.OMNYO_THREAD_ID ||
+      process.env.OMNYO_AUTOMATION_ID ||
+      process.env.OMNYO_AUTOMATION_RUN_ID
+    )
+      throw new Error(
+        "Change cross-host permissions from the coordinator owner's shell.",
+      );
+
+    return policyKey;
   }
 
   return key;
@@ -1917,6 +1943,10 @@ async function runEnvCommand(args: {
     setKey: async (key, value) => {
       if (key === "OMNYO_SERVER_BIND_HOST") {
         parseServerBindHost(value);
+      }
+
+      if (key === "OMNYO_CROSS_HOST_TERMINAL_GRANTS") {
+        parseCrossHostTerminalGrants(value);
       }
 
       const patch = createManagedEnvPatch(key, value);

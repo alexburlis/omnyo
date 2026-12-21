@@ -30,6 +30,7 @@ async function fixture(t, outcome = "passed") {
     "scripts/lib/queue-command.mjs",
     "scripts/lib/queue-estimate.mjs",
     "scripts/lib/verification-inputs.mjs",
+    "scripts/lib/verify-templates.mjs",
     "packages/process-utils/src/storage-admission.mjs",
     "plugins/storage-retention/src/storage-pressure.mjs",
   ]) {
@@ -506,4 +507,21 @@ test("development supersedes only an equivalent selection without a separate rec
   assert.equal(full.waitPolicy, undefined);
   assert.equal(full.taskClass, "test-full");
   assert.equal(full.supersedeScope, null);
+});
+
+test("a successful partial Vitest report fails the whole selected batch", async (t) => {
+  const f = await fixture(t);
+  await writeFile(
+    join(f.root, "packages/example/test/second.test.ts"),
+    "export {};\n",
+  );
+
+  const result = await f.run(
+    ["--report-file", f.report],
+    ["test/contract.test.mjs", "test/second.test.ts"],
+  );
+
+  assert.notEqual(result.code, 0, result.output);
+  assert.match(result.output, /second.test.ts/);
+  assert.equal(JSON.parse(await readFile(f.report, "utf8")).status, "failed");
 });

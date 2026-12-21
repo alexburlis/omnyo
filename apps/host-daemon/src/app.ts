@@ -86,6 +86,7 @@ import {
 } from "./server-connection.js";
 import { runtimeErrorLogFields, summarizeError } from "./error-utils.js";
 import { ensureThreadStorageRoot } from "./thread-storage-root.js";
+import { resolveManagedScratchRootPath } from "./managed-scratch-root.js";
 import { createRuntimeShellEnvCache } from "./runtime-shell-env-cache.js";
 import type {
   AgentRuntime,
@@ -996,6 +997,11 @@ export async function createHostDaemonApp(
       });
     },
     threadStorageRootPath,
+    resolveManagedScratchRootPath: () =>
+      resolveManagedScratchRootPath({
+        dataDir: options.dataDir,
+        logger: options.logger,
+      }),
   });
   const nowMs = options.nowMs ?? Date.now;
 

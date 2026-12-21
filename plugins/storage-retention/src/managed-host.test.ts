@@ -590,6 +590,36 @@ describe("managed allocation conservation", () => {
       await fixture.cleanup();
     }
   });
+
+  it("distinguishes a missing quarantine from an unavailable root or replaced parent", async () => {
+    const f = await managedFixture();
+
+    try {
+      const item = await f.allocate();
+      await fs.writeFile(path.join(item.path, "work"), "kept");
+      const q = await f.transition(await f.approve(item), "quarantine");
+      const list = async () => (await f.host.managedList({ id: q.id }))[0]!;
+      const container = path.dirname(q.path);
+      const root = path.dirname(path.dirname(container));
+      const marker = path.join(root, ".managed-cleanup.json");
+      await fs.rename(marker, marker + ".aside");
+      expect((await list()).hold?.code).toBe("quarantine-unverified");
+      await fs.rename(marker + ".aside", marker);
+      await fs.rename(q.path, q.originalPath);
+      expect((await list()).hold?.code).toBe("quarantine-unverified");
+      await fs.rename(q.originalPath, container + ".aside");
+      expect((await list()).hold?.code).toBe("quarantine-missing");
+      await fs.rename(container, container + ".saved");
+      await fs.mkdir(container);
+      expect((await list()).hold?.code).toBe("quarantine-unverified");
+      expect(
+        await fs.readFile(path.join(container + ".aside", "work"), "utf8"),
+      ).toBe("kept");
+    } finally {
+      await f.cleanup();
+    }
+  });
+
   it("quarantines and restores exact bytes without reclaiming logical bytes", async () => {
     const fixture = await managedFixture();
 

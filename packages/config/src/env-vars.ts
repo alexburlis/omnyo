@@ -485,6 +485,33 @@ export const OMNYO_CROSS_HOST_ALLOWED_CALLER_HOSTS_ENV = defineEnvVar<string[]>(
   },
 );
 
+const terminalGrantId = z.string().regex(/^[A-Za-z0-9_-]+$/u);
+
+const terminalGrants = z.array(
+  z.strictObject({
+    threadId: terminalGrantId,
+    sourceHostId: terminalGrantId,
+    targetHostId: terminalGrantId,
+  }),
+);
+
+export function parseCrossHostTerminalGrants(value: string) {
+  try {
+    return terminalGrants.parse(JSON.parse(value));
+  } catch {
+    throw new Error(
+      "OMNYO_CROSS_HOST_TERMINAL_GRANTS must be a JSON array of grants with threadId, sourceHostId and targetHostId",
+    );
+  }
+}
+
+export const OMNYO_CROSS_HOST_TERMINAL_GRANTS_ENV = defineEnvVar({
+  description:
+    "JSON array of local owner thread IDs and exact source and target host IDs allowed to run remote terminal commands.",
+  name: "OMNYO_CROSS_HOST_TERMINAL_GRANTS",
+  parse: ({ value }) => parseCrossHostTerminalGrants(value),
+});
+
 export const DEFAULT_OMNYO_APP_VERSION = DEFAULTS.appVersion;
 
 export const DEFAULT_OMNYO_APP_SURFACE = APP_SURFACE_WEB;

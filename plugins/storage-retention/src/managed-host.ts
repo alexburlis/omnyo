@@ -6,7 +6,11 @@ import { createHash, randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { z } from "zod";
-import { finishReservation, reserveStorage } from "./storage-pressure.mjs";
+import {
+  checkWorkloadStorage,
+  finishReservation,
+  reserveStorage,
+} from "./storage-pressure.mjs";
 import { experimental_assertStorageAdmission as assertStorageAdmission } from "@omnyo/plugin-sdk/host";
 import {
   MANAGED_HOLDING_MS,
@@ -417,10 +421,7 @@ export function createManagedHost(options: ManagedHostOptions) {
     };
   }
 
-  async function validateParents(
-    manifest: Manifest,
-    installation: Installation,
-  ) {
+  async function validateNamespace(installation: Installation) {
     const expected = [
       home,
       path.join(home, "scratch"),
@@ -448,23 +449,6 @@ export function createManagedHost(options: ManagedHostOptions) {
         );
     }
 
-    const current = paths(manifest, installation);
-
-    if (
-      !sameIdentity(
-        await directoryIdentity(current.owner),
-        manifest.ownerIdentity,
-      ) ||
-      !sameIdentity(
-        await directoryIdentity(current.container),
-        manifest.containerIdentity,
-      )
-    )
-      throw new Held(
-        "path-identity",
-        "The allocation parent identity changed.",
-      );
-
     const markerStats = await fs.lstat(
       path.join(rootFor(installation), ".managed-cleanup.json"),
     );
@@ -489,6 +473,36 @@ export function createManagedHost(options: ManagedHostOptions) {
 
     if (marker.installationId !== installation.id)
       throw new Held("path-identity", "The managed namespace marker changed.");
+  }
+
+  async function validateContainer(
+    manifest: Manifest,
+    installation: Installation,
+  ) {
+    const current = paths(manifest, installation);
+
+    if (
+      !sameIdentity(
+        await directoryIdentity(current.owner),
+        manifest.ownerIdentity,
+      ) ||
+      !sameIdentity(
+        await directoryIdentity(current.container),
+        manifest.containerIdentity,
+      )
+    )
+      throw new Held(
+        "path-identity",
+        "The allocation parent identity changed.",
+      );
+  }
+
+  async function validateParents(
+    manifest: Manifest,
+    installation: Installation,
+  ) {
+    await validateNamespace(installation);
+    await validateContainer(manifest, installation);
   }
 
   async function load(id: string) {
@@ -1205,11 +1219,15 @@ export function createManagedHost(options: ManagedHostOptions) {
             "path-identity",
             "The managed namespace identity changed.",
           );
-      await assertStorageAdmission({
-        directory: rootFor(installation),
-        expectedBytes: input.storage.budgetBytes,
-        minimumFreeBytes: input.storage.minimumFreeBytes,
-      });
+      await checkWorkloadStorage(
+        {
+          directory: rootFor(installation),
+          expectedBytes: input.storage.budgetBytes,
+          minimumFreeBytes: input.storage.minimumFreeBytes,
+        },
+        assertStorageAdmission,
+        home,
+      );
       signal?.throwIfAborted();
       const id = randomUUID();
       const owner = path.join(rootFor(installation), input.ownerThreadId);
@@ -1288,12 +1306,66 @@ export function createManagedHost(options: ManagedHostOptions) {
     const installation = await initialize();
     signal?.throwIfAborted();
 
+    let namespace: Promise<void> | undefined;
+
+    async function inventory(manifest: Manifest) {
+      const item = project(manifest, installation);
+
+      if (item.phase !== "quarantined") return item;
+
+      try {
+        await (namespace ??= validateNamespace(installation));
+        const { container } = paths(manifest, installation);
+
+        try {
+          await validateContainer(manifest, installation);
+          const folder = await statOrNull(item.path);
+
+          if (folder?.isDirectory() && !folder.isSymbolicLink()) return item;
+          const entries = await fs.opendir(container);
+
+          try {
+            if (await entries.read())
+              throw new Held(
+                "path-identity",
+                "The quarantine container has unexpected entries.",
+              );
+          } finally {
+            await entries.close();
+          }
+        } catch (error) {
+          if (!hasCode(error, "ENOENT")) throw error;
+          await validateNamespace(installation);
+
+          if (await statOrNull(container)) throw error;
+        }
+
+        item.hold = {
+          code: "quarantine-missing",
+          message:
+            "The quarantine folder is missing. Its record is preserved and excluded from the quarantine budget.",
+          at: now(),
+        };
+      } catch (error) {
+        item.hold = {
+          code: "quarantine-unverified",
+          message:
+            error instanceof Held
+              ? error.message
+              : "Omnyo could not verify the quarantine folder. Its bytes remain reserved.",
+          at: now(),
+        };
+      }
+
+      return item;
+    }
+
     if (input !== null) {
       try {
         const manifest = await load(input.id);
         signal?.throwIfAborted();
 
-        return [project(manifest, installation)];
+        return [await inventory(manifest)];
       } catch (error) {
         if (hasCode(error, "ENOENT")) return [];
         throw error;
@@ -1321,7 +1393,7 @@ export function createManagedHost(options: ManagedHostOptions) {
       checkBudget(pageDeadline);
 
       const batch = await Promise.allSettled(
-        page.map(async (id) => project(await load(id), installation)),
+        page.map(async (id) => inventory(await load(id))),
       );
 
       for (const outcome of batch) {
@@ -1537,11 +1609,15 @@ export function createManagedHost(options: ManagedHostOptions) {
           throw new Error(
             "A budget extension must increase the existing finite budget.",
           );
-        await assertStorageAdmission({
-          directory: currentPath(manifest, installation),
-          expectedBytes: decision.budgetBytes - manifest.storage.budgetBytes,
-          minimumFreeBytes: manifest.storage.minimumFreeBytes,
-        });
+        await checkWorkloadStorage(
+          {
+            directory: currentPath(manifest, installation),
+            expectedBytes: decision.budgetBytes - manifest.storage.budgetBytes,
+            minimumFreeBytes: manifest.storage.minimumFreeBytes,
+          },
+          assertStorageAdmission,
+          home,
+        );
         signal?.throwIfAborted();
         manifest.storage.budgetBytes = decision.budgetBytes;
         revoke(manifest);

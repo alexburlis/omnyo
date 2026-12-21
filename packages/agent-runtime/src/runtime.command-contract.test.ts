@@ -96,6 +96,55 @@ describe("createAgentRuntime command contracts", () => {
     });
   });
 
+  it("updates additionalWorkspaceWriteRoots for an already-started provider", async () => {
+    const { record, runtime } = setup({
+      additionalWorkspaceWriteRoots: ["/repo/.git"],
+    });
+
+    await startDefaultThread(runtime);
+
+    runtime.updateAdditionalWorkspaceWriteRoots([
+      "/repo/.git",
+      "/home/alex/scratch/omnyo/11111111-1111-4111-8111-111111111111--managed-cleanup",
+    ]);
+
+    await runtime.listModels({ providerId: "fake" });
+    await runPromptTurn(runtime, "hi", {
+      options: {
+        ...fullRuntimeOptions,
+        permissionMode: "auto",
+        permissionScope: "workspace",
+        approvalReviewer: "automatic",
+        permissionEscalation: "ask",
+        providerOptions: {},
+      },
+    });
+
+    expect(record.last("model/list")?.params).toEqual({
+      providerOptions: {
+        additionalWorkspaceWriteRoots: [
+          "/repo/.git",
+          "/home/alex/scratch/omnyo/11111111-1111-4111-8111-111111111111--managed-cleanup",
+        ],
+      },
+    });
+    expect(record.last("turn/start")?.params).toMatchObject({
+      threadId: "t1",
+      options: {
+        providerOptions: {
+          additionalWorkspaceWriteRoots: [
+            "/repo/.git",
+            "/home/alex/scratch/omnyo/11111111-1111-4111-8111-111111111111--managed-cleanup",
+          ],
+        },
+      },
+    });
+
+    runtime.updateAdditionalWorkspaceWriteRoots([]);
+    await runtime.listModels({ providerId: "fake" });
+    expect(record.last("model/list")?.params).toEqual({});
+  });
+
   it("sends a model list's contributed environment with server paths expanded", async () => {
     const { record, runtime } = setup({
       shellEnv: { OMNYO_SERVER_URL: "http://127.0.0.1:38886" },

@@ -224,7 +224,57 @@ async function mount(subPath: string, f: Fixture): Promise<RenderedSlot> {
   return renderSlot<PluginNavPanelProps, typeof stateMachinesRpc>(
     { component: panel.component },
     { subPath },
-    { rpc, context: { projectId: "project" } },
+    {
+      rpc,
+      context: { projectId: "project" },
+      providers: {
+        providers: [
+          {
+            id: "codex",
+            pluginId: "provider-codex",
+            available: true,
+            displayName: "Codex",
+            logoUrl: null,
+            maintenance: { health: false, usage: false, installation: false },
+            composerActions: [],
+            completedTurnDisplay: "collapse",
+            capabilities: {
+              supportsThreadArchive: true,
+              supportsThreadRename: true,
+              supportsServiceTier: true,
+              supportsNativeUserQuestion: true,
+              supportsFork: true,
+              supportsSessionRewind: true,
+              permissionModes: ["full"],
+              modelCatalogScope: "host",
+            },
+          },
+        ],
+      },
+      sdk: {
+        providers: {
+          models: async () => ({
+            providers: [],
+            permissionCeiling: "full",
+            modelLoadError: null,
+            modelNotice: null,
+            selectedOnlyModels: [],
+            models: ["first", "preferred"].map((id) => ({
+              id,
+              model: id,
+              displayName: id,
+              description: id,
+              isDefault: id === "preferred",
+              defaultReasoningEffort: "high",
+              supportedReasoningEfforts: [
+                { reasoningEffort: "low", description: "Low" },
+                { reasoningEffort: "high", description: "High" },
+              ],
+            })),
+          }),
+        },
+      },
+    },
   );
 }
 
@@ -257,6 +307,20 @@ describe("Sentry Auto-Solve UI", () => {
     const machines = f.service.listMachines({ projectId: "project" });
     expect(machines).toHaveLength(1);
     const created = f.service.getDraft({ machineId: machines[0]!.machineId });
+
+    const executions = created.document.states.flatMap((state) =>
+      state.kind === "agent" ? [state.action.execution] : [],
+    );
+
+    expect(executions).toHaveLength(3);
+
+    for (const execution of executions) {
+      expect(execution).toMatchObject({
+        providerId: "codex",
+        model: "preferred",
+        reasoningLevel: "high",
+      });
+    }
 
     expect(created.document.initialContext).toMatchObject({
       deliveryMode: "pr-auto-merge",
