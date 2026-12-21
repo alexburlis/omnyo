@@ -1,8 +1,10 @@
+import { createHash } from "node:crypto";
 import { output } from "./cli-output.js";
-import { cliCommand } from "@omnyo/plugin-sdk";
+import { cliCommand, PLUGIN_CLI_OUTPUT_MAX_BYTES } from "@omnyo/plugin-sdk";
 import {
   budgetScopeFields,
   managedAdminRequestSchema,
+  type ManagedState,
 } from "./managed-contract.js";
 import type { ManagedService } from "./managed-service.js";
 
@@ -17,6 +19,71 @@ const previewDigest = {
   description: "Digest returned by the exact preceding preview",
 } as const;
 
+function inventoryPage(state: ManagedState, cursor?: string) {
+  const size = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
+
+  if (cursor === undefined && size(state) + 1 <= PLUGIN_CLI_OUTPUT_MAX_BYTES)
+    return state;
+
+  const rows = [...state.allocations].sort(
+    (a, b) =>
+      a.hostId.localeCompare(b.hostId) ||
+      a.createdAt - b.createdAt ||
+      a.id.localeCompare(b.id),
+  );
+
+  const inventory = rows.map((row) =>
+    row.hold?.code === "quarantine-missing" ||
+    row.hold?.code === "quarantine-unverified"
+      ? { ...row, hold: { ...row.hold, at: 0 } }
+      : row,
+  );
+
+  const hash = createHash("sha256").update(
+    JSON.stringify([state.policy, state.failures, inventory]),
+  );
+
+  const cursorAt = (index: number) =>
+    `${index}.${hash.copy().update(String(index)).digest("hex")}`;
+
+  const offset = cursor === undefined ? 0 : Number.parseInt(cursor, 10);
+
+  if (
+    cursor !== undefined &&
+    (!Number.isSafeInteger(offset) ||
+      offset <= 0 ||
+      offset >= rows.length ||
+      cursor !== cursorAt(offset))
+  )
+    throw new Error("Invalid or stale cursor. Restart with managed list.");
+
+  const allocations: ManagedState["allocations"] = [];
+
+  const page = (nextCursor: string | null) => ({
+    ...state,
+    allocations,
+    page: { offset, total: rows.length, nextCursor },
+  });
+
+  let bytes = size(page(cursorAt(rows.length))) + 1;
+
+  for (let i = offset; i < rows.length; i++) {
+    const row = rows[i]!;
+    bytes += size(row) + (allocations.length ? 1 : 0);
+
+    if (bytes > PLUGIN_CLI_OUTPUT_MAX_BYTES) break;
+    allocations.push(row);
+  }
+
+  if (allocations.length === 0)
+    throw new Error(
+      "A managed inventory entry or its diagnostics exceed the CLI output limit.",
+    );
+  const end = offset + allocations.length;
+
+  return page(end === rows.length ? null : cursorAt(end));
+}
+
 export function managedCliCommands(service: ManagedService) {
   return {
     managed: cliCommand({
@@ -30,6 +97,11 @@ export function managedCliCommands(service: ManagedService) {
         },
       ],
       options: {
+        cursor: {
+          type: "string",
+          description:
+            "Continue managed list with page.nextCursor from an oversized inventory response",
+        },
         machine: { type: "string", description: "Allocation's host ID" },
         id: { type: "string", description: "Managed allocation ID" },
         revision: {
@@ -56,7 +128,7 @@ export function managedCliCommands(service: ManagedService) {
 
           const allowed = new Set(
             action === "list"
-              ? []
+              ? ["cursor"]
               : action === "namespace-preview"
                 ? ["machine"]
                 : action === "namespace-reanchor"
@@ -124,7 +196,15 @@ export function managedCliCommands(service: ManagedService) {
                         snapshotDigest: options["snapshot-digest"],
                       };
 
-          return service.request(managedAdminRequestSchema.parse(input));
+          const state = await service.request(
+            managedAdminRequestSchema.parse(input),
+          );
+
+          return action === "list" ||
+            action === "namespace-preview" ||
+            action === "namespace-reanchor"
+            ? inventoryPage(state, options.cursor)
+            : state;
         }),
     }),
     "managed-policy": cliCommand({
@@ -187,7 +267,7 @@ export function managedCliCommands(service: ManagedService) {
             options["budget-scope"] !== undefined ||
             options["budget-bytes"] !== undefined;
 
-          if (!changed && !options.save) return state;
+          if (!changed && !options.save) return inventoryPage(state);
 
           const policy = {
             mode: options.mode ?? state.policy.mode,
@@ -203,20 +283,24 @@ export function managedCliCommands(service: ManagedService) {
           };
 
           if (!options.save)
-            return service.request({ action: "policy-preview", policy });
+            return inventoryPage(
+              await service.request({ action: "policy-preview", policy }),
+            );
 
           if (!options.yes)
             throw new Error(
               "Preview first, then pass --save --yes with --expected-revision and --preview-digest.",
             );
 
-          return service.request(
-            managedAdminRequestSchema.parse({
-              action: "configure",
-              policy,
-              expectedRevision: options["expected-revision"],
-              previewDigest: options["preview-digest"],
-            }),
+          return inventoryPage(
+            await service.request(
+              managedAdminRequestSchema.parse({
+                action: "configure",
+                policy,
+                expectedRevision: options["expected-revision"],
+                previewDigest: options["preview-digest"],
+              }),
+            ),
           );
         }),
     }),

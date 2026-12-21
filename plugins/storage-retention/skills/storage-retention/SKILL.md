@@ -162,10 +162,14 @@ fresh check. The panel refreshes on managed-change events. Reconciliation visits
 up to 100 allocations per pass within 20 seconds, using a durable rotating cursor.
 Hourly, startup, and reconnect runs never wake a model or reopen an owner chat.
 Check `failures` in `omnyo storage managed list` for the machine, allocation,
-operation and safe error category. A partial pass keeps errors for allocations
+operation and safe error category. When a CLI response includes `page.nextCursor`,
+use `omnyo storage managed list --cursor <nextCursor>` until that value is null.
+Restart the list on a stale cursor. Only the CLI presentation is paged.
+A partial pass keeps errors for allocations
 it skipped. A participant resuming work defers cleanup. A settled deletion
-after archive can preserve an existing reviewed disposable grant in quarantine
-only within the same lifecycle generation. It preserves the recovery clock.
+after archive can preserve an existing disposable owner-end grant awaiting review,
+awaiting quarantine or already quarantined within the same lifecycle generation.
+It preserves the review requirement and recovery clock.
 After a restore or revocation, deletion alone cannot renew that permission.
 The 256 KiB receipt keeps failures first. Check the coordinator log for counts
 of omitted records when the receipt fills up.

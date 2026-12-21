@@ -21,8 +21,14 @@ a Codex session through the CLI or a Claude SDK transcript and its companion fil
 from the bound profile. That requires an exclusive identity on this host and
 matching native history. Omnyo keeps imported originals, shared sessions, mixed
 CLI histories and Antigravity conversations. A conversation ID alone cannot
-establish exclusive use. If the host is offline or cleanup fails,
-Omnyo retains the deletion record and retries before purging history.
+establish exclusive use. An archived paginated Codex session can have no
+transcript file. In that case the host also verifies the native owner, archive
+location, unpinned state and unchanged revision, and checks for conflicting
+history before calling Codex. The host checks both files and SQLite after deletion.
+
+If the host is offline or native cleanup fails after storage removal, Omnyo
+can drain deleted chat content in batches. It retains the identities and
+deletion record for retries until the host acknowledges cleanup.
 
 The Mac adapter skips the old mixed cold-cache stage because it included
 archived chats and provider history. An administrator can adopt an adapter
@@ -259,6 +265,11 @@ disk space. Only an eligible purge after at least seven days removes files.
 Automatic expiry requires explicit approval.
 
 Use `omnyo storage managed list` to check failures by machine and allocation.
+If the inventory exceeds the CLI output limit, the response includes `page.total`
+and `page.nextCursor`. Run `omnyo storage managed list --cursor <nextCursor>`
+until the cursor is null. Restart the list if the inventory changes. A policy
+or namespace preview can also return a first page. Continue with the read-only
+list command to avoid repeating an action.
 Reconciliation logs the operation, phase, revision and a safe error category.
 A pass that skips a failed allocation keeps its diagnostic for the next retry.
 The 256 KiB receipt prioritizes failures over ordinary holds and logs the count
@@ -270,8 +281,9 @@ history. For disposable scratch, Omnyo can record that the owning chat is
 open and verify a later archive against the same machine, project, allocation
 revision and file snapshot. A missing owner, a changed snapshot or an explicit
 keep blocks this recovery. A settled deletion in the same archive generation
-preserves an existing reviewed owner-end grant in quarantine. It cannot
-reinstate a revoked grant or shorten recovery. The usual review policy still applies.
+preserves an existing owner-end grant while review or quarantine is pending
+and during quarantine. It cannot reinstate a revoked grant or shorten recovery.
+The usual review policy still applies.
 
 ## Worktrees & Branches
 

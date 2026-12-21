@@ -212,6 +212,17 @@ const installationSchema = z
 
 type Manifest = z.infer<typeof manifestSchema>;
 
+type ContainerBinding = Pick<
+  Manifest,
+  "id" | "ownerThreadId" | "containerIdentity" | "ownerIdentity"
+>;
+
+type InventoryProjection = {
+  digest: string;
+  binding: ContainerBinding;
+  item: ManagedAllocation;
+};
+
 type Capture = z.infer<typeof captureSchema>;
 
 type Entry = z.infer<typeof entrySchema>;
@@ -314,6 +325,7 @@ export function createManagedHost(options: ManagedHostOptions) {
   const manifestsRoot = path.join(stateRoot, "allocations");
   const queues = new Map<string, Promise<unknown>>();
   const volumes = new Map<string, Promise<string | null>>();
+  let projections = new Map<string, InventoryProjection>();
   let initialization: Promise<Installation> | null = null;
 
   function platformHold() {
@@ -409,7 +421,7 @@ export function createManagedHost(options: ManagedHostOptions) {
     );
   }
 
-  function paths(manifest: Manifest, installation: Installation) {
+  function paths(manifest: ContainerBinding, installation: Installation) {
     const owner = path.join(rootFor(installation), manifest.ownerThreadId);
     const container = path.join(owner, manifest.id);
 
@@ -476,7 +488,7 @@ export function createManagedHost(options: ManagedHostOptions) {
   }
 
   async function validateContainer(
-    manifest: Manifest,
+    manifest: ContainerBinding,
     installation: Installation,
   ) {
     const current = paths(manifest, installation);
@@ -505,19 +517,23 @@ export function createManagedHost(options: ManagedHostOptions) {
     await validateContainer(manifest, installation);
   }
 
-  async function load(id: string) {
+  function readManifest(id: string) {
     managedIdSchema.parse(id);
 
-    const manifest = manifestSchema.parse(
-      JSON.parse(
-        await fs.readFile(path.join(manifestsRoot, `${id}.json`), "utf8"),
-      ),
-    );
+    return fs.readFile(path.join(manifestsRoot, `${id}.json`));
+  }
+
+  function parseManifest(id: string, source: Buffer) {
+    const manifest = manifestSchema.parse(JSON.parse(source.toString("utf8")));
 
     if (manifest.id !== id)
       throw new Error("The allocation manifest identity changed.");
 
     return manifest;
+  }
+
+  async function load(id: string) {
+    return parseManifest(id, await readManifest(id));
   }
 
   async function save(manifest: Manifest) {
@@ -1308,9 +1324,10 @@ export function createManagedHost(options: ManagedHostOptions) {
 
     let namespace: Promise<void> | undefined;
 
-    async function inventory(manifest: Manifest) {
-      const item = project(manifest, installation);
-
+    async function inventory(
+      manifest: ContainerBinding,
+      item: ManagedAllocation,
+    ) {
       if (item.phase !== "quarantined") return item;
 
       try {
@@ -1365,7 +1382,7 @@ export function createManagedHost(options: ManagedHostOptions) {
         const manifest = await load(input.id);
         signal?.throwIfAborted();
 
-        return [await inventory(manifest)];
+        return [await inventory(manifest, project(manifest, installation))];
       } catch (error) {
         if (hasCode(error, "ENOENT")) return [];
         throw error;
@@ -1377,6 +1394,26 @@ export function createManagedHost(options: ManagedHostOptions) {
     const directory = await fs.opendir(manifestsRoot);
     const page: string[] = [];
     let bytes = 0;
+
+    const previous = projections;
+    projections = new Map();
+
+    async function projection(id: string): Promise<InventoryProjection> {
+      const source = await readManifest(id);
+      const digest = createHash("sha256").update(source).digest("hex");
+      const prior = previous.get(id);
+
+      if (prior?.digest === digest) return prior;
+
+      const manifest = parseManifest(id, source);
+      const { ownerThreadId, ownerIdentity, containerIdentity } = manifest;
+
+      return {
+        digest,
+        binding: { id, ownerThreadId, ownerIdentity, containerIdentity },
+        item: project(manifest, installation),
+      };
+    }
 
     function checkBudget(pageDeadline: number) {
       signal?.throwIfAborted();
@@ -1393,18 +1430,28 @@ export function createManagedHost(options: ManagedHostOptions) {
       checkBudget(pageDeadline);
 
       const batch = await Promise.allSettled(
-        page.map(async (id) => inventory(await load(id))),
+        page.map(async (id) => {
+          const row = await projection(id);
+
+          const allocation = await inventory(
+            row.binding,
+            structuredClone(row.item),
+          );
+
+          return { row, allocation };
+        }),
       );
 
       for (const outcome of batch) {
         if (outcome.status === "rejected") throw outcome.reason;
-        const allocation = outcome.value;
+        const { allocation, row } = outcome.value;
         bytes += Buffer.byteLength(JSON.stringify(allocation));
 
         if (bytes > 4 * 1024 * 1024)
           throw new Error(
             "The complete allocation list exceeded its response bound; no partial list is returned. Individual allocation inspection remains available.",
           );
+        projections.set(allocation.id, row);
         result.push(allocation);
       }
 
