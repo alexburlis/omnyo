@@ -321,7 +321,7 @@ export function SecondaryPanelLayout({
           ref={horizontalPanelGroupRef}
           data-split-resize-grid-root=""
           direction="horizontal"
-          className="@container min-h-0 min-w-0 flex-1"
+          className="@container isolate min-h-0 min-w-0 flex-1"
           style={{ overflow: "clip" }}
         >
           <Panel

@@ -16,7 +16,11 @@ import {
   WINDOW_FIND_BOUNDS_CHANNEL,
   WINDOW_FIND_OCCLUSION_CHANNEL,
 } from "../src/desktop-window-command-ipc";
-import { OMNYO_DESKTOP_BROWSER_SET_VISIBLE_WITHOUT_FOCUS_CHANNEL } from "../src/desktop-browser-ipc";
+import { registerDesktopBrowserIpc } from "../src/desktop-browser-main-ipc";
+import {
+  OMNYO_DESKTOP_BROWSER_GET_CONTROL_CHANNEL,
+  OMNYO_DESKTOP_BROWSER_TARGET_CHANNEL,
+} from "../src/desktop-browser-ipc";
 import { OMNYO_DESKTOP_GET_INFO_CHANNEL } from "../src/desktop-update-ipc";
 import { inspectGeometry } from "./overlay-geometry.mjs";
 
@@ -103,14 +107,12 @@ async function run() {
     if (event.sender === wc && typeof value === "boolean")
       find.setOccluded(wc.id, value);
   });
-  ipcMain.on(
-    OMNYO_DESKTOP_BROWSER_SET_VISIBLE_WITHOUT_FOCUS_CHANNEL,
-    (event, request) => {
-      if (event.sender === wc && request.tabId === "test") {
-        browser.setVisibleWithoutFocus({ hostWindow: host, request });
-      }
-    },
-  );
+  registerDesktopBrowserIpc(browser, {
+    applicationWindowWebContentsIds: new Set([wc.id]),
+    getAllowedAppOrigin: () => origin,
+  });
+  ipcMain.handle(OMNYO_DESKTOP_BROWSER_TARGET_CHANNEL, () => null);
+  ipcMain.handle(OMNYO_DESKTOP_BROWSER_GET_CONTROL_CHANNEL, () => null);
 
   async function setViewport([width, height, zoom]) {
     host.setContentSize(width, height);

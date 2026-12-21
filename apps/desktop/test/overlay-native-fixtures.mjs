@@ -314,3 +314,60 @@ export async function NativeViews(context) {
   browser.detach({ hostWindow: host, tabId: "test" });
   await evaluate("window.prepareSurfaces()");
 }
+
+export async function DecisionBrowser({ browser, host, wc, evaluate, until }) {
+  const tabs = () =>
+    browser.getAutomationTabs({
+      hostWebContentsId: wc.id,
+      threadId: "decision-fixture",
+    });
+
+  await evaluate(
+    'import("/tests/overlay-decision.jsx").then(m => { window.decision = m.decisionBrowser() })',
+  );
+
+  const step = () =>
+    evaluate("window.decision.next().then(result => result.value)");
+
+  try {
+    assert.equal(await step(), "open");
+    await until(() => tabs().length === 1, "attached side browser");
+    const [{ tabId, webContents }] = tabs();
+    assert.equal(tabId, "decision-tab");
+
+    const view = host.contentView.children.find(
+      (child) => child.webContents === webContents,
+    );
+
+    await until(
+      () =>
+        view.getVisible() &&
+        webContents.getURL().endsWith("/favicon-32x32.png") &&
+        !webContents.isLoading(),
+      "visible browser page",
+    );
+    await webContents.executeJavaScript("window.pageState = 'preserved'");
+
+    assert.equal(await step(), "question");
+    await until(() => !view.getVisible(), "Needs you covering the native page");
+    assert.equal(await step(), "escape");
+    await until(() => view.getVisible(), "browser after Escape");
+    assert.deepEqual(
+      tabs().map((tab) => tab.tabId),
+      [tabId],
+    );
+    assert.equal(tabs()[0].webContents, webContents);
+    assert.equal(
+      await webContents.executeJavaScript("window.pageState"),
+      "preserved",
+    );
+    console.log(
+      "Needs you hid the tab strip and native page, Escape restored the same tab and document",
+    );
+  } finally {
+    await evaluate(
+      "window.decision.return().then(() => { delete window.decision })",
+    );
+    browser.detach({ hostWindow: host, tabId: "decision-tab" });
+  }
+}
