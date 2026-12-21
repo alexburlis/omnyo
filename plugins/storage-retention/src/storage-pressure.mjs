@@ -607,7 +607,11 @@ export async function reserveStorage(home, job, directory, storage) {
     return null;
   }
 
-  if (process.platform === "darwin" && config.swapHeadroomBytes > 0) {
+  if (
+    process.platform === "darwin" &&
+    config.swapHeadroomBytes > 0 &&
+    !storage.skipMemoryPressure
+  ) {
     const { stdout } = await promisify(execFile)(
       "/usr/sbin/sysctl",
       ["-n", "kern.memorystatus_vm_pressure_level"],
@@ -795,6 +799,7 @@ export function reserveBuild(cwd, vmInstall, job, options = {}) {
   return reserveStorage(homedir(), job, cwd, {
     role: vmInstall ? "vm-install" : "build",
     build: vmInstall ? true : options.build !== false,
+    skipMemoryPressure: Boolean(options.skipMemoryPressure),
     minimumFreeBytes: 0,
     transient: true,
   });

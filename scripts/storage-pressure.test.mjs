@@ -1057,3 +1057,55 @@ test("reserves a bounded check budget for non-build queue commands while keeping
     stderr: /Storage pressure/,
   });
 });
+
+test(
+  "skipMemoryPressure allows non-build release promotion under warning pressure while default still blocks",
+  { skip: process.platform === "win32" },
+  async (t) => {
+    const f = await memoryQueue(t, "2");
+    const { env } = isolatedQueue(f.home);
+    const url = new URL("build-queue.mjs", import.meta.url);
+
+    const probe = `
+      import child from "node:child_process";
+      import { promisify } from "node:util";
+      import { syncBuiltinESMExports } from "node:module";
+      import { readFileSync } from "node:fs";
+      const original = promisify(child.execFile);
+      child.execFile = child.execFile.bind(child);
+      child.execFile[promisify.custom] = async (file, args, ...rest) => {
+        if (file !== "/usr/sbin/sysctl" || args[1] !== "kern.memorystatus_vm_pressure_level")
+          return original(file, args, ...rest);
+        return { stdout: readFileSync("pressure", "utf8") };
+      };
+      syncBuiltinESMExports();
+      Object.defineProperty(process, "platform", { value: "darwin" });
+    `;
+
+    const { stdout } = await run(
+      process.execPath,
+      [
+        "--import",
+        "data:text/javascript," + encodeURIComponent(probe),
+        "--input-type=module",
+        "-e",
+        `
+          import assert from "node:assert/strict";
+          import { withBuildQueue } from ${JSON.stringify(url.href)};
+          await assert.rejects(
+            withBuildQueue({ build: false, priority: "release", pollMs: 10, timeoutMs: 300 }, () => "bad"),
+            { code: "MEMORY_PRESSURE", severity: "warning" },
+          );
+          const result = await withBuildQueue(
+            { build: false, skipMemoryPressure: true, priority: "release", pollMs: 10, timeoutMs: 300 },
+            () => "promoted",
+          );
+          console.log(result);
+        `,
+      ],
+      { cwd: f.home, env, timeout: 5000 },
+    );
+
+    assert.equal(stdout.trim(), "promoted");
+  },
+);

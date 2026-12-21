@@ -687,6 +687,7 @@ async function runTicket(opts, task) {
   const claimId = randomUUID();
 
   const build = Boolean(opts.build);
+  const skipMemoryPressure = Boolean(opts.skipMemoryPressure);
 
   const cwd = resolve(opts.cwd ?? process.cwd());
   const timeoutMs = resolveWaitTimeoutMs(opts);
@@ -807,7 +808,10 @@ async function runTicket(opts, task) {
 
     if (ticket.reentrant && ticket.ticketId && !opts.vmInstall) return run();
 
-    return withBuildReservation(cwd, opts.vmInstall, run, claimId, { build });
+    return withBuildReservation(cwd, opts.vmInstall, run, claimId, {
+      build,
+      skipMemoryPressure,
+    });
   }
 
   if (typeof task !== "function") {
@@ -991,6 +995,7 @@ async function runTicket(opts, task) {
       try {
         releasePreemption = await reserveBuild(cwd, opts.vmInstall, claimId, {
           build,
+          skipMemoryPressure,
         });
 
         await checkWaiting();
