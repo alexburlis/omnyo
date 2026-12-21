@@ -1,3 +1,4 @@
+import { macPrepareTimeoutMs } from "./release-workers.mjs";
 import { requireDailyProof } from "../daily-native.mjs";
 import { randomUUID } from "node:crypto";
 import { cp, mkdir, readFile, readdir, realpath } from "node:fs/promises";
@@ -22,8 +23,13 @@ import {
 import { assertPreparedVersionParity } from "./release-version-parity.mjs";
 import { digest, readJson, run, writeJson } from "./release-review.mjs";
 
-const heavy = (cwd, command, args, env = process.env) =>
-  run(cwd, command, args, 1800000, env);
+const heavy = (
+  cwd,
+  command,
+  args,
+  env = process.env,
+  timeoutMs = 30 * 60_000,
+) => run(cwd, command, args, timeoutMs, env);
 
 const selected = (ctx, id) =>
   ctx.plan.channels.find((c) => c.id === id && c.status === "required");
@@ -357,7 +363,13 @@ export async function prepareChannels(ctx, io = production) {
   if (!ctx.inputs.waitForCompanions) await io.companions(ctx);
 
   if (mac) {
-    await io.heavy(cwd, process.execPath, macArgs(ctx, "prepare"));
+    await io.heavy(
+      cwd,
+      process.execPath,
+      macArgs(ctx, "prepare"),
+      undefined,
+      macPrepareTimeoutMs(30),
+    );
 
     if (ctx.inputs.waitForCompanions)
       await writeJson(
