@@ -1,6 +1,7 @@
 import type { ServerCommandMetadata } from "./services/skills/command-metadata.js";
 import type { ProjectCommandCatalogs } from "./services/threads/project-command-catalogs.js";
 import type { CustomProviderModel } from "@omnyo/config/managed-app-config";
+import type { ServerConfig } from "@omnyo/config/server";
 import type { DbConnection } from "@omnyo/db";
 import type { SecretVault } from "./services/secret-storage/index.js";
 import type { FeatureFlags, ProviderNativeSkillRoots } from "@omnyo/domain";
@@ -32,6 +33,7 @@ export interface ServerRuntimeConfig {
   builtinSkillsRootPath: string;
   customModels: CustomProviderModel[];
   crossHostAllowedCallerHosts?: string[];
+  crossHostTerminalGrants?: ServerConfig["OMNYO_CROSS_HOST_TERMINAL_GRANTS"];
   dataDir: string;
   featureFlags: FeatureFlags;
   hostDaemonPort: number;

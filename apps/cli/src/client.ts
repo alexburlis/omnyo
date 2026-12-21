@@ -153,6 +153,16 @@ function callerHeaders(): [string, string][] {
   );
 }
 
+export function resolveCliCallerHeaders(
+  baseUrl: string,
+): Record<string, string> {
+  const headers = new Headers(resolveCliServerAuthHeaders(baseUrl));
+
+  for (const [name, value] of callerHeaders()) headers.set(name, value);
+
+  return Object.fromEntries(headers);
+}
+
 function callerFetch(
   caller: readonly [string, string][],
   baseUrl: string,

@@ -1,0 +1,85 @@
+import { getHost, type TerminalSessionRow } from "@omnyo/db";
+import {
+  INBOX_CALLER_AUTOMATION_HEADER,
+  INBOX_CALLER_AUTOMATION_RUN_HEADER,
+} from "@omnyo/domain";
+import {
+  getCallerHostScope,
+  getRequestAuthSource,
+  getRequestPrincipal,
+  getVerifiedCallerThreadId,
+} from "../../request-context.js";
+import type { AppDeps } from "../../types.js";
+import { requirePublicThreadEnvironment } from "../lib/entity-lookup.js";
+
+type TerminalCaller = Parameters<typeof getVerifiedCallerThreadId>[0];
+
+export function remoteCommandThreadId(
+  context: TerminalCaller,
+  deps: AppDeps,
+  targetHostId: string,
+): string | null {
+  const grants = deps.config.crossHostTerminalGrants;
+  const scope = getCallerHostScope(context);
+
+  if (
+    !grants?.length ||
+    scope?.source !== "thread" ||
+    scope.allowedHostIds.has(targetHostId) ||
+    getRequestAuthSource(context) !== "local-owner" ||
+    context.req.header(INBOX_CALLER_AUTOMATION_HEADER) ||
+    context.req.header(INBOX_CALLER_AUTOMATION_RUN_HEADER)
+  )
+    return null;
+
+  const threadId = getVerifiedCallerThreadId(context)?.trim();
+
+  const grant = grants.find(
+    (entry) =>
+      entry.threadId === threadId &&
+      entry.targetHostId === targetHostId &&
+      scope.allowedHostIds.has(entry.sourceHostId),
+  );
+
+  if (!grant) return null;
+
+  const owner = getRequestPrincipal(context).userId;
+
+  const { thread, environment } = requirePublicThreadEnvironment(
+    deps.db,
+    grant.threadId,
+    owner,
+  );
+
+  const source = getHost(deps.db, grant.sourceHostId);
+  const target = getHost(deps.db, targetHostId);
+
+  if (
+    thread.archivedAt !== null ||
+    environment.hostId !== grant.sourceHostId ||
+    environment.status !== "ready" ||
+    source?.ownerUserId !== owner ||
+    source.phase !== "active" ||
+    source.destroyedAt !== null ||
+    source.executionEnabled !== 1 ||
+    target?.ownerUserId !== owner ||
+    target.destroyedAt !== null ||
+    target.phase !== "active"
+  )
+    return null;
+
+  return grant.threadId;
+}
+
+export function hasRemoteCommandAccess(
+  context: TerminalCaller,
+  deps: AppDeps,
+  session: TerminalSessionRow,
+): boolean {
+  return (
+    session.singleCommand &&
+    session.threadId !== null &&
+    session.environmentId === null &&
+    session.threadId === remoteCommandThreadId(context, deps, session.hostId)
+  );
+}

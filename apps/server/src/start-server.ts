@@ -360,6 +360,7 @@ async function runServerWithDataDirLock(
     builtinSkillsRootPath: resolveBuiltinSkillsRootPath(),
     crossHostAllowedCallerHosts:
       serverConfig.OMNYO_CROSS_HOST_ALLOWED_CALLER_HOSTS,
+    crossHostTerminalGrants: serverConfig.OMNYO_CROSS_HOST_TERMINAL_GRANTS,
     customModels: [],
     dataDir: serverConfig.OMNYO_DATA_DIR,
     featureFlags: serverConfig.featureFlags,

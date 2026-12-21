@@ -193,6 +193,8 @@ set of startup-only server or launcher env entries is:
 - `OMNYO_APP_SURFACE`, `OMNYO_APP_URL`, `OMNYO_DATA_DIR`, `OMNYO_DEV_APP_PORT`, and
   `OMNYO_EXTERNAL_URL`
 - `OMNYO_HOST_DAEMON_PORT` and `OMNYO_INHERITED_SKILLS_ROOTS`
+- `OMNYO_CROSS_HOST_TERMINAL_GRANTS` and `OMNYO_CROSS_HOST_ALLOWED_CALLER_HOSTS`.
+  The coordinator owner can [authorize remote commands for a specific chat](multiple-devices.md#add-an-execution-machine).
 - `OMNYO_LOG_LEVEL`, `OMNYO_MANAGED_DEV_BUILTIN_PLUGIN_HOT_RELOAD`,
   `OMNYO_PERF_DIAGNOSTICS`, `OMNYO_USAGE_COLLECTOR_URL`, `OMNYO_USAGE_COUNT_REGION`,
   `OMNYO_SENTRY_DSN`, and `OMNYO_TELEMETRY`
