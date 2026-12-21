@@ -1,8 +1,9 @@
-.git
-**/node_modules
-**/dist
-**/.turbo
-**/.bundled-runtime
-**/.env*
-**/*.pem
-**/*.key
+**
+!scripts/lib/hosted-bundle.mjs
+!packages/host-daemon-contract/src/host-artifact-signature.ts
+!apps/demo-server/source-revision
+!apps/demo-server/server.mjs
+!apps/demo-server/fixtures.mjs
+!apps/demo-server/reviewer.mjs
+!apps/demo-server/reviewer.test.mjs
+!apps/demo-server/test.mjs

@@ -133,8 +133,8 @@ async function fixture(t) {
   };
 
   await writeFile(join(dir, meta.asset), apk);
-  await writeFile(join(dir, "latest.json"), JSON.stringify(meta));
   receipts.android = { ...meta, sourceCommit: commit };
+  await writeFile(join(dir, "latest.json"), JSON.stringify(receipts.android));
   await save("android", receipts.android);
 
   const effects = {
@@ -160,8 +160,32 @@ test("binds both architectures and the Android app to the exact trusted receipts
       ["android", 3],
     ],
   );
+
+  for (const tag of ["windows", "linux", "android"]) {
+    const alone = {
+      ...input,
+      windowsReceipt: undefined,
+      linuxReceipt: undefined,
+      androidReceipt: undefined,
+      [tag + "Receipt"]: input[tag + "Receipt"],
+    };
+
+    assert.deepEqual(
+      (await verifyCompanions(alone, effects)).map((group) => group.tag),
+      [tag],
+    );
+  }
+
   await assert.rejects(
-    verifyCompanions({ ...input, linuxReceipt: undefined }, effects),
+    verifyCompanions(
+      {
+        ...input,
+        linuxReceipt: undefined,
+        windowsReceipt: undefined,
+        androidReceipt: undefined,
+      },
+      effects,
+    ),
     /selection/u,
   );
   await assert.rejects(
@@ -176,6 +200,27 @@ test("binds both architectures and the Android app to the exact trusted receipts
     verifyCompanions({ ...input, androidCertSha256: "c".repeat(64) }, effects),
     /certificate/u,
   );
+});
+
+test("requires the exact source commit in new Android feeds", async (t) => {
+  const { input, effects, dir, receipts } = await fixture(t);
+
+  const mobile = {
+    ...input,
+    linuxReceipt: undefined,
+    windowsReceipt: undefined,
+  };
+
+  for (const sourceCommit of [undefined, commit.slice(0, 12), "b".repeat(40)]) {
+    await writeFile(
+      join(dir, "latest.json"),
+      JSON.stringify({ ...receipts.android, sourceCommit }),
+    );
+    await assert.rejects(
+      verifyCompanions(mobile, effects),
+      /Android feed commit/u,
+    );
+  }
 });
 
 test("rejects absent source and partial architecture inventories even with updated pins", async (t) => {

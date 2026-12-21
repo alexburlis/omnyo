@@ -49,12 +49,20 @@ test("computes expected desktop companion artifact and feed names", () => {
   });
 });
 
-test("parses companion platform lists strictly", () => {
-  assert.deepEqual(parseCompanionPlatforms(), ["windows", "linux"]);
+test("requires a single explicit desktop platform even for repeated flags", () => {
   assert.deepEqual(parseCompanionPlatforms("windows"), ["windows"]);
-  assert.deepEqual(parseCompanionPlatforms("linux,windows,linux"), [
-    "linux",
-    "windows",
-  ]);
-  assert.throws(() => parseCompanionPlatforms("darwin"));
+  assert.deepEqual(parseCompanionPlatforms(["linux"]), ["linux"]);
+
+  for (const value of [
+    undefined,
+    [],
+    "darwin",
+    "android",
+    "windows,linux",
+    "linux,linux",
+    ["windows", "linux"],
+    ["linux", "linux"],
+  ]) {
+    assert.throws(() => parseCompanionPlatforms(value), /exactly one/);
+  }
 });

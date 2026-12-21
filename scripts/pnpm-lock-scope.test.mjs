@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   collectImporterReachability,
+  createReleaseDependencyMatcher,
   mobileLockfileImpact,
   parsePnpmLockfile,
 } from "./lib/pnpm-lock-scope.mjs";
@@ -200,4 +201,160 @@ snapshots:
   const truncatedExplicit = `${lockWithExplicitKey}  ? '@broken/key'\n`;
 
   assert.equal(parsePnpmLockfile(truncatedExplicit), null);
+});
+
+const scopedLock = baseLockfile
+  .replace(
+    "importers:",
+    `importers:
+  .: {}
+  apps/app: {}
+  apps/relay: {}
+  apps/web:
+    dependencies:
+      '@omnyo/sdk':
+        specifier: workspace:*
+        version: link:../../packages/sdk
+    devDependencies:
+      website-builder:
+        specifier: 1.0.0
+        version: 1.0.0`,
+  )
+  .replace(
+    "snapshots:",
+    `snapshots:
+  website-builder@1.0.0:
+    optionalDependencies:
+      css-minifier: 1.0.0
+  css-minifier@1.0.0: {}`,
+  );
+
+test("lockfile scope follows transitive, optional, workspace and shared dependencies", () => {
+  const share = (text) =>
+    text.replace(
+      "  apps/app: {}",
+      "  apps/app:\n    dependencies:\n      website-builder:\n        specifier: 1.0.0\n        version: 1.0.0",
+    );
+
+  const files = {
+    base: scopedLock,
+    website: scopedLock
+      .replace("css-minifier: 1.0.0", "css-minifier: 1.0.1")
+      .replace("css-minifier@1.0.0", "css-minifier@1.0.1"),
+    shared: share(scopedLock),
+    workspace: scopedLock.replaceAll("4.6.7", "4.6.8"),
+    desktop: scopedLock.replaceAll("asarhash1", "asarhash2"),
+    global: scopedLock.replace(
+      "autoInstallPeers: true",
+      "autoInstallPeers: false",
+    ),
+    incomplete: scopedLock.replace("  electron@35.0.0:", "  missing@35.0.0:"),
+    broken: "missing lock",
+  };
+
+  files.sharedUpdate = share(files.website);
+  const matches = createReleaseDependencyMatcher((key) => files[key]);
+
+  const affected = (from, to) =>
+    [
+      "desktop",
+      "omnyo-landing",
+      "omnyo-demo",
+      "omnyo-relay",
+      "relay-assets",
+    ].filter((scope) => matches("pnpm-lock.yaml", from, to, scope));
+
+  assert.deepEqual(affected("base", "website"), ["omnyo-landing"]);
+  assert.deepEqual(affected("base", "workspace"), ["omnyo-landing"]);
+  assert.deepEqual(affected("shared", "sharedUpdate"), [
+    "desktop",
+    "omnyo-landing",
+    "omnyo-demo",
+    "relay-assets",
+  ]);
+  assert.deepEqual(affected("base", "desktop"), ["desktop"]);
+  assert.equal(
+    matches(
+      "patches/@electron__asar@3.4.1.patch",
+      "base",
+      "desktop",
+      "desktop",
+    ),
+    true,
+  );
+  assert.equal(
+    matches(
+      "patches/@electron__asar@3.4.1.patch",
+      "base",
+      "desktop",
+      "omnyo-landing",
+    ),
+    false,
+  );
+  assert.equal(affected("base", "global").length, 5);
+  assert.equal(affected("base", "broken").length, 5);
+  assert.deepEqual(affected("base", "incomplete"), ["desktop"]);
+});
+
+test("Oxlint dev dependencies are excluded only along verification-only paths", () => {
+  const base = scopedLock
+    .replace(
+      "  .: {}",
+      `  .:
+    devDependencies:
+      oxlint:
+        specifier: 1.0.0
+        version: 1.0.0
+      esbuild:
+        specifier: 1.0.0
+        version: 1.0.0`,
+    )
+    .replace(
+      "snapshots:",
+      `snapshots:
+  oxlint@1.0.0:
+    optionalDependencies:
+      binding: 1.0.0
+  binding@1.0.0: {}
+  esbuild@1.0.0: {}`,
+    );
+
+  const format = base.replaceAll("oxlint", "oxfmt");
+
+  const shared = base.replace(
+    "esbuild@1.0.0: {}",
+    `esbuild@1.0.0:
+    dependencies:
+      binding: 1.0.0`,
+  );
+
+  const runtime = base.replace(
+    "  apps/app: {}",
+    `  apps/app:
+    dependencies:
+      oxlint:
+        specifier: 1.0.0
+        version: 1.0.0`,
+  );
+
+  const update = (lock) =>
+    lock
+      .replaceAll("binding: 1.0.0", "binding: 1.0.1")
+      .replace("binding@1.0.0", "binding@1.0.1");
+
+  for (const [lock, expected] of [
+    [base, false],
+    [format, false],
+    [shared, true],
+    [runtime, true],
+  ]) {
+    const matches = createReleaseDependencyMatcher((key) =>
+      key === "base" ? lock : update(lock),
+    );
+
+    assert.equal(
+      matches("pnpm-lock.yaml", "base", "after", "desktop"),
+      expected,
+    );
+  }
 });

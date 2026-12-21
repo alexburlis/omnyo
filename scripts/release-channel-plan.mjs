@@ -4,7 +4,11 @@ import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseArgs as parseNodeArgs, promisify } from "node:util";
+import {
+  isDeepStrictEqual,
+  parseArgs as parseNodeArgs,
+  promisify,
+} from "node:util";
 import {
   ANDROID_METADATA_NAME,
   ANDROID_RELEASE_TAG,
@@ -15,14 +19,26 @@ import {
   WINDOWS_FEED_NAMES,
   WINDOWS_RELEASE_TAG,
 } from "../packages/config/src/public-mac-release.mjs";
+import { parseReleaseVersion } from "../packages/config/src/release-version.mjs";
 import {
-  deriveAndroidVersionCode,
-  parseReleaseVersion,
-} from "../packages/config/src/release-version.mjs";
+  isReleaseNeutralManifestChange,
+  isDeliveryScript,
+  isUnpackagedInput,
+} from "./lib/release-version-inputs.mjs";
+import {
+  createReleaseDependencyMatcher,
+  desktopBuildRoots,
+} from "./lib/pnpm-lock-scope.mjs";
 import { filterMobileChangedPaths } from "./lib/mobile-inputs.mjs";
+import {
+  classifyHotInputs,
+  desktopTargetsForDiff,
+  isChimeSound,
+} from "./lib/public-hot-inputs.mjs";
 import { planPublicHot } from "./lib/public-hot-plan.mjs";
 import {
   applyReleaseVersionParity,
+  selectedPlatforms,
   DESKTOP_LOCKSTEP_CHANNEL_IDS,
 } from "./lib/release-version-parity.mjs";
 
@@ -68,15 +84,6 @@ const WORKSPACE_CONTAINERS = new Set([
 ]);
 
 const PUBLIC_MAC_BUILD_ROOTS = new Set(["apps/desktop", "packages/omnyo-app"]);
-
-const PUBLIC_MAC_PACKAGED_ROOTS = [
-  ...PUBLIC_MAC_BUILD_ROOTS,
-  "apps/app",
-  "apps/server",
-  "apps/cli",
-  "apps/host-daemon",
-  "packages/bundled-plugins",
-];
 
 function git(repository, args) {
   return execFileSync("git", args, {
@@ -138,6 +145,7 @@ function isIgnoredDocOrTest(path) {
     return false;
 
   return (
+    isUnpackagedInput(path) ||
     /\.md$/u.test(path) ||
     /^(?:docs|tests|examples)\//u.test(path) ||
     /(?:^|\/)(?:README(?:\.(?:txt|rst))?|AGENTS\.md|DESIGN\.md|LICENSE|NOTICE)$/u.test(
@@ -284,12 +292,157 @@ function isBuildInfra(path) {
   return /^(?:patches\/|pnpm-lock\.yaml$)/u.test(path);
 }
 
+const mobileTargets = new Map([
+  ["plugins/with-private-ios.js", "ios"],
+  ["plugins/with-webkit-cookie-warmup.js", "ios"],
+  ["plugins/with-push-consent.js", "android"],
+  ["plugins/with-selection-accent.js", "android"],
+  ["src/theme/android-overrides.css", "android"],
+  ["scripts/build-android-local.sh", "android"],
+  ["scripts/build-android-dev.sh", "dev"],
+  ["scripts/publish-android-apk.mjs", "distribution"],
+  ["scripts/testflight-distribute.mjs", "distribution"],
+  ["assets/android-icon-foreground-dev.png", "dev"],
+  ["assets/icon-dev.png", "dev"],
+  ["assets/favicon-dev.png", "web"],
+  ["assets/favicon.png", "web"],
+]);
+
+function mobileTarget(path) {
+  const suffix = /\.(android|ios)\.[cm]?[jt]sx?$/u.exec(path);
+
+  if (suffix) return suffix[1];
+
+  if (!path.startsWith("apps/mobile/")) return null;
+  const relative = path.slice("apps/mobile/".length);
+
+  if (relative.startsWith("plugins/ios-identity-handoff/")) return "ios";
+
+  if (relative.startsWith("script/ios-performance-acceptance/")) return "test";
+
+  return (
+    mobileTargets.get(relative) ??
+    /^(?:assets\/|plugins\/with-)?(android|ios)(?:-|\/)/u.exec(relative)?.[1] ??
+    null
+  );
+}
+
+const expoPluginFields = new Map([
+  ["expo-build-properties", { ios: ["ios"], android: ["android"] }],
+  [
+    "expo-splash-screen",
+    { ios: ["ios", "enableFullScreenImage_legacy"], android: ["android"] },
+  ],
+  [
+    "expo-notifications",
+    {
+      ios: ["mode", "enableBackgroundRemoteNotifications"],
+      android: ["icon", "color", "defaultChannel"],
+    },
+  ],
+  [
+    "expo-camera",
+    {
+      ios: ["cameraPermission", "microphonePermission"],
+      android: ["recordAudioAndroid"],
+    },
+  ],
+  [
+    "expo-secure-store",
+    { ios: ["faceIDPermission"], android: ["configureAndroidBackup"] },
+  ],
+  ["expo-image", { ios: ["disableLibdav1d"] }],
+  [
+    "expo-quick-actions",
+    { ios: ["iosIcons", "iosActions"], android: ["androidIcons"] },
+  ],
+  ["expo-router", { ios: ["headOrigin"] }],
+]);
+
+const isOptions = (value) =>
+  value !== null && typeof value === "object" && !Array.isArray(value);
+
+function nativePlugins(plugins, other) {
+  const result = [];
+
+  for (const entry of plugins) {
+    const [name, options] = Array.isArray(entry) ? entry : [entry];
+
+    if (typeof name !== "string") throw new Error("Invalid Expo plugin");
+
+    if (name.startsWith("./plugins/")) {
+      const path = "apps/mobile/" + name.slice(2);
+
+      if (mobileTarget(path.endsWith(".js") ? path : path + ".js") === other)
+        continue;
+    }
+
+    const fields = expoPluginFields.get(name);
+
+    if (
+      !fields ||
+      !Array.isArray(entry) ||
+      entry.length !== 2 ||
+      !isOptions(options)
+    ) {
+      result.push(entry);
+      continue;
+    }
+
+    for (const key of fields[other] ?? []) delete options[key];
+
+    if (name === "expo-router" && isOptions(options.asyncRoutes)) {
+      delete options.asyncRoutes[other];
+      delete options.asyncRoutes.web;
+
+      if (!Object.keys(options.asyncRoutes).length) delete options.asyncRoutes;
+    }
+
+    result.push(Object.keys(options).length ? entry : name);
+  }
+
+  return result;
+}
+
+function mobileInputsFor(platform, paths, repository, baseline, head) {
+  return paths?.filter((path) => {
+    if (isUnpackagedInput(path)) return false;
+
+    if (path !== "apps/mobile/app.json")
+      return (mobileTarget(path) ?? platform) === platform;
+
+    const other = platform === "ios" ? "android" : "ios";
+
+    try {
+      const manifests = [baseline, head].map((revision) => {
+        const manifest = JSON.parse(tryReadGitFile(repository, revision, path));
+        const expo = manifest?.expo;
+
+        if (
+          !isOptions(expo) ||
+          (expo.plugins !== undefined && !Array.isArray(expo.plugins))
+        )
+          return null;
+        delete expo[other];
+        delete expo.web;
+        expo.plugins = nativePlugins(expo.plugins ?? [], other);
+
+        return manifest;
+      });
+
+      return manifests.includes(null) || !isDeepStrictEqual(...manifests);
+    } catch {
+      return true;
+    }
+  });
+}
+
 function matchesPublicMac(path, macDepDirs) {
-  if (isPackagedTemplate(path)) return true;
+  if (path === "LICENSE" || isPackagedTemplate(path)) return true;
 
   if (isIgnoredDocOrTest(path)) return false;
 
-  if (path === "scripts/release-channel-plan.mjs") return false;
+  if (isDeliveryScript(path)) return false;
 
   if (path === "apps/mobile/scripts/testflight-distribute.mjs") return false;
 
@@ -298,8 +451,7 @@ function matchesPublicMac(path, macDepDirs) {
     (path.startsWith("standalone-plugins/") &&
       !path.startsWith("standalone-plugins/test-harness/")) ||
     path === "plugins/omnyo-official.json" ||
-    /^scripts\/public-mac-[^/]+\.mjs$/u.test(path) ||
-    path === "scripts/web-build-manifest.mjs" ||
+    path.startsWith("scripts/") ||
     path === "pnpm-workspace.yaml" ||
     path === "turbo.json" ||
     path === "package.json" ||
@@ -313,6 +465,15 @@ function matchesPublicMac(path, macDepDirs) {
 
 function matchesLanding(path) {
   if (isIgnoredDocOrTest(path)) return false;
+
+  if (
+    [
+      "scripts/lib/hosted-bundle.mjs",
+      "packages/host-daemon-contract/src/host-artifact-signature.ts",
+      "apps/demo-server/source-revision",
+    ].includes(path)
+  )
+    return true;
 
   return (
     path.startsWith("apps/web/") ||
@@ -334,6 +495,15 @@ function matchesLanding(path) {
 
 function matchesDemo(path, appDepDirs) {
   if (isIgnoredDocOrTest(path)) return false;
+
+  if (
+    [
+      "scripts/lib/hosted-bundle.mjs",
+      "packages/host-daemon-contract/src/host-artifact-signature.ts",
+      "apps/demo-server/source-revision",
+    ].includes(path)
+  )
+    return true;
 
   if (
     path.startsWith("apps/demo-server/") ||
@@ -515,6 +685,7 @@ async function discoverYamlFeedsBaseline(
 }
 
 async function discoverPublicAndroidBaseline({
+  repository,
   downloadAsset,
   resolveReleaseCommit,
 }) {
@@ -529,6 +700,17 @@ async function discoverPublicAndroidBaseline({
         : null;
 
     if (!version) return { commit: null, version: null };
+
+    if (meta.sourceCommit !== undefined) {
+      const source = meta.sourceCommit;
+
+      const verified =
+        typeof source === "string" &&
+        /^[a-f0-9]{40}$/u.test(source) &&
+        readPackageVersionAtCommit(repository, source) === version;
+
+      return { commit: verified ? source : null, version };
+    }
 
     return {
       commit: resolveReleaseCommit(version),
@@ -574,10 +756,10 @@ function readPrivateIosComparison(
     privatePlan?.status === "blocked" &&
     Array.isArray(gaps) &&
     gaps.length > 0 &&
-    gaps.every((path) =>
-      /^scripts\/(?:lib\/(?:release-codeql|release-review|release-candidate-inputs|release-candidate-channels|hosted-targets)|release-batch|release-candidate|publish-companions|deploy-hosted-release)(?:\.test)?\.mjs$/u.test(
-        path,
-      ),
+    gaps.every(
+      (path) =>
+        typeof path === "string" &&
+        (isDeliveryScript(path) || isUnpackagedInput(path)),
     );
 
   if (
@@ -609,12 +791,18 @@ function readPrivateIosComparison(
     (entry) => entry.platform === "ios",
   );
 
-  const checked = (paths) => ({
-    baseline,
-    paths: toolingOnly
-      ? [...new Set([...paths, ...mobileChangesSince(baseline)])]
-      : paths,
-  });
+  const checked = (paths) => {
+    if (!toolingOnly && !changesSince(baseline).some(isBuildInfra))
+      return { baseline, paths };
+
+    const combined = new Set(paths.filter((path) => !isBuildInfra(path)));
+
+    for (const path of mobileChangesSince(baseline)) {
+      if (toolingOnly || isBuildInfra(path)) combined.add(path);
+    }
+
+    return { baseline, paths: [...combined] };
+  };
 
   if (impacts.length === 0) return checked([]);
 
@@ -678,6 +866,7 @@ export function parseArgs(argv) {
     options: {
       "source-directory": { type: "string" },
       head: { type: "string" },
+      platforms: { type: "string" },
       "public-mac-base": { type: "string" },
       "public-windows-base": { type: "string" },
       "public-linux-base": { type: "string" },
@@ -700,6 +889,7 @@ export function parseArgs(argv) {
   return {
     sourceDirectory: values["source-directory"] ?? process.cwd(),
     head: values.head ?? "HEAD",
+    platforms: values.platforms,
     publicMacBase: values["public-mac-base"],
     publicWindowsBase: values["public-windows-base"],
     publicLinuxBase: values["public-linux-base"],
@@ -728,6 +918,8 @@ export function classifyPublicChannels({
   liveVersions = {},
   privatePlan = null,
   publicHot = null,
+  peerInputs = new Map(),
+  platforms,
   allowExternalTestflight = false,
   allowPublicAppStore = false,
 }) {
@@ -741,11 +933,23 @@ export function classifyPublicChannels({
   const changedPathsByBaseline = new Map();
   const versionsByBaseline = new Map();
 
+  const dependency = createReleaseDependencyMatcher((revision) =>
+    tryReadGitFile(repository, revision, "pnpm-lock.yaml"),
+  );
+
   const changesSince = (baseline) => {
     if (!changedPathsByBaseline.has(baseline)) {
       changedPathsByBaseline.set(
         baseline,
-        changedFilesBetween(repository, baseline, headCommit),
+        changedFilesBetween(repository, baseline, headCommit).filter(
+          (path) =>
+            !isReleaseNeutralManifestChange(
+              path,
+              (rev, file) => tryReadGitFile(repository, rev, file),
+              baseline,
+              headCommit,
+            ),
+        ),
       );
     }
 
@@ -770,7 +974,7 @@ export function classifyPublicChannels({
 
   const macDepDirs = resolveWorkspaceClosure(
     graph,
-    PUBLIC_MAC_PACKAGED_ROOTS,
+    desktopBuildRoots,
     PUBLIC_MAC_BUILD_ROOTS,
   );
 
@@ -826,7 +1030,14 @@ export function classifyPublicChannels({
       };
     }
 
-    const changed = changedPaths ?? changesSince(baseline).filter(matcher);
+    const scope = DESKTOP_LOCKSTEP_CHANNEL_IDS.includes(id) ? "desktop" : id;
+
+    const changed =
+      changedPaths ??
+      changesSince(baseline).filter(
+        (path) =>
+          matcher(path) && dependency(path, baseline, headCommit, scope),
+      );
 
     return {
       id,
@@ -848,11 +1059,6 @@ export function classifyPublicChannels({
 
   const versionToken = headVersion ?? "<X.Y.Z>";
 
-  const androidVersionCodeToken =
-    headVersion && parseReleaseVersion(headVersion) !== null
-      ? String(deriveAndroidVersionCode(headVersion))
-      : "<VERSION_CODE>";
-
   const hasExplicitIosBase = baselines.ios != null;
 
   const privateIosComparison = hasExplicitIosBase
@@ -873,15 +1079,33 @@ export function classifyPublicChannels({
     ? tryCommit(repository, baselines.publicAndroid)
     : null;
 
-  const iosCommand = `node "${DEFAULT_PRIVATE_PLAN_SCRIPT.replace("private-delivery-plan.mjs", "private-ship.mjs")}" --release`;
+  const iosCommand =
+    "pnpm release:candidate refresh --commit " +
+    headCommit +
+    ' --inputs "$IOS_INPUTS" --out "$IOS_OUTPUT" --approve-prepare';
 
-  const androidCommand = `OMNYO_MOBILE_VARIANT=public OMNYO_PUBLIC_MOBILE_VERSION=${versionToken} OMNYO_PUBLIC_ANDROID_VERSION_CODE=${androidVersionCodeToken} OMNYO_ANDROID_REQUIRE_RELEASE_SIGNING=1 (build & publish tag android)`;
+  const macCommand = `pnpm release:prepare --commit ${headCommit} --version "${versionToken}" --output-dir "$OUTPUT" --credential-overlay "$NOTARY_OVERLAY" --host-signing-overlay "$HOST_OVERLAY"`;
 
-  const macCommand = `pnpm release:prepare --commit ${headCommit} --version "${versionToken}" --output-dir "$OUTPUT" --credential-overlay "$NOTARY_OVERLAY" --host-signing-overlay "$HOST_OVERLAY" --require-desktop-lockstep --windows-receipt "$WINDOWS_RECEIPT" --linux-receipt "$LINUX_RECEIPT"`;
+  const dailyCommand = (platform) =>
+    "node scripts/daily-native.mjs --platform " +
+    platform +
+    " --commit " +
+    headCommit +
+    ' --receipt "$RECEIPT" -- "$BUILDER"';
 
-  const windowsCommand = `Build Windows x64+arm64 ${versionToken} in RunShelf Windows & publish tag windows`;
+  const windowsCommand = dailyCommand("windows");
 
-  const linuxCommand = `Build Linux x64+arm64 ${versionToken} AppImage + feeds & publish tag linux`;
+  const linuxCommand = dailyCommand("linux");
+
+  const iosPaths = new Set(
+    privateIosComparison?.paths ?? mobileChangesSince(iosBase),
+  );
+
+  if (iosBase) {
+    for (const path of changesSince(iosBase)) {
+      if (isChimeSound(path)) iosPaths.add(path);
+    }
+  }
 
   const internalIosChannel = buildStandardChannel({
     id: "internal-testflight-ios",
@@ -893,7 +1117,13 @@ export function classifyPublicChannels({
         ? privatePlan.nativeBaselines.ios.version
         : null),
     command: iosCommand,
-    changedPaths: privateIosComparison?.paths ?? mobileChangesSince(iosBase),
+    changedPaths: mobileInputsFor(
+      "ios",
+      [...iosPaths],
+      repository,
+      iosBase,
+      headCommit,
+    ),
     baselineHint: hasExplicitIosBase
       ? "The explicit internal TestFlight iOS baseline did not resolve to a commit."
       : "No verified internal TestFlight iOS comparison for this candidate (pass --ios-base or a matching --private-plan).",
@@ -904,55 +1134,77 @@ export function classifyPublicChannels({
     name: "Public Android (android / Omnyo-Android.apk)",
     baseline: androidBase,
     liveVersion: liveVersions.publicAndroid ?? null,
-    command: androidCommand,
-    changedPaths: mobileChangesSince(androidBase),
+    command: dailyCommand("android"),
+    changedPaths: mobileInputsFor(
+      "android",
+      mobileChangesSince(androidBase),
+      repository,
+      androidBase,
+      headCommit,
+    ),
     baselineHint:
       "Public Android baseline unavailable (pass --public-android-base or run online).",
   });
 
+  const targetsByBaseline = new Map();
+  const macSelected = selectedPlatforms(platforms).has("public-mac");
+
   const buildDesktopChannel = (details) => {
+    if (!targetsByBaseline.has(details.baseline)) {
+      targetsByBaseline.set(
+        details.baseline,
+        desktopTargetsForDiff(repository, details.baseline, headCommit),
+      );
+    }
+
+    const targetsFor = targetsByBaseline.get(details.baseline);
+    const applies = (path) => targetsFor(path)?.has(details.id) ?? true;
+
     const channel = buildStandardChannel({
       ...details,
-      matcher: (path) => matchesPublicMac(path, macDepDirs),
+      matcher: (path) => applies(path) && matchesPublicMac(path, macDepDirs),
     });
 
-    switch (publicHot?.kind) {
-      case "hot":
-      case "current":
-        return {
-          ...channel,
-          status: "skip",
-          changedPaths: [],
-          command: null,
-          reason:
-            "The public desktop binaries are compatible with the candidate.",
-        };
-      case "unknown":
-        return {
-          ...channel,
-          status: "baseline-unknown",
-          command: null,
-          reason: publicHot.reason,
-        };
-      case "compiled": {
-        if (!publicHot.changedPaths?.length) return channel;
+    if (!details.baseline) return channel;
 
-        const changedPaths = [
-          ...new Set([...channel.changedPaths, ...publicHot.changedPaths]),
-        ].sort();
+    const comparison =
+      details.id === "public-mac" ||
+      (macSelected && details.baseline === baselines.publicMac)
+        ? publicHot
+        : peerInputs.get(details.baseline);
 
-        return {
-          ...channel,
-          status: "required",
-          changedPaths,
-          command: details.command,
-          reason: publicHot.reason,
-        };
-      }
+    if (!comparison || comparison.kind === "unavailable") return channel;
 
-      default:
-        return channel;
-    }
+    if (comparison.kind === "unknown")
+      return {
+        ...channel,
+        status: "baseline-unknown",
+        command: null,
+        reason: comparison.reason,
+      };
+
+    const native = channel.changedPaths.filter(
+      (path) => targetsFor(path) !== null,
+    );
+
+    const compiled =
+      comparison.kind === "compiled"
+        ? (comparison.compiledPaths ?? comparison.changedPaths ?? []).filter(
+            applies,
+          )
+        : [];
+
+    const changedPaths = [...new Set([...native, ...compiled])].sort();
+
+    return {
+      ...channel,
+      status: changedPaths.length ? "required" : "skip",
+      changedPaths,
+      command: changedPaths.length ? details.command : null,
+      reason: changedPaths.length
+        ? "Native inputs changed for " + details.id + "."
+        : "No compiled inputs changed for " + details.id + ".",
+    };
   };
 
   const publicMacChannel = buildDesktopChannel({
@@ -989,7 +1241,7 @@ export function classifyPublicChannels({
     id: "omnyo-landing",
     name: "Website omnyohq.com (omnyo-landing)",
     baseline: baselines.landing ?? null,
-    command: `git push origin ${headCommit}:refs/heads/landing-release`,
+    command: `node scripts/deploy-hosted-release.mjs --landing --prepare --commit ${headCommit} --version "${versionToken}" --out "$OUTPUT"`,
     matcher: matchesLanding,
     baselineHint:
       "Landing baseline unavailable (fetch origin/landing-release or pass --landing-base).",
@@ -999,7 +1251,7 @@ export function classifyPublicChannels({
     id: "omnyo-demo",
     name: "Public Demo demo.omnyohq.com (omnyo-demo)",
     baseline: baselines.demo ?? null,
-    command: `git push origin ${headCommit}:refs/heads/demo-release`,
+    command: `node scripts/deploy-hosted-release.mjs --demo --prepare --commit ${headCommit} --version "${versionToken}" --out "$OUTPUT"`,
     matcher: (path) => matchesDemo(path, appDepDirs),
     baselineHint:
       "Demo baseline unavailable (fetch origin/demo-release or pass --demo-base).",
@@ -1026,12 +1278,17 @@ export function classifyPublicChannels({
   } else {
     const relayDiff = changesSince(relayBase);
 
-    const codeChanges = relayDiff.filter((path) =>
-      matchesRelayCode(path, relayDepDirs),
+    const codeChanges = relayDiff.filter(
+      (path) =>
+        matchesRelayCode(path, relayDepDirs) &&
+        dependency(path, relayBase, headCommit, "omnyo-relay"),
     );
 
-    const assetChanges = relayDiff.filter((path) =>
-      matchesRelayPublicAssets(path, appDepDirs),
+    const assetChanges = relayDiff.filter(
+      (path) =>
+        matchesRelayPublicAssets(path, appDepDirs) ||
+        (isBuildInfra(path) &&
+          dependency(path, relayBase, headCommit, "relay-assets")),
     );
 
     if (codeChanges.length > 0) {
@@ -1129,22 +1386,24 @@ export function classifyPublicChannels({
   const { channels, parity } = applyReleaseVersionParity({
     channels: rawChannels,
     candidateVersion: headVersion,
-    defaultCommands: {
-      "public-mac": macCommand,
-      "public-windows": windowsCommand,
-      "public-linux": linuxCommand,
-      "internal-testflight-ios": iosCommand,
-      "public-android": androidCommand,
-    },
+    nativePlatforms: platforms,
   });
+
+  const android = channels.find(({ id }) => id === "public-android");
+
+  if (android.command) {
+    android.command =
+      "OMNYO_MOBILE_VARIANT=public OMNYO_PUBLIC_MOBILE_VERSION=" +
+      versionToken +
+      " OMNYO_PUBLIC_ANDROID_VERSION_CODE=" +
+      (parity.mobile.androidVersionCode ?? "<VERSION_CODE>") +
+      " OMNYO_ANDROID_REQUIRE_RELEASE_SIGNING=1 " +
+      android.command;
+  }
 
   const mac = channels.find(({ id }) => id === "public-mac");
 
   if (mac.command) {
-    if (parity.mobile.required)
-      mac.command +=
-        ' --require-mobile-lockstep --android-receipt "$ANDROID_RECEIPT" --ios-job "$IOS_JOB"';
-
     const relay = channels.find(({ id }) => id === "omnyo-relay");
 
     if (relay.route === "upload-public-assets") {
@@ -1156,13 +1415,9 @@ export function classifyPublicChannels({
   }
 
   if (publicHot) {
-    const desktopDrift = parity.desktop.status === "drift-sync-required";
+    const requiresHotUpdate = publicHot.kind === "hot";
 
-    const requiresHotUpdate =
-      publicHot.kind === "hot" && !parity.desktop.required;
-
-    const baselineUnknown =
-      !desktopDrift && ["unknown", "unavailable"].includes(publicHot.kind);
+    const baselineUnknown = ["unknown", "unavailable"].includes(publicHot.kind);
 
     const hotChannel = {
       id: "public-hot",
@@ -1185,7 +1440,7 @@ export function classifyPublicChannels({
       command: requiresHotUpdate
         ? `pnpm release:hot --prepare --base ${publicHot.baseCommit} --commit ${headCommit} --out "$OUTPUT"`
         : null,
-      reason: desktopDrift ? parity.desktop.reason : publicHot.reason,
+      reason: publicHot.reason,
     };
 
     const lastDesktopIndex = channels.findIndex(
@@ -1249,19 +1504,13 @@ export async function requirePublicHotDesktopBaseline(
 
   const discovery = createDiscovery(repository, execCommand);
 
-  const feeds = await Promise.all(
-    Object.values(desktopFeeds).map(([tag, names]) =>
-      discoverYamlFeedsBaseline(tag, names, discovery),
-    ),
+  const live = await discoverYamlFeedsBaseline(
+    ...desktopFeeds.publicMac,
+    discovery,
   );
 
-  if (
-    feeds.some(
-      (live) =>
-        !live.stamped || live.commit !== baseCommit || live.version !== version,
-    )
-  )
-    throw new Error("Desktop feeds do not match the hot baseline");
+  if (!live.stamped || live.commit !== baseCommit || live.version !== version)
+    throw new Error("Public coordinator feed does not match the hot baseline");
 }
 
 async function resolvePublicHotPlan({
@@ -1280,18 +1529,12 @@ async function resolvePublicHotPlan({
     !baseCommit ||
     !parsedVersion ||
     parsedVersion.revision !== null ||
-    Object.keys(desktopFeeds).some(
-      (key) =>
-        baselines[key] !== baseCommit ||
-        (liveVersions[key] ?? baseVersion) !== baseVersion,
-    )
-  ) {
+    (liveVersions.publicMac ?? baseVersion) !== baseVersion
+  )
     return {
       kind: "unavailable",
-      reason:
-        "Public hot updates require Mac, Windows, and Linux to resolve to the same compiled source and version.",
+      reason: "The public coordinator needs a verified Mac runtime baseline.",
     };
-  }
 
   if (baseCommit === headCommit) {
     return {
@@ -1326,6 +1569,7 @@ export async function planReleaseChannels(
   planHot = planPublicHot,
 ) {
   const repository = resolve(options.sourceDirectory ?? process.cwd());
+  const selected = selectedPlatforms(options.platforms);
   const discovery = createDiscovery(repository, execCommand);
 
   const unknown = { commit: null, version: null };
@@ -1335,19 +1579,25 @@ export async function planReleaseChannels(
       options.publicMacBase || options.offline
         ? unknown
         : discoverYamlFeedsBaseline(...desktopFeeds.publicMac, discovery),
-      options.publicWindowsBase || options.offline
+      !selected.has("public-windows") ||
+      options.publicWindowsBase ||
+      options.offline
         ? unknown
         : discoverYamlFeedsBaseline(...desktopFeeds.publicWindows, discovery),
-      options.publicLinuxBase || options.offline
+      !selected.has("public-linux") ||
+      options.publicLinuxBase ||
+      options.offline
         ? unknown
         : discoverYamlFeedsBaseline(...desktopFeeds.publicLinux, discovery),
-      options.publicAndroidBase || options.offline
+      !selected.has("public-android") ||
+      options.publicAndroidBase ||
+      options.offline
         ? unknown
         : discoverPublicAndroidBaseline(discovery),
       options.relayBase || options.offline
         ? null
         : discoverRelayBaseline(repository, execCommand),
-      options.iosBase == null
+      selected.has("internal-testflight-ios") && options.iosBase == null
         ? loadPrivatePlan(
             repository,
             options.privatePlanPath,
@@ -1395,18 +1645,46 @@ export async function planReleaseChannels(
     throw new Error(`Unable to resolve candidate commit '${head}'.`);
   }
 
-  const publicHot = await resolvePublicHotPlan({
-    repository,
-    headCommit,
-    baselines,
-    liveVersions,
-    offline: Boolean(options.offline),
-    planHot,
-  });
+  const peers = new Set(
+    [
+      selected.has("public-windows") && baselines.publicWindows,
+      selected.has("public-linux") && baselines.publicLinux,
+    ].filter(
+      (base) =>
+        base && (!selected.has("public-mac") || base !== baselines.publicMac),
+    ),
+  );
+
+  const [publicHot, peerPlans] = await Promise.all([
+    resolvePublicHotPlan({
+      repository,
+      headCommit,
+      baselines,
+      liveVersions,
+      offline: Boolean(options.offline),
+      planHot,
+    }),
+    Promise.all(
+      [...peers].map(async (baseCommit) => {
+        const inputs = await classifyHotInputs({
+          repoRoot: repository,
+          baseCommit,
+          commit: headCommit,
+        });
+
+        return [
+          baseCommit,
+          { ...inputs, kind: inputs.compiled ? "compiled" : "current" },
+        ];
+      }),
+    ),
+  ]);
 
   return classifyPublicChannels({
+    peerInputs: new Map(peerPlans),
     repository,
     head: headCommit,
+    platforms: options.platforms,
     baselines,
     liveVersions,
     privatePlan,
@@ -1421,8 +1699,8 @@ export function formatSummaryTable(plan) {
   const parityLines = plan.parity
     ? [
         `Version policy: \`${plan.parity.policy}\``,
-        `- Desktop lockstep (\`${plan.parity.desktop.status}\`): ${plan.parity.desktop.reason}`,
-        `- Mobile lockstep (\`${plan.parity.mobile.status}\`): ${plan.parity.mobile.reason}`,
+        `- Desktop (\`${plan.parity.desktop.status}\`): ${plan.parity.desktop.reason}`,
+        `- Mobile (\`${plan.parity.mobile.status}\`): ${plan.parity.mobile.reason}`,
         "",
       ]
     : [];
@@ -1460,6 +1738,7 @@ function usage() {
     "Options:",
     "  --source-directory <path>        Repository root (default: cwd)",
     "  --head <rev>                     Candidate commit (default: HEAD)",
+    "  --platforms <list>               Native selection (default mac,ios). Use any subset of mac,ios,windows,linux,android or all/none",
     "  --public-mac-base <rev>          Override Public Mac baseline commit",
     "  --public-windows-base <rev>      Override Public Windows baseline commit",
     "  --public-linux-base <rev>        Override Public Linux baseline commit",

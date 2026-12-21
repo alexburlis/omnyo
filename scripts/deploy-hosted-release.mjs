@@ -110,7 +110,9 @@ async function refs(io, names) {
   );
 }
 
-async function planChibistack(io, { targets, commit, deploy, version }) {
+async function planChibistack(io, opts) {
+  const { targets, commit, deploy, version } = opts;
+
   const [live, tips] = await Promise.all([
     overview(io, targets),
     refs(
@@ -136,8 +138,22 @@ async function planChibistack(io, { targets, commit, deploy, version }) {
   }
 
   return async () => {
-    if (updates.length)
+    if (updates.length) {
+      await io.publishHosted(opts);
+
+      const current = await refs(io, [
+        "main",
+        ...targets.map((t) => branches[t]),
+      ]);
+
+      requireValue(
+        current.main === commit &&
+          targets.every((t) => current[branches[t]] === tips[branches[t]]),
+        "Hosted release inputs changed before push",
+      );
       await io.command("git", "push", "--atomic", remote, ...updates);
+    }
+
     await until(io, deploy ? 25 : 1, "Chibistack", async () => {
       const next = await overview(io, targets);
 
@@ -352,6 +368,10 @@ export async function hostedRelease(argv, io = hostedIO) {
       commit: { type: "string" },
       version: { type: "string" },
       deploy: flag,
+      prepare: flag,
+      out: { type: "string" },
+      expect: { type: "string" },
+      "host-signing-overlay": { type: "string" },
       "verify-only": flag,
       relay: flag,
       chibistack: flag,
@@ -373,7 +393,26 @@ export async function hostedRelease(argv, io = hostedIO) {
       /^\d+\.\d+\.\d+$/u.test(version ?? ""),
     "Specify --commit SHA --version X.Y.Z and --relay, --chibistack, --landing or --demo. Choose --verify-only (default) or --deploy",
   );
-  const opts = { commit, version, deploy, targets };
+
+  const opts = {
+    commit,
+    version,
+    deploy,
+    targets,
+    out: v.out,
+    expect: v.expect,
+    overlay: v["host-signing-overlay"],
+  };
+
+  if (v.prepare) {
+    requireValue(
+      !deploy && !v["verify-only"] && !v.relay && targets.length && v.out,
+      "Use --prepare --out DIR for a website or demo build",
+    );
+    const { prepareHosted } = await import("./lib/hosted-publisher.mjs");
+
+    return prepareHosted(opts);
+  }
 
   const tasks = await Promise.all(
     [

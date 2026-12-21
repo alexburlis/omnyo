@@ -101,7 +101,61 @@ test("deriveAndroidVersionCode maps semver monotonically and rejects overflow", 
   assert.throws(() => deriveAndroidVersionCode("not-a-version"), /Invalid/u);
 });
 
-test("Policy B: desktop change locks Mac, Windows, and Linux together while skipping aligned mobile", (t) => {
+test("only Android selection and receipts impose Android versionCode limits", (t) => {
+  const version = "1.0.1000";
+  const repo = createRepoFixture(version);
+  t.after(repo.cleanup);
+
+  const head = repo.save({
+    "apps/desktop/src/main.ts": "export const desktop = 2;\n",
+    "apps/mobile/src/App.tsx": "export const mobile = 2;\n",
+  });
+
+  const planFor = (platforms) =>
+    classifyPublicChannels({
+      platforms,
+      repository: repo.root,
+      head,
+      baselines: {
+        publicMac: repo.base,
+        ios: repo.base,
+        publicAndroid: repo.base,
+      },
+    });
+
+  const expected = { expectedVersion: version, expectedCommit: head };
+  const receipt = { version, sourceCommit: head };
+
+  for (const platform of ["mac", "ios"]) {
+    const plan = planFor(platform);
+    const group = platform === "mac" ? plan.parity.desktop : plan.parity.mobile;
+    assert.equal(group.targetVersion, version);
+    assert.equal(plan.parity.mobile.androidVersionCode, null);
+
+    const proof = assertPreparedVersionParity({
+      ...expected,
+      [platform]: receipt,
+    });
+
+    assert.equal(proof.androidVersionCode, null);
+  }
+
+  assert.throws(() => planFor("android"), /packing range/u);
+  assert.throws(
+    () =>
+      assertPreparedVersionParity({
+        ...expected,
+        android: {
+          ...receipt,
+          packageName: "com.omnyohq.app",
+          versionCode: 101000,
+        },
+      }),
+    /packing range/u,
+  );
+});
+
+test("shared desktop change selects each requested desktop and skips mobile", (t) => {
   const repo = createRepoFixture("1.0.350");
   t.after(repo.cleanup);
 
@@ -121,6 +175,7 @@ test("Policy B: desktop change locks Mac, Windows, and Linux together while skip
   );
 
   const plan = classifyPublicChannels({
+    platforms: "all",
     repository: repo.root,
     head,
     baselines: {
@@ -145,29 +200,30 @@ test("Policy B: desktop change locks Mac, Windows, and Linux together while skip
   const byId = Object.fromEntries(plan.channels.map((c) => [c.id, c]));
 
   assert.equal(plan.parity.policy, RELEASE_VERSION_POLICY);
-  assert.equal(plan.parity.desktop.status, "lockstep-release-required");
+  assert.equal(plan.parity.desktop.status, "release-required");
   assert.equal(plan.parity.desktop.targetVersion, "1.0.351");
   assert.equal(byId["public-mac"].status, "required");
   assert.equal(byId["public-windows"].status, "required");
   assert.equal(byId["public-linux"].status, "required");
 
-  assert.equal(plan.parity.mobile.status, "aligned");
+  assert.equal(plan.parity.mobile.status, "current");
   assert.equal(plan.parity.mobile.required, false);
   assert.equal(byId["internal-testflight-ios"].status, "skip");
   assert.equal(byId["public-android"].status, "skip");
 
   const table = formatSummaryTable(plan);
-  assert.match(table, /lockstep-desktop-sync-mobile/u);
+  assert.match(table, /independent-platforms/u);
   assert.match(table, /public-windows/u);
   assert.match(table, /public-linux/u);
   assert.match(table, /public-android/u);
 });
 
-test("Policy B: live desktop drift and live mobile drift each force lockstep sync", (t) => {
+test("version drift alone never requires a build", (t) => {
   const repo = createRepoFixture("1.0.351");
   t.after(repo.cleanup);
 
   const plan = classifyPublicChannels({
+    platforms: "all",
     repository: repo.root,
     head: repo.base,
     baselines: {
@@ -191,8 +247,8 @@ test("Policy B: live desktop drift and live mobile drift each force lockstep syn
 
   const byId = Object.fromEntries(plan.channels.map((c) => [c.id, c]));
 
-  assert.equal(plan.parity.desktop.status, "drift-sync-required");
-  assert.equal(plan.parity.mobile.status, "drift-sync-required");
+  assert.equal(plan.parity.desktop.status, "current");
+  assert.equal(plan.parity.mobile.status, "current");
   assert.equal(plan.parity.mobile.androidVersionCode, 100351);
 
   for (const id of [
@@ -202,12 +258,12 @@ test("Policy B: live desktop drift and live mobile drift each force lockstep syn
     "internal-testflight-ios",
     "public-android",
   ]) {
-    assert.equal(byId[id].status, "required", id);
-    assert.equal(byId[id].targetVersion, "1.0.351", id);
+    assert.equal(byId[id].status, "skip", id);
+    assert.equal(byId[id].targetVersion, byId[id].liveVersion, id);
   }
 });
 
-test("Policy B: mobile-only change syncs both iOS and Android while keeping aligned desktops skipped", (t) => {
+test("shared mobile change selects both requested mobile platforms and skips desktops", (t) => {
   const repo = createRepoFixture("1.0.351");
   t.after(repo.cleanup);
 
@@ -216,6 +272,7 @@ test("Policy B: mobile-only change syncs both iOS and Android while keeping alig
   });
 
   const plan = classifyPublicChannels({
+    platforms: "all",
     repository: repo.root,
     head,
     baselines: {
@@ -239,12 +296,12 @@ test("Policy B: mobile-only change syncs both iOS and Android while keeping alig
 
   const byId = Object.fromEntries(plan.channels.map((c) => [c.id, c]));
 
-  assert.equal(plan.parity.desktop.status, "aligned");
+  assert.equal(plan.parity.desktop.status, "current");
   assert.equal(byId["public-mac"].status, "skip");
   assert.equal(byId["public-windows"].status, "skip");
   assert.equal(byId["public-linux"].status, "skip");
 
-  assert.equal(plan.parity.mobile.status, "lockstep-release-required");
+  assert.equal(plan.parity.mobile.status, "release-required");
   assert.equal(byId["internal-testflight-ios"].status, "required");
   assert.equal(byId["public-android"].status, "required");
 });

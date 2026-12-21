@@ -8,9 +8,6 @@ const execute = promisify(execFile);
 
 const consumer = "apps/server/src/services/system/public-hot-update.ts";
 
-const runtimeConsumer =
-  "packages/omnyo-app/src/app-update/public-hot-runtime.ts";
-
 const sha = /^[a-f0-9]{40}$/u;
 
 export async function computeRuntimeCompatHashAtCommit(repoRoot, commit) {
@@ -71,18 +68,18 @@ export async function planPublicHot(
       throw new Error("Unresolved public hot baseline");
     await git("merge-base", "--is-ancestor", baseCommit, commit);
 
-    const [installed, hasRuntimeConsumer] = await Promise.all([
-      git("ls-tree", "--name-only", baseCommit, "--", consumer),
-      git("ls-tree", "--name-only", baseCommit, "--", runtimeConsumer),
-    ]);
-
-    const allowHotRuntime = hasRuntimeConsumer === runtimeConsumer;
+    const installed = await git(
+      "ls-tree",
+      "--name-only",
+      baseCommit,
+      "--",
+      consumer,
+    );
 
     const base = await classifyHotInputs({
       repoRoot,
       baseCommit,
       commit,
-      allowHotRuntime,
     });
 
     if (base.compiled) return { ...candidate, ...base, kind: "compiled" };
@@ -140,7 +137,6 @@ export async function planPublicHot(
           repoRoot,
           baseCommit: sourceCommit,
           commit,
-          allowHotRuntime,
         })
       : base;
 

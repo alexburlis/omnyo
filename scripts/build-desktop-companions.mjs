@@ -14,6 +14,7 @@ import {
 import { isAbsolute, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs, promisify } from "node:util";
+import { requireDailyClaim } from "./daily-native.mjs";
 import { mapLimit, resolveGitCommonCacheDir } from "./lib/build-cache.mjs";
 
 const execFileAsync = promisify(execFile);
@@ -88,18 +89,15 @@ export function companionTargetLayout(platform, arch, version) {
   return { name, alias, feed, appDir };
 }
 
-export function parseCompanionPlatforms(raw = "windows,linux") {
-  const values = raw
-    .split(",")
-    .map((entry) => entry.trim())
-    .filter(Boolean);
+export function parseCompanionPlatforms(raw) {
+  const values = Array.isArray(raw) ? raw : [raw];
 
   requireCondition(
-    values.length > 0 && values.every((p) => p === "windows" || p === "linux"),
-    `Unsupported --platforms value "${raw}" (expected windows, linux, or windows,linux)`,
+    values.length === 1 && ["windows", "linux"].includes(values[0]),
+    "Expected exactly one --platforms value (windows or linux)",
   );
 
-  return [...new Set(values)];
+  return values;
 }
 
 async function digestFile(path) {
@@ -338,9 +336,10 @@ export async function buildDesktopCompanions({
   outDir,
   commit,
   version,
-  platforms = ["windows", "linux"],
+  platforms,
 }) {
   const startedAt = Date.now();
+  const [platform] = parseCompanionPlatforms(platforms);
   requireCondition(
     SHA_PATTERN.test(commit),
     "Expected full 40-char commit SHA",
@@ -352,10 +351,12 @@ export async function buildDesktopCompanions({
   requireCondition(isAbsolute(outDir), "Expected absolute --out directory");
   requireCondition(
     Boolean(process.env.OMNYO_BUILD_QUEUE_HELD),
-    "Run build-desktop-companions.mjs through scripts/build-queue.mjs",
+    "Run build-desktop-companions.mjs through the daily-native.mjs build queue",
   );
 
   const resolvedOut = resolve(outDir);
+  const receiptPath = join(resolvedOut, platform + ".json");
+  await requireDailyClaim({ platform, commit, version, receipt: receiptPath });
   await mkdir(resolvedOut, { recursive: true, mode: 0o700 });
   await verifySource(repoRoot, commit, version);
 
@@ -402,9 +403,7 @@ export async function buildDesktopCompanions({
   const pins = extractCompanionNativePins(
     lockText,
     COMPANION_NATIVE_PACKAGES.filter((name) =>
-      platforms.some((platform) =>
-        name.includes(platform === "windows" ? "-win32-" : "-linux-"),
-      ),
+      name.includes(platform === "windows" ? "-win32-" : "-linux-"),
     ),
   );
 
@@ -438,11 +437,7 @@ export async function buildDesktopCompanions({
 
   const packageEnv = { ...env, OMNYO_ALLOW_CROSS_PACKAGE: "1" };
 
-  const targets = platforms.flatMap((platform) =>
-    ["arm64", "x64"].map((arch) => [platform, arch]),
-  );
-
-  for (const [platform, arch] of targets) {
+  for (const arch of ["arm64", "x64"]) {
     await buildTarget(
       repoRoot,
       resolvedOut,
@@ -454,35 +449,24 @@ export async function buildDesktopCompanions({
   }
 
   await verifySource(repoRoot, commit, version);
-  const receipts = {};
 
-  for (const platform of platforms) {
-    receipts[platform] = {
-      version,
-      sourceCommit: commit,
-      artifacts: {
-        x64: await verifyFeed(resolvedOut, platform, "x64", version, commit),
-        arm64: await verifyFeed(
-          resolvedOut,
-          platform,
-          "arm64",
-          version,
-          commit,
-        ),
-      },
-    };
-    await writeAtomicJson(
-      join(resolvedOut, `${platform}.json`),
-      receipts[platform],
-    );
-  }
+  const receipt = {
+    version,
+    sourceCommit: commit,
+    artifacts: {
+      x64: await verifyFeed(resolvedOut, platform, "x64", version, commit),
+      arm64: await verifyFeed(resolvedOut, platform, "arm64", version, commit),
+    },
+  };
+
+  await writeAtomicJson(receiptPath, receipt);
 
   return {
     commit,
     version,
-    platforms,
+    platforms: [platform],
     elapsedMs: Date.now() - startedAt,
-    receipts,
+    receipts: { [platform]: receipt },
   };
 }
 
@@ -496,13 +480,13 @@ if (
         commit: { type: "string" },
         version: { type: "string" },
         out: { type: "string" },
-        platforms: { type: "string" },
+        platforms: { type: "string", multiple: true },
       },
     });
 
     if (!values.commit || !values.version || !values.out) {
       throw new Error(
-        "Usage: node scripts/build-desktop-companions.mjs --commit FULL_SHA --version VERSION --out ABSOLUTE_DIR [--platforms windows,linux]",
+        "Usage: node scripts/build-desktop-companions.mjs --commit FULL_SHA --version VERSION --out ABSOLUTE_DIR --platforms windows|linux",
       );
     }
 
@@ -511,7 +495,7 @@ if (
       outDir: values.out,
       commit: values.commit,
       version: values.version,
-      platforms: parseCompanionPlatforms(values.platforms),
+      platforms: values.platforms,
     });
 
     process.stdout.write(JSON.stringify(result, null, 2) + "\n");

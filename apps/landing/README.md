@@ -3,8 +3,8 @@
 The public website at `https://omnyohq.com` is the TanStack Start app in
 `apps/web`. This folder keeps only what the production host builds and runs:
 
-- `Containerfile`: builds `apps/web` and runs it as a Node server. It sets the
-  website's public Sentry DSN for production builds; other builds report nothing.
+- `Containerfile`: verifies the Mac-built bundle and runs its Node server.
+  The release Mac sets the public website Sentry DSN at build time.
 - `.containerignore`: limits the build context to the files the build reads.
 - `scripts/chibistack-test.mjs`: the offline image test at `/app/test`.
 
@@ -41,9 +41,9 @@ To run the image test against a local build, copy `apps/web/dist`,
 
 ## Release
 
-The production host builds this app from source. It follows the
-`landing-release` branch of this repository, so a fast-forward push of that
-branch to a reviewed `main` commit deploys the website:
+Use the [hosted publisher](../desktop/README.md#verify-companions-and-hosted-deployments)
+with `--landing`. It builds and tests on the Mac and verifies the signed
+download before advancing `landing-release` to the approved main commit.
 
 1. Within about a minute the host reads the new tip, checks with GitHub that it
    descends from the live commit and fetches it.
