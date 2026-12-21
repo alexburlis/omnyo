@@ -58,6 +58,47 @@ describe("callPluginRpc", () => {
     expect(headers.get("x-omnyo-app-surface")).toBe("web");
   });
 
+  it("allows a slow Canvas project read to finish within its extended deadline", async () => {
+    vi.useFakeTimers();
+
+    try {
+      const fetchImpl = vi.fn<FetchLike>(
+        (_url, init) =>
+          new Promise((resolve, reject) => {
+            const signal = init?.signal;
+
+            if (!signal) throw new Error("Missing page read deadline");
+            signal.addEventListener("abort", () => reject(signal.reason), {
+              once: true,
+            });
+            setTimeout(
+              () => resolve(jsonResponse({ ok: true, result: "loaded" })),
+              6_500,
+            );
+          }),
+      );
+
+      const options = { pageLoad: true, timeoutMs: 10_000 } as const;
+
+      const read = callPluginRpc(
+        fetchImpl,
+        "canvas",
+        "project.get",
+        { projectId: "proj_demo00000001" },
+        options,
+      );
+
+      await Promise.all([
+        expect(read).resolves.toBe("loaded"),
+        vi.advanceTimersByTimeAsync(6_500),
+      ]);
+      expect(fetchImpl).toHaveBeenCalledOnce();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it.each(["headers", "body"])(
     "aborts a stalled page read during %s and permits a fresh read",
     async (phase) => {
