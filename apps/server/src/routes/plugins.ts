@@ -6,6 +6,7 @@ import { clearPluginHomeThreads } from "@omnyo/db";
 import type { PluginUpdateJobs } from "../services/plugins/plugin-update-jobs.js";
 import { timingSafeEqual } from "node:crypto";
 import { readFile } from "node:fs/promises";
+import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import { brotliCompress, constants as zlibConstants, gzip } from "node:zlib";
 import type { Context, Hono } from "hono";
@@ -1655,7 +1656,21 @@ export function registerPluginRoutes(
       }
     }
 
-    const lookup = plugins.getRpcHandler(id, method);
+    let lookup = plugins.getRpcHandler(id, method);
+
+    for (const waitMs of [100, 300, 600]) {
+      if (
+        lookup.outcome !== "not-running" ||
+        lookup.status !== "starting" ||
+        callerResolution.caller.kind !== "client"
+      )
+        break;
+
+      await delay(waitMs);
+
+      if (context.req.raw.signal.aborted) break;
+      lookup = plugins.getRpcHandler(id, method);
+    }
 
     if (lookup.outcome !== "found") {
       const failure = formatWireLookupFailure(

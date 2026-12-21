@@ -624,6 +624,50 @@ describe("plugin wire surfaces (http/rpc dispatcher + realtime)", () => {
     });
   });
 
+  it("waits for a starting plugin before dispatching the RPC exactly once", async () => {
+    const lookup = vi
+      .spyOn(harness.pluginService, "getRpcHandler")
+      .mockReturnValueOnce({
+        outcome: "not-running",
+        status: "starting",
+        detail: null,
+      });
+
+    const invoke = vi.spyOn(harness.pluginService, "invokeRpcHandler");
+
+    const response = await rpc(harness, "echo", { x: 1 });
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      ok: true,
+      result: { echoed: { x: 1 } },
+    });
+    expect(lookup).toHaveBeenCalledTimes(2);
+    expect(invoke).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["starting", "error"] as const)(
+    "returns 503 without dispatch when the plugin stays %s",
+    async (status) => {
+      const lookup = vi
+        .spyOn(harness.pluginService, "getRpcHandler")
+        .mockReturnValue({ outcome: "not-running", status, detail: null });
+
+      const invoke = vi.spyOn(harness.pluginService, "invokeRpcHandler");
+
+      const response = await rpc(harness, "echo", { x: 1 });
+
+      expect(response.status).toBe(503);
+      expect(await response.json()).toEqual({
+        ok: false,
+        error: `plugin "wire" is not running (status: ${status})`,
+      });
+
+      if (status === "error") expect(lookup).toHaveBeenCalledTimes(1);
+      expect(invoke).not.toHaveBeenCalled();
+    },
+  );
+
   it("rpc: happy path, handler error → 500 envelope, unknown method → 404", async () => {
     const ok = await rpc(harness, "echo", { x: 1 });
     expect(ok.status).toBe(200);
