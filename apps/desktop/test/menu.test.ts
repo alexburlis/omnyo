@@ -153,12 +153,15 @@ describe("application menu", () => {
 
     const fileMenu = template.find((item) => item.label === "File");
     const submenu = fileMenu?.submenu as MenuItemConstructorOptions[];
-    const reopen = submenu.find((item) => item.label === "Reopen Closed Tab");
+
+    const reopen = submenu.find(
+      (item) => item.label === "Reopen Closed Panel Tab",
+    );
 
     expect(reopen?.accelerator).toBe("CommandOrControl+Shift+T");
     expect(reopen?.registerAccelerator).toBe(false);
     reopen?.click?.({} as never, {} as BaseWindow, {} as never);
-    expect(reopenClosedTab).toHaveBeenCalledWith("pane.tab.reopen");
+    expect(reopenClosedTab).toHaveBeenCalledWith("panel.reopenClosedTab");
   });
 
   it("exposes Close Window as the close role on Cmd/Ctrl+Shift+W", () => {
@@ -181,12 +184,12 @@ describe("application menu", () => {
 
     const fileMenu = template.find((item) => item.label === "File");
     const submenu = fileMenu?.submenu as MenuItemConstructorOptions[];
-    const closeTab = submenu.find((item) => item.label === "Close Tab");
+    const closeTab = submenu.find((item) => item.label === "Close Panel Tab");
 
     expect(closeTab?.accelerator).toBe("CommandOrControl+W");
     expect(closeTab?.registerAccelerator).toBe(false);
     closeTab?.click?.({} as never, {} as BaseWindow, {} as never);
-    expect(dispatchCommand).toHaveBeenCalledWith("pane.tab.close");
+    expect(dispatchCommand).toHaveBeenCalledWith("panel.close");
   });
 
   it.each(["Minimalist", "Detailed"])(

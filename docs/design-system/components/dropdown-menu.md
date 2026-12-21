@@ -295,7 +295,6 @@ Counts are from 17 December 2026 and leave out tests and stories. Family [`menus
 
 | Site | What it does |
 | --- | --- |
-| `apps/app/src/views/thread-detail/PaneTabStrip.tsx:632` | `role="menu"` list with hand-written arrow keys |
 | `apps/app/src/views/thread-detail/PaneMaximizeButton.tsx:201` | `PopoverContent role="menu"` opened on hover |
 | `apps/app/src/components/sidebar/AccountCard.tsx:449` | Inline Theme list of `menuitemradio` buttons |
 | `standalone-plugins/project-actions/bar-view.tsx:471` | `<details className="pa-menu">` with `.pa-popover` |

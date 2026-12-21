@@ -3,6 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { constants, createReadStream } from "node:fs";
 import {
   copyFile,
+  lstat,
   mkdir,
   open,
   readdir,
@@ -667,6 +668,9 @@ export function buildSteps({
       title: "Snapshot the signed archive and submit it to Apple",
       phase: "prepare",
       actions: [
+        check("verify signed Mac bundle permissions", (effects) =>
+          effects.verifyBundlePermissions(app),
+        ),
         check("freeze signed input and job", async (effects) => {
           await effects.writeText(
             job,
@@ -760,6 +764,9 @@ export function buildSteps({
           { cwd: root },
         ),
         exec(["xcrun", "stapler", "validate", extractedApp], { cwd: root }),
+        check("verify extracted Mac bundle permissions", (effects) =>
+          effects.verifyBundlePermissions(extractedApp),
+        ),
         check(
           "verify bundled host artifact release signature inside extracted app",
           (effects) =>
@@ -1312,6 +1319,28 @@ function runGit(root, args) {
   });
 }
 
+async function verifyBundlePermissions(path) {
+  const info = await lstat(path);
+
+  if (info.isSymbolicLink()) return;
+  const directory = info.isDirectory();
+
+  if (!directory && !info.isFile())
+    throw new Error(`Unexpected Mac bundle entry ${path}`);
+
+  const required = directory || (info.mode & 0o100) !== 0 ? 0o555 : 0o444;
+
+  if ((info.mode & required) !== required)
+    throw new Error(
+      `Restricted Mac bundle permissions on ${path}. Rebuild with umask 022.`,
+    );
+
+  if (directory) {
+    for (const name of await readdir(path))
+      await verifyBundlePermissions(join(path, name));
+  }
+}
+
 async function hashFile(path) {
   const hash = createHash("sha256");
 
@@ -1388,6 +1417,7 @@ export function createRealEffects({ root, env = process.env }) {
     },
     prepareRuntime: preparePublicRuntime,
     refreshRuntimeIdentity: refreshPublicRuntimeIdentity,
+    verifyBundlePermissions,
     verifyBundledHostArtifactSignature,
     verifyRelaySnapshot,
     fileSize: async (path) => (await stat(path)).size,

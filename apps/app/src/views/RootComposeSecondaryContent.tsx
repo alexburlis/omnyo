@@ -76,10 +76,7 @@ export function RootComposeSecondaryContent({
   const paneContext = useOptionalPaneContext();
   const isSplitPane = paneContext?.isSplitPane === true;
 
-  const hasExternalHeader =
-    isSplitPane ||
-    paneContext?.isBoundedPane === true ||
-    (!isCompactHomeLayout && (paneContext?.tabs?.length ?? 0) >= 2);
+  const hasExternalHeader = isSplitPane || paneContext?.isBoundedPane === true;
 
   const [desktopInfo] = useState(getOmnyoDesktopInfo);
   const usesDesktopChrome = shouldUseMacosDesktopChrome(desktopInfo);

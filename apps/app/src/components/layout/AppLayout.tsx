@@ -819,8 +819,7 @@ export function AppLayout({ children }: AppLayoutProps) {
     if (focusedContent !== null) {
       if (
         focusedContent.kind === "thread" ||
-        focusedContent.kind === "new-thread" ||
-        focusedContent.kind === "chat-picker"
+        focusedContent.kind === "new-thread"
       ) {
         return { kind: "agents" };
       }
@@ -958,7 +957,6 @@ export function AppLayout({ children }: AppLayoutProps) {
   const showHeader =
     !isThreadView &&
     !isRootView &&
-    routePaneContent?.kind !== "chat-picker" &&
     pluginPanelMatch === null &&
     location.pathname !== NEEDS_YOU_ROUTE_PATH;
 
@@ -1064,8 +1062,6 @@ export function AppLayout({ children }: AppLayoutProps) {
   const scopedProject = useSidebarScopedProject();
 
   const pageDocumentTitle = (() => {
-    if (routePaneContent?.kind === "chat-picker") return "New tab";
-
     if (isThreadView) {
       return threadDisplayTitle;
     }

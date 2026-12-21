@@ -42,9 +42,7 @@ import { PANE_MENU_GROUP } from "./thread-header-menu-items";
 const NEW_CHAT_BESIDE_LABEL = "New chat beside";
 
 interface PaneMenuActions {
-  newTab: (() => void) | null;
   newChatBeside: { run: () => void; disabled: boolean } | null;
-  closeOtherTabs: (() => void) | null;
   closePane: (() => void) | null;
 }
 
@@ -53,10 +51,7 @@ function getPaneMenuActions(
   pane: PaneContextValue,
   onRequestClose: (() => void) | null = pane.onRequestClose,
 ): PaneMenuActions {
-  const tabs = pane.tabs ?? [];
-
   return {
-    newTab: pane.onNewTab ?? null,
     newChatBeside:
       pane.onSplitRight === undefined
         ? null
@@ -64,22 +59,13 @@ function getPaneMenuActions(
             run: pane.onSplitRight,
             disabled: pane.canSplitRight === false,
           },
-    closeOtherTabs:
-      tabs.length > 1 && pane.onCloseOtherTabs !== undefined
-        ? pane.onCloseOtherTabs
-        : null,
     closePane:
       pane.isSplitPane && onRequestClose !== null ? onRequestClose : null,
   };
 }
 
 function hasPaneMenuActions(actions: PaneMenuActions): boolean {
-  return (
-    actions.newTab !== null ||
-    actions.newChatBeside !== null ||
-    actions.closeOtherTabs !== null ||
-    actions.closePane !== null
-  );
+  return actions.newChatBeside !== null || actions.closePane !== null;
 }
 
 /**
@@ -94,15 +80,6 @@ export function usePaneMenuInlineItems({
   const actions = getPaneMenuActions(usePaneContext(), onRequestClose);
   const items: PluginThreadActionsInlineItem[] = [];
 
-  if (actions.newTab !== null) {
-    const run = actions.newTab;
-    items.push({
-      key: "pane/new-tab",
-      group: PANE_MENU_GROUP,
-      action: { icon: "Plus", label: "New tab", run: () => run() },
-    });
-  }
-
   if (actions.newChatBeside !== null) {
     const { run, disabled } = actions.newChatBeside;
     items.push({
@@ -114,15 +91,6 @@ export function usePaneMenuInlineItems({
         disabled,
         run: () => run(),
       },
-    });
-  }
-
-  if (actions.closeOtherTabs !== null) {
-    const run = actions.closeOtherTabs;
-    items.push({
-      key: "pane/close-other-tabs",
-      group: PANE_MENU_GROUP,
-      action: { icon: "X", label: "Close other tabs", run: () => run() },
     });
   }
 
@@ -154,8 +122,7 @@ export function PaneHeaderMenuItems({
   onSelectComplete?: () => void;
 }) {
   const actions = getPaneMenuActions(usePaneContext(), onRequestClose);
-  const { newTab, newChatBeside, closeOtherTabs, closePane } = actions;
-  const newTabShortcut = useAppCommandShortcut("pane.tab.new");
+  const { newChatBeside, closePane } = actions;
   const closePaneShortcut = useAppCommandShortcut("pane.close");
 
   if (!hasPaneMenuActions(actions)) return null;
@@ -169,17 +136,6 @@ export function PaneHeaderMenuItems({
     return (
       <>
         {separatorBefore ? <DropdownMenuSeparator /> : null}
-        {newTab ? (
-          <DropdownMenuItem onSelect={() => run(newTab)}>
-            <Icon name="Plus" aria-hidden="true" />
-            New tab
-            {newTabShortcut ? (
-              <DropdownMenuShortcut>
-                {newTabShortcut.label}
-              </DropdownMenuShortcut>
-            ) : null}
-          </DropdownMenuItem>
-        ) : null}
         {newChatBeside ? (
           <DropdownMenuItem
             disabled={newChatBeside.disabled}
@@ -187,12 +143,6 @@ export function PaneHeaderMenuItems({
           >
             <Icon name="Columns2" aria-hidden="true" />
             {NEW_CHAT_BESIDE_LABEL}
-          </DropdownMenuItem>
-        ) : null}
-        {closeOtherTabs ? (
-          <DropdownMenuItem onSelect={() => run(closeOtherTabs)}>
-            <Icon name="X" aria-hidden="true" />
-            Close other tabs
           </DropdownMenuItem>
         ) : null}
         {closePane ? (
@@ -213,15 +163,6 @@ export function PaneHeaderMenuItems({
   return (
     <>
       {separatorBefore ? <ContextMenuSeparator /> : null}
-      {newTab ? (
-        <ContextMenuItem onSelect={() => run(newTab)}>
-          <Icon name="Plus" aria-hidden="true" />
-          New tab
-          {newTabShortcut ? (
-            <ContextMenuShortcut>{newTabShortcut.label}</ContextMenuShortcut>
-          ) : null}
-        </ContextMenuItem>
-      ) : null}
       {newChatBeside ? (
         <ContextMenuItem
           disabled={newChatBeside.disabled}
@@ -229,12 +170,6 @@ export function PaneHeaderMenuItems({
         >
           <Icon name="Columns2" aria-hidden="true" />
           {NEW_CHAT_BESIDE_LABEL}
-        </ContextMenuItem>
-      ) : null}
-      {closeOtherTabs ? (
-        <ContextMenuItem onSelect={() => run(closeOtherTabs)}>
-          <Icon name="X" aria-hidden="true" />
-          Close other tabs
         </ContextMenuItem>
       ) : null}
       {closePane ? (

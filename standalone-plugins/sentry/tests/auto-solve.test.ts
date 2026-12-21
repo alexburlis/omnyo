@@ -1934,4 +1934,111 @@ describe("Sentry Auto-Solve & Fresh Chat RPCs", () => {
 
     expect(stepLog).toContain("Daily failure safety cap reached (10/10).");
   });
+
+  it("passes through version, attention, and phase metadata in autoSolve.machines", async () => {
+    const draftDocument = {
+      initialContext: {
+        deliveryMode: "draft-pr",
+        targetBranch: "main",
+        mergeMethod: "squash",
+        requireReproduction: true,
+        requireReview: true,
+        sentryTriage: "comment",
+        severityFilter: "error",
+        onFailure: "skip-and-continue",
+        dailyLimit: 5,
+        routeId: "",
+      },
+      states: [
+        {
+          kind: "command",
+          action: {
+            argv: [{ literal: "omnyo" }, { literal: "sentry" }, { literal: "auto-solve" }],
+          },
+        },
+      ],
+    };
+
+    const host = createOwnerHost({
+      pluginId: "sentry",
+      settings: { apiOrigin: "https://de.sentry.io", apiToken: "tok_synthetic" },
+      sdk: {
+        plugins: {
+          callRpc: (request) => {
+            if (request.pluginId !== "state-machines") throw new Error("Unexpected plugin");
+
+            if (request.method === "sm_machine_list") {
+              return {
+                ok: true,
+                value: [
+                  {
+                    machineId: "mch_meta",
+                    projectId: baseRoute.projectId,
+                    name: "Sentry Auto-Solve",
+                    latestVersionId: "ver_3",
+                    latestVersionNumber: 3,
+                    openAttentionCount: 2,
+                    instances: [
+                      {
+                        instanceId: "ins_meta",
+                        lifecycle: "running",
+                        phase: "uncertain",
+                        versionNumber: 2,
+                        stateId: "reproduce",
+                        stateTitle: "Replicate bug",
+                        updatedAt: 1_800_000_000_000,
+                      },
+                    ],
+                  },
+                ],
+              };
+            }
+
+            if (request.method === "sm_machine_draft_get") {
+              return {
+                ok: true,
+                value: {
+                  machineId: "mch_meta",
+                  draftRevision: 1,
+                  document: draftDocument,
+                },
+              };
+            }
+
+            throw new Error(`Unexpected sm method: ${request.method}`);
+          },
+        },
+      },
+    });
+
+    hosts.push(host);
+
+    const runner = new SentryRunner(
+      host.api,
+      async () => ({ apiOrigin: "https://sentry.example.test", apiToken: "fixture" }),
+      async () => Response.json({}),
+    );
+
+    const auto = new SentryAutoSolve(
+      host.api,
+      runner,
+      async () => ({ apiOrigin: "https://sentry.example.test", apiToken: "fixture" }),
+      async () => Response.json({}),
+    );
+
+    const res = await auto.machines(baseRoute.projectId);
+    expect(res.available).toBe(true);
+    expect(res.machines).toHaveLength(1);
+    expect(res.machines[0]).toMatchObject({
+      machineId: "mch_meta",
+      latestVersionNumber: 3,
+      openAttentionCount: 2,
+      instance: {
+        instanceId: "ins_meta",
+        status: "running",
+        phase: "uncertain",
+        versionNumber: 2,
+      },
+    });
+  });
 });

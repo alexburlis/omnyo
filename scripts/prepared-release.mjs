@@ -20,61 +20,10 @@ import {
 } from "./lib/release-codeql.mjs";
 import { needsNativeOverlayForMerge } from "./lib/overlay-inputs.mjs";
 import { mapLimit } from "./lib/build-cache.mjs";
+import { checks } from "./lib/release-checks.mjs";
+import { runReleaseChecks } from "./lib/release-workers.mjs";
 
 const targetMs = 120_000;
-
-const checks = [
-  ["exec", "oxlint", "--config", ".oxlintrc.json", "."],
-  [
-    "exec",
-    "turbo",
-    "run",
-    "lint",
-    "--filter=@omnyo/relay",
-    "--filter=./standalone-plugins/*",
-    "--concurrency=4",
-    "--output-logs=errors-only",
-  ],
-  [
-    "exec",
-    "turbo",
-    "run",
-    "typecheck",
-    "--filter=./apps/*",
-    "--filter=./packages/*",
-    "--filter=./plugins/*",
-    "--filter=./standalone-plugins/*",
-    "--output-logs=errors-only",
-  ],
-  [
-    "exec",
-    "turbo",
-    "run",
-    "build",
-    "--filter=@omnyo/cli",
-    "--output-logs=errors-only",
-  ],
-  ["test:scripts"],
-  ["--filter", "omnyo-app", "test", "test/app-update-npm-revision.test.ts"],
-  [
-    "--filter",
-    "@omnyo/db",
-    "exec",
-    "vitest",
-    "run",
-    "test/query-plans.test.ts",
-    "test/migration-journal.test.ts",
-    "test/data/retained-event-outputs.test.ts",
-  ],
-  [
-    "--filter",
-    "@omnyo/server",
-    "exec",
-    "vitest",
-    "run",
-    "test/services/retained-output-sweeps.test.ts",
-  ],
-];
 
 export function releaseTiming(requestedAt, finishedAt, wait) {
   if (requestedAt === null || finishedAt < requestedAt)
@@ -396,7 +345,7 @@ function production(root) {
               argv: [
                 "sh",
                 "-c",
-                "pnpm run check:overlays && node --test scripts/*.test.mjs scripts/performance-actions/*.test.mjs",
+                "pnpm run check:overlays && node --test --test-concurrency=4 scripts/*.test.mjs scripts/performance-actions/*.test.mjs",
               ],
               cwd: root,
               env: {},
@@ -420,17 +369,15 @@ function production(root) {
         timings[index] = { args: args.join(" "), ms: Date.now() - checkStart };
       };
 
-      const runLane = async (indices) => {
-        for (const index of indices) {
-          await runOne(index);
-        }
-      };
-
-      await Promise.all([
-        runLane([3, 2, 1]),
-        runLane([4]),
-        runLane([0, 5, 6, 7]),
-      ]);
+      await runReleaseChecks({
+        directory,
+        sourceCommit: context.sourceCommit,
+        runOne,
+        log: effects.log,
+        recordWorker: ({ index, ms }, hostId) => {
+          timings[index] = { args: checks[index].join(" "), ms, hostId };
+        },
+      });
 
       const totalMs = Date.now() - startedAt;
 

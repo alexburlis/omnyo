@@ -263,6 +263,18 @@ export const overlayRegistry = [
     minActions: 1,
     trigger: '[aria-label="Open Slack import"]',
   },
+  {
+    id: "StateMachineUpgradeDialog",
+    kind: "flow",
+    minActions: 2,
+    sites: [
+      "standalone-plugins/state-machines/src/ui/instance/UpgradeInstanceDialog.tsx#UpgradeInstanceDialog Dialog",
+    ],
+    viewports: [
+      [920, 480, 1],
+      [390, 480, 1],
+    ],
+  },
 ];
 
 export function nativeOverlayRuns(registry = overlayRegistry) {

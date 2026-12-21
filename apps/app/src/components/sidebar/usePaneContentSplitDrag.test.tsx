@@ -16,7 +16,7 @@ import {
   createPaneNode,
   findPane,
   findPaneByThread,
-  findTabByContent,
+  findPaneByContent,
   getActiveContent,
   type LayoutNode,
   type PaneContent,
@@ -58,7 +58,7 @@ function makePane(paneId: string, threadId: string): LayoutNode {
 
 function twoPanes(focusedPaneId = "pane-2"): SplitLayout {
   return {
-    version: 2,
+    version: 3,
     root: {
       type: "split",
       dir: "row",
@@ -194,14 +194,14 @@ describe("usePaneContentSplitDrag — real drag session and fallback drops", () 
   }
 
   it.each([false, true])(
-    "opens a tab destination from Settings with existing layout %s",
+    "opens a split destination from Settings with existing layout %s",
     (warm) => {
       const store = createStore();
       store.set(splitLayoutAtom, warm ? twoPanes() : null);
       const onNavigate = vi.fn();
 
-      function TabButton() {
-        const { openInTab } = usePaneContentSplitDrag({
+      function SplitButton() {
+        const { openInSplit } = usePaneContentSplitDrag({
           content: {
             kind: "plugin-panel",
             pluginId: "team-chat",
@@ -215,7 +215,7 @@ describe("usePaneContentSplitDrag — real drag session and fallback drops", () 
         });
 
         return (
-          <button type="button" onClick={openInTab}>
+          <button type="button" onClick={openInSplit}>
             Team
           </button>
         );
@@ -224,7 +224,7 @@ describe("usePaneContentSplitDrag — real drag session and fallback drops", () 
       render(
         <Provider store={store}>
           <MemoryRouter initialEntries={["/settings"]}>
-            <TabButton />
+            <SplitButton />
             <LocationProbe />
           </MemoryRouter>
         </Provider>,
@@ -235,11 +235,7 @@ describe("usePaneContentSplitDrag — real drag session and fallback drops", () 
         "/plugins/team-chat/chat/c/release?msg=msg_test#reply",
       );
 
-      if (warm) {
-        expect(
-          findPane(store.get(splitLayoutAtom)!.root, "pane-2")?.tabs,
-        ).toHaveLength(2);
-      }
+      if (warm) expect(countPanes(store.get(splitLayoutAtom)!.root)).toBe(3);
     },
   );
 
@@ -402,7 +398,7 @@ describe("usePaneContentSplitDrag — real drag session and fallback drops", () 
     expect(focused.focusedPaneId).toBe("pane-1");
   });
 
-  it("opens as a tab with a toast when workspace width rejects another split", () => {
+  it("replaces the focused destination with a notice when workspace width rejects another split", () => {
     const toastSpy = vi
       .spyOn(appToast, "message")
       .mockImplementation(() => "toast-id");
@@ -428,9 +424,11 @@ describe("usePaneContentSplitDrag — real drag session and fallback drops", () 
     const layout = store.get(splitLayoutAtom)!;
     expect(countPanes(layout.root)).toBe(2);
     expect(
-      findTabByContent(layout.root, threadContent("thr_3")),
+      findPaneByContent(layout.root, threadContent("thr_3")),
     ).not.toBeNull();
-    expect(findPane(layout.root, "pane-2")?.tabs).toHaveLength(2);
+    expect(findPane(layout.root, "pane-2")?.content).toEqual(
+      threadContent("thr_3"),
+    );
     expect(toastSpy).toHaveBeenCalledWith(PANE_LIMIT_TOAST_MESSAGE);
   });
 

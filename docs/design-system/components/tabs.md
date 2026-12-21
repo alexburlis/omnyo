@@ -27,7 +27,8 @@ A row of tabs on a recessed track, each showing its own panel below. It shares i
 | Each choice is a top-level place of the app and may carry a badge (Chats, Bots, Team) | [Navigation strip](navigation-strip.md) |
 | A flow that someone moves through in order | [Steps](step-indicator.md) |
 | A titled group that folds | [Section](section-header.md) |
-| Open chats and files in a pane, with close buttons | The app's `PaneTabStrip` (see [app parts](../app-parts.md) and [closeable tabs](../migration/closeable-tabs.md)) |
+| Switch between chats | Use the sidebar. Each workspace pane shows one chat or tool. |
+| Closeable tabs for files, terminals and browsers in the right panel | The app’s [`TabPill`](../app-parts.md#closeable-tabs) |
 | Picking the item that a panel shows, from a list | [List row](list-row.md) |
 
 ## Exports
@@ -208,7 +209,7 @@ Family: [`tabs`](../migration/tabs.md). Recognise them by an element with `role=
 | `plugins/tasks/views/work/rail.tsx:409` | Stage lanes | Each tab carries a signal dot and a count; Tabs has no badge slot, so check [Navigation strip](navigation-strip.md) first |
 | `standalone-plugins/canvas/components/editor.tsx:117` | Canvas tools | Styled by the plugin's `cnv-workbench-tabs` CSS class |
 
-Leave alone: `apps/app/src/views/thread-detail/PaneTabStrip.tsx:489` (closeable pane tabs, [`closeable-tabs`](../migration/closeable-tabs.md)) and `apps/app/src/components/showcase-hero/ShowcaseHeroCarousel.tsx:373` (a carousel pager). `plugins/plugin-api-docs/src/wireframes.tsx:894` draws a single `role="tab"` in a guide picture; leave it too.
+Keep the carousel pager in `ShowcaseHeroCarousel.tsx` and the example tab in `plugins/plugin-api-docs/src/wireframes.tsx`.
 
 ## Example
 

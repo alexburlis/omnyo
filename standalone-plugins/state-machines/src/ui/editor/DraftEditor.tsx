@@ -352,21 +352,35 @@ function DraftEditorLoaded({ initial, selection }: { initial: DraftView; selecti
       views={viewControls}
       banner={
         <>
-          {published === null ? null : (
-            <Alert
-              tone="info"
-              actions={
-                <Button
-                  size="xs"
-                  onClick={() => go({ screen: "machine", machineId: initial.machineId })}
-                >
-                  Go to activity
-                </Button>
-              }
-            >
-              Published v{published}. Start an instance from the Activity tab.
-            </Alert>
-          )}
+          {published === null
+            ? null
+            : (() => {
+                const activeOlder = machine?.instances.find(
+                  (item) =>
+                    (item.lifecycle === "running" ||
+                      item.lifecycle === "paused" ||
+                      item.lifecycle === "stopping") &&
+                    item.versionNumber < published,
+                );
+
+                return (
+                  <Alert
+                    tone="info"
+                    actions={
+                      <Button
+                        size="xs"
+                        onClick={() => go({ screen: "machine", machineId: initial.machineId })}
+                      >
+                        {activeOlder ? "Go to Activity to switch" : "Go to activity"}
+                      </Button>
+                    }
+                  >
+                    {activeOlder
+                      ? `Published v${published}. Your running instance is still on v${activeOlder.versionNumber}.`
+                      : `Published v${published}. Start an instance from the Activity tab.`}
+                  </Alert>
+                );
+              })()}
           {editor.saveStatus === "conflict" ? (
             <Alert
               tone="warning"

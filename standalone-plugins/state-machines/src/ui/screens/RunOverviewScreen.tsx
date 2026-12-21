@@ -7,6 +7,7 @@ import { useMemo, useState } from "react";
 
 import { AttentionContext } from "../attention/CauseSummary.js";
 import { DecisionActions } from "../attention/DecisionActions.js";
+import { explainFailureText } from "../attention/plain-copy.js";
 import { errorFromCatch, newRequestId, useSmClient } from "../data/client.js";
 import {
   type AttentionDecision,
@@ -346,7 +347,15 @@ export function RunOverviewScreen({
           ) : null}
         </div>
       }
-      meta={overview.verdict ?? `Updated ${formatRelativeDuration(now - overview.updatedAt)} ago`}
+      meta={
+        overview.verdict !== null
+          ? overview.pendingAttention.length > 0
+            ? explainFailureText(overview.verdict, {
+                kind: overview.pendingAttention[0]?.kind,
+              }).headline
+            : overview.verdict
+          : `Updated ${formatRelativeDuration(now - overview.updatedAt)} ago`
+      }
       actions={
         <div className="stm-brief-header-actions">
           {overview.primaryThreadId !== null ? (
@@ -448,52 +457,77 @@ export function RunOverviewScreen({
                 <DecisionActions
                   key={item.attentionId}
                   decisions={item.decisions}
+                  attentionKind={item.kind}
                   onDecide={(decision, evidence) => resolveGate(item, decision, evidence)}
                 />
               </section>
             );
           })}
 
-          {overview.skippedSteps.map((step) => (
-            <section
-              key={step.invocationId}
-              className="stm-brief-decision stm-brief-decision--warning"
-              aria-label="Skipped step warning"
-            >
-              <div className="stm-brief-card-head">
-                <Pill tone="warning">Skipped run</Pill>
-                <span className="stm-brief-card-kicker">{step.stateTitle}</span>
-              </div>
-              <p className="stm-brief-copy">
-                {step.failureReason ??
-                  "This step ended with a warning that is waiting for acknowledgement."}
-              </p>
-              <div className="stm-brief-action-row">
-                <Button
-                  variant="primary"
-                  icon="Check"
-                  pending={
-                    actionState.phase === "busy" && actionState.targetId === step.invocationId
-                  }
-                  onClick={() => void dismissSkipped(step.invocationId)}
-                >
-                  Dismiss warning
-                </Button>
-                {step.threadId !== null ? (
+          {overview.skippedSteps.map((step) => {
+            const explained = explainFailureText(step.failureReason, {
+              outcome: step.status,
+              stateTitle: step.stateTitle,
+            });
+
+            return (
+              <section
+                key={step.invocationId}
+                className="stm-brief-decision stm-brief-decision--warning"
+                aria-label="Skipped step warning"
+              >
+                <div className="stm-brief-card-head">
+                  <Pill tone="warning">Skipped run</Pill>
+                  <span className="stm-brief-card-kicker">{step.stateTitle}</span>
+                </div>
+                <p className="stm-brief-lead">{explained.headline}</p>
+                <p className="stm-brief-copy">{explained.summary}</p>
+                {explained.nextStep === null ? null : (
+                  <p className="m-0 text-xs text-foreground">{explained.nextStep}</p>
+                )}
+                {explained.technicalDetail === null ? null : (
+                  <details className="stm-attention-details">
+                    <summary>
+                      <Icon
+                        name="ChevronRight"
+                        fallback="Circle"
+                        aria-hidden
+                        className="stm-disclosure-icon"
+                      />
+                      Technical details
+                    </summary>
+                    <div className="stm-attention-body">
+                      <code className="font-mono text-xs">{explained.technicalDetail}</code>
+                    </div>
+                  </details>
+                )}
+                <div className="stm-brief-action-row">
                   <Button
-                    variant="ghost"
-                    icon="MessageSquare"
-                    onClick={() => {
-                      if (step.threadId !== null)
-                        navigate.toThread(step.threadId, { experimental_userInitiated: true });
-                    }}
+                    variant="primary"
+                    icon="Check"
+                    pending={
+                      actionState.phase === "busy" && actionState.targetId === step.invocationId
+                    }
+                    onClick={() => void dismissSkipped(step.invocationId)}
                   >
-                    Inspect chat
+                    Dismiss warning
                   </Button>
-                ) : null}
-              </div>
-            </section>
-          ))}
+                  {step.threadId !== null ? (
+                    <Button
+                      variant="ghost"
+                      icon="MessageSquare"
+                      onClick={() => {
+                        if (step.threadId !== null)
+                          navigate.toThread(step.threadId, { experimental_userInitiated: true });
+                      }}
+                    >
+                      Inspect chat
+                    </Button>
+                  ) : null}
+                </div>
+              </section>
+            );
+          })}
 
           <section className="stm-brief-card" aria-label="Root cause">
             <div className="stm-brief-card-head">
@@ -506,9 +540,11 @@ export function RunOverviewScreen({
               <p className="stm-brief-lead">{overview.rootCause.summary}</p>
             ) : (
               <p className="stm-brief-muted">
-                {overview.rowState === "running"
-                  ? "Investigating root cause in active agent step."
-                  : "No separate root cause note recorded."}
+                {overview.pendingAttention.length > 0 || overview.skippedSteps.length > 0
+                  ? "Not reached yet — this run stopped before identifying the bug's root cause."
+                  : overview.rowState === "running"
+                    ? "Investigating root cause in active agent step."
+                    : "No separate root cause note recorded."}
               </p>
             )}
             {overview.rootCause.issueSummary &&

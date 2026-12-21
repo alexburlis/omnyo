@@ -4,7 +4,12 @@ import { useLocation, useNavigate } from "react-router-dom";
 import { useStore } from "jotai";
 import { setPluginEnabled } from "@/hooks/queries/plugin-settings-queries";
 import { maximizedPaneIdAtom, splitLayoutAtom } from "@/lib/split-layout/atoms";
-import { closeTab, findPane, listPanes } from "@/lib/split-layout";
+import {
+  replacePaneContent,
+  removePane,
+  findPane,
+  listPanes,
+} from "@/lib/split-layout";
 import {
   getPluginPanelRoutePluginId,
   getRootComposeRoutePath,
@@ -30,13 +35,14 @@ export function useSetPluginEnabled() {
 
       if (next !== null) {
         for (const pane of listPanes(next.root)) {
-          for (const tab of pane.tabs) {
-            if (
-              tab.content.kind === "plugin-panel" &&
-              tab.content.pluginId === pluginId
-            ) {
-              next = closeTab(next, pane.paneId, tab.tabId);
-            }
+          if (
+            pane.content.kind === "plugin-panel" &&
+            pane.content.pluginId === pluginId
+          ) {
+            next =
+              next.root.type === "pane"
+                ? replacePaneContent(next, pane.paneId, { kind: "new-thread" })
+                : removePane(next, pane.paneId);
           }
         }
       }

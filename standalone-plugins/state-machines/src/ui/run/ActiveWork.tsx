@@ -6,6 +6,12 @@ import { isContainerContextMenuTarget } from "@omnyo/shared-ui/context-menu";
 import { ResourceContextMenu } from "@omnyo/shared-ui/resource-list";
 import { useId, useState } from "react";
 
+import {
+  formatPlainValue,
+  isMeaningfulRuntimeValue,
+  parseDisplayJson,
+  summarizeConfigValues,
+} from "../attention/plain-copy.js";
 import type { InstanceView, StepView } from "../data/contract.js";
 import { displayStepStatus, formatRelativeDuration, stepStatusText } from "../data/projection.js";
 import { IconButton, KvGrid, KvRow } from "../inspector/fields.js";
@@ -318,6 +324,23 @@ function MarkUnknownDialog({
 }
 
 export function ContextCard({ instance }: { instance: InstanceView }) {
+  const props = instance.definition.contextSchema.properties;
+
+  const settingsRows = summarizeConfigValues(instance.definition, instance.context);
+
+  const activeRows = instance.context
+    .filter((entry) => props[entry.path]?.readOnly !== true)
+    .map((entry) => {
+      const parsed = parseDisplayJson(entry.display);
+
+      return {
+        ...entry,
+        parsed,
+        plain: formatPlainValue(parsed, entry.display),
+      };
+    })
+    .filter((entry) => isMeaningfulRuntimeValue(entry.parsed, entry.display));
+
   return (
     <section className="stm-card" aria-labelledby="stm-context">
       <h2 id="stm-context" className="stm-card-title">
@@ -326,21 +349,57 @@ export function ContextCard({ instance }: { instance: InstanceView }) {
       {instance.context.length === 0 && instance.budgets.length === 0 ? (
         <p className="stm-empty-text">No context values.</p>
       ) : null}
+      {activeRows.length > 0 ? (
+        <div className="stm-insp-group">
+          <span className="stm-micro-label">Active values</span>
+          <KvGrid>
+            {activeRows.map((entry) => (
+              <KvRow key={entry.path} label={entry.path} mono={entry.isHash}>
+                <span className="stm-kv-value">{entry.plain}</span>
+                {entry.isHash ? (
+                  <IconButton
+                    icon="Copy"
+                    label={`Copy ${entry.path}`}
+                    onClick={() => void copyToClipboard({ text: entry.plain })}
+                  />
+                ) : null}
+              </KvRow>
+            ))}
+          </KvGrid>
+        </div>
+      ) : null}
+      {settingsRows.length > 0 ? (
+        <div className="stm-insp-group">
+          <span className="stm-micro-label">Settings</span>
+          <KvGrid>
+            {settingsRows.map((row) => (
+              <KvRow key={row.key} label={row.label}>
+                <span className="stm-kv-value">{row.valueText}</span>
+              </KvRow>
+            ))}
+          </KvGrid>
+        </div>
+      ) : null}
       {instance.context.length > 0 ? (
-        <KvGrid>
-          {instance.context.map((entry) => (
-            <KvRow key={entry.path} label={entry.path} mono={entry.isHash}>
-              <span className="stm-kv-value">{entry.display}</span>
-              {entry.isHash ? (
-                <IconButton
-                  icon="Copy"
-                  label={`Copy ${entry.path}`}
-                  onClick={() => void copyToClipboard({ text: entry.display })}
-                />
-              ) : null}
-            </KvRow>
-          ))}
-        </KvGrid>
+        <details className="stm-disclosure">
+          <summary>All raw context ({instance.context.length})</summary>
+          <div className="mt-2">
+            <KvGrid>
+              {instance.context.map((entry) => (
+                <KvRow key={entry.path} label={entry.path} mono={entry.isHash}>
+                  <span className="stm-kv-value">{entry.display}</span>
+                  {entry.isHash ? (
+                    <IconButton
+                      icon="Copy"
+                      label={`Copy ${entry.path}`}
+                      onClick={() => void copyToClipboard({ text: entry.display })}
+                    />
+                  ) : null}
+                </KvRow>
+              ))}
+            </KvGrid>
+          </div>
+        </details>
       ) : null}
       {instance.budgets.map((budget) => (
         <div key={`${budget.label}:${budget.subject}`} className="stm-meter">

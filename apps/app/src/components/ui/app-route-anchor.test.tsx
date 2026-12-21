@@ -617,7 +617,7 @@ function storeWithThread(threadId = "thr-current") {
   const store = createStore();
 
   const initial: SplitLayout = {
-    version: 2,
+    version: 3,
     root: createPaneNode("pane-1", {
       kind: "thread",
       projectId: "proj-1",
@@ -631,7 +631,7 @@ function storeWithThread(threadId = "thr-current") {
   return store;
 }
 
-function renderTabLinks(
+function renderRouteLinks(
   store: ReturnType<typeof createStore>,
   compact = false,
 ) {
@@ -655,7 +655,7 @@ function renderTabLinks(
   );
 }
 
-describe("classifyOpenIntent and pane-tab route navigation", () => {
+describe("classifyOpenIntent and pane navigation", () => {
   it("classifies click, Option-click, Cmd/Ctrl-click, and ignores modified chords", () => {
     const base = {
       button: 0,
@@ -666,7 +666,7 @@ describe("classifyOpenIntent and pane-tab route navigation", () => {
     };
 
     expect(classifyOpenIntent(base)).toBe("here");
-    expect(classifyOpenIntent({ ...base, altKey: true })).toBe("tab");
+    expect(classifyOpenIntent({ ...base, altKey: true })).toBeNull();
     expect(classifyOpenIntent({ ...base, metaKey: true })).toBe("beside");
     expect(classifyOpenIntent({ ...base, ctrlKey: true })).toBe("beside");
     expect(classifyOpenIntent({ ...base, shiftKey: true })).toBeNull();
@@ -677,47 +677,26 @@ describe("classifyOpenIntent and pane-tab route navigation", () => {
   });
 
   it.each(["open thr-next", "delegated thr-next"])(
-    "adds a pane tab on Option-click of %s",
+    "leaves Option-click to the browser on %s",
     (name) => {
       samples.length = 0;
       const store = storeWithThread();
-      renderTabLinks(store);
+      renderRouteLinks(store);
 
       const notPrevented = fireEvent.click(screen.getByRole("link", { name }), {
         altKey: true,
       });
 
-      expect(notPrevented).toBe(false);
-      const layout = store.get(splitLayoutAtom)!;
-      const pane = findPane(layout.root, "pane-1")!;
-      expect(pane.tabs.map((tab) => tab.content)).toEqual([
-        { kind: "thread", projectId: "proj-1", threadId: "thr-current" },
-        { kind: "thread", projectId: "proj-1", threadId: "thr-next" },
-      ]);
-      expect(samples.at(-1)?.pathname).toBe(
-        "/projects/proj-1/threads/thr-next",
-      );
+      expect(notPrevented).toBe(true);
+      expect(
+        findPane(store.get(splitLayoutAtom)!.root, "pane-1")?.content,
+      ).toMatchObject({ threadId: "thr-current" });
     },
   );
 
-  it("focuses the already-open item without duplicating tabs on Option-click of current item", () => {
-    const store = storeWithThread();
-    renderTabLinks(store);
-
-    const notPrevented = fireEvent.click(
-      screen.getByRole("link", { name: "open thr-current" }),
-      { altKey: true },
-    );
-
-    expect(notPrevented).toBe(false);
-    expect(
-      findPane(store.get(splitLayoutAtom)!.root, "pane-1")?.tabs,
-    ).toHaveLength(1);
-  });
-
   it("routes Cmd-click to openPaneContentInSplit", () => {
     const store = storeWithThread();
-    renderTabLinks(store);
+    renderRouteLinks(store);
 
     const notPrevented = fireEvent.click(
       screen.getByRole("link", { name: "open thr-next" }),
@@ -740,7 +719,7 @@ describe("classifyOpenIntent and pane-tab route navigation", () => {
 
   it("leaves Option-click alone on compact viewports", () => {
     const store = storeWithThread();
-    renderTabLinks(store, true);
+    renderRouteLinks(store, true);
 
     const notPrevented = fireEvent.click(
       screen.getByRole("link", { name: "open thr-next" }),
@@ -749,11 +728,11 @@ describe("classifyOpenIntent and pane-tab route navigation", () => {
 
     expect(notPrevented).toBe(true);
     expect(
-      findPane(store.get(splitLayoutAtom)!.root, "pane-1")?.tabs,
-    ).toHaveLength(1);
+      findPane(store.get(splitLayoutAtom)!.root, "pane-1")?.content,
+    ).toMatchObject({ threadId: "thr-current" });
   });
 
-  it("forwards SDK navigate open: 'here' | 'tab' | 'beside' for toThread, toPluginPanel, and experimental_navigateToPath", () => {
+  it("supports focused and beside navigation through the SDK", () => {
     const store = storeWithThread();
 
     const queryClient = new QueryClient({
@@ -788,13 +767,9 @@ describe("classifyOpenIntent and pane-tab route navigation", () => {
     );
 
     act(() => {
-      sdkNavigate.toPluginPanel("tasks", { open: "tab" });
+      sdkNavigate.toPluginPanel("tasks", { open: "here" });
     });
-    expect(
-      findPane(store.get(splitLayoutAtom)!.root, "pane-1")?.tabs.some(
-        (tab) => tab.content.kind === "plugin-panel",
-      ),
-    ).toBe(true);
+    expect(samples.at(-1)?.pathname).toBe("/plugins/tasks/tasks");
 
     act(() => {
       sdkNavigate.experimental_navigateToPath?.("/plugins/team-chat/chat", {

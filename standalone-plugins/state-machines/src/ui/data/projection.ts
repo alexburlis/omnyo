@@ -115,9 +115,22 @@ export interface LifecyclePresentation {
 export function lifecyclePresentation(
   lifecycle: Lifecycle,
   hasUnknownOutcome: boolean,
+  phase: Phase | null = null,
 ): LifecyclePresentation {
   switch (lifecycle) {
     case "running":
+      if (phase === "uncertain" || hasUnknownOutcome) {
+        return { label: "Blocked · outcome unknown", tone: "attention" };
+      }
+
+      if (phase === "needs-person") {
+        return { label: "Waiting for you", tone: "attention" };
+      }
+
+      if (phase === "waiting") {
+        return { label: "Watching", tone: "success" };
+      }
+
       return { label: "Running", tone: "success" };
     case "paused":
       return { label: "Paused", tone: "warning" };

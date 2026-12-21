@@ -200,54 +200,6 @@ const testState = vi.hoisted(() => ({
       },
     },
     {
-      command: "pane.tab.new" as const,
-      desktopOnly: true,
-      shortcut: {
-        key: "t",
-        mod: true,
-        meta: false,
-        control: false,
-        alt: false,
-        shift: false,
-      },
-      when: {
-        all: ["mainSurface" as const],
-        none: ["modalOpen" as const, "rightPanelFocused" as const],
-      },
-    },
-    {
-      command: "pane.tab.close" as const,
-      desktopOnly: true,
-      shortcut: {
-        key: "w",
-        mod: true,
-        meta: false,
-        control: false,
-        alt: false,
-        shift: false,
-      },
-      when: {
-        all: ["mainSurface" as const],
-        none: ["modalOpen" as const, "rightPanelFocused" as const],
-      },
-    },
-    {
-      command: "pane.tab.reopen" as const,
-      desktopOnly: true,
-      shortcut: {
-        key: "t",
-        mod: true,
-        meta: false,
-        control: false,
-        alt: false,
-        shift: true,
-      },
-      when: {
-        all: ["mainSurface" as const],
-        none: ["modalOpen" as const, "rightPanelFocused" as const],
-      },
-    },
-    {
       command: "panel.newTab" as const,
       desktopOnly: true,
       shortcut: {
@@ -823,30 +775,14 @@ describe("AppCommandProvider", () => {
     expect(testState.calls).toEqual([]);
   });
 
-  it("routes desktop Cmd+W / Cmd+T / Cmd+Shift+T by rightPanelFocused and keeps web unbound", () => {
-    function PaneTabShortcutProbe() {
-      const shortcut = useAppCommandShortcut("pane.tab.new");
-
-      return (
-        <span data-testid="pane-tab-new-shortcut">
-          {shortcut?.label ?? "none"}
-        </span>
-      );
-    }
-
+  it("reserves desktop tab shortcuts for the focused right panel and keeps web unbound", () => {
     testState.desktopInfo = null;
 
     const { rerender } = renderProvider(
       <>
-        <PaneTabShortcutProbe />
-        <Handler command="pane.tab.new" name="pane.tab.new" result={true} />
         <Handler command="panel.newTab" name="panel.newTab" result={true} />
         <div data-testid="main-target" tabIndex={0} />
       </>,
-    );
-
-    expect(screen.getByTestId("pane-tab-new-shortcut").textContent).toBe(
-      "none",
     );
 
     const webNewTab = new KeyboardEvent("keydown", {
@@ -873,18 +809,6 @@ describe("AppCommandProvider", () => {
     rerender(
       <MemoryRouter>
         <AppCommandProvider>
-          <PaneTabShortcutProbe />
-          <Handler command="pane.tab.new" name="pane.tab.new" result={true} />
-          <Handler
-            command="pane.tab.close"
-            name="pane.tab.close"
-            result={true}
-          />
-          <Handler
-            command="pane.tab.reopen"
-            name="pane.tab.reopen"
-            result={true}
-          />
           <Handler command="panel.newTab" name="panel.newTab" result={true} />
           <Handler command="panel.close" name="panel.close" result={true} />
           <Handler
@@ -904,14 +828,10 @@ describe("AppCommandProvider", () => {
       </MemoryRouter>,
     );
 
-    expect(screen.getByTestId("pane-tab-new-shortcut").textContent).not.toBe(
-      "none",
-    );
-
-    for (const [key, shiftKey, paneCmd, panelCmd] of [
-      ["t", false, "pane.tab.new", "panel.newTab"],
-      ["w", false, "pane.tab.close", "panel.close"],
-      ["t", true, "pane.tab.reopen", "panel.reopenClosedTab"],
+    for (const [key, shiftKey, panelCmd] of [
+      ["t", false, "panel.newTab"],
+      ["w", false, "panel.close"],
+      ["t", true, "panel.reopenClosedTab"],
     ] as const) {
       testState.calls.length = 0;
 
@@ -924,8 +844,8 @@ describe("AppCommandProvider", () => {
       });
 
       screen.getByTestId("pane-btn").dispatchEvent(onPane);
-      expect(onPane.defaultPrevented).toBe(true);
-      expect(testState.calls).toEqual([paneCmd]);
+      expect(onPane.defaultPrevented).toBe(false);
+      expect(testState.calls).toEqual([]);
 
       testState.calls.length = 0;
 

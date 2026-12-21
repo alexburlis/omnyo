@@ -35,8 +35,10 @@ import {
   useMachineCrumbs,
   ViewSwitch,
 } from "../shell.js";
+import { parseDisplayJson } from "../attention/plain-copy.js";
 import { LiveInspector } from "./LiveInspector.js";
 import { StartInstanceDialog } from "./StartInstanceDialog.js";
+import { UpgradeInstanceDialog } from "./UpgradeInstanceDialog.js";
 
 export function InstanceScreen({
   machineId,
@@ -84,7 +86,11 @@ export function InstanceScreen({
   );
 }
 
-type InstanceDialog = { kind: "none" } | { kind: "start" } | { kind: "output"; step: StepView };
+type InstanceDialog =
+  | { kind: "none" }
+  | { kind: "start" }
+  | { kind: "upgrade" }
+  | { kind: "output"; step: StepView };
 
 function InstanceLoaded({
   instance,
@@ -116,8 +122,42 @@ function InstanceLoaded({
   const attention = useAttention(null, instance.instanceId);
   const machines = useMachines(null);
 
-  const projectId =
-    machines.data?.find((item) => item.machineId === instance.machineId)?.projectId ?? null;
+  const machineSummary = machines.data?.find((item) => item.machineId === instance.machineId);
+  const projectId = machineSummary?.projectId ?? null;
+  const latestVersionId = machineSummary?.latestVersionId ?? null;
+
+  const initialEnvironmentId = useMemo(() => {
+    const fromStep = instance.steps[0]?.environmentId;
+
+    if (fromStep) return fromStep;
+
+    for (const state of instance.definition.states) {
+      if ((state.kind === "agent" || state.kind === "command") && state.action.environmentId) {
+        return state.action.environmentId;
+      }
+    }
+
+    return null;
+  }, [instance.definition.states, instance.steps]);
+
+  const initialOverrides = useMemo(() => {
+    const overrides: Record<string, string> = {};
+    const props = instance.definition.contextSchema.properties;
+
+    for (const entry of instance.context) {
+      const schema = props[entry.path];
+
+      if (schema?.readOnly !== true) continue;
+
+      const parsed = parseDisplayJson(entry.display);
+
+      if (parsed === undefined || parsed === null) continue;
+
+      overrides[entry.path] = String(parsed);
+    }
+
+    return overrides;
+  }, [instance.context, instance.definition.contextSchema.properties]);
 
   const [dialog, setDialog] = useState<InstanceDialog>({ kind: "none" });
   const [follow, setFollow] = useState(true);
@@ -136,6 +176,7 @@ function InstanceLoaded({
   const presentation = lifecyclePresentation(
     instance.lifecycle,
     instance.unknownOutcomes.length > 0,
+    instance.phase,
   );
 
   const previous = useRef({
@@ -331,23 +372,35 @@ function InstanceLoaded({
             <Alert
               tone="info"
               actions={
-                <Button
-                  size="xs"
-                  onClick={() =>
-                    go({
-                      screen: "version",
-                      machineId: instance.machineId,
-                      versionId: instance.versionId,
-                      compareWith: null,
-                      selection: null,
-                    })
-                  }
-                >
-                  Compare
-                </Button>
+                <>
+                  {latestVersionId === null ? null : (
+                    <Button
+                      variant="primary"
+                      size="xs"
+                      onClick={() => setDialog({ kind: "upgrade" })}
+                    >
+                      Switch to v{instance.latestVersionNumber}…
+                    </Button>
+                  )}
+                  <Button
+                    size="xs"
+                    onClick={() =>
+                      go({
+                        screen: "version",
+                        machineId: instance.machineId,
+                        versionId: instance.versionId,
+                        compareWith: null,
+                        selection: null,
+                      })
+                    }
+                  >
+                    Compare
+                  </Button>
+                </>
               }
             >
-              Runs v{instance.versionNumber}. v{instance.latestVersionNumber} is published.
+              This run is on v{instance.versionNumber}. Version v{instance.latestVersionNumber} is
+              published and won't apply until you switch.
             </Alert>
           ) : null}
           {instance.quarantined === null ? null : (
@@ -428,7 +481,17 @@ function InstanceLoaded({
         <StartInstanceDialog
           machineId={instance.machineId}
           projectId={projectId}
-          initialVersionId={instance.versionId}
+          initialVersionId={latestVersionId ?? instance.versionId}
+          initialEnvironmentId={initialEnvironmentId}
+          initialOverrides={initialOverrides}
+          onClose={() => setDialog({ kind: "none" })}
+        />
+      ) : null}
+      {dialog.kind === "upgrade" && latestVersionId !== null ? (
+        <UpgradeInstanceDialog
+          instance={instance}
+          latestVersionId={latestVersionId}
+          latestVersionNumber={instance.latestVersionNumber}
           onClose={() => setDialog({ kind: "none" })}
         />
       ) : null}

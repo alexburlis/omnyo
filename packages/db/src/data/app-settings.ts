@@ -251,6 +251,14 @@ export function setAppSettings(db: DbConnection, settings: AppSettings): void {
   });
 }
 
+const retiredPaneCommands = new Set([
+  "pane.tab.new",
+  "pane.tab.close",
+  "pane.tab.reopen",
+  "pane.tab.next",
+  "pane.tab.previous",
+]);
+
 export function getAppKeybindingOverrides(
   db: DbConnection,
 ): AppKeybindingOverrides {
@@ -264,7 +272,22 @@ export function getAppKeybindingOverrides(
     return [];
   }
 
-  return appKeybindingOverridesSchema.parse(parseStoredValue(row.value));
+  const stored: unknown = parseStoredValue(row.value);
+
+  const overrides = Array.isArray(stored)
+    ? stored.filter(
+        (entry: unknown) =>
+          !(
+            entry !== null &&
+            typeof entry === "object" &&
+            "command" in entry &&
+            typeof entry.command === "string" &&
+            retiredPaneCommands.has(entry.command)
+          ),
+      )
+    : stored;
+
+  return appKeybindingOverridesSchema.parse(overrides);
 }
 
 export function setAppKeybindingOverrides(

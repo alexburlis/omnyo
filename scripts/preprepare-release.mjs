@@ -4,6 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { isAbsolute, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs, promisify } from "node:util";
+import { macPrepareTimeoutMs } from "./lib/release-workers.mjs";
 import { prepareReleaseLane } from "./release-lane.mjs";
 
 const execFileAsync = promisify(execFile);
@@ -50,7 +51,7 @@ export async function preprepareRelease(
   await io.execFileAsync("pnpm", prepareArgs, {
     cwd: lane.laneDir,
     maxBuffer: 32 * 1024 * 1024,
-    timeout: 40 * 60_000,
+    timeout: macPrepareTimeoutMs(40),
   });
 
   const handoff = {

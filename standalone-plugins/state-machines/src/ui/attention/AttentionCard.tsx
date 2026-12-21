@@ -199,7 +199,12 @@ export function AttentionCard({
           </p>
         ) : null}
         {item.decisions.length > 0 && !compact ? (
-          <DecisionActions key={item.attentionId} decisions={item.decisions} onDecide={decide} />
+          <DecisionActions
+            key={item.attentionId}
+            decisions={item.decisions}
+            attentionKind={item.kind}
+            onDecide={decide}
+          />
         ) : null}
         {hasFooter ? (
           <footer className="flex flex-wrap items-center justify-end gap-2">

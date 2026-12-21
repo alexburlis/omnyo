@@ -6,7 +6,6 @@ import {
   PaneHeaderContextMenu,
   PaneHeaderControls,
 } from "@/views/thread-detail/PaneHeaderContextMenu";
-import { PaneTabStrip } from "@/views/thread-detail/PaneTabStrip";
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { Component, type ReactNode } from "react";
 import type { PluginNavPanelChrome } from "@/lib/plugin-nav-panel-chrome";
@@ -164,14 +163,13 @@ export function PluginPanelPageHeader({
 }) {
   const pane = useOptionalPaneContext();
   const isCompactViewport = useIsCompactViewport();
-  const hasMultipleTabs = !isCompactViewport && (pane?.tabs?.length ?? 0) >= 2;
 
   const pageActions = (
     <div
       className="flex shrink-0 items-center gap-0.5"
       data-thread-header-pane-actions=""
     >
-      {hasMultipleTabs ? null : <PluginPageFocusButton />}
+      <PluginPageFocusButton />
       {pane !== null && !isCompactViewport ? (
         <PaneHeaderControls closeIconName="ClosePluginPane" />
       ) : (
@@ -183,26 +181,22 @@ export function PluginPanelPageHeader({
   return (
     <AppPageHeader
       center={
-        hasMultipleTabs ? (
-          <PaneTabStrip />
-        ) : (
-          <PaneHeaderContextMenu
-            label="Panel options"
-            shouldOpen={(event) =>
-              isContainerContextMenuTarget(
-                event.target,
-                'button, a, [role="button"], [role="link"], [data-pane-scope-chip]',
-              )
-            }
-          >
-            <div className="relative flex min-w-0 flex-1 items-center">
-              {center}
-            </div>
-          </PaneHeaderContextMenu>
-        )
+        <PaneHeaderContextMenu
+          label="Panel options"
+          shouldOpen={(event) =>
+            isContainerContextMenuTarget(
+              event.target,
+              'button, a, [role="button"], [role="link"], [data-pane-scope-chip]',
+            )
+          }
+        >
+          <div className="relative flex min-w-0 flex-1 items-center">
+            {center}
+          </div>
+        </PaneHeaderContextMenu>
       }
       actions={
-        panel === undefined || hasMultipleTabs ? (
+        panel === undefined ? (
           pageActions
         ) : (
           <PluginPanelHeaderActions

@@ -1051,10 +1051,7 @@ them has focus or a dialog is open, and with nothing to undo or redo the key
 passes through. The history lasts until the window reloads. Delete can't be
 undone.
 
-On desktop, `Mod+N` starts a chat in the current tab. In the main pane,
-`Mod+T` opens a new tab with recent chats, search, and a New chat button.
-Use the arrow keys and Enter to choose a chat. Choosing an open chat returns
-to its tab. Escape clears the search, then closes the picker tab.
+On desktop, `Mod+N` starts a chat in the focused pane. Use the sidebar to switch chats.
 With the right panel focused, `Mod+T` opens the panel’s own tab picker.
 
 On macOS, right-panel tabs use `panel.previousTab` / `panel.nextTab` with
@@ -1124,7 +1121,6 @@ four seconds to show hints. Set the preference with
 | Layout    | Previous / next chat pane                 | Unassigned                        | While split              |
 | Layout    | Focus chat pane 1–8                       | Platform defaults above           | Split (web / desktop)    |
 | Layout    | Maximize / restore chat pane              | `Mod+Shift+E`                     | While split              |
-| Layout    | Chat picker in new tab / close tab        | `Mod+T` / `Mod+W`                 | Desktop main pane        |
 | Layout    | Close focused chat pane                   | `Mod+Shift+X`                     | While split              |
 | Window    | New window                                | `Mod+Shift+N`                     | Desktop                  |
 | Window    | Go back / go forward                      | Surface defaults above            | Desktop / web            |

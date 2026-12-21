@@ -338,7 +338,7 @@ describe("useRouteStateHistoryNavigation", () => {
 function threadLayout(threadIds: string[], focusedIndex = 0): SplitLayout {
   if (threadIds.length === 1) {
     return {
-      version: 2,
+      version: 3,
       root: createPaneNode("pane-1", {
         kind: "thread",
         projectId: "proj-1",
@@ -349,7 +349,7 @@ function threadLayout(threadIds: string[], focusedIndex = 0): SplitLayout {
   }
 
   return {
-    version: 2,
+    version: 3,
     root: {
       type: "split",
       dir: "row",

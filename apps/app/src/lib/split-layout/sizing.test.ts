@@ -12,8 +12,7 @@ function pane(paneId: string): PaneNode {
   return {
     type: "pane",
     paneId,
-    tabs: [{ tabId: "tab-1", content: { kind: "new-thread" } }],
-    activeTabId: "tab-1",
+    content: { kind: "new-thread" },
   };
 }
 

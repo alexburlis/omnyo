@@ -180,6 +180,26 @@ still fit together with its own minimum free space. VM staging requirements
 and the macOS memory check still apply when configured. Concurrent writes
 can take free space below the threshold after admission.
 
+### Combine the percentage guard with a reserve
+
+To keep a projected 200 GB free, configure `storage-pressure.json` as described
+below for the machine's job estimates. Then set both fields in `storage-guard.json`.
+
+```json
+{ "minimumFreePercent": 3, "reserveBytes": 200000000000 }
+```
+
+A positive `reserveBytes` enables byte reservations alongside the percentage
+check. The highest reserve from the two guard files applies. Omnyo accounts
+for other jobs' remaining claims, the new budget, VM staging and any higher
+machine or job floor. Swap headroom applies once on the home volume.
+Missing estimates block new reservations. Omit the field or set it to zero
+to keep percentage-only behavior.
+
+Recover enough space for the reserve **plus** the next job before enabling it.
+This setting delays new work. It does not reclaim space, stop running jobs or
+limit writes by other programs.
+
 ### Byte reservations
 
 Without a percentage file, existing byte policies retain their behavior.
@@ -259,6 +279,10 @@ disk space. Only an eligible purge after at least seven days removes files.
 Automatic expiry requires explicit approval.
 
 Use `omnyo storage managed list` to check failures by machine and allocation.
+If the response exceeds the CLI size limit, use `omnyo storage managed list --limit 50`.
+Pass `--offset` with the returned `nextOffset` until it is null. Each page
+reads a fresh inventory and includes failures. Entries may shift between
+reads. Inspect an exact allocation again before acting on it.
 Reconciliation logs the operation, phase, revision and a safe error category.
 A pass that skips a failed allocation keeps its diagnostic for the next retry.
 The 256 KiB receipt prioritizes failures over ordinary holds and logs the count
