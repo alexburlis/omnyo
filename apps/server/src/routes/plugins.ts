@@ -1655,7 +1655,24 @@ export function registerPluginRoutes(
       }
     }
 
-    const lookup = plugins.getRpcHandler(id, method);
+    let lookup = plugins.getRpcHandler(id, method);
+
+    if (
+      id === "team-chat" &&
+      method === "bootstrap" &&
+      callerResolution.caller.kind === "client" &&
+      lookup.outcome === "not-running" &&
+      lookup.status === "starting"
+    ) {
+      const signal = AbortSignal.any([
+        context.req.raw.signal,
+        AbortSignal.timeout(3_000),
+      ]);
+
+      await plugins.waitForPluginStartup(id, signal);
+
+      if (!signal.aborted) lookup = plugins.getRpcHandler(id, method);
+    }
 
     if (lookup.outcome !== "found") {
       const failure = formatWireLookupFailure(
