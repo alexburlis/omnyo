@@ -1,7 +1,11 @@
 import { experimental_defineHostEntry } from "@omnyo/plugin-sdk/host";
 import { lstat, readdir, realpath } from "node:fs/promises";
-import { basename, dirname, isAbsolute, relative, sep } from "node:path";
+import path, { basename, dirname, isAbsolute, relative, sep } from "node:path";
 import { createHostProgress } from "omnyo-environment-provider-host/progress";
+import {
+  COW_WORKSPACE_SYSTEM_ENTRIES,
+  CowWorkspaceEngine,
+} from "omnyo-environment-provider-host/cow-workspace";
 import { worktreeHostContract, worktreeHostSignals } from "./contract.js";
 import type { StorageSharingResult, StorageWorktree } from "./contract.js";
 import {
@@ -104,6 +108,12 @@ function resolveManagedRemovalPath(args: {
   });
 }
 
+function createCowEngine(physicalDataDir: string): CowWorkspaceEngine {
+  return new CowWorkspaceEngine({
+    cowRoot: path.join(physicalDataDir, "cow-workspaces"),
+  });
+}
+
 async function worktreePathsForPathKey(args: {
   dataDir: string;
   pathKey: string;
@@ -114,7 +124,10 @@ async function worktreePathsForPathKey(args: {
     const entries = await readdir(root, { withFileTypes: true });
 
     return entries
-      .filter((entry) => entry.isDirectory())
+      .filter(
+        (entry) =>
+          entry.isDirectory() && !COW_WORKSPACE_SYSTEM_ENTRIES.has(entry.name),
+      )
       .map((entry) =>
         resolveWorktreeChildPath({
           dataDir: args.dataDir,
@@ -154,12 +167,173 @@ export function createWorktreeHostEntry() {
     contract: worktreeHostContract,
     experimental_signals: worktreeHostSignals,
     handlers: {
-      repository(input, context) {
+      async repository(input, context) {
+        const physicalDataDir = await realpath(
+          context.experimental_paths.dataDir,
+        ).catch(() => context.experimental_paths.dataDir);
+
         return repositoryOperation(
           input,
           context.experimental_paths.dataDir,
           context.signal,
+          { cowEngine: createCowEngine(physicalDataDir) },
         );
+      },
+      async cowStatus(_input, context) {
+        const physicalDataDir = await realpath(
+          context.experimental_paths.dataDir,
+        );
+
+        const status = await createCowEngine(physicalDataDir).status(
+          context.signal,
+        );
+
+        return {
+          cowRoot: status.cowRoot,
+          selectedBackend: status.selectedBackend,
+          backends: status.backends,
+          basesCount: status.basesCount,
+          instancesCount: status.instancesCount,
+          corruptManifestsCount: status.corruptManifests.length,
+          backingVolumeFreeBytes: status.backingVolumeSpace.availableBytes,
+          backingVolumeTotalBytes: status.backingVolumeSpace.totalBytes,
+        };
+      },
+      async cowPrepareBase(input, context) {
+        const physicalDataDir = await realpath(
+          context.experimental_paths.dataDir,
+        );
+
+        const base = await createCowEngine(physicalDataDir).prepareBaseImage({
+          sourcePath: input.sourcePath,
+          ref: input.ref,
+          prepareDependencies: input.prepareDependencies,
+          virtualSizeBytes: input.virtualSizeBytes,
+          signal: context.signal,
+        });
+
+        return {
+          baseId: base.baseId,
+          generation: base.generation,
+          backendKind: base.backendKind,
+          sealedCommit: base.sealedCommit,
+          physicalBytes: base.physicalBytes,
+          dependenciesPrepared: base.dependenciesPrepared,
+        };
+      },
+      async cowListBases(input, context) {
+        const physicalDataDir = await realpath(
+          context.experimental_paths.dataDir,
+        );
+
+        const listed = await createCowEngine(physicalDataDir).listBases(
+          input.sourcePath,
+          context.signal,
+        );
+
+        return {
+          bases: listed.bases.map((base) => ({
+            baseId: base.baseId,
+            repoHash: base.repoHash,
+            generation: base.generation,
+            backendKind: base.backendKind,
+            phase: base.phase,
+            sealedCommit: base.sealedCommit,
+            physicalBytes: base.physicalBytes,
+            dependenciesPrepared: base.dependenciesPrepared,
+            createdAt: base.createdAt,
+          })),
+          corruptManifestsCount: listed.corruptManifests.length,
+        };
+      },
+      async cowPruneBases(input, context) {
+        const physicalDataDir = await realpath(
+          context.experimental_paths.dataDir,
+        );
+
+        return createCowEngine(physicalDataDir).pruneBases({
+          sourcePath: input.sourcePath,
+          keepCount: input.keepCount,
+          signal: context.signal,
+        });
+      },
+      async cowVerify(input, context) {
+        const physicalDataDir = await realpath(
+          context.experimental_paths.dataDir,
+        );
+
+        const result = await createCowEngine(physicalDataDir).verifyWorkspace(
+          input.targetOrId,
+          context.signal,
+        );
+
+        return {
+          ok: result.ok,
+          instanceId: result.instanceId,
+          worktreePath: result.worktreePath,
+          backendKind: result.backendKind,
+          baseId: result.baseId,
+          mounted: result.mounted,
+          gitRegistered: result.gitRegistered,
+          relocationClean: result.relocationClean,
+          basePhysicalBytes: result.basePhysicalBytes,
+          privateBytes: result.imageStorage.privateBytes,
+          privateBytesSource: result.imageStorage.privateBytesSource,
+          issues: result.issues,
+        };
+      },
+      async cowRecover(_input, context) {
+        const physicalDataDir = await realpath(
+          context.experimental_paths.dataDir,
+        );
+
+        const recovered = await createCowEngine(physicalDataDir).reconcileAll(
+          context.signal,
+        );
+
+        return {
+          remounted: recovered.remounted,
+          cleaned: recovered.cleaned,
+          retired: recovered.retired,
+          heldCount: recovered.held.length,
+          corruptManifestsCount: recovered.corruptManifests.length,
+        };
+      },
+      async cowCreateStandalone(input, context) {
+        const physicalDataDir = await realpath(
+          context.experimental_paths.dataDir,
+        );
+
+        const instance = await createCowEngine(physicalDataDir).forkWorkspace({
+          sourcePath: input.sourcePath,
+          targetPath: input.targetPath,
+          branchName: input.branchName,
+          baseRef: input.baseRef,
+          prepareDependencies: input.prepareDependencies,
+          basePolicy: "require-existing",
+          signal: context.signal,
+        });
+
+        return {
+          instanceId: instance.instanceId,
+          worktreePath: instance.worktreePath,
+          baseId: instance.baseId,
+          backendKind: instance.backendKind,
+          setupSatisfied: instance.setupSatisfied,
+        };
+      },
+      async cowRemoveStandalone(input, context) {
+        const physicalDataDir = await realpath(
+          context.experimental_paths.dataDir,
+        );
+
+        await createCowEngine(physicalDataDir).retireWorkspace({
+          targetOrId: input.targetOrId,
+          force: input.force,
+          signal: context.signal,
+        });
+
+        return { removed: true as const };
       },
       cancelStorageSharing({ operationId }) {
         const operation = sharing.get(operationId);
@@ -416,6 +590,8 @@ export function createWorktreeHostEntry() {
           const targetPath = resolveWorktreeTargetPath({ dataDir, ...input });
           await checkManagedDirectory(targetPath);
 
+          const cowEngine = createCowEngine(dataDir);
+
           const created = await createWorktree({
             sourcePath: input.sourcePath,
             targetPath,
@@ -424,6 +600,8 @@ export function createWorktreeHostEntry() {
             branchName: input.branchName,
             baseBranch,
             branchMode: input.branchMode,
+            cowEngine,
+            cowImageWorktrees: input.cowImageWorktrees,
             ...(sharingOperation
               ? {
                   shareStorage: async () => {
@@ -492,6 +670,9 @@ export function createWorktreeHostEntry() {
             status: "created",
             path,
             baseBranch: baseBranch?.ref ?? null,
+            ...(created.cowWorkspace
+              ? { cowWorkspace: created.cowWorkspace }
+              : {}),
           } as const;
         } catch (error) {
           if (context.signal.aborted) throw error;
@@ -576,6 +757,7 @@ export function createWorktreeHostEntry() {
                 await removeWorktree({
                   path,
                   completionPath: completionPathForWorktree(path),
+                  cowEngine: createCowEngine(physicalDataDir),
                   ...(input.path === null
                     ? {
                         verifyIdentity: checkProvisioningOwnership,

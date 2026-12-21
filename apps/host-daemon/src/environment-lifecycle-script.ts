@@ -20,7 +20,11 @@ import {
 import { setTimeout as delay } from "node:timers/promises";
 import path from "node:path";
 import { canAccessIsolatedPath } from "./workspace-read-client.js";
-import { WorkspaceError } from "omnyo-environment-provider-host/git";
+import {
+  readSetupSatisfactionReceipt,
+  computeCommitFingerprints,
+} from "omnyo-environment-provider-host/cow-workspace";
+import { runGit, WorkspaceError } from "omnyo-environment-provider-host/git";
 import { createTerminalOutputLineReader } from "omnyo-environment-provider-host/terminal-output";
 import {
   createProvisionCancelledError,
@@ -203,6 +207,47 @@ async function runLifecycleScript(
   throwIfProvisionAborted(args.signal);
   const scriptName = path.basename(scriptPath);
   const { timeoutMs } = args;
+
+  if (args.kind === "setup") {
+    const receipt = await readSetupSatisfactionReceipt(
+      args.workspacePath,
+    ).catch(() => null);
+
+    if (receipt !== null) {
+      const headResult = await runGit(["rev-parse", "HEAD"], {
+        cwd: args.workspacePath,
+        signal: args.signal,
+        allowFailure: true,
+      }).catch(() => null);
+
+      const head = headResult?.exitCode === 0 ? headResult.stdout.trim() : null;
+
+      if (head !== null && head === receipt.head) {
+        const fingerprints = await computeCommitFingerprints(
+          args.workspacePath,
+          head,
+          { prepareDependencies: true, signal: args.signal },
+        ).catch(() => null);
+
+        if (
+          fingerprints !== null &&
+          fingerprints.setupScriptSha256 === receipt.setupScriptSha256 &&
+          fingerprints.lockfileFingerprint === receipt.lockfileFingerprint
+        ) {
+          emitStep({
+            onProgress: args.onProgress,
+            key: "setup-skipped-cow-base",
+            text: `Skipped ${scriptName} (already satisfied by copy-on-write base image)`,
+            status: "completed",
+            startedAt: Date.now(),
+            metadata: { durationMs: 0 },
+          });
+
+          return { ran: false };
+        }
+      }
+    }
+  }
 
   const env = operationEnvironment(
     args.contributedEnv ?? [],

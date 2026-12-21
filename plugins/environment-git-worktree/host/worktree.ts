@@ -56,6 +56,12 @@ import {
 } from "./worktree-include.js";
 import type { ResolvedWorktreeBaseBranch } from "./base-branch.js";
 import { setupOutputCleanup } from "./setup-outputs.js";
+import {
+  CowWorkspaceEngine,
+  inspectFileStorage,
+  readInstanceMountMetadataForWorktree,
+  type CowWorkspaceSummary,
+} from "omnyo-environment-provider-host/cow-workspace";
 
 export { repositoryOperation } from "./repository-member.js";
 
@@ -70,6 +76,8 @@ interface CreateWorktreeArgs {
   baseBranch: ResolvedWorktreeBaseBranch | null;
   branchMode: BranchMode;
   shareStorage?: () => Promise<void>;
+  cowEngine?: CowWorkspaceEngine;
+  cowImageWorktrees?: boolean;
   onProgress?: ProgressCallback | undefined;
   signal?: AbortSignal | undefined;
 }
@@ -79,6 +87,7 @@ interface RemoveWorktreeArgs {
   completionPath?: string;
   verifyIdentity?: (path: string) => Promise<void>;
   stopWorkspaceProcesses?: boolean;
+  cowEngine?: CowWorkspaceEngine;
   onProgress?: ProgressCallback | undefined;
   signal?: AbortSignal | undefined;
 }
@@ -807,7 +816,7 @@ async function removeCreateTarget(args: CreateWorktreeArgs): Promise<void> {
 
 export async function createWorktree(
   args: CreateWorktreeArgs,
-): Promise<{ path: string }> {
+): Promise<{ path: string; cowWorkspace?: CowWorkspaceSummary }> {
   return withCheckoutMutationAdmission(
     args.targetPath,
     () => createWorktreeUnderAdmission(args),
@@ -817,7 +826,7 @@ export async function createWorktree(
 
 async function createWorktreeUnderAdmission(
   args: CreateWorktreeArgs,
-): Promise<{ path: string }> {
+): Promise<{ path: string; cowWorkspace?: CowWorkspaceSummary }> {
   throwIfProvisionAborted(args.signal);
 
   const existingWorkspaceMatches = await ensureExistingWorkspaceMatches(
@@ -906,6 +915,7 @@ async function createWorktreeUnderAdmission(
   );
 
   let gitArgs: string[];
+  let cowStartRef: string | null = null;
 
   if (reuseExistingBranch) {
     gitArgs = ["worktree", "add", "--", args.targetPath, safeBranchName];
@@ -943,6 +953,7 @@ async function createWorktreeUnderAdmission(
           })
         : safeBaseRef;
 
+    cowStartRef = startPoint;
     gitArgs = [
       "worktree",
       "add",
@@ -964,8 +975,79 @@ async function createWorktreeUnderAdmission(
     startedAt: worktreeStartedAt,
   });
   let ownership: CheckoutOwnership | undefined;
+  let cowWorkspace: CowWorkspaceSummary | undefined;
 
   try {
+    if (
+      args.cowEngine &&
+      args.cowImageWorktrees &&
+      !reuseExistingBranch &&
+      cowStartRef
+    ) {
+      const targetCommit = await readCommit(
+        args.sourcePath,
+        cowStartRef,
+        args.signal,
+      );
+
+      if (targetCommit !== null) {
+        const compatibleBase = await args.cowEngine.findCompatibleBase({
+          sourcePath: args.sourcePath,
+          targetCommit,
+          prepareDependencies: "auto",
+          signal: args.signal,
+        });
+
+        if (compatibleBase) {
+          const instance = await args.cowEngine.forkWorkspace({
+            sourcePath: args.sourcePath,
+            targetPath: args.targetPath,
+            branchName: safeBranchName,
+            baseRef: targetCommit,
+            branchMode: "reset",
+            basePolicy: "require-existing",
+            signal: args.signal,
+          });
+
+          const storage = await inspectFileStorage(
+            instance.imagePath,
+            args.signal,
+          );
+
+          cowWorkspace = {
+            backendKind: instance.backendKind,
+            baseId: instance.baseId,
+            instanceId: instance.instanceId,
+            privateBytes: storage.privateBytes,
+          };
+
+          ownership = await captureCheckoutOwnership(args);
+          await publishWorktreeMarker(
+            ownershipPathForCompletion(args.completionPath),
+            JSON.stringify(ownership),
+          );
+          emitStep({
+            onProgress: args.onProgress,
+            key: "git-worktree-completed",
+            text: `Created CoW worktree (${instance.backendKind})`,
+            status: "completed",
+            startedAt: worktreeStartedAt,
+            metadata: { durationMs: Date.now() - worktreeStartedAt },
+          });
+          throwIfProvisionAborted(args.signal);
+          await finishWorktreeSetup(args);
+
+          return { path: args.targetPath, cowWorkspace };
+        }
+
+        emitOutput(
+          args.onProgress,
+          "worktree-cow-image",
+          "No sealed copy-on-write base image exists yet; using conventional worktree.",
+        );
+      }
+    }
+
     const result = await runGitWithWorktreeMetadataLock(gitArgs, {
       cwd: args.sourcePath,
       ...(args.signal !== undefined ? { signal: args.signal } : {}),
@@ -1024,6 +1106,7 @@ async function createWorktreeUnderAdmission(
           path: args.targetPath,
           completionPath: args.completionPath,
           stopWorkspaceProcesses: false,
+          cowEngine: args.cowEngine,
           signal,
           verifyIdentity: (targetPath) =>
             verifyCheckoutOwnership(targetPath, expected, signal),
@@ -1139,6 +1222,56 @@ export async function removeWorktree(args: RemoveWorktreeArgs): Promise<void> {
   throwIfProvisionAborted(args.signal);
   let workspacePath = path.resolve(args.path);
   const parentPath = path.dirname(workspacePath);
+
+  const cowInstance = args.cowEngine
+    ? await args.cowEngine.findInstanceByWorktreePath(workspacePath)
+    : null;
+
+  const cowMeta =
+    cowInstance === null
+      ? await readInstanceMountMetadataForWorktree(workspacePath)
+      : null;
+
+  if (cowInstance || cowMeta) {
+    const engine =
+      cowInstance && args.cowEngine
+        ? args.cowEngine
+        : new CowWorkspaceEngine({
+            cowRoot: cowMeta!.cowRoot,
+          });
+
+    const targetId = cowInstance?.instanceId ?? cowMeta!.instanceId;
+    await args.verifyIdentity?.(workspacePath).catch((error: unknown) => {
+      if (
+        error instanceof Error &&
+        "code" in error &&
+        error.code === "ENOENT"
+      ) {
+        return;
+      }
+
+      throw error;
+    });
+
+    await engine.retireWorkspace({
+      targetOrId: targetId,
+      force: false,
+      stopWorkspaceProcesses:
+        args.stopWorkspaceProcesses !== false
+          ? async () => {
+              await experimental_killProcessesWithCwdUnder({
+                directories: [workspacePath],
+              });
+            }
+          : undefined,
+      signal: args.signal,
+    });
+
+    if (args.completionPath) await removeWorktreeMarkers(args.completionPath);
+    await removeDirectoryIfEmpty(parentPath);
+
+    return;
+  }
 
   try {
     const entry = await fs.lstat(workspacePath);

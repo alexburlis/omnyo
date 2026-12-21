@@ -4,6 +4,26 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./cow-workspace": {
+      "source": "./src/cow-workspace/index.ts",
+      "types": "./src/cow-workspace/index.ts",
+      "default": "./src/cow-workspace/index.ts"
+    },
+    "./cow-workspace/accounting": {
+      "source": "./src/cow-workspace/accounting.ts",
+      "types": "./src/cow-workspace/accounting.ts",
+      "default": "./src/cow-workspace/accounting.ts"
+    },
+    "./cow-workspace/backends": {
+      "source": "./src/cow-workspace/backends/index.ts",
+      "types": "./src/cow-workspace/backends/index.ts",
+      "default": "./src/cow-workspace/backends/index.ts"
+    },
+    "./cow-workspace/relocate": {
+      "source": "./src/cow-workspace/relocate.ts",
+      "types": "./src/cow-workspace/relocate.ts",
+      "default": "./src/cow-workspace/relocate.ts"
+    },
     "./git": {
       "source": "./src/git.ts",
       "types": "./src/git.ts",
@@ -52,6 +72,7 @@
   },
   "scripts": {
     "clean": "rimraf dist tsconfig.tsbuildinfo",
+    "test": "vitest run --config vitest.config.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

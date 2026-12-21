@@ -7,6 +7,10 @@ import {
   assertBranchUnused,
 } from "./git.js";
 import { invalidateWorktreeStorage } from "./storage.js";
+import {
+  CowWorkspaceEngine,
+  readInstanceMountMetadataForWorktree,
+} from "omnyo-environment-provider-host/cow-workspace";
 import { protectedName, type Candidate } from "./retention-policy.js";
 import type { CleanupItem, CleanupResult } from "./cleanup-plan.js";
 import { proveLanding } from "./merge-proof.js";
@@ -198,7 +202,18 @@ export async function cleanIntegrated(
         )
           throw new Error(hold);
         hold = "Git refused to remove the worktree.";
-        await git(repo, ["worktree", "remove", "--", w.path]);
+        const cowMeta = await readInstanceMountMetadataForWorktree(w.path);
+
+        if (cowMeta !== null) {
+          const engine = new CowWorkspaceEngine({ cowRoot: cowMeta.cowRoot });
+          await engine.retireWorkspace({
+            targetOrId: cowMeta.instanceId,
+            force: false,
+          });
+        } else {
+          await git(repo, ["worktree", "remove", "--", w.path]);
+        }
+
         invalidateWorktreeStorage(w.path);
       } else {
         hold = "Git could not confirm and remove this branch.";

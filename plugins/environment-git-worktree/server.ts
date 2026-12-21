@@ -1,6 +1,9 @@
 import { randomUUID } from "node:crypto";
 import {
+  cliCommand,
+  defineCli,
   defineRpcContract,
+  PluginCliError,
   type PluginApi,
   type JsonValue,
 } from "@omnyo/plugin-sdk";
@@ -140,6 +143,13 @@ export default async function worktreePlugin(api: PluginApi): Promise<void> {
       label: "Share disk space between worktrees",
       description:
         "On APFS, identical files share disk space until you edit them.",
+      default: true,
+    },
+    cowImageWorktrees: {
+      type: "boolean",
+      label: "Use copy-on-write disk images for worktrees",
+      description:
+        "Clone a prepared APFS or Btrfs workspace image so new worktrees start fast and store only changed blocks.",
       default: true,
     },
   });
@@ -344,7 +354,7 @@ export default async function worktreePlugin(api: PluginApi): Promise<void> {
     reports.set(operationId, context.report);
 
     try {
-      const { shareWorktreeStorage } = await settings.get();
+      const { shareWorktreeStorage, cowImageWorktrees } = await settings.get();
 
       if (shareWorktreeStorage)
         sharingOperations.set(operationId, {
@@ -359,6 +369,7 @@ export default async function worktreePlugin(api: PluginApi): Promise<void> {
           sourcePath: context.projectCheckout.path,
           pathKey: context.pathKey,
           shareWorktreeStorage,
+          cowImageWorktrees,
           ...branch,
         },
         {
@@ -906,4 +917,316 @@ export default async function worktreePlugin(api: PluginApi): Promise<void> {
       return task;
     },
   });
+
+  async function resolveCliTarget(options: {
+    host?: string;
+    project?: string;
+    source?: string;
+  }): Promise<{ hostId: string; sourcePath?: string }> {
+    const projects = await api.sdk.projects.list({ includePersonal: true });
+
+    const project = options.project
+      ? projects.find((entry) => entry.id === options.project)
+      : projects[0];
+
+    if (options.host) {
+      const source = project?.sources.find(
+        (candidate) =>
+          candidate.type === "local_path" && candidate.hostId === options.host,
+      );
+
+      return {
+        hostId: options.host,
+        sourcePath: options.source ?? source?.path,
+      };
+    }
+
+    const source =
+      project?.sources.find(
+        (candidate) => candidate.type === "local_path" && candidate.isDefault,
+      ) ??
+      project?.sources.find((candidate) => candidate.type === "local_path");
+
+    if (!source) {
+      throw new PluginCliError(
+        "Specify --host <hostId> (or configure a local project checkout).",
+        { code: "missing_host" },
+      );
+    }
+
+    return {
+      hostId: source.hostId,
+      sourcePath: options.source ?? source.path,
+    };
+  }
+
+  api.cli.register(
+    defineCli({
+      name: "worktree",
+      summary: "Manage copy-on-write disk image worktrees and base snapshots",
+      description:
+        "Inspect CoW backend status, prepare or prune sealed base images, verify workspace isolation and private bytes, and recover unmounted worktrees.",
+      commands: {
+        status: cliCommand({
+          summary: "Show CoW storage backend status and image counts",
+          options: {
+            host: { type: "string", description: "Target machine host ID" },
+            project: {
+              type: "string",
+              description: "Project ID for default host lookup",
+            },
+            json: { type: "boolean", description: "Emit JSON output" },
+          },
+          async run(input) {
+            const target = await resolveCliTarget({
+              host: input.options.host,
+              project: input.options.project,
+            });
+
+            const status = await host.call(
+              "cowStatus",
+              {},
+              { hostId: target.hostId },
+            );
+
+            return {
+              exitCode: 0,
+              stdout: input.options.json
+                ? JSON.stringify(status, null, 2)
+                : `Backend: ${status.selectedBackend.kind} (${status.selectedBackend.supported ? "supported" : "unsupported"})\nBases: ${status.basesCount}\nInstances: ${status.instancesCount}\nRoot: ${status.cowRoot}`,
+            };
+          },
+        }),
+        "base-prepare": cliCommand({
+          summary:
+            "Prepare and seal a copy-on-write base image for a repository",
+          options: {
+            host: { type: "string", description: "Target machine host ID" },
+            project: {
+              type: "string",
+              description: "Project ID for default host/source lookup",
+            },
+            source: {
+              type: "string",
+              description: "Absolute repository path on host",
+            },
+            ref: {
+              type: "string",
+              description: "Git ref or commit SHA to seal",
+            },
+            deps: {
+              type: "string",
+              description: "Dependency mode: auto, always, or never",
+            },
+            json: { type: "boolean", description: "Emit JSON output" },
+          },
+          async run(input) {
+            const target = await resolveCliTarget({
+              host: input.options.host,
+              project: input.options.project,
+              source: input.options.source,
+            });
+
+            if (!target.sourcePath) {
+              throw new PluginCliError("Specify --source <repo-path>.", {
+                code: "missing_source",
+              });
+            }
+
+            const depsRaw = input.options.deps ?? "auto";
+
+            if (
+              depsRaw !== "auto" &&
+              depsRaw !== "always" &&
+              depsRaw !== "never"
+            ) {
+              throw new PluginCliError(
+                "--deps must be auto, always, or never.",
+                {
+                  code: "invalid_deps",
+                },
+              );
+            }
+
+            const base = await host.call(
+              "cowPrepareBase",
+              {
+                sourcePath: target.sourcePath,
+                ...(input.options.ref ? { ref: input.options.ref } : {}),
+                prepareDependencies: depsRaw,
+              },
+              { hostId: target.hostId, timeoutMs: CREATE_TIMEOUT_MS },
+            );
+
+            return {
+              exitCode: 0,
+              stdout: input.options.json
+                ? JSON.stringify(base, null, 2)
+                : `Sealed ${base.baseId} (${base.backendKind}, ${base.sealedCommit.slice(0, 10)}, ${Math.round(base.physicalBytes / (1024 * 1024))} MiB)`,
+            };
+          },
+        }),
+        "base-list": cliCommand({
+          summary: "List sealed copy-on-write base images",
+          options: {
+            host: { type: "string", description: "Target machine host ID" },
+            project: {
+              type: "string",
+              description: "Project ID for default host lookup",
+            },
+            source: {
+              type: "string",
+              description: "Filter by repository path",
+            },
+            json: { type: "boolean", description: "Emit JSON output" },
+          },
+          async run(input) {
+            const target = await resolveCliTarget({
+              host: input.options.host,
+              project: input.options.project,
+              source: input.options.source,
+            });
+
+            const result = await host.call(
+              "cowListBases",
+              input.options.source ? { sourcePath: input.options.source } : {},
+              { hostId: target.hostId },
+            );
+
+            return {
+              exitCode: 0,
+              stdout: input.options.json
+                ? JSON.stringify(result, null, 2)
+                : result.bases
+                    .map(
+                      (base) =>
+                        `${base.baseId}\t${base.phase}\t${base.backendKind}\t${base.sealedCommit.slice(0, 10)}\t${Math.round(base.physicalBytes / (1024 * 1024))} MiB`,
+                    )
+                    .join("\n") || "No base images found.",
+            };
+          },
+        }),
+        "base-prune": cliCommand({
+          summary: "Remove old unused copy-on-write base images",
+          options: {
+            host: { type: "string", description: "Target machine host ID" },
+            project: {
+              type: "string",
+              description: "Project ID for default host lookup",
+            },
+            source: {
+              type: "string",
+              description: "Filter by repository path",
+            },
+            keep: {
+              type: "string",
+              description: "Number of sealed bases to keep per repository",
+            },
+            json: { type: "boolean", description: "Emit JSON output" },
+          },
+          async run(input) {
+            const target = await resolveCliTarget({
+              host: input.options.host,
+              project: input.options.project,
+              source: input.options.source,
+            });
+
+            const keepCount =
+              input.options.keep !== undefined
+                ? Number.parseInt(input.options.keep, 10)
+                : 2;
+
+            const result = await host.call(
+              "cowPruneBases",
+              {
+                ...(input.options.source
+                  ? { sourcePath: input.options.source }
+                  : {}),
+                ...(Number.isFinite(keepCount) && keepCount >= 0
+                  ? { keepCount }
+                  : {}),
+              },
+              { hostId: target.hostId },
+            );
+
+            return {
+              exitCode: 0,
+              stdout: input.options.json
+                ? JSON.stringify(result, null, 2)
+                : `Removed: ${result.removed.length}, Kept: ${result.kept.length}, Skipped (in use): ${result.skippedInUse.length}`,
+            };
+          },
+        }),
+        verify: cliCommand({
+          summary:
+            "Verify mount, Git registration, dependency portability, and private bytes",
+          positionals: [
+            {
+              name: "target",
+              description: "Worktree path or CoW instance ID",
+              required: true,
+            },
+          ],
+          options: {
+            host: { type: "string", description: "Target machine host ID" },
+            project: {
+              type: "string",
+              description: "Project ID for default host lookup",
+            },
+            json: { type: "boolean", description: "Emit JSON output" },
+          },
+          async run(input) {
+            const target = await resolveCliTarget({
+              host: input.options.host,
+              project: input.options.project,
+            });
+
+            const result = await host.call(
+              "cowVerify",
+              { targetOrId: input.positionals.target },
+              { hostId: target.hostId },
+            );
+
+            return {
+              exitCode: result.ok ? 0 : 1,
+              stdout: input.options.json
+                ? JSON.stringify(result, null, 2)
+                : `${result.ok ? "OK" : "FAIL"} ${result.instanceId}: private=${result.privateBytes}B (${result.privateBytesSource}), base=${result.basePhysicalBytes}B${result.issues.length ? `\nIssues: ${result.issues.join("; ")}` : ""}`,
+            };
+          },
+        }),
+        recover: cliCommand({
+          summary:
+            "Remount live CoW workspaces and clean up interrupted operations",
+          options: {
+            host: { type: "string", description: "Target machine host ID" },
+            project: {
+              type: "string",
+              description: "Project ID for default host lookup",
+            },
+            json: { type: "boolean", description: "Emit JSON output" },
+          },
+          async run(input) {
+            const target = await resolveCliTarget({
+              host: input.options.host,
+              project: input.options.project,
+            });
+
+            const result = await host.call(
+              "cowRecover",
+              {},
+              { hostId: target.hostId },
+            );
+
+            return {
+              exitCode: 0,
+              stdout: input.options.json
+                ? JSON.stringify(result, null, 2)
+                : `Remounted: ${result.remounted.length}, Cleaned: ${result.cleaned.length}, Retired: ${result.retired.length}, Held: ${result.heldCount}`,
+            };
+          },
+        }),
+      },
+    }),
+  );
 }

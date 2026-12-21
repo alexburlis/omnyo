@@ -1,5 +1,9 @@
 import { Worker } from "node:worker_threads";
 import { isAbsolute, relative, resolve } from "node:path";
+import {
+  inspectFileStorage,
+  readInstanceMountMetadataForWorktree,
+} from "omnyo-environment-provider-host/cow-workspace";
 
 export type WorktreeStorage = {
   status: "measured" | "partial" | "unavailable";
@@ -303,6 +307,32 @@ export function measureWorktreeStorage(path: string, exclusions: string[]) {
   const deadline = now + maxMilliseconds;
 
   const measurement = (async () => {
+    const cowMeta = await readInstanceMountMetadataForWorktree(folder).catch(
+      () => null,
+    );
+
+    if (cowMeta !== null) {
+      try {
+        const storage = await inspectFileStorage(cowMeta.imagePath);
+
+        return {
+          status: "measured" as const,
+          allocatedBytes: storage.privateBytes,
+          reclaimableBytes: storage.privateBytes,
+          measuredAt: new Date().toISOString(),
+          error: null,
+        };
+      } catch {
+        return {
+          status: "unavailable" as const,
+          allocatedBytes: null,
+          reclaimableBytes: null,
+          measuredAt: new Date().toISOString(),
+          error: "Backing copy-on-write image could not be measured",
+        };
+      }
+    }
+
     if (active >= 4) await new Promise<void>((resume) => waiters.push(resume));
     else active++;
 

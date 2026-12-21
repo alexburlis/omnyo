@@ -17,6 +17,10 @@ import type {
   RepositoryResult,
   PinnedRepository,
 } from "@omnyo/plugin-sdk/environment-provider";
+import {
+  CowWorkspaceEngine,
+  readInstanceMountMetadataForWorktree,
+} from "omnyo-environment-provider-host/cow-workspace";
 import { resolveWorktreeTargetPath } from "./paths.js";
 
 class ReviewRequired extends Error {}
@@ -272,6 +276,7 @@ export async function repositoryOperation(
   input: RepositoryRequest,
   dataDir: string,
   signal: AbortSignal,
+  options?: { cowEngine?: CowWorkspaceEngine; cowImageWorktrees?: boolean },
 ): Promise<RepositoryResult> {
   let uncertain = input.kind === "inspect" || input.kind === "remove";
 
@@ -307,12 +312,38 @@ export async function repositoryOperation(
           (await fs.realpath(path.dirname(m.path))) === path.dirname(m.path),
           "Destination moved.",
         );
-        await fs.mkdir(m.path);
         uncertain = true;
-        await runGitWithWorktreeMetadataLock(
-          ["worktree", "add", "-b", m.branch, "--", m.path, m.pin],
-          { cwd: m.source, signal },
-        );
+
+        const cowEngine = options?.cowEngine;
+
+        const compatibleBase =
+          cowEngine && options?.cowImageWorktrees !== false
+            ? await cowEngine.findCompatibleBase({
+                sourcePath: m.source,
+                targetCommit: m.pin,
+                prepareDependencies: "auto",
+                signal,
+              })
+            : null;
+
+        if (cowEngine && compatibleBase) {
+          await cowEngine.forkWorkspace({
+            sourcePath: m.source,
+            targetPath: m.path,
+            branchName: m.branch,
+            baseRef: m.pin,
+            branchMode: "reset",
+            basePolicy: "require-existing",
+            signal,
+          });
+        } else {
+          await fs.mkdir(m.path);
+          await runGitWithWorktreeMetadataLock(
+            ["worktree", "add", "-b", m.branch, "--", m.path, m.pin],
+            { cwd: m.source, signal },
+          );
+        }
+
         check(
           (
             await runGit(["rev-parse", "HEAD"], { cwd: m.path, signal })
@@ -348,6 +379,29 @@ export async function repositoryOperation(
         const status = await inspect(m, input.receipt, signal);
 
         if (status.dirty || status.head !== input.expectedHead) return false;
+        const cowMeta = await readInstanceMountMetadataForWorktree(m.path);
+
+        if (cowMeta || options?.cowEngine) {
+          const instance =
+            (await options?.cowEngine?.findInstanceByWorktreePath(m.path)) ??
+            null;
+
+          if (instance || cowMeta) {
+            const engine =
+              instance && options?.cowEngine
+                ? options.cowEngine
+                : new CowWorkspaceEngine({ cowRoot: cowMeta!.cowRoot });
+
+            await engine.retireWorkspace({
+              targetOrId: instance?.instanceId ?? cowMeta!.instanceId,
+              force: false,
+              signal,
+            });
+
+            return true;
+          }
+        }
+
         await runGitWithWorktreeMetadataLock(
           ["worktree", "remove", "--", m.path],
           { cwd: m.source, signal },

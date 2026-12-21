@@ -87,6 +87,8 @@ import {
 import { runtimeErrorLogFields, summarizeError } from "./error-utils.js";
 import { ensureThreadStorageRoot } from "./thread-storage-root.js";
 import { resolveManagedScratchRootPath } from "./managed-scratch-root.js";
+import { reconcileCowWorkspacesOnStartup } from "omnyo-environment-provider-host/cow-workspace";
+import path from "node:path";
 import { createRuntimeShellEnvCache } from "./runtime-shell-env-cache.js";
 import type {
   AgentRuntime,
@@ -1664,6 +1666,48 @@ export async function createHostDaemonApp(
 
       if (options.monitorMachine)
         stopMonitor = startMachineMonitor(options, options.logger);
+
+      void reconcileCowWorkspacesOnStartup([
+        path.join(
+          options.dataDir,
+          "plugins",
+          "environment-git-worktree",
+          "host-data",
+          "cow-workspaces",
+        ),
+        path.join(options.dataDir, "cow-workspaces"),
+      ])
+        .then((results) => {
+          const remounted = results.reduce(
+            (sum, item) => sum + item.remounted.length,
+            0,
+          );
+
+          const cleaned = results.reduce(
+            (sum, item) => sum + item.cleaned.length,
+            0,
+          );
+
+          const retired = results.reduce(
+            (sum, item) => sum + item.retired.length,
+            0,
+          );
+
+          const held = results.reduce((sum, item) => sum + item.held.length, 0);
+
+          if (remounted > 0 || cleaned > 0 || retired > 0 || held > 0) {
+            options.logger.info(
+              { remounted, cleaned, retired, held },
+              "Reconciled copy-on-write workspaces on startup",
+            );
+          }
+        })
+        .catch((error: unknown) => {
+          options.logger.warn(
+            { ...runtimeErrorLogFields(error) },
+            "Failed to reconcile copy-on-write workspaces on startup",
+          );
+        });
     },
   });
 

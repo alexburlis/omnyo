@@ -69,6 +69,37 @@ To reclaim space in existing worktrees, open **Storage → Worktrees**, choose t
 
 From the CLI, run `omnyo plugin config environment-git-worktree set shareWorktreeStorage false` to switch it off, or use `true` to turn it back on.
 
+## Copy-on-write disk image workspaces
+
+Omnyo includes a native Copy-on-Write (CoW) disk image workspace engine (`omnyo-environment-provider-host/cow-workspace`) that prepares an immutable base image once (including relocatable `node_modules` when enabled) and forks each new worktree as an independent writable snapshot.
+
+- **Backends:**
+  - macOS 26+: APFS-formatted ASIF disk images cloned via `clonefile(2)` (`macos-asif`)
+  - macOS 15+: APFS sparseimage fallback (`macos-sparseimage`)
+  - Linux: Btrfs read-only base subvolumes and writable snapshots (`linux-btrfs`)
+  - Windows: Hyper-V VHDX probe with explicit fallback (`windows-vhdx` -> `conventional`)
+  - Unsupported filesystems: explicit `conventional` Git worktree mode
+- **Mount layout invariant:** Disk images mount at `<mountPoint>` (the parent of `<worktreePath>`). Volume metadata (`.metadata_never_index`, `.fseventsd/no_log`, `.omnyo-cow-image.json`, `.omnyo-cow-instance.json`, `.omnyo-cow-setup-satisfied.json`) lives at `<mountPoint>` outside the Git working tree so `git status` stays clean.
+- **Relocatable dependencies & secret boundary:** Preparing a base rewrites absolute checkout paths in `node_modules/.bin/*` shims, normalizes internal absolute symlinks, removes path-bound pnpm/test caches, and fails closed if untracked/ignored secret files (`.env`, `*.pem`, `*.key`, `.npmrc` with auth tokens) are present.
+- **Setup satisfaction:** When a forked worktree matches the base image's sealed lockfile and setup script fingerprints, `runSetupScript` verifies `.omnyo-cow-setup-satisfied.json` and skips rerunning `.omnyo-env-setup.sh`.
+- **Crash recovery & safe retirement:** The host daemon reconciles CoW workspaces on startup, remounting live unmounted instances and cleaning up interrupted operations. Retirement refuses dirty worktrees, active consumers, worktree-local refs, unfinished Git operations, or newly created ignored files not present in the sealed base, then unmounts, detaches, prunes the Git registration, and unlinks the image file.
+- **Settings:** Toggle **Settings → Installed plugins → Worktree → Use copy-on-write disk images for worktrees** (`cowImageWorktrees`, default `true`).
+
+### Local CLI (`pnpm worktree`)
+
+```bash
+pnpm worktree status --source /path/to/repo
+pnpm worktree base prepare --source /path/to/repo --deps auto
+pnpm worktree base list --source /path/to/repo
+pnpm worktree create my-task --source /path/to/repo --branch feat/my-task
+pnpm worktree verify /path/to/worktree
+pnpm worktree remove /path/to/worktree
+pnpm worktree recover
+pnpm worktree base prune --source /path/to/repo --keep 2
+```
+
+Inside a running Omnyo server, the same lifecycle commands are exposed under `omnyo worktree status|base-prepare|base-list|base-prune|verify|recover`.
+
 ## Copy local files with `.worktreeinclude`
 
 A new worktree checks out tracked files only. Your `.env`, your local

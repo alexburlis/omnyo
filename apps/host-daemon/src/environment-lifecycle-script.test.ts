@@ -1,7 +1,22 @@
-import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
+import { promisify } from "node:util";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  atomicWriteJson,
+  computeCommitFingerprints,
+  COW_SCHEMA_VERSION,
+  COW_SETUP_SATISFIED_FILE,
+} from "omnyo-environment-provider-host/cow-workspace";
 import {
   assertScriptProcessTreeStopped,
   buildLifecycleScriptCommand,
@@ -9,6 +24,8 @@ import {
   runSetupScript,
   runTeardownScript,
 } from "./environment-lifecycle-script.js";
+
+const execFileAsync = promisify(execFile);
 
 const directories: string[] = [];
 
@@ -272,5 +289,91 @@ describe("core environment scripts", () => {
     await expect(
       runTeardownScript({ workspacePath, timeoutMs: 5000 }),
     ).resolves.toEqual({ ran: false });
+  });
+
+  it("skips setup when a matching CoW setup satisfaction receipt exists and reruns when the script changes", async () => {
+    const parent = await mkdtemp(join(tmpdir(), "omnyo-cow-receipt-"));
+    directories.push(parent);
+    const workspacePath = join(parent, "repo");
+    await mkdir(workspacePath);
+    await execFileAsync("git", ["init", "--initial-branch=main"], {
+      cwd: workspacePath,
+    });
+    await writeFile(
+      join(workspacePath, ".omnyo-env-setup.sh"),
+      "printf ran > marker\n",
+    );
+    await execFileAsync("git", ["add", "."], { cwd: workspacePath });
+    await execFileAsync(
+      "git",
+      [
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=t@example.com",
+        "commit",
+        "-m",
+        "init",
+      ],
+      { cwd: workspacePath },
+    );
+
+    const head = (
+      await execFileAsync("git", ["rev-parse", "HEAD"], { cwd: workspacePath })
+    ).stdout.trim();
+
+    const fingerprints = await computeCommitFingerprints(workspacePath, head, {
+      prepareDependencies: true,
+    });
+
+    await atomicWriteJson(join(parent, COW_SETUP_SATISFIED_FILE), {
+      schemaVersion: COW_SCHEMA_VERSION,
+      worktreePath: await realpath(workspacePath),
+      head,
+      setupScriptSha256: fingerprints.setupScriptSha256,
+      lockfileFingerprint: fingerprints.lockfileFingerprint,
+      baseId: "base-test",
+      verifiedAt: new Date().toISOString(),
+    });
+
+    const skippedOutput: string[] = [];
+    await expect(
+      runSetupScript({
+        workspacePath,
+        timeoutMs: 5000,
+        onProgress: (entry) => skippedOutput.push(entry.text),
+      }),
+    ).resolves.toEqual({ ran: false });
+    expect(
+      skippedOutput.some((line) =>
+        line.includes("already satisfied by copy-on-write base image"),
+      ),
+    ).toBe(true);
+
+    await writeFile(
+      join(workspacePath, ".omnyo-env-setup.sh"),
+      "printf rerun > marker\n",
+    );
+    await execFileAsync("git", ["add", ".omnyo-env-setup.sh"], {
+      cwd: workspacePath,
+    });
+    await execFileAsync(
+      "git",
+      [
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=t@example.com",
+        "commit",
+        "-m",
+        "change setup",
+      ],
+      { cwd: workspacePath },
+    );
+
+    await expect(
+      runSetupScript({ workspacePath, timeoutMs: 5000 }),
+    ).resolves.toEqual({ ran: true });
+    expect(await readFile(join(workspacePath, "marker"), "utf8")).toBe("rerun");
   });
 });

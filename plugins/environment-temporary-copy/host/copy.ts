@@ -34,6 +34,10 @@ import {
   resolveDefaultBaseBranch,
   runGit,
 } from "omnyo-environment-provider-host/git";
+import {
+  CowWorkspaceEngine,
+  readInstanceMountMetadataForWorktree,
+} from "omnyo-environment-provider-host/cow-workspace";
 
 export type CopyBranchSelection =
   | { kind: "default" }
@@ -228,7 +232,7 @@ function isOwnedRef(
     return true;
   }
 
-  if (/^refs\/omnyo\/(?:stash-entry\/|unsaved\/|from-origin[\/@])/u.test(name))
+  if (/^refs\/omnyo\/(?:stash-entry\/|unsaved\/|from-origin[/@])/u.test(name))
     throw new Error("Invalid owned ref namespace");
 
   return false;
@@ -1046,8 +1050,16 @@ export async function prepareOriginCheckout(args: {
   unsaved: string | null;
 }): Promise<{ path: string; kept: string | null }> {
   assertRefOwner(args.threadId);
-  const path = originCheckoutPath(args.dataDir, args.threadId);
-  const linked = await findLinkedWorktree(args.sourcePath, path);
+  const flatPath = originCheckoutPath(args.dataDir, args.threadId);
+  const cowTargetPath = join(flatPath, "workspace");
+
+  const [flatLinked, cowLinked] = await Promise.all([
+    findLinkedWorktree(args.sourcePath, flatPath),
+    findLinkedWorktree(args.sourcePath, cowTargetPath),
+  ]);
+
+  let path = cowLinked !== null ? cowTargetPath : flatPath;
+  const linked = cowLinked ?? flatLinked;
 
   const kept = await keepBeforeDiscarding(
     args.sourcePath,
@@ -1070,22 +1082,58 @@ export async function prepareOriginCheckout(args: {
       ]);
     }
   } else {
-    await rm(path, { recursive: true, force: true });
-    await mkdir(originCheckoutsRoot(args.dataDir), { recursive: true });
-    await git(args.sourcePath, [
-      ...WITHOUT_HOOKS,
-      "worktree",
-      "add",
-      "--force",
-      "--force",
-      "--lock",
-      "--reason",
-      lockReason(args.threadId),
-      "--detach",
-      "--quiet",
-      path,
-      args.head,
-    ]);
+    const cowEngine = new CowWorkspaceEngine({
+      cowRoot: join(args.dataDir, "cow-workspaces"),
+    });
+
+    const compatibleBase = await cowEngine
+      .findCompatibleBase({
+        sourcePath: args.sourcePath,
+        targetCommit: args.head,
+        prepareDependencies: "auto",
+      })
+      .catch(() => null);
+
+    if (compatibleBase) {
+      await rm(flatPath, { recursive: true, force: true });
+      await mkdir(originCheckoutsRoot(args.dataDir), { recursive: true });
+      path = cowTargetPath;
+      await cowEngine.forkWorkspace({
+        sourcePath: args.sourcePath,
+        targetPath: cowTargetPath,
+        branchName: "HEAD",
+        baseRef: args.head,
+        branchMode: "detach",
+        basePolicy: "require-existing",
+        disableGitHooks: true,
+      });
+      await git(args.sourcePath, [
+        ...WITHOUT_HOOKS,
+        "worktree",
+        "lock",
+        "--reason",
+        lockReason(args.threadId),
+        cowTargetPath,
+      ]);
+    } else {
+      await rm(flatPath, { recursive: true, force: true });
+      await mkdir(originCheckoutsRoot(args.dataDir), { recursive: true });
+      path = flatPath;
+      await git(args.sourcePath, [
+        ...WITHOUT_HOOKS,
+        "worktree",
+        "add",
+        "--force",
+        "--force",
+        "--lock",
+        "--reason",
+        lockReason(args.threadId),
+        "--detach",
+        "--quiet",
+        flatPath,
+        args.head,
+      ]);
+    }
   }
 
   await git(path, [...WITHOUT_HOOKS, "clean", "-fd", "--quiet"]);
@@ -1332,14 +1380,42 @@ export async function removeOriginCheckout(args: {
   threadId: string;
 }): Promise<{ kept: string | null }> {
   assertRefOwner(args.threadId);
-  const path = originCheckoutPath(args.dataDir, args.threadId);
-  const linked = await findLinkedWorktree(args.sourcePath, path);
+  const flatPath = originCheckoutPath(args.dataDir, args.threadId);
+  const cowTargetPath = join(flatPath, "workspace");
+
+  const [flatLinked, cowLinked, cowMeta] = await Promise.all([
+    findLinkedWorktree(args.sourcePath, flatPath),
+    findLinkedWorktree(args.sourcePath, cowTargetPath),
+    readInstanceMountMetadataForWorktree(cowTargetPath),
+  ]);
+
+  const linked = cowLinked ?? flatLinked;
 
   const kept = await keepBeforeDiscarding(
     args.sourcePath,
     args.threadId,
     linked?.head ?? null,
   );
+
+  if (cowMeta !== null) {
+    if (cowLinked?.locked) {
+      await gitSucceeds(args.sourcePath, [
+        ...WITHOUT_HOOKS,
+        "worktree",
+        "unlock",
+        cowTargetPath,
+      ]);
+    }
+
+    const engine = new CowWorkspaceEngine({ cowRoot: cowMeta.cowRoot });
+    await engine.retireWorkspace({
+      targetOrId: cowMeta.instanceId,
+      force: true,
+    });
+    await rm(flatPath, { recursive: true, force: true });
+
+    return { kept };
+  }
 
   if (linked !== null) {
     await git(args.sourcePath, [
@@ -1348,11 +1424,11 @@ export async function removeOriginCheckout(args: {
       "remove",
       "--force",
       "--force",
-      path,
+      cowLinked !== null ? cowTargetPath : flatPath,
     ]);
   }
 
-  await rm(path, { recursive: true, force: true });
+  await rm(flatPath, { recursive: true, force: true });
 
   return { kept };
 }

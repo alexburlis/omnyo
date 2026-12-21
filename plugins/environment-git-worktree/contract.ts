@@ -1,6 +1,10 @@
 import { defineRpcContract } from "@omnyo/plugin-sdk";
 import { z } from "zod";
 import { environmentHostProgressSchema } from "omnyo-environment-provider-host/progress";
+import {
+  cowBackendKindSchema,
+  cowWorkspaceSummarySchema,
+} from "omnyo-environment-provider-host/cow-workspace";
 
 const safeGitRefSchema = z
   .string()
@@ -136,6 +140,7 @@ export const worktreeHostContract = defineRpcContract({
         baseBranch: worktreeBaseBranchSchema,
         branchMode: z.enum(["reset", "reuse-existing"]),
         shareWorktreeStorage: z.boolean().optional(),
+        cowImageWorktrees: z.boolean().optional(),
       })
       .strict(),
     output: z.discriminatedUnion("status", [
@@ -144,12 +149,164 @@ export const worktreeHostContract = defineRpcContract({
           status: z.literal("created"),
           path: z.string().min(1),
           baseBranch: z.string().min(1).nullable(),
+          cowWorkspace: cowWorkspaceSummarySchema.optional(),
         })
         .strict(),
       z
         .object({ status: z.literal("failed"), message: z.string().min(1) })
         .strict(),
     ]),
+  },
+  cowStatus: {
+    input: z.object({}).strict(),
+    output: z
+      .object({
+        cowRoot: z.string().min(1),
+        selectedBackend: z
+          .object({
+            kind: cowBackendKindSchema,
+            supported: z.boolean(),
+            reason: z.string(),
+          })
+          .strict(),
+        backends: z.array(
+          z
+            .object({
+              kind: cowBackendKindSchema,
+              supported: z.boolean(),
+              reason: z.string(),
+            })
+            .strict(),
+        ),
+        basesCount: z.number().int().nonnegative(),
+        instancesCount: z.number().int().nonnegative(),
+        corruptManifestsCount: z.number().int().nonnegative(),
+        backingVolumeFreeBytes: z.number().int().nonnegative(),
+        backingVolumeTotalBytes: z.number().int().nonnegative(),
+      })
+      .strict(),
+  },
+  cowPrepareBase: {
+    input: z
+      .object({
+        sourcePath: z.string().min(1),
+        ref: safeGitRefSchema.optional(),
+        prepareDependencies: z.enum(["auto", "always", "never"]).optional(),
+        virtualSizeBytes: z.number().int().positive().optional(),
+      })
+      .strict(),
+    output: z
+      .object({
+        baseId: z.string().min(1),
+        generation: z.number().int().positive(),
+        backendKind: cowBackendKindSchema,
+        sealedCommit: z.string().min(1),
+        physicalBytes: z.number().int().nonnegative(),
+        dependenciesPrepared: z.boolean(),
+      })
+      .strict(),
+  },
+  cowListBases: {
+    input: z
+      .object({
+        sourcePath: z.string().min(1).optional(),
+      })
+      .strict(),
+    output: z
+      .object({
+        bases: z.array(
+          z
+            .object({
+              baseId: z.string().min(1),
+              repoHash: z.string().min(1),
+              generation: z.number().int().positive(),
+              backendKind: cowBackendKindSchema,
+              phase: z.string().min(1),
+              sealedCommit: z.string().min(1),
+              physicalBytes: z.number().int().nonnegative(),
+              dependenciesPrepared: z.boolean(),
+              createdAt: z.string().min(1),
+            })
+            .strict(),
+        ),
+        corruptManifestsCount: z.number().int().nonnegative(),
+      })
+      .strict(),
+  },
+  cowPruneBases: {
+    input: z
+      .object({
+        sourcePath: z.string().min(1).optional(),
+        keepCount: z.number().int().nonnegative().optional(),
+      })
+      .strict(),
+    output: z
+      .object({
+        removed: z.array(z.string()),
+        kept: z.array(z.string()),
+        skippedInUse: z.array(z.string()),
+      })
+      .strict(),
+  },
+  cowVerify: {
+    input: z.object({ targetOrId: z.string().min(1) }).strict(),
+    output: z
+      .object({
+        ok: z.boolean(),
+        instanceId: z.string().min(1),
+        worktreePath: z.string().min(1),
+        backendKind: cowBackendKindSchema,
+        baseId: z.string().min(1),
+        mounted: z.boolean(),
+        gitRegistered: z.boolean(),
+        relocationClean: z.boolean(),
+        basePhysicalBytes: z.number().int().nonnegative(),
+        privateBytes: z.number().int().nonnegative(),
+        privateBytesSource: z.enum(["apfs-private-size", "allocated-blocks"]),
+        issues: z.array(z.string()),
+      })
+      .strict(),
+  },
+  cowRecover: {
+    input: z.object({}).strict(),
+    output: z
+      .object({
+        remounted: z.array(z.string()),
+        cleaned: z.array(z.string()),
+        retired: z.array(z.string()),
+        heldCount: z.number().int().nonnegative(),
+        corruptManifestsCount: z.number().int().nonnegative(),
+      })
+      .strict(),
+  },
+  cowCreateStandalone: {
+    input: z
+      .object({
+        sourcePath: z.string().min(1),
+        targetPath: z.string().min(1),
+        branchName: safeGitRefSchema,
+        baseRef: safeGitRefSchema.optional(),
+        prepareDependencies: z.enum(["auto", "always", "never"]).optional(),
+      })
+      .strict(),
+    output: z
+      .object({
+        instanceId: z.string().min(1),
+        worktreePath: z.string().min(1),
+        baseId: z.string().min(1),
+        backendKind: cowBackendKindSchema,
+        setupSatisfied: z.boolean(),
+      })
+      .strict(),
+  },
+  cowRemoveStandalone: {
+    input: z
+      .object({
+        targetOrId: z.string().min(1),
+        force: z.boolean().optional(),
+      })
+      .strict(),
+    output: z.object({ removed: z.literal(true) }).strict(),
   },
   remove: {
     input: z

@@ -15,6 +15,10 @@ import {
   WORKTREE_OPERATION_MARKERS,
   WORKTREE_PRIVATE_REF_NAMESPACES,
 } from "omnyo-environment-provider-host/worktree-local-state";
+import {
+  CowWorkspaceEngine,
+  readInstanceMountMetadataForWorktree,
+} from "omnyo-environment-provider-host/cow-workspace";
 
 export function isPathWithin(parent: string, target: string) {
   const difference = relative(parent, target);
@@ -2063,7 +2067,18 @@ export async function purgeWorktree(
     throw new Error(
       "Worktree changed or is protected. Refresh and review it again.",
     );
-  await git(repo, ["worktree", "remove", "--", path]);
+  const cowMeta = await readInstanceMountMetadataForWorktree(path);
+
+  if (cowMeta !== null) {
+    const engine = new CowWorkspaceEngine({ cowRoot: cowMeta.cowRoot });
+    await engine.retireWorkspace({
+      targetOrId: cowMeta.instanceId,
+      force: false,
+    });
+  } else {
+    await git(repo, ["worktree", "remove", "--", path]);
+  }
+
   invalidateWorktreeStorage(path);
 
   return { removed: true, freedBytes: target.storage.reclaimableBytes };
