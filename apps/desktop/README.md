@@ -776,13 +776,57 @@ and hosted deployments remain separate operations under their existing approvals
 The queue serializes builds and publication across linked worktrees on this
 Mac. The signed ZIP and Apple submission ID survive interruptions. During
 Apple's online review, the queue runs selected iOS work first, followed by
-local lint, typechecks, the CLI build and script tests. Waiting for companion
+lint, typechecks, the CLI build and script tests. Waiting for companion
 receipts leaves the queue available. The runtime build already builds the web
 app, server and host daemon. After Apple's acceptance, the publisher verifies
 the signing team and staples the app. It extracts the final ZIP, then runs
 Gatekeeper, ticket validation, host signature verification and feed generation
 together. All must pass before it saves the feed and prepared receipt. Keep the
 output directory private.
+
+#### Automatic Mac workers
+
+During `release:prepare`, the release Mac can send the unsigned CLI build,
+typechecks, lint and selected package tests to one or two trusted Macs.
+Script tests and native overlay checks stay on the release Mac, along with
+runtime packaging, iOS, hosted bundles, signing and publication. Workers
+return check results only. The publisher builds the files it distributes.
+When configured, the candidate and preprepare commands allow an extra
+45 minutes for worker startup, checks and cleanup.
+
+On the release Mac, create an owner-only file (mode `0600`) at
+`~/Library/Application Support/omnyo-private-releases/release-workers.json`.
+Use the IDs from `omnyo status --json` and `omnyo machine list --json`.
+Keep this file outside Git.
+
+```json
+{
+  "projectId": "proj_example",
+  "releaseHostId": "host_release",
+  "workerHostIds": ["host_first", "host_second"]
+}
+```
+
+Run preparation from an Omnyo chat on the release Mac. Each worker needs
+a single matching project source and ready Git checkout, Node, pnpm and
+[command access](../../docs/multiple-devices.md#approve-access-from-a-chat).
+A project grant covers future eligible chats and permits arbitrary commands
+as the worker account. Only the owner can grant it. Automations require
+separate approval.
+
+The first two available workers in the list split the work. A single
+available worker takes both groups. Each uses its own build queue and a
+detached worktree at the exact public main commit. A busy queue, elevated
+memory pressure, insufficient storage or one-minute load at least half the
+available CPU count leaves that work on the release Mac. Without settings,
+eligible workers or command access, the checks run locally.
+
+If a job fails or its result is uncertain, preparation stops. Inspect
+`worker-plan.json` and the matching `worker-<group>.json` in the private
+output directory. Resume with the same inputs to rejoin a recorded terminal
+or reuse its verified result. If creation was interrupted before the terminal
+ID was recorded, match the nonce in the terminal title and reconcile that
+command before retrying. Never treat missing output as a pass.
 
 ### CodeQL for release candidates
 
