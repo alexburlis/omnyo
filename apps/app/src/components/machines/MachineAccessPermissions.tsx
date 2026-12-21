@@ -64,9 +64,12 @@ function Grant({ entry }: { entry: MachineAccessGrant }) {
 const selectClass =
   "block w-full rounded-md border border-input bg-background p-1.5 text-sm";
 
-const capabilities = Object.keys(
-  accessKinds,
-) as MachineAccessGrant["capability"][];
+const capabilities: MachineAccessGrant["capability"][] = [
+  "command",
+  "read",
+  "write",
+  "inspect",
+];
 
 function AutomationPermission({
   automation,

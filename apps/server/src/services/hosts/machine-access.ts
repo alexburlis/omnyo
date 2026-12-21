@@ -22,6 +22,7 @@ import type {
   MachineAccessEvent,
 } from "@omnyo/server-contract";
 import type { Context } from "hono";
+import { getRequestCallerSurface } from "../../caller-surface.js";
 import { ApiError } from "../../errors.js";
 import {
   assertHostAllowedForCaller,
@@ -29,6 +30,7 @@ import {
   getRequestAuthSource,
   getRequestPrincipal,
   getVerifiedCallerThreadId,
+  isWorkspaceOwner,
 } from "../../request-context.js";
 import type { AppDeps } from "../../types.js";
 import { requirePublicThreadEnvironment } from "../lib/entity-lookup.js";
@@ -126,12 +128,19 @@ function resolveSubject(
 ): Subject | null {
   const scope = getCallerHostScope(context);
   const threadId = getVerifiedCallerThreadId(context)?.trim();
+  const auth = getRequestAuthSource(context);
+  const spawn = capability === "spawn";
 
   if (
-    scope?.source !== "thread" ||
+    !scope ||
     !threadId ||
     scope.allowedHostIds.has(targetHostId) ||
-    getRequestAuthSource(context) !== "local-owner" ||
+    (spawn
+      ? scope.source !== "machine" ||
+        (auth !== "gate-machine" && auth !== "daemon-machine") ||
+        getRequestCallerSurface(context) !== "agent" ||
+        !isWorkspaceOwner(getRequestPrincipal(context))
+      : scope.source !== "thread" || auth !== "local-owner") ||
     context.req.header(INBOX_CALLER_AUTOMATION_HEADER) ||
     context.req.header(INBOX_CALLER_AUTOMATION_RUN_HEADER)
   )
@@ -155,7 +164,12 @@ function resolveSubject(
     return null;
   const run = activeAgentAutomation(deps, threadId);
 
-  if (run === "unavailable") return null;
+  if (
+    run === "unavailable" ||
+    (spawn &&
+      (run || thread.visibility !== "visible" || thread.status !== "active"))
+  )
+    return null;
 
   const subject: Subject = {
     ownerId,
@@ -310,7 +324,7 @@ function automationSubject(
   ownerId: string,
   input: Pick<Automation, "automationId" | "sourceHostId" | "fingerprint"> & {
     targetHostId: string;
-    capability: Capability;
+    capability: MachineAccessGrant["capability"];
   },
 ): Subject {
   const match = listAgentAutomations(deps).find(
@@ -388,6 +402,8 @@ export function machineAccessState(
     .all();
 
   for (const row of grants) {
+    if (row.capability === "spawn") continue;
+
     if (
       row.decision !== "chat" &&
       row.decision !== "project" &&
@@ -419,6 +435,7 @@ export function machineAccessState(
       createdAt: row.createdAt,
       scope: row.decision,
       ...describe(deps, row, state.automations),
+      capability: row.capability,
     });
   }
 
@@ -490,6 +507,13 @@ export function decideMachineAccess(
   )
     stale();
 
+  if (pending.subject.capability === "spawn") {
+    if (decision !== "deny" && decision !== "once") stale();
+    pending.settle(decision);
+
+    return;
+  }
+
   if (
     decision !== "deny" &&
     (pending.subject.kind === "automation") !== (decision === "automation")
@@ -524,6 +548,7 @@ function waitForDecision(
   deps: AppDeps,
   subject: Subject,
   detail: string,
+  stillCurrent?: () => boolean,
 ): Promise<Decision> {
   const pending = pendingFor(deps);
   const signal = context.req.raw.signal;
@@ -628,7 +653,8 @@ function waitForDecision(
         if (
           !current ||
           current.kind !== "interactive" ||
-          key(current, "chat") !== key(subject, "chat")
+          key(current, "chat") !== key(subject, "chat") ||
+          stillCurrent?.() === false
         )
           stale();
         resolve(record(deps, current, result));
@@ -647,11 +673,35 @@ function waitForDecision(
   });
 }
 
+/** Only the waiting launch may consume the decision. Never consult or save grants. */
+export async function approveChildLaunch(
+  context: Pick<Context<{}>, "get" | "req">,
+  deps: AppDeps,
+  targetHostId: string,
+  detail: string,
+  stillCurrent: () => boolean,
+) {
+  if (context.req.header(MACHINE_ACCESS_REQUEST_HEADER) !== "1") return false;
+  const subject = resolveSubject(context, deps, targetHostId, "spawn");
+
+  if (!subject || subject.kind !== "interactive") return false;
+
+  const row = await waitForDecision(
+    context,
+    deps,
+    subject,
+    detail,
+    stillCurrent,
+  );
+
+  return row.decision === "once";
+}
+
 export async function requestMachineAccess(
   context: Pick<Context<{}>, "get" | "req">,
   deps: AppDeps,
   targetHostId: string,
-  capability: Capability,
+  capability: MachineAccessGrant["capability"],
   detail: string,
 ): Promise<Access | null> {
   const scope = getCallerHostScope(context);
@@ -678,7 +728,7 @@ export async function withMachineAccess<T>(
   context: Pick<Context<{}>, "get" | "req">,
   deps: AppDeps,
   hostId: string,
-  capability: Capability,
+  capability: MachineAccessGrant["capability"],
   action: string,
   detail: string,
   run: () => Promise<T>,

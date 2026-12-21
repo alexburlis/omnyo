@@ -2,7 +2,9 @@ import { z } from "zod";
 
 const id = z.string().min(1);
 
-const capability = z.enum(["command", "read", "write", "inspect"]);
+const savedCapability = z.enum(["command", "read", "write", "inspect"]);
+
+const capability = savedCapability.or(z.literal("spawn"));
 
 const scope = z.enum(["chat", "project", "automation"]);
 
@@ -33,7 +35,7 @@ const access = z.object({
 
 const request = access.extend({ detail: z.string(), expiresAt: z.number() });
 
-const grant = access.extend({ scope });
+const grant = access.extend({ scope, capability: savedCapability });
 
 const event = access.extend({
   decision: decision.or(z.enum(["revoke", "expired"])),
@@ -62,7 +64,7 @@ export const machineAccessDecisionSchema = z.strictObject({ id, decision });
 
 export const machineAccessAuthorizationSchema = automation
   .pick({ automationId: true, fingerprint: true, sourceHostId: true })
-  .extend({ targetHostId: id, capability })
+  .extend({ targetHostId: id, capability: savedCapability })
   .strict();
 
 export const machineAccessRevocationSchema = z.strictObject({ id });

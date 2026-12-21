@@ -24,6 +24,8 @@ export const overlayRegistry = [
   {
     id: "NativeViews",
     kind: "native",
+    // INVARIANT: Both zoom checks start with 920 content pixels excluding the window frame.
+    viewports: [[920, 480, 1]],
     sites: [
       "apps/desktop/src/desktop-browser-view.ts#createDesktopBrowserViewManager.createTabView WebContentsView",
       "apps/desktop/src/desktop-find-view.ts#createFindBarView WebContentsView",

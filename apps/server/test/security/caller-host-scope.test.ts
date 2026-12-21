@@ -31,6 +31,7 @@ import type {
 import { TUNNEL_PROOF_HEADER } from "@omnyo/tunnel-client";
 import { describe, expect, it, vi } from "vitest";
 import { registerPreview } from "../../src/services/previews/managed-previews.js";
+import { installFakePersonalWorkspaceProvider } from "../helpers/environment-provider.js";
 import {
   registerHostRpcResponder,
   type HostRpcHandlerResult,
@@ -951,6 +952,230 @@ function ownerAccess(harness: TestAppHarness) {
 
   return { state, requestId, submit, headers, route };
 }
+
+describe("one-time child launch from a worker chat", () => {
+  function fixture(harness: TestAppHarness) {
+    const { hostA, hostB, commandsB } = setupTwoHosts(harness);
+    harness.db
+      .update(threads)
+      .set({ status: "active" })
+      .where(eq(threads.id, hostA.thread.id))
+      .run();
+
+    const headers = {
+      authorization:
+        "Bearer " + createTestDaemonHostKey({ hostId: hostA.host.id }),
+      [INBOX_CALLER_THREAD_HEADER]: hostA.thread.id,
+      [MACHINE_ACCESS_REQUEST_HEADER]: "1",
+    };
+
+    const thread = {
+      origin: "cli",
+      projectId: hostB.project.id,
+      parentThreadId: hostA.thread.id,
+      providerId: "codex",
+      model: "gpt-5",
+      permissionMode: "auto",
+      input: [{ type: "text", text: "Check the project" }],
+      environment: { type: "reuse", environmentId: hostB.environment.id },
+    };
+
+    return {
+      headers,
+      thread,
+      hostA,
+      hostB,
+      commandsB,
+      owner: ownerAccess(harness),
+    };
+  }
+
+  it("holds the original request, allows only an owner decision and grants no further access", async () => {
+    await withTestHarness(async (harness) => {
+      const { thread, headers, hostA, hostB, commandsB, owner } =
+        fixture(harness);
+
+      const launch = () =>
+        harness.rawApp.request(...jsonPost("/api/v1/threads", thread, headers));
+
+      const first = launch();
+      const id = await owner.requestId();
+      const request = (await owner.state()).requests[0]!;
+      expect(request).toMatchObject({
+        capability: "spawn",
+        threadId: hostA.thread.id,
+        sourceHostId: hostA.host.id,
+        targetHostId: hostB.host.id,
+      });
+      expect(request.detail).toContain("Check the project");
+      expect(request.detail).toContain(hostB.environment.id);
+      expect(commandsB).toEqual([]);
+      const once = { id, decision: "once" };
+      expect(
+        (
+          await harness.rawApp.request(
+            ...jsonPost(owner.route + "/decide", once, headers),
+          )
+        ).status,
+      ).toBe(403);
+
+      for (const decision of ["chat", "project", "automation"]) {
+        expect((await owner.submit("decide", { id, decision })).status).toBe(
+          409,
+        );
+      }
+
+      expect((await owner.submit("decide", once)).status).toBe(200);
+      const response = await first;
+      const child = await readJson(response);
+      expect(child).toMatchObject({
+        parentThreadId: hostA.thread.id,
+        projectId: hostB.project.id,
+      });
+      expect(response.status).toBe(201);
+      expect((await owner.submit("decide", once)).status).toBe(409);
+      expect((await owner.state()).grants).toEqual([]);
+      expect(
+        (
+          await harness.rawApp.request(
+            ...jsonPost(
+              "/api/v1/files/read",
+              { hostId: hostB.host.id, path: "/notes/secret.txt" },
+              headers,
+            ),
+          )
+        ).status,
+      ).toBe(403);
+      const next = launch();
+      const nextId = await owner.requestId();
+      expect(nextId).not.toBe(id);
+      await owner.submit("decide", { id: nextId, decision: "deny" });
+      expect((await next).status).toBe(403);
+    });
+  });
+
+  it("rejects hidden and unrelated requests and rechecks the live parent after review", async () => {
+    await withTestHarness(async (harness) => {
+      const { thread, headers, hostA, hostB, owner, commandsB } =
+        fixture(harness);
+
+      for (const body of [
+        { ...thread, visibility: "hidden" },
+        { ...thread, parentThreadId: undefined },
+        { ...thread, parentThreadId: hostB.thread.id },
+        {
+          ...thread,
+          input: [
+            {
+              type: "text",
+              text: "Check @item",
+              mentions: [
+                {
+                  start: 6,
+                  end: 11,
+                  resource: {
+                    kind: "plugin",
+                    pluginId: "example",
+                    itemId: "id",
+                    label: "item",
+                  },
+                },
+              ],
+            },
+          ],
+        },
+      ]) {
+        const denied = await harness.rawApp.request(
+          ...jsonPost("/api/v1/threads", body, headers),
+        );
+
+        expect(denied.status).toBe(403);
+      }
+
+      expect((await owner.state()).requests).toEqual([]);
+
+      const creating = harness.rawApp.request(
+        ...jsonPost("/api/v1/threads", thread, headers),
+      );
+
+      const id = await owner.requestId();
+      harness.db
+        .update(threads)
+        .set({ status: "idle" })
+        .where(eq(threads.id, hostA.thread.id))
+        .run();
+      expect(
+        (await owner.submit("decide", { id, decision: "once" })).status,
+      ).toBe(409);
+      expect((await creating).status).toBe(409);
+      expect(commandsB).toEqual([]);
+    });
+  });
+
+  it("reviews an explicitly targeted Personal submission once and replays its receipt", async () => {
+    await withTestHarness(async (harness) => {
+      installFakePersonalWorkspaceProvider();
+      const { thread, hostA, hostB, owner } = fixture(harness);
+
+      const headers = {
+        "x-omnyo-gate-auth": "machine",
+        "x-omnyo-gate-machine-id": "mach_worker_a",
+        "x-omnyo-gate-user-role": "owner",
+        [TUNNEL_PROOF_HEADER]: harness.tunnelProofToken,
+        [INBOX_CALLER_THREAD_HEADER]: hostA.thread.id,
+        [MACHINE_ACCESS_REQUEST_HEADER]: "1",
+      };
+
+      const { storeId } = (await readJson(
+        await harness.app.request("/api/v1/submissions/contract"),
+      )) as { storeId: string };
+
+      const submit = () =>
+        harness.rawApp.request(
+          ...jsonPost(
+            "/api/v1/submissions",
+            {
+              version: 1,
+              storeId,
+              submissionId: "sub_0123456789abcdef0123456789abcdef",
+              action: {
+                kind: "new-thread",
+                thread: {
+                  ...thread,
+                  projectId: "proj_personal",
+                  environment: {
+                    type: "host",
+                    hostId: hostB.host.id,
+                    machineChoice: "explicit",
+                    workspace: { type: "personal" },
+                  },
+                },
+              },
+              attachments: [],
+            },
+            headers,
+          ),
+        );
+
+      const creating = submit();
+      const id = await owner.requestId();
+      expect((await owner.state()).requests[0]!.detail).toContain(
+        "New personal workspace",
+      );
+      expect(
+        (await owner.submit("decide", { id, decision: "once" })).status,
+      ).toBe(200);
+      const first = (await readJson(await creating)) as { threadId: string };
+      expect(first).toMatchObject({ replayed: false });
+      expect(await readJson(await submit())).toMatchObject({
+        replayed: true,
+        threadId: first.threadId,
+      });
+      expect((await owner.state()).requests).toEqual([]);
+      expect((await owner.state()).audit).toHaveLength(1);
+    });
+  });
+});
 
 describe("machine access decisions", () => {
   it("holds the original command, consumes an owner decision once and retains only that terminal", async () => {

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type {
+  MachineAccessEvent,
   MachineAccessGrant,
   MachineAccessRequest,
 } from "@omnyo/server-contract";
@@ -30,6 +31,11 @@ export const accessKinds = {
     label: "Inspect tools and status",
     warning: "Inspection reveals installed tools and machine status.",
   },
+  spawn: {
+    label: "Start a child chat",
+    warning:
+      "The child chat can run commands and change files with the target account’s privileges. Approval covers this launch only.",
+  },
 } satisfies Record<
   MachineAccessRequest["capability"],
   { label: string; warning: string }
@@ -38,7 +44,7 @@ export const accessKinds = {
 export function MachineAccessSummary({
   entry,
 }: {
-  entry: Omit<MachineAccessGrant, "scope">;
+  entry: Omit<MachineAccessEvent, "decision">;
 }) {
   return (
     <div className="min-w-0 wrap-anywhere">
@@ -81,6 +87,8 @@ export function MachineAccessRequestCard({
   const { pending, submit, failed } = useMachineAccessAction(entry.id);
   const [confirmProject, setConfirmProject] = useState(false);
   const remaining = Math.ceil((entry.expiresAt - useSecondTick()) / 1_000);
+  const isSpawn = entry.capability === "spawn";
+  const automated = !isSpawn && entry.automationId !== null;
 
   if (remaining <= 0)
     return <p className="text-xs text-subtle-foreground">Request expired.</p>;
@@ -103,11 +111,12 @@ export function MachineAccessRequestCard({
       </pre>
       <p className="text-subtle-foreground">
         {accessKinds[entry.capability].warning}{" "}
-        {entry.capability === "command"
-          ? "Saved access allows any command on the target machine."
-          : "Saved access covers the whole target machine."}
+        {!isSpawn &&
+          (entry.capability === "command"
+            ? "Saved access allows any command on the target machine."
+            : "Saved access covers the whole target machine.")}
       </p>
-      {entry.automationId !== null ? (
+      {automated ? (
         <p>Approval applies only to future runs of this automation.</p>
       ) : confirmProject ? (
         <p>
@@ -126,7 +135,18 @@ export function MachineAccessRequestCard({
         >
           Deny
         </Button>
-        {entry.automationId !== null ? (
+        {!automated && !confirmProject && (
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={pending}
+            onClick={() => decide("once")}
+          >
+            Allow once
+          </Button>
+        )}
+        {automated ? (
           <Button
             type="button"
             size="sm"
@@ -157,17 +177,8 @@ export function MachineAccessRequestCard({
               Allow all project chats
             </Button>
           </>
-        ) : (
+        ) : !isSpawn ? (
           <>
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              disabled={pending}
-              onClick={() => decide("once")}
-            >
-              Allow once
-            </Button>
             <Button
               type="button"
               size="sm"
@@ -187,7 +198,7 @@ export function MachineAccessRequestCard({
               Allow project…
             </Button>
           </>
-        )}
+        ) : null}
         <span className="text-subtle-foreground tabular-nums">
           {remaining > 120
             ? "Expires " + new Date(entry.expiresAt).toLocaleString()

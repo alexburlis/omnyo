@@ -56,6 +56,7 @@ interface ProtectedAcceptance {
 }
 
 interface AcceptSubmissionArgs {
+  createThread?: typeof createThreadFromRequest;
   protection?: ProtectedAcceptance;
   actor: InboxActor;
   launchedByThreadId: string | null;
@@ -618,7 +619,7 @@ export async function acceptSubmission(
 
   let committed: CommittedSubmission | null = null;
 
-  await createThreadFromRequest(
+  await (args.createThread ?? createThreadFromRequest)(
     deps,
     {
       ...threadRequest,

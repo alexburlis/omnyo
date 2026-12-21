@@ -94,7 +94,7 @@ import {
   interactiveOnlyProviderError,
 } from "../../services/threads/interactive-only-provider.js";
 import { requestThreadStorageDeletion } from "../../services/threads/thread-lifecycle.js";
-import { createThreadFromRequest } from "../../services/threads/thread-create.js";
+import { threadCreatorForCaller } from "../../services/threads/child-launch.js";
 import {
   acceptSubmission,
   readSubmissionContract,
@@ -604,6 +604,7 @@ export function registerThreadBaseRoutes(
     }
 
     const receipt = await acceptSubmission(deps, {
+      createThread: threadCreatorForCaller(context, deps),
       relayUserId: relayUserId ?? null,
       actor: requestInboxActor(context),
       ownerUserId,
@@ -630,7 +631,7 @@ export function registerThreadBaseRoutes(
     const callerPluginId =
       context.req.header(INBOX_CALLER_PLUGIN_HEADER)?.trim() || null;
 
-    const thread = await createThreadFromRequest(deps, {
+    const thread = await threadCreatorForCaller(context, deps)(deps, {
       ...payload,
       actor,
       ownerUserId,
